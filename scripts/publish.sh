@@ -50,6 +50,15 @@ done_before() {
     [ -s "$f" ] || return 1
   done
 }
+# bx builds the plain image; with DOCKERFILE=build/Dockerfile.ffmpeg, the one carrying ffmpeg.
+bx() {
+  rm -rf dist/run && mkdir -p dist/run # the empty run directory the image starts with
+  docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -f "${DOCKERFILE:-build/Dockerfile.release}" --provenance=false \
+    --label org.opencontainers.image.source="https://github.com/$repo" \
+    --label org.opencontainers.image.version="$v" \
+    --label org.opencontainers.image.revision="$commit" \
+    --label org.opencontainers.image.licenses=MIT "$@" .
+}
 skip=0
 if done_before "${1:-}"; then
   skip=1
@@ -76,15 +85,6 @@ for arch in amd64 arm64 arm; do
     -ldflags "-s -w -X main.version=$v -X main.commit=${commit:0:7} -X main.repo=$repo" \
     -o dist/$arch/trackferry ./cmd/trackferry
 done
-# bx builds the plain image; with DOCKERFILE=build/Dockerfile.ffmpeg, the one carrying ffmpeg.
-bx() {
-  rm -rf dist/run && mkdir -p dist/run # the empty run directory the image starts with
-  docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -f "${DOCKERFILE:-build/Dockerfile.release}" --provenance=false \
-    --label org.opencontainers.image.source="https://github.com/$repo" \
-    --label org.opencontainers.image.version="$v" \
-    --label org.opencontainers.image.revision="$commit" \
-    --label org.opencontainers.image.licenses=MIT "$@" .
-}
 # The television apps, one per ABI, signed with the key in .private (never in Git).
 tv() {
   [ -f .private/trackferry-tv.properties ] || { echo "缺少 .private/trackferry-tv.properties，电视应用无法签名" >&2; exit 1; }
