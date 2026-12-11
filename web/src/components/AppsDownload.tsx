@@ -1,5 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { api, nativeAppFileURL, type NativeAppTarget } from '../api';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { api, nativeAppFileURL, type NativeAppPackage, type NativeAppTarget } from '../api';
+import { fetchPackage, saveBlob } from '../nativeDownload';
 import { flat } from '../flat';
 import { useSession } from '../session';
 
@@ -14,7 +15,11 @@ function NativeAppButton({ platform, children, onOpenProxy, className = 'btn btn
   className?: string;
 }) {
   const [busy, setBusy] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState<NativeAppPackage | null>(null);
+  const [saved, setSaved] = useState<{ url: string; name: string } | null>(null);
+  const [direct, setDirect] = useState(false);
+  const savedRef = useRef<string>('');
+  useEffect(() => () => { if (savedRef.current) URL.revokeObjectURL(savedRef.current); }, []);
   const [status, setStatus] = useState('');
   const [releaseUnavailable, setReleaseUnavailable] = useState(false);
   const { canSettings } = useSession();
@@ -26,7 +31,7 @@ function NativeAppButton({ platform, children, onOpenProxy, className = 'btn btn
     const poll = async () => {
       try {
         const { app } = await api.nativeAppPackage(platform, abort.signal);
-        if (app.phase === 'ready') { setReady(true); setStatus('安装包已就绪'); finish(); }
+        if (app.phase === 'ready') { setReady(app); setStatus('正在下载 0%'); finish(); }
         else if (app.phase === 'failed') {
           setReleaseUnavailable(app.error_code === 'release_unreachable');
           setStatus(app.error || '安装包准备失败，请重试');
@@ -45,11 +50,34 @@ function NativeAppButton({ platform, children, onOpenProxy, className = 'btn btn
     });
     return () => { abort.abort(); clearTimeout(timer); };
   }, [busy, platform]);
+  // 服务端准备好后，在页面里取回并校验，再交给浏览器保存（原因见 nativeDownload.ts）
+  useEffect(() => {
+    if (!ready) return;
+    const abort = new AbortController();
+    const kind = platform === 'android' ? 'apk' : 'exe';
+    fetchPackage(nativeAppFileURL(platform), kind, { size: ready.size, sha256: ready.sha256 },
+      (r) => setStatus(`正在下载 ${Math.round(r * 100)}%`), abort.signal)
+      .then(({ blob, name }) => {
+        const url = URL.createObjectURL(blob);
+        savedRef.current = url;
+        setSaved({ url, name });
+        setStatus('已下载，没弹出保存就再点一次');
+        saveBlob(url, name);
+      })
+      .catch((e: unknown) => {
+        if (abort.signal.aborted) return;
+        setReady(null);
+        setDirect(true);
+        setStatus(e instanceof Error && e.message ? e.message : '下载失败，请重试');
+      });
+    return () => abort.abort();
+  }, [ready, platform]);
   return (
     <>
-      {ready ? <a href={nativeAppFileURL(platform)} download>{children}</a> :
-        <button type="button" className={className} disabled={busy} onClick={() => { setReleaseUnavailable(false); setStatus('正在准备安装包…'); setBusy(true); }}>{children}</button>}
+      {saved ? <a className={className} href={saved.url} download={saved.name}>{children}</a> :
+        <button type="button" className={className} disabled={busy || !!ready} onClick={() => { setReleaseUnavailable(false); setDirect(false); setStatus('正在准备安装包…'); setBusy(true); }}>{children}</button>}
       {status && <small role="status">{status}</small>}
+      {direct && <a className="link" href={nativeAppFileURL(platform)} download>换个方式直接下载</a>}
       {releaseUnavailable && (canSettings
         ? <button type="button" className="link" onClick={onOpenProxy ?? (() => document.getElementById('update-proxy')?.scrollIntoView({ block: 'center' }))}>去设置代理</button>
         : <small>请管理员处理</small>)}

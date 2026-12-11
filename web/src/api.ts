@@ -834,6 +834,8 @@ export type NativeAppPackage = {
   total?: number;
   error?: string;
   error_code?: 'asset_missing' | 'signature_invalid' | 'release_unreachable' | 'app_storage';
+  size?: number;
+  sha256?: string;
 };
 function nativeUpdateQuery(platform: NativeAppTarget) {
   return new URLSearchParams({ platform, arch: platform === 'android' ? 'universal' : 'x64' });
