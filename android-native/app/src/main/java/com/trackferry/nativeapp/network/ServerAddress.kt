@@ -7,7 +7,7 @@ object ServerAddress {
     const val DEFAULT_PORT = 18561
 
     /**
-     * - 没写协议：局域网用 HTTP，公网用 HTTPS；
+     * - 没写协议：局域网用 HTTP；公网先试 HTTPS，不通再试 HTTP；
      * - 局域网地址没写端口：先试默认端口 18561，再试原样；
      * - 粘贴了管理页的完整网址也行，查询与锚点会去掉。
      */
@@ -26,6 +26,10 @@ object ServerAddress {
         val authority = raw.substringAfter("://").substringBefore('/')
         val hasPort = Regex(":\\d+$").containsMatchIn(authority.substringAfterLast(']'))
         val plain = full.toString().trimEnd('/')
+        if (!hasScheme && !local) {
+            val http = full.newBuilder().scheme("http").port(full.port.takeIf { hasPort } ?: 80).build()
+            return listOf(plain, http.toString().trimEnd('/'))
+        }
         if (hasPort || !local || full.isHttps) return listOf(plain)
         return listOf(full.newBuilder().port(DEFAULT_PORT).build().toString().trimEnd('/'), plain)
     }

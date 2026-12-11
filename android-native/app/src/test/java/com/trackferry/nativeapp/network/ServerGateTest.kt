@@ -52,21 +52,16 @@ class ServerGateTest {
     }
 
     @Test
-    fun plainHttpOnlyInsideTheHome() {
+    fun publicPlainHttpIsFlaggedNotBlocked() {
         listOf(
             "http://192.168.88.7:18561", "http://10.0.0.2", "http://172.16.3.4", "http://172.31.3.4",
             "http://100.100.1.2", "http://nas:18561", "http://nas.local", "http://nas.lan", "http://[fd12::1]:18561",
-            "http://[::1]", "https://music.example.com",
-        ).forEach { assertTrue(it, ServerGate.isAllowed(it.toHttpUrl())) }
+            "http://[::1]", "https://music.example.com", "https://8.8.8.8",
+        ).forEach { assertFalse(it, ServerGate.isPublicCleartext(it.toHttpUrl())) }
         listOf(
             "http://music.example.com", "http://8.8.8.8", "http://172.32.0.1", "http://100.128.0.1",
             "http://192.168.1.10.example.com", "http://[2001:db8::1]",
-        ).forEach { assertFalse(it, ServerGate.isAllowed(it.toHttpUrl())) }
-    }
-
-    @Test(expected = CleartextNotAllowedException::class)
-    fun publicPlainHttpNeverLeavesThePhone() {
-        get(client(ServerConfig()), "http://music.example.com/api/session")
+        ).forEach { assertTrue(it, ServerGate.isPublicCleartext(it.toHttpUrl())) }
     }
 
     @Test
@@ -113,7 +108,9 @@ class ServerGateTest {
     fun addressesAreCompleted() {
         assertEquals(listOf("http://192.168.8.8:18561", "http://192.168.8.8"), ServerAddress.candidates(" 192.168.8.8 "))
         assertEquals(listOf("http://192.168.8.8:9000"), ServerAddress.candidates("192.168.8.8:9000/"))
-        assertEquals(listOf("https://music.example.com"), ServerAddress.candidates("music.example.com"))
+        assertEquals(listOf("https://music.example.com", "http://music.example.com"), ServerAddress.candidates("music.example.com"))
+        assertEquals(listOf("https://203.0.113.9:18561", "http://203.0.113.9:18561"), ServerAddress.candidates("203.0.113.9:18561"))
+        assertEquals(listOf("http://203.0.113.9:18561"), ServerAddress.candidates("http://203.0.113.9:18561"))
         assertEquals(listOf("https://music.example.com/tf"), ServerAddress.candidates("https://music.example.com/tf/#/settings"))
         assertEquals(listOf("http://[fd12::1]:18561", "http://[fd12::1]"), ServerAddress.candidates("http://[fd12::1]"))
         assertTrue(ServerAddress.candidates("").isEmpty())
@@ -140,6 +137,5 @@ class ServerGateTest {
         assertTrue((api.checkServer(old.base) as ServerCheck.Failed).message.contains("版本太旧"))
         val stranger = fake { Triple(200, emptyMap(), "<html></html>") }
         assertEquals("这个地址不是 TrackFerry", (api.checkServer(stranger.base) as ServerCheck.Failed).message)
-        assertEquals("公网地址必须使用 HTTPS", (api.checkServer("http://music.example.com") as ServerCheck.Failed).message)
     }
 }

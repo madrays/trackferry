@@ -56,7 +56,9 @@ import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.network.ServerCheck
+import com.trackferry.nativeapp.network.ServerGate
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 首次打开、退出登录、设备被移除后的入口（对应网页 Auth.tsx 的 Setup 与 Login，多一步选服务端）：
@@ -111,6 +113,9 @@ fun ConnectScreen(app: TrackFerryApp) {
 
     ConnectShell {
         notice?.let { ConnectHint(it, bad = true) }
+        if (current != null && current.baseUrl.toHttpUrlOrNull()?.let(ServerGate::isPublicCleartext) == true) {
+            ConnectHint(PUBLIC_HTTP_WARNING, bad = true)
+        }
         when {
             current == null -> {
                 ConnectTitle("连接服务端", "TrackFerry 装在 NAS 或电脑上，手机要先连上它。")
@@ -228,7 +233,7 @@ private fun ColumnScope.LoginForm(app: TrackFerryApp, server: ServerCheck.Ready)
     }
 
     ConnectTitle(server.name, server.baseUrl)
-    ConnectField("用户名（管理员可不填）", username, { username = it })
+    ConnectField(if (server.multiUser) "用户名" else "用户名（只有管理员时可不填）", username, { username = it })
     ConnectField("密码", password, { password = it }, secret = true, onDone = { submit() })
     error?.let { ConnectHint(it, bad = true) }
     ConnectButton(
@@ -401,3 +406,6 @@ private fun ColumnScope.ConnectLink(text: String, onClick: () -> Unit) {
         Text(text, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
     }
 }
+
+/** 公网明文地址的提醒，连接页和「服务端地址」设置共用。 */
+internal const val PUBLIC_HTTP_WARNING = "这是公网 HTTP 地址，没有加密：密码、登录凭据和播放记录在路上可能被人看到。能配 HTTPS（反代或飞牛远程）尽量配。"

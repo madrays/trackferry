@@ -108,7 +108,8 @@ class AppPreferences(private val context: Context) {
             .getString("server", null)?.trim()?.toHttpUrlOrNull() else null
         val imported = legacy?.takeIf { it.username.isEmpty() && it.password.isEmpty() }?.let { url ->
             val address = url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/')
-            if (url.isHttps) current.copy(wanUrl = address) else current.copy(lanUrl = address)
+            val wan = url.isHttps || !com.trackferry.nativeapp.network.ServerGate.isLocalHost(url.host)
+            if (wan) current.copy(wanUrl = address) else current.copy(lanUrl = address)
         }
         if (imported != null) saveServerConfig(imported)
         prefs.edit().putBoolean("legacy_server_imported", true).apply()

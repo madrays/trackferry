@@ -314,7 +314,6 @@ class ClientApiService(
     }
 
     private fun connectErrorText(err: Throwable): String = when (err) {
-        is CleartextNotAllowedException -> err.message.orEmpty()
         is javax.net.ssl.SSLException -> "HTTPS 证书有问题，连不上"
         is java.net.UnknownHostException -> "找不到这个地址，检查有没有写错"
         is java.io.IOException -> "连不上服务端，检查地址、端口，以及手机和它是否在同一个网络"

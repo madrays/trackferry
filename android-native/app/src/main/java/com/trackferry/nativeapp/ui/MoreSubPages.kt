@@ -8792,10 +8792,10 @@ fun SettingsSubPage(
                         val lan = normalizeAddress(lanDraft)
                         val wan = normalizeAddress(wanDraft)
                         when {
-                            lan == null || wan == null -> authNotice = "地址格式不对，或公网地址没有用 HTTPS"
+                            lan == null || wan == null -> authNotice = "地址格式不对"
                             lan.isBlank() && wan.isBlank() -> authNotice = "至少保留一个地址"
                             else -> {
-                                authNotice = null
+                                authNotice = if (wan.startsWith("http://")) PUBLIC_HTTP_WARNING else null
                                 onUpdateServerConfig(serverConfig.copy(lanUrl = lan, wanUrl = wan))
                                 onRunRouteProbe()
                             }
@@ -10846,11 +10846,10 @@ internal fun <T> demoSeed(app: TrackFerryApp?, items: () -> List<T>): androidx.c
         if (app == null || app.serverConfig.value.isSandboxMode) addAll(items())
     }
 
-/** 留空表示不用这个地址；格式不对或公网明文返回 null。 */
+/** 留空表示不用这个地址；格式不对返回 null。公网没写协议时按 HTTPS 记，要明文就写 http://。 */
 private fun normalizeAddress(raw: String): String? {
     if (raw.isBlank()) return ""
-    val url = com.trackferry.nativeapp.network.ServerAddress.candidates(raw).firstOrNull() ?: return null
-    return url.takeIf { it.startsWith("https://") || com.trackferry.nativeapp.network.ServerGate.isLocalHost(android.net.Uri.parse(it).host.orEmpty()) }
+    return com.trackferry.nativeapp.network.ServerAddress.candidates(raw).firstOrNull()
 }
 
 @Composable

@@ -5,14 +5,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
-import java.io.IOException
-
-/** 公网地址走了明文 HTTP。单独成类，界面据此给出明确提示，而不是笼统的「连不上」。 */
-class CleartextNotAllowedException : IOException("公网地址必须使用 HTTPS")
 
 /**
  * 全部 HTTP 客户端共用的一道闸：
- * - 明文 HTTP 只放行局域网。系统的网络安全配置不支持网段，只能全局放开，由这里把关；
+ * - 公网明文 HTTP 也放行（很多人没条件配 HTTPS），由连接页给出没加密的提醒；
  * - 设备令牌等同管理权限，只发给自己的服务端，绝不带给第三方图床或音源；
  * - 曲目里的音频和封面地址是同步时写下的，内外网切换后改走当前可用的地址；
  * - 服务端明确拒绝当前令牌时通知应用回到登录页。
@@ -27,7 +23,6 @@ class ServerGate(
         val cfg = config()
         val original = chain.request()
         val url = followRoute(original.url, cfg)
-        if (!isAllowed(url)) throw CleartextNotAllowedException()
 
         val ownToken = cfg.deviceToken
         val carriesOwnToken = ownToken.isNotBlank() && original.header("Authorization") == "Bearer $ownToken"
@@ -70,7 +65,8 @@ class ServerGate(
         fun isTokenRejection(code: Int, authenticate: String?): Boolean =
             code == 401 && authenticate.orEmpty().startsWith("Bearer realm=\"trackferry", ignoreCase = true)
 
-        fun isAllowed(url: HttpUrl): Boolean = url.isHttps || isLocalHost(url.host)
+        /** 公网地址走明文 HTTP：能连，但密码和令牌在路上没加密，界面要提醒。 */
+        fun isPublicCleartext(url: HttpUrl): Boolean = !url.isHttps && !isLocalHost(url.host)
 
         /** 只看字面，不查 DNS：域名解析结果可以被别人改，不能拿来决定能不能走明文。 */
         fun isLocalHost(rawHost: String): Boolean {

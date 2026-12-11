@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -1604,7 +1605,9 @@ class NetworkRepository(
     ) {
         val cleanUrl = baseUrl.trimEnd('/')
         val current = serverConfigProvider()
-        val isHttpsWan = cleanUrl.startsWith("https://")
+        // HTTPS 或公网地址记成「公网地址」，局域网明文记成「局域网地址」
+        val isHttpsWan = cleanUrl.startsWith("https://") ||
+            !com.trackferry.nativeapp.network.ServerGate.isLocalHost(cleanUrl.toHttpUrlOrNull()?.host.orEmpty())
         // 换了另一台服务端，原来那台的另一个地址就不能留着
         val sameServer = serverId.isBlank() || current.serverId.isBlank() || serverId == current.serverId
         val updated = current.copy(
