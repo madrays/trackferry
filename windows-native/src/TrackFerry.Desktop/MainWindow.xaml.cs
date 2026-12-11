@@ -46,6 +46,14 @@ public sealed partial class MainWindow : Window
         _services.AttachMainWindow(this, _hwnd);
         _services.NativeUpdates.Changed += OnNativeUpdaterChanged;
         Closed += (_, _) => _services.NativeUpdates.Changed -= OnNativeUpdaterChanged;
+        // 启动时多半还没连上服务端：连上、换服务端或曲库与歌单有变化时，侧边栏歌单跟着重读
+        _services.RepositoryModeChanged += OnSidebarSourceChanged;
+        _services.CoreRepository.LibraryChanged += OnSidebarSourceChanged;
+        Closed += (_, _) =>
+        {
+            _services.RepositoryModeChanged -= OnSidebarSourceChanged;
+            _services.CoreRepository.LibraryChanged -= OnSidebarSourceChanged;
+        };
 
         // 加载真实品牌小鱼徽标并装配 Windows 11 柔和立体投影
         BrandFishImage.Source = BrandAssets.AppTile();
@@ -125,9 +133,25 @@ public sealed partial class MainWindow : Window
         BrandAssets.ApplyWindowIcon(_appWindow, _hwnd);
     }
 
+    private void OnSidebarSourceChanged(object? sender, EventArgs e)
+        => DispatcherQueue.TryEnqueue(() => _ = LoadSidebarPlaylistsAsync());
+
+    private int _sidebarPlaylistsRequest;
+
     private async Task LoadSidebarPlaylistsAsync()
     {
-        var playlists = await _services.ActiveRepository.GetPlaylistsAsync();
+        var request = ++_sidebarPlaylistsRequest;
+        IReadOnlyList<PlaylistItem> playlists;
+        try
+        {
+            playlists = await _services.ActiveRepository.GetPlaylistsAsync();
+        }
+        catch
+        {
+            return;
+        }
+        // 连着来了几次刷新时只画最后一次，避免列表被画两遍
+        if (request != _sidebarPlaylistsRequest) return;
         SidebarPlaylistsStack.Children.Clear();
         var palette = _services.ThemeManager.CurrentPalette;
 
