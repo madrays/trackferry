@@ -690,6 +690,105 @@ private fun FollowNeteasePanel(
 }
 
 /**
+ * 在线歌手页里的「专辑」横排，同网页 `OnlineAlbums`：一页页往后加载，点开是在线专辑页。
+ */
+@Composable
+private fun OnlineArtistAlbumsRail(app: TrackFerryApp?, artist: OnlineShelf, onOpen: (OnlineShelf) -> Unit) {
+    val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var items by remember(artist.id) { mutableStateOf<List<OnlineShelf>>(emptyList()) }
+    var info by remember(artist.id) { mutableStateOf(Triple(0, false, 1)) } // total, more, page
+    var busy by remember(artist.id) { mutableStateOf(false) }
+    var years by remember(artist.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    fun load(page: Int) {
+        if (app == null || busy) return
+        busy = true
+        scope.launch {
+            val src = URLEncoder.encode(artist.source, "UTF-8").replace("+", "%20")
+            val rid = URLEncoder.encode(artist.rawId, "UTF-8").replace("+", "%20")
+            AdminApiHelper.requestJson(app, "GET", "/api/library/online/artists/$src/$rid/albums?page=$page").onSuccess { obj ->
+                val base = app.activeBaseUrl()
+                val arr = obj.optJSONArray("items")
+                val got = buildList {
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val name = o.optString("name").ifBlank { continue }
+                        val id = o.optString("id").ifBlank { continue }
+                        val cov = o.optString("cover")
+                        add(
+                            OnlineShelf(
+                                kind = "album",
+                                source = o.optString("source").ifBlank { artist.source },
+                                rawId = id,
+                                name = name,
+                                from = o.optString("artist"),
+                                coverUrl = if (cov.isNotBlank() && base.isNotBlank()) app.apiService.coverUrl(base, cov) else null,
+                                artwork = ClientApiService.paletteForSeed(name + id),
+                            ) to listOf(
+                                o.optLong("released_ms", 0L).takeIf { it > 0L }?.let { java.util.Calendar.getInstance().apply { timeInMillis = it }.get(java.util.Calendar.YEAR).toString() },
+                                o.optInt("songs", 0).takeIf { it > 0 }?.let { "$it 首" },
+                            ).filterNotNull().joinToString(" · "),
+                        )
+                    }
+                }
+                years = years + got.associate { it.first.id to it.second }
+                val fresh = got.map { it.first }
+                items = if (page > 1) items + fresh.filter { f -> items.none { it.id == f.id } } else fresh
+                info = Triple(obj.optInt("total", 0), obj.optBoolean("more", false), obj.optInt("page", page).coerceAtLeast(page))
+            }
+            busy = false
+        }
+    }
+    LaunchedEffect(artist.id) { load(1) }
+    if (items.isEmpty()) return
+    val tile = DesignTokens.Layout.playerCoverDp
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(text = "专辑", color = palette.inkBright, fontSize = DesignTokens.TypeSize.sheetTitle, fontWeight = FontWeight.SemiBold)
+            if (info.first > 0) {
+                Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                Text(text = info.first.toString(), color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp)) {
+            keyedItems(items, key = { it.id }) { alb ->
+                Column(
+                    modifier = Modifier
+                        .width(tile)
+                        .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                        .clickable { onOpen(alb) },
+                ) {
+                    CoverArtwork(
+                        artwork = alb.artwork,
+                        size = tile,
+                        cornerRadius = DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
+                        coverUrl = alb.coverUrl,
+                    )
+                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                    Text(text = alb.name, color = palette.inkBright, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val sub = years[alb.id].orEmpty()
+                    if (sub.isNotBlank()) Text(text = sub, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, maxLines = 1)
+                }
+            }
+            if (info.second) {
+                item(key = "online_albums_more") {
+                    Box(
+                        modifier = Modifier
+                            .size(tile)
+                            .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f))
+                            .clickable(enabled = !busy) { load(info.third + 1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(text = if (busy) "加载中…" else "加载更多", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 1:1 移植 `web/src/pages/Library.tsx:1069-1162` 的 `FixedListPage`（网易云同步歌单只读详情页）：
  * - 封面 + `网易云 · 只读` + 歌单名 + `SumLine` + `Meter` 双色占比条 + 同步时间说明；
  * - `.fixed-acts`：播放全部 / 只看曲库有的 / 现在刷新 / 导出曲库没有的 / 不再同步（确认抽屉）；
@@ -708,6 +807,9 @@ internal fun NeteasePlaylistDetailScreen(
     onSyncNow: () -> Result<Unit>,
     onUnfollow: () -> Unit,
     onOpenSearch: () -> Unit,
+    online: OnlineShelf? = null,
+    onlineBackLabel: String = "搜索",
+    onOpenOnlineShelf: (OnlineShelf) -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -728,6 +830,11 @@ internal fun NeteasePlaylistDetailScreen(
     var orderedOnce by remember(playlist.id) { mutableStateOf(false) }
     var rememberProgress by remember(playlist.id) { mutableStateOf(false) }
     var sortByTitle by remember(playlist.id) { mutableStateOf(false) }
+    // 在线专辑、歌手页以服务端给的名字、出处、封面为准（同网页 FixedListPage 读 list）
+    var shownName by remember(playlist.id) { mutableStateOf(playlist.name) }
+    var shownFrom by remember(playlist.id) { mutableStateOf(online?.from.orEmpty()) }
+    var shownCover by remember(playlist.id) { mutableStateOf(playlist.coverUrl) }
+    var shownSource by remember(playlist.id) { mutableStateOf(online?.source.orEmpty()) }
 
     LaunchedEffect(playlist.id, isLive, syncNonce) {
         if (!isLive || app == null) return@LaunchedEffect
@@ -740,6 +847,14 @@ internal fun NeteasePlaylistDetailScreen(
                 sortByTitle = l.optBoolean("by_title", false)
             }
             val listObj = root.optJSONObject("list") ?: root
+            if (online != null) {
+                listObj.optString("name").takeIf { it.isNotBlank() }?.let { shownName = it }
+                listObj.optString("from").takeIf { it.isNotBlank() }?.let { shownFrom = it }
+                listObj.optString("source").takeIf { it.isNotBlank() }?.let { shownSource = it }
+                val cov = listObj.optString("coverId").ifBlank { listObj.optString("cover") }
+                val base = app.activeBaseUrl()
+                if (cov.isNotBlank() && base.isNotBlank()) shownCover = app.apiService.coverUrl(base, cov)
+            }
             val synced = listObj.optLong("synced_ms", root.optLong("synced_ms", remoteSyncedAtMs))
             if (synced > 0L) remoteSyncedAtMs = synced
             val sumObj = root.optJSONObject("summary") ?: listObj.optJSONObject("summary")
@@ -893,7 +1008,7 @@ internal fun NeteasePlaylistDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    LibraryBackLink(label = "曲库", onClick = onBack)
+                    LibraryBackLink(label = if (online != null) onlineBackLabel else "曲库", onClick = onBack)
                     OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
                 }
             }
@@ -903,19 +1018,26 @@ internal fun NeteasePlaylistDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                 ) {
+                    val headCover = DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.dockHeightDp
                     CoverArtwork(
                         artwork = playlist.artwork,
-                        size = DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.dockHeightDp,
-                        cornerRadius = DesignTokens.Layout.dockBottomMarginDp,
-                        coverUrl = playlist.coverUrl,
+                        size = headCover,
+                        // 在线歌手是圆头像（网页 .list-art.is-artist）
+                        cornerRadius = if (online?.kind == "artist") headCover / 2 else DesignTokens.Layout.dockBottomMarginDp,
+                        coverUrl = shownCover,
                     )
                     Text(
-                        text = if (playlist.liked) "网易云 · 我喜欢的音乐 · 只读" else "网易云 · 只读",
+                        text = when {
+                            online?.kind == "album" -> "在线专辑" + shownFrom.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                            online != null -> "在线歌手 · 最热的在前"
+                            playlist.liked -> "网易云 · 我喜欢的音乐 · 只读"
+                            else -> "网易云 · 只读"
+                        },
                         color = palette.ink3,
                         fontSize = DesignTokens.TypeSize.caption,
                     )
                     Text(
-                        text = playlist.name,
+                        text = shownName,
                         color = palette.inkBright,
                         fontSize = DesignTokens.TypeSize.displayLarge,
                         lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
@@ -924,7 +1046,9 @@ internal fun NeteasePlaylistDetailScreen(
                     SumLineRow(summary = effectiveSummary)
                     SummaryMeterBar(summary = effectiveSummary)
                     Text(
-                        text = "${formatAgo(remoteSyncedAtMs)}同步，每天自动刷新",
+                        text = if (online != null) {
+                            "曲目来自${ClientApiService.sourcePlatformLabel(shownSource).ifBlank { "在线平台" }}；曲库有的放曲库的，放不了的换一家在线音源"
+                        } else "${formatAgo(remoteSyncedAtMs)}同步，每天自动刷新",
                         color = palette.ink3,
                         fontSize = DesignTokens.TypeSize.caption,
                     )
@@ -953,7 +1077,7 @@ internal fun NeteasePlaylistDetailScreen(
                                 onClick = { onlyLibrary = !onlyLibrary },
                             )
                         }
-                        PwaButton(
+                        if (online == null) PwaButton(
                             text = "现在刷新",
                             kind = PwaBtnKind.Quiet,
                             small = true,
@@ -995,13 +1119,27 @@ internal fun NeteasePlaylistDetailScreen(
                                 },
                             )
                         }
-                        PwaButton(
+                        if (online == null) PwaButton(
                             text = "不再同步",
                             kind = PwaBtnKind.Quiet,
                             small = true,
                             onClick = { confirmDrop = true },
                         )
                     }
+                }
+            }
+
+            if (online?.kind == "artist") {
+                item(key = "ne_online_albums") {
+                    OnlineArtistAlbumsRail(app = app, artist = online, onOpen = onOpenOnlineShelf)
+                }
+                item(key = "ne_hot_songs") {
+                    Text(
+                        text = "热门歌曲",
+                        color = palette.inkBright,
+                        fontSize = DesignTokens.TypeSize.sheetTitle,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
 
@@ -1019,7 +1157,7 @@ internal fun NeteasePlaylistDetailScreen(
                 }
             }
 
-            item(key = "ne_random_rule") {
+            if (online == null) item(key = "ne_random_rule") {
                 LibraryRandomRuleSection(
                     noun = "歌单",
                     listeningEnabled = true,
@@ -1049,6 +1187,23 @@ internal fun NeteasePlaylistDetailScreen(
                         syncNeteaseListening(rememberProg = it)
                     },
                 )
+            }
+
+            val deadCount = effectiveEntries.count { it.why != null }
+            if (deadCount > 0) {
+                item(key = "ne_dead") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f))
+                            .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
+                        verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                    ) {
+                        Text(text = "有 $deadCount 首刚试过放不了，放的时候会自动跳过", color = palette.inkBright, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium)
+                        Text(text = "多是会员歌，或者平台下架了，别家也找不到。半天后会再试；点那一首可以去搜别的版本，补进曲库也能放。", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+                    }
+                }
             }
 
             if (effectiveSummary.total > 30) {

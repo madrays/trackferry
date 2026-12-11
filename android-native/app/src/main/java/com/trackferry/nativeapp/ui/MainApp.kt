@@ -618,6 +618,10 @@ fun TrackFerryRoot(
                                             true
                                         } else false
                                     },
+                                    onOpenOnlineShelf = { shelf ->
+                                        pendingLibraryRoute = LibraryRoute.OnlineShelfDetail(shelf)
+                                        activeTab = RootTab.Library
+                                    },
                                 )
                             }
                         }

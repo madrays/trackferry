@@ -104,12 +104,28 @@ import com.trackferry.nativeapp.stage.CoverArtwork
 import com.trackferry.nativeapp.stage.formatDuration
 import kotlin.math.roundToInt
 
+/** 在线专辑或在线歌手：id 形如 `album:来源:平台 id`，服务端按歌单接口 `/api/lists/{id}` 给曲目。 */
+@androidx.compose.runtime.Immutable
+data class OnlineShelf(
+    val kind: String,
+    val source: String,
+    val rawId: String,
+    val name: String,
+    val from: String,
+    val coverUrl: String?,
+    val artwork: com.trackferry.nativeapp.model.ArtworkPalette,
+) {
+    val id: String get() = "$kind:$source:$rawId"
+}
+
 sealed interface LibraryRoute {
     data object Root : LibraryRoute
     data class AlbumDetail(val albumId: String, val result: Album? = null) : LibraryRoute
     data class ArtistDetail(val artistId: String, val result: Artist? = null) : LibraryRoute
     data class PlaylistDetail(val playlistId: String) : LibraryRoute
     data class NeteasePlaylistDetail(val playlistId: String) : LibraryRoute
+    /** 在线专辑、在线歌手（搜索页里点开的），只读，同网页 FixedListPage。 */
+    data class OnlineShelfDetail(val shelf: OnlineShelf, val parent: OnlineShelf? = null) : LibraryRoute
     data object Favorites : LibraryRoute
     data object PlaylistsCatalog : LibraryRoute
     data object AlbumsCatalog : LibraryRoute
@@ -152,8 +168,18 @@ fun LibraryScreen(
         actions?.openCreatePlaylist()
     }
 
+    // 在线专辑、歌手是从搜索页点进来的：返回回到上一层（歌手页或搜索），跟网页的后退一致
+    fun leaveOnlineShelf(r: LibraryRoute.OnlineShelfDetail) {
+        if (r.parent != null) {
+            route = LibraryRoute.OnlineShelfDetail(r.parent)
+        } else {
+            route = LibraryRoute.Root
+            onOpenSearch("")
+        }
+    }
     BackHandler(enabled = route != LibraryRoute.Root) {
-        route = LibraryRoute.Root
+        val r = route
+        if (r is LibraryRoute.OnlineShelfDetail) leaveOnlineShelf(r) else route = LibraryRoute.Root
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -324,6 +350,33 @@ fun LibraryScreen(
                 } else {
                     route = LibraryRoute.PlaylistsCatalog
                 }
+            }
+
+            is LibraryRoute.OnlineShelfDetail -> {
+                val sh = r.shelf
+                val asList = remember(sh) {
+                    com.trackferry.nativeapp.model.NeteasePlaylist(
+                        id = sh.id,
+                        name = sh.name,
+                        trackCount = 0,
+                        coverUrl = sh.coverUrl,
+                        artwork = sh.artwork,
+                    )
+                }
+                NeteasePlaylistDetailScreen(
+                    playlist = asList,
+                    currentTrackId = currentTrackId,
+                    activeOutput = activeOutput,
+                    onOpenOutputSheet = onOpenOutputSheet,
+                    onBack = { leaveOnlineShelf(r) },
+                    onPlayTracks = { list, idx -> onPlayQueue(list, idx) },
+                    onSyncNow = { Result.success(Unit) },
+                    onUnfollow = {},
+                    onOpenSearch = { onOpenSearch("") },
+                    online = sh,
+                    onlineBackLabel = r.parent?.name ?: "搜索",
+                    onOpenOnlineShelf = { route = LibraryRoute.OnlineShelfDetail(it, parent = sh) },
+                )
             }
 
             LibraryRoute.Favorites -> {

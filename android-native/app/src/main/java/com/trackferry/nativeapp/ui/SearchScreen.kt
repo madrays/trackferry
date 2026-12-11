@@ -108,6 +108,7 @@ fun SearchScreen(
     onConsumeInitialQuery: () -> Unit = {},
     onOpenArtist: (Artist) -> Boolean = { false },
     onOpenAlbum: (Album) -> Boolean = { false },
+    onOpenOnlineShelf: (OnlineShelf) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -377,20 +378,6 @@ fun SearchScreen(
                         }
                     }.orEmpty().also { list ->
                         if (onlineArtistsTotal <= 0) onlineArtistsTotal = list.size
-                    }.ifEmpty {
-                        oTracks.groupBy { it.artist }.map { (name, songs) ->
-                            Artist(
-                                id = "on_art_$name",
-                                name = name,
-                                bio = "",
-                                trackCount = songs.size,
-                                albumCount = songs.map { it.album }.distinct().size,
-                                artwork = songs.first().artwork,
-                                coverUrl = songs.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
-                                sourceKey = songs.first().sourceKey,
-                                origin = songs.first().origin,
-                            )
-                        }.also { onlineArtistsTotal = it.size }
                     }
                     value = value.copy(second = oArtists)
 
@@ -434,22 +421,6 @@ fun SearchScreen(
                         }
                     }.orEmpty().also { list ->
                         if (onlineAlbumsTotal <= 0) onlineAlbumsTotal = list.size
-                    }.ifEmpty {
-                        oTracks.filter { it.album.isNotBlank() }.groupBy { it.album }.map { (name, songs) ->
-                            Album(
-                                id = "on_alb_$name",
-                                title = name,
-                                artist = songs.first().artist,
-                                artistId = songs.first().artistId,
-                                year = 0,
-                                trackIds = songs.map { it.id },
-                                artwork = songs.first().artwork,
-                                coverUrl = songs.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
-                                sourceKey = songs.first().sourceKey,
-                                origin = songs.first().origin,
-                                songCount = songs.size,
-                            )
-                        }.also { onlineAlbumsTotal = it.size }
                     }
                     value = value.copy(third = oAlbums)
                 }
@@ -1261,7 +1232,12 @@ fun SearchScreen(
                                     showDivider = idx < list.lastIndex || showAlbums || showSongs,
                                     onClick = {
                                         recordHistory(artist.name)
-                                        if (scopeTab != 0 || !onOpenArtist(artist)) {
+                                        if (scopeTab == 1 && artist.sourceKey.isNotBlank() && !artist.id.startsWith("on_art_")) {
+                                            // 在线歌手：同网页，打开它的热门歌曲页，不再拿名字重搜
+                                            onOpenOnlineShelf(
+                                                OnlineShelf("artist", artist.sourceKey, artist.id, artist.name, "", artist.coverUrl, artist.artwork),
+                                            )
+                                        } else if (scopeTab != 0 || !onOpenArtist(artist)) {
                                             query = artist.name
                                         }
                                     },
@@ -1328,7 +1304,12 @@ fun SearchScreen(
                                     showDivider = idx < list.lastIndex || showSongs,
                                     onClick = {
                                         recordHistory(album.title)
-                                        if (scopeTab != 0 || !onOpenAlbum(album)) {
+                                        if (scopeTab == 1 && album.sourceKey.isNotBlank() && !album.id.startsWith("on_alb_")) {
+                                            // 在线专辑：同网页，打开专辑曲目页，不再拿专辑名重搜
+                                            onOpenOnlineShelf(
+                                                OnlineShelf("album", album.sourceKey, album.id, album.title, album.artist, album.coverUrl, album.artwork),
+                                            )
+                                        } else if (scopeTab != 0 || !onOpenAlbum(album)) {
                                             query = album.title
                                         }
                                     },
