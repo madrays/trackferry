@@ -99,17 +99,7 @@ func (t *tvListener) announce(ctx context.Context, log *slog.Logger) {
 	}()
 	var previous []string
 	refresh := func() {
-		addrs, err := net.InterfaceAddrs()
-		if err != nil {
-			return
-		}
-		ips := []string{}
-		for _, a := range addrs {
-			ip, _, err := net.ParseCIDR(a.String())
-			if err == nil && ip.IsGlobalUnicast() && (addr.IP.IsUnspecified() || addr.IP.Equal(ip)) {
-				ips = append(ips, ip.String())
-			}
-		}
+		ifaces, ips := lanAddresses(systemInterfaces(), addr.IP)
 		slices.Sort(ips)
 		if current != nil && slices.Equal(previous, ips) {
 			return
@@ -123,9 +113,10 @@ func (t *tvListener) announce(ctx context.Context, log *slog.Logger) {
 		}
 		// 实例名保持每台服务器唯一；TXT 记录保留原有电视端字段，并补齐通用原生客户端所需的
 		// server_id、主端口 port 与 client_proto=1。
+		var err error
 		current, err = zeroconf.RegisterProxy("TrackFerry "+t.pairer.Pin[:6], "_trackferry._tcp", "local.", addr.Port,
 			"trackferry-"+t.pairer.Pin[:12]+".local.", ips,
-			mdnsTXTRecords(t.pairer.Pin, t.pairer.Name, version, t.serverID, t.mainPort), nil)
+			mdnsTXTRecords(t.pairer.Pin, t.pairer.Name, version, t.serverID, t.mainPort), ifaces)
 		if err != nil {
 			log.Debug("电视　局域网广播暂不可用", "原因", err)
 			return
@@ -143,6 +134,77 @@ func (t *tvListener) announce(ctx context.Context, log *slog.Logger) {
 			refresh()
 		}
 	}
+}
+
+// lanInterface 是一块网卡和它的地址，单独拿出来方便测试。
+type lanInterface struct {
+	iface net.Interface
+	ips   []net.IP
+}
+
+func systemInterfaces() []lanInterface {
+	list, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]lanInterface, 0, len(list))
+	for _, iface := range list {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		item := lanInterface{iface: iface}
+		for _, a := range addrs {
+			if ip, _, err := net.ParseCIDR(a.String()); err == nil {
+				item.ips = append(item.ips, ip)
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// virtualInterface 认出容器网桥、虚拟机和组网工具的网卡。主机网络模式下 docker0（172.17.0.1）
+// 之类的地址也会被枚举出来，广播出去后手机和电视会拿它去连，当然连不上。
+func virtualInterface(name string) bool {
+	for _, prefix := range []string{"docker", "br-", "veth", "virbr", "vnet", "cni", "flannel", "cali", "cilium",
+		"kube", "lxc", "lxd", "podman", "weave", "vmnet", "vboxnet", "tailscale", "zt", "wg", "tun", "tap", "utun"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// lanAddresses 挑出局域网广播用的网卡和地址：开着、支持组播、不是回环和虚拟网卡。
+// 全被筛掉时（网卡名不常见）退回到所有网卡，至少和以前一样能被发现。
+func lanAddresses(all []lanInterface, bind net.IP) ([]net.Interface, []string) {
+	pick := func(strict bool) ([]net.Interface, []string) {
+		var ifaces []net.Interface
+		var ips []string
+		for _, item := range all {
+			f := item.iface.Flags
+			if strict && (f&net.FlagUp == 0 || f&net.FlagLoopback != 0 || f&net.FlagMulticast == 0 || virtualInterface(item.iface.Name)) {
+				continue
+			}
+			used := false
+			for _, ip := range item.ips {
+				if ip.IsGlobalUnicast() && (bind.IsUnspecified() || bind.Equal(ip)) {
+					ips = append(ips, ip.String())
+					used = true
+				}
+			}
+			if used {
+				ifaces = append(ifaces, item.iface)
+			}
+		}
+		return ifaces, ips
+	}
+	if ifaces, ips := pick(true); len(ips) > 0 {
+		return ifaces, ips
+	}
+	_, ips := pick(false)
+	return nil, ips
 }
 
 // mdnsTXTRecords 生成 _trackferry._tcp 的 TXT 记录，兼容原有电视端字段并补齐通用客户端通道字段。

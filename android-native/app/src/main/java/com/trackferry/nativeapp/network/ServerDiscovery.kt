@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.net.Inet4Address
 import java.net.InetAddress
 
 /**
@@ -112,10 +111,8 @@ class ServerDiscovery(context: Context) {
     }
 
     companion object {
-        /** 优先 IPv4；带网卡后缀的 fe80 地址拼不进网址，不用。 */
-        fun pickHost(addresses: List<InetAddress>): String? =
-            addresses.firstOrNull { it is Inet4Address }?.hostAddress
-                ?: addresses.firstOrNull { !it.isLinkLocalAddress }?.hostAddress?.substringBefore('%')
+        /** 挑本机连得上的那个地址，见 [pickLanHost]。 */
+        fun pickHost(addresses: List<InetAddress>): String? = pickLanHost(addresses, localIpv4Networks())
 
         /**
          * 解析后端 `_trackferry._tcp` 广播的 mDNS TXT 记录：
@@ -150,4 +147,39 @@ class ServerDiscovery(context: Context) {
             )
         }
     }
+}
+
+/** 本机各网卡的 IPv4 网段：地址 + 前缀长度。 */
+internal fun localIpv4Networks(): List<Pair<ByteArray, Int>> = runCatching {
+    java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { it.interfaceAddresses }
+        .mapNotNull { a -> (a.address as? java.net.Inet4Address)?.let { it.address to a.networkPrefixLength.toInt() } }
+}.getOrDefault(emptyList())
+
+/**
+ * 一台服务器可能报出好几个地址（主机网络模式下还有 docker0 的 172.17.0.1 这类容器网桥），
+ * 挑一个本机连得上的：先找和本机同网段的 IPv4，再按 192.168 / 10 / 其他 IPv4 的顺序，
+ * 172.16–31 段（容器网桥常用）排在最后，最后才用不带网卡后缀的 IPv6。
+ */
+internal fun pickLanHost(addresses: List<java.net.InetAddress>, local: List<Pair<ByteArray, Int>>): String? {
+    val v4 = addresses.filterIsInstance<java.net.Inet4Address>().filterNot { it.isLoopbackAddress || it.isLinkLocalAddress }
+    fun sameNet(ip: ByteArray) = local.any { (net, prefix) ->
+        prefix in 1..32 && (0 until 32).take(prefix).all { bit ->
+            val i = bit / 8; val m = 0x80 ushr (bit % 8)
+            (ip[i].toInt() and m) == (net[i].toInt() and m)
+        }
+    }
+    fun rank(ip: ByteArray): Int {
+        val a = ip[0].toInt() and 0xFF; val b = ip[1].toInt() and 0xFF
+        return when {
+            sameNet(ip) -> 0
+            a == 192 && b == 168 -> 1
+            a == 10 -> 2
+            a == 172 && b in 16..31 -> 4
+            else -> 3
+        }
+    }
+    return v4.minByOrNull { rank(it.address) }?.hostAddress
+        ?: addresses.firstOrNull { !it.isLinkLocalAddress && !it.isLoopbackAddress }?.hostAddress?.substringBefore('%')
 }
