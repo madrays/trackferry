@@ -11,19 +11,19 @@
                 <Grid>
                     <TextBlock Text="设置" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="AdminReloginBtn" Content="管理员登录" Click="OnAdminLoginDialogClick" Visibility="Collapsed" CornerRadius="10" Padding="12,4" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" FontSize="12" />
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="AdminReloginBtn" Content="管理员登录" Click="OnAdminLoginDialogClick" Visibility="Collapsed" FontSize="12" />
                         <TextBlock x:Name="StatusFeedbackText" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
                     </StackPanel>
                 </Grid>
 
                 <Border BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="0,0,0,1">
                     <StackPanel Orientation="Horizontal" Spacing="20">
-                        <Button x:Name="NavLibraryBtn" Content="曲库" Tag="library" Click="OnJumpSectionClick" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="{ThemeResource TfStoneBrush}" CornerRadius="0" Padding="2,4,2,8" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
-                        <Button x:Name="NavPlayBtn" Content="播放" Tag="play" Click="OnJumpSectionClick" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent" CornerRadius="0" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
-                        <Button x:Name="NavXiaomiBtn" Content="小爱音箱" Tag="xiaomi" Click="OnJumpSectionClick" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent" CornerRadius="0" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
-                        <Button x:Name="NavFindBtn" Content="找歌" Tag="find" Click="OnJumpSectionClick" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent" CornerRadius="0" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
-                        <Button x:Name="NavDeviceBtn" Content="设备与安全" Tag="device" Click="OnJumpSectionClick" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent" CornerRadius="0" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
-                        <Button x:Name="NavAboutBtn" Content="关于" Tag="about" Click="OnJumpSectionClick" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent" CornerRadius="0" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NavLibraryBtn" Content="曲库" Tag="library" Click="OnJumpSectionClick" BorderBrush="{ThemeResource TfStoneBrush}" Padding="2,4,2,8" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NavPlayBtn" Content="播放" Tag="play" Click="OnJumpSectionClick" BorderBrush="Transparent" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NavXiaomiBtn" Content="小爱音箱" Tag="xiaomi" Click="OnJumpSectionClick" BorderBrush="Transparent" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NavFindBtn" Content="找歌" Tag="find" Click="OnJumpSectionClick" BorderBrush="Transparent" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NavDeviceBtn" Content="设备与安全" Tag="device" Click="OnJumpSectionClick" BorderBrush="Transparent" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NavAboutBtn" Content="关于" Tag="about" Click="OnJumpSectionClick" BorderBrush="Transparent" Padding="2,4,2,8" FontSize="13.5" Foreground="{ThemeResource TfInk3Brush}" />
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -94,7 +94,7 @@
                                 <ComboBoxItem Content="关" Tag="0" />
                             </ComboBox>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
-                                <Button Content="连接并保存" Click="OnSaveFeiniuClick" CornerRadius="10" Padding="14,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="连接并保存" Click="OnSaveFeiniuClick" />
                                 <Button Content="立即扫描" Click="OnTriggerLibrarySyncClick" CornerRadius="10" Padding="14,7" />
                             </StackPanel>
                         </Grid>
@@ -141,7 +141,7 @@
                             <TextBox x:Name="NavidromeUrlBox" Header="地址" PlaceholderText="http://192.168.1.10:4533" />
                             <TextBox x:Name="NavidromeUserBox" Grid.Column="1" Header="用户名" />
                             <PasswordBox x:Name="NavidromePassBox" Grid.Column="2" Header="密码" />
-                            <Button Grid.Column="3" Content="连接" Tag="navidrome" Click="OnConnectMediaLibClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="3" Content="连接" Tag="navidrome" Click="OnConnectMediaLibClick" VerticalAlignment="Bottom" />
                         </Grid>
                         <TextBlock Text="密码只用来算出一个令牌，不保存；改了密码，令牌就跟着失效。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -193,7 +193,7 @@
                             <TextBox x:Name="JellyfinUserBox" Grid.Column="1" Header="用户名" PlaceholderText="Jellyfin 用户名" />
                             <PasswordBox x:Name="JellyfinPassBox" Grid.Column="2" Header="密码" />
                             <PasswordBox x:Name="JellyfinApiKeyBox" Grid.Column="2" Header="API 密钥" PlaceholderText="控制台 → API 密钥" Visibility="Collapsed" />
-                            <Button Grid.Column="3" Content="连接" Tag="jellyfin" Click="OnConnectMediaLibClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="3" Content="连接" Tag="jellyfin" Click="OnConnectMediaLibClick" VerticalAlignment="Bottom" />
                         </Grid>
                         <TextBlock Text="密码只用来换 Jellyfin 发的访问令牌，不保存；在 Jellyfin 控制台的「设备」里能看到并随时撤销。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -245,7 +245,7 @@
                             <TextBox x:Name="EmbyUserBox" Grid.Column="1" Header="用户名" PlaceholderText="Emby 用户名" />
                             <PasswordBox x:Name="EmbyPassBox" Grid.Column="2" Header="密码" />
                             <PasswordBox x:Name="EmbyApiKeyBox" Grid.Column="2" Header="API 密钥" PlaceholderText="控制台 → API 密钥" Visibility="Collapsed" />
-                            <Button Grid.Column="3" Content="连接" Tag="emby" Click="OnConnectMediaLibClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="3" Content="连接" Tag="emby" Click="OnConnectMediaLibClick" VerticalAlignment="Bottom" />
                         </Grid>
                         <TextBlock Text="密码只用来换 Emby 发的访问令牌，不保存；在 Emby 控制台的「设备」里能看到并随时撤销。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -289,7 +289,7 @@
                                 <ComboBoxItem Content="关" Tag="0" />
                             </ComboBox>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
-                                <Button Content="立即扫描" Click="OnTriggerLibrarySyncClick" CornerRadius="10" Padding="14,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="立即扫描" Click="OnTriggerLibrarySyncClick" />
                                 <Button x:Name="ForgetFolderBtn" Content="清空文件夹记录" Click="OnForgetFolderClick" Visibility="Collapsed" CornerRadius="10" Padding="12,7" />
                             </StackPanel>
                         </Grid>
@@ -539,7 +539,7 @@
                         <TextBlock x:Name="XiaomiMetaText" Text="尚未关联小米账号" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                         <TextBlock Text="解除后会删除 NAS 上的小米登录凭据，不再读取口令。音箱设置会保留，下次关联后恢复。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button Content="扫码登录" Click="OnXiaomiQrLoginClick" CornerRadius="10" Padding="14,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="扫码登录" Click="OnXiaomiQrLoginClick" />
                             <Button Content="账号密码登录" Click="OnXiaomiPasswordLoginClick" CornerRadius="10" Padding="12,6" />
                             <Button Content="刷新音箱" Click="OnRefreshServerClick" CornerRadius="10" />
                             <Button x:Name="XiaomiUnlinkBtn" Content="解除关联" Click="OnUnlinkXiaomiClick" CornerRadius="10" Visibility="Collapsed" />
@@ -573,7 +573,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="PublicBaseUrlBox" PlaceholderText="http://192.168.1.10:18561" />
-                            <Button Grid.Column="1" Content="保存并试一下" Click="OnSavePublicUrlClick" CornerRadius="10" Padding="14,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="保存并试一下" Click="OnSavePublicUrlClick" />
                             <Button Grid.Column="2" Content="恢复安装地址" Click="OnClearPublicUrlClick" CornerRadius="10" Padding="12,6" />
                         </Grid>
                         <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
@@ -901,7 +901,7 @@
                             <PasswordBox x:Name="SubsonicPassBox" Grid.Column="3" Header="密码" PlaceholderText="编辑留空保持原密码" />
                             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
                                 <Button Content="探测测试" Click="OnTrySubsonicClick" CornerRadius="10" Padding="10,7" />
-                                <Button x:Name="SubsonicSubmitBtn" Content="连接并添加" Click="OnAddSubsonicClick" CornerRadius="10" Padding="14,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SubsonicSubmitBtn" Content="连接并添加" Click="OnAddSubsonicClick" />
                                 <Button x:Name="SubsonicCancelEditBtn" Content="取消" Click="OnCancelEditSubsonicClick" Visibility="Collapsed" CornerRadius="10" Padding="10,7" />
                             </StackPanel>
                         </Grid>
@@ -982,7 +982,7 @@
                         <TextBlock x:Name="AcquirePathPreviewText" Text="路径示例：/music/周杰伦/周杰伦 - 晴天.flac" FontFamily="Consolas" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" />
 
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button Content="保存转存设置" Click="OnSaveAcquireSettingsClick" CornerRadius="10" Padding="14,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存转存设置" Click="OnSaveAcquireSettingsClick" />
                             <Button Content="通知曲库服务器扫描" Click="OnNotifyAcquireScanClick" CornerRadius="10" />
                             <Button Content="刷新转存队列" Click="OnRefreshAcquireTasksClick" CornerRadius="10" />
                         </StackPanel>
@@ -1243,7 +1243,7 @@
                         <ToggleSwitch x:Name="HomeAssistantSwitch" Header="启用 Home Assistant 接口" OnContent="已开启" OffContent="已关闭" Toggled="OnHaEnabledToggled" />
                         <StackPanel x:Name="HaTokenPanel" Spacing="8" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal" Spacing="10">
-                                <Button x:Name="GenerateHaTokenBtn" Content="生成令牌" Click="OnGenerateHaTokenClick" CornerRadius="10" Padding="14,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="GenerateHaTokenBtn" Content="生成令牌" Click="OnGenerateHaTokenClick" />
                                 <TextBlock x:Name="HaTokenOutputText" VerticalAlignment="Center" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" IsTextSelectionEnabled="True" />
                             </StackPanel>
                             <TextBlock Text="令牌由服务端签发并只显示这一次，换新令牌会使旧令牌立即失效。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
@@ -1332,7 +1332,7 @@
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="HookSubmitBtn" Content="保存并添加推送" Click="OnAddWebhookClick" CornerRadius="10" Padding="14,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="HookSubmitBtn" Content="保存并添加推送" Click="OnAddWebhookClick" />
                             <Button x:Name="HookCancelEditBtn" Content="取消编辑" Click="OnCancelEditWebhookClick" Visibility="Collapsed" CornerRadius="10" Padding="12,6" />
                             <Button Content="编辑与预览模板" Click="OnPreviewHookTemplateClick" CornerRadius="10" Padding="12,6" />
                         </StackPanel>
@@ -1424,7 +1424,7 @@
                         </StackPanel>
                         <CheckBox x:Name="ExportCredentialsCheck" Content="同时包含账号与服务器凭据（换机迁移用，文件含敏感令牌请妥善保管）" IsChecked="False" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button Content="导出配置备份" Click="OnExportBackupClick" CornerRadius="10" Padding="14,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="导出配置备份" Click="OnExportBackupClick" />
                             <Button Content="从 JSON 导入恢复" Click="OnImportBackupClick" CornerRadius="10" Padding="14,6" />
                         </StackPanel>
                     </StackPanel>
@@ -1458,7 +1458,7 @@
                             <PasswordBox x:Name="NewPasswordBox" Grid.Column="1" Header="新密码（至少 8 位）" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button Content="保存" Click="OnChangePasswordClick" CornerRadius="10" Padding="16,6" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存" Click="OnChangePasswordClick" />
                             <Button Content="退出登录" Click="OnLogoutServerClick" CornerRadius="10" />
                         </StackPanel>
                     </StackPanel>
@@ -1493,7 +1493,7 @@
                         </Border>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <TextBlock x:Name="NativeUpdateCheckTime" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" Foreground="{ThemeResource TfInk3Brush}" />
-                            <Button Click="OnCheckUpdateClick" CornerRadius="10" Padding="11,6" Background="Transparent" BorderThickness="0" Foreground="{ThemeResource TfInk2Brush}">
+                            <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCheckUpdateClick" Padding="11,6" Foreground="{ThemeResource TfInk2Brush}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon Glyph="&#xE72C;" FontSize="12" />
                                     <TextBlock Text="检查更新" FontSize="12.5" />
@@ -1524,7 +1524,7 @@
                                         <Ellipse x:Name="NativeAppDot" Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource TfOkBrush}" />
                                         <TextBlock x:Name="NativeAppPhaseText" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <Button Grid.Column="1" x:Name="NativeAppUpdateButton" Content="更新" Click="OnNativeAppUpdateClick" Visibility="Collapsed" CornerRadius="16" Padding="16,6" FontWeight="SemiBold" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                    <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" x:Name="NativeAppUpdateButton" Content="更新" Click="OnNativeAppUpdateClick" Visibility="Collapsed" />
                                 </Grid>
                             </Grid>
                         </Border>
@@ -1548,20 +1548,20 @@
                                         <Ellipse x:Name="NativeServerDot" Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource TfOkBrush}" />
                                         <TextBlock x:Name="NativeServerPhaseText" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <Button Grid.Column="1" x:Name="InstallUpdateBtn" Content="更新服务端" Click="OnInstallUpdateClick" Visibility="Collapsed" CornerRadius="16" Padding="16,6" FontWeight="SemiBold" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                    <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" x:Name="InstallUpdateBtn" Content="更新服务端" Click="OnInstallUpdateClick" Visibility="Collapsed" />
                                 </Grid>
                             </Grid>
                         </Border>
                     </Grid>
 
                     <StackPanel Orientation="Horizontal" Spacing="4" Margin="-10,0,0,0">
-                        <Button x:Name="NativeUpdateNotesButton" Visibility="Collapsed" Click="OnNativeUpdateNotesClick" CornerRadius="10" Padding="10,6" Background="Transparent" BorderThickness="0" Foreground="{ThemeResource TfStoneBrush}">
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NativeUpdateNotesButton" Visibility="Collapsed" Click="OnNativeUpdateNotesClick" Padding="10,6" Foreground="{ThemeResource TfStoneBrush}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE7C3;" FontSize="12" />
                                 <TextBlock Text="看看新版本有什么" FontSize="12.5" FontWeight="SemiBold" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NativeUpdateLogsButton" Visibility="Collapsed" Click="OnNativeUpdateLogsClick" CornerRadius="10" Padding="10,6" Background="Transparent" BorderThickness="0" Foreground="{ThemeResource TfInk2Brush}">
+                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="NativeUpdateLogsButton" Visibility="Collapsed" Click="OnNativeUpdateLogsClick" Padding="10,6" Foreground="{ThemeResource TfInk2Brush}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE9D9;" FontSize="12" />
                                 <TextBlock Text="查看运行日志" FontSize="12.5" />

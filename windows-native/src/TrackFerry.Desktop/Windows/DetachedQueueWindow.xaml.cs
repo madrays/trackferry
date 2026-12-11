@@ -108,7 +108,7 @@ public sealed partial class DetachedQueueWindow : Window
             RenderQueueList();
         }
 
-        FooterPlayIcon.Glyph = store.IsPlaying ? "\uE769" : "\uE768";
+        FooterPlayIcon.IsPlaying = store.IsPlaying;
         FooterTimeText.Text = $"{TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds))} / {TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds))}";
         FooterCountText.Text = $"{store.QueueTotalCount} 首";
 

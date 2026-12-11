@@ -123,7 +123,7 @@
                             </StackPanel>
 
                             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
-                                <Button x:Name="HeroPlayButton" Click="OnHeroPlayToggleClick" CornerRadius="22" Height="44" Padding="20,0" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" Shadow="{StaticResource SharedShadow}" Translation="0,0,12">
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="HeroPlayButton" Click="OnHeroPlayToggleClick" Height="44" Shadow="{StaticResource SharedShadow}" Translation="0,0,12">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon x:Name="HeroPlayIcon" Glyph="&#xF5B0;" FontSize="14" />
                                         <TextBlock x:Name="HeroPlayText" Text="继续播放" FontSize="14" FontWeight="SemiBold" />

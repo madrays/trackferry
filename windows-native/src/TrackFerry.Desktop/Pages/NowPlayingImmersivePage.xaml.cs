@@ -202,7 +202,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             FavIcon.Glyph = track.IsFavorite ? "\uEB52" : "\uEB51";
         }
 
-        PlayPauseIcon.Glyph = store.IsPlaying ? "\uE769" : "\uE768";
+        PlayPauseIcon.IsPlaying = store.IsPlaying;
 
         var elapsed = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
         var duration = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));

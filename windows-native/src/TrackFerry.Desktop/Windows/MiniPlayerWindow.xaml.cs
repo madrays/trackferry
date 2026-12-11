@@ -138,7 +138,7 @@ public sealed partial class MiniPlayerWindow : Window
             MiniFavIcon.Glyph = track.IsFavorite ? "\uEB52" : "\uEB51";
         }
 
-        PlayPauseIcon.Glyph = store.IsPlaying ? "\uE769" : "\uE768";
+        PlayPauseIcon.IsPlaying = store.IsPlaying;
 
         var doc = store.CurrentLyrics;
         if (doc is not null && store.ActiveLyricLineIndex >= 0 && store.ActiveLyricLineIndex < doc.Lines.Count)

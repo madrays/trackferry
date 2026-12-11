@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.OnlineShelfPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     xmlns:pages="using:TrackFerry.Desktop.Pages"
     Background="Transparent">
 
@@ -26,7 +27,7 @@
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button Click="OnBackClick" Background="Transparent" BorderThickness="0" Padding="4,2" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <FontIcon Glyph="&#xE72B;" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" />
                             <TextBlock Text="返回" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
@@ -49,22 +50,22 @@
                 <TextBlock x:Name="WhenText" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
 
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
-                    <Button x:Name="PlayAllBtn" Click="OnPlayAllClick" CornerRadius="16" Padding="20,8" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" Visibility="Collapsed">
+                    <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="PlayAllBtn" Click="OnPlayAllClick" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE768;" FontSize="12" />
+                            <controls:PlayGlyph Size="9.8" />
                             <TextBlock x:Name="PlayAllLabel" FontSize="13" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="PushBtn" Click="OnPushClick" CornerRadius="16" Padding="15,8" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Visibility="Collapsed">
+                    <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushBtn" Click="OnPushClick" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE7F5;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
                             <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="OnlyLibraryBtn" Click="OnOnlyLibraryClick" CornerRadius="16" Padding="15,8" Background="Transparent" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Visibility="Collapsed">
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="OnlyLibraryBtn" Click="OnOnlyLibraryClick" Padding="15,8" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
                         <TextBlock x:Name="OnlyLibraryLabel" Text="只看曲库有的" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </Button>
-                    <Button x:Name="ExportMissingBtn" Click="OnExportMissingClick" CornerRadius="16" Padding="15,8" Background="Transparent" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Visibility="Collapsed">
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ExportMissingBtn" Click="OnExportMissingClick" Padding="15,8" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
                         <TextBlock Text="导出曲库没有的" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </Button>
                 </StackPanel>

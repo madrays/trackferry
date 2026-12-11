@@ -23,15 +23,10 @@
                     PlaceholderText="输入曲名、歌手、专辑或拼音首字母（如 ydcs / ldz / 星海）..."
                     CornerRadius="12"
                     KeyDown="OnSearchKeyDown" />
-                <Button
+                <Button Style="{StaticResource TfPrimaryButtonStyle}"
                     Grid.Column="1"
                     Content="搜索"
-                    Click="OnSearchClick"
-                    CornerRadius="12"
-                    Padding="20,7"
-                    Background="{ThemeResource TfStoneBrush}"
-                    Foreground="{ThemeResource TfBgBrush}"
-                    BorderThickness="0" />
+                    Click="OnSearchClick" />
             </Grid>
         </StackPanel>
 

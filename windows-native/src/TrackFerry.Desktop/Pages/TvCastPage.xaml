@@ -15,7 +15,7 @@
                 <TextBlock Text="电视和投放" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
                 <TextBlock x:Name="TvFeedbackText" Text="配对并遥控 Android TV 客户端，或管理局域网 DLNA / Chromecast 投放设备" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
-            <Button Content="重新扫描" Click="OnRescanClick" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="14" Padding="14,7" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" />
+            <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="重新扫描" Click="OnRescanClick" HorizontalAlignment="Right" VerticalAlignment="Center" />
         </Grid>
 
         <ScrollViewer Grid.Row="1">
@@ -32,7 +32,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="PairCodeBox" PlaceholderText="电视端 6 位配对码" />
                             <TextBox x:Name="TvAliasBox" Grid.Column="1" PlaceholderText="设备备注名称，例如：客厅 Sony OLED" />
-                            <Button Grid.Column="2" Content="确认配对" Click="OnPairTvClick" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" CornerRadius="12" Padding="16,8" />
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="2" Content="确认配对" Click="OnPairTvClick" />
                         </Grid>
                     </StackPanel>
                 </Border>

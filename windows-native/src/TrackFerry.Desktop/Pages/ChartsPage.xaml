@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.ChartsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TrackFerry.Desktop.Controls"
     Background="Transparent">
 
     <!-- 顶部切换和左侧焦点栏固定，只滚右边的榜单（同网页 bd-side 的 sticky） -->
@@ -56,13 +57,13 @@
                             <TextBlock x:Name="FocusTitleText" Text="" FontSize="17" FontWeight="Bold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
                             <TextBlock x:Name="FocusArtistText" Text="" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
-                        <Button
+                        <Button Style="{StaticResource TfPlayButtonStyle}"
                             Grid.Column="1"
                             Click="OnPlayFocusedTrackClick"
                             Width="40"
                             Height="40"
                             ToolTipService.ToolTip="从这首歌开始放">
-                            <FontIcon Glyph="&#xE768;" FontSize="15" />
+                            <controls:PlayGlyph Size="12.3" />
                         </Button>
                     </Grid>
 
@@ -100,16 +101,16 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}"
                             x:Name="PlayAllChartBtn"
                             Click="OnPlayAllChartClick"
                             HorizontalAlignment="Stretch">
                             <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE768;" FontSize="12" />
+                                <controls:PlayGlyph Size="9.8" />
                                 <TextBlock x:Name="PlayAllChartLabel" Text="播放全榜" FontSize="13" />
                             </StackPanel>
                         </Button>
-                        <Button
+                        <Button Style="{StaticResource TfSecondaryButtonStyle}"
                             Grid.Column="1"
                             x:Name="SaveAsPlaylistBtn"
                             Content="存成歌单"

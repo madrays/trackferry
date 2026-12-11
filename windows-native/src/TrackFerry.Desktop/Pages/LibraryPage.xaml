@@ -27,20 +27,20 @@
                     Width="220"
                     PlaceholderText="筛选曲名 / 歌手 / 拼音首字母..."
                     TextChanged="OnFilterTextChanged" />
-                <Button Content="播放全部" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" CornerRadius="12" Padding="14,7" Click="OnPlayAllClick" />
+                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="播放全部" Click="OnPlayAllClick" />
             </StackPanel>
         </Grid>
 
         <!-- 高级编辑级无框底线 Tab 栏（告别廉价药丸） -->
         <Border Grid.Row="1" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" Spacing="22">
-                <Button x:Name="TabWallBtn" Content="曲库" Tag="wall" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
-                <Button x:Name="TabAllBtn" Content="全部歌曲" Tag="tracks" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
-                <Button x:Name="TabAlbumsBtn" Content="专辑" Tag="albums" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
-                <Button x:Name="TabArtistsBtn" Content="歌手" Tag="artists" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
-                <Button x:Name="TabPlaylistsBtn" Content="歌单" Tag="playlists" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
-                <Button x:Name="TabFavoritesBtn" Content="我的收藏" Tag="favorites" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
-                <Button x:Name="TabMissingBtn" Content="缺歌清单" Tag="missing" Click="OnSubTabClick" Background="Transparent" Padding="2,6,2,8" FontSize="14" CornerRadius="0" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabWallBtn" Content="曲库" Tag="wall" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabAllBtn" Content="全部歌曲" Tag="tracks" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabAlbumsBtn" Content="专辑" Tag="albums" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabArtistsBtn" Content="歌手" Tag="artists" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabPlaylistsBtn" Content="歌单" Tag="playlists" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabFavoritesBtn" Content="我的收藏" Tag="favorites" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabMissingBtn" Content="缺歌清单" Tag="missing" Click="OnSubTabClick" Padding="2,6,2,8" FontSize="14" />
             </StackPanel>
         </Border>
 
@@ -53,7 +53,7 @@
 
                     <!-- 1:1 Web .redraw：换一批（同时刷新倾斜墙面与随手翻到的随机曲目） -->
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
-                        <Button Click="OnWallRedrawClick" CornerRadius="14" Padding="16,6" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                        <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnWallRedrawClick">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
                                 <TextBlock Text="换一批" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
@@ -66,9 +66,9 @@
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock Text="随手翻到的" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                                <Button Content="换一换" Click="OnWallRedrawPicksClick" CornerRadius="11" Padding="11,4" FontSize="12" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" />
+                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="换一换" Click="OnWallRedrawPicksClick" FontSize="12" />
                             </StackPanel>
-                            <Button Content="播放这几首" Click="OnWallPlayRandomPicksClick" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" FontSize="12.5" Foreground="{ThemeResource TfStoneBrush}" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" Content="播放这几首" Click="OnWallPlayRandomPicksClick" HorizontalAlignment="Right" FontSize="12.5" Foreground="{ThemeResource TfStoneBrush}" />
                         </Grid>
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -86,9 +86,9 @@
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock Text="收藏的" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock x:Name="WallFavCountText" Text="0" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
-                                <Button Content="播放收藏" Click="OnWallPlayFavsClick" CornerRadius="11" Padding="12,4" FontSize="12" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" />
+                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="播放收藏" Click="OnWallPlayFavsClick" FontSize="12" />
                             </StackPanel>
-                            <Button Content="看全部" Tag="favorites" Click="OnWallJumpTabClick" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" Content="看全部" Tag="favorites" Click="OnWallJumpTabClick" HorizontalAlignment="Right" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Grid>
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -106,9 +106,9 @@
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <TextBlock Text="歌单" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock x:Name="WallPlaylistCountText" Text="0" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
-                                <Button Content="新建歌单" Click="OnWallCreatePlaylistClick" CornerRadius="11" Padding="11,4" FontSize="12" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" />
+                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="新建歌单" Click="OnWallCreatePlaylistClick" FontSize="12" />
                             </StackPanel>
-                            <Button Content="看全部" Tag="playlists" Click="OnWallJumpTabClick" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" Content="看全部" Tag="playlists" Click="OnWallJumpTabClick" HorizontalAlignment="Right" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Grid>
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="WallPlaylistsRail" Orientation="Horizontal" Spacing="16" />
@@ -119,7 +119,7 @@
                     <StackPanel Spacing="12">
                         <Grid>
                             <TextBlock Text="歌手" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                            <Button Content="看全部" Tag="artists" Click="OnWallJumpTabClick" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" Content="看全部" Tag="artists" Click="OnWallJumpTabClick" HorizontalAlignment="Right" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Grid>
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="WallArtistsRail" Orientation="Horizontal" Spacing="18" />

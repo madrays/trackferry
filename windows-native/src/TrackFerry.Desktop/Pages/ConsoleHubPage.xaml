@@ -18,7 +18,7 @@
                     <TextBlock Text="设备与播放" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" Margin="2,0,0,8" />
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="speakers" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="speakers" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -41,7 +41,7 @@
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="tv" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="tv" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -66,7 +66,7 @@
                     <TextBlock Text="语音与路由" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" Margin="2,0,0,8" />
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="say" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="say" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -85,7 +85,7 @@
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="flow" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="flow" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -110,7 +110,7 @@
                     <TextBlock Text="系统与服务端" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" Margin="2,0,0,8" />
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="settings" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="settings" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -129,7 +129,7 @@
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="partners" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="partners" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -148,7 +148,7 @@
                     </Button>
                     <Border Height="1" Background="{ThemeResource TfLineBrush}" />
 
-                    <Button Tag="connection" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,15" CornerRadius="8">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Tag="connection" Click="OnMoreItemClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,15">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -179,7 +179,7 @@
 
             <Grid Padding="28,10,28,8">
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Click="OnBackToMoreClick" Background="Transparent" BorderThickness="0" Padding="8,6" CornerRadius="10">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackToMoreClick" Padding="8,6">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="更多" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />

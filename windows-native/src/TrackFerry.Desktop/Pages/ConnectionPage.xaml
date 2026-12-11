@@ -45,7 +45,7 @@
                         <HyperlinkButton x:Name="ShowWanBtn" Content="在外面也要用？填公网地址" Click="OnShowWanClick" Padding="0" FontSize="12.5" />
                         <TextBox x:Name="WanUrlBox" Visibility="Collapsed" Header="公网地址（可选）" PlaceholderText="例如 https://music.example.com" CornerRadius="10" />
 
-                        <Button x:Name="LoginBtn" Click="OnConnectServerClick" HorizontalAlignment="Stretch" CornerRadius="14" Padding="20,10" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0">
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="LoginBtn" Click="OnConnectServerClick" HorizontalAlignment="Stretch">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ProgressRing x:Name="LoginRing" IsActive="False" Visibility="Collapsed" Width="14" Height="14" Foreground="{ThemeResource TfBgBrush}" />
                                 <TextBlock x:Name="LoginBtnText" Text="登录" FontWeight="SemiBold" />
@@ -61,7 +61,7 @@
                                 <TextBox x:Name="SetupCodeBox" Header="启动码" PlaceholderText="例如 ABCD-2345" CornerRadius="10" />
                                 <PasswordBox x:Name="SetupPasswordBox" Header="管理密码（至少 8 位）" CornerRadius="10" />
                                 <PasswordBox x:Name="SetupConfirmPasswordBox" Header="再输一次" CornerRadius="10" />
-                                <Button Content="设置密码并登录" Click="OnSetupPasswordClick" HorizontalAlignment="Stretch" CornerRadius="12" Padding="18,8" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="设置密码并登录" Click="OnSetupPasswordClick" HorizontalAlignment="Stretch" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

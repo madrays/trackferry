@@ -19,17 +19,17 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
-                <Button x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" Background="Transparent" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" CornerRadius="10" Padding="14,6" FontSize="12.5" />
-                <Button Content="刷新" Click="OnRefreshClick" Background="Transparent" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" CornerRadius="10" Padding="12,6" FontSize="12.5" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" BorderBrush="{ThemeResource TfLineBrush}" Padding="14,6" FontSize="12.5" />
+                <Button Style="{StaticResource TfIconButtonStyle}" Content="刷新" Click="OnRefreshClick" BorderBrush="{ThemeResource TfLineBrush}" Padding="12,6" FontSize="12.5" />
             </StackPanel>
         </Grid>
 
         <!-- 2. 无框纯排版 + 2px 底线主导航 Tab -->
         <Border Grid.Row="1" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" Spacing="24">
-                <Button x:Name="TabSpeakersBtn" Content="设备" Click="OnTabSpeakersClick" Background="Transparent" Padding="2,6,2,10" FontSize="14.5" CornerRadius="0" />
-                <Button x:Name="TabAlarmsBtn" Content="音乐闹钟" Click="OnTabAlarmsClick" Background="Transparent" Padding="2,6,2,10" FontSize="14.5" CornerRadius="0" />
-                <Button x:Name="TabAiBtn" Content="AI 问答" Click="OnTabAiClick" Background="Transparent" Padding="2,6,2,10" FontSize="14.5" CornerRadius="0" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabSpeakersBtn" Content="设备" Click="OnTabSpeakersClick" Padding="2,6,2,10" FontSize="14.5" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabAlarmsBtn" Content="音乐闹钟" Click="OnTabAlarmsClick" Padding="2,6,2,10" FontSize="14.5" />
+                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="TabAiBtn" Content="AI 问答" Click="OnTabAiClick" Padding="2,6,2,10" FontSize="14.5" />
             </StackPanel>
         </Border>
 
@@ -56,7 +56,7 @@
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                                 <Button Content="刷新节假日日历" Click="OnRefreshCalendarClick" CornerRadius="10" Padding="12,7" FontSize="12.5" />
                                 <Button x:Name="CancelEditAlarmBtn" Content="取消编辑" Click="OnCancelEditAlarmClick" CornerRadius="10" Padding="12,7" FontSize="12.5" Visibility="Collapsed" />
-                                <Button x:Name="SaveAlarmBtn" Content="创建闹钟" Click="OnCreateAlarmClick" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" CornerRadius="10" Padding="18,7" FontSize="13" FontWeight="SemiBold" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SaveAlarmBtn" Content="创建闹钟" Click="OnCreateAlarmClick" FontSize="13" />
                             </StackPanel>
                         </Grid>
 
@@ -149,17 +149,17 @@
                 <Border CornerRadius="16" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="14,12">
                     <StackPanel Spacing="10">
                         <ToggleSwitch x:Name="AiEnabledToggle" Header="AI 问答总开关" OnContent="已启用" OffContent="已关闭" />
-                        <Button Content="保存 AI 配置" Click="OnSaveAiConfigClick" HorizontalAlignment="Stretch" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" CornerRadius="10" Padding="10,7" FontSize="12.5" FontWeight="SemiBold" />
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存 AI 配置" Click="OnSaveAiConfigClick" HorizontalAlignment="Stretch" FontSize="12.5" />
                     </StackPanel>
                 </Border>
 
                 <StackPanel Spacing="2">
-                    <Button x:Name="AiSecModelBtn" Content="回答模型" Tag="model" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" Padding="12,8" CornerRadius="8" />
-                    <Button x:Name="AiSecPromptBtn" Content="说话方式" Tag="prompt" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" Padding="12,8" CornerRadius="8" />
-                    <Button x:Name="AiSecVoiceBtn" Content="播报声音" Tag="voice" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" Padding="12,8" CornerRadius="8" />
-                    <Button x:Name="AiSecMusicBtn" Content="找歌与点歌" Tag="music" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" Padding="12,8" CornerRadius="8" />
-                    <Button x:Name="AiSecDevicesBtn" Content="启用音箱" Tag="devices" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" Padding="12,8" CornerRadius="8" />
-                    <Button x:Name="AiSecHistoryBtn" Content="运行记录" Tag="history" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" Padding="12,8" CornerRadius="8" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecModelBtn" Content="回答模型" Tag="model" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecPromptBtn" Content="说话方式" Tag="prompt" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecVoiceBtn" Content="播报声音" Tag="voice" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecMusicBtn" Content="找歌与点歌" Tag="music" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecDevicesBtn" Content="启用音箱" Tag="devices" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
+                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AiSecHistoryBtn" Content="运行记录" Tag="history" Click="OnAiSectionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" />
                 </StackPanel>
             </StackPanel>
 

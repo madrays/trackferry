@@ -96,31 +96,22 @@
                         VerticalAlignment="Center" />
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             x:Name="PinBtn"
                             Click="OnPinToggleClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="5,4"
-                            CornerRadius="6"
                             ToolTipService.ToolTip="窗口置顶：开（点击切换）">
                             <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" />
                         </Button>
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnRestoreMainClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="5,4"
-                            CornerRadius="6"
                             ToolTipService.ToolTip="返回主窗口">
                             <FontIcon Glyph="&#xE740;" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                         </Button>
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnCloseMiniClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="5,4"
-                            CornerRadius="6"
                             ToolTipService.ToolTip="关闭迷你窗">
                             <FontIcon Glyph="&#xE8BB;" FontSize="10.5" Foreground="{ThemeResource TfInk3Brush}" />
                         </Button>
@@ -145,57 +136,40 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnPrevClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="6,5"
-                            CornerRadius="7"
                             ToolTipService.ToolTip="上一首">
                             <FontIcon Glyph="&#xE892;" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
 
-                        <Button
+                        <Button Style="{StaticResource TfPlayButtonStyle}"
                             x:Name="PlayPauseBtn"
                             Click="OnPlayPauseClick"
                             Width="30"
                             Height="30"
-                            Padding="0"
-                            CornerRadius="15"
-                            Background="{ThemeResource TfStoneBrush}"
-                            Foreground="{ThemeResource TfBgBrush}"
-                            BorderThickness="0"
                             ToolTipService.ToolTip="播放 / 暂停">
-                            <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE769;" FontSize="12.5" />
+                            <controls:PlayGlyph x:Name="PlayPauseIcon" Size="10.2" IsPlaying="True" />
                         </Button>
 
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnNextClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="6,5"
-                            CornerRadius="7"
                             ToolTipService.ToolTip="下一首">
                             <FontIcon Glyph="&#xE893;" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
 
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             Click="OnFavClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="6,5"
-                            CornerRadius="7"
                             ToolTipService.ToolTip="收藏当前歌曲">
                             <FontIcon x:Name="MiniFavIcon" Glyph="&#xEB51;" FontSize="12.5" Foreground="{ThemeResource TfHeartBrush}" />
                         </Button>
 
-                        <Button
+                        <Button Style="{StaticResource TfIconButtonStyle}"
                             x:Name="LyricsBtn"
                             Click="OnToggleLyricsClick"
-                            Background="Transparent"
-                            BorderThickness="0"
                             Padding="6,4"
-                            CornerRadius="7"
                             ToolTipService.ToolTip="桌面歌词（锁定状态点击即可快捷解锁）">
                             <TextBlock x:Name="LyricsBtnText" Text="词" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>

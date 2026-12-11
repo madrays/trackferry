@@ -350,6 +350,32 @@ public sealed class ThemeManager
         SetBrush(res, "TfElevatedBrush", elevatedColor);
         SetBrush(res, "TfSheetSolidBrush", p.SheetSolid);
         SetBrush(res, "TfGlassFillBrush", p.GlassFill);
+        ApplyControlBrushes(res, p);
+    }
+
+    // 系统控件（按钮、滑块、开关、强调色）跟着配色走：墨色做底和轨道，石黄做强调
+    private static void ApplyControlBrushes(ResourceDictionary res, TrackFerryPalette p)
+    {
+        static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
+        var onStone = p.IsDark ? p.Bg : Color.FromArgb(255, 255, 255, 255);
+        SetBrush(res, "TfFillBrush", A(p.Ink, p.IsDark ? (byte)0x14 : (byte)0x0F));
+        SetBrush(res, "TfHoverBrush", A(p.Ink, p.IsDark ? (byte)0x17 : (byte)0x10));
+        SetBrush(res, "TfOnStoneBrush", onStone);
+        foreach (var k in new[] { "AccentFillColorDefaultBrush", "AccentTextFillColorPrimaryBrush", "ToggleSwitchFillOn" }) SetBrush(res, k, p.Stone);
+        SetBrush(res, "AccentFillColorSecondaryBrush", A(p.Stone, 0xE6));
+        SetBrush(res, "AccentFillColorTertiaryBrush", A(p.Stone, 0xCC));
+        foreach (var k in new[] { "AccentTextFillColorSecondaryBrush", "AccentTextFillColorTertiaryBrush", "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed" }) SetBrush(res, k, p.StoneHi);
+        foreach (var k in new[] { "TextOnAccentFillColorPrimaryBrush", "ToggleSwitchKnobFillOn", "ToggleSwitchKnobFillOnPointerOver", "ToggleSwitchKnobFillOnPressed" }) SetBrush(res, k, onStone);
+        SetBrush(res, "TextOnAccentFillColorSecondaryBrush", A(onStone, 0xB3));
+        SetBrush(res, "SliderTrackFill", A(p.Ink, 0x29));
+        SetBrush(res, "SliderTrackFillPointerOver", A(p.Ink, 0x33));
+        SetBrush(res, "SliderTrackFillPressed", A(p.Ink, 0x33));
+        foreach (var k in new[] { "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed", "SliderOuterThumbBackground", "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed", "ToggleSwitchKnobFillOffPointerOver" }) SetBrush(res, k, p.Ink);
+        SetBrush(res, "ToggleSwitchFillOff", A(p.Ink, 0x14));
+        SetBrush(res, "ToggleSwitchFillOffPointerOver", A(p.Ink, 0x1F));
+        SetBrush(res, "ToggleSwitchStrokeOff", A(p.Ink, 0x59));
+        SetBrush(res, "ToggleSwitchStrokeOffPointerOver", A(p.Ink, 0x80));
+        SetBrush(res, "ToggleSwitchKnobFillOff", p.Ink2);
     }
 
     private static void SetBrush(ResourceDictionary res, string key, Color color)

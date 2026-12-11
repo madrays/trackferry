@@ -55,7 +55,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="TryRouteInput" PlaceholderText="试一句，看它怎么走（例如：播放陈奕迅的富士山下）" KeyDown="OnTryKeyDown" CornerRadius="12" />
-                    <Button x:Name="TryRouteBtn" Grid.Column="1" Content="试走一遍" Click="OnTryRouteClick" CornerRadius="12" Padding="18,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                    <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="TryRouteBtn" Grid.Column="1" Content="试走一遍" Click="OnTryRouteClick" />
                 </Grid>
             </Border>
 

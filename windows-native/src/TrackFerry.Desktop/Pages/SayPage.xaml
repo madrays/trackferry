@@ -28,7 +28,7 @@
 
                         <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <TextBlock Text="不会出声" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
-                            <Button x:Name="TestWayBtn" Click="OnTestWayClick" CornerRadius="16" Padding="16,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0">
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="TestWayBtn" Click="OnTestWayClick">
                                 <TextBlock Text="看看会放什么" FontSize="12.5" FontWeight="SemiBold" />
                             </Button>
                         </StackPanel>
@@ -48,7 +48,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="小爱同学，" FontSize="14.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
                         <TextBox x:Name="ExplainInputBox" Grid.Column="1" PlaceholderText="例如：播放林渡舟的夜渡潮声、换一首、今天天气怎么样" KeyDown="OnExplainKeyDown" CornerRadius="12" />
-                        <Button Grid.Column="2" Content="解析" Click="OnExplainClick" CornerRadius="12" Padding="18,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" />
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="2" Content="解析" Click="OnExplainClick" />
                     </Grid>
 
                     <!-- 6 组快捷例句 -->

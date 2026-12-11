@@ -465,7 +465,7 @@ public sealed partial class MainWindow : Window
             BarFavIcon.Glyph = track.IsFavorite ? "\uEB52" : "\uEB51";
         }
 
-        BarPlayPauseIcon.Glyph = store.IsPlaying ? "\uE769" : "\uE768";
+        BarPlayPauseIcon.IsPlaying = store.IsPlaying;
         var cur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DisplayedPositionSeconds));
         var dur = TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds));
         BarTimeText.Text = $"{cur} / {dur}";
@@ -918,7 +918,7 @@ public sealed partial class MainWindow : Window
                     Padding = new Thickness(8, 6, 8, 6),
                     CornerRadius = new CornerRadius(9),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Content = new FontIcon { Glyph = isPlayingNow ? "\uE769" : "\uE768", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink) }
+                    Content = new Controls.PlayGlyph { IsPlaying = isPlayingNow, Size = 10, Foreground = new SolidColorBrush(palette.Ink) }
                 };
                 ctrlBtn.Click += async (_, _) =>
                 {

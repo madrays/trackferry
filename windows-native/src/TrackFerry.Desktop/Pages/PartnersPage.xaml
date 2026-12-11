@@ -9,14 +9,14 @@
             <StackPanel Spacing="32" Padding="32,10,32,120" HorizontalAlignment="Stretch">
                 <!-- 顶部导航：返回更多 / 凭单号修改我的名片 -->
                 <Grid>
-                    <Button Click="OnBackClick" Background="Transparent" BorderThickness="0" Padding="8,5" CornerRadius="10" HorizontalAlignment="Left">
+                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnBackClick" Padding="8,5" HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE72B;" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="更多 / 同路人" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                     </Button>
 
-                    <Button Click="OnOpenClaimClick" HorizontalAlignment="Right" CornerRadius="11" Padding="13,6" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                    <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenClaimClick" HorizontalAlignment="Right">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE70F;" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" />
                             <TextBlock Text="凭单号修改我的名片" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
@@ -100,8 +100,8 @@
 
                         <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <TextBox x:Name="SearchPartnerBox" Width="196" PlaceholderText="找找自己" TextChanged="OnSearchPartnerChanged" />
-                            <Button x:Name="SortAmountBtn" Content="按金额" Click="OnSortAmountClick" Background="Transparent" Padding="8,4" FontSize="12.5" />
-                            <Button x:Name="SortBoardedBtn" Content="按上船时间" Click="OnSortBoardedClick" Background="Transparent" Padding="8,4" FontSize="12.5" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" x:Name="SortAmountBtn" Content="按金额" Click="OnSortAmountClick" Padding="8,4" FontSize="12.5" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" x:Name="SortBoardedBtn" Content="按上船时间" Click="OnSortBoardedClick" Padding="8,4" FontSize="12.5" />
                         </StackPanel>
                     </Grid>
 
@@ -117,9 +117,9 @@
                     <!-- 同路人光荣墙分页条（超过单页 24 位自动出现） -->
                     <Grid x:Name="WallPagerBar" Visibility="Collapsed" Margin="0,6,0,0">
                         <StackPanel Orientation="Horizontal" Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Button x:Name="WallPrevPageBtn" Content="上一页" Click="OnWallPrevPageClick" Background="Transparent" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" CornerRadius="10" Padding="14,6" FontSize="12.5" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" x:Name="WallPrevPageBtn" Content="上一页" Click="OnWallPrevPageClick" BorderBrush="{ThemeResource TfLineBrush}" Padding="14,6" FontSize="12.5" />
                             <TextBlock x:Name="WallPageStatusText" Text="第 1 / 1 页" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
-                            <Button x:Name="WallNextPageBtn" Content="下一页" Click="OnWallNextPageClick" Background="Transparent" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" CornerRadius="10" Padding="14,6" FontSize="12.5" />
+                            <Button Style="{StaticResource TfIconButtonStyle}" x:Name="WallNextPageBtn" Content="下一页" Click="OnWallNextPageClick" BorderBrush="{ThemeResource TfLineBrush}" Padding="14,6" FontSize="12.5" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
@@ -132,7 +132,7 @@
                                 <TextBlock Text="下一个名字，可以是你。" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="扫码赞赏 · 留一句话 · 登船领取专属登船证" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" />
                             </StackPanel>
-                            <Button x:Name="JoinToggleBtn" Click="OnToggleJoinClick" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="12" Padding="18,8" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0">
+                            <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="JoinToggleBtn" Click="OnToggleJoinClick" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon Glyph="&#xEB52;" FontSize="12.5" />
                                     <TextBlock x:Name="JoinToggleText" Text="上船" FontSize="13" FontWeight="SemiBold" />

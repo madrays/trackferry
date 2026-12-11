@@ -91,7 +91,7 @@
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,6,0,0">
                         <Button Content="取消" Click="OnCancelNewListClick" CornerRadius="11" Padding="16,7" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" FontSize="12.5" />
-                        <Button x:Name="CreateListSubmitBtn" Content="创建歌单" Click="OnConfirmCreateListClick" CornerRadius="11" Padding="18,7" Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfBgBrush}" BorderThickness="0" FontSize="12.5" FontWeight="SemiBold" />
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="CreateListSubmitBtn" Content="创建歌单" Click="OnConfirmCreateListClick" FontSize="12.5" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
