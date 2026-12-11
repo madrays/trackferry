@@ -373,3 +373,46 @@ public sealed record FaultInjectionConfig(
     bool SimulateWeakNetworkDowngrade = false,
     bool PreferOfflineCacheHit = false
 );
+
+/// <summary>
+/// 在线专辑或在线歌手（搜索、歌手页里的），同网页 OnlineShelf；ListId 形如 album:来源:平台 id，按歌单接口取曲目。
+/// </summary>
+public sealed record OnlineShelfItem(
+    string Kind,
+    string Source,
+    string Origin,
+    string Id,
+    string Name,
+    string Artist,
+    string? CoverUri,
+    int Songs,
+    int Albums,
+    long ReleasedMs,
+    string SourceName)
+{
+    public string ListId => $"{Kind}:{Source}:{Id}";
+    public int Year => ReleasedMs > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ReleasedMs).ToLocalTime().Year : 0;
+}
+
+/// <summary>一页在线专辑或歌手，以及后面还有没有。</summary>
+public sealed record OnlineShelfResult(IReadOnlyList<OnlineShelfItem> Items, int Total, bool More, int Page)
+{
+    public static readonly OnlineShelfResult Empty = new(Array.Empty<OnlineShelfItem>(), 0, false, 1);
+}
+
+/// <summary>只读列表（在线专辑、歌手、榜单）里的一首：State 为 library / online / missing，Why 是刚试过放不了的原因。</summary>
+public sealed record FixedListEntry(string Ref, TrackItem Track, string State, string? Why);
+
+/// <summary>只读列表的详情，同网页 FixedListPage 读到的 list、summary、entries。</summary>
+public sealed record FixedListDetail(
+    string Name,
+    string From,
+    string? CoverUri,
+    string Source,
+    string SourceName,
+    int Total,
+    int Library,
+    int Online,
+    int ByName,
+    int Missing,
+    IReadOnlyList<FixedListEntry> Entries);

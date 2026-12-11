@@ -1043,6 +1043,123 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     public static IReadOnlyList<TrackItem> MergeSearchTracks(IEnumerable<TrackItem> indexed, IEnumerable<TrackItem> server) =>
         indexed.Concat(server).DistinctBy(track => track.Id).Take(200).ToArray();
 
+    // ==================== 在线专辑、在线歌手（同网页搜索页与 FixedListPage） ====================
+
+    /// <summary>在线专辑或歌手搜索；kind 为 album 或 artist。</summary>
+    public async Task<OnlineShelfResult> SearchOnlineShelvesAsync(string kind, string query, int page = 1, CancellationToken ct = default)
+    {
+        if (IsSandboxMode || string.IsNullOrWhiteSpace(query)) return OnlineShelfResult.Empty;
+        using var doc = await GetClientV1Async(
+            $"/api/library/online/{(kind == "artist" ? "artists" : "albums")}?q={Uri.EscapeDataString(query.Trim())}&page={Math.Max(1, page)}", ct).ConfigureAwait(false);
+        return doc is null ? OnlineShelfResult.Empty : ParseShelfPage(doc.RootElement, page, kind);
+    }
+
+    /// <summary>在线歌手的专辑，一页页往后取。</summary>
+    public async Task<OnlineShelfResult> GetOnlineArtistAlbumsAsync(string source, string artistId, int page = 1, CancellationToken ct = default)
+    {
+        if (IsSandboxMode) return OnlineShelfResult.Empty;
+        using var doc = await GetClientV1Async(
+            $"/api/library/online/artists/{Uri.EscapeDataString(source)}/{Uri.EscapeDataString(artistId)}/albums?page={Math.Max(1, page)}", ct).ConfigureAwait(false);
+        return doc is null ? OnlineShelfResult.Empty : ParseShelfPage(doc.RootElement, page, "album");
+    }
+
+    /// <summary>只读列表详情（album:… / artist:… / chart:…），曲库有的放曲库的。</summary>
+    public async Task<FixedListDetail?> GetFixedListAsync(string listId, CancellationToken ct = default)
+    {
+        if (IsSandboxMode) return null;
+        using var doc = await GetClientV1Async($"/api/lists/{Uri.EscapeDataString(listId)}", ct).ConfigureAwait(false);
+        if (doc is null) return null;
+        var root = doc.RootElement;
+        var l = root.TryGetProperty("list", out var lo) && lo.ValueKind == JsonValueKind.Object ? lo : root;
+        var source = GetStr(l, "source") ?? (listId.Split(':') is { Length: > 1 } parts ? parts[1] : "");
+        var entries = new List<FixedListEntry>();
+        if (root.TryGetProperty("entries", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            var i = 0;
+            foreach (var e in arr.EnumerateArray())
+            {
+                i++;
+                var state = GetStr(e, "state") ?? "missing";
+                var title = GetStr(e, "title") ?? "未知曲目";
+                var artist = GetStr(e, "artist") ?? "";
+                var album = GetStr(e, "album") ?? "";
+                var why = GetStr(e, "why");
+                TrackItem track;
+                if (e.TryGetProperty("track", out var tr) && tr.ValueKind == JsonValueKind.Object)
+                {
+                    track = ParseClientTrack(tr);
+                }
+                else
+                {
+                    var key = GetStr(e, "key") ?? GetStr(e, "ref") ?? $"entry-{i}";
+                    var src = state == "missing" ? "没找到"
+                        : ClientPolicy.SourceName(GetStr(e, "source") ?? "online", GetStr(e, "origin"), null);
+                    track = new TrackItem(key, title, artist, artist, album, album,
+                        TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "mp3", 44100, 16, 320,
+                        NormalizeCover(GetStr(e, "cover")), 0x1A4E5E, 0xF4C95D, false, false, false, src, title, i);
+                }
+                entries.Add(new FixedListEntry(GetStr(e, "ref") ?? $"entry-{i}", track, state, string.IsNullOrWhiteSpace(why) ? null : why));
+            }
+        }
+        var sum = root.TryGetProperty("summary", out var so) && so.ValueKind == JsonValueKind.Object ? so : default;
+        int SumOf(string name, Func<FixedListEntry, bool> count) =>
+            sum.ValueKind == JsonValueKind.Object ? GetInt(sum, name) : entries.Count(count);
+        return new FixedListDetail(
+            GetStr(l, "name") ?? "",
+            GetStr(l, "from") ?? "",
+            NormalizeCover(GetStr(l, "coverId") ?? GetStr(l, "cover")),
+            source,
+            string.IsNullOrEmpty(source) ? "" : ClientPolicy.SourceName(source, null, null),
+            SumOf("total", _ => true),
+            SumOf("library", x => x.State == "library"),
+            SumOf("online", x => x.State == "online"),
+            sum.ValueKind == JsonValueKind.Object ? GetInt(sum, "by_name") : 0,
+            SumOf("missing", x => x.State == "missing"),
+            entries);
+    }
+
+    /// <summary>只读列表里曲库没有的歌，CSV 文本；取不到给 null。</summary>
+    public async Task<string?> GetFixedListMissingCsvAsync(string listId, CancellationToken ct = default)
+    {
+        var baseUrl = ActiveBaseUrl;
+        if (IsSandboxMode || string.IsNullOrWhiteSpace(baseUrl)) return null;
+        try
+        {
+            var (req, sentToken) = CreateAuthorizedRequest(HttpMethod.Get, $"{baseUrl}/api/lists/{Uri.EscapeDataString(listId)}/missing.csv");
+            using (req)
+            using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(false))
+            {
+                CheckTokenRejection(resp, sentToken);
+                return resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false) : null;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private OnlineShelfResult ParseShelfPage(JsonElement r, int page, string kind)
+    {
+        var items = new List<OnlineShelfItem>();
+        if (r.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var x in arr.EnumerateArray())
+            {
+                var id = GetStr(x, "id");
+                var name = GetStr(x, "name");
+                var source = GetStr(x, "source");
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(source)) continue;
+                var origin = GetStr(x, "origin") ?? "";
+                items.Add(new OnlineShelfItem(
+                    GetStr(x, "kind") ?? kind, source, origin, id, name, GetStr(x, "artist") ?? "",
+                    NormalizeCover(GetStr(x, "cover")), GetInt(x, "songs"), GetInt(x, "albums"), GetLong(x, "released_ms"),
+                    ClientPolicy.SourceName(source, origin, null)));
+            }
+        }
+        return new OnlineShelfResult(items, GetInt(r, "total", items.Count), GetBool(r, "more"), Math.Max(GetInt(r, "page", page), page));
+    }
+
     public async Task<SearchResultBundle> SearchServerAsync(string query, CancellationToken ct = default)
     {
         using var doc = await GetClientV1Async(
