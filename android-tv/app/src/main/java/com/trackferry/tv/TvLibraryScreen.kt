@@ -271,7 +271,7 @@ internal fun TvLibraryScreen(
 internal fun StageNav(label: String, glyph: TvGlyph, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     var focused by remember { mutableStateOf(false) }
-    Surface(onClick = onClick, modifier = modifier.onFocusChanged { focused = it.isFocused }
+    Surface(onClick = onClick, modifier = modifier.tapToClick(onClick = onClick).onFocusChanged { focused = it.isFocused }
         .then(if (selected || focused) Modifier.border(1.dp, StageGlass, shape) else Modifier),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(containerColor = if (selected) Glass else Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .14f)),
@@ -420,7 +420,7 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
             var focused by remember { mutableStateOf(false) }
             val breath = rememberBreath(playback.playing)
             Surface(onClick = if (active) open else startPicks, enabled = active || picks.isNotEmpty(),
-                modifier = Modifier.size(side).rise(arrive, 0).graphicsLayer { val b = breath.floatValue; scaleX = b; scaleY = b }
+                modifier = Modifier.tapToClick(enabled = active || picks.isNotEmpty(), onClick = if (active) open else startPicks).size(side).rise(arrive, 0).graphicsLayer { val b = breath.floatValue; scaleX = b; scaleY = b }
                     .focusRequester(focus).onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() },
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(20.dp)),
                 colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
@@ -516,7 +516,7 @@ private fun PickCard(nas: NasConnection, track: NasTrack, side: Dp, modifier: Mo
     val bitmap = rememberSongArt(nas, track.cover, track.title, track.artist, track.album)
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.width(side), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(onClick = play, modifier = modifier.size(side).onFocusChanged { focused = it.isFocused },
+        Surface(onClick = play, modifier = modifier.tapToClick(onClick = play).size(side).onFocusChanged { focused = it.isFocused },
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
             colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f, pressedScale = .98f),
@@ -555,7 +555,7 @@ private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: 
     val near = animateFloatAsState(if (focused) 1.08f else 1f, tween(700), label = "entry cover")
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     Surface(onClick = play, enabled = enabled,
-        modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(focus).onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() },
+        modifier = Modifier.tapToClick(enabled = enabled, onClick = play).weight(1f).fillMaxHeight().focusRequester(focus).onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(containerColor = base, focusedContainerColor = base, disabledContainerColor = base.copy(alpha = .6f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.045f, pressedScale = .985f),
@@ -585,7 +585,7 @@ private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: 
     }
     var moreFocused by remember { mutableStateOf(false) }
     Surface(onClick = more, enabled = enabled,
-        modifier = Modifier.width(if (short) 52.dp else 64.dp).fillMaxHeight().onFocusChanged { moreFocused = it.isFocused; if (it.isFocused) onFocus() },
+        modifier = Modifier.tapToClick(enabled = enabled, onClick = more).width(if (short) 52.dp else 64.dp).fillMaxHeight().onFocusChanged { moreFocused = it.isFocused; if (it.isFocused) onFocus() },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(containerColor = base.copy(alpha = .55f), focusedContainerColor = base, disabledContainerColor = base.copy(alpha = .3f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f, pressedScale = .97f),
@@ -744,7 +744,7 @@ private fun DiscoverPage(
 private fun CoverCard(nas: NasConnection, item: Collection, round: Boolean, modifier: Modifier, open: () -> Unit) {
     val bitmap = rememberArtwork(nas, item.cover)
     var focused by remember { mutableStateOf(false) }
-    Surface(onClick = open, modifier = modifier.onFocusChanged { focused = it.isFocused },
+    Surface(onClick = open, modifier = modifier.tapToClick(onClick = open).onFocusChanged { focused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .08f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f, pressedScale = .99f)) {
@@ -786,7 +786,7 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, open: () 
                 drawLine(Brush.horizontalGradient(listOf(FishLow, FishHigh), inset, inset + w), Offset(inset, y), Offset(inset + w * f, y), 2.dp.toPx())
             }
             .padding(5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(onClick = open, modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused },
+            Surface(onClick = open, modifier = Modifier.tapToClick(onClick = open).weight(1f).onFocusChanged { focused = it.isFocused },
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(26.dp)),
                 colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .12f)),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f)) {

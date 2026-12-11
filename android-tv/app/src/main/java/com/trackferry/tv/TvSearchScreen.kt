@@ -356,7 +356,7 @@ private fun SearchCollection(nas: NasConnection, item: Collection, round: Boolea
     val bitmap = rememberArtwork(nas, item.cover)
     var focused by remember { mutableStateOf(false) }
     val side = if (short) 84.dp else 112.dp
-    Surface(onClick = open, modifier = Modifier.width(side + 12.dp).onFocusChanged { focused = it.isFocused },
+    Surface(onClick = open, modifier = Modifier.tapToClick(onClick = open).width(side + 12.dp).onFocusChanged { focused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .08f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f, pressedScale = .99f)) {
@@ -429,7 +429,7 @@ private fun OnlineShelfCard(nas: NasConnection, shelf: OnlineShelf, short: Boole
     var focused by remember { mutableStateOf(false) }
     val side = if (short) 84.dp else 112.dp
     val artist = shelf.kind == "artist"
-    Surface(onClick = open, modifier = Modifier.width(side + 12.dp).onFocusChanged { focused = it.isFocused },
+    Surface(onClick = open, modifier = Modifier.tapToClick(onClick = open).width(side + 12.dp).onFocusChanged { focused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .08f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f, pressedScale = .99f)) {
@@ -451,7 +451,7 @@ private fun OnlineShelfCard(nas: NasConnection, shelf: OnlineShelf, short: Boole
 @Composable
 private fun MoreCard(short: Boolean, busy: Boolean, load: () -> Unit) {
     val side = if (short) 84.dp else 112.dp
-    Surface(onClick = load, modifier = Modifier.width(side + 12.dp),
+    Surface(onClick = load, modifier = Modifier.tapToClick(onClick = load).width(side + 12.dp),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .08f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f, pressedScale = .99f)) {

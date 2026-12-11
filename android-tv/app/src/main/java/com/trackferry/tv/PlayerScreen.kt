@@ -739,7 +739,7 @@ internal fun clock(ms: Long): String {
 @Composable
 internal fun TvButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, selected: Boolean = false, onClick: () -> Unit) {
     Button(
-        onClick = onClick, enabled = enabled, modifier = modifier,
+        onClick = onClick, enabled = enabled, modifier = modifier.tapToClick(enabled = enabled, onClick = onClick),
         colors = ButtonDefaults.colors(
             containerColor = if (primary) Ink else if (selected) Color.White.copy(alpha = .17f) else Glass,
             contentColor = if (primary) Backdrop else Ink,
