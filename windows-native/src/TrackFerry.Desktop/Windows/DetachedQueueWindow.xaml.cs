@@ -22,6 +22,7 @@ public sealed partial class DetachedQueueWindow : Window
     public DetachedQueueWindow()
     {
         InitializeComponent();
+        Controls.LyricScroll.KeepCentered(LyricListView, () => _lastLyricIndex);
         ConfigureWindow();
 
         _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
@@ -118,7 +119,7 @@ public sealed partial class DetachedQueueWindow : Window
             store.ActiveLyricLineIndex < doc.Lines.Count)
         {
             _lastLyricIndex = store.ActiveLyricLineIndex;
-            LyricListView.ScrollIntoView(doc.Lines[_lastLyricIndex], ScrollIntoViewAlignment.Leading);
+            Controls.LyricScroll.Center(LyricListView, _lastLyricIndex, animate: true);
         }
     }
 

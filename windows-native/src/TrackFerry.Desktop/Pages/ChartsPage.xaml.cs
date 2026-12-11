@@ -174,6 +174,8 @@ public sealed partial class ChartsPage : Page
             ChartsBar.Children.Add(btn);
         }
 
+        // 换榜后右侧从第一名看起（左侧焦点栏是固定的）
+        ChartRowsScroller.ChangeView(null, 0, null, true);
         // 优先拉取服务端真实榜单曲目；仅沙盒演示模式下使用内置演示曲库
         var remoteTracks = await _services.ApiClient.GetChartTracksAsync(plat.Key, _boardKey);
         IReadOnlyList<TrackItem> sourceTracks = remoteTracks.Count > 0

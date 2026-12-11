@@ -4,8 +4,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="Transparent">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="18" Padding="32,10,32,112" HorizontalAlignment="Stretch">
+    <!-- 顶部切换和左侧焦点栏固定，只滚右边的榜单（同网页 bd-side 的 sticky） -->
+    <Grid Padding="32,10,32,0" RowSpacing="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
             <!-- 1:1 Web bd-head：第一行平台切换（带真实原厂图标） + 第二行榜单切换（带曲库命中数） -->
             <StackPanel Spacing="10">
                 <StackPanel x:Name="PlatformsBar" Orientation="Horizontal" Spacing="8" />
@@ -13,14 +17,15 @@
             </StackPanel>
 
             <!-- 1:1 Web bd-sheet：左焦（bd-side） + 右榜（bd-main） -->
-            <Grid ColumnSpacing="32" VerticalAlignment="Top">
+            <Grid Grid.Row="1" ColumnSpacing="32">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="312" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- 左侧焦点栏：悬停右侧任意行即时联动大图与排名 -->
-                <StackPanel Spacing="16" VerticalAlignment="Top">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden">
+                <StackPanel Spacing="16" VerticalAlignment="Top" Padding="0,0,0,112">
                     <!-- 焦点大图 + 排名大角标 -->
                     <Grid Width="312" Height="312">
                         <Border
@@ -56,11 +61,6 @@
                             Click="OnPlayFocusedTrackClick"
                             Width="40"
                             Height="40"
-                            Padding="0"
-                            CornerRadius="20"
-                            Background="{ThemeResource TfStoneBrush}"
-                            Foreground="{ThemeResource TfBgBrush}"
-                            BorderThickness="0"
                             ToolTipService.ToolTip="从这首歌开始放">
                             <FontIcon Glyph="&#xE768;" FontSize="15" />
                         </Button>
@@ -103,13 +103,7 @@
                         <Button
                             x:Name="PlayAllChartBtn"
                             Click="OnPlayAllChartClick"
-                            HorizontalAlignment="Stretch"
-                            CornerRadius="14"
-                            Padding="16,9"
-                            Background="{ThemeResource TfStoneBrush}"
-                            Foreground="{ThemeResource TfBgBrush}"
-                            BorderThickness="0"
-                            FontWeight="SemiBold">
+                            HorizontalAlignment="Stretch">
                             <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
                                 <FontIcon Glyph="&#xE768;" FontSize="12" />
                                 <TextBlock x:Name="PlayAllChartLabel" Text="播放全榜" FontSize="13" />
@@ -120,11 +114,6 @@
                             x:Name="SaveAsPlaylistBtn"
                             Content="存成歌单"
                             Click="OnSaveChartAsPlaylistClick"
-                            CornerRadius="14"
-                            Padding="16,9"
-                            Background="{ThemeResource TfElevatedBrush}"
-                            BorderBrush="{ThemeResource TfLineBrush}"
-                            BorderThickness="1"
                             FontSize="13"
                             Foreground="{ThemeResource TfInkBrush}" />
                     </Grid>
@@ -135,9 +124,11 @@
                         <TextBlock x:Name="ChartNoteText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                     </StackPanel>
                 </StackPanel>
+                </ScrollViewer>
 
                 <!-- 右侧榜单曲目流（bd-main） -->
-                <StackPanel Grid.Column="1" Spacing="12">
+                <ScrollViewer Grid.Column="1" x:Name="ChartRowsScroller" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" Padding="0,0,12,112">
                     <!-- 筛选胶囊：全榜 | 只看曲库有的 -->
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="FilterAllBtn" Content="全榜" Click="OnFilterAllClick" CornerRadius="11" Padding="14,5" FontSize="12.5" BorderThickness="1" />
@@ -146,7 +137,7 @@
 
                     <StackPanel x:Name="ChartRowsStack" Spacing="2" />
                 </StackPanel>
+                </ScrollViewer>
             </Grid>
-        </StackPanel>
-    </ScrollViewer>
+    </Grid>
 </Page>

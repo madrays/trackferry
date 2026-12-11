@@ -778,7 +778,8 @@ public sealed partial class MainWindow : Window
 
     private void OnVolumeSliderChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        if (_isSyncingVolume) return;
+        // XAML 里的初始值会在加载前触发一次 ValueChanged，不能当成用户拖动，否则一打开就把音量改成 80
+        if (_isSyncingVolume || sender is not FrameworkElement { IsLoaded: true }) return;
         _services.PlaybackStore.SetVolume((float)(e.NewValue / 100.0));
     }
 

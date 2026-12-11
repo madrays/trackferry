@@ -131,7 +131,7 @@
                         SelectionMode="None"
                         IsItemClickEnabled="True"
                         ItemClick="OnLyricLineClick"
-                        Padding="0,72,0,120"
+                        Padding="0,240,0,240"
                         ScrollViewer.VerticalScrollBarVisibility="Hidden">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:LyricLine">

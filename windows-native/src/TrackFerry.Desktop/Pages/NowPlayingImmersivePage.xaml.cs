@@ -75,6 +75,8 @@ public sealed partial class NowPlayingImmersivePage : Page
             TickFloatingBubbles(0.016);
         };
 
+        Controls.LyricScroll.KeepCentered(LyricsList, () => _lastLyricIdx);
+
         Loaded += (_, _) =>
         {
             _services.ThemeManager.BackdropChanged += OnBackdropChanged;
@@ -241,7 +243,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             if (targetIdx != _lastLyricIdx)
             {
                 _lastLyricIdx = targetIdx;
-                LyricsList.ScrollIntoView(doc.Lines[_lastLyricIdx], ScrollIntoViewAlignment.Leading);
+                Controls.LyricScroll.Center(LyricsList, _lastLyricIdx, animate: true);
                 ApplyLyricRowsStyle(_lastLyricIdx, doc.Lines.Count);
             }
         }
@@ -724,7 +726,8 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private void OnVolumeChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_isSyncingVolume) return;
+        // XAML 里的初始值会在加载前触发一次 ValueChanged，不能当成用户拖动，否则一打开就把音量改成 80
+        if (_isSyncingVolume || sender is not FrameworkElement { IsLoaded: true }) return;
         _services.PlaybackStore.SetVolume((float)(e.NewValue / 100.0));
     }
 
