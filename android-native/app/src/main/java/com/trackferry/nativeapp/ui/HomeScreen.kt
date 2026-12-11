@@ -55,6 +55,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,12 +71,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -1410,7 +1415,8 @@ private fun KaraokeActiveLineText(
 ) {
     val palette = LocalPalette.current
     val tabActive = LocalTabActive.current
-    var progress by remember(line) {
+    // 进度只在绘制阶段读：每帧刷新扫色，但整行不重组、不重排（以前 33ms 一次重组，高刷屏上会一格一格跳）
+    val progress = remember(line) {
         val initPos = (overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: fallbackPositionMs) + offsetMs
         mutableFloatStateOf(computeKaraokeProgress(line.words, initPos))
     }
@@ -1418,61 +1424,53 @@ private fun KaraokeActiveLineText(
     LaunchedEffect(line, clockAnchor, overridePositionMs, fallbackPositionMs, offsetMs, tabActive) {
         fun sample() {
             val pos = (overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: fallbackPositionMs) + offsetMs
-            progress = computeKaraokeProgress(line.words, pos)
+            progress.floatValue = computeKaraokeProgress(line.words, pos)
         }
         sample()
         if (overridePositionMs != null || clockAnchor == null || !tabActive || !clockAnchor.isPlaying) {
             return@LaunchedEffect
         }
-        while (true) {
-            delay(33L)
-            sample()
-            if (progress >= 1f) break
+        while (progress.floatValue < 1f) {
+            withFrameNanos { sample() }
         }
     }
 
-    val karaokeStyle = when {
-        progress <= 0.001f -> TextStyle(
-            color = palette.ink2,
-            fontSize = fontSize.activeSp.sp,
-            lineHeight = fontSize.lineHeightSp.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        progress >= 0.999f -> TextStyle(
+    val glowColor = if (palette.isDark) palette.stoneSoft.copy(alpha = 0.95f) else palette.stone
+    Text(
+        text = line.text,
+        style = TextStyle(
             color = palette.inkBright,
             fontSize = fontSize.activeSp.sp,
             lineHeight = fontSize.lineHeightSp.sp,
             fontWeight = FontWeight.Bold,
-        )
-        else -> {
-            val soft = 0.045f
-            val lead = (progress - soft).coerceIn(0f, 1f)
-            val mid = progress.coerceIn(lead, 1f)
-            val tail = (progress + soft).coerceIn(mid, 1f)
-            val glowColor = if (palette.isDark) {
-                palette.stoneSoft.copy(alpha = 0.95f)
-            } else {
-                palette.stone
-            }
-            TextStyle(
-                brush = Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.00f to palette.inkBright,
-                        lead to palette.inkBright,
-                        mid to glowColor,
-                        tail to palette.ink2,
-                        1.00f to palette.ink2,
-                    ),
-                ),
-                fontSize = fontSize.activeSp.sp,
-                lineHeight = fontSize.lineHeightSp.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-    Text(
-        text = line.text,
-        style = karaokeStyle,
+        ),
+        // 字形先画成亮色，再用同一条渐变按 SrcIn 着色：效果与渐变画笔写字一致，进度变化只触发重绘
+        modifier = Modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val p = progress.floatValue
+                when {
+                    p >= 0.999f -> Unit
+                    p <= 0.001f -> drawRect(color = palette.ink2, blendMode = BlendMode.SrcIn)
+                    else -> {
+                        val soft = 0.045f
+                        val lead = (p - soft).coerceIn(0f, 1f)
+                        val mid = p.coerceIn(lead, 1f)
+                        val tail = (p + soft).coerceIn(mid, 1f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0.00f to palette.inkBright,
+                                lead to palette.inkBright,
+                                mid to glowColor,
+                                tail to palette.ink2,
+                                1.00f to palette.ink2,
+                            ),
+                            blendMode = BlendMode.SrcIn,
+                        )
+                    }
+                }
+            },
     )
 }
 
@@ -1804,7 +1802,8 @@ private fun CommentBubblesOverlay(
 private fun BreathingInterludeDots(alpha: Float = 1f) {
     val palette = LocalPalette.current
     val transition = rememberInfiniteTransition(label = "Interlude")
-    val pulse by transition.animateFloat(
+    // 只拿 State，点的明暗在绘制阶段算，呼吸时不重组
+    val pulse = transition.animateFloat(
         initialValue = 0f,
         targetValue = 3f,
         animationSpec = infiniteRepeatable(
@@ -1818,13 +1817,14 @@ private fun BreathingInterludeDots(alpha: Float = 1f) {
         modifier = Modifier.alpha(alpha),
     ) {
         for (i in 0..2) {
-            val d = abs(pulse - i)
-            val a = (1f - d.coerceAtMost(1f)) * 0.55f + 0.30f
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .clip(CircleShape)
-                    .background(palette.ink2.copy(alpha = a)),
+                    .drawBehind {
+                        val d = abs(pulse.value - i)
+                        val a = (1f - d.coerceAtMost(1f)) * 0.55f + 0.30f
+                        drawCircle(color = palette.ink2.copy(alpha = a))
+                    },
             )
         }
     }
@@ -1840,33 +1840,40 @@ private fun PlayPauseOrbButton(
     val isWaiting = isBuffering
     val transition = rememberInfiniteTransition(label = "PlayRing")
     // 1:1 对齐 ferry.css:116-183「液态水光环 + 柔光弥散 + 细水波纹 + 图标呼吸」
-    val sweepAngle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1350, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "RingRot",
-    )
-    val waterPulse by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "WaterPulse",
-    )
-    val iconBreathe by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "IconBreathe",
-    )
+    // 三个动画只在取流等待时挂上：平时不挂，过渡就不再每帧要帧；值都在绘制阶段读，等待时也不重组
+    val waitAnims = if (isWaiting) {
+        PlayRingAnims(
+            sweepAngle = transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1350, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "RingRot",
+            ),
+            waterPulse = transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(2200, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "WaterPulse",
+            ),
+            iconBreathe = transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1000, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "IconBreathe",
+            ),
+        )
+    } else {
+        null
+    }
 
     Box(
         modifier = Modifier
@@ -1878,8 +1885,10 @@ private fun PlayPauseOrbButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (isWaiting) {
+        if (waitAnims != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val waterPulse = waitAnims.waterPulse.value
+                val sweepAngle = waitAnims.sweepAngle.value
                 val strokeW = (DesignTokens.Glass.borderWidth * 3.2f).toPx()
                 val glowW = (DesignTokens.Glass.borderWidth * 7.5f).toPx()
                 val inset = strokeW * 1.4f
@@ -1937,44 +1946,57 @@ private fun PlayPauseOrbButton(
                 }
             }
         }
-        val iconScale = if (isWaiting) 1f - 0.06f * iconBreathe else 1f
-        val iconAlpha = if (isWaiting) 0.82f - 0.34f * iconBreathe else 1f
         TfVectorIcon(
             icon = if (isPlaying) TfIcon.Pause else TfIcon.Play,
             tint = palette.inkBright,
             size = DesignTokens.Layout.controlMainIconDp * 0.88f,
             modifier = Modifier.graphicsLayer {
+                val breathe = waitAnims?.iconBreathe?.value
+                val iconScale = if (breathe != null) 1f - 0.06f * breathe else 1f
                 scaleX = iconScale
                 scaleY = iconScale
-                alpha = iconAlpha
+                alpha = if (breathe != null) 0.82f - 0.34f * breathe else 1f
             },
         )
     }
 }
 
+private class PlayRingAnims(
+    val sweepAngle: State<Float>,
+    val waterPulse: State<Float>,
+    val iconBreathe: State<Float>,
+)
+
 @Composable
 private fun MiniWaveBars(isPlaying: Boolean, tint: Color) {
     val transition = rememberInfiniteTransition(label = "MiniWave")
-    val p1 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(460), RepeatMode.Reverse),
-        label = "w1",
-    )
-    val p2 by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(tween(580), RepeatMode.Reverse),
-        label = "w2",
-    )
-    val p3 by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(510), RepeatMode.Reverse),
-        label = "w3",
-    )
+    // 暂停时不挂动画，过渡就停帧；播放时值只在下面的 Canvas 里读
+    val bars = if (isPlaying) {
+        listOf(
+            transition.animateFloat(
+                initialValue = 0.35f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(460), RepeatMode.Reverse),
+                label = "w1",
+            ),
+            transition.animateFloat(
+                initialValue = 0.85f,
+                targetValue = 0.25f,
+                animationSpec = infiniteRepeatable(tween(580), RepeatMode.Reverse),
+                label = "w2",
+            ),
+            transition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 0.95f,
+                animationSpec = infiniteRepeatable(tween(510), RepeatMode.Reverse),
+                label = "w3",
+            ),
+        )
+    } else {
+        null
+    }
     Canvas(modifier = Modifier.size(width = 14.dp, height = 13.dp)) {
-        val heights = if (isPlaying) listOf(p1, p2, p3) else listOf(0.85f, 0.45f, 0.30f)
+        val heights = bars?.map { it.value } ?: listOf(0.85f, 0.45f, 0.30f)
         val bw = 2.2.dp.toPx()
         val gap = 2.4.dp.toPx()
         heights.forEachIndexed { i, f ->

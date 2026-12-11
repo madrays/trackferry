@@ -56,6 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -1524,19 +1528,20 @@ fun PlayingEqBars(
     modifier: Modifier = Modifier,
 ) {
     val infinite = rememberInfiniteTransition(label = "PlayingEq")
-    val h1 by infinite.animateFloat(
+    // 只拿 State，不在组合阶段读值：柱高在绘制阶段取，跳动时零重组零重排
+    val h1 = infinite.animateFloat(
         initialValue = 0.25f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
         label = "EqBar1",
     )
-    val h2 by infinite.animateFloat(
+    val h2 = infinite.animateFloat(
         initialValue = 0.9f,
         targetValue = 0.28f,
         animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
         label = "EqBar2",
     )
-    val h3 by infinite.animateFloat(
+    val h3 = infinite.animateFloat(
         initialValue = 0.4f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
@@ -1551,9 +1556,17 @@ fun PlayingEqBars(
             Box(
                 modifier = Modifier
                     .width(barWidth)
-                    .height(maxHeight * frac)
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(color),
+                    .fillMaxHeight()
+                    .drawBehind {
+                        val h = size.height * frac.value
+                        val r = 1.dp.toPx()
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(0f, size.height - h),
+                            size = Size(size.width, h),
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    },
             )
         }
     }

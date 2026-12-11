@@ -1656,18 +1656,27 @@ private fun MiniNowBar(
     val track = playback.currentTrack ?: return
     val isWaiting = playback.isBuffering
     val waitTransition = rememberInfiniteTransition(label = "NowBarWait")
-    val sheenFrac by waitTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "NowBarSheen",
-    )
-    val spinAngle by waitTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "NowBarSpin",
-    )
+    // 只在取流等待时挂上动画：迷你条常驻屏幕，平时不该每帧要帧
+    val sheenState = if (isWaiting) {
+        waitTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Restart),
+            label = "NowBarSheen",
+        )
+    } else {
+        null
+    }
+    val spinState = if (isWaiting) {
+        waitTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "NowBarSpin",
+        )
+    } else {
+        null
+    }
     val dragOffsetX = remember { Animatable(0f) }
     val dragScope = rememberCoroutineScope()
 
@@ -1763,7 +1772,7 @@ private fun MiniNowBar(
             if (isWaiting) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val bandW = size.width * 0.52f
-                    val startX = -bandW + (size.width + bandW * 2f) * sheenFrac
+                    val startX = -bandW + (size.width + bandW * 2f) * (sheenState?.value ?: 0f)
                     drawRect(
                         brush = Brush.linearGradient(
                             0.00f to Color.Transparent,
@@ -1843,7 +1852,7 @@ private fun MiniNowBar(
                             )
                             drawArc(
                                 color = palette.stone,
-                                startAngle = spinAngle,
+                                startAngle = spinState?.value ?: 0f,
                                 sweepAngle = 110f,
                                 useCenter = false,
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(
