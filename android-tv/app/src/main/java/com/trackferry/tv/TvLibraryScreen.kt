@@ -30,9 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -386,7 +384,7 @@ private fun Catalog(
                 val settle = rememberCoroutineScope()
                 LazyRow(Modifier.fillMaxWidth().focusRestorer().focusGroup(), state = row, contentPadding = PaddingValues(horizontal = gutter, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    itemsIndexed(picks, key = { i, t -> "${t.id}/$i" }) { i, track ->
+                    keyedItemsIndexed(picks, key = { i, t -> "${t.id}/$i" }) { i, track ->
                         PickCard(nas, track, if (short) 104.dp else 138.dp, Modifier.then(if (i == at) Modifier.focusRequester(pickFocus) else Modifier)
                             .onFocusChanged { if (it.isFocused) { state.focus = CatalogFocus("pick", i); if (i == 0) settle.launch { row.animateScrollToItem(0) } } }) { playPick(i) }
                     }
@@ -638,7 +636,7 @@ private fun PlaylistShelf(nas: NasConnection, lists: List<Collection>, loading: 
                 val settle = rememberCoroutineScope()
                 val width = (maxWidth - gap * 5) / 5.4f
                 LazyRow(Modifier.fillMaxSize().focusRestorer().focusGroup(), state = row, horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    itemsIndexed(lists, key = { _, it -> "${it.source}/${it.id}" }) { i, item ->
+                    keyedItemsIndexed(lists, key = { _, it -> "${it.source}/${it.id}" }) { i, item ->
                         ListCard(nas, item, i, wide = false, short = short, modifier = Modifier.width(width).fillMaxHeight()
                             .then(if (i == at) Modifier.focusRequester(focus) else Modifier).onFocusChanged { if (it.isFocused) { keep(i); if (i == 0) settle.launch { row.animateScrollToItem(0) } } }) { open(item) }
                     }
@@ -723,7 +721,7 @@ private fun DiscoverPage(
             LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().focusRestorer(), state = grid,
                 contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(picks, key = { i, t -> "${t.id}/$i" }) { i, track ->
+                keyedItemsIndexed(picks, key = { i, t -> "${t.id}/$i" }) { i, track ->
                     val here = current.mediaId?.split('/')?.getOrNull(1) == track.id.toString()
                     TvTrackRow(nas, track, Modifier.then(if (i == restore) Modifier.focusRequester(first) else Modifier)
                         .onFocusChanged { if (it.isFocused) state.discoverFocus = i }, index = i + 1, current = here, playing = here && current.playing) { play(picks, i) }
@@ -733,7 +731,7 @@ private fun DiscoverPage(
             LazyVerticalGrid(GridCells.Fixed(6), Modifier.fillMaxSize().focusRestorer(), state = grid,
                 contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                itemsIndexed(items, key = { i, c -> "${c.id}/${c.name}/$i" }) { i, item ->
+                keyedItemsIndexed(items, key = { i, c -> "${c.id}/${c.name}/$i" }) { i, item ->
                     CoverCard(nas, item, round = kind == Discover.Artists, Modifier.then(if (i == restore) Modifier.focusRequester(first) else Modifier)
                         .onFocusChanged { if (it.isFocused) state.discoverFocus = i }) { open(item) }
                 }
@@ -879,7 +877,7 @@ private fun TrackBrowser(
         if (busy) Text("正在读取…", color = Muted, fontSize = 17.sp)
         if (tracks?.isEmpty() == true && !busy) Text("没有可播放的歌曲", color = Muted, fontSize = 17.sp)
         LazyColumn(state = list, modifier = Modifier.focusRestorer(), contentPadding = PaddingValues(vertical = 9.dp, horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            itemsIndexed(tracks.orEmpty(), key = { i, track -> "${track.id}/$i" }) { i, track ->
+            keyedItemsIndexed(tracks.orEmpty(), key = { i, track -> "${track.id}/$i" }) { i, track ->
                 TvTrackRow(nas, track, Modifier.then(if (i == restore) Modifier.focusRequester(prior) else Modifier).onFocusChanged {
                     if (it.isFocused) state.trackFocus = i
                 }, index = i + 1, current = i == currentIndex, playing = i == currentIndex && playing,

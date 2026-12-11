@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -704,7 +703,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                     }
                 }
 
-                items(speakers, key = { it.id }) { spk ->
+                keyedItems(speakers, key = { it.id }) { spk ->
                     SpeakerDeviceRow(
                         speaker = spk,
                         onClick = { editingSpeakerId = spk.id },
@@ -768,7 +767,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                         }
                     }
                 } else {
-                    items(alarms, key = { "alarm_${it.id}" }) { alarm ->
+                    keyedItems(alarms, key = { "alarm_${it.id}" }) { alarm ->
                         val canEditThis = alarm.canEdit && currentMe.canManageSpeakerAlarm(alarm.deviceId)
                         AlarmFullCard(
                             alarm = alarm,

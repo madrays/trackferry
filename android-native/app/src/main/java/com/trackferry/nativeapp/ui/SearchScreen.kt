@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -812,7 +810,7 @@ fun SearchScreen(
                                 }
                                 Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-                                    items(
+                                    keyedItems(
                                         items = history,
                                         key = { it },
                                         contentType = { "search_history" },
@@ -1242,7 +1240,7 @@ fun SearchScreen(
                         // 歌手结果行（1:1 复刻 Search.tsx:64-67：歌手 [来源图标+来源名] [N 首] [M 张专辑]，0 首绝不显示）
                         if (showArtists) {
                             val list = if (filterTab == 0) activeArtists.take(3) else activeArtists
-                            itemsIndexed(list, key = { idx, it -> "art_${scopeTab}_${it.id}_$idx" }) { idx, artist ->
+                            keyedItemsIndexed(list, key = { idx, it -> "art_${scopeTab}_${it.id}_$idx" }) { idx, artist ->
                                 val srcName = if (scopeTab == 1 && artist.sourceKey.isNotBlank()) {
                                     SourceCatalog.sourceDisplayName(artist.sourceKey, artist.origin, sourceCatalog)
                                 } else ""
@@ -1308,7 +1306,7 @@ fun SearchScreen(
                         // 专辑结果行（1:1 复刻 Search.tsx:68：专辑 [歌手] [来源图标+来源名] [N 首] [年份]）
                         if (showAlbums) {
                             val list = if (filterTab == 0) activeAlbums.take(4) else activeAlbums
-                            itemsIndexed(list, key = { idx, it -> "alb_${scopeTab}_${it.id}_$idx" }) { idx, album ->
+                            keyedItemsIndexed(list, key = { idx, it -> "alb_${scopeTab}_${it.id}_$idx" }) { idx, album ->
                                 val srcName = if (scopeTab == 1 && album.sourceKey.isNotBlank()) {
                                     SourceCatalog.sourceDisplayName(album.sourceKey, album.origin, sourceCatalog)
                                 } else ""
@@ -1394,7 +1392,7 @@ fun SearchScreen(
                                     )
                                 }
                             }
-                            itemsIndexed(activeTracks, key = { idx, it -> "trk_${scopeTab}_${it.id}_$idx" }) { idx, track ->
+                            keyedItemsIndexed(activeTracks, key = { idx, it -> "trk_${scopeTab}_${it.id}_$idx" }) { idx, track ->
                                 val isPlaying = track.id == currentTrackId
                                 val isUnavailable = track.restricted || track.dead.isNotBlank()
                                 val noteText = when {

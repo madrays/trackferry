@@ -206,7 +206,8 @@ class AppPreferences(private val context: Context) {
     fun loadSearchHistory(): List<String> {
         val raw = prefs.getString("search_history", "").orEmpty()
         if (raw.isBlank()) return emptyList()
-        return raw.split("\u001F").map { it.trim() }.filter { it.isNotBlank() }.take(12)
+        // 去重：历史条目在搜索页里直接当列表 key，重复会闪退
+        return raw.split("\u001F").map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12)
     }
 
     fun saveSearchHistory(items: List<String>) {

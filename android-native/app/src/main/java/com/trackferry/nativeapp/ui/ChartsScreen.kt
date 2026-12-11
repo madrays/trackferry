@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -672,7 +671,7 @@ fun ChartsScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(
+                    keyedItemsIndexed(
                         items = visibleItems,
                         key = { _, it -> "${activeBoard.platform}_${activeBoard.boardName}_${it.rank}" },
                         contentType = { _, _ -> "chart_row" },

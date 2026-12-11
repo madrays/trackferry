@@ -65,7 +65,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -1087,7 +1086,7 @@ private fun FundingRiverStage(
             }
 
             // 7. 锦鲤下方双层扩散椭圆涟漪 .fund-ripple
-            val fishCx = pX.coerceIn(46f, w - 36f)
+            val fishCx = pX.coerceIn(46f, (w - 36f).coerceAtLeast(46f))
             listOf(ripple, (ripple + 0.5f) % 1f).forEach { r ->
                 val rx = 14f + r * 36f
                 val ry = 4f + r * 9f
@@ -1102,7 +1101,7 @@ private fun FundingRiverStage(
 
         // 游动锦鲤 .fund-swimmer（水平翻转朝右游动 + 绘制阶段读取轻浮动画，零重组）
         val fishX = (totalW * visualP - DesignTokens.Layout.trackCoverSizeDp * 0.7f)
-            .coerceIn(DesignTokens.Layout.dockCapsulePaddingDp, totalW - DesignTokens.Layout.trackCoverSizeDp)
+            .coerceIn(DesignTokens.Layout.dockCapsulePaddingDp, (totalW - DesignTokens.Layout.trackCoverSizeDp).coerceAtLeast(DesignTokens.Layout.dockCapsulePaddingDp))
         Image(
             painter = painterResource(id = R.drawable.fish_mark),
             contentDescription = null,
@@ -1125,7 +1124,7 @@ private fun FundingRiverStage(
             val dockX = if (idx == goals.lastIndex) {
                 (totalW - badgeSize - DesignTokens.Layout.dockCapsulePaddingDp).coerceAtLeast(DesignTokens.Layout.dockCapsulePaddingDp)
             } else {
-                (totalW * ratio - badgeSize / 2).coerceIn(DesignTokens.Layout.dockCapsulePaddingDp, totalW - badgeSize)
+                (totalW * ratio - badgeSize / 2).coerceIn(DesignTokens.Layout.dockCapsulePaddingDp, (totalW - badgeSize).coerceAtLeast(DesignTokens.Layout.dockCapsulePaddingDp))
             }
             Column(
                 modifier = Modifier.offset(x = dockX),
@@ -2249,7 +2248,7 @@ fun PartnersFullScreen(
         }
 
         // 6. 名片墙（分页渲染，避免人数增长后长列表卡顿；1:1 复刻 partners.css:120-141 .pt-card）
-        items(pageWall, key = { it.raw.id }) { m ->
+        keyedItems(pageWall, key = { it.raw.id }) { m ->
             val cardShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
             Column(
                 modifier = Modifier

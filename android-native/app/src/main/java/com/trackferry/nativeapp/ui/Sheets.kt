@@ -36,8 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -475,7 +473,7 @@ internal fun QueueSheetContent(
                         modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
                     )
                 }
-                itemsIndexed(upcomingEntries, key = { pos, (origIdx, t) -> "${t.id}_${origIdx}_$pos" }) { pos, (origIdx, track) ->
+                keyedItemsIndexed(upcomingEntries, key = { pos, (origIdx, t) -> "${t.id}_${origIdx}_$pos" }) { pos, (origIdx, track) ->
                     SheetOptionRow(
                         selected = false,
                         onClick = { onSelectIndex(origIdx) },
@@ -1347,7 +1345,7 @@ internal fun CommentsSheetContent(
                     .fillMaxWidth()
                     .heightIn(max = 420.dp),
             ) {
-                itemsIndexed(displayed, key = { _, it -> "${activeTab}_${it.id}" }) { index, item ->
+                keyedItemsIndexed(displayed, key = { _, it -> "${activeTab}_${it.id}" }) { index, item ->
                     val isExpanded = item.id in expandedIds
                     val canFold = item.id in foldableIds || isExpanded
                     val yearText = remember(item.timeLabel) { extractCommentYear(item.timeLabel) }
@@ -1723,7 +1721,7 @@ private fun SpeakerQueueSheetContent(
                         modifier = Modifier.padding(top = DesignTokens.Layout.trackCoverRadiusDp, bottom = DesignTokens.Layout.dockCapsulePaddingDp),
                     )
                 }
-                items(wishes, key = { "w-${it.key}" }) { row ->
+                keyedItems(wishes, key = { "w-${it.key}" }) { row ->
                     RemoteQueueSongRow(
                         row = row,
                         busy = busyKey == row.key,
@@ -1746,7 +1744,7 @@ private fun SpeakerQueueSheetContent(
                         modifier = Modifier.padding(top = DesignTokens.Layout.trackCoverRadiusDp, bottom = DesignTokens.Layout.dockCapsulePaddingDp),
                     )
                 }
-                items(songs, key = { "s-${it.key}" }) { row ->
+                keyedItems(songs, key = { "s-${it.key}" }) { row ->
                     RemoteQueueSongRow(
                         row = row,
                         busy = busyKey == row.key,
@@ -2174,7 +2172,7 @@ internal fun HistorySheetContent(
                         )
                     }
                 }
-                items(kindChoices, key = { "kind-$it" }) { k ->
+                keyedItems(kindChoices, key = { "kind-$it" }) { k ->
                     val on = selectedKind == k
                     val lbl = when (k) {
                         "favorite" -> "收藏"
@@ -2230,7 +2228,7 @@ internal fun HistorySheetContent(
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                items(deviceChoices, key = { "dev-$it" }) { devName ->
+                keyedItems(deviceChoices, key = { "dev-$it" }) { devName ->
                     val on = selectedDevice == devName
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2302,7 +2300,7 @@ internal fun HistorySheetContent(
                             }
                         }
                     }
-                    items(entries, key = { e -> e.id }) { entry ->
+                    keyedItems(entries, key = { e -> e.id }) { entry ->
                         val liveFlow = if (entry.runId > 0L) {
                             liveSnapshot.flows.firstOrNull { !it.done && it.runId == entry.runId && it.phase.isNotBlank() }
                         } else null
@@ -2942,7 +2940,7 @@ internal fun EqSheetContent(
                     }
                 }
             }
-            items(EqPresets.presets, key = { it.id }, contentType = { "eq_preset" }) { preset ->
+            keyedItems(EqPresets.presets, key = { it.id }, contentType = { "eq_preset" }) { preset ->
                 val selected = eqState.presetId == preset.id
                 val bgColor by animateColorAsState(
                     targetValue = if (selected) palette.stone else palette.elevated2,
@@ -4377,7 +4375,7 @@ internal fun AddToPlaylistSheetContent(
                 }
             }
             val writablePlaylists = playlists.filterNot { it.readOnly }
-            items(writablePlaylists, key = { it.id }) { pl ->
+            keyedItems(writablePlaylists, key = { it.id }) { pl ->
                 SheetOptionRow(selected = false, onClick = { onPickPlaylist(pl.id) }) {
                     Box(
                         modifier = Modifier
@@ -4407,7 +4405,7 @@ internal fun AddToPlaylistSheetContent(
     }
     val groupedByName = remember(filtered) {
         val map = linkedMapOf<String, MutableList<RemoteAddPlaylistItem>>()
-        filtered.forEach { item ->
+        filtered.distinctBy { it.guid }.forEach { item ->
             val k = item.name.trim().replace(Regex("\\s+"), " ").lowercase()
             map.getOrPut(k) { mutableListOf() }.add(item)
         }
@@ -4442,7 +4440,7 @@ internal fun AddToPlaylistSheetContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val chips = listOf(RemoteAddPlaylistSource("all", "全部歌单", false)) + locations
-                items(chips, key = { it.id }) { src ->
+                keyedItems(chips, key = { it.id }) { src ->
                     val on = selectedSource == src.id
                     Text(
                         text = src.name,

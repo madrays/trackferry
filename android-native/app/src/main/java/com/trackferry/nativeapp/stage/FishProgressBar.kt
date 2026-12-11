@@ -236,7 +236,7 @@ fun FishProgressBar(
                     val srcBaseX = cellCol * cellW
                     val srcBaseY = cellRow * cellH
 
-                    val fishLeft = (activeW - fishSizePx * 0.62f).coerceIn(-fishSizePx * 0.25f, size.width - fishSizePx * 0.75f)
+                    val fishLeft = (activeW - fishSizePx * 0.62f).coerceIn(-fishSizePx * 0.25f, (size.width - fishSizePx * 0.75f).coerceAtLeast(-fishSizePx * 0.25f))
                     val fishTop = cy - fishSizePx * 0.52f
                     val strips = 22
                     val amp = if (isScrubbing) 0.045f else if (isPlaying) 0.032f else 0.015f

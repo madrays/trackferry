@@ -40,8 +40,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -840,7 +838,7 @@ private fun LibraryHomeContent(
                     contentPadding = PaddingValues(horizontal = DesignTokens.Layout.gutterDp),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
                 ) {
-                    itemsIndexed(library.playlists, key = { _, it -> it.id }) { idx, pl ->
+                    keyedItemsIndexed(library.playlists, key = { _, it -> it.id }) { idx, pl ->
                         PlaylistSquareTile(
                             playlist = pl,
                             markSpec = idx == 0,
@@ -958,7 +956,7 @@ private fun LibraryHomeContent(
                     contentPadding = PaddingValues(horizontal = DesignTokens.Layout.gutterDp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(library.albums, key = { it.id }) { album ->
+                    keyedItems(library.albums, key = { it.id }) { album ->
                         AlbumSquareTile(
                             album = album,
                             size = 136.dp,

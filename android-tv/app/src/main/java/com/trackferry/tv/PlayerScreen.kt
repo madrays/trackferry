@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -363,7 +362,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val bitmap = rememberSongArt(nas, playback.cover, playback.title, playback.artist, playback.album, large = true, quick = false)
     val seed = playback.album.ifBlank { playback.title }
     val tone = remember(bitmap, seed) { coverTone(bitmap, seed) }
-    val seek: (Long) -> Unit = { target -> if (playback.seekable) player.seekTo(target.coerceIn(0, playback.duration)) }
+    val seek: (Long) -> Unit = { target -> if (playback.seekable) player.seekTo(target.coerceIn(0, playback.duration.coerceAtLeast(0))) }
     val status = when {
         playback.failed -> "播放失败，可以重试"
         playback.state == Player.STATE_BUFFERING -> "正在缓冲"
@@ -549,7 +548,7 @@ private fun VersionsPanel(nas: NasConnection, title: String, artist: String, cur
             else -> "按实际格式和码率标出，选一个从当前进度接着放"
         }, Modifier.padding(top = 4.dp, bottom = 8.dp), color = Muted, fontSize = 14.sp)
         LazyColumn(contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            itemsIndexed(list.orEmpty(), key = { i, v -> v.track.online.ifBlank { "t${v.track.id}" } + i }) { _, v ->
+            keyedItemsIndexed(list.orEmpty(), key = { _, v -> v.track.online.ifBlank { "t${v.track.id}" } }) { _, v ->
                 val key = v.track.online.ifBlank { v.track.id.toString() }
                 val on = key == current
                 FerryTile(Modifier.fillMaxWidth(), { if (!on && v.error.isBlank()) choose(v) }) {
@@ -586,7 +585,7 @@ private fun QueuePanel(playback: Playback, nas: NasConnection?, choose: (Int) ->
         }
     }
     LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        itemsIndexed(playback.items, key = { _, item -> item.mediaId }) { i, item ->
+        keyedItemsIndexed(playback.items, key = { _, item -> item.mediaId }) { i, item ->
             val current = i == playback.itemIndex
             val p = item.identity?.let { prep[it] }
             val extras = item.mediaMetadata.extras
@@ -687,7 +686,7 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
             state = list, userScrollEnabled = false,
             contentPadding = PaddingValues(top = top, bottom = tail),
             verticalArrangement = Arrangement.spacedBy(gap)) {
-            itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
+            keyedItemsIndexed(lines, key = { i, _ -> i }) { i, line ->
                 val distance = kotlin.math.abs(i - focus.coerceAtLeast(0))
                 val lit = i == index && rest == null
                 val coming = rest?.next == i

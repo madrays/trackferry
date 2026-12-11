@@ -185,7 +185,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.bubble(measurer: Te
     val padY = 4.dp.toPx()
     val w = layout.size.width + padX * 2
     val h = layout.size.height + padY * 2
-    val left = (x - w / 2).coerceIn(0f, size.width - w)
+    val left = (x - w / 2).coerceIn(0f, (size.width - w).coerceAtLeast(0f))
     val top = bottom - h
     drawRoundRect(Color(0xEE14202A).copy(alpha = .93f * alpha), Offset(left, top), Size(w, h), CornerRadius(h / 2))
     drawText(layout, topLeft = Offset(left + padX, top + padY), alpha = alpha)

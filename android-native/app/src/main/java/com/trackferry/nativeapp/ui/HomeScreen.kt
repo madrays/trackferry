@@ -49,7 +49,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1293,7 +1292,7 @@ private fun LyricsStageArea(
                 BreathingInterludeDots(alpha = 1f)
             }
         }
-        itemsIndexed(lyrics, key = { idx, item -> "${item.startMs}_$idx" }) { idx, line ->
+        keyedItemsIndexed(lyrics, key = { idx, item -> "${item.startMs}_$idx" }) { idx, line ->
             val resolvedActive = activeIndex.coerceAtLeast(0)
             val distance = abs(idx - resolvedActive)
             val isActive = !isPlainText && (idx == activeIndex || (activeIndex == -1 && idx == 0))

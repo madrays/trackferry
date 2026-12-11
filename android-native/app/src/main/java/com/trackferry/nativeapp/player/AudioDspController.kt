@@ -415,7 +415,7 @@ class AudioDspController {
                             val vIdx = (ratio * virtualBands.lastIndex).roundToInt().coerceIn(0, virtualBands.lastIndex)
                             val targetMb = ((virtualBands[vIdx].gainDb + preampOffset) * 100f)
                                 .roundToInt()
-                                .coerceIn(minMb, maxMb)
+                                .coerceIn(minOf(minMb, maxMb), maxOf(minMb, maxMb))
                             eq.setBandLevel(hwIdx.toShort(), targetMb.toShort())
                         }
                     }

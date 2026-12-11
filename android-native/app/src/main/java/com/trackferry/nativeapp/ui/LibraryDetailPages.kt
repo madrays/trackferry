@@ -32,8 +32,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -363,7 +361,7 @@ internal fun PlaylistsCatalogScreenV2(
             }
         } else {
             val rows = filtered.chunked(2)
-            items(
+            keyedItems(
                 items = rows,
                 key = { row -> "pls_row_" + row.joinToString("|") { it.id } },
                 contentType = { "grid_row" },
@@ -454,7 +452,7 @@ internal fun PlaylistsCatalogScreenV2(
                 }
             } else if (library.neteasePlaylists.isNotEmpty()) {
                 val neRows = library.neteasePlaylists.chunked(2)
-                items(
+                keyedItems(
                     items = neRows,
                     key = { row -> "ne_row_" + row.joinToString("|") { it.id } },
                     contentType = { "ne_grid_row" },
@@ -1059,7 +1057,7 @@ internal fun NeteasePlaylistDetailScreen(
                 }
             }
 
-            itemsIndexed(
+            keyedItemsIndexed(
                 items = playableEntries,
                 key = { _, e -> "ne_e_${playlist.id}_${e.ref}" },
                 contentType = { _, _ -> "synced_entry" },
@@ -1516,7 +1514,7 @@ internal fun LibraryCatalogScreen(
                     }
                 } else {
                     val rows = sortedArtists.chunked(4)
-                    items(
+                    keyedItems(
                         items = rows,
                         key = { row -> "cat_art_" + row.joinToString("|") { it.id } },
                         contentType = { "cat_artist_row" },
@@ -1572,7 +1570,7 @@ internal fun LibraryCatalogScreen(
                     }
                 } else {
                     val rows = sortedAlbums.chunked(3)
-                    items(
+                    keyedItems(
                         items = rows,
                         key = { row -> "cat_alb_" + row.joinToString("|") { it.id } },
                         contentType = { "cat_album_row" },
@@ -1980,7 +1978,7 @@ internal fun PlaylistDetailScreen(
                     )
                 }
             } else {
-                itemsIndexed(
+                keyedItemsIndexed(
                     items = filteredTracks,
                     key = { idx, t -> "pl_${playlist.id}_${t.id}_$idx" },
                     contentType = { _, _ -> "detail_track" },
@@ -2183,7 +2181,7 @@ internal fun FavoritesDetailScreen(
                 )
             }
         } else {
-            itemsIndexed(
+            keyedItemsIndexed(
                 items = tracks,
                 key = { _, t -> "fav_${t.id}" },
                 contentType = { _, _ -> "detail_track" },
@@ -2390,7 +2388,7 @@ internal fun AlbumDetailScreen(
                 },
             )
         }
-        itemsIndexed(
+        keyedItemsIndexed(
             items = orderedTracks,
             key = { _, t -> "alb_${album.id}_${t.id}" },
             contentType = { _, _ -> "detail_track" },
@@ -2528,7 +2526,7 @@ internal fun ArtistDetailScreen(
                         contentPadding = PaddingValues(horizontal = DesignTokens.Layout.gutterDp),
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
                     ) {
-                        items(albums, key = { it.id }, contentType = { "art_album" }) { alb ->
+                        keyedItems(albums, key = { it.id }, contentType = { "art_album" }) { alb ->
                             Column(
                                 modifier = Modifier
                                     .width(DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.nowBarHeightDp)
@@ -2606,7 +2604,7 @@ internal fun ArtistDetailScreen(
                 )
             }
         } else {
-            itemsIndexed(
+            keyedItemsIndexed(
                 items = filteredTracks,
                 key = { _, t -> "art_${artist.id}_${t.id}" },
                 contentType = { _, _ -> "detail_track" },

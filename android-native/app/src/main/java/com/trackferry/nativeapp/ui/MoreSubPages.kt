@@ -1927,7 +1927,7 @@ fun SaySubPage(onBack: () -> Unit) {
             ) {
                 Text("从这几首开始", color = palette.inkBright, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp)) {
-                    items(songs.take(5), key = { it.title + it.artist }) { s ->
+                    keyedItems(songs.take(5), key = { it.title + "\n" + it.artist }) { s ->
                         Column(
                             modifier = Modifier.width(124.dp),
                             horizontalAlignment = Alignment.Start,
@@ -2831,7 +2831,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                         },
                     )
                 }
-                items(ears, key = { it.id }) { ear ->
+                keyedItems(ears, key = { it.id }) { ear ->
                     EarFilterPill(
                         title = ear.name,
                         subtitle = if (ear.listening) "正在听" else "没有在听",
@@ -2943,7 +2943,7 @@ fun FlowSubPage(onBack: () -> Unit) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp)) {
-                    items(filteredRecords, key = { it.id }) { rec ->
+                    keyedItems(filteredRecords, key = { it.id }) { rec ->
                         val selected = rec.id == activeRecord?.id
                         LiquidGlassSurface(
                             shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
@@ -5485,8 +5485,9 @@ fun SettingsSubPage(
                         text = "改成默认用$targetName？两边已有的收藏和歌单都不动，曲库页里照样能按来源看到。",
                         confirmLabel = "确认切换",
                         destructive = false,
-                        onConfirm = {
-                            val target = pendingListsHome!!
+                        onConfirm = onConfirm@{
+                            // 连点两下时第二次已被清空，直接忽略，别用 !! 让应用闪退
+                            val target = pendingListsHome ?: return@onConfirm
                             listsHome = target
                             pendingListsHome = null
                             if (AdminApiHelper.isLive(app)) {
