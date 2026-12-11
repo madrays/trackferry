@@ -28,6 +28,12 @@ func validateUsername(raw string) (string, string) {
 	return u, ""
 }
 
+// reservedAdminUsername 只留给管理员：reset-admin 会按这个名字重建管理员，成员占了它就建不回来。
+const (
+	reservedAdminUsername = "admin"
+	reservedAdminMessage  = "admin 留给管理员，换一个名字"
+)
+
 func validateDisplayName(raw string) (string, string) {
 	name := strings.Join(strings.Fields(raw), " ")
 	n := utf8.RuneCountInString(name)
@@ -38,6 +44,16 @@ func validateDisplayName(raw string) (string, string) {
 		return "", "显示名不能包含控制字符"
 	}
 	return name, ""
+}
+
+// usernameRequired 报告登录时能否省略用户名：有了家庭成员以后，管理员也必须填用户名，
+// 否则别人只要猜中密码就能进管理员账号，改用户名也挡不住。
+func (s *Server) usernameRequired(ctx context.Context) bool {
+	if s.Store == nil {
+		return false
+	}
+	has, err := s.Store.HasMembers(ctx)
+	return err != nil || has
 }
 
 func parseUserIDParam(r *http.Request) (int64, bool) {
@@ -168,6 +184,9 @@ func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username, msg := validateUsername(req.Username)
+	if msg == "" && strings.EqualFold(username, reservedAdminUsername) {
+		msg = reservedAdminMessage
+	}
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, "bad_username", msg)
 		return
@@ -211,11 +230,24 @@ func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Username    *string `json:"username"`
 		DisplayName *string `json:"display_name"`
 		Disabled    *bool   `json:"disabled"`
 	}
 	if !readJSON(w, r, &req) {
 		return
+	}
+	var cleanUsername *string
+	if req.Username != nil {
+		n, msg := validateUsername(*req.Username)
+		if msg == "" && id != 1 && strings.EqualFold(n, reservedAdminUsername) {
+			msg = reservedAdminMessage
+		}
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, "bad_username", msg)
+			return
+		}
+		cleanUsername = &n
 	}
 	var cleanName *string
 	if req.DisplayName != nil {
@@ -226,7 +258,11 @@ func (s *Server) userUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		cleanName = &n
 	}
-	u, err := s.Store.UpdateUser(r.Context(), id, cleanName, req.Disabled)
+	u, err := s.Store.UpdateUser(r.Context(), id, cleanUsername, cleanName, req.Disabled)
+	if errors.Is(err, store.ErrDuplicateUsername) {
+		writeError(w, http.StatusConflict, "duplicate_username", "这个用户名已经有人用了")
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "no_user", "没有这个成员")
 		return

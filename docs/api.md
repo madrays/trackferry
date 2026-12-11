@@ -23,7 +23,7 @@
 | `GET /healthz/live` | 进程在运行 |
 | `GET /healthz/ready` | 数据库与目录可用，含版本 |
 | `GET /api/session` | 登录状态与版本 |
-| `POST /api/setup` · `/api/login` · `/api/logout` | 初始化、登录、退出。登录可带 `remember`：`true` 180 天，`false` 随浏览器关闭失效（最长 12 小时），不写 30 天 |
+| `POST /api/setup` · `/api/login` · `/api/logout` | 初始化、登录、退出。登录可带 `remember`：`true` 180 天，`false` 随浏览器关闭失效（最长 12 小时），不写 30 天。有家庭成员时必须带 `username`，否则返回 `400 username_required`；`/api/client/v1/auth` 同样如此 |
 | `GET /stream/<令牌>` | 音箱取歌 |
 
 ## 点歌与音箱
@@ -189,7 +189,7 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 | `POST /api/password` · `PUT /api/me/password` | 改当前登录用户自己的密码（成员与管理员均可用），改完踢掉自己的其他网页会话与原生设备，保留当前设备 |
 | `GET·PUT /api/me` `{"name":"客厅 iPad"}` | 这台设备的名字（1 到 20 个字，仅设备自己或管理员可改） |
 | `GET /api/me/devices` · `DELETE /api/me/devices/{kind}/{devId}` | 查看或踢下线自己名下的网页会话与原生设备（`kind` 为 `web` 或 `client`） |
-| `GET·POST /api/users` · `PATCH·DELETE /api/users/{id}` | 仅管理员：家庭成员列表（含设备数、可管歌单、可管闹钟音箱）、添加成员、改显示名/停用启用、删除成员 |
+| `GET·POST /api/users` · `PATCH·DELETE /api/users/{id}` | 仅管理员：家庭成员列表（含设备数、可管歌单、可管闹钟音箱）、添加成员、改用户名/显示名、停用启用、删除成员。用户名不区分大小写，重复返回 `409 duplicate_username`，`admin` 只留给管理员 |
 | `PUT /api/users/{id}/password` | 仅管理员：重置成员密码并立即踢掉其全部网页会话和原生设备 |
 | `GET /api/users/{id}/devices` · `DELETE /api/users/{id}/devices/{kind}/{devId}` | 仅管理员：查看或踢掉指定成员名下的设备 |
 | `GET·PUT /api/users/{id}/alarm-devices` | 仅管理员：读取或设置某成员可管理闹钟的音箱 ID 列表（`{"device_ids":[...]}`） |

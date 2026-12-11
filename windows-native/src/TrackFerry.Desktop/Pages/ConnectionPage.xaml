@@ -39,7 +39,7 @@
                         </StackPanel>
 
                         <TextBox x:Name="LanUrlBox" Header="服务器地址" PlaceholderText="例如 http://192.168.1.10:18561" CornerRadius="10" LostFocus="OnAddressLostFocus" />
-                        <TextBox x:Name="UsernameBox" Header="用户名" PlaceholderText="家庭成员填自己的用户名，管理员可不填" CornerRadius="10" />
+                        <TextBox x:Name="UsernameBox" Header="用户名" PlaceholderText="各自的用户名；只有管理员时可不填" CornerRadius="10" />
                         <PasswordBox x:Name="AdminPasswordBox" Header="密码" CornerRadius="10" KeyDown="OnPasswordKeyDown" />
 
                         <HyperlinkButton x:Name="ShowWanBtn" Content="在外面也要用？填公网地址" Click="OnShowWanClick" Padding="0" FontSize="12.5" />

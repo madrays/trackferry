@@ -133,7 +133,7 @@ export function Login({ onDone, multiUser = false }: { onDone: () => void; multi
         {multiUser ? (
           <label className="field">
             <span>用户名</span>
-            <input type="text" name="username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="off" spellCheck={false} placeholder="管理员为 admin" autoFocus required />
+            <input type="text" name="username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="off" spellCheck={false} placeholder="管理员和家人都填自己的用户名" autoFocus required />
           </label>
         ) : (
           <input className="login-who" type="text" name="username" value="TrackFerry" autoComplete="username" readOnly tabIndex={-1} aria-hidden="true" />

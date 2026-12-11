@@ -754,3 +754,88 @@ func TestAlarmGrantsPermissions(t *testing.T) {
 		t.Fatalf("alarm grants for removed speaker d2 should be cleaned, got %v err=%v", left, err)
 	}
 }
+
+// 管理员能改自己和成员的用户名；有了成员以后，登录不能再省略用户名。
+func TestUsernameRenameAndRequiredWithMembers(t *testing.T) {
+	s, adminTok := newServer(t)
+	setupAdminUser(t, s, "AdminPass123!")
+	h := s.Handler()
+
+	w, created := doJSONReq(t, h, http.MethodPost, "/api/users", map[string]any{
+		"username": "kid", "display_name": "孩子", "password": "KidPass123!",
+	}, nil, adminTok)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create kid: %d %s", w.Code, w.Body.String())
+	}
+	kidID := int64(created["id"].(float64))
+
+	// 有成员后，网页和原生端都不接受空用户名
+	if w, resp := doJSONReq(t, h, http.MethodPost, "/api/login", map[string]any{"password": "AdminPass123!"}, nil, ""); w.Code != http.StatusBadRequest || resp["error"] != "username_required" {
+		t.Fatalf("web login without username: %d %v", w.Code, resp)
+	}
+	if w, resp := doJSONReq(t, h, http.MethodPost, "/api/client/v1/auth", map[string]any{
+		"password": "AdminPass123!", "device_name": "电脑", "platform": "desktop",
+	}, nil, ""); w.Code != http.StatusBadRequest || resp["error"] != "username_required" {
+		t.Fatalf("client auth without username: %d %v", w.Code, resp)
+	}
+
+	// 改管理员用户名：旧名不能再登录，新名可以；改名不影响已有令牌
+	if w, _ := doJSONReq(t, h, http.MethodPatch, "/api/users/1", map[string]any{"username": "Kid"}, nil, adminTok); w.Code != http.StatusConflict {
+		t.Fatalf("duplicate username (case-insensitive) should conflict: %d %s", w.Code, w.Body.String())
+	}
+	if w, _ := doJSONReq(t, h, http.MethodPatch, "/api/users/1", map[string]any{"username": "a b"}, nil, adminTok); w.Code != http.StatusBadRequest {
+		t.Fatalf("username with space should be rejected: %d", w.Code)
+	}
+	w, renamed := doJSONReq(t, h, http.MethodPatch, "/api/users/1", map[string]any{"username": "laoba"}, nil, adminTok)
+	if w.Code != http.StatusOK || renamed["username"] != "laoba" || renamed["role"] != "admin" {
+		t.Fatalf("rename admin: %d %v", w.Code, renamed)
+	}
+	if w, _ := doJSONReq(t, h, http.MethodPost, "/api/login", map[string]any{"username": "admin", "password": "AdminPass123!"}, nil, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("old admin username should fail: %d", w.Code)
+	}
+	ck := loginCookie(t, h, "LaoBa", "AdminPass123!", "Mozilla/5.0 (Macintosh)")
+	if w, sess := doJSONReq(t, h, http.MethodGet, "/api/session", nil, ck, ""); w.Code != http.StatusOK || sess["authenticated"] != true {
+		t.Fatalf("session after rename: %d %v", w.Code, sess)
+	}
+
+	// 成员也能改名
+	if w, resp := doJSONReq(t, h, http.MethodPatch, "/api/users/"+strconv.FormatInt(kidID, 10), map[string]any{"username": "xiaobao"}, nil, adminTok); w.Code != http.StatusOK || resp["username"] != "xiaobao" {
+		t.Fatalf("rename member: %d %v", w.Code, resp)
+	}
+	loginCookie(t, h, "xiaobao", "KidPass123!", "Mozilla/5.0 (iPhone)")
+
+	// 删掉所有成员后，又可以只填密码
+	if w, _ := doJSONReq(t, h, http.MethodDelete, "/api/users/"+strconv.FormatInt(kidID, 10), nil, nil, adminTok); w.Code != http.StatusNoContent && w.Code != http.StatusOK {
+		t.Fatalf("delete kid: %d %s", w.Code, w.Body.String())
+	}
+	loginCookie(t, h, "", "AdminPass123!", "Mozilla/5.0 (Macintosh)")
+}
+
+// admin 这个用户名只留给管理员，reset-admin 重建时才不会撞名。
+func TestAdminUsernameReservedForAdmin(t *testing.T) {
+	s, adminTok := newServer(t)
+	setupAdminUser(t, s, "AdminPass123!")
+	h := s.Handler()
+
+	if w, _ := doJSONReq(t, h, http.MethodPatch, "/api/users/1", map[string]any{"username": "laoba"}, nil, adminTok); w.Code != http.StatusOK {
+		t.Fatalf("rename admin: %d %s", w.Code, w.Body.String())
+	}
+	if w, _ := doJSONReq(t, h, http.MethodPost, "/api/users", map[string]any{
+		"username": "Admin", "display_name": "孩子", "password": "KidPass123!",
+	}, nil, adminTok); w.Code != http.StatusBadRequest {
+		t.Fatalf("member must not take admin on create: %d", w.Code)
+	}
+	w, created := doJSONReq(t, h, http.MethodPost, "/api/users", map[string]any{
+		"username": "kid", "display_name": "孩子", "password": "KidPass123!",
+	}, nil, adminTok)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create kid: %d %s", w.Code, w.Body.String())
+	}
+	kidPath := "/api/users/" + strconv.FormatInt(int64(created["id"].(float64)), 10)
+	if w, _ := doJSONReq(t, h, http.MethodPatch, kidPath, map[string]any{"username": "ADMIN"}, nil, adminTok); w.Code != http.StatusBadRequest {
+		t.Fatalf("member must not take admin on rename: %d", w.Code)
+	}
+	if w, _ := doJSONReq(t, h, http.MethodPatch, "/api/users/1", map[string]any{"username": "admin"}, nil, adminTok); w.Code != http.StatusOK {
+		t.Fatalf("admin may take admin back: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -56,7 +56,7 @@ func TestUsersLifecycleGrantsAndListManagers(t *testing.T) {
 
 	// 停用成员立即作废会话和设备令牌
 	dis := true
-	if _, err := s.UpdateUser(ctx, mom.ID, nil, &dis); err != nil {
+	if _, err := s.UpdateUser(ctx, mom.ID, nil, nil, &dis); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.SessionUser(ctx, "sess-mom-1", now); err != ErrNotFound {
@@ -67,7 +67,7 @@ func TestUsersLifecycleGrantsAndListManagers(t *testing.T) {
 	}
 
 	// 不可停用或删除管理员
-	if _, err := s.UpdateUser(ctx, 1, nil, &dis); err != ErrAdminProtected {
+	if _, err := s.UpdateUser(ctx, 1, nil, nil, &dis); err != ErrAdminProtected {
 		t.Fatalf("disable admin err = %v, want ErrAdminProtected", err)
 	}
 	if err := s.DeleteUser(ctx, 1); err != ErrAdminProtected {
@@ -76,7 +76,7 @@ func TestUsersLifecycleGrantsAndListManagers(t *testing.T) {
 
 	// 歌单管理者与搬迁
 	dis = false
-	if _, err := s.UpdateUser(ctx, mom.ID, nil, &dis); err != nil {
+	if _, err := s.UpdateUser(ctx, mom.ID, nil, nil, &dis); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetListManagers(ctx, "10", []int64{mom.ID}); err != nil {

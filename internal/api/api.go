@@ -820,6 +820,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if uname == "" && s.usernameRequired(r.Context()) {
+		writeError(w, http.StatusBadRequest, "username_required", "已经有家庭成员了，管理员也要填用户名")
+		return
+	}
 	var u store.User
 	var err error
 	if uname == "" {

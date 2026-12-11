@@ -130,7 +130,7 @@ function FamilyManager({ devices, initial, onClose }: { devices: Device[]; initi
                 {list.map((u) => navItem(view.kind === 'user' && view.id === u.id, () => go({ kind: 'user', id: u.id }), (
                   <>
                     <span className="fam-nav-text">
-                      <b>{u.display_name}{u.role === 'admin' && <em className="tag admin">管理员</em>}{u.disabled && <em className="tag off">停用</em>}</b>
+                      <b>{u.display_name}{u.role === 'admin' && u.display_name !== '管理员' && <em className="tag admin">管理员</em>}{u.disabled && <em className="tag off">停用</em>}</b>
                       <small>{u.role === 'admin' ? '全部权限' : `${u.list_ids.length} 个歌单 · ${u.alarm_devices.length} 台闹钟音箱`}</small>
                     </span>
                   </>
@@ -217,7 +217,7 @@ function AddMemberPane({ onCreated }: { onCreated: (u: UserRecord) => void | Pro
       <label className="field">
         <span>用户名</span>
         <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={20} placeholder="如 mama" autoComplete="off" />
-        <small className={username && !userOk ? 'field-error' : 'muted'}>登录用，1–20 个字，不能有空格。建好后不能改。</small>
+        <small className={username && !userOk ? 'field-error' : 'muted'}>登录用，1–20 个字，不能有空格。以后可以在资料里改。</small>
       </label>
       <label className="field">
         <span>显示名</span>
@@ -297,11 +297,15 @@ function MemberPane({ user: u, users, playlists, speakers, onChanged, onDeleted 
       <div className="fam-hero">
         <div>
           <b>
-            {u.display_name}
-            <em className={u.role === 'admin' ? 'tag admin' : 'tag'}>{u.role === 'admin' ? '管理员' : '成员'}</em>
+            <span>{u.display_name}</span>
+            {/* 显示名就叫「管理员」时不再重复挂同名标签 */}
+            {!(u.role === 'admin' && u.display_name === '管理员') && <em className={u.role === 'admin' ? 'tag admin' : 'tag'}>{u.role === 'admin' ? '管理员' : '成员'}</em>}
             {u.disabled && <em className="tag off">已停用</em>}
           </b>
-          <small>用户名 {u.username}{u.created_at ? ` · ${timeAgo(u.created_at)}加入` : ''}</small>
+          <small>
+            <span>用户名 <span className="mono">{u.username}</span></span>
+            {u.created_at && <span>{timeAgo(u.created_at)} 加入</span>}
+          </small>
         </div>
       </div>
 
@@ -329,6 +333,7 @@ type Run = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 
 function ProfilePane({ u, busy, run, onDeleted, afterSecurity }: { u: UserRecord; busy: boolean; run: Run; onDeleted: (t: string) => Promise<void>; afterSecurity: () => Promise<void> }) {
   const [name, setName] = useState(u.display_name);
+  const [login, setLogin] = useState(u.username);
   const [pwd, setPwd] = useState('');
   const [show, setShow] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -343,6 +348,21 @@ function ProfilePane({ u, busy, run, onDeleted, afterSecurity }: { u: UserRecord
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={20} aria-label="显示名" />
           <button type="button" className="btn" disabled={busy || !name.trim() || name.trim() === u.display_name}
             onClick={() => void run(() => api.updateUser(u.id, { display_name: name.trim() }), '显示名已保存')}>保存</button>
+        </div>
+      </section>
+
+      <section className="fam-sec">
+        <h3>用户名</h3>
+        <p className="muted">
+          {isMember
+            ? '登录时填的名字，不区分大小写。改了以后已登录的设备不受影响，下次登录用新的。'
+            : '登录时填的名字，不区分大小写。有了家庭成员后，管理员登录也要填它；别用 admin 这种好猜的名字。'}
+        </p>
+        <div className="fam-inline">
+          <input className="mono" value={login} onChange={(e) => setLogin(e.target.value.replace(/\s/g, ''))} maxLength={20}
+            aria-label="用户名" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" />
+          <button type="button" className="btn" disabled={busy || !login.trim() || login.trim() === u.username}
+            onClick={() => void run(() => api.updateUser(u.id, { username: login.trim() }), `用户名已改为 ${login.trim()}`)}>保存</button>
         </div>
       </section>
 

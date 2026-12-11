@@ -47,8 +47,10 @@
 
 .fam-hero { display: flex; align-items: center; gap: 16px; padding: 4px 0 18px; }
 .fam-hero > div { display: grid; gap: 4px; min-width: 0; }
-.fam-hero b { font-size: 21px; }
-.fam-hero small { color: var(--ink3); font-size: 13.5px; }
+.fam-hero b { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 21px; line-height: 1.25; }
+.fam-hero b > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fam-hero small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink3); font-size: 13.5px; }
+.fam-hero small .mono { color: var(--ink2); }
 
 /* 分页签 */
 .fam-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgb(var(--ink-rgb) / .06); margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; }

@@ -135,8 +135,9 @@ func (s *Store) CreateMember(ctx context.Context, username, displayName string, 
 	return s.UserByID(ctx, id)
 }
 
-// UpdateUser 更新账号显示名与停用状态；停用成员时在同一事务内立即吊销其所有网页会话和原生端设备。
-func (s *Store) UpdateUser(ctx context.Context, id int64, displayName *string, disabled *bool) (User, error) {
+// UpdateUser 更新账号用户名、显示名与停用状态；用户名不区分大小写地去重。
+// 停用成员时在同一事务内立即吊销其所有网页会话和原生端设备。
+func (s *Store) UpdateUser(ctx context.Context, id int64, username, displayName *string, disabled *bool) (User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return User{}, err
@@ -153,6 +154,10 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, displayName *string, d
 		return User{}, ErrAdminProtected
 	}
 
+	nextUsername := cur.Username
+	if username != nil {
+		nextUsername = strings.TrimSpace(*username)
+	}
 	nextName := cur.DisplayName
 	if displayName != nil {
 		nextName = strings.TrimSpace(*displayName)
@@ -166,8 +171,11 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, displayName *string, d
 		disInt = 1
 	}
 	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET display_name = ?, disabled = ?, updated_at = ? WHERE id = ?`,
-		nextName, disInt, ts(now), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET username = ?, display_name = ?, disabled = ?, updated_at = ? WHERE id = ?`,
+		nextUsername, nextName, disInt, ts(now), id); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return User{}, ErrDuplicateUsername
+		}
 		return User{}, err
 	}
 	if nextDisabled {

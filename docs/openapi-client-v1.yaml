@@ -825,7 +825,7 @@ paths:
 
   /api/client/v1/auth:
     post:
-      summary: 使用用户名与密码换取设备专属 Bearer Token（单用户时可省略 username）
+      summary: 使用用户名与密码换取设备专属 Bearer Token（只有管理员时可省略 username；有家庭成员后省略返回 400 username_required）
       tags: [Auth]
       requestBody:
         required: true
@@ -839,7 +839,7 @@ paths:
                   properties:
                     username:
                       type: string
-                      description: 用户名（单用户时可省略，默认管理员 admin）
+                      description: 用户名（只有管理员时可省略；有家庭成员后必填）
                     password:
                       type: string
                       format: password

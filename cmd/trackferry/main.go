@@ -1066,6 +1066,7 @@ func resetAdmin() error {
 		return err
 	}
 	fmt.Println("管理密码已清除，所有浏览器已退出登录。")
+	fmt.Println("设好新密码后，管理员用户名恢复为 admin，可以再到「家庭成员」里改。")
 	logx.SetupCode(os.Stdout, code, cfg.PublicBaseURL)
 	return nil
 }
