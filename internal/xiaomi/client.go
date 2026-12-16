@@ -465,6 +465,9 @@ type Record struct {
 // An empty slice means the speaker really has no records; failures are errors, so a caller
 // never mistakes "could not read" for "nothing new".
 func (c *Client) Conversations(ctx context.Context, s Session, deviceID, hardware string, limit int) ([]Record, error) {
+	if usesMinaConversations(hardware) {
+		return c.conversationsMina(ctx, s, deviceID, limit)
+	}
 	q := url.Values{}
 	q.Set("source", "dialogu")
 	q.Set("hardware", hardware)

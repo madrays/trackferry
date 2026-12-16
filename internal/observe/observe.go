@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -44,10 +43,6 @@ const (
 // staleAfter marks records that became visible long after Xiaomi recognised them. They are
 // recorded but must never be acted on once takeover exists.
 const staleAfter = 2 * time.Minute
-
-// modelsWithoutRecords read conversations through a different (ubus) API, see xiaomusic
-// GET_ASK_BY_MINA; not supported yet.
-var modelsWithoutRecords = map[string]bool{"M01": true}
 
 // DeviceStatus is one watched speaker.
 type DeviceStatus struct {
@@ -339,10 +334,6 @@ func (o *Observer) tick(ctx context.Context, between bool) {
 		}
 		w.status.Name = firstNonEmpty(d.Alias, d.Name, d.DeviceID)
 		w.hardware, w.mode = d.Hardware, d.Mode
-		if modelsWithoutRecords[strings.ToUpper(d.Hardware)] {
-			w.status.State, w.status.Error = StateUnsupported, "这个型号的对话记录要走另一种接口，暂不支持"
-			continue
-		}
 		if paused != "" {
 			// A watch that resumes after a pause starts from a fresh watermark.
 			w.status.State, w.baseline = StatePaused, false
