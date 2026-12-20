@@ -480,9 +480,13 @@ func (s *Server) Handler() http.Handler {
 		member("GET /api/library/online/artists", s.onlineShelves("artist"))
 		member("GET /api/library/online/artists/{source}/{id}/albums", s.onlineArtistAlbums)
 		member("GET /api/library/tracks/{id}/lyrics", s.libraryLyrics)
+		member("GET /api/library/tracks/{id}/lyrics/candidates", s.trackLyricsCandidates)
+		member("PUT /api/library/tracks/{id}/lyrics/choice", s.trackLyricsChoiceSave)
 		member("POST /api/route/try", s.routeTry)
 		member("GET /api/intent", s.intentGuide)
 		member("POST /api/intent", s.intentExplain)
+		member("GET /api/intent/non-music", s.nonMusicWordsGet)
+		admin("PUT /api/intent/non-music", s.nonMusicWordsPut)
 		member("GET /api/library/tracks/{id}/favorite", s.isFavorite)
 		member("PUT /api/library/tracks/{id}/favorite", s.favorite)
 		member("GET /api/library/online/favorite", s.onlineFavorite)
@@ -490,6 +494,10 @@ func (s *Server) Handler() http.Handler {
 		member("GET /api/lists", s.listsView)
 		admin("PUT /api/lists/home", s.listsHome)
 		admin("POST /api/lists/copy-feiniu", s.listsCopy)
+		member("GET /api/lists/export.zip", s.listsExportZip)
+		member("GET /api/lists/{guid}/export", s.listExport)
+		member("POST /api/lists/import/preview", s.listImportPreview)
+		member("POST /api/lists/import/commit", s.listImportCommit)
 		member("POST /api/lists", s.listCreate)
 		member("POST /api/lists/playlist-writes", s.writePlaylists) // same rule as adding to one list
 		member("PATCH /api/lists/{id}", s.listRename)
@@ -547,6 +555,8 @@ func (s *Server) Handler() http.Handler {
 		admin("PUT /api/sources/quality", s.qualityUpdate)
 		admin("PUT /api/library/fill", s.fillUpdate)
 		member("GET /api/online/lyrics", s.onlineLyrics)
+		member("GET /api/online/lyrics/candidates", s.onlineLyricsCandidates)
+		member("PUT /api/online/lyrics/choice", s.onlineLyricsChoiceSave)
 		member("POST /api/online/prepared", s.onlinePrepared)
 		if s.Netease != nil {
 			admin("GET /api/sources/netease/account", s.neteaseAccount)
@@ -1365,6 +1375,12 @@ func readJSONLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) b
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			logErr("请求体过大", r.URL.Path, err)
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "提交内容超出大小限制，请拆分歌单或缩减内容后再试")
+			return false
+		}
 		logErr("请求格式不对", r.URL.Path, err)
 		writeError(w, http.StatusBadRequest, "bad_json", "请求格式不对，刷新页面再试")
 		return false

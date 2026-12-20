@@ -446,6 +446,7 @@ var portableSettings = map[string]func(string) bool{
 	},
 	"acquire.prefer_quality":   func(v string) bool { return v == acquire.QualityLossless || v == acquire.QualityHigh },
 	"acquire.duplicate_policy": func(v string) bool { return v == acquire.DuplicateSkip || v == acquire.DuplicateUpgrade },
+	SettingNonMusicWords:       validNonMusicWordsSetting,
 }
 
 var onlineSourceName = regexp.MustCompile(`^source\.[a-z0-9_-]{1,32}$`)
@@ -808,6 +809,7 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 		if s.Library != nil {
 			s.Library.SetFormatPrefs(library.LoadFormatPrefs(ctx, s.Store))
 		}
+		LoadNonMusicWords(ctx, s.Store)
 		for _, dp := range devPatches {
 			if dp.mode != "" {
 				_, _ = s.Store.SetDeviceMode(ctx, dp.id, dp.mode)

@@ -832,6 +832,69 @@
                         </Grid>
                     </StackPanel>
                 </Expander>
+
+                <!-- 非音乐放行词白名单（自定义儿歌/故事/电台等不拦给小爱原生处理） -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
+                    <Expander.Header>
+                        <Grid Padding="0,6" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE71C;" FontSize="15" Foreground="{ThemeResource TfStoneHiBrush}" />
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="非音乐放行词" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                    <TextBlock Text="命中这些词的口令直接放行，交给小爱原生播放（如米小圈、小猪佩奇、凯叔）" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock x:Name="NonMusicSummaryText" Grid.Column="1" Text="仅内置" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" Margin="0,0,8,0" />
+                        </Grid>
+                    </Expander.Header>
+                    <StackPanel Spacing="12" Padding="4,4">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="NonMusicInputBox" PlaceholderText="输入放行词，可用逗号或空格一次添加多个（如：米小圈, 凯叔, 小猪佩奇）" KeyDown="OnNonMusicInputKeyDown" />
+                            <Button Grid.Column="1" Style="{StaticResource TfPrimaryButtonStyle}" x:Name="NonMusicAddBtn" Content="添加" Click="OnNonMusicAddClick" />
+                        </Grid>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="常见推荐（点击快速添加）：" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
+                            <StackPanel x:Name="NonMusicQuickStack" Orientation="Horizontal" Spacing="6" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <Grid>
+                                <TextBlock x:Name="NonMusicCustomHeaderText" Text="已添加（0）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                                <Button x:Name="NonMusicClearBtn" HorizontalAlignment="Right" Content="清空自定义" Click="OnNonMusicClearClick" FontSize="11.5" Padding="10,3" CornerRadius="8" Visibility="Collapsed" />
+                            </Grid>
+                            <StackPanel x:Name="NonMusicCustomRows" Spacing="6" />
+                        </StackPanel>
+
+                        <Border Height="1" Background="{ThemeResource TfLineBrush}" />
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="试一句（实时验证是否会放行给小爱）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="NonMusicTestBox" PlaceholderText="例如：播放米小圈上学记" KeyDown="OnNonMusicTestKeyDown" />
+                                <Button Grid.Column="1" Content="测试" Click="OnNonMusicTestClick" CornerRadius="10" Padding="14,6" />
+                            </Grid>
+                            <TextBlock x:Name="NonMusicTestResultText" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <Button x:Name="NonMusicToggleBuiltinBtn" Content="查看系统内置放行词" Click="OnNonMusicToggleBuiltinClick" Background="Transparent" BorderThickness="0" Padding="0,2" Foreground="{ThemeResource TfInk3Brush}" FontSize="12" />
+                            <TextBlock x:Name="NonMusicBuiltinText" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        </StackPanel>
+                    </StackPanel>
+                </Expander>
             </StackPanel>
 
             <!-- ==================== 分组 4：找歌 ==================== -->

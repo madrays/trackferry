@@ -78,10 +78,11 @@ type Service struct {
 	history   []*TurnDetail
 	historyID int64
 	exits     map[string]*exitNotice
+	lastClips map[string]string // 每台音箱最近一次播报的语音 clipID，用于清理残余循环
 }
 
 func New(path string, speaker Speaker, streams *stream.Server, device func(context.Context, string) (store.Device, error)) (*Service, error) {
-	s := &Service{path: path, speaker: speaker, streams: streams, device: device, cfg: defaults(), sessions: map[string]*turn{}, workers: make(chan struct{}, 4), exits: map[string]*exitNotice{}, historyID: time.Now().UnixMilli()}
+	s := &Service{path: path, speaker: speaker, streams: streams, device: device, cfg: defaults(), sessions: map[string]*turn{}, workers: make(chan struct{}, 4), exits: map[string]*exitNotice{}, lastClips: map[string]string{}, historyID: time.Now().UnixMilli()}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -543,6 +544,7 @@ func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string,
 			h.SilenceSpeech()
 			return false, err
 		}
+		s.rememberClip(d.DeviceID, clipID)
 		clipDone = s.finishClip(d, h, clipID, text)
 	}
 	if !wait {
@@ -832,6 +834,14 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, replaceNativ
 			}
 			last = p
 			stale := steady >= 2
+			// 若播放器仍停在上一次 AI 语音循环里，直接停止这段残余语音并继续新播报。
+			if p.Playing() && p.AudioID != "" && p.AudioID == s.lastClip(d.DeviceID) {
+				stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
+				_ = s.speaker.PlayerOp(stopCtx, d.DeviceID, "stop")
+				stopCancel()
+				step("清理残余语音", "检测到上一段 AI 语音仍在循环，已先停止")
+				return send()
+			}
 			if !speakerIdle(p) && !stale && !(replaceNative && !p.HasMedia()) {
 				busy = p
 				return errSpeakerBusy
@@ -893,6 +903,24 @@ func describeStatus(p xiaomi.PlayStatus) string {
 		parts = append(parts, fmt.Sprintf("时长 %.1f 秒", float64(p.Duration)/1000))
 	}
 	return strings.Join(parts, "，")
+}
+
+func (s *Service) rememberClip(deviceID, clipID string) {
+	if deviceID == "" || clipID == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.lastClips == nil {
+		s.lastClips = map[string]string{}
+	}
+	s.lastClips[deviceID] = clipID
+	s.mu.Unlock()
+}
+
+func (s *Service) lastClip(deviceID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastClips[deviceID]
 }
 
 func (s *Service) Preview(ctx context.Context, id string, v Voice, text string) error {

@@ -1424,6 +1424,74 @@ paths:
         '200':
           description: 歌词和偏移量
 
+  /api/client/v1/tracks/{id}/lyrics/candidates:
+    get:
+      summary: 获取曲库曲目的多条歌词候选（内置与各在线平台）
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 候选歌词列表及当前选择
+
+  /api/client/v1/tracks/{id}/lyrics/choice:
+    put:
+      summary: 保存曲库曲目的手动歌词来源选择或恢复自动匹配
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 生效后的歌词与来源信息
+
+  /api/client/v1/online/lyrics/candidates:
+    get:
+      summary: 获取线上曲目的多条歌词候选
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 候选歌词列表
+
+  /api/client/v1/online/lyrics/choice:
+    put:
+      summary: 为线上曲目保存手动选中的歌词
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      responses:
+        '200':
+          description: 生效后的歌词与来源信息
+
   /api/client/v1/tracks/{id}/lyrics/offset:
     put:
       summary: 按曲目编号更新歌词偏移
@@ -1556,6 +1624,57 @@ paths:
       responses:
         '200':
           description: 歌单列表
+
+  /api/client/v1/playlists/export.zip:
+    get:
+      summary: 一键导出全部歌单与收藏（ZIP，含无损 JSON 与独立 M3U8）
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      responses:
+        '200':
+          description: ZIP 压缩包
+
+  /api/client/v1/playlists/{guid}/export:
+    get:
+      summary: 导出单个歌单或我的收藏（M3U8 或 JSON）
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: guid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [m3u8, json]
+      responses:
+        '200':
+          description: 歌单文件流
+
+  /api/client/v1/playlists/import/preview:
+    post:
+      summary: 解析上传或粘贴的歌单并执行四级匹配预检（不写库）
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      responses:
+        '200':
+          description: 预检报告与匹配明细
+
+  /api/client/v1/playlists/import/commit:
+    post:
+      summary: 按确认后的策略与明细原子落库导入歌单
+      tags: [Music]
+      security:
+        - DeviceBearer: []
+      responses:
+        '200':
+          description: 导入落库汇总
 
   /api/client/v1/lists/{id}/about:
     get:

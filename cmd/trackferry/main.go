@@ -375,6 +375,7 @@ func serve() error {
 	if v, err := st.Setting(ctx, api.SettingPublicURL); err == nil && strings.TrimSpace(v) != "" {
 		cfg.PublicBaseURL = strings.TrimRight(strings.TrimSpace(v), "/")
 	}
+	api.LoadNonMusicWords(ctx, st)
 	streams := stream.New(cfg.PublicBaseURL, cfg.MusicDir)
 	streams.Log = log
 	// One limit for everything cached: online songs, converted MP3s, cover pictures, small covers.

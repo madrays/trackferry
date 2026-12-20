@@ -366,6 +366,9 @@ func (s *Store) SwitchMusicRoot(ctx context.Context, settings map[string]string,
 		if _, err = tx.ExecContext(ctx, `DELETE FROM tracks WHERE guid=''`); err != nil {
 			return 0, err
 		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM folder_playlists`); err != nil {
+			return 0, err
+		}
 	}
 	return commitScope(ctx, tx, settings, changed, expected)
 }

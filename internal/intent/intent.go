@@ -6,8 +6,11 @@ package intent
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Kinds of recognised commands.
@@ -78,6 +81,80 @@ var nonMusic = []string{
 	"笑话", "播客", "节目", "电影", "电视", "视频", "动画片", "闹钟", "雨声", "海浪声", "睡前", "古诗", "课文",
 }
 
+// customNonMusic 保存用户自定义的非音乐放行关键词白名单（原子读写，修改后立即对语音识别生效）。
+var customNonMusic atomic.Pointer[[]string]
+
+// MaxCustomNonMusicWords 限制自定义放行词数量，避免极端配置拖慢语音解析。
+const MaxCustomNonMusicWords = 200
+
+// BuiltinNonMusic 返回内置非音乐放行关键词副本。
+func BuiltinNonMusic() []string {
+	return slices.Clone(nonMusic)
+}
+
+// NormalizeNonMusicWords 清洗、去重（大小写不敏感、排除内置已含词）并限制长度。
+func NormalizeNonMusicWords(words []string) []string {
+	builtin := make(map[string]struct{}, len(nonMusic))
+	for _, w := range nonMusic {
+		builtin[strings.ToLower(w)] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(words))
+	out := make([]string, 0, len(words))
+	for _, raw := range words {
+		w := strings.TrimSpace(raw)
+		if w == "" || utf8.RuneCountInString(w) > 32 {
+			continue
+		}
+		key := strings.ToLower(w)
+		if _, isBuiltin := builtin[key]; isBuiltin {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, w)
+		if len(out) >= MaxCustomNonMusicWords {
+			break
+		}
+	}
+	return out
+}
+
+// SetCustomNonMusic 设置自定义非音乐放行词并返回规范化后的副本。
+func SetCustomNonMusic(words []string) []string {
+	clean := NormalizeNonMusicWords(words)
+	stored := slices.Clone(clean)
+	customNonMusic.Store(&stored)
+	return clean
+}
+
+// CustomNonMusic 返回当前生效的自定义非音乐放行词副本。
+func CustomNonMusic() []string {
+	if p := customNonMusic.Load(); p != nil {
+		return slices.Clone(*p)
+	}
+	return []string{}
+}
+
+// matchNonMusic 检查去动词后的口令内容是否命中内置或自定义非音乐放行词。
+func matchNonMusic(body string) string {
+	lower := strings.ToLower(body)
+	for _, w := range nonMusic {
+		if strings.Contains(lower, strings.ToLower(w)) {
+			return w
+		}
+	}
+	if p := customNonMusic.Load(); p != nil {
+		for _, w := range *p {
+			if w != "" && strings.Contains(lower, strings.ToLower(w)) {
+				return w
+			}
+		}
+	}
+	return ""
+}
+
 // Generic "some music" bodies.
 var generic = map[string]bool{
 	"": true, "歌": true, "音乐": true, "歌曲": true, "首歌": true, "一首歌": true, "好听的": true, "好听的歌": true,
@@ -118,10 +195,8 @@ func Parse(query string) Intent {
 	if !ok {
 		return Intent{}
 	}
-	for _, w := range nonMusic {
-		if strings.Contains(body, w) {
-			return Intent{}
-		}
+	if matchNonMusic(body) != "" {
+		return Intent{}
 	}
 	body = trimAffixes(body)
 	if isGenericRandom(body) {

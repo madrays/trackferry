@@ -486,7 +486,7 @@ fun TrackFerryRoot(
                             .nestedScroll(dockScrollConnection),
                     ) {
                         if (mountedTabs[RootTab.Home] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Home) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false) {
                                 val homeSpectrum by app.playbackStore.spectrum.collectAsState()
                                 val measuredDockClearance = if (dockHeightPx > 0) {
                                     with(densityLocal) { dockHeightPx.toDp() } + navBarBottom() + DesignTokens.Layout.dockBottomMarginDp
@@ -2018,30 +2018,32 @@ private fun MiniNowBar(
 
 /**
  * Tab 常驻保活槽：
- * - 切 Tab 时通过纯 GPU `graphicsLayer` 做丝滑交叉淡入 + 轻柔上浮缩放转场（零硬切）；
- * - 完全淡出后跳过 measure/draw 释放 GPU/Haze 与触控，同时完整保留组合树、滚动位置与子页状态。
+ * - 非激活页立即跳过 measure/draw 清场，杜绝首次挂载或透明背景页切换时的双页叠影残影，同时完整保留组合树、滚动位置与子页状态；
+ * - 激活页通过纯 GPU `graphicsLayer` 在连续水纹背景上做轻盈淡入上浮（160ms），丝滑且无双页绘制开销。
  */
 @Composable
 private fun KeepAliveTabSlot(
     active: Boolean,
     constrainWidth: Boolean = false,
+    animateInitialMount: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val tabAlphaState = animateFloatAsState(
-        targetValue = if (active) 1f else 0f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "TabAlpha",
-    )
-    val tabScaleState = animateFloatAsState(
-        targetValue = if (active) 1f else 0.985f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-        label = "TabScale",
-    )
-    val tabShiftYState = animateFloatAsState(
-        targetValue = if (active) 0f else 18f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "TabShiftY",
-    )
+    val enterProgress = remember {
+        Animatable(if (active && !animateInitialMount) 1f else 0f)
+    }
+    LaunchedEffect(active) {
+        if (active) {
+            if (enterProgress.value < 1f) {
+                enterProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                )
+            }
+        } else {
+            // 立即归零，避免下次切回或首次挂载新页时残留上一页半透明残影
+            enterProgress.snapTo(0f)
+        }
+    }
 
     CompositionLocalProvider(LocalTabActive provides active) {
         Box(
@@ -2049,8 +2051,8 @@ private fun KeepAliveTabSlot(
             modifier = Modifier
                 .fillMaxSize()
                 .layout { measurable, constraints ->
-                    // 仅在 layout 阶段读 tabAlphaState.value，切 Tab 动画期间零子页重组
-                    if (active || tabAlphaState.value > 0.01f) {
+                    // 仅激活页参与 measure/draw，非激活页立刻清场释放 GPU/Haze 与触控，彻底消除切页残影
+                    if (active) {
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, placeable.height) {
                             placeable.placeRelative(0, 0)
@@ -2060,10 +2062,9 @@ private fun KeepAliveTabSlot(
                     }
                 }
                 .graphicsLayer {
-                    alpha = tabAlphaState.value
-                    scaleX = tabScaleState.value
-                    scaleY = tabScaleState.value
-                    translationY = tabShiftYState.value
+                    val p = enterProgress.value
+                    alpha = p
+                    translationY = (1f - p) * 10f
                 },
         ) {
             if (constrainWidth) {

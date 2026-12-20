@@ -620,7 +620,7 @@ var trackNo = regexp.MustCompile(`^(?:CD\s*\d+\s*)?\d{1,3}(?:\s*[-._、]\s*|\s+)
 // artist may be empty.
 func FromName(rel string) (title, artist string) {
 	base := path.Base(rel)
-	base = strings.TrimSuffix(base, path.Ext(base))
+	base = StripMediaExt(base)
 	if loc := trackNo.FindStringIndex(base); loc != nil && loc[1] < len(base) {
 		// "1874.mp3" or "7 Years.mp3" are titles, not numbers: only strip when a
 		// separator other than a space follows, or the number has a leading zero.

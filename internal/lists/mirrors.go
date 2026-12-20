@@ -44,6 +44,9 @@ func ChartID(platform, key string) string { return chartPrefix + platform + ":" 
 
 // readOnly is the error for a change to a list that cannot be changed.
 func readOnly(id string) error {
+	if _, ok := filePlaylistID(id); ok {
+		return ErrFilePlaylist
+	}
 	if _, ok := mirrorID(id); ok {
 		return ErrMirror
 	}
@@ -58,7 +61,7 @@ func readOnly(id string) error {
 
 // IsReadOnly reports a list that cannot be changed.
 func IsReadOnly(err error) bool {
-	return errors.Is(err, ErrMirror) || errors.Is(err, ErrChart) || errors.Is(err, ErrShelf)
+	return errors.Is(err, ErrFilePlaylist) || errors.Is(err, ErrMirror) || errors.Is(err, ErrChart) || errors.Is(err, ErrShelf)
 }
 
 func mirrorList(l store.ListRow) List {

@@ -296,6 +296,55 @@ next:
 	return added, nil
 }
 
+// ReplaceListItems 在单个事务内清空歌单原有曲目并按顺序写入去重后的新曲目（超出上限则截断并返回 ErrListFull）。
+func (s *Store) ReplaceListItems(ctx context.Context, id int64, items []ListItem) (added int, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var kind string
+	if err := tx.QueryRowContext(ctx, `SELECT kind FROM lists WHERE id = ?`, id).Scan(&kind); errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNoList
+	} else if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM list_items WHERE list_id = ?`, id); err != nil {
+		return 0, err
+	}
+	now := time.Now().UnixMilli()
+	var have []ListItem
+	full := false
+next:
+	for _, it := range items {
+		for _, h := range have {
+			if same(h, it) {
+				continue next
+			}
+		}
+		if len(have) >= MaxListItems {
+			full = true
+			break
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO list_items(list_id, pos, ref, title, artist, album, duration_ms, song, added_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, len(have), it.Ref, it.Title, it.Artist, it.Album, it.DurationMS, it.Song, now); err != nil {
+			return 0, err
+		}
+		have = append(have, it)
+		added++
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE lists SET updated_ms = ? WHERE id = ?`, now, id); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if full {
+		return added, ErrListFull
+	}
+	return added, nil
+}
+
 // RemoveListItem takes a song out of a list; false when it was not there.
 func (s *Store) RemoveListItem(ctx context.Context, id int64, it ListItem) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)

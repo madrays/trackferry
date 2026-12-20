@@ -757,7 +757,111 @@ export interface RunStep {
   detail?: string;
 }
 
-export interface Guide { verbs: string[]; polite: string[]; tails: string[]; not_music: string[]; controls: Record<string, string[]>; yes: Example[]; no: Example[] }
+export interface Guide { verbs: string[]; polite: string[]; tails: string[]; not_music: string[]; custom_not_music?: string[]; controls: Record<string, string[]>; yes: Example[]; no: Example[] }
+export interface LyricCandidate {
+  id: string;
+  origin: 'builtin' | 'online';
+  source: string;
+  origin_platform?: string;
+  source_label: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  duration_ms?: number;
+  format: 'yrc' | 'lrc' | 'plain';
+  format_label: string;
+  has_translation?: boolean;
+  line_count: number;
+  preview?: string;
+  lyrics: string;
+  selected?: boolean;
+}
+export interface LyricCandidatesRes {
+  mode?: string;
+  selected?: string;
+  query: string;
+  candidates: LyricCandidate[];
+}
+export interface LyricResolved {
+  lyrics: string;
+  offset_ms?: number;
+  from?: string;
+  origin?: 'builtin' | 'online' | '';
+  choice?: string;
+}
+export interface MatchAlt {
+  track_id: number;
+  title: string;
+  artist: string;
+  album?: string;
+  format?: string;
+  duration_ms?: number;
+  path?: string;
+}
+export interface ImportPreviewItem {
+  index: number;
+  raw_title: string;
+  raw_artist?: string;
+  raw_album?: string;
+  raw_path?: string;
+  duration_ms?: number;
+  status: 'library' | 'online' | 'fallback' | 'unmatched';
+  match_level?: 'L1' | 'L2' | 'L3' | 'L4';
+  track_id?: number;
+  matched_title?: string;
+  matched_artist?: string;
+  matched_album?: string;
+  matched_format?: string;
+  online_key?: string;
+  alternatives?: MatchAlt[];
+}
+export interface ImportPreviewPlaylist {
+  name: string;
+  is_favorites?: boolean;
+  existing_id?: string;
+  existing_count?: number;
+  existing_hash?: string;
+  stats: {
+    total: number;
+    matched_library: number;
+    matched_online: number;
+    fallback_name: number;
+    unmatched: number;
+  };
+  items: ImportPreviewItem[];
+}
+export interface ImportPreviewResult {
+  detected_format: 'json' | 'm3u8' | 'csv' | 'text';
+  playlists: ImportPreviewPlaylist[];
+}
+export interface ImportCommitItem {
+  track_id?: number;
+  online_key?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  duration_ms?: number;
+  skip?: boolean;
+}
+export interface ImportCommitPlaylist {
+  name: string;
+  is_favorites?: boolean;
+  expected_id?: string;
+  expected_hash?: string;
+  items: ImportCommitItem[];
+}
+export interface ImportCommitResult {
+  imported: {
+    id: string;
+    name: string;
+    action: string;
+    added: number;
+    skipped: number;
+    total: number;
+    warning?: string;
+  }[];
+}
+export interface NonMusicWords { builtin: string[]; custom: string[]; max: number }
 export interface Example { say: string; then: string; kind: string }
 export type Reading = Intent & { verb?: string; word?: string; why: 'song' | 'artist' | 'random' | 'control' | 'version' | 'favorite' | 'list' | 'no_verb' | 'not_music' | 'empty' };
 
@@ -1160,7 +1264,11 @@ export const api = {
   /** 全部歌曲，每页 50 首；sort 只认 name（歌名）和 added（最近收录）。 */
   tracks: (page: number, sort: 'name' | 'tracks' | 'added', signal: AbortSignal) =>
     request<CatalogPage<Track>>('GET', `/api/library/tracks?page=${page}&sort=${sort}`, undefined, signal),
-  lyrics: (id: number) => request<{ track: Track; lyrics: string; offset_ms?: number; from?: string }>('GET', `/api/library/tracks/${id}/lyrics`),
+  lyrics: (id: number) => request<LyricResolved & { track: Track }>('GET', `/api/library/tracks/${id}/lyrics`),
+  lyricsCandidates: (id: number, q?: string, signal?: AbortSignal) =>
+    request<LyricCandidatesRes>('GET', `/api/library/tracks/${id}/lyrics/candidates${q ? `?q=${encodeURIComponent(q)}` : ''}`, undefined, signal),
+  saveLyricsChoice: (id: number, body: { mode: 'auto' | 'builtin' | 'online'; candidate_id?: string; source?: string; source_label?: string; lyrics?: string }) =>
+    request<LyricResolved>('PUT', `/api/library/tracks/${id}/lyrics/choice`, body),
   comments: (q: { title: string; artist: string; online?: string; tab?: 'hot' | 'new'; offset?: number }, signal?: AbortSignal) => {
     const u = new URLSearchParams({ title: q.title, artist: q.artist, tab: q.tab ?? 'hot', offset: String(q.offset ?? 0) });
     if (q.online) u.set('online', q.online);
@@ -1169,7 +1277,14 @@ export const api = {
   commentsSettings: () => request<CommentsPrefs>('GET', '/api/comments/settings'),
   setCommentsSettings: (p: Partial<CommentsPrefs>) => request<CommentsPrefs>('PUT', '/api/comments/settings', p),
   onlinePrepared: (songs: { key: string; title: string; artist: string }[]) => request<Record<string, Prep>>('POST', '/api/online/prepared', { songs }),
-  onlineLyrics: (key: string) => request<{ lyrics: string; offset_ms?: number; from?: string }>('GET', `/api/online/lyrics?key=${encodeURIComponent(key)}`),
+  onlineLyrics: (key: string) => request<LyricResolved>('GET', `/api/online/lyrics?key=${encodeURIComponent(key)}`),
+  onlineLyricsCandidates: (key: string, q?: string, signal?: AbortSignal) => {
+    const u = new URLSearchParams({ key });
+    if (q) u.set('q', q);
+    return request<LyricCandidatesRes>('GET', `/api/online/lyrics/candidates?${u}`, undefined, signal);
+  },
+  saveOnlineLyricsChoice: (body: { key: string; source: string; lyrics: string }) =>
+    request<LyricResolved>('PUT', '/api/online/lyrics/choice', body),
   setFill: (on: boolean) => request<{ fill: FillStatus }>('PUT', '/api/library/fill', { on }),
   setLyricsOffset: (id: number, offset_ms: number) => request<unknown>('PUT', `/api/library/tracks/${id}/lyrics`, { offset_ms }),
   isFavorite: (id: number) => request<FavoriteState>('GET', `/api/library/tracks/${id}/favorite`),
@@ -1204,6 +1319,12 @@ export const api = {
   forgetEmpty: () => request<{ started: boolean }>('POST', '/api/library/forget-empty'),
   guide: () => request<Guide>('GET', '/api/intent'),
   explain: (text: string) => request<Reading>('POST', '/api/intent', { text }),
+  nonMusicWords: () => request<NonMusicWords>('GET', '/api/intent/non-music'),
+  saveNonMusicWords: (words: string[]) => request<NonMusicWords>('PUT', '/api/intent/non-music', { words }),
+  previewPlaylistImport: (body: { format?: string; filename?: string; content: string; playlist_name?: string }) =>
+    request<ImportPreviewResult>('POST', '/api/lists/import/preview', body),
+  commitPlaylistImport: (body: { conflict: 'merge' | 'copy' | 'replace'; include_fallback: boolean; playlists: ImportCommitPlaylist[] }) =>
+    request<ImportCommitResult>('POST', '/api/lists/import/commit', body),
   tryRoute: (text: string) => request<{ intent: Intent; route: Route }>('POST', '/api/route/try', { text }),
   servers: () => request<MusicServers>('GET', '/api/sources/subsonic'),
   tryServer: (d: ServerDraft, id?: string, signal?: AbortSignal) => request<ServerReport>('POST', '/api/sources/subsonic/try', { ...d, id: id || undefined }, signal),

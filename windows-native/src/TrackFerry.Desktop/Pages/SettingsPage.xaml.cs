@@ -539,6 +539,7 @@ public sealed partial class SettingsPage : Page
             return;
         }
         _ = PushAudioSettings.LoadAsync();
+        _ = RefreshNonMusicWordsAsync();
         var snap = await _services.ApiClient.GetServerSettingsAsync();
         _lastSnap = snap;
         var palette = _services.ThemeManager.CurrentPalette;

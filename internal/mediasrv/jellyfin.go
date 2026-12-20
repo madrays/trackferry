@@ -422,6 +422,15 @@ func (j *Jellyfin) row(it item) library.Row {
 			}
 		}
 	}
+	// Emby/Jellyfin 里的 .strm 网盘曲目在未播放前通常尚未探测媒体流信息，
+	// 此时 container 为 "strm" 或空、codec 为空；先尝试从去掉 .strm 后的双后缀推断，否则按 "strm" 放行。
+	if f == "" && suffix == "strm" && !strings.Contains(strings.ToLower(codec), "dts") {
+		inner := strings.TrimSuffix(it.Path, filepath.Ext(it.Path))
+		innerSuffix := strings.TrimPrefix(strings.ToLower(filepath.Ext(inner)), ".")
+		if f = format(innerSuffix, codec); f == "" {
+			f = "strm"
+		}
+	}
 	name := strings.TrimSpace(it.Name)
 	if c := strings.TrimSpace(suffix + " " + codec); c != "" {
 		name += "（" + c + "）"

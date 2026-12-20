@@ -10,13 +10,25 @@ import (
 
 func (s *Server) serveSpeech(w http.ResponseWriter, r *http.Request, it *item) {
 	h := it.h
+	rng := r.Header.Get("Range")
+	now := time.Now()
 	h.mu.Lock()
-	if r.Method == http.MethodGet && it.data != nil && h.speechDelivered && fromStart(r.Header.Get("Range")) && time.Since(h.first.At) >= h.restartGap() {
-		it.data = nil
-		select {
-		case <-h.restarted:
-		default:
-			close(h.restarted)
+	if r.Method == http.MethodGet && it.data != nil {
+		// L05B 等固件播 MP3 前会做三步探测：先拉 bytes=0-，约 2.5s 后拉末尾 128B 读 ID3v1，
+		// 再过约 2.5s 拉 bytes=0- 才真正出声。识别到尾部探测后放行随后的从头开播，避免提前静音。
+		if start, ok := rangeStart(rng); ok && start > 0 && it.speechSize > 512 && start >= it.speechSize-512 {
+			h.speechTailProbeAt = now
+			h.speechProbePending = true
+		} else if h.speechProbePending && fromStart(rng) && now.Sub(h.speechTailProbeAt) <= 8*time.Second {
+			h.speechProbePending = false
+			h.speechPlayAt = now
+		} else if h.speechDelivered && fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() {
+			it.data = nil
+			select {
+			case <-h.restarted:
+			default:
+				close(h.restarted)
+			}
 		}
 	}
 	original := *it

@@ -27,16 +27,36 @@ const QUEUE_KEY = `${KEY}.queue`;
 const KEPT = 300; // fallback if the whole list won't fit in browser storage
 let savedSongs: HereSong[] | undefined;
 let savedRevision: string | undefined;
+let localOwner = '';
 let s: Here = { songs: [], i: 0, list: '', mode: 'loop', on: false, waiting: false, at: 0, since: 0, total: 0, drift: false, seeking: null, seekable: [], buffered: [], volume: 100, canVolume: false, canEQ: false, eq: 'flat', kbps: 0, homeKbps: 0, awayKbps: 320, route: 'home', hasBothRoutes: false, codec: 'mp3', said: null };
-try {
-  const k = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-  const queue = k?.revision && JSON.parse(localStorage.getItem(QUEUE_KEY) ?? 'null');
-  const songs = queue?.revision === k?.revision && queue ? queue.songs : k?.songs;
-  if (Array.isArray(songs) && songs[k.i]) {
-    s = { ...s, songs, i: k.i, list: k.list ?? '', playlist_id:k.playlist_id, session_ms:k.session_ms, drift: k.drift ?? songs.length < 2, mode: k.mode ?? 'loop', at: Number(k.at) || 0, total: songs[k.i].duration_ms ?? 0, volume: k.volume ?? 100 };
+
+function readOwnedLocalQueue(owner: string): Partial<Here> | null {
+  if (!owner) return null;
+  try {
+    const k = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    if (!k || typeof k.owner !== 'string' || k.owner !== owner) return null;
+    const queue = k.revision && JSON.parse(localStorage.getItem(QUEUE_KEY) ?? 'null');
+    const songs = queue?.revision === k.revision && queue ? queue.songs : k.songs;
+    if (!Array.isArray(songs) || !songs[k.i]) return null;
     if (songs === queue?.songs) { savedSongs = songs; savedRevision = queue.revision; }
+    return {
+      songs,
+      i: k.i,
+      list: k.list ?? '',
+      playlist_id: k.playlist_id,
+      session_ms: k.session_ms,
+      drift: k.drift ?? songs.length < 2,
+      mode: k.mode ?? 'loop',
+      at: Number(k.at) || 0,
+      total: songs[k.i].duration_ms ?? 0,
+      volume: k.volume ?? 100,
+      on: false,
+      waiting: false,
+    };
+  } catch {
+    return null;
   }
-} catch { /* starts empty */ }
+}
 
 // 音质: 0 plays the file as it is; 320/192/128 ask the server for an MP3 that size, for a slow
 // or far connection. Each browser keeps its own choice. Online songs are already small.
@@ -115,15 +135,17 @@ function checkSleep() {
 
 export async function bindPlayer(session: Session | null) {
   const { previous, next, sameUser, reset } = bindIdentityScope(session);
-  if (sameUser && previous === next) return;
-  const preserve = sameUser && !!hereSong(s);
+  const currentOwner = session?.authenticated && session.user ? `${session.server_id ?? 'legacy'}:${session.user.id}` : '';
+  const ownerChanged = localOwner !== currentOwner;
+  if (sameUser && previous === next && !ownerChanged) return;
+  const preserve = sameUser && !!hereSong(s) && !ownerChanged;
   if (store) keep();
   store = undefined;
   sleepAfter(0);
   recent = [];
   source = undefined;
   previousVersion = undefined;
-  if (reset || (next && !preserve)) {
+  if (reset || ownerChanged || (next && !preserve)) {
     newIntent();
     ++loadID;
     clearTimeout(seekTimer);
@@ -136,8 +158,19 @@ export async function bindPlayer(session: Session | null) {
     tell(null);
     savedSongs = undefined;
   }
+  localOwner = currentOwner;
   changed();
-  if (!next) return;
+  if (!next) {
+    // 家庭控制模式：仅恢复明确带当前账号 owner 的本地队列，绝不自动恢复无归属或其他账号的旧数据
+    if (currentOwner && !hereSong(s)) {
+      const owned = readOwnedLocalQueue(currentOwner);
+      if (owned) {
+        set(owned);
+        tell(hereSong(s));
+      }
+    }
+    return;
+  }
   let warned = false;
   const failure = () => {
     if (!warned && playerScope() === next) say('本次播放进度可能无法保存');
@@ -190,6 +223,16 @@ function keep() {
     void store.save({ ...position, songs: s.songs, source });
     return;
   }
+  if (!localOwner) return;
+  if (s.songs.length === 0) {
+    try {
+      localStorage.removeItem(KEY);
+      localStorage.removeItem(QUEUE_KEY);
+    } catch { /* ignore */ }
+    savedSongs = undefined;
+    savedRevision = undefined;
+    return;
+  }
   try {
     if (savedSongs !== s.songs) {
       const revision = `${Date.now()}-${Math.random()}`;
@@ -197,10 +240,10 @@ function keep() {
       savedRevision = revision;
       savedSongs = s.songs;
     }
-    localStorage.setItem(KEY, JSON.stringify({ ...state, revision: savedRevision }));
+    localStorage.setItem(KEY, JSON.stringify({ ...state, owner: localOwner, revision: savedRevision }));
   } catch {
     const from = Math.max(0, Math.min(s.i - 20, s.songs.length - KEPT));
-    try { localStorage.setItem(KEY, JSON.stringify({ ...state, songs: s.songs.slice(from, from + KEPT), i: s.i - from })); } catch { /* for this visit only */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ ...state, owner: localOwner, songs: s.songs.slice(from, from + KEPT), i: s.i - from })); } catch { /* for this visit only */ }
   }
 }
 
@@ -437,9 +480,10 @@ function element() {
   a.addEventListener('ended', () => { if (checkSleep()) return; savePlaylistPosition(true,true); go(1,false); });
   a.addEventListener('error', broken);
   addEventListener('pagehide', () => { keep(); savePlaylistPosition(false,true); });
+  addEventListener('beforeunload', () => { keep(); savePlaylistPosition(false,true); });
   document.addEventListener('visibilitychange', () => {
     if (checkSleep()) return;
-    if (document.hidden) { hiddenAt = performance.now(); if (s.on) keep(); return; }
+    if (document.hidden) { hiddenAt = performance.now(); if (hereSong(s)) keep(); return; }
     revived = 0;
     // Back on the screen after the system stopped it there: it starts where it was, once.
     const was = stolen;
@@ -495,7 +539,7 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   const x = s.songs[i];
   if (!x) return;
   autoAdvance = automatic;
-  if (store && !automatic) store.claim();
+  if (store && (!automatic || sound || s.on)) store.claim();
   const a = element();
   loadID++;
   clearTimeout(seekTimer);

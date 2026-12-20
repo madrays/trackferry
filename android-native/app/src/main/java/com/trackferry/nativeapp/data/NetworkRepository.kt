@@ -526,6 +526,12 @@ class NetworkRepository(
         return emptyList()
     }
 
+    /** 切换歌词来源后立即覆盖内存缓存并触发界面刷新。 */
+    fun replaceLyrics(trackId: String, rawLyrics: String) {
+        lyricsCache[trackId] = LyricsParser.parse(rawLyrics, null)
+        _dataRevision.update { it + 1 }
+    }
+
     override fun getComments(trackId: String): List<CommentItem> {
         val track = getTrack(trackId)
         return fetchCommentsInternal(

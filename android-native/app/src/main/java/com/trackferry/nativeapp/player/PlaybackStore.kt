@@ -49,16 +49,23 @@ class PlaybackStore(
     val seekConfirmationTimeoutMs: Long = 300L,
     initialLyricOffsetMs: Long = 0L,
     initialShowTranslation: Boolean = true,
+    initialIndex: Int = 0,
+    initialPositionMs: Long = 0L,
+    initialPlayMode: PlayMode = PlayMode.Sequential,
 ) {
     private val queueLock = Any()
     private var queueHandle = TfCoreBridge.openClientQueue()
+    private val safeInitIndex = if (initialQueue.isEmpty()) 0 else initialIndex.coerceIn(0, initialQueue.lastIndex)
+    private val initDuration = initialQueue.getOrNull(safeInitIndex)?.durationMs ?: 0L
+    private val safeInitPos = if (initDuration > 0L) initialPositionMs.coerceIn(0L, initDuration) else initialPositionMs.coerceAtLeast(0L)
     private val _state = MutableStateFlow(
         PlaybackSnapshot(
             queue = initialQueue,
-            currentIndex = 0,
+            currentIndex = safeInitIndex,
             isPlaying = false,
-            positionMs = 0L,
-            durationMs = initialQueue.firstOrNull()?.durationMs ?: 0L,
+            positionMs = safeInitPos,
+            durationMs = initDuration,
+            playMode = initialPlayMode,
             lyricOffsetMs = initialLyricOffsetMs,
             showTranslation = initialShowTranslation,
         )
@@ -66,7 +73,7 @@ class PlaybackStore(
     val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
 
     init {
-        resetNativeQueue(initialQueue, 0)
+        resetNativeQueue(initialQueue, safeInitIndex)
     }
 
     private fun queueCommand(op: String, args: JSONObject.() -> Unit = {}): TfCoreBridge.QueueChange? =
@@ -89,10 +96,10 @@ class PlaybackStore(
 
     private val _clock = MutableStateFlow(
         PlaybackClock(
-            anchorPosMs = 0L,
+            anchorPosMs = safeInitPos,
             anchorWallMs = clockMs(),
             isPlaying = false,
-            durationMs = initialQueue.firstOrNull()?.durationMs ?: 0L,
+            durationMs = initDuration,
         )
     )
     val clock: StateFlow<PlaybackClock> = _clock.asStateFlow()

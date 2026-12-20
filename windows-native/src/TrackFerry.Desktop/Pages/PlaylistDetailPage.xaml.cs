@@ -140,6 +140,12 @@ public sealed partial class PlaylistDetailPage : Page
         _services.MainWindow?.ShowToast(result);
     }
 
+    private async void OnExportPlaylistClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlist is null) return;
+        await LibraryPage.ExportPlaylistWithPickerAsync(this, _playlist.Id, _playlist.Name);
+    }
+
     private async void OnDeletePlaylistClick(object sender, RoutedEventArgs e)
     {
         if (_playlist is null || _services.ActiveRepository is not CoreMusicRepository repository) return;

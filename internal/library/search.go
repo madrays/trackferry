@@ -36,6 +36,8 @@ type index struct {
 	folderSource         func(store.TrackRow) string
 	covers               map[string]bool            // local cover IDs some song uses
 	twins                map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
+	filePlaylists        []FilePlaylist             // 从音乐文件夹 .m3u8/.m3u 扫描生成的只读歌单
+	filePlaylistByID     map[string]int
 }
 
 func newIndex(rows []store.TrackRow) *index {

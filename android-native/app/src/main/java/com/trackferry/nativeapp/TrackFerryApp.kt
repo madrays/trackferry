@@ -307,11 +307,12 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             }, android.os.Handler(android.os.Looper.getMainLooper()))
         }
 
-        // 仅沙盒演示模式注入演示曲库；正式模式严格使用真实曲库镜像，不拿假歌污染正式播放队列
-        val initialTracks = if (_serverConfig.value.isSandboxMode) {
+        // 仅沙盒演示模式注入演示曲库；正式模式等待身份确认后由 ListeningSession 按 serverId:userId 隔离恢复上次待播会话
+        val initCfg = _serverConfig.value
+        val initialTracks = if (initCfg.isSandboxMode) {
             repository.library.value.tracks.ifEmpty { sandboxRepository.library.value.tracks }
         } else {
-            repository.library.value.tracks
+            emptyList()
         }
         playbackStore = PlaybackStore(
             initialQueue = initialTracks,
@@ -496,6 +497,20 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             _themeMode.value = nextMode
             preferences.saveThemeMode(nextMode)
         }
+    }
+
+    /** 仅更新日间或夜间偏好预设，不强行改写当前外观模式（1:1 对齐 Web ThisDevice.tsx）。 */
+    fun setTonePreset(preset: ThemePreset, systemDark: Boolean = false) {
+        if (preset.isDark) {
+            _darkPreset.value = preset
+            preferences.saveDarkPreset(preset)
+        } else {
+            _lightPreset.value = preset
+            preferences.saveLightPreset(preset)
+        }
+        val resolved = resolveThemePreset(systemDark)
+        _themePreset.value = resolved
+        preferences.saveThemePreset(resolved)
     }
 
     fun setThemeMode(mode: String, systemDark: Boolean = false) {

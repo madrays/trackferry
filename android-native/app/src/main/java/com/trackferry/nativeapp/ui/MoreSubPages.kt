@@ -2,6 +2,7 @@ package com.trackferry.nativeapp.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,6 +15,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -47,6 +49,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,11 +59,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,7 +73,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -401,24 +410,26 @@ fun TVSubPage(onBack: () -> Unit) {
             }
     }
 
-    LazyColumn(
-        flingBehavior = rememberIosFlingBehavior(),
-        contentPadding = PaddingValues(
-            start = DesignTokens.Layout.gutterDp,
-            end = DesignTokens.Layout.gutterDp,
-            top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance + navBarBottom(),
-        ),
-        verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        item {
-            GlassBackPill(label = "更多", onClick = onBack)
-        }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-        // ── 电视区块 ──
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberIosFlingBehavior(),
+            contentPadding = PaddingValues(
+                start = DesignTokens.Layout.gutterDp,
+                end = DesignTokens.Layout.gutterDp,
+                top = statusTop + DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp,
+                bottom = subPageBottomClearance + navBarBottom(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // ── 电视区块 ──
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,6 +699,15 @@ fun TVSubPage(onBack: () -> Unit) {
                 }
             }
         }
+        }
+
+        SubPageFloatingTopBar(
+            title = "电视和投放",
+            scrolled = scrolled,
+            onBack = onBack,
+            onScrollTop = { scope.launch { listState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 
     // 6 位配对码弹窗
@@ -1119,24 +1139,26 @@ fun SaySubPage(onBack: () -> Unit) {
     val keptIndices = remember { mutableStateMapOf<String, Int>() }
     var tapHint by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        flingBehavior = rememberIosFlingBehavior(),
-        contentPadding = PaddingValues(
-            start = DesignTokens.Layout.gutterDp,
-            end = DesignTokens.Layout.gutterDp,
-            top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance + navBarBottom(),
-        ),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        item {
-            GlassBackPill(label = "更多", onClick = onBack)
-        }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-        // ── 1. 首屏舞台 (say-scene, 1:1 复刻 Say.tsx:332-349 + app.css:537-541, 708) ──
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberIosFlingBehavior(),
+            contentPadding = PaddingValues(
+                start = DesignTokens.Layout.gutterDp,
+                end = DesignTokens.Layout.gutterDp,
+                top = statusTop + DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp,
+                bottom = subPageBottomClearance + navBarBottom(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space5xlDp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // ── 1. 首屏舞台 (say-scene, 1:1 复刻 Say.tsx:332-349 + app.css:537-541, 708) ──
         item {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1916,6 +1938,15 @@ fun SaySubPage(onBack: () -> Unit) {
                 }
             }
         }
+        }
+
+        SubPageFloatingTopBar(
+            title = "怎么说",
+            scrolled = scrolled,
+            onBack = onBack,
+            onScrollTop = { sayScope.launch { listState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }
 
@@ -2752,24 +2783,26 @@ fun FlowSubPage(onBack: () -> Unit) {
         playing = true
     }
 
-    LazyColumn(
-        flingBehavior = rememberIosFlingBehavior(),
-        contentPadding = PaddingValues(
-            start = DesignTokens.Layout.gutterDp,
-            end = DesignTokens.Layout.gutterDp,
-            top = DesignTokens.Layout.trackCoverRadiusDp,
-            bottom = subPageBottomClearance + navBarBottom(),
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        item {
-            GlassBackPill(label = "更多", onClick = onBack)
-        }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-        // 横向音箱筛选胶囊条（1:1 对齐 step_30_shot_1.png）
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberIosFlingBehavior(),
+            contentPadding = PaddingValues(
+                start = DesignTokens.Layout.gutterDp,
+                end = DesignTokens.Layout.gutterDp,
+                top = statusTop + DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp,
+                bottom = subPageBottomClearance + navBarBottom(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space3xlDp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            // 横向音箱筛选胶囊条（1:1 对齐 step_30_shot_1.png）
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp)) {
                 item {
@@ -3226,6 +3259,15 @@ fun FlowSubPage(onBack: () -> Unit) {
                 }
             }
         }
+        }
+
+        SubPageFloatingTopBar(
+            title = "流转",
+            scrolled = scrolled,
+            onBack = onBack,
+            onScrollTop = { flowScope.launch { listState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }
 
@@ -3808,14 +3850,25 @@ internal fun ListeningAbout(back: () -> Unit) {
     var partners by remember { mutableStateOf(false) }
     LaunchedEffect(app) { if (app != null) funding = FundingCache.prefetch(app) }
     BackHandler(enabled = LocalTabActive.current && partners) { partners = false }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(start = layout.gutterDp, end = layout.gutterDp, top = layout.gutterDp,
-            bottom = layout.dockHeightDp + layout.nowBarHeightDp + layout.sheetHandleWidthDp + navBarBottom()),
-        verticalArrangement = Arrangement.spacedBy(layout.gutterDp),
-    ) {
-        item { GlassBackPill(label = "更多", onClick = back) }
-        item { Text("关于", fontSize = DesignTokens.TypeSize.displayLarge, fontWeight = FontWeight.SemiBold, color = palette.inkBright) }
+    val listState = rememberLazyListState()
+    val aboutScope = rememberCoroutineScope()
+    val scrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = layout.gutterDp,
+                end = layout.gutterDp,
+                top = statusTop + layout.updateBadgeDp + layout.spaceMdDp,
+                bottom = layout.dockHeightDp + layout.nowBarHeightDp + layout.sheetHandleWidthDp + navBarBottom(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(layout.gutterDp),
+        ) {
+            item { Text("关于", fontSize = DesignTokens.TypeSize.displayLarge, fontWeight = FontWeight.SemiBold, color = palette.inkBright) }
         item {
             LiquidGlassSurface(shape = RoundedCornerShape(layout.nowBarRadiusDp), elevation = layout.hairlineDp * 0,
                 modifier = Modifier.fillMaxWidth().spec("listen.about", layout.nowBarRadiusDp)) {
@@ -3835,6 +3888,14 @@ internal fun ListeningAbout(back: () -> Unit) {
                 }
             }
         }
+        }
+        SubPageFloatingTopBar(
+            title = "关于",
+            scrolled = scrolled,
+            onBack = back,
+            onScrollTop = { aboutScope.launch { listState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
     if (partners) Box(Modifier.fillMaxSize().background(palette.bg)) {
         PartnersFullScreen(funding, onBack = { partners = false }, backLabel = "关于")
@@ -5412,45 +5473,98 @@ fun SettingsSubPage(
     }
     val visibleTopLibKeys = listOf("feiniu", "navidrome", "jellyfin", "emby", "files").filter { it !in foldedLibKeys }
 
+    val listState = rememberLazyListState()
+    val topBarScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+    }
+    val showBackToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 1 || listState.firstVisibleItemScrollOffset > 280 }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val density = LocalDensity.current
+    val stickyGroupTopPx = with(density) { (statusTop + DesignTokens.Layout.folderToolbarHeightDp + DesignTokens.Layout.space2xlDp).roundToPx() }
+    val defaultGroupTopPx = with(density) { (statusTop + DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp + DesignTokens.Layout.updateBadgeDp).roundToPx() }
+    val groupBarOffsetY by remember(stickyGroupTopPx, defaultGroupTopPx) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val slot = info.visibleItemsInfo.firstOrNull { it.key == "settings_group_slot" }
+            when {
+                slot != null -> maxOf(stickyGroupTopPx, info.beforeContentPadding + slot.offset)
+                listState.firstVisibleItemIndex >= 1 -> stickyGroupTopPx
+                else -> defaultGroupTopPx
+            }
+        }
+    }
+    // 将分组筛选与各合并主卡的当前页签统一收拢进单个 Map，避免 LazyColumn 捕获过多局部状态突破 JVM 255 参数上限。
+    val deckTabsState = remember { mutableStateMapOf<String, String>() }
+    val selectedGroup = deckTabsState["group"] ?: "all"
+    fun deckTabOf(key: String, fallback: String) = deckTabsState[key] ?: fallback
+    fun setDeckTab(key: String, value: String) { deckTabsState[key] = value }
+    fun showGroup(key: String) = selectedGroup == "all" || selectedGroup == key
+
+    val groupTabs = buildList {
+        add(SettingGroupTabSpec("all", "全部"))
+        if (canSettings) add(SettingGroupTabSpec("library", "曲库"))
+        add(SettingGroupTabSpec("play", "播放"))
+        if (canSettings) {
+            val speakerAlert = when {
+                xiaomiReported && !xiaomiLinked -> SettingLight.Warn
+                savedStreamUrl.isBlank() -> SettingLight.Warn
+                else -> null
+            }
+            add(SettingGroupTabSpec("speaker", "小爱音箱", speakerAlert))
+            add(SettingGroupTabSpec("find", "找歌"))
+        }
+        add(SettingGroupTabSpec("device", "设备与安全"))
+        add(SettingGroupTabSpec("about", "关于"))
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         flingBehavior = rememberIosFlingBehavior(),
         contentPadding = PaddingValues(
             start = DesignTokens.Layout.gutterDp,
             end = DesignTokens.Layout.gutterDp,
-            top = DesignTokens.Layout.trackCoverRadiusDp,
+            top = statusTop + DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp,
             bottom = subPageBottomClearance + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
+        modifier = Modifier.fillMaxSize(),
     ) {
-        item { GlassBackPill(label = "更多", onClick = onBack) }
-
-        item {
+        item(key = "settings_title") {
             Text(
                 text = "设置",
                 color = palette.inkBright,
                 fontSize = DesignTokens.TypeSize.displayLarge,
-                lineHeight = 40.sp,
+                lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = DesignTokens.Layout.dockCapsulePaddingDp, bottom = 6.dp),
+                modifier = Modifier.padding(top = DesignTokens.Layout.dockCapsulePaddingDp, bottom = DesignTokens.Layout.dockCapsulePaddingDp),
             )
         }
 
-        // ═════════════════════════════════════════════════════════════════════
-        // 分组 1：曲库（100% 照 Account.tsx，首屏直接展示曲库，不被客户端工具顶偏）
-        // ═════════════════════════════════════════════════════════════════════
-        if (canSettings) {
-        item { SettingGroupHeader("曲库") }
+        // 吸顶分组坞滚动占位槽（真实悬浮胶囊叠在 Box 上层，1:1 复刻 PWA position: sticky; top: 52px）
+        item(key = "settings_group_slot") {
+            Spacer(modifier = Modifier.height(DesignTokens.Layout.folderTouchDp + DesignTokens.Layout.spaceMdDp))
+        }
 
-        // 已启用的曲库卡片（默认：飞牛音乐）
-        visibleTopLibKeys.forEach { libKey ->
-            item(key = "lib_top_$libKey") {
-                when (libKey) {
-                    "feiniu" -> {
-                        val wantsForm = feiniuEditing || (!feiniuLinked && isExpanded("feiniu"))
+        // ═════════════════════════════════════════════════════════════════════
+        // 分组 1：曲库（1:1 对齐 Web Account.tsx：合并「曲库来源」主卡 + 收藏和歌单）
+        // ═════════════════════════════════════════════════════════════════════
+        if (canSettings && showGroup("library")) {
+            item { SettingGroupHeader("曲库") }
+
+            item(key = "deck_library_sources") {
+                val activeNames = visibleLibraries.map(::libNameOf)
+                val deckState = when {
+                    activeNames.isEmpty() -> "未启用"
+                    activeNames.size <= 2 -> activeNames.joinToString(" · ")
+                    else -> "${activeNames.first()} 等 ${activeNames.size} 个"
+                }
+                val deckLight = if (activeNames.isNotEmpty()) SettingLight.Ok else SettingLight.Off
+                val libTabs = buildList {
+                    add(SettingDeckTabSpec("feiniu", "飞牛音乐", if (feiniuServing) SettingLight.Ok else null) {
+val wantsForm = feiniuEditing || (!feiniuLinked && isExpanded("feiniu"))
                         val stateText = when {
                             wantsForm && !feiniuLinked -> "连上后打开"
                             !feiniuLinked -> "未连接"
@@ -5704,9 +5818,9 @@ fun SettingsSubPage(
                                 Text(feiniuNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
                             }
                         }
-                    }
-
-                    "navidrome" -> LibraryServerSettingCard(
+                    })
+                    add(SettingDeckTabSpec("navidrome", "Navidrome", if (navidromeServing) SettingLight.Ok else null) {
+LibraryServerSettingCard(
                         name = "Navidrome",
                         defaultPort = 4533,
                         supportsApiKey = false,
@@ -5775,8 +5889,9 @@ fun SettingsSubPage(
                             }
                         },
                     )
-
-                    "jellyfin" -> LibraryServerSettingCard(
+                    })
+                    add(SettingDeckTabSpec("jellyfin", "Jellyfin", if (jellyfinServing) SettingLight.Ok else null) {
+LibraryServerSettingCard(
                         name = "Jellyfin",
                         defaultPort = 8096,
                         supportsApiKey = true,
@@ -5845,8 +5960,9 @@ fun SettingsSubPage(
                             }
                         },
                     )
-
-                    "emby" -> LibraryServerSettingCard(
+                    })
+                    add(SettingDeckTabSpec("emby", "Emby", if (embyServing) SettingLight.Ok else null) {
+LibraryServerSettingCard(
                         name = "Emby",
                         defaultPort = 8096,
                         supportsApiKey = true,
@@ -5915,8 +6031,9 @@ fun SettingsSubPage(
                             }
                         },
                     )
-
-                    "files" -> FolderSettingCard(
+                    })
+                    add(SettingDeckTabSpec("files", "音乐文件夹", if (folderServing) SettingLight.Ok else null) {
+FolderSettingCard(
                         serving = folderServing,
                         scanning = folderScanning,
                         trackCount = folderTracks ?: defaultTrackCount,
@@ -5964,11 +6081,86 @@ fun SettingsSubPage(
                         loading = liveMode && !libraryLoadFinished && previousLibraries == null,
                         trackCountReady = libraryReported || (folderTracks ?: defaultTrackCount) > 0,
                     )
+                    })
+                    if (effectiveOrder.size > 1) {
+                        add(SettingDeckTabSpec("order", "来源顺序", SettingLight.Ok) {
+                SettingAccordionCard(
+                    title = "来源顺序",
+                    says = "同一首歌几处都有时只显示一份，放排在前面的；它连不上就换下一份",
+                    icon = { SourceBadgeIcon("library", size = DesignTokens.Layout.chipRadiusDp, cornerRadius = 6.dp) },
+                    light = SettingLight.Ok,
+                    stateLabel = "${effectiveOrder.size} 个来源",
+                    expanded = isExpanded("order"),
+                    onToggle = { toggleCard("order") },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        effectiveOrder.forEachIndexed { idx, key ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                                    .background(palette.elevated.copy(alpha = 0.52f))
+                                    .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("${idx + 1}", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(DesignTokens.Layout.playerCoverRadiusDp))
+                                Text(libNameOf(key), color = palette.inkBright, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                SubMiniOrderButton("↑", enabled = idx > 0) {
+                                    val fromPos = customLibOrder.indexOf(key)
+                                    val prevKey = effectiveOrder[idx - 1]
+                                    val toPos = customLibOrder.indexOf(prevKey)
+                                    if (fromPos >= 0 && toPos >= 0) {
+                                        customLibOrder[fromPos] = prevKey
+                                        customLibOrder[toPos] = key
+                                        val enabledSet = effectiveOrder.toSet()
+                                        pushLibraryOrder(customLibOrder.filter { it in enabledSet })
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                SubMiniOrderButton("↓", enabled = idx < effectiveOrder.lastIndex) {
+                                    val fromPos = customLibOrder.indexOf(key)
+                                    val nextKey = effectiveOrder[idx + 1]
+                                    val toPos = customLibOrder.indexOf(nextKey)
+                                    if (fromPos >= 0 && toPos >= 0) {
+                                        customLibOrder[fromPos] = nextKey
+                                        customLibOrder[toPos] = key
+                                        val enabledSet = effectiveOrder.toSet()
+                                        pushLibraryOrder(customLibOrder.filter { it in enabledSet })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SettingThinDivider()
+                    SettingKeyValueRow("判断重复", "歌名、歌手相同，时长相差 3 秒以内；同一个来源里的两份不算重复")
+                    SettingKeyValueRow("收藏", "点收藏，每个有这首歌的服务器都会记上；文件夹里的歌记在这台 NAS 上")
+                    SettingKeyValueRow("歌单", "收藏和歌单存在服务器上时，各服务器的歌单都列出来；往歌单里加歌，加的是那个服务器上的那份")
                 }
-            }
-        }
 
-        // 收藏和歌单（对齐 ListsSettings.tsx）
+                        })
+                    }
+                }
+                SettingDeckCard(
+                    title = "曲库来源",
+                    says = "连接飞牛、Navidrome、Jellyfin、Emby 或音乐文件夹，并可排序",
+                    icon = {
+                        SvgPathIcon(
+                            pathData = "M4 18.5h16M6 14.5h12M8 5.5h8l2 5H6l2-5zM6 10.5v4M18 10.5v4",
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
+                        )
+                    },
+                    expanded = isExpanded("deck_library_sources"),
+                    onToggle = { toggleCard("deck_library_sources") },
+                    light = deckLight,
+                    stateLabel = deckState,
+                    tabs = libTabs,
+                    selectedTabId = deckTabOf("lib", visibleLibraries.firstOrNull() ?: "feiniu"),
+                    onSelectTab = { setDeckTab("lib", it) },
+                )
+            }
+
         item {
             val homeLabel = if (listsHome == "local") "TrackFerry" else "曲库服务器"
             SettingAccordionCard(
@@ -6048,338 +6240,12 @@ fun SettingsSubPage(
             }
         }
 
-        // 「更多曲库 · N 个未启用」折叠按钮（对齐 Account.tsx:157-160）
-        if (foldedLibKeys.isNotEmpty()) {
-            item {
-                val arrowDeg by animateFloatAsState(if (showMoreLibraries) 180f else 0f, label = "MoreLibsChevron")
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                        .background(palette.elevated.copy(alpha = 0.42f))
-                        .border(0.6.dp, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                        .clickable {
-                            app?.haptics?.lightTick()
-                            showMoreLibraries = !showMoreLibraries
-                        }
-                        .padding(horizontal = 16.dp, vertical = DesignTokens.Layout.dockBottomMarginDp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TfVectorIcon(
-                        icon = TfIcon.ChevronDown,
-                        tint = palette.ink2,
-                        size = 13.dp,
-                        modifier = Modifier.rotate(arrowDeg),
-                    )
-                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                    Text("更多曲库", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.width(6.dp))
-                    Text("· ${foldedLibKeys.size} 个未启用", color = palette.ink3, fontSize = 12.5.sp)
-                }
-            }
-
-            if (showMoreLibraries) {
-                foldedLibKeys.forEach { libKey ->
-                    item(key = "lib_folded_$libKey") {
-                        when (libKey) {
-                            "feiniu" -> SettingSwitchedCard(
-                                title = "飞牛音乐",
-                                says = if (feiniuLinked) "$feiniuServerName · $feiniuUser。关着时曲库不从这里读，再打开不用重新登录" else "打开后它的歌、封面、歌词、收藏和歌单都进曲库；可以和别的曲库一起开",
-                                icon = { PlatformDrawableIcon(platformKeyOrName = "feiniu", size = DesignTokens.Layout.chipRadiusDp) },
-                                light = SettingLight.Off,
-                                stateLabel = if (feiniuLinked) "已关，账号还连着" else "未连接",
-                                checked = false,
-                                onCheckedChange = { next ->
-                                    if (next) {
-                                        if (feiniuLinked) {
-                                            feiniuServing = true
-                                            pushLibrarySourcesSwitch("feiniu", true)
-                                        } else {
-                                            feiniuEditing = true
-                                            expandedMap["feiniu"] = true
-                                        }
-                                    }
-                                },
-                                expanded = feiniuLinked && isExpanded("feiniu"),
-                                canExpand = feiniuLinked,
-                                onToggleExpand = { if (feiniuLinked) toggleCard("feiniu") },
-                            ) {
-                                if (feiniuLinked) {
-                                    @OptIn(ExperimentalLayoutApi::class)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                                        verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                                    ) {
-                                        SubActionPill("换个用户") {
-                                            feiniuConfirmUnlink = false
-                                            feiniuDraftUrl = feiniuUrl
-                                            feiniuDraftUser = feiniuUser
-                                            feiniuDraftPw = ""
-                                            feiniuEditing = true
-                                            expandedMap["feiniu"] = true
-                                        }
-                                        SubActionPill(
-                                            label = if (unlinkingLibKind == "feiniu") "正在断开…" else "断开",
-                                            enabled = unlinkingLibKind != "feiniu",
-                                        ) { feiniuConfirmUnlink = !feiniuConfirmUnlink }
-                                    }
-                                    if (feiniuConfirmUnlink) {
-                                        Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-                                        SettingConfirmBox(
-                                            text = "会删掉保存的登录，曲库里只来自飞牛的歌下次同步时清掉。飞牛里的内容不受影响。",
-                                            confirmLabel = if (unlinkingLibKind == "feiniu") "正在断开…" else "确认断开",
-                                            onConfirm = { pushMediaServerUnlink("feiniu") },
-                                            onCancel = { feiniuConfirmUnlink = false },
-                                        )
-                                    }
-                                    if (feiniuUrl.isNotBlank()) {
-                                        SettingThinDivider()
-                                        SettingKeyValueRow("地址", feiniuUrl)
-                                    }
-                                    if (!feiniuNotice.isNullOrBlank()) {
-                                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                                        Text(feiniuNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
-                                    }
-                                }
-                            }
-
-                            "navidrome" -> LibraryServerSettingCard(
-                                name = "Navidrome",
-                                defaultPort = 4533,
-                                supportsApiKey = false,
-                                tokenHint = "密码只用来算出一个令牌，不保存；改了密码，令牌就跟着失效。",
-                                keyHint = null,
-                                linked = navidromeLinked,
-                                serving = navidromeServing,
-                                formOpen = navidromeFormOpen,
-                                url = navidromeUrl,
-                                user = navidromeUser,
-                                secret = navidromePw,
-                                byKey = false,
-                                confirmUnlink = navidromeConfirmUnlink,
-                                unlinking = unlinkingLibKind == "navidrome",
-                                notice = navidromeNotice,
-                                expanded = navidromeLinked && isExpanded("navidrome"),
-                                onToggleExpand = { if (navidromeLinked) toggleCard("navidrome") },
-                                onUrlChange = { navidromeUrl = it },
-                                onUserChange = { navidromeUser = it },
-                                onSecretChange = { navidromePw = it },
-                                onByKeyChange = {},
-                                onToggleServing = { next ->
-                                    if (next) {
-                                        if (navidromeLinked) {
-                                            navidromeServing = true
-                                            pushLibrarySourcesSwitch("", true, serverKind = "navidrome")
-                                        } else {
-                                            navidromeFormOpen = true
-                                            expandedMap["navidrome"] = true
-                                        }
-                                    }
-                                },
-                                onConnect = {
-                                    if (navidromeUrl.isNotBlank() && navidromeUser.isNotBlank()) {
-                                        pushMediaServerConnect("navidrome", navidromeUrl, navidromeUser, navidromePw, false) { ok, msg ->
-                                            if (ok) { navidromeLinked = true; navidromeServing = true; navidromeFormOpen = false; navidromePw = "" }
-                                            navidromeNotice = msg
-                                        }
-                                    }
-                                },
-                                onCancelForm = { navidromeFormOpen = false },
-                                onEditUser = { navidromeConfirmUnlink = false; navidromeFormOpen = true; expandedMap["navidrome"] = true },
-                                onAskUnlink = { navidromeConfirmUnlink = !navidromeConfirmUnlink },
-                                onConfirmUnlink = { pushMediaServerUnlink("navidrome") },
-                                onCancelUnlink = { navidromeConfirmUnlink = false },
-                                onSync = { if (AdminApiHelper.isLive(app)) scope.launch { AdminApiHelper.requestJson(app, "POST", "/api/library/scan") } },
-                            )
-
-                            "jellyfin" -> LibraryServerSettingCard(
-                                name = "Jellyfin",
-                                defaultPort = 8096,
-                                supportsApiKey = true,
-                                tokenHint = "密码只用来换 Jellyfin 发的访问令牌，不保存；在 Jellyfin 控制台的「设备」里能看到并随时撤销。",
-                                keyHint = "在 Jellyfin 控制台 → 高级 → API 密钥里新建一把，名字写 TrackFerry 好认。密钥只存在这台机器上，不用了就在那里撤销；断开连接不会撤销它。",
-                                linked = jellyfinLinked,
-                                serving = jellyfinServing,
-                                formOpen = jellyfinFormOpen,
-                                url = jellyfinUrl,
-                                user = jellyfinUser,
-                                secret = jellyfinSecret,
-                                byKey = jellyfinByKey,
-                                confirmUnlink = jellyfinConfirmUnlink,
-                                unlinking = unlinkingLibKind == "jellyfin",
-                                notice = jellyfinNotice,
-                                expanded = jellyfinLinked && isExpanded("jellyfin"),
-                                onToggleExpand = { if (jellyfinLinked) toggleCard("jellyfin") },
-                                onUrlChange = { jellyfinUrl = it },
-                                onUserChange = { jellyfinUser = it },
-                                onSecretChange = { jellyfinSecret = it },
-                                onByKeyChange = { jellyfinByKey = it },
-                                onToggleServing = { next ->
-                                    if (next) {
-                                        if (jellyfinLinked) {
-                                            jellyfinServing = true
-                                            pushLibrarySourcesSwitch("", true, serverKind = "jellyfin")
-                                        } else {
-                                            jellyfinFormOpen = true
-                                            expandedMap["jellyfin"] = true
-                                        }
-                                    }
-                                },
-                                onConnect = {
-                                    if (jellyfinUrl.isNotBlank() && (jellyfinByKey || jellyfinUser.isNotBlank())) {
-                                        pushMediaServerConnect("jellyfin", jellyfinUrl, jellyfinUser, jellyfinSecret, jellyfinByKey) { ok, msg ->
-                                            if (ok) { jellyfinLinked = true; jellyfinServing = true; jellyfinFormOpen = false; jellyfinSecret = "" }
-                                            jellyfinNotice = msg
-                                        }
-                                    }
-                                },
-                                onCancelForm = { jellyfinFormOpen = false },
-                                onEditUser = { jellyfinConfirmUnlink = false; jellyfinFormOpen = true; expandedMap["jellyfin"] = true },
-                                onAskUnlink = { jellyfinConfirmUnlink = !jellyfinConfirmUnlink },
-                                onConfirmUnlink = { pushMediaServerUnlink("jellyfin") },
-                                onCancelUnlink = { jellyfinConfirmUnlink = false },
-                                onSync = { if (AdminApiHelper.isLive(app)) scope.launch { AdminApiHelper.requestJson(app, "POST", "/api/library/scan") } },
-                            )
-
-                            "emby" -> LibraryServerSettingCard(
-                                name = "Emby",
-                                defaultPort = 8096,
-                                supportsApiKey = true,
-                                tokenHint = "密码只用来换 Emby 发的访问令牌，不保存；在 Emby 控制台的「设备」里能看到并随时撤销。",
-                                keyHint = "在 Emby 控制台 → 高级 → API 密钥里新建一把，名字写 TrackFerry 好认。密钥只存在这台机器上，不用了就在那里撤销；断开连接不会撤销它。",
-                                linked = embyLinked,
-                                serving = embyServing,
-                                formOpen = embyFormOpen,
-                                url = embyUrl,
-                                user = embyUser,
-                                secret = embySecret,
-                                byKey = embyByKey,
-                                confirmUnlink = embyConfirmUnlink,
-                                unlinking = unlinkingLibKind == "emby",
-                                notice = embyNotice,
-                                expanded = embyLinked && isExpanded("emby"),
-                                onToggleExpand = { if (embyLinked) toggleCard("emby") },
-                                onUrlChange = { embyUrl = it },
-                                onUserChange = { embyUser = it },
-                                onSecretChange = { embySecret = it },
-                                onByKeyChange = { embyByKey = it },
-                                onToggleServing = { next ->
-                                    if (next) {
-                                        if (embyLinked) {
-                                            embyServing = true
-                                            pushLibrarySourcesSwitch("", true, serverKind = "emby")
-                                        } else {
-                                            embyFormOpen = true
-                                            expandedMap["emby"] = true
-                                        }
-                                    }
-                                },
-                                onConnect = {
-                                    if (embyUrl.isNotBlank() && (embyByKey || embyUser.isNotBlank())) {
-                                        pushMediaServerConnect("emby", embyUrl, embyUser, embySecret, embyByKey) { ok, msg ->
-                                            if (ok) { embyLinked = true; embyServing = true; embyFormOpen = false; embySecret = "" }
-                                            embyNotice = msg
-                                        }
-                                    }
-                                },
-                                onCancelForm = { embyFormOpen = false },
-                                onEditUser = { embyConfirmUnlink = false; embyFormOpen = true; expandedMap["emby"] = true },
-                                onAskUnlink = { embyConfirmUnlink = !embyConfirmUnlink },
-                                onConfirmUnlink = { pushMediaServerUnlink("emby") },
-                                onCancelUnlink = { embyConfirmUnlink = false },
-                                onSync = { if (AdminApiHelper.isLive(app)) scope.launch { AdminApiHelper.requestJson(app, "POST", "/api/library/scan") } },
-                            )
-
-                            "files" -> FolderSettingCard(
-                                serving = false,
-                                scanning = false,
-                                trackCount = folderTracks ?: defaultTrackCount,
-                                artistCount = defaultArtistCount,
-                                scanInterval = folderScanInterval,
-                                infoExpanded = false,
-                                expanded = false,
-                                onToggleServing = { next ->
-                                    if (next) {
-                                        folderServing = true
-                                        pushLibrarySourcesSwitch("folder", true)
-                                    }
-                                },
-                                onToggleExpand = {},
-                                onSelectInterval = {
-                                    folderScanInterval = it
-                                    pushLibraryEvery(parseEveryMinutes(it))
-                                },
-                                onScan = { if (AdminApiHelper.isLive(app)) scope.launch { AdminApiHelper.requestJson(app, "POST", "/api/library/scan") } },
-                                onToggleInfo = { folderInfoExpanded = !folderInfoExpanded },
-                            )
-                        }
-                    }
-                }
-            }
         }
 
-        // 来源顺序（仅在开启 > 1 个曲库时显示，对齐 Account.tsx:109 + LibraryOrder.tsx）
-        if (effectiveOrder.size > 1) {
-            item {
-                SettingAccordionCard(
-                    title = "来源顺序",
-                    says = "同一首歌几处都有时只显示一份，放排在前面的；它连不上就换下一份",
-                    icon = { SourceBadgeIcon("library", size = DesignTokens.Layout.chipRadiusDp, cornerRadius = 6.dp) },
-                    light = SettingLight.Ok,
-                    stateLabel = "${effectiveOrder.size} 个来源",
-                    expanded = isExpanded("order"),
-                    onToggle = { toggleCard("order") },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        effectiveOrder.forEachIndexed { idx, key ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                    .background(palette.elevated.copy(alpha = 0.52f))
-                                    .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("${idx + 1}", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium)
-                                Spacer(Modifier.width(DesignTokens.Layout.playerCoverRadiusDp))
-                                Text(libNameOf(key), color = palette.inkBright, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                                SubMiniOrderButton("↑", enabled = idx > 0) {
-                                    val fromPos = customLibOrder.indexOf(key)
-                                    val prevKey = effectiveOrder[idx - 1]
-                                    val toPos = customLibOrder.indexOf(prevKey)
-                                    if (fromPos >= 0 && toPos >= 0) {
-                                        customLibOrder[fromPos] = prevKey
-                                        customLibOrder[toPos] = key
-                                        val enabledSet = effectiveOrder.toSet()
-                                        pushLibraryOrder(customLibOrder.filter { it in enabledSet })
-                                    }
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                SubMiniOrderButton("↓", enabled = idx < effectiveOrder.lastIndex) {
-                                    val fromPos = customLibOrder.indexOf(key)
-                                    val nextKey = effectiveOrder[idx + 1]
-                                    val toPos = customLibOrder.indexOf(nextKey)
-                                    if (fromPos >= 0 && toPos >= 0) {
-                                        customLibOrder[fromPos] = nextKey
-                                        customLibOrder[toPos] = key
-                                        val enabledSet = effectiveOrder.toSet()
-                                        pushLibraryOrder(customLibOrder.filter { it in enabledSet })
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    SettingThinDivider()
-                    SettingKeyValueRow("判断重复", "歌名、歌手相同，时长相差 3 秒以内；同一个来源里的两份不算重复")
-                    SettingKeyValueRow("收藏", "点收藏，每个有这首歌的服务器都会记上；文件夹里的歌记在这台 NAS 上")
-                    SettingKeyValueRow("歌单", "收藏和歌单存在服务器上时，各服务器的歌单都列出来；往歌单里加歌，加的是那个服务器上的那份")
-                }
-            }
-        }
-        } // end if (canSettings) 曲库
-
         // ═════════════════════════════════════════════════════════════════════
+        // 分组 2：播放（使用模式 + 音质 + 连接，1:1 对齐 Web Account.tsx）
         // ═════════════════════════════════════════════════════════════════════
+        if (showGroup("play")) {
         item { SettingGroupHeader("播放") }
         if (currentMe.canChangeMode && app != null) item {
             LiquidGlassSurface(shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
@@ -6623,14 +6489,172 @@ fun SettingsSubPage(
             }
         }
 
-        // ═════════════════════════════════════════════════════════════════════
-        // 分组 3：小爱音箱（100% 照 Account.tsx + AddressCard.tsx + Listening.tsx + Playing.tsx）
-        // ═════════════════════════════════════════════════════════════════════
-        if (canSettings) {
-        item { SettingGroupHeader("小爱音箱") }
-
-        // 小米账号（Account.tsx:170-195）
         item {
+            val tierLabels = listOf(PerformanceTier.High to "高", PerformanceTier.Balanced to "中", PerformanceTier.Low to "低")
+            val currentTierShort = tierLabels.firstOrNull { it.first == performanceTier }?.second ?: "高"
+            val currentRouteLabel = when (routeStatus.kind) {
+                com.trackferry.nativeapp.model.RouteKind.Lan -> "在家"
+                com.trackferry.nativeapp.model.RouteKind.Wan -> "在外"
+                com.trackferry.nativeapp.model.RouteKind.Offline -> "离线"
+                com.trackferry.nativeapp.model.RouteKind.Sandbox -> "演示模式"
+            }
+            SettingAccordionCard(
+                title = "连接",
+                says = when {
+                    serverConfig.isSandboxMode -> "当前为演示模式，可配置地址连接这台 TrackFerry"
+                    routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline -> "连不上服务端，恢复后会自动重连"
+                    else -> "这台设备现在走：$currentRouteLabel · ${routeStatus.latencyMs}ms"
+                },
+                icon = {
+                    SvgPathIcon(
+                        pathData = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+                        tint = palette.ink2,
+                        size = DesignTokens.Layout.chipRadiusDp,
+                    )
+                },
+                light = if (serverConfig.isSandboxMode || routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline) SettingLight.Off else SettingLight.Ok,
+                stateLabel = currentRouteLabel,
+                expanded = isExpanded("client_conn"),
+                onToggle = { toggleCard("client_conn") },
+            ) {
+                val serverKey = serverConfig.serverId.ifBlank { serverConfig.lanUrl.ifBlank { "default" } }
+                val keepVerifyFlow = ConnectionSetupDraftStore.hasActiveFlow(serverKey)
+                val canAdminConn = currentMe.isAdmin && AdminApiHelper.isLive(app) &&
+                    (routeStatus.kind != com.trackferry.nativeapp.model.RouteKind.Offline || keepVerifyFlow)
+                if (canAdminConn && app != null) {
+                    ConnectionSetup(app, lanDraft, { lanDraft = it }, onStartDiscovery)
+                } else if (serverConfig.isSandboxMode) {
+                    SubAddressField(label = "在家", value = lanDraft, onValueChange = { lanDraft = it })
+                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                    SubAddressField(label = "在外", value = wanDraft, onValueChange = { wanDraft = it })
+                    Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                    ) {
+                        SubActionPill(label = "保存", accent = true) {
+                            val lan = normalizeAddress(lanDraft)
+                            val wan = normalizeAddress(wanDraft)
+                            when {
+                                lan == null || wan == null -> authNotice = "地址格式不对"
+                                lan.isBlank() && wan.isBlank() -> authNotice = "至少保留一个地址"
+                                else -> {
+                                    authNotice = if (wan.startsWith("http://")) PUBLIC_HTTP_WARNING else null
+                                    onUpdateServerConfig(serverConfig.copy(lanUrl = lan, wanUrl = wan))
+                                    onRunRouteProbe()
+                                }
+                            }
+                        }
+                        SubActionPill(label = "查找家里服务器") { onStartDiscovery() }
+                    }
+                } else {
+                    Text(
+                        text = "这台设备现在走：$currentRouteLabel",
+                        color = palette.ink,
+                        fontSize = DesignTokens.TypeSize.body,
+                    )
+                    if (routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline) {
+                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                        Text("在外面？填一次在外网址即可连上，不用重新登录。", color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)
+                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                        SubAddressField(label = "在外网址", value = wanDraft, onValueChange = { wanDraft = it })
+                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                        SubActionPill(label = "用这个网址连接", accent = true) {
+                            val wan = normalizeAddress(wanDraft)
+                            if (wan.isNullOrBlank()) {
+                                authNotice = "请填写正确的网址"
+                            } else {
+                                authNotice = if (wan.startsWith("http://")) PUBLIC_HTTP_WARNING else null
+                                onUpdateServerConfig(serverConfig.copy(wanUrl = wan))
+                                onRunRouteProbe()
+                            }
+                        }
+                    }
+                }
+                if (!authNotice.isNullOrBlank()) {
+                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                    Text(authNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
+                }
+                if (discoveredServers.isNotEmpty()) {
+                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                    discoveredServers.forEach { srv ->
+                        Text(
+                            text = "发现实例：${srv.name} (${srv.baseUrl})",
+                            color = palette.teal,
+                            fontSize = DesignTokens.TypeSize.micro,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                                .clickable {
+                                    if (serverConfig.serverId.isNotBlank() && srv.serverId != serverConfig.serverId) {
+                                        authNotice = "这是另一台服务端，要换过去请先退出登录"
+                                    } else {
+                                        lanDraft = srv.baseUrl
+                                    }
+                                }
+                                .padding(vertical = DesignTokens.Layout.dockCapsulePaddingDp),
+                        )
+                    }
+                }
+                if (com.trackferry.nativeapp.BuildConfig.DEBUG) {
+                    SettingThinDivider()
+                    SubToggleRow(
+                        title = "演示模式",
+                        subtitle = "仅调试版：用虚构曲库看界面",
+                        checked = serverConfig.isSandboxMode,
+                        onCheckedChange = { enabled ->
+                            onUpdateServerConfig(serverConfig.copy(isSandboxMode = enabled))
+                        },
+                    )
+                }
+                SettingThinDivider()
+                SettingSegmentedRow(
+                    title = "水面与动画档位",
+                    subtitle = "熄屏或退后台自动停止渲染",
+                    options = tierLabels.map { it.second },
+                    selected = currentTierShort,
+                    onSelect = { short ->
+                        val picked = tierLabels.firstOrNull { it.second == short }?.first ?: PerformanceTier.High
+                        onSelectPerformanceTier(picked)
+                    },
+                )
+            }
+        }
+
+        }
+
+        // ═════════════════════════════════════════════════════════════════════
+        // 分组 3：小爱音箱（合并「音箱连接」+「语音与点歌」）
+        // ═════════════════════════════════════════════════════════════════════
+        if (canSettings && showGroup("speaker")) {
+            item { SettingGroupHeader("小爱音箱") }
+
+            item(key = "deck_speaker_link") {
+                val linkLight = when {
+                    xiaomiReported && !xiaomiLinked -> SettingLight.Warn
+                    savedStreamUrl.isBlank() -> SettingLight.Warn
+                    xiaomiLinked -> SettingLight.Ok
+                    else -> null
+                }
+                val linkState = listOfNotNull(
+                    if (!xiaomiReported) null else if (xiaomiLinked) "已关联" else "未关联",
+                    if (savedStreamUrl.isBlank()) "地址未设" else "地址就绪",
+                ).joinToString(" · ")
+                SettingDeckCard(
+                    title = "音箱连接",
+                    says = "关联小米账号并配置音箱取歌地址，让小爱能听懂且放出声",
+                    icon = {
+                        SvgPathIcon(
+                            pathData = "M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2",
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
+                        )
+                    },
+                    expanded = isExpanded("deck_speaker_link"),
+                    onToggle = { toggleCard("deck_speaker_link") },
+                    light = linkLight,
+                    stateLabel = linkState,
+                    tabs = listOf(
+                        SettingDeckTabSpec("xiaomi", "小米账号", if (!xiaomiReported) null else if (xiaomiLinked) SettingLight.Ok else SettingLight.Warn) {
             SettingAccordionCard(
                 title = "小米账号",
                 says = "用来读取音箱听到的话和控制播放",
@@ -6921,10 +6945,9 @@ fun SettingsSubPage(
                     Text(xiaomiNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
                 }
             }
-        }
 
-        // 音箱取歌地址（AddressCard.tsx:88-158）
-        item {
+                        },
+                        SettingDeckTabSpec("address", "取歌地址", if (savedStreamUrl.isBlank()) SettingLight.Warn else SettingLight.Ok) {
             val isLocalDraft = draftStreamUrl.contains("127.0.0.1") || draftStreamUrl.contains("localhost", ignoreCase = true)
             val draftRelayLabel = relayAddressLabel(draftStreamUrl)
             val savedRelayLabel = relayAddressLabel(savedStreamUrl)
@@ -7067,10 +7090,25 @@ fun SettingsSubPage(
                     lineHeight = DesignTokens.TypeSize.bodyLarge,
                 )
             }
-        }
 
-        // 听歌识别（Listening.tsx:75-119）
-        item {
+                        },
+                    ),
+                    selectedTabId = deckTabOf("speaker_link", "xiaomi"),
+                    onSelectTab = { setDeckTab("speaker_link", it) },
+                )
+            }
+
+            item(key = "deck_speaker_voice") {
+                SettingDeckCard(
+                    title = "语音与点歌",
+                    says = "听歌识别频率、连续播放规则与非音乐放行关键词",
+                    icon = { SettingNotesIcon(tint = palette.ink2) },
+                    expanded = isExpanded("deck_speaker_voice"),
+                    onToggle = { toggleCard("deck_speaker_voice") },
+                    light = if (listenOn) SettingLight.Ok else SettingLight.Warn,
+                    stateLabel = if (listenOn) "识别开" else "识别关",
+                    tabs = listOf(
+                        SettingDeckTabSpec("listen", "听歌识别", if (listenOn) SettingLight.Ok else SettingLight.Warn) {
             SettingAccordionCard(
                 title = "听歌识别",
                 says = "多久问一次小米音箱听到了什么。说“小爱同学，放晴天”靠的就是它",
@@ -7229,10 +7267,9 @@ fun SettingsSubPage(
                     }
                 }
             }
-        }
 
-        // 连续播放（Playing.tsx:25-44，完整 9 档时长，默认 3 小时）
-        item {
+                        },
+                        SettingDeckTabSpec("playing", "连续播放") {
             SettingAccordionCard(
                 title = "连续播放",
                 says = "放完接着放什么，音箱、本机、电视和投放都一样",
@@ -7285,15 +7322,46 @@ fun SettingsSubPage(
                     },
                 )
             }
+
+                        },
+                        SettingDeckTabSpec("non_music", "非音乐放行") {
+                            NonMusicWordsSettingsTab(app = app)
+                        },
+                    ),
+                    selectedTabId = deckTabOf("speaker_voice", "listen"),
+                    onSelectTab = { setDeckTab("speaker_voice", it) },
+                )
+            }
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // 分组 4：找歌（100% 照 Sources.tsx + Servers.tsx + AcquireCard.tsx + Comments.tsx）
+        // 分组 4：找歌（合并「外部找歌」+「转存与热评」）
         // ═════════════════════════════════════════════════════════════════════
-        item { SettingGroupHeader("找歌") }
+        if (canSettings && showGroup("find")) {
+            item { SettingGroupHeader("找歌") }
 
-        // 在线音源（Sources.tsx:34-80 + Netease.tsx:15-112）
-        item {
+            item(key = "deck_find_sources") {
+                val enabledOnline = onlineSources.count { it.enabled }
+                val findState = listOfNotNull(
+                    if (enabledOnline > 0) "$enabledOnline 个在线源" else null,
+                    if (subsonicServers.isNotEmpty()) "${subsonicServers.size} 台服务器" else null,
+                ).ifEmpty { listOf("未启用") }.joinToString(" · ")
+                SettingDeckCard(
+                    title = "外部找歌",
+                    says = "曲库里没有的歌，按顺位从在线音源与 Subsonic 服务器补齐",
+                    icon = {
+                        SvgPathIcon(
+                            pathData = "M3 8.5c3-2.4 6-2.4 9 0s6 2.4 9 0M3 15.5c3-2.4 6-2.4 9 0s6 2.4 9 0",
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
+                        )
+                    },
+                    expanded = isExpanded("deck_find_sources"),
+                    onToggle = { toggleCard("deck_find_sources") },
+                    light = if (enabledOnline > 0 || subsonicServers.isNotEmpty()) SettingLight.Ok else SettingLight.Off,
+                    stateLabel = findState,
+                    tabs = listOf(
+                        SettingDeckTabSpec("sources", "在线音源", if (enabledOnline > 0) SettingLight.Ok else null) {
             val enabledSrcCount = onlineSources.count { it.enabled }
             var neteaseConfirmLogout by remember { mutableStateOf(false) }
             var neteaseLoginOpen by remember { mutableStateOf(false) }
@@ -7621,10 +7689,9 @@ fun SettingsSubPage(
                     )
                 }
             }
-        }
 
-        // Subsonic 服务器（Servers.tsx:142-246）
-        item {
+                        },
+                        SettingDeckTabSpec("servers", "Subsonic", if (subsonicServers.isNotEmpty()) SettingLight.Ok else null) {
             val enabledSubCount = subsonicServers.count { it.enabled }
             SettingAccordionCard(
                 title = "Subsonic 服务器",
@@ -7955,10 +8022,31 @@ fun SettingsSubPage(
                     )
                 }
             }
-        }
 
-        // 转存（AcquireCard.tsx:121-224）
-        item {
+                        },
+                    ),
+                    selectedTabId = deckTabOf("find_sources", "sources"),
+                    onSelectTab = { setDeckTab("find_sources", it) },
+                )
+            }
+
+            item(key = "deck_find_extra") {
+                SettingDeckCard(
+                    title = "转存与热评",
+                    says = "把喜欢的在线歌曲转存进曲库，以及播放页展示歌曲热评",
+                    icon = {
+                        SvgPathIcon(
+                            pathData = "M12 3.5 14.2 9.8 20.5 12l-6.3 2.2L12 20.5l-2.2-6.3L3.5 12l6.3-2.2z",
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
+                        )
+                    },
+                    expanded = isExpanded("deck_find_extra"),
+                    onToggle = { toggleCard("deck_find_extra") },
+                    light = if (commentsOn) SettingLight.Ok else null,
+                    stateLabel = if (commentsOn) "热评开" else "2 项",
+                    tabs = listOf(
+                        SettingDeckTabSpec("acquire", "下载转存") {
             val activeLayout = acquireLayouts.firstOrNull { it.id == acquireLayoutId } ?: acquireLayouts[3]
             val samplePath = listOf(
                 acquireSubdir.trim(),
@@ -8200,10 +8288,9 @@ fun SettingsSubPage(
                     )
                 }
             }
-        }
 
-        // 歌曲热评（Comments.tsx:264-273 —— 开关卡片）
-        item {
+                        },
+                        SettingDeckTabSpec("comments", "歌曲热评", if (commentsOn) SettingLight.Ok else null) {
             SettingSwitchedCard(
                 title = "歌曲热评",
                 says = "播放页在歌词旁边轮播网易云的热评",
@@ -8254,363 +8341,21 @@ fun SettingsSubPage(
                     lineHeight = 16.sp,
                 )
             }
-        }
-        } // end if (canSettings) 小爱音箱 + 找歌
 
-        // ═════════════════════════════════════════════════════════════════════
-        // 分组 5：设备与安全（100% 照 Storage.tsx + ThisDevice.tsx + HomeAssistant.tsx + Hooks.tsx + OpsCards.tsx + PasswordCard）
-        // ═════════════════════════════════════════════════════════════════════
-        item { SettingGroupHeader("设备与安全") }
-
-        // 缓存与空间（1:1 对齐 Storage.tsx:113-228：正式模式展示服务端共享缓存上限与占用，沙盒模式展示本机演示）
-        if (canSettings) {
-        item {
-            val liveStorage = AdminApiHelper.rememberIsLive(app)
-            val localUsedMb = cacheStats?.usedMb ?: cacheUsedMb
-            val limitMb = if (liveStorage) serverCacheLimitMb else (cacheStats?.limitMb ?: serverConfig.cacheLimitMb)
-            val songsUsedMb = if (cacheSongsOn) cachedSongsMb else 0
-            val totalUsedMb = if (liveStorage) {
-                songsUsedMb + transcodeMb + coversMb + thumbsMb
-            } else {
-                localUsedMb + songsUsedMb + transcodeMb + coversMb + thumbsMb
-            }
-            val pct = if (limitMb > 0) ((totalUsedMb * 100f) / limitMb.coerceAtLeast(1)).roundToInt().coerceIn(0, 100) else 0
-            val limitChoices = listOf(
-                512 to "上限 512 MB",
-                1024 to "上限 1 GB",
-                2048 to "上限 2 GB",
-                4096 to "上限 4 GB",
-                5120 to "上限 5 GB",
-                10240 to "上限 10 GB",
-                20480 to "上限 20 GB",
-                51200 to "上限 50 GB",
-                -1 to "不限",
-            )
-            val currentLimitLabel = limitChoices.firstOrNull { it.first == limitMb }?.second
-                ?: if (limitMb <= 0) "不限" else "上限 ${if (limitMb >= 1024) "${limitMb / 1024} GB" else "$limitMb MB"}"
-            val limitSummary = if (limitMb <= 0) "不限大小" else currentLimitLabel
-            val scaleMb = maxOf(limitMb.coerceAtLeast(0), totalUsedMb, 1).toFloat()
-
-            SettingAccordionCard(
-                title = "缓存与空间",
-                says = "缓存用了 $totalUsedMb MB，$limitSummary",
-                icon = {
-                    SvgPathIcon(
-                        pathData = "M4.5 6.5c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8-3.4-2.8-7.5-2.8-7.5 1.3-7.5 2.8zm0 0v11c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-11M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8",
-                        tint = palette.ink2,
-                        size = DesignTokens.Layout.chipRadiusDp,
-                    )
-                },
-                light = SettingLight.Ok,
-                stateLabel = if (limitMb > 0) "$pct%" else "$totalUsedMb MB",
-                expanded = isExpanded("storage"),
-                onToggle = { toggleCard("storage") },
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "$totalUsedMb MB",
-                            color = palette.inkBright,
-                            fontSize = DesignTokens.TypeSize.lyricActive,
-                            fontWeight = FontWeight(560),
-                        )
-                        Text(
-                            text = if (limitMb > 0) "共 ${currentLimitLabel.removePrefix("上限 ")} 上限 · 已用 $pct%" else "不限大小，磁盘只剩 1 GB 时不再存新的",
-                            color = palette.ink3,
-                            fontSize = DesignTokens.TypeSize.caption,
-                        )
-                    }
-                    SettingPickButton(
-                        options = limitChoices.map { it.second },
-                        selected = currentLimitLabel,
-                        onSelect = { label ->
-                            val picked = limitChoices.firstOrNull { it.second == label }?.first ?: 4096
-                            serverCacheLimitMb = picked
-                            pushCacheSetting(limitMb = picked)
-                            if (picked > 0) {
-                                onUpdateServerConfig(serverConfig.copy(cacheLimitMb = picked))
-                            }
                         },
-                        modifier = Modifier.width(DesignTokens.Layout.controlMainIconDp * 3 + DesignTokens.Layout.gutterDp),
-                    )
-                }
-                Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(DesignTokens.Layout.playerCoverRadiusDp)
-                        .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp))
-                        .background(palette.lineSoft),
-                ) {
-                    val segs = listOf(
-                        songsUsedMb to palette.stone,
-                        transcodeMb to palette.ok,
-                        coversMb to palette.teal,
-                        thumbsMb to palette.peach,
-                    )
-                    segs.forEach { (mb, col) ->
-                        val frac = (mb / scaleMb).coerceIn(0f, 1f)
-                        if (frac > 0.005f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .weight(frac)
-                                    .background(col),
-                            )
-                        }
-                    }
-                    val rest = (1f - (totalUsedMb / scaleMb).coerceIn(0f, 1f)).coerceAtLeast(0f)
-                    if (rest > 0.005f) {
-                        Spacer(Modifier.weight(rest))
-                    }
-                }
-                Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
-                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
-                ) {
-                    listOf(
-                        Triple("线上听过的歌", "$songsUsedMb MB", palette.stone),
-                        Triple("转码的文件", "$transcodeMb MB", palette.ok),
-                        Triple("线上封面", "$coversMb MB", palette.teal),
-                        Triple("曲库小封面", "$thumbsMb MB", palette.peach),
-                    ).forEach { (name, sz, col) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp)) {
-                            Box(modifier = Modifier.size(DesignTokens.Layout.trackCoverRadiusDp).clip(RoundedCornerShape(DesignTokens.Layout.dockCapsulePaddingDp / 2)).background(col))
-                            Text(name, color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)
-                            Text(sz, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                Text(
-                    text = "这几样共用一个上限，超了先删最久没用的，不分是哪一种；十分钟内刚用过的不删。数据库不算在内。",
-                    color = palette.ink3,
-                    fontSize = DesignTokens.TypeSize.micro,
-                    lineHeight = DesignTokens.TypeSize.captionLineHeight,
+                    ),
+                    selectedTabId = deckTabOf("find_extra", "acquire"),
+                    onSelectTab = { setDeckTab("find_extra", it) },
                 )
-                SettingThinDivider()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.55f))
-                        .border(DesignTokens.Glass.borderWidth, palette.line, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .padding(DesignTokens.Layout.dockBottomMarginDp),
-                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("数据目录", color = palette.inkBright, fontSize = DesignTokens.TypeSize.dockLabelLineHeight, fontWeight = FontWeight(520))
-                        Text(
-                            text = "在用",
-                            color = palette.ok,
-                            fontSize = DesignTokens.TypeSize.dockLabel,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                .background(palette.ok.copy(alpha = 0.14f))
-                                .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp / 2),
-                        )
-                    }
-                    Text(storageDataDir, color = palette.ink2, fontSize = DesignTokens.TypeSize.micro, fontFamily = FontFamily.Monospace)
-                    val diskUsedFrac = if (storageTotalBytes > 0L) {
-                        ((storageTotalBytes - storageFreeBytes).coerceAtLeast(0L).toFloat() / storageTotalBytes.toFloat()).coerceIn(0.02f, 1f)
-                    } else 0.32f
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(DesignTokens.Layout.dockCapsulePaddingDp)
-                            .clip(CircleShape)
-                            .background(palette.lineSoft),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(diskUsedFrac)
-                                .clip(CircleShape)
-                                .background(palette.ink2),
-                        )
-                    }
-                    Text(
-                        text = if (storageTotalBytes > 0L) {
-                            "剩 ${formatDiskSize(storageFreeBytes)}，共 ${formatDiskSize(storageTotalBytes)}"
-                        } else {
-                            "演示环境（连接服务器后显示真实磁盘余量）"
-                        },
-                        color = palette.ink3,
-                        fontSize = DesignTokens.TypeSize.micro,
-                    )
-                    Text("数据库和设置、线上听过的歌、转码的文件、线上封面、曲库小封面", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.captionLineHeight)
-                }
-                Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.45f))
-                        .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
-                ) {
-                    Text(
-                        text = if (storageCacheDir.isNotBlank()) {
-                            "已挂载独立缓存目录（$storageCacheDir），下方可按项选择存放在数据目录或缓存目录。"
-                        } else {
-                            "缓存现在和数据库放在一起。想放到别的盘：给容器挂一个目录到 /cache，重启后听过的歌、转码的文件就能选放哪。"
-                        },
-                        color = palette.ink2,
-                        fontSize = DesignTokens.TypeSize.caption,
-                        lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
-                    )
-                }
-                if (storageSongsCanCache || storageTranscodeCanCache) {
-                    Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-                    if (storageSongsCanCache) {
-                        SettingSegmentedRow(
-                            title = "听过的歌放哪",
-                            subtitle = "切换后后台自动迁移已有缓存",
-                            options = listOf("数据目录", "缓存目录"),
-                            selected = if (storageSongsPlace == "cache") "缓存目录" else "数据目录",
-                            onSelect = { sel ->
-                                val next = if (sel == "缓存目录") "cache" else "data"
-                                storageSongsPlace = next
-                                if (AdminApiHelper.isLive(app)) {
-                                    scope.launch {
-                                        AdminApiHelper.requestJson(app, "PUT", "/api/storage/songs", JSONObject().put("place", next))
-                                            .onSuccess { cacheNotice = "听过的歌已切换至$sel" }
-                                            .onFailure { err -> cacheNotice = err.message ?: "切换存放目录失败" }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    if (storageTranscodeCanCache) {
-                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                        SettingSegmentedRow(
-                            title = "转码的文件放哪",
-                            subtitle = "切换后转码产物写入对应磁盘",
-                            options = listOf("数据目录", "缓存目录"),
-                            selected = if (storageTranscodePlace == "cache") "缓存目录" else "数据目录",
-                            onSelect = { sel ->
-                                val next = if (sel == "缓存目录") "cache" else "data"
-                                storageTranscodePlace = next
-                                if (AdminApiHelper.isLive(app)) {
-                                    scope.launch {
-                                        AdminApiHelper.requestJson(app, "PUT", "/api/storage/transcode", JSONObject().put("place", next))
-                                            .onSuccess { cacheNotice = "转码文件已切换至$sel" }
-                                            .onFailure { err -> cacheNotice = err.message ?: "切换存放目录失败" }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-                SettingThinDivider()
-                SettingStoragePartRow(
-                    dotColor = palette.stone,
-                    title = "线上听过的歌",
-                    placeTag = if (storageSongsPlace == "cache") "缓存目录" else "数据目录",
-                    path = if (storageSongsPlace == "cache" && storageCacheDir.isNotBlank()) "$storageCacheDir/songs" else "$storageDataDir/cache/songs",
-                    summary = if (cacheSongsOn) "$cachedSongsCount 首 · $cachedSongsMb MB" else "不存",
-                    description = "音箱放满 20 秒的线上歌整首存一份，下次直接从这里放。关掉会清掉已存的。",
-                    trailingSwitch = cacheSongsOn to { on ->
-                        cacheSongsOn = on
-                        pushCacheSetting(on = on)
-                    },
-                    canClear = cacheSongsOn && cachedSongsCount > 0,
-                    confirming = cacheClearSure == "songs",
-                    onAskClear = { cacheClearSure = "songs" },
-                    onConfirmClear = {
-                        cachedSongsCount = 0; cachedSongsMb = 0; cacheClearSure = null
-                        if (AdminApiHelper.isLive(app)) {
-                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/cache") }
-                        }
-                    },
-                    onCancelClear = { cacheClearSure = null },
-                )
-                SettingStoragePartRow(
-                    dotColor = palette.teal,
-                    title = "转码的文件",
-                    placeTag = if (storageTranscodePlace == "cache") "缓存目录" else "数据目录",
-                    path = if (storageTranscodePlace == "cache" && storageCacheDir.isNotBlank()) "$storageCacheDir/mp3" else "$storageDataDir/cache/mp3",
-                    summary = "$transcodeMb MB",
-                    description = "无损歌转成的 MP3 / AAC，下次直接用；清掉只是要重新转。",
-                    canClear = transcodeMb > 0,
-                    confirming = cacheClearSure == "mp3",
-                    onAskClear = { cacheClearSure = "mp3" },
-                    onConfirmClear = {
-                        transcodeMb = 0; cacheClearSure = null
-                        if (AdminApiHelper.isLive(app)) {
-                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/storage/mp3") }
-                        }
-                    },
-                    onCancelClear = { cacheClearSure = null },
-                )
-                SettingStoragePartRow(
-                    dotColor = palette.peach,
-                    title = "线上封面",
-                    placeTag = "数据目录",
-                    path = "/data/cache/covers",
-                    summary = "$coversMb MB",
-                    description = "线上的歌、补全来的专辑封面图片，原图存一份，页面和音箱都从这里取。",
-                    canClear = coversMb > 0,
-                    confirming = cacheClearSure == "covers",
-                    onAskClear = { cacheClearSure = "covers" },
-                    onConfirmClear = {
-                        coversMb = 0; cacheClearSure = null
-                        if (AdminApiHelper.isLive(app)) {
-                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/storage/covers") }
-                        }
-                    },
-                    onCancelClear = { cacheClearSure = null },
-                )
-                SettingStoragePartRow(
-                    dotColor = palette.ok,
-                    title = "曲库小封面",
-                    placeTag = "数据目录",
-                    path = "/data/cache/thumbs",
-                    summary = "$thumbsMb MB",
-                    description = "曲库页列表用的缩小图，从歌曲文件里的封面做出来；清掉后翻到时再做。",
-                    canClear = thumbsMb > 0,
-                    confirming = cacheClearSure == "thumbs",
-                    onAskClear = { cacheClearSure = "thumbs" },
-                    onConfirmClear = {
-                        thumbsMb = 0; cacheClearSure = null
-                        if (AdminApiHelper.isLive(app)) {
-                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/storage/thumbs") }
-                        }
-                    },
-                    onCancelClear = { cacheClearSure = null },
-                )
-                SettingStoragePartRow(
-                    dotColor = palette.ink3,
-                    title = "数据库",
-                    placeTag = "数据目录",
-                    path = "/data/trackferry.db",
-                    summary = "固定在数据目录",
-                    description = "设置、播放记录、曲库目录、收藏和歌单都在这一个文件里。不是缓存，不算进上限，不能清。",
-                    canClear = false,
-                    confirming = false,
-                    onAskClear = {},
-                    onConfirmClear = {},
-                    onCancelClear = {},
-                )
-                if (!cacheNotice.isNullOrBlank()) {
-                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                    Text(cacheNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
-                }
             }
         }
-        } // end if (canSettings) 缓存与空间
 
-        // 这台设备（ThisDevice.tsx:43-94）
+        // ═════════════════════════════════════════════════════════════════════
+        // 分组 5：设备与安全（这台设备 + 账号与成员 + 联动与推送 + 空间与维护）
+        // ═════════════════════════════════════════════════════════════════════
+        if (showGroup("device")) {
+            item { SettingGroupHeader("设备与安全") }
+
         item {
             val activePresetLabel = when {
                 themeMode == "light" || (themeMode == "system" && !palette.isDark) ->
@@ -8694,39 +8439,43 @@ fun SettingsSubPage(
                     },
                 )
                 SettingThinDivider()
-                Text("日间主题", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                Text("日间主题", color = palette.ink, fontSize = DesignTokens.TypeSize.folderBody, fontWeight = FontWeight.Medium)
                 Text("浅色模式或白天跟随系统时使用", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        SettingRadioCardOption("晨雾青", "清冷微青与琉璃海青", lightPreset == "mist", true) {
-                            app?.setThemePreset(com.trackferry.nativeapp.design.ThemePreset.Mist, keepSystemModeIfMatched = true, systemDark = systemDark)
-                        }
-                    }
-                    Box(modifier = Modifier.weight(1f)) {
-                        SettingRadioCardOption("暖宣纸", "温润纸色与朱砂锦鲤橘", lightPreset == "paper", true) {
-                            app?.setThemePreset(com.trackferry.nativeapp.design.ThemePreset.Paper, keepSystemModeIfMatched = true, systemDark = systemDark)
-                        }
+                Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
+                ) {
+                    LIGHT_THEME_CARDS.forEach { meta ->
+                        ThemePresetCard(
+                            meta = meta,
+                            selected = lightPreset == meta.preset.key,
+                            isLive = palette.preset == meta.preset,
+                            modifier = Modifier.weight(1f),
+                            onClick = { app?.setTonePreset(meta.preset, systemDark = systemDark) },
+                        )
                     }
                 }
                 SettingThinDivider()
-                Text("夜间主题", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                Text("夜间主题", color = palette.ink, fontSize = DesignTokens.TypeSize.folderBody, fontWeight = FontWeight.Medium)
                 Text("深色模式或夜晚跟随系统时使用", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        SettingRadioCardOption("夜渡深青", "深青夜水与琥珀灯火", darkPreset == "night", true) {
-                            app?.setThemePreset(com.trackferry.nativeapp.design.ThemePreset.Night, keepSystemModeIfMatched = true, systemDark = systemDark)
-                        }
-                    }
-                    Box(modifier = Modifier.weight(1f)) {
-                        SettingRadioCardOption("玄墨纯黑", "暗室 OLED 极净黑底", darkPreset == "obsidian", true) {
-                            app?.setThemePreset(com.trackferry.nativeapp.design.ThemePreset.Obsidian, keepSystemModeIfMatched = true, systemDark = systemDark)
-                        }
+                Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
+                ) {
+                    DARK_THEME_CARDS.forEach { meta ->
+                        ThemePresetCard(
+                            meta = meta,
+                            selected = darkPreset == meta.preset.key,
+                            isLive = palette.preset == meta.preset,
+                            modifier = Modifier.weight(1f),
+                            onClick = { app?.setTonePreset(meta.preset, systemDark = systemDark) },
+                        )
                     }
                 }
                 SettingThinDivider()
-                Text("各台设备自己记着的", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                Text("各台设备自己记着的", color = palette.ink, fontSize = DesignTokens.TypeSize.folderBody, fontWeight = FontWeight.Medium)
                 Text(
                     text = "外观主题、播放位置、本机列表、音效和歌词字号只在这台设备上；设置、收藏和歌单全家共用",
                     color = palette.ink3,
@@ -8736,9 +8485,203 @@ fun SettingsSubPage(
             }
         }
 
-        // Home Assistant（HomeAssistant.tsx:41-54 —— 开关卡片）
-        if (canSettings) {
+
+            if (canSettings && currentMe.isAdmin && app != null && !serverConfig.isSandboxMode) {
+                item(key = "deck_account_family") {
+                    SettingDeckCard(
+                        title = "账号与成员",
+                        says = "管理当前账号密码、已登录设备与家庭成员权限",
+                        icon = {
+                            SvgPathIcon(
+                                pathData = "M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 8.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35",
+                                tint = palette.ink2,
+                                size = DesignTokens.Layout.chipRadiusDp,
+                            )
+                        },
+                        expanded = isExpanded("deck_account_family"),
+                        onToggle = { toggleCard("deck_account_family") },
+                        stateLabel = currentMe.displayName,
+                        tabs = listOf(
+                            SettingDeckTabSpec("password", "我的账号") {
+            SettingActionCard(
+                title = "我的账号 · ${currentMe.displayName}",
+                says = if (currentMe.role == "unknown") "等待服务端确认账号权限" else "${if (currentMe.isAdmin) "管理员" else "家庭成员"}（${currentMe.username}）· 修改密码后你的其他设备会退出登录",
+                icon = {
+                    SvgPathIcon(
+                        pathData = "M5 10.5h14a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5.5a2 2 0 0 1 2-2zm3 0V8a4 4 0 0 1 8 0v2.5M12 14.5v2",
+                        tint = palette.ink2,
+                        size = DesignTokens.Layout.chipRadiusDp,
+                    )
+                },
+                actions = {
+                    if (!showChangePwForm) {
+                        SubActionPill("修改密码", modifier = Modifier.weight(1f)) {
+                            showChangePwForm = true
+                            pwMsg = null
+                        }
+                    }
+                    SubActionPill("退出登录", modifier = Modifier.weight(1f)) {
+                        app?.signOut()
+                    }
+                },
+                footer = if (showChangePwForm || pwMsg != null) {
+                    {
+                        Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                            if (showChangePwForm) {
+                                SubPasswordField(label = "当前密码", value = curPw, onValueChange = { curPw = it })
+                                SubPasswordField(label = "新密码（至少 8 位）", value = nextPw, onValueChange = { nextPw = it })
+                                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                                    SubActionPill("保存", accent = true) {
+                                        if (curPw.isBlank() || nextPw.length < 8) {
+                                            pwMsg = false to "请填写当前密码，且新密码至少 8 位"
+                                        } else if (!AdminApiHelper.isLive(app)) {
+                                            curPw = ""
+                                            nextPw = ""
+                                            showChangePwForm = false
+                                            pwMsg = true to "已修改（演示）。其他设备已退出登录。"
+                                        } else {
+                                            scope.launch {
+                                                val body = JSONObject().put("current", curPw).put("new", nextPw)
+                                                AdminApiHelper.requestJson(app, "PUT", "/api/me/password", body)
+                                                    .onSuccess {
+                                                        curPw = ""
+                                                        nextPw = ""
+                                                        showChangePwForm = false
+                                                        pwMsg = true to "已修改。你的其他设备已退出登录。"
+                                                    }
+                                                    .onFailure { err -> pwMsg = false to (err.message ?: "修改密码失败") }
+                                            }
+                                        }
+                                    }
+                                    SubActionPill("取消") { showChangePwForm = false }
+                                }
+                            }
+                            pwMsg?.let { (ok, text) ->
+                                Text(text, color = if (ok) palette.ok else palette.bad, fontSize = DesignTokens.TypeSize.micro)
+                            }
+                        }
+                    }
+                } else null,
+            )
+
+                            },
+                            SettingDeckTabSpec("family", "家庭成员") {
+                var managingFamily by remember { mutableStateOf(false) }
+                val actions = LocalTrackFerryActions.current
+                SettingActionCard(
+                    title = "家庭成员",
+                    says = "给家人开账号，分配歌单和闹钟音箱，管理登录设备。",
+                    icon = {
+                        SvgPathIcon(
+                            pathData = "M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 8.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35",
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.chipRadiusDp,
+                        )
+                    },
+                    actions = { SubActionPill("管理家庭成员", accent = true) { managingFamily = true } },
+                    footer = if (currentMe.canChangeMode && actions != null) ({
+                        SubActionPill("成员播放权限", modifier = Modifier.fillMaxWidth()) {
+                            actions.openPlayerPanel(SheetRoute.PlaybackMembers)
+                        }
+                    }) else null,
+                )
+                if (managingFamily) FamilyManager(app) { managingFamily = false }
+
+                            },
+                        ),
+                        selectedTabId = deckTabOf("account_family", "password"),
+                        onSelectTab = { setDeckTab("account_family", it) },
+                    )
+                }
+            } else {
         item {
+            SettingActionCard(
+                title = "我的账号 · ${currentMe.displayName}",
+                says = if (currentMe.role == "unknown") "等待服务端确认账号权限" else "${if (currentMe.isAdmin) "管理员" else "家庭成员"}（${currentMe.username}）· 修改密码后你的其他设备会退出登录",
+                icon = {
+                    SvgPathIcon(
+                        pathData = "M5 10.5h14a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5.5a2 2 0 0 1 2-2zm3 0V8a4 4 0 0 1 8 0v2.5M12 14.5v2",
+                        tint = palette.ink2,
+                        size = DesignTokens.Layout.chipRadiusDp,
+                    )
+                },
+                actions = {
+                    if (!showChangePwForm) {
+                        SubActionPill("修改密码", modifier = Modifier.weight(1f)) {
+                            showChangePwForm = true
+                            pwMsg = null
+                        }
+                    }
+                    SubActionPill("退出登录", modifier = Modifier.weight(1f)) {
+                        app?.signOut()
+                    }
+                },
+                footer = if (showChangePwForm || pwMsg != null) {
+                    {
+                        Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                            if (showChangePwForm) {
+                                SubPasswordField(label = "当前密码", value = curPw, onValueChange = { curPw = it })
+                                SubPasswordField(label = "新密码（至少 8 位）", value = nextPw, onValueChange = { nextPw = it })
+                                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                                    SubActionPill("保存", accent = true) {
+                                        if (curPw.isBlank() || nextPw.length < 8) {
+                                            pwMsg = false to "请填写当前密码，且新密码至少 8 位"
+                                        } else if (!AdminApiHelper.isLive(app)) {
+                                            curPw = ""
+                                            nextPw = ""
+                                            showChangePwForm = false
+                                            pwMsg = true to "已修改（演示）。其他设备已退出登录。"
+                                        } else {
+                                            scope.launch {
+                                                val body = JSONObject().put("current", curPw).put("new", nextPw)
+                                                AdminApiHelper.requestJson(app, "PUT", "/api/me/password", body)
+                                                    .onSuccess {
+                                                        curPw = ""
+                                                        nextPw = ""
+                                                        showChangePwForm = false
+                                                        pwMsg = true to "已修改。你的其他设备已退出登录。"
+                                                    }
+                                                    .onFailure { err -> pwMsg = false to (err.message ?: "修改密码失败") }
+                                            }
+                                        }
+                                    }
+                                    SubActionPill("取消") { showChangePwForm = false }
+                                }
+                            }
+                            pwMsg?.let { (ok, text) ->
+                                Text(text, color = if (ok) palette.ok else palette.bad, fontSize = DesignTokens.TypeSize.micro)
+                            }
+                        }
+                    }
+                } else null,
+            )
+        }
+
+            }
+
+            if (canSettings) {
+                item(key = "deck_automation_push") {
+                    val enabledHooks = hookTargets.count { it.enabled }
+                    val autoState = listOfNotNull(
+                        if (haEnabled) "HA 开" else null,
+                        if (enabledHooks > 0) "$enabledHooks 个推送" else null,
+                    ).ifEmpty { listOf("3 项") }.joinToString(" · ")
+                    SettingDeckCard(
+                        title = "联动与推送",
+                        says = "接入 Home Assistant、事件 Webhook 通知与音频推送",
+                        icon = {
+                            SvgPathIcon(
+                                pathData = "M4 12h10M10 7.5 14.5 12 10 16.5M18.5 5v14",
+                                tint = palette.ink2,
+                                size = DesignTokens.Layout.chipRadiusDp,
+                            )
+                        },
+                        expanded = isExpanded("deck_automation_push"),
+                        onToggle = { toggleCard("deck_automation_push") },
+                        light = if (haEnabled || enabledHooks > 0) SettingLight.Ok else null,
+                        stateLabel = autoState,
+                        tabs = listOf(
+                            SettingDeckTabSpec("home", "Home Assistant", if (haEnabled) SettingLight.Ok else null) {
             @Suppress("DEPRECATION")
             val haClipboard = LocalClipboardManager.current
             val haLight = when {
@@ -8850,13 +8793,9 @@ fun SettingsSubPage(
                     }
                 }
             }
-        }
 
-        // 推送音频（PushAudio.tsx）
-        item { PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push"] = it }) }
-
-        // 事件推送（Hooks.tsx:89-123）
-        item {
+                            },
+                            SettingDeckTabSpec("hooks", "事件推送", if (enabledHooks > 0) SettingLight.Ok else null) {
             val activeHooks = hookTargets.count { it.enabled }
             val providerNames = mapOf(
                 "dingtalk" to "钉钉",
@@ -9273,10 +9212,379 @@ fun SettingsSubPage(
                     )
                 }
             }
-        }
 
-        // 运行日志与诊断（1:1 对齐 OpsCards.tsx:79-92：不可折叠按钮卡，点「查看日志」弹 GlassBottomSheet）
-        item {
+                            },
+                            SettingDeckTabSpec("push", "推送音频") {
+PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push"] = it })
+
+                            },
+                        ),
+                        selectedTabId = deckTabOf("automation_push", "home"),
+                        onSelectTab = { setDeckTab("automation_push", it) },
+                    )
+                }
+
+                item(key = "deck_ops_storage") {
+                    SettingDeckCard(
+                        title = "空间与维护",
+                        says = "查看缓存占用、运行日志诊断以及配置备份与恢复",
+                        icon = {
+                            SvgPathIcon(
+                                pathData = "M14.5 6.5a4.2 4.2 0 0 0-5.4 5.4L4.3 16.7a1.8 1.8 0 0 0 2.5 2.5l4.8-4.8a4.2 4.2 0 0 0 5.4-5.4l-2.3 2.3-2.5-2.5z",
+                                tint = palette.ink2,
+                                size = DesignTokens.Layout.chipRadiusDp,
+                            )
+                        },
+                        expanded = isExpanded("deck_ops_storage"),
+                        onToggle = { toggleCard("deck_ops_storage") },
+                        stateLabel = "3 项",
+                        tabs = listOf(
+                            SettingDeckTabSpec("storage", "缓存与空间") {
+            val liveStorage = AdminApiHelper.rememberIsLive(app)
+            val localUsedMb = cacheStats?.usedMb ?: cacheUsedMb
+            val limitMb = if (liveStorage) serverCacheLimitMb else (cacheStats?.limitMb ?: serverConfig.cacheLimitMb)
+            val songsUsedMb = if (cacheSongsOn) cachedSongsMb else 0
+            val totalUsedMb = if (liveStorage) {
+                songsUsedMb + transcodeMb + coversMb + thumbsMb
+            } else {
+                localUsedMb + songsUsedMb + transcodeMb + coversMb + thumbsMb
+            }
+            val pct = if (limitMb > 0) ((totalUsedMb * 100f) / limitMb.coerceAtLeast(1)).roundToInt().coerceIn(0, 100) else 0
+            val limitChoices = listOf(
+                512 to "上限 512 MB",
+                1024 to "上限 1 GB",
+                2048 to "上限 2 GB",
+                4096 to "上限 4 GB",
+                5120 to "上限 5 GB",
+                10240 to "上限 10 GB",
+                20480 to "上限 20 GB",
+                51200 to "上限 50 GB",
+                -1 to "不限",
+            )
+            val currentLimitLabel = limitChoices.firstOrNull { it.first == limitMb }?.second
+                ?: if (limitMb <= 0) "不限" else "上限 ${if (limitMb >= 1024) "${limitMb / 1024} GB" else "$limitMb MB"}"
+            val limitSummary = if (limitMb <= 0) "不限大小" else currentLimitLabel
+            val scaleMb = maxOf(limitMb.coerceAtLeast(0), totalUsedMb, 1).toFloat()
+
+            SettingAccordionCard(
+                title = "缓存与空间",
+                says = "缓存用了 $totalUsedMb MB，$limitSummary",
+                icon = {
+                    SvgPathIcon(
+                        pathData = "M4.5 6.5c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8-3.4-2.8-7.5-2.8-7.5 1.3-7.5 2.8zm0 0v11c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-11M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8",
+                        tint = palette.ink2,
+                        size = DesignTokens.Layout.chipRadiusDp,
+                    )
+                },
+                light = SettingLight.Ok,
+                stateLabel = if (limitMb > 0) "$pct%" else "$totalUsedMb MB",
+                expanded = isExpanded("storage"),
+                onToggle = { toggleCard("storage") },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$totalUsedMb MB",
+                            color = palette.inkBright,
+                            fontSize = DesignTokens.TypeSize.lyricActive,
+                            fontWeight = FontWeight(560),
+                        )
+                        Text(
+                            text = if (limitMb > 0) "共 ${currentLimitLabel.removePrefix("上限 ")} 上限 · 已用 $pct%" else "不限大小，磁盘只剩 1 GB 时不再存新的",
+                            color = palette.ink3,
+                            fontSize = DesignTokens.TypeSize.caption,
+                        )
+                    }
+                    SettingPickButton(
+                        options = limitChoices.map { it.second },
+                        selected = currentLimitLabel,
+                        onSelect = { label ->
+                            val picked = limitChoices.firstOrNull { it.second == label }?.first ?: 4096
+                            serverCacheLimitMb = picked
+                            pushCacheSetting(limitMb = picked)
+                            if (picked > 0) {
+                                onUpdateServerConfig(serverConfig.copy(cacheLimitMb = picked))
+                            }
+                        },
+                        modifier = Modifier.width(DesignTokens.Layout.controlMainIconDp * 3 + DesignTokens.Layout.gutterDp),
+                    )
+                }
+                Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(DesignTokens.Layout.playerCoverRadiusDp)
+                        .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp))
+                        .background(palette.lineSoft),
+                ) {
+                    val segs = listOf(
+                        songsUsedMb to palette.stone,
+                        transcodeMb to palette.ok,
+                        coversMb to palette.teal,
+                        thumbsMb to palette.peach,
+                    )
+                    segs.forEach { (mb, col) ->
+                        val frac = (mb / scaleMb).coerceIn(0f, 1f)
+                        if (frac > 0.005f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .weight(frac)
+                                    .background(col),
+                            )
+                        }
+                    }
+                    val rest = (1f - (totalUsedMb / scaleMb).coerceIn(0f, 1f)).coerceAtLeast(0f)
+                    if (rest > 0.005f) {
+                        Spacer(Modifier.weight(rest))
+                    }
+                }
+                Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                ) {
+                    listOf(
+                        Triple("线上听过的歌", "$songsUsedMb MB", palette.stone),
+                        Triple("转码的文件", "$transcodeMb MB", palette.ok),
+                        Triple("线上封面", "$coversMb MB", palette.teal),
+                        Triple("曲库小封面", "$thumbsMb MB", palette.peach),
+                    ).forEach { (name, sz, col) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp)) {
+                            Box(modifier = Modifier.size(DesignTokens.Layout.trackCoverRadiusDp).clip(RoundedCornerShape(DesignTokens.Layout.dockCapsulePaddingDp / 2)).background(col))
+                            Text(name, color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)
+                            Text(sz, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                Text(
+                    text = "这几样共用一个上限，超了先删最久没用的，不分是哪一种；十分钟内刚用过的不删。数据库不算在内。",
+                    color = palette.ink3,
+                    fontSize = DesignTokens.TypeSize.micro,
+                    lineHeight = DesignTokens.TypeSize.captionLineHeight,
+                )
+                SettingThinDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                        .background(palette.elevated.copy(alpha = 0.55f))
+                        .border(DesignTokens.Glass.borderWidth, palette.line, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                        .padding(DesignTokens.Layout.dockBottomMarginDp),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("数据目录", color = palette.inkBright, fontSize = DesignTokens.TypeSize.dockLabelLineHeight, fontWeight = FontWeight(520))
+                        Text(
+                            text = "在用",
+                            color = palette.ok,
+                            fontSize = DesignTokens.TypeSize.dockLabel,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                                .background(palette.ok.copy(alpha = 0.14f))
+                                .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                        )
+                    }
+                    Text(storageDataDir, color = palette.ink2, fontSize = DesignTokens.TypeSize.micro, fontFamily = FontFamily.Monospace)
+                    val diskUsedFrac = if (storageTotalBytes > 0L) {
+                        ((storageTotalBytes - storageFreeBytes).coerceAtLeast(0L).toFloat() / storageTotalBytes.toFloat()).coerceIn(0.02f, 1f)
+                    } else 0.32f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(DesignTokens.Layout.dockCapsulePaddingDp)
+                            .clip(CircleShape)
+                            .background(palette.lineSoft),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(diskUsedFrac)
+                                .clip(CircleShape)
+                                .background(palette.ink2),
+                        )
+                    }
+                    Text(
+                        text = if (storageTotalBytes > 0L) {
+                            "剩 ${formatDiskSize(storageFreeBytes)}，共 ${formatDiskSize(storageTotalBytes)}"
+                        } else {
+                            "演示环境（连接服务器后显示真实磁盘余量）"
+                        },
+                        color = palette.ink3,
+                        fontSize = DesignTokens.TypeSize.micro,
+                    )
+                    Text("数据库和设置、线上听过的歌、转码的文件、线上封面、曲库小封面", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.captionLineHeight)
+                }
+                Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                        .background(palette.elevated.copy(alpha = 0.45f))
+                        .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
+                ) {
+                    Text(
+                        text = if (storageCacheDir.isNotBlank()) {
+                            "已挂载独立缓存目录（$storageCacheDir），下方可按项选择存放在数据目录或缓存目录。"
+                        } else {
+                            "缓存现在和数据库放在一起。想放到别的盘：给容器挂一个目录到 /cache，重启后听过的歌、转码的文件就能选放哪。"
+                        },
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
+                    )
+                }
+                if (storageSongsCanCache || storageTranscodeCanCache) {
+                    Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+                    if (storageSongsCanCache) {
+                        SettingSegmentedRow(
+                            title = "听过的歌放哪",
+                            subtitle = "切换后后台自动迁移已有缓存",
+                            options = listOf("数据目录", "缓存目录"),
+                            selected = if (storageSongsPlace == "cache") "缓存目录" else "数据目录",
+                            onSelect = { sel ->
+                                val next = if (sel == "缓存目录") "cache" else "data"
+                                storageSongsPlace = next
+                                if (AdminApiHelper.isLive(app)) {
+                                    scope.launch {
+                                        AdminApiHelper.requestJson(app, "PUT", "/api/storage/songs", JSONObject().put("place", next))
+                                            .onSuccess { cacheNotice = "听过的歌已切换至$sel" }
+                                            .onFailure { err -> cacheNotice = err.message ?: "切换存放目录失败" }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    if (storageTranscodeCanCache) {
+                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                        SettingSegmentedRow(
+                            title = "转码的文件放哪",
+                            subtitle = "切换后转码产物写入对应磁盘",
+                            options = listOf("数据目录", "缓存目录"),
+                            selected = if (storageTranscodePlace == "cache") "缓存目录" else "数据目录",
+                            onSelect = { sel ->
+                                val next = if (sel == "缓存目录") "cache" else "data"
+                                storageTranscodePlace = next
+                                if (AdminApiHelper.isLive(app)) {
+                                    scope.launch {
+                                        AdminApiHelper.requestJson(app, "PUT", "/api/storage/transcode", JSONObject().put("place", next))
+                                            .onSuccess { cacheNotice = "转码文件已切换至$sel" }
+                                            .onFailure { err -> cacheNotice = err.message ?: "切换存放目录失败" }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                SettingThinDivider()
+                SettingStoragePartRow(
+                    dotColor = palette.stone,
+                    title = "线上听过的歌",
+                    placeTag = if (storageSongsPlace == "cache") "缓存目录" else "数据目录",
+                    path = if (storageSongsPlace == "cache" && storageCacheDir.isNotBlank()) "$storageCacheDir/songs" else "$storageDataDir/cache/songs",
+                    summary = if (cacheSongsOn) "$cachedSongsCount 首 · $cachedSongsMb MB" else "不存",
+                    description = "音箱放满 20 秒的线上歌整首存一份，下次直接从这里放。关掉会清掉已存的。",
+                    trailingSwitch = cacheSongsOn to { on ->
+                        cacheSongsOn = on
+                        pushCacheSetting(on = on)
+                    },
+                    canClear = cacheSongsOn && cachedSongsCount > 0,
+                    confirming = cacheClearSure == "songs",
+                    onAskClear = { cacheClearSure = "songs" },
+                    onConfirmClear = {
+                        cachedSongsCount = 0; cachedSongsMb = 0; cacheClearSure = null
+                        if (AdminApiHelper.isLive(app)) {
+                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/cache") }
+                        }
+                    },
+                    onCancelClear = { cacheClearSure = null },
+                )
+                SettingStoragePartRow(
+                    dotColor = palette.teal,
+                    title = "转码的文件",
+                    placeTag = if (storageTranscodePlace == "cache") "缓存目录" else "数据目录",
+                    path = if (storageTranscodePlace == "cache" && storageCacheDir.isNotBlank()) "$storageCacheDir/mp3" else "$storageDataDir/cache/mp3",
+                    summary = "$transcodeMb MB",
+                    description = "无损歌转成的 MP3 / AAC，下次直接用；清掉只是要重新转。",
+                    canClear = transcodeMb > 0,
+                    confirming = cacheClearSure == "mp3",
+                    onAskClear = { cacheClearSure = "mp3" },
+                    onConfirmClear = {
+                        transcodeMb = 0; cacheClearSure = null
+                        if (AdminApiHelper.isLive(app)) {
+                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/storage/mp3") }
+                        }
+                    },
+                    onCancelClear = { cacheClearSure = null },
+                )
+                SettingStoragePartRow(
+                    dotColor = palette.peach,
+                    title = "线上封面",
+                    placeTag = "数据目录",
+                    path = "/data/cache/covers",
+                    summary = "$coversMb MB",
+                    description = "线上的歌、补全来的专辑封面图片，原图存一份，页面和音箱都从这里取。",
+                    canClear = coversMb > 0,
+                    confirming = cacheClearSure == "covers",
+                    onAskClear = { cacheClearSure = "covers" },
+                    onConfirmClear = {
+                        coversMb = 0; cacheClearSure = null
+                        if (AdminApiHelper.isLive(app)) {
+                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/storage/covers") }
+                        }
+                    },
+                    onCancelClear = { cacheClearSure = null },
+                )
+                SettingStoragePartRow(
+                    dotColor = palette.ok,
+                    title = "曲库小封面",
+                    placeTag = "数据目录",
+                    path = "/data/cache/thumbs",
+                    summary = "$thumbsMb MB",
+                    description = "曲库页列表用的缩小图，从歌曲文件里的封面做出来；清掉后翻到时再做。",
+                    canClear = thumbsMb > 0,
+                    confirming = cacheClearSure == "thumbs",
+                    onAskClear = { cacheClearSure = "thumbs" },
+                    onConfirmClear = {
+                        thumbsMb = 0; cacheClearSure = null
+                        if (AdminApiHelper.isLive(app)) {
+                            scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/storage/thumbs") }
+                        }
+                    },
+                    onCancelClear = { cacheClearSure = null },
+                )
+                SettingStoragePartRow(
+                    dotColor = palette.ink3,
+                    title = "数据库",
+                    placeTag = "数据目录",
+                    path = "/data/trackferry.db",
+                    summary = "固定在数据目录",
+                    description = "设置、播放记录、曲库目录、收藏和歌单都在这一个文件里。不是缓存，不算进上限，不能清。",
+                    canClear = false,
+                    confirming = false,
+                    onAskClear = {},
+                    onConfirmClear = {},
+                    onCancelClear = {},
+                )
+                if (!cacheNotice.isNullOrBlank()) {
+                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                    Text(cacheNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
+                }
+            }
+
+                            },
+                            SettingDeckTabSpec("logs", "运行日志") {
             SettingActionCard(
                 title = "运行日志与诊断",
                 says = "实时查看脱敏日志，一键导出诊断包（不含凭据与 Subsonic 地址）",
@@ -9297,10 +9605,9 @@ fun SettingsSubPage(
                     { Text(diagToast.orEmpty(), color = palette.ok, fontSize = DesignTokens.TypeSize.micro) }
                 } else null,
             )
-        }
 
-        // 配置备份与恢复（1:1 对齐 OpsCards.tsx:248-254：不可折叠按钮卡，点「备份与恢复」弹 GlassBottomSheet）
-        item {
+                            },
+                            SettingDeckTabSpec("backup", "备份与恢复") {
             SettingActionCard(
                 title = "配置备份与恢复",
                 says = "自主选择导出范围（含可选凭据），跨机换路径恢复可预览差异与改写地址",
@@ -9318,233 +9625,20 @@ fun SettingsSubPage(
                     { Text(backupToast.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro) }
                 } else null,
             )
-        }
-        } // end if (canSettings) HA / Hooks / Logs / Backup
 
-        // 我的账号与改密码（1:1 对齐 Account.tsx + MyAccount.tsx）
-        item {
-            SettingActionCard(
-                title = "我的账号 · ${currentMe.displayName}",
-                says = if (currentMe.role == "unknown") "等待服务端确认账号权限" else "${if (currentMe.isAdmin) "管理员" else "家庭成员"}（${currentMe.username}）· 修改密码后你的其他设备会退出登录",
-                icon = {
-                    SvgPathIcon(
-                        pathData = "M5 10.5h14a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5.5a2 2 0 0 1 2-2zm3 0V8a4 4 0 0 1 8 0v2.5M12 14.5v2",
-                        tint = palette.ink2,
-                        size = DesignTokens.Layout.chipRadiusDp,
-                    )
-                },
-                actions = {
-                    if (!showChangePwForm) {
-                        SubActionPill("修改密码", modifier = Modifier.weight(1f)) {
-                            showChangePwForm = true
-                            pwMsg = null
-                        }
-                    }
-                    SubActionPill("退出登录", modifier = Modifier.weight(1f)) {
-                        app?.signOut()
-                    }
-                },
-                footer = if (showChangePwForm || pwMsg != null) {
-                    {
-                        Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-                            if (showChangePwForm) {
-                                SubPasswordField(label = "当前密码", value = curPw, onValueChange = { curPw = it })
-                                SubPasswordField(label = "新密码（至少 8 位）", value = nextPw, onValueChange = { nextPw = it })
-                                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-                                    SubActionPill("保存", accent = true) {
-                                        if (curPw.isBlank() || nextPw.length < 8) {
-                                            pwMsg = false to "请填写当前密码，且新密码至少 8 位"
-                                        } else if (!AdminApiHelper.isLive(app)) {
-                                            curPw = ""
-                                            nextPw = ""
-                                            showChangePwForm = false
-                                            pwMsg = true to "已修改（演示）。其他设备已退出登录。"
-                                        } else {
-                                            scope.launch {
-                                                val body = JSONObject().put("current", curPw).put("new", nextPw)
-                                                AdminApiHelper.requestJson(app, "PUT", "/api/me/password", body)
-                                                    .onSuccess {
-                                                        curPw = ""
-                                                        nextPw = ""
-                                                        showChangePwForm = false
-                                                        pwMsg = true to "已修改。你的其他设备已退出登录。"
-                                                    }
-                                                    .onFailure { err -> pwMsg = false to (err.message ?: "修改密码失败") }
-                                            }
-                                        }
-                                    }
-                                    SubActionPill("取消") { showChangePwForm = false }
-                                }
-                            }
-                            pwMsg?.let { (ok, text) ->
-                                Text(text, color = if (ok) palette.ok else palette.bad, fontSize = DesignTokens.TypeSize.micro)
-                            }
-                        }
-                    }
-                } else null,
-            )
-        }
-
-        if (canSettings && currentMe.isAdmin && app != null && !serverConfig.isSandboxMode) {
-            item {
-                var managingFamily by remember { mutableStateOf(false) }
-                val actions = LocalTrackFerryActions.current
-                SettingActionCard(
-                    title = "家庭成员",
-                    says = "给家人开账号，分配歌单和闹钟音箱，管理登录设备。",
-                    icon = {
-                        SvgPathIcon(
-                            pathData = "M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 8.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35",
-                            tint = palette.ink2,
-                            size = DesignTokens.Layout.chipRadiusDp,
-                        )
-                    },
-                    actions = { SubActionPill("管理家庭成员", accent = true) { managingFamily = true } },
-                    footer = if (currentMe.canChangeMode && actions != null) ({
-                        SubActionPill("成员播放权限", modifier = Modifier.fillMaxWidth()) {
-                            actions.openPlayerPanel(SheetRoute.PlaybackMembers)
-                        }
-                    }) else null,
-                )
-                if (managingFamily) FamilyManager(app) { managingFamily = false }
-            }
-        }
-
-        // 客户端独有：服务器连接、演示模式与动画档位（独立收拢，不混入原版「这台设备」）
-        item {
-            val tierLabels = listOf(PerformanceTier.High to "高", PerformanceTier.Balanced to "中", PerformanceTier.Low to "低")
-            val currentTierShort = tierLabels.firstOrNull { it.first == performanceTier }?.second ?: "高"
-            val currentRouteLabel = when (routeStatus.kind) {
-                com.trackferry.nativeapp.model.RouteKind.Lan -> "在家"
-                com.trackferry.nativeapp.model.RouteKind.Wan -> "在外"
-                com.trackferry.nativeapp.model.RouteKind.Offline -> "离线"
-                com.trackferry.nativeapp.model.RouteKind.Sandbox -> "演示模式"
-            }
-            SettingAccordionCard(
-                title = "连接",
-                says = when {
-                    serverConfig.isSandboxMode -> "当前为演示模式，可配置地址连接这台 TrackFerry"
-                    routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline -> "连不上服务端，恢复后会自动重连"
-                    else -> "这台设备现在走：$currentRouteLabel · ${routeStatus.latencyMs}ms"
-                },
-                icon = {
-                    SvgPathIcon(
-                        pathData = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
-                        tint = palette.ink2,
-                        size = DesignTokens.Layout.chipRadiusDp,
-                    )
-                },
-                light = if (serverConfig.isSandboxMode || routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline) SettingLight.Off else SettingLight.Ok,
-                stateLabel = currentRouteLabel,
-                expanded = isExpanded("client_conn"),
-                onToggle = { toggleCard("client_conn") },
-            ) {
-                val serverKey = serverConfig.serverId.ifBlank { serverConfig.lanUrl.ifBlank { "default" } }
-                val keepVerifyFlow = ConnectionSetupDraftStore.hasActiveFlow(serverKey)
-                val canAdminConn = currentMe.isAdmin && AdminApiHelper.isLive(app) &&
-                    (routeStatus.kind != com.trackferry.nativeapp.model.RouteKind.Offline || keepVerifyFlow)
-                if (canAdminConn && app != null) {
-                    ConnectionSetup(app, lanDraft, { lanDraft = it }, onStartDiscovery)
-                } else if (serverConfig.isSandboxMode) {
-                    SubAddressField(label = "在家", value = lanDraft, onValueChange = { lanDraft = it })
-                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                    SubAddressField(label = "在外", value = wanDraft, onValueChange = { wanDraft = it })
-                    Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                    ) {
-                        SubActionPill(label = "保存", accent = true) {
-                            val lan = normalizeAddress(lanDraft)
-                            val wan = normalizeAddress(wanDraft)
-                            when {
-                                lan == null || wan == null -> authNotice = "地址格式不对"
-                                lan.isBlank() && wan.isBlank() -> authNotice = "至少保留一个地址"
-                                else -> {
-                                    authNotice = if (wan.startsWith("http://")) PUBLIC_HTTP_WARNING else null
-                                    onUpdateServerConfig(serverConfig.copy(lanUrl = lan, wanUrl = wan))
-                                    onRunRouteProbe()
-                                }
-                            }
-                        }
-                        SubActionPill(label = "查找家里服务器") { onStartDiscovery() }
-                    }
-                } else {
-                    Text(
-                        text = "这台设备现在走：$currentRouteLabel",
-                        color = palette.ink,
-                        fontSize = DesignTokens.TypeSize.body,
-                    )
-                    if (routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline) {
-                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                        Text("在外面？填一次在外网址即可连上，不用重新登录。", color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)
-                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                        SubAddressField(label = "在外网址", value = wanDraft, onValueChange = { wanDraft = it })
-                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                        SubActionPill(label = "用这个网址连接", accent = true) {
-                            val wan = normalizeAddress(wanDraft)
-                            if (wan.isNullOrBlank()) {
-                                authNotice = "请填写正确的网址"
-                            } else {
-                                authNotice = if (wan.startsWith("http://")) PUBLIC_HTTP_WARNING else null
-                                onUpdateServerConfig(serverConfig.copy(wanUrl = wan))
-                                onRunRouteProbe()
-                            }
-                        }
-                    }
-                }
-                if (!authNotice.isNullOrBlank()) {
-                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                    Text(authNotice.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
-                }
-                if (discoveredServers.isNotEmpty()) {
-                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                    discoveredServers.forEach { srv ->
-                        Text(
-                            text = "发现实例：${srv.name} (${srv.baseUrl})",
-                            color = palette.teal,
-                            fontSize = DesignTokens.TypeSize.micro,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                .clickable {
-                                    if (serverConfig.serverId.isNotBlank() && srv.serverId != serverConfig.serverId) {
-                                        authNotice = "这是另一台服务端，要换过去请先退出登录"
-                                    } else {
-                                        lanDraft = srv.baseUrl
-                                    }
-                                }
-                                .padding(vertical = DesignTokens.Layout.dockCapsulePaddingDp),
-                        )
-                    }
-                }
-                if (com.trackferry.nativeapp.BuildConfig.DEBUG) {
-                    SettingThinDivider()
-                    SubToggleRow(
-                        title = "演示模式",
-                        subtitle = "仅调试版：用虚构曲库看界面",
-                        checked = serverConfig.isSandboxMode,
-                        onCheckedChange = { enabled ->
-                            onUpdateServerConfig(serverConfig.copy(isSandboxMode = enabled))
-                        },
+                            },
+                        ),
+                        selectedTabId = deckTabOf("ops_storage", "storage"),
+                        onSelectTab = { setDeckTab("ops_storage", it) },
                     )
                 }
-                SettingThinDivider()
-                SettingSegmentedRow(
-                    title = "水面与动画档位",
-                    subtitle = "熄屏或退后台自动停止渲染",
-                    options = tierLabels.map { it.second },
-                    selected = currentTierShort,
-                    onSelect = { short ->
-                        val picked = tierLabels.firstOrNull { it.second == short }?.first ?: PerformanceTier.High
-                        onSelectPerformanceTier(picked)
-                    },
-                )
             }
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // 分组 6：关于（100% 照 Account.tsx:266-310 About）
+        // 分组 6：关于（100% 照 Account.tsx About）
         // ═════════════════════════════════════════════════════════════════════
+        if (showGroup("about")) {
         item {
             LiquidGlassSurface(
                 shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
@@ -9698,7 +9792,49 @@ fun SettingsSubPage(
                 }
             }
         }
+
+        }
     }
+
+    // 吸顶悬浮液态玻璃分组胶囊坞（紧贴 < 更多 顶栏下方 52dp，下方卡片在背后自然流过）
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(0, groupBarOffsetY) }
+            .padding(horizontal = DesignTokens.Layout.gutterDp),
+    ) {
+        SettingsGroupFilterBar(
+            tabs = groupTabs,
+            selectedKey = selectedGroup,
+            onSelect = { key ->
+                val next = if (selectedGroup == key && key != "all") "all" else key
+                setDeckTab("group", next)
+                if (listState.firstVisibleItemIndex > 1 || listState.firstVisibleItemScrollOffset > 120) {
+                    scope.launch { listState.animateScrollToItem(0) }
+                }
+            },
+        )
+    }
+
+    // 顶部固定悬浮 `< 更多` 玻璃返回栏 + 滚动后渐显柔雾护底与居中「设置」标题（点击回顶）
+    SubPageFloatingTopBar(
+        title = "设置",
+        scrolled = topBarScrolled,
+        onBack = onBack,
+        onScrollTop = { scope.launch { listState.animateScrollToItem(0) } },
+        modifier = Modifier.align(Alignment.TopCenter),
+    )
+
+    FloatingBackToTopButton(
+        visible = showBackToTop,
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(
+                end = DesignTokens.Layout.gutterDp,
+                bottom = subPageBottomClearance + navBarBottom() - DesignTokens.Layout.controlSecondaryIconDp,
+            ),
+        onClick = { scope.launch { listState.animateScrollToItem(0) } },
+    )
 
     // 运行日志弹窗（1:1 对齐 OpsCards.tsx LogsSheet + ops.css）
     if (logsSheetOpen) {
@@ -10187,6 +10323,283 @@ private fun SettingNotesIcon(tint: Color) {
     )
 }
 
+private val LocalSettingEmbedded = compositionLocalOf { false }
+
+private data class SettingGroupTabSpec(
+    val key: String,
+    val label: String,
+    val alert: SettingLight? = null,
+)
+
+private data class SettingDeckTabSpec(
+    val id: String,
+    val label: String,
+    val light: SettingLight? = null,
+    val content: @Composable () -> Unit,
+)
+
+/** 顶部分组悬浮液态玻璃胶囊坞（1:1 复刻 PWA .st-group-dock + .st-group-indicator 弹性修长椭圆柔光透镜） */
+@Composable
+private fun SettingsGroupFilterBar(
+    tabs: List<SettingGroupTabSpec>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val tabBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    var viewportWidthPx by remember { mutableFloatStateOf(0f) }
+
+    val activeBounds = tabBounds[selectedKey]
+    val indicatorLeftPx by animateFloatAsState(
+        targetValue = activeBounds?.first ?: 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "GroupIndicatorLeft",
+    )
+    val indicatorWidthPx by animateFloatAsState(
+        targetValue = activeBounds?.second ?: 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "GroupIndicatorWidth",
+    )
+
+    LaunchedEffect(selectedKey, activeBounds, viewportWidthPx) {
+        val bounds = activeBounds ?: return@LaunchedEffect
+        if (viewportWidthPx <= 0f) return@LaunchedEffect
+        val targetScroll = (bounds.first + bounds.second / 2f - viewportWidthPx / 2f)
+            .toInt()
+            .coerceIn(0, scrollState.maxValue)
+        scrollState.animateScrollTo(targetScroll)
+    }
+
+    val pillShape = RoundedCornerShape(DesignTokens.Layout.folderPanelRadiusDp)
+    val dockShape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp)
+
+    LiquidGlassSurface(
+        shape = dockShape,
+        elevation = DesignTokens.Layout.spaceXsDp,
+        blurRadius = DesignTokens.Layout.spaceXlDp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(DesignTokens.Layout.folderTouchDp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { viewportWidthPx = it.size.width.toFloat() }
+                .padding(DesignTokens.Layout.spaceXsDp)
+                .horizontalScroll(scrollState),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (indicatorWidthPx > 1f) {
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(indicatorLeftPx.toInt(), 0) }
+                            .width(with(density) { indicatorWidthPx.toDp() })
+                            .height(DesignTokens.Layout.folderGlyphLargeDp)
+                            .clip(pillShape)
+                            .background(palette.lensRest),
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xsDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = selectedKey == tab.key
+                        val pillText by animateColorAsState(
+                            targetValue = if (selected) palette.stone else palette.ink2,
+                            animationSpec = tween(200),
+                            label = "GroupPillText",
+                        )
+                        val dotColor = when (tab.alert) {
+                            SettingLight.Bad -> palette.bad
+                            SettingLight.Warn -> palette.stone
+                            else -> null
+                        }
+                        Row(
+                            modifier = Modifier
+                                .onGloballyPositioned { coords ->
+                                    tabBounds[tab.key] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .height(DesignTokens.Layout.folderGlyphLargeDp)
+                                .clip(pillShape)
+                                .clickable { onSelect(tab.key) }
+                                .padding(horizontal = DesignTokens.Layout.space3xlDp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
+                        ) {
+                            Text(
+                                text = tab.label,
+                                color = pillText,
+                                fontSize = DesignTokens.TypeSize.folderBody,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                            if (dotColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(DesignTokens.Layout.spaceSmDp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 合并相似设置项的多页签主卡（1:1 对齐 Web SettingDeck：舒展外卡 + 唯一旋转箭头 + 柔光玻璃切签 + 淡入切换） */
+@Composable
+private fun SettingDeckCard(
+    title: String,
+    says: String,
+    icon: @Composable () -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    light: SettingLight? = null,
+    stateLabel: String? = null,
+    tabs: List<SettingDeckTabSpec>,
+    selectedTabId: String,
+    onSelectTab: (String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val effectiveId = if (tabs.any { it.id == selectedTabId }) selectedTabId else (tabs.firstOrNull()?.id ?: "")
+
+    SettingAccordionCard(
+        title = title,
+        says = says,
+        icon = icon,
+        expanded = expanded,
+        onToggle = onToggle,
+        light = light,
+        stateLabel = stateLabel,
+    ) {
+        if (tabs.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
+                    .background(palette.ink.copy(alpha = 0.06f))
+                    .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(DesignTokens.Layout.dockCapsulePaddingDp),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val on = tab.id == effectiveId
+                    val bg by animateColorAsState(
+                        targetValue = if (on) palette.ink.copy(alpha = 0.14f) else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "DeckTabBg",
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (on) palette.inkBright else palette.ink2,
+                        animationSpec = tween(220),
+                        label = "DeckTabFg",
+                    )
+                    val dotColor = when (tab.light) {
+                        SettingLight.Ok -> palette.ok
+                        SettingLight.Warn -> palette.stone
+                        SettingLight.Bad -> palette.bad
+                        else -> null
+                    }
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = DesignTokens.Layout.chipHeightDp)
+                            .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
+                            .background(bg)
+                            .then(
+                                if (on) {
+                                    Modifier.border(
+                                        DesignTokens.Glass.borderWidth,
+                                        palette.ink.copy(alpha = 0.14f),
+                                        RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable { onSelectTab(tab.id) }
+                            .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                    ) {
+                        Text(
+                            text = tab.label,
+                            color = fg,
+                            fontSize = DesignTokens.TypeSize.caption,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        if (dotColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(DesignTokens.Layout.sheetHandleHeightDp)
+                                    .clip(CircleShape)
+                                    .background(dotColor),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
+        }
+        Crossfade(
+            targetState = effectiveId,
+            animationSpec = tween(200),
+            label = "SettingDeckPane",
+        ) { targetId ->
+            val currentTab = tabs.firstOrNull { it.id == targetId }
+            CompositionLocalProvider(LocalSettingEmbedded provides true) {
+                currentTab?.content?.invoke()
+            }
+        }
+    }
+}
+
+/** 悬浮液态玻璃回到顶部圆钮（1:1 对齐 Web BackToTop） */
+@Composable
+private fun FloatingBackToTopButton(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)) + expandVertically(expandFrom = Alignment.Bottom),
+        exit = fadeOut(tween(150)) + shrinkVertically(shrinkTowards = Alignment.Bottom),
+        modifier = modifier,
+    ) {
+        LiquidGlassSurface(
+            shape = CircleShape,
+            elevation = DesignTokens.Layout.dockCapsulePaddingDp,
+            blurRadius = DesignTokens.Layout.dockBottomMarginDp,
+            modifier = Modifier
+                .size(DesignTokens.Layout.nowBarCoverSizeDp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                SvgPathIcon(
+                    pathData = "M12 19V5M6.5 10.5 12 5l5.5 5.5",
+                    tint = palette.inkBright,
+                    size = DesignTokens.Layout.controlSecondaryIconDp,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingAccordionCard(
     title: String,
@@ -10199,6 +10612,7 @@ private fun SettingAccordionCard(
     content: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val embedded = LocalSettingEmbedded.current
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         label = "SettingChevron",
@@ -10209,6 +10623,79 @@ private fun SettingAccordionCard(
         SettingLight.Bad -> palette.bad
         SettingLight.Off -> palette.ink3
         null -> Color.Transparent
+    }
+
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(DesignTokens.Layout.controlSecondaryIconDp)
+                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                                .background(palette.ink.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            icon()
+                        }
+                        Text(
+                            text = title,
+                            color = palette.inkBright,
+                            fontSize = DesignTokens.TypeSize.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (light != null || !stateLabel.isNullOrBlank()) {
+                        Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (light != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(DesignTokens.Layout.sheetHandleHeightDp)
+                                        .clip(CircleShape)
+                                        .background(lightColor),
+                                )
+                                if (!stateLabel.isNullOrBlank()) Spacer(Modifier.width(DesignTokens.Layout.sheetHandleHeightDp))
+                            }
+                            if (!stateLabel.isNullOrBlank()) {
+                                Text(
+                                    text = stateLabel,
+                                    color = if (light == SettingLight.Bad) palette.bad else palette.ink2,
+                                    fontSize = DesignTokens.TypeSize.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (says.isNotBlank()) {
+                    Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+                    Text(
+                        text = says,
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
+                    )
+                }
+            }
+            Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+            SettingThinDivider()
+            Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
+            content()
+        }
+        return
     }
 
     LiquidGlassSurface(
@@ -10339,6 +10826,7 @@ internal fun SettingSwitchedCard(
     content: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val embedded = LocalSettingEmbedded.current
     val lightColor = when (light) {
         SettingLight.Ok -> palette.ok
         SettingLight.Warn -> palette.stone
@@ -10351,6 +10839,79 @@ internal fun SettingSwitchedCard(
         targetValue = if (expanded) 180f else 0f,
         label = "SwitchedSettingChevron",
     )
+
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(DesignTokens.Layout.controlSecondaryIconDp)
+                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                                .background(palette.ink.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            icon()
+                        }
+                        Text(
+                            text = title,
+                            color = palette.inkBright,
+                            fontSize = DesignTokens.TypeSize.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (light != null || !stateLabel.isNullOrBlank()) {
+                            if (light != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(DesignTokens.Layout.sheetHandleHeightDp)
+                                        .clip(CircleShape)
+                                        .background(lightColor),
+                                )
+                            }
+                            if (!stateLabel.isNullOrBlank()) {
+                                Text(
+                                    text = stateLabel,
+                                    color = if (light == SettingLight.Bad) palette.bad else palette.ink2,
+                                    fontSize = DesignTokens.TypeSize.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (says.isNotBlank()) {
+                        Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+                        Text(
+                            text = says,
+                            color = palette.ink2,
+                            fontSize = DesignTokens.TypeSize.caption,
+                            lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
+                        )
+                    }
+                }
+                if (showSwitch) {
+                    Spacer(Modifier.width(DesignTokens.Layout.playerCoverRadiusDp))
+                    TfSwitch(checked = checked, onCheckedChange = onCheckedChange)
+                }
+            }
+            if (canExpand) {
+                Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+                SettingThinDivider()
+                Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
+                content()
+            }
+        }
+        return
+    }
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
         elevation = 0.dp,
@@ -10424,6 +10985,15 @@ internal fun SettingSwitchedCard(
                     TfSwitch(
                         checked = checked,
                         onCheckedChange = onCheckedChange,
+                    )
+                }
+                if (canExpand) {
+                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
+                    TfVectorIcon(
+                        icon = TfIcon.ChevronDown,
+                        tint = palette.ink3,
+                        size = 13.dp,
+                        modifier = Modifier.rotate(chevronAngle),
                     )
                 }
             }
@@ -10734,6 +11304,52 @@ private fun SettingActionCard(
     footer: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
+    if (LocalSettingEmbedded.current) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(DesignTokens.Layout.controlSecondaryIconDp)
+                        .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+                        .background(palette.ink.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    icon()
+                }
+                Text(
+                    text = title,
+                    color = palette.inkBright,
+                    fontSize = DesignTokens.TypeSize.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (says.isNotBlank()) {
+                Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+                Text(
+                    text = says,
+                    color = palette.ink2,
+                    fontSize = DesignTokens.TypeSize.caption,
+                    lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
+                )
+            }
+            Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                content = actions,
+            )
+            if (footer != null) {
+                Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                footer()
+            }
+        }
+        return
+    }
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
         elevation = 0.dp,

@@ -102,6 +102,10 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("GET "+clientAPI+"/search", s.clientSearch)
 	dev("GET "+clientAPI+"/lyrics", s.clientLyrics)
 	dev("GET "+clientAPI+"/tracks/{id}/lyrics", s.clientTrackLyrics)
+	dev("GET "+clientAPI+"/tracks/{id}/lyrics/candidates", s.trackLyricsCandidates)
+	dev("PUT "+clientAPI+"/tracks/{id}/lyrics/choice", s.trackLyricsChoiceSave)
+	dev("GET "+clientAPI+"/online/lyrics/candidates", s.onlineLyricsCandidates)
+	dev("PUT "+clientAPI+"/online/lyrics/choice", s.onlineLyricsChoiceSave)
 	dev("PUT "+clientAPI+"/lyrics/offset", s.clientLyricsOffset)
 	dev("PUT "+clientAPI+"/tracks/{id}/lyrics/offset", s.clientTrackLyricsOffset)
 
@@ -110,6 +114,10 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("DELETE "+clientAPI+"/favorites", s.clientFavoriteRemove)
 
 	dev("GET "+clientAPI+"/playlists", s.clientPlaylists)
+	dev("GET "+clientAPI+"/playlists/export.zip", s.listsExportZip)
+	dev("GET "+clientAPI+"/playlists/{guid}/export", s.listExport)
+	dev("POST "+clientAPI+"/playlists/import/preview", s.listImportPreview)
+	dev("POST "+clientAPI+"/playlists/import/commit", s.listImportCommit)
 	dev("GET "+clientAPI+"/playlists/{id}", s.clientPlaylistDetail)
 	dev("GET "+clientAPI+"/lists/{id}/about", s.clientListAbout)
 	dev("PUT "+clientAPI+"/playlists/{id}/progress", s.clientPlaylistProgress)

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -147,13 +148,13 @@ enum class ThemeModeOption(val label: String) {
     Dark("深色"),
 }
 
-private data class ThemePresetCardMeta(
+internal data class ThemePresetCardMeta(
     val preset: ThemePreset,
     val note: String,
     val swatches: List<Color>,
 )
 
-private val LIGHT_THEME_CARDS = listOf(
+internal val LIGHT_THEME_CARDS = listOf(
     ThemePresetCardMeta(
         preset = ThemePreset.Mist,
         note = "清冷微青与琉璃海青",
@@ -166,7 +167,7 @@ private val LIGHT_THEME_CARDS = listOf(
     ),
 )
 
-private val DARK_THEME_CARDS = listOf(
+internal val DARK_THEME_CARDS = listOf(
     ThemePresetCardMeta(
         preset = ThemePreset.Night,
         note = "深青夜水与琥珀灯火",
@@ -1104,34 +1105,36 @@ internal fun ThemeSheetContent(
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
         ) {
             LIGHT_THEME_CARDS.forEach { meta ->
                 ThemePresetCard(
                     meta = meta,
-                    selected = lightPreset == meta.preset && (currentPreset == meta.preset || mode == ThemeModeOption.System),
+                    selected = lightPreset == meta.preset,
+                    isLive = currentPreset == meta.preset,
                     modifier = Modifier.weight(1f),
                     onClick = { onSelectPreset(meta.preset) },
                 )
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(DesignTokens.Layout.space2xlDp))
         Text(
             text = "夜间主题",
             color = palette.ink2,
             fontSize = DesignTokens.TypeSize.caption,
             fontWeight = FontWeight.Medium,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(DesignTokens.Layout.spaceMdDp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
         ) {
             DARK_THEME_CARDS.forEach { meta ->
                 ThemePresetCard(
                     meta = meta,
-                    selected = darkPreset == meta.preset && (currentPreset == meta.preset || mode == ThemeModeOption.System),
+                    selected = darkPreset == meta.preset,
+                    isLive = currentPreset == meta.preset,
                     modifier = Modifier.weight(1f),
                     onClick = { onSelectPreset(meta.preset) },
                 )
@@ -1140,62 +1143,69 @@ internal fun ThemeSheetContent(
     }
 }
 
+/** 1:1 对齐 PWA `.theme-chip` / `.theme-pop-card`：左侧三颗轻叠色板圆点 + 右侧标题与副标题。 */
 @Composable
-private fun ThemePresetCard(
+internal fun ThemePresetCard(
     meta: ThemePresetCardMeta,
     selected: Boolean,
+    isLive: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(20.dp)
-    Column(
+    val shape = RoundedCornerShape(DesignTokens.Layout.space2xlDp)
+    val dotSize = DesignTokens.Layout.spaceXlDp
+    val dotStep = DesignTokens.Layout.spaceMdDp
+    Row(
         modifier = modifier
+            .heightIn(min = DesignTokens.Layout.folderChildArtDp)
             .clip(shape)
-            .background(if (selected) palette.stone.copy(alpha = 0.14f) else palette.elevated.copy(alpha = 0.55f))
+            .background(if (selected) palette.stone.copy(alpha = 0.12f) else palette.elevated.copy(alpha = 0.55f))
             .border(
-                width = 1.dp,
-                color = if (selected) palette.stone.copy(alpha = 0.55f) else palette.lineSoft,
+                width = if (selected) DesignTokens.Layout.folderGlyphStrokeDp else DesignTokens.Layout.hairlineDp,
+                color = if (selected) palette.stone else palette.lineSoft,
                 shape = shape,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = DesignTokens.Layout.spaceLgDp, vertical = DesignTokens.Layout.spaceMdDp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier
+                .width(dotSize + dotStep * (meta.swatches.size - 1).coerceAtLeast(0))
+                .height(dotSize),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                meta.swatches.forEach { color ->
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(color)
-                            .border(0.8.dp, palette.line, CircleShape),
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (selected) {
-                TfVectorIcon(icon = TfIcon.Check, tint = palette.stone, size = 15.dp)
+            meta.swatches.forEachIndexed { idx, color ->
+                Box(
+                    modifier = Modifier
+                        .offset(x = dotStep * idx)
+                        .size(dotSize)
+                        .clip(CircleShape)
+                        .background(color)
+                        .border(DesignTokens.Glass.borderWidth, palette.ink.copy(alpha = 0.24f), CircleShape),
+                )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = meta.preset.label,
-            color = if (selected) palette.stone else palette.ink,
-            fontSize = DesignTokens.TypeSize.body,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = meta.note,
-            color = palette.ink3,
-            fontSize = DesignTokens.TypeSize.micro,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = meta.preset.label,
+                color = if (isLive || selected) palette.stone else palette.ink,
+                fontSize = DesignTokens.TypeSize.caption,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = meta.note,
+                color = palette.ink3,
+                fontSize = DesignTokens.TypeSize.dockLabel,
+                lineHeight = DesignTokens.TypeSize.dockLabelLineHeight,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

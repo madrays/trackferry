@@ -7,6 +7,7 @@ import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
 import { AcquireQueue, acquireChanged, downloadIcon, useAcquire } from '../components/Acquire';
 import { EditableListCover, ListCover } from '../components/ListCover';
+import { PlaylistExportButton, PlaylistImportButton, PlaylistImportSheet } from '../components/PlaylistTransfer';
 import { ListSourcePicker, NewList } from '../components/AddTo';
 import { Heart, listsChanged, useListsChanged } from '../components/Heart';
 import { More, useGrow } from '../components/More';
@@ -171,12 +172,18 @@ function Favorites({ devices, navigate }: { devices: Device[]; navigate: Nav }) 
 
 const listHref = (l: Playlist): Place => ({ page: 'library', kind: 'playlist', id: l.guid });
 
-function CreatePlaylist({ navigate, sources, initial }: { navigate: Nav; sources?: PlaylistSource[]; initial?: string }) {
+function CreatePlaylist({ navigate, sources, initial, iconOnly = false }: { navigate: Nav; sources?: PlaylistSource[]; initial?: string; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const title = (sources?.filter((item) => item.can_create).length ?? 0) > 1 ? '新建歌单' : '新建本地歌单';
   return <>
-    <button type="button" className="btn btn-small btn-quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>{title}</button>
+    {iconOnly ? (
+      <button type="button" className="head-icon-btn" aria-haspopup="dialog" aria-label={title} title={title} onClick={() => setOpen(true)}>
+        <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+      </button>
+    ) : (
+      <button type="button" className="btn btn-small btn-quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>{title}</button>
+    )}
     {open && <Sheet title={title} onClose={close}>
       <NewList sources={sources} initial={initial} onCancel={close} onMade={(l) => { close(); navigate(listHref(l)); }} />
     </Sheet>}
@@ -202,7 +209,7 @@ function Playlists({ devices, navigate }: { devices: Device[]; navigate: Nav }) 
   const lists = data.playlists;
   return (
     <section className="shelf">
-      <header className="shelf-head"><h2>歌单<small className="num">{lists.length}</small></h2><CreatePlaylist navigate={navigate} sources={data.sources} />{more({ page: 'library', kind: 'playlists' }, '看全部', navigate)}</header>
+      <header className="shelf-head shelf-head-wrap"><h2>歌单<small className="num">{lists.length}</small></h2><span className="shelf-acts"><CreatePlaylist navigate={navigate} sources={data.sources} /><PlaylistImportButton compact onImported={(id) => { load(); if (id) navigate({ page: 'library', kind: 'playlist', id }); }} /></span>{more({ page: 'library', kind: 'playlists' }, '看全部', navigate)}</header>
       <ul className="rail list-rail">{lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} devices={devices} navigate={navigate} />)}</ul>
     </section>
   );
@@ -228,12 +235,64 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
     return () => { current = false; };
   }, [source, revision]);
   useListsChanged(() => refresh((n) => n + 1));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const lists = loaded === source ? data?.playlists : undefined;
   const hit = lists?.filter((l) => l.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
   return (
     <article className="artist">
       <Back navigate={navigate} />
-      <header className="list-head"><h1>歌单</h1>{lists && <span className="num">{lists.length} 个</span>}<CreatePlaylist navigate={navigate} sources={data?.sources} initial={source} /></header>
+      <header className="list-head list-head-bar">
+        <div className="list-head-title">
+          <h1>歌单</h1>
+          {lists && <span className="num">{lists.length} 个</span>}
+        </div>
+        <div className="list-head-icons">
+          <CreatePlaylist navigate={navigate} sources={data?.sources} initial={source} iconOnly />
+          <button
+            type="button"
+            className="head-icon-btn"
+            aria-haspopup="dialog"
+            aria-label="更多歌单操作"
+            title="导入或导出歌单"
+            onClick={() => setMenuOpen(true)}
+          >
+            <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="4.5" cy="10" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="15.5" cy="10" r="1.5" /></svg>
+          </button>
+        </div>
+      </header>
+      {menuOpen && (
+        <Sheet title="歌单工具" onClose={() => setMenuOpen(false)}>
+          <div className="head-tool-list">
+            <button type="button" className="head-tool-row" onClick={() => { setMenuOpen(false); setImportOpen(true); }}>
+              <span>
+                <b>导入歌单</b>
+                <small>支持 M3U8、TrackFerry JSON、CSV 或粘贴文本</small>
+              </span>
+              <span className="head-tool-arrow" aria-hidden="true">›</span>
+            </button>
+            {lists && lists.length > 0 && (
+              <a className="head-tool-row" href="/api/lists/export.zip" download onClick={() => setMenuOpen(false)}>
+                <span>
+                  <b>导出全部歌单（ZIP）</b>
+                  <small>打包所有自建歌单与收藏，自动脱敏备份</small>
+                </span>
+                <span className="head-tool-arrow" aria-hidden="true">›</span>
+              </a>
+            )}
+          </div>
+        </Sheet>
+      )}
+      {importOpen && (
+        <PlaylistImportSheet
+          onClose={() => setImportOpen(false)}
+          onImported={(id) => {
+            setImportOpen(false);
+            refresh((n) => n + 1);
+            if (id) navigate({ page: 'library', kind: 'playlist', id });
+          }}
+        />
+      )}
       {(data?.sources?.length ?? 0) > 1 && <ListSourcePicker sources={[{ id: 'all', name: '全部歌单' }, ...data!.sources!]} value={source} onChange={(value) => { setSource(value); setQ(''); }} />}
       {error && <Notice tone="error" title={error} />}
       {!!data?.unavailable?.length && loaded === source && <Notice tone="warn" title={`${data.unavailable.map((entry) => entry.name).join('、')}的歌单暂时读不到`} />}
@@ -290,7 +349,7 @@ function FavoritesPage({ devices, navigate }: { devices: Device[]; navigate: Nav
       <Back navigate={navigate} />
       <header className="fixed-head list-overview">
         <EditableListCover id="favorites" title="我的收藏" />
-        <div><div className="list-head"><h1>收藏的</h1>{fav && <span className="num">{total.toLocaleString('zh-CN')} 首</span>}{total > 0 && <Play what={{ collection }} title="收藏" devices={devices} label="播放收藏" />}</div><ListAbout about={fav?.about} /></div>
+        <div><div className="list-head"><h1>收藏的</h1>{fav && <span className="num">{total.toLocaleString('zh-CN')} 首</span>}{total > 0 && <Play what={{ collection }} title="收藏" devices={devices} label="播放收藏" />}{total > 0 && <PlaylistExportButton id="favorites" name="我的收藏" />}</div><ListAbout about={fav?.about} /></div>
       </header>
       {sources.length > 1 && <ListSourcePicker label="收藏来源" sources={[{ id: '', name: '全部收藏' }, ...sources]} value={source} onChange={(value) => { if (source !== value) { setFav(null); setError(null); setSource(value); } }} />}
       {error && <Notice tone="error" title={error} />}
@@ -422,6 +481,7 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
             <ListAbout about={list.about} />
             {list.resume && <div className="fixed-acts"><small className="muted">上次听到第 {list.resume.index + 1} 首 · {list.resume.title} · {length(list.resume.position_ms)}</small><Play what={{ ...from, ref: list.entries.find((e) => e.state !== 'missing')?.ref }} title={`从头播放${list.name}`} devices={devices} label="从头播放" /></div>}
             <div className="fixed-acts">
+              {list.total > 0 && <PlaylistExportButton id={guid} name={list.name} />}
               {list.local && canManage && (
                 <button type="button" className="btn btn-quiet btn-small" onClick={() => { setNewName(list.name); setEditError(''); setEditing('rename'); }}>重命名</button>
               )}
@@ -1301,6 +1361,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
               {!localPlayer() && !live && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={sync}>{busy === 'sync' ? <span className="spinner spinner-tiny" /> : '现在刷新'}</button>}
               {chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={save}>{busy === 'save' ? <span className="spinner spinner-tiny" /> : '存成歌单'}</button>}
               {!localPlayer() && s.library < s.total && <a className="btn btn-quiet btn-small" href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a>}
+              {s.total > 0 && <PlaylistExportButton id={id} name={l.name} />}
               {!localPlayer() && !live && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={drop}>不再同步</button>}
             </div>
           </div>

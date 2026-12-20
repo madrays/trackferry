@@ -303,29 +303,69 @@ internal fun PlaylistsCatalogScreenV2(
             }
         }
         item(key = "pls_head") {
-            FlowRow(
+            var importOpen by remember { mutableStateOf(false) }
+            val ctxApp = LocalContext.current.applicationContext as? TrackFerryApp
+            val importScope = rememberCoroutineScope()
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "歌单",
-                    color = palette.inkBright,
-                    fontSize = DesignTokens.TypeSize.displayLarge,
-                    lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
-                    fontWeight = FontWeight(520),
-                )
-                Text(
-                    text = "${sourceFiltered.size} 个",
-                    color = palette.ink2,
-                    fontSize = DesignTokens.TypeSize.body,
-                )
-                PwaButton(
-                    text = if (hasRemoteSources) "新建歌单" else "新建本地歌单",
-                    kind = PwaBtnKind.Quiet,
-                    small = true,
-                    onClick = onOpenCreatePlaylist,
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
+                ) {
+                    Text(
+                        text = "歌单",
+                        color = palette.inkBright,
+                        fontSize = DesignTokens.TypeSize.displayLarge,
+                        lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
+                        fontWeight = FontWeight(520),
+                    )
+                    Text(
+                        text = "${sourceFiltered.size} 个",
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.body,
+                        modifier = Modifier.padding(bottom = DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(DesignTokens.Layout.sheetHandleWidthDp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenCreatePlaylist),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TfVectorIcon(
+                            icon = TfIcon.Plus,
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.gutterDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(DesignTokens.Layout.sheetHandleWidthDp)
+                            .clip(CircleShape)
+                            .clickable { importOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TfVectorIcon(
+                            icon = TfIcon.MoreDots,
+                            tint = palette.ink2,
+                            size = DesignTokens.Layout.gutterDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
+                        )
+                    }
+                }
+            }
+            if (importOpen) {
+                PlaylistImportDialog(
+                    app = ctxApp,
+                    onImported = { importScope.launch { ctxApp?.networkRepository?.refreshPlaylists() } },
+                    onDismiss = { importOpen = false },
                 )
             }
         }
@@ -2140,11 +2180,19 @@ internal fun PlaylistDetailScreen(
                             fontSize = DesignTokens.TypeSize.caption,
                         )
                     }
-                    if ((playlist.isLocal || playlist.deletable) && playlist.canManage) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    var exportOpen by remember { mutableStateOf(false) }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                        verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PwaButton(
+                            text = "导出",
+                            kind = PwaBtnKind.Quiet,
+                            small = true,
+                            onClick = { exportOpen = true },
+                        )
+                        if ((playlist.isLocal || playlist.deletable) && playlist.canManage) {
                             if (playlist.isLocal) {
                                 PwaButton(
                                     text = "重命名",
@@ -2163,6 +2211,14 @@ internal fun PlaylistDetailScreen(
                                 onClick = { editingMode = "delete" },
                             )
                         }
+                    }
+                    if (exportOpen) {
+                        PlaylistExportDialog(
+                            app = app,
+                            guid = playlist.id,
+                            name = displayName,
+                            onDismiss = { exportOpen = false },
+                        )
                     }
                 }
             }
@@ -2434,6 +2490,24 @@ internal fun FavoritesDetailScreen(
                             icon = TfIcon.Play,
                             onClick = { onPlayFromIndex(playable, 0) },
                         )
+                    }
+                    if (tracks.isNotEmpty()) {
+                        var favExportOpen by remember { mutableStateOf(false) }
+                        val favApp = LocalContext.current.applicationContext as? TrackFerryApp
+                        PwaButton(
+                            text = "导出",
+                            kind = PwaBtnKind.Quiet,
+                            small = true,
+                            onClick = { favExportOpen = true },
+                        )
+                        if (favExportOpen) {
+                            PlaylistExportDialog(
+                                app = favApp,
+                                guid = "favorites",
+                                name = "我的收藏",
+                                onDismiss = { favExportOpen = false },
+                            )
+                        }
                     }
                 }
                 ListAboutBlock(about)

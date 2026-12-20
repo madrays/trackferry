@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -1946,8 +1947,8 @@ fun GlassBackPill(
 ) {
     val palette = LocalPalette.current
     LiquidGlassSurface(
-        shape = RoundedCornerShape(20.dp),
-        elevation = 4.dp,
+        shape = RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp),
+        elevation = DesignTokens.Layout.spaceXsDp,
         modifier = modifier
             .height(DesignTokens.Layout.folderToolbarHeightDp)
             .clickable(onClick = onClick),
@@ -1955,17 +1956,95 @@ fun GlassBackPill(
         Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(start = 10.dp, end = 14.dp),
+                .padding(start = DesignTokens.Layout.spaceLgDp, end = DesignTokens.Layout.space2xlDp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TfVectorIcon(icon = TfIcon.Back, tint = palette.ink, size = 16.dp)
-            Spacer(Modifier.width(4.dp))
+            TfVectorIcon(icon = TfIcon.Back, tint = palette.ink, size = DesignTokens.Layout.space3xlDp)
+            Spacer(Modifier.width(DesignTokens.Layout.spaceXsDp))
             Text(
                 text = label,
                 color = palette.ink,
-                fontSize = DesignTokens.TypeSize.caption,
+                fontSize = DesignTokens.TypeSize.folderNote,
                 fontWeight = FontWeight.Medium,
             )
+        }
+    }
+}
+
+/**
+ * 移动端二级页固定悬浮顶栏（1:1 复刻 PWA `.topbar` + `.crumb` + `.topbar-sub-title`）：
+ * - 左侧固定悬浮 `< 更多` 液态玻璃返回胶囊，绝不随列表滚飞；
+ * - 页面向下滚动后，顶部平滑渐显柔和渐变护底，正中央平滑淡入上浮居中页名，点击页名一键平滑回顶。
+ */
+@Composable
+fun SubPageFloatingTopBar(
+    title: String,
+    scrolled: Boolean,
+    backLabel: String = "更多",
+    onBack: () -> Unit,
+    onScrollTop: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalPalette.current
+    val solidAlpha by animateFloatAsState(
+        targetValue = if (scrolled) 1f else 0f,
+        animationSpec = tween(220),
+        label = "SubTopBarSolid",
+    )
+    val titleShiftPx = with(LocalDensity.current) { DesignTokens.Layout.spaceXsDp.toPx() }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to palette.bg.copy(alpha = 0.72f * solidAlpha),
+                    0.62f to palette.bg.copy(alpha = 0.28f * solidAlpha),
+                    1.0f to Color.Transparent,
+                ),
+            )
+            .statusBarsPadding()
+            .padding(
+                start = DesignTokens.Layout.space3xlDp,
+                end = DesignTokens.Layout.space3xlDp,
+                top = DesignTokens.Layout.spaceMdDp,
+                bottom = DesignTokens.Layout.spaceLgDp,
+            ),
+    ) {
+        GlassBackPill(
+            label = backLabel,
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.CenterStart),
+        )
+        if (title.isNotBlank() && solidAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .height(DesignTokens.Layout.folderToolbarHeightDp)
+                    .clip(RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp))
+                    .graphicsLayer {
+                        alpha = solidAlpha
+                        translationY = (1f - solidAlpha) * titleShiftPx
+                    }
+                    .then(
+                        if (scrolled && onScrollTop != null) {
+                            Modifier.clickable(onClick = onScrollTop)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = DesignTokens.Layout.spaceXlDp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = title,
+                    color = palette.ink,
+                    fontSize = DesignTokens.TypeSize.body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

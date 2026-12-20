@@ -35,6 +35,8 @@
                     PlaceholderForeground="{ThemeResource TfInk2Brush}"
                     PlaceholderText="筛选歌名、歌手或拼音首字母"
                     TextChanged="OnFilterTextChanged" />
+                <Button x:Name="ImportPlaylistTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导入歌单" Click="OnImportPlaylistClick" Visibility="Collapsed" />
+                <Button x:Name="ExportFavoritesTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导出收藏" Click="OnExportFavoritesClick" Visibility="Collapsed" />
                 <Button x:Name="RandomAllButton" Style="{StaticResource TfSecondaryButtonStyle}" Content="随机播放" Click="OnRandomLibraryClick" Visibility="Collapsed" />
                 <Button x:Name="PlayAllButton" Style="{StaticResource TfPrimaryButtonStyle}" Content="播放全部" Click="OnPlayAllClick" />
             </StackPanel>
@@ -98,6 +100,7 @@
                                 <TextBlock Text="收藏的" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                                 <TextBlock x:Name="WallFavCountText" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
                                 <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="播放收藏" Click="OnWallPlayFavsClick" FontSize="12" />
+                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="导出" Click="OnExportFavoritesClick" FontSize="12" />
                             </StackPanel>
                             <Button Style="{StaticResource TfIconButtonStyle}" Content="看全部" Tag="favorites" Click="OnWallJumpTabClick" HorizontalAlignment="Right" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Grid>
@@ -118,6 +121,7 @@
                                 <TextBlock Text="歌单" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                                 <TextBlock x:Name="WallPlaylistCountText" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
                                 <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="新建歌单" Click="OnWallCreatePlaylistClick" FontSize="12" />
+                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="导入歌单" Click="OnImportPlaylistClick" FontSize="12" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
                                 <Button Style="{StaticResource TfIconButtonStyle}" Content="看全部" Tag="playlists" Click="OnWallJumpTabClick" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />

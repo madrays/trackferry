@@ -1025,6 +1025,8 @@ fun HomeScreen(
                 }
             }
 
+            var showLyricPicker by remember(track.id) { mutableStateOf(false) }
+
             // 公共歌词右下角微调工具条
             @Composable
             fun LyricToolsAnchor(modifier: Modifier) {
@@ -1051,24 +1053,53 @@ fun HomeScreen(
                                     lyricFontSize = it
                                     app?.preferences?.saveLyricFontSize(it.name)
                                 },
+                                onOpenSourcePicker = { showLyricPicker = true },
                                 onClose = { showLyricTools = false },
                             )
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(DesignTokens.Layout.chipHeightDp)
-                                    .clip(CircleShape)
-                                    .clickable { showLyricTools = true },
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
                             ) {
-                                TfVectorIcon(
-                                    icon = TfIcon.LyricOffset,
-                                    tint = if (playback.lyricOffsetMs != 0L) palette.stone else palette.ink3,
-                                    size = DesignTokens.Layout.gutterDp,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(DesignTokens.Layout.chipHeightDp)
+                                        .clip(CircleShape)
+                                        .clickable { showLyricPicker = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TfVectorIcon(
+                                        icon = TfIcon.Search,
+                                        tint = palette.ink3,
+                                        size = DesignTokens.Layout.gutterDp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(DesignTokens.Layout.chipHeightDp)
+                                        .clip(CircleShape)
+                                        .clickable { showLyricTools = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TfVectorIcon(
+                                        icon = TfIcon.LyricOffset,
+                                        tint = if (playback.lyricOffsetMs != 0L) palette.stone else palette.ink3,
+                                        size = DesignTokens.Layout.gutterDp,
+                                    )
+                                }
                             }
                         }
                     }
+                }
+                if (showLyricPicker) {
+                    LyricsPickerDialog(
+                        app = app,
+                        track = track,
+                        onApplied = { raw ->
+                            app?.networkRepository?.replaceLyrics(track.id, raw)
+                        },
+                        onDismiss = { showLyricPicker = false },
+                    )
                 }
             }
 
@@ -1466,6 +1497,7 @@ private fun LyricInlineToolsBar(
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     onSelectFontSize: (LyricFontSize) -> Unit,
+    onOpenSourcePicker: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1521,6 +1553,11 @@ private fun LyricInlineToolsBar(
                     horizontalPad = DesignTokens.Layout.playerCoverRadiusDp,
                 ) { onToggleTranslation() }
             }
+            InlineToolChip(
+                label = "源",
+                active = false,
+                horizontalPad = DesignTokens.Layout.playerCoverRadiusDp,
+            ) { onOpenSourcePicker() }
         }
 
         Box(

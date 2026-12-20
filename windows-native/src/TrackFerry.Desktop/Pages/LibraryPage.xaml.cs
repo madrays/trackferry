@@ -131,6 +131,8 @@ public sealed partial class LibraryPage : Page
         LocalFilterBox.Visibility = listMode ? Visibility.Visible : Visibility.Collapsed;
         PlayAllButton.Visibility = listMode || mode == "wall" ? Visibility.Visible : Visibility.Collapsed;
         RandomAllButton.Visibility = mode == "tracks" ? Visibility.Visible : Visibility.Collapsed;
+        ImportPlaylistTopBtn.Visibility = mode == "playlists" ? Visibility.Visible : Visibility.Collapsed;
+        ExportFavoritesTopBtn.Visibility = mode == "favorites" ? Visibility.Visible : Visibility.Collapsed;
 
         LoadingRing.IsActive = true;
         LoadingPanel.Visibility = Visibility.Visible;

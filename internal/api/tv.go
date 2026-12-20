@@ -66,6 +66,8 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	mux.Handle("POST "+tvAPI+"/playlists/{guid}/tracks", s.tvAuth(http.HandlerFunc(s.libraryPlaylistAdd)))
 	read("/queue", s.tvQueue)
 	read("/lyrics/{id}", s.tvLyrics)
+	read("/lyrics/{id}/candidates", s.trackLyricsCandidates)
+	mux.Handle("PUT "+tvAPI+"/lyrics/{id}/choice", s.tvAuth(http.HandlerFunc(s.trackLyricsChoiceSave)))
 	mux.Handle("PUT "+tvAPI+"/lyrics/{id}/offset", s.tvAuth(http.HandlerFunc(s.lyricsOffset)))
 	read("/app", s.tvAppStatus)
 	mux.Handle("POST "+tvAPI+"/app", s.tvAuth(http.HandlerFunc(s.tvAppPrepare)))
@@ -75,6 +77,8 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	read("/tech", s.tech)
 	read("/versions", s.versions)
 	read("/online-lyrics", s.onlineLyrics)
+	read("/online-lyrics/candidates", s.onlineLyricsCandidates)
+	mux.Handle("PUT "+tvAPI+"/online-lyrics/choice", s.tvAuth(http.HandlerFunc(s.onlineLyricsChoiceSave)))
 	mux.Handle("POST "+tvAPI+"/online-prepared", s.tvAuth(http.HandlerFunc(s.onlinePrepared))) // 播放列表的预载情况
 	read("/sources", s.tvSources)                                                              // 自己加的音乐服务器（Subsonic 等）叫什么，电视照着显示
 	read("/comments", s.songComments)                                                          // 歌曲热评，与网页同一份开关和缓存

@@ -15,11 +15,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -626,24 +631,25 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
     )
     val selectedTabLabel = if (activeTab == "speakers") tabLabels[0] else tabLabels[1]
 
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             flingBehavior = rememberIosFlingBehavior(),
             contentPadding = PaddingValues(
                 start = DesignTokens.Layout.gutterDp,
                 end = DesignTokens.Layout.gutterDp,
-                top = DesignTokens.Layout.trackCoverRadiusDp,
+                top = statusTop + DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp,
                 bottom = bottomClearance,
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            item(key = "spk_back") {
-                LibraryBackLink(label = "更多", onClick = onBack)
-            }
-
             item(key = "spk_head") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1010,6 +1016,14 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
         }
 
         // 1:1 完整 AI 问答配置 + 运行记录抽屉（AIMode.tsx + AIHistory.tsx）
+        SubPageFloatingTopBar(
+            title = if (currentMe.canSettings) "音箱" else "音乐闹钟",
+            scrolled = scrolled,
+            onBack = onBack,
+            onScrollTop = { scope.launch { listState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
         if (aiSheetOpen) {
             AiModeConfigSheet(
                 speakers = speakers,

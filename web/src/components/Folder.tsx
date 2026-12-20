@@ -207,14 +207,14 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
 
   return (
     <Setting id="folder" icon={<SourceIcon name="folder" />} title="音乐文件夹" light={light ?? 'off'} state={state} says={says}
-      toggle={{ on, onToggle: toggle, disabled: locked && !on, busy: busy && flip !== null, label: on ? '关掉音乐文件夹' : '用音乐文件夹当曲库' }}
+      toggle={{ on, onToggle: toggle, disabled: locked && !on, busy: busy && flip !== null, expand: packaged && (unconfigured || missing), canExpand: packaged, label: on ? '关掉音乐文件夹' : '用音乐文件夹当曲库' }}
       aside={<>
         {!packaged && missing && !notDocker && (
           <details className="howto howto-fold">
             <summary>怎么挂载音乐文件夹</summary>
             <p>在 compose.yaml 的 volumes 里加一行（改成你的路径，末尾的 <code>:ro</code> 别删），再执行 <code>docker compose up -d</code>：</p>
             <pre>{'- /vol1/1000/Music:/music:ro'}</pre>
-            <p className="hint">有几个文件夹就分别挂到 /music 下的不同名字，比如 /vol2/1000/Live:/music/现场:ro，每个会单独统计。</p>
+            <p className="hint">有几个文件夹就分别挂到 /music 下的不同名字，比如 /vol2/1000/Live:/music/现场:ro，每个会单独统计。若挂载 CloudDrive2 / rclone 等网盘目录，末尾请写成 <code>:ro,rslave</code> 以支持挂载传播。</p>
           </details>
         )}
         {none && <p className="st-note">曲库的来源都关着：曲库现在是空的，点歌只会去线上找。</p>}
@@ -354,7 +354,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
               <dl className="kv">
                 <div><dt>{packaged ? '当前读取路径' : '容器里的路径'}</dt><dd className="mono">{folder.path}</dd></div>
                 <div><dt>读取内容</dt><dd>曲目标签、曲目号/碟号、内嵌封面、同目录封面图片和 .lrc 歌词</dd></div>
-                <div><dt>支持格式</dt><dd>MP3、FLAC、M4A、AAC、OGG、WAV</dd></div>
+                <div><dt>支持格式</dt><dd>MP3、FLAC、M4A、AAC、OGG、WAV、STRM 网盘直链、M3U8（自动识别 HLS 音频流与文件夹歌单）</dd></div>
                 <div><dt>专辑分组</dt><dd>按专辑名分。同名专辑看专辑艺术家，没写就看是否在同一文件夹。</dd></div>
                 <div><dt>自动扫描</dt><dd>只读新增或改过的文件。目录读不了时，会保留该目录已收录的歌曲。</dd></div>
               </dl>

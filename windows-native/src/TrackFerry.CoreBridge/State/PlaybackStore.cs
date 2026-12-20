@@ -1667,6 +1667,17 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         await _repository.SaveLyricOffsetAsync(track.Id, nextOffset, ct).ConfigureAwait(false);
     }
 
+    /// <summary>用户手动切换歌词来源后，立即替换当前生效歌词并重新对齐高亮行。</summary>
+    public void ReplaceCurrentLyrics(LyricDocument doc)
+    {
+        RunOnUi(() =>
+        {
+            if (CurrentTrack is null || CurrentTrack.Id != doc.TrackId) return;
+            CurrentLyrics = doc;
+            UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
+        });
+    }
+
     /// <summary>
     /// 从底层音频时钟拉取快照并同步进度、Seek 300ms 确认/回退以及逐字歌词进度。
     /// 由 UI 帧周期或轻量调度器调用，不自行累加时间，杜绝漂移。

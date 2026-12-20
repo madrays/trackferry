@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -302,5 +303,60 @@ func TestASpeakerStillOnAClipOnceItIsOverIsToldOnce(t *testing.T) {
 	case <-told:
 		t.Fatal("told twice in a row")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// TestSpeechAllowsThreeStepTailProbeBeforeSilence 验证 L05B 三步探测（bytes=0- → 末尾 128B ID3v1 → bytes=0-）
+// 不会被误判成循环重播而提前静音，真正播完后的下一次重拉才会返回静音。
+func TestSpeechAllowsThreeStepTailProbeBeforeSilence(t *testing.T) {
+	s := New("http://nas:18561", t.TempDir())
+	voice := append([]byte("ID3"), bytes.Repeat([]byte{0xab}, 4096)...)
+	h, err := s.Speech(voice, "mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Duration = 3 * time.Second
+	path := strings.TrimPrefix(h.URL, "http://nas:18561")
+	pull := func(rng string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		res := httptest.NewRecorder()
+		s.ServeHTTP(res, req)
+		return res
+	}
+	// 第 1 次：bytes=0- 探测
+	if res := pull("bytes=0-"); res.Code != http.StatusPartialContent || !bytes.Equal(res.Body.Bytes(), voice) {
+		t.Fatalf("probe 1 failed: code=%d len=%d", res.Code, res.Body.Len())
+	}
+	// 模拟已超过原本 2.7s 的 restartGap，此时固件发起第 2 次末尾 128B 探测
+	h.mu.Lock()
+	h.first.At = h.first.At.Add(-5 * time.Second)
+	h.mu.Unlock()
+	tailRange := fmt.Sprintf("bytes=%d-", len(voice)-128)
+	if res := pull(tailRange); res.Code != http.StatusPartialContent || !bytes.Equal(res.Body.Bytes(), voice[len(voice)-128:]) {
+		t.Fatalf("tail probe failed: code=%d len=%d", res.Code, res.Body.Len())
+	}
+	// 第 3 次：bytes=0- 正式开播，必须返回真实有声音频而非静音
+	if res := pull("bytes=0-"); res.Code != http.StatusPartialContent || !bytes.Equal(res.Body.Bytes(), voice) {
+		t.Fatalf("real playback after tail probe was silenced: code=%d len=%d", res.Code, res.Body.Len())
+	}
+	select {
+	case <-h.Restarted():
+		t.Fatal("real playback after tail probe falsely marked restarted")
+	default:
+	}
+	// 正式播完之后再来拉 bytes=0-，应识别为循环并返回静音
+	h.mu.Lock()
+	h.speechPlayAt = h.speechPlayAt.Add(-4 * time.Second)
+	h.mu.Unlock()
+	if res := pull("bytes=0-"); res.Code != http.StatusPartialContent || bytes.Equal(res.Body.Bytes(), voice) {
+		t.Fatalf("replay after real playback was not silenced: code=%d", res.Code)
+	}
+	select {
+	case <-h.Restarted():
+	default:
+		t.Fatal("replay after real playback not reported as restarted")
 	}
 }

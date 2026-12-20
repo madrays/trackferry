@@ -113,7 +113,15 @@ func TestFolderCheck(t *testing.T) {
 	info := "36 35 98:0 / / rw - overlay overlay rw\n" +
 		"40 36 0:44 /vol1/1000/Music /music ro - ext4 /dev/sda1 ro\n" +
 		"41 36 0:45 /vol2/Live /music2/现场 ro - ext4 /dev/sdb1 ro\n"
-	for path, want := range map[string]bool{"/music": true, "/music/": true, "/music2": true, "/mus": false, "/data": false} {
+	for path, want := range map[string]bool{
+		"/music":                     true,
+		"/music/":                    true,
+		"/music/CloudDrive":          true,
+		"/music/CloudDrive/Lossless": true,
+		"/music2":                    true,
+		"/mus":                       false,
+		"/data":                      false,
+	} {
 		if got := mountedIn(info, path); got != want {
 			t.Errorf("%s: %v", path, got)
 		}

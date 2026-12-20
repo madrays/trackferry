@@ -1363,12 +1363,22 @@ const maxOffered = 600
 // Search lists what the enabled platforms offer for a free text, interleaved, and the
 // platforms that did not answer.
 func (s *Service) Search(ctx context.Context, q string) ([]Candidate, []Outcome) {
+	return s.SearchOnly(ctx, q, nil)
+}
+
+// SearchOnly 仅向指定集合内的已启用音源发起搜索（only 为 nil 时搜索全部已启用音源）。
+func (s *Service) SearchOnly(ctx context.Context, q string, only map[string]bool) ([]Candidate, []Outcome) {
 	srcs := s.all()
 	lists := make([][]Candidate, len(srcs))
 	outs := make([]Outcome, len(srcs))
 	var wg sync.WaitGroup
 	for i, e := range srcs {
-		outs[i] = Outcome{Source: e.src.Name(), Candidates: []Candidate{}}
+		name := e.src.Name()
+		outs[i] = Outcome{Source: name, Candidates: []Candidate{}}
+		if only != nil && !only[name] {
+			outs[i].State = StateDisabled
+			continue
+		}
 		s.mu.Lock()
 		on, open := e.enabled, time.Now().Before(e.open)
 		s.mu.Unlock()

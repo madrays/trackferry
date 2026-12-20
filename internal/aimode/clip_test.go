@@ -62,3 +62,27 @@ func TestSpeechCleanupStopsOnlyItsOwnClip(t *testing.T) {
 		})
 	}
 }
+
+func TestSubmitSpeechStopsStuckOwnClip(t *testing.T) {
+	speaker := &clipSpeaker{id: "old-clip-1", stops: make(chan string, 1)}
+	spoken := make(chan string, 1)
+	speaker.fakeSpeaker = fakeSpeaker{speak: spoken, wake: make(chan struct{}, 1)}
+	s := &Service{speaker: speaker, lastClips: map[string]string{"d1": "old-clip-1"}}
+	err := s.submitSpeech(t.Context(), store.Device{DeviceID: "d1"}, false, func(string, string) {}, func() error {
+		return speaker.Speak(t.Context(), "d1", "新播报")
+	})
+	if err != nil {
+		t.Fatalf("submitSpeech failed on stuck own clip: %v", err)
+	}
+	select {
+	case op := <-speaker.stops:
+		if op != "stop" {
+			t.Fatalf("expected stop, got %q", op)
+		}
+	default:
+		t.Fatal("did not stop stuck own clip")
+	}
+	if got := <-spoken; got != "新播报" {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -267,6 +267,11 @@ function Kept({ guide }: { guide: Guide }) {
           </li>
         );
       })}</ul>
+      {guide.custom_not_music && guide.custom_not_music.length > 0 && (
+        <p className="hint" style={{ marginTop: 10 }}>
+          已自定义放行词：{guide.custom_not_music.join('、')}（可在「设置 → 语音与点歌 → 非音乐放行」调整）
+        </p>
+      )}
     </section>
   );
 }

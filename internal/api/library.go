@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -12,11 +13,11 @@ import (
 	"time"
 
 	"trackferry/internal/fscheck"
-	"trackferry/internal/online"
-
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
 	"trackferry/internal/live"
+	"trackferry/internal/online"
+	"trackferry/internal/store"
 )
 
 func (s *Server) libraryStatus(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +154,89 @@ func (s *Server) routeTry(w http.ResponseWriter, r *http.Request) {
 	tr.Done("")
 	rt.Preview = true
 	writeJSON(w, http.StatusOK, map[string]any{"intent": in, "route": rt})
+}
+
+// SettingNonMusicWords 保存用户自定义的非音乐放行关键词（JSON 字符串数组）。
+const SettingNonMusicWords = "intent.non_music_words"
+
+// LoadNonMusicWords 从持久化设置加载自定义非音乐放行词并立即应用到语音解析器。
+func LoadNonMusicWords(ctx context.Context, st *store.Store) []string {
+	if st == nil {
+		return intent.SetCustomNonMusic(nil)
+	}
+	raw, err := st.Setting(ctx, SettingNonMusicWords)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return intent.SetCustomNonMusic(nil)
+	}
+	var words []string
+	if err := json.Unmarshal([]byte(raw), &words); err != nil {
+		return intent.SetCustomNonMusic(nil)
+	}
+	return intent.SetCustomNonMusic(words)
+}
+
+func validNonMusicWordsSetting(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return true
+	}
+	var words []string
+	if err := json.Unmarshal([]byte(v), &words); err != nil {
+		return false
+	}
+	return len(words) <= intent.MaxCustomNonMusicWords
+}
+
+func (s *Server) nonMusicWordsGet(w http.ResponseWriter, r *http.Request) {
+	custom := intent.CustomNonMusic()
+	if s.Store != nil {
+		if raw, err := s.Store.Setting(r.Context(), SettingNonMusicWords); err == nil {
+			if strings.TrimSpace(raw) == "" {
+				custom = []string{}
+			} else {
+				var saved []string
+				if json.Unmarshal([]byte(raw), &saved) == nil {
+					custom = intent.SetCustomNonMusic(saved)
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"builtin": intent.BuiltinNonMusic(),
+		"custom":  custom,
+		"max":     intent.MaxCustomNonMusicWords,
+	})
+}
+
+func (s *Server) nonMusicWordsPut(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Words []string `json:"words"`
+	}
+	// 200 条 × 32 汉字 × UTF-8/JSON 转义可能超过 16 KiB，单独放宽到 64 KiB
+	if !readJSONLimit(w, r, &req, 64<<10) {
+		return
+	}
+	if len(req.Words) > intent.MaxCustomNonMusicWords {
+		writeError(w, http.StatusBadRequest, "too_many_words", "自定义放行词最多保留 200 条")
+		return
+	}
+	clean := intent.NormalizeNonMusicWords(req.Words)
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	if s.Store != nil {
+		if err := s.Store.SetSetting(r.Context(), SettingNonMusicWords, string(raw)); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
+	intent.SetCustomNonMusic(clean)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"builtin": intent.BuiltinNonMusic(),
+		"custom":  clean,
+		"max":     intent.MaxCustomNonMusicWords,
+	})
 }
 
 // intentGuide lists what is understood; intentExplain says how one sentence is.

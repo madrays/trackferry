@@ -124,14 +124,19 @@ func localRoute(pattern string) bool {
 		"GET /api/library/playlists", "GET /api/library/playlists/{guid}", "POST /api/library/playlists/{guid}/tracks",
 		"GET /api/library/online", "GET /api/library/online/albums", "GET /api/library/online/artists",
 		"GET /api/library/online/artists/{source}/{id}/albums", "GET /api/library/tracks/{id}/lyrics",
-		"PUT /api/library/tracks/{id}/lyrics", "GET /api/library/tracks/{id}/favorite", "PUT /api/library/tracks/{id}/favorite",
+		"PUT /api/library/tracks/{id}/lyrics",
+		"GET /api/library/tracks/{id}/lyrics/candidates", "PUT /api/library/tracks/{id}/lyrics/choice",
+		"GET /api/library/tracks/{id}/favorite", "PUT /api/library/tracks/{id}/favorite",
 		"GET /api/library/online/favorite", "PUT /api/library/online/favorite", "GET /api/lists", "POST /api/lists",
+		"GET /api/lists/export.zip", "GET /api/lists/{guid}/export", "POST /api/lists/import/preview", "POST /api/lists/import/commit",
 		"GET /api/lists/covers", "GET /api/lists/{id}/cover", "PUT /api/lists/{id}/cover", "DELETE /api/lists/{id}/cover",
 		"GET /api/lists/{id}", "PATCH /api/lists/{id}", "DELETE /api/lists/{id}", "POST /api/lists/{id}/items", "POST /api/lists/playlist-writes",
 		"DELETE /api/lists/{id}/items", "PUT /api/lists/{id}/random-exclusion", "PUT /api/lists/{id}/listening",
 		"PUT /api/lists/{id}/progress", "GET /api/lists/netease",
 		"GET /api/charts", "GET /api/charts/{platform}", "POST /api/charts/{platform}/{key}/save",
-		"GET /api/comments", "GET /api/online/lyrics", "POST /api/online/prepared", "GET /api/cover/find",
+		"GET /api/comments", "GET /api/online/lyrics",
+		"GET /api/online/lyrics/candidates", "PUT /api/online/lyrics/choice",
+		"POST /api/online/prepared", "GET /api/cover/find",
 		"GET /api/cover/{id}", "GET /api/tech", "GET /api/versions", "GET /api/network":
 		return true
 	case "GET " + clientAPI + "/me", "PUT " + clientAPI + "/me/experience", "POST " + clientAPI + "/network/ack", "POST " + clientAPI + "/logout",
@@ -143,8 +148,11 @@ func localRoute(pattern string) bool {
 		"GET " + clientAPI + "/library/sync", "GET " + clientAPI + "/stream/{ref}", "GET " + clientAPI + "/download/{ref}",
 		"GET " + clientAPI + "/cover/{id...}", "GET " + clientAPI + "/search", "GET " + clientAPI + "/lyrics",
 		"GET " + clientAPI + "/tracks/{id}/lyrics", "PUT " + clientAPI + "/lyrics/offset", "PUT " + clientAPI + "/tracks/{id}/lyrics/offset",
+		"GET " + clientAPI + "/tracks/{id}/lyrics/candidates", "PUT " + clientAPI + "/tracks/{id}/lyrics/choice",
+		"GET " + clientAPI + "/online/lyrics/candidates", "PUT " + clientAPI + "/online/lyrics/choice",
 		"GET " + clientAPI + "/favorites", "POST " + clientAPI + "/favorites", "DELETE " + clientAPI + "/favorites",
 		"GET " + clientAPI + "/playlists", "GET " + clientAPI + "/playlists/{id}", "PUT " + clientAPI + "/playlists/{id}/progress",
+		"GET " + clientAPI + "/playlists/export.zip", "GET " + clientAPI + "/playlists/{guid}/export", "POST " + clientAPI + "/playlists/import/preview", "POST " + clientAPI + "/playlists/import/commit",
 		"GET " + clientAPI + "/charts", "GET " + clientAPI + "/charts/{platform}", "GET " + clientAPI + "/charts/{platform}/{key}",
 		"GET " + clientAPI + "/comments", "GET " + clientAPI + "/outputs":
 		return true

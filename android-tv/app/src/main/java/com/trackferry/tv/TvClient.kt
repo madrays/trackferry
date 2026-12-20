@@ -154,6 +154,24 @@ internal data class ChartPage(val entries: List<ChartEntry>, val total: Int, val
 internal data class TvPrep(val state: String, val why: String, val source: String, val origin: String)
 internal data class TvVersion(val track: NasTrack, val tech: TvTech, val error: String)
 internal data class TrackLyrics(val lines: List<LyricLine>, val offset: Long)
+internal data class TvLyricCandidate(
+    val id: String,
+    val origin: String,
+    val source: String,
+    val originPlatform: String,
+    val sourceLabel: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val format: String,
+    val formatLabel: String,
+    val lineCount: Int,
+    val preview: String,
+    val lyrics: String,
+    val selected: Boolean,
+)
+internal data class TvLyricCandidates(val selected: String, val query: String, val items: List<TvLyricCandidate>)
 /** 一台可以跟随的设备：kind 是 speaker 或 tv，state 是 playing、paused、idle、offline；at 是收到它的时刻。 */
 internal data class FollowDevice(val id: String, val name: String, val kind: String, val state: String, val song: NasTrack?,
                                  val position: Long, val duration: Long, val at: Long = android.os.SystemClock.elapsedRealtime()) {
@@ -540,6 +558,54 @@ internal class NasConnection(val link: TvLink) {
     fun lyrics(id: Long): TrackLyrics {
         val response = get("lyrics/$id")
         return TrackLyrics(readLyrics(response.optString("lyrics")), response.optLong("offset_ms"))
+    }
+    /** 读取当前曲目的多条内置与在线歌词候选（支持自定义关键词重搜）。 */
+    fun lyricsCandidates(trackId: Long?, onlineKey: String?, query: String? = null): TvLyricCandidates {
+        val o = if (trackId != null) {
+            get("lyrics/$trackId/candidates", *listOfNotNull(query?.takeIf { it.isNotBlank() }?.let { "q" to it }).toTypedArray())
+        } else {
+            get("online-lyrics/candidates", *listOfNotNull("key" to onlineKey.orEmpty(), query?.takeIf { it.isNotBlank() }?.let { "q" to it }).toTypedArray())
+        }
+        val items = o.optJSONArray("candidates").objects().map {
+            TvLyricCandidate(
+                id = it.optString("id"),
+                origin = it.optString("origin"),
+                source = it.optString("source"),
+                originPlatform = it.optString("origin_platform"),
+                sourceLabel = it.optString("source_label"),
+                title = it.optString("title"),
+                artist = it.optString("artist"),
+                album = it.optString("album"),
+                durationMs = it.optLong("duration_ms"),
+                format = it.optString("format"),
+                formatLabel = it.optString("format_label"),
+                lineCount = it.optInt("line_count"),
+                preview = it.optString("preview"),
+                lyrics = it.optString("lyrics"),
+                selected = it.optBoolean("selected"),
+            )
+        }
+        return TvLyricCandidates(o.optString("selected", "auto").ifBlank { "auto" }, o.optString("query"), items)
+    }
+    /** 保存用户选中的歌词来源（或恢复自动匹配）并立即返回最新歌词。 */
+    fun saveLyricsChoice(trackId: Long?, onlineKey: String?, mode: String, cand: TvLyricCandidate? = null): TrackLyrics {
+        val o = if (trackId != null) {
+            val body = JSONObject().put("mode", mode)
+            if (cand != null) {
+                body.put("candidate_id", cand.id)
+                    .put("source", cand.source)
+                    .put("source_label", cand.sourceLabel)
+                    .put("lyrics", cand.lyrics)
+            }
+            write("PUT", "lyrics/$trackId/choice", body)
+        } else {
+            val body = JSONObject()
+                .put("key", onlineKey.orEmpty())
+                .put("source", cand?.source.orEmpty())
+                .put("lyrics", cand?.lyrics.orEmpty())
+            write("PUT", "online-lyrics/choice", body)
+        }
+        return TrackLyrics(readLyrics(o.optString("lyrics")), o.optLong("offset_ms"))
     }
     /** 歌曲热评的一页，按点赞排；online 是在线歌的 key，曲库的歌只给歌名和歌手。 */
     fun comments(title: String, artist: String, online: String?, offset: Int = 0) = TvComments.of(get("comments",

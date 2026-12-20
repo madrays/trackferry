@@ -291,6 +291,7 @@ func Mounted(path string) bool {
 }
 
 // mountedIn reads mountinfo text: the fifth field of each line is the mount point.
+// 同时兼容：挂载点正好是 path、挂载点在 path 之下（多目录挂载），以及 path 位于非根挂载卷之内（如 CD2 网盘子目录）。
 func mountedIn(mountinfo, path string) bool {
 	want, err := filepath.Abs(path)
 	if err != nil {
@@ -298,8 +299,11 @@ func mountedIn(mountinfo, path string) bool {
 	}
 	want = filepath.Clean(want)
 	for _, line := range strings.Split(mountinfo, "\n") {
-		if f := strings.Fields(line); len(f) >= 5 && (f[4] == want || strings.HasPrefix(f[4], want+"/")) {
-			return true
+		if f := strings.Fields(line); len(f) >= 5 {
+			mp := filepath.Clean(f[4])
+			if mp == want || strings.HasPrefix(mp, want+"/") || (mp != "/" && strings.HasPrefix(want, mp+"/")) {
+				return true
+			}
 		}
 	}
 	return false

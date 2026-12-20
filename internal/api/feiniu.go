@@ -277,17 +277,12 @@ func (s *Server) lyrics(w http.ResponseWriter, r *http.Request, includeTrack boo
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	text, err := s.trackLyrics(ctx, t)
+	text, from, origin, choiceID, err := s.resolveTrackLyrics(ctx, t)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "no_lyrics", "歌词暂时读不到")
 		return
 	}
-	from := ""
-	if strings.TrimSpace(text) == "" && s.Fill != nil {
-		// The song has none of its own: what a platform has for the same song.
-		text, from = s.Fill.Lyrics(ctx, t)
-	}
-	out := map[string]any{"lyrics": text, "offset_ms": s.offset(r, id), "from": from}
+	out := map[string]any{"lyrics": text, "offset_ms": s.offset(r, id), "from": from, "origin": origin, "choice": choiceID}
 	if includeTrack {
 		out["track"] = t
 	}

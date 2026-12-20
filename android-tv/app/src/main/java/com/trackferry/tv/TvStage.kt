@@ -43,7 +43,7 @@ import kotlin.math.sin
 
 internal val StageGlass = Brush.linearGradient(listOf(Color(0xFFBDEDF4), Color(0x66A2C1CA), Color(0xFFE8A994)))
 
-internal enum class TvGlyph { Back, Play, Pause, Previous, Next, Shuffle, Repeat, RepeatOne, Volume, Queue, Favorite, Home, Discover, Search, Profile, Add, Lyrics, Lock, Settings, About, Close, Talk, Speaker, Screen, Download }
+internal enum class TvGlyph { Back, Play, Pause, Previous, Next, Shuffle, Repeat, RepeatOne, Order, Volume, Queue, Favorite, Home, Discover, Search, Profile, Add, Lyrics, Lock, Settings, About, Close, Talk, Speaker, Screen, Download }
 
 @Composable
 internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Modifier, size: Dp = 38.dp,
@@ -55,7 +55,12 @@ internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Mod
         colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.White.copy(alpha = .16f)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).then(if (glass) Modifier.background(Brush.verticalGradient(listOf(Color(0x664996A1), Color(0x58252F39), Color(0x88E6AC98)))) else Modifier), contentAlignment = Alignment.Center) {
-            StageIcon(glyph, Modifier.size(if (glass) 24.dp else 20.dp), if (!enabled) Ink.copy(alpha = .28f) else if (selected) Accent else Ink)
+            val iconSide = when {
+                glass -> (size * 0.41f).coerceIn(20.dp, 26.dp)
+                size >= 46.dp -> 22.dp
+                else -> 19.dp
+            }
+            StageIcon(glyph, Modifier.size(iconSide), if (!enabled) Ink.copy(alpha = .28f) else if (selected) Accent else Ink)
         }
     }
 }
@@ -88,14 +93,46 @@ internal fun StageIcon(glyph: TvGlyph, modifier: Modifier = Modifier, color: Col
                 close()
             }, color)
             TvGlyph.Pause -> for (x in listOf(6f, 13.5f)) drawRoundRect(color, Offset(x * u, 4f * u), Size(4.5f * u, 16f * u), CornerRadius(1.2f * u))
-            TvGlyph.Previous -> { line(5f, 5f, 5f, 19f); path(19f, 4f, 7f, 12f, 19f, 20f, close = true, filled = true) }
-            TvGlyph.Next -> { line(19f, 5f, 19f, 19f); path(5f, 4f, 17f, 12f, 5f, 20f, close = true, filled = true) }
+            TvGlyph.Previous -> {
+                // 圆角竖条 + 圆润贝塞尔三角，与 Play/Pause 统一几何语言且光学居中
+                drawRoundRect(color, Offset(5.2f * u, 6.2f * u), Size(2.1f * u, 11.6f * u), CornerRadius(1.05f * u))
+                drawPath(Path().apply {
+                    moveTo(18.6f * u, 7.65f * u)
+                    cubicTo(18.6f * u, 6.52f * u, 17.36f * u, 5.84f * u, 16.40f * u, 6.44f * u)
+                    lineTo(9.78f * u, 10.79f * u)
+                    cubicTo(8.92f * u, 11.35f * u, 8.92f * u, 12.65f * u, 9.78f * u, 13.21f * u)
+                    lineTo(16.40f * u, 17.56f * u)
+                    cubicTo(17.36f * u, 18.16f * u, 18.6f * u, 17.48f * u, 18.6f * u, 16.35f * u)
+                    close()
+                }, color)
+            }
+            TvGlyph.Next -> {
+                drawPath(Path().apply {
+                    moveTo(5.4f * u, 7.65f * u)
+                    cubicTo(5.4f * u, 6.52f * u, 6.64f * u, 5.84f * u, 7.60f * u, 6.44f * u)
+                    lineTo(14.22f * u, 10.79f * u)
+                    cubicTo(15.08f * u, 11.35f * u, 15.08f * u, 12.65f * u, 14.22f * u, 13.21f * u)
+                    lineTo(7.60f * u, 17.56f * u)
+                    cubicTo(6.64f * u, 18.16f * u, 5.4f * u, 17.48f * u, 5.4f * u, 16.35f * u)
+                    close()
+                }, color)
+                drawRoundRect(color, Offset(16.7f * u, 6.2f * u), Size(2.1f * u, 11.6f * u), CornerRadius(1.05f * u))
+            }
             TvGlyph.Back -> path(15f, 5f, 8f, 12f, 15f, 19f)
             TvGlyph.Shuffle -> { path(3f, 6f, 7f, 6f, 16f, 18f, 21f, 18f); path(3f, 18f, 7f, 18f, 10f, 14f); path(13f, 10f, 16f, 6f, 21f, 6f); path(18f, 3f, 21f, 6f, 18f, 9f); path(18f, 15f, 21f, 18f, 18f, 21f) }
             TvGlyph.Repeat, TvGlyph.RepeatOne -> {
                 path(4f, 10f, 4f, 6f, 20f, 6f); path(17f, 3f, 20f, 6f, 17f, 9f)
                 path(20f, 14f, 20f, 18f, 4f, 18f); path(7f, 15f, 4f, 18f, 7f, 21f)
-                if (glyph == TvGlyph.RepeatOne) path(10.5f, 11f, 12f, 10f, 12f, 14f)
+                if (glyph == TvGlyph.RepeatOne) {
+                    path(10.8f, 10.6f, 12.1f, 9.6f, 12.1f, 14.4f)
+                    line(10.8f, 14.4f, 13.4f, 14.4f)
+                }
+            }
+            TvGlyph.Order -> {
+                line(3.5f, 7f, 14.5f, 7f)
+                line(3.5f, 12f, 20.5f, 12f)
+                path(17f, 8.6f, 20.5f, 12f, 17f, 15.4f)
+                line(3.5f, 17f, 14.5f, 17f)
             }
             TvGlyph.Volume -> { path(3f, 9f, 6f, 9f, 11f, 5f, 11f, 19f, 6f, 15f, 3f, 15f, close=true); path(15f, 8f, 17f, 12f, 15f, 16f); path(18f, 5f, 21f, 12f, 18f, 19f) }
             TvGlyph.Queue -> { line(3f, 5f, 20f, 5f); line(3f, 11f, 13f, 11f); line(3f, 17f, 10f, 17f); path(16f, 18f, 16f, 10f, 21f, 12f); circle(14f, 18f, 2f, true) }

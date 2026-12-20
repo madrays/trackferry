@@ -39,3 +39,26 @@ func TestAnotherVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomNonMusicWords(t *testing.T) {
+	t.Cleanup(func() { SetCustomNonMusic(nil) })
+	got := SetCustomNonMusic([]string{" 米小圈 ", "小猪佩奇", "故事", "米小圈", "Peppa Pig", ""})
+	if len(got) != 3 || got[0] != "米小圈" || got[1] != "小猪佩奇" || got[2] != "Peppa Pig" {
+		t.Fatalf("unexpected normalized words: %v", got)
+	}
+	if in := Parse("播放米小圈上学记"); in.Kind != KindNone {
+		t.Fatalf("expected KindNone for custom word, got %+v", in)
+	}
+	if r := Explain("我想听小猪佩奇"); r.Why != "not_music" || r.Word != "小猪佩奇" {
+		t.Fatalf("unexpected explain: %+v", r)
+	}
+	if in := Parse("播放 peppa pig 第三集"); in.Kind != KindNone {
+		t.Fatalf("expected case-insensitive match, got %+v", in)
+	}
+	if in := Parse("播放周杰伦的晴天"); in.Kind != KindSong {
+		t.Fatalf("unrelated song should still parse: %+v", in)
+	}
+	if g := TheGuide(); len(g.CustomNotMusic) != 3 {
+		t.Fatalf("guide missing custom_not_music: %+v", g.CustomNotMusic)
+	}
+}

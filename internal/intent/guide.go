@@ -30,12 +30,7 @@ func Explain(query string) Reading {
 		r.Why = r.Kind
 	case ok:
 		r.Why = "not_music"
-		for _, w := range nonMusic {
-			if strings.Contains(body, w) {
-				r.Word = w
-				break
-			}
-		}
+		r.Word = matchNonMusic(body)
 	default:
 		r.Why = "no_verb"
 	}
@@ -51,13 +46,14 @@ type Example struct {
 
 // Guide is everything the recogniser knows, for people.
 type Guide struct {
-	Verbs    []string            `json:"verbs"`
-	Polite   []string            `json:"polite"`
-	Tails    []string            `json:"tails"`
-	NotMusic []string            `json:"not_music"`
-	Controls map[string][]string `json:"controls"`
-	Yes      []Example           `json:"yes"`
-	No       []Example           `json:"no"`
+	Verbs          []string            `json:"verbs"`
+	Polite         []string            `json:"polite"`
+	Tails          []string            `json:"tails"`
+	NotMusic       []string            `json:"not_music"`
+	CustomNotMusic []string            `json:"custom_not_music"`
+	Controls       map[string][]string `json:"controls"`
+	Yes            []Example           `json:"yes"`
+	No             []Example           `json:"no"`
 }
 
 var yes = []Example{
@@ -113,7 +109,7 @@ var no = []Example{
 // TheGuide lists what is understood.
 func TheGuide() Guide {
 	g := Guide{Verbs: verbs, Polite: []string{"小爱同学", "请", "帮我", "麻烦"}, Tails: []string{"吧", "呗", "好吗", "好不好", "可以吗", "啊", "呀"},
-		NotMusic: nonMusic, Controls: map[string][]string{}, Yes: yes, No: no}
+		NotMusic: BuiltinNonMusic(), CustomNotMusic: CustomNonMusic(), Controls: map[string][]string{}, Yes: yes, No: no}
 	for _, p := range []string{"暂停", "暂停播放", "继续", "继续播放", "下一首", "换一首", "切歌", "上一首", "停止", "停止播放", "别放了"} {
 		g.Controls[controls[p]] = append(g.Controls[controls[p]], p)
 	}

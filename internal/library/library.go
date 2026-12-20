@@ -32,7 +32,15 @@ import (
 )
 
 // Playable formats by extension; anything else speakers cannot decode and is not indexed.
-var formats = map[string]string{".mp3": "mp3", ".flac": "flac", ".m4a": "m4a", ".aac": "aac", ".ogg": "ogg", ".wav": "wav"}
+var formats = map[string]string{".mp3": "mp3", ".flac": "flac", ".m4a": "m4a", ".aac": "aac", ".ogg": "ogg", ".wav": "wav", ".strm": "strm"}
+
+func isM3UExt(ext string) bool {
+	return ext == ".m3u8" || ext == ".m3u"
+}
+
+func isScannableExt(ext string) bool {
+	return formats[ext] != "" || isM3UExt(ext)
+}
 
 // RootReport is one root's share of a scan.
 type RootReport struct {
@@ -188,7 +196,8 @@ func (l *Library) listRoot(ctx context.Context, dir string) (string, error) {
 	return sig, nil
 }
 
-func (l *Library) ListRoot() string { return l.index().listRoot }
+func (l *Library) ListRoot() string    { return l.index().listRoot }
+func (l *Library) IndexVersion() int64 { return l.index().version }
 
 func rootSignature(dir string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(dir))))
@@ -432,6 +441,11 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 		}
 	}
 	idx.withFolders(sources, l.sourceOf)
+	if src.Folder {
+		if plRows, perr := l.st.FolderPlaylists(ctx); perr == nil && len(plRows) > 0 {
+			idx.withFilePlaylists(plRows)
+		}
+	}
 	if switching != nil {
 		maps.Copy(switching, settings)
 		switching[settingFolderScope] = folderScopeSignature(src.Order, twins)
@@ -746,9 +760,18 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 		if skip(e.Name()) {
 			continue
 		}
-		if e.IsDir() {
+		isDir := e.IsDir()
+		isRegular := e.Type().IsRegular()
+		// 兼容符号链接及 FUSE/CD2 挂载中 d_type 未知的目录与音频文件。
+		if !isDir && !isRegular {
+			if fi, serr := os.Stat(filepath.Join(dir, e.Name())); serr == nil {
+				isDir = fi.IsDir()
+				isRegular = fi.Mode().IsRegular()
+			}
+		}
+		if isDir {
 			roots = append(roots, e.Name())
-		} else if formats[strings.ToLower(filepath.Ext(e.Name()))] != "" {
+		} else if isRegular && isScannableExt(strings.ToLower(filepath.Ext(e.Name()))) {
 			loose = true
 		}
 	}
@@ -756,13 +779,19 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 	if loose {
 		roots = append([]string{""}, roots...)
 	}
+	knownPL := map[string]store.FolderPlaylistRow{}
+	if plRows, perr := l.st.FolderPlaylists(ctx); perr == nil {
+		for _, r := range plRows {
+			knownPL[r.Path] = r
+		}
+	}
 	l.mu.Lock()
 	for _, r := range roots {
 		rep.Roots = append(rep.Roots, RootReport{Name: r, Samples: []string{}})
 	}
 	l.mu.Unlock()
 	for i := range roots {
-		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, reread); err != nil {
+		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, reread); err != nil {
 			return err
 		}
 	}
@@ -771,6 +800,9 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 		if rr := &rep.Roots[i]; rr.done && rr.Unreadable == 0 && rr.Error == "" {
 			n, err := l.st.DropUnseen(ctx, id, rr.Name)
 			if err != nil {
+				return err
+			}
+			if err := l.st.DropUnseenFolderPlaylists(ctx, id, rr.Name); err != nil {
 				return err
 			}
 			l.mu.Lock()
@@ -826,6 +858,9 @@ func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, emp
 			}
 		}
 		if !empty {
+			if err := l.st.DropFolderPlaylistsExceptRoots(ctx, roots); err != nil {
+				return err
+			}
 			return l.st.DropRootsExcept(ctx, roots)
 		}
 		return nil
@@ -843,6 +878,9 @@ func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, emp
 	l.mu.RLock()
 	n := len(l.idx.rows)
 	l.mu.RUnlock()
+	if err := l.st.DropFolderPlaylistsExceptRoots(ctx, nil); err != nil {
+		return err
+	}
 	if err := l.st.DropRootsExcept(ctx, nil); err != nil {
 		return err
 	}
@@ -870,18 +908,28 @@ func skip(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@") || strings.HasPrefix(name, "#")
 }
 
-func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, reread bool) error {
+func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, reread bool) error {
 	dir := l.Dir()
 	covers := &folderCovers{dir: dir, known: map[string]string{}}
+	fsCache := &remoteFSCache{}
 	var changed []store.TrackRow
 	var seen []int64
+	var changedPL []store.FolderPlaylistRow
+	var seenPL []string
 	flush := func() error {
-		if len(changed)+len(seen) == 0 {
-			return nil
+		if len(changed)+len(seen) > 0 {
+			if err := l.st.SaveTracks(ctx, id, changed, seen); err != nil {
+				return err
+			}
+			changed, seen = changed[:0], seen[:0]
 		}
-		err := l.st.SaveTracks(ctx, id, changed, seen)
-		changed, seen = changed[:0], seen[:0]
-		return err
+		if len(changedPL)+len(seenPL) > 0 {
+			if err := l.st.SaveFolderPlaylists(ctx, id, changedPL, seenPL); err != nil {
+				return err
+			}
+			changedPL, seenPL = changedPL[:0], seenPL[:0]
+		}
+		return nil
 	}
 	note := func(p string, denied bool) {
 		l.mu.Lock()
@@ -896,7 +944,13 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		}
 	}
 	top := filepath.Join(dir, rr.Name)
-	err := filepath.WalkDir(top, func(p string, d fs.DirEntry, werr error) error {
+	rootReal := ""
+	if rr.Name != "" {
+		if r, e := filepath.EvalSymlinks(dir); e == nil {
+			rootReal = r
+		}
+	}
+	err := walkDirFollowSymlinks(top, rootReal, func(p string, d fs.DirEntry, werr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -928,10 +982,17 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		}
 		ext := strings.ToLower(filepath.Ext(p))
 		format := formats[ext]
+		m3uFile := isM3UExt(ext)
+		// 兼容符号链接与 FUSE/CD2 挂载：当 DirEntry 非普通文件类型时，通过 Stat 核验目标文件。
+		var fi fs.FileInfo
 		if !d.Type().IsRegular() {
-			return nil
+			statInfo, serr := os.Stat(p)
+			if serr != nil || !statInfo.Mode().IsRegular() {
+				return nil
+			}
+			fi = statInfo
 		}
-		if format == "" {
+		if format == "" && !m3uFile {
 			if why := localSkipReason(ext); why != "" {
 				l.mu.Lock()
 				rep.Skipped++
@@ -946,9 +1007,118 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			}
 			return nil
 		}
-		fi, err := d.Info()
-		if err != nil {
-			note(rel, true)
+		if fi == nil {
+			var err error
+			fi, err = d.Info()
+			if err != nil {
+				note(rel, true)
+				return nil
+			}
+		}
+		if m3uFile {
+			// .m3u8 / .m3u 智能双模式：先判断未改动的缓存（HLS 单曲或普通歌单），避免 FUSE/CD2 重复读取。
+			if old, ok := known[rel]; ok && !reread && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() {
+				if !fsCache.checkUnchangedReadable(p, fi) {
+					note(rel, true)
+					return nil
+				}
+				l.mu.Lock()
+				l.seen++
+				l.mu.Unlock()
+				if c := covers.of(old.Path); old.Cover != localCoverID(old.Path) && c != old.Cover && !(c == "" && strings.HasPrefix(old.Cover, NetCover)) {
+					old.Cover = c
+					changed = append(changed, old)
+				} else {
+					seen = append(seen, old.ID)
+				}
+				l.count(rr, old.Tagged)
+				if len(changed)+len(seen)+len(changedPL)+len(seenPL) >= batch {
+					return flush()
+				}
+				return nil
+			}
+			if oldPL, okPL := knownPL[rel]; okPL && !reread && oldPL.Size == fi.Size() && oldPL.MTimeMS == fi.ModTime().UnixMilli() {
+				if !fsCache.checkUnchangedReadable(p, fi) {
+					note(rel, true)
+					return nil
+				}
+				seenPL = append(seenPL, rel)
+				if len(changed)+len(seen)+len(changedPL)+len(seenPL) >= batch {
+					return flush()
+				}
+				return nil
+			}
+			parsed, perr := audio.ParseM3U(p)
+			if perr != nil {
+				if errors.Is(perr, fs.ErrPermission) || errors.Is(perr, fs.ErrNotExist) {
+					note(rel, true)
+				} else {
+					note(rel, false)
+				}
+				return nil
+			}
+			if parsed.Kind == audio.M3UKindPlaylist {
+				relDir := path.Dir(rel)
+				refs := make([]string, 0, len(parsed.Entries))
+				for _, e := range parsed.Entries {
+					if norm := audio.NormalizePlaylistRef(relDir, e.Location); norm != "" {
+						refs = append(refs, norm)
+					}
+				}
+				name := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+				changedPL = append(changedPL, store.FolderPlaylistRow{
+					Path:    rel,
+					Root:    rr.Name,
+					Name:    name,
+					Size:    fi.Size(),
+					MTimeMS: fi.ModTime().UnixMilli(),
+					Entries: refs,
+				})
+				if len(changed)+len(seen)+len(changedPL)+len(seenPL) >= batch {
+					return flush()
+				}
+				return nil
+			}
+			// HLS 音频流：作为单曲收录进曲库和文件夹视图。
+			l.mu.Lock()
+			l.seen++
+			l.mu.Unlock()
+			old, ok := known[rel]
+			title, artist := audio.FromName(rel)
+			if title == "" {
+				title = path.Base(rel)
+			}
+			t := store.TrackRow{
+				Path:       rel,
+				Root:       rr.Name,
+				Size:       fi.Size(),
+				MTimeMS:    fi.ModTime().UnixMilli(),
+				Title:      title,
+				Artist:     artist,
+				DurationMS: parsed.Duration.Milliseconds(),
+				Format:     "m3u8",
+				Tagged:     false,
+			}
+			t.AlbumID = localAlbumID(rr.Name, rel, "", "")
+			t.Cover = covers.cover(t, false)
+			if t.Cover == "" && ok && strings.HasPrefix(old.Cover, NetCover) {
+				t.Cover = old.Cover
+			}
+			t.AddedMS = min(fi.ModTime().UnixMilli(), time.Now().UnixMilli())
+			if ok {
+				t.Favorite, t.GUID = old.Favorite, old.GUID
+				if old.AddedMS > 0 {
+					t.AddedMS = old.AddedMS
+				}
+			}
+			changed = append(changed, t)
+			l.count(rr, false)
+			l.mu.Lock()
+			rep.Added++
+			l.mu.Unlock()
+			if len(changed)+len(seen)+len(changedPL)+len(seenPL) >= batch {
+				return flush()
+			}
 			return nil
 		}
 		l.mu.Lock()
@@ -956,14 +1126,11 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		l.mu.Unlock()
 		old, ok := known[rel]
 		if ok && !reread && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() {
-			// Permissions change without touching size or time; a file we cannot open
-			// must not stay a candidate.
-			f, err := os.Open(p)
-			if err != nil {
+			// 本地磁盘仍核验 open 权限；FUSE/CD2/网络盘跳过 open，避免重扫引发网盘风控。
+			if !fsCache.checkUnchangedReadable(p, fi) {
 				note(rel, true)
 				return nil
 			}
-			f.Close()
 			// A folder image may have come or gone; a song's own picture stays with it.
 			// A cover found online stays until the folder has one of its own.
 			if c := covers.of(old.Path); old.Cover != localCoverID(old.Path) && c != old.Cover && !(c == "" && strings.HasPrefix(old.Cover, NetCover)) {
@@ -973,6 +1140,48 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 				seen = append(seen, old.ID)
 			}
 			l.count(rr, old.Tagged)
+		} else if ext == ".strm" {
+			// .strm 只读取本地首行文本目标，绝不联网探测音频头，保证零网盘风控。
+			strm, serr := audio.ParseSTRM(p)
+			if serr != nil {
+				if errors.Is(serr, fs.ErrPermission) || errors.Is(serr, fs.ErrNotExist) {
+					note(rel, true)
+				} else {
+					note(rel, false)
+				}
+				return nil
+			}
+			title, artist := audio.FromName(rel)
+			if title == "" {
+				title = path.Base(rel)
+			}
+			t := store.TrackRow{
+				Path:    rel,
+				Root:    rr.Name,
+				Size:    fi.Size(),
+				MTimeMS: fi.ModTime().UnixMilli(),
+				Title:   title,
+				Artist:  artist,
+				Format:  audio.STRMFormat(rel, strm.Target),
+				Tagged:  false,
+			}
+			t.AlbumID = localAlbumID(rr.Name, rel, "", "")
+			t.Cover = covers.cover(t, false)
+			if t.Cover == "" && ok && strings.HasPrefix(old.Cover, NetCover) {
+				t.Cover = old.Cover
+			}
+			t.AddedMS = min(fi.ModTime().UnixMilli(), time.Now().UnixMilli())
+			if ok {
+				t.Favorite, t.GUID = old.Favorite, old.GUID
+				if old.AddedMS > 0 {
+					t.AddedMS = old.AddedMS
+				}
+			}
+			changed = append(changed, t)
+			l.count(rr, false)
+			l.mu.Lock()
+			rep.Added++
+			l.mu.Unlock()
 		} else {
 			m, err := audio.ReadFile(p, ext)
 			if err != nil && (errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist)) {
@@ -1018,7 +1227,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			rep.Added++
 			l.mu.Unlock()
 		}
-		if len(changed)+len(seen) >= batch {
+		if len(changed)+len(seen)+len(changedPL)+len(seenPL) >= batch {
 			if err := flush(); err != nil {
 				return err
 			}
@@ -1057,6 +1266,72 @@ func explain(err error) string {
 		return "没有读取权限"
 	}
 	return err.Error()
+}
+
+type namedDirEntry struct {
+	fs.DirEntry
+	name string
+}
+
+func (n namedDirEntry) Name() string { return n.name }
+
+// walkDirFollowSymlinks 遍历目录并跟随指向真实目录的符号链接（兼容 CD2/rclone 挂载软链），内置 realpath 防循环。
+func walkDirFollowSymlinks(root, skipReal string, fn fs.WalkDirFunc) error {
+	visited := map[string]bool{}
+	if skipReal != "" {
+		visited[skipReal] = true
+	}
+	var walk func(p string, d fs.DirEntry) error
+	walk = func(p string, d fs.DirEntry) error {
+		if d.IsDir() {
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				real = filepath.Clean(p)
+			}
+			if visited[real] {
+				return nil
+			}
+			visited[real] = true
+		}
+		if err := fn(p, d, nil); err != nil {
+			if err == fs.SkipDir && d.IsDir() {
+				return nil
+			}
+			return err
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			if werr := fn(p, d, err); werr != nil && werr != fs.SkipDir {
+				return werr
+			}
+			return nil
+		}
+		for _, e := range entries {
+			childPath := filepath.Join(p, e.Name())
+			entry := e
+			// 符号链接或 FUSE 返回未知类型时，通过 Stat 判断是否指向目录，并保留原条目名。
+			if !e.IsDir() && !e.Type().IsRegular() {
+				if fi, serr := os.Stat(childPath); serr == nil && fi.IsDir() {
+					entry = namedDirEntry{DirEntry: fs.FileInfoToDirEntry(fi), name: e.Name()}
+				}
+			}
+			if err := walk(childPath, entry); err != nil {
+				if err == fs.SkipDir {
+					break
+				}
+				return err
+			}
+		}
+		return nil
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return fn(root, nil, err)
+	}
+	return walk(root, namedDirEntry{DirEntry: fs.FileInfoToDirEntry(info), name: filepath.Base(root)})
 }
 
 func localSkipReason(ext string) string {

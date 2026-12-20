@@ -14,7 +14,7 @@ import { TVButtons, useTVItems } from '../components/TVButtons';
 import { SwitchOutput } from '../components/SwitchOutput';
 import { activeTV, commandTV, tvPosition, tvTarget } from '../tv';
 import { Heart } from '../components/Heart';
-import { LyricSheet, Progress, useSeek, useWords } from '../components/Lyrics';
+import { FindLyricsButton, LyricSheet, Progress, useSeek, useWords } from '../components/Lyrics';
 import { Bubbles, BUBBLES, bubblesOn, TalkSheet, useTalk } from '../components/Comments';
 import { Notice } from '../components/Notice';
 import { Play, PlaybackTarget } from '../components/Play';
@@ -514,10 +514,11 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
           {r && !native && (r.track_id || r.online) ? <div className="acts">
             <Heart key={`h${r.track_id || r.online}/${kept?.key}`} trackID={r.track_id} online={r.online} title={t} />
             <AddTo song={r.track_id ? { track_id: r.track_id } : { key: r.online! }} title={t} />
+            {!words && <FindLyricsButton trackID={r.track_id} onlineKey={r.online} title={t} />}
             {!listen && !r.track_id && r.online && <AcquireButton song={{ key: r.online, title: t, artist: singer(r.artist), album: singer(r.album) }} />}
           </div> : null}
           </div>
-          {words && <LyricSheet key={`l${scene?.key}`} words={words} now={now} big={wide} seek={now ? seek : undefined} own={playedFrom} />}
+          {words && <LyricSheet key={`l${scene?.key}`} words={words} now={now} big={wide} seek={now ? seek : undefined} own={playedFrom} songTitle={t} />}
           {(now || words) && <div className="transport" key={`p${scene?.key}`}>
             {now ? <Progress now={now} total={total} seek={seek} aim={isHere ? h.seeking : far.aim} buffered={isHere ? h.buffered : undefined} estimated={!tv && !isHere} waiting={isHere ? h.waiting : tv ? playback?.phase === 'buffering' : now.phase === 'resuming'} /> : <span />}
             {words && <button type="button" className="expand" aria-pressed={wide} aria-label={wide ? '收起歌词' : '放大歌词'} onClick={() => setBig(!big)}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={wide ? 'M9 4v5H4M15 20v-5h5M4 4l5 5M20 20l-5-5' : 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6'} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg></button>}

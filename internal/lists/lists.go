@@ -192,6 +192,10 @@ type Service struct {
 
 	prepared sync.Map // chart id → the AtMS of the reading whose online songs are kept known
 	shelves  shelfCache
+
+	matcherMu      sync.Mutex
+	matcherBuildMu sync.Mutex
+	matcherCache   *cachedTrackMatcher
 }
 
 // remote is the server that provides the library now, nil when none does.
@@ -516,23 +520,35 @@ func localID(id string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
-// Playlists are the playlists, the oldest first, then the 网易云 ones copied here.
+// Playlists are the playlists, the oldest first, then the 网易云 ones copied here, then folder M3U playlists.
 func (s *Service) Playlists(ctx context.Context) ([]List, error) {
-	out, err := s.writable(ctx)
+	out, _, err := s.PlaylistsWithWarnings(ctx)
+	return out, err
+}
+
+// PlaylistsWithWarnings 在返回全部歌单的同时，保留多台音乐服务器中部分离线/枚举失败的告警明细。
+func (s *Service) PlaylistsWithWarnings(ctx context.Context) ([]List, []string, error) {
+	out, warnings, err := s.writableWithWarnings(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ms, err := s.Mirrors(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(out, ms...), nil
+	out = append(out, ms...)
+	return append(out, s.filePlaylists()...), warnings, nil
 }
 
 // writable are the playlists that can be changed: those kept here or on the library server.
 func (s *Service) writable(ctx context.Context) ([]List, error) {
+	out, _, err := s.writableWithWarnings(ctx)
+	return out, err
+}
+
+func (s *Service) writableWithWarnings(ctx context.Context) ([]List, []string, error) {
 	if err := s.Ready(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []List{}
 	if !s.local() {
@@ -540,14 +556,16 @@ func (s *Service) writable(ctx context.Context) ([]List, error) {
 		// they had while it was the only one); the others' carry the server's kind.
 		on := s.Lib.On(ctx)
 		if len(on) == 0 {
-			return nil, ErrNotLinked
+			return nil, nil, ErrNotLinked
 		}
 		read := 0
 		var failed error
+		var warnings []string
 		for i, r := range on {
 			all, err := r.Playlists(ctx)
 			if err != nil {
 				failed = fmt.Errorf("没能读到%s的歌单：%w", r.Name(), err)
+				warnings = append(warnings, fmt.Sprintf("%s（读取歌单列表失败）", r.Name()))
 				continue
 			}
 			read++
@@ -564,11 +582,12 @@ func (s *Service) writable(ctx context.Context) ([]List, error) {
 			}
 		}
 		if read == 0 {
-			return nil, failed
+			return nil, nil, failed
 		}
-		return out, nil
+		return out, warnings, nil
 	}
-	return s.localPlaylists(ctx)
+	local, err := s.localPlaylists(ctx)
+	return local, nil, err
 }
 
 func (s *Service) localPlaylists(ctx context.Context) ([]List, error) {
@@ -602,7 +621,11 @@ func (s *Service) PlaylistSources(ctx context.Context) []PlaylistSource {
 // BrowsePlaylists reads just the collection the user selected.
 func (s *Service) BrowsePlaylists(ctx context.Context, source string) ([]List, error) {
 	if source == HomeLocal {
-		return s.localPlaylists(ctx)
+		out, err := s.localPlaylists(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return append(out, s.filePlaylists()...), nil
 	}
 	for _, r := range s.Lib.On(ctx) {
 		if r.Kind() == source {
@@ -694,6 +717,9 @@ func (s *Service) libraryAlbum(ctx context.Context, id string) (List, []Entry, e
 }
 
 func (s *Service) playlist(ctx context.Context, id string) (List, []Entry, error) {
+	if fid, ok := filePlaylistID(id); ok {
+		return s.filePlaylist(fid)
+	}
 	if n, ok := mirrorID(id); ok {
 		return s.mirror(ctx, n)
 	}

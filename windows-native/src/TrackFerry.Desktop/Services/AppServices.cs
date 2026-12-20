@@ -12,7 +12,7 @@ namespace TrackFerry.Desktop.Services;
 /// <summary>
 /// 应用级服务容器：统一装配单一状态源、同源仓储、双鉴权客户端、音频引擎、频谱读取器、主题管理与持久化偏好。
 /// </summary>
-public sealed class AppServices : IDisposable
+public sealed partial class AppServices : IDisposable
 {
     private sealed class LocalPrefsDto
     {
@@ -330,6 +330,12 @@ public sealed class AppServices : IDisposable
         AudioEngine.ApplyDsp(Eq);
         SpectrumReader = new AudioSpectrumReader(AudioEngine);
         PlaybackStore = new PlaybackStore(AudioEngine, ActiveRepository, RouteManager, ApiClient);
+        PlaybackStore.CurrentTrackChanged += (_, _) => SchedulePlaybackSessionSave();
+        PlaybackStore.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(PlaybackStore.IsPlaying) or nameof(PlaybackStore.PlaybackMode) or nameof(PlaybackStore.QueueRevision))
+                SchedulePlaybackSessionSave();
+        };
         Recent = new ListeningHistory(Path.Combine(dataDir, "listen"));
         PlaybackStore.LocalPlaybackStarted += track =>
         {
@@ -535,6 +541,7 @@ public sealed class AppServices : IDisposable
         CoreRepository.AttachApiClient(LiveApiClient);
         SaveServerConfig(finalCfg);
 
+        SavePlaybackSessionNow();
         ActiveRepository = CoreRepository;
         ApiClient = LiveApiClient;
         CurrentMe = ClientMeInfo.Unconfirmed;
@@ -618,6 +625,11 @@ public sealed class AppServices : IDisposable
             NativeUpdates.Attach(null);
         NativeUpdates.Attach(identity.User.Id > 0 ? client : null);
         if (identity.User.Id > 0) _ = client.RefreshSourceCatalogAsync();
+        if (identity.User.Id > 0 &&
+            (previous.User.Id != identity.User.Id || !string.Equals(previous.ServerId, identity.ServerId, StringComparison.Ordinal)))
+        {
+            await RestorePlaybackSessionAsync();
+        }
         MainWindow?.ApplyExperience(previous, identity);
         RepositoryModeChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -925,8 +937,9 @@ public sealed class AppServices : IDisposable
         if (Interlocked.Exchange(ref _handlingTokenRevoked, 1) != 0) return;
         Interlocked.Increment(ref _connectionEpoch);
         if (LiveApiClient is { } client) SuspendHome(client);
-        _ = PlaybackStore.ResetAccountAsync();
+        SavePlaybackSessionNow();
         CurrentMe = ClientMeInfo.Unconfirmed;
+        _ = PlaybackStore.ResetAccountAsync();
         MainWindow?.DispatcherQueue.TryEnqueue(() => Recent.Bind(CurrentMe));
 
         StopReconnectLoop();
@@ -1122,12 +1135,17 @@ public sealed class AppServices : IDisposable
         if (IsExiting) return;
         IsExiting = true;
         _minimizeToTrayOnClose = false;
+        SavePlaybackSessionNow();
         Dispose();
         Microsoft.UI.Xaml.Application.Current.Exit();
     }
 
     public void Dispose()
     {
+        SavePlaybackSessionNow();
+        _sessionSaveCts?.Cancel();
+        _sessionSaveCts?.Dispose();
+        _sessionSaveCts = null;
         StopReconnectLoop();
         DesktopLyricsWindow?.Dispose();
         MiniPlayerWindow?.Close();

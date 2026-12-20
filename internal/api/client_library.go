@@ -440,8 +440,19 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 		} else {
 			ext = ".mp3"
 		}
-	} else if ext == "" && t.Format != "" {
-		ext = "." + strings.ToLower(t.Format)
+	} else {
+		// .strm / .m3u8 是指向/清单占位扩展名，导出原音质时改为实际音频格式后缀
+		if ext == ".strm" || ext == ".m3u8" || ext == ".m3u" {
+			if ext == ".m3u8" || ext == ".m3u" {
+				ext = ".mp3"
+			} else if f := strings.ToLower(strings.TrimSpace(t.Format)); f != "" && f != "strm" && f != "m3u8" && f != "m3u" {
+				ext = "." + f
+			} else {
+				ext = ".mp3"
+			}
+		} else if ext == "" && t.Format != "" {
+			ext = "." + strings.ToLower(t.Format)
+		}
 	}
 	return base + ext
 }
@@ -564,6 +575,10 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			}
 		}
 		if err := s.Stream.SongHere(w, r, t.Path, label, r.URL.Query().Get("index") == "1"); err != nil {
+			if errors.Is(err, stream.ErrHLSNeedsFFmpeg) {
+				writeError(w, http.StatusNotImplemented, "no_ffmpeg", err.Error())
+				return
+			}
 			writeError(w, http.StatusNotFound, "no_audio", "这首歌暂时读不到")
 		}
 	}

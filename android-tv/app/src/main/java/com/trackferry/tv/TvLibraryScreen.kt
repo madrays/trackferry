@@ -555,8 +555,8 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                                 else -> player.play()
                             }
                         }
-                        GlyphButton("上一首", TvGlyph.Previous, size = if (short) 40.dp else 48.dp, enabled = player.hasPreviousMediaItem()) { player.seekToPreviousMediaItem() }
-                        GlyphButton("下一首", TvGlyph.Next, size = if (short) 40.dp else 48.dp, enabled = player.hasNextMediaItem()) { TvOrder.next(player) }
+                        GlyphButton("上一首", TvGlyph.Previous, size = if (short) 40.dp else 48.dp, enabled = playback.items.isNotEmpty() || !playback.mediaId.isNullOrBlank()) { TvOrder.previous(player) }
+                        GlyphButton("下一首", TvGlyph.Next, size = if (short) 40.dp else 48.dp, enabled = playback.items.size > 1 || player.hasNextMediaItem()) { TvOrder.next(player) }
                         PillButton("歌词", TvGlyph.Lyrics, short = short, onClick = open)
                     } else {
                         PillButton("随便听听", TvGlyph.Play, primary = true, enabled = picks.isNotEmpty(), short = short, onClick = startPicks)
@@ -884,7 +884,7 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, open: () 
                     player.play()
                 }
             }
-            GlyphButton("下一首", TvGlyph.Next, size = 38.dp, enabled = player.hasNextMediaItem()) { TvOrder.next(player) }
+            GlyphButton("下一首", TvGlyph.Next, size = 38.dp, enabled = playback.items.size > 1 || player.hasNextMediaItem()) { TvOrder.next(player) }
         }
     }
 }

@@ -87,6 +87,10 @@ public partial class App : Application
 
             var updated = Environment.GetCommandLineArgs().Any(arg => string.Equals(arg, "/updated", StringComparison.OrdinalIgnoreCase));
             await _mainWindow.RestoreNativeUpdateAsync(updated);
+            if (startup != AppServices.StartupResolution.NeedsConnection && AppServices.Instance.PlaybackStore.CurrentTrack is null)
+            {
+                await AppServices.Instance.RestorePlaybackSessionAsync();
+            }
             await HandleActionArgumentsAsync(cmdLine);
         }
         catch (Exception ex)

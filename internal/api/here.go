@@ -133,6 +133,10 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		s.Log.Warn("转码　网页要的码率没转成，放原文件", "歌", label, "码率", kbps, "原因", err)
 	}
 	if err := s.Stream.SongHere(w, r, t.Path, label, r.URL.Query().Get("index") == "1"); err != nil {
+		if errors.Is(err, stream.ErrHLSNeedsFFmpeg) {
+			writeError(w, http.StatusNotImplemented, "no_ffmpeg", err.Error())
+			return
+		}
 		writeError(w, http.StatusNotFound, "no_audio", "这首歌暂时读不到")
 	}
 }
