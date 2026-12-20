@@ -70,11 +70,19 @@ fi
 if [ $skip = 0 ]; then
 step 测试
 rm -f "$built"
-(cd web && npm ci --no-audit --no-fund && npm test && npm run build)
+# scripts/release.sh 刚对同样的内容跑过网页测试、go vet、go test -race 和 check-native，就不再跑一遍；
+# 网页照样构建，程序要把它嵌进去。
+tested="$(git rev-parse --git-common-dir)/trackferry-tested"
+if [ "${1:-}" != --rebuild ] && [ "$(cat "$tested" 2>/dev/null)" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+  echo "  scripts/release.sh 已对这份内容测过，跳过重复的测试"
+  (cd web && npm ci --no-audit --no-fund && npm run build)
+else
+  (cd web && npm ci --no-audit --no-fund && npm test && npm run build)
+  go vet ./...
+  go test -race ./...
+  bash scripts/check-native.sh
+fi
 [ -z "$(gofmt -l cmd internal)" ] || { echo "有文件没有 gofmt" >&2; exit 1; }
-go vet ./...
-go test -race ./...
-bash scripts/check-native.sh
 python3 design/parity/check_generated.py
 python3 design/parity/check_list_rules.py
 node design/parity/literals.mjs
@@ -131,14 +139,31 @@ fpk() {
   fnos-app/build.sh ${sign[@]+"${sign[@]}"}
 }
 
-step 电视应用
-tv
-step 安卓应用
-app
-step Windows 安装包
-bash scripts/build-windows-client.sh
-step 飞牛应用包
-fpk
+# 四个包互不依赖，同时构建；各自的输出写进 dist/.logs，哪个失败就打出它的日志。
+step "电视、安卓、Windows、飞牛同时构建"
+mkdir -p dist/.logs
+names=(); pids=(); started=$SECONDS
+build_bg() {
+  local name=$1; shift
+  ( "$@" ) > "dist/.logs/$name.log" 2>&1 &
+  names+=("$name"); pids+=($!)
+}
+build_bg 电视应用 tv
+build_bg 安卓应用 app
+build_bg "Windows 安装包" bash scripts/build-windows-client.sh
+build_bg 飞牛应用包 fpk
+failed=0
+for i in "${!pids[@]}"; do
+  if wait "${pids[$i]}"; then
+    echo "  ✓ ${names[$i]}（开始构建后 $((SECONDS - started)) 秒时确认完成）"
+  else
+    failed=1
+    echo "  ✗ ${names[$i]}，日志末尾：" >&2
+    tail -40 "dist/.logs/${names[$i]}.log" >&2
+  fi
+done
+grep -h "没有飞牛开发者证书" dist/.logs/飞牛应用包.log || true
+[ $failed = 0 ] || exit 1
 shasum -a 256 "dist/trackferry-android-$v.apk" "dist/trackferry-windows-$v-x64-setup.exe" \
   "dist/trackferry-tv-$v-android-arm64-v8a.apk" "dist/trackferry-tv-$v-android-armeabi-v7a.apk" > dist/.native-checksums
 printf '%s\n' "$commit" > "$built"

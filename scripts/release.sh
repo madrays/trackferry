@@ -29,6 +29,14 @@ scripts/check-release.sh
 go vet ./...
 go test -race ./...
 
+# 记下测过的内容：发版提交与它一致时，scripts/publish.sh 不再重复这些测试。
+# 用临时索引算工作区（含未跟踪文件）的树，不动真正的暂存区；提交了别的内容，树就对不上，照常重测。
+idx="$(mktemp)"
+cp "$(git rev-parse --git-path index)" "$idx"
+GIT_INDEX_FILE="$idx" git add -A
+GIT_INDEX_FILE="$idx" git write-tree > "$(git rev-parse --git-common-dir)/trackferry-tested"
+rm -f "$idx"
+
 msg="$(git rev-parse --git-path RELEASE_MSG)"
 cat > "$msg" <<MSG
 发布：$v
