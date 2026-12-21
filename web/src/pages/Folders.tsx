@@ -15,6 +15,7 @@ import { href, type Place } from '../nav';
 import { coverURL } from '../stage/art';
 import { songPicture, useBackdrop } from '../stage/Stage';
 import { Filter, Tracks } from './Library';
+import { BatchActionBar, BatchSelectButton, FolderAddAllButton, useTrackSelection } from '../components/BatchTracks';
 import './folders.css';
 
 type Nav = (p: Place, from?: Element | null) => void;
@@ -862,6 +863,7 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
   }, [detail?.tracks, trackQuery]);
 
   const totalDurLabel = useMemo(() => formatTotalDuration(detail?.tracks ?? []), [detail?.tracks]);
+  const batch = useTrackSelection(filteredTracks, `folder:${folderId ?? ''}`);
 
   if (!tree && !error) {
     return (
@@ -1083,6 +1085,13 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
                       <Play what={playAll} title={`文件夹 ${folder.name}（含子目录）`} devices={devices} label={`含子目录（${n(folder.total_tracks)} 首）`} ordered={detail.resume?.recursive ? orderedPrompt : undefined} />
                     </span>
                   )}
+                  <FolderAddAllButton
+                    folderID={folder.id}
+                    folderName={folder.name}
+                    directTracks={folder.direct_tracks}
+                    totalTracks={folder.total_tracks}
+                    directList={detail.tracks}
+                  />
                 </div>
               </section>
 
@@ -1246,6 +1255,7 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
                           { value: 'added' as const, label: '最近收录' },
                         ]}
                       />
+                      <BatchSelectButton batch={batch} />
                     </div>
                   </header>
                   {filteredTracks.length === 0 ? (
@@ -1259,6 +1269,7 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
                         numbered={effectiveTrackSort === 'source'}
                         showAlbum
                         navigate={navigate}
+                        selection={batch.selection}
                       />
                       {filteredTracks.length > shown && <More onMore={grow} />}
                     </>
@@ -1284,6 +1295,7 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
           </div>
         </Sheet>
       )}
+      <BatchActionBar batch={batch} />
     </article>
   );
 }

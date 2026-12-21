@@ -130,7 +130,7 @@ func localRoute(pattern string) bool {
 		"GET /api/library/online/favorite", "PUT /api/library/online/favorite", "GET /api/lists", "POST /api/lists",
 		"GET /api/lists/export.zip", "GET /api/lists/{guid}/export", "POST /api/lists/import/preview", "POST /api/lists/import/commit",
 		"GET /api/lists/covers", "GET /api/lists/{id}/cover", "PUT /api/lists/{id}/cover", "DELETE /api/lists/{id}/cover",
-		"GET /api/lists/{id}", "PATCH /api/lists/{id}", "DELETE /api/lists/{id}", "POST /api/lists/{id}/items", "POST /api/lists/playlist-writes",
+		"GET /api/lists/{id}", "PATCH /api/lists/{id}", "DELETE /api/lists/{id}", "POST /api/lists/{id}/items", "POST /api/lists/playlist-writes", "POST /api/lists/playlist-writes/batch",
 		"DELETE /api/lists/{id}/items", "PUT /api/lists/{id}/random-exclusion", "PUT /api/lists/{id}/listening",
 		"PUT /api/lists/{id}/progress", "GET /api/lists/netease",
 		"GET /api/charts", "GET /api/charts/{platform}", "POST /api/charts/{platform}/{key}/save",

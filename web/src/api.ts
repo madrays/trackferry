@@ -70,7 +70,7 @@ export interface PlaylistSource { id: string; name: string; can_create?: boolean
 export interface PlaylistListening { ordered: boolean; remember: boolean; by_title: boolean }
 export interface PlaylistResume { recursive?: boolean; ref: string; track_id?: number; online?: string; title: string; position_ms: number; index: number }
 export interface PlaylistProgress { track_id?: number; online?: string; position_ms: number; finished?: boolean; session_ms: number; sampled_ms: number }
-export interface WriteTarget extends PlaylistSource { status: 'changed' | 'unchanged' | 'queued' | 'skipped' | 'failed'; message?: string }
+export interface WriteTarget extends PlaylistSource { status: 'changed' | 'unchanged' | 'queued' | 'skipped' | 'failed'; message?: string; added?: number; unchanged?: number; queued?: number; failed?: number }
 export interface FavoriteState { favorite: boolean; locations?: PlaylistSource[] | null; targets?: WriteTarget[] }
 export interface ListManager { id: number; name: string }
 /** 网易云的歌单同步过来的（mirror）和榜单（chart）只能看。 */
@@ -1242,10 +1242,11 @@ export const api = {
   setFolderDir: (dir: string, move = false) => request<{ dir: string; folder_configured_dir: string; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }>('PUT', '/api/library/folder/dir', { dir, move }),
   foldersTree: (signal?: AbortSignal) => request<FolderTreeResponse>('GET', '/api/library/folders/tree', undefined, signal),
   foldersSummary: () => request<Pick<FolderTreeResponse, 'enabled' | 'available' | 'missing_sources'>>('GET', '/api/library/folders/tree?summary=1'),
-  folderDetail: (id: string, q?: { child_sort?: string; sort?: string }, signal?: AbortSignal) => {
+  folderDetail: (id: string, q?: { child_sort?: string; sort?: string; only?: 'direct' | 'recursive' }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (q?.child_sort) params.set('child_sort', q.child_sort);
     if (q?.sort) params.set('sort', q.sort);
+    if (q?.only) params.set('only', q.only);
     const qs = params.size ? `?${params}` : '';
     return request<FolderDetailResponse>('GET', `/api/library/folders/${encodeURIComponent(id || 'root')}${qs}`, undefined, signal);
   },
@@ -1305,6 +1306,7 @@ export const api = {
   copyLists: () => request<{ favorites: number; lists: number; songs: number }>('POST', '/api/lists/copy-feiniu'),
   createList: (name: string, source = 'local') => request<ListInfo>('POST', '/api/lists', { name, source }),
   addToPlaylists: (ids: string[], song: SongRef) => request<{ targets: WriteTarget[] }>('POST', '/api/lists/playlist-writes', { ids, song }),
+  addTracksToPlaylists: (ids: string[], songs: SongRef[]) => request<{ targets: WriteTarget[] }>('POST', '/api/lists/playlist-writes/batch', { ids, songs }),
   renameList: (id: string, name: string) => request<{ name: string }>('PATCH', `/api/lists/${encodeURIComponent(id)}`, { name }),
   removeFromList: (id: string, ref: string) => request<{ changed: boolean }>('DELETE', `/api/lists/${encodeURIComponent(id)}/items`, { ref }),
   cache: () => request<CacheStatus>('GET', '/api/cache'),

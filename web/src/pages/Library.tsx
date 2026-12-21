@@ -1,5 +1,5 @@
 import { lookFor } from './Search';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { api, ApiError, shelfList, type ShelfPage, type Album, type Artist, type CatalogPage, type Collection, type Device, type FeiniuInfo, type LibraryStatus, type ListEntry, type ListInfo, type ListSummary, type Missing, type NeteaseMineList, type Playlist, type PlaylistListening, type PlaylistSource, type Shelf, type Track, type UserRecord } from '../api';
 import { useSession } from '../session';
@@ -9,6 +9,7 @@ import { AcquireQueue, acquireChanged, downloadIcon, useAcquire } from '../compo
 import { EditableListCover, ListCover } from '../components/ListCover';
 import { PlaylistExportButton, PlaylistImportButton, PlaylistImportSheet } from '../components/PlaylistTransfer';
 import { ListSourcePicker, NewList } from '../components/AddTo';
+import { BatchActionBar, BatchSelectButton, useTrackSelection, type TrackSelection } from '../components/BatchTracks';
 import { Heart, listsChanged, useListsChanged } from '../components/Heart';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
@@ -112,23 +113,50 @@ function Wall({ albums, navigate }: { albums: Album[]; navigate: Nav }) {
   );
 }
 
-export function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, paged = false, by, navigate }: { tracks: Track[]; from: ListPlayback; devices: Device[]; numbered?: boolean; paged?: boolean; showAlbum?: boolean; by?: string; navigate: Nav }) {
+const EMPTY_TRACKS: Track[] = [];
+
+export function Tracks({ tracks, from, devices, numbered = false, showAlbum = false, paged = false, by, navigate, selection }: { tracks: Track[]; from: ListPlayback; devices: Device[]; numbered?: boolean; paged?: boolean; showAlbum?: boolean; by?: string; navigate: Nav; selection?: TrackSelection }) {
   const on = useOnNow(devices);
+  const selecting = !!selection?.active;
   return (
-    <ol className={`tracks ${paged ? 'paged' : ''}`}>
+    <ol className={`tracks ${paged ? 'paged' : ''} ${selecting ? 'is-selecting' : ''}`.trim()}>
       {tracks.map((t, i) => {
         const what = { ...from, start: t.id };
+        const picked = selecting && selection.selected.has(t.id);
+        const cls = [on.has(t.id) ? 'on-now' : '', picked ? 'is-selected' : ''].filter(Boolean).join(' ') || undefined;
         return (
-          <li key={t.id} className={on.has(t.id) ? 'on-now' : undefined} aria-current={on.has(t.id) || undefined}>
+          <li
+            key={t.id}
+            className={cls}
+            aria-current={on.has(t.id) || undefined}
+            role={selecting ? 'checkbox' : undefined}
+            aria-checked={selecting ? picked : undefined}
+            tabIndex={selecting ? 0 : undefined}
+            onClick={selecting ? (e) => { e.preventDefault(); selection.onToggle(t.id); } : undefined}
+            onKeyDown={selecting ? (e) => {
+              if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                selection.onToggle(t.id);
+              }
+            } : undefined}
+          >
             <span className="track-lead">
-              {numbered ? <span className="num track-no">{i + 1}</span> : <Cover cover={t.cover} title={t.title} artist={t.artist} />}
-              <Play what={what} title={t.title} devices={devices} />
+              {selecting ? (
+                <span className={`track-check ${picked ? 'on' : ''}`} aria-hidden="true">
+                  {picked && <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m3.2 8.2 3.2 3.2L13 4.8" /></svg>}
+                </span>
+              ) : (
+                <>
+                  {numbered ? <span className="num track-no">{i + 1}</span> : <Cover cover={t.cover} title={t.title} artist={t.artist} />}
+                  <Play what={what} title={t.title} devices={devices} />
+                </>
+              )}
             </span>
             <span className="track-name">
               <b>{on.get(t.id) && <em className="eq" aria-hidden="true"><u /><u /><u /></em>}{t.title}</b>
               <small>
-                <Singers name={t.artist} besides={by} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => navigate({ page: 'library', kind: 'artist', id: a })} />
-                {showAlbum && t.album && (t.album_id ? <a href={`#/library/album/${t.album_id}`} onClick={(e) => { e.preventDefault(); navigate({ page: 'library', kind: 'album', id: t.album_id }); }}>{t.album}</a> : <span>{t.album}</span>)}
+                <Singers name={t.artist} besides={by} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => { if (!selecting) navigate({ page: 'library', kind: 'artist', id: a }); }} />
+                {showAlbum && t.album && (t.album_id ? <a href={`#/library/album/${t.album_id}`} onClick={(e) => { e.preventDefault(); if (!selecting) navigate({ page: 'library', kind: 'album', id: t.album_id }); }}>{t.album}</a> : <span>{t.album}</span>)}
               </small>
             </span>
             <span className="track-tech num">{t.format.toUpperCase()}{t.bits > 16 && t.format !== 'mp3' ? ` ${t.bits}bit` : ''}{t.sample_rate > 48000 ? ` ${t.sample_rate / 1000}k` : ''}</span>
@@ -705,6 +733,9 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
   const { data, error } = result?.key === key ? result : {};
   const shown = useRef<CatalogPage<Track> | undefined>(undefined);
   if (data) shown.current = data;
+  const view = data ?? shown.current;
+  const pageTracks = useMemo(() => view?.items ?? EMPTY_TRACKS, [view]);
+  const batch = useTrackSelection(pageTracks, `${sort}/${page}`);
   useEffect(() => {
     const el = box.current;
     if (!el || near) return;
@@ -722,7 +753,6 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
     );
     return () => controller.abort();
   }, [near, page, sort, key]);
-  const view = data ?? shown.current;
   const turn = (next: number) => {
     setPage(next);
     box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -733,6 +763,7 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
         <h2>全部歌曲 <span className="num all-songs-count">{(view?.total ?? total).toLocaleString('zh-CN')}</span></h2>
         <Play what={{ collection: { source: 'library_random' } }} title="曲库随机歌曲" devices={devices} label="随机播放" />
         <div className="all-songs-tools">
+          <BatchSelectButton batch={batch} />
           <div className="all-songs-sort" role="group" aria-label="全部歌曲排序">
             {(['added', 'name'] as const).map((option) => <button key={option} type="button" aria-pressed={option === sort}
               onClick={() => { if (option !== sort) { setSort(option); setPage(1); } }}>{option === 'added' ? '最近收录' : '歌名'}</button>)}
@@ -743,8 +774,9 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
       {error && <div className="catalog-state catalog-error" role="alert"><p>{error}</p><button className="btn" onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
       {!view && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载歌曲…</div>}
       {view && view.items.length > 0 && <div className={data ? undefined : 'all-songs-stale'}>
-        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, whole: true } }} devices={devices} showAlbum navigate={navigate} />
+        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, whole: true } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
       </div>}
+      <BatchActionBar batch={batch} />
       {view && view.pages > 1 && (
         <nav className="catalog-pager" aria-label="全部歌曲分页">
           <button className="btn" disabled={view.page <= 1} onClick={() => turn(view.page - 1)}><Chevron back />上一页</button>
@@ -795,6 +827,8 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: CatalogPage<Album | Artist | Track>; error?: string }>();
   const { data, error } = result?.key === key ? result : {};
+  const catalogTracks = useMemo(() => (data && kind === 'tracks' ? (data.items as Track[]) : EMPTY_TRACKS), [data, kind]);
+  const batch = useTrackSelection(catalogTracks, key);
   useEffect(() => {
     const controller = new AbortController();
     (api[kind] as (page: number, sort: CatalogSort, signal: AbortSignal) => Promise<CatalogPage<Album | Artist | Track>>)(page, sort, controller.signal).then(
@@ -832,6 +866,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
           {(['artists', 'albums', 'tracks'] as const).map((item) =>
             <CatalogLink key={item} to={{ page: 'library', kind: item }} current={kind === item} navigate={turn}>{catalogNames[item]}</CatalogLink>)}
         </nav>
+        {kind === 'tracks' && <BatchSelectButton batch={batch} />}
         <button ref={sortButton} type="button" className="catalog-sort" aria-haspopup="dialog" aria-expanded={sortOpen}
           aria-label={`${title}排序，当前${catalogSortLabels[sort]}`} onClick={() => setSortOpen(true)}>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -859,8 +894,9 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       {!data && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载{title}…</div>}
       {data?.total === 0 && <p className="catalog-state muted">曲库里还没有{title}。</p>}
       {data && data.total > 0 && kind === 'tracks' && (
-        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], whole: true } }} devices={devices} showAlbum navigate={navigate} />
+        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], whole: true } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
       )}
+      {kind === 'tracks' && <BatchActionBar batch={batch} />}
       {data && data.total > 0 && kind !== 'tracks' && (
         <ul className={`catalog-grid ${kind === 'artists' ? 'catalog-artists' : ''}`} aria-label={title}>
           {(data.items as (Album | Artist)[]).map((item) => 'id' in item
@@ -914,6 +950,7 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
     return () => { live.current++; document.removeEventListener('visibilitychange', onShow); };
   }, [id]);
   const tracks = data?.tracks ?? null;
+  const batch = useTrackSelection(tracks ?? EMPTY_TRACKS, `album:${id}`);
   const listening = data?.listening;
   const byTitle = !!listening?.by_title;
   // 排序跟着专辑记在服务器上，按顺序播放和接着播放在各台设备上才是同一个顺序。
@@ -941,13 +978,15 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5h9M3 9h6M3 13h4M15 5v10m-3-3 3 3 3-3" /></svg>
             {byTitle ? '按标题' : '专辑顺序'}
           </button>}
+          <BatchSelectButton batch={batch} />
         </p>
         <ListAbout about={data?.about} />
         {resume && tracks && <div className="fixed-acts"><small className="muted">上次听到第 {resume.index + 1} 首 · {resume.title} · {length(resume.position_ms)}</small><Play what={{ ...from, start: tracks[0]?.id }} title={`从头播放${album.name}`} devices={devices} label="从头播放" /></div>}
         {error && <Notice tone="error" title={error} />}
         {data && <RandomRule id={`libalbum:${id}`} excluded={!!data.random_excluded} listening={listening} onChanged={load} album />}
-        {tracks && <Tracks tracks={tracks.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} />}
+        {tracks && <Tracks tracks={tracks.slice(0, shown)} from={from} devices={devices} numbered by={album.artist} navigate={navigate} selection={batch.selection} />}
         {tracks && shown < tracks.length && <More onMore={grow} />}
+        <BatchActionBar batch={batch} />
       </div>
     </article>
   );
@@ -959,7 +998,8 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
   const [error, setError] = useState<string | null>(null);
   const { shown, grow } = useGrow();
   const [q, setQ] = useState('');
-  const hit = within(tracks ?? [], q);
+  const hit = useMemo(() => within(tracks ?? EMPTY_TRACKS, q), [tracks, q]);
+  const batch = useTrackSelection(hit, `artist:${name}`);
   const from = { collection: { source: 'artist' as const, name }, snapshot: tracks ? { list: `${name}的歌`, tracks } : undefined };
   useEffect(() => {
     api.artist(name).then((r) => setTracks(r.tracks ?? [])).catch((e) => setError((e as ApiError).message));
@@ -985,12 +1025,13 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
       {error && <Notice tone="error" title={error} />}
       {list.length > 0 && <section className="shelf"><h2>专辑</h2><div className="rail">{list.map((a) => <Tile key={a.id} a={a} navigate={navigate} />)}</div></section>}
       {tracks && tracks.length > 0 && (
-        <section className="shelf"><h2>歌曲</h2>{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
-          <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} />
+        <section className="shelf"><header className="shelf-head"><h2>歌曲</h2><BatchSelectButton batch={batch} /></header>{tracks.length > 30 && <Filter q={q} setQ={setQ} label={`在${name}的歌里找`} />}
+          <Tracks tracks={hit.slice(0, shown)} from={from} devices={devices} showAlbum by={name} navigate={navigate} selection={batch.selection} />
           {q.trim() && !hit.length && <p className="muted">没有找到。</p>}
           {shown < hit.length && <More onMore={grow} />}
         </section>
       )}
+      <BatchActionBar batch={batch} />
       {tracks && tracks.length === 0 && <p className="muted">曲库里没有这位歌手的歌。</p>}
     </article>
   );
