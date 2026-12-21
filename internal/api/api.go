@@ -500,6 +500,7 @@ func (s *Server) Handler() http.Handler {
 		member("POST /api/lists/import/commit", s.listImportCommit)
 		member("POST /api/lists", s.listCreate)
 		member("POST /api/lists/playlist-writes", s.writePlaylists) // same rule as adding to one list
+		member("POST /api/lists/playlist-writes/batch", s.writePlaylistsBatch)
 		member("PATCH /api/lists/{id}", s.listRename)
 		member("DELETE /api/lists/{id}", s.listDelete)
 		member("POST /api/lists/{id}/items", s.listAdd)
