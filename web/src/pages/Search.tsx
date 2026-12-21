@@ -154,8 +154,8 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
     setBusy(s.key);
     // 搜的就是这首歌（歌名和搜的词对得上）：只放它，放完按“连续播放”的设置接着放。
     // 别的搜法（歌手、关键词）才把搜到的歌排成列表；同名的版本、翻唱只留点的这首。
-    const t = bare(s.title), k = bare(key);
-    const named = !!k && (t.includes(k) || (t.length >= 2 && k.includes(t)));
+    const t = bare(s.title), ta = s.online?.also ? bare(s.online.also) : '', k = bare(key);
+    const named = !!k && (t.includes(k) || (t.length >= 2 && k.includes(t)) || (!!ta && (ta.includes(k) || (ta.length >= 2 && k.includes(ta)))));
     const seen = new Set<string>();
     const songs = named ? [] : (row ?? []).filter((x) => {
       if (x.online?.restricted || x.online?.dead) return false;
@@ -252,7 +252,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
         <button type="button" className="hit" disabled={locked || !!busy} onClick={() => (pick ? pick() : play(s, 'now', all))} aria-label={`播放${s.title}${s.artist ? `，${s.artist}` : ''}`}>
           <i>{s.track || s.online?.cover ? <Cover cover={s.track ? s.track.cover : s.online!.cover} title={s.title} artist={s.artist} /> : <SourceIcon name={s.online!.source} origin={s.online!.origin} keyHint={s.key} />}{busy === s.key ? <span className="spinner" /> : here ? <em className="eq" aria-hidden="true"><u /><u /><u /></em> : null}</i>
           <span>
-            <b>{s.title}</b>
+            <b>{s.title}{s.online?.also ? <span className="hit-also">（{s.online.also}）</span> : null}</b>
             <small>
               {s.track
                 ? [artistText, singer(s.track.album)].filter(Boolean).join('　')

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { line, resolveOrigin, sourceDisplayName, sourceTooltip, stopLabel, tally } from '../src/route.ts';
+import { line, resolveOrigin, song, sourceDisplayName, sourceTooltip, stopLabel, tally } from '../src/route.ts';
 import { day } from '../src/copy.ts';
 
 const layer = (name: any, state: any, ms = 1) => ({ name, state, ms, candidates: [] });
@@ -44,4 +44,9 @@ test('前端仅消费后端标准化 origin 字段，不拆解不透明 Subsonic
   assert.equal(sourceDisplayName('subsonic-ec3c00a8', undefined, 'subsonic-ec3c00a8:qishui_100'), stopLabel['subsonic-ec3c00a8']);
   assert.equal(sourceDisplayName('kuwo'), '酷我');
   assert.equal(sourceTooltip('subsonic-ec3c00a8', 'qishui'), `汽水音乐（经 ${stopLabel['subsonic-ec3c00a8']}）`);
+});
+
+test('歌名带译名时在括号里一并展示', () => {
+  assert.equal(song({ title: 'Hotel California', also: '加州旅馆', artist: 'Eagles' }), 'Hotel California（加州旅馆） · Eagles');
+  assert.equal(song({ title: '晴天', artist: '周杰伦' }), '晴天 · 周杰伦');
 });

@@ -562,6 +562,7 @@ func (s *Server) Handler() http.Handler {
 			admin("GET /api/sources/netease/account", s.neteaseAccount)
 			admin("DELETE /api/sources/netease/account", s.neteaseLogout)
 			admin("POST /api/sources/netease/account", s.neteaseSignIn)
+			admin("PUT /api/sources/netease/prefer", s.neteasePrefer)
 			admin("POST /api/sources/netease/qr", s.neteaseStart)
 			admin("GET /api/sources/netease/qr", s.neteaseQR)
 			admin("DELETE /api/sources/netease/qr", s.neteaseCancel)

@@ -149,8 +149,9 @@ export function layerSays(l: Layer) {
   }
 }
 
-export function song(r: { title?: string; artist?: string } | Candidate) {
-  return r.artist ? `${r.title} · ${r.artist}` : (r.title ?? '');
+export function song(r: { title?: string; also?: string; artist?: string } | Candidate) {
+  const title = r.also ? `${r.title ?? ''}（${r.also}）` : (r.title ?? '');
+  return r.artist ? `${title} · ${r.artist}` : title;
 }
 
 const outcomes: Record<RunOutcome, { text: string; tone: 'ok' | 'warn' | 'bad' | '' }> = {

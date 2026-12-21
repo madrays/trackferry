@@ -61,7 +61,7 @@ export type OnlineSource = 'kuwo' | 'kugou' | 'migu' | 'netease' | ServerSource;
 export interface OnlineShelf { kind: 'album' | 'artist'; id: string; source: string; origin?: string; name: string; artist?: string; cover?: string; songs?: number; albums?: number; released_ms?: number }
 export type ShelfPage = { items: OnlineShelf[]; total: number; more: boolean; page: number };
 export const shelfList = (s: OnlineShelf) => `${s.kind}:${s.source}:${s.id}`;
-export interface OnlineSong { key: string; source: OnlineSource; origin?: string; title: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string; dead?: string }
+export interface OnlineSong { key: string; source: OnlineSource; origin?: string; title: string; also?: string; artist: string; album?: string; cover?: string; duration_ms: number; restricted: boolean; note?: string; dead?: string }
 /** Covers found online for the library: how far it is. */
 export interface FillStatus { on: boolean; running: boolean; left: number; asked: number; found: number; last_ms?: number; missing: number }
 export interface OnlineOutcome { source: string; state: string; detail?: string }
@@ -387,6 +387,7 @@ export type LayerState = 'hit' | 'miss' | 'ambiguous' | 'restricted' | 'error' |
 
 export interface Candidate {
   title: string;
+  also?: string;
   artist: string;
   origin?: string;
   detail?: string;
@@ -699,7 +700,7 @@ export interface StorageStatus {
   used_bytes: number;
 }
 
-export interface NeteaseAccount { linked: boolean; name?: string; vip: boolean; linked_ms?: number; expired: boolean }
+export interface NeteaseAccount { linked: boolean; name?: string; vip: boolean; prefer_vip: boolean; linked_ms?: number; expired: boolean }
 export interface NeteaseQR { state: 'waiting' | 'scanned' | 'expired' | 'done'; account: NeteaseAccount }
 
 export interface SourceHealth {
@@ -1347,6 +1348,7 @@ export const api = {
   netease: () => request<NeteaseAccount>('GET', '/api/sources/netease/account'),
   neteaseLogout: () => request<NeteaseAccount>('DELETE', '/api/sources/netease/account'),
   neteaseSignIn: (cookie: string) => request<NeteaseAccount>('POST', '/api/sources/netease/account', { cookie }),
+  neteasePreferVIP: (prefer_vip: boolean) => request<NeteaseAccount>('PUT', '/api/sources/netease/prefer', { prefer_vip }),
   neteaseStart: () => request<{ url: string }>('POST', '/api/sources/netease/qr'),
   neteaseQR: () => request<NeteaseQR>('GET', '/api/sources/netease/qr'),
   neteaseCancel: () => request<void>('DELETE', '/api/sources/netease/qr'),

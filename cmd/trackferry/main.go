@@ -578,6 +578,9 @@ func serve() error {
 	if err := netease.Load(); err != nil {
 		log.Warn("网易云　登录记录读不出来，按没登录处理")
 	}
+	if v, err := st.Setting(ctx, "netease.prefer_vip"); err == nil && v == "off" {
+		netease.SetPreferVIP(false)
+	}
 	go netease.Run(ctx)
 	sources := online.New(log, client, &online.Kuwo{Client: client}, &online.Kugou{Client: client}, &online.Migu{Client: client}, netease)
 	// Online songs once shown stay playable by their key: across restarts, and long after the search.

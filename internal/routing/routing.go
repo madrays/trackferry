@@ -31,6 +31,7 @@ const (
 // Candidate is one song a layer considered.
 type Candidate struct {
 	Title      string `json:"title"`
+	Also       string `json:"also,omitempty"`
 	Artist     string `json:"artist"`
 	Origin     string `json:"origin,omitempty"`
 	Detail     string `json:"detail,omitempty"`
@@ -386,7 +387,7 @@ func layer(o online.Outcome) Layer {
 		if d == "" && c.Restricted {
 			d = "要会员"
 		}
-		l.Candidates = append(l.Candidates, Candidate{Title: c.Title, Artist: c.Artist, Origin: c.Origin, Detail: d, DurationMS: c.DurationMS, Cover: c.Cover})
+		l.Candidates = append(l.Candidates, Candidate{Title: c.Title, Also: c.Also, Artist: c.Artist, Origin: c.Origin, Detail: d, DurationMS: c.DurationMS, Cover: c.Cover})
 	}
 	return l
 }
@@ -412,7 +413,8 @@ func opinion(l Layer, rivals []library.Match) Layer {
 func (l Layer) vote(rivals []library.Match) string {
 	for _, c := range l.Candidates {
 		for _, m := range rivals {
-			if names.Norm(c.Title) == names.Norm(m.Title) && names.SameArtist(m.Artist, c.Artist) {
+			sameTitle := names.Norm(c.Title) == names.Norm(m.Title) || (c.Also != "" && names.Norm(c.Also) == names.Norm(m.Title))
+			if sameTitle && names.SameArtist(m.Artist, c.Artist) {
 				return m.Artist
 			}
 		}
