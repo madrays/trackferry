@@ -342,6 +342,7 @@ func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Tra
 	var h *stream.Handle
 	var err error
 	converted := false
+	keepOnline := false
 	length := time.Duration(rt.DurationMS) * time.Millisecond
 	switch {
 	case rt.Match() != nil:
@@ -382,7 +383,7 @@ func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Tra
 		// A speaker takes lossless files as they are unless it is to get them as MP3, as with the library's.
 		p := online.Player{Lossless: d.MP3 == nil || !d.MP3(dev)}
 		if h, err = d.Streams.Proxy(d.Open(rt, p), rt.Label(), length); err == nil && d.Keep != nil {
-			defer func() { go d.keep(dev, h, rt) }() // after it is noted as sent, below
+			keepOnline = true
 		}
 	default:
 		return Track{}, false, nil
@@ -390,18 +391,26 @@ func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Tra
 	if err != nil {
 		return Track{}, false, err
 	}
-	d.mu.Lock()
-	if d.sent == nil {
-		d.sent = map[string]*stream.Handle{}
-	}
-	d.sent[dev] = h
-	d.mu.Unlock()
 	Follow(h, tr)
 	h.HoldReplays() // what follows is put on while the speaker waits, not after it began this one again
 	// No Duration: a song the user paused must not be cut off by the clock. Its end is the
 	// speaker asking for the first byte again.
 	track := Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
-		Length: length, Lost: h.Lost, Resume: d.resumerFor(dev, h, tr), Seekable: h.Seekable(), MP3: converted}
+		Length: length, Lost: h.Lost, Resume: d.resumerFor(dev, h, tr), Seekable: h.Seekable(), MP3: converted,
+		onStart: func(fetched <-chan struct{}) {
+			d.mu.Lock()
+			if d.sent == nil {
+				d.sent = map[string]*stream.Handle{}
+			}
+			d.sent[dev] = h
+			d.mu.Unlock()
+			if keepOnline {
+				if fetched == nil {
+					fetched = h.Fetched()
+				}
+				go d.keep(dev, h, fetched, rt)
+			}
+		}}
 	if d.Store != nil {
 		if srv, ok := d.Streams.(*stream.Server); ok {
 			if dv, e := d.Store.Device(context.Background(), dev); e == nil {
@@ -482,9 +491,9 @@ var (
 // keep stores an online song once the speaker has been at it for a while: it fetched it, and
 // no other online song was sent to it within keepAfter. Whether the speaker still holds a
 // connection says nothing: many read a song in ranges, idle in between.
-func (d *Dispatcher) keep(dev string, h *stream.Handle, rt *routing.Route) {
+func (d *Dispatcher) keep(dev string, h *stream.Handle, fetched <-chan struct{}, rt *routing.Route) {
 	select {
-	case <-h.Fetched():
+	case <-fetched:
 	case <-time.After(keepFetch):
 		d.notKept(rt, "音箱一分钟都没来取这首")
 		return

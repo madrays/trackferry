@@ -67,6 +67,8 @@ type Track struct {
 	MP3 bool
 	// AltPrepare 在首次从在家无损切到在外线路时按需准备 320k MP3 省流版本；可选。
 	AltPrepare func(ctx context.Context) (Track, bool)
+	// onStart 在接管真正启动（旧队列已停、StartRun 已成功）后调用，用于登记当前流并启动线上缓存计时。
+	onStart func(fetched <-chan struct{})
 }
 
 // Request is one takeover.
@@ -250,6 +252,9 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	d.clips, req.clips = clips, clips
 	d.watching, d.cut = false, false
 	e.mu.Unlock()
+	if req.Track.onStart != nil {
+		req.Track.onStart(req.Track.Fetched)
+	}
 
 	own := run // the goroutine's copy; the caller gets the snapshot below
 	go func() {

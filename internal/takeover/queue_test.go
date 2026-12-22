@@ -1,10 +1,13 @@
 package takeover
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -537,5 +540,127 @@ func TestEnoughStopsTheSpeaker(t *testing.T) {
 			t.Errorf("%s: %v", c.name, sp.calls[from:])
 		}
 		sp.mu.Unlock()
+	}
+}
+
+// 网页点击播放线上歌曲时，start 会在 TrackOf 之后调用 Halt 停旧队列；
+// 新歌的 d.sent 必须在 Halt 之后才登记，否则 20 秒后必误判「没放满 20 秒就换了歌」（#89）。
+func TestManualOnlinePlayKeepsCacheAfterHalt(t *testing.T) {
+	oldAfter, oldFetch := keepAfter, keepFetch
+	keepAfter, keepFetch = 80*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { keepAfter, keepFetch = oldAfter, oldFetch })
+
+	audioData := bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 2048)
+	var streams *stream.Server
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		streams.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	streams = stream.New(srv.URL, t.TempDir())
+
+	e, sp, st := setup(t)
+	ctx := context.Background()
+	if _, err := st.SyncDevices(ctx, []store.DiscoveredDevice{{DeviceID: "d1", Name: "音箱", Hardware: "LX06"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetDeviceMode(ctx, "d1", store.ModeTakeover); err != nil {
+		t.Fatal(err)
+	}
+	dev, err := st.Device(ctx, "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	kept := make(chan string, 4)
+	skipped := make(chan string, 4)
+	d := &Dispatcher{
+		Engine:  e,
+		Store:   st,
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Streams: streams,
+		Allowed: func(string) bool { return true },
+		Online: func(_ context.Context, key string) (*routing.Route, error) {
+			return routing.FromOnline(&online.Found{
+				Candidate: online.Candidate{Key: key, Source: "kugou", Title: "ABC Song", Artist: "Tyap-e-Tyap", Format: "mp3", DurationMS: 60000},
+			}), nil
+		},
+		Open: func(*routing.Route, online.Player) stream.Opener {
+			return func(context.Context, string) (*http.Response, error) {
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					Header:        http.Header{"Content-Type": {"audio/mpeg"}},
+					ContentLength: int64(len(audioData)),
+					Body:          io.NopCloser(bytes.NewReader(audioData)),
+				}, nil
+			}
+		},
+		Keep: func(rt *routing.Route) {
+			kept <- rt.Title
+		},
+		Skipped: func(_ *routing.Route, why string) {
+			skipped <- why
+		},
+	}
+
+	waitURL := func(after int) string {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			urls := sp.urls()
+			if len(urls) > after {
+				return urls[len(urls)-1]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("音箱未收到推流地址")
+		return ""
+	}
+
+	// 场景 1：正常播满 keepAfter，应成功缓存
+	if _, err := d.PlayOnline(ctx, dev, "", []Item{{Online: "kugou:abc", Title: "ABC Song", Artist: "Tyap-e-Tyap"}}, 0); err != nil {
+		t.Fatalf("PlayOnline 失败: %v", err)
+	}
+	pushedURL := waitURL(0)
+	resp, err := http.Get(pushedURL)
+	if err != nil {
+		t.Fatalf("模拟音箱取流失败: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	select {
+	case title := <-kept:
+		if title != "ABC Song" {
+			t.Fatalf("缓存歌名不符: %q", title)
+		}
+	case why := <-skipped:
+		t.Fatalf("正常播放不应跳过缓存: %s", why)
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待缓存超时")
+	}
+
+	// 场景 2：取流后在 keepAfter 内手动停止（Halt），应跳过缓存
+	before := len(sp.urls())
+	if _, err := d.PlayOnline(ctx, dev, "", []Item{{Online: "kugou:abc2", Title: "Song 2", Artist: "Tester"}}, 0); err != nil {
+		t.Fatalf("第二次 PlayOnline 失败: %v", err)
+	}
+	pushedURL = waitURL(before)
+	resp2, err := http.Get(pushedURL)
+	if err != nil {
+		t.Fatalf("第二次取流失败: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp2.Body)
+	resp2.Body.Close()
+	d.Halt(dev.DeviceID)
+
+	select {
+	case why := <-skipped:
+		if !strings.Contains(why, "没放满 20 秒") {
+			t.Fatalf("跳过原因不符: %s", why)
+		}
+	case title := <-kept:
+		t.Fatalf("中途停止不应缓存: %s", title)
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待跳过缓存超时")
 	}
 }

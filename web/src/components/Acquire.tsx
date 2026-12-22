@@ -14,19 +14,29 @@ export const acquireChanged = () => dispatchEvent(new Event(ACQUIRE_CHANGED));
 const activeStates = new Set(['queued', 'downloading', 'tagging', 'scanning']);
 export const isTaskActive = (t: AcquireTask) => activeStates.has(t.status);
 
+let cachedOverview: AcquireOverview | null = null;
+
 /** 订阅转存概览状态；当存在进行中任务时自动轮询，并在任务完成入库时通知列表刷新。 */
 export function useAcquire(enabled = true) {
-  const [overview, setShown] = useState<AcquireOverview | null>(null);
+  const [overview, setShown] = useState<AcquireOverview | null>(cachedOverview);
   const prevActive = useRef(0);
   // 每次拿到新状态都换号：发出去时的号已经旧了的轮询回来就不用，免得盖掉刚改的设置。
   const seq = useRef(0);
-  const setOverview = useCallback((v: AcquireOverview | null | ((cur: AcquireOverview | null) => AcquireOverview | null)) => { seq.current++; setShown(v); }, []);
+  const setOverview = useCallback((v: AcquireOverview | null | ((cur: AcquireOverview | null) => AcquireOverview | null)) => {
+    seq.current++;
+    setShown((cur) => {
+      const next = typeof v === 'function' ? v(cur) : v;
+      cachedOverview = next;
+      return next;
+    });
+  }, []);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
     try {
       const next = await api.acquire();
       if (mine !== seq.current) return;
+      cachedOverview = next;
       const curActive = next.tasks.filter(isTaskActive).length;
       if (prevActive.current > 0 && curActive < prevActive.current) {
         listsChanged();
@@ -109,8 +119,9 @@ export function AcquireAll({ entries }: { entries: ListEntry[] }) {
   </>;
 }
 
-/** 舞台播放区与列表快捷“转存到曲库”按钮。 */
+/** 舞台播放区与列表快捷“转存到曲库”按钮。服务器未配置转存时隐藏。 */
 export function AcquireButton({ song }: { song: AcquireSongReq }) {
+  const { overview } = useAcquire();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [toast, say] = useToast();
@@ -118,6 +129,8 @@ export function AcquireButton({ song }: { song: AcquireSongReq }) {
   useEffect(() => {
     setDone(false);
   }, [song.key, song.title, song.artist]);
+
+  if (!overview?.status.ready) return null;
 
   const submit = async () => {
     if (busy) return;
