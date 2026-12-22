@@ -18,7 +18,7 @@ import { clock, secs, singer } from '../copy';
 import { HERE } from '../ear';
 import { useEar } from '../outputs';
 import { serverNow, useLive } from '../live';
-import { isServer, learnSources, resolveOrigin, sourceDisplayName, sourceTooltip, stepLabel, stopLabel } from '../route';
+import { isServer, laneOf, learnSources, resolveOrigin, sourceDisplayName, sourceTooltip, stepLabel, stopLabel } from '../route';
 import { fishPicture, playingPicture, useBackdrop } from '../stage/Stage';
 import { after, fromCommand, fromFlow, fromPush, phase, type Story } from '../story';
 
@@ -171,7 +171,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const command = cmds?.find((c) => c.id === story?.commandId);
   const run = story?.run;
   const playTarget = story?.route ? routePlayback(story.route) : null;
-  const hitSrc = song?.source ?? 'library';
+  const hitSrc = song ? laneOf(song) : 'library';
   const hitUp = resolveOrigin(hitSrc, song?.origin);
 
   const tryIt = async (e: FormEvent) => {
@@ -198,7 +198,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
                   <span className="flow-from" title={sourceTooltip(hitSrc, song.origin)}>
                     <SourceIcon name={hitSrc} origin={hitUp} />
                     {sourceDisplayName(hitSrc, hitUp)}
-                    {isServer(hitSrc) && hitUp && <em>经 {stopLabel[hitSrc]}</em>}
+                    {isServer(hitSrc) && hitUp && <em>经 {stopLabel[hitSrc as LayerName]}</em>}
                   </span>
                 )}
                 {song?.others?.length ? <span className="muted">也有{song.others.join('、')}的版本，说“放某某的”就能换</span> : null}
@@ -215,7 +215,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
             <ul className="flow-list">
               {stories.map((s) => {
                 const nat = !s.route || s.route.decision === 'native';
-                const sSrc = nat ? 'xiaomi' : (s.route!.source ?? 'library');
+                const sSrc = nat ? 'xiaomi' : laneOf(s.route!);
                 const sUp = nat ? undefined : resolveOrigin(sSrc, s.route!.origin);
                 return (
                   <li key={s.key}>

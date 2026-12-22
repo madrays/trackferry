@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   orderedSelectedIds,
   pruneSelection,
+  selectionFilled,
   summarizeBatchTargets,
   toggleAllSelection,
   toggleSelection,
@@ -22,6 +23,17 @@ test('单选、全选与反选保持稳定集合语义', () => {
   // 全部选中后再点全选会清空当前范围
   sel = toggleAllSelection(sel, [10, 20, 30]);
   assert.equal(sel.size, 0);
+});
+
+test('全选按上限截断，到上限后再点就清空', () => {
+  const ids = [1, 2, 3, 4, 5];
+  let sel = toggleAllSelection(new Set([4]), ids, 3);
+  assert.deepEqual([...sel].sort((a, b) => a - b), [1, 2, 4]);
+  assert.equal(selectionFilled(sel, ids, 3), true);
+  sel = toggleAllSelection(sel, ids, 3);
+  assert.equal(sel.size, 0);
+  assert.equal(selectionFilled(sel, ids, 3), false);
+  assert.equal(selectionFilled(new Set(), [], 3), false);
 });
 
 test('筛选后自动剔除不在列表中的曲目并按展示顺序导出', () => {

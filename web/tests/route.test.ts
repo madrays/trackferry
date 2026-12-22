@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { line, resolveOrigin, song, sourceDisplayName, sourceTooltip, stopLabel, tally } from '../src/route.ts';
+import { laneOf, line, pushed, resolveOrigin, song, sourceDisplayName, sourceTooltip, stopLabel, tally } from '../src/route.ts';
 import { day } from '../src/copy.ts';
 
 const layer = (name: any, state: any, ms = 1) => ({ name, state, ms, candidates: [] });
@@ -49,4 +49,14 @@ test('前端仅消费后端标准化 origin 字段，不拆解不透明 Subsonic
 test('歌名带译名时在括号里一并展示', () => {
   assert.equal(song({ title: 'Hotel California', also: '加州旅馆', artist: 'Eagles' }), 'Hotel California（加州旅馆） · Eagles');
   assert.equal(song({ title: '晴天', artist: '周杰伦' }), '晴天 · 周杰伦');
+});
+
+test('手动点播按实际来源走，外部网址和平台不明的歌不冒充曲库', () => {
+  const lane = (song: any) => laneOf(pushed({ song } as any)!);
+  assert.equal(lane({ track_id: 7, title: '甲' }), 'library');
+  assert.equal(lane({ track_id: 0, title: '甲', online: 'subsonic-demo:1', source: 'subsonic-demo' }), 'subsonic-demo');
+  assert.equal(lane({ track_id: 0, title: '甲', online: 'kuwo:1' }), 'kuwo');
+  assert.equal(lane({ track_id: 0, title: '甲', online: 'name:甲' }), 'online');
+  assert.equal(lane({ track_id: 0, title: '门铃' }), 'link');
+  assert.equal(laneOf({ decision: 'native' } as any), 'xiaomi');
 });

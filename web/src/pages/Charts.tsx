@@ -14,6 +14,7 @@ import { songPicture, useBackdrop } from '../stage/Stage';
 import { lookFor } from './Search';
 import { sourceDisplayName, sourceTooltip } from '../route';
 import { useFit } from '../fit';
+import { AcquireAll } from '../components/Acquire';
 import { localPlayer } from '../experience';
 
 type Nav = (p: Place, from?: Element | null) => void;
@@ -71,7 +72,7 @@ function Row({ e, rank, from, devices, navigate, onLook, onPlay, busy, failed }:
       <Cover cover={coverOf(e)} title={e.title} artist={e.artist} />
       <button type="button" className="bd-name" onClick={() => { onLook(); if (e.state === 'missing') search(e, navigate); else onPlay(); }} aria-label={`从《${e.title}》开始放`}><Title e={e} /><span className="bd-who">{singers(e.artist).join(' / ') || '没有歌手信息'}</span></button>
       <span className={`bd-state bd-st-${state}`} title={e.why || (src ? sourceTooltip(src.source, src.origin, src.key) : undefined)}>
-        {state === 'library' ? '曲库' : state === 'failed' ? '放不了' : state === 'missing' ? '没找到' : src ? <span className="entry-src"><SourceIcon name={src.source} origin={src.origin} keyHint={src.key} /><span>{sourceDisplayName(src.source, src.origin, src.key)}</span></span> : ''}
+        {state === 'library' ? '曲库' : state === 'failed' ? '放不了' : state === 'missing' ? '没找到' : src ? <span className="entry-src"><SourceIcon name={src.source} origin={src.origin} keyHint={src.key} /><span>{sourceDisplayName(src.source, src.origin, src.key)}</span></span> : e.by_name ? '按歌名找' : ''}
       </span>
       <span className="num bd-len">{length(e.track?.duration_ms ?? e.duration_ms)}</span>
       <EntryMenu e={e} from={e.state === 'missing' ? null : { collection: from, ref: e.ref }} devices={devices} navigate={navigate} />
@@ -214,6 +215,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
             </dl>
             <div className="bd-acts">
               {plays > 0 && <Play what={{ collection: from }} title={show === 'library' ? `${title}里曲库有的歌` : title} devices={devices} label={show === 'library' ? `播放这 ${s.library} 首` : plays < s.total ? `播放 ${plays} 首` : `播放全榜 ${plays} 首`} ordered="按名次" />}
+              {!localPlayer() && show !== 'library' && s.online > 0 && <AcquireAll key={id} entries={d.entries} />}
               <button type="button" className="btn btn-small btn-line" disabled={busy} onClick={save}>{busy ? '正在存…' : '存成歌单'}</button>
             </div>
             <p className="bd-when num">{p?.name} · {ago(d.list.synced_ms)}更新{!localPlayer() && s.library < s.total && <> · <a href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a></>}</p>

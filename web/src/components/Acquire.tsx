@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type AcquireOverview, type AcquireSongReq, type AcquireTask } from '../api';
+import { api, ApiError, type AcquireOverview, type AcquireSongReq, type AcquireTask, type ListEntry } from '../api';
 import { sourceDisplayName, sourceTooltip } from '../route';
 import { listsChanged } from './Heart';
 import { SourceIcon } from './SourceIcon';
@@ -63,6 +63,51 @@ export const downloadIcon = (
     <path d="M10 3.2v9.2M6.4 9.2 10 12.8l3.6-3.6M3.8 15.8h12.4" />
   </svg>
 );
+
+/** 榜单、在线歌手和专辑共用，只提交可转存的在线歌曲。 */
+export function AcquireAll({ entries }: { entries: ListEntry[] }) {
+  const { overview, setOverview } = useAcquire();
+  const [progress, setProgress] = useState('');
+  const [toast, say] = useToast();
+  if (!overview?.status.ready) return null;
+  const songs = new Map<string, AcquireSongReq>();
+  const active = new Set(overview.tasks.filter(isTaskActive).map((t) => t.key || [t.title, t.artist].join('\0')));
+  for (const e of entries) {
+    if (e.state !== 'online' || e.why) continue;
+    const key = e.by_name ? undefined : e.key;
+    const id = key || [e.title, e.artist].join('\0');
+    if (!active.has(id)) songs.set(id, { key, title: e.title, artist: e.artist, album: e.album });
+  }
+  const start = async () => {
+    const pending = [...songs.values()];
+    if (progress || !pending.length) return;
+    let confirmed = 0, existing = 0, failed = 0;
+    try {
+      while (confirmed < pending.length) {
+        setProgress(`提交中 ${confirmed} / ${pending.length}`);
+        const chunk = pending.slice(confirmed, confirmed + 50);
+        const r = await api.enqueueAcquire(chunk);
+        setOverview(r.overview);
+        if (r.tasks.length !== chunk.length) throw new Error('服务器未确认整批任务');
+        confirmed += r.tasks.length;
+        existing += r.tasks.filter((t) => t.status === 'existed').length;
+        failed += r.tasks.filter((t) => t.status === 'failed').length;
+      }
+      say({ tone: failed ? 'bad' : 'ok', text: `队列中 ${confirmed - existing - failed} 首，曲库已有 ${existing} 首${failed ? `，失败 ${failed} 首` : ''}` });
+    } catch (e) {
+      say({ tone: 'bad', text: `已确认 ${confirmed} 首，剩余 ${pending.length - confirmed} 首请核对队列后重试。${(e as Error).message}` });
+    } finally {
+      setProgress('');
+      acquireChanged();
+    }
+  };
+  return <>
+    {(songs.size > 0 || progress) && <button type="button" className="btn btn-quiet btn-small" disabled={!!progress} onClick={start}>
+      {progress || `全部转存（${songs.size} 首）`}
+    </button>}
+    {toast}
+  </>;
+}
 
 /** 舞台播放区与列表快捷“转存到曲库”按钮。 */
 export function AcquireButton({ song }: { song: AcquireSongReq }) {

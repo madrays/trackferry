@@ -1,7 +1,7 @@
 import type { Candidate, Layer, LayerName, LayerState, Route, RunOutcome, TakeoverRun } from './api';
 
 export const stops: LayerName[] = ['library', 'kuwo', 'kugou', 'migu', 'netease', 'xiaomi'];
-const builtIn: Record<string, string> = { library: '曲库', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', netease: '网易云', xiaomi: '小爱' };
+const builtIn: Record<string, string> = { library: '曲库', kuwo: '酷我', kugou: '酷狗', migu: '咪咕', netease: '网易云', xiaomi: '小爱', link: '外部音频', online: '在线音源' };
 /** Names of the music servers people added, learnt from whatever lists the platforms. */
 const named: Record<string, string> = {};
 /** The software each of those servers runs, for its logo: navidrome, gonic… */
@@ -201,8 +201,17 @@ export function onlineFrom(key?: string, source?: string): string | undefined {
   return key?.includes(':') && p !== 'name' ? p : undefined;
 }
 
+/** Where a decision ends on the way. 'link' is remote audio that belongs to no source; 'online'
+ *  an online song whose platform is not known yet. Neither may pass for the library. */
+export type Lane = LayerName | 'link' | 'online';
+export function laneOf(r: Pick<Route, 'decision' | 'source'>): Lane {
+  if (r.decision === 'native') return 'xiaomi';
+  return (r.source as Lane | undefined) || (r.decision === 'online' ? 'online' : 'library');
+}
+
 export function pushed(run?: TakeoverRun | null): Route | null {
   const s = run?.song;
-  const src = s ? (s.online ? onlineFrom(s.online, s.source) : 'library') : undefined;
-  return s ? { preview: false, decision: 'local', source: src, origin: resolveOrigin(src, s.origin), online: s.online, ms: 0, layers: [], track_id: s.track_id, list: s.list, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms } as unknown as Route : null;
+  if (!s) return null;
+  const src: Lane = s.online ? (onlineFrom(s.online, s.source) as Lane | undefined) ?? 'online' : s.track_id ? 'library' : 'link';
+  return { preview: false, decision: 'local', source: src, origin: resolveOrigin(src, s.origin), online: s.online, ms: 0, layers: [], track_id: s.track_id, list: s.list, title: s.title, artist: s.artist, album: s.album, cover: s.cover, duration_ms: s.duration_ms } as unknown as Route;
 }

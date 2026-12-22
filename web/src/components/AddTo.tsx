@@ -1,5 +1,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { api, ApiError, type ListInfo, type PlaylistSource, type SongRef, type WriteTarget } from '../api';
 import { summarizeBatchTargets } from '../batchSelection';
 import { acquireChanged } from './Acquire';
@@ -73,6 +74,7 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
   const [making, setMaking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [canRemoteAcquire, setCanRemoteAcquire] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const [report, setReport] = useState<{ name: string; targets: WriteTarget[] } | null>(null);
   const batch = songs && songs.length > 0 ? songs : null;
   const online = batch ? batch.some((item) => !item.track_id) : !song?.track_id;
@@ -117,9 +119,10 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
       const targets = [...(previous ?? []).filter((target) => !ids.includes(target.id)), ...r.targets];
       const changed = targets.filter((target) => target.status === 'changed').length;
       const queued = targets.filter((target) => target.status === 'queued').length;
-      if (queued > 0) acquireChanged();
+      if (queued > 0 || targets.some((target) => target.queued)) acquireChanged();
       if (targets.some((target) => target.status === 'failed' || target.status === 'skipped')) {
         setMaking(false);
+        if (targets.some((t) => t.status === 'changed' || t.added)) listsChanged();
         setReport({ name, targets });
         return;
       }
@@ -150,10 +153,24 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const failed = report?.targets.filter((target) => target.status === 'failed').map((target) => target.id) ?? [];
-  const close = () => { if (busy) return; if (report?.targets.some((t) => t.status === 'changed' || (t.added ?? 0) > 0)) listsChanged(); onClose(); };
+  const close = () => {
+    if (busy && batch) setMinimized(true);
+    else if (!busy) onClose();
+  };
+  if (minimized && batch) return createPortal(
+    <button type="button" className="play-state batch-progress" onClick={() => setMinimized(false)}>
+      <span role="status">{busy ? `正在加入 ${batch.length} 首 · 查看进度` : '写入未完成 · 查看结果'}</span>
+    </button>, document.body,
+  );
   const sheetTitle = report ? `加入「${report.name}」的结果` : batch ? `把${title}加入` : `把《${title}》加入`;
   return (
-    <Sheet title={sheetTitle} onClose={close}>
+    <Sheet title={sheetTitle} onClose={close} footer={busy && batch && (
+      <footer className="batch-busy" role="status">
+        <span className="spinner spinner-tiny" aria-hidden="true" />
+        <span>正在加入 {batch.length.toLocaleString('zh-CN')} 首…</span>
+        <button className="btn btn-small btn-quiet" type="button" onClick={close}>收起</button>
+      </footer>
+    )}>
       {error && <p className="field-error" role="alert">{error}</p>}
       {report ? <>
         <WriteResults targets={report.targets} />

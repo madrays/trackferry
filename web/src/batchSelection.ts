@@ -9,14 +9,24 @@ export function toggleSelection(selected: ReadonlySet<number>, id: number): Set<
   return next;
 }
 
-export function toggleAllSelection(selected: ReadonlySet<number>, ids: readonly number[]): Set<number> {
+/** Whether "select all" should now clear: everything is picked, or as much as the limit allows. */
+export function selectionFilled(selected: ReadonlySet<number>, ids: readonly number[], limit = Infinity): boolean {
+  if (ids.length === 0) return false;
+  if (ids.every((id) => selected.has(id))) return true;
+  return selected.size >= limit && ids.some((id) => selected.has(id));
+}
+
+/** Selects every id in order, up to limit; when already filled, clears them instead. */
+export function toggleAllSelection(selected: ReadonlySet<number>, ids: readonly number[], limit = Infinity): Set<number> {
   if (ids.length === 0) return new Set(selected);
-  const allPicked = ids.every((id) => selected.has(id));
   const next = new Set(selected);
-  if (allPicked) {
+  if (selectionFilled(selected, ids, limit)) {
     for (const id of ids) next.delete(id);
   } else {
-    for (const id of ids) next.add(id);
+    for (const id of ids) {
+      if (next.size >= limit) break;
+      next.add(id);
+    }
   }
   return next;
 }

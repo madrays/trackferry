@@ -53,6 +53,16 @@ const tiles: Record<string, TileSpec> = {
     to: '#e08a3c',
     glyph: <path fillRule="evenodd" d="M5 8.2A1.7 1.7 0 0 1 6.7 6.5h3.1c.45 0 .88.18 1.2.5l1 1h5.3A1.7 1.7 0 0 1 19 9.7v6.6a1.7 1.7 0 0 1-1.7 1.7H6.7A1.7 1.7 0 0 1 5 16.3zm8.4 2.3v3.05a1.55 1.55 0 1 0 1.1 1.48V12.1l1.5.45v-1.1z" />,
   },
+  link: {
+    from: '#8fb4e8',
+    to: '#3f62a8',
+    glyph: <path d="M10.6 13.4a2.9 2.9 0 0 0 4.1 0l2.6-2.6a2.9 2.9 0 0 0-4.1-4.1l-1 1M13.4 10.6a2.9 2.9 0 0 0-4.1 0l-2.6 2.6a2.9 2.9 0 0 0 4.1 4.1l1-1" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" />,
+  },
+  online: {
+    from: '#9bc7d8',
+    to: '#3b7488',
+    glyph: <path d="M7.6 17.2a3.4 3.4 0 0 1-.3-6.8 4.9 4.9 0 0 1 9.4 1.1 2.9 2.9 0 0 1-.4 5.7z" />,
+  },
   apple: {
     from: '#fa586a',
     to: '#d82243',

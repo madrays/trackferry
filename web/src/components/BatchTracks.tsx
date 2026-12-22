@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, ApiError, type SongRef } from '../api';
-import { MAX_BATCH_SONGS, orderedSelectedIds, pruneSelection, toggleAllSelection, toggleSelection } from '../batchSelection';
+import { MAX_BATCH_SONGS, orderedSelectedIds, pruneSelection, selectionFilled, toggleAllSelection, toggleSelection } from '../batchSelection';
 import { AddToSheet } from './AddTo';
 import { useToast } from './Toast';
 import './batch-tracks.css';
@@ -18,6 +18,12 @@ export interface BatchTrackController {
   selectedCount: number;
   totalCount: number;
   allSelected: boolean;
+  /** Selected as many as one batch can take. */
+  atLimit: boolean;
+  /** Bumps each time a pick was refused for the limit. */
+  refused: number;
+  /** What "select all" covers, e.g. 本页 for a paged list. */
+  scope: string;
   selectedSongs: SongRef[];
   enter: () => void;
   exit: () => void;
@@ -39,9 +45,12 @@ const listAddGlyph = (
   </svg>
 );
 
-export function useTrackSelection(tracks: readonly { id: number }[], resetKey = ''): BatchTrackController {
+export function useTrackSelection(tracks: readonly { id: number }[], resetKey = '', scope = ''): BatchTrackController {
   const [active, setActive] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [refused, setRefused] = useState(0);
+  const current = useRef(selected);
+  current.current = selected;
 
   const trackIds = useMemo(() => tracks.map((t) => t.id), [tracks]);
 
@@ -68,16 +77,23 @@ export function useTrackSelection(tracks: readonly { id: number }[], resetKey = 
   }, []);
 
   const toggle = useCallback((id: number) => {
-    setSelected((cur) => toggleSelection(cur, id));
+    const cur = current.current;
+    if (!cur.has(id) && cur.size >= MAX_BATCH_SONGS) {
+      setRefused((n) => n + 1);
+      return;
+    }
+    setSelected((c) => !c.has(id) && c.size >= MAX_BATCH_SONGS ? c : toggleSelection(c, id));
   }, []);
 
   const toggleAll = useCallback(() => {
-    setSelected((cur) => toggleAllSelection(cur, trackIds));
+    const cur = current.current;
+    if (!selectionFilled(cur, trackIds, MAX_BATCH_SONGS) && trackIds.length > MAX_BATCH_SONGS) setRefused((n) => n + 1);
+    setSelected((c) => toggleAllSelection(c, trackIds, MAX_BATCH_SONGS));
   }, [trackIds]);
 
   const orderedIds = useMemo(() => orderedSelectedIds(tracks, selected), [tracks, selected]);
   const selectedSongs = useMemo<SongRef[]>(() => orderedIds.map((track_id) => ({ track_id })), [orderedIds]);
-  const allSelected = trackIds.length > 0 && trackIds.every((id) => selected.has(id));
+  const allSelected = useMemo(() => selectionFilled(selected, trackIds, MAX_BATCH_SONGS), [selected, trackIds]);
   const selection = useMemo<TrackSelection>(() => ({ active, selected, onToggle: toggle }), [active, selected, toggle]);
 
   return {
@@ -86,6 +102,9 @@ export function useTrackSelection(tracks: readonly { id: number }[], resetKey = 
     selectedCount: orderedIds.length,
     totalCount: trackIds.length,
     allSelected,
+    atLimit: selected.size >= MAX_BATCH_SONGS,
+    refused,
+    scope,
     selectedSongs,
     enter,
     exit,
@@ -111,42 +130,50 @@ export function BatchSelectButton({ batch, className = '' }: { batch: BatchTrack
 }
 
 export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
-  const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<SongRef[] | null>(null);
+  const adding = pending !== null;
   const [toast, say] = useToast();
+  const { active, exit, refused } = batch;
 
   useEffect(() => {
-    if (!batch.active) {
-      setAdding(false);
+    if (!active) {
+      setPending(null);
       return;
     }
+    if (adding) return; // 弹窗自己处理 Esc
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !adding) batch.exit();
+      if (e.key === 'Escape' && !e.defaultPrevented) exit();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [batch, adding]);
+  }, [active, exit, adding]);
+
+  useEffect(() => {
+    if (refused > 0) say({ tone: 'bad', text: `一次最多选 ${MAX_BATCH_SONGS.toLocaleString('zh-CN')} 首，先加入这些，再选剩下的` });
+  }, [refused, say]);
 
   const openAdd = () => {
     if (batch.selectedCount === 0) return;
-    if (batch.selectedCount > MAX_BATCH_SONGS) {
-      say({ tone: 'bad', text: `单次最多选择 ${MAX_BATCH_SONGS} 首歌曲` });
-      return;
-    }
-    setAdding(true);
+    say(null);
+    setPending(batch.selectedSongs);
   };
+  const scope = batch.scope ? `全选${batch.scope}` : '全选';
 
   return (
     <>
-      {batch.active && createPortal(
+      {batch.active && !adding && createPortal(
         <div className="batch-bar glass" role="region" aria-label="批量操作">
           <div className="batch-bar-info">
-            <strong className="num">已选 {batch.selectedCount.toLocaleString('zh-CN')} 首</strong>
+            <strong className="num" aria-live="polite">
+              已选 {batch.selectedCount.toLocaleString('zh-CN')} 首
+              {batch.atLimit && <small>已到上限</small>}
+            </strong>
             <button type="button" className="batch-bar-link" onClick={batch.toggleAll}>
-              {batch.allSelected ? '取消全选' : `全选 (${batch.totalCount.toLocaleString('zh-CN')})`}
+              {batch.allSelected ? '取消全选' : `${scope} ${batch.totalCount.toLocaleString('zh-CN')} 首`}
             </button>
           </div>
           <div className="batch-bar-acts">
-            <button type="button" className="btn btn-small btn-quiet" onClick={batch.exit}>取消</button>
+            <button type="button" className="btn btn-small btn-quiet" onClick={exit}>取消</button>
             <button
               type="button"
               className="btn btn-small btn-primary"
@@ -160,11 +187,11 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
         </div>,
         document.body,
       )}
-      {adding && batch.selectedSongs.length > 0 && (
+      {pending && (
         <AddToSheet
-          songs={batch.selectedSongs}
-          title={`已选的 ${batch.selectedSongs.length} 首歌`}
-          onClose={() => setAdding(false)}
+          songs={pending}
+          title={`已选的 ${pending.length} 首歌`}
+          onClose={() => setPending(null)}
           onDone={batch.exit}
           say={say}
         />

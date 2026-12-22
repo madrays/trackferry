@@ -5,7 +5,7 @@ import { api, ApiError, shelfList, type ShelfPage, type Album, type Artist, type
 import { useSession } from '../session';
 import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
-import { AcquireQueue, acquireChanged, downloadIcon, useAcquire } from '../components/Acquire';
+import { AcquireAll, AcquireQueue, acquireChanged, downloadIcon, useAcquire } from '../components/Acquire';
 import { EditableListCover, ListCover } from '../components/ListCover';
 import { PlaylistExportButton, PlaylistImportButton, PlaylistImportSheet } from '../components/PlaylistTransfer';
 import { ListSourcePicker, NewList } from '../components/AddTo';
@@ -735,7 +735,7 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
   if (data) shown.current = data;
   const view = data ?? shown.current;
   const pageTracks = useMemo(() => view?.items ?? EMPTY_TRACKS, [view]);
-  const batch = useTrackSelection(pageTracks, `${sort}/${page}`);
+  const batch = useTrackSelection(pageTracks, `${sort}/${page}`, (view?.pages ?? 1) > 1 ? '本页' : '');
   useEffect(() => {
     const el = box.current;
     if (!el || near) return;
@@ -828,7 +828,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
   const [result, setResult] = useState<{ key: string; data?: CatalogPage<Album | Artist | Track>; error?: string }>();
   const { data, error } = result?.key === key ? result : {};
   const catalogTracks = useMemo(() => (data && kind === 'tracks' ? (data.items as Track[]) : EMPTY_TRACKS), [data, kind]);
-  const batch = useTrackSelection(catalogTracks, key);
+  const batch = useTrackSelection(catalogTracks, key, (data?.pages ?? 1) > 1 ? '本页' : '');
   useEffect(() => {
     const controller = new AbortController();
     (api[kind] as (page: number, sort: CatalogSort, signal: AbortSignal) => Promise<CatalogPage<Album | Artist | Track>>)(page, sort, controller.signal).then(
@@ -1285,7 +1285,7 @@ function FollowNetease({ linked, onDone }: { linked: boolean; onDone: (l?: ListI
   );
 }
 
-const stateWord = (e: ListEntry, failed = false) => failed || e.why ? '放不了' : e.state === 'library' ? '曲库' : e.state === 'online' ? '' : '没找到';
+const stateWord = (e: ListEntry, failed = false) => failed || e.why ? '放不了' : e.state === 'library' ? '曲库' : e.state === 'online' ? (e.by_name ? '按歌名找' : '') : '没找到';
 
 function MixedEntries({ entries, collection, devices, navigate, list }: { entries: ListEntry[]; collection: Collection; devices: Device[]; navigate: Nav; list?: { id: string; name: string } }) {
   const player = usePlayOn(devices);
@@ -1399,6 +1399,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
             <div className="fixed-acts">
               {s.library + s.online > 0 && <Play what={{ collection: from }} title={l.name} devices={devices} label={only ? `播放这 ${s.library} 首` : `${chart ? '播放全榜' : '播放全部'} ${s.library + s.online} 首`} ordered={chart ? '按名次' : shelf === 'artist' ? '按热度' : '按顺序'} />}
               {s.library > 0 && s.library < s.library + s.online && <button type="button" className="btn btn-quiet btn-small" aria-pressed={only} onClick={() => setOnly(!only)}>{only ? '看全部' : '只看曲库有的'}</button>}
+              {!localPlayer() && live && !only && d && s.online > 0 && <AcquireAll entries={d.entries} />}
               {!localPlayer() && !live && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={sync}>{busy === 'sync' ? <span className="spinner spinner-tiny" /> : '现在刷新'}</button>}
               {chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={save}>{busy === 'save' ? <span className="spinner spinner-tiny" /> : '存成歌单'}</button>}
               {!localPlayer() && s.library < s.total && <a className="btn btn-quiet btn-small" href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a>}
