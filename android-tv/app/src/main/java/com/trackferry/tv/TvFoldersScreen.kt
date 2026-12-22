@@ -1,13 +1,16 @@
 package com.trackferry.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,13 +19,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,9 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -55,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,41 +118,48 @@ private fun TvFolderSleeve(
     nas: NasConnection,
     node: TvFolderNode,
     focused: Boolean,
+    width: Dp,
     pocketRadius: Dp,
     large: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val previews = remember(node.previewCovers) { node.previewCovers.filter { it.isNotBlank() } }
+    val previews = remember(node.previewCovers) { node.previewCovers.filter { it.isNotBlank() }.distinct().take(4) }
     val isStack = previews.size >= 2
     val showCollage = node.directTracks == 0 && previews.size >= 2
     val hasSingleVinyl = !isStack && node.cover.isNotBlank()
 
-    val lift by animateFloatAsState(
+    // 只在绘制阶段读取 lift，消除聚焦切换时的整卡重测与子组合开销
+    val liftState = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "tvSleeveLift",
     )
 
-    BoxWithConstraints(modifier = modifier.aspectRatio(100f / 110f)) {
-        val w = maxWidth
-        val h = maxHeight
+    // 同一文件夹最多只加载 4 张不重复的缩略图（叠片与四宫格共用同一份 Bitmap，不再重复查 6 次）
+    val p0 = if (isStack) rememberArtwork(nas, previews[0], large = false) else null
+    val p1 = if (isStack) rememberArtwork(nas, previews[1], large = false) else null
+    val p2 = if (isStack && previews.size > 2) rememberArtwork(nas, previews[2], large = false) else p0
+    val p3 = if (isStack && previews.size > 3) rememberArtwork(nas, previews[3], large = false) else p1
 
+    val h = width * 1.10f
+    Box(modifier = modifier.size(width = width, height = h)) {
         if (isStack) {
-            val b1 = rememberArtwork(nas, previews[1], large = false)
-            val b2 = rememberArtwork(nas, previews[2 % previews.size], large = false)
-            val layer2W = w * 0.76f
-            val layer1W = w * 0.88f
+            val layer2W = width * 0.76f
+            val layer1W = width * 0.88f
 
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-6f * lift).dp)
-                    .rotate(2.0f * lift)
+                    .graphicsLayer {
+                        val l = liftState.value
+                        translationY = (-6f * l) * density
+                        rotationZ = 2.0f * l
+                        alpha = 0.68f + 0.14f * l
+                    }
                     .size(layer2W)
-                    .clip(RoundedCornerShape((pocketRadius - 3.dp).coerceAtLeast(6.dp)))
-                    .alpha(0.68f + 0.14f * lift),
+                    .clip(RoundedCornerShape((pocketRadius - 3.dp).coerceAtLeast(6.dp))),
             ) {
-                TvTileImg(b2, node.name, Modifier.fillMaxSize())
+                TvTileImg(p2, node.name, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
             }
 
@@ -156,8 +167,11 @@ private fun TvFolderSleeve(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = h * 0.045f)
-                    .offset(y = (-3.5f * lift).dp)
-                    .rotate(-1.8f * lift)
+                    .graphicsLayer {
+                        val l = liftState.value
+                        translationY = (-3.5f * l) * density
+                        rotationZ = -1.8f * l
+                    }
                     .size(layer1W)
                     .clip(RoundedCornerShape((pocketRadius - 1.dp).coerceAtLeast(8.dp)))
                     .border(
@@ -166,17 +180,20 @@ private fun TvFolderSleeve(
                         shape = RoundedCornerShape((pocketRadius - 1.dp).coerceAtLeast(8.dp)),
                     ),
             ) {
-                TvTileImg(b1, node.name, Modifier.fillMaxSize())
+                TvTileImg(p1, node.name, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)))
             }
         } else if (hasSingleVinyl) {
-            val discSize = w * 0.82f
+            val discSize = width * 0.82f
             Canvas(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = h * 0.015f)
-                    .offset(y = (-7f * lift).dp)
-                    .rotate(24f * lift)
+                    .graphicsLayer {
+                        val l = liftState.value
+                        translationY = (-7f * l) * density
+                        rotationZ = 24f * l
+                    }
                     .size(discSize),
             ) {
                 val r = size.minDimension / 2f
@@ -219,31 +236,25 @@ private fun TvFolderSleeve(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .aspectRatio(1f)
+                .size(width)
                 .clip(pocketShape)
                 .background(Color(0xFF14181E))
                 .border(
-                    width = if (focused) 1.8.dp else 0.75.dp,
-                    color = if (focused) Accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                    width = if (focused) 2.2.dp else 0.75.dp,
+                    color = if (focused) FocusRing else Color.White.copy(alpha = 0.16f),
                     shape = pocketShape,
                 ),
             contentAlignment = Alignment.Center,
         ) {
             if (showCollage) {
-                val tiles = List(4) { idx -> previews[idx % previews.size] }
-                val b0 = rememberArtwork(nas, tiles[0], large = false)
-                val b1 = rememberArtwork(nas, tiles[1], large = false)
-                val b2 = rememberArtwork(nas, tiles[2], large = false)
-                val b3 = rememberArtwork(nas, tiles[3], large = false)
                 Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        TvTileImg(b0, node.name, Modifier.weight(1f).fillMaxSize())
-                        TvTileImg(b1, node.name, Modifier.weight(1f).fillMaxSize())
+                        TvTileImg(p0, node.name, Modifier.weight(1f).fillMaxSize())
+                        TvTileImg(p1, node.name, Modifier.weight(1f).fillMaxSize())
                     }
                     Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        TvTileImg(b2, node.name, Modifier.weight(1f).fillMaxSize())
-                        TvTileImg(b3, node.name, Modifier.weight(1f).fillMaxSize())
+                        TvTileImg(p2, node.name, Modifier.weight(1f).fillMaxSize())
+                        TvTileImg(p3, node.name, Modifier.weight(1f).fillMaxSize())
                     }
                 }
             } else {
@@ -288,18 +299,28 @@ private fun TvTileImg(bmp: android.graphics.Bitmap?, desc: String, modifier: Mod
     }
 }
 
+/** 文件夹页走到哪了。打开播放页时整个曲库界面会被移走，这些放在外面，返回时才能回到原处。 */
+internal class TvFoldersState {
+    var activeId by mutableStateOf("")
+    /** 每个目录里上次点进去的子文件夹。 */
+    val child = mutableMapOf<String, String>()
+    /** 每个目录里上次停在哪首歌，停在别处就没有。 */
+    val track = mutableMapOf<String, Long>()
+}
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun TvFoldersScreen(
     nas: NasConnection,
+    state: TvFoldersState,
     gutter: Dp,
     short: Boolean,
     revoked: () -> Unit,
     onPlayFolderQueue: (ListeningQueue, Int, Long) -> Unit,
     onExitToHome: () -> Unit,
+    changed: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var activeId by remember { mutableStateOf("") }
     var detail by remember { mutableStateOf<TvFolderDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
@@ -313,11 +334,11 @@ internal fun TvFoldersScreen(
     var lastPlay by remember { mutableStateOf<(() -> Unit)?>(null) }
     // 遥控器焦点：换目录时旧卡片随旧目录一起离开，读完新目录要主动落到一个按钮上。
     // 记住每个目录里上次点进去的子文件夹，返回时回到那张卡片。
-    val focusedChild = remember { mutableMapOf<String, String>() }
     val heroFocus = remember { FocusRequester() }
     val firstChildFocus = remember { FocusRequester() }
     val returnChildFocus = remember { FocusRequester() }
     val lastRowLastChildFocus = remember { FocusRequester() }
+    val returnTrackFocus = remember { FocusRequester() }
     val firstTrackFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     var firstChildReady by remember(detail?.folder?.id) { mutableStateOf(false) }
@@ -325,22 +346,30 @@ internal fun TvFoldersScreen(
     var firstTrackReady by remember(detail?.folder?.id) { mutableStateOf(false) }
     var gridColumns by remember { mutableIntStateOf(if (short) 4 else 5) }
     val parentId = detail?.folder?.parentId.orEmpty()
+    val canScrollTop by remember { derivedStateOf { listState.firstVisibleItemIndex >= 3 } }
     BackHandler {
-        if (parentId.isNotBlank()) {
-            activeId = parentId
+        if (canScrollTop) {
+            scope.launch {
+                listState.smoothScrollToTop()
+                withFrameNanos {}
+                focusFirst(heroFocus, firstChildFocus, firstTrackFocus)
+            }
+        } else if (parentId.isNotBlank()) {
+            detail?.folder?.id?.let { state.track -= it }
+            state.activeId = parentId
         } else {
             onExitToHome()
         }
     }
 
-    LaunchedEffect(activeId, reload) {
+    LaunchedEffect(state.activeId, reload) {
         playbackJob?.cancel()
         detail = null
         loading = true
         error = ""
         playError = ""
         try {
-            detail = withContext(Dispatchers.IO) { nas.folderDetail(activeId) }
+            detail = withContext(Dispatchers.IO) { nas.folderDetail(state.activeId) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: TvHttpError) {
@@ -360,23 +389,29 @@ internal fun TvFoldersScreen(
         val d = detail
         withFrameNanos {}
         if (d == null) {
-            if (error.isNotBlank()) runCatching { retryFocus.requestFocus() }
+            if (error.isNotBlank()) retryFocus.take()
             return@LaunchedEffect
         }
         val cols = gridColumns.coerceAtLeast(1)
-        val backIdx = focusedChild[d.folder.id]?.let { id -> d.children.indexOfFirst { it.id == id } } ?: -1
+        val songIdx = state.track[d.folder.id]?.let { id -> d.tracks.indexOfFirst { it.id == id } } ?: -1
+        if (songIdx >= 0) {
+            // 0=Hero，有子文件夹时再加标题和网格行，然后是歌曲标题
+            val rows = if (d.children.isEmpty()) 0 else 1 + (d.children.size + cols - 1) / cols
+            listState.scrollToItem(2 + rows + songIdx)
+            withFrameNanos {}
+            if (returnTrackFocus.take()) return@LaunchedEffect
+        }
+        val backIdx = state.child[d.folder.id]?.let { id -> d.children.indexOfFirst { it.id == id } } ?: -1
         if (backIdx >= 0) {
             // LazyColumn 中：0=Hero, 1=子文件夹标题, 2+row=子文件夹网格行
             val targetItem = 2 + backIdx / cols
             listState.scrollToItem(targetItem)
             withFrameNanos {}
-            if (runCatching { returnChildFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            if (returnChildFocus.take()) return@LaunchedEffect
         }
         listState.scrollToItem(0)
         withFrameNanos {}
-        if (runCatching { heroFocus.requestFocus() }.isSuccess) return@LaunchedEffect
-        if (d.children.isNotEmpty() && runCatching { firstChildFocus.requestFocus() }.isSuccess) return@LaunchedEffect
-        if (d.tracks.isNotEmpty()) runCatching { firstTrackFocus.requestFocus() }
+        focusFirst(heroFocus, firstChildFocus, firstTrackFocus)
     }
 
     LaunchedEffect(detail?.breadcrumbs?.size, detail?.folder?.id) {
@@ -433,7 +468,8 @@ internal fun TvFoldersScreen(
             ) {
                 LazyRow(
                     state = crumbListState,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusBleed(),
+                    contentPadding = PaddingValues(horizontal = FocusBleed),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -447,13 +483,13 @@ internal fun TvFoldersScreen(
                             var focused by remember { mutableStateOf(false) }
                             val shape = RoundedCornerShape(14.dp)
                             Surface(
-                                onClick = { if (!isLast) activeId = crumb.id },
+                                onClick = { if (!isLast) state.activeId = crumb.id },
                                 enabled = !isLast,
                                 modifier = Modifier.onFocusChanged { focused = it.isFocused },
                                 shape = ClickableSurfaceDefaults.shape(shape),
                                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f, pressedScale = 0.98f),
                                 border = ClickableSurfaceDefaults.border(
-                                    focusedBorder = Border(BorderStroke(1.5.dp, Accent), shape = shape),
+                                    focusedBorder = Border(BorderStroke(1.5.dp, FocusRing), shape = shape),
                                 ),
                                 colors = ClickableSurfaceDefaults.colors(
                                     containerColor = if (isLast) Color.White.copy(alpha = 0.10f) else Color.Transparent,
@@ -478,14 +514,17 @@ internal fun TvFoldersScreen(
         if (error.isNotBlank()) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(error, color = Accent, fontSize = 15.sp)
-                TvButton("回到根目录") { activeId = "" }
+                TvButton("回到根目录") { state.activeId = "" }
                 TvButton("重试", Modifier.focusRequester(retryFocus)) { reload++ }
             }
         }
         if (playError.isNotBlank()) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(playError, color = Accent, fontSize = 15.sp)
-                lastPlay?.let { again -> TvButton(if (playError.startsWith("这首歌已经不在")) "刷新文件夹" else "再放一次") { again() } }
+                lastPlay?.let { again -> TvButton(if (playError.startsWith("这首歌已经不在")) "刷新文件夹" else "再放一次") {
+                    focusFirst(heroFocus, firstTrackFocus, firstChildFocus) // 按下后这个键就没了
+                    again()
+                } }
             }
         }
 
@@ -514,23 +553,27 @@ internal fun TvFoldersScreen(
             val rawSide = (maxWidth - rowHPad * 2 - cardGap * (cols - 1)) / cols
             val cardSide = rawSide.coerceAtMost(if (short) 128.dp else 150.dp)
             val childRows = remember(d.children, cols) { d.children.chunked(cols) }
-            val backTo = focusedChild[folder.id]
+            val backTo = state.child[folder.id]
+            val backSong = remember(d) { state.track[folder.id] }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val padPx = with(density) { 10.dp.toPx() }
+    var actingTrack by remember { mutableStateOf<NasTrack?>(null) }
+    actingTrack?.let { t -> TvSongActions(nas, t, onDismiss = { actingTrack = null }, changed = changed) }
 
+            TvAnchorScrolling(keepInViewOnly = true, paddingPx = padPx) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().focusRestorer(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 12.dp),
             ) {
                 // Hero 纳入 LazyColumn 随内容向上滚出，首屏就能完整看到一整行子文件夹，不再被底部裁切。
-                item(key = "tv_folder_hero") {
-                    val heroShape = RoundedCornerShape(18.dp)
+                item(key = "tv_folder_hero", contentType = "hero") {
+                    val heroShape = RoundedCornerShape(16.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(heroShape)
-                            .background(Glass)
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), heroShape)
+                            .padding(bottom = if (short) 10.dp else 12.dp)
+                            .glass(heroShape, GlassStyle.Panel)
                             .padding(horizontal = 18.dp, vertical = if (short) 10.dp else 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -539,9 +582,9 @@ internal fun TvFoldersScreen(
                             nas = nas,
                             node = folder,
                             focused = false,
+                            width = if (short) 64.dp else 76.dp,
                             pocketRadius = 11.dp,
                             large = true,
-                            modifier = Modifier.width(if (short) 64.dp else 76.dp),
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -553,7 +596,6 @@ internal fun TvFoldersScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val meta = buildList {
-                                if (folder.sourceName.isNotBlank() && folder.sourceName != folder.name) add(folder.sourceName)
                                 if (folder.childCount > 0) add("${folder.childCount} 个子目录")
                                 if (folder.directTracks > 0) add("${folder.directTracks} 首本层歌曲")
                                 if (folder.totalTracks > folder.directTracks) add("共 ${folder.totalTracks} 首")
@@ -561,7 +603,11 @@ internal fun TvFoldersScreen(
                                 else if (d.inheritedFromName.isNotBlank()) add("继承排除：${d.inheritedFromName}")
                                 if (d.ordered) add("顺序播一次")
                             }.joinToString(" · ")
-                            Text(meta, color = Muted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // 整个文件夹出自一处，写在这里就够，下面每首不再重复
+                                if (folder.source.isNotBlank()) SourceTag(folder.source, "", size = 15.dp, text = 13.5.sp, label = folder.sourceName)
+                                Text(meta, color = Muted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
 
                             Spacer(Modifier.height(2.dp))
                             // 显式指定向下焦点落到第一行子文件夹或第一首歌（仅在目标已挂载时绑定），避免按「下」穿透到底部播放控制栏。
@@ -575,9 +621,10 @@ internal fun TvFoldersScreen(
                                 val base = Modifier.focusProperties { down = downTarget }
                                 if (claimed) base else base.focusRequester(heroFocus).also { claimed = true }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            // 全部改为干净无底 SVG + 文字；「含子目录」用层叠目录图标 + 竖分隔线 + 青色调数字明确区分范围
+                            Row(Modifier.focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (d.remember && d.resumeIndex >= 0 && folder.totalTracks > 0) {
-                                    TvButton("继续上次（第 ${d.resumeIndex + 1} 首）", heroBtnModifier(), primary = true) {
+                                    TvButton("继续第 ${d.resumeIndex + 1} 首", heroBtnModifier(), glyph = TvGlyph.Play) {
                                         launchFolderPlayback(
                                             folder.id,
                                             folder.name,
@@ -588,44 +635,53 @@ internal fun TvFoldersScreen(
                                     }
                                 }
                                 if (d.remember && d.resumeIndex >= 0) {
-                                    TvButton("从头放", heroBtnModifier()) {
+                                    TvButton("从头放", heroBtnModifier(), glyph = TvGlyph.Repeat) {
                                         launchFolderPlayback(folder.id, folder.name, if (isPureCategory || d.resumeRecursive) "recursive" else "direct", restart = true)
                                     }
                                 }
                                 if (isPureCategory) {
-                                    TvButton("播放全部（${folder.totalTracks} 首）", heroBtnModifier(), primary = !(d.remember && d.resumeIndex >= 0)) {
+                                    TvButton("播放全部 · ${folder.totalTracks} 首", heroBtnModifier(), glyph = TvGlyph.Play) {
                                         launchFolderPlayback(folder.id, folder.name, "recursive")
                                     }
                                 } else if (folder.directTracks > 0) {
                                     TvButton(
-                                        if (isMixed) "播放当前（${folder.directTracks} 首）" else "播放文件夹",
+                                        if (isMixed) "仅播本层 · ${folder.directTracks} 首" else "播放全部 · ${folder.directTracks} 首",
                                         heroBtnModifier(),
-                                        primary = !(d.remember && d.resumeIndex >= 0),
+                                        glyph = TvGlyph.Play,
                                     ) {
                                         launchFolderPlayback(folder.id, folder.name, "direct")
                                     }
                                     if (isMixed) {
-                                        TvButton("含子目录（${folder.totalTracks} 首）", heroBtnModifier()) {
+                                        Box(Modifier.width(1.dp).height(16.dp).background(Color.White.copy(alpha = 0.16f)))
+                                        FolderRecursiveAction(
+                                            total = folder.totalTracks,
+                                            modifier = heroBtnModifier(),
+                                        ) {
                                             launchFolderPlayback(folder.id, folder.name, "recursive")
                                         }
                                     }
                                 }
+                                TvBatchAction(nas, d.tracks, folder = folder, changed = changed)
                             }
                         }
                     }
                 }
 
                 if (childRows.isNotEmpty()) {
-                    item(key = "tv_subfolders_head") {
+                    item(key = "tv_subfolders_head", contentType = "head") {
                         Text(
                             "子文件夹（${d.children.size}）",
                             color = Ink,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = rowHPad, top = 2.dp),
+                            modifier = Modifier.padding(start = rowHPad, top = 2.dp, bottom = 6.dp),
                         )
                     }
-                    keyedItemsIndexed(childRows, key = { idx, row -> "tv_subrow_${idx}_${row.first().id}" }) { rowIdx, row ->
+                    keyedItemsIndexed(
+                        childRows,
+                        key = { idx, row -> "tv_subrow_${idx}_${row.first().id}" },
+                        contentType = { _, _ -> "folder_row" },
+                    ) { rowIdx, row ->
                         val isLastChildRow = rowIdx == childRows.lastIndex
                         val isPenultimateRow = rowIdx == childRows.lastIndex - 1
                         val lastRowSize = childRows.last().size
@@ -671,7 +727,7 @@ internal fun TvFoldersScreen(
                                     node = child,
                                     side = cardSide,
                                     modifier = cardModifier,
-                                    onClick = { focusedChild[folder.id] = child.id; activeId = child.id },
+                                    onClick = { state.child[folder.id] = child.id; state.track -= folder.id; state.activeId = child.id },
                                 )
                             }
                         }
@@ -679,16 +735,20 @@ internal fun TvFoldersScreen(
                 }
 
                 if (d.tracks.isNotEmpty()) {
-                    item(key = "tv_tracks_head") {
+                    item(key = "tv_tracks_head", contentType = "head") {
                         Text(
                             "本层歌曲（${d.tracks.size}）",
                             color = Ink,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 6.dp, top = if (childRows.isNotEmpty()) 4.dp else 0.dp),
+                            modifier = Modifier.padding(start = 6.dp, top = if (childRows.isNotEmpty()) 12.dp else 2.dp, bottom = 6.dp),
                         )
                     }
-                    keyedItemsIndexed(d.tracks, key = { _, t -> "tv_tr_${t.id}" }) { idx, track ->
+                    keyedItemsIndexed(
+                        d.tracks,
+                        key = { _, t -> "tv_tr_${t.id}" },
+                        contentType = { _, _ -> "folder_track" },
+                    ) { idx, track ->
                         if (idx == 0) {
                             DisposableEffect(folder.id, track.id) {
                                 firstTrackReady = true
@@ -696,54 +756,116 @@ internal fun TvFoldersScreen(
                             }
                         }
                         val bitmap = rememberSongArt(nas, track.cover, track.title, track.artist, track.album)
-                        FerryTile(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp)
-                                .then(if (idx == 0) Modifier.focusRequester(firstTrackFocus) else Modifier),
-                            onClick = { launchFolderPlayback(folder.id, folder.name, "direct", track.id, 0L) },
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
+                            FerryTile(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    .weight(1f)
+                                    .then(if (idx == 0) Modifier.focusRequester(firstTrackFocus) else Modifier)
+                                    .then(if (track.id == backSong) Modifier.focusRequester(returnTrackFocus) else Modifier),
+                                onLongClick = { actingTrack = track },
+                                onClick = { state.track[folder.id] = track.id; launchFolderPlayback(folder.id, folder.name, "direct", track.id, 0L) },
                             ) {
-                                Text(
-                                    text = (idx + 1).toString().padStart(2, '0'),
-                                    color = Muted,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.width(26.dp),
-                                )
-                                FerryCover(track.title, bitmap, Modifier.size(38.dp), radius = 7)
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                     Text(
-                                        text = track.title,
-                                        color = Ink,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = (idx + 1).toString().padStart(2, '0'),
+                                        color = Muted,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.width(26.dp),
                                     )
-                                    val sub = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
-                                    if (sub.isNotBlank()) {
-                                        Text(sub, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    FerryCover(track.title, bitmap, Modifier.size(38.dp), radius = 7)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = track.title,
+                                            color = Ink,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val sub = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
+                                        if (sub.isNotBlank()) {
+                                            Text(sub, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (track.duration > 0) {
+                                        val secs = track.duration / 1000
+                                        Text(
+                                            text = "%d:%02d".format(secs / 60, secs % 60),
+                                            color = Muted,
+                                            fontSize = 13.sp,
+                                        )
                                     }
                                 }
-                                if (track.duration > 0) {
-                                    val secs = track.duration / 1000
-                                    Text(
-                                        text = "%d:%02d".format(secs / 60, secs % 60),
-                                        color = Muted,
-                                        fontSize = 13.sp,
-                                    )
-                                }
                             }
+                            RowActionIcon(
+                                label = "更多操作",
+                                glyph = TvGlyph.More,
+                                tint = Ink.copy(alpha = 0.72f),
+                                onClick = { actingTrack = track },
+                            )
                         }
                     }
                 }
             }
+            }
+        }
+    }
+}
+
+/** 文件夹页「含子目录播放」专用无底操作：层叠目录图标 + 青色高亮总数，和「仅播本层」一眼区分范围。 */
+@Composable
+private fun FolderRecursiveAction(
+    total: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    var focused by remember { mutableStateOf(false) }
+    val scale = rememberFocusScale(focused, 1.03f)
+    val tint = if (focused) GlassDarkInk else Teal
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .tapToClick(onClick = onClick)
+            .scaleBy(scale)
+            .height(36.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focused) Modifier.glass(shape, GlassStyle.Bright) else Modifier),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = clearSurfaceColors(content = tint, focusedContent = tint),
+        border = clearSurfaceBorder(),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
+    ) {
+        Row(
+            Modifier.fillMaxHeight().padding(horizontal = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StageIcon(TvGlyph.FolderTree, Modifier.size(15.dp), tint)
+            Text(
+                "含子目录",
+                color = if (focused) GlassDarkInk else Ink.copy(alpha = 0.88f),
+                fontSize = 14.sp,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+            Text(
+                "共 $total 首",
+                color = if (focused) GlassDarkInk.copy(alpha = 0.72f) else Teal,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -757,6 +879,7 @@ private fun TvFolderCard(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale = rememberFocusScale(focused, 1.04f)
     val shape = RoundedCornerShape(14.dp)
 
     Column(
@@ -766,22 +889,21 @@ private fun TvFolderCard(
         Surface(
             onClick = onClick,
             modifier = modifier
+                .scaleBy(scale)
                 .width(side)
                 .onFocusChanged { focused = it.isFocused },
             shape = ClickableSurfaceDefaults.shape(shape),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f, pressedScale = 0.98f),
+            colors = clearSurfaceColors(),
+            border = clearSurfaceBorder(),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 0.98f),
         ) {
             TvFolderSleeve(
                 nas = nas,
                 node = node,
                 focused = focused,
+                width = side,
                 pocketRadius = 12.dp,
                 large = false,
-                modifier = Modifier.fillMaxWidth(),
             )
         }
         Column(

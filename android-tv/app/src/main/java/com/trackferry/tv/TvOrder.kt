@@ -19,6 +19,7 @@ internal object TvOrder {
     private var shuffled = false
 
     /** The play order follows the list, whatever the shuffle flag says. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun keepListOrder(player: ExoPlayer) = player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(player.mediaItemCount))
 
     /** A new list was just put on. arranged: it is already in the order to play, as one restored is. */

@@ -47,10 +47,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Motion.markLaunch()
         intro = savedInstanceState == null
         ScreenSettings.load(this)
         setContent {
-            TrackFerryScreen {
+            val ownStage = page == Page.Library || page == Page.Player || page == Page.Demo || page == Page.Follow
+            TrackFerryScreen(backdrop = !ownStage) {
                 val player = controller
                 KeepAwakeWhilePlaying(player)
                 BackHandler(page == Page.Library || page == Page.Setup) {

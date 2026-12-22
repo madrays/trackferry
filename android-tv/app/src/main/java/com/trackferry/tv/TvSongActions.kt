@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +79,9 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 delay(3_000)
             }
         }
-        LaunchedEffect(picking) { withFrameNanos {}; if (!picking) runCatching { first.requestFocus() } }
+        var picked by remember { mutableStateOf(false) }
+        val pickFocus = remember { FocusRequester() }
+        LaunchedEffect(picking) { withFrameNanos {}; if (picking) picked = true else if (!picked || !pickFocus.take()) first.take() }
         BackHandler(picking) { picking = false }
         fun act(work: suspend () -> String) {
             if (busy) return
@@ -88,23 +91,23 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 finally { busy = false }
             }
         }
-        Box(Modifier.fillMaxSize().background(Color(0xB8060A0D)), contentAlignment = Alignment.Center) {
+        CompositionLocalProvider(LocalInOverlay provides true) {
+        Box(Modifier.fillMaxSize().background(DialogScrim), contentAlignment = Alignment.Center) {
             val shape = RoundedCornerShape(24.dp)
-            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(.56f).heightIn(max = 620.dp).clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(0xF71B2731), Color(0xF70E151A)))).border(1.dp, PanelRim, shape)
-                .padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(.54f).heightIn(max = 620.dp)
+                .glass(shape, GlassStyle.Dense)
+                .padding(horizontal = 26.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (picking) {
                     TvPlaylistPicker(nas, PlaylistSong(track)) { message -> said = message; picking = false; changed() }
                     return@Column
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         FitText(track.title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                         FitText(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "没有歌手信息" },
                             color = Muted, fontSize = 14.sp)
                     }
-                    if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp))
-                    else SourceTag("library", "", Modifier.widthIn(max = 180.dp), size = 16.dp, text = 13.sp, color = Gold)
+                    if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp)) else LibraryPill()
                 }
                 var focusSet = false
                 fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()
@@ -131,7 +134,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                             }
                         }
                     }
-                    ActionRow("加入歌单", TvGlyph.Add, mod(), enabled = !busy) { said = ""; picking = true }
+                    ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !busy) { said = ""; picking = true }
                     val t = task
                     val canGet = acquire?.let { it.on && it.ready } == true
                     if (online && (canGet || t != null)) ActionRow(when {
@@ -153,6 +156,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 ActionRow("关闭", TvGlyph.Close, mod(), onClick = onDismiss)
                 if (said.isNotBlank() || busy) Text(if (busy) "正在处理…" else said, color = if (busy) Muted else Ink, fontSize = 14.sp)
             }
+        }
         }
     }
 }

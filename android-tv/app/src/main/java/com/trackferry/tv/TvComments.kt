@@ -157,9 +157,9 @@ internal fun CommentBubbles(items: List<TvComment>, modifier: Modifier) {
 private fun Bubble(c: TvComment, modifier: Modifier) {
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 7.dp)
     Column(modifier.clip(shape)
-        .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .10f), Color.White.copy(alpha = .02f))))
-        .background(Color(0xC20A1216))
-        .border(1.dp, Color.White.copy(alpha = .10f), shape)
+        .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .03f))))
+        .background(Color(0xA80A1216))
+        .border(1.dp, Color.White.copy(alpha = .16f), shape)
         .padding(horizontal = 16.dp, vertical = 11.dp)) {
         Text(c.text, color = Ink.copy(alpha = .93f), fontSize = 17.sp, lineHeight = 26.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -198,7 +198,7 @@ internal fun CommentsPanel(nas: NasConnection, title: String, artist: String, on
             Text("热评", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
             FitText("共 ${likes(first.total)} 条 · ${first.source}", Modifier.padding(bottom = 5.dp), color = Muted, fontSize = 14.sp)
         }
-        LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             keyedItemsIndexed(items, key = { _, c -> c.id }) { _, c ->
                 // 能聚焦才能用遥控器往下走；按确定什么也不做
                 FerryTile(Modifier.fillMaxWidth(), {}) {

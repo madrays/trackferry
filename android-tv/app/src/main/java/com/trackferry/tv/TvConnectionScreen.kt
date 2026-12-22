@@ -119,7 +119,7 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* stays as it was */ }
     }
-    LaunchedEffect(editing) { withFrameNanos {}; runCatching { (if (editing) field else first).requestFocus() } }
+    LaunchedEffect(editing, confirmForget) { withFrameNanos {}; (if (editing) field else first).take() }
     BackHandler(editing || confirmForget) { editing = false; confirmForget = false; unlisted = null; trouble = "" }
 
     fun use(target: Server) {
@@ -207,7 +207,7 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
                 LaunchedEffect(Unit) { withFrameNanos {}; runCatching { field.requestFocus() } }
             } else if (editing) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvInput(draft, { draft = it; trouble = "" }, "https://music.example.com", Modifier.focusRequester(field).focusProperties { down = save }, submit = ::saveAway)
+                    TvInput(draft, { draft = it; trouble = "" }, "https://music.example.com", Modifier.focusRequester(field).focusProperties { down = save }, editFirst = true, submit = ::saveAway)
                     Text("填 TrackFerry 网页在外用的那个 https 网址。和服务器登记的在外地址一样就直接保存，不一样要在那个网址上配对一次。", color = Muted, fontSize = 15.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(if (busy) "正在核对…" else "保存", Modifier.focusRequester(save), enabled = !busy && draft.isNotBlank(), primary = true, onClick = ::saveAway)

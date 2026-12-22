@@ -1,0 +1,36 @@
+package com.trackferry.tv
+
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * 把焦点放过去，回答有没有真的放上。
+ *
+ * 目标不在屏幕上时 requestFocus() 不抛异常，只在日志里警告一句，所以不能靠 runCatching 判断成败：
+ * 那样兜底永远不会走到，焦点就丢了，遥控器下一次按键会从左上角重新开始。
+ */
+internal fun FocusRequester.take(): Boolean = runCatching { requestFocus(FocusDirection.Enter) }.getOrDefault(false)
+
+/** 按顺序试，放上一个就停。 */
+internal fun focusFirst(vararg targets: FocusRequester): Boolean = targets.any { it.take() }
+
+/** 横着能滚的一排，两头各多留这么宽。 */
+internal val FocusBleed: Dp = 6.dp
+
+/**
+ * 能滚的一排会裁掉超出边界的部分，最边上的按钮选中放大后圆角就被切成直角。
+ * 这里把这一排两头各放宽 [FocusBleed]，里面再用同样宽的内边距补回来：看着位置没变，放大的边不会被裁。
+ */
+internal fun Modifier.focusBleed(): Modifier = layout { measurable, c ->
+    val extra = FocusBleed.roundToPx() * 2
+    val wide = measurable.measure(
+        if (!c.hasBoundedWidth) c
+        else Constraints(if (c.hasFixedWidth) c.maxWidth + extra else c.minWidth, c.maxWidth + extra, c.minHeight, c.maxHeight),
+    )
+    layout((wide.width - extra).coerceAtLeast(c.minWidth), wide.height) { wide.place(-extra / 2, 0) }
+}
