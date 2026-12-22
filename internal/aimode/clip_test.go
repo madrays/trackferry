@@ -68,7 +68,7 @@ func TestSubmitSpeechStopsStuckOwnClip(t *testing.T) {
 	spoken := make(chan string, 1)
 	speaker.fakeSpeaker = fakeSpeaker{speak: spoken, wake: make(chan struct{}, 1)}
 	s := &Service{speaker: speaker, lastClips: map[string]string{"d1": "old-clip-1"}}
-	err := s.submitSpeech(t.Context(), store.Device{DeviceID: "d1"}, false, func(string, string) {}, func() error {
+	err := s.submitSpeech(t.Context(), store.Device{DeviceID: "d1"}, nil, false, func(string, string) {}, func() error {
 		return speaker.Speak(t.Context(), "d1", "新播报")
 	})
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -66,6 +67,8 @@ type Service struct {
 	Idle func(string, func() error) error
 	// InterruptVoice attempts to suppress native audio on the speaker for an accepted AI turn.
 	InterruptVoice func(context.Context, string) (bool, error)
+	// Log 把每一轮的过程同步写进运行日志（events.jsonl），离线也能排查；nil 时只留在管理页。
+	Log *slog.Logger
 	// Store 用于读取立体声组合推流接口并落盘自适应学习到的线路与接口；nil 时跳过持久化。
 	Store     *store.Store
 	fetchWait time.Duration // 仅用于测试缩短单次取流等待
@@ -79,6 +82,7 @@ type Service struct {
 	historyID int64
 	exits     map[string]*exitNotice
 	lastClips map[string]string // 每台音箱最近一次播报的语音 clipID，用于清理残余循环
+
 }
 
 func New(path string, speaker Speaker, streams *stream.Server, device func(context.Context, string) (store.Device, error)) (*Service, error) {
@@ -171,6 +175,18 @@ func (s *Service) recordEventLocked(entry *TurnDetail, id, stage, note string) {
 	if entry != nil {
 		entry.Events = append(entry.Events, event)
 		entry.Stage, entry.Note, entry.Elapsed = stage, note, event.At-entry.At
+	}
+	if s.Log != nil {
+		// note 含曲名、设备信息和上游错误，只留在内存中的本轮详情。
+		var args []any
+		if entry != nil {
+			args = append(args, "轮次", entry.ID, "用时ms", entry.Elapsed)
+		}
+		level := slog.LevelInfo
+		if strings.Contains(stage, "失败") || strings.Contains(stage, "未确认") {
+			level = slog.LevelWarn
+		}
+		s.Log.Log(context.Background(), level, "AI 问答　"+stage, args...)
 	}
 }
 
@@ -334,7 +350,7 @@ func (s *Service) run(t *turn, id string, c Config, continuous bool, question st
 		}
 		if err != nil {
 			step("模型失败", err.Error())
-			_, _ = s.say(ctx, d, Voice{Provider: Provider{Kind: "xiaoai"}}, "刚才没能连上问答服务。", false, replaceNative, step)
+			_, _ = s.say(ctx, d, Voice{Provider: Provider{Kind: "xiaoai"}}, "刚才没能连上问答服务。", nil, replaceNative, step)
 			finish("本轮未完成")
 			return
 		}
@@ -353,7 +369,7 @@ func (s *Service) run(t *turn, id string, c Config, continuous bool, question st
 				} else {
 					text = "已向" + a.output.name + "提交播放。"
 				}
-				_, _ = s.say(ctx, d, c.Speech, SpokenAnswer(text), false, replaceNative, step)
+				_, _ = s.say(ctx, d, c.Speech, SpokenAnswer(text), nil, replaceNative, step)
 				finish("已提交到目标设备")
 				return
 			}
@@ -377,14 +393,24 @@ func (s *Service) run(t *turn, id string, c Config, continuous bool, question st
 	}
 	replaceNative = quiet()
 	voice := c.Speech
+	fallback := c.Fallback
 	if entering {
-		voice = Voice{Provider: Provider{Kind: "xiaoai"}}
-		step("进入播报", "用小爱原声回复「已进入」")
+		// 有的固件刚被打断、停在暂停时，小爱原声会哑掉：进入提示也遵守用户选择的主声音和备用声音。
+		if voice.Kind == "" || voice.Kind == "xiaoai" {
+			voice = Voice{Provider: Provider{Kind: "xiaoai"}}
+			step("进入播报", "用小爱原声回复「已进入」")
+		} else {
+			step("进入播报", "用设置的播报声音回复「已进入」")
+		}
 	}
-	played, err := s.say(ctx, d, voice, text, wakeAfter, replaceNative, step)
-	if errors.Is(err, errSynthesis) && c.Fallback != "" && c.Fallback != voice.Kind && ctx.Err() == nil {
+	var wait *speechWait
+	if wakeAfter {
+		wait = &speechWait{}
+	}
+	played, err := s.say(ctx, d, voice, text, wait, replaceNative, step)
+	if errors.Is(err, errSynthesis) && fallback != "" && fallback != voice.Kind && ctx.Err() == nil {
 		step("备用声音", "主声音未开始播放，切换备用声音")
-		played, err = s.say(ctx, d, Voice{Provider: Provider{Kind: c.Fallback}}, text, wakeAfter, replaceNative, step)
+		played, err = s.say(ctx, d, Voice{Provider: Provider{Kind: fallback}}, text, wait, replaceNative, step)
 	}
 	if err != nil {
 		if entering && errors.Is(err, errSpeechEnd) {
@@ -424,8 +450,8 @@ func (s *Service) run(t *turn, id string, c Config, continuous bool, question st
 		if err != nil {
 			return errors.New("开麦前读不到播放器状态")
 		}
-		if !speakerIdle(state) {
-			return fmt.Errorf("开麦前播放器未空闲（状态 %d）", state.Status)
+		if !wait.quiet(state) {
+			return fmt.Errorf("开麦前播放器未空闲（%s）", describeStatus(state))
 		}
 		start = time.Now()
 		if err := s.speaker.Wake(ctx, d.Hardware, d.MiotDID); err != nil {
@@ -507,7 +533,7 @@ func (s *Service) withIdle(id string, f func() error) error {
 	return f()
 }
 
-func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string, wait, replaceNative bool, step func(string, string)) (bool, error) {
+func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string, wait *speechWait, replaceNative bool, step func(string, string)) (bool, error) {
 	var h *stream.Handle
 	var clipID string
 	var clipDone <-chan bool
@@ -529,7 +555,7 @@ func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string,
 	}
 	var sent time.Time
 	if h == nil {
-		if err := s.submitSpeech(ctx, d, replaceNative, step, func() error {
+		if err := s.submitSpeech(ctx, d, wait, replaceNative, step, func() error {
 			return s.speaker.Speak(ctx, d.DeviceID, text)
 		}); err != nil {
 			return false, err
@@ -539,7 +565,7 @@ func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string,
 		step("投放", "音箱已收到播报")
 	} else {
 		var err error
-		sent, err = s.deliverSpeech(ctx, d, v, text, h, clipID, replaceNative, step)
+		sent, err = s.deliverSpeech(ctx, d, v, text, h, clipID, wait, replaceNative, step)
 		if err != nil {
 			h.SilenceSpeech()
 			return false, err
@@ -547,7 +573,7 @@ func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string,
 		s.rememberClip(d.DeviceID, clipID)
 		clipDone = s.finishClip(d, h, clipID, text)
 	}
-	if !wait {
+	if wait == nil {
 		return false, nil
 	}
 	seen := false
@@ -606,15 +632,24 @@ func (s *Service) say(ctx context.Context, d store.Device, v Voice, text string,
 					}
 				}
 				seen = true
-			} else if speakerIdle(p) {
+			} else if wait.quiet(p) {
 				if seen {
 					step("播报结束", "播放器由播放回到空闲")
 					return true, nil
 				}
-				if h == nil && !time.Now().Before(nativeEnd) {
+				// 外置声音须完整取流且过了预计结束时刻，尾部探测和重取流不能提早开麦。
+				ready := h == nil && !time.Now().Before(nativeEnd)
+				if h != nil && clipEstimated {
+					length := h.Duration
+					if length <= 0 {
+						length = nativeEnd.Sub(sent)
+					}
+					ready = !time.Now().Before(h.SpeechFinishAt(length))
+				}
+				if ready {
 					idleReads++
 					if idleReads == 2 {
-						step("预计播完", "原声未回报播放过程，已等过估算时长并连续两次读到空闲")
+						step("预计播完", "未回报播放过程，已等过估算时长并连续两次读到空闲")
 						return true, nil
 					}
 				}
@@ -696,7 +731,7 @@ func (s *Service) speechWaitDuration(hasMore bool) time.Duration {
 	return 5 * time.Second
 }
 
-func (s *Service) deliverSpeech(ctx context.Context, d store.Device, v Voice, text string, h *stream.Handle, clipID string, replaceNative bool, step func(string, string)) (time.Time, error) {
+func (s *Service) deliverSpeech(ctx context.Context, d store.Device, v Voice, text string, h *stream.Handle, clipID string, playback *speechWait, replaceNative bool, step func(string, string)) (time.Time, error) {
 	primaryRoute, primaryAPI, forcedAPI, canSwitchAPI, primary, fallbacks := s.speechRoutePlan(ctx, d, h)
 	tried := map[string]bool{}
 	markTried := func(c speechCandidate) { tried[c.api+"\x00"+c.url] = true }
@@ -730,7 +765,7 @@ func (s *Service) deliverSpeech(ctx context.Context, d store.Device, v Voice, te
 	}
 
 	// 首推在 submitSpeech 内等待音箱空闲后执行；若音箱硬拒收（如 -32768）则立刻改用互补接口。
-	err := s.submitSpeech(ctx, d, replaceNative, step, func() error {
+	err := s.submitSpeech(ctx, d, playback, replaceNative, step, func() error {
 		markTried(cur)
 		err := s.pushSpeechCandidate(ctx, d, cur, clipID)
 		if err != nil && ctx.Err() == nil && canSwitchAPI {
@@ -806,7 +841,7 @@ func (s *Service) deliverSpeech(ctx context.Context, d store.Device, v Voice, te
 	}
 }
 
-func (s *Service) submitSpeech(ctx context.Context, d store.Device, replaceNative bool, step func(string, string), send func() error) error {
+func (s *Service) submitSpeech(ctx context.Context, d store.Device, playback *speechWait, replaceNative bool, step func(string, string), send func() error) error {
 	wait := time.Now().Add(7 * time.Second)
 	var busy, last xiaomi.PlayStatus
 	var readErr error
@@ -827,6 +862,8 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, replaceNativ
 			// Some firmware (L05C) stays "paused" with the last track's detail long after it went
 			// quiet. A pause that does not move is nothing playing: announce over it rather than
 			// wait for a change that never comes. Only a speaker that says it is playing is waited for.
+			// 调音量本身不代表歌曲有进展。
+			p.Volume = 0
 			if p.Status == xiaomi.PlayPaused && attempt > 0 && p == last {
 				steady++
 			} else {
@@ -839,6 +876,7 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, replaceNativ
 				stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
 				_ = s.speaker.PlayerOp(stopCtx, d.DeviceID, "stop")
 				stopCancel()
+
 				step("清理残余语音", "检测到上一段 AI 语音仍在循环，已先停止")
 				return send()
 			}
@@ -851,6 +889,9 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, replaceNativ
 				step("接管播报", fmt.Sprintf("播放器一直停在暂停没变化（%s），按空闲处理，直接播报", describeStatus(p)))
 			case !speakerIdle(p):
 				step("接管播报", "已打断，没法确认音箱在放什么，直接播报回答")
+			}
+			if playback != nil && stale {
+				playback.paused = p
 			}
 			return send()
 		})
@@ -905,6 +946,18 @@ func describeStatus(p xiaomi.PlayStatus) string {
 	return strings.Join(parts, "，")
 }
 
+// 一次播报只认自己投出前连续不动的暂停读数。试听、退出提示和新会话
+// 不得改变旧播报用于判定结束及开麦的依据。
+type speechWait struct{ paused xiaomi.PlayStatus }
+
+func (w *speechWait) quiet(p xiaomi.PlayStatus) bool {
+	if speakerIdle(p) {
+		return true
+	}
+	p.Volume = 0
+	return w != nil && p.Status == xiaomi.PlayPaused && p == w.paused
+}
+
 func (s *Service) rememberClip(deviceID, clipID string) {
 	if deviceID == "" || clipID == "" {
 		return
@@ -928,6 +981,6 @@ func (s *Service) Preview(ctx context.Context, id string, v Voice, text string) 
 	if err != nil || !d.InAccount {
 		return errors.New("找不到这台音箱")
 	}
-	_, err = s.say(ctx, d, s.Voice(v), text, false, false, func(string, string) {})
+	_, err = s.say(ctx, d, s.Voice(v), text, nil, false, func(string, string) {})
 	return err
 }

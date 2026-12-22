@@ -876,6 +876,7 @@ func serve() error {
 		log.Warn("AI 问答　私有配置无法读取")
 	} else {
 		voiceAI.Store = st
+		voiceAI.Log = log
 		voiceAI.Idle = engine.WhileIdle
 		voiceAI.InterruptVoice = engine.InterruptVoice
 		engine.BeforeStart = voiceAI.Stop

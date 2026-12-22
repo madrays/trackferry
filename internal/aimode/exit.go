@@ -80,7 +80,7 @@ func (s *Service) endSpeakingLocked(id string, t *turn, reason, text string, int
 			}
 		}})
 		replace := interrupt && s.interruptReply(ctx, id, step)
-		if _, err = s.say(ctx, d, Voice{Provider: Provider{Kind: "xiaoai"}}, text, false, replace, func(stage, note string) {
+		if _, err = s.say(ctx, d, Voice{Provider: Provider{Kind: "xiaoai"}}, text, nil, replace, func(stage, note string) {
 			if stage == "投放" {
 				stage = "音箱已收到退出播报"
 			}
