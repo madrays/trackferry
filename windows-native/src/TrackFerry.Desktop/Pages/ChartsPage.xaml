@@ -121,6 +121,7 @@
                             Foreground="{ThemeResource TfInkBrush}" />
                     </Grid>
 
+                    <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="AcquireAllBtn" Content="全部转存" Click="OnAcquireAllClick" Visibility="Collapsed" />
                     <!-- 更新时间与平台说明 -->
                     <StackPanel Spacing="6">
                         <TextBlock x:Name="ChartWhenText" Text="网易云 · 刚刚更新" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />

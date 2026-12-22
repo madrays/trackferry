@@ -10,6 +10,46 @@ namespace TrackFerry.Desktop.Tests;
 public sealed class TrackFerryApiClientTests
 {
     [Fact]
+    public async Task BatchPlaylist_PreservesOrderAndShowsPartialFailureInListeningMode()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var url = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
+        probe.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(url + "/");
+        listener.Start();
+        using var api = new HttpTrackFerryApiClient(url) { HomeControlAllowed = false };
+        TrackItem Song(string id) => new(id, "模拟歌曲", "", "歌手", "", "专辑", TimeSpan.Zero, "", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
+        var request = api.AddTracksToPlaylistAsync("local:1", [Song("3"), Song("2"), Song("3")]);
+        var context = await listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        using var body = await System.Text.Json.JsonDocument.ParseAsync(context.Request.InputStream);
+        var data = Encoding.UTF8.GetBytes("""{"targets":[{"id":"local:1","status":"failed","message":"新增 1 首，1 首未加入"}]}""");
+        context.Response.Close(data, false);
+        Assert.Equal("/api/lists/playlist-writes/batch", context.Request.Url?.AbsolutePath);
+        Assert.Equal(new[] {3,2}, body.RootElement.GetProperty("songs").EnumerateArray().Select(x => x.GetProperty("track_id").GetInt32()));
+        var result = await request;
+        Assert.False(result.Ok);
+        Assert.Contains("新增 1 首", result.Message);
+        Assert.False((await api.AddTracksToPlaylistAsync("local:1", Enumerable.Repeat(Song("3"), 2001).ToList())).Ok);
+        Assert.False((await api.AcquireTracksAsync([Song("demo:1")])).Ok);
+        api.HomeControlAllowed = true;
+        var acquisition = api.AcquireTracksAsync(Enumerable.Range(1, 51).Select(i => Song($"demo:{i}")).ToList());
+        foreach (var count in new[] { 50, 1 })
+        {
+            var req = await listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("/api/acquire/tasks", req.Request.Url?.AbsolutePath);
+            using var json = await System.Text.Json.JsonDocument.ParseAsync(req.Request.InputStream);
+            Assert.Equal(count, json.RootElement.GetProperty("songs").GetArrayLength());
+            req.Response.StatusCode = count == 1 ? 409 : 202;
+            req.Response.Close(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { tasks = Enumerable.Repeat(new { status = "queued" }, count) }), false);
+        }
+        var partial = await acquisition;
+        Assert.False(partial.Ok);
+        Assert.Contains("已确认 50 首", partial.Message);
+    }
+
+    [Fact]
     public void FlowHistory_MergesRepeatedSnapshotsWithoutCollapsingSeparatePlays()
     {
         var history = new FlowHistory();

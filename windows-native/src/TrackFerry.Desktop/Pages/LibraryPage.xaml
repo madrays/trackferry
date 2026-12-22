@@ -485,6 +485,8 @@
                                 <TextBlock x:Name="FolderTracksHeader" FontSize="16.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                                 <TextBox x:Name="FolderTracksFilterBox" PlaceholderText="定位歌曲，按本层顺序连播" TextChanged="OnFolderTracksFilterChanged" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="FolderPickBtn" Content="多选" Click="OnFolderPickClick" />
+                                    <Button x:Name="FolderAddBtn" Content="加入歌单" Visibility="Collapsed" Click="OnFolderAddClick" />
                                     <Button x:Name="FolderTrackSortSourceBtn" Tag="source" Content="原序" FontSize="12" Padding="10,4" Click="OnFolderTrackSortClick" />
                                     <Button x:Name="FolderTrackSortTitleBtn" Tag="title" Content="名称" FontSize="12" Padding="10,4" Click="OnFolderTrackSortClick" />
                                     <Button x:Name="FolderTrackSortAddedBtn" Tag="added" Content="最新" FontSize="12" Padding="10,4" Click="OnFolderTrackSortClick" />

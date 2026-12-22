@@ -1043,6 +1043,83 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 对齐 Web 端 AddTo.tsx：在线曲目加入歌单前先执行下载/转存入库，完成后自动写入目标歌单并给出明确状态提示。
     /// </summary>
+    private bool _batchSaving;
+
+    public async Task ChoosePlaylistForTracksAsync(IReadOnlyList<TrackItem> tracks)
+    {
+        if (_batchSaving || _services.IsSandboxMode || _services.LiveApiClient is not { } api) return;
+        if (tracks.Count is < 1 or > 2000) { ShowToast("一次请选择 1 到 2,000 首歌曲"); return; }
+        try
+        {
+            var lists = (await _services.ActiveRepository.GetPlaylistsAsync()).Where(p => !p.IsReadOnly).ToList();
+            var choices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            foreach (var p in lists) choices.Items.Add($"{p.Name} · {p.DisplayTrackCount} 首");
+            choices.Items.Add("新建本地歌单");
+            var name = new TextBox { PlaceholderText = "歌单名称", MaxLength = 40 };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot, Title = $"把已选的 {tracks.Count} 首歌加入",
+                Content = new StackPanel { Spacing = 10, Children = { choices, name } },
+                PrimaryButtonText = "加入歌单", CloseButtonText = "取消"
+            };
+            void Update()
+            {
+                var creating = choices.SelectedIndex == lists.Count;
+                name.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0 && (!creating || !string.IsNullOrWhiteSpace(name.Text));
+            }
+            choices.SelectionChanged += (_, _) => Update();
+            name.TextChanged += (_, _) => Update();
+            choices.SelectedIndex = 0;
+            Update();
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (_services.IsSandboxMode || api != _services.LiveApiClient) { ShowToast("服务器已切换，请重新选择"); return; }
+            var target = choices.SelectedIndex < lists.Count ? lists[choices.SelectedIndex]
+                : await _services.ActiveRepository.CreatePlaylistAsync(name.Text.Trim(), "");
+            if (api == _services.LiveApiClient) await AddSelectedTracksAsync(tracks, target);
+        }
+        catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); }
+    }
+
+    public async Task AddSelectedTracksAsync(IReadOnlyList<TrackItem> tracks, PlaylistItem target)
+    {
+        if (_batchSaving) { ShowToast("上一批还在写入，请稍候"); return; }
+        if (tracks.Count > 2000) { ShowToast("一次最多选 2,000 首，请分批加入"); return; }
+        _batchSaving = true;
+        try
+        {
+            if (!_services.IsSandboxMode && _services.LiveApiClient is { } api &&
+                tracks.All(track => long.TryParse(track.Id, out var id) && id > 0 && !track.IsMissing))
+            {
+                ShowToast($"正在加入 {tracks.Count} 首…");
+                var result = await api.AddTracksToPlaylistAsync(target.Id, tracks);
+                if (api != _services.LiveApiClient) return;
+                ShowToast($"「{target.Name}」{result.Message}");
+                _services.CoreRepository.NotifyPlaylistsChanged();
+                await LoadSidebarPlaylistsAsync();
+                return;
+            }
+            // 在线歌曲保留原有的先转存、后加入逻辑。
+            foreach (var track in tracks) await AddTrackToPlaylistWithDownloadAsync(track, target);
+        }
+        catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); }
+        finally { _batchSaving = false; }
+    }
+
+    public async Task AcquireSelectedTracksAsync(Button button, IReadOnlyList<TrackItem> tracks)
+    {
+        if (!_services.CanUseHomeControl || _services.IsSandboxMode || _services.LiveApiClient is not { } api) return;
+        button.IsEnabled = false;
+        try
+        {
+            ShowToast($"正在提交 {tracks.Count} 首转存任务…");
+            var result = await api.AcquireTracksAsync(tracks);
+            ShowToast(result.Message);
+        }
+        catch (Exception ex) { ShowToast($"转存失败。{ex.Message}"); }
+        finally { button.IsEnabled = true; }
+    }
+
     public async Task AddTrackToPlaylistWithDownloadAsync(TrackItem track, PlaylistItem playlist)
     {
         var isServerPlaylist = (!string.IsNullOrWhiteSpace(playlist.SourceKind) &&

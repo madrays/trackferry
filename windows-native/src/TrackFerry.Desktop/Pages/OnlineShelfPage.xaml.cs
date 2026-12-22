@@ -107,6 +107,8 @@ public sealed partial class OnlineShelfPage : Page
         AboutView.Show(d.About, _services.ThemeManager.CurrentPalette);
 
         var playable = _onlyLibrary ? d.Library : d.Library + d.Online;
+        AcquireAllBtn.Visibility = !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         PlayAllLabel.Text = _onlyLibrary ? $"播放这 {d.Library} 首" : $"播放全部 {playable} 首";
         PlayAllBtn.Visibility = playable > 0 ? Visibility.Visible : Visibility.Collapsed;
         PushBtn.Visibility = _services.CanUseHomeControl && playable > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -240,6 +242,13 @@ public sealed partial class OnlineShelfPage : Page
             more.Click += async (_, _) => await LoadAlbumsAsync(_albumsPage + 1);
             AlbumsRail.Children.Add(more);
         }
+    }
+
+    private List<TrackItem> OnlineTracks() => _detail?.Entries.Where(e => e.State == "online" && e.Why == null).Select(e => e.Track).ToList() ?? [];
+
+    private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
+    {
+        if (!_onlyLibrary && _services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
     }
 
     private async void OnPlayAllClick(object sender, RoutedEventArgs e)

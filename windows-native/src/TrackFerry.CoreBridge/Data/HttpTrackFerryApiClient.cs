@@ -2089,6 +2089,60 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
+    public async Task<ApiActionResult> AddTracksToPlaylistAsync(string playlistId, IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+    {
+        if (tracks.Count is < 1 or > 2000) return new(false, "一次请选择 1 到 2,000 首歌曲");
+        var ids = new HashSet<long>();
+        var songs = new List<object>();
+        foreach (var track in tracks)
+        {
+            if (!long.TryParse(track.Id, out var id) || id <= 0 || track.IsMissing)
+                return new(false, "请只选择曲库歌曲");
+            if (ids.Add(id)) songs.Add(new { track_id = id });
+        }
+        var (ok, document, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/lists/playlist-writes/batch",
+            new { ids = new[] { playlistId }, songs }, ct, TimeSpan.FromSeconds(105));
+        using var response = document;
+        if (!ok) return new(false, error);
+        if (response == null || !response.RootElement.TryGetProperty("targets", out var targets) ||
+            targets.ValueKind != JsonValueKind.Array || targets.GetArrayLength() != 1 || GetString(targets[0], "id") != playlistId)
+            return new(false, "未收到全部写入结果，请刷新后核对");
+        var target = targets[0];
+        var success = GetString(target, "status") is "changed" or "unchanged" or "queued";
+        return new(success, GetString(target, "message") ?? (success ? "已更新歌单" : "请刷新后核对歌单"));
+    }
+
+    public async Task<ApiActionResult> AcquireTracksAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed) return new(false, "当前使用纯听模式");
+        var pending = tracks.Where(t => !t.IsMissing).DistinctBy(t => t.Id).ToList();
+        if (pending.Count == 0) return new(false, "没有可转存的歌曲");
+        var token = _bearerToken;
+        int confirmed = 0, existing = 0, failed = 0;
+        foreach (var chunk in pending.Chunk(50))
+        {
+            if (ct.IsCancellationRequested || !HomeControlAllowed || token != _bearerToken)
+                return new(false, $"已确认 {confirmed} 首，账号或播放模式变更，已停止提交");
+            var songs = chunk.Select(t => new { key = t.Id.StartsWith("name:", StringComparison.Ordinal) ? "" : t.Id,
+                title = t.Title, artist = t.ArtistName, album = t.AlbumTitle });
+            var (ok, document, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/acquire/tasks", new { songs }, ct, TimeSpan.FromSeconds(35));
+            using var response = document;
+            if (!ok || response == null || !response.RootElement.TryGetProperty("tasks", out var tasks) ||
+                tasks.ValueKind != JsonValueKind.Array || tasks.GetArrayLength() != chunk.Length)
+                return new(false, $"已确认 {confirmed} 首，剩余 {pending.Count - confirmed} 首请核对队列后重试。{error}");
+            foreach (var task in tasks.EnumerateArray())
+            {
+                switch (GetString(task, "status"))
+                {
+                    case "existed": existing++; break;
+                    case "failed": failed++; break;
+                }
+            }
+            confirmed += chunk.Length;
+        }
+        return new(failed == 0, $"队列中 {confirmed - existing - failed} 首，曲库已有 {existing} 首，失败 {failed} 首");
+    }
+
     public async Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
     {
         if (!HomeControlAllowed)

@@ -257,7 +257,9 @@ public sealed partial class TrackTableView : UserControl
             }
         }
 
-        var selected = TracksListView.SelectedItems.OfType<TrackItem>().ToList();
+        var selected = TracksListView.SelectedRanges
+            .SelectMany(range => Enumerable.Range(range.FirstIndex, (int)range.Length))
+            .OrderBy(index => index).Select(index => ViewModel.DisplayedTracks[index]).ToList();
         if (selected.Count == 0) return;
 
         var primary = selected[0];
@@ -298,6 +300,22 @@ public sealed partial class TrackTableView : UserControl
         };
         flyout.Items.Add(playLast);
 
+        if (!_services.IsSandboxMode && _services.MainWindow is { } window &&
+            selected.All(x => !x.IsMissing && long.TryParse(x.Id, out var id) && id > 0))
+        {
+            var selectLoaded = new MenuFlyoutItem { Text = "全选已加载的歌曲（最多 2,000 首）" };
+            selectLoaded.Click += (_, _) =>
+            {
+                TracksListView.SelectedItems.Clear();
+                foreach (var item in ViewModel.DisplayedTracks.Where(t => !t.IsMissing && long.TryParse(t.Id, out var id) && id > 0).Take(2000))
+                    TracksListView.SelectedItems.Add(item);
+                window.ShowToast($"已选 {TracksListView.SelectedItems.Count} 首");
+            };
+            flyout.Items.Add(selectLoaded);
+            var choose = new MenuFlyoutItem { Text = $"加入或新建歌单（已选 {selected.Count} 首）" };
+            choose.Click += async (_, _) => await window.ChoosePlaylistForTracksAsync(selected);
+            flyout.Items.Add(choose);
+        }
         var playlists = await _services.ActiveRepository.GetPlaylistsAsync();
         if (playlists.Count > 0 && _services.MainWindow is not null)
         {
@@ -307,17 +325,14 @@ public sealed partial class TrackTableView : UserControl
                     ? $"加入歌单（已选 {selected.Count} 首，在线自动先下载）"
                     : "加入歌单（在线自动先下载）"
             };
-            foreach (var pl in playlists)
+            foreach (var pl in playlists.Where(p => !p.IsReadOnly))
             {
                 var target = pl;
                 var plItem = new MenuFlyoutItem { Text = target.Name };
                 plItem.Click += async (_, _) =>
                 {
-                    // T9：多选时依次提交全部选中曲目，而非只提交第一首
-                    foreach (var track in selected)
-                    {
-                        await _services.MainWindow.AddTrackToPlaylistWithDownloadAsync(track, target);
-                    }
+                    if (selected.Count == 1) await _services.MainWindow.AddTrackToPlaylistWithDownloadAsync(primary, target);
+                    else await _services.MainWindow.AddSelectedTracksAsync(selected, target);
                 };
                 addSub.Items.Add(plItem);
             }

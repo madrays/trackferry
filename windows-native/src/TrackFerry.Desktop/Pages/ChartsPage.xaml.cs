@@ -245,6 +245,8 @@ public sealed partial class ChartsPage : Page
         StatNoneText.Text = missing.ToString();
 
         var playable = _onlyLibrary ? inLib : (inLib + online);
+        AcquireAllBtn.Visibility = !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         PlayAllChartLabel.Text = _onlyLibrary ? $"播放这 {inLib} 首" : $"播放全榜 {playable} 首";
         ChartWhenText.Text = $"{plat.Name} · 刚刚更新";
         AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
@@ -481,6 +483,13 @@ public sealed partial class ChartsPage : Page
         {
             await PlayFromEntryAsync(_currentEntries[_focusedIndex]);
         }
+    }
+
+    private List<TrackItem> OnlineTracks() => _currentEntries.Where(e => e.State == "online").Select(e => e.Track).ToList();
+
+    private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
+    {
+        if (!_onlyLibrary && _services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
     }
 
     private async void OnPlayAllChartClick(object sender, RoutedEventArgs e)

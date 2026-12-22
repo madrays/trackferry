@@ -683,6 +683,26 @@ public sealed partial class LibraryPage
             }
         }
 
+        if (!_services.IsSandboxMode && folder.TotalTracks > 0)
+        {
+            var add = new Button { Content = "加入歌单（含子目录）", Style = (Style)Application.Current.Resources["TfSecondaryButtonStyle"] };
+            add.Click += async (_, _) =>
+            {
+                if (folder.TotalTracks > 2000) { _services.MainWindow?.ShowToast("目录超过 2,000 首，请进入子目录操作"); return; }
+                var client = _services.LiveApiClient;
+                add.IsEnabled = false;
+                try
+                {
+                    var all = await _services.CoreRepository.GetFolderDetailAsync(folder.Id, sort: _folderTrackSort, recursive: true);
+                    if (_activeFolderId != folder.Id || client != _services.LiveApiClient) return;
+                    if (all == null || all.Tracks.Count == 0) { _services.MainWindow?.ShowToast("没有可加入的曲库歌曲"); return; }
+                    if (_services.MainWindow is { } window) await window.ChoosePlaylistForTracksAsync(all.Tracks);
+                }
+                catch (Exception ex) { _services.MainWindow?.ShowToast($"读取文件夹失败。{ex.Message}"); }
+                finally { add.IsEnabled = true; }
+            };
+            FolderHeroActions.Children.Add(add);
+        }
         if (detail.Listening.Remember && detail.Resume != null && folder.TotalTracks > 0)
         {
             var restart = new Button
@@ -873,6 +893,11 @@ public sealed partial class LibraryPage
 
     private void RenderFolderTracks(FolderDetailPayload detail)
     {
+        FolderTracksList.SelectionMode = ListViewSelectionMode.None;
+        FolderTracksList.IsItemClickEnabled = true;
+        FolderPickBtn.Content = "多选";
+        FolderPickBtn.Visibility = _services.IsSandboxMode ? Visibility.Collapsed : Visibility.Visible;
+        FolderAddBtn.Visibility = Visibility.Collapsed;
         FolderTracksList.ItemsSource = null;
         if (detail.Tracks.Count == 0)
         {
@@ -890,6 +915,22 @@ public sealed partial class LibraryPage
         FolderTracksHeader.Text = $"本层歌曲（{shown.Count:N0}）";
         FolderTracksSection.Visibility = Visibility.Visible;
         FolderTracksList.ItemsSource = shown;
+    }
+
+    private void OnFolderPickClick(object sender, RoutedEventArgs args)
+    {
+        var select = FolderTracksList.SelectionMode == ListViewSelectionMode.None;
+        FolderTracksList.IsItemClickEnabled = !select;
+        FolderTracksList.SelectionMode = select ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+        FolderPickBtn.Content = select ? "取消" : "多选";
+        FolderAddBtn.Visibility = select ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnFolderAddClick(object sender, RoutedEventArgs args)
+    {
+        var picked = FolderTracksList.SelectedItems.OfType<TrackItem>().ToHashSet();
+        var tracks = FolderTracksList.Items.OfType<TrackItem>().Where(picked.Contains).ToList();
+        if (_services.MainWindow is { } window) await window.ChoosePlaylistForTracksAsync(tracks);
     }
 
     private void OnFolderTrackChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
