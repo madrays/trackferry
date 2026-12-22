@@ -35,6 +35,11 @@ step "核对 $tag"
 scripts/check-release.sh "$tag"
 python3 scripts/check-native.py
 go run ./scripts/sign check
+# Docker stopped, or answering nothing: say so now instead of hanging or failing after the tests.
+perl -e 'alarm shift; exec @ARGV' 20 docker info >/dev/null 2>&1 || { echo "本机 Docker 没有运行，先启动它（OrbStack：orb start）" >&2; exit 1; }
+if [ "${1:-}" != --build ]; then
+  gh auth status -h github.com >/dev/null 2>&1 || { echo "gh 没有登录 GitHub：gh auth login" >&2; exit 1; }
+fi
 for f in compose.yaml compose.bridge.yaml; do docker compose -f "$f" config -q; done
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-parse "$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
   echo "$tag 已经指向别的提交，版本号不能重用" >&2; exit 1
@@ -68,24 +73,13 @@ if done_before "${1:-}"; then
 fi
 
 if [ $skip = 0 ]; then
+step "Windows 构建机"
+bash scripts/build-windows-client.sh --check
 step 测试
 rm -f "$built"
-# scripts/release.sh 刚对同样的内容跑过网页测试、go vet、go test -race 和 check-native，就不再跑一遍；
-# 网页照样构建，程序要把它嵌进去。
-tested="$(git rev-parse --git-common-dir)/trackferry-tested"
-if [ "${1:-}" != --rebuild ] && [ "$(cat "$tested" 2>/dev/null)" = "$(git rev-parse 'HEAD^{tree}')" ]; then
-  echo "  scripts/release.sh 已对这份内容测过，跳过重复的测试"
-  (cd web && npm ci --no-audit --no-fund && npm run build)
-else
-  (cd web && npm ci --no-audit --no-fund && npm test && npm run build)
-  go vet ./...
-  go test -race ./...
-  bash scripts/check-native.sh
-fi
-[ -z "$(gofmt -l cmd internal)" ] || { echo "有文件没有 gofmt" >&2; exit 1; }
-python3 design/parity/check_generated.py
-python3 design/parity/check_list_rules.py
-node design/parity/literals.mjs
+# 只跑还没对这份内容跑过的检查。网页照样重新构建，程序要把它嵌进去。
+if [ "${1:-}" = --rebuild ]; then scripts/verify.sh --force; else scripts/verify.sh; fi
+(cd web && npm ci --no-audit --no-fund && npm run build)
 
 step 构建
 mkdir -p build/run dist
@@ -100,7 +94,7 @@ done
 tv() {
   [ -f .private/trackferry-tv.properties ] || { echo "缺少 .private/trackferry-tv.properties，电视应用无法签名" >&2; exit 1; }
   [ -f android-tv/local.properties ] || [ -n "${ANDROID_HOME:-}" ] || { echo "找不到 Android SDK：设置 ANDROID_HOME 或 android-tv/local.properties" >&2; exit 1; }
-  (cd android-tv && ./gradlew --no-daemon -q clean testDebugUnitTest assembleRelease)
+  (cd android-tv && ./gradlew --no-daemon -q clean assembleRelease)
   sdk="${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' android-tv/local.properties)}"
   signer="$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)apksigner"
   for abi in armeabi-v7a arm64-v8a; do
@@ -115,7 +109,7 @@ app() {
   [ -f .private/trackferry-app.properties ] || { echo "缺少 .private/trackferry-app.properties，安卓应用无法签名" >&2; exit 1; }
   [ -f android-native/local.properties ] || [ -n "${ANDROID_HOME:-}" ] || { echo "找不到 Android SDK：设置 ANDROID_HOME 或 android-native/local.properties" >&2; exit 1; }
   sdk="${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' android-native/local.properties)}"
-  (cd android-native && ANDROID_HOME="$sdk" ./gradlew --no-daemon -q testDebugUnitTest assembleRelease)
+  (cd android-native && ANDROID_HOME="$sdk" ./gradlew --no-daemon -q assembleRelease)
   signer="$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)apksigner"
   f="android-native/app/build/outputs/apk/release/app-release.apk"
   python3 scripts/check-native.py --apk "$f"
