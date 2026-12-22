@@ -731,6 +731,17 @@ internal fun TrackMenuSheetContent(
     var acquireNote by remember(track.id) { mutableStateOf<String?>(null) }
     var acquireBusy by remember(track.id) { mutableStateOf(false) }
     val isOnlineTrack = track.sourceKey != "library" && track.sourceKey.isNotBlank()
+    val isLive = AdminApiHelper.rememberIsLive(app)
+    val listen = LocalListening.current
+    var acquireReady by remember(app, isOnlineTrack, listen, isLive) { mutableStateOf(isOnlineTrack && !listen && !isLive) }
+    LaunchedEffect(app, isOnlineTrack, listen, isLive) {
+        acquireReady = when {
+            !isOnlineTrack || listen || app == null -> false
+            !isLive -> true
+            else -> AdminApiHelper.requestJson(app, "GET", "/api/acquire")
+                .getOrNull()?.optJSONObject("status")?.optBoolean("ready", false) == true
+        }
+    }
     val artists = remember(track.artist) {
         track.artist.split("/", "、", "&", " feat. ", " ft. ", " Feat. ")
             .map { it.trim() }
@@ -855,7 +866,7 @@ internal fun TrackMenuSheetContent(
                     onClick = { onOpenVersions() },
                 )
             }
-            if (isOnlineTrack && !LocalListening.current) {
+            if (isOnlineTrack && !listen && acquireReady) {
                 TrackMenuActionRow(
                     icon = TfIcon.Download,
                     label = acquireNote ?: "转存到曲库",

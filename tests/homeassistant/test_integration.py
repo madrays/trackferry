@@ -175,9 +175,27 @@ async def test_announce_and_say(hass, service):
     assert service.calls[-1] == ("s1", "say", {"text": "快递到了"})
 
 
+async def test_card_brand(hass, service, hass_ws_client):
+    await start(hass, service)
+    ws = await hass_ws_client(hass)
+
+    async def brand():
+        await ws.send_json_auto_id({"type": "trackferry/brand", "entity_id": player(hass)})
+        return (await ws.receive_json())["result"]
+
+    assert await brand() == {"preset": "koi"}  # older service
+    service.brand = {"preset": "ferry", "custom": True, "image_url": "/api/brand/image"}
+    assert await brand() == {"preset": "ferry"}
+    service.brand = {"preset": "custom", "custom": True, "mark_url": "/api/brand/mark?v=5"}
+    assert await brand() == {"preset": "custom", "png": "iVBORw0KGgptYXJr"}
+
+
 async def test_card_is_served(hass, service, hass_client_no_auth):
     await start(hass, service)
     web = await hass_client_no_auth()
     card = await web.get("/trackferry_static/trackferry-card.js")
     assert card.status == 200 and "customElements.define('trackferry-card'" in await card.text()
     assert (await web.get("/trackferry_static/fish.webp")).status == 200
+    for preset in ("ferry", "vinyl", "glass_note", "cassette", "headphones", "soundwave", "kitten"):
+        atlas = await web.get(f"/trackferry_static/{preset}-atlas.webp")
+        assert atlas.status == 200 and atlas.content_type == "image/webp"

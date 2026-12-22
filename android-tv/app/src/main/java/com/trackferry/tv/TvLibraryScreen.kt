@@ -707,7 +707,7 @@ private fun ShelfHeading(title: String, note: String, size: androidx.compose.ui.
 
 /** 首页主区品牌小鱼进度条：铺满右侧全宽，时间紧贴两端，独立读取进度零父级重组。 */
 @Composable
-private fun HeroProgressBar(position: LongState, duration: Long, short: Boolean, modifier: Modifier = Modifier) {
+private fun HeroProgressBar(position: LongState, duration: Long, playing: Boolean, short: Boolean, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             clock(position.longValue),
@@ -717,6 +717,7 @@ private fun HeroProgressBar(position: LongState, duration: Long, short: Boolean,
             maxLines = 1,
         )
         FishTrack(
+            playing = playing,
             position = position,
             duration = duration,
             modifier = Modifier.weight(1f),
@@ -1032,7 +1033,7 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
 
                     // 3. 底区：全宽品牌小鱼进度条 + 左右对称播控行（左：播放状态，中：居中真圆三联媒体键，右：无框进入播放页）
                     Column(verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 8.dp)) {
-                        HeroProgressBar(position, playback.duration, short, Modifier.fillMaxWidth())
+                        HeroProgressBar(position, playback.duration, playback.playing, short, Modifier.fillMaxWidth())
                         Box(Modifier.fillMaxWidth()) {
                             Row(
                                 Modifier.align(Alignment.CenterStart),

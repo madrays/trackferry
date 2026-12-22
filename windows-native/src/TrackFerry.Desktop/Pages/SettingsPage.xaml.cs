@@ -69,6 +69,7 @@ public sealed partial class SettingsPage : Page
             _services.MediaAudioEngine.DevicesRefreshed -= OnAudioDevicesRefreshed;
             _services.MediaAudioEngine.DevicesRefreshed += OnAudioDevicesRefreshed;
             _services.NativeUpdates.Changed += OnNativeUpdateStatusChanged;
+            BrandAssets.BrandChanged += OnBrandChanged;
             SyncEqControlsFromShared();
             RenderNativeUpdateVersion();
             await RefreshServerAdminAsync();
@@ -81,6 +82,7 @@ public sealed partial class SettingsPage : Page
             _services.EqualizerChanged -= OnExternalEqChanged;
             _services.MediaAudioEngine.DevicesRefreshed -= OnAudioDevicesRefreshed;
             _services.NativeUpdates.Changed -= OnNativeUpdateStatusChanged;
+            BrandAssets.BrandChanged -= OnBrandChanged;
             StopLogStream();
             StopUpdatePoll();
         };
@@ -135,6 +137,8 @@ public sealed partial class SettingsPage : Page
         SubsonicGroupIcon.Source = BrandAssets.SourceIcon("subsonic");
         FeishuGroupIcon.Source = BrandAssets.SourceIcon("feishu");
         AboutFishImage.Source = BrandAssets.AppTile();
+        BrandHeaderIcon.Source = BrandAssets.FishMark();
+        BrandPreviewImage.Source = BrandAssets.FishFull();
         CrewArtImage.Source = BrandAssets.Laozu() ?? BrandAssets.CrewArt();
         QrQqImage.Source = BrandAssets.QrQQ();
         QrWxImage.Source = BrandAssets.QrWX();
@@ -530,6 +534,7 @@ public sealed partial class SettingsPage : Page
         SecLibrary.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
         SecXiaomi.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
         SecFind.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
+        BrandSection.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavLibraryBtn.Visibility = NavXiaomiBtn.Visibility = NavFindBtn.Visibility = SecLibrary.Visibility;
         HighlightSection(canAdmin ? NavLibraryBtn : NavPlayBtn);
         RefreshModeChoice();
@@ -540,6 +545,7 @@ public sealed partial class SettingsPage : Page
         }
         _ = PushAudioSettings.LoadAsync();
         _ = RefreshNonMusicWordsAsync();
+        await RefreshBrandSectionAsync();
         var snap = await _services.ApiClient.GetServerSettingsAsync();
         _lastSnap = snap;
         var palette = _services.ThemeManager.CurrentPalette;
@@ -622,9 +628,9 @@ public sealed partial class SettingsPage : Page
             {
                 folderNotes.Add(snap.FolderWhy switch
                 {
-                    "packaged" => "当前为应用包部署方式，无法扫描本地挂载目录。",
+                    "packaged" or "unconfigured" => "还没有选音乐文件夹，在上面添加一个就能用。",
                     "not_docker" => "非 Docker 环境未启用音乐文件夹扫描，请使用曲库服务器或挂载 /music。",
-                    "missing" => "未检测到挂载的音乐目录（/music），请在容器中挂载后重试。",
+                    "missing" => "没有找到主文件夹。挂好它，或者在上面添加别的文件夹。",
                     _ => "当前环境暂不支持音乐文件夹扫描。"
                 });
             }
@@ -640,6 +646,7 @@ public sealed partial class SettingsPage : Page
             {
                 folderNotes.Add($"最近扫描跳过或损坏文件：{snap.LibrarySkippedCount} 个（请检查文件权限或音频完整性）。");
             }
+            RenderMusicFolders(snap.MusicFolders, snap.FolderEnabled);
             FolderStatusNoteText.Text = string.Join("\n", folderNotes);
             FolderStatusNoteText.Visibility = folderNotes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -768,6 +775,8 @@ public sealed partial class SettingsPage : Page
                 ? $"网易云已登录：{snap.NeteaseName ?? "账号"}{(snap.NeteaseVip ? "（黑胶 VIP）" : "")}"
                 : "网易云：未登录";
             NeteaseLogoutBtn.Visibility = snap.NeteaseLinked ? Visibility.Visible : Visibility.Collapsed;
+            NeteasePreferRow.Visibility = snap.NeteaseLinked && snap.NeteaseVip ? Visibility.Visible : Visibility.Collapsed;
+            NeteasePreferSwitch.IsOn = snap.NeteasePreferVip;
             FillMetaSwitch.IsOn = snap.FillMetaOn;
             KeepOnlineSongSwitch.IsOn = snap.AutoCacheOnline;
             AutoCacheOnlineSwitch.IsOn = snap.AutoCacheOnline;
@@ -2427,6 +2436,23 @@ public sealed partial class SettingsPage : Page
         await RefreshServerAdminAsync();
     }
 
+    private async void OnNeteasePreferToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing) return;
+        var on = NeteasePreferSwitch.IsOn;
+        NeteasePreferSwitch.IsEnabled = false;
+        var res = await _services.ApiClient.SetNeteasePreferVipAsync(on);
+        if (!res.Ok)
+        {
+            var prev = _isInitializing;
+            _isInitializing = true;
+            NeteasePreferSwitch.IsOn = !on;
+            _isInitializing = prev;
+        }
+        NeteasePreferSwitch.IsEnabled = true;
+        NotifyFeedback(res.Message);
+    }
+
     private async void OnFillMetaToggled(object sender, RoutedEventArgs e)
     {
         if (_isInitializing) return;
@@ -2481,7 +2507,66 @@ public sealed partial class SettingsPage : Page
         NotifyFeedback(res.Message);
     }
 
-    // ==================== 设备与安全：缓存 / 这台设备 / HA / Webhook / 日志诊断 / 备份 / 密码 ====================
+    // ==================== 设备与安全：缓存 / 这台设备 / 界面形象 / HA / Webhook / 日志诊断 / 备份 / 密码 ====================
+
+    private void OnBrandChanged(object? sender, EventArgs e) => SyncBrandControls();
+
+    private async Task RefreshBrandSectionAsync()
+    {
+        SyncBrandControls();
+        await _services.RefreshBrandAsync();
+    }
+
+    private void SyncBrandControls()
+    {
+        var previous = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            BrandPresetCombo.Items.Clear();
+            foreach (var preset in BrandAssets.BuiltInPresets)
+            {
+                BrandPresetCombo.Items.Add(new ComboBoxItem { Content = preset.Name, Tag = preset.Id });
+            }
+            if (BrandAssets.HasCustomBrand)
+            {
+                BrandPresetCombo.Items.Add(new ComboBoxItem { Content = "自定义图片", Tag = "custom" });
+            }
+            SelectComboByTag(BrandPresetCombo, BrandAssets.ActiveBrandPreset);
+            BrandSummaryText.Text = BrandAssets.ActiveBrandLabel;
+            BrandHeaderIcon.Source = BrandAssets.FishMark();
+            BrandPreviewImage.Source = BrandAssets.FishFull();
+            AboutFishImage.Source = BrandAssets.AppTile();
+            BrandPresetNoteText.Text = BrandAssets.ActiveBrandPreset == "custom"
+                ? "当前使用管理员上传的 512×512 自定义透明图片"
+                : (BrandAssets.BuiltInPresets.FirstOrDefault(p => p.Id == BrandAssets.ActiveBrandPreset)?.Note ?? string.Empty);
+        }
+        finally
+        {
+            _isInitializing = previous;
+        }
+    }
+
+    private async void OnBrandPresetChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing) return;
+        var preset = GetSelectedTag(BrandPresetCombo);
+        if (string.IsNullOrWhiteSpace(preset) || preset == BrandAssets.ActiveBrandPreset) return;
+        var target = _services.ApiClient;
+        BrandPresetCombo.IsEnabled = false;
+        try
+        {
+            var (res, updated) = await target.SetBrandPresetAsync(preset);
+            if (!ReferenceEquals(target, _services.ApiClient)) return;
+            if (updated is not null) BrandAssets.ApplyBrand(updated);
+            else SyncBrandControls();
+            NotifyFeedback(res.Message);
+        }
+        finally
+        {
+            BrandPresetCombo.IsEnabled = true;
+        }
+    }
 
     private async void OnCacheLimitChanged(object sender, SelectionChangedEventArgs e)
     {

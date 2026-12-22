@@ -372,7 +372,7 @@ internal fun TvFollowScreen(nas: NasConnection, target: FollowTarget, onSwitch: 
             }
             // 进度和正常播放页同一条小鱼线，只看不能拖：声音不在这台电视上
             if (song != null && d != null && panel == FollowPanel.Main) {
-                FishTrack(position, d.duration, Modifier.fillMaxWidth(), fish = if (short) 20.dp else 26.dp)
+                FishTrack(position, d.duration, Modifier.fillMaxWidth(), playing = d.state == "playing", fish = if (short) 20.dp else 26.dp)
                 FollowTimes(position, d.duration, d.state == "paused")
             }
         }

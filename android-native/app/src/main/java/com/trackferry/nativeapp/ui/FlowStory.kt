@@ -20,6 +20,8 @@ internal data class FlowLayerProbe(
     /** 真的去问过，不是跳过或关掉的。 */
     val asked: Boolean = isHit || ms > 0,
     val trouble: Boolean = false,
+    /** 命中的是哪首，外文歌带译名。 */
+    val song: String = "",
 )
 
 internal data class FlowTakeoverStep(
@@ -176,7 +178,15 @@ internal fun flowProbes(layers: JSONArray?): List<FlowLayerProbe> = layers.objec
         isHit = state == "hit",
         asked = state !in setOf("skipped", "disabled", "open", "") || ms > 0,
         trouble = state in setOf("restricted", "timeout", "error"),
+        song = if (state == "hit") flowCandidate(l.optJSONArray("candidates")) else "",
     )
+}
+
+/** 没有写不合适原因的第一首，就是这一家给出的歌。 */
+private fun flowCandidate(list: JSONArray?): String {
+    val c = list.objects().firstOrNull { it.text("detail").isBlank() } ?: return ""
+    val also = c.text("also")
+    return listOf(c.text("title") + if (also.isBlank()) "" else "（$also）", c.text("artist")).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 internal fun flowBasis(route: JSONObject?): String = route?.optJSONArray("basis").objects().mapNotNull { f ->

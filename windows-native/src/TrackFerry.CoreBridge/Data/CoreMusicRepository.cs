@@ -1342,6 +1342,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     var rawSrc = GetStr(e, "source") ?? "online";
                     var rawOrigin = GetStr(e, "origin") ?? "";
                     var src = state == "missing" ? "没找到"
+                        : GetBool(e, "by_name") ? "按歌名找"
                         : ClientPolicy.SourceName(rawSrc, rawOrigin, SourceNames.LabelOf(rawSrc));
                     track = new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "", 0, 0, 0,
@@ -2240,7 +2241,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 NormalizeCover(GetStr(el, "cover")),
                 0x1A4E5E, 0xF4C95D,
                 false, false, false, src, title,
-                SourceKey: rawSrc, Origin: rawOrigin));
+                SourceKey: rawSrc, Origin: rawOrigin, Also: GetStr(el, "also") ?? ""));
         }
         return list;
     }
@@ -2264,7 +2265,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 var album = GetStr(el, "album") ?? "";
                 var rawSrc = GetStr(el, "source") ?? GetStr(el, "state") ?? "online";
                 var rawOrigin = GetStr(el, "origin") ?? "";
-                var srcLabel = missing ? "暂不可播" : ClientPolicy.SourceName(rawSrc, rawOrigin, SourceNames.LabelOf(rawSrc));
+                var srcLabel = missing ? "暂不可播" : GetBool(el, "by_name") ? "按歌名找" : ClientPolicy.SourceName(rawSrc, rawOrigin, SourceNames.LabelOf(rawSrc));
                 list.Add(new TrackItem(
                     missing ? $"missing:{list.Count}" : key, title, artist, artist, album, album,
                     TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),

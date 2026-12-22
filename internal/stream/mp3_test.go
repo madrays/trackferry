@@ -296,7 +296,7 @@ func TestMP3SetDir(t *testing.T) {
 	}
 }
 
-// 回归 #05：上游只发响应头后卡死时，共享转码任务超时必须主动关闭输入流并立刻释放唯一槽位，
+// 上游只发响应头后卡死时，共享转码任务超时必须主动关闭输入流并立刻释放唯一槽位，
 // 紧接着下一首可及时拿到槽位；且同曲并发请求只打开一次上游。
 func TestMP3ConvertOpenAtReleasesSlotWhenUpstreamStalls(t *testing.T) {
 	m := NewMP3(fakeFFmpeg(t), t.TempDir(), 1<<20)
@@ -366,7 +366,7 @@ func TestMP3ConvertOpenAtReleasesSlotWhenUpstreamStalls(t *testing.T) {
 	}
 }
 
-// 回归 #15：本地 HLS 分片内容改变后缓存键必须变化；无 #EXT-X-ENDLIST 的直播流必须立即拒绝。
+// 本地 HLS 分片内容改变后缓存键必须变化；无 #EXT-X-ENDLIST 的直播流必须立即拒绝。
 func TestLocalHLSFingerprintDetectsSegmentChangeAndRejectsLive(t *testing.T) {
 	dir := t.TempDir()
 	seg := filepath.Join(dir, "seg0.ts")

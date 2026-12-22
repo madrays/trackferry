@@ -1,7 +1,6 @@
 package com.trackferry.nativeapp.stage
 
-import android.content.Context
-import android.graphics.BitmapFactory
+import android.animation.ValueAnimator
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,8 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -37,7 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.trackferry.nativeapp.R
+import com.trackferry.nativeapp.core.rememberBrandHeroPainter
+import com.trackferry.nativeapp.core.BrandCatalog
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.player.PlaybackClock
@@ -47,23 +47,6 @@ import kotlin.math.PI
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-private object FishAtlasCache {
-    @Volatile
-    private var cached: ImageBitmap? = null
-
-    fun get(context: Context): ImageBitmap? {
-        cached?.let { return it }
-        return synchronized(this) {
-            cached ?: runCatching {
-                // inScaled = false 确保按原始 1024×1024 解码，绝不因高分屏缩放暴涨为 64MB 巨型纹理
-                val opts = BitmapFactory.Options().apply { inScaled = false }
-                BitmapFactory.decodeResource(context.applicationContext.resources, R.drawable.fish_atlas, opts)
-                    ?.asImageBitmap()
-            }.getOrNull()?.also { cached = it }
-        }
-    }
-}
 
 /**
  * 小鱼进度条：
@@ -91,7 +74,11 @@ fun FishProgressBar(
     val context = LocalContext.current
     val tabActive = LocalTabActive.current
 
-    val fishAtlas = remember(context) { FishAtlasCache.get(context) }
+    val brand by BrandCatalog.state.collectAsState()
+    val motion = tabActive && ValueAnimator.areAnimatorsEnabled()
+    val running = motion && (isPlaying || isScrubbing || isWaiting)
+    val fishAtlas = if (brand.isSwim) remember(context) { BrandCatalog.atlas(context, brand.activeSpec.atlasRes) } else null
+    val brandHero = if (!brand.isSwim) rememberBrandHeroPainter(animate = running) else null
 
     var phase by remember { mutableFloatStateOf(0f) }
     var shimmerFrac by remember { mutableFloatStateOf(0f) }
@@ -169,7 +156,7 @@ fun FishProgressBar(
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.fillMaxWidth().height(36.dp)) {
-                val curPhase = phase
+                val curPhase = if (motion) phase else 0f
                 val livePosMs = overridePositionMs
                     ?: clockAnchor?.positionAt(System.currentTimeMillis())
                     ?: positionMs
@@ -202,7 +189,7 @@ fun FishProgressBar(
                 }
 
                 // 取流等待态：水下微光柔和掠过整条轨道（1:1 复刻 ferry.css:186-206 .swim-shimmer）
-                if (isWaiting && size.width > 1f) {
+                if (motion && isWaiting && size.width > 1f) {
                     val bandW = size.width * 0.38f
                     val startX = -bandW + (size.width + bandW * 2f) * shimmerFrac
                     val clampedLeft = startX.coerceIn(0f, size.width)
@@ -224,15 +211,25 @@ fun FishProgressBar(
                     }
                 }
 
-                // 进度点游动小鱼（精确移植 Fish.tsx 切片摆尾算法）
+                // 进度点形象：默认锦鲤沿用切片摆尾动画；其余预设按四格播放，自定义保持整图
                 val atlas = fishAtlas
-                if (atlas != null) {
+                val hero = brandHero
+                if (hero != null) {
+                    val baseSize = DesignTokens.Layout.space6xlDp.toPx()
+                    val isPulse = brand.preset != "custom" && brand.activeSpec.motion == "pulse"
+                    val scale = if (isPulse && running) 1f + sin(curPhase) * 0.06f else 1f
+                    val drawSize = (baseSize * scale).roundToInt().coerceAtLeast(1)
+                    val bobPx = if (running) sin(curPhase) * DesignTokens.Layout.space2xsDp.toPx() else 0f
+                    val left = (activeW - drawSize * 0.5f).coerceIn(-drawSize * 0.15f, (size.width - drawSize * 0.85f).coerceAtLeast(-drawSize * 0.15f))
+                    val top = cy - drawSize * 0.5f + bobPx
+                    translate(left, top) { with(hero) { draw(Size(drawSize.toFloat(), drawSize.toFloat())) } }
+                } else if (atlas != null) {
                     val fishSizePx = 30.dp.toPx()
                     val cellW = atlas.width / 2
                     val cellH = atlas.height / 2
                     // 拖动时切换到 dart 帧（左下），播放用 idle（左上）
                     val cellCol = 0
-                    val cellRow = if (isScrubbing) 1 else 0
+                    val cellRow = if (motion && isScrubbing) 1 else 0
                     val srcBaseX = cellCol * cellW
                     val srcBaseY = cellRow * cellH
 

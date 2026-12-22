@@ -1,7 +1,7 @@
 /* 文件夹视图 */
 
 .at-library .content:has(.folders-page) {
-  padding-top: max(76px, calc(env(safe-area-inset-top) + 64px));
+  padding-top: max(76px, calc(var(--safe-top) + 64px));
 }
 
 .folders-page {

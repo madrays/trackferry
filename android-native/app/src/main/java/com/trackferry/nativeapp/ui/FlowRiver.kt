@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -54,7 +55,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -125,6 +125,7 @@ internal fun FlowVerticalRiverStage(
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val tabActive = LocalTabActive.current
+    val brand by com.trackferry.nativeapp.core.BrandCatalog.state.collectAsState()
     val current by rememberUpdatedState(record)
     val time by rememberUpdatedState(timeMs)
     val lanes = remember(activeOnlineSources, record?.id, record?.hitSourceKey, record?.probes) { buildFlowLanes(activeOnlineSources, record) }
@@ -182,7 +183,6 @@ internal fun FlowVerticalRiverStage(
         val dust = palette.teal.copy(alpha = if (palette.isDark) 0.42f else 0.5f)
         val gold = palette.stone
         val pale = palette.teal
-        val crest = if (palette.isDark) palette.inkBright else palette.stoneDeep
         Canvas(Modifier.fillMaxSize()) {
             val l = light
             val sec = seconds
@@ -190,24 +190,24 @@ internal fun FlowVerticalRiverStage(
             val all = listOf(map.hear, map.trunk) + map.into + map.out
             all.forEach { drawPath(it.path, bed, style = Stroke(1.2f * u, cap = StrokeCap.Round)) }
             (map.into.map { it.at(1f) } + map.out.map { it.at(0f) }).forEach { drawCircle(dust, 2f * u, it) }
-            all.forEachIndexed { i, reach ->
-                for (k in 0..2) drawCircle(dust, 1.2f * u, reach.at((sec * 0.03f + k / 3f + i * 0.137f) % 1f))
-            }
+            // 没有事的时候整条河也在流
+            val calm = current == null
+            all.forEach { glints(it, 0f, 1f, dust, sec, u, if (calm) 16 else 8, if (calm) 0.045f else 0.028f, 0.018f, 1.2f) }
 
             val r = current
             if (r != null) {
-                flow(map.hear, l.hear, gold, crest, sec, u, 0.85f)
+                flow(map.hear, l.hear, gold, sec, u, 0.85f)
                 // 问过但没用上的来源也留下淡淡的线，出错的是红的
                 lanes.forEachIndexed { i, (key, _) ->
                     val probe = r.probes.firstOrNull { it.sourceKey == key }
-                    if (i != hit && probe?.asked == true) quiet(map.into[i], if (r.decided) l.into else l.hear, if (probe.trouble) palette.bad else pale, u)
+                    if (i != hit && probe?.asked == true) quiet(map.into[i], if (r.decided) l.into else l.hear, if (probe.trouble) palette.bad else pale, sec, u)
                 }
                 if (hit in lanes.indices) {
                     val color = if (r.isNative) pale else gold
-                    flow(map.into[hit], l.into, color, crest, sec, u, 1f)
-                    flow(map.out[hit], l.out, color, crest, sec, u, 1f)
+                    flow(map.into[hit], l.into, color, sec, u, 1f)
+                    flow(map.out[hit], l.out, color, sec, u, 1f)
                 }
-                flow(map.trunk, l.trunk, gold, crest, sec, u, 1f)
+                flow(map.trunk, l.trunk, gold, sec, u, 1f)
             }
 
             // 想事情的水纹
@@ -360,14 +360,14 @@ internal fun FlowVerticalRiverStage(
         )
 
         Image(
-            painter = painterResource(R.drawable.fish_idle),
+            painter = com.trackferry.nativeapp.core.rememberBrandHeroPainter(animate = tabActive),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.size(layout.flowFishDp).graphicsLayer {
                 val p = if (fish == Offset.Unspecified) fishTarget(map, light, hit, record?.isNative == true, sounding, 0f, u) else fish
                 translationX = p.x - size.width / 2f
                 translationY = p.y - size.height / 2f
-                scaleX = face
+                scaleX = if (brand.isSwim) face else 1f
                 rotationZ = sin(seconds * 1.5f) * 3f
             },
         )
@@ -402,40 +402,31 @@ private fun fishTarget(map: FlowMap, l: FlowLight, hit: Int, native: Boolean, so
     }
 }
 
-private fun DrawScope.quiet(reach: FlowReach, f: Float, color: Color, u: Float) {
-    if (f <= 0f) return
-    val p = reach.slice(0f, f)
-    drawPath(p, color.copy(alpha = 0.08f), style = Stroke(5f * u, cap = StrokeCap.Round))
-    drawPath(p, color.copy(alpha = 0.45f), style = Stroke(1.4f * u, cap = StrokeCap.Round))
+/** 水里的碎光：顺着河道漂，各有各的快慢和偏离，每次画都从同样的种子算出来。 */
+private fun DrawScope.glints(reach: FlowReach, from: Float, to: Float, color: Color, sec: Float, u: Float, count: Int, pace: Float, dash: Float, width: Float) {
+    for (i in 0 until count) {
+        val x = (i * 0.618034f + 0.137f + sec * pace * (0.6f + 0.8f * (i * 0.324718f % 1f))) % 1f
+        if (x < from || x > to) continue
+        val aside = (i * 0.754878f % 1f + i * 0.569840f % 1f - 1f) * 1.1f + 0.3f * sin(x * 9f + sec * 0.9f + i)
+        val way = reach.measure.getTangent(x * reach.length)
+        val p = reach.at(x) + Offset(-way.y, way.x) * (aside * 5f * u)
+        drawLine(color, p, p + way * min(dash * reach.length, (to - x) * reach.length), width * u, StrokeCap.Round)
+    }
 }
 
-/** 亮着的水：一层柔光、一根干净的线，光一波一波地往前走。 */
-private fun DrawScope.flow(reach: FlowReach, f: Float, color: Color, crest: Color, sec: Float, u: Float, power: Float) {
+private fun DrawScope.quiet(reach: FlowReach, f: Float, color: Color, sec: Float, u: Float) {
+    if (f <= 0f) return
+    val p = reach.slice(0f, f)
+    drawPath(p, color.copy(alpha = 0.07f), style = Stroke(10f * u, cap = StrokeCap.Round))
+    drawPath(p, color.copy(alpha = 0.42f), style = Stroke(1.3f * u, cap = StrokeCap.Round))
+    glints(reach, 0f, f, color.copy(alpha = 0.6f), sec, u, 20, 0.07f, 0.022f, 1.5f)
+}
+
+/** 亮着的水：一层柔光、一根线，许多细碎的光顺流而下。 */
+private fun DrawScope.flow(reach: FlowReach, f: Float, color: Color, sec: Float, u: Float, power: Float) {
     if (f <= 0f) return
     val lit = reach.slice(0f, f)
-    fun line(width: Float, alpha: Float) = drawPath(lit, color.copy(alpha = alpha * power), style = Stroke(width * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    line(15f, 0.05f); line(9f, 0.09f); line(4.5f, 0.17f); line(1.9f, 0.82f)
-
-    val length = reach.length
-    val count = max(1, (length / (110f * u)).roundToInt())
-    val tail = min(0.5f, 52f * u / length)
-    for (i in 0 until count) {
-        val x = (i.toFloat() / count + sec * 62f * u / length) % 1f
-        // 从起点升起，在尽头沉下去，不会突然冒出来。
-        val near = minOf(1f, x * length / (22f * u), (f - x) * length / (12f * u))
-        if (near <= 0f) continue
-        for (j in 0 until 7) {
-            val a = x - tail * (1f - j / 7f)
-            val z = x - tail * (1f - (j + 1) / 7f)
-            if (z <= 0f) continue
-            val k = (j + 1) / 7f
-            drawLine(crest.copy(alpha = 0.85f * k * k * near * power), reach.at(max(0f, a)), reach.at(z), (1.8f + 1.6f * k) * u, StrokeCap.Round)
-        }
-        drawCircle(color.copy(alpha = 0.22f * near * power), 6f * u, reach.at(x))
-    }
-    if (f < 0.995f) {
-        val head = reach.at(f)
-        drawCircle(color.copy(alpha = 0.24f * power), 8f * u, head)
-        drawCircle(crest.copy(alpha = 0.95f * power), 3f * u, head)
-    }
+    drawPath(lit, color.copy(alpha = 0.12f * power), style = Stroke(14f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(lit, color.copy(alpha = 0.95f * power), style = Stroke(1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    glints(reach, 0f, f, color.copy(alpha = 0.25f + 0.65f * power), sec, u, 26, 0.13f, 0.03f, 1.7f)
 }

@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         Motion.markLaunch()
         intro = savedInstanceState == null
         ScreenSettings.load(this)
+        TvBrand.init(this)
         setContent {
             val ownStage = page == Page.Library || page == Page.Player || page == Page.Demo || page == Page.Follow
             TrackFerryScreen(backdrop = !ownStage) {
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         NasPlayback.visible = true
+        nas?.let { current -> lifecycleScope.launch(Dispatchers.IO) { TvBrand.sync(current, applicationContext) } }
         if (nas != null && NasPlayback.remoteSelection.value != null) { page = Page.Player; NasPlayback.remoteSelection.value = null }
         connect()
     }
@@ -191,7 +193,10 @@ class MainActivity : ComponentActivity() {
         NasPlayback.connection = current
         page = Page.Library
         // 服务器的名字和角标先拉一次：直接进搜索、播放页时来源图标和名字就是对的
-        lifecycleScope.launch(Dispatchers.IO) { current.sourceLabels() }
+        lifecycleScope.launch(Dispatchers.IO) {
+            current.sourceLabels()
+            TvBrand.sync(current, applicationContext)
+        }
         syncAlternate(current)
     }
 

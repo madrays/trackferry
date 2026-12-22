@@ -121,7 +121,16 @@ fun SourceBadgeIcon(
         val cornerOffset = size * 0.12f
         val palette = LocalPalette.current
         Box(modifier = modifier.size(size)) {
-            if (mainDrawable != null) {
+            if (upstream == "library") {
+                Image(
+                    painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(),
+                    contentDescription = SourceCatalog.sourceDisplayName(normSource, upstream, catalog),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(cornerRadius)),
+                )
+            } else if (mainDrawable != null) {
                 Image(
                     painter = painterResource(id = mainDrawable),
                     contentDescription = SourceCatalog.sourceDisplayName(normSource, upstream, catalog),
@@ -175,6 +184,18 @@ fun SourceBadgeIcon(
             customBadgeUrl = customBadgeUrl,
             size = size,
             modifier = modifier,
+        )
+        return
+    }
+
+    if (normSource == "library" || normSource == "曲库") {
+        Image(
+            painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(),
+            contentDescription = SourceCatalog.sourceDisplayName(normSource, null, catalog),
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(cornerRadius)),
         )
         return
     }

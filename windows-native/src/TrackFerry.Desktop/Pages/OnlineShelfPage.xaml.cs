@@ -19,6 +19,7 @@ public sealed partial class OnlineShelfPage : Page
     private OnlineShelfItem? _shelf;
     private FixedListDetail? _detail;
     private bool _onlyLibrary;
+    private bool _acquireReady;
     private OnlineShelfResult? _albums;
     private List<OnlineShelfItem> _albumItems = new();
     private int _albumsPage = 1;
@@ -42,6 +43,7 @@ public sealed partial class OnlineShelfPage : Page
         KindText.Text = KindLabel(_shelf.Artist);
         CoverImage.Source = BrandAssets.CoverFor(_shelf.CoverUri, _shelf.Name);
         HotSongsTitle.Visibility = artist ? Visibility.Visible : Visibility.Collapsed;
+        _ = LoadAcquireReadyAsync();
         await LoadAsync();
         if (artist) await LoadAlbumsAsync(1);
     }
@@ -107,8 +109,7 @@ public sealed partial class OnlineShelfPage : Page
         AboutView.Show(d.About, _services.ThemeManager.CurrentPalette);
 
         var playable = _onlyLibrary ? d.Library : d.Library + d.Online;
-        AcquireAllBtn.Visibility = !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
-            ? Visibility.Visible : Visibility.Collapsed;
+        UpdateAcquireButton();
         PlayAllLabel.Text = _onlyLibrary ? $"播放这 {d.Library} 首" : $"播放全部 {playable} 首";
         PlayAllBtn.Visibility = playable > 0 ? Visibility.Visible : Visibility.Collapsed;
         PushBtn.Visibility = _services.CanUseHomeControl && playable > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -245,6 +246,17 @@ public sealed partial class OnlineShelfPage : Page
     }
 
     private List<TrackItem> OnlineTracks() => _detail?.Entries.Where(e => e.State == "online" && e.Why == null).Select(e => e.Track).ToList() ?? [];
+
+    // 服务器没配好转存、纯听模式或演示模式都不显示
+    private void UpdateAcquireButton() =>
+        AcquireAllBtn.Visibility = _acquireReady && !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    private async Task LoadAcquireReadyAsync()
+    {
+        _acquireReady = !_services.IsSandboxMode && _services.LiveApiClient is { } api && await api.IsAcquireReadyAsync();
+        UpdateAcquireButton();
+    }
 
     private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
     {

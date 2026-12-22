@@ -482,6 +482,10 @@ func serve() error {
 	}
 	streams.SetMusicDir(musicDir)
 	lib := library.New(musicDir, st, log)
+	if err := lib.LoadExtraFolders(ctx); err != nil {
+		log.Warn("曲库　另加的音乐文件夹没有读上", "原因", err)
+	}
+	streams.Place, streams.Extra = lib.Place, lib.ExtraDirs
 	if err := lib.BindMusicRoot(ctx); err != nil {
 		return fmt.Errorf("绑定曲库目录: %w", err)
 	}
@@ -505,7 +509,7 @@ func serve() error {
 	}
 	lib.Servers = []library.Server{library.Feiniu{FeiniuAPI: fn}, navidrome, jellyfin, emby}
 	// 容器里校验 /music 是否真挂载；飞牛应用包只要在应用设置或网页设置里配置了有效目录即全面开放。
-	lib.FolderBlock = library.FolderCheckFunc(lib.Dir, packaged)
+	lib.FolderBlock = lib.FolderCheck(packaged)
 	for _, srv := range lib.Servers {
 		streams.RemotePrefixes = append(streams.RemotePrefixes, srv.Prefix())
 	}

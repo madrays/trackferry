@@ -63,7 +63,8 @@ class ServerGateTest {
             assertTrue(route, attempt.exceptionOrNull() is java.io.IOException)
         }
         assertTrue(service.seen.isEmpty())
-        val allowed = listOf("me/devices", "client/v1/me", "here", "client/v1/update", "client/v1/stream/1")
+        val allowed = listOf("me/devices", "client/v1/me", "here", "client/v1/update", "client/v1/stream/1",
+            "lists/playlist-writes", "lists/playlist-writes/batch")
         allowed.forEach { route -> assertEquals(200, get(client, "${service.base}/api/$route", config.deviceToken)) }
         assertEquals(allowed.map { "/api/$it" }, service.seen.map { it.path })
     }

@@ -273,13 +273,14 @@
                                 <controls:MorphIcon Kind="Folder" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="音乐文件夹" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="打开后扫描挂进来的音乐文件夹，读标签、封面和歌词" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="想加几个文件夹都行，读标签、封面和歌词" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </StackPanel>
                             <TextBlock x:Name="FolderStateText" Grid.Column="1" Text="未开启" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" Margin="0,0,8,0" />
                         </Grid>
                     </Expander.Header>
                     <StackPanel Spacing="12" Padding="4,4">
+                        <StackPanel x:Name="MusicFolderRows" Spacing="8" Visibility="Collapsed" />
                         <TextBlock x:Name="FolderStatusNoteText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -930,6 +931,17 @@
                                 <Button Content="Cookie 登录" Click="OnNeteaseCookieLoginClick" CornerRadius="10" />
                                 <Button x:Name="NeteaseLogoutBtn" Content="退出网易云" Click="OnNeteaseLogoutClick" CornerRadius="10" Visibility="Collapsed" />
                             </StackPanel>
+                            <Grid x:Name="NeteasePreferRow" ColumnSpacing="16" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="会员优先" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                    <TextBlock Text="网易云搜到可播版本时，最多多等 1 秒再用其他免费音源" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="NeteasePreferSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="OnNeteasePreferToggled" />
+                            </Grid>
                         </StackPanel>
                         <Border Height="1" Background="{ThemeResource TfLineBrush}" />
                         <Grid ColumnSpacing="16">
@@ -1336,6 +1348,42 @@
                                 <ComboBoxItem Content="退出程序" Tag="exit" />
                             </ComboBox>
                         </Grid>
+                    </StackPanel>
+                </Expander>
+
+                <!-- 界面形象（管理员统一设置，全家各端自动同步） -->
+                <Expander x:Name="BrandSection" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
+                    <Expander.Header>
+                        <Grid Padding="0,6" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <Image x:Name="BrandHeaderIcon" Width="18" Height="18" Stretch="Uniform" />
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="界面形象" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                    <TextBlock Text="替换左上角图标、无封面舞台与进度条形象，全家各端同步生效" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock x:Name="BrandSummaryText" Grid.Column="1" Text="锦鲤" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" Margin="0,0,8,0" />
+                        </Grid>
+                    </Expander.Header>
+                    <StackPanel Spacing="12" Padding="4,4">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="64" Height="64" CornerRadius="14" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="8">
+                                <Image x:Name="BrandPreviewImage" Stretch="Uniform" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                                <ComboBox x:Name="BrandPresetCombo" Header="选择界面形象预设" MinWidth="240" SelectionChanged="OnBrandPresetChanged" />
+                                <TextBlock x:Name="BrandPresetNoteText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="管理员统一设置，网页、手机、Windows 与电视自动同步。上传或裁切自定义透明图片请在网页端「设置 → 界面形象」中操作。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
 

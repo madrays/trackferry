@@ -311,7 +311,7 @@
   .st-group-bar-wrap {
     display: block;
     position: sticky;
-    top: calc(env(safe-area-inset-top) + 52px);
+    top: calc(var(--safe-top) + 52px);
     z-index: 15;
     margin: 0 0 16px;
     padding: 4px 0;
@@ -391,7 +391,7 @@
 
   /* 移动端舒展液态玻璃卡片 */
   .settings .st {
-    scroll-margin-top: calc(env(safe-area-inset-top) + 114px);
+    scroll-margin-top: calc(var(--safe-top) + 114px);
     border-radius: 22px;
     background: rgb(var(--glass-rgb) / .48);
     -webkit-backdrop-filter: blur(16px) saturate(155%);
@@ -441,7 +441,7 @@
   .st-deck-tabs { border-radius: 14px; padding: 3px; }
   .st-deck-slider { top: 3px; bottom: 3px; border-radius: 11px; }
   .st-dtab { min-height: 36px; padding: 0 12px; font-size: 13.5px; border-radius: 11px; }
-  .st-pane { gap: 14px; scroll-margin-top: calc(env(safe-area-inset-top) + 120px); }
+  .st-pane { gap: 14px; scroll-margin-top: calc(var(--safe-top) + 120px); }
   .st-pane-head { padding: 0 2px 11px; }
   .st-pane-actions { flex-wrap: nowrap; }
 
@@ -904,9 +904,16 @@
 .push-marks { display: flex; justify-content: space-between; margin-top: -6px; color: var(--ink3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .push-line input { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font-size: 16px; } .push-line input::placeholder { color: var(--ink3); } .push-line:focus-within:has(input) { box-shadow: inset 0 0 0 1.5px rgb(var(--ink-rgb) / .35); border-radius: 20px; }
 .push-code { position: relative; border-radius: 20px; background: var(--well); } .push-code pre { margin: 0; padding: 16px 18px; overflow-x: auto; scrollbar-width: none; color: var(--ink2); font: 13px/1.75 ui-monospace, SFMono-Regular, Menlo, monospace; } .push-code pre b { color: var(--ink); font-weight: 500; } .push-code footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 8px 8px 18px; color: var(--ink2); font-size: 13px; }
-.folder-dir-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-.folder-preset-chip { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--well-soft); color: var(--ink2); font-size: 12px; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
-.folder-preset-chip:hover { background: rgb(var(--stone-rgb) / .14); border-color: rgb(var(--stone-rgb) / .42); color: var(--ink); }
+.st-body.fold-list { display: grid; gap: 10px; padding-inline: 0; }
+.fold-sheet .sheet-body { padding: 4px 22px calc(20px + env(safe-area-inset-bottom)); }
+.fold-list > ul, .fold-browse { margin: 0; padding: 0; list-style: none; }
+.fold-list > ul > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fold-list li > div { display: grid; gap: 2px; min-width: 0; }
+.fold-list li b { font-weight: 540; overflow-wrap: anywhere; } .fold-list li small { color: var(--ink3); font-size: 12px; overflow-wrap: anywhere; } .fold-list li small.fold-bad { color: var(--stone); }
+.fold-tag { flex: none; color: var(--ink3); font-size: 12px; } .fold-list .btn { flex: none; } .fold-add { justify-self: start; min-height: 44px; }
+.fold-sheet form { display: grid; gap: 10px; } .fold-sheet h3 { margin: 20px 0 4px; color: var(--ink2); font-size: 13px; font-weight: 540; overflow-wrap: anywhere; }
+.fold-browse button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font-size: 15px; text-align: left; cursor: pointer; }
+.fold-browse svg { flex: none; color: var(--ink3); } .fold-browse span { min-width: 0; overflow-wrap: anywhere; }
 .folder-dir-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 10px 14px; border-radius: 12px; font-size: 13px; }
 .folder-dir-status.ok { background: rgb(var(--ok-rgb) / .12); border: 1px solid rgb(var(--ok-rgb) / .3); color: var(--ok); }
 .folder-dir-status.bad { background: rgb(var(--bad-rgb) / .12); border: 1px solid rgb(var(--bad-rgb) / .3); color: var(--bad); }

@@ -30,6 +30,7 @@ import com.trackferry.nativeapp.ui.flowOfCommand
 import com.trackferry.nativeapp.ui.flowOfLive
 import com.trackferry.nativeapp.ui.flowOfPush
 import com.trackferry.nativeapp.ui.flowPhase
+import com.trackferry.nativeapp.ui.flowProbes
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -146,6 +147,14 @@ class FlowRiverTest {
     }
 
     @Test
+    fun askedSourceShowsItsSongWithTheTranslatedTitle() {
+        val probes = flowProbes(org.json.JSONArray("""[{"name":"netease","state":"hit","ms":90,"candidates":[
+            {"title":"Night Ferry (Live)","artist":"灯塔","detail":"版本不对"},{"title":"Night Ferry","also":"夜航船","artist":"灯塔"}]},
+            {"name":"kuwo","state":"miss","ms":80,"candidates":[{"title":"别的歌","artist":"某人","detail":"歌名不对"}]}]"""))
+        assertEquals(listOf("Night Ferry（夜航船） · 灯塔", ""), probes.map { it.song })
+    }
+
+    @Test
     fun liveCommandReadsLayersByName() {
         val f = flowOfLive(
             JSONObject("""{"id":3,"kind":"command","command_id":5,"said":"播放夜渡潮声","upstream_ms":500,"seen_ms":1000,"layers":{"kuwo":{"state":"asking","ms":0}},"done":false}"""),
@@ -187,9 +196,8 @@ class FlowRiverTest {
             shots?.let { File(it, "安卓-$name-$preset.png").outputStream().use { o -> image.compress(Bitmap.CompressFormat.PNG, 100, o) } }
             val lane = rule.onNodeWithTag("flow.lane.${r.hitSourceKey}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val gold = (if (preset == ThemePreset.Night) DesignTokens.NightPalette else DesignTokens.MistPalette)
-            // 线本身或正好经过的光波
-            val colors = listOf(gold.stone, if (gold.isDark) gold.inkBright else gold.stoneDeep).map { it.toArgb() }
-            fun near(c: Int) = colors.any { g -> (0..2).sumOf { abs((c shr it * 8 and 255) - (g shr it * 8 and 255)) } < 110 }
+            val line = gold.stone.toArgb()
+            fun near(c: Int) = (0..2).sumOf { abs((c shr it * 8 and 255) - (line shr it * 8 and 255)) } < 110
             fun lit(y: Float, from: Float = 0f, to: Float = 1f) = ((from * image.width).toInt() until (to * image.width).toInt()).any { near(image.getPixel(it, y.toInt())) }
             // 图标上沿、每一段的中间都要扫到亮线
             val spots = listOf(0.14f, 0.19f, 0.28f, 0.33f, 0.575f, 0.62f, 0.64f, 0.75f, 0.79f).map { it * image.height } +

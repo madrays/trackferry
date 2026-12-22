@@ -22,6 +22,7 @@ import jellyfin from '../assets/servers/jellyfin.svg';
 import emby from '../assets/servers/emby.svg';
 import { badgeOf, brandOf, resolveOrigin } from '../route';
 import { useServersNamed } from '../servers-said';
+import { useBrand } from '../brand';
 
 const src: Record<string, string> = {
   library,
@@ -107,6 +108,7 @@ export type SourceIconName = LayerName | 'feiniu' | 'folder' | 'server' | string
  */
 export function SourceIcon({ name, brand, origin, keyHint }: { name: SourceIconName; brand?: string; origin?: string; keyHint?: string }) {
   useServersNamed();
+  const activeBrand = useBrand();
   const id = 'src' + useId().replace(/[^\w-]/g, '');
   const isSrv = name === 'server' || name.startsWith('subsonic-');
   const upstream = resolveOrigin(name, origin, keyHint);
@@ -127,6 +129,9 @@ export function SourceIcon({ name, brand, origin, keyHint }: { name: SourceIconN
 
   if (tiles[name]) {
     return <TileSVG id={id} spec={tiles[name]} className="src-icon src-own" />;
+  }
+  if (name === 'library') {
+    return <img className="src-icon" src={activeBrand.markUrl} alt="" draggable={false} />;
   }
   if (src[name]) {
     return <img className="src-icon" src={src[name]} alt="" draggable={false} />;

@@ -67,6 +67,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private int _bubbleMadeCount;
     private int _commentsLoadVersion;
     private CancellationTokenSource? _commentsCts;
+    private bool _acquireReady;
 
     public event EventHandler? CollapseRequested;
 
@@ -75,6 +76,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         InitializeComponent();
         _readSpectrum = buffer => _services.AudioEngine.TryCopySpectrum(buffer, out _, out _);
         SizeChanged += (_, _) => SizeStagePanel();
+        AcquireBtn.Visibility = Visibility.Collapsed;
         if (!_services.CanUseHomeControl)
         {
             ImmersiveHandoffBtn.Visibility = AcquireBtn.Visibility = ImmersiveLookAtBtn.Visibility = Visibility.Collapsed;
@@ -109,7 +111,7 @@ public sealed partial class NowPlayingImmersivePage : Page
 
         Controls.LyricScroll.KeepCentered(LyricsList, () => _lastLyricIdx);
 
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             _ui.AnimationsEnabledChanged += OnMotionPreferenceChanged;
             _services.WaterStageEnabledChanged += OnWaterStageChanged;
@@ -119,6 +121,16 @@ public sealed partial class NowPlayingImmersivePage : Page
             SetRenderPaused(_hostPaused);
             SyncTrackAndProgress(force: true);
             SelectViewMode(_viewMode);
+            if (_services.CanUseHomeControl && !_services.IsSandboxMode && _services.LiveApiClient is { } api)
+            {
+                _acquireReady = await api.IsAcquireReadyAsync();
+                if (IsLoaded) UpdateAcquireButton(_services.PlaybackStore.CurrentTrack);
+            }
+            else
+            {
+                _acquireReady = _services.CanUseHomeControl && _services.IsSandboxMode;
+                UpdateAcquireButton(_services.PlaybackStore.CurrentTrack);
+            }
         };
         Unloaded += (_, _) =>
         {
@@ -391,6 +403,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         }
 
         FavIcon.SetActive(track?.IsFavorite == true);
+        UpdateAcquireButton(track);
         PlayPauseIcon.SetActive(store.IsPlaying);
         ModeIcon.SetPlaybackMode(store.PlaybackMode);
         StageOutputIcon.Kind = MorphIcon.Output(store.ActiveOutputTarget.Kind);
@@ -1338,6 +1351,10 @@ public sealed partial class NowPlayingImmersivePage : Page
         if (track is null || _services.MainWindow is null) return;
         await _services.MainWindow.OpenAddToPlaylistSheetAsync(track);
     }
+
+    private void UpdateAcquireButton(TrackItem? track) =>
+        AcquireBtn.Visibility = _services.CanUseHomeControl && (_services.IsSandboxMode || _acquireReady) && track?.IsOnlineSource == true
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private async void OnAcquireClick(object sender, RoutedEventArgs e)
     {

@@ -29,7 +29,7 @@
   .topbar:has(.tv-arrival) .crumb { order: -1; }
   .tv-arrival.glass { margin-inline: auto 0; }
   .shell:is(.at-search, .at-library, .at-more):has(.tv-arrival) { padding-top: 40px; }
-  .at-tv .content { padding-top: calc(env(safe-area-inset-top) + 73px); }
+  .at-tv .content { padding-top: calc(var(--safe-top) + 73px); }
   .device-pair.sheet { inset: 0 12px; margin: auto; max-height: 75dvh; border-radius: 24px; }
   .device-pair.sheet[open] { animation-name: sheet-in; }
 }

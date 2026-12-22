@@ -1,11 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError } from '../api';
 import { useEffect, useRef } from 'react';
-import { useWater, fishPicture } from '../stage/Stage';
+import { useWater, useBrandPicture } from '../stage/Stage';
 import { Fish } from '../components/Fish';
 
 function AuthShell({ title, lead, children }: { title: string; lead: ReactNode; children: ReactNode }) {
   const water = useWater();
+  const fishPicture = useBrandPicture();
   const raft = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!water) return;
@@ -14,7 +15,7 @@ function AuthShell({ title, lead, children }: { title: string; lead: ReactNode; 
     set();
     addEventListener('resize', set);
     return () => removeEventListener('resize', set);
-  }, [water]);
+  }, [water, fishPicture.src]);
   return (
     <main className="auth" onPointerDown={(e) => water?.ripple(e.clientX, e.clientY)}>
       <div className="auth-raft" ref={raft}><Fish water /></div>

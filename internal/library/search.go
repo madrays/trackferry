@@ -13,7 +13,8 @@ import (
 // index is immutable once built.
 type index struct {
 	listRoot             string
-	version              int64 // published together with rows, in ascending ID order
+	extraScopes          map[string]string // name of each extra folder -> ListRoot of its songs
+	version              int64             // published together with rows, in ascending ID order
 	rows                 []store.TrackRow
 	stored               map[int]store.TrackRow // rows as saved, where the index reads them otherwise
 	loose                map[string][]int       // songs titled "A - B" whose singer nobody names, under both halves

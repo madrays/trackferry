@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.ui
 
 import android.os.Build
+import com.trackferry.nativeapp.network.AdminApiHelper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -260,6 +261,16 @@ fun HomeScreen(
     var songTech by remember(track?.id, playback.qualityTier) { mutableStateOf<SongTech?>(null) }
     var acquireBusy by remember(track?.id) { mutableStateOf(false) }
     var acquireDone by remember(track?.id) { mutableStateOf(false) }
+    val isLive = AdminApiHelper.rememberIsLive(app)
+    var acquireReady by remember(app, listen, isLive) { mutableStateOf(!listen && !isLive) }
+    LaunchedEffect(app, listen, isLive) {
+        acquireReady = when {
+            listen || app == null -> false
+            !isLive -> true
+            else -> AdminApiHelper.requestJson(app, "GET", "/api/acquire")
+                .getOrNull()?.optJSONObject("status")?.optBoolean("ready", false) == true
+        }
+    }
     var inlineVolumeOpen by remember(activeOutput.id) { mutableStateOf(false) }
     var inlineVolumeLastTouch by remember(activeOutput.id) { mutableIntStateOf(0) }
 
@@ -359,7 +370,7 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
-                painter = painterResource(R.drawable.fish_mark),
+                painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(),
                 contentDescription = "TrackFerry",
                 modifier = Modifier
                     .size(DesignTokens.Layout.topbarBrandIconDp)
@@ -716,7 +727,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.fish_idle),
+                        painter = com.trackferry.nativeapp.core.rememberBrandHeroPainter(animate = tabActive),
                         contentDescription = "在本机上听",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -785,7 +796,7 @@ fun HomeScreen(
                 ) {
                     Spacer(Modifier.height(DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
                     Image(
-                        painter = painterResource(R.drawable.fish_idle),
+                        painter = com.trackferry.nativeapp.core.rememberBrandHeroPainter(animate = tabActive),
                         contentDescription = "在本机上听",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -982,8 +993,8 @@ fun HomeScreen(
                             size = DesignTokens.Layout.chipRadiusDp,
                         )
                     }
-                    // 对齐 Home.tsx:495 AcquireButton：在线歌曲展示「转存到曲库」下载键
-                    if (isOnlineTrack && !listen) {
+                    // 对齐 Home.tsx:495 AcquireButton：在线歌曲且服务端已配置转存时展示「转存到曲库」下载键
+                    if (isOnlineTrack && !listen && acquireReady) {
                         Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
                         Box(
                             modifier = Modifier

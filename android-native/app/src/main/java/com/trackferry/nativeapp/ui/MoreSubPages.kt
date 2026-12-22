@@ -1181,7 +1181,7 @@ fun SaySubPage(onBack: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Image(
-                            painter = painterResource(R.drawable.fish_idle),
+                            painter = com.trackferry.nativeapp.core.rememberBrandHeroPainter(),
                             contentDescription = "小鱼",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.size(DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.dockHeightDp),
@@ -2865,13 +2865,21 @@ fun FlowSubPage(onBack: () -> Unit) {
                                 ) {
                                     SourceBadgeIcon(probe.sourceKey, size = DesignTokens.Layout.chipRadiusDp, cornerRadius = DesignTokens.Layout.dockCapsulePaddingDp)
                                     Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                                    Text(
-                                        text = probe.name,
-                                        color = if (probe.isHit) palette.inkBright else palette.ink2,
-                                        fontSize = DesignTokens.TypeSize.body,
-                                        fontWeight = if (probe.isHit) FontWeight.SemiBold else FontWeight.Normal,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = probe.name,
+                                            color = if (probe.isHit) palette.inkBright else palette.ink2,
+                                            fontSize = DesignTokens.TypeSize.body,
+                                            fontWeight = if (probe.isHit) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                        if (probe.song.isNotBlank()) Text(
+                                            text = probe.song,
+                                            color = palette.ink3,
+                                            fontSize = DesignTokens.TypeSize.caption,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     Text(
                                         text = probe.stateLabel,
                                         color = if (probe.isHit) palette.ok else palette.ink3,
@@ -3247,7 +3255,7 @@ internal fun ListeningAbout(back: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().spec("listen.about", layout.nowBarRadiusDp)) {
                 Column(Modifier.padding(layout.gutterDp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.gutterDp)) {
-                        Image(painterResource(R.drawable.fish_mark), "TrackFerry", Modifier.size(layout.listenOptionHeightDp))
+                        Image(com.trackferry.nativeapp.core.rememberBrandMarkPainter(), "TrackFerry", Modifier.size(layout.listenOptionHeightDp))
                         Column(Modifier.weight(1f)) {
                             Image(painterResource(R.drawable.brand_wordmark), "TrackFerry",
                                 Modifier.height(layout.controlSecondaryIconDp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(palette.inkBright))
@@ -3420,6 +3428,13 @@ fun SettingsSubPage(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var neteaseLinked by remember { mutableStateOf(false) }
+    var neteaseVip by remember { mutableStateOf(false) } // 会员，且登录没有失效
+    var neteasePreferVip by remember { mutableStateOf(true) }
+    var neteasePreferSaving by remember { mutableStateOf(false) }
+    fun readNeteaseVip(account: JSONObject?) {
+        neteaseVip = account?.optBoolean("vip") == true && !account.optBoolean("expired")
+        neteasePreferVip = account?.optBoolean("prefer_vip", true) ?: true
+    }
     var neteaseUser by remember { mutableStateOf("") }
     var updateProxySaved by remember { mutableStateOf("") }
     var updatePackaged by remember { mutableStateOf(false) }
@@ -4689,6 +4704,7 @@ fun SettingsSubPage(
                 AdminApiHelper.requestJson(app, "GET", "/api/sources/netease/account").onSuccess { obj ->
                     neteaseLinked = obj.optBoolean("linked", false)
                     neteaseUser = obj.optString("name").ifBlank { obj.optString("nickname") }.ifBlank { obj.optString("user") }
+                    readNeteaseVip(obj)
                 }
             }
             launch {
@@ -5413,13 +5429,13 @@ FolderSettingCard(
                         artistCount = defaultArtistCount,
                         scanInterval = folderScanInterval,
                         infoExpanded = folderInfoExpanded,
-                        expanded = folderServing && isExpanded("folder"),
+                        expanded = isExpanded("folder"),
                         onToggleServing = { next ->
                             folderServing = next
                             if (!next) expandedMap["folder"] = false
                             pushLibrarySourcesSwitch("folder", next)
                         },
-                        onToggleExpand = { if (folderServing) toggleCard("folder") },
+                        onToggleExpand = { toggleCard("folder") },
                         onSelectInterval = {
                             folderScanInterval = it
                             pushLibraryEvery(parseEveryMinutes(it))
@@ -5438,6 +5454,21 @@ FolderSettingCard(
                             }
                         },
                         onToggleInfo = { folderInfoExpanded = !folderInfoExpanded },
+                        folders = {
+                            if (AdminApiHelper.isLive(app)) MusicFolders(
+                                request = { method, path, body -> AdminApiHelper.requestJson(app, method, path, body).getOrThrow() },
+                                onChanged = { added ->
+                                    // 加了文件夹就是要用它：音乐文件夹还关着时顺手打开
+                                    if (added) {
+                                        folderWhy = ""
+                                        if (!folderServing) {
+                                            folderServing = true
+                                            pushLibrarySourcesSwitch("folder", true)
+                                        }
+                                    }
+                                },
+                            )
+                        },
                         folderWhy = folderWhy,
                         forgetMessage = folderForgetMsg,
                         onForgetEmpty = {
@@ -6786,7 +6817,7 @@ FolderSettingCard(
                                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                                     ) {
                                         Text(
-                                            text = if (neteaseLinked) (neteaseUser.ifBlank { "已登录" }) else "没登录，只放免费的",
+                                            text = if (neteaseLinked) neteaseUser.ifBlank { "已登录" } + if (neteaseVip) "，会员" else "" else "没登录，只放免费的",
                                             color = palette.ink3,
                                             fontSize = DesignTokens.TypeSize.micro,
                                         )
@@ -6800,6 +6831,7 @@ FolderSettingCard(
                                                     modifier = Modifier.clickable {
                                                         neteaseLinked = false
                                                         neteaseUser = ""
+                                                        neteaseVip = false
                                                         neteaseConfirmLogout = false
                                                         if (AdminApiHelper.isLive(app)) {
                                                             scope.launch { AdminApiHelper.requestJson(app, "DELETE", "/api/sources/netease/account") }
@@ -6846,6 +6878,37 @@ FolderSettingCard(
                                                 },
                                             )
                                         }
+                                    }
+                                    if (neteaseLinked && neteaseVip) Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                                    ) {
+                                        Text(
+                                            text = "会员优先，网易云最多多等 1 秒",
+                                            color = palette.ink3,
+                                            fontSize = DesignTokens.TypeSize.micro,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TfSwitch(
+                                            checked = neteasePreferVip,
+                                            onCheckedChange = { on ->
+                                                if (neteasePreferSaving) return@TfSwitch
+                                                neteasePreferVip = on
+                                                if (AdminApiHelper.isLive(app)) {
+                                                    neteasePreferSaving = true
+                                                    scope.launch {
+                                                        try {
+                                                            AdminApiHelper.requestJson(app, "PUT", "/api/sources/netease/prefer", JSONObject().put("prefer_vip", on))
+                                                                .onSuccess(::readNeteaseVip)
+                                                                .onFailure {
+                                                                    neteasePreferVip = !on
+                                                                    android.widget.Toast.makeText(ctx, "「会员优先」没有保存，请重试", android.widget.Toast.LENGTH_LONG).show()
+                                                                }
+                                                        } finally { neteasePreferSaving = false }
+                                                    }
+                                                }
+                                            },
+                                        )
                                     }
                                 } else {
                                     val statusLine = buildString {
@@ -6916,6 +6979,7 @@ FolderSettingCard(
                                     neteaseUser = acc?.optString("name").orEmpty()
                                         .ifBlank { acc?.optString("nickname").orEmpty() }
                                         .ifBlank { "已登录" }
+                                    readNeteaseVip(acc)
                                     neteaseLoginOpen = false
                                 } else if (st == "expired") {
                                     neteaseQrState = "二维码已过期，请关闭后重试或粘贴 Cookie"
@@ -6962,6 +7026,7 @@ FolderSettingCard(
                                                 .onSuccess { acc ->
                                                     neteaseLinked = acc.optBoolean("linked", true)
                                                     neteaseUser = acc.optString("name").ifBlank { acc.optString("nickname") }.ifBlank { "已登录" }
+                                                    readNeteaseVip(acc)
                                                     neteaseCookieDraft = ""
                                                     neteaseLoginErr = null
                                                     neteaseLoginOpen = false
@@ -7858,6 +7923,30 @@ FolderSettingCard(
             }
         }
 
+
+            if (canSettings) {
+                item(key = "brand_setting") {
+                    val brandState by com.trackferry.nativeapp.core.BrandCatalog.state.collectAsState()
+                    SettingAccordionCard(
+                        title = "界面形象",
+                        says = "替换左上角图标、无封面舞台与进度条形象，全家各端同步生效",
+                        icon = {
+                            Image(
+                                painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(DesignTokens.Layout.chipRadiusDp),
+                            )
+                        },
+                        light = SettingLight.Ok,
+                        stateLabel = brandState.label,
+                        expanded = isExpanded("brand"),
+                        onToggle = { toggleCard("brand") },
+                    ) {
+                        BrandSettingContent(app = app)
+                    }
+                }
+            }
 
             if (canSettings && currentMe.isAdmin && app != null && !serverConfig.isSandboxMode) {
                 item(key = "deck_account_family") {
@@ -9027,7 +9116,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.fish_mark),
+                            painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(),
                             contentDescription = "TrackFerry",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.size(64.dp),
@@ -10557,6 +10646,7 @@ private fun FolderSettingCard(
     onSelectInterval: (String) -> Unit,
     onScan: () -> Unit,
     onToggleInfo: () -> Unit,
+    folders: @Composable () -> Unit,
     folderWhy: String = "",
     forgetMessage: String? = null,
     onForgetEmpty: (() -> Unit)? = null,
@@ -10591,7 +10681,15 @@ private fun FolderSettingCard(
         expanded = expanded,
         onToggleExpand = onToggleExpand,
         showSwitch = !loading,
+        canExpand = serving || !loading,
     ) {
+        folders()
+        if (folderWhy.isNotBlank()) {
+            Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+            Text(folderWhyText(folderWhy), color = palette.bad, fontSize = DesignTokens.TypeSize.micro)
+        }
+        if (!serving) return@SettingSwitchedCard
+        Spacer(Modifier.height(DesignTokens.Layout.spaceXlDp))
         SettingChoiceRow(
             title = "自动扫描",
             subtitle = "$artistCount 位歌手",
@@ -10606,10 +10704,6 @@ private fun FolderSettingCard(
                 SubActionPill("清掉空记录", onClick = onForgetEmpty)
             }
         }
-        if (folderWhy.isNotBlank()) {
-            Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-            Text(folderWhy, color = palette.bad, fontSize = DesignTokens.TypeSize.micro)
-        }
         if (!forgetMessage.isNullOrBlank()) {
             Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
             Text(forgetMessage, color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
@@ -10623,7 +10717,6 @@ private fun FolderSettingCard(
         )
         if (infoExpanded) {
             Spacer(Modifier.height(6.dp))
-            SettingKeyValueRow("容器里的路径", "/music")
             SettingKeyValueRow("读取内容", "曲目标签、内嵌封面、同目录的封面图片和 .lrc 歌词")
             SettingKeyValueRow("支持格式", "MP3、FLAC、M4A、AAC、OGG、WAV")
             SettingKeyValueRow("专辑分组", "按专辑名分。同名专辑看专辑艺术家，没写就看是否在同一文件夹。")

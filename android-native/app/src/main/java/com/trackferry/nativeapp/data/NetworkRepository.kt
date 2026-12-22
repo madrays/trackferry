@@ -881,7 +881,7 @@ class NetworkRepository(
             check(it.optString("guid") == id) { "服务端未确认这张歌单" }
             check(it.optString("sync_error").isBlank()) { it.optString("sync_error") }
             it
-        }
+        }.onSuccess { playlistTracksCache.remove(id) }
         _library.update { current ->
             current.copy(
                 neteasePlaylists = current.neteasePlaylists.map { pl ->

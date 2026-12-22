@@ -37,13 +37,14 @@ func (l *Library) setMarks(paths map[string]bool, combined bool) {
 func (x *index) listIndex(ref string) (int, bool) {
 	path := ref
 	if strings.HasPrefix(path, "/") {
-		if x.listRoot == "" {
-			return 0, false
-		}
-		var ok bool
-		path, ok = strings.CutPrefix(path, "/"+x.listRoot+"/")
+		// Whose folder it names is settled by comparing the whole reference below.
+		scope, inside, ok := strings.Cut(path[1:], "/")
 		if !ok {
 			return 0, false
+		}
+		path = inside
+		if name, extra := x.extraName(scope); extra {
+			path = name + "/" + inside
 		}
 	}
 	i, ok := x.byPath[path]
@@ -63,8 +64,14 @@ func (x *index) listIndex(ref string) (int, bool) {
 }
 
 func (l *Library) OtherMusicRoot(ref string) bool {
-	root := l.ListRoot()
+	x := l.index()
+	root := x.listRoot
 	if strings.HasPrefix(ref, "/") {
+		if scope, _, _ := strings.Cut(ref[1:], "/"); scope != "" {
+			if _, extra := x.extraName(scope); extra {
+				return false
+			}
+		}
 		return root == "" || !strings.HasPrefix(ref, "/"+root+"/")
 	}
 	return root != "" && l.ServerOf(ref) == nil && defaultSourceOf(store.TrackRow{GUID: "remote", Path: ref}) == ""

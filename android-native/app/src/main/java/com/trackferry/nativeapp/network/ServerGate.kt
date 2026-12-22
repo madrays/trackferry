@@ -54,7 +54,7 @@ class ServerGate(
     }
 
     companion object {
-        private val homeRoute = Regex("""/api/(?:devices|commands|live|alarms|cast|tv|observer|takeover|xiaomi|acquire|sources|feiniu|listening|playing|logs|hooks|home|ai-mode|users|storage|config|intent|route|status|public-url|library/missing(?:\.csv)?|lists/playlist-writes|client/v1/(?:live|outputs|handoff|update/server))(?:/|$)""")
+        private val homeRoute = Regex("""/api/(?:devices|commands|live|alarms|cast|tv|observer|takeover|xiaomi|acquire|sources|feiniu|listening|playing|logs|hooks|home|ai-mode|users|storage|config|intent|route|status|public-url|library/missing(?:\.csv)?|client/v1/(?:live|outputs|handoff|update/server))(?:/|$)""")
         internal fun homePath(path: String) = homeRoute.containsMatchIn(path)
         private val MEDIA_PATHS = listOf("/api/client/v1/stream/", "/api/client/v1/cover/")
         private val LOCAL_SUFFIXES = listOf(".local", ".lan", ".home.arpa", ".localhost")

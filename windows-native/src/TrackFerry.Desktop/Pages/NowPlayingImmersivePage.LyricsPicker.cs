@@ -224,6 +224,9 @@ public sealed partial class NowPlayingImmersivePage
                     var metaStack = new StackPanel { Spacing = 3 };
                     var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
                     var sourceName = string.IsNullOrWhiteSpace(cand.SourceLabel) ? (cand.Origin == "builtin" ? "曲库内置" : cand.Source) : cand.SourceLabel;
+                    titleRow.Children.Add(cand.Origin == "builtin"
+                        ? new SourceBadgeControl("library", size: 15)
+                        : new SourceBadgeControl(cand.Source, cand.OriginPlatform, size: 15));
                     titleRow.Children.Add(new TextBlock
                     {
                         Text = sourceName,

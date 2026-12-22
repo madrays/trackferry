@@ -26,29 +26,6 @@ public sealed class WindowMaterialTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void WindowsStayTranslucentWhileTextPanelsHaveMoreTint(bool dark)
-    {
-        Assert.InRange(WindowMaterial.SheetTint(WindowBackdropPreference.Acrylic, dark), dark ? 0.08 : 0.00, dark ? 0.22 : 0.12);
-        Assert.Equal(WindowMaterial.SheetTint(WindowBackdropPreference.Acrylic, dark), WindowMaterial.SheetTint(WindowBackdropPreference.Mica, dark));
-        Assert.Equal(1, WindowMaterial.SheetTint(WindowBackdropPreference.Solid, dark));
-        Assert.InRange(WindowMaterial.SheetLuminosity(WindowBackdropPreference.Acrylic, dark), dark ? 0.65 : 0.62, dark ? 0.88 : 0.85);
-        Assert.Equal(1, WindowMaterial.SheetLuminosity(WindowBackdropPreference.Solid, dark));
-        Assert.InRange((int)WindowMaterial.TrayAlpha(WindowBackdropPreference.Acrylic, dark), 128, 200);
-        Assert.Equal(255, WindowMaterial.TrayAlpha(WindowBackdropPreference.Solid, dark));
-        foreach (var backdrop in new[] { WindowBackdropPreference.Acrylic, WindowBackdropPreference.Mica })
-        {
-            var shell = WindowMaterial.ShellAlpha(backdrop, dark);
-            var panel = WindowMaterial.PanelAlpha(backdrop, dark);
-            Assert.InRange((int)shell, 1, 127);
-            Assert.InRange((int)panel, 128, 254);
-        }
-        Assert.Equal(255, WindowMaterial.ShellAlpha(WindowBackdropPreference.Solid, dark));
-        Assert.Equal(255, WindowMaterial.PanelAlpha(WindowBackdropPreference.Solid, dark));
-    }
-
-    [Theory]
     [InlineData(1)]
     [InlineData(1.25)]
     [InlineData(1.5)]

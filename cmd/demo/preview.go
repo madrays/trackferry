@@ -117,6 +117,7 @@ func runPreview() error {
 	sources := online.New(log, online.Client())
 	router := &routing.Router{Library: lib, Lists: shelf, Online: sources}
 	streams := stream.New(base, musicDir)
+	streams.Place, streams.Extra = lib.Place, lib.ExtraDirs
 	hub := live.New()
 
 	// 预置音乐闹钟服务（模拟响铃 30 秒，支持真实点「试听 / 延后 5 分钟 / 立即停止」）

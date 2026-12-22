@@ -59,7 +59,9 @@ internal data class PairAttempt(val server: Server, val id: String, val seed: St
 }
 internal data class NasTrack(val id: Long, val title: String, val artist: String, val album: String, val albumId: String, val duration: Long,
                              val cover: String = "", val online: String = "", val source: String = "", val restricted: Boolean = false, val note: String = "", val dead: String = "",
-                             val origin: String = "", val byName: Boolean = false)
+                             val origin: String = "", val byName: Boolean = false,
+                             /** 外文歌的中文译名，只在搜索结果里显示。 */
+                             val also: String = "")
 internal data class ListeningQueue(val tracks: List<NasTrack>, val playlist: String = "", val title: String = "", val ordered: Boolean = false,
                                    val resumeIndex: Int = -1, val resumePosition: Long = 0, val shuffled: Boolean = false,
                                    val about: ListAbout? = null)
@@ -408,7 +410,7 @@ internal class NasConnection(val link: TvLink) {
         val tracks = result.optJSONArray("songs").objects().map {
             NasTrack(0, it.getString("title"), it.optString("artist"), it.optString("album"), "", it.optLong("duration_ms"),
                 cover = it.optString("cover"), online = it.getString("key"), source = it.optString("source"), restricted = it.optBoolean("restricted") || it.optString("dead").isNotEmpty(), note = it.optString("note"), dead = it.optString("dead"),
-                origin = it.optString("origin"))
+                origin = it.optString("origin"), also = it.optString("also"))
         }
         val unavailable = result.optJSONArray("sources").objects()
             .filter { it.optString("state") in setOf("error", "timeout", "open") }
@@ -777,6 +779,21 @@ internal class NasConnection(val link: TvLink) {
             val opts = BitmapFactory.Options().apply { inSampleSize = Integer.highestOneBit((side / size).coerceAtLeast(1)) }
             BitmapFactory.decodeByteArray(data, 0, data.size, opts)?.also { art.put(key, it) }
         }
+    }
+
+    /** 从服务端拉取管理员设置的界面形象预设；旧服务端无此接口时返回 null。 */
+    fun brand(): JSONObject? = try {
+        get("brand")
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 拉取自定义界面形象 160×160 透明图标。 */
+    fun brandMark(version: Long): Bitmap? {
+        val url = link.server.address.newBuilder().addPathSegments("$API/brand/mark")
+            .apply { if (version > 0) addQueryParameter("v", version.toString()) }
+            .build()
+        return image(url, "brand/mark/$version", 160)
     }
 
     /** 从服务端拉取最新的在家/在外地址，供电视自动保存第二个地址（无需重新配对）。 */

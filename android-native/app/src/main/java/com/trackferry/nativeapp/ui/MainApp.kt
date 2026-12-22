@@ -1427,7 +1427,7 @@ private fun TrackFerryLaunchSplash() {
             },
         ) {
             Image(
-                painter = painterResource(id = R.drawable.fish_mark),
+                painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(),
                 contentDescription = "TrackFerry",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier

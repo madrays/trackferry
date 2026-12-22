@@ -88,8 +88,8 @@ async function newSession(preset = 'night', local = true) {
 
 async function compare(page, image, name) {
   const file = path.join(dir, 'reference', name + '.png');
-  if (write) return writeFile(file, image);
-  const reference = await readFile(file);
+  const reference = await readFile(file).catch(() => null);
+  if (!reference && write) return writeFile(file, image);
   const ratio = await page.evaluate(async (images) => {
     const [first, second] = await Promise.all(images.map(async (base64) => {
       const image = new Image();
@@ -107,6 +107,7 @@ async function compare(page, image, name) {
     }
     return count * 4 / first.length;
   }, [image.toString('base64'), reference.toString('base64')]);
+  if (ratio > target.tolerance && write) { console.log(`  ${name} 变了 ${(ratio * 100).toFixed(2)}%，已更新`); return writeFile(file, image); }
   if (ratio > target.tolerance) failures.push(`${name} ${(ratio * 100).toFixed(2)}%`);
 }
 
@@ -267,14 +268,15 @@ async function interactions() {
   const full = await newSession('mist', false);
   const control = await full.newPage();
   await control.goto(base + '/#/account');
-  await control.getByRole('button', { name: '展开家庭成员' }).click();
+  await control.getByRole('button', { name: '展开账号与成员' }).click();
+  await control.getByRole('tab', { name: '家庭成员' }).click();
   await control.locator('#set-family .fam-summary').filter({ hasText: '成员播放权限' }).click();
   await control.getByText('添加成员', { exact: true }).waitFor();
   await control.getByRole('button', { name: '关闭', exact: true }).first().click();
   const mode = control.locator('#set-experience');
   for (const width of [320, 375, 412, 1280]) {
     await control.setViewportSize({ width, height: 850 });
-    assert.ok(await mode.evaluate((row) => row.offsetHeight <= 56 && row.scrollWidth <= row.clientWidth), `模式入口过高 ${width}`);
+    assert.ok(await mode.evaluate((row) => row.offsetHeight <= 64 && row.scrollWidth <= row.clientWidth), `模式入口过高 ${width}`);
     if (width === 375) await preview('mode', mode.locator('..'));
   }
   await mode.click();

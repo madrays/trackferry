@@ -451,7 +451,8 @@ start() {
     fi
     FFMPEG_BIN="$(find_ffmpeg)"
     [ -z "${FFMPEG_BIN}" ] || export TRACKFERRY_FFMPEG="${FFMPEG_BIN}"
-    export TRIM_PKGVAR TRIM_APPDEST
+    # 用户在「授权目录」里加的目录：网页「添加文件夹」把它们列在最前面。
+    export TRIM_PKGVAR TRIM_APPDEST TRIM_DATA_ACCESSIBLE_PATHS
 
     local ruser ru rg
     if [ "$(id -u)" != "0" ]; then

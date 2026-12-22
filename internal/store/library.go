@@ -36,9 +36,14 @@ type TrackRow struct {
 	FilePath string `json:"-"`
 	// ListRoot is populated only on the published index. Physical paths never include it.
 	ListRoot string `json:"-"`
+	// ListRel is the path within ListRoot, when that is not the physical path.
+	ListRel string `json:"-"`
 }
 
 func (t TrackRow) ListPath() string {
+	if t.GUID == "" && t.ListRoot != "" && t.ListRel != "" {
+		return "/" + t.ListRoot + "/" + t.ListRel
+	}
 	if t.GUID == "" && t.ListRoot != "" {
 		return "/" + t.ListRoot + "/" + t.Path
 	}

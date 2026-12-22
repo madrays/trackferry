@@ -15,11 +15,10 @@ import { Basis, RouteDetail } from '../components/RouteLine';
 import { RunSteps } from '../components/Run';
 import { watchText } from '../components/Speaker';
 import { clock, secs, singer } from '../copy';
-import { HERE } from '../ear';
 import { useEar } from '../outputs';
 import { serverNow, useLive } from '../live';
 import { isServer, laneOf, learnSources, resolveOrigin, sourceDisplayName, sourceTooltip, stepLabel, stopLabel } from '../route';
-import { fishPicture, playingPicture, useBackdrop } from '../stage/Stage';
+import { useBrandPicture, playingPicture, useBackdrop } from '../stage/Stage';
 import { after, fromCommand, fromFlow, fromPush, phase, type Story } from '../story';
 
 function routePlayback(r?: Route | null): Playback | null {
@@ -89,8 +88,7 @@ function Scrub({ story, t, now, playing, live, onSeek, onToggle }: { story: Stor
 
 export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const live = useLive();
-  const [at, setEar] = useEar(devices);
-  const ear = at === HERE ? '' : at;
+  const [ear, setEar] = useEar(devices);
   const [cmds, setCmds] = useState<Command[] | null>(null);
   const [runs, setRuns] = useState<TakeoverRun[]>([]);
   const [activeSources, setActiveSources] = useState<LayerName[] | undefined>(undefined);
@@ -164,6 +162,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
 
   const r = story?.route && story.decided !== null && t >= story.decided ? story.route : null;
   const song = r && r.decision !== 'native' ? r : null;
+  const fishPicture = useBrandPicture();
   useBackdrop(song ? playingPicture(song, 600) : fishPicture);
 
   const pulses = Object.values(live.pulses);
@@ -263,10 +262,10 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
               ) : null}
             </div>
           )}
-          <div>
+          {(run || command) && <div>
             {run && <><h2>接管</h2><RunSteps run={run} /></>}
             {command && <><h2>小爱</h2><p>{command.answer || '没有语音回答'}{command.answer_types.includes('AUDIO') && '（播放了音频）'}</p></>}
-          </div>
+          </div>}
           {pulses.length > 0 && <div><h2>在听</h2><ul className="pulses">{pulses.map((p) => <li key={p.device_id}><b className={p.state === 'listening' ? 'on-dot' : 'off-dot'}>{p.name}</b><span>{watchText[p.state]}</span><span>{p.every_ms ? <>每 <b className="num">{p.every_ms / 1000}</b> 秒看一次，</> : null}上次用了 <span className="num">{p.ms} ms</span></span><span>点歌 <b className="num">{p.recorded}</b>，其他 <b className="num">{p.ignored}</b></span></li>)}</ul></div>}
         </div>
         {song && <p className="sr-only">{sourceDisplayName(song.source ?? 'library', song.origin)}</p>}

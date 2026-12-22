@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { initTheme } from './theme';
 import './flat';
 import './pwa';
+import './fnos';
 import App from './App';
 import 'misans/lib/Normal/MiSansVF.min.css';
 import './app.css';

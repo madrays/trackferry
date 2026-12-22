@@ -624,7 +624,11 @@ public sealed partial class AppServices : IDisposable
         if (previous.IsLocalPlayer != identity.IsLocalPlayer && previous.User.Id > 0)
             NativeUpdates.Attach(null);
         NativeUpdates.Attach(identity.User.Id > 0 ? client : null);
-        if (identity.User.Id > 0) _ = client.RefreshSourceCatalogAsync();
+        if (identity.User.Id > 0)
+        {
+            _ = client.RefreshSourceCatalogAsync();
+            _ = RefreshBrandAsync(client);
+        }
         if (identity.User.Id > 0 &&
             (previous.User.Id != identity.User.Id || !string.Equals(previous.ServerId, identity.ServerId, StringComparison.Ordinal)))
         {
@@ -1126,6 +1130,29 @@ public sealed partial class AppServices : IDisposable
         if (TrayIcon is null || DesktopLyricsWindow is null) return;
         TrayIcon.IsDesktopLyricsVisible = DesktopLyricsWindow.IsVisible;
         TrayIcon.IsDesktopLyricsLocked = DesktopLyricsWindow.IsLocked;
+    }
+
+    public async Task RefreshBrandAsync(ITrackFerryApiClient? client = null)
+    {
+        try
+        {
+            var target = client ?? ApiClient;
+            var previous = BrandAssets.ActiveBrandPreset;
+            var image = BrandAssets.CustomBrandImageUrl;
+            var brand = await target.GetBrandAsync();
+            if (brand is null) return;
+            void ApplyIfCurrent()
+            {
+                // 前台刷新期间可能切换服务端，或刚在设置页选了其他形象。
+                if (ReferenceEquals(ApiClient, target) && BrandAssets.ActiveBrandPreset == previous &&
+                    BrandAssets.CustomBrandImageUrl == image) BrandAssets.ApplyBrand(brand);
+            }
+            if (MainWindow is { } win)
+                win.DispatcherQueue.TryEnqueue(ApplyIfCurrent);
+            else
+                ApplyIfCurrent();
+        }
+        catch { }
     }
 
     public bool IsExiting { get; private set; }

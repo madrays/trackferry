@@ -6,8 +6,9 @@ import { playingPicture } from '../stage/Stage';
 import { Cover } from './Cover';
 import { SourceIcon } from './SourceIcon';
 import { phaseText } from '../live';
-import { fishAtlas, Swimmer, type FishFrame } from './Fish';
+import { brandImageSettled, Swimmer, type FishFrame } from './Fish';
 import { getThemeState, useTheme } from '../theme';
+import { useBrand } from '../brand';
 import type { Layer, LayerName } from '../api';
 
 const stopLabel = names as Record<SourceName, string>;
@@ -17,8 +18,8 @@ type FixedNode = 'ear' | 'mind' | 'gate' | 'spk';
 type Node = FixedNode | SourceName;
 
 const BUILTINS: readonly SourceName[] = ['kuwo', 'kugou', 'migu', 'netease'];
-const DARK_PAL = { gold: '244,201,93', pale: '190,220,228', coral: '240,132,112', peach: '255,190,158', bed: 'rgba(190,220,228,.13)', dust: 'rgba(190,220,228,.3)', earOn: 'rgba(226,240,240,.82)', earOff: 'rgba(226,240,240,.3)', wake: '226,244,246', crest: '255,240,200' };
-const LIGHT_PAL = { gold: '60,124,134', pale: '42,118,128', coral: '200,68,46', peach: '168,97,58', bed: 'rgba(21,35,40,.21)', dust: 'rgba(21,35,40,.42)', earOn: 'rgba(21,35,40,.82)', earOff: 'rgba(21,35,40,.34)', wake: '60,124,134', crest: '24,84,96' };
+const DARK_PAL = { gold: '244,201,93', pale: '190,220,228', coral: '240,132,112', peach: '255,190,158', bed: 'rgba(190,220,228,.16)', dust: 'rgba(190,220,228,.34)', drift: 'rgba(190,220,228,.62)', earOn: 'rgba(226,240,240,.82)', earOff: 'rgba(226,240,240,.3)', wake: '226,244,246' };
+const LIGHT_PAL = { gold: '60,124,134', pale: '42,118,128', coral: '200,68,46', peach: '168,97,58', bed: 'rgba(21,35,40,.21)', dust: 'rgba(21,35,40,.42)', drift: 'rgba(42,118,128,.6)', earOn: 'rgba(21,35,40,.82)', earOff: 'rgba(21,35,40,.34)', wake: '60,124,134' };
 const riverPal = () => (getThemeState().resolved === 'light' ? LIGHT_PAL : DARK_PAL);
 
 /** A line, sampled once: x, y and the sideways step there. Dust: where, which lane, how fast. */
@@ -131,6 +132,7 @@ export function River({ story, now, listening, activeSources }: { story: Story |
   const [size, setSize] = useState<P>([0, 0]);
   const [, bumpNames] = useState(0);
   const { resolved: themeTone } = useTheme();
+  const brand = useBrand();
   useEffect(() => {
     const onNamed = () => bumpNames((x) => x + 1);
     addEventListener(SERVERS_NAMED, onNamed);
@@ -248,60 +250,34 @@ export function River({ story, now, listening, activeSources }: { story: Story |
     const glow = Object.fromEntries(names.map((n) => [n, 0])) as Record<string, number>;
     let thin = 1, heavy = 0;
 
-    const quiet = (sec: number, lit: Record<string, Lit>) => {
+    const quiet = (sec: number, lit: Record<string, Lit>, calm: boolean) => {
       g.beginPath();
       for (const n of names) {
         const e = es[n], f = lit[n]?.f ?? 0;
-        for (let i = 0; i < 12 * 3 * thin; i += 3) {
+        // With nothing under way the whole river drifts, so the page is never bare.
+        const count = calm ? e.dust.length * .7 : 12 * 3;
+        for (let i = 0; i < count * thin; i += 3) {
           const x = (e.dust[i] + ran[n] * e.dust[i + 2]) % 1;
           if (x < f) continue;
-          dot(e, x, e.dust[i + 1], sec, true); dot(e, Math.min(1, x + 2 / e.len), e.dust[i + 1], sec, false);
+          dot(e, x, e.dust[i + 1], sec, true); dot(e, Math.min(1, x + .014), e.dust[i + 1], sec, false);
         }
       }
-      g.lineWidth = 1.3; g.strokeStyle = pal.dust; g.stroke();
+      g.lineWidth = calm ? 1.3 : 1; g.strokeStyle = calm ? pal.drift : pal.dust; g.stroke();
     };
-    /** Light in the water: a soft bed, a clean thread, and waves of light running on it. */
+    /** Light in the water: a soft bed, a thread, and many short glints drifting along it. */
     const current = (e: Edge, n: string, l: Lit, sec: number) => {
       const power = glow[n];
       trace(e.pts, 0, l.f);
-      for (const [width, a] of [[e.width * 2.4, .05], [e.width * 1.3, .09], [4.5, .16]]) {
-        g.lineWidth = width; g.strokeStyle = `rgba(${l.rgb},${a * power})`; g.stroke();
+      g.lineWidth = e.width * 2.1; g.strokeStyle = `rgba(${l.rgb},${.1 * power})`; g.stroke();
+      g.lineWidth = 1.5; g.strokeStyle = `rgba(${l.rgb},${.75 * power})`; g.stroke();
+      const len = .014 + .022 * l.flow;
+      g.beginPath();
+      for (let i = 0; i < e.dust.length * thin; i += 3) {
+        const x = (e.dust[i] + ran[n] * e.dust[i + 2]) % 1;
+        if (x > l.f) continue;
+        dot(e, x, e.dust[i + 1], sec, true); dot(e, Math.min(l.f, x + len), e.dust[i + 1], sec, false);
       }
-      g.lineWidth = 1.8; g.strokeStyle = `rgba(${l.rgb},${.12 + .7 * power})`; g.stroke();
-      if (power > .3) {
-        g.beginPath();
-        for (let i = 0; i < 12 * 3 * thin; i += 3) {
-          const x = (e.dust[i] + ran[n] * e.dust[i + 2]) % 1;
-          if (x > l.f) continue;
-          dot(e, x, e.dust[i + 1], sec, true); dot(e, Math.min(l.f, x + 3 / e.len), e.dust[i + 1], sec, false);
-        }
-        g.lineWidth = 1.5; g.strokeStyle = `rgba(${l.rgb},${.55 * power})`; g.stroke();
-      }
-      if (l.flow > 0 && !still) {
-        const count = Math.max(1, Math.round(e.len / 150)), tail = Math.min(.5, 78 / e.len), bits = thin < 1 ? 5 : 9;
-        for (let i = 0; i < count; i++) {
-          const x = (i / count + ran[n]) % 1;
-          // A wave rises from where the line starts and sinks in where it ends.
-          const near = Math.min(1, x * e.len / 26, (l.f - x) * e.len / 14);
-          if (near <= 0) continue;
-          for (let j = 0; j < bits; j++) {
-            const a = x - tail * (1 - j / bits), z = x - tail * (1 - (j + 1) / bits);
-            if (z <= 0) continue;
-            const u = (j + 1) / bits;
-            const p = along(e.pts, Math.max(0, a)), q = along(e.pts, z);
-            g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]);
-            g.lineWidth = 1.8 + 1.8 * u; g.strokeStyle = `rgba(${pal.crest},${.85 * u * u * near * power})`; g.stroke();
-          }
-          const q = along(e.pts, x);
-          g.beginPath(); g.arc(q[0], q[1], 6.5, 0, 7); g.fillStyle = `rgba(${l.rgb},${.2 * near * power})`; g.fill();
-        }
-      }
-      // The front of a line still on its way.
-      if (l.f < .995) {
-        const q = along(e.pts, l.f);
-        g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.fillStyle = `rgba(${l.rgb},${.22 * power})`; g.fill();
-        g.beginPath(); g.arc(q[0], q[1], 3, 0, 7); g.fillStyle = `rgba(${pal.crest},${.95 * power})`; g.fill();
-      }
+      g.lineWidth = 1.6; g.strokeStyle = `rgba(${l.rgb},${.25 + .65 * power})`; g.stroke();
     };
 
     let rings: { p: P; at: number; rgb: string; r: number }[] = [];
@@ -411,12 +387,12 @@ export function River({ story, now, listening, activeSources }: { story: Story |
 
       for (const n of names) {
         const l = lit[n];
-        pace[n] += ((l ? (22 + 130 * l.flow) / es[n].len : .028) - pace[n]) * (1 - Math.exp(-dt * 2.4));
+        pace[n] += ((l ? .06 + .2 * l.flow : s ? .028 : .045) - pace[n]) * (1 - Math.exp(-dt * 2.4));
         ran[n] += dt * pace[n];
         glow[n] += ((l?.power ?? 0) - glow[n]) * (still ? 1 : 1 - Math.exp(-dt * 5));
       }
       g.drawImage(beds, 0, 0, w, h);
-      quiet(sec, lit);
+      quiet(sec, lit, !s);
       for (const n of names) if (lit[n]) current(es[n], n, lit[n]!, sec);
 
       for (let i = 0; i < 2; i++) { const f = ((sec * .2 + i / 2) % 1); oval([mind[0], mind[1] + 22], 16 + f * 52, pal.pale, .3 * (1 - f)); }
@@ -490,17 +466,17 @@ export function River({ story, now, listening, activeSources }: { story: Story |
       const body = swim.paint(Math.round(fishSize * dpr), still ? 0 : dt, frame, fast ? .036 : .026, fast ? 4.2 : 1.5 + Math.min(1.4, speed / 120));
       k.save();
       k.translate(fish.p[0], fish.p[1]);
-      k.scale(fish.face, 1);
-      k.rotate(fish.tilt);
+      k.scale(brand.motion === 'swim' ? fish.face : 1, 1);
+      k.rotate(brand.motion === 'swim' ? fish.tilt : fish.tilt * 0.4);
       k.drawImage(body, -fishSize / 2, -fishSize / 2, fishSize, fishSize);
       k.restore();
-      if (still && !fishAtlas()) raf = requestAnimationFrame(draw);
+      if (still && !brandImageSettled()) raf = requestAnimationFrame(draw);
     };
     const see = new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen && !raf) raf = requestAnimationFrame(draw); });
     see.observe(box.current!);
     raf = requestAnimationFrame(draw);
     return () => { cancelAnimationFrame(raf); see.disconnect(); };
-  }, [size, upright, lanesKey, themeTone]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [size, upright, lanesKey, themeTone, brand.preset, brand.imageUrl, brand.atlasUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const t = now();
   const s = story;

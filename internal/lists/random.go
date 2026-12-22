@@ -62,7 +62,7 @@ func (s *Service) ExcludedFolderIDs() map[string]bool {
 	out := map[string]bool{}
 	for id := range s.randomRules {
 		if fid, ok := strings.CutPrefix(id, libFolderPrefix); ok && fid != "" {
-			if id, active := library.ActiveFolderID(fid, s.Lib.ListRoot()); active {
+			if id, active := s.Lib.ActiveFolder(fid); active {
 				out[id] = true
 			}
 		}
@@ -76,7 +76,7 @@ func (s *Service) randomListID(ctx context.Context, id string) string {
 		if strings.Contains(base, "@") {
 			return id
 		}
-		return FolderKey(library.ScopedFolderID(base, s.Lib.ListRoot())) + fid[len(base):]
+		return FolderKey(s.Lib.ScopeFolder(base)) + fid[len(base):]
 	}
 	if strings.ContainsAny(id, ":~") || s.Lib == nil {
 		return id
@@ -115,7 +115,7 @@ func (s *Service) saveRandomRule(ctx context.Context, id string, on bool) error 
 			if s.Lib == nil {
 				return ErrNoList
 			}
-			raw, active := library.ActiveFolderID(fid, s.Lib.ListRoot())
+			raw, active := s.Lib.ActiveFolder(fid)
 			if !active {
 				return ErrNoList
 			}
@@ -188,7 +188,7 @@ func (s *Service) refreshRandomRules(ctx context.Context) {
 	ids := make([]string, 0, len(s.randomRules))
 	for id := range s.randomRules {
 		if fid, ok := strings.CutPrefix(id, libFolderPrefix); ok {
-			if _, active := library.ActiveFolderID(fid, s.Lib.ListRoot()); !active {
+			if _, active := s.Lib.ActiveFolder(fid); !active {
 				continue
 			}
 		}

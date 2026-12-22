@@ -25,7 +25,7 @@ public sealed partial class MainWindow
         if (required)
         {
             var p = _services.ThemeManager.CurrentPalette;
-            NativeUpdateGateFish.Source ??= BrandAssets.Load("brand/fish-mark.png");
+            NativeUpdateGateFish.Source = BrandAssets.FishMark();
             NativeUpdateGate.Background = new LinearGradientBrush
             {
                 StartPoint = new global::Windows.Foundation.Point(0.5, 0),
@@ -91,7 +91,7 @@ public sealed partial class MainWindow
             Height = 56,
             CornerRadius = new CornerRadius(16),
             Background = new SolidColorBrush(palette.WaterTop),
-            Child = new Image { Source = BrandAssets.Load("brand/fish-mark.png"), Width = 38, Height = 38 },
+            Child = new Image { Source = BrandAssets.FishMark(), Width = 38, Height = 38 },
         });
         var headText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var kicker = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

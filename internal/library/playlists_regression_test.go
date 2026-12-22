@@ -10,7 +10,7 @@ import (
 	"trackferry/internal/store"
 )
 
-// 回归 #11：两个根目录有相同相对路径、大小与修改时间的 demo.m3u，切根目录并常规扫描后必须指向新曲目。
+// 两个根目录有相同相对路径、大小与修改时间的 demo.m3u，切根目录并常规扫描后必须指向新曲目。
 func TestSwitchRootClearsStaleFolderPlaylists(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
@@ -64,7 +64,7 @@ func TestSwitchRootClearsStaleFolderPlaylists(t *testing.T) {
 	}
 }
 
-// 回归 #12：多源去重后 M3U 歌单不消失，且曲库收藏标记变化后文件歌单立即反映最新状态。
+// 多源去重后 M3U 歌单不消失，且曲库收藏标记变化后文件歌单立即反映最新状态。
 func TestDedupedM3UPlaylistSurvivesAndReflectsFavoriteMarks(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))

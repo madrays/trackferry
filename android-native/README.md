@@ -30,7 +30,7 @@
 ./gradlew assembleRelease        # 自动编译两种 ARM 架构的 tf-core
 ```
 
-在仓库根目录执行 `bash scripts/check-native.sh` 验证 JNI 与桌面端的共享行为。安卓的 `buildReleaseCore` 任务依赖 Rust 源码、锁文件、字表和验签公钥。更换 SDK 或 NDK 后可用 `./gradlew buildReleaseCore --rerun-tasks` 强制重编。
+在仓库根目录执行 `scripts/verify.sh native android` 验证 JNI 与桌面端的共享行为和单元测试。安卓的 `buildReleaseCore` 任务依赖 Rust 源码、锁文件、字表和验签公钥。更换 SDK 或 NDK 后可用 `./gradlew buildReleaseCore --rerun-tasks` 强制重编。
 
 分发和实测一律用 Release 包，Debug 包没开 R8，帧率和启动耗时不代表正式版。正式包用 `../.private/trackferry-app.properties` 指向的密钥签名，密钥不进 Git；发版由 `scripts/publish.sh` 构建、核对签名并上传。
 

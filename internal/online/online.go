@@ -898,11 +898,12 @@ func (s *Service) resolve(ctx context.Context, e *entry, hs []hit) (*Found, stri
 		if i == maxPerSource {
 			break
 		}
-		if ctx.Err() != nil {
-			return nil, StateSkipped, ""
-		}
+		// Known from the search: no request is made, so having been stopped changes nothing.
 		if h.c.Restricted {
 			continue
+		}
+		if ctx.Err() != nil {
+			return nil, StateSkipped, ""
 		}
 		st, err := s.resolveOne(ctx, e.src, h.c)
 		if err == nil {

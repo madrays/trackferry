@@ -65,6 +65,8 @@ public sealed partial class MainWindow : Window
         };
 
         BrandFishImage.Source = BrandAssets.AppTile();
+        BrandAssets.BrandChanged += OnBrandAssetsChanged;
+        Closed += (_, _) => BrandAssets.BrandChanged -= OnBrandAssetsChanged;
 
         _navButtons["home"] = NavHomeBtn;
         _navButtons["library"] = NavLibraryBtn;
@@ -100,12 +102,18 @@ public sealed partial class MainWindow : Window
         FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
         Activated += async (_, args) =>
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated && _services.IsLocalPlayer && !_experienceOpen)
+            if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+            if (_services.IsLocalPlayer && !_experienceOpen)
                 await _services.RefreshIdentityAsync();
+            else if (!_services.IsSandboxMode && _services.LiveApiClient is { } client)
+                await _services.RefreshBrandAsync(client);
         };
     }
 
     private CancellationTokenSource? _toastCts;
+
+    private void OnBrandAssetsChanged(object? sender, EventArgs e)
+        => DispatcherQueue.TryEnqueue(() => BrandFishImage.Source = BrandAssets.AppTile());
 
     public enum ToastKind { Info, Success, Error }
 
@@ -1040,15 +1048,14 @@ public sealed partial class MainWindow : Window
         await OpenAddToPlaylistSheetAsync(track);
     }
 
-    /// <summary>
-    /// 对齐 Web 端 AddTo.tsx：在线曲目加入歌单前先执行下载/转存入库，完成后自动写入目标歌单并给出明确状态提示。
-    /// </summary>
     private bool _batchSaving;
 
-    public async Task ChoosePlaylistForTracksAsync(IReadOnlyList<TrackItem> tracks)
+    /// <summary>选一张歌单，把已选的歌写进去。全部写入时返回 true。</summary>
+    public async Task<bool> ChoosePlaylistForTracksAsync(IReadOnlyList<TrackItem> tracks)
     {
-        if (_batchSaving || _services.IsSandboxMode || _services.LiveApiClient is not { } api) return;
-        if (tracks.Count is < 1 or > 2000) { ShowToast("一次请选择 1 到 2,000 首歌曲"); return; }
+        if (_services.IsSandboxMode || _services.LiveApiClient is not { } api) return false;
+        if (_batchSaving) { ShowToast("上一批还在写入，请稍候"); return false; }
+        if (tracks.Count is < 1 or > 2000) { ShowToast("一次请选择 1 到 2,000 首歌曲"); return false; }
         try
         {
             var lists = (await _services.ActiveRepository.GetPlaylistsAsync()).Where(p => !p.IsReadOnly).ToList();
@@ -1072,19 +1079,19 @@ public sealed partial class MainWindow : Window
             name.TextChanged += (_, _) => Update();
             choices.SelectedIndex = 0;
             Update();
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-            if (_services.IsSandboxMode || api != _services.LiveApiClient) { ShowToast("服务器已切换，请重新选择"); return; }
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
+            if (_services.IsSandboxMode || api != _services.LiveApiClient) { ShowToast("服务器已切换，请重新选择"); return false; }
             var target = choices.SelectedIndex < lists.Count ? lists[choices.SelectedIndex]
                 : await _services.ActiveRepository.CreatePlaylistAsync(name.Text.Trim(), "");
-            if (api == _services.LiveApiClient) await AddSelectedTracksAsync(tracks, target);
+            return api == _services.LiveApiClient && await AddSelectedTracksAsync(tracks, target);
         }
-        catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); }
+        catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); return false; }
     }
 
-    public async Task AddSelectedTracksAsync(IReadOnlyList<TrackItem> tracks, PlaylistItem target)
+    public async Task<bool> AddSelectedTracksAsync(IReadOnlyList<TrackItem> tracks, PlaylistItem target)
     {
-        if (_batchSaving) { ShowToast("上一批还在写入，请稍候"); return; }
-        if (tracks.Count > 2000) { ShowToast("一次最多选 2,000 首，请分批加入"); return; }
+        if (_batchSaving) { ShowToast("上一批还在写入，请稍候"); return false; }
+        if (tracks.Count > 2000) { ShowToast("一次最多选 2,000 首，请分批加入"); return false; }
         _batchSaving = true;
         try
         {
@@ -1093,16 +1100,17 @@ public sealed partial class MainWindow : Window
             {
                 ShowToast($"正在加入 {tracks.Count} 首…");
                 var result = await api.AddTracksToPlaylistAsync(target.Id, tracks);
-                if (api != _services.LiveApiClient) return;
+                if (api != _services.LiveApiClient) return false;
                 ShowToast($"「{target.Name}」{result.Message}");
                 _services.CoreRepository.NotifyPlaylistsChanged();
                 await LoadSidebarPlaylistsAsync();
-                return;
+                return result.Ok;
             }
             // 在线歌曲保留原有的先转存、后加入逻辑。
             foreach (var track in tracks) await AddTrackToPlaylistWithDownloadAsync(track, target);
+            return true;
         }
-        catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); }
+        catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); return false; }
         finally { _batchSaving = false; }
     }
 
@@ -1120,6 +1128,9 @@ public sealed partial class MainWindow : Window
         finally { button.IsEnabled = true; }
     }
 
+    /// <summary>
+    /// 对齐 Web 端 AddTo.tsx：在线曲目加入歌单前先执行下载/转存入库，完成后自动写入目标歌单并给出明确状态提示。
+    /// </summary>
     public async Task AddTrackToPlaylistWithDownloadAsync(TrackItem track, PlaylistItem playlist)
     {
         var isServerPlaylist = (!string.IsNullOrWhiteSpace(playlist.SourceKind) &&

@@ -31,7 +31,7 @@ func (l *Library) Lyrics(trackPath string) (string, error) {
 	if formats[ext] == "" {
 		return "", nil
 	}
-	text, err = audio.Lyrics(filepath.Join(l.Dir(), rel), ext)
+	text, err = audio.Lyrics(l.File(trackPath), ext)
 	if err != nil || len(text) > maxLyricBytes {
 		return "", nil // a song that cannot be read simply has no lyrics
 	}
@@ -45,7 +45,7 @@ func (l *Library) SidecarLyrics(trackPath string) (string, error) {
 	}
 	// 将 OpenRoot 锚定到歌曲所在的真实目录：既支持通过软链挂载的 CD2/网盘子目录，
 	// 又能严格阻止单曲同目录内的恶意 .lrc 符号链接逃逸读取外部文件。
-	songDir := filepath.Dir(filepath.Join(l.Dir(), rel))
+	songDir := filepath.Dir(l.File(trackPath))
 	root, err := os.OpenRoot(songDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

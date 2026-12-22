@@ -96,7 +96,7 @@ TrackFerry 住在你的 NAS 里。对小爱说一声，或者在手机上选一�
 <tr>
 <td valign="top"><h3>🔊 多台音箱</h3>每台各放各的，分别设为不接入、观察或接管。观察只记录会放什么，不出声，适合先试再交权。</td>
 <td valign="top"><h3>🧹 缓存与空间</h3>线上歌、转码的 MP3、封面共用一个上限，默认 4 GB，满了先删最久没用的。放在哪、盘还剩多少、各占多少一眼看清，能分类清空。</td>
-<td valign="top"><h3>🔔 事件推送</h3>放了一首歌、有歌放不了、音箱上的一句话、歌单刷新了，签好名 POST 到你给的地址，送不到再试 3 次。</td>
+<td valign="top"><h3>🔔 事件推送</h3>放了一首歌、有歌放不了、音箱上的一句话、歌单刷新了，推到钉钉、飞书、企业微信、Telegram 等群，或你自己的 Webhook，送不到再试 3 次。</td>
 </tr>
 <tr>
 <td valign="top"><h3>🏠 Home Assistant</h3>每只音箱都是一个媒体播放器，状态实时推送；能翻曲库、点歌、播报，也能给 Music Assistant 当播放器。</td>
@@ -107,6 +107,11 @@ TrackFerry 住在你的 NAS 里。对小爱说一声，或者在手机上选一�
 <td valign="top"><h3>📱 原生客户端</h3>安卓和 Windows 纯原生 App：锁屏和通知栏控制、后台不掉线、局域网自动找到服务端，App 里一键更新自己和服务端。</td>
 <td valign="top"><h3>👨‍👩‍👧 家庭成员</h3>每人一个账号。收藏和歌单全家共用，歌单可以指定专人管，闹钟按人和音箱授权；系统设置只有管理员能动。</td>
 <td valign="top"><h3>⏰ 音乐闹钟</h3>到点用收藏、歌单、榜单或单曲叫醒，按法定工作日和调休响；响铃时说「停止播放」就停。</td>
+</tr>
+<tr>
+<td valign="top"><h3>🚗 在家在外都能听</h3>填一次外网地址，安卓、Windows 和电视出门自动切过去，回家再切回来。两边的音质分开选。</td>
+<td valign="top"><h3>🎙️ 传声</h3>按住说句话，家里的音箱就播出来，播完从断点接着放歌。门铃、提醒也能用一个网址推过来。</td>
+<td valign="top"><h3>📦 歌单搬家</h3>导入 M3U8、CSV 或一段文本，先预览能对上几首。也能导出单张，或把自建歌单和收藏一次打包。歌词不对，还能换一份。</td>
 </tr>
 </table>
 
@@ -161,6 +166,8 @@ TrackFerry 住在你的 NAS 里。对小爱说一声，或者在手机上选一�
 `trackferry-tv-<版本>-android-arm64-v8a.apk`，32 位用 `...-armeabi-v7a.apk`（拿不准就用 32 位的，
 64 位盒子也能装），之后可以在设置页一键更新。说明见 [docs/android-tv.md](docs/android-tv.md)。
 
+管理员可以在「设置 → 设备与安全 → 界面形象」为全家选一套[播放动画](docs/usage.md#界面形象)。除了锦鲤，还有纸船、听歌小猫等 7 套形象，也能在网页上换成自己的图片。
+
 ### 📚 从手机继续到电视
 
 | 手机 · 歌单顺序与进度 | Android TV · 继续播放 |
@@ -192,8 +199,8 @@ mkdir -p trackferry && cd trackferry && curl -fLO https://raw.githubusercontent.
 `compose.yaml` 里可能要改的只有三处：
 
 - **端口**：默认 18561，电视端自动用 18562；
-- **音乐文件夹**：只读挂一个文件夹当曲库（挂上后在「设置 → 曲库 → 音乐文件夹」打开，能和飞牛音乐、Navidrome、Jellyfin、Emby 同时开；只有 Docker 部署能用）；
-- **在线歌的缓存**：默认放在 `data/cache`。线上歌、转码的文件、封面共用一个上限，默认 4 GB，满了先删最久没用的，在「设置 → 缓存与空间」里调或分类清空。想把线上歌放到别的盘就挂一个 `/cache`；转码的文件默认在 `data/mp3`，挂了 `/cache` 后可在同一页改成放缓存盘。
+- **音乐文件夹**：只读挂一个文件夹当曲库（挂上后在「设置 → 曲库 → 音乐文件夹」打开，能和飞牛音乐、Navidrome、Jellyfin、Emby 同时开；Docker 和飞牛应用包能用，可以加好几个文件夹）；
+- **在线歌的缓存**：默认放在 `data/cache`。线上歌、转码的文件、封面共用一个上限，默认 4 GB，满了先删最久没用的，在「设置 → 设备与安全 → 缓存与空间」里调或分类清空。想把线上歌放到别的盘就挂一个 `/cache`；转码的文件默认在 `data/mp3`，挂了 `/cache` 后可在同一页改成放缓存盘。
 
 音箱从「设置 → 小爱音箱 → 音箱取歌地址」显示的地址取流。请填音箱能访问的 NAS 地址，点「保存并试一下」检查。手机端显示服务器当前用于取流的地址。
 
@@ -205,6 +212,16 @@ mkdir -p trackferry && cd trackferry && curl -fLO https://raw.githubusercontent.
 ```yaml
 - /vol1/1000/Music:/music:ro
 ```
+
+有好几个文件夹就一行挂一个，冒号右边各起一个不同的名字：
+
+```yaml
+- /vol1/1000/Music:/music:ro
+- /vol2/1000/Live:/music-live:ro
+- /vol3/1000/儿歌:/music-kids:ro
+```
+
+`/music` 是主文件夹，打开开关就有。另外两个在同一页点「添加文件夹」，选 `/music-live` 和 `/music-kids`。
 
 > [!WARNING]
 > **音箱放 FLAC 不出声？** L05B、L05C、LX05、L16A 等型号放不了无损，TrackFerry 默认先把无损歌转成 320k MP3 再给它们（你的能放无损就在音箱页关掉“无损转 MP3”）。飞牛音乐里的歌由飞牛转，默认镜像就行（48 kHz 的歌结尾会少最多 2 秒左右）。音乐文件夹里的歌要 ffmpeg：把 `compose.yaml` 里的 `image` 改成 **`madrays/trackferry:ffmpeg`**。别的型号不出声，装了 ffmpeg 后在“音箱”页点开那台音箱，打开 **“无损转 MP3”**。
@@ -309,6 +326,8 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
 | ⚙️ [配置](docs/configuration.md) | 📝 [更新记录](CHANGELOG.md) |
 | 🩺 [问题排查](docs/troubleshooting.md) | 💛 [致谢](docs/credits.md) |
 | 🔐 [隐私与安全](docs/security.md) | 🔔 [事件推送](docs/api.md#事件推送) |
+| 🚗 [在外面也想听](docs/usage.md#在外面也想听) | ⏰ [音乐闹钟](docs/usage.md#音乐闹钟) |
+| 📦 [导入和导出歌单](docs/usage.md#导入和导出歌单) | 🧰 [备份和诊断](docs/usage.md#备份和诊断) |
 | 🎵 [曲库从哪来](docs/usage.md#曲库从哪来) | 🤖 [AI 问答（实验性）](docs/usage.md#ai-问答实验性) |
 | 🏆 [榜单和网易云歌单](docs/usage.md#榜单和网易云歌单) | ❤️ [收藏和歌单](docs/usage.md#收藏和歌单) |
 | 📚 [故事歌单与跨设备进度](docs/usage.md#睡前故事从昨天那一集接着听) | 🔄 [更新与退回](docs/deployment.md#更新与退回) |

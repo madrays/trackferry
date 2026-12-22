@@ -34,6 +34,7 @@ public sealed partial class ChartsPage : Page
     private string _boardKey = "hot";
     private ListAboutModel? _about;
     private bool _onlyLibrary;
+    private bool _acquireReady;
     private int _focusedIndex;
 
     public ChartsPage()
@@ -58,6 +59,7 @@ public sealed partial class ChartsPage : Page
 
     private async Task LoadAsync()
     {
+        _ = LoadAcquireReadyAsync();
         var remotePlats = await _services.ApiClient.GetChartPlatformsAsync();
         if (remotePlats.Count > 0)
         {
@@ -126,6 +128,7 @@ public sealed partial class ChartsPage : Page
                     ? SourceNames.DisplayName(effSrc, rowOrigin)
                     : plat.Name;
                 if (string.IsNullOrWhiteSpace(rowName)) rowName = plat.Name;
+                if (tr.IsByName) rowName = "按歌名找"; // 本平台放不了，放的时候到别处找
                 return new ChartEntryVm
                 {
                     Rank = rankIdx + 1,
@@ -245,8 +248,7 @@ public sealed partial class ChartsPage : Page
         StatNoneText.Text = missing.ToString();
 
         var playable = _onlyLibrary ? inLib : (inLib + online);
-        AcquireAllBtn.Visibility = !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
-            ? Visibility.Visible : Visibility.Collapsed;
+        UpdateAcquireButton();
         PlayAllChartLabel.Text = _onlyLibrary ? $"播放这 {inLib} 首" : $"播放全榜 {playable} 首";
         ChartWhenText.Text = $"{plat.Name} · 刚刚更新";
         AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
@@ -383,7 +385,7 @@ public sealed partial class ChartsPage : Page
             else
             {
                 var srcRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-                srcRow.Children.Add(new Controls.SourceBadgeControl(entry.PlatformKey, entry.Origin, size: 15));
+                if (!entry.Track.IsByName) srcRow.Children.Add(new Controls.SourceBadgeControl(entry.PlatformKey, entry.Origin, size: 15));
                 srcRow.Children.Add(new TextBlock { Text = entry.PlatformName, MaxWidth = 104, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3), VerticalAlignment = VerticalAlignment.Center });
                 stateEl = srcRow;
             }
@@ -486,6 +488,17 @@ public sealed partial class ChartsPage : Page
     }
 
     private List<TrackItem> OnlineTracks() => _currentEntries.Where(e => e.State == "online").Select(e => e.Track).ToList();
+
+    // 服务器没配好转存、纯听模式或演示模式都不显示
+    private void UpdateAcquireButton() =>
+        AcquireAllBtn.Visibility = _acquireReady && !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    private async Task LoadAcquireReadyAsync()
+    {
+        _acquireReady = !_services.IsSandboxMode && _services.LiveApiClient is { } api && await api.IsAcquireReadyAsync();
+        UpdateAcquireButton();
+    }
 
     private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
     {

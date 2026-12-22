@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { day, clock, length } from '../copy';
-import fish from '../assets/brand/fish.webp';
+import { useBrand } from '../brand';
 import { openPlayerSheet, resolveSourceAction } from '../experience';
 import { clearRecent, here, hereSong, listHere, playHere, playbackSource, useHere, useRecent, useSleepUntil, useSource } from '../here';
 import { upcoming } from '../listRules';
@@ -99,8 +99,9 @@ export function RandomButton({ idle = false }: { idle?: boolean }) {
 }
 
 function EmptyList({ library, history = false }: { library: () => void; history?: boolean }) {
+  const { imageUrl } = useBrand();
   return <div className="listen-empty" data-spec={history ? 'listen.history.empty' : undefined}>
-    <img src={fish} alt="" draggable={false} />
+    <img src={imageUrl} alt="" draggable={false} />
     <b>{history ? '还没有播放记录' : '接下来想听什么？'}</b>
     <p>{history ? '在这台设备上听过的歌会留在这里' : '从曲库选一首，加入播放列表'}</p>
     <button type="button" className="chip glass" onClick={library}>去曲库选歌{icon('M9 5l7 7-7 7')}</button>

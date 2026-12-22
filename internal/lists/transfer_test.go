@@ -199,7 +199,7 @@ func TestCommitImportConflictsAndExportZipSanitization(t *testing.T) {
 	}
 }
 
-// 回归 #01：零条覆盖、超 2000 首覆盖、ExpectedID 漂移、同批重名覆盖均必须整批拒绝且保留原歌单。
+// 零条覆盖、超 2000 首覆盖、ExpectedID 漂移、同批重名覆盖均必须整批拒绝且保留原歌单。
 func TestImportGuardRejectsEmptyReplaceOverCapExpectedIDAndDuplicates(t *testing.T) {
 	svc := newTransferTestService(t)
 	ctx := t.Context()
@@ -350,7 +350,7 @@ func errAs(err error, target **ImportRejectedError) bool {
 	return false
 }
 
-// 回归 #07：不同目录的同名文件 01.mp3 且标题/歌手冲突时，不得按 L1/L2 自动误命中。
+// 不同目录的同名文件 01.mp3 且标题/歌手冲突时，不得按 L1/L2 自动误命中。
 func TestImportConflictBasenameDoesNotAutoMatch(t *testing.T) {
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -416,7 +416,7 @@ func TestImportConflictBasenameDoesNotAutoMatch(t *testing.T) {
 	}
 }
 
-// 回归 #10（无缓存精确在线条目关闭兜底）+ 新发现（导入替换后实时刷新随机排除范围）。
+// 无缓存的精确在线条目关闭兜底时跳过；导入替换后实时刷新随机排除范围。
 func TestImportOnlineNoCacheSkippedAndRandomExclusionRefreshed(t *testing.T) {
 	svc := newTransferTestService(t)
 	ctx := t.Context()
@@ -469,7 +469,7 @@ func TestImportOnlineNoCacheSkippedAndRandomExclusionRefreshed(t *testing.T) {
 	}
 }
 
-// 回归 #09：导入收藏后立即点亮曲库内存爱心标记。
+// 导入收藏后立即点亮曲库内存爱心标记。
 func TestImportFavoritesRefreshesLibraryMarks(t *testing.T) {
 	svc := newTransferTestService(t)
 	ctx := t.Context()
@@ -495,7 +495,7 @@ func TestImportFavoritesRefreshesLibraryMarks(t *testing.T) {
 	}
 }
 
-// 回归 #17：同版本曲库连续预检复用 matcher 缓存，曲库重载后失效重建。
+// 同版本曲库连续预检复用 matcher 缓存，曲库重载后失效重建。
 func TestImportMatcherCacheReusesAcrossPreviews(t *testing.T) {
 	svc := newTransferTestService(t)
 	ctx := t.Context()

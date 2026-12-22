@@ -893,11 +893,8 @@ public sealed partial class LibraryPage
 
     private void RenderFolderTracks(FolderDetailPayload detail)
     {
-        FolderTracksList.SelectionMode = ListViewSelectionMode.None;
-        FolderTracksList.IsItemClickEnabled = true;
-        FolderPickBtn.Content = "多选";
+        SetFolderPicking(false);
         FolderPickBtn.Visibility = _services.IsSandboxMode ? Visibility.Collapsed : Visibility.Visible;
-        FolderAddBtn.Visibility = Visibility.Collapsed;
         FolderTracksList.ItemsSource = null;
         if (detail.Tracks.Count == 0)
         {
@@ -917,20 +914,34 @@ public sealed partial class LibraryPage
         FolderTracksList.ItemsSource = shown;
     }
 
-    private void OnFolderPickClick(object sender, RoutedEventArgs args)
+    private void OnFolderPickClick(object sender, RoutedEventArgs args) =>
+        SetFolderPicking(FolderTracksList.SelectionMode == ListViewSelectionMode.None);
+
+    private void OnFolderPickAllClick(object sender, RoutedEventArgs args)
     {
-        var select = FolderTracksList.SelectionMode == ListViewSelectionMode.None;
+        var count = FolderTracksList.Items.Count;
+        if (count == 0) return;
+        FolderTracksList.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(0, (uint)Math.Min(count, 2000)));
+        if (count > 2000) _services.MainWindow?.ShowToast("一次最多选 2,000 首，已选前 2,000 首");
+    }
+
+    private void SetFolderPicking(bool select)
+    {
         FolderTracksList.IsItemClickEnabled = !select;
         FolderTracksList.SelectionMode = select ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
         FolderPickBtn.Content = select ? "取消" : "多选";
         FolderAddBtn.Visibility = select ? Visibility.Visible : Visibility.Collapsed;
+        FolderPickAllBtn.Visibility = FolderAddBtn.Visibility;
     }
 
     private async void OnFolderAddClick(object sender, RoutedEventArgs args)
     {
         var picked = FolderTracksList.SelectedItems.OfType<TrackItem>().ToHashSet();
         var tracks = FolderTracksList.Items.OfType<TrackItem>().Where(picked.Contains).ToList();
-        if (_services.MainWindow is { } window) await window.ChoosePlaylistForTracksAsync(tracks);
+        var detail = _folderDetail;
+        // 写入时可能已经换了目录，只收起原来那一层的多选
+        if (_services.MainWindow is { } window && await window.ChoosePlaylistForTracksAsync(tracks) && ReferenceEquals(detail, _folderDetail))
+            SetFolderPicking(false);
     }
 
     private void OnFolderTrackChanging(ListViewBase sender, ContainerContentChangingEventArgs args)

@@ -106,9 +106,10 @@ const settingEmptySince = "library.empty_since"
 
 // Library is safe for concurrent use.
 type Library struct {
-	dir string
-	st  *store.Store
-	log *slog.Logger
+	dir    string
+	extras []ExtraFolder // read besides dir, see extra.go
+	st     *store.Store
+	log    *slog.Logger
 	// Servers are the music servers that may provide the library; the one switched on does,
 	// and the music directory is then not scanned.
 	Servers []Server
@@ -264,6 +265,11 @@ func (l *Library) ChangeMusicDir(ctx context.Context, override, dir string, move
 		if err != nil && !errors.Is(err, io.EOF) {
 			return ErrSourceRule("请选择可读取的音乐文件夹。")
 		}
+		for _, f := range l.ExtraFolders() {
+			if overlap(dir, f.Dir) {
+				return ErrSourceRule("和另外添加的 " + f.Dir + " 是同一个或互相包含，先移除那一个再换。")
+			}
+		}
 	}
 	l.mu.RLock()
 	cancel := l.cancel
@@ -408,6 +414,10 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 		_, on := rank[k]
 		return k != "" && !on
 	})
+	extras := map[string]string{}
+	for _, f := range l.ExtraFolders() {
+		extras[f.Name] = f.scope()
+	}
 	scope, err := l.listRoot(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -415,6 +425,11 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 	for i := range rows {
 		if rows[i].GUID == "" {
 			rows[i].ListRoot = scope
+			// Songs of an extra folder belong to that folder: they stay the same songs when the
+			// music folder is changed, and are never taken for another's under the same name.
+			if name, inside, ok := strings.Cut(rows[i].Path, "/"); ok && extras[name] != "" {
+				rows[i].ListRoot, rows[i].ListRel = extras[name], inside
+			}
 		}
 	}
 	sourcePaths := make(map[string]bool)
@@ -433,7 +448,7 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 	}
 	idx := newIndex(rows).join(twins)
 	idx.version = version
-	idx.listRoot = scope
+	idx.listRoot, idx.extraScopes = scope, extras
 	idx.folderPaths = paths
 	for _, source := range sources {
 		if available, seen := sourcePaths[source.Kind]; seen && !available {
@@ -748,13 +763,19 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 		return nil // each sync loaded what changed; a switch loaded at the start (see Restart)
 	}
 	dir := l.Dir()
+	extras := l.ExtraFolders()
 	entries, err := os.ReadDir(dir)
+	var mainErr error
 	if err != nil && !errors.Is(err, os.ErrNotExist) { // the folder is optional
-		return err
+		if len(extras) == 0 {
+			return err
+		}
+		mainErr = err // the other folders are read all the same
 	}
 	format, _ := l.st.Setting(ctx, settingFilesFormat)
 	reread := format != filesFormat
 	roots := []string{}
+	var clash []string // made in the music folder after an extra folder took the name
 	loose := false
 	for _, e := range entries {
 		if skip(e.Name()) {
@@ -770,6 +791,10 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 			}
 		}
 		if isDir {
+			if slices.ContainsFunc(extras, func(f ExtraFolder) bool { return f.Name == e.Name() }) {
+				clash = append(clash, e.Name())
+				continue
+			}
 			roots = append(roots, e.Name())
 		} else if isRegular && isScannableExt(strings.ToLower(filepath.Ext(e.Name()))) {
 			loose = true
@@ -778,6 +803,16 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 	sort.Strings(roots)
 	if loose {
 		roots = append([]string{""}, roots...)
+	}
+	l.mu.RLock()
+	forget := l.forget
+	l.mu.RUnlock()
+	held := map[string]bool{}
+	for _, f := range extras {
+		roots = append(roots, f.Name)
+		if held[f.Name], err = l.keepEmptyExtra(ctx, f, known, forget, started); err != nil {
+			return err
+		}
 	}
 	knownPL := map[string]store.FolderPlaylistRow{}
 	if plRows, perr := l.st.FolderPlaylists(ctx); perr == nil {
@@ -789,8 +824,20 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 	for _, r := range roots {
 		rep.Roots = append(rep.Roots, RootReport{Name: r, Samples: []string{}})
 	}
+	if mainErr != nil {
+		rep.Roots = append(rep.Roots, RootReport{Name: dir, Error: explain(mainErr), Unreadable: 1, Samples: []string{}})
+	}
+	for _, name := range clash {
+		rep.Roots = append(rep.Roots, RootReport{Name: path.Join(dir, name), Error: "和另外添加的文件夹重名，没有读。给它改个名字就行", Samples: []string{}})
+	}
 	l.mu.Unlock()
 	for i := range roots {
+		if held[roots[i]] {
+			l.mu.Lock()
+			rep.Roots[i].Error = "现在是空的，可能是网络共享掉线，歌先留着"
+			l.mu.Unlock()
+			continue
+		}
 		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, reread); err != nil {
 			return err
 		}
@@ -810,8 +857,10 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 			l.mu.Unlock()
 		}
 	}
-	if err := l.dropGone(ctx, rep, roots, len(entries) == 0, len(known) > 0, started); err != nil {
-		return err
+	if mainErr == nil {
+		if err := l.dropGone(ctx, rep, roots, len(entries) == 0, known, started); err != nil {
+			return err
+		}
 	}
 	if reread {
 		whole := true
@@ -832,7 +881,14 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 // dropGone drops the tracks of folders no longer there. A folder read empty while tracks are
 // indexed may be a share that dropped: its tracks stay until it has read empty for EmptyGrace,
 // or until ForgetEmpty asks.
-func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, empty, indexed bool, now time.Time) error {
+func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, empty bool, known map[string]store.TrackRow, now time.Time) error {
+	n := 0 // songs of the music folder itself
+	for p, t := range known {
+		if t.GUID == "" && !l.inExtra(p) {
+			n++
+		}
+	}
+	indexed := n > 0
 	l.mu.Lock()
 	forget := l.forget
 	l.forget = false
@@ -875,13 +931,11 @@ func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, emp
 	if !forget && now.Sub(since) < EmptyGrace {
 		return nil
 	}
-	l.mu.RLock()
-	n := len(l.idx.rows)
-	l.mu.RUnlock()
-	if err := l.st.DropFolderPlaylistsExceptRoots(ctx, nil); err != nil {
+	// roots now holds only the extra folders: the music folder has no entries.
+	if err := l.st.DropFolderPlaylistsExceptRoots(ctx, roots); err != nil {
 		return err
 	}
-	if err := l.st.DropRootsExcept(ctx, nil); err != nil {
+	if err := l.st.DropRootsExcept(ctx, roots); err != nil {
 		return err
 	}
 	l.mu.Lock()
@@ -910,7 +964,7 @@ func skip(name string) bool {
 
 func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, reread bool) error {
 	dir := l.Dir()
-	covers := &folderCovers{dir: dir, known: map[string]string{}}
+	covers := &folderCovers{file: l.File, known: map[string]string{}}
 	fsCache := &remoteFSCache{}
 	var changed []store.TrackRow
 	var seen []int64
@@ -945,7 +999,9 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 	}
 	top := filepath.Join(dir, rr.Name)
 	rootReal := ""
-	if rr.Name != "" {
+	if extra, ok := l.extraDir(rr.Name); ok {
+		top = extra
+	} else if rr.Name != "" {
 		if r, e := filepath.EvalSymlinks(dir); e == nil {
 			rootReal = r
 		}
@@ -954,8 +1010,8 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		rel, _ := filepath.Rel(dir, p)
-		rel = filepath.ToSlash(rel)
+		rel, _ := filepath.Rel(top, p)
+		rel = path.Join(rr.Name, filepath.ToSlash(rel))
 		if werr != nil {
 			if p == top {
 				l.mu.Lock()

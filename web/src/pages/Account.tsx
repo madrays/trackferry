@@ -28,6 +28,7 @@ import { Listening } from '../components/Listening';
 import { AddressCard } from '../components/AddressCard';
 import { ConnectionCard } from '../components/ConnectionCard';
 import { ThisDevice } from '../components/ThisDevice';
+import { BrandSetting } from '../components/BrandSetting';
 import { Sources } from '../components/Sources';
 import { QualityCard } from '../components/QualityCard';
 import { ServersCard } from '../components/Servers';
@@ -38,7 +39,7 @@ import { useBackdrop } from '../stage/Stage';
 import { LinkAccount } from '../components/LinkAccount';
 import { AppsDownload } from '../components/AppsDownload';
 import { explainSync, qqGroup, timeAgo } from '../copy';
-import fish from '../assets/brand/fish-mark.webp';
+import { useBrand } from '../brand';
 import word from '../assets/brand/wordmark.svg';
 import { Funding } from '../components/Funding';
 import laozuArt from '../assets/brand/laozu.webp';
@@ -419,6 +420,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
 
       <SettingGroup title="设备与安全" hidden={!showGroup('设备与安全')}>
         <ThisDevice />
+        {canSettings && <BrandSetting />}
         {canSettings ? (
           <SettingDeck
             id="account-family"
@@ -497,10 +499,11 @@ export function About({ build, onLight }: { build: { version: string; commit: st
     setError(null);
     try { setUp(await api.checkUpdate()); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   };
+  const brand = useBrand();
   return (
     <section className="st" id="set-about">
       <div className="st-about">
-        <img src={fish} alt="" width={96} height={96} />
+        <img src={brand.markUrl} alt="" width={96} height={96} />
         <div>
           <img src={word} alt="TrackFerry" width={150} />
           <p>小爱点歌，曲库优先</p>

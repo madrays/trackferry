@@ -94,6 +94,7 @@ import com.trackferry.nativeapp.model.Artist
 import com.trackferry.nativeapp.model.LibrarySnapshot
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.model.titleWithAlso
 import com.trackferry.nativeapp.stage.CoverArtwork
 
 @Composable
@@ -1454,7 +1455,7 @@ fun SearchScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = track.title,
+                                                text = track.titleWithAlso,
                                                 color = if (isPlaying) palette.stone else palette.inkBright,
                                                 fontSize = DesignTokens.TypeSize.body,
                                                 fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Medium,

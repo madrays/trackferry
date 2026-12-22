@@ -257,7 +257,12 @@ type Server struct {
 	homeBase string // 在家（局域网）地址
 	awayBase string // 在外（公网）地址（仅当取歌路径可用时非空）
 	musicDir string
-	Log      *slog.Logger // optional: one line per speaker request (never the token)
+	// Place splits a library path into the music folder that holds it and the path inside
+	// (library.Place); nil: everything is below musicDir.
+	Place func(rel string) (root, inside string)
+	// Extra lists the music folders besides musicDir: the first part of their paths -> folder.
+	Extra func() map[string]string
+	Log   *slog.Logger // optional: one line per speaker request (never the token)
 	// Remote opens songs that are not files: those whose name starts with one of RemotePrefixes
 	// (a music server's). It returns the URL extension (".flac") too; a nil Opener means it
 	// has no such song.
@@ -668,7 +673,11 @@ func (s *Server) File(rel, label string) (*Handle, error) {
 }
 
 func (s *Server) localPath(rel string) (string, error) {
-	root, err := filepath.Abs(s.MusicDir())
+	root := s.MusicDir()
+	if s.Place != nil {
+		root, rel = s.Place(rel)
+	}
+	root, err := filepath.Abs(root)
 	if err != nil {
 		return "", err
 	}
@@ -715,7 +724,19 @@ var audioTypes = map[string]string{".mp3": "audio/mpeg", ".flac": "audio/flac", 
 // MP3 (the format every speaker decodes). It looks at a bounded number of entries so a
 // large library does not stall the request.
 func (s *Server) RandomFile() (string, error) {
-	root := s.MusicDir()
+	rel, err := randomIn(s.MusicDir())
+	if err == nil || s.Extra == nil {
+		return rel, err
+	}
+	for name, dir := range s.Extra() {
+		if rel, xerr := randomIn(dir); xerr == nil {
+			return name + "/" + rel, nil
+		}
+	}
+	return "", err
+}
+
+func randomIn(root string) (string, error) {
 	var mp3, other []string
 	seen := 0
 	deadline := time.Now().Add(3 * time.Second)

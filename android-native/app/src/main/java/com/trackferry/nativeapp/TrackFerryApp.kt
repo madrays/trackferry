@@ -216,6 +216,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         com.trackferry.nativeapp.core.DiagLog.init(this)
+        com.trackferry.nativeapp.core.BrandCatalog.init(this)
         preferences = AppPreferences(this)
         haptics = TfHaptics(this)
         apiService = ClientApiService(
@@ -580,6 +581,9 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         if (status.kind == RouteKind.Lan || status.kind == RouteKind.Wan) {
             nativeUpdates.checkProtocol(status.minClientProtocol)
             nativeUpdates.refresh()
+            appScope.launch {
+                com.trackferry.nativeapp.core.BrandCatalog.sync(status.activeUrl, apiService.okHttpClient(), this@TrackFerryApp)
+            }
         }
         // 链路或网络类型变化时更新下一首生效的音质，不打断正在播放的歌曲；离线时不降档
         val nextQuality = if (!isOnWifi && status.kind == RouteKind.Lan) before.wanQuality else quality

@@ -82,6 +82,7 @@ public interface ITrackFerryApiClient : IDisposable
     /// <summary>读一首歌的真实音质；曲库歌传数字编号，在线歌传在线键。读不到返回 null。</summary>
     Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default);
     /// <summary>同步服务端在线音源与 Subsonic 服务器名称/品牌/自定义角标目录。</summary>
+    Task<IReadOnlyList<string>> GetEnabledSourcesAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<string>>([]);
     Task RefreshSourceCatalogAsync(CancellationToken ct = default) => Task.CompletedTask;
     Task<CommandFlowRecord> SimulateVoiceCommandAsync(string deviceId, string spokenText, CancellationToken ct = default);
     Task StartLiveStreamAsync(CancellationToken ct = default);
@@ -123,6 +124,9 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> SaveLibraryEveryMinutesAsync(int minutes, CancellationToken ct = default);
     Task<ApiActionResult> TriggerLibrarySyncAsync(CancellationToken ct = default);
     Task<ApiActionResult> ForgetEmptyFolderAsync(CancellationToken ct = default);
+    Task<(MusicFolderBrowse? Folder, string Error)> BrowseMusicFoldersAsync(string dir, CancellationToken ct = default);
+    Task<ApiActionResult> AddMusicFolderAsync(string dir, CancellationToken ct = default);
+    Task<ApiActionResult> RemoveMusicFolderAsync(string name, CancellationToken ct = default);
     Task<IReadOnlyList<FeiniuDiscoveredServer>> DiscoverFeiniuAsync(CancellationToken ct = default);
     Task<ApiActionResult> LinkFeiniuAsync(string baseUrl, string user, string password, string code, CancellationToken ct = default);
     Task<ApiActionResult> UnlinkFeiniuAsync(CancellationToken ct = default);
@@ -158,6 +162,7 @@ public interface ITrackFerryApiClient : IDisposable
     Task<QrLoginSession?> StartNeteaseQrAsync(CancellationToken ct = default);
     Task<QrLoginSession?> PollNeteaseQrAsync(CancellationToken ct = default);
     Task<ApiActionResult> SignInNeteaseCookieAsync(string cookie, CancellationToken ct = default);
+    Task<ApiActionResult> SetNeteasePreferVipAsync(bool prefer, CancellationToken ct = default);
     Task<ApiActionResult> LogoutNeteaseAsync(CancellationToken ct = default);
     Task<ApiActionResult> SaveSubsonicServerAsync(string name, string url, string user, string password, string? id = null, CancellationToken ct = default);
     Task<SubsonicProbeReport> TrySubsonicServerAsync(string name, string url, string user, string password, string? id = null, CancellationToken ct = default);
@@ -206,6 +211,9 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> SaveUpdateProxyAsync(string proxyUrl, CancellationToken ct = default);
     Task<ApiActionResult> ChangeAdminPasswordAsync(string currentPassword, string newPassword, CancellationToken ct = default);
     Task<FundingInfo?> GetFundingAsync(CancellationToken ct = default);
+    Task<BrandConfigModel?> GetBrandAsync(CancellationToken ct = default) => Task.FromResult<BrandConfigModel?>(null);
+    Task<(ApiActionResult Result, BrandConfigModel? Brand)> SetBrandPresetAsync(string preset, CancellationToken ct = default)
+        => Task.FromResult((new ApiActionResult(false, "当前连接不支持切换界面形象"), (BrandConfigModel?)null));
 
     // 多用户身份、我的设备与家庭成员。
     Task<ClientMeInfo> GetClientMeAsync(CancellationToken ct = default);

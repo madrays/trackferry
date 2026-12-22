@@ -649,6 +649,11 @@ export function reportOf(r: ScanReport | null | undefined, source: LibraryKind |
 /** 一份报告读进曲库的歌数（合并重复之前）。 */
 export const songsIn = (r: ScanReport | null | undefined) => (r?.roots ?? []).reduce((a, x) => a + x.tracks, 0);
 
+/** A folder read besides the music folder; name is its top-level folder in the library. */
+export interface ExtraFolder { name: string; dir: string; readable: boolean; error?: string }
+export interface FolderChange { folder_extra: ExtraFolder[]; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }
+export interface FolderBrowse { dir: string; parent: string; dirs: { name: string; path: string }[]; authorized: { name: string; path: string }[] }
+
 /** The mounted music folder, checked at most once a minute. */
 export interface MusicFolder {
   path: string;
@@ -1236,9 +1241,12 @@ export const api = {
   setNativeNote: (id: number, native_note: NativeNote) => request<Command>('PATCH', `/api/commands/${id}`, { native_note }),
   takeoverRuns: (limit = 10) => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?limit=${limit}`),
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
-  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; folder_configured_dir?: string; folder_env_dir?: string; packaged?: boolean }>('GET', '/api/library'),
+  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),
   setFoldersEnabled: (enabled: boolean) => request<{ folders_enabled: boolean; folders_available: boolean }>('PUT', '/api/library/folders/setting', { enabled }),
+  addFolder: (dir: string) => request<FolderChange>('POST', '/api/library/folder/extra', { dir }),
+  removeFolder: (name: string) => request<FolderChange>('DELETE', `/api/library/folder/extra/${encodeURIComponent(name)}`),
+  browseFolders: (dir: string) => request<FolderBrowse>('GET', `/api/library/folder/browse?dir=${encodeURIComponent(dir)}`),
   setFolderDir: (dir: string, move = false) => request<{ dir: string; folder_configured_dir: string; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }>('PUT', '/api/library/folder/dir', { dir, move }),
   foldersTree: (signal?: AbortSignal) => request<FolderTreeResponse>('GET', '/api/library/folders/tree', undefined, signal),
   foldersSummary: () => request<Pick<FolderTreeResponse, 'enabled' | 'available' | 'missing_sources'>>('GET', '/api/library/folders/tree?summary=1'),
@@ -1447,7 +1455,41 @@ export const api = {
   deleteStereoPair: (id: string) => request<{ ok: boolean }>('DELETE', `/api/stereo/${encodeURIComponent(id)}`),
   testStereoPair: (req: { device_id: string; peer_device_id?: string; play_api: Exclude<StereoPlayAPI, ''>; source: 'stereo_tone' | 'library' }) =>
     request<TakeoverRun>('POST', '/api/stereo/test', req),
+  brand: () => request<BrandConfig>('GET', '/api/brand'),
+  setBrandPreset: (preset: string) => request<BrandConfig>('PUT', '/api/brand', { preset }),
+  uploadBrandImage: async (blob: Blob): Promise<BrandConfig> => {
+    const res = await fetch('/api/brand/image', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png', 'X-Requested-With': 'trackferry' },
+      body: blob,
+    });
+    const text = await res.text();
+    let data: unknown = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* ignore */ }
+    if (!res.ok) {
+      const msg = (data as { message?: string } | null)?.message || `上传失败（${res.status}）`;
+      throw new ApiError(res.status, (data as { error?: string } | null)?.error || 'brand_upload', msg);
+    }
+    return data as BrandConfig;
+  },
+  deleteBrandImage: () => request<BrandConfig>('DELETE', '/api/brand/image'),
 };
+
+export interface BrandPresetInfo {
+  id: string;
+  name: string;
+  note: string;
+  motion: 'swim' | 'float' | 'pulse';
+}
+
+export interface BrandConfig {
+  preset: string;
+  custom: boolean;
+  version: number;
+  image_url?: string;
+  mark_url?: string;
+  presets: BrandPresetInfo[];
+}
 
 export function captchaURL(rev: number) {
   return `/api/xiaomi/password/captcha.png?rev=${rev}`;

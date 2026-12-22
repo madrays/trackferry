@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.Text.Json;
@@ -306,10 +307,18 @@ public sealed partial class TrackTableView : UserControl
             var selectLoaded = new MenuFlyoutItem { Text = "全选已加载的歌曲（最多 2,000 首）" };
             selectLoaded.Click += (_, _) =>
             {
-                TracksListView.SelectedItems.Clear();
-                foreach (var item in ViewModel.DisplayedTracks.Where(t => !t.IsMissing && long.TryParse(t.Id, out var id) && id > 0).Take(2000))
-                    TracksListView.SelectedItems.Add(item);
-                window.ShowToast($"已选 {TracksListView.SelectedItems.Count} 首");
+                // 按连续的一段一段选，几千首也只通知几次
+                var rows = ViewModel.DisplayedTracks;
+                if (rows.Count == 0) return;
+                TracksListView.DeselectRange(new ItemIndexRange(0, (uint)rows.Count));
+                var picked = 0;
+                for (var i = 0; i < rows.Count && picked < 2000; i++)
+                {
+                    var from = i;
+                    while (i < rows.Count && picked < 2000 && !rows[i].IsMissing && long.TryParse(rows[i].Id, out var id) && id > 0) { i++; picked++; }
+                    if (i > from) TracksListView.SelectRange(new ItemIndexRange(from, (uint)(i - from)));
+                }
+                window.ShowToast($"已选 {picked} 首");
             };
             flyout.Items.Add(selectLoaded);
             var choose = new MenuFlyoutItem { Text = $"加入或新建歌单（已选 {selected.Count} 首）" };

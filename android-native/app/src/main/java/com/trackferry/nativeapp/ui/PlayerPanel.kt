@@ -237,7 +237,7 @@ internal fun RecentSongs(recent: List<HeardTrack>, current: String?, playing: Bo
     if (recent.isEmpty()) {
         Column(Modifier.fillMaxWidth().spec("listen.history.empty").verticalScroll(rememberScrollState())
             .padding(vertical = layout.space5xlDp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.fish_idle), null, Modifier.size(layout.trackCoverSizeDp * 2))
+            Image(com.trackferry.nativeapp.core.rememberBrandHeroPainter(), null, Modifier.size(layout.trackCoverSizeDp * 2))
             Spacer(Modifier.height(layout.space2xlDp))
             Text("还没有播放记录", color = palette.inkBright, fontSize = DesignTokens.TypeSize.bodyLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(layout.spaceSmDp))

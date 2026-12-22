@@ -552,7 +552,7 @@ private fun SearchHit(nas: NasConnection, track: NasTrack, modifier: Modifier, h
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     ResultArtwork(nas, track, Modifier.size(36.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        FitText(track.title, color = Ink.copy(alpha = if (track.restricted) .68f else 1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        FitText(track.title + if (track.also.isBlank()) "" else "（${track.also}）", color = Ink.copy(alpha = if (track.restricted) .68f else 1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         FitText(listOf(track.artist.ifBlank { "没有歌手信息" }, track.album, if (track.dead.isNotEmpty()) "放不了" else if (track.restricted) "要会员" else track.note)
                             .filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 12.sp)
                     }

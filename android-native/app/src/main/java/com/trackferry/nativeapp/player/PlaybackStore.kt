@@ -15,7 +15,7 @@ import org.json.JSONObject
 import kotlin.math.abs
 
 /**
- * 低频播放时钟锚点（performance-plan 第 2 步）：
+ * 低频播放时钟锚点：
  * 只在播放、暂停、切歌、拖动、或偏差超过阈值校准时变化；
  * UI 进度条与歌词按屏幕刷新率自行插值，播放中静置时 MainApp 零重组。
  */

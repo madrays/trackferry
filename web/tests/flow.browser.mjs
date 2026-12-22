@@ -85,5 +85,48 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+  // 播放选到电视后，流转仍要列出音箱的记录；没有详情时“在听”靠左，不空出一栏。
+  {
+    const context = await browser.newContext({ viewport: { width: 2000, height: 1000 }, colorScheme: 'dark', serviceWorkers: 'block' });
+    const page = await context.newPage();
+    const now = Date.now(), names = ['客厅音箱', '卧室音箱'];
+    const devices = names.map((name, i) => ({ device_id: `d${i}`, name, alias: '', in_account: true, mode: 'takeover' }));
+    const pulses = Object.fromEntries(names.map((name, i) => [`d${i}`, { device_id: `d${i}`, name, state: 'listening', ok: true, ms: 28, ignored: 0, recorded: 0, every_ms: 1000, at_ms: now }]));
+    let commands = [{ id: 5, device_id: 'd0', device_name: names[0], query: '播放夜渡潮声', answer: '', answer_types: [], upstream_ms: now - 61000, prev_poll_ms: now - 61000, seen_ms: now - 60000, stale: false, intent_kind: 'song', stage: '', native_note: '', route: null }];
+    await page.addInitScript((hello) => {
+      localStorage.setItem('trackferry.speaker', 'tv:1');
+      localStorage.setItem('trackferry.play-output', 'tv:1');
+      window.EventSource = class extends EventTarget {
+        readyState = 1;
+        constructor() { super(); setTimeout(() => this.dispatchEvent(new MessageEvent('hello', { data: JSON.stringify(hello) })), 30); }
+        close() {}
+      };
+    }, { now_ms: now, flows: [], pulses });
+    await page.route('**/*', (route) => {
+      const { origin, pathname } = new URL(route.request().url());
+      if (origin !== 'http://localhost') return route.abort();
+      if (!pathname.startsWith('/api/')) return route.fulfill({ path: assets + (pathname === '/' ? '/index.html' : pathname) });
+      const json = {
+        '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'admin' }, server_id: 'demo', experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: true, alarm_devices: '*', manage_lists: 'all' }, build: { version: 'test', commit: 'test' } },
+        '/api/sources': { sources: [{ source: A, label: '河口电台', enabled: true }] },
+        '/api/xiaomi': { account: { linked: true, relink_required: false } }, '/api/devices': { devices, takeover_supported: true }, '/api/commands': { commands }, '/api/takeover/runs': { runs: [], stream_ready: true },
+      }[pathname] ?? (/^\/api\/tv/.test(pathname) ? { devices: [] } : {});
+      return route.fulfill({ json });
+    });
+    await page.goto('http://localhost/#/flow');
+    await page.locator('.pulses li').first().waitFor({ timeout: 8000 });
+    await page.waitForTimeout(1500);
+    if (shots) await page.screenshot({ path: `${shots}/选了电视-2000-dark.png`, fullPage: true });
+    assert.equal(await page.locator('.flow-list li').count(), 1, '选了电视也要列出音箱的记录');
+    assert.equal(await page.locator('.spks [aria-pressed=true]').innerText().then((s) => s.includes('全部')), true, '选了电视时看全部音箱');
+    commands = [];
+    await page.reload();
+    await page.locator('.pulses li').first().waitFor({ timeout: 8000 });
+    await page.waitForTimeout(1500);
+    if (shots) await page.screenshot({ path: `${shots}/没有记录-2000-dark.png`, fullPage: true });
+    assert.equal(await page.locator('.flow-cols > div').count(), 1, '没有详情时不留空栏');
+    assert.equal(await page.locator('.flow-head p').innerText(), `${names.join('、')}在听`);
+    await context.close();
+  }
   console.log('流转连线：各来源、宽窄屏、深浅色都连续');
 } finally { await browser.close(); }

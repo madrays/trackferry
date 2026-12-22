@@ -106,7 +106,7 @@
                                 <Image x:Name="RowCoverImage" Stretch="UniformToFill" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind DisplayTitle}" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" TextTrimming="CharacterEllipsis" />
                                 <Grid VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />

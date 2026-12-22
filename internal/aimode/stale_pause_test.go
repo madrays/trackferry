@@ -240,3 +240,26 @@ func TestEnteringRespectsDisabledFallback(t *testing.T) {
 	}
 	t.Fatal("expected synthesis failure")
 }
+
+type idleSpeaker struct{ stalePauseSpeaker }
+
+func (*idleSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	return xiaomi.PlayStatus{}, nil
+}
+
+// 主声音投放失败后换备用声音：上一次记下的暂停读数不能算作这一次播完。
+func TestResubmittingForgetsTheEarlierPause(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "voice.json"), &idleSpeaker{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "1000", Duration: 243800}
+	wait := &speechWait{paused: held}
+	sent := false
+	if err := s.submitSpeech(t.Context(), store.Device{DeviceID: "play"}, wait, false, func(string, string) {}, func() error { sent = true; return nil }); err != nil || !sent {
+		t.Fatalf("sent %v, err %v", sent, err)
+	}
+	if wait.quiet(held) {
+		t.Fatal("the fallback voice kept the first voice's paused reading")
+	}
+}

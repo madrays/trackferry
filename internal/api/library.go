@@ -41,6 +41,7 @@ func (s *Server) libraryStatus(w http.ResponseWriter, r *http.Request) {
 		"use": s.Library.Sources(r.Context()), "fill": s.fillStatus(r.Context()),
 		"folders_enabled": foldersEnabled, "folders_available": foldersAvailable,
 		"folder_configured_dir": configuredDir, "folder_env_dir": envDir, "packaged": s.Packaged,
+		"folder_main_dir": s.musicDir(), "folder_extra": s.Library.ExtraStates(),
 		// ffmpeg is there: every song can be made smaller. Without it only library servers convert their own.
 		"ffmpeg": s.Stream != nil && s.Stream.FFmpeg(), "server_mp3": s.serverMP3(), "cast_mp3": s.castMP3(r.Context())})
 }
@@ -315,6 +316,15 @@ func (s *Server) resetFolderCache() {
 // The check writes a probe file when the folder is writable, so it runs at most once a minute.
 func (s *Server) folder() fscheck.Music {
 	dir := s.musicDir()
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		// Only folders added on their own: the first that can be read speaks for them.
+		for _, f := range s.Library.ExtraStates() {
+			if f.Readable {
+				dir = f.Dir
+				break
+			}
+		}
+	}
 	folderMu.Lock()
 	defer folderMu.Unlock()
 	if time.Since(folderAt) < time.Minute && folderLast.Path == dir {

@@ -123,12 +123,12 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
                 new[]
                 {
                     new FlowStageNode("hear", "听到口令", "done", 95, "小爱识别：播放林渡的夜渡青溪"),
-                    new FlowStageNode("library", "检索曲库", "arrived", 42, "命中飞牛音乐 FLAC 96kHz/24bit"),
+                    new FlowStageNode("library", "检索曲库", "arrived", 42, "命中飞牛音乐 FLAC 96kHz/24bit", Asked: true),
                     new FlowStageNode("online", "线上兜底", "skipped", 0, "曲库已命中，跳过线上源"),
                     new FlowStageNode("hush", "静音压制", "done", 310, "普通静音 + 停止小爱原答复"),
                     new FlowStageNode("stream", "推送取流", "done", 240, "音箱已拉取短期流令牌"),
                     new FlowStageNode("confirm", "回读确认", "done", 155, "状态回读确认正在播放")
-                })
+                }, Progress: new FlowProgress(Taking: true, Landed: true, HeardMs: 95, LookupMs: 42, TakeoverMs: 705))
         };
 
         _tvs = new List<TvPairedDevice>
@@ -440,7 +440,8 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
     {
         var spk = _speakers.FirstOrDefault(s => s.DeviceId == deviceId) ?? _speakers[0];
         var record = new CommandFlowRecord($"f-{_nextFlowSeq++}", spk.DeviceId, spk.Name, spokenText, $"点歌解析：{spokenText}", "takeover", "library", spokenText.Replace("播放", "").Trim(), "曲库命中", "已确认播放", 760, DateTimeOffset.Now,
-            new[] { new FlowStageNode("hear", "听到口令", "done", 88, $"识别来源：{spk.Name}"), new FlowStageNode("library", "检索曲库", "arrived", 36, "曲库命中") });
+            new[] { new FlowStageNode("hear", "听到口令", "done", 88, $"识别来源：{spk.Name}"), new FlowStageNode("library", "检索曲库", "arrived", 36, "曲库命中", Asked: true) },
+            Progress: new FlowProgress(Taking: true, Landed: true, HeardMs: 88, LookupMs: 36, TakeoverMs: 636));
         _flows.Insert(0, record);
         LiveFlowReceived?.Invoke(this, record);
         return Task.FromResult(record);
@@ -584,7 +585,8 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
             _cacheLimitMb, _haHasToken, _listsHome, true, _onlineQuality, _castMp3, true, _fillMetaOn,
             _everyMinutes, _folderEnabled, true, null, "/music", false, _feiniuEnabled,
             _feiniu, _mediaServers.ToList(), _subsonics.ToList(), _listening, _playing, acquire,
-            _commentsSettings, storage, _deviceName, _updateProxy, null, _neteaseLinked, _neteaseName, true));
+            _commentsSettings, storage, _deviceName, _updateProxy, null, _neteaseLinked, _neteaseName, true,
+            MusicFolders: new MusicFolderState("/music", _musicFolders.ToList(), false)));
     }
 
     public Task<ApiActionResult> ToggleLibrarySourceAsync(string sourceId, bool enabled, CancellationToken ct = default)
@@ -625,6 +627,29 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
 
     public Task<ApiActionResult> ForgetEmptyFolderAsync(CancellationToken ct = default)
         => Task.FromResult(new ApiActionResult(true, "已清掉来自音乐文件夹的曲目记录（演示模式）。"));
+
+    private readonly List<MusicFolder> _musicFolders = [new("现场录音", "/music-live")];
+
+    public Task<(MusicFolderBrowse? Folder, string Error)> BrowseMusicFoldersAsync(string dir, CancellationToken ct = default)
+        => Task.FromResult<(MusicFolderBrowse?, string)>((dir.Length == 0
+            ? new MusicFolderBrowse("", "", [new("music", "/music"), new("music-kids", "/music-kids"), new("music-live", "/music-live")], [])
+            : new MusicFolderBrowse(dir, "", [], []), ""));
+
+    public Task<ApiActionResult> AddMusicFolderAsync(string dir, CancellationToken ct = default)
+    {
+        dir = dir.Trim().TrimEnd('/');
+        if (!dir.StartsWith('/')) return Task.FromResult(new ApiActionResult(false, "请填写以 / 开头的完整路径。"));
+        if (dir == "/music" || _musicFolders.Any(folder => folder.Path == dir))
+            return Task.FromResult(new ApiActionResult(false, "这个文件夹已经在曲库里了。"));
+        _musicFolders.Add(new MusicFolder(dir[(dir.LastIndexOf('/') + 1)..], dir));
+        return Task.FromResult(new ApiActionResult(true, "已添加文件夹（演示模式）。"));
+    }
+
+    public Task<ApiActionResult> RemoveMusicFolderAsync(string name, CancellationToken ct = default)
+    {
+        _musicFolders.RemoveAll(folder => folder.Name == name);
+        return Task.FromResult(new ApiActionResult(true, "已移出曲库（演示模式）。"));
+    }
 
     public Task<IReadOnlyList<FeiniuDiscoveredServer>> DiscoverFeiniuAsync(CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<FeiniuDiscoveredServer>>(new[] { new FeiniuDiscoveredServer("http://192.168.1.18:5666", "NAS 飞牛音乐", "1.4.2", false) });
@@ -759,6 +784,9 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
         _neteaseName = "网易云 Cookie 账号（演示）";
         return Task.FromResult(new ApiActionResult(true, "网易云 Cookie 登录成功（演示模式）。"));
     }
+
+    public Task<ApiActionResult> SetNeteasePreferVipAsync(bool prefer, CancellationToken ct = default)
+        => Task.FromResult(new ApiActionResult(true, "会员优先已保存（演示模式）。"));
 
     public Task<ApiActionResult> LogoutNeteaseAsync(CancellationToken ct = default)
     {
@@ -938,6 +966,18 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
 
     public Task<ApiActionResult> ChangeAdminPasswordAsync(string currentPassword, string newPassword, CancellationToken ct = default)
         => Task.FromResult(new ApiActionResult(true, "管理密码已更新（演示模式）。"));
+
+    private string _sandboxBrandPreset = "koi";
+
+    public Task<BrandConfigModel?> GetBrandAsync(CancellationToken ct = default)
+        => Task.FromResult<BrandConfigModel?>(new BrandConfigModel(_sandboxBrandPreset, false, 0, null, null));
+
+    public Task<(ApiActionResult Result, BrandConfigModel? Brand)> SetBrandPresetAsync(string preset, CancellationToken ct = default)
+    {
+        _sandboxBrandPreset = string.IsNullOrWhiteSpace(preset) ? "koi" : preset.Trim();
+        var model = new BrandConfigModel(_sandboxBrandPreset, false, 0, null, null);
+        return Task.FromResult((new ApiActionResult(true, "已切换界面形象（演示模式）"), (BrandConfigModel?)model));
+    }
 
     public Task<FundingInfo?> GetFundingAsync(CancellationToken ct = default)
     {

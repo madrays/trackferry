@@ -635,7 +635,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         .graphicsLayer { alpha = heard.value }, playback.playing, tone = lerp(Accent, tone, .3f))
                     val buffering = playback.state == Player.STATE_BUFFERING
                     FishSeekBar(position, playback.duration, playback.seekable,
-                        Modifier.fillMaxWidth().focusRequester(seekFocus).focusProperties { down = playFocus }, { player.currentPosition }, seek, buffering = buffering)
+                        Modifier.fillMaxWidth().focusRequester(seekFocus).focusProperties { down = playFocus }, { player.currentPosition }, seek, playing = playback.playing, buffering = buffering)
                 }
                 Box(Modifier.fillMaxWidth().padding(top = if (short) 2.dp else 6.dp, bottom = if (short) 1.dp else 9.dp)) {
                     val mode = playback.mode
@@ -818,7 +818,7 @@ internal fun FullLyrics(lines: List<LyricLine>, position: LongState, offset: Lon
             GlowCover(seed, bitmap, coverTone(bitmap, seed), Modifier.fillMaxWidth().aspectRatio(1f), radius = 16, glow = 26.dp)
             FitText(playback.title, color = Ink, fontFamily = FontFamily.SansSerif, fontSize = if (short) 18.sp else 22.sp, fontWeight = FontWeight.SemiBold)
             if (playback.artist.isNotBlank()) FitText(playback.artist, color = Ink.copy(alpha = .7f), fontSize = 14.sp)
-            FishTrack(position, playback.duration, Modifier.fillMaxWidth(), fish = 20.dp)
+            FishTrack(position, playback.duration, Modifier.fillMaxWidth(), playing = playback.playing, fish = 20.dp)
             SpectrumWave(Modifier.fillMaxWidth().height(34.dp), playback.playing, tone = Accent, points = 16)
         }
         LyricFlow(lines, index, position, offset, loading, Accent, Modifier.weight(1f).fillMaxHeight(), size = if (short) 32.sp else 44.sp, gap = if (short) 10.dp else 16.dp, lead = .38f)

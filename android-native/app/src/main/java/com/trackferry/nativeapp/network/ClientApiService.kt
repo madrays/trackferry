@@ -2063,6 +2063,7 @@ class ClientApiService(
                 restricted = obj.optBoolean("restricted", false),
                 dead = obj.optString("dead"),
                 note = obj.optString("note"),
+                also = obj.optString("also"),
             )
         }
 

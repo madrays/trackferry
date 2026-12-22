@@ -3,7 +3,7 @@ import { api, type Guide, type Example, type Reading, type Route, type Shelf, ty
 import type { Place } from '../nav';
 import { Cover } from '../components/Cover';
 import { SourceIcon } from '../components/SourceIcon';
-import { fishPicture, playingPicture, useWater } from '../stage/Stage';
+import { useBrandPicture, playingPicture, useWater } from '../stage/Stage';
 import { Fish } from '../components/Fish';
 import { stopLabel } from '../route';
 
@@ -278,6 +278,7 @@ function Kept({ guide }: { guide: Guide }) {
 
 export function Say({ navigate }: { navigate: (p: Place) => void }) {
   const water = useWater();
+  const fishPicture = useBrandPicture();
   const songs = useSongs();
   const list = useMemo(() => (songs ? ways(songs) : []), [songs]);
   const [i, setI] = useState(0);

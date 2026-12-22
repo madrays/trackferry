@@ -847,6 +847,9 @@ func (s *Service) submitSpeech(ctx context.Context, d store.Device, playback *sp
 	var readErr error
 	steady, failures := 0, 0
 	toldBusy := false
+	if playback != nil {
+		playback.paused = xiaomi.PlayStatus{} // 换备用声音再投时，不沿用上一次的暂停读数
+	}
 	for attempt := 0; ; attempt++ {
 		err := s.withIdle(d.DeviceID, func() error {
 			if ctx.Err() != nil {

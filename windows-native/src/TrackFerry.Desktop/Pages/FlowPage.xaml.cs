@@ -41,6 +41,7 @@ public sealed partial class FlowPage : Page
         {
             if (!IsLoaded) return;
             var following = _selectedFlowId is null || _selectedFlowId == Filtered().FirstOrDefault()?.Id;
+            if (record.Replaces.Length > 0 && _selectedFlowId == record.Replaces) _selectedFlowId = record.Id;
             if (!_flows.Merge(record)) return;
             if (following) _selectedFlowId = null;
             RenderAll();
@@ -54,6 +55,9 @@ public sealed partial class FlowPage : Page
         LivePulseSummaryText.Text = onlineCount > 0 ? $"{onlineCount} 台音箱实时监听中" : "当前没有音箱在听";
 
         BuildEarsFilter(speakers);
+        River.Listening = speakers.Where(s => s.InAccount && string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase))
+            .Select(s => string.IsNullOrWhiteSpace(s.Alias) ? s.Name : s.Alias).ToArray();
+        River.EnabledSources = await _services.ApiClient.GetEnabledSourcesAsync();
 
         foreach (var record in await _services.ApiClient.GetRecentFlowsAsync())
             _flows.Merge(record, historical: true);
@@ -104,6 +108,7 @@ public sealed partial class FlowPage : Page
         var filtered = Filtered();
         var focus = filtered.FirstOrDefault(f => f.Id == _selectedFlowId) ?? filtered.FirstOrDefault();
         FocusPanel.Visibility = focus is null ? Visibility.Collapsed : Visibility.Visible;
+        River.Show(focus);
         if (focus is not null)
         {
             _selectedFlowId = focus.Id;
@@ -245,7 +250,7 @@ public sealed partial class FlowPage : Page
             if (item.Decision == "native" && long.TryParse(item.Id, out var cmdId))
             {
                 var noteBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
-                foreach (var (noteVal, noteLabel) in new[] { ("right", "唱对了"), ("wrong", "放错了"), ("silent", "没响") })
+                foreach (var (noteVal, noteLabel) in new[] { ("playing", "放了歌"), ("spoke", "只说了话"), ("silent", "没响") })
                 {
                     var nv = noteVal;
                     var nl = noteLabel;
@@ -305,6 +310,7 @@ public sealed partial class FlowPage : Page
             {
                 _selectedFlowId = item.Id;
                 RenderAll();
+                River.Replay();
             };
             HistoryListPanel.Children.Add(btn);
         }

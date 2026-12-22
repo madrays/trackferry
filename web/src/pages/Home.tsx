@@ -36,7 +36,8 @@ import { Buttons, HereButtons, watchText } from '../components/Speaker';
 import { clock, day, deviceTitle, length, singer } from '../copy';
 import type { Place } from '../nav';
 import { isServer, learnSources, line, ms, onlineFrom, outcome, pushed, resolveOrigin, sourceDisplayName, stopLabel, tally } from '../route';
-import { fishPicture, playingPicture, useWater } from '../stage/Stage';
+import { brandPicture, playingPicture, useWater } from '../stage/Stage';
+import { useBrand } from '../brand';
 
 const PAGE = 50;
 /** Rows of the log shown at once. */
@@ -277,8 +278,9 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const isHere = local && !!scene && scene === locally;
   const kept = tv ? undefined : mine.find((x) => x.command?.intent_kind === 'favorite');
 
+  const brand = useBrand();
   const native = !scene?.route || scene.route.decision === 'native';
-  const pic = native ? fishPicture : playingPicture(scene.route!, 1024);
+  const pic = native ? brandPicture(brand.imageUrl) : playingPicture(scene.route!, 1024);
   const ready = homeReady({ listen, tv: !!tv, canSettings, observer: !!obs, commands: !!cmds });
   useEffect(() => { if (ready) water?.show(pic); }, [water, pic.src, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -394,7 +394,7 @@ func (s *Service) resolve(it store.ListItem) Entry {
 		// A previous root may contain a different recording with identical tags.
 		// Preserve the original entry instead of silently choosing a namesake.
 		if s.Lib.OtherMusicRoot(p) {
-			e.Why = "来自其他音乐目录，切回原目录后可播放"
+			e.Why = "来自移除或换掉的音乐文件夹，加回来后可播放"
 			return e
 		}
 	}

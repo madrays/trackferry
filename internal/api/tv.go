@@ -81,8 +81,11 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	mux.Handle("PUT "+tvAPI+"/online-lyrics/choice", s.tvAuth(http.HandlerFunc(s.onlineLyricsChoiceSave)))
 	mux.Handle("POST "+tvAPI+"/online-prepared", s.tvAuth(http.HandlerFunc(s.onlinePrepared))) // 播放列表的预载情况
 	read("/sources", s.tvSources)                                                              // 自己加的音乐服务器（Subsonic 等）叫什么，电视照着显示
-	read("/comments", s.songComments)                                                          // 歌曲热评，与网页同一份开关和缓存
-	read("/network", s.tvNetwork)                                                              // 下发在家/在外地址，电视自动保存第二个地址，无需重新配对
+	read("/brand", s.tvBrand)                                                                  // 界面形象预设与自定义图片，与网页同一份配置
+	read("/brand/image", s.brandImage)
+	read("/brand/mark", s.brandMark)
+	read("/comments", s.songComments) // 歌曲热评，与网页同一份开关和缓存
+	read("/network", s.tvNetwork)     // 下发在家/在外地址，电视自动保存第二个地址，无需重新配对
 	read("/audio", s.tvAudio)
 	// 榜单，与网页「榜单」页同一份；电视只拿到歌的信息，不带文件路径
 	read("/charts", s.charts)

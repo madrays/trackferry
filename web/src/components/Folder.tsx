@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, reportOf, songsIn, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
+import { api, ApiError, reportOf, songsIn, type ExtraFolder, type FolderChange, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
 import { SOURCES_CHANGED, sourcesChanged } from './Feiniu';
+import { FolderList } from './FolderPick';
 import { Notice } from './Notice';
 import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
@@ -32,6 +33,8 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const [packaged, setPackaged] = useState(false);
   const [configuredDir, setConfiguredDir] = useState('');
   const [envDir, setEnvDir] = useState('');
+  const [mainDir, setMainDir] = useState('');
+  const [extras, setExtras] = useState<ExtraFolder[]>([]);
   const [dirInput, setDirInput] = useState('');
   const [dirDirty, setDirDirty] = useState(false);
   const [dirMsg, setDirMsg] = useState<{ ok: boolean; text: string; canEnable?: boolean } | null>(null);
@@ -66,12 +69,13 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       const saved = l.folder_configured_dir ?? '';
       const fromEnv = l.folder_env_dir ?? '';
       setConfiguredDir(saved);
+      setMainDir(l.folder_main_dir ?? '');
+      setExtras(l.folder_extra ?? []);
       setEnvDir(fromEnv);
       setDirInput((cur) => {
         if (dirtyRef.current) return cur;
         if (saved) return saved;
         if (fromEnv) return fromEnv;
-        if (l.folder?.path && l.folder.path !== '/music') return l.folder.path;
         return cur;
       });
       setError(null);
@@ -100,6 +104,8 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const last = reportOf(lib?.last, 'files');
   const report = running && reportOf(lib?.progress, 'files') || last;
   const many = (use?.order.length ?? 0) > 1;
+  // 没有主文件夹时服务端仍报默认的 /music，那不是用户的文件夹。
+  const ownMain = mainDir === '/music' && (packaged || missing || folder?.path !== mainDir) ? '' : mainDir;
   const own = many ? songsIn(last) : lib?.tracks ?? 0;
   const roots = report?.roots ?? [];
   const affected = roots.filter((root) => root.unreadable > 0 || root.damaged > 0 || root.error).length;
@@ -150,6 +156,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       const res = await api.setFolderDir(nextDir.trim(), !!nextDir.trim() && move && serving && dirDirty && nextDir.trim() !== folder?.path);
       setMove(false);
       setConfiguredDir(res.folder_configured_dir ?? '');
+      setMainDir(res.dir);
       const editedSince = edits.current !== editsBefore; // 保存途中又改了：留住新草稿，也不报旧路径的结果
       if (!editedSince) {
         dirtyRef.current = false;
@@ -180,6 +187,17 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       setSavingDir(false);
     }
   };
+  const foldersChanged = async (res: FolderChange) => {
+    ++loadSeq.current;
+    setError(null);
+    setExtras(res.folder_extra);
+    setFolder(res.folder);
+    setUse(res.use);
+    setLib((cur) => cur ? { ...cur, ...res.library } : res.library);
+    // 加了文件夹就是要用它：音乐文件夹还关着时顺手打开。
+    if (res.folder_extra.length > extras.length && !res.use.folder) await toggle(true);
+    else { sourcesChanged(); await load(); }
+  };
   const onSubmitDir = (e: FormEvent) => {
     e.preventDefault();
     if (dirInput.trim() && !savingDir) void saveDir(dirInput);
@@ -195,9 +213,9 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     : empty ? '目录是空的'
     : running ? '正在扫描'
     : `${n(own)} 首`;
-  const says = unconfigured ? '在下方填上 NAS 音乐目录并在飞牛「应用设置 → 授权目录」授予只读权限即可开启'
+  const says = unconfigured ? '先在飞牛「应用设置 → 授权目录」授予只读权限，再在下方添加文件夹'
     : notDocker ? '音乐文件夹支持 Docker 挂载或飞牛商店版配置路径后打开'
-    : missing ? (packaged ? '填写的音乐目录当前不存在，请核对路径或在下方重新设置' : '在 compose.yaml 里挂上音乐文件夹后即可打开')
+    : missing ? (packaged ? '填写的音乐目录当前不存在，请核对路径，或在下方添加别的文件夹' : '在 compose.yaml 里挂上音乐文件夹后即可打开')
     : !serving ? '打开后扫描音乐文件夹，读取标签、曲目序、封面与歌词，支持文件夹视图浏览'
     : !folder!.readable ? (packaged ? '目录存在但没有读取权限，请到飞牛「应用设置 → 授权目录」添加该目录' : '目录在，但程序没有读取权限')
     : empty ? '目录已连通，放进音频文件就会自动扫到'
@@ -207,24 +225,31 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
 
   return (
     <Setting id="folder" icon={<SourceIcon name="folder" />} title="音乐文件夹" light={light ?? 'off'} state={state} says={says}
-      toggle={{ on, onToggle: toggle, disabled: locked && !on, busy: busy && flip !== null, expand: packaged && (unconfigured || missing), canExpand: packaged, label: on ? '关掉音乐文件夹' : '用音乐文件夹当曲库' }}
+      toggle={{ on, onToggle: toggle, disabled: locked && !on, busy: busy && flip !== null, expand: !notDocker && (unconfigured || missing), canExpand: !notDocker, label: on ? '关掉音乐文件夹' : '用音乐文件夹当曲库' }}
       aside={<>
         {!packaged && missing && !notDocker && (
           <details className="howto howto-fold">
             <summary>怎么挂载音乐文件夹</summary>
             <p>在 compose.yaml 的 volumes 里加一行（改成你的路径，末尾的 <code>:ro</code> 别删），再执行 <code>docker compose up -d</code>：</p>
             <pre>{'- /vol1/1000/Music:/music:ro'}</pre>
-            <p className="hint">有几个文件夹就分别挂到 /music 下的不同名字，比如 /vol2/1000/Live:/music/现场:ro，每个会单独统计。若挂载 CloudDrive2 / rclone 等网盘目录，末尾请写成 <code>:ro,rslave</code> 以支持挂载传播。</p>
+            <p>还有别的文件夹，每个多写一行，右边各起一个名字：</p>
+            <pre>{'- /vol2/1000/Live:/music-live:ro\n- /vol3/1000/儿歌:/music-kids:ro'}</pre>
+            <p className="hint">重建容器后，点「添加文件夹」，选 /music-live，再选 /music-kids。若挂载 CloudDrive2 / rclone 等网盘目录，末尾请写成 <code>:ro,rslave</code> 以支持挂载传播。</p>
           </details>
         )}
         {none && <p className="st-note">曲库的来源都关着：曲库现在是空的，点歌只会去线上找。</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
       </>}>
+      {!notDocker && (
+        <FolderList main={ownMain} mainNote={ownMain && folder?.path === ownMain && !missing && !folder.readable ? '没有读取权限' : ownMain && folder?.path !== ownMain && !!folder ? '现在找不到' : undefined}
+          extras={extras} roots={roots} packaged={packaged} changed={(res) => void foldersChanged(res)} onError={setError} />
+      )}
       {packaged && (
         <div className="st-body">
+          {ownMain && <details className="howto howto-fold" open={dirDirty || !!dirMsg || undefined}><summary>更换主文件夹</summary>
           <form className="form form-inline" onSubmit={onSubmitDir}>
             <label className="field">
-              <span>NAS 音乐文件夹路径</span>
+              <span>主文件夹路径</span>
               <input
                 type="text"
                 value={dirInput}
@@ -245,21 +270,6 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
                 )}
               </div>
             </form>
-            {!dirInput && (
-              <div className="folder-dir-presets">
-                <span className="hint">常用示例：</span>
-                {['/vol1/1000/Music', '/vol1/1000/音乐', '/vol2/1000/Music'].map((sample) => (
-                  <button
-                    key={sample}
-                    type="button"
-                    className="folder-preset-chip mono"
-                    onClick={() => editDir(sample)}
-                  >
-                    {sample}
-                  </button>
-                ))}
-              </div>
-            )}
             {configuredDir && envDir && configuredDir !== envDir && (
               <p className="hint">当前正使用网页设置的路径（已覆盖飞牛应用设置里的 <code className="mono">{envDir}</code>）。</p>
             )}
@@ -281,14 +291,15 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
           {dirDirty && dirInput.trim() && dirInput.trim() !== folder?.path && serving && (
             <label className="hint"><input type="checkbox" checked={move} disabled={savingDir} onChange={(e) => setMove(e.target.checked)} /> 原曲库整体搬迁，沿用收藏、文件夹规则和进度。仅在歌曲与相对路径都没变时勾选。</label>
           )}
-          <p className="hint">默认按新曲库扫描。原目录的歌单和规则会保留，切回原目录后可继续使用。</p>
+          <p className="hint">默认按新曲库扫描。原目录的歌单和规则会保留，切回原目录后可继续使用。只是想多读一个文件夹的话，用上面的「添加文件夹」。</p>
+          </details>}
           <details className="howto howto-fold" open={unconfigured || missing || (serving && !!folder && !folder.readable) || undefined}>
             <summary>飞牛商店版配置方法（两步完成）</summary>
             <ol>
               <li><b>先在飞牛授予目录权限</b>：打开飞牛桌面「应用中心」→ 找到 <b>TrackFerry</b> → 点「应用设置」→「授权目录」→ 添加你的音乐文件夹，权限选<b>只读</b>即可（如需把在线歌下载转存进该目录再选读写）。</li>
-              <li><b>再填写完整路径</b>：在飞牛「文件管理」右键音乐文件夹 →「详细信息」复制原始路径（如 <code>/vol1/1000/Music</code>），填进上方输入框点「保存并检测」，然后打开右上角开关即可开始扫描。</li>
+              <li><b>再添加文件夹</b>：点上方「添加文件夹」选中它；也可以在飞牛「文件管理」右键文件夹 →「详细信息」复制原始路径（如 <code>/vol1/1000/Music</code>）粘贴进去。加几个都行，加完就开始扫描。</li>
             </ol>
-            <p className="hint">也可以同时把路径填在飞牛「应用设置 → 音乐文件夹」里；网页里修改后立即热生效，无需重启应用。</p>
+            <p className="hint">飞牛「应用设置 → 音乐文件夹」里填的是主文件夹；网页里的改动马上生效，不用重启应用。</p>
           </details>
         </div>
       )}

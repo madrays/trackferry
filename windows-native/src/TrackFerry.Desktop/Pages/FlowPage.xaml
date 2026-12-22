@@ -16,6 +16,11 @@
                 </StackPanel>
             </Grid>
 
+            <!-- 听到 → 去哪找 → 接管 → 出声的连线，点最近记录可以重看 -->
+            <Border CornerRadius="20" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="12">
+                <controls:FlowRiverControl x:Name="River" />
+            </Border>
+
             <!-- 2. 主聚焦舞台：原话 + 命中来源 + 渡河节点 + 分段耗时比例时间轴 Scrub -->
             <Border x:Name="FocusPanel" Visibility="Collapsed" CornerRadius="20" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="26,22">
                 <StackPanel Spacing="18">

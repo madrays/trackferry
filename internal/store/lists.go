@@ -18,6 +18,9 @@ const (
 // MaxListItems bounds one list.
 const MaxListItems = 2000
 
+// MaxMirrorItems bounds a mirror: it is as long as the list it copies, and nobody adds to it here.
+const MaxMirrorItems = 10000
+
 // ListRow is a list kept here.
 type ListRow struct {
 	ID        int64  `json:"id"`
@@ -155,7 +158,7 @@ func (s *Store) CreateMirror(ctx context.Context, source, ext, tag, name, cover 
 }
 
 // SetMirror replaces what a mirror holds with what the list holds now, and notes the pull. Past
-// MaxListItems the rest is left out.
+// MaxMirrorItems the rest is left out.
 func (s *Store) SetMirror(ctx context.Context, id int64, name, cover string, items []ListItem) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -170,13 +173,19 @@ func (s *Store) SetMirror(ctx context.Context, id int64, name, cover string, ite
 	if _, err := tx.ExecContext(ctx, `DELETE FROM list_items WHERE list_id = ?`, id); err != nil {
 		return err
 	}
-	for i, it := range items[:min(len(items), MaxListItems)] {
+	for i, it := range items[:min(len(items), MaxMirrorItems)] {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO list_items(list_id, pos, ref, title, artist, album, duration_ms, song, added_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, i, it.Ref, it.Title, it.Artist, it.Album, it.DurationMS, it.Song, now); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// TagMirror marks a mirror anew.
+func (s *Store) TagMirror(ctx context.Context, id int64, tag string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE lists SET tag = ? WHERE id = ? AND kind = ?`, tag, id, ListMirror)
+	return gone(res, err)
 }
 
 // MirrorFailed notes why a pull did not work; what the mirror holds stays.

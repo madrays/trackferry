@@ -106,9 +106,16 @@ public sealed record TrackItem(
     bool IsMissing = false,
     string EntryRef = "",
     string SourceKey = "",
-    string Origin = ""
+    string Origin = "",
+    string Also = ""
 )
 {
+    /// <summary>显示用的歌名：外文歌带中文译名，原名（译名）。</summary>
+    public string DisplayTitle => Also.Length == 0 ? Title : $"{Title}（{Also}）";
+
+    /// <summary>只知道歌名、放的时候才按歌名去找的在线歌（键是 name:歌名）。</summary>
+    public bool IsByName => (Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? Id[7..] : Id).StartsWith("name:", StringComparison.Ordinal);
+
     /// <summary>
     /// 用于渲染来源图标的标准音源键（优先 SourceKey；否则从在线 ID 前缀推导；纯数字曲库 ID 为 library）。
     /// </summary>
@@ -116,7 +123,7 @@ public sealed record TrackItem(
     {
         get
         {
-            if (IsMissing) return "";
+            if (IsMissing || IsByName) return "";
             if (!string.IsNullOrWhiteSpace(SourceKey)) return SourceKey.Trim().ToLowerInvariant();
             if (long.TryParse(Id, out var numId) && numId > 0) return "library";
             var raw = Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? Id[7..] : Id;

@@ -867,7 +867,7 @@ private fun AboutPane(serverName: String, version: String, short: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(painterResource(R.drawable.fish_mark), contentDescription = null, modifier = Modifier.size(52.dp))
+        Image(rememberTvBrandPainter(), contentDescription = null, modifier = Modifier.size(52.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("TrackFerry", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Text("把家里的音乐，送到每一处", color = Muted, fontSize = 13.5.sp)

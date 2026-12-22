@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.network
 
+import com.trackferry.nativeapp.model.titleWithAlso
 import com.trackferry.nativeapp.model.OutputKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,7 +205,7 @@ class ClientApiServiceTest {
         val searchJson = """
             {
               "online": [
-                {"source":"migu","key":"migu:9981","title":"晴空","artist":"白昼","duration_ms":210000,"restricted":false},
+                {"source":"migu","key":"migu:9981","title":"Clear Sky","also":"晴空","artist":"白昼","duration_ms":210000,"restricted":false},
                 {"source":"subsonic-nas1","origin":"qq","key":"subsonic-nas1:abc","title":"星港","artist":"灯塔","duration_ms":198000}
               ]
             }
@@ -212,6 +213,8 @@ class ClientApiServiceTest {
         val found = ClientApiService.parseSearchJson(searchJson, baseUrl = "http://192.168.1.2:18561")
         assertEquals(2, found.size)
         assertEquals("migu:9981", found[0].id)
+        assertEquals("Clear Sky（晴空）", found[0].titleWithAlso)
+        assertEquals("星港", found[1].titleWithAlso)
         assertEquals("migu", found[0].sourceKey)
         assertEquals("咪咕", found[0].sourcePlatform)
         assertEquals("", found[0].qualityLabel)

@@ -297,7 +297,7 @@ internal fun RequiredUpdatePage(app: TrackFerryApp) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(DesignTokens.Layout.updateGateRingDp)) {
                 Box(Modifier.fillMaxSize().padding(DesignTokens.Layout.hairlineDp).border(DesignTokens.Layout.hairlineDp, palette.line, CircleShape))
                 Box(Modifier.size(DesignTokens.Layout.updateGateRingInnerDp).border(DesignTokens.Layout.hairlineDp, palette.stone.copy(alpha = 0.45f), CircleShape))
-                Image(painter = painterResource(R.drawable.fish_mark), contentDescription = null, modifier = Modifier.size(DesignTokens.Layout.updateGateFishDp))
+                Image(painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(), contentDescription = null, modifier = Modifier.size(DesignTokens.Layout.updateGateFishDp))
             }
             Spacer(Modifier.height(DesignTokens.Layout.space5xlDp))
             Text("渡船换新了", color = palette.inkBright, fontSize = DesignTokens.TypeSize.updateHero, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
@@ -402,7 +402,7 @@ private fun VersionJump(from: String, to: String, caption: String) {
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(DesignTokens.Layout.updateBadgeDp).clip(RoundedCornerShape(DesignTokens.Layout.space3xlDp)).background(palette.waterTop),
         ) {
-            Image(painter = painterResource(R.drawable.fish_mark), contentDescription = null, modifier = Modifier.size(DesignTokens.Layout.updateBadgeFishDp))
+            Image(painter = com.trackferry.nativeapp.core.rememberBrandMarkPainter(), contentDescription = null, modifier = Modifier.size(DesignTokens.Layout.updateBadgeFishDp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xsDp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {

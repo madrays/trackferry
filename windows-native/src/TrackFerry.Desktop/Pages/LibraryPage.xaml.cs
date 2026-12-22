@@ -704,6 +704,8 @@ public sealed partial class LibraryPage : Page
     private async Task RenderMissingTracksAsync()
     {
         var items = await _services.ApiClient.GetMissingTracksAsync();
+        var acquireReady = _services.CanUseHomeControl && (_services.IsSandboxMode ||
+            (_services.LiveApiClient is { } liveApi && await liveApi.IsAcquireReadyAsync()));
         MissingListStack.Children.Clear();
         var palette = _services.ThemeManager.CurrentPalette;
 
@@ -740,23 +742,25 @@ public sealed partial class LibraryPage : Page
             info.Children.Add(new TextBlock { Text = $"{item.Title} — {item.Artist}", FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             info.Children.Add(new TextBlock { Text = $"由 {item.RequestedBy} 点过 {item.RequestCount} 次 · {item.Reason}", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2) });
 
-            var acquireBtn = new Button
-            {
-                Content = "转存到曲库",
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(14, 6, 14, 6),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            acquireBtn.Click += async (_, _) =>
-            {
-                var res = await _services.ApiClient.AcquireTrackToLibraryAsync(item.Title, item.Artist);
-                PageSubHeading.Text = res.Message;
-                await RenderMissingTracksAsync();
-            };
-            Grid.SetColumn(acquireBtn, 1);
-
             grid.Children.Add(info);
-            grid.Children.Add(acquireBtn);
+            if (acquireReady)
+            {
+                var acquireBtn = new Button
+                {
+                    Content = "转存到曲库",
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(14, 6, 14, 6),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                acquireBtn.Click += async (_, _) =>
+                {
+                    var res = await _services.ApiClient.AcquireTrackToLibraryAsync(item.Title, item.Artist);
+                    PageSubHeading.Text = res.Message;
+                    await RenderMissingTracksAsync();
+                };
+                Grid.SetColumn(acquireBtn, 1);
+                grid.Children.Add(acquireBtn);
+            }
             card.Child = grid;
             MissingListStack.Children.Add(card);
         }

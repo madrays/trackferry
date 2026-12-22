@@ -223,6 +223,7 @@ fun LibraryScreen(
                 onOpenAlbum = { route = LibraryRoute.AlbumDetail(it) },
                 onOpenArtist = { route = LibraryRoute.ArtistDetail(it) },
                 onOpenPlaylist = { route = LibraryRoute.PlaylistDetail(it) },
+                onOpenNeteasePlaylist = { route = LibraryRoute.NeteasePlaylistDetail(it) },
                 onOpenFavorites = { route = LibraryRoute.Favorites },
                 onOpenPlaylistsCatalog = { route = LibraryRoute.PlaylistsCatalog },
                 onOpenAlbumsCatalog = { route = LibraryRoute.AlbumsCatalog },
@@ -432,8 +433,12 @@ fun LibraryScreen(
                     },
                     onOpenNeteasePlaylist = { route = LibraryRoute.NeteasePlaylistDetail(it) },
                     onPlayNeteasePlaylist = { ne ->
+                        // 列表接口只给歌单信息，曲目要另外读；沙盒数据自带曲目。
                         val playable = ne.entries.mapNotNull { it.track }
-                        if (playable.isNotEmpty()) onPlayQueue(playable, 0)
+                        if (playable.isNotEmpty()) onPlayQueue(playable, 0) else scope.launch {
+                            loadPlayablePlaylist(application, mirrorRepository, tracksById, ne.asPlaylist())
+                                .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                        }
                     },
                     onFollowNetease = { link, liked ->
                         actions?.followNeteasePlaylist(link, liked) ?: Result.failure(UnsupportedOperationException())
@@ -545,6 +550,7 @@ private fun LibraryHomeContent(
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
+    onOpenNeteasePlaylist: (String) -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenPlaylistsCatalog: () -> Unit,
     onOpenAlbumsCatalog: () -> Unit,
@@ -1005,7 +1011,7 @@ private fun LibraryHomeContent(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = library.playlists.size.toString(),
+                        text = (library.playlists.size + library.neteasePlaylists.size).toString(),
                         color = palette.ink3,
                         fontSize = DesignTokens.TypeSize.dockLabelLineHeight,
                     )
@@ -1036,6 +1042,20 @@ private fun LibraryHomeContent(
                             onPlay = {
                                 homeScope.launch {
                                     loadPlayablePlaylist(app, mirrorRepository, tracksById, pl)
+                                        .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                                }
+                            },
+                        )
+                    }
+                    // 同步来的网易云歌单不在曲库各来源的清单里，接在后面（同网页 `Playlists`）
+                    keyedItemsIndexed(library.neteasePlaylists, key = { _, it -> it.id }) { _, ne ->
+                        PlaylistSquareTile(
+                            playlist = ne.asPlaylist(),
+                            onOpen = { onOpenNeteasePlaylist(ne.id) },
+                            onPlay = {
+                                val ready = ne.entries.mapNotNull { it.track }
+                                if (ready.isNotEmpty()) onPlayQueue(ready, 0) else homeScope.launch {
+                                    loadPlayablePlaylist(app, mirrorRepository, tracksById, ne.asPlaylist())
                                         .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
                                 }
                             },

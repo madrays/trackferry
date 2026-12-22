@@ -230,15 +230,23 @@ function ListTile({ l, devices, navigate, sub }: { l: Playlist & { coverId?: str
 function Playlists({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.playlists>> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = () => { api.playlists('all').then((r) => { setData(r); setError(null); }).catch((e) => setError((e as ApiError).message)); };
+  // 同步来的网易云歌单不在曲库各来源的清单里，另外读；读不到时不影响其他歌单。
+  const [synced, setSynced] = useState<ListInfo[]>([]);
+  const load = () => {
+    api.playlists('all').then((r) => { setData(r); setError(null); }).catch((e) => setError((e as ApiError).message));
+    api.neteaseLists().then((r) => setSynced(r.lists)).catch(() => {});
+  };
   useEffect(load, []);
   useListsChanged(load);
   if (!data) return error ? <p className="muted">{error}</p> : null;
   const lists = data.playlists;
   return (
     <section className="shelf">
-      <header className="shelf-head shelf-head-wrap"><h2>歌单<small className="num">{lists.length}</small></h2><span className="shelf-acts"><CreatePlaylist navigate={navigate} sources={data.sources} /><PlaylistImportButton compact onImported={(id) => { load(); if (id) navigate({ page: 'library', kind: 'playlist', id }); }} /></span>{more({ page: 'library', kind: 'playlists' }, '看全部', navigate)}</header>
-      <ul className="rail list-rail">{lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} devices={devices} navigate={navigate} />)}</ul>
+      <header className="shelf-head shelf-head-wrap"><h2>歌单<small className="num">{lists.length + synced.length}</small></h2><span className="shelf-acts"><CreatePlaylist navigate={navigate} sources={data.sources} /><PlaylistImportButton compact onImported={(id) => { load(); if (id) navigate({ page: 'library', kind: 'playlist', id }); }} /></span>{more({ page: 'library', kind: 'playlists' }, '看全部', navigate)}</header>
+      <ul className="rail list-rail">
+        {lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} devices={devices} navigate={navigate} />)}
+        {synced.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} sub={`网易云 · ${n(l.trackCount)} 首`} devices={devices} navigate={navigate} />)}
+      </ul>
     </section>
   );
 }
@@ -330,7 +338,7 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
       {lists && lists.length > 0 && !hit.length && <p className="muted">没有叫这个名字的歌单。</p>}
       <ul className="list-grid">{hit.slice(0, shown).map((l) => <ListTile key={l.guid} l={l} devices={devices} navigate={navigate} />)}</ul>
       {hit.length > shown && <More onMore={grow} />}
-      {(source === 'all' || source === 'local') && <NeteaseShelf devices={devices} navigate={navigate} all />}
+      {(source === 'all' || source === 'local') && <NeteaseShelf devices={devices} navigate={navigate} />}
     </article>
   );
 }
@@ -1219,15 +1227,13 @@ function Meter({ s }: { s: ListSummary }) {
   return <span className="list-meter" aria-hidden="true"><i className="m-lib" style={{ width: w(s.library) }} /><i className="m-on" style={{ width: w(s.online) }} /></span>;
 }
 
-function NeteaseShelf({ devices, navigate, all = false }: { devices: Device[]; navigate: Nav; all?: boolean }) {
+function NeteaseShelf({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const [lists, setLists] = useState<ListInfo[] | null>(null);
   const [linked, setLinked] = useState(false);
   const [adding, setAdding] = useState(false);
   const load = () => api.neteaseLists().then((r) => { setLists(r.lists); setLinked(r.linked); }).catch(() => setLists([]));
   useEffect(() => { load(); }, []);
   if (!lists || localPlayer() && !lists.length) return null;
-  // On the front only once there is something, or an account to take from.
-  if (!all && !lists.length && !linked) return null;
   const sub = (l: ListInfo) => l.sync_error ? '上次没刷新成' : `${n(l.trackCount)} 首`;
   return (
     <section className="shelf">
@@ -1237,9 +1243,7 @@ function NeteaseShelf({ devices, navigate, all = false }: { devices: Device[]; n
       </header>
       {adding && <FollowNetease linked={linked} onDone={(l) => { load(); if (l) navigate(listHref(l)); }} />}
       {lists.length === 0 && !adding && <p className="muted">把网易云的歌单同步过来：只读，每天自动刷新，曲库有的歌放曲库的。</p>}
-      {lists.length > 0 && (all
-        ? <ul className="list-grid">{lists.map((l) => <ListTile key={l.guid} l={l} sub={sub(l)} devices={devices} navigate={navigate} />)}</ul>
-        : <ul className="rail list-rail">{lists.slice(0, 12).map((l) => <ListTile key={l.guid} l={l} sub={sub(l)} devices={devices} navigate={navigate} />)}</ul>)}
+      {lists.length > 0 && <ul className="list-grid">{lists.map((l) => <ListTile key={l.guid} l={l} sub={sub(l)} devices={devices} navigate={navigate} />)}</ul>}
     </section>
   );
 }

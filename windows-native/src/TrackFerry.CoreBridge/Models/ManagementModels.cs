@@ -225,7 +225,9 @@ public sealed record FlowStageNode(
     string Label,
     string State,
     int DurationMs,
-    string Detail);
+    string Detail,
+    bool Asked = false,    // 真的去问过这一家
+    bool Trouble = false); // 问了但出错、超时或要会员
 
 /// <summary>
 /// 一条完整的点歌流转记录（对应 /api/commands + /api/takeover/runs + SSE /api/live）。
@@ -244,7 +246,9 @@ public sealed record CommandFlowRecord(
     int TotalMs,
     DateTimeOffset Timestamp,
     IReadOnlyList<FlowStageNode> Stages,
-    string MatchedOrigin = "");
+    string MatchedOrigin = "",
+    string Replaces = "", // 同一次点播先前用的编号，合并时换掉那条
+    FlowProgress? Progress = null);
 
 public sealed class FlowHistory
 {
@@ -253,6 +257,7 @@ public sealed class FlowHistory
 
     public bool Merge(CommandFlowRecord record, bool historical = false)
     {
+        if (record.Replaces.Length > 0) _items.RemoveAll(item => item.Id == record.Replaces);
         var index = _items.FindIndex(item => item.Id == record.Id);
         if (index >= 0)
         {
@@ -682,6 +687,7 @@ public sealed record ServerSettingsSnapshot(
     bool NeteaseLinked = false,
     string? NeteaseName = null,
     bool NeteaseVip = false,
+    bool NeteasePreferVip = true,
     bool UpdatePackaged = false,
     bool UpdateEarly = false,
     bool UpdateInstallable = false,
@@ -701,7 +707,27 @@ public sealed record ServerSettingsSnapshot(
     string PublicUrlFrom = "",
     /// <summary>安装时写的地址（TRACKFERRY_URL），「恢复安装地址」会回到它。</summary>
     string PublicUrlConfig = "",
-    bool LibraryReported = false);
+    bool LibraryReported = false,
+    MusicFolderState? MusicFolders = null);
+
+/// <summary>曲库读的一个文件夹。Error：missing 找不到、denied 没权限、empty 是空的。</summary>
+public sealed record MusicFolder(string Name, string Path, string Error = "")
+{
+    public string Trouble => Error switch
+    {
+        "missing" => "现在找不到，歌先留着",
+        "denied" => "没有读取权限",
+        "empty" => "是空的",
+        _ => Error
+    };
+}
+
+/// <summary>曲库读的全部文件夹；旧服务端没有这一项时是 null。Main 为空表示没有主文件夹。</summary>
+public sealed record MusicFolderState(string Main, IReadOnlyList<MusicFolder> Extras, bool Packaged);
+
+/// <summary>选文件夹时某一层的内容。Dir 为空是最上层。</summary>
+public sealed record MusicFolderBrowse(
+    string Dir, string Parent, IReadOnlyList<MusicFolder> Dirs, IReadOnlyList<MusicFolder> Authorized);
 
 /// <summary>
 /// 语音口令百科分类条目（「怎么说」页面）。
@@ -785,3 +811,13 @@ public sealed record ChartDetailInfo(
     int LibraryCount,
     int OnlineCount,
     string? Error);
+
+/// <summary>
+/// 服务端统一界面形象配置（对应 GET/PUT /api/brand）。
+/// </summary>
+public sealed record BrandConfigModel(
+    string Preset,
+    bool Custom,
+    long Version,
+    string? ImageUrl,
+    string? MarkUrl);

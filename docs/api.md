@@ -1,5 +1,7 @@
 # 接口
 
+管理页使用的 JSON 接口，也可以给脚本用。接口可能随版本调整。
+
 ## 播放体验
 
 登录网页或原生客户端后，当前设备可使用「纯听模式」或「全功能模式」。
@@ -23,21 +25,19 @@
 
 服务端在角色和 CSRF 校验后执行模式校验，兼容旧客户端。纯听时家庭操作、快照和事件流返回 `403 local_only`。`GET /api/devices`、`GET /api/client/v1/outputs` 返回 `200` 和空列表。曲库、在线来源、本机取流、共享歌单、收藏、本人登录设备管理和应用更新仍按原授权使用。
 
-管理页使用的 JSON 接口，也可以给脚本用。接口可能随版本调整。
-
 ## 鉴权与角色
 
 - 浏览器：登录后的会话 Cookie，写操作加请求头 `X-Requested-With: trackferry`。
 - 原生客户端：通过 `/api/client/v1/auth` 或配对换取的设备专属 `Authorization: Bearer <设备令牌>`，按所属用户角色鉴权。
+- 脚本：`Authorization: Bearer <data/private/admin_token 的内容>`，权限等同管理员。
+
+所有接口在服务端按角色表划分 `member`（成员可用）与 `admin`（仅管理员）；成员访问管理员接口统一返回 `403 forbidden`（「这需要管理员来做」）；歌单删改受管理者保护时返回 `403 list_locked`。错误统一返回 `{"error": "代号", "message": "给人看的说明"}`。
 
 ## 原生客户端更新
 
 原生客户端通过 `/api/client/v1/update` 查看版本。安卓使用 `platform=android&arch=universal`，Windows 使用 `platform=windows&arch=x64`。状态分为 `server` 和 `app`。成员可更新自己的 App，只有管理员可通过 `POST /api/client/v1/update/server/check` 和 `POST /api/client/v1/update/server/install` 检查、安装服务端更新。
 
 `POST /api/client/v1/update/app` 准备服务端当前版本的安装包，`GET /api/client/v1/update/app/file` 下载。安装包就绪时返回 SHA-256 和签名，下载响应支持 `Range`、`If-Range`，`ETag` 为包的 SHA-256。已登录的网页也可以准备和下载安装包。实时连接携带平台参数时，状态变化通过 `update` 事件发送。细节见 [原生客户端 API](openapi-client-v1.yaml)。
-- 脚本：`Authorization: Bearer <data/private/admin_token 的内容>`，权限等同管理员。
-
-所有接口在服务端按角色表划分 `member`（成员可用）与 `admin`（仅管理员）；成员访问管理员接口统一返回 `403 forbidden`（「这需要管理员来做」）；歌单删改受管理者保护时返回 `403 list_locked`。错误统一返回 `{"error": "代号", "message": "给人看的说明"}`。
 
 ## 无需登录
 
@@ -46,6 +46,7 @@
 | `GET /healthz/live` | 进程在运行 |
 | `GET /healthz/ready` | 数据库与目录可用，含版本 |
 | `GET /api/session` | 登录状态与版本 |
+| `GET /api/brand` · `/api/brand/image` · `/api/brand/mark` | 当前全端统一的界面形象预设（8 套内置预设清单或 `custom`）及自定义图片（固定 512×512 主图与 160×160 小标 PNG） |
 | `POST /api/setup` · `/api/login` · `/api/logout` | 初始化、登录、退出。登录可带 `remember`：`true` 180 天，`false` 随浏览器关闭失效（最长 12 小时），不写 30 天。有家庭成员时必须带 `username`，否则返回 `400 username_required`；`/api/client/v1/auth` 同样如此 |
 | `GET /stream/<令牌>` | 音箱取歌 |
 
@@ -65,6 +66,10 @@
 | `GET·PUT /api/playing` `{"single":true,"pool":"library","hours":3}` | 连续播放的设置：`single` 点的歌放完是否随机接上，`pool` 为 `library` 或 `favorites`，`hours` 为 0 不限；没写的不变 |
 | `GET·PUT /api/listening` | 听歌识别：要不要读音箱的对话、多久读一次、没人说话时放慢、睡眠时段等，见[听歌识别](usage.md#听歌识别)；没写的不变 |
 | `GET·POST /api/devices/{id}/handoff` · `POST /api/devices/{id}/handoff/pause` | 音箱和电视、本机之间接力：取这台音箱现在的列表和进度；把列表接到这台音箱；接过去后暂停原来那次播放 |
+| `GET·PUT /api/voice-format` `{"mode":"mp3\|lossless\|custom","order":[…]}` | 点歌时同一录音先放哪种格式（管理员）。`custom` 时 `order` 必须正好是 `mp3`、`lossless`、`aac_ogg`、`hires` 四类；返回 `mp3_speakers` 是会转 MP3、不受这项影响的音箱 |
+| `GET·PUT /api/intent/non-music` `{"words":["米小圈"]}` | 非音乐放行词：返回 `builtin`、`custom` 和上限 `max`（200 个，每个最多 32 字）。修改需要管理员 |
+| `GET·POST /api/stereo` · `DELETE /api/stereo/{id}` | 立体声组合（管理员）：`lead_device_id` 主推、`peer_device_id` 配对、`play_api`（`url`、`music_type`、`music`）、`verified`。确认启用前必须选定 `play_api`；音箱已在别的组合里返回 `409 stereo_conflict` |
+| `POST /api/stereo/test` `{"device_id":"","peer_device_id":"","play_api":"url","source":"stereo_tone\|library"}` | 用指定的推流方式试听，会出声 |
 | `GET /api/takeover/runs?limit=` | 接管经过 |
 | `GET /api/observer` | 监听状态 |
 | `GET /api/live` | 实时事件（SSE）：`hello` 全量，`flow` 一条点歌的变化（从网页送来的带 `by`，点歌设备的名字），`pulse` 一次监听 |
@@ -81,6 +86,29 @@
 
 任务为 `{"id","done","length_ms","targets":[{"device_id","name","state","detail","resumed"}]}`。`state` 依次是 `waiting`、`playing`、`done`，或 `failed`（原因在 `detail`）、`cancelled`；`resumed` 表示已经接着放原来的歌。
 
+### 音乐闹钟
+
+成员都能读列表、停止和延后；新建、修改、删除和试听要求对这台音箱有授权。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/alarms` | 全部闹钟，每个带 `next`（接下来三次）、`can_edit`、`active`；`calendar` 是放假安排的状态 |
+| `POST /api/alarms` · `PUT·DELETE /api/alarms/{id}` | 新建、修改、删除。`repeat_kind` 为 `once`、`weekdays`、`cn_workday`、`cn_restday`、`cn_holiday`，`weekdays_mask` 从低位起是周日到周六；`source_kind` 为 `track`、`online`、`list`、`favorites`、`chart`；`end_mode` 为 `once`、`repeat_count`、`duration`；`conflict_mode` 为 `interrupt` 或 `skip`；`volume` 为 0 时沿用当前音量 |
+| `POST /api/alarms/preview` | 按时间和重复规则算接下来三次 |
+| `POST /api/alarms/prepare` `{"source_kind":"","source_ref":""}` | 保存前核对音源能不能放；在线歌会存一份到本地 |
+| `POST /api/alarms/{id}/test` · `/stop` · `/snooze` | 试听、停止、延后 5 分钟。没在响时延后返回 `409 not_ringing` |
+| `POST /api/alarms/calendar/refresh` | 马上更新放假安排（管理员） |
+
+## 在家和在外的地址
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/network` | 两个地址 `home_url`、`away_url`，在外地址能不能给客户端用 `away_client_ok`、给音箱取歌 `away_stream_ok`，验证过没有 `away_verified`，当前线路 `current_route`。管理员另有 `devices`（各设备拿到新地址没有）和 `ipv6_hint` |
+| `POST /api/network/check` `{"url":""}` | 检测一个在外地址（管理员）：`status` 为 `both_ok`、`stream_only`、`client_only`、`other_service` 或 `unreachable` |
+| `POST /api/network/verify/start` `{"url":""}` · `GET /api/network/verify-status/{id}` | 用手机流量验证（管理员）：返回要打开的 `verify_url`，再查结果。`GET /api/network/verify/{token}` 是手机打开的那一页，不用登录 |
+| `PUT /api/network/home` `{"url":""}` | 保存在家地址（管理员）；`{"empty":true}` 清空 |
+| `PUT·DELETE /api/network/away` | 保存、删除在外地址（管理员）。没验证过返回 `400 not_verified`，带 `force_unverified` 仍然保存；公网 HTTP 要带 `allow_http`，否则返回 `400 insecure_http` |
+
 ## 曲库与音源
 
 | 接口 | 说明 |
@@ -96,14 +124,20 @@
 | `GET /api/library/search?q=` · `/shelf` · `/albums/{id}` · `/artist` | 搜索与浏览 |
 | `GET /api/library/artists` · `/api/library/albums` | 完整目录，每页 24 项。`page` 从 1 开始，超出范围时返回末页。`sort=name` 按名称，`tracks` 按歌曲数（歌手默认），`added` 按收录时间（专辑默认）。返回 `items`、`page`、`pages`、`total`。`GET /api/library/albums/{id}` 是一张专辑和它的歌：曲库服务器给了曲目号时按碟号、曲目号排，否则按文件名；`order=title` 按歌名排 |
 | `GET /api/library/favorites` · `/playlists` · `/playlists/{guid}` | 收藏、歌单、歌单详情。列表查询 `source` 可选 `local` 或具体曲库，`playlists?source=all` 读取全部。收藏条目的 `locations` 列出收藏位置，`unavailable` 列出未能读取的曲库 |
-| `GET /api/library/online?q=` | 搜在线音源；半天内确认放不了的歌带 `dead`（原因） |
+| `GET /api/library/online?q=` | 搜在线音源；半天内确认放不了的歌带 `dead`（原因），外文歌有中文译名时带 `also`（点歌记录里各来源的 `candidates` 同样） |
 | `GET /api/library/online/albums?q=&page=` · `GET /api/library/online/artists?q=&page=` | 在线的专辑、歌手，一页 20 个：`items` 每个带 `kind`、`id`、`source`、`name`、`artist`、`cover`、`songs`、`albums`、`released_ms`；`total`、`more`、`page`。同时问自己加的 Subsonic 服务器（排最前）、酷我和网易云，同名同主唱的只留先到的一份 |
 | `GET /api/library/online/artists/{source}/{id}/albums?page=` | 一位在线歌手的专辑，新的在前，一页 20 张 |
 | `GET /api/online/lyrics?key=` | 在线歌的歌词，先问它自己的平台，再找曲库和别的平台 |
 | `GET /api/tech?track=\|online=[&kbps=&codec=]` · `GET /api/versions?title=&artist=` | 一首歌的格式、码率、音质档位；同一首歌在曲库和各平台的版本，供“换个版本” |
 | `GET /api/cover/find?title=&artist=&album=` | 没封面的歌按歌名找一张，回图片地址，找不到 404 |
 | `GET /api/library/tracks?page=&size=&sort=name\|added` | 「全部歌曲」一页：`sort=name` 按歌名，否则按收录时间新的在前；`size` 默认 50，取值 10～100；回 `items/page/pages/total` |
-| `GET·PUT /api/library/tracks/{id}/lyrics` | 歌词，`offset_ms` 为正表示提前；PUT `{"offset_ms":500}` 记下偏移 |
+| `GET·PUT /api/library/tracks/{id}/lyrics` | 歌词，`offset_ms` 为正表示提前；PUT `{"offset_ms":500}` 记下偏移（管理员） |
+| `GET /api/library/tracks/{id}/lyrics/candidates?q=` · `PUT /api/library/tracks/{id}/lyrics/choice` | 换歌词：列出曲库自带和各平台的候选，`q` 为自己写的搜索词；选定一份，`mode` 为 `auto`、`builtin` 或 `online` |
+| `GET /api/online/lyrics/candidates?key=&q=` · `PUT /api/online/lyrics/choice` `{"key":"","source":"","lyrics":""}` | 在线歌的同样两步 |
+| `GET /api/library/folders/tree` · `GET /api/library/folders/{id}?sort=&child_sort=&only=direct\|recursive` | 文件夹树；一个文件夹的子目录、歌曲、播放规则和续播位置。树带 `?summary=1` 只回开关和可用状态 |
+| `PUT /api/library/folders/setting` `{"enabled":true}` · `PUT /api/library/folder/dir` `{"dir":"","move":false}` | 文件夹视图开关；换音乐文件夹的路径，`dir` 为空恢复默认，`move` 表示整体搬迁、保留原来的收藏和规则（都要管理员） |
+| `POST /api/library/folder/extra` `{"dir":"/vol2/1000/Live"}` · `DELETE /api/library/folder/extra/{name}` | 在主文件夹之外再加一个音乐文件夹，或移出曲库（不动文件）。它在曲库里是一个叫 `name` 的顶层文件夹；移除后再加回来还用原名，除非主文件夹里已经有了同名的目录。收藏、歌单和规则认的是文件夹本身，不受名字影响。和已有的文件夹相同或互相包含时回 400（管理员） |
+| `GET /api/library/folder/browse?dir=` | 选文件夹时列出 `dir` 里的子文件夹，只有名字，不列系统目录；不带 `dir` 时给出起点，飞牛另有 `authorized`（已授权的目录）（管理员） |
 | `GET /api/library/missing` · `/api/library/missing.csv` | 缺歌清单，不含已补上和移除的；导出同一份 |
 | `POST /api/library/missing/dismiss` `{"title":"","artist":"","back":false}` | 从缺歌清单移除；`back` 为撤销 |
 | `POST /api/library/playlists/{guid}/tracks` | 把曲库的歌加入曲库服务器上的歌单（本地歌单用 `/api/lists/{id}/items`） |
@@ -120,6 +154,7 @@
 | `PUT /api/sources/quality` `{"quality":"standard\|high"}` | 线上歌的音质 |
 | `PUT /api/library/cast` `{"mp3":true}` | 投屏时曲库里的无损歌转成 MP3 再投；没有 ffmpeg 也没连上曲库服务器（飞牛音乐、Navidrome、Jellyfin、Emby）时打开会回 409 |
 | `GET /api/sources/subsonic` · `POST /api/sources/subsonic/try` · `POST /api/sources/subsonic` · `PUT·DELETE /api/sources/subsonic/{id}` | 找歌用的 Subsonic 服务器：列表与各自状态；按表单试连不保存；新加；改、删。表单 `{"name":"","url":"","user":"","password":""}`，改的时候密码留空表示不变 |
+| `GET /api/sources/subsonic/{id}/search?q=` | 在一台服务器上试搜，返回 `songs` 和耗时 `ms` |
 | `PUT /api/sources/subsonic/{id}/keep` `{"keep":true,"mp3":false,"cast_mp3":false}` | 这台服务器的音频选项，只改带上的字段：`keep` 听过的歌要不要存到本机，`mp3` 存成 MP3（否则存原文件），`cast_mp3` 投屏一律给 MP3（否则优先原文件） |
 | `PUT /api/sources/subsonic/{id}/badge` `{"badge":"data:image/png;base64,…"}` | 换上这台服务器的自选角标（正方形小图），空字符串恢复成服务器软件的徽标 |
 | `GET /api/acquire` · `PUT /api/acquire/settings` | 转存：能存的位置、已存多少、入库后扫描哪些曲库、任务列表；改设置（存到哪里、什么时候转存、音质、文件名排法、标签、封面、歌词等） |
@@ -127,7 +162,8 @@
 | `POST /api/acquire/tasks/retry` `{"id":""}` · `POST /api/acquire/scan` · `POST /api/acquire/missing` `{"limit":0}` · `DELETE /api/acquire/tasks` | 重试一首（不带 `id` 重试全部没下成的）；通知曲库扫描；把缺歌清单排进转存队列；清掉已完成的 |
 | `POST /api/online/prepared` `{"songs":[{"key":"","title":"","artist":""}]}` | 一批在线歌的预载情况，最多 40 首：`state` 为 `ready`、`asking` 或 `dead`，`as` 是实际要用的那一份（`source`、`origin`、`key`） |
 | `GET /api/comments?title=&artist=\|online=&tab=&offset=` · `GET·PUT /api/comments/settings` `{"on":true,"covers":true}` | 一首歌的网易云热评，一页；热评开关，`covers` 为翻唱的歌找原唱的热评 |
-| `GET / POST / DELETE /api/sources/netease/account` | 网易云登录状态 / 用浏览器的 MUSIC_U 登录（`cookie`）/ 退出 |
+| `GET / POST / DELETE /api/sources/netease/account` | 网易云登录状态 / 用浏览器的 MUSIC_U 登录（`cookie`）/ 退出。返回里的 `prefer_vip` 是「会员优先」开关 |
+| `PUT /api/sources/netease/prefer` `{"prefer_vip":true}` | 会员优先，默认开启：网易云搜到可播版本时，最多多等 1 秒再用其他免费音源。返回同上 |
 | `POST / GET / DELETE /api/sources/netease/qr` | 取二维码内容 / 查扫码进度（waiting、scanned、expired、done）/ 取消 |
 | `GET·POST·DELETE /api/feiniu` · `GET /api/feiniu/discover` | 飞牛音乐登录与查找 |
 
@@ -142,14 +178,19 @@
 | `POST /api/lists/{id}/items` `{"songs":[{"track_id":1}\|{"key":"在线歌"}\|{"title":"","artist":""}]}` · `DELETE /api/lists/{id}/items` `{"ref":""}` | 加歌、删一首（也可以给 `title`、`artist`） |
 | `GET /api/lists/{id}` | 一张列表现在的样子：`list`；`entries` 每首带 `state`（`library`、`online`、`missing`），按歌名找的带 `by_name`；半天内确认放不了的在线歌是 `missing` 并带 `why`（原因）；`tracks` 是曲库里有的；`summary` 是三种各几首 |
 | `POST /api/lists/playlist-writes` `{"ids":["local:1","feiniu~abcd"],"song":{"track_id":1}}` | 按明确的歌单 ID 批量加入，返回各来源 `targets`，状态为 `changed`、`unchanged`、`skipped` 或 `failed` |
+| `POST /api/lists/playlist-writes/batch` `{"ids":["local:1"],"songs":[{"track_id":1},{"key":"在线歌"}]}` | 把多首歌按给出的顺序写入多张歌单，每批最多 2,000 首。返回同上，部分失败写在 `message`。电视端用 `/api/tv/v1/lists/playlist-writes/batch` |
 | `PUT /api/lists/{id}/random-exclusion` `{"exclude":true}` | 排除这个歌单里的曲目，只影响音乐自动随机；读回从歌单详情的 `random_excluded` |
 | `PUT /api/lists/{id}/listening` `{"ordered":true,"remember":true,"by_title":true}` | 顺序播放一次、共享进度、按名称与数字排序；详情返回 `listening` 和可选的 `resume` |
 | `PUT /api/lists/{id}/progress` | 已登录播放端上报 `track_id` 或 `online`、`position_ms`、`finished`、`session_ms` 和 `sampled_ms`。新会话优先，同一会话按采样时间更新，电视随播放心跳报告 |
 | `GET /api/lists/{id}/missing.csv` | 这张列表里曲库没有的歌 |
 | `POST /api/lists/import` `{"name":"","items":[{"title":"","artist":""}]}` | 一次建好一张本地歌单，最多 2000 首，多的截掉（返回里的 `cut`）。曲库里有的记成曲库的歌，没有的只记歌名，以后曲库补上了自动对上 |
+| `POST /api/lists/import/preview` `{"content":"","format":"auto","filename":"","playlist_name":""}` | 导入第一步：解析 M3U8、TrackFerry JSON、CSV 或文本（最大 10 MB），返回每首对上了什么，不写入 |
+| `POST /api/lists/import/commit` `{"conflict":"merge\|copy\|replace","include_fallback":true,"playlists":[…]}` | 导入第二步：写入确认过的内容。`include_fallback` 保留曲库没有的歌；预览后歌单变了返回 `409 target_changed` |
+| `GET /api/lists/{id}/export?format=m3u8\|json` · `GET /api/lists/export.zip` | 导出一张歌单或 `favorites`；打包全部自建歌单和收藏。读不到的写在响应头 `X-TrackFerry-Export-Skipped` |
+| `GET·PUT·DELETE /api/lists/{id}/cover` · `GET /api/lists/covers` | 自选封面，请求体是图片本身，最大 4 MB，没有时返回 204；有自选封面的歌单 id |
 | `GET /api/lists/netease` | 同步过来的网易云歌单，和有没有连网易云账号 `linked` |
 | `GET /api/lists/netease/mine` | 已连账号里的歌单；同步过的带 `followed`（这里的 id） |
-| `POST /api/lists/netease` `{"link":"分享链接或 id"}` · `{"liked":true}` | 同步一张网易云歌单，或者账号的「我喜欢的音乐」。只从网易云往这边拉，每天刷新一次；刷新失败时保留原来的，`sync_error` 写明原因 |
+| `POST /api/lists/netease` `{"link":"分享链接或 id"}` · `{"liked":true}` | 同步一张网易云歌单，或者账号的「我喜欢的音乐」。只从网易云往这边拉，每张最多 10,000 首，每天刷新一次；刷新失败时保留原来的，`sync_error` 写明原因 |
 | `POST /api/lists/{id}/sync` | 马上刷新一张网易云歌单 |
 | `GET /api/charts` | 有哪些榜单，按平台分；`plays` 为 `false` 的平台（QQ）放不了自己的歌，按歌名去别处找 |
 | `GET /api/charts/{platform}` | 一个平台的全部榜单，每张带 `summary`；榜单读一次管半小时 |
@@ -243,7 +284,7 @@
 
 电视服务启用后，网页端口也挂载 `/api/tv/v1/`，供 HTTPS 反代转发。探测响应中 `web` 为真时使用代理地址，媒体和控制请求仍须携带已配对电视的 Bearer 令牌。网页端口、非局域网或带转发标记的配对请求，须由全功能管理员向 `POST /api/tv/devices` 同时提交 `code` 和 `password`。未提供密码返回 `403 tv_password_required`，验证失败返回 `403 bad_password` 并计入限流。密码不会经过电视。局域网直连原有配对流程保留。
 
-Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 用于发现后的探测，`POST /api/tv/v1/pair`、`/pair/status` 和 `/pair/cancel` 用于配对。`/api/tv/v1/shelf`、`/search`、`/playlists`、`/queue`、`/cover/{id}`、`/cover/find?title=&artist=&album=`（没封面的歌按歌名找，直接回图片，找不到回 404）、`/sources`（在线平台和自己加的音乐服务器的名字）、`/lyrics/{id}`、`/audio?track=`，以及和网页同一份的 `/online`（搜在线音源）、`/online/albums`、`/online/artists`、`/online/artists/{source}/{id}/albums`（在线专辑和歌手，点开用 `/queue?source=playlist&id=album:kuwo:1287` 这样放）、`/online-lyrics`、`/tech`、`/versions`、`/comments`、`POST /online-prepared`（播放列表的预载情况，和网页的 `/api/online/prepared` 同样），只接受 TV 设备凭据。手机遥控电视时，电视用 `POST /api/tv/v1/sync` 定时报告播放状态并取回待办指令，`GET /pending?command=` 查一条指令是否还在等，`POST /resolve` 把队列里的条目换成歌曲信息。管理员从 Web 端的 `/api/tv/devices` 查看或确认配对，经 `/api/tv/devices/{id}` 撤销。
+Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 用于发现后的探测，`POST /api/tv/v1/pair`、`/pair/status` 和 `/pair/cancel` 用于配对。`/api/tv/v1/shelf`、`/search`、`/playlists`、`/queue`、`/cover/{id}`、`/cover/find?title=&artist=&album=`（没封面的歌按歌名找，直接回图片，找不到回 404）、`/sources`（在线平台和自己加的音乐服务器的名字）、`/brand` · `/brand/image` · `/brand/mark`（全端统一的界面形象预设与自定义 PNG）、`/lyrics/{id}`、`/audio?track=`，以及和网页同一份的 `/online`（搜在线音源）、`/online/albums`、`/online/artists`、`/online/artists/{source}/{id}/albums`（在线专辑和歌手，点开用 `/queue?source=playlist&id=album:kuwo:1287` 这样放）、`/online-lyrics`、`/tech`、`/versions`、`/comments`、`POST /online-prepared`（播放列表的预载情况，和网页的 `/api/online/prepared` 同样），只接受 TV 设备凭据。手机遥控电视时，电视用 `POST /api/tv/v1/sync` 定时报告播放状态并取回待办指令，`GET /pending?command=` 查一条指令是否还在等，`POST /resolve` 把队列里的条目换成歌曲信息。管理员从 Web 端的 `/api/tv/devices` 查看或确认配对，经 `/api/tv/devices/{id}` 撤销。
 
 已配对设备可通过 `GET /api/tv/v1/tracks/{id}/favorite` 查收藏状态，通过同一路径的 `PUT` 设置 `{"on":true}` 或 `{"on":false}`，并用 `POST /api/tv/v1/playlists/{guid}/tracks` 把 `{"track_id":123}` 加入现有歌单。加入成功后返回 `changed`，歌曲已在歌单中时返回 `false`。
 
@@ -259,9 +300,10 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 | --- | --- |
 | `GET·DELETE /api/xiaomi` | 关联状态、解除 |
 | `/api/xiaomi/qr`、`/qr.png` | 扫码登录 |
-| `/api/xiaomi/password`、`/captcha`、`/verify` | 密码登录 |
+| `/api/xiaomi/password`、`/captcha`、`/captcha.png`、`/captcha/refresh`、`/verify` | 密码登录、图形验证码、身份验证 |
 | `POST /api/password` · `PUT /api/me/password` | 改当前登录用户自己的密码（成员与管理员均可用），改完踢掉自己的其他网页会话与原生设备，保留当前设备 |
 | `GET·PUT /api/me` `{"name":"客厅 iPad"}` | 这台设备的名字（1 到 20 个字，仅设备自己或管理员可改） |
+| `PUT /api/brand` `{"preset":"ferry"}` · `PUT` / `DELETE /api/brand/image` | 仅管理员可切换界面形象（`koi`、`ferry`、`vinyl`、`glass_note`、`cassette`、`headphones`、`soundwave`、`kitten`、`custom`）。内置动画由客户端按名称加载。上传 PNG 最大 2 MB，服务端生成 512×512 主图与 160×160 小标。删除自定义图片只在当前使用它时回退到 `koi`。 |
 | `GET /api/me/devices` · `DELETE /api/me/devices/{kind}/{devId}` | 查看或踢下线自己名下的网页会话与原生设备（`kind` 为 `web` 或 `client`） |
 | `GET·POST /api/users` · `PATCH·DELETE /api/users/{id}` | 仅管理员：家庭成员列表（含设备数、可管歌单、可管闹钟音箱）、添加成员、改用户名/显示名、停用启用、删除成员。用户名不区分大小写，重复返回 `409 duplicate_username`，`admin` 只留给管理员 |
 | `PUT /api/users/{id}/password` | 仅管理员：重置成员密码并立即踢掉其全部网页会话和原生设备 |
@@ -269,9 +311,14 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 | `GET·PUT /api/users/{id}/alarm-devices` | 仅管理员：读取或设置某成员可管理闹钟的音箱 ID 列表（`{"device_ids":[...]}`） |
 | `PUT /api/lists/{id}/managers` | 仅管理员：指定某张歌单的管理者（`{"user_ids":[...]}`；空数组表示所有人可删改） |
 | `GET /api/status` | 运行状态 |
+| `GET /api/logs?level=&topic=&q=&limit=` · `GET /api/logs/stream` | 仅管理员：脱敏后的最近日志（默认 200 条，最多 1000）；新日志的实时推送（SSE） |
+| `GET /api/diagnostics` | 仅管理员：下载脱敏的诊断包 |
+| `GET /api/config/export?settings=1&devices=1&subsonic=1&alarms=1&credentials=0` | 仅管理员：导出配置备份，`credentials=1` 才带登录凭据 |
+| `POST /api/config/import` | 仅管理员：导入备份，最大 4 MB。`?dry_run=1` 只预览不写入；导入的闹钟默认关闭 |
 | `GET·PUT /api/public-url` · `POST /api/public-url/check` `{"url":""}` | 音箱取歌地址：现在的值和来自哪里（`page` 页面填的、`config` 部署时给的）；保存，`{"empty":true}` 回到部署时的值；“试一下”，按音箱的路径回连一次 |
 | `GET·PUT /api/home` · `POST /api/home/token` | Home Assistant 接口的开关 `{"enabled": true}`；换新令牌，只返回这一次 |
 | `/api/ha/…` | 给 Home Assistant 用，另有令牌，见[接入 Home Assistant](homeassistant.md) |
 | `GET /api/update` · `POST /api/update` | 上次检查结果与安装进度；立即检查 |
 | `POST /api/update/install` | 安装最新版本并重启 |
+| `PUT /api/update/early` `{"on":true}` | 飞牛应用包的「抢先更新」开关，其他部署方式返回 `409 no_early` |
 | `PUT /api/update/proxy` | 设置更新用的代理 `{"proxy": "http://192.168.1.2:7890"}`，空字符串为直接连接 |

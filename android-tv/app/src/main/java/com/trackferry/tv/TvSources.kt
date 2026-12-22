@@ -220,6 +220,7 @@ internal fun SourceIcon(source: String, origin: String, size: Dp, modifier: Modi
     Box(modifier.size(size + if (subsonicServer && hasMain) corner * .3f else 0.dp)) {
         val shape = RoundedCornerShape(size * .24f)
         when {
+            mainKey == "library" -> Image(rememberTvBrandPainter(), null, Modifier.size(size).clip(shape), contentScale = ContentScale.Fit)
             mainRes != null -> Image(painterResource(mainRes), null, Modifier.size(size).clip(shape), contentScale = ContentScale.Crop)
             mainTile != null -> BuiltInTile(mainTile, Modifier.size(size).clip(shape))
             subsonicServer -> ServerMark(source, Modifier.size(size).clip(shape), size * .13f, brand = brand)

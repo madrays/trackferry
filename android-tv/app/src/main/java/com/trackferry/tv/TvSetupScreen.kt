@@ -326,7 +326,7 @@ private fun ServerCard(target: Discovered, enabled: Boolean, modifier: Modifier,
             Box(Modifier.size(54.dp).clip(CircleShape)
                 .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(FishLow.copy(alpha = .30f), FishHigh.copy(alpha = .26f)))),
                 contentAlignment = Alignment.Center) {
-                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.fish_mark), null, Modifier.size(40.dp))
+                androidx.compose.foundation.Image(rememberTvBrandPainter(), null, Modifier.size(40.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 FitText(target.title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)

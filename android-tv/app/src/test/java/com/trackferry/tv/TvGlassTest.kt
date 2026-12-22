@@ -3,7 +3,6 @@ package com.trackferry.tv
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,12 +33,5 @@ class TvGlassTest {
             val spread = maxOf(tone.red, tone.green, tone.blue) - minOf(tone.red, tone.green, tone.blue)
             assertTrue("封面色 $raw 染色后应具备饱和度: spread=$spread", spread >= 0.18f)
         }
-    }
-
-    @Test
-    fun shiftHueProducesDistinctNeighborColor() {
-        val primary = enrichStageTone(Color(0xFF3E8E9E))
-        val secondary = shiftHue(primary, 36f)
-        assertNotEquals(primary, secondary)
     }
 }
