@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -16,14 +15,8 @@ func (s *Server) writePlaylistsBatch(w http.ResponseWriter, r *http.Request) {
 		IDs   []string     `json:"ids"`
 		Songs []lists.Song `json:"songs"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		logErr("请求格式不对", r.URL.Path, err)
-		writeError(w, http.StatusBadRequest, "bad_json", "请求格式不对，刷新页面再试")
-		return
-	}
-	if !s.hasLists(w) {
+	// 2000 首带歌名、歌手的在线歌约几百 KB，给 2 MB 留足余量。
+	if !readJSONLimit(w, r, &req, 2<<20) || !s.hasLists(w) {
 		return
 	}
 	if len(req.IDs) == 0 || len(req.IDs) > 30 {
@@ -46,6 +39,8 @@ func (s *Server) writePlaylistsBatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 写远端歌单可能要等满 90 秒：服务器默认的写超时只有 30 秒，这里放宽，免得结果没送回去。
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	writeJSON(w, http.StatusOK, map[string]any{

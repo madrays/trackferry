@@ -197,7 +197,8 @@ func (c *Client) call(ctx context.Context, method string, q url.Values, r *respo
 	}
 	if !cached {
 		_, err := c.ask(ctx, method, q, r)
-		if ms, ok := changes[method]; ok && err == nil {
+		// 写入可能已经生效但响应丢失。重试前必须重新读取远端成员，防止重复追加。
+		if ms, ok := changes[method]; ok && (err == nil || method == "updatePlaylist") {
 			answers.forget(scope, ms)
 		}
 		return err
@@ -567,6 +568,20 @@ func (c *Client) PutInPlaylist(ctx context.Context, playlist, id string, on bool
 	}
 	var r response
 	return true, c.call(ctx, "updatePlaylist", q, &r)
+}
+
+// AddToPlaylist adds songs to a playlist in order, a chunk per call, without checking what it
+// already holds.
+func (c *Client) AddToPlaylist(ctx context.Context, playlist string, ids []string) (added int, err error) {
+	for chunk := range slices.Chunk(ids, 50) {
+		q := url.Values{"playlistId": {playlist}, "songIdToAdd": chunk}
+		var r response
+		if err := c.call(ctx, "updatePlaylist", q, &r); err != nil {
+			return added, err
+		}
+		added += len(chunk)
+	}
+	return added, nil
 }
 
 type structuredLyric struct {

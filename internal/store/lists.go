@@ -232,33 +232,39 @@ func same(a, b ListItem) bool {
 // AddListItems puts songs at the end of a list. Songs it holds already are skipped; added is
 // how many went in. A list that would grow past MaxListItems takes what fits and says so.
 func (s *Store) AddListItems(ctx context.Context, id int64, items []ListItem) (added int, err error) {
+	added, _, err = s.AddListItemsCounted(ctx, id, items)
+	return added, err
+}
+
+// AddListItemsCounted counts duplicates in the same transaction, including those after the list filled up.
+func (s *Store) AddListItemsCounted(ctx context.Context, id int64, items []ListItem) (added, unchanged int, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer tx.Rollback()
 	var kind string
 	if err := tx.QueryRowContext(ctx, `SELECT kind FROM lists WHERE id = ?`, id).Scan(&kind); errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNoList
+		return 0, 0, ErrNoList
 	} else if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var have []ListItem
 	rows, err := tx.QueryContext(ctx, `SELECT ref, title, artist FROM list_items WHERE list_id = ?`, id)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	for rows.Next() {
 		var it ListItem
 		if err := rows.Scan(&it.Ref, &it.Title, &it.Artist); err != nil {
 			rows.Close()
-			return 0, err
+			return 0, 0, err
 		}
 		have = append(have, it)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	next := len(have)
 	now := time.Now().UnixMilli()
@@ -267,16 +273,17 @@ next:
 	for _, it := range items {
 		for _, h := range have {
 			if same(h, it) {
+				unchanged++
 				continue next
 			}
 		}
 		if next >= MaxListItems {
 			full = true
-			break
+			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO list_items(list_id, pos, ref, title, artist, album, duration_ms, song, added_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, next, it.Ref, it.Title, it.Artist, it.Album, it.DurationMS, it.Song, now); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		have = append(have, it)
 		next++
@@ -284,16 +291,16 @@ next:
 	}
 	if added > 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE lists SET updated_ms = ? WHERE id = ?`, now, id); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if full {
-		return added, ErrListFull
+		return added, unchanged, ErrListFull
 	}
-	return added, nil
+	return added, unchanged, nil
 }
 
 // ReplaceListItems 在单个事务内清空歌单原有曲目并按顺序写入去重后的新曲目（超出上限则截断并返回 ErrListFull）。

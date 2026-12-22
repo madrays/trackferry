@@ -121,27 +121,21 @@ func (s *Service) writeLocalPlaylistBatch(ctx context.Context, id string, n int6
 		}
 		return res
 	}
-	added, err := s.St.AddListItems(ctx, n, items)
+	added, unchanged, err := s.St.AddListItemsCounted(ctx, n, items)
 	if added > 0 {
 		s.refreshRandomRule(ctx, id)
 	}
 	if errors.Is(err, store.ErrListFull) {
-		res.Added = added
-		res.Failed += len(items) - added
-		res.Status = "failed"
-		if added > 0 {
-			res.Message = fmt.Sprintf("歌单最多 %d 首，已加入 %d 首，其余未能加入", store.MaxListItems, added)
-		} else {
-			res.Message = err.Error()
-		}
-		return res
+		res.Added, res.Unchanged = added, unchanged
+		res.Failed += len(items) - added - unchanged
+		return finalizeBatchTarget(res, err)
 	}
 	if err != nil {
 		res.Status, res.Failed, res.Message = "failed", len(songs), err.Error()
 		return res
 	}
 	res.Added = added
-	res.Unchanged = len(items) - added
+	res.Unchanged = unchanged
 	return finalizeBatchTarget(res, firstErr)
 }
 
@@ -158,30 +152,50 @@ func (s *Service) writeRemotePlaylistBatch(ctx context.Context, id string, songs
 	}
 	res.Name = r.Name()
 	var firstErr error
-	for _, sg := range songs {
+	note := func(err error) {
+		if firstErr == nil {
+			firstErr = batchErr(err)
+		}
+	}
+	// 先解析本地副本及转存任务，不能拿着写入锁等待转存回写同一歌单。
+	adder, bulk := r.(library.PlaylistAdder)
+	// 不同引用可能映射到同一首远端歌曲。只有成功写入，后续引用才算已存在。
+	pendingCount := make(map[string]int)
+	var pending []string
+	for i, sg := range songs {
 		if ctx.Err() != nil {
-			remaining := len(songs) - res.Added - res.Unchanged - res.Queued - res.Failed
-			if remaining > 0 {
-				res.Failed += remaining
-			}
-			if firstErr == nil {
-				firstErr = ctx.Err()
-			}
+			res.Failed += len(songs) - i
+			note(ctx.Err())
 			break
 		}
-		changed, perr := s.putRemoteSong(ctx, r, raw, sg)
-		switch {
-		case errors.Is(perr, ErrQueued):
-			res.Queued++
-		case perr != nil:
-			res.Failed++
-			if firstErr == nil {
-				firstErr = perr
+		guid, err := s.remoteCopy(ctx, r, raw, sg, true)
+		changed := false
+		if err == nil {
+			if bulk {
+				if pendingCount[guid] == 0 {
+					pending = append(pending, guid)
+				}
+				pendingCount[guid]++
+				continue
 			}
+			changed, err = s.putRemote(ctx, r, raw, guid, true)
+		}
+		switch {
+		case errors.Is(err, ErrQueued):
+			res.Queued++
+		case err != nil:
+			res.Failed++
+			note(err)
 		case changed:
 			res.Added++
 		default:
 			res.Unchanged++
+		}
+	}
+	if len(pending) > 0 {
+		err := s.addMissing(ctx, r, adder, raw, pending, pendingCount, &res)
+		if err != nil {
+			note(err)
 		}
 	}
 	if res.Added > 0 {
@@ -190,41 +204,64 @@ func (s *Service) writeRemotePlaylistBatch(ctx context.Context, id string, songs
 	return finalizeBatchTarget(res, firstErr)
 }
 
-func (s *Service) putRemoteSong(ctx context.Context, r library.Server, raw string, sg Song) (bool, error) {
-	trackID := sg.Track
-	var onlineItem store.ListItem
-	if trackID == 0 {
-		it, ierr := s.item(ctx, sg)
-		if ierr != nil {
-			return false, ierr
-		}
-		onlineItem = it
-		if strings.TrimSpace(it.Title) != "" {
-			if found, ok := s.Lib.Locate(it.Title, it.Artist); ok {
-				trackID = found.ID
-			}
+// addMissing checks membership and writes under one lock. Only a confirmed
+// prefix can make aliases of pending songs count as already present.
+func (s *Service) addMissing(ctx context.Context, r library.Server, adder library.PlaylistAdder, raw string, pending []string, counts map[string]int, res *BatchWriteTarget) error {
+	// 任何提前退出时，未获确认的引用均不能计为已存在。
+	remaining := 0
+	for _, n := range counts {
+		remaining += n
+	}
+	defer func() { res.Failed += remaining }()
+	unlock, err := s.lockPlaylist(ctx, r.Kind()+"~"+raw)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	held, err := r.PlaylistSongs(ctx, raw)
+	if err != nil {
+		return err
+	}
+	have := make(map[string]bool, len(held))
+	for _, song := range held {
+		have[song.GUID] = true
+	}
+	missing := pending[:0]
+	for _, guid := range pending {
+		if have[guid] {
+			res.Unchanged += counts[guid]
+			remaining -= counts[guid]
+		} else {
+			missing = append(missing, guid)
 		}
 	}
-	if trackID == 0 {
-		if s.Acquire != nil && s.Acquire.CanAutoPlaylist(ctx) {
-			canonicalID := r.Kind() + "~" + raw
-			if qerr := s.Acquire.EnqueueForLists(ctx, sg.Key, onlineItem.Title, onlineItem.Artist, onlineItem.Album, nil, []string{canonicalID}); qerr == nil {
-				return false, ErrQueued
-			}
-		}
-		return false, ErrOnline
+	if len(missing) == 0 {
+		return nil
 	}
-	t, ok := s.copyOn(r, trackID)
-	if !ok {
-		if sg.Track == 0 && s.Acquire != nil && s.Acquire.CanAutoPlaylist(ctx) {
-			canonicalID := r.Kind() + "~" + raw
-			if qerr := s.Acquire.EnqueueForLists(ctx, sg.Key, onlineItem.Title, onlineItem.Artist, onlineItem.Album, nil, []string{canonicalID}); qerr == nil {
-				return false, ErrQueued
-			}
-		}
-		return false, fmt.Errorf("%s里没有这首歌，进不了那边的歌单", r.Name())
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return r.PutInPlaylist(ctx, raw, t.GUID, true)
+	added, err := adder.AddToPlaylist(ctx, raw, missing)
+	added = min(max(added, 0), len(missing))
+	res.Added += added
+	for _, guid := range missing[:added] {
+		res.Unchanged += counts[guid] - 1
+		remaining -= counts[guid]
+	}
+	if err == nil && added < len(missing) {
+		return errors.New("曲库没有确认全部写入，请刷新后重试")
+	}
+	return err
+}
+
+// errBatchSlow: the playlist's server took too long for the rest of a batch.
+var errBatchSlow = errors.New("曲库响应太慢，剩下的没来得及加入，可以稍后再加一次")
+
+func batchErr(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return errBatchSlow
+	}
+	return err
 }
 
 func finalizeBatchTarget(res BatchWriteTarget, firstErr error) BatchWriteTarget {
@@ -240,16 +277,11 @@ func finalizeBatchTarget(res BatchWriteTarget, firstErr error) BatchWriteTarget 
 		if res.Queued > 0 {
 			parts = append(parts, fmt.Sprintf("%d 首正在转存", res.Queued))
 		}
-		if len(parts) == 0 && firstErr != nil {
-			res.Message = firstErr.Error()
-		} else {
-			tail := fmt.Sprintf("%d 首未加入", res.Failed)
-			if firstErr != nil {
-				tail += "：" + firstErr.Error()
-			}
-			parts = append(parts, tail)
-			res.Message = strings.Join(parts, "，")
+		tail := fmt.Sprintf("%d 首未加入", res.Failed)
+		if firstErr != nil {
+			tail += "：" + firstErr.Error()
 		}
+		res.Message = strings.Join(append(parts, tail), "，")
 		return res
 	}
 	var parts []string

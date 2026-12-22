@@ -182,13 +182,14 @@ type Service struct {
 	DefaultCover []byte
 	Event        func(kind string, data map[string]any) // tells of what happened (event push); nil: nobody
 
-	mu          sync.Mutex
-	home        string
-	favoriteMu  sync.Mutex
-	createMu    sync.Mutex
-	randomMu    sync.Mutex
-	randomRules map[string][]string // canonical playlist id → last known member paths
-	syncing     map[int64]bool      // the mirrors being read now
+	mu             sync.Mutex
+	home           string
+	favoriteMu     sync.Mutex
+	createMu       sync.Mutex
+	playlistWrites sync.Map // canonical server playlist ID → channel closed when the writer leaves
+	randomMu       sync.Mutex
+	randomRules    map[string][]string // canonical playlist id → last known member paths
+	syncing        map[int64]bool      // the mirrors being read now
 
 	prepared sync.Map // chart id → the AtMS of the reading whose online songs are kept known
 	shelves  shelfCache
@@ -859,6 +860,38 @@ func Names(ps []List) string {
 	return out
 }
 
+// Same playlist, even if named once by its raw ID and once by kind~ID, must
+// have just one read-modify-write in flight. A cancelled waiter never starts a write.
+func (s *Service) lockPlaylist(ctx context.Context, key string) (func(), error) {
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		active, loaded := s.playlistWrites.LoadOrStore(key, done)
+		if !loaded {
+			return func() {
+				s.playlistWrites.Delete(key)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-active.(chan struct{}):
+		}
+	}
+}
+
+func (s *Service) putRemote(ctx context.Context, r library.Server, raw, guid string, on bool) (bool, error) {
+	unlock, err := s.lockPlaylist(ctx, r.Kind()+"~"+raw)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	return r.PutInPlaylist(ctx, raw, guid, on)
+}
+
 // Put adds a song to a playlist, or takes it out; changed is false when it was that way already.
 func (s *Service) Put(ctx context.Context, id string, sg Song, on bool) (changed bool, err error) {
 	defer func() {
@@ -894,12 +927,22 @@ func (s *Service) Put(ctx context.Context, id string, sg Song, on bool) (changed
 	if err != nil {
 		return false, err
 	}
+	guid, err := s.remoteCopy(ctx, r, raw, sg, on)
+	if err != nil {
+		return false, err
+	}
+	return s.putRemote(ctx, r, raw, guid, on)
+}
+
+// remoteCopy is the ID on r of a song going into, or out of, its playlist raw. A song r does
+// not hold is queued for saving there when it is going in and that is on: ErrQueued.
+func (s *Service) remoteCopy(ctx context.Context, r library.Server, raw string, sg Song, on bool) (string, error) {
 	trackID := sg.Track
 	var onlineItem store.ListItem
 	if trackID == 0 {
-		it, ierr := s.item(ctx, sg)
-		if ierr != nil {
-			return false, ierr
+		it, err := s.item(ctx, sg)
+		if err != nil {
+			return "", err
 		}
 		onlineItem = it
 		if strings.TrimSpace(it.Title) != "" {
@@ -908,26 +951,27 @@ func (s *Service) Put(ctx context.Context, id string, sg Song, on bool) (changed
 			}
 		}
 	}
-	if trackID == 0 {
-		if on && s.Acquire != nil && s.Acquire.CanAutoPlaylist(ctx) {
-			canonicalID := r.Kind() + "~" + raw
-			if qerr := s.Acquire.EnqueueForLists(ctx, sg.Key, onlineItem.Title, onlineItem.Artist, onlineItem.Album, nil, []string{canonicalID}); qerr == nil {
-				return false, ErrQueued
-			}
+	queue := func() bool {
+		if !on || s.Acquire == nil || !s.Acquire.CanAutoPlaylist(ctx) {
+			return false
 		}
-		return false, ErrOnline
+		canonicalID := r.Kind() + "~" + raw
+		return s.Acquire.EnqueueForLists(ctx, sg.Key, onlineItem.Title, onlineItem.Artist, onlineItem.Album, nil, []string{canonicalID}) == nil
+	}
+	if trackID == 0 {
+		if queue() {
+			return "", ErrQueued
+		}
+		return "", ErrOnline
 	}
 	t, ok := s.copyOn(r, trackID)
 	if !ok {
-		if sg.Track == 0 && on && s.Acquire != nil && s.Acquire.CanAutoPlaylist(ctx) {
-			canonicalID := r.Kind() + "~" + raw
-			if qerr := s.Acquire.EnqueueForLists(ctx, sg.Key, onlineItem.Title, onlineItem.Artist, onlineItem.Album, nil, []string{canonicalID}); qerr == nil {
-				return false, ErrQueued
-			}
+		if sg.Track == 0 && queue() {
+			return "", ErrQueued
 		}
-		return false, fmt.Errorf("%s里没有这首歌，进不了那边的歌单", r.Name())
+		return "", fmt.Errorf("%s里没有这首歌，进不了那边的歌单", r.Name())
 	}
-	return r.PutInPlaylist(ctx, raw, t.GUID, on)
+	return t.GUID, nil
 }
 
 // PutNamed is Put for a playlist named aloud; list is the playlist's own name.
@@ -1324,7 +1368,7 @@ func (s *Service) Remove(ctx context.Context, id, ref, title, artist string) (re
 	// A song the list shows from this server is named by its ID there already, even when the
 	// library shows another source's copy of it or has none.
 	if guid, ok := strings.CutPrefix(p, r.Prefix()); ok && guid != "" && id != "favorites" {
-		return r.PutInPlaylist(ctx, raw, guid, false)
+		return s.putRemote(ctx, r, raw, guid, false)
 	}
 	shown, ok := s.Lib.ByListPath(p)
 	if !ok {
@@ -1342,7 +1386,7 @@ func (s *Service) Remove(ctx context.Context, id, ref, title, artist string) (re
 	if !ok {
 		return false, library.ErrNotRemote
 	}
-	return r.PutInPlaylist(ctx, raw, t.GUID, false)
+	return s.putRemote(ctx, r, raw, t.GUID, false)
 }
 
 // ErrBadName: a list name that cannot be used (empty, too long, already taken). The error

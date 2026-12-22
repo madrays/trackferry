@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -684,6 +685,25 @@ func (j *Jellyfin) PutInPlaylist(ctx context.Context, playlist, guid string, on 
 	}
 	j.note(err)
 	return err == nil, err
+}
+
+// AddToPlaylist adds songs to a playlist in order, a chunk per call, without checking what it
+// already holds.
+func (j *Jellyfin) AddToPlaylist(ctx context.Context, playlist string, guids []string) (added int, err error) {
+	a, err := j.account()
+	if err != nil {
+		return 0, err
+	}
+	path := "/Playlists/" + url.PathEscape(playlist) + "/Items"
+	for chunk := range slices.Chunk(guids, 100) {
+		err = j.call(ctx, a, http.MethodPost, path, url.Values{"ids": {strings.Join(chunk, ",")}, "userId": {a.UserID}}, nil, nil)
+		j.note(err)
+		if err != nil {
+			return added, err
+		}
+		added += len(chunk)
+	}
+	return added, nil
 }
 
 // TriggerScan 通知 Jellyfin 或 Emby 刷新媒体库索引。

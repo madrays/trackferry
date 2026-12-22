@@ -71,6 +71,19 @@ func (f Feiniu) Playlists(ctx context.Context) ([]RemoteList, error) {
 	return out, err
 }
 
+// AddToPlaylist adds songs in order when the account can; see PlaylistAdder.
+func (f Feiniu) AddToPlaylist(ctx context.Context, playlist string, guids []string) (int, error) {
+	if adder, ok := f.FeiniuAPI.(PlaylistAdder); ok {
+		return adder.AddToPlaylist(ctx, playlist, guids)
+	}
+	for i, g := range guids {
+		if _, err := f.FeiniuAPI.PutInPlaylist(ctx, playlist, g, true); err != nil {
+			return i, err
+		}
+	}
+	return len(guids), nil
+}
+
 func (f Feiniu) CreatePlaylist(ctx context.Context, name string, cover []byte) (string, error) {
 	if creator, ok := f.FeiniuAPI.(PlaylistCreator); ok {
 		return creator.CreatePlaylist(ctx, name, cover)

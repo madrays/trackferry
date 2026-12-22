@@ -297,6 +297,15 @@ func (n *Navidrome) PutInPlaylist(ctx context.Context, playlist, guid string, on
 	return changed, n.done(err)
 }
 
+func (n *Navidrome) AddToPlaylist(ctx context.Context, playlist string, guids []string) (int, error) {
+	c, err := n.client()
+	if err != nil {
+		return 0, err
+	}
+	added, err := c.AddToPlaylist(ctx, playlist, guids)
+	return added, n.done(err)
+}
+
 // TriggerScan 通知 Navidrome 立即扫描媒体目录。
 func (n *Navidrome) TriggerScan(ctx context.Context) error {
 	c, err := n.client()
