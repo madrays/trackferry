@@ -498,3 +498,44 @@ func TestResumeSkipsASongThatCannotBeHad(t *testing.T) {
 		t.Fatal(err, *asked)
 	}
 }
+
+// "闭嘴" may be answered without the song being stopped: we stop it, but never what is not ours.
+func TestEnoughStopsTheSpeaker(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		native bool
+		stop   bool
+		halted bool
+	}{{"asked to be quiet", false, true, true}, {"plain stop stays with Xiao AI", false, false, false}, {"not ours", true, true, false}} {
+		e, sp, _ := setup(t)
+		r := req(sp)
+		r.Follows = true
+		sp.playing = ""
+		got := make(chan End, 1)
+		r.Ended = func(h End) { got <- h }
+		from := 0
+		time.AfterFunc(400*time.Millisecond, func() {
+			sp.mu.Lock()
+			from = len(sp.calls)
+			if c.native {
+				sp.playing = "native"
+			}
+			sp.mu.Unlock()
+			e.Hear("d1", Heard{Control: "stop", Stop: c.stop})
+		})
+		e.Start(context.Background(), r)
+		select {
+		case h := <-got:
+			if h != EndOther {
+				t.Errorf("%s: %v", c.name, h)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: never ended", c.name)
+		}
+		sp.mu.Lock()
+		if slices.Contains(sp.calls[from:], "stop") != c.halted {
+			t.Errorf("%s: %v", c.name, sp.calls[from:])
+		}
+		sp.mu.Unlock()
+	}
+}

@@ -12,7 +12,7 @@ type Reading struct {
 
 // Explain parses an utterance and says why it came out that way.
 func Explain(query string) Reading {
-	r := Reading{Intent: Parse(query)}
+	r := Reading{Intent: Spoken(query)}
 	q := normalize(query)
 	body, ok := "", false
 	for _, v := range verbs {
@@ -113,6 +113,7 @@ func TheGuide() Guide {
 	for _, p := range []string{"暂停", "暂停播放", "继续", "继续播放", "下一首", "换一首", "切歌", "上一首", "停止", "停止播放", "别放了"} {
 		g.Controls[controls[p]] = append(g.Controls[controls[p]], p)
 	}
+	g.Controls["stop"] = append(g.Controls["stop"], "关机", "闭嘴", "不听了")
 	return g
 }
 

@@ -308,7 +308,7 @@ func (e *Engine) Release(deviceID string) {
 // Heard is something said to a speaker while our song plays.
 type Heard struct {
 	Control string // pause | resume | next | previous | stop
-	Stop    bool   // asks for silence in other words
+	Stop    bool   // asks for silence in other words; with Control "stop", ends the song and we stop it ourselves
 	Audio   bool   // Xiao AI plays something in reply
 	Answer  int    // characters she says
 	Quiet   bool   // not worth a step of its own

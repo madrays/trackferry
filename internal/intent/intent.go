@@ -46,6 +46,26 @@ var controls = map[string]string{
 	"停止": "stop", "停止播放": "stop", "别放了": "stop", "关闭音乐": "stop", "停止音乐": "stop",
 }
 
+// enough 是「不想再听」的整句说法，和「停止」一样结束播放和连播。小爱听到这些话不一定会停歌，
+// 所以要由我们停。「停一下」不在里面，仍按暂停处理。
+var enough = map[string]bool{
+	"停": true, "停下": true, "停下来": true, "停了": true, "关机": true, "闭嘴": true, "安静": true, "安静点": true, "安静一点": true,
+	"别唱": true, "别唱了": true, "别放": true, "别播": true, "别播了": true, "不要放了": true, "不要唱了": true, "不要播了": true,
+	"不听了": true, "不想听": true, "不想听了": true, "关掉音乐": true, "关音乐": true, "把音乐关了": true, "把音乐关掉": true, "关掉歌": true,
+	"晚安": true, "退出": true,
+}
+
+// Enough reports a request to stop in words Xiao AI may answer without stopping the song.
+func Enough(query string) bool { return enough[normalize(query)] }
+
+// Spoken 解析对音箱说的话，比 Parse 多认「不想再听」的说法。打字点歌用 Parse：「安静」「晚安」也是歌名。
+func Spoken(query string) Intent {
+	if Enough(query) {
+		return Intent{Kind: KindControl, Control: "stop"}
+	}
+	return Parse(query)
+}
+
 // alarmDismissPhrases 仅在闹钟响铃窗口期内用于兜底识别“关闭闹钟”类习惯口令。
 var alarmDismissPhrases = []string{
 	"关闭闹钟", "关掉闹钟", "关闹钟", "取消闹钟", "停止闹钟", "停掉闹钟", "把闹钟关了", "闹钟关了", "别响了", "不要响了", "知道了", "起床了", "我起来了",

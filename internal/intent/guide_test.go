@@ -62,3 +62,25 @@ func TestCustomNonMusicWords(t *testing.T) {
 		t.Fatalf("guide missing custom_not_music: %+v", g.CustomNotMusic)
 	}
 }
+
+func TestEnoughStopsOnlyWhenSpoken(t *testing.T) {
+	for _, q := range []string{"关机", "小爱同学，闭嘴", "闭嘴吧", "安静", "别唱了", "不听了", "晚安", "停"} {
+		if in := Spoken(q); in.Kind != KindControl || in.Control != "stop" {
+			t.Errorf("%s: %+v", q, in)
+		}
+	}
+	for _, q := range []string{"停一下", "停车场在哪", "关机按钮在哪", "电脑怎么关机", "晚安是什么意思", "不要停"} {
+		if in := Spoken(q); in.Kind != KindNone {
+			t.Errorf("%s: %+v", q, in)
+		}
+	}
+	if in := Spoken("暂停"); in.Control != "pause" {
+		t.Errorf("%+v", in)
+	}
+	if in := Spoken("播放安静"); in.Kind != KindSong || in.Title != "安静" {
+		t.Errorf("%+v", in)
+	}
+	if in := Parse("安静"); in.Kind != KindNone { // typed, it is a song's name
+		t.Errorf("%+v", in)
+	}
+}

@@ -840,7 +840,7 @@ func serve() error {
 	alarmSvc := setupAlarms(ctx, cfg.DataDir, cfg.HolidayURL, st, xm, engine, dispatcher, router, lib, shelf, streams, hub, log)
 	obs.Follows = dispatcher.Follows
 	obs.OnCommand(func(ctx context.Context, c store.Command, hardware, mode string) {
-		if in := intent.Parse(c.Query); in.Kind == intent.KindControl && in.Control == "stop" {
+		if in := intent.Spoken(c.Query); in.Kind == intent.KindControl && in.Control == "stop" {
 			alarmSvc.DismissByVoice(c.DeviceID)
 		}
 		dispatcher.OnCommand(ctx, c, hardware, mode)
