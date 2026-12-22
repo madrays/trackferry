@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -385,6 +386,7 @@ fun TrackFerryRoot(
     TrackFerryTheme(preset = themePreset) {
         val palette = LocalPalette.current
         val view = LocalView.current
+        EndTypingWithKeyboard(activeTab, sheetStack.isNotEmpty())
         var backAt by remember(activeTab, currentSheetRoute, isForeground) { mutableStateOf<Long?>(null) }
 
         // 实时同步系统状态栏与导航栏图标颜色（浅色主题立刻变深色图标，深色主题恢复浅色图标）
@@ -483,6 +485,9 @@ fun TrackFerryRoot(
                         modifier = Modifier
                             .fillMaxSize()
                             .safeHorizontalBarsPadding()
+                            // 页面让出键盘的高度，正在输入的那一行会自己滚到键盘上方
+                            .imePadding()
+                            .hideKeyboardOnDrag()
                             .nestedScroll(dockScrollConnection),
                     ) {
                         if (mountedTabs[RootTab.Home] == true) {

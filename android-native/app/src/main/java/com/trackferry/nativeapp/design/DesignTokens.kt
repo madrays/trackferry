@@ -304,6 +304,13 @@ object DesignTokens {
         val folderSideWidthDp = 288.dp
         val folderResumeHeightDp = 32.dp
         val folderChildArtDp = 46.dp
+        val flowStageDp = 456.dp
+        val flowSpeakerDp = 54.dp
+        val flowFishDp = 58.dp
+        val flowPortDp = 26.dp
+        val flowRailDp = 22.dp
+        val flowNameDropDp = 36.dp
+        val flowAsideDp = 58.dp
     }
 
     object Glass {

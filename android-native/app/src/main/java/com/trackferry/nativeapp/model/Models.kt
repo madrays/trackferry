@@ -297,6 +297,9 @@ data class CommentItem(
     val timestampMs: Long = 0L,
 )
 
+/** 只知道歌名、放的时候才按歌名去找的在线歌（键是 name:歌名）。 */
+val Track.byName: Boolean get() = id.removePrefix("online:").startsWith("name:")
+
 @Immutable
 data class ChartItem(
     val rank: Int,

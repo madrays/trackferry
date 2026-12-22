@@ -831,6 +831,9 @@ fun FolderBrowseScreen(
                                     }
                                 }
 
+                                if (folder.totalTracks > 0) item(key = "folder_batch") {
+                                    BatchTracks(d.tracks, folderId = folder.id, count = folder.totalTracks)
+                                }
                                 val resume = d.resume
                                 if (d.listening.remember && resume != null && folder.totalTracks > 0) {
                                     item(key = "resume_${folder.id}") {
@@ -1190,6 +1193,7 @@ fun FolderBrowseScreen(
 
                                 // 本层歌曲列表
                                 if (d.tracks.isNotEmpty()) {
+                                    item(key = "tracks_batch") { BatchTracks(filteredTracks) }
                                     item(key = "tracks_head") {
                                         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
                                             Row(

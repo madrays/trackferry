@@ -2222,6 +2222,7 @@ class ClientApiService(
             return "$format · ${bits}bit/$khz"
         }
 
+        /** 来源键的统一写法。只有真是曲库的才写 library：认不出的保留原样，不能说成曲库。 */
         fun normalizeSourceKey(raw: String): String {
             val clean = raw.trim().lowercase()
             if (clean.startsWith("subsonic-")) return clean
@@ -2235,10 +2236,11 @@ class ClientApiService(
                 "navidrome" -> "navidrome"
                 "jellyfin" -> "jellyfin"
                 "emby" -> "emby"
-                "folder" -> "folder"
+                "folder", "files" -> "folder"
                 "xiaomi", "xiaoai" -> "xiaomi"
-                "qishui", "bili", "ytm", "apple", "deezer", "qianqian", "xiami" -> clean
-                else -> "library"
+                "", "library", "曲库" -> "library"
+                "name" -> "online" // 只知道歌名的键（name:歌名），放的时候才知道是哪家
+                else -> clean
             }
         }
 

@@ -2030,8 +2030,7 @@ internal fun HistorySheetContent(
                     ?: onlineRaw.takeIf { it.isNotBlank() }?.let { "online:${it.removePrefix("online:")}" }
                     ?: ""
                 val cov = song?.optString("cover").orEmpty()
-                val srcKey = song?.optString("source").orEmpty()
-                    .ifBlank { if (onlineRaw.contains(':')) onlineRaw.substringBefore(':') else "library" }
+                val srcKey = SourceCatalog.sourceKeyOf(onlineRaw, song?.optString("source"))
                 val origin = song?.optString("origin").orEmpty()
                 val sourceLabel = SourceCatalog.sourceDisplayName(srcKey, origin, sourceCatalog).ifBlank { "曲库" }
                 val outcomeRaw = r.optString("outcome")
@@ -4279,6 +4278,7 @@ private data class RemoteAddPlaylistItem(
 @Composable
 internal fun AddToPlaylistSheetContent(
     playlists: List<Playlist>,
+    batchTracks: List<Track>? = null,
     track: Track? = null,
     onPickPlaylist: (String) -> Unit,
     onOpenCreatePlaylist: (() -> Unit)? = null,
@@ -4387,6 +4387,21 @@ internal fun AddToPlaylistSheetContent(
         busy = true
         errorMsg = null
         scope.launch {
+            if (batchTracks != null) {
+                // 一批可能要写一两分钟：中途收起弹层也写完，结果用提示告诉用户
+                val shown = coroutineContext[kotlinx.coroutines.Job]
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    val result = app.networkRepository.addTracksToPlaylists(ids, batchTracks)
+                    val said = result.fold({ "「$name」$it" }, { it.message ?: "未能加入歌单" })
+                    when {
+                        shown?.isActive != true -> android.widget.Toast.makeText(app, said, android.widget.Toast.LENGTH_LONG).show()
+                        result.isSuccess -> onCompleted?.invoke(said)
+                        else -> errorMsg = said
+                    }
+                    busy = false
+                }
+                return@launch
+            }
             val songObj = JSONObject().apply {
                 val tid = track.id.toLongOrNull()
                 if (tid != null && tid > 0L) {
@@ -4513,6 +4528,7 @@ internal fun AddToPlaylistSheetContent(
         if (!errorMsg.isNullOrBlank()) {
             Text(text = errorMsg.orEmpty(), color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
         }
+        if (busy && batchTracks != null) Text("正在加入 ${batchTracks.size} 首…", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
         if (isOnlineTrack) {
             Text(
                 text = if (canRemoteAcquire) "选曲库服务器的歌单时，先自动转存再加入。" else "在线歌曲可加入 TrackFerry 本地歌单。",
@@ -4665,7 +4681,7 @@ internal fun AddToPlaylistSheetContent(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = "建好就把这首放进去",
+                                text = if (batchTracks == null) "建好就把这首放进去" else "建好就把这 ${batchTracks.size} 首放进去",
                                 color = palette.ink2,
                                 fontSize = DesignTokens.TypeSize.micro,
                             )

@@ -983,7 +983,7 @@ internal fun NeteasePlaylistDetailScreen(
                                     streamUrl = if (baseUrl.isNotBlank()) app.apiService.streamUrl(baseUrl, "online:$cleanKey", qualityKey,
                                         onlineObj?.optString("title").orEmpty().ifBlank { title }, onlineObj?.optString("artist").orEmpty().ifBlank { artist }) else null,
                                     sourcePlatform = srcLabel ?: "在线",
-                                    sourceKey = srcKey.ifBlank { ClientApiService.normalizeSourceKey(srcRaw) },
+                                    sourceKey = if (byName) "online" else srcKey.ifBlank { ClientApiService.normalizeSourceKey(cleanKey.substringBefore(':')) },
                                     origin = originRaw,
                                 )
                             }
@@ -1132,6 +1132,9 @@ internal fun NeteasePlaylistDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (online != null && !onlyLibrary) {
+                            AcquireAll(effectiveEntries.filter { it.state == "online" && it.why.isNullOrBlank() }.mapNotNull { it.track })
+                        }
                         val playCount = if (onlyLibrary) effectiveSummary.library else (effectiveSummary.library + effectiveSummary.online)
                         if (playCount > 0 && playableTracks.isNotEmpty()) {
                             PwaButton(
@@ -2864,6 +2867,7 @@ internal fun AlbumDetailScreen(
                 },
             )
         }
+        item(key = "album_batch") { BatchTracks(orderedTracks) }
         keyedItemsIndexed(
             items = orderedTracks,
             key = { _, t -> "alb_${album.id}_${t.id}" },
@@ -3084,6 +3088,7 @@ internal fun ArtistDetailScreen(
                 )
             }
         } else {
+            item(key = "artist_batch") { BatchTracks(filteredTracks) }
             keyedItemsIndexed(
                 items = filteredTracks,
                 key = { _, t -> "art_${artist.id}_${t.id}" },

@@ -193,7 +193,7 @@ fun SourceBadgeIcon(
     }
 
     when (normSource) {
-        "folder", "音乐文件夹", "apple", "xiami" -> {
+        "folder", "音乐文件夹", "apple", "xiami", "link", "online" -> {
             BuiltInTileIcon(
                 kind = when (normSource) {
                     "音乐文件夹" -> "folder"
@@ -297,6 +297,21 @@ private fun BuiltInTileIcon(
                         end = Offset(16.8f * s, 5.8f * s),
                         strokeWidth = 2.2f * s,
                     )
+                }
+                "link" -> for (side in listOf(-1f, 1f)) {
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset((if (side < 0f) 4.5f else 11f) * s, 9.2f * s),
+                        size = Size(8.5f * s, 5.6f * s),
+                        cornerRadius = CornerRadius(2.8f * s),
+                        style = Stroke(1.7f * s),
+                    )
+                }
+                "online" -> {
+                    drawCircle(color = Color.White, radius = 3.2f * s, center = Offset(8f * s, 13.6f * s))
+                    drawCircle(color = Color.White, radius = 4.4f * s, center = Offset(12.4f * s, 11.4f * s))
+                    drawCircle(color = Color.White, radius = 2.8f * s, center = Offset(16.4f * s, 14f * s))
+                    drawRect(color = Color.White, topLeft = Offset(8f * s, 13f * s), size = Size(8.4f * s, 3.8f * s))
                 }
                 else -> Unit
             }

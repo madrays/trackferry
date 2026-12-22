@@ -355,6 +355,7 @@ private data class NativeLyricCandidate(
     val id: String,
     val origin: String,
     val source: String,
+    val originPlatform: String,
     val sourceLabel: String,
     val title: String,
     val artist: String,
@@ -424,6 +425,7 @@ internal fun LyricsPickerDialog(
                                         id = o.optString("id"),
                                         origin = o.optString("origin"),
                                         source = o.optString("source"),
+                                        originPlatform = o.optString("origin_platform"),
                                         sourceLabel = o.optString("source_label"),
                                         title = o.optString("title"),
                                         artist = o.optString("artist"),
@@ -609,13 +611,23 @@ internal fun LyricsPickerDialog(
                                     "${c.lineCount} 行",
                                     c.album.takeIf { it.isNotBlank() },
                                 ).joinToString(" · ")
-                                Text(
-                                    text = subLine,
-                                    color = palette.ink2,
-                                    fontSize = DesignTokens.TypeSize.micro,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SourceBadgeIcon(
+                                        source = if (c.source == "local") "library" else c.source,
+                                        origin = c.originPlatform.ifBlank { null },
+                                        size = DesignTokens.Layout.dockBottomMarginDp,
+                                    )
+                                    Text(
+                                        text = subLine,
+                                        color = palette.ink2,
+                                        fontSize = DesignTokens.TypeSize.micro,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 if (c.preview.isNotBlank() && !isExp) {
                                     Text(
                                         text = if (savingId == c.id) "正在应用这份歌词…" else c.preview,

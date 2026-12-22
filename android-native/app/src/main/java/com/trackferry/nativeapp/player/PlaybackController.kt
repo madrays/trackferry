@@ -375,9 +375,7 @@ class PlaybackController(
                 kotlinx.coroutines.withContext(Dispatchers.IO) { netRepo.getTrack(flow.trackId.toString()) }
             } else null
             val resolvedTrack = libMatch ?: run {
-                val srcKey = flow.source.ifBlank {
-                    if (flow.onlineKey.contains(':')) flow.onlineKey.substringBefore(':') else "library"
-                }
+                val srcKey = com.trackferry.nativeapp.core.SourceCatalog.sourceKeyOf(flow.onlineKey, flow.source)
                 val coverUrl = netRepo.resolveCoverUrlForLive(flow.cover)
                 val draftTrack = Track(
                     id = remoteId.ifBlank { "remote-${flow.id}" },

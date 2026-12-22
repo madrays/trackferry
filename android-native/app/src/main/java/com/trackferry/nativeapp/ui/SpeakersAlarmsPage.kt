@@ -556,9 +556,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
         if (yearsArr != null && yearsArr.length() > 0) {
             calYearsLabel = (0 until yearsArr.length()).map { yearsArr.optInt(it) }.filter { it > 0 }.joinToString(" / ")
         }
-        root.optJSONObject("calendar")?.optString("checked_at")?.takeIf { it.length >= 16 }?.let {
-            calCheckedLabel = it.substring(5, 16).replace('-', '/').replace('T', ' ')
-        }
+        root.optJSONObject("calendar")?.optString("checked_at")?.let(::calendarCheckedLabel)?.takeIf { it.isNotEmpty() }?.let { calCheckedLabel = it }
     }
 
     fun alarmPayload(record: MusicAlarmRecord): JSONObject = JSONObject()
@@ -941,10 +939,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                                                     if (yearsArr != null && yearsArr.length() > 0) {
                                                         calYearsLabel = (0 until yearsArr.length()).map { yearsArr.optInt(it) }.filter { it > 0 }.joinToString(" / ")
                                                     }
-                                                    val checked = obj.optString("checked_at")
-                                                    calCheckedLabel = if (checked.length >= 16) {
-                                                        checked.substring(5, 16).replace('-', '/').replace('T', ' ')
-                                                    } else "刚刚"
+                                                    calCheckedLabel = calendarCheckedLabel(obj.optString("checked_at")).ifEmpty { "刚刚" }
                                                     val errText = obj.optString("error")
                                                     calToast = if (errText.isNotBlank()) "日历刷新失败：$errText" else "法定调休日历已更新"
                                                 }
@@ -1211,6 +1206,38 @@ private fun SpeakerSquareBtn(
     }
 }
 
+/** 闹钟能选的歌单：编号和「名字（几首）」。 */
+internal fun alarmPlaylistChoices(root: JSONObject): List<Pair<String, String>> {
+    val arr = root.optJSONArray("playlists") ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+        val p = arr.optJSONObject(i) ?: return@mapNotNull null
+        val id = p.optString("guid")
+        val name = p.optString("name")
+        if (id.isBlank() || name.isBlank()) null else id to "$name（${p.optInt("trackCount")} 首）"
+    }
+}
+
+/** 闹钟能选的榜单：「平台:榜单」和「平台名 · 榜单名」。 */
+internal fun alarmChartChoices(root: JSONObject): List<Pair<String, String>> {
+    val plats = root.optJSONArray("platforms") ?: return emptyList()
+    return (0 until plats.length()).flatMap { i ->
+        val p = plats.optJSONObject(i) ?: return@flatMap emptyList()
+        val key = p.optString("key")
+        val charts = p.optJSONArray("charts") ?: return@flatMap emptyList()
+        (0 until charts.length()).mapNotNull { j ->
+            val c = charts.optJSONObject(j) ?: return@mapNotNull null
+            val chart = c.optString("key")
+            if (key.isBlank() || chart.isBlank()) null
+            else "$key:$chart" to "${p.optString("name").ifBlank { key }} · ${c.optString("title").ifBlank { chart }}"
+        }
+    }
+}
+
+/** 服务器记的是 UTC 时间，换成手机所在时区再写成「03/15 09:20」。读不懂时返回空。 */
+internal fun calendarCheckedLabel(raw: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String = runCatching {
+    java.time.OffsetDateTime.parse(raw).atZoneSameInstant(zone).format(java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm"))
+}.getOrDefault("")
+
 @Composable
 private fun SpeakerDeviceRow(
     speaker: SpeakerDeviceState,
@@ -1231,8 +1258,14 @@ private fun SpeakerDeviceRow(
     val statusText = when {
         speaker.mode == "off" -> null
         !speaker.playingSong.isNullOrBlank() -> "在放 ${speaker.playingSong}"
-        speaker.watchState == "listening" -> "正在听"
-        else -> "正在连接"
+        // 和网页 Speaker.tsx 的 watchText 一样，每种状态都说清楚
+        else -> when (speaker.watchState) {
+            "listening" -> "正在听"
+            "error" -> "读取失败"
+            "paused" -> "已暂停"
+            "unsupported" -> "这个型号暂不支持"
+            else -> "正在连接"
+        }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1590,35 +1623,12 @@ private fun AlarmEditorDialog(
     LaunchedEffect(app) {
         if (!AdminApiHelper.isLive(app)) return@LaunchedEffect
         AdminApiHelper.requestJson(app, "GET", "/api/library/playlists?source=all").onSuccess { root ->
-            val arr = root.optJSONArray("playlists") ?: return@onSuccess
             remotePlaylists.clear()
-            for (i in 0 until arr.length()) {
-                val p = arr.optJSONObject(i) ?: continue
-                val id = p.optString("id").ifBlank { p.optString("guid") }
-                val name = p.optString("name")
-                val cnt = p.optInt("tracks", p.optInt("count", 0))
-                if (id.isNotBlank() && name.isNotBlank()) {
-                    remotePlaylists.add(id to "$name（$cnt 首）")
-                }
-            }
+            remotePlaylists.addAll(alarmPlaylistChoices(root))
         }
         AdminApiHelper.requestJson(app, "GET", "/api/charts").onSuccess { root ->
-            val plats = root.optJSONArray("platforms") ?: return@onSuccess
             remoteCharts.clear()
-            for (i in 0 until plats.length()) {
-                val p = plats.optJSONObject(i) ?: continue
-                val pk = p.optString("platform").ifBlank { p.optString("key") }
-                val pLabel = p.optString("label").ifBlank { pk }
-                val charts = p.optJSONArray("charts") ?: continue
-                for (j in 0 until charts.length()) {
-                    val c = charts.optJSONObject(j) ?: continue
-                    val ck = c.optString("key")
-                    val cName = c.optString("name").ifBlank { ck }
-                    if (pk.isNotBlank() && ck.isNotBlank()) {
-                        remoteCharts.add("$pk:$ck" to "$pLabel · $cName")
-                    }
-                }
-            }
+            remoteCharts.addAll(alarmChartChoices(root))
         }
     }
     var formError by remember { mutableStateOf<String?>(null) }

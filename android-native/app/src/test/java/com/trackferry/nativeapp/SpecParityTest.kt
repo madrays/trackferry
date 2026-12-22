@@ -87,6 +87,22 @@ class SpecParityTest {
     )
 
     @Test
+    fun libraryBatchBarSelectsPageAndReachesLimit() {
+        val count = androidx.compose.runtime.mutableIntStateOf(0)
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.BatchBar(count.intValue, 2001, true,
+                    onAll = { count.intValue = 2000 }, onCancel = { count.intValue = 0 }, onAdd = {})
+            }
+        }
+        rule.onNodeWithTag("library.batch").assertIsDisplayed()
+        rule.onNodeWithText("全选本页").performClick()
+        rule.onNodeWithText("已选 2000 首（已到上限）").assertIsDisplayed()
+        rule.onNodeWithText("取消").performClick()
+        rule.onNodeWithText("已选 0 首").assertIsDisplayed()
+    }
+
+    @Test
     fun familyPanelUsesSharedSpacingAndRadius() {
         rule.setContent {
             TrackFerryTheme(preset = ThemePreset.Night) {

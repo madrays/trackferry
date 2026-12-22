@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,9 +151,11 @@ import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.stage.CoverArtwork
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -1759,7 +1762,7 @@ fun SaySubPage(onBack: () -> Unit) {
             val remoteItems = listOf(
                 Triple(TfIcon.Pause, "pause", listOf("暂停", "暂停播放", "先停一下")),
                 Triple(TfIcon.Play, "resume", listOf("继续", "继续播放", "接着放")),
-                Triple(TfIcon.Close, "stop", listOf("停止", "停止播放", "别放了")),
+                Triple(TfIcon.Close, "stop", listOf("停止", "停止播放", "别放了", "关机", "闭嘴", "不听了")),
                 Triple(TfIcon.Prev, "previous", listOf("上一首", "换上一首")),
                 Triple(TfIcon.Next, "next", listOf("下一首", "切歌", "换一首")),
             )
@@ -2050,7 +2053,7 @@ private fun evaluateSayVerdict(input: String): Pair<Boolean, String> {
         }
         q == "暂停" || q == "暂停播放" -> false to "播放控制：暂停，小爱自己做"
         q == "继续" || q == "继续播放" -> false to "播放控制：继续，小爱自己做"
-        q == "停止" || q == "停止播放" -> false to "播放控制：停止，小爱自己做"
+        q in listOf("停止", "停止播放", "别放了", "关机", "闭嘴", "安静", "别唱了", "不听了", "晚安") -> false to "播放控制：停止，小爱自己做"
         q == "下一首" || q == "上一首" -> false to "播放控制：$q，小爱自己做"
         q.contains("取消收藏") || q.contains("移出收藏") -> true to "放歌时说：移出收藏"
         q.contains("收藏这首") || q.contains("加收藏") -> true to "放歌时说：加入收藏"
@@ -2085,81 +2088,6 @@ private fun evaluateSayVerdict(input: String): Pair<Boolean, String> {
 // ═════════════════════════════════════════════════════════════════════════════
 // 4. 流转子页 (FlowSubPage —— 1:1 复刻 FlowPage.tsx + River.tsx + step_30_shot_1)
 // ═════════════════════════════════════════════════════════════════════════════
-
-private data class FlowLayerProbe(
-    val sourceKey: String,
-    val name: String,
-    val stateLabel: String, // "命中" | "未找到" | "跳过"
-    val ms: Int,
-    val isHit: Boolean,
-)
-
-private data class FlowTakeoverStep(
-    val atSec: String,
-    val label: String,
-    val ok: Boolean = true,
-)
-
-private data class FlowRecord(
-    val id: String,
-    val said: String,
-    val deviceId: String,
-    val device: String,
-    val timeLabel: String,
-    val songTitle: String,
-    val artist: String,
-    val artwork: ArtworkPalette,
-    val coverUrl: String? = null,
-    val hitSourceKey: String, // "library" | "subsonic-*" | "kuwo" | "kugou" | "migu" | "netease" | "xiaomi"
-    val hitSourceName: String,
-    val hitOrigin: String = "",
-    val kind: String = "command", // "command" | "push" | "try" | "test"
-    val listName: String = "",
-    val seenMs: Long = 0L,
-    val heardMs: Int,
-    val lookupMs: Int,
-    val takeoverMs: Int,
-    val soundMs: Int,
-    val basis: String,
-    val xiaoaiAnswer: String,
-    val probes: List<FlowLayerProbe>,
-    val steps: List<FlowTakeoverStep>,
-    val isTry: Boolean = false,
-) {
-    val totalMs: Int get() = (heardMs + lookupMs + takeoverMs + soundMs).coerceAtLeast(1)
-    val isNative: Boolean get() = hitSourceKey == "xiaomi"
-}
-
-/** 1:1 复刻 Web `River.tsx:43-76` `buildLanes`：根据启用音源与本次流经节点动态生成河道（支持 Subsonic 服务器）。 */
-private fun buildFlowLanes(activeOnline: List<String>, record: FlowRecord?): List<Pair<String, String>> {
-    val builtins = listOf("kuwo", "kugou", "migu", "netease")
-    val activeSet = activeOnline.toSet()
-    val visitedSet = buildSet {
-        record?.probes?.forEach { add(it.sourceKey) }
-        if (record != null && !record.isNative && record.hitSourceKey.isNotBlank()) add(record.hitSourceKey)
-    }
-    val servers = mutableListOf<String>()
-    fun pushServer(name: String) {
-        if (SourceCatalog.isServer(name) && name !in servers) servers.add(name)
-    }
-    activeOnline.forEach { pushServer(it) }
-    record?.probes?.forEach { pushServer(it.sourceKey) }
-    if (record != null && !record.isNative) pushServer(record.hitSourceKey)
-
-    val hasHub = servers.isNotEmpty()
-    val keptBuiltins = builtins.filter { b ->
-        if (!hasHub) activeOnline.isEmpty() || b in activeSet || b in visitedSet
-        else b in activeSet || b in visitedSet
-    }.ifEmpty { if (!hasHub) builtins else emptyList() }
-
-    val keys = buildList {
-        add("library")
-        addAll(servers)
-        addAll(keptBuiltins)
-        add("xiaomi")
-    }
-    return keys.map { k -> k to SourceCatalog.stopLabel(k) }
-}
 
 private data class FlowSpeakerEar(
     val id: String,
@@ -2335,7 +2263,11 @@ fun FlowSubPage(onBack: () -> Unit) {
 
     var activeOnlineSources by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedEarId by remember { mutableStateOf("") } // "" = 全部
-    var selectedRecordId by remember { mutableStateOf<String?>(records.firstOrNull()?.id) }
+    // 空的表示跟着最新的走
+    var selectedRecordId by remember { mutableStateOf<String?>(null) }
+    val liveRecords = remember { mutableStateMapOf<String, FlowRecord>() }
+    var clockSkewMs by remember { mutableStateOf(0L) }
+    val serverNow = { System.currentTimeMillis() + clockSkewMs }
     var tryText by remember { mutableStateOf("") }
 
     LaunchedEffect(app, flowIsLive) {
@@ -2350,14 +2282,7 @@ fun FlowSubPage(onBack: () -> Unit) {
             }
             return fallback.let { if (it.length >= 16) it.substring(11, 16) else it }.ifBlank { "--:--" }
         }
-        fun stepNameZh(step: String): String = when (step) {
-            "hush", "quiet", "stop", "pause" -> "压住小爱"
-            "play", "push", "url", "send" -> "推送音频"
-            "verify", "playing", "landed", "confirm" -> "确认出声"
-            "abort", "cancel" -> "已取消"
-            "error", "fail" -> "失败"
-            else -> step
-        }
+        val cover = { id: String -> if (baseUrl.isBlank()) null else app.apiService.coverUrl(baseUrl, id).ifBlank { null } }
 
         // 1) 先学习启用的在线音源与 Subsonic 名称/角标（对齐 FlowPage.tsx:109-114）
         AdminApiHelper.requestJson(app, "GET", "/api/sources").onSuccess { srcRoot ->
@@ -2371,257 +2296,113 @@ fun FlowSubPage(onBack: () -> Unit) {
             }
         }
 
-        // 2) 拉取接管运行记录（补全主动推送/连播记录与真实接管步骤耗时，对齐 FlowPage.tsx:108, 135-137）
-        val runsByCmdId = mutableMapOf<Long, JSONObject>()
-        val pushRecords = mutableListOf<FlowRecord>()
-        AdminApiHelper.requestJson(app, "GET", "/api/takeover/runs?limit=120").onSuccess { runsRoot ->
-            val rArr = runsRoot.optJSONArray("runs") ?: return@onSuccess
-            for (i in 0 until rArr.length()) {
-                val r = rArr.optJSONObject(i) ?: continue
-                val rKind = r.optString("kind")
-                val cmdId = r.optLong("command_id", 0L)
-                if (rKind == "command" && cmdId > 0L) {
-                    runsByCmdId[cmdId] = r
-                } else if (rKind == "push") {
-                    val rid = r.optLong("id", i.toLong())
-                    val startedMs = r.optLong("started_ms", 0L)
-                    val title = r.optString("title").ifBlank { r.optString("query").ifBlank { "推送音频" } }
-                    val artist = r.optString("artist")
-                    val devId = r.optString("device_id")
-                    val devName = r.optString("device_name").ifBlank { devId.ifBlank { "音箱" } }
-                    val src = r.optString("source").ifBlank { "library" }
-                    val origin = r.optString("origin")
-                    val listName = r.optString("list")
-                    val cov = r.optString("cover")
-                    val coverUrl = if (cov.isNotBlank() && baseUrl.isNotBlank()) app.apiService.coverUrl(baseUrl, cov) else null
-                    val stepsArr = r.optJSONArray("steps")
-                    var landedMs = 0
-                    val steps = buildList {
-                        if (stepsArr != null) {
-                            for (j in 0 until stepsArr.length()) {
-                                val st = stepsArr.optJSONObject(j) ?: continue
-                                val atMs = st.optInt("at_ms", 0)
-                                val stCode = st.optString("step")
-                                if (stCode in setOf("playing", "verify", "landed", "confirm") && landedMs == 0) landedMs = atMs
-                                add(
-                                    FlowTakeoverStep(
-                                        atSec = String.format(java.util.Locale.US, "%.1fs", atMs / 1000f),
-                                        label = st.optString("detail").ifBlank { stepNameZh(stCode) },
-                                        ok = st.optBoolean("ok", stCode != "error" && stCode != "fail"),
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    val totalDur = r.optInt("ms", landedMs).coerceAtLeast(300)
-                    pushRecords.add(
-                        FlowRecord(
-                            id = "r$rid",
-                            said = if (listName.isNotBlank()) "连播 $listName · $title" else title,
-                            deviceId = devId,
-                            device = devName,
-                            timeLabel = formatClock(startedMs),
-                            songTitle = title,
-                            artist = artist,
-                            artwork = ClientApiService.paletteForSeed("push-$rid-$title"),
-                            coverUrl = coverUrl,
-                            hitSourceKey = src,
-                            hitSourceName = SourceCatalog.sourceDisplayName(src, origin),
-                            hitOrigin = SourceCatalog.resolveOrigin(origin).orEmpty(),
-                            kind = "push",
-                            listName = listName,
-                            seenMs = startedMs,
-                            heardMs = 0,
-                            lookupMs = 0,
-                            takeoverMs = (landedMs.takeIf { it > 0 } ?: (totalDur / 2)),
-                            soundMs = (totalDur - (landedMs.takeIf { it > 0 } ?: (totalDur / 2))).coerceAtLeast(180),
-                            basis = if (listName.isNotBlank()) "主动推送歌单「$listName」到 $devName" else "主动推送《$title》到 $devName",
-                            xiaoaiAnswer = "",
-                            probes = emptyList(),
-                            steps = steps,
-                        ),
-                    )
+        // 2) 历史：语音口令配上它的接管记录，加上手动点播
+        suspend fun loadHistory() {
+            val runs = mutableListOf<JSONObject>()
+            AdminApiHelper.requestJson(app, "GET", "/api/takeover/runs?limit=120").onSuccess { root ->
+                val arr = root.optJSONArray("runs") ?: return@onSuccess
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(runs::add)
+            }
+            AdminApiHelper.requestJson(app, "GET", "/api/commands?limit=50").onSuccess { root ->
+                val byCommand = runs.filter { it.optString("kind") == "command" }.associateBy { it.optLong("command_id", 0L) }
+                val arr = root.optJSONArray("commands") ?: JSONArray()
+                val said = (0 until arr.length()).mapNotNull { i ->
+                    arr.optJSONObject(i)?.let { flowOfCommand(it, byCommand[it.optLong("id", -1L)], cover, ::formatClock) }
+                }
+                val sent = runs.filter { it.optString("kind") == "push" }.map { flowOfPush(it, cover, ::formatClock) }
+                val tried = records.filter { it.isTry }
+                records.clear()
+                records.addAll(tried + said + sent)
+            }
+        }
+        loadHistory()
+
+        // 3) 实时：正在走的这一条，走到哪就亮到哪
+        var newest = 0L
+        fun take(f: JSONObject, first: Boolean) {
+            if (f.optString("kind") == "try") return // 试一句由下面的输入框自己记
+            val r = flowOfLive(f, serverNow(), cover, ::formatClock)
+            // 点播刚开始时还没有接管编号，有了之后换成同一条
+            if (r.id != "f${f.optLong("id")}") liveRecords.remove("f${f.optLong("id")}")
+            liveRecords[r.id] = r
+            val id = f.optLong("id")
+            if (id > newest) {
+                newest = id
+                if (!first) selectedRecordId = null
+            }
+        }
+        AdminApiHelper.streamSse(app, "/api/live") { event, data ->
+            if (event != "hello" && event != "flow") return@streamSse
+            val body = runCatching { JSONObject(data) }.getOrNull() ?: return@streamSse
+            withContext(Dispatchers.Main) {
+                if (event == "hello") {
+                    clockSkewMs = body.optLong("now_ms", System.currentTimeMillis()) - System.currentTimeMillis()
+                    // 断线期间放完的，改从历史里看
+                    if (liveRecords.isNotEmpty()) loadHistory()
+                    liveRecords.clear()
+                    val flows = body.optJSONArray("flows") ?: JSONArray()
+                    for (i in 0 until flows.length()) flows.optJSONObject(i)?.let { take(it, first = newest == 0L) }
+                } else {
+                    take(body, first = false)
                 }
             }
         }
+    }
 
-        // 3) 拉取语音口令记录并关联真实接管步骤、封面与上游来源
-        AdminApiHelper.requestJson(app, "GET", "/api/commands?limit=50").onSuccess { root ->
-            val arr = root.optJSONArray("commands") ?: return@onSuccess
-            val remote = buildList {
-                for (i in 0 until arr.length()) {
-                    val c = arr.optJSONObject(i) ?: continue
-                    val cmdId = c.optLong("id", i.toLong())
-                    val id = "c$cmdId"
-                    val said = c.optString("query").ifBlank { c.optString("text") }
-                    val seenMs = c.optLong("seen_ms", 0L)
-                    val at = formatClock(seenMs, c.optString("created_at"))
-                    val route = c.optJSONObject("route")
-                    val title = route?.optString("title").orEmpty()
-                        .ifBlank { c.optString("intent_title") }
-                        .ifBlank { said.take(16) }
-                    val artist = route?.optString("artist").orEmpty()
-                        .ifBlank { c.optString("intent_artist") }
-                    val src = route?.optString("source").orEmpty()
-                        .ifBlank { route?.optString("layer").orEmpty() }
-                        .ifBlank { if (c.optString("stage") == "taken_over") "library" else "native" }
-                    val origin = route?.optString("origin").orEmpty()
-                    val cov = route?.optString("cover").orEmpty()
-                    val coverUrl = if (cov.isNotBlank() && baseUrl.isNotBlank()) app.apiService.coverUrl(baseUrl, cov) else null
-                    val stageLabel = when (c.optString("stage")) {
-                        "taken_over" -> "已接管播放"
-                        "observed" -> "仅观察记录"
-                        "native" -> "交回小爱原声"
-                        "skipped" -> "已跳过"
-                        else -> "已记录"
-                    }
-                    val decision = route?.optString("decision").orEmpty()
-                    val reason = route?.optString("reason").orEmpty()
-                    val basisText = buildString {
-                        val bArr = route?.optJSONArray("basis")
-                        if (bArr != null && bArr.length() > 0) {
-                            val parts = (0 until bArr.length()).mapNotNull { idx ->
-                                val f = bArr.optJSONObject(idx) ?: return@mapNotNull null
-                                val label = f.optString("name").ifBlank { f.optString("label") }
-                                val value = f.optString("text").ifBlank { f.optString("value") }.ifBlank { f.optString("detail") }
-                                listOf(label, value).filter { it.isNotBlank() }.joinToString("：").ifBlank { null }
-                            }
-                            append(parts.joinToString(" · "))
-                        }
-                    }.ifBlank { reason }.ifBlank { stageLabel }
-
-                    val parsedProbes = buildList {
-                        val layersArr = route?.optJSONArray("layers")
-                        if (layersArr != null) {
-                            for (j in 0 until layersArr.length()) {
-                                val l = layersArr.optJSONObject(j) ?: continue
-                                val lName = l.optString("name")
-                                val lState = l.optString("state")
-                                val isHit = lState == "hit" || lState == "ok" || lState == "selected"
-                                val stateLabel = when (lState) {
-                                    "hit", "ok", "selected" -> "命中"
-                                    "miss", "empty", "not_found" -> "未找到"
-                                    "skip", "skipped", "off", "disabled" -> "跳过"
-                                    else -> l.optString("detail").ifBlank { lState.ifBlank { "已探测" } }
-                                }
-                                add(
-                                    FlowLayerProbe(
-                                        sourceKey = lName.ifBlank { "library" },
-                                        name = SourceCatalog.stopLabel(lName),
-                                        stateLabel = stateLabel,
-                                        ms = l.optInt("ms", 0),
-                                        isHit = isHit,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-
-                    val heardMsVal = (c.optLong("seen_ms", 0L) - c.optLong("upstream_ms", 0L)).coerceIn(0L, 60_000L).toInt()
-                    val lookupMsVal = route?.optInt("ms", 0) ?: 0
-                    val linkedRun = runsByCmdId[cmdId]
-                    var takeoverMsVal = 0
-                    var soundMsVal = 0
-                    val parsedSteps = buildList {
-                        val rSteps = linkedRun?.optJSONArray("steps")
-                        if (rSteps != null && rSteps.length() > 0) {
-                            var landedAt = 0
-                            for (j in 0 until rSteps.length()) {
-                                val st = rSteps.optJSONObject(j) ?: continue
-                                val atMs = st.optInt("at_ms", 0)
-                                val stCode = st.optString("step")
-                                if (stCode in setOf("playing", "verify", "landed", "confirm") && landedAt == 0) landedAt = atMs
-                                add(
-                                    FlowTakeoverStep(
-                                        atSec = String.format(java.util.Locale.US, "%.1fs", atMs / 1000f),
-                                        label = st.optString("detail").ifBlank { stepNameZh(stCode) },
-                                        ok = st.optBoolean("ok", stCode != "error" && stCode != "fail"),
-                                    ),
-                                )
-                            }
-                            val runTotal = linkedRun.optInt("ms", landedAt).coerceAtLeast(landedAt)
-                            takeoverMsVal = if (landedAt > 0) landedAt else runTotal
-                            soundMsVal = (runTotal - takeoverMsVal).coerceAtLeast(if (decision != "native") 300 else 0)
-                        } else {
-                            add(FlowTakeoverStep("0.0s", "收到音箱口令「${said.take(18)}」"))
-                            if (lookupMsVal > 0) {
-                                add(FlowTakeoverStep(String.format(java.util.Locale.US, "%.1fs", lookupMsVal / 1000f), "路由决策：$decision · $basisText"))
-                            }
-                            if (stageLabel.isNotBlank()) {
-                                add(FlowTakeoverStep(String.format(java.util.Locale.US, "%.1fs", (heardMsVal + lookupMsVal) / 1000f), stageLabel, ok = c.optString("stage") != "skipped"))
-                            }
-                        }
-                    }
-
-                    val normalizedHitKey = when {
-                        decision == "native" || src == "native" || src == "xiaomi" -> "xiaomi"
-                        else -> src
-                    }
-                    val resolvedOrigin = if (normalizedHitKey == "xiaomi") "" else SourceCatalog.resolveOrigin(origin).orEmpty()
-                    add(
-                        FlowRecord(
-                            id = id,
-                            said = said.ifBlank { "语音点歌" },
-                            deviceId = c.optString("device_id"),
-                            device = c.optString("device_name").ifBlank { c.optString("device_id", "音箱") },
-                            timeLabel = at,
-                            songTitle = title,
-                            artist = artist,
-                            artwork = ClientApiService.paletteForSeed("cmd-$cmdId-$title"),
-                            coverUrl = coverUrl,
-                            hitSourceKey = normalizedHitKey,
-                            hitSourceName = if (normalizedHitKey == "xiaomi") "小爱原声" else SourceCatalog.sourceDisplayName(normalizedHitKey, origin),
-                            hitOrigin = resolvedOrigin,
-                            kind = "command",
-                            seenMs = seenMs,
-                            heardMs = heardMsVal,
-                            lookupMs = lookupMsVal,
-                            takeoverMs = takeoverMsVal,
-                            soundMs = soundMsVal,
-                            basis = basisText,
-                            xiaoaiAnswer = c.optString("answer", ""),
-                            probes = parsedProbes,
-                            steps = parsedSteps,
-                        ),
-                    )
-                }
-            }
-            val merged = (remote + pushRecords).sortedByDescending { it.seenMs }.take(24)
-            records.clear()
-            records.addAll(merged)
-            if (selectedRecordId == null) selectedRecordId = merged.firstOrNull()?.id
+    val filteredRecords by remember {
+        derivedStateOf {
+            (liveRecords.values + records.filter { it.id !in liveRecords })
+                .filter { selectedEarId.isEmpty() || it.isTry || it.deviceId == selectedEarId }
+                .sortedByDescending { it.seenMs }
+                .take(24)
         }
     }
+    val activeRecord = filteredRecords.firstOrNull { it.id == selectedRecordId }
+        ?: filteredRecords.firstOrNull { selectedEarId.isNotEmpty() && it.open && it.phase.isNotEmpty() }
+        ?: filteredRecords.firstOrNull()
+    val latestRecord by rememberUpdatedState(activeRecord)
 
-    val filteredRecords = remember(records.toList(), selectedEarId) {
-        records.filter { selectedEarId.isEmpty() || it.isTry || it.deviceId == selectedEarId }
-    }
-    val activeRecord = filteredRecords.firstOrNull { it.id == selectedRecordId } ?: filteredRecords.firstOrNull()
-
-    var progress by remember(activeRecord?.id) { mutableFloatStateOf(0f) }
+    // 走到第几毫秒。只在绘制和派生状态里读，不带动整页重组。
+    var headMs by remember(activeRecord?.id) { mutableFloatStateOf(0f) }
     var playing by remember(activeRecord?.id) { mutableStateOf(activeRecord != null) }
-
-    LaunchedEffect(activeRecord?.id, playing) {
-        if (activeRecord == null || !playing) return@LaunchedEffect
-        while (playing && progress < 1f) {
-            delay(28L)
-            progress = (progress + 0.014f).coerceAtMost(1f)
-            if (progress >= 1f) playing = false
+    var following by remember(activeRecord?.id) {
+        mutableStateOf(activeRecord?.let { it.pending || (it.open && serverNow() - it.startMs < 6_000L) } == true)
+    }
+    val flowTabActive = LocalTabActive.current
+    LaunchedEffect(activeRecord?.id, playing, following, flowTabActive) {
+        if (!playing || !flowTabActive) return@LaunchedEffect
+        var last = 0L
+        while (playing) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                val r = latestRecord ?: return@withFrameNanos
+                val dt = if (last == 0L) 0f else (now - last) / 1_000_000f
+                last = now
+                if (following) {
+                    headMs = (serverNow() - r.startMs).coerceAtLeast(0L).toFloat()
+                    if (!r.pending && r.decided) headMs = headMs.coerceAtMost(r.totalMs.toFloat())
+                } else {
+                    // 太短的放慢、太长的加快，都看得清
+                    headMs += dt * r.totalMs / r.totalMs.coerceIn(1_600, 6_000)
+                }
+                if (headMs >= r.totalMs && !(following && (r.pending || !r.decided))) {
+                    headMs = r.totalMs.toFloat()
+                    playing = false
+                }
+            }
         }
+    }
+    // 停下来之后又有新进展（比如刚出声），接着走
+    LaunchedEffect(activeRecord?.id, activeRecord?.totalMs, activeRecord?.pending) {
+        if (following && !playing && activeRecord != null && headMs < activeRecord.totalMs) playing = true
     }
 
     val listeningEars = ears.filter { it.listening && (selectedEarId.isEmpty() || it.id == selectedEarId) }
-    val currentMs = if (activeRecord != null) (progress * activeRecord.totalMs).roundToInt() else 0
-    val phaseLabel = if (activeRecord == null) {
-        ""
-    } else {
-        when {
-            currentMs < activeRecord.heardMs -> "听到了"
-            currentMs < activeRecord.heardMs + activeRecord.lookupMs -> "正在查找"
-            activeRecord.isNative -> "交给小爱"
-            currentMs < activeRecord.heardMs + activeRecord.lookupMs + activeRecord.takeoverMs -> "正在接管"
-            else -> "已出声"
-        }
+    val phaseLabel by remember { derivedStateOf { latestRecord?.let { flowPhase(it, headMs) }.orEmpty() } }
+
+    fun replay() {
+        following = false
+        headMs = 0f
+        playing = true
     }
 
     fun submitTrySentence() {
@@ -2640,56 +2421,9 @@ fun FlowSubPage(onBack: () -> Unit) {
                         val reason = route.optString("reason")
                         val src = route.optString("source").ifBlank { if (decision == "native") "xiaomi" else "library" }
                         val hitKey = if (decision == "native" || src == "native") "xiaomi" else src
-                        val hitName = when {
-                            hitKey == "library" -> "曲库"
-                            hitKey == "kuwo" -> "酷我"
-                            hitKey == "kugou" -> "酷狗"
-                            hitKey == "migu" -> "咪咕"
-                            hitKey == "netease" -> "网易云"
-                            hitKey == "xiaomi" -> "小爱原声"
-                            hitKey.startsWith("subsonic-") -> SourceCatalog.stopLabel(hitKey)
-                            else -> hitKey
-                        }
-                        val probes = buildList {
-                            val layers = route.optJSONArray("layers")
-                            if (layers != null) {
-                                for (j in 0 until layers.length()) {
-                                    val l = layers.optJSONObject(j) ?: continue
-                                    val lName = l.optString("name")
-                                    val lState = l.optString("state")
-                                    val isHit = lState == "hit" || lState == "ok" || lState == "selected"
-                                    val stLbl = when (lState) {
-                                        "hit", "ok", "selected" -> "命中"
-                                        "miss", "empty", "not_found" -> "未找到"
-                                        "skip", "skipped", "off" -> "跳过"
-                                        else -> l.optString("detail").ifBlank { lState.ifBlank { "已探测" } }
-                                    }
-                                    val nm = when {
-                                        lName == "library" -> "曲库"
-                                        lName == "kuwo" -> "酷我"
-                                        lName == "kugou" -> "酷狗"
-                                        lName == "migu" -> "咪咕"
-                                        lName == "netease" -> "网易云"
-                                        lName == "xiaomi" -> "小爱"
-                                        lName.startsWith("subsonic-") -> SourceCatalog.stopLabel(lName)
-                                        else -> lName
-                                    }
-                                    add(FlowLayerProbe(lName.ifBlank { "library" }, nm, stLbl, l.optInt("ms", 0), isHit))
-                                }
-                            }
-                        }
-                        val basisStr = buildString {
-                            val bArr = route.optJSONArray("basis")
-                            if (bArr != null && bArr.length() > 0) {
-                                val parts = (0 until bArr.length()).mapNotNull { idx ->
-                                    val f = bArr.optJSONObject(idx) ?: return@mapNotNull null
-                                    val label = f.optString("name").ifBlank { f.optString("label") }
-                                    val value = f.optString("text").ifBlank { f.optString("value") }.ifBlank { f.optString("detail") }
-                                    listOf(label, value).filter { it.isNotBlank() }.joinToString("：").ifBlank { null }
-                                }
-                                append(parts.joinToString(" · "))
-                            }
-                        }.ifBlank { reason }.ifBlank { "路由决策：$decision" }
+                        val hitName = if (hitKey == "xiaomi") "小爱原声" else SourceCatalog.sourceDisplayName(hitKey, route.optString("origin"))
+                        val probes = flowProbes(route.optJSONArray("layers"))
+                        val basisStr = flowBasis(route).ifBlank { reason }.ifBlank { "路由决策：$decision" }
                         val ms = route.optInt("ms", 0)
                         val rec = FlowRecord(
                             id = "try_${System.currentTimeMillis()}",
@@ -2711,11 +2445,11 @@ fun FlowSubPage(onBack: () -> Unit) {
                             probes = probes,
                             steps = listOf(FlowTakeoverStep(String.format(java.util.Locale.US, "%.1fs", ms / 1000f), "预览完成 · $basisStr")),
                             isTry = true,
+                            kind = "try",
+                            seenMs = serverNow(),
                         )
                         records.add(0, rec)
                         selectedRecordId = rec.id
-                        progress = 0f
-                        playing = true
                     }
             }
             return
@@ -2776,11 +2510,11 @@ fun FlowSubPage(onBack: () -> Unit) {
                 )
             },
             isTry = true,
+            kind = "try",
+            seenMs = serverNow(),
         )
         records.add(0, newRec)
         selectedRecordId = newRec.id
-        progress = 0f
-        playing = true
     }
 
     val listState = rememberLazyListState()
@@ -2814,7 +2548,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                         onClick = {
                             app?.haptics?.lightTick()
                             selectedEarId = ""
-                            selectedRecordId = records.firstOrNull()?.id
+                            selectedRecordId = null
                         },
                     )
                 }
@@ -2827,7 +2561,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                         onClick = {
                             app?.haptics?.lightTick()
                             selectedEarId = ear.id
-                            selectedRecordId = records.firstOrNull { it.deviceId == ear.id || it.isTry }?.id
+                            selectedRecordId = null
                         },
                     )
                 }
@@ -2838,7 +2572,7 @@ fun FlowSubPage(onBack: () -> Unit) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = activeRecord?.let { "“${it.said}”" } ?: "等一句话",
+                    text = activeRecord?.let { if (it.isPush) it.said else "“${it.said}”" } ?: "等一句话",
                     color = palette.inkBright,
                     fontSize = 30.sp,
                     lineHeight = 36.sp,
@@ -2851,10 +2585,11 @@ fun FlowSubPage(onBack: () -> Unit) {
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     ) {
                         Text(phaseLabel, color = palette.inkBright, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        if (!activeRecord.isNative) {
-                            Text("${activeRecord.songTitle}　${activeRecord.artist}", color = palette.ink2, fontSize = 14.sp)
+                        val songLine = listOf(activeRecord.songTitle.takeIf { !activeRecord.isPush || it != activeRecord.said }.orEmpty(), activeRecord.artist).filter { it.isNotBlank() }.joinToString("　")
+                        if (!activeRecord.isNative && songLine.isNotBlank()) {
+                            Text(songLine, color = palette.ink2, fontSize = 14.sp)
                         }
-                        // .flow-from 胶囊（对齐 FlowPage.tsx:198-202：含 Subsonic 上游双层角标与「经 Subsonic」标）
+                        if (activeRecord.decided) // .flow-from 胶囊（对齐 FlowPage.tsx:198-202：含 Subsonic 上游双层角标与「经 Subsonic」标）
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -2894,12 +2629,13 @@ fun FlowSubPage(onBack: () -> Unit) {
         item {
             FlowVerticalRiverStage(
                 record = activeRecord,
-                progress = progress,
+                timeMs = { headMs },
+                serverNowMs = serverNow,
                 listeningNames = listeningEars.map { it.name },
                 activeOnlineSources = activeOnlineSources,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(DesignTokens.Layout.playerCoverDp * 6),
+                    .height(DesignTokens.Layout.flowStageDp),
             )
         }
 
@@ -2908,19 +2644,19 @@ fun FlowSubPage(onBack: () -> Unit) {
             item {
                 FlowTimelineScrub(
                     record = activeRecord,
-                    progress = progress,
+                    timeMs = { headMs },
                     playing = playing,
+                    live = following && activeRecord.open,
                     onTogglePlay = {
-                        if (progress >= 0.99f) {
-                            progress = 0f
-                            playing = true
-                        } else {
+                        if (headMs >= activeRecord.totalMs * 0.99f) replay() else {
+                            following = false
                             playing = !playing
                         }
                     },
                     onSeek = { p ->
+                        following = false
                         playing = false
-                        progress = p.coerceIn(0f, 1f)
+                        headMs = p.coerceIn(0f, 1f) * activeRecord.totalMs
                     },
                 )
             }
@@ -2944,9 +2680,8 @@ fun FlowSubPage(onBack: () -> Unit) {
                                 .height(DesignTokens.Layout.nowBarHeightDp)
                                 .clickable {
                                     app?.haptics?.lightTick()
+                                    if (rec.id == activeRecord?.id) replay()
                                     selectedRecordId = rec.id
-                                    progress = 0f
-                                    playing = true
                                 },
                         ) {
                             Row(
@@ -3060,8 +2795,8 @@ fun FlowSubPage(onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.controlSecondaryIconDp),
                 ) {
-                    // 为什么这样（标题 + 细线 + 两列表格）
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    // 为什么这样（标题 + 细线 + 两列表格）；手动点播没有这一步
+                    if (!activeRecord.isPush) Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "为什么这样",
                             color = palette.inkBright,
@@ -3109,7 +2844,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                     }
 
                     // 问过谁
-                    if (!activeRecord.isNative) {
+                    if (!activeRecord.isNative && activeRecord.probes.isNotEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -3173,14 +2908,14 @@ fun FlowSubPage(onBack: () -> Unit) {
                                 ) {
                                     Text(st.atSec, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, modifier = Modifier.width(DesignTokens.Layout.nowBarCoverSizeDp))
                                     Box(Modifier.size(DesignTokens.Layout.trackCoverRadiusDp).clip(CircleShape).background(if (st.ok) palette.ok else palette.bad))
-                                    Text(st.label, color = palette.ink, fontSize = DesignTokens.TypeSize.body)
+                                    Text(listOf(st.label, st.detail).filter { it.isNotBlank() }.joinToString(" · "), color = palette.ink, fontSize = DesignTokens.TypeSize.body)
                                 }
                             }
                         }
                     }
 
                     // 小爱回答（直接裸放）
-                    Column(
+                    if (!activeRecord.isPush) Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                     ) {
@@ -3190,7 +2925,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                             fontSize = DesignTokens.TypeSize.sheetTitle,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Text(activeRecord.xiaoaiAnswer, color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
+                        Text(activeRecord.xiaoaiAnswer.ifBlank { "没有语音回答" }, color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
                     }
                 }
             }
@@ -3329,380 +3064,18 @@ private fun EarFilterPill(
     }
 }
 
-/**
- * 竖屏河流 Canvas 舞台（1:1 复刻 River.tsx 竖屏拓扑与 step_30_shot_1.png）：
- * 顶部 25 根声波点阵 -> 中上部 TrackFerry + 双层涟漪 + 正版小鱼 ->
- * 中部 6 枚正版音源图标（曲库/酷我/酷狗/咪咕/网易云/小爱）-> 接管胶囊 -> 底部圆形音箱节点
- */
-@Composable
-private fun FlowVerticalRiverStage(
-    record: FlowRecord?,
-    progress: Float,
-    listeningNames: List<String>,
-    activeOnlineSources: List<String> = emptyList(),
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalPalette.current
-    val infinite = rememberInfiniteTransition(label = "VerticalRiver")
-    val animPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "RiverCycle",
-    )
-
-    val lanes = remember(activeOnlineSources, record?.id, record?.hitSourceKey) {
-        buildFlowLanes(activeOnlineSources, record)
-    }
-    val hitIndex = remember(record?.hitSourceKey, lanes) {
-        if (record == null) -1 else lanes.indexOfFirst { it.first == record.hitSourceKey }
-    }
-    val heardFrac = if (record == null) 0f else (progress / 0.24f).coerceIn(0f, 1f)
-    val lookupFrac = if (record == null) 0f else ((progress - 0.20f) / 0.30f).coerceIn(0f, 1f)
-    val takeoverFrac = if (record == null) 0f else ((progress - 0.48f) / 0.30f).coerceIn(0f, 1f)
-    val soundFrac = if (record == null) 0f else ((progress - 0.74f) / 0.26f).coerceIn(0f, 1f)
-
-    Box(modifier = modifier) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            val earPt = Offset(w * 0.50f, h * 0.055f)
-            val mindPt = Offset(w * 0.50f, h * 0.245f)
-            val gatePt = Offset(w * 0.47f, h * 0.725f)
-            val spkPt = Offset(w * 0.50f, h * 0.905f)
-
-            val laneMargin = when {
-                lanes.size <= 3 -> 0.18f
-                lanes.size == 4 -> 0.12f
-                lanes.size == 5 -> 0.085f
-                else -> 0.06f
-            }
-            val laneSpan = 1f - laneMargin * 2f
-            val lanePts = List(lanes.size) { i ->
-                val x = if (lanes.size <= 1) w * 0.5f else w * (laneMargin + laneSpan * i / (lanes.size - 1))
-                Offset(x, h * 0.48f)
-            }
-
-            val bedColor = palette.teal.copy(alpha = if (palette.isDark) 0.18f else 0.24f)
-            val dustColor = palette.teal.copy(alpha = if (palette.isDark) 0.36f else 0.44f)
-            val goldColor = palette.stone
-            val paleColor = palette.teal
-
-            fun cubicPath(a: Offset, b: Offset): Path = Path().apply {
-                val midY = (a.y + b.y) * 0.5f
-                moveTo(a.x, a.y)
-                cubicTo(a.x, midY, b.x, midY, b.x, b.y)
-            }
-
-            fun evalCubic(a: Offset, b: Offset, t: Float): Offset {
-                val u = 1f - t
-                val midY = (a.y + b.y) * 0.5f
-                val x = u * u * u * a.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * b.x
-                val y = u * u * u * a.y + 3 * u * u * t * midY + 3 * u * t * t * midY + t * t * t * b.y
-                return Offset(x, y)
-            }
-
-            // 1. 静态河床曲线：ear -> mind
-            val earStart = Offset(earPt.x, earPt.y + 14.dp.toPx())
-            drawLine(bedColor, earStart, mindPt, strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
-
-            // mind -> 6 个音源
-            lanePts.forEachIndexed { idx, pt ->
-                val targetTop = Offset(pt.x, pt.y - DesignTokens.Layout.controlSecondaryIconDp.toPx())
-                drawPath(cubicPath(mindPt, targetTop), bedColor, style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Round))
-
-                val outStart = Offset(pt.x, pt.y + 34.dp.toPx())
-                if (idx == lanes.lastIndex) {
-                    // 小爱直连底部音箱
-                    drawPath(cubicPath(outStart, spkPt), bedColor, style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Round))
-                } else {
-                    drawPath(cubicPath(outStart, gatePt), bedColor, style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Round))
-                }
-            }
-            // gate -> spk
-            drawPath(cubicPath(gatePt, spkPt), bedColor, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
-
-            // 静谧水尘粒子（在每条线上缓慢漂移）
-            for (k in 0..2) {
-                val t = (animPhase + k * 0.33f) % 1f
-                val pHear = Offset(earStart.x, earStart.y + (mindPt.y - earStart.y) * t)
-                drawCircle(dustColor, radius = 1.6.dp.toPx(), center = pHear)
-                lanePts.forEachIndexed { idx, pt ->
-                    val pIn = evalCubic(mindPt, Offset(pt.x, pt.y - DesignTokens.Layout.controlSecondaryIconDp.toPx()), (t + idx * 0.11f) % 1f)
-                    drawCircle(dustColor, radius = 1.4.dp.toPx(), center = pIn)
-                    val outStart = Offset(pt.x, pt.y + 34.dp.toPx())
-                    val dest = if (idx == lanes.lastIndex) spkPt else gatePt
-                    val pOut = evalCubic(outStart, dest, (t + idx * 0.17f) % 1f)
-                    drawCircle(dustColor, radius = 1.3.dp.toPx(), center = pOut)
-                }
-            }
-
-            // 2. 高亮流转线路与流动光点
-            if (record != null) {
-                if (heardFrac > 0f) {
-                    val hearEnd = Offset(earStart.x, earStart.y + (mindPt.y - earStart.y) * heardFrac)
-                    drawLine(goldColor.copy(alpha = 0.25f), earStart, hearEnd, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(goldColor, earStart, hearEnd, strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                }
-                if (lookupFrac > 0f && hitIndex in lanePts.indices) {
-                    val hitPt = lanePts[hitIndex]
-                    val hitTop = Offset(hitPt.x, hitPt.y - DesignTokens.Layout.controlSecondaryIconDp.toPx())
-                    val activeColor = if (record.isNative) paleColor else goldColor
-                    drawPath(cubicPath(mindPt, hitTop), activeColor.copy(alpha = 0.22f), style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
-                    drawPath(cubicPath(mindPt, hitTop), activeColor, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-                    val dotIn = evalCubic(mindPt, hitTop, (animPhase * 1.4f) % 1f)
-                    drawCircle(activeColor, radius = 3.5.dp.toPx(), center = dotIn)
-                }
-                if (takeoverFrac > 0f && hitIndex in lanePts.indices) {
-                    val hitPt = lanePts[hitIndex]
-                    val outStart = Offset(hitPt.x, hitPt.y + 34.dp.toPx())
-                    val dest = if (record.isNative) spkPt else gatePt
-                    val activeColor = if (record.isNative) paleColor else goldColor
-                    drawPath(cubicPath(outStart, dest), activeColor.copy(alpha = 0.22f), style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
-                    drawPath(cubicPath(outStart, dest), activeColor, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-                    val dotOut = evalCubic(outStart, dest, (animPhase * 1.3f) % 1f)
-                    drawCircle(activeColor, radius = 3.5.dp.toPx(), center = dotOut)
-                }
-                if (!record.isNative && soundFrac > 0f) {
-                    drawPath(cubicPath(gatePt, spkPt), goldColor.copy(alpha = 0.24f), style = Stroke(DesignTokens.Layout.trackCoverRadiusDp.toPx(), cap = StrokeCap.Round))
-                    drawPath(cubicPath(gatePt, spkPt), goldColor, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
-                    val dotSpk = evalCubic(gatePt, spkPt, (animPhase * 1.5f) % 1f)
-                    drawCircle(goldColor, radius = DesignTokens.Layout.dockCapsulePaddingDp.toPx(), center = dotSpk)
-                }
-            }
-
-            // 3. TrackFerry 中部双层椭圆涟漪
-            for (ring in 0..1) {
-                val f = (animPhase + ring * 0.5f) % 1f
-                val rx = (14f + f * 44f).dp.toPx()
-                val ry = rx * 0.36f
-                drawOval(
-                    color = paleColor.copy(alpha = 0.34f * (1f - f)),
-                    topLeft = Offset(mindPt.x - rx, mindPt.y + DesignTokens.Layout.dockBottomMarginDp.toPx() - ry),
-                    size = Size(rx * 2f, ry * 2f),
-                    style = Stroke(width = 1.2.dp.toPx()),
-                )
-            }
-
-            // 4. 顶部 25 根声波点阵
-            val hearing = record != null && heardFrac in 0.01f..0.99f
-            val earColor = when {
-                hearing -> goldColor
-                listeningNames.isNotEmpty() -> palette.ink.copy(alpha = 0.72f)
-                else -> palette.ink3.copy(alpha = 0.45f)
-            }
-            for (i in 0 until 25) {
-                val z = (i - 12) / 12f
-                val round = exp(-z * z * 2.2f)
-                val v = 0.5f + 0.5f * sin(animPhase * 2f * PI.toFloat() * (if (hearing) 3f else 1f) + i * 1.2f)
-                val barH = when {
-                    hearing -> (4f + 22f * v) * round + 1.5f
-                    listeningNames.isNotEmpty() -> (2.5f + 7f * v) * round + 1.5f
-                    else -> 2.8f * round + 1.2f
-                }.dp.toPx()
-                val x = earPt.x + (i - 12) * 3.8.dp.toPx()
-                drawLine(
-                    color = earColor,
-                    start = Offset(x, earPt.y - barH * 0.5f),
-                    end = Offset(x, earPt.y + barH * 0.5f),
-                    strokeWidth = 1.8.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
-        }
-
-        // 顶部右侧「正在听 / 没有在听」标签
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = DesignTokens.Layout.dockBottomMarginDp, end = 6.dp),
-            horizontalAlignment = Alignment.End,
-        ) {
-            Text(
-                text = if (record != null) record.device else if (listeningNames.isNotEmpty()) "正在听" else "没有在听",
-                color = palette.inkBright,
-                fontSize = DesignTokens.TypeSize.caption,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (record != null) {
-                Text(
-                    text = String.format("%.1f 秒听到", record.heardMs / 1000f),
-                    color = palette.ink3,
-                    fontSize = DesignTokens.TypeSize.dockLabel,
-                )
-            } else if (listeningNames.isNotEmpty()) {
-                Text(
-                    text = listeningNames.take(2).joinToString("、"),
-                    color = palette.ink3,
-                    fontSize = DesignTokens.TypeSize.dockLabel,
-                )
-            }
-        }
-
-        // 中上部：正版小鱼缓缓游动 + 右侧 TrackFerry 标签
-        val fishBobX = sin(animPhase * 2f * PI.toFloat()) * 6f
-        val fishBobY = cos(animPhase * 2f * PI.toFloat()) * 4f
-        Image(
-            painter = painterResource(R.drawable.fish_idle),
-            contentDescription = "TrackFerry 小鱼",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 80.dp, end = 88.dp)
-                .offset { IntOffset(fishBobX.roundToInt(), fishBobY.roundToInt()) }
-                .size(68.dp),
-        )
-        Text(
-            text = if (record != null && lookupFrac >= 1f) "${record.lookupMs} ms 想好" else "TrackFerry",
-            color = palette.inkBright,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 104.dp, end = DesignTokens.Layout.dockBottomMarginDp),
-        )
-
-        // 中部动态河道正版音源图标（含 Subsonic 服务器与命中曲目真封面 + 上游角标，对齐新版 River.tsx）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(top = DesignTokens.Layout.playerCoverDp * 2 + DesignTokens.Layout.chipHeightDp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            lanes.forEach { (key, label) ->
-                val isHit = record != null && record.hitSourceKey == key && lookupFrac > 0.35f
-                val showHitCover = isHit && !record!!.isNative && !record.coverUrl.isNullOrBlank()
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .alpha(if (record == null || isHit || lookupFrac < 0.5f) 1f else 0.42f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .then(
-                                if (isHit) {
-                                    Modifier
-                                        .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                        .border(DesignTokens.Glass.borderWidth * 2.2f, palette.stone, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                        .padding(DesignTokens.Layout.dockCapsulePaddingDp / 2)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        if (showHitCover) {
-                            CoverArtwork(
-                                artwork = record!!.artwork,
-                                size = DesignTokens.Layout.nowBarCoverSizeDp,
-                                cornerRadius = DesignTokens.Layout.trackCoverRadiusDp,
-                                coverUrl = record.coverUrl,
-                            )
-                        } else {
-                            SourceBadgeIcon(
-                                source = key,
-                                origin = if (isHit) record?.hitOrigin?.ifBlank { null } else null,
-                                size = DesignTokens.Layout.nowBarCoverSizeDp,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp - DesignTokens.Layout.dockCapsulePaddingDp / 2))
-                    Text(
-                        text = label,
-                        color = if (isHit) palette.inkBright else palette.ink2,
-                        fontSize = DesignTokens.TypeSize.micro,
-                        fontWeight = if (isHit) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        // 「接管」节点胶囊
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 318.dp, end = DesignTokens.Layout.gutterDp)
-                .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                .background(if (palette.isDark) palette.elevated2.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.88f))
-                .border(0.6.dp, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = if (record != null && !record.isNative && takeoverFrac > 0.2f) "接管 · 推送音频" else "接管",
-                color = palette.inkBright,
-                fontSize = DesignTokens.TypeSize.caption,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-
-        // 底部圆形「音箱」节点（命中出声时显示歌曲封面 + 进度）
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(palette.elevated2)
-                    .border(
-                        width = if (soundFrac > 0.6f) 2.dp else 1.dp,
-                        color = if (soundFrac > 0.6f) palette.stone else palette.line,
-                        shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (record != null && !record.isNative && soundFrac > 0.3f) {
-                    CoverArtwork(
-                        artwork = record.artwork,
-                        size = DesignTokens.Layout.nowBarCoverSizeDp,
-                        cornerRadius = DesignTokens.Layout.chipRadiusDp,
-                        coverUrl = record.coverUrl,
-                    )
-                } else {
-                    SvgPathIcon(
-                        pathData = "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
-                        tint = palette.ink2,
-                        size = 20.dp,
-                    )
-                }
-            }
-            Column {
-                Text(
-                    text = record?.device ?: "音箱",
-                    color = palette.inkBright,
-                    fontSize = DesignTokens.TypeSize.caption,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (record != null && soundFrac > 0.4f) {
-                    Text(
-                        text = if (record.isNative) "由小爱回答" else String.format("%.1f 秒出声", record.totalMs / 1000f),
-                        color = palette.ink2,
-                        fontSize = DesignTokens.TypeSize.dockLabel,
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun FlowTimelineScrub(
     record: FlowRecord,
-    progress: Float,
+    timeMs: () -> Float,
     playing: Boolean,
+    live: Boolean,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
 ) {
     val palette = LocalPalette.current
     val total = record.totalMs.coerceAtLeast(1).toFloat()
+    val progress = (timeMs() / total).coerceIn(0f, 1f)
     val segs = listOf(
         Triple("听到", record.heardMs / total, palette.teal),
         Triple("查找", record.lookupMs / total, palette.stone),
@@ -3758,10 +3131,10 @@ private fun FlowTimelineScrub(
             }
             Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
             Text(
-                text = if (playing && progress < 0.99f) "实时" else String.format("%.1f 秒", (progress * record.totalMs) / 1000f),
-                color = if (playing && progress < 0.99f) palette.stone else palette.ink2,
+                text = if (live) "实时" else String.format("%.1f 秒", (progress * record.totalMs) / 1000f),
+                color = if (live) palette.stone else palette.ink2,
                 fontSize = DesignTokens.TypeSize.dockLabel,
-                fontWeight = if (playing && progress < 0.99f) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (live) FontWeight.SemiBold else FontWeight.Normal,
             )
         }
         Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))

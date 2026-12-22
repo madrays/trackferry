@@ -77,6 +77,7 @@ import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
 import com.trackferry.nativeapp.model.ChartBoard
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.model.byName
 import com.trackferry.nativeapp.stage.CoverArtwork
 
 private data class ChartPlatformSpec(
@@ -567,6 +568,7 @@ fun ChartsScreen(
 
                 Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
 
+                if (!onlyLibrary) AcquireAll(playableVisible.filter { it.state == "online" && it.why.isNullOrBlank() }.map { it.track })
                 // 5. 更新时间与平台说明 `.bd-when`
                 Text(
                     text = "${activeBoard.platform} · ${activeBoard.updatedLabel}",
@@ -799,6 +801,8 @@ fun ChartsScreen(
                                                     fontWeight = FontWeight(560),
                                                 )
                                             }
+                                        } else if (item.track.byName) {
+                                            Text("按歌名找", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, maxLines = 1)
                                         } else {
                                             PlatformDrawableIcon(
                                                 platformKeyOrName = item.track.sourceKey.ifBlank { activeBoard.platform },

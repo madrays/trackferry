@@ -702,7 +702,7 @@ internal fun AiModeConfigSheet(
                 if (historyPage <= 1) {
                     val anc = obj.optLong("anchor", 0L)
                     if (anc > 0L) historyAnchor = anc
-                    historyHasMore = obj.optBoolean("has_more", obj.optBoolean("more", false))
+                    historyHasMore = obj.optInt("page", 1) < obj.optInt("pages", 1)
                 }
             }
             kotlinx.coroutines.delay(3500L)
@@ -1411,7 +1411,7 @@ internal fun AiModeConfigSheet(
                                                     val fresh = moreList.filterNot { it.id in existingIds }
                                                     sessions = sessions + fresh
                                                     historyPage = nextPage
-                                                    historyHasMore = obj.optBoolean("has_more", obj.optBoolean("more", false)) && fresh.isNotEmpty()
+                                                    historyHasMore = obj.optInt("page", 1) < obj.optInt("pages", 1) && fresh.isNotEmpty()
                                                 } else {
                                                     historyHasMore = false
                                                 }

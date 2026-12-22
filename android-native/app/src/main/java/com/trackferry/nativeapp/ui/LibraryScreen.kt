@@ -1405,6 +1405,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
                 }
             }
             Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
+            BatchTracks(state.items, paged = state.pages > 1)
             // 排序：分段选择，选中项墨色实底
             Row(
                 modifier = Modifier
@@ -1461,6 +1462,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
 
 @Composable
 private fun AllSongsPager(state: AllSongsState, onTurnPage: (Int) -> Unit) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val palette = LocalPalette.current
     var draft by remember(state.page) { mutableStateOf(state.page.toString()) }
     val well = palette.ink.copy(alpha = if (palette.isDark) 0.10f else 0.055f)
@@ -1498,6 +1500,7 @@ private fun AllSongsPager(state: AllSongsState, onTurnPage: (Int) -> Unit) {
                 imeAction = androidx.compose.ui.text.input.ImeAction.Go,
             ),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = {
+                keyboard?.hide()
                 val target = draft.toIntOrNull()
                 if (target != null && target in 1..state.pages && target != state.page) onTurnPage(target)
                 else draft = state.page.toString()

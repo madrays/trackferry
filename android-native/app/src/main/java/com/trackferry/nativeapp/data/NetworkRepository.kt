@@ -38,6 +38,7 @@ import com.trackferry.nativeapp.network.SpeakerControlState
 import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -682,6 +683,58 @@ class NetworkRepository(
         }
     }
 
+    /** 一次选定的曲库歌曲按显示顺序写入，保留每张歌单的反馈，纯听和家庭模式共用。 */
+    suspend fun addTracksToPlaylists(ids: List<String>, tracks: List<Track>): Result<String> = runCatching {
+        require(ids.size in 1..30) { "请选择 1 到 30 张歌单" }
+        val numbers = tracks.map { it.id.toLongOrNull()?.takeIf { id -> id > 0 } ?: error("请选择曲库歌曲") }.distinct()
+        require(numbers.size in 1..2000) { "一次请选择 1 到 2,000 首" }
+        val songs = JSONArray().apply { numbers.forEach { put(JSONObject().put("track_id", it)) } }
+        val body = JSONObject().put("ids", JSONArray(ids)).put("songs", songs)
+        val targets = confirmedWrite("POST", "/api/lists/playlist-writes/batch", body).getOrThrow().getJSONArray("targets")
+        val results = List(targets.length()) { targets.getJSONObject(it) }
+        check(results.map { it.getString("id") }.toSet() == ids.toSet()) { "未收到全部歌单的写入结果，请刷新后核对" }
+        ids.forEach { playlistTracksCache.remove(it) }
+        scope.launch { refreshPlaylists() }
+        val summary = results.joinToString("；") { it.optString("name") + " · " + it.optString("message", "未确认") }
+        check(results.all { it.optString("status") in setOf("changed", "unchanged", "queued") }) { summary }
+        summary
+    }
+
+    /** 转存任务按服务端上限分批。一次操作只能写入开始时选定的服务器。 */
+    suspend fun acquireTracks(tracks: List<Track>): Result<String> = withContext(Dispatchers.IO) {
+        val generation = syncGeneration.get()
+        val connection = resolveConnection() ?: return@withContext Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
+        val pending = tracks.distinctBy { it.id }
+        var confirmed = 0
+        var existing = 0
+        var failed = 0
+        try {
+            for (chunk in pending.chunked(50)) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                check(homeAllowed && generation == syncGeneration.get()) { "服务端或播放模式已切换" }
+                val songs = JSONArray()
+                for (track in chunk) {
+                    val item = JSONObject().put("title", track.title).put("artist", track.artist).put("album", track.album)
+                    val key = resolveOnlineKeyForTrack(track)
+                    if (key.isNotBlank() && !key.startsWith("name:")) item.put("key", key)
+                    songs.put(item)
+                }
+                val result = postAdminJson(connection.first, connection.second, "POST", "/api/acquire/tasks", JSONObject().put("songs", songs)).getOrThrow()
+                val tasks = result.getJSONArray("tasks")
+                check(tasks.length() == chunk.size) { "部分任务未确认" }
+                for (i in 0 until tasks.length()) when (tasks.getJSONObject(i).optString("status")) {
+                    "existed" -> existing++
+                    "failed" -> failed++
+                }
+                confirmed += chunk.size
+            }
+            Result.success("队列中 ${confirmed - existing - failed} 首，曲库已有 $existing 首，失败 $failed 首")
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            Result.failure(IllegalStateException("已确认 $confirmed 首，剩余 ${pending.size - confirmed} 首请核对队列后重试。${e.message}"))
+        }
+    }
+
     override suspend fun addTrackToPlaylist(playlistId: String, trackId: String) {
         val track = withContext(Dispatchers.IO) { getTrack(trackId) }
         val song = JSONObject().apply {
@@ -904,6 +957,7 @@ class NetworkRepository(
             }
             val client = apiService.okHttpClient()
             val timeout = when {
+                path == "/api/lists/playlist-writes/batch" -> 105L
                 body?.optBoolean("wait_for_confirmation") == true -> 30L
                 path.endsWith("/sync") || path == "/api/lists/netease" -> 65L
                 else -> 0L

@@ -851,7 +851,7 @@ fun HomeScreen(
                 ) {
                     val isOnlineTrack = track.id.contains(':') || track.id.toLongOrNull() == null
                     val tech = songTech
-                    val keyedFrom = if (isOnlineTrack) SourceCatalog.onlineFrom(track.id, track.sourceKey.takeIf { it != "library" }) else ""
+                    val keyedFrom = if (isOnlineTrack) SourceCatalog.onlineFrom(track.id, track.sourceKey.takeIf { it != "library" && it != "online" }) else ""
                     val playedFrom = if (!isOnlineTrack) {
                         when (tech?.origin) {
                             "server" -> tech.brand.ifBlank { "server" }
@@ -860,7 +860,8 @@ fun HomeScreen(
                             else -> track.sourceKey.ifBlank { "library" }
                         }
                     } else {
-                        tech?.source?.ifBlank { null } ?: keyedFrom.ifBlank { track.sourceKey }
+                        // 按歌名找的还没找到时不写来源，免得先写错、过一会儿又变
+                        tech?.source?.ifBlank { null } ?: keyedFrom
                     }
                     val resolvedUpstream = if (isOnlineTrack) {
                         SourceCatalog.resolveOrigin(tech?.upstream?.ifBlank { null } ?: track.origin)
