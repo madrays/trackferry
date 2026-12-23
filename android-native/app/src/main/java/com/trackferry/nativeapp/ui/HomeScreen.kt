@@ -243,6 +243,8 @@ fun HomeScreen(
     val tabActive = LocalTabActive.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = remember(context) { context.applicationContext as? com.trackferry.nativeapp.TrackFerryApp }
+    val currentMe = app?.currentMe?.collectAsState()?.value ?: com.trackferry.nativeapp.model.ClientMeInfo()
+    val canOpenFlow = canAccessMoreSubPage(MoreSubPage.Flow, currentMe.canSettings, currentMe.canManageAnyAlarm)
     val clockFlow = LocalPlaybackClock.current
     val clockAnchor = clockFlow?.collectAsState()?.value
     val overridePosMs: Long? = when {
@@ -681,7 +683,7 @@ fun HomeScreen(
                                 active = false,
                                 onClick = onOpenSwitchOutputSheet,
                             )
-                            if (isSpeakerOutput) {
+                            if (isSpeakerOutput && canOpenFlow) {
                                 DeckFootIconButton(
                                     icon = TfIcon.FlowRoute,
                                     active = false,

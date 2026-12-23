@@ -886,6 +886,7 @@ internal fun NeteasePlaylistDetailScreen(
     var remoteEntries by remember(playlist.id) { mutableStateOf<List<SyncedPlaylistEntry>?>(null) }
     var remoteSummary by remember(playlist.id) { mutableStateOf<SyncedPlaylistSummary?>(null) }
     var remoteSyncedAtMs by remember(playlist.id) { mutableStateOf(playlist.syncedAtMs) }
+    var canManage by remember(playlist.id, isLive) { mutableStateOf(!isLive) }
     var randomExcluded by remember(playlist.id) { mutableStateOf(false) }
     var orderedOnce by remember(playlist.id) { mutableStateOf(false) }
     var rememberProgress by remember(playlist.id) { mutableStateOf(false) }
@@ -902,6 +903,7 @@ internal fun NeteasePlaylistDetailScreen(
         val encId = URLEncoder.encode(playlist.id, "UTF-8").replace("+", "%20")
         AdminApiHelper.requestJson(app, "GET", "/api/lists/$encId").onSuccess { root ->
             about = ListAbout.from(root)
+            canManage = root.optBoolean("can_manage", false)
             randomExcluded = root.optBoolean("random_excluded", false)
             root.optJSONObject("listening")?.let { l ->
                 orderedOnce = l.optBoolean("ordered", false)
@@ -1241,7 +1243,7 @@ internal fun NeteasePlaylistDetailScreen(
                 }
             }
 
-            if (online == null) item(key = "ne_random_rule") {
+            if (online == null && canManage) item(key = "ne_random_rule") {
                 LibraryRandomRuleSection(
                     noun = "歌单",
                     listeningEnabled = true,
@@ -1252,11 +1254,19 @@ internal fun NeteasePlaylistDetailScreen(
                     },
                     randomExcluded = randomExcluded,
                     onRandomExcludedChange = { ex ->
+                        val prev = randomExcluded
                         randomExcluded = ex
                         if (isLive && app != null) {
                             scope.launch {
                                 val encId = URLEncoder.encode(playlist.id, "UTF-8").replace("+", "%20")
                                 AdminApiHelper.requestJson(app, "PUT", "/api/lists/$encId/random-exclusion", JSONObject().put("exclude", ex))
+                                    .onFailure { err ->
+                                        rollbackIfCurrent(randomExcluded, ex) {
+                                            randomExcluded = prev
+                                            app.playbackStore.setErrorMessage(err.message ?: "随机规则没有保存")
+                                            syncNonce += 1
+                                        }
+                                    }
                             }
                         }
                     },
@@ -1962,6 +1972,7 @@ internal fun PlaylistDetailScreen(
     val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     var query by remember(playlist.id) { mutableStateOf("") }
     var displayName by remember(playlist.id, playlist.name) { mutableStateOf(playlist.name) }
+    var canManage by remember(playlist.id, playlist.canManage) { mutableStateOf(playlist.canManage) }
     var editingMode by remember { mutableStateOf<String?>(null) }
     var draftName by remember { mutableStateOf(playlist.name) }
     var sortByTitle by remember(playlist.id) { mutableStateOf(false) }
@@ -1988,6 +1999,7 @@ internal fun PlaylistDetailScreen(
             about = ListAbout.from(root)
             val listName = root.optJSONObject("list")?.optString("name").orEmpty().ifBlank { root.optString("name") }
             listName.takeIf { it.isNotBlank() }?.let { displayName = it }
+            if (root.has("can_manage")) canManage = root.optBoolean("can_manage", canManage)
             randomExcluded = root.optBoolean("random_excluded", false)
             root.optJSONObject("listening")?.let { l ->
                 orderedOnce = l.optBoolean("ordered", false)
@@ -2195,7 +2207,7 @@ internal fun PlaylistDetailScreen(
                             small = true,
                             onClick = { exportOpen = true },
                         )
-                        if ((playlist.isLocal || playlist.deletable) && playlist.canManage) {
+                        if ((playlist.isLocal || playlist.deletable) && canManage) {
                             if (playlist.isLocal) {
                                 PwaButton(
                                     text = "重命名",
@@ -2226,36 +2238,46 @@ internal fun PlaylistDetailScreen(
                 }
             }
 
-            item(key = "pl_random_rule") {
-                LibraryRandomRuleSection(
-                    noun = "歌单",
-                    listeningEnabled = true,
-                    sortByTitle = sortByTitle,
-                    onSortByTitleChange = {
-                        sortByTitle = it
-                        syncListening(byTitle = it)
-                    },
-                    randomExcluded = randomExcluded,
-                    onRandomExcludedChange = { ex ->
-                        randomExcluded = ex
-                        if (isLive && app != null) {
-                            scope.launch {
-                                val encId = URLEncoder.encode(listGuid, "UTF-8").replace("+", "%20")
-                                AdminApiHelper.requestJson(app, "PUT", "/api/lists/$encId/random-exclusion", JSONObject().put("exclude", ex))
+            if (canManage) {
+                item(key = "pl_random_rule") {
+                    LibraryRandomRuleSection(
+                        noun = "歌单",
+                        listeningEnabled = true,
+                        sortByTitle = sortByTitle,
+                        onSortByTitleChange = {
+                            sortByTitle = it
+                            syncListening(byTitle = it)
+                        },
+                        randomExcluded = randomExcluded,
+                        onRandomExcludedChange = { ex ->
+                            val prev = randomExcluded
+                            randomExcluded = ex
+                            if (isLive && app != null) {
+                                scope.launch {
+                                    val encId = URLEncoder.encode(listGuid, "UTF-8").replace("+", "%20")
+                                    AdminApiHelper.requestJson(app, "PUT", "/api/lists/$encId/random-exclusion", JSONObject().put("exclude", ex))
+                                        .onFailure { err ->
+                                            rollbackIfCurrent(randomExcluded, ex) {
+                                                randomExcluded = prev
+                                                app.playbackStore.setErrorMessage(err.message ?: "随机规则没有保存")
+                                                refreshPlaylist()
+                                            }
+                                        }
+                                }
                             }
-                        }
-                    },
-                    orderedOnce = orderedOnce,
-                    onOrderedOnceChange = {
-                        orderedOnce = it
-                        syncListening(ordered = it)
-                    },
-                    rememberProgress = rememberProgress,
-                    onRememberProgressChange = {
-                        rememberProgress = it
-                        syncListening(rememberProg = it)
-                    },
-                )
+                        },
+                        orderedOnce = orderedOnce,
+                        onOrderedOnceChange = {
+                            orderedOnce = it
+                            syncListening(ordered = it)
+                        },
+                        rememberProgress = rememberProgress,
+                        onRememberProgressChange = {
+                            rememberProgress = it
+                            syncListening(rememberProg = it)
+                        },
+                    )
+                }
             }
 
             if (effectiveTracks.size > 30) {

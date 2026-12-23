@@ -130,12 +130,49 @@ private data class MusicAlarmRecord(
     val createdByName: String = "",
 )
 
-private data class AlarmPreviewEntry(
+internal data class AlarmPreviewEntry(
     val dateLabel: String,
     val weekday: String,
     val time: String,
     val note: String? = null,
 )
+
+internal fun filterAuthorizedAlarmSpeakers(
+    speakers: List<SpeakerDeviceState>,
+    canManageSpeakerAlarm: (String) -> Boolean,
+): List<SpeakerDeviceState> = speakers.filter { it.inAccount && canManageSpeakerAlarm(it.id) }
+
+internal fun pickDefaultAlarmSpeaker(
+    authorizedSpeakers: List<SpeakerDeviceState>,
+): SpeakerDeviceState? = authorizedSpeakers.firstOrNull { it.mode != "off" } ?: authorizedSpeakers.firstOrNull()
+
+internal data class AlarmPreviewResult(
+    val items: List<AlarmPreviewEntry>,
+    val warning: String,
+)
+
+internal fun parseAlarmPreviewResponse(
+    obj: JSONObject,
+    fallbackHour: Int,
+    fallbackMinute: Int,
+): AlarmPreviewResult? {
+    val arr = obj.optJSONArray("items") ?: obj.optJSONArray("next") ?: return null
+    val remote = buildList {
+        for (i in 0 until minOf(arr.length(), 3)) {
+            val item = arr.optJSONObject(i) ?: continue
+            val at = item.optString("at")
+            val date = item.optString("date").ifBlank { if (at.length >= 10) at.substring(5, 10) else at }
+            val wk = item.optString("weekday")
+            val tm = item.optString("time").ifBlank { "${pad2(fallbackHour)}:${pad2(fallbackMinute)}" }
+            val note = item.optString("note").takeIf { it.isNotBlank() }
+            add(AlarmPreviewEntry(dateLabel = date, weekday = wk, time = tm, note = note))
+        }
+    }
+    return AlarmPreviewResult(
+        items = remote,
+        warning = obj.optString("warning").trim(),
+    )
+}
 
 private val ALARM_REPEAT_OPTIONS = listOf(
     "cn_workday" to "法定工作日（含调休）",
@@ -696,7 +733,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                                 },
                             )
                         }
-                    } else if (currentMe.canManageAnyAlarm) {
+                    } else if (currentMe.canManageAnyAlarm && filterAuthorizedAlarmSpeakers(speakers, currentMe::canManageSpeakerAlarm).isNotEmpty()) {
                         SpeakerSquareBtn(
                             text = "新建闹钟",
                             primary = true,
@@ -826,12 +863,14 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                                 color = palette.ink2,
                                 fontSize = DesignTokens.TypeSize.body,
                             )
-                            SpeakerSquareBtn(
-                                text = "新建闹钟",
-                                primary = true,
-                                small = false,
-                                onClick = { creatingAlarm = true },
-                            )
+                            if (currentMe.canManageAnyAlarm && filterAuthorizedAlarmSpeakers(speakers, currentMe::canManageSpeakerAlarm).isNotEmpty()) {
+                                SpeakerSquareBtn(
+                                    text = "新建闹钟",
+                                    primary = true,
+                                    small = false,
+                                    onClick = { creatingAlarm = true },
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1038,11 +1077,23 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
         // 1:1 音乐闹钟新建/编辑抽屉（Alarms.tsx:344-818）
         if (creatingAlarm || editingAlarm != null) {
             val isNew = creatingAlarm && editingAlarm == null
-            val firstSpeaker = speakers.firstOrNull { it.inAccount && it.mode != "off" } ?: speakers.firstOrNull()
+            val authorizedAlarmSpeakers = filterAuthorizedAlarmSpeakers(speakers, currentMe::canManageSpeakerAlarm)
+            val firstSpeaker = pickDefaultAlarmSpeaker(authorizedAlarmSpeakers)
             if (isNew && firstSpeaker == null) {
                 creatingAlarm = false
-                calToast = "当前还没有可用音箱，请先到「设备」页从小米同步音箱"
+                calToast = "当前没有已授权可建闹钟的音箱"
             } else {
+                val editorSpeakers = if (isNew) {
+                    authorizedAlarmSpeakers
+                } else {
+                    val curId = editingAlarm!!.deviceId
+                    if (authorizedAlarmSpeakers.any { it.id == curId }) {
+                        authorizedAlarmSpeakers
+                    } else {
+                        val curSpk = speakers.firstOrNull { it.id == curId }
+                        if (curSpk != null) listOf(curSpk) + authorizedAlarmSpeakers else authorizedAlarmSpeakers
+                    }
+                }
                 val initial = editingAlarm ?: MusicAlarmRecord(
                     id = 0L,
                     name = "早安音乐",
@@ -1067,7 +1118,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                 AlarmEditorDialog(
                     initial = initial,
                     isNew = isNew,
-                    speakers = speakers,
+                    speakers = editorSpeakers,
                     onDismiss = {
                         creatingAlarm = false
                         editingAlarm = null
@@ -1637,36 +1688,25 @@ private fun AlarmEditorDialog(
     val hourChoices = remember { (0..23).map { pad2(it) } }
     val minuteChoices = remember { (0..59).map { pad2(it) } }
     val speakerChoices = speakers.map { "${it.name}（${it.hardware}）" }
-    val selectedSpeakerText = run {
-        val found = speakers.firstOrNull { it.id == deviceId } ?: speakers.firstOrNull()
-        found?.let { "${it.name}（${it.hardware}）" } ?: ""
+    val selectedSpeakerIdx = speakers.indexOfFirst { it.id == deviceId }.let { if (it >= 0) it else 0 }
+    val isLive = AdminApiHelper.rememberIsLive(app)
+    var preview by remember(hour, minute, repeatKind, weekdaysMask, isLive) {
+        mutableStateOf(
+            if (isLive) null else AlarmPreviewResult(computeAlarmPreviews(hour, minute, repeatKind, weekdaysMask, limit = 3), ""),
+        )
     }
-    var previews by remember(hour, minute, repeatKind, weekdaysMask) {
-        mutableStateOf(computeAlarmPreviews(hour, minute, repeatKind, weekdaysMask, limit = 3))
-    }
+    var previewFailed by remember(hour, minute, repeatKind, weekdaysMask, isLive) { mutableStateOf(false) }
     // 非沙盒模式实调 POST /api/alarms/preview 获取精准中国法定节假日/调休预览（最多 3 条）
-    LaunchedEffect(hour, minute, repeatKind, weekdaysMask, app) {
-        if (!AdminApiHelper.isLive(app)) return@LaunchedEffect
+    LaunchedEffect(hour, minute, repeatKind, weekdaysMask, app, isLive) {
+        if (!isLive) return@LaunchedEffect
         val req = JSONObject()
             .put("hour", hour)
             .put("minute", minute)
             .put("repeat_kind", repeatKind)
             .put("weekdays_mask", weekdaysMask)
-        AdminApiHelper.requestJson(app, "POST", "/api/alarms/preview", req).onSuccess { obj ->
-            val arr = obj.optJSONArray("next") ?: obj.optJSONArray("items") ?: return@onSuccess
-            val remote = buildList {
-                for (i in 0 until minOf(arr.length(), 3)) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val at = item.optString("at")
-                    val date = item.optString("date").ifBlank { if (at.length >= 10) at.substring(5, 10) else at }
-                    val wk = item.optString("weekday")
-                    val tm = item.optString("time").ifBlank { "${pad2(hour)}:${pad2(minute)}" }
-                    val note = item.optString("note").takeIf { it.isNotBlank() }
-                    add(AlarmPreviewEntry(dateLabel = date, weekday = wk, time = tm, note = note))
-                }
-            }
-            if (remote.isNotEmpty()) previews = remote
-        }
+        preview = AdminApiHelper.requestJson(app, "POST", "/api/alarms/preview", req)
+            .getOrNull()?.let { parseAlarmPreviewResponse(it, hour, minute) }
+        previewFailed = preview == null
     }
     val inputShape = RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp)
 
@@ -1735,11 +1775,10 @@ private fun AlarmEditorDialog(
                 // 3. 目标音箱
                 Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp)) {
                     Text("目标音箱", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
-                    SettingPickButton(
-                        selected = selectedSpeakerText,
+                    SettingPickIndexButton(
+                        selectedIndex = selectedSpeakerIdx,
                         options = speakerChoices,
-                        onSelect = { picked ->
-                            val idx = speakerChoices.indexOf(picked)
+                        onSelectIndex = { idx ->
                             if (idx in speakers.indices) deviceId = speakers[idx].id
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -1813,7 +1852,15 @@ private fun AlarmEditorDialog(
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                     ) {
                         Text("接下来预计响铃日期", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
-                        if (previews.isEmpty()) {
+                        val previews = preview?.items
+                        preview?.warning?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = palette.bad, fontSize = DesignTokens.TypeSize.micro)
+                        }
+                        if (previewFailed) {
+                            Text("读取响铃日期失败", color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
+                        } else if (previews == null) {
+                            Text("正在读取响铃日期…", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+                        } else if (previews.isEmpty()) {
                             Text("当前规则下暂无匹配的响铃日期", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
                         } else {
                             FlowRow(
@@ -1923,12 +1970,12 @@ private fun AlarmEditorDialog(
                         } else {
                             val labels = effectivePlaylists.map { it.second }
                             val currentListId = runCatching { JSONObject(sourceRef).optString("list_id") }.getOrDefault(sourceRef)
-                            val currentLabel = effectivePlaylists.firstOrNull { it.first == currentListId }?.second ?: labels.first()
-                            SettingPickButton(
-                                selected = currentLabel,
+                            val selectedPlaylistIdx = effectivePlaylists.indexOfFirst { it.first == currentListId }.let { if (it >= 0) it else 0 }
+                            SettingPickIndexButton(
+                                selectedIndex = selectedPlaylistIdx,
                                 options = labels,
-                                onSelect = { picked ->
-                                    val item = effectivePlaylists.firstOrNull { it.second == picked }
+                                onSelectIndex = { idx ->
+                                    val item = effectivePlaylists.getOrNull(idx)
                                     if (item != null) {
                                         sourceRef = JSONObject().put("list_id", item.first).toString()
                                         sourceLabel = "歌单：${item.second.substringBefore('（')}"
@@ -1944,12 +1991,12 @@ private fun AlarmEditorDialog(
                             val o = JSONObject(sourceRef)
                             "${o.optString("platform")}:${o.optString("chart_key")}"
                         }.getOrDefault(sourceRef)
-                        val currentLabel = chartChoices.firstOrNull { it.first == currentKey }?.second ?: labels.first()
-                        SettingPickButton(
-                            selected = currentLabel,
+                        val selectedChartIdx = chartChoices.indexOfFirst { it.first == currentKey }.let { if (it >= 0) it else 0 }
+                        SettingPickIndexButton(
+                            selectedIndex = selectedChartIdx,
                             options = labels,
-                            onSelect = { picked ->
-                                val item = chartChoices.firstOrNull { it.second == picked }
+                            onSelectIndex = { idx ->
+                                val item = chartChoices.getOrNull(idx)
                                 if (item != null) {
                                     val parts = item.first.split(":", limit = 2)
                                     sourceRef = JSONObject()

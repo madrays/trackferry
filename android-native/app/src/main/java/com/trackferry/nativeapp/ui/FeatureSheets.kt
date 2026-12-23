@@ -69,6 +69,13 @@ private fun formatDurationLabel(ms: Long): String {
     return String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L)
 }
 
+internal fun customNonMusicWords(root: JSONObject): List<String>? {
+    val words = root.optJSONArray("custom") ?: return null
+    return List(words.length()) { words.optString(it) }
+}
+
+internal fun canMutateNonMusicWords(loaded: Boolean, saving: Boolean): Boolean = loaded && !saving
+
 @Composable
 private fun TokenTextField(
     value: String,
@@ -77,6 +84,7 @@ private fun TokenTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    enabled: Boolean = true,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)
@@ -102,6 +110,7 @@ private fun TokenTextField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            enabled = enabled,
             singleLine = singleLine,
             minLines = minLines,
             textStyle = TextStyle(color = palette.ink, fontSize = DesignTokens.TypeSize.caption),
@@ -120,9 +129,14 @@ private fun TokenTextField(
 internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
+    val isLive = AdminApiHelper.rememberIsLive(app)
     var customWords by remember { mutableStateOf<List<String>>(emptyList()) }
     var builtinWords by remember { mutableStateOf<List<String>>(emptyList()) }
     var maxWords by remember { mutableStateOf(200) }
+    var loaded by remember(app, isLive) { mutableStateOf(!isLive) }
+    var loading by remember(app, isLive) { mutableStateOf(isLive) }
+    var loadError by remember(app, isLive) { mutableStateOf("") }
+    var reloadTick by remember(app, isLive) { mutableStateOf(0) }
     var draft by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var statusTip by remember { mutableStateOf("") }
@@ -131,21 +145,41 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
     var tryQuery by remember { mutableStateOf("") }
     var tryVerdict by remember { mutableStateOf("") }
 
-    LaunchedEffect(app) {
-        AdminApiHelper.requestJson(app, "GET", "/api/intent/non-music").onSuccess { root ->
-            customWords = buildList {
-                val arr = root.optJSONArray("custom")
-                if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i))
-            }
-            builtinWords = buildList {
-                val arr = root.optJSONArray("builtin")
-                if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i))
-            }
-            maxWords = root.optInt("max", 200)
+    LaunchedEffect(app, isLive, reloadTick) {
+        if (!isLive) {
+            loaded = true
+            loading = false
+            loadError = ""
+            return@LaunchedEffect
         }
+        loading = true
+        loadError = ""
+        AdminApiHelper.requestJson(app, "GET", "/api/intent/non-music")
+            .onSuccess { root ->
+                customWords = customNonMusicWords(root) ?: run {
+                    loaded = false
+                    loadError = "读取放行词失败"
+                    return@onSuccess
+                }
+                builtinWords = buildList {
+                    val arr = root.optJSONArray("builtin")
+                    if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i))
+                }
+                maxWords = root.optInt("max", 200)
+                loaded = true
+                loadError = ""
+            }
+            .onFailure { err ->
+                loaded = false
+                loadError = err.message ?: "读取放行词失败"
+            }
+        loading = false
     }
 
+    val canEdit = canMutateNonMusicWords(loaded = loaded, saving = saving)
+
     fun persist(next: List<String>, okMsg: (Int) -> String, clearDraftOnSuccess: Boolean = false) {
+        if (!canMutateNonMusicWords(loaded = loaded, saving = saving)) return
         scope.launch {
             saving = true
             errorTip = ""
@@ -154,9 +188,9 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
             val body = JSONObject().put("words", JSONArray(next))
             AdminApiHelper.requestJson(app, "PUT", "/api/intent/non-music", body)
                 .onSuccess { root ->
-                    val saved = buildList {
-                        val arr = root.optJSONArray("custom")
-                        if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i))
+                    val saved = customNonMusicWords(root) ?: run {
+                        errorTip = "无法确认保存结果，请重新读取放行词"
+                        return@onSuccess
                     }
                     customWords = saved
                     if (clearDraftOnSuccess) draft = ""
@@ -168,6 +202,7 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
     }
 
     fun addRaw(raw: String, fromDraft: Boolean = false) {
+        if (!canMutateNonMusicWords(loaded = loaded, saving = saving)) return
         val parts = raw.split(Regex("[\\n,，、;；]+")).map { it.trim() }.filter { it.isNotBlank() }
         if (parts.isEmpty()) return
         val tooLong = parts.filter { it.codePointCount(0, it.length) > 32 }
@@ -202,6 +237,34 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
             color = palette.ink3,
             fontSize = DesignTokens.TypeSize.caption,
         )
+        if (!loaded) {
+            if (loading) {
+                Text(
+                    text = "正在读取放行词…",
+                    color = palette.ink3,
+                    fontSize = DesignTokens.TypeSize.caption,
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = loadError.ifBlank { "读取放行词失败，请重试后再编辑" },
+                        color = palette.bad,
+                        fontSize = DesignTokens.TypeSize.micro,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PwaButton(
+                        text = "重试",
+                        kind = PwaBtnKind.Default,
+                        small = true,
+                        onClick = { reloadTick++ },
+                    )
+                }
+            }
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
             verticalAlignment = Alignment.CenterVertically,
@@ -210,13 +273,14 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
                 value = draft,
                 onValueChange = { draft = it },
                 placeholder = "逗号/顿号分隔批量添加，如：米小圈、小猪佩奇",
+                enabled = canEdit,
                 modifier = Modifier.weight(1f),
             )
             PwaButton(
                 text = if (saving) "保存中" else "添加",
                 kind = PwaBtnKind.Primary,
                 small = true,
-                enabled = !saving && draft.isNotBlank(),
+                enabled = canEdit && draft.isNotBlank(),
                 onClick = { addRaw(draft, fromDraft = true) },
             )
         }
@@ -231,7 +295,7 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
                     text = if (exists) "✓ $w" else "+ $w",
                     kind = PwaBtnKind.Quiet,
                     small = true,
-                    enabled = !saving && !exists,
+                    enabled = canEdit && !exists,
                     onClick = { addRaw(w) },
                 )
             }
@@ -246,18 +310,18 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.caption,
             )
-            if (customWords.isNotEmpty()) {
+            if (customWords.isNotEmpty() && loaded) {
                 Text(
                     text = "清空",
                     color = palette.stone,
                     fontSize = DesignTokens.TypeSize.caption,
-                    modifier = Modifier.clickable(enabled = !saving) { persist(emptyList(), { "已清空自定义放行词" }) },
+                    modifier = Modifier.clickable(enabled = canEdit) { persist(emptyList(), { "已清空自定义放行词" }) },
                 )
             }
         }
         if (customWords.isEmpty()) {
             Text(
-                text = "暂未添加自定义词。比如小朋友常喊「播放米小圈上学记」，把「米小圈」加进来即可放行。",
+                text = if (!loaded) "未读取到放行词列表，加载成功后可查看与编辑。" else "暂未添加自定义词。比如小朋友常喊「播放米小圈上学记」，把「米小圈」加进来即可放行。",
                 color = palette.ink3,
                 fontSize = DesignTokens.TypeSize.micro,
             )
@@ -272,7 +336,7 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?) {
                             .clip(CircleShape)
                             .background(palette.ink.copy(alpha = 0.08f))
                             .border(DesignTokens.Layout.hairlineDp, palette.line, CircleShape)
-                            .clickable(enabled = !saving) {
+                            .clickable(enabled = canEdit) {
                                 persist(customWords.filterNot { it == w }, { "已移出「$w」" })
                             }
                             .padding(

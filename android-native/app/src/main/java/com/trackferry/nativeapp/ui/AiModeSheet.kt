@@ -85,12 +85,12 @@ private data class AiPromptPreset(
     val text: String,
 )
 
-private data class AiDeviceTarget(
+internal data class AiDeviceTarget(
     val id: String,
     val continuous: Boolean = false,
 )
 
-private data class AiChatCfg(
+internal data class AiChatCfg(
     val kind: String = "responses",
     val url: String = "https://api.openai.com/v1",
     val model: String = "",
@@ -98,7 +98,7 @@ private data class AiChatCfg(
     val hasKey: Boolean = false,
 )
 
-private data class AiSpeechCfg(
+internal data class AiSpeechCfg(
     val kind: String = "xiaoai",
     val url: String = "",
     val model: String = "",
@@ -108,7 +108,7 @@ private data class AiSpeechCfg(
     val hasKey: Boolean = false,
 )
 
-private data class AiModeConfigState(
+internal data class AiModeConfigState(
     val enabled: Boolean = false,
     val phrase: String = "超级变化形态",
     /** 一句话提问的开头；null 是旧服务端没有这一项，不显示也不提交。 */
@@ -459,6 +459,70 @@ private fun AiVendorLogo(id: String) {
     }
 }
 
+internal fun parseAiModeConfig(
+    c: JSONObject,
+    fallback: AiModeConfigState = AiModeConfigState(),
+): AiModeConfigState {
+    val chat = c.optJSONObject("chat")
+    val speech = c.optJSONObject("speech")
+    val devs = c.optJSONArray("devices")
+    val targets = buildList {
+        if (devs != null) {
+            for (i in 0 until devs.length()) {
+                val o = devs.optJSONObject(i) ?: continue
+                add(AiDeviceTarget(o.optString("id"), o.optBoolean("continuous", false)))
+            }
+        }
+    }
+    return AiModeConfigState(
+        enabled = c.optBoolean("enabled", false),
+        phrase = c.optString("phrase", "超级变化形态").ifBlank { "超级变化形态" },
+        triggers = c.optJSONArray("triggers")?.let { a -> List(a.length()) { a.optString(it) }.filter(String::isNotBlank) },
+        identity = c.optString("identity", fallback.identity),
+        prompt = c.optString("prompt", fallback.prompt),
+        waitCue = c.optBoolean("wait_cue", true),
+        musicSkill = c.optBoolean("music_skill", true),
+        chat = AiChatCfg(
+            kind = chat?.optString("kind", "responses") ?: "responses",
+            url = chat?.optString("url", "") ?: "",
+            model = chat?.optString("model", "") ?: "",
+            hasKey = chat?.optBoolean("has_key", false) ?: false,
+        ),
+        speech = AiSpeechCfg(
+            kind = speech?.optString("kind", "xiaoai") ?: "xiaoai",
+            url = speech?.optString("url", "") ?: "",
+            model = speech?.optString("model", "") ?: "",
+            voice = speech?.optString("voice", "") ?: "",
+            style = speech?.optString("style", "") ?: "",
+            hasKey = speech?.optBoolean("has_key", false) ?: false,
+        ),
+        fallback = c.optString("fallback", ""),
+        devices = targets,
+    )
+}
+
+internal fun resolveAiSavedConfig(
+    submitted: AiModeConfigState,
+    responseObj: JSONObject,
+): AiModeConfigState {
+    val c = responseObj.optJSONObject("config")
+    if (c != null) {
+        return parseAiModeConfig(c, submitted)
+    }
+    return submitted.copy(
+        chat = submitted.chat.copy(
+            key = "",
+            hasKey = submitted.chat.hasKey || submitted.chat.key.isNotBlank(),
+        ),
+        speech = submitted.speech.copy(
+            key = "",
+            hasKey = submitted.speech.hasKey || submitted.speech.key.isNotBlank(),
+        ),
+    )
+}
+
+internal fun hasMoreAiHistory(obj: JSONObject): Boolean = obj.optInt("page", 1) < obj.optInt("pages", 1)
+
 /**
  * 2 列等宽带彩色 Logo 的厂商卡片网格（1:1 对齐 ai-mode.css:32-38 & 120-121）。
  */
@@ -466,6 +530,7 @@ private fun AiVendorLogo(id: String) {
 private fun AiVendorGrid(
     presets: List<AiPreset>,
     currentId: String,
+    enabled: Boolean = true,
     onSelect: (AiPreset) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -489,7 +554,7 @@ private fun AiVendorGrid(
                                 palette.teal.copy(alpha = if (selected) 0.56f else 0.16f),
                                 cardShape,
                             )
-                            .clickable { onSelect(p) }
+                            .clickable(enabled = enabled) { onSelect(p) }
                             .padding(
                                 horizontal = DesignTokens.Layout.playerCoverRadiusDp,
                                 vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -530,8 +595,12 @@ internal fun AiModeConfigSheet(
     val context = LocalContext.current
     val app = context.applicationContext as? TrackFerryApp
     val scope = rememberCoroutineScope()
+    val isLive = com.trackferry.nativeapp.network.AdminApiHelper.rememberIsLive(app)
 
     var tab by remember(initialSpeakerId) { mutableStateOf(if (initialSpeakerId.isNotBlank()) "devices" else "model") }
+    var configLoaded by remember(isLive) { mutableStateOf(!isLive) }
+    var loadError by remember(isLive) { mutableStateOf<String?>(null) }
+    var reloadTick by remember(isLive) { mutableStateOf(0) }
     var draft by remember {
         mutableStateOf(
             AiModeConfigState(
@@ -541,7 +610,7 @@ internal fun AiModeConfigSheet(
         )
     }
     var savedSnapshot by remember { mutableStateOf(draft) }
-    val isDirty = draft != savedSnapshot
+    val isDirty = configLoaded && draft != savedSnapshot
     var triggersText by remember { mutableStateOf(draft.triggers.orEmpty().joinToString("、")) }
     var chatId by remember { mutableStateOf("openai") }
     var voiceId by remember { mutableStateOf("xiaoai") }
@@ -638,50 +707,25 @@ internal fun AiModeConfigSheet(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isLive, reloadTick) {
+        if (!isLive) {
+            configLoaded = true
+            loadError = null
+            return@LaunchedEffect
+        }
+        configLoaded = false
+        loadError = null
         val res = aiRequestJson(app, "GET", "")
-        res.getOrNull()?.let { root ->
+        res.onSuccess { root ->
             if (root.has("stream_ready")) {
                 streamReady = root.optBoolean("stream_ready", true)
             }
-        }
-        res.getOrNull()?.optJSONObject("config")?.let { c ->
-            val chat = c.optJSONObject("chat")
-            val speech = c.optJSONObject("speech")
-            val devs = c.optJSONArray("devices")
-            val targets = buildList {
-                if (devs != null) {
-                    for (i in 0 until devs.length()) {
-                        val o = devs.optJSONObject(i) ?: continue
-                        add(AiDeviceTarget(o.optString("id"), o.optBoolean("continuous", false)))
-                    }
-                }
+            val c = root.optJSONObject("config")
+            if (c == null) {
+                loadError = "服务端返回的配置格式异常"
+                return@onSuccess
             }
-            val loaded = AiModeConfigState(
-                enabled = c.optBoolean("enabled", false),
-                phrase = c.optString("phrase", "超级变化形态").ifBlank { "超级变化形态" },
-                triggers = c.optJSONArray("triggers")?.let { a -> List(a.length()) { a.optString(it) }.filter(String::isNotBlank) },
-                identity = c.optString("identity", draft.identity),
-                prompt = c.optString("prompt", draft.prompt),
-                waitCue = c.optBoolean("wait_cue", true),
-                musicSkill = c.optBoolean("music_skill", true),
-                chat = AiChatCfg(
-                    kind = chat?.optString("kind", "responses") ?: "responses",
-                    url = chat?.optString("url", "") ?: "",
-                    model = chat?.optString("model", "") ?: "",
-                    hasKey = chat?.optBoolean("has_key", false) ?: false,
-                ),
-                speech = AiSpeechCfg(
-                    kind = speech?.optString("kind", "xiaoai") ?: "xiaoai",
-                    url = speech?.optString("url", "") ?: "",
-                    model = speech?.optString("model", "") ?: "",
-                    voice = speech?.optString("voice", "") ?: "",
-                    style = speech?.optString("style", "") ?: "",
-                    hasKey = speech?.optBoolean("has_key", false) ?: false,
-                ),
-                fallback = c.optString("fallback", ""),
-                devices = targets,
-            )
+            val loaded = parseAiModeConfig(c, draft)
             draft = loaded
             savedSnapshot = loaded
             triggersText = loaded.triggers.orEmpty().joinToString("、")
@@ -690,12 +734,17 @@ internal fun AiModeConfigSheet(
                 loaded.speech.kind == "xiaoai" -> "xiaoai"
                 else -> AI_VOICE_PRESETS.firstOrNull { it.kind == loaded.speech.kind && (it.url.isEmpty() || it.url == loaded.speech.url) && it.id != "custom" }?.id ?: "custom"
             }
+            configLoaded = true
+            loadError = null
+        }.onFailure { err ->
+            configLoaded = false
+            loadError = err.message ?: "读取设置失败"
         }
     }
 
     // 切换到运行记录分页时自动加载并每 3.5 秒刷新第一页（保留已翻页更早会话）
-    LaunchedEffect(tab, app) {
-        if (tab != "history" || !com.trackferry.nativeapp.network.AdminApiHelper.isLive(app)) return@LaunchedEffect
+    LaunchedEffect(tab, app, configLoaded) {
+        if (!configLoaded || tab != "history" || !com.trackferry.nativeapp.network.AdminApiHelper.isLive(app)) return@LaunchedEffect
         while (true) {
             val res = aiRequestJson(app, "GET", "/history?page=1&anchor=0")
             res.getOrNull()?.let { obj ->
@@ -711,7 +760,7 @@ internal fun AiModeConfigSheet(
                 if (historyPage <= 1) {
                     val anc = obj.optLong("anchor", 0L)
                     if (anc > 0L) historyAnchor = anc
-                    historyHasMore = obj.optInt("page", 1) < obj.optInt("pages", 1)
+                    historyHasMore = hasMoreAiHistory(obj)
                 }
             }
             kotlinx.coroutines.delay(3500L)
@@ -735,7 +784,36 @@ internal fun AiModeConfigSheet(
             title = "AI 问答配置 · 仅供娱乐",
             onDismiss = { if (busyLabel.isEmpty()) onDismiss() },
         ) {
-            Column(
+            val editEnabled = busyLabel.isEmpty()
+            if (!configLoaded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = DesignTokens.Layout.gutterDp),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    if (loadError != null) {
+                        Text(
+                            text = loadError.orEmpty(),
+                            color = palette.bad,
+                            fontSize = DesignTokens.TypeSize.caption,
+                        )
+                        PwaButton(
+                            text = "重试",
+                            kind = PwaBtnKind.Default,
+                            small = true,
+                            onClick = { reloadTick++ },
+                        )
+                    } else {
+                        Text(
+                            text = "正在读取设置…",
+                            color = palette.ink3,
+                            fontSize = DesignTokens.TypeSize.body,
+                        )
+                    }
+                }
+            } else Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
             ) {
@@ -791,7 +869,7 @@ internal fun AiModeConfigSheet(
                                                     Modifier
                                                 },
                                             )
-                                            .clickable {
+                                            .clickable(enabled = editEnabled) {
                                                 tab = id
                                                 feedback = null
                                             },
@@ -861,6 +939,7 @@ internal fun AiModeConfigSheet(
                             AiVendorGrid(
                                 presets = AI_MODEL_PRESETS,
                                 currentId = chatId,
+                                enabled = editEnabled,
                                 onSelect = { p ->
                                     chatId = p.id
                                     modelOptions = emptyList()
@@ -880,18 +959,20 @@ internal fun AiModeConfigSheet(
                                             text = label,
                                             kind = if (draft.chat.url == addr) PwaBtnKind.Primary else PwaBtnKind.Default,
                                             small = true,
+                                            enabled = editEnabled,
                                             onClick = { draft = draft.copy(chat = draft.chat.copy(url = addr)) },
                                         )
                                     }
                                 }
                             }
-                            AiLabeledTextField("服务地址", draft.chat.url, "https://example.com/v1", fieldColors) {
+                            AiLabeledTextField("服务地址", draft.chat.url, "https://example.com/v1", fieldColors, enabled = editEnabled) {
                                 draft = draft.copy(chat = draft.chat.copy(url = it))
                             }
                             AiLabeledPick(
                                 title = "接口协议",
                                 options = AI_PROTOCOLS.map { it.second },
                                 selected = AI_PROTOCOLS.firstOrNull { it.first == draft.chat.kind }?.second ?: "Chat Completions",
+                                enabled = editEnabled,
                                 onSelect = { label ->
                                     val k = AI_PROTOCOLS.firstOrNull { it.second == label }?.first ?: "chat"
                                     draft = draft.copy(chat = draft.chat.copy(kind = k))
@@ -903,12 +984,14 @@ internal fun AiModeConfigSheet(
                                 placeholder = if (draft.chat.hasKey) "留空沿用已保存的密钥" else "输入服务商 API Key",
                                 colors = fieldColors,
                                 password = true,
+                                enabled = editEnabled,
                             ) { draft = draft.copy(chat = draft.chat.copy(key = it)) }
                             if (draft.chat.hasKey && draft.chat.key.isEmpty()) {
                                 PwaButton(
                                     text = "清除已保存密钥",
                                     kind = PwaBtnKind.Default,
                                     small = true,
+                                    enabled = editEnabled,
                                     onClick = { draft = draft.copy(chat = draft.chat.copy(hasKey = false, key = "")) },
                                 )
                             }
@@ -919,7 +1002,7 @@ internal fun AiModeConfigSheet(
                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                             ) {
                                 Box(modifier = Modifier.weight(1f)) {
-                                    AiLabeledTextField("模型", draft.chat.model, "选择或手填模型 ID", fieldColors) {
+                                    AiLabeledTextField("模型", draft.chat.model, "选择或手填模型 ID", fieldColors, enabled = editEnabled) {
                                         draft = draft.copy(chat = draft.chat.copy(model = it.take(120)))
                                     }
                                 }
@@ -967,6 +1050,7 @@ internal fun AiModeConfigSheet(
                                     title = "快速选用模型",
                                     options = modelOptions,
                                     selected = draft.chat.model.ifBlank { modelOptions.first() },
+                                    enabled = editEnabled,
                                     onSelect = { draft = draft.copy(chat = draft.chat.copy(model = it)) },
                                 )
                             }
@@ -976,7 +1060,7 @@ internal fun AiModeConfigSheet(
                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                             ) {
                                 Box(modifier = Modifier.weight(1f)) {
-                                    AiLabeledTextField("连接测试", testText, "输入一句试问", fieldColors) { testText = it.take(400) }
+                                    AiLabeledTextField("连接测试", testText, "输入一句试问", fieldColors, enabled = editEnabled) { testText = it.take(400) }
                                 }
                                 PwaButton(
                                     text = "发送试问",
@@ -1048,7 +1132,7 @@ internal fun AiModeConfigSheet(
                                                         if (selected) palette.teal.copy(alpha = 0.56f) else palette.line,
                                                         RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp),
                                                     )
-                                                    .clickable { draft = draft.copy(identity = p.identity, prompt = p.text) }
+                                                    .clickable(enabled = editEnabled) { draft = draft.copy(identity = p.identity, prompt = p.text) }
                                                     .padding(DesignTokens.Layout.dockBottomMarginDp),
                                                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
                                             ) {
@@ -1059,10 +1143,10 @@ internal fun AiModeConfigSheet(
                                     }
                                 }
                             }
-                            AiLabeledTextField("助手身份", draft.identity, "例如：你是 TrackFerry 的家庭语音助手。", fieldColors) {
+                            AiLabeledTextField("助手身份", draft.identity, "例如：你是 TrackFerry 的家庭语音助手。", fieldColors, enabled = editEnabled) {
                                 draft = draft.copy(identity = it)
                             }
-                            AiLabeledTextField("自定义要求", draft.prompt, "描述回答风格与长度", fieldColors, singleLine = false) {
+                            AiLabeledTextField("自定义要求", draft.prompt, "描述回答风格与长度", fieldColors, singleLine = false, enabled = editEnabled) {
                                 draft = draft.copy(prompt = truncateUtf8Bytes(it, 6000))
                             }
                             val promptBytes = draft.prompt.toByteArray(Charsets.UTF_8).size
@@ -1086,6 +1170,7 @@ internal fun AiModeConfigSheet(
                                 title = "回答较慢时给一句提示",
                                 subtitle = "约 3 秒仍在等待才播报，一轮最多一句。",
                                 checked = draft.waitCue,
+                                enabled = editEnabled,
                                 onCheckedChange = { draft = draft.copy(waitCue = it) },
                             )
                         }
@@ -1095,6 +1180,7 @@ internal fun AiModeConfigSheet(
                             AiVendorGrid(
                                 presets = AI_VOICE_PRESETS,
                                 currentId = voiceId,
+                                enabled = editEnabled,
                                 onSelect = { p ->
                                     voiceId = p.id
                                     draft = draft.copy(
@@ -1107,14 +1193,14 @@ internal fun AiModeConfigSheet(
                                 Text(voiceNote, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
                             }
                             if (draft.speech.kind != "xiaoai") {
-                                AiLabeledTextField("语音服务地址", draft.speech.url, "https://example.com/v1", fieldColors) {
+                                AiLabeledTextField("语音服务地址", draft.speech.url, "https://example.com/v1", fieldColors, enabled = editEnabled) {
                                     draft = draft.copy(speech = draft.speech.copy(url = it))
                                 }
-                                AiLabeledTextField("API 密钥", draft.speech.key, "输入语音服务 API Key", fieldColors, password = true) {
+                                AiLabeledTextField("API 密钥", draft.speech.key, "输入语音服务 API Key", fieldColors, password = true, enabled = editEnabled) {
                                     draft = draft.copy(speech = draft.speech.copy(key = it))
                                 }
                                 if (draft.speech.kind != "azure") {
-                                    AiLabeledTextField("语音模型", draft.speech.model, "模型名称", fieldColors) {
+                                    AiLabeledTextField("语音模型", draft.speech.model, "模型名称", fieldColors, enabled = editEnabled) {
                                         draft = draft.copy(speech = draft.speech.copy(model = it))
                                     }
                                 }
@@ -1123,16 +1209,17 @@ internal fun AiModeConfigSheet(
                                         title = "音色",
                                         options = AI_MIMO_VOICES.map { it.second },
                                         selected = AI_MIMO_VOICES.firstOrNull { it.first == draft.speech.voice }?.second ?: "MiMo 默认",
+                                        enabled = editEnabled,
                                         onSelect = { label ->
                                             val v = AI_MIMO_VOICES.firstOrNull { it.second == label }?.first ?: "mimo_default"
                                             draft = draft.copy(speech = draft.speech.copy(voice = v))
                                         },
                                     )
-                                    AiLabeledTextField("播报语气（可选）", draft.speech.style, "例如：自然、温和，像在和朋友聊天", fieldColors) {
+                                    AiLabeledTextField("播报语气（可选）", draft.speech.style, "例如：自然、温和，像在和朋友聊天", fieldColors, enabled = editEnabled) {
                                         draft = draft.copy(speech = draft.speech.copy(style = it))
                                     }
                                 } else {
-                                    AiLabeledTextField("音色", draft.speech.voice, "音色 ID", fieldColors) {
+                                    AiLabeledTextField("音色", draft.speech.voice, "音色 ID", fieldColors, enabled = editEnabled) {
                                         draft = draft.copy(speech = draft.speech.copy(voice = it))
                                     }
                                 }
@@ -1140,16 +1227,18 @@ internal fun AiModeConfigSheet(
                                     title = "主声音合成失败时",
                                     options = listOf("结束本轮播报", "改用小爱原声"),
                                     selected = if (draft.fallback == "xiaoai") "改用小爱原声" else "结束本轮播报",
+                                    enabled = editEnabled,
                                     onSelect = { draft = draft.copy(fallback = if (it == "改用小爱原声") "xiaoai" else "") },
                                 )
                             }
-                            AiLabeledTextField("试听文本", sampleText, "输入试听句子", fieldColors) { sampleText = it.take(180) }
+                            AiLabeledTextField("试听文本", sampleText, "输入试听句子", fieldColors, enabled = editEnabled) { sampleText = it.take(180) }
                             val spkNames = speakers.map { it.name }.ifEmpty { listOf("暂无音箱") }
                             val selectedSpkName = speakers.firstOrNull { it.id == previewDeviceId }?.name ?: spkNames.first()
                             AiLabeledPick(
                                 title = "试听音箱",
                                 options = spkNames,
                                 selected = selectedSpkName,
+                                enabled = editEnabled,
                                 onSelect = { name -> previewDeviceId = speakers.firstOrNull { it.name == name }?.id.orEmpty() },
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
@@ -1248,9 +1337,10 @@ internal fun AiModeConfigSheet(
                                 title = "允许 AI 模式找歌与点歌",
                                 subtitle = "默认在和你对话的音箱播放，也可以说出另一台音箱、电视或投放设备的名字。",
                                 checked = draft.musicSkill,
+                                enabled = editEnabled,
                                 onCheckedChange = { draft = draft.copy(musicSkill = it) },
                             )
-                            AiLabeledTextField("试一段线索", musicText, "输入一句歌词或模糊描述", fieldColors, singleLine = false) {
+                            AiLabeledTextField("试一段线索", musicText, "输入一句歌词或模糊描述", fieldColors, singleLine = false, enabled = editEnabled) {
                                 musicText = it.take(400)
                                 musicResult = null
                             }
@@ -1318,11 +1408,11 @@ internal fun AiModeConfigSheet(
 
                         "devices" -> {
                             AiSectionTitle("启用音箱", "与当前小米账号的音箱共用接入和识别设置。")
-                            AiLabeledTextField("进入口令", draft.phrase, "例如：超级变化形态", fieldColors) {
+                            AiLabeledTextField("进入口令", draft.phrase, "例如：超级变化形态", fieldColors, enabled = editEnabled) {
                                 draft = draft.copy(phrase = it.take(30))
                             }
                             draft.triggers?.let { openers ->
-                                AiLabeledTextField("一句话提问的开头", triggersText, "留空就关闭", fieldColors) {
+                                AiLabeledTextField("一句话提问的开头", triggersText, "留空就关闭", fieldColors, enabled = editEnabled) {
                                     triggersText = it
                                     draft = draft.copy(triggers = aiOpeners(it))
                                 }
@@ -1356,6 +1446,7 @@ internal fun AiModeConfigSheet(
                                             title = spk.name,
                                             subtitle = "${spk.hardware} · ${if (!spk.inAccount) "已不在当前账号" else if (spk.mode == "off") "需先设为观察或接管" else if (spk.isOnline) "在线" else "离线"}",
                                             checked = checked,
+                                            enabled = editEnabled,
                                             onCheckedChange = { on ->
                                                 if (!eligible && on) {
                                                     feedback = false to "请先在音箱页将「${spk.name}」设为观察或接管"
@@ -1370,6 +1461,7 @@ internal fun AiModeConfigSheet(
                                                 title = "每次答完后继续收音（实验）",
                                                 subtitle = if (spk.canWake) "自动开启下一轮对话收音" else "该机型不支持远端唤醒继续收音",
                                                 checked = target.continuous && spk.canWake,
+                                                enabled = editEnabled,
                                                 onCheckedChange = { cont ->
                                                     if (!spk.canWake && cont) {
                                                         feedback = false to "「${spk.name}」不支持远端唤醒，无法自动继续收音"
@@ -1413,17 +1505,31 @@ internal fun AiModeConfigSheet(
                                     text = "刷新最新",
                                     kind = PwaBtnKind.Default,
                                     small = true,
+                                    enabled = editEnabled,
                                     onClick = {
                                         scope.launch {
-                                            val res = aiRequestJson(app, "GET", "/history?page=1&anchor=0")
-                                            val arr = res.getOrNull()?.optJSONArray("items")
-                                            if (arr != null) {
-                                                sessions = parseAiHistory(arr)
+                                            if (!com.trackferry.nativeapp.network.AdminApiHelper.isLive(app)) {
+                                                sessions = sandboxAiSessions(speakers)
                                                 historyPage = 1
-                                                historyAnchor = res.getOrNull()?.optLong("anchor", 0L) ?: 0L
-                                                historyHasMore = res.getOrNull()?.optBoolean("has_more", res.getOrNull()?.optBoolean("more", false) == true) == true
+                                                historyAnchor = 0L
+                                                historyHasMore = false
+                                                feedback = true to "运行记录已刷新"
+                                                return@launch
                                             }
-                                            feedback = true to "运行记录已刷新"
+                                            aiRequestJson(app, "GET", "/history?page=1&anchor=0")
+                                                .onSuccess { obj ->
+                                                    val arr = obj.optJSONArray("items")
+                                                    if (arr != null) {
+                                                        sessions = parseAiHistory(arr)
+                                                    }
+                                                    historyPage = obj.optInt("page", 1)
+                                                    historyAnchor = obj.optLong("anchor", 0L)
+                                                    historyHasMore = hasMoreAiHistory(obj)
+                                                    feedback = true to "运行记录已刷新"
+                                                }
+                                                .onFailure { err ->
+                                                    feedback = false to (err.message ?: "刷新运行记录失败")
+                                                }
                                         }
                                     },
                                 )
@@ -1433,25 +1539,28 @@ internal fun AiModeConfigSheet(
                                     text = if (historyPaging) "正在加载更早会话…" else "加载更早会话",
                                     kind = PwaBtnKind.Quiet,
                                     small = true,
-                                    enabled = !historyPaging,
+                                    enabled = !historyPaging && editEnabled,
                                     onClick = {
                                         historyPaging = true
                                         val nextPage = historyPage + 1
                                         scope.launch {
-                                            val res = aiRequestJson(app, "GET", "/history?page=$nextPage&anchor=$historyAnchor")
-                                            res.getOrNull()?.let { obj ->
-                                                val arr = obj.optJSONArray("items")
-                                                if (arr != null) {
-                                                    val moreList = parseAiHistory(arr)
-                                                    val existingIds = sessions.map { it.id }.toSet()
-                                                    val fresh = moreList.filterNot { it.id in existingIds }
-                                                    sessions = sessions + fresh
-                                                    historyPage = nextPage
-                                                    historyHasMore = obj.optInt("page", 1) < obj.optInt("pages", 1) && fresh.isNotEmpty()
-                                                } else {
-                                                    historyHasMore = false
+                                            aiRequestJson(app, "GET", "/history?page=$nextPage&anchor=$historyAnchor")
+                                                .onSuccess { obj ->
+                                                    val arr = obj.optJSONArray("items")
+                                                    if (arr != null) {
+                                                        val moreList = parseAiHistory(arr)
+                                                        val existingIds = sessions.map { it.id }.toSet()
+                                                        val fresh = moreList.filterNot { it.id in existingIds }
+                                                        sessions = sessions + fresh
+                                                        historyPage = obj.optInt("page", nextPage)
+                                                        historyHasMore = hasMoreAiHistory(obj) && fresh.isNotEmpty()
+                                                    } else {
+                                                        historyHasMore = false
+                                                    }
                                                 }
-                                            }
+                                                .onFailure { err ->
+                                                    feedback = false to (err.message ?: "加载更早会话失败")
+                                                }
                                             historyPaging = false
                                         }
                                     },
@@ -1662,7 +1771,7 @@ internal fun AiModeConfigSheet(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                            .clickable { draft = draft.copy(enabled = !draft.enabled) }
+                            .clickable(enabled = editEnabled) { draft = draft.copy(enabled = !draft.enabled) }
                             .padding(vertical = DesignTokens.Layout.trackCoverRadiusDp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
@@ -1688,54 +1797,43 @@ internal fun AiModeConfigSheet(
                                 )
                             }
                         }
-                        Text("启用 AI 问答", color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
+                        Text("启用 AI 问答", color = if (editEnabled) palette.inkBright else palette.ink3, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
                     }
                     PwaButton(
                         text = if (busyLabel == "保存") "正在保存…" else "保存配置",
                         kind = PwaBtnKind.Primary,
                         small = false,
-                        enabled = busyLabel.isEmpty() && isDirty,
+                        enabled = editEnabled && isDirty,
                         onClick = {
+                            val submitted = draft
                             busyLabel = "保存"
                             scope.launch {
                                 if (!com.trackferry.nativeapp.network.AdminApiHelper.isLive(app)) {
                                     busyLabel = ""
-                                    savedSnapshot = draft
+                                    savedSnapshot = submitted
                                     feedback = true to "已保存（演示），新的问答会话将使用这组设置。"
-                                    onSaved(draft.enabled, draft.devices.size, draft.phrase)
+                                    onSaved(submitted.enabled, submitted.devices.size, submitted.phrase)
                                     return@launch
                                 }
                                 val payload = JSONObject()
-                                    .put("enabled", draft.enabled)
-                                    .put("phrase", draft.phrase.trim())
-                                    .apply { draft.triggers?.let { put("triggers", JSONArray(it)) } }
-                                    .put("identity", draft.identity.take(200))
-                                    .put("prompt", truncateUtf8Bytes(draft.prompt, 6000))
-                                    .put("wait_cue", draft.waitCue)
-                                    .put("music_skill", draft.musicSkill)
-                                    .put("fallback", draft.fallback)
-                                    .put("chat", chatJson(draft.chat))
-                                    .put("speech", speechJson(draft.speech))
-                                    .put("devices", JSONArray().apply { draft.devices.forEach { put(JSONObject().put("id", it.id).put("continuous", it.continuous)) } })
+                                    .put("enabled", submitted.enabled)
+                                    .put("phrase", submitted.phrase.trim())
+                                    .apply { submitted.triggers?.let { put("triggers", JSONArray(it)) } }
+                                    .put("identity", submitted.identity.take(200))
+                                    .put("prompt", truncateUtf8Bytes(submitted.prompt, 6000))
+                                    .put("wait_cue", submitted.waitCue)
+                                    .put("music_skill", submitted.musicSkill)
+                                    .put("fallback", submitted.fallback)
+                                    .put("chat", chatJson(submitted.chat))
+                                    .put("speech", speechJson(submitted.speech))
+                                    .put("devices", JSONArray().apply { submitted.devices.forEach { put(JSONObject().put("id", it.id).put("continuous", it.continuous)) } })
                                 val res = aiRequestJson(app, "PUT", "", payload)
                                 busyLabel = ""
                                 res.onSuccess { obj ->
-                                    val c = obj.optJSONObject("config")
-                                    val nextDraft = draft.copy(
-                                        triggers = c?.optJSONArray("triggers")?.let { a -> List(a.length()) { a.optString(it) } } ?: draft.triggers,
-                                        chat = draft.chat.copy(
-                                            key = "",
-                                            hasKey = c?.optJSONObject("chat")?.optBoolean("has_key", draft.chat.hasKey || draft.chat.key.isNotBlank())
-                                                ?: (draft.chat.hasKey || draft.chat.key.isNotBlank()),
-                                        ),
-                                        speech = draft.speech.copy(
-                                            key = "",
-                                            hasKey = c?.optJSONObject("speech")?.optBoolean("has_key", draft.speech.hasKey || draft.speech.key.isNotBlank())
-                                                ?: (draft.speech.hasKey || draft.speech.key.isNotBlank()),
-                                        ),
-                                    )
+                                    val nextDraft = resolveAiSavedConfig(submitted, obj)
                                     draft = nextDraft
                                     savedSnapshot = nextDraft
+                                    triggersText = nextDraft.triggers.orEmpty().joinToString("、")
                                     feedback = true to "已保存，新的问答会话将使用这组设置。"
                                     onSaved(nextDraft.enabled, nextDraft.devices.size, nextDraft.phrase)
                                 }.onFailure { err ->
@@ -1758,6 +1856,7 @@ private fun AiLabeledPick(
     title: String,
     options: List<String>,
     selected: String,
+    enabled: Boolean = true,
     onSelect: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1766,6 +1865,7 @@ private fun AiLabeledPick(
         SettingPickButton(
             options = options,
             selected = selected,
+            enabled = enabled,
             onSelect = onSelect,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -1789,6 +1889,7 @@ private fun AiLabeledTextField(
     colors: androidx.compose.material3.TextFieldColors,
     singleLine: Boolean = true,
     password: Boolean = false,
+    enabled: Boolean = true,
     onValueChange: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1797,6 +1898,7 @@ private fun AiLabeledTextField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
+            enabled = enabled,
             singleLine = singleLine,
             minLines = if (singleLine) 1 else 3,
             placeholder = { Text(placeholder, color = palette.ink3, fontSize = DesignTokens.TypeSize.caption) },
@@ -1813,6 +1915,7 @@ private fun AiSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1827,6 +1930,7 @@ private fun AiSwitchRow(
         }
         TfSwitch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
         )
     }
