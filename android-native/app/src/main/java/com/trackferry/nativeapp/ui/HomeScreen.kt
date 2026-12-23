@@ -236,6 +236,8 @@ fun HomeScreen(
     onToggleTranslation: () -> Unit = {},
     dockClearance: androidx.compose.ui.unit.Dp = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.dockBottomMarginDp,
     modifier: Modifier = Modifier,
+    /** 顶栏右侧的空位，和品牌字同一行，不盖住任何内容。 */
+    topBarEnd: @Composable () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val tabActive = LocalTabActive.current
@@ -387,6 +389,10 @@ fun HomeScreen(
                     .height(DesignTokens.Layout.dockLensRadiusDp)
                     .spec(id = "topbar.wordmark"),
             )
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier.weight(1f).padding(start = DesignTokens.Layout.spaceLgDp),
+            ) { topBarEnd() }
         }
 
         // 内外网切网提示条（仅模拟或真实切网时轻巧浮现）

@@ -45,10 +45,7 @@ public sealed partial class MainWindow
             (_reminderIsServer || update.HasAppUpdate) && !NativeAppUpdater.IsReminderDismissed(_reminderIsServer, _reminderVersion);
         NativeUpdateReminder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (show)
-        {
-            NativeUpdateReminderText.Text = _reminderIsServer ? $"服务端可以升到 {_reminderVersion}" : $"新版 {_reminderVersion} 到港了";
-            NativeUpdateReminderAction.Content = _reminderIsServer ? "查看" : "更新";
-        }
+            NativeUpdateReminderText.Text = _reminderIsServer ? $"服务端可升到 {_reminderVersion}" : $"更新到 {_reminderVersion}";
     }
 
     private async void OnNativeUpdateReminderClick(object sender, RoutedEventArgs e)

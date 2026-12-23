@@ -176,6 +176,30 @@ class SpecParityTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun updateReminderStaysClearOfTheBrandAndTheSong() {
+        var opened = false
+        var dismissed = false
+        val track = SandboxRepository().library.value.tracks.first()
+        rule.setContent {
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(track)), emptyList()) {
+                com.trackferry.nativeapp.ui.UpdatePill("服务端可升到 1.100.10", androidx.compose.ui.graphics.Color.Green,
+                    onOpen = { opened = true }, onDismiss = { dismissed = true })
+            }
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val pill = bounds("home.updateReminder")
+        assertTrue("压住品牌字 $pill", pill.left >= bounds("topbar.wordmark").right)
+        assertTrue("伸出顶栏 $pill", pill.top >= bounds("topbar.fish").top && pill.bottom <= bounds("topbar.fish").bottom)
+        assertTrue("伸出屏幕 $pill", pill.right <= rule.onRoot().fetchSemanticsNode().boundsInRoot.right)
+        rule.onNodeWithText("服务端可升到 1.100.10").performClick()
+        rule.onNode(androidx.compose.ui.test.SemanticsMatcher("收起") {
+            it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "收起更新提醒"
+        }).performClick()
+        rule.runOnIdle { assertTrue(opened && dismissed) }
+    }
+
+    @Test
     fun activeLyricCentersAndControlsClearNavigation() {
         val lines = List(15) { index -> LyricLine(index * 3000L, (index + 1) * 3000L, "示例歌词 $index", "译文") }
         val current = androidx.compose.runtime.mutableIntStateOf(0)
@@ -238,7 +262,7 @@ class SpecParityTest {
     }
 
     @Composable
-    private fun HomeFixture(listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>) {
+    private fun HomeFixture(listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>, topBarEnd: @Composable () -> Unit = {}) {
         val output = OutputTarget(
             id = "local",
             name = "本机",
@@ -279,6 +303,7 @@ class SpecParityTest {
                             onUpdateScrub = {},
                             onCommitScrub = {},
                             onSeekToLyric = {},
+                            topBarEnd = topBarEnd,
                         )
                         Box(
                             modifier = Modifier

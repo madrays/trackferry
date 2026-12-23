@@ -600,10 +600,10 @@ fun TrackFerryRoot(
                                         app.haptics.lightTick()
                                         app.playbackStore.toggleTranslation()
                                     },
+                                    topBarEnd = {
+                                        if (activeTab == RootTab.Home && !serverConfig.isSandboxMode) UpdateHomeReminder(app)
+                                    },
                                 )
-                                if (activeTab == RootTab.Home && !serverConfig.isSandboxMode) {
-                                    UpdateHomeReminder(app, Modifier.statusBarsPadding().padding(DesignTokens.Layout.gutterDp))
-                                }
                             }
                         }
 
