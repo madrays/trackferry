@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseLRC } from '../src/lyrics.ts';
+import { parseLRC, plainLyrics } from '../src/lyrics.ts';
 import { step } from '../src/playlist.ts';
 import type { PlayMode } from '../src/api.ts';
 
@@ -19,5 +19,15 @@ test('歌词时间与文本遵循各端共享行为', () => {
     const first = parseLRC(source.replaceAll('\\n', '\n'))[0];
     assert.equal(first.at, Number(at), source);
     assert.equal(first.text, text.replaceAll('\\n', '\n'), source);
+  }
+});
+
+test('服务端整理后的歌词逐行匹配时间和主歌词', () => {
+  for (const [raw, normalized, expected] of rows('lyrics_normalized')) {
+    const source = normalized.replaceAll('\\n', '\n');
+    const timed = parseLRC(source);
+    const lines = timed.length ? timed : plainLyrics(source);
+    const actual = lines.map(line => (timed.length ? line.at : -1) + ':' + line.text.split('\n')[0]).join('|');
+    assert.equal(actual, expected, raw);
   }
 });

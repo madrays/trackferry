@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/fill"
 	"trackferry/internal/netcover"
 	"trackferry/internal/online"
@@ -50,10 +51,13 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "要 key")
 		return
 	}
+	reply := func(text, from string) {
+		writeJSON(w, http.StatusOK, map[string]any{"lyrics": audio.NormalizeLyrics(text), "from": from})
+	}
 	kept, keptFrom, at, hit, err := s.Store.OnlineLyrics(r.Context(), key)
 	hit = hit && err == nil
 	if hit && kept != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"lyrics": kept, "from": elsewhere(keptFrom, source)})
+		reply(kept, elsewhere(keptFrom, source))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
@@ -62,12 +66,12 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 	if c, ok := s.Router.Online.PlayedAs(key); ok {
 		if text, err := s.Router.Online.LyricsOf(ctx, c); err == nil && strings.TrimSpace(text) != "" {
 			_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, c.Source)
-			writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": elsewhere(c.Source, source)})
+			reply(text, elsewhere(c.Source, source))
 			return
 		}
 	}
 	if hit && time.Since(at) < onlineLyricsAgain {
-		writeJSON(w, http.StatusOK, map[string]any{"lyrics": "", "from": ""})
+		reply("", "")
 		return
 	}
 	if title, artist, ok := online.ByName(key); ok { // a song known by its names only: wherever has them
@@ -77,7 +81,7 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
-		writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": from})
+		reply(text, from)
 		return
 	}
 	text, err := s.Router.Online.Lyrics(ctx, key)
@@ -98,7 +102,7 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
-	writeJSON(w, http.StatusOK, map[string]any{"lyrics": text, "from": elsewhere(from, source)})
+	reply(text, elsewhere(from, source))
 }
 
 // lyricsElsewhere finds an online song's lyrics where it did not come from: the library's

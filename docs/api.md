@@ -127,7 +127,7 @@
 | `GET /api/library/online?q=` | 搜在线音源；半天内确认放不了的歌带 `dead`（原因），外文歌有中文译名时带 `also`（点歌记录里各来源的 `candidates` 同样） |
 | `GET /api/library/online/albums?q=&page=` · `GET /api/library/online/artists?q=&page=` | 在线的专辑、歌手，一页 20 个：`items` 每个带 `kind`、`id`、`source`、`name`、`artist`、`cover`、`songs`、`albums`、`released_ms`；`total`、`more`、`page`。同时问自己加的 Subsonic 服务器（排最前）、酷我和网易云，同名同主唱的只留先到的一份 |
 | `GET /api/library/online/artists/{source}/{id}/albums?page=` | 一位在线歌手的专辑，新的在前，一页 20 张 |
-| `GET /api/online/lyrics?key=` | 在线歌的歌词，先问它自己的平台，再找曲库和别的平台 |
+| `GET /api/online/lyrics?key=` | 在线歌优先返回已保存的歌词，其次查实际播放的版本、原平台、同名曲库歌曲和其他平台。歌词正文、候选和选定结果统一返回整理后的 LRC 或纯文本，见[歌词格式和选用顺序](usage.md#歌词格式和选用顺序) |
 | `GET /api/tech?track=\|online=[&kbps=&codec=]` · `GET /api/versions?title=&artist=` | 一首歌的格式、码率、音质档位；同一首歌在曲库和各平台的版本，供“换个版本” |
 | `GET /api/cover/find?title=&artist=&album=` | 没封面的歌按歌名找一张，回图片地址，找不到 404 |
 | `GET /api/library/tracks?page=&size=&sort=name\|added` | 「全部歌曲」一页：`sort=name` 按歌名，否则按收录时间新的在前；`size` 默认 50，取值 10～100；回 `items/page/pages/total` |

@@ -16,6 +16,7 @@ import (
 	"trackferry/internal/online"
 	"trackferry/internal/subsonic"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/feiniu"
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
@@ -290,10 +291,11 @@ func (s *Server) lyrics(w http.ResponseWriter, r *http.Request, includeTrack boo
 }
 
 func (s *Server) trackLyrics(ctx context.Context, t store.TrackRow) (string, error) {
-	if text, ok, err := s.Library.RemoteLyrics(ctx, t); ok {
-		return text, err
+	text, remote, err := s.Library.RemoteLyrics(ctx, t)
+	if !remote {
+		text, err = s.Library.Lyrics(t.Path)
 	}
-	return s.Library.Lyrics(t.Path)
+	return audio.NormalizeLyrics(text), err
 }
 
 const settingOffset = "lyrics.offset."

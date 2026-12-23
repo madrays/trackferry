@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+// LyricsWithRemoteTags 只在缺少同步歌词时探测原文件。读取失败或只有纯文本时保留已有歌词。
+func LyricsWithRemoteTags(ctx context.Context, text, format string, size int64, open func(context.Context, string) (*http.Response, error)) string {
+	if HasTimedLyrics(text) {
+		return text
+	}
+	embedded := RemoteLyrics(ctx, format, size, open)
+	if strings.TrimSpace(text) == "" || HasTimedLyrics(embedded) {
+		return embedded
+	}
+	return text
+}
+
 // RemoteLyrics is a best-effort read of the original file's tags after a server
 // returned no lyrics. An optional tag lookup must leave time for online lyrics.
 func RemoteLyrics(ctx context.Context, format string, size int64, open func(context.Context, string) (*http.Response, error)) string {
@@ -25,9 +37,15 @@ func RemoteLyrics(ctx context.Context, format string, size int64, open func(cont
 			return ""
 		}
 		ext = strings.TrimPrefix(SniffExt(head[:], "", ""), ".")
+		if off := ID3Size(head[:]); off > 0 {
+			var magic [4]byte
+			if _, err := r.ReadAt(magic[:], off); err == nil && string(magic[:]) == "fLaC" {
+				ext = "flac"
+			}
+		}
 	case "mp4", "alac", "mov":
 		ext = "m4a"
-	case "mp3", "flac", "m4a":
+	case "mp3", "aac", "wav", "flac", "m4a", "ogg", "opus", "oga":
 	default:
 		return ""
 	}
@@ -47,7 +65,7 @@ type tagRanges struct {
 	ctx            context.Context
 	open           func(context.Context, string) (*http.Response, error)
 	left, requests int
-	start          int64
+	start, end     int64
 	buf            []byte
 }
 
@@ -59,7 +77,7 @@ func (r *tagRanges) ReadAt(p []byte, off int64) (int, error) {
 			n += copy(p[n:], r.buf[i:])
 			continue
 		}
-		if r.requests >= 4 || r.left <= 0 || r.ctx.Err() != nil {
+		if r.end > 0 && pos >= r.end || r.requests >= 4 || r.left <= 0 || r.ctx.Err() != nil {
 			return n, io.EOF
 		}
 		r.requests++
@@ -79,6 +97,11 @@ func (r *tagRanges) ReadAt(p []byte, off int64) (int, error) {
 		resp.Body.Close()
 		if err != nil || len(r.buf) == 0 {
 			return n, io.EOF
+		}
+		// 已知到达文件末尾时，损坏的短标签也不再发出越界请求。
+		end := pos + int64(len(r.buf))
+		if header && len(r.buf) < count || partial && strings.HasSuffix(resp.Header.Get("Content-Range"), fmt.Sprintf("/%d", end)) {
+			r.end = end
 		}
 		r.left -= len(r.buf)
 		r.start = pos

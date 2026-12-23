@@ -559,9 +559,9 @@ func (j *Jellyfin) Lyrics(ctx context.Context, guid string) (string, error) {
 		b.WriteByte('\n')
 	}
 	if !hasWords {
-		return j.tagLyrics(ctx, a, guid, "", 0), nil
+		b.Reset()
 	}
-	return strings.TrimSpace(b.String()), nil
+	return j.tagLyrics(ctx, a, guid, strings.TrimSpace(b.String()), "", 0), nil
 }
 
 // Favorite marks a song, or takes the mark away. Newer Jellyfin moved the path; the old one

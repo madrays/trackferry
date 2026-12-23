@@ -87,7 +87,7 @@ func TestHomeAssistantLyrics(t *testing.T) {
 	s.Feiniu = &feiniu.Manager{} // 注册 HA 歌词路由，测试只读本地曲库。
 	h := s.Handler()
 	s.Fill = fill.New(s.Library, s.Store, nil, s.Log)
-	if err := s.Store.LyricsTried(t.Context(), 1, "[00:01.00]在线补齐", "netease"); err != nil {
+	if err := s.Store.LyricsTried(t.Context(), 1, "[0:1,00]在线补齐", "netease"); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/api/library/tracks/1/lyrics"
@@ -109,15 +109,18 @@ func TestHomeAssistantLyrics(t *testing.T) {
 	check("在线补齐")
 	track, _ := s.Library.Track(1)
 	lrc := strings.TrimSuffix(s.Library.File(track.Path), ".wav") + ".lrc"
-	if err := os.WriteFile(lrc, []byte("[00:01.00]内置歌词"), 0o600); err != nil {
+	if err := os.WriteFile(lrc, []byte("[1000,500]内置歌词(1000,500)"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	check("内置歌词")
-	choice := []byte(`{"mode":"online","source":"netease","lyrics":"[00:01.00]手选歌词"}`)
-	if code, v := ask(t, h, "PUT", path+"/choice", admin, choice); code != http.StatusOK {
+	choice := []byte(`{"mode":"online","source":"netease","lyrics":"[0:1,25]手选歌词\n[offset:+250]"}`)
+	if code, v := ask(t, h, "PUT", path+"/choice", admin, choice); code != http.StatusOK || v["lyrics"] != "[00:01.000]手选歌词" || v["offset_ms"] != float64(500) {
 		t.Fatal(code, v)
 	}
 	check("手选歌词")
+	if kept, ok := s.loadLyricChoice(t.Context(), 1); !ok || kept.Lyrics != "[0:1,25]手选歌词\n[offset:+250]" {
+		t.Errorf("读歌词不应改写手选原文 %q", kept.Lyrics)
+	}
 }
 
 func TestHomeAssistantBrowsesAndPlays(t *testing.T) {

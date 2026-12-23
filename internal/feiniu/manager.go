@@ -425,16 +425,18 @@ func (m *Manager) Lyrics(ctx context.Context, guid string) (string, error) {
 	if l != "" {
 		return l, nil
 	}
-	l, err := c.lyrics(ctx, guid)
+	l, preferred, err := c.lyrics(ctx, guid)
 	m.note(c, err)
 	if err != nil {
 		return "", err
 	}
-	if l == "" {
-		// Do not cache a missing lyric or let a failed tag probe change link status.
-		return audio.RemoteLyrics(ctx, "", 0, func(ctx context.Context, rng string) (*http.Response, error) {
+	if !preferred {
+		l = audio.LyricsWithRemoteTags(ctx, l, "", 0, func(ctx context.Context, rng string) (*http.Response, error) {
 			return c.media(ctx, c.audio, "/track/stream", url.Values{"guid": {guid}}, rng)
-		}), nil
+		})
+	}
+	if l == "" {
+		return "", nil
 	}
 	m.mu.Lock()
 	if m.cl == c {

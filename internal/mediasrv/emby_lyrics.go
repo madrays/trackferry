@@ -60,6 +60,7 @@ func (j *Jellyfin) embyLyrics(ctx context.Context, guid string) (string, error) 
 	}
 	first := &song.MediaSources[0]
 	first.MediaStreams = append(first.MediaStreams, song.MediaStreams...)
+	var plain string
 	seen := map[string]bool{}
 	// Prefer synchronized lyrics, even if a plain text stream comes first.
 	for _, lrc := range []bool{true, false} {
@@ -77,8 +78,12 @@ func (j *Jellyfin) embyLyrics(ctx context.Context, guid string) (string, error) 
 					continue
 				}
 				seen[path] = true
-				if text := j.embySubtitle(ctx, a, path); text != "" {
+				text := j.embySubtitle(ctx, a, path)
+				if tags.HasTimedLyrics(text) {
 					return text, nil
+				}
+				if plain == "" {
+					plain = text
 				}
 			}
 		}
@@ -88,15 +93,15 @@ func (j *Jellyfin) embyLyrics(ctx context.Context, guid string) (string, error) 
 	// stream. Reuse the music folder's tag reader, skipping covers and mdat.
 	container, _, _ := strings.Cut(cmp.Or(first.Container, song.Container), ",")
 	ext := strings.ToLower(cmp.Or(filepath.Ext(song.Path), "."+container))
-	if ext == "." {
+	if ext == "." && plain == "" {
 		return "", nil
 	}
-	return j.tagLyrics(ctx, a, guid, ext, first.Size), nil
+	return j.tagLyrics(ctx, a, guid, plain, ext, first.Size), nil
 }
 
 // Read from the same account that supplied the song, even if the user relinks mid-request.
-func (j *Jellyfin) tagLyrics(ctx context.Context, a Account, guid, ext string, size int64) string {
-	return tags.RemoteLyrics(ctx, ext, size, func(ctx context.Context, rng string) (*http.Response, error) {
+func (j *Jellyfin) tagLyrics(ctx context.Context, a Account, guid, text, ext string, size int64) string {
+	return tags.LyricsWithRemoteTags(ctx, text, ext, size, func(ctx context.Context, rng string) (*http.Response, error) {
 		return j.request(ctx, a, http.MethodGet, "/Audio/"+url.PathEscape(guid)+"/stream", url.Values{"static": {"true"}}, nil, rng)
 	})
 }
@@ -118,7 +123,8 @@ func (j *Jellyfin) embySubtitle(ctx context.Context, a Account, path string) str
 	if !strings.HasPrefix(text, "{") {
 		// Some servers deliver the LRC or plain text itself. Don't display
 		// HTML error pages or JSON in place of lyrics.
-		plain := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain")
+		mime, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+		plain := mime == "text/plain" || mime == "text/vtt" || mime == "application/x-subrip"
 		if (plain || strings.HasPrefix(text, "[")) && !strings.HasPrefix(text, "<") && !json.Valid([]byte(text)) {
 			return text
 		}

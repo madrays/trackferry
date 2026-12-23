@@ -2,11 +2,14 @@ package mediasrv
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,5 +104,116 @@ func TestServerLyricsFallback(t *testing.T) {
 	}
 	if text, err := f.Lyrics(ctx, "demo"); err != nil || text != embedded {
 		t.Errorf("Feiniu tags: %q %v", text, err)
+	}
+}
+
+func TestServersPreferTimedLyrics(t *testing.T) {
+	const timed = "[0:2,5]同步"
+	for _, tc := range []struct {
+		name, server, tag, want string
+		reads                   int32
+	}{
+		{"服务器有时间", timed, "[0:3]文件", timed, 0},
+		{"原文件有时间", "纯文", timed, timed, 1},
+		{"只有纯文", "纯文", "内嵌", "纯文", 1},
+		{"都没有", "", "", "", 1},
+		{"损坏", "纯文", "损坏", "纯文", 1},
+		{"读取失败", "纯文", "失败", "纯文", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "song.mp3")
+			if err := os.WriteFile(file, []byte{0xff, 0xfb, 0x90, 0x64}, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := tags.WriteTags(file, ".mp3", tags.TagData{Lyrics: tc.tag}); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reads atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/Audio/song/Lyrics":
+					fmt.Fprintf(w, `{"Lyrics":[{"Text":%q}]}`, tc.server)
+				case "/Users/u/Items/song":
+					io.WriteString(w, `{"Container":"mp3","MediaStreams":[{"Type":"Subtitle","Index":1,"Codec":"txt"}]}`)
+				case "/Items/song/song/Subtitles/1/Stream.js":
+					w.Header().Set("Content-Type", "text/plain")
+					io.WriteString(w, tc.server)
+				case "/rest/getSong.view":
+					io.WriteString(w, `{"subsonic-response":{"status":"ok","song":{"id":"song","title":"曲","suffix":"mp3"}}}`)
+				case "/rest/getLyricsBySongId.view":
+					fmt.Fprintf(w, `{"subsonic-response":{"status":"ok","lyricsList":{"structuredLyrics":[{"synced":false,"line":[{"value":%q}]}]}}}`, tc.server)
+				case "/rest/getLyrics.view":
+					fmt.Fprintf(w, `{"subsonic-response":{"status":"ok","lyrics":{"value":%q}}}`, tc.server)
+				case "/music/api/v1/lyric/list":
+					if r.URL.Query().Get("trackGUID") == "picked" {
+						io.WriteString(w, `{"code":0,"data":{"preferred":"p","list":[{"content":"[0:1]早"},{"guid":"p","content":"手选"}]}}`)
+					} else {
+						fmt.Fprintf(w, `{"code":0,"data":{"list":[{"content":%q}]}}`, tc.server)
+					}
+				case "/Audio/song/stream", "/rest/stream.view", "/music/api/v1/track/stream":
+					reads.Add(1)
+					if r.Header.Get("Range") == "" {
+						t.Error("原文件请求没有限制范围")
+					}
+					switch tc.tag {
+					case "损坏":
+						io.WriteString(w, "ID3\x03")
+					case "失败":
+						http.Error(w, "读取失败", 502)
+					default:
+						http.ServeContent(w, r, "song.mp3", time.Time{}, bytes.NewReader(data))
+					}
+				default:
+					t.Errorf("意外请求 %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			j, err := NewJellyfin(t.TempDir(), "demo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.acct = &Account{URL: srv.URL, UserID: "u"}
+			e, err := NewEmby(t.TempDir(), "demo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.acct = j.acct
+			n, err := NewNavidrome(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.acct = &Account{URL: srv.URL, User: "demo", Salt: "test", Token: "sample"}
+			config := filepath.Join(t.TempDir(), "demo.json")
+			if err := os.WriteFile(config, []byte(`{"base":"`+srv.URL+`","user":"demo","token":"sample","device_id":"demo"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f, err := feiniu.NewManager(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, get := range map[string]func(context.Context, string) (string, error){"飞牛": f.Lyrics, "Navidrome": n.Lyrics, "Jellyfin": j.Lyrics, "Emby": e.Lyrics} {
+				reads.Store(0)
+				if got, err := get(t.Context(), "song"); err != nil || got != tc.want {
+					t.Errorf("%s 歌词 %q %v，期望 %q", name, got, err, tc.want)
+				}
+				if (name == "飞牛" || name == "Navidrome") && tc.want != "" {
+					if got, err := get(t.Context(), "song"); err != nil || got != tc.want {
+						t.Errorf("%s 缓存 %q %v", name, got, err)
+					}
+				}
+				if reads.Load() != tc.reads {
+					t.Errorf("%s 原文件请求次数 %d，期望 %d", name, reads.Load(), tc.reads)
+				}
+			}
+			reads.Store(0)
+			if got, err := f.Lyrics(t.Context(), "picked"); err != nil || got != "手选" || reads.Load() != 0 {
+				t.Errorf("飞牛手选 %q %v 请求 %d 次", got, err, reads.Load())
+			}
+		})
 	}
 }

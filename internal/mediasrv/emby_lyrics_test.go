@@ -67,6 +67,14 @@ func TestEmbyLyrics(t *testing.T) {
 					io.WriteString(w, tc.body)
 				})
 			}
+			if tc.want != "" && !tags.HasTimedLyrics(tc.want) {
+				mux.HandleFunc("/emby/Audio/song/stream", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Range") == "" {
+						t.Error("探测原文件必须限定范围")
+					}
+					http.NotFound(w, r)
+				})
+			}
 			mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 				t.Errorf("unexpected request %s", r.URL.Path)
 				http.NotFound(w, r)

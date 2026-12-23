@@ -315,8 +315,13 @@ func id3text(b []byte) string {
 	if len(b) < 2 {
 		return ""
 	}
-	enc, b := b[0], b[1:]
-	var s string
+	s := strings.Trim(decodeID3Text(b[0], b[1:]), "\x00\ufeff ")
+	// Several values are separated by NUL.
+	return strings.ReplaceAll(s, "\x00", "/")
+}
+
+// SYLT 的空格和换行属于歌词，解码时保留，普通标签由 id3text 清理。
+func decodeID3Text(enc byte, b []byte) string {
 	switch enc {
 	case 1, 2:
 		be := enc == 2
@@ -335,13 +340,10 @@ func id3text(b []byte) string {
 				u[i] = binary.LittleEndian.Uint16(b[2*i:])
 			}
 		}
-		s = string(utf16.Decode(u))
+		return string(utf16.Decode(u))
 	default: // 0 says latin1, 3 says UTF-8; neither is reliable in Chinese files
-		s = legacyText(b)
+		return legacyText(b)
 	}
-	s = strings.Trim(s, "\x00\ufeff ")
-	// Several values are separated by NUL.
-	return strings.ReplaceAll(s, "\x00", "/")
 }
 
 // legacyText decodes text of unknown 8-bit encoding: UTF-8, then GBK, then latin1.

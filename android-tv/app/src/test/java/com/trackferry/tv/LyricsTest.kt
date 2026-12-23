@@ -5,6 +5,18 @@ import org.junit.Test
 
 class LyricsTest {
     @Test
+    fun normalizedLyricsMatchSharedTimeline() {
+        val fixtures = java.io.File(requireNotNull(System.getProperty("trackferry.lyrics.fixtures")))
+        fixtures.resolveSibling("lyrics_normalized.tsv").forEachLine { line ->
+            val fields = line.split('\t')
+            val (raw, normalized, expected) = fields
+            val lines = readLyrics(normalized.replace("\\n", "\n"))
+            val actual = lines.joinToString("|") { it.atMs.toString() + ":" + it.text.substringBefore('\n') }
+            assertEquals(raw, expected, actual)
+        }
+    }
+
+    @Test
     fun commonTimeline() {
         java.io.File(requireNotNull(System.getProperty("trackferry.lyrics.fixtures"))).readLines().forEach { line ->
             val (source, at, text) = line.split('\t')

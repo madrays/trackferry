@@ -133,7 +133,7 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(musicDir, "晴天.mp3"), []byte("ID3demo"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(musicDir, "晴天.lrc"), []byte("[00:01.00]内置第一句\n[00:04.00]内置第二句"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(musicDir, "晴天.lrc"), []byte("[0:1,0]内置第一句\n[00:04.00]内置第二句"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -154,7 +154,7 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 				{Source: "netease", ID: "n1", Title: "晴天", Artist: "示例歌手", Album: "精选辑", Duration: 220 * time.Second},
 			},
 			lyrics: map[string]string{
-				"n1": "[00:01.00]网易云第一句\n[00:01.00]Netease line 1\n[00:05.00]网易云第二句",
+				"n1": "[1:40,0]网易云第一句\n[01:40.00]Netease line 1\n[01:45.00]网易云第二句",
 			},
 		},
 		fakeLyricProvider{
@@ -191,6 +191,9 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 		t.Fatalf("unexpected candidates: %+v", candRes.Candidates)
 	}
 
+	if candRes.Candidates[0].Lyrics != "[00:01.000]内置第一句\n[00:04.000]内置第二句" || candRes.Candidates[1].Lyrics != "[01:40.000]网易云第一句\n[01:40.000]Netease line 1\n[01:45.000]网易云第二句" {
+		t.Fatal(candRes.Candidates)
+	}
 	// 2. 手动切到网易云候选
 	body, _ := json.Marshal(map[string]any{
 		"mode":         "online",
@@ -241,5 +244,26 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 	}
 	if got.Origin != "builtin" || got.Choice != "auto" {
 		t.Fatalf("reset did not restore builtin: %+v", got)
+	}
+}
+
+func TestOnlineLyricsChoiceKeepsOriginal(t *testing.T) {
+	s, admin := newServer(t)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library, Online: online.New(s.Log, nil)}
+	h := s.Handler()
+	body := []byte(`{"key":"demo:1","lyrics":"[0:2,05]海"}`)
+	for _, req := range []struct {
+		method, path string
+		body         []byte
+	}{
+		{"PUT", "/api/online/lyrics/choice", body}, {"GET", "/api/online/lyrics?key=demo:1", nil},
+	} {
+		if code, v := ask(t, h, req.method, req.path, admin, req.body); code != 200 || v["lyrics"] != "[00:02.050]海" {
+			t.Fatal(code, v)
+		}
+	}
+	if raw, _, _, _, err := s.Store.OnlineLyrics(t.Context(), "demo:1"); err != nil || raw != "[0:2,05]海" {
+		t.Error(raw, err)
 	}
 }

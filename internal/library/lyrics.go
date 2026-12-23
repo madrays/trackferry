@@ -17,23 +17,20 @@ import (
 
 const maxLyricBytes = 512 << 10
 
-// Lyrics of a song of the music folder: the .lrc next to it, else what its tags carry.
+// Lyrics of a song of the music folder: prefer timed words, then the .lrc next to it.
 func (l *Library) Lyrics(trackPath string) (string, error) {
-	text, err := l.SidecarLyrics(trackPath)
-	if err != nil || strings.TrimSpace(text) != "" {
-		return text, err
+	sidecar, err := l.SidecarLyrics(trackPath)
+	if err != nil || audio.HasTimedLyrics(sidecar) {
+		return sidecar, err
 	}
 	rel := filepath.FromSlash(trackPath)
-	if !filepath.IsLocal(rel) {
-		return "", nil
-	}
 	ext := strings.ToLower(filepath.Ext(rel))
-	if formats[ext] == "" {
-		return "", nil
+	if !filepath.IsLocal(rel) || formats[ext] == "" {
+		return sidecar, nil
 	}
-	text, err = audio.Lyrics(l.File(trackPath), ext)
-	if err != nil || len(text) > maxLyricBytes {
-		return "", nil // a song that cannot be read simply has no lyrics
+	text, err := audio.Lyrics(l.File(trackPath), ext)
+	if err != nil || len(text) > maxLyricBytes || strings.TrimSpace(sidecar) != "" && !audio.HasTimedLyrics(text) {
+		return sidecar, nil
 	}
 	return strings.TrimPrefix(text, "\ufeff"), nil
 }
@@ -63,7 +60,7 @@ func (l *Library) SidecarLyrics(trackPath string) (string, error) {
 		}
 	}
 	for _, b := range bases {
-		for _, ext := range []string{".lrc", ".LRC"} {
+		for _, ext := range []string{".lrc", ".LRC", ".Lrc", ".lRc", ".lrC", ".LRc", ".LrC", ".lRC"} {
 			info, err := root.Stat(b + ext)
 			if errors.Is(err, os.ErrNotExist) {
 				continue

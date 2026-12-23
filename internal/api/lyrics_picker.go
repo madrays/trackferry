@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/library"
 	"trackferry/internal/names"
 	"trackferry/internal/online"
@@ -52,8 +53,8 @@ type savedLyricChoice struct {
 }
 
 var (
-	lrcTagRe     = regexp.MustCompile(`\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]`)
-	wordTimingRe = regexp.MustCompile(`<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>`)
+	lrcTagRe     = regexp.MustCompile(`\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]`)
+	wordTimingRe = regexp.MustCompile(`<\d+:\d{2}(?:[.:]\d{1,3})?>`)
 	lrcMetaRe    = regexp.MustCompile(`^\[[a-zA-Z]{2,8}:.*\]$`)
 )
 
@@ -223,6 +224,9 @@ func (s *Server) saveLyricChoice(ctx context.Context, trackID int64, c *savedLyr
 }
 
 func buildCandidate(id, origin, source, originPlatform, sourceLabel, title, artist, album string, durationMS int64, text string) LyricCandidate {
+	if origin != "builtin" { // 内置候选在 trackLyrics 里整理过
+		text = audio.NormalizeLyrics(text)
+	}
 	format, formatLabel, hasTrans, lines, preview := analyzeLyrics(text)
 	return LyricCandidate{
 		ID:             id,
@@ -548,7 +552,7 @@ func (s *Server) trackLyricsChoiceSave(w http.ResponseWriter, r *http.Request) {
 func (s *Server) resolveTrackLyrics(ctx context.Context, t store.TrackRow) (text, from, origin, choiceID string, err error) {
 	if saved, ok := s.loadLyricChoice(ctx, t.ID); ok {
 		if saved.Mode == "online" && strings.TrimSpace(saved.Lyrics) != "" {
-			return saved.Lyrics, saved.Source, "online", firstNonEmpty(saved.CandidateID, "online:"+saved.Source), nil
+			return audio.NormalizeLyrics(saved.Lyrics), saved.Source, "online", firstNonEmpty(saved.CandidateID, "online:"+saved.Source), nil
 		}
 		if saved.Mode == "builtin" {
 			text, err = s.trackLyrics(ctx, t)
@@ -568,7 +572,7 @@ func (s *Server) resolveTrackLyrics(ctx context.Context, t store.TrackRow) (text
 	if s.Fill != nil {
 		text, from = s.Fill.Lyrics(ctx, t)
 		if strings.TrimSpace(text) != "" {
-			return text, from, "online", "auto", nil
+			return audio.NormalizeLyrics(text), from, "online", "auto", nil
 		}
 	}
 	return text, from, "", "auto", nil
@@ -676,7 +680,7 @@ func (s *Server) onlineLyricsChoiceSave(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"lyrics": req.Lyrics,
+		"lyrics": audio.NormalizeLyrics(req.Lyrics),
 		"from":   elsewhere(from, source),
 		"origin": func() string {
 			if from == "local" || from == "library" {
