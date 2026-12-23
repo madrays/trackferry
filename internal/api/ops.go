@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"trackferry/internal/acquire"
 	"trackferry/internal/library"
@@ -279,6 +280,35 @@ func (s *Server) diagnosticsExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// AI 问答和听歌的现状：只写开关、选了谁、听到几句，不写口令、地址和密钥。
+	type diagListen struct {
+		DeviceRef string    `json:"device_ref"`
+		State     string    `json:"state"`
+		Since     time.Time `json:"since"`
+		LastOKAt  time.Time `json:"last_ok_at,omitzero"`
+		Music     int       `json:"music"`
+		Other     int       `json:"other"`
+	}
+	listening := map[string]any{}
+	if s.Observer != nil {
+		st := s.Observer.Status()
+		heard := make([]diagListen, 0, len(st.Devices))
+		for _, d := range st.Devices {
+			heard = append(heard, diagListen{shortHash(d.DeviceID), d.State, d.Since, d.LastOKAt, d.Recorded, d.Ignored})
+		}
+		listening = map[string]any{"paused": st.Paused, "devices": heard}
+	}
+	var ai map[string]any
+	if s.AI != nil {
+		c := s.AI.View().Config
+		refs := make([]string, 0, len(c.Devices))
+		for _, d := range c.Devices {
+			refs = append(refs, shortHash(d.ID))
+		}
+		ai = map[string]any{"enabled": c.Enabled, "devices": refs, "phrase_length": utf8.RuneCountInString(c.Phrase), "triggers": len(c.Triggers), "music": c.Music,
+			"chat": c.Chat.Kind, "speech": c.Speech.Kind, "fallback": c.Fallback}
+	}
+
 	report := map[string]any{
 		"generated_at": now.UTC().Format(time.RFC3339),
 		"notice":       "已自动脱敏：不包含账号密码、令牌、Cookie、Subsonic 地址与用户名、取流令牌、家庭地址及语音对话原文。",
@@ -296,6 +326,8 @@ func (s *Server) diagnosticsExport(w http.ResponseWriter, r *http.Request) {
 		"devices":                dlist,
 		"stereo_pairs":           stereoList,
 		"recent_takeover_issues": recentIssues,
+		"listening":              listening,
+		"ai":                     ai,
 		"library":                libSummary,
 		"subsonic":               subList,
 		"logs":                   logs,

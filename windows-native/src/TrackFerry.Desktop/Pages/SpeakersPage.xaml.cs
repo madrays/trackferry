@@ -177,6 +177,16 @@ public sealed partial class SpeakersPage : Page
     private void OnAiTriggerChanged(object sender, TextChangedEventArgs e)
         => AiCuePhraseRun.Text = string.IsNullOrWhiteSpace(AiTriggerBox.Text) ? "进入 AI 模式" : AiTriggerBox.Text.Trim();
 
+    private string[] AiOpeners()
+        => AiOpenersBox.Text.Split(new[] { '、', '，', ',', '；', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private void OnAiOpenersChanged(object sender, TextChangedEventArgs e)
+    {
+        var first = _loadedAiConfig?.Triggers is null ? null : AiOpeners().FirstOrDefault();
+        AiCueOnceRun.Text = first ?? "";
+        AiCueOnceLabel.Visibility = AiCueOnceText.Visibility = first is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     // 宽度变了按列数重排：同网页 .ai-picks 的 5 / 3 / 2 列
     private void OnAiPicksSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -715,6 +725,8 @@ public sealed partial class SpeakersPage : Page
         _selectedModelPresetId = cfg.Provider == "mimo-chat" ? "mimo" : (mp?.Id ?? "custom");
 
         AiTriggerBox.Text = cfg.TriggerPhrase;
+        AiOpenersPanel.Visibility = cfg.Triggers is null ? Visibility.Collapsed : Visibility.Visible;
+        AiOpenersBox.Text = string.Join("、", cfg.Triggers ?? Array.Empty<string>());
         AiIdentityBox.Text = cfg.Identity;
         AiPromptBox.Text = cfg.SystemPrompt;
         AiWaitCueToggle.IsOn = cfg.WaitCue;
@@ -838,7 +850,8 @@ public sealed partial class SpeakersPage : Page
             SpeechHasKey: (_loadedAiConfig?.SpeechHasKey == true) || !string.IsNullOrWhiteSpace(AiVoiceApiKeyBox.Password),
             Fallback: fallback,
             Devices: targets,
-            StreamReady: _loadedAiConfig?.StreamReady ?? false);
+            StreamReady: _loadedAiConfig?.StreamReady ?? false,
+            Triggers: _loadedAiConfig?.Triggers is null ? null : AiOpeners());
     }
 
     private int ComputeWeekdaysMask()

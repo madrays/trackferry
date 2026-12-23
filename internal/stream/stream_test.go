@@ -360,3 +360,45 @@ func TestSpeechAllowsThreeStepTailProbeBeforeSilence(t *testing.T) {
 		t.Fatal("replay after real playback not reported as restarted")
 	}
 }
+
+// #87 的日志：L05B 取「已进入」这种短语音只取两次，隔 2.4 秒，都从头取，没有尾部探测。
+// 第二次才出声，以前却当成重播给了静音。
+func TestSpeechSecondFetchIsTheOneHeardOnProbingSpeakers(t *testing.T) {
+	for _, probes := range []bool{true, false} {
+		s := New("http://nas:18561", t.TempDir())
+		voice := bytes.Repeat([]byte{0xab}, 4096)
+		h, err := s.Speech(voice, "wav")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Duration = 2 * time.Second
+		if probes {
+			h.ExpectProbe()
+		}
+		heard := func(gap time.Duration) bool {
+			h.mu.Lock()
+			h.first.At = h.first.At.Add(-gap)
+			if !h.speechPlayAt.IsZero() {
+				h.speechPlayAt = h.speechPlayAt.Add(-gap)
+			}
+			h.mu.Unlock()
+			req := httptest.NewRequest(http.MethodGet, strings.TrimPrefix(h.URL, "http://nas:18561"), nil)
+			req.Header.Set("Range", "bytes=0-")
+			res := httptest.NewRecorder()
+			s.ServeHTTP(res, req)
+			return bytes.Equal(res.Body.Bytes(), voice)
+		}
+		if !heard(0) {
+			t.Fatal("first fetch")
+		}
+		if probes && time.Until(h.SpeechFinishAt(h.Duration)) < 5*time.Second {
+			t.Fatal("over before the fetch that is heard")
+		}
+		if got := heard(2400 * time.Millisecond); got != probes {
+			t.Fatalf("probes=%t: second fetch heard=%t", probes, got)
+		}
+		if heard(2400 * time.Millisecond) {
+			t.Fatal("a real replay was heard again")
+		}
+	}
+}

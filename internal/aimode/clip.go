@@ -19,12 +19,19 @@ func speechID() string {
 }
 
 // stopOwnClip 仅在音箱仍播放这段指定语音时发送停止指令，避免误停用户正在听的歌。
-func (s *Service) stopOwnClip(ctx context.Context, deviceID, id string) bool {
+// fetching 表示音箱刚来取过这段语音：两遍之间它会报空闲或暂停，只要没在放别的就停。
+func (s *Service) stopOwnClip(ctx context.Context, deviceID, id string, fetching bool) bool {
 	stopped := false
 	_ = s.withIdle(deviceID, func() error {
 		status, err := s.speaker.PlayStatus(ctx, deviceID)
-		if err != nil || !status.Playing() || status.AudioID != id || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil {
 			return err
+		}
+		if own := status.Playing() && status.AudioID == id; !own && !(fetching && (!status.Playing() || status.AudioID == "")) {
+			if fetching {
+				s.detail(deviceID, "语音循环没停", playerAttrs(status)...)
+			}
+			return nil
 		}
 		err = s.speaker.PlayerOp(ctx, deviceID, "stop")
 		stopped = err == nil
@@ -60,7 +67,9 @@ func (s *Service) finishClip(d store.Device, h *stream.Handle, id, text string) 
 		h.AfterOver(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = s.stopOwnClip(ctx, d.DeviceID, id)
+			if s.stopOwnClip(ctx, d.DeviceID, id, true) {
+				s.detail(d.DeviceID, "停掉还在循环的语音")
+			}
 		})
 		if !h.SpeechDelivered() {
 			done <- false
@@ -68,7 +77,7 @@ func (s *Service) finishClip(d store.Device, h *stream.Handle, id, text string) 
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		done <- s.stopOwnClip(ctx, d.DeviceID, id)
+		done <- s.stopOwnClip(ctx, d.DeviceID, id, false)
 	}()
 	return done
 }

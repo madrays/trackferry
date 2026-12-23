@@ -892,7 +892,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             SpeechHasKey: speech.ValueKind == JsonValueKind.Object && GetBool(speech, "has_key"),
             Fallback: GetString(cfg, "fallback") ?? "",
             Devices: devices,
-            StreamReady: streamReady);
+            StreamReady: streamReady,
+            Triggers: cfg.TryGetProperty("triggers", out var openers) && openers.ValueKind == JsonValueKind.Array
+                ? openers.EnumerateArray().Where(o => o.ValueKind == JsonValueKind.String).Select(o => o.GetString()!).ToArray()
+                : null);
     }
 
     public Task<ApiActionResult> SaveAiConfigAsync(AiModeConfig config, string? apiKey = null, string? speechApiKey = null, CancellationToken ct = default)
@@ -901,6 +904,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         {
             enabled = config.Enabled,
             phrase = config.TriggerPhrase,
+            triggers = config.Triggers, // null 时服务端保留原来的
             identity = config.Identity,
             prompt = config.SystemPrompt,
             wait_cue = config.WaitCue,

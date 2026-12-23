@@ -69,6 +69,7 @@ type Handle struct {
 	speechTailProbeAt  time.Time
 	speechProbePending bool
 	speechPlayAt       time.Time
+	probes             bool   // the speaker fetches a clip once before it plays it
 	stray              func() // told when a speaker comes for the clip again once it is over
 	strayAt            time.Time
 }
@@ -188,6 +189,18 @@ func (h *Handle) restartGap() time.Duration {
 	return 15 * time.Second
 }
 
+// probeWait is how long a speaker that probes first may take to start playing.
+const probeWait = 6 * time.Second
+
+// ExpectProbe tells the clip that its speaker fetches it whole once and plays only the next fetch.
+// Without a tail request in between, a short clip's second fetch looks like a replay. Call it
+// before the address is handed out.
+func (h *Handle) ExpectProbe() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.probes = true
+}
+
 // speechOriginLocked 返回用于计算短语音已播时长的起点：若固件经三步探测后重新从头开播，以正式开播时刻为准。
 func (h *Handle) speechOriginLocked() time.Time {
 	if !h.speechPlayAt.IsZero() {
@@ -205,6 +218,12 @@ func (h *Handle) SpeechFinishAt(length time.Duration) time.Time {
 		probeLimit := h.speechTailProbeAt.Add(6 * time.Second)
 		if time.Now().Before(probeLimit) {
 			return probeLimit
+		}
+	}
+	// The second fetch, the one that is heard, is still to come.
+	if h.probes && h.speechPlayAt.IsZero() && !h.first.At.IsZero() {
+		if limit := h.first.At.Add(probeWait); time.Now().Before(limit) {
+			return limit
 		}
 	}
 	origin := h.speechOriginLocked()

@@ -182,6 +182,10 @@
                             <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}">
                                 <Run Text="小爱同学，" /><Run x:Name="AiCuePhraseRun" Text="进入 AI 模式" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
                             </TextBlock>
+                            <TextBlock x:Name="AiCueOnceLabel" Text="只问一句" FontSize="11" CharacterSpacing="90" Margin="0,4,0,0" Visibility="Collapsed" Foreground="{ThemeResource TfInk3Brush}" />
+                            <TextBlock x:Name="AiCueOnceText" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource TfInk2Brush}">
+                                <Run Text="小爱同学，" /><Run x:Name="AiCueOnceRun" Text="请问" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" /><Run Text="……" />
+                            </TextBlock>
                             <TextBlock Text="退出口令" FontSize="11" CharacterSpacing="90" Margin="0,4,0,0" Foreground="{ThemeResource TfInk3Brush}" />
                             <TextBlock Text="退出 AI 模式" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
                         </StackPanel>
@@ -334,6 +338,10 @@
                             <TextBlock Text="只有设为「观察」或「接管」的音箱才能进入 AI 问答。" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                         <TextBox x:Name="AiTriggerBox" Header="进入口令（小爱同学，…）" PlaceholderText="进入 AI 模式" MaxWidth="360" HorizontalAlignment="Stretch" MaxLength="30" TextChanged="OnAiTriggerChanged" />
+                        <StackPanel x:Name="AiOpenersPanel" Spacing="6" Visibility="Collapsed">
+                            <TextBox x:Name="AiOpenersBox" Header="一句话提问的开头（多个用顿号隔开）" PlaceholderText="留空就关闭" MaxWidth="360" HorizontalAlignment="Stretch" TextChanged="OnAiOpenersChanged" />
+                            <TextBlock Text="只问一句：说「小爱同学，请问……」，直接回答，答完就结束。连着聊：先说进入口令，听到「已进入」再问。" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
+                        </StackPanel>
                         <StackPanel x:Name="AiTargetDevicesStack" Spacing="8" />
                         <Border CornerRadius="10" Padding="14,10" Background="{ThemeResource TfElevatedBrush}">
                             <StackPanel Spacing="2">

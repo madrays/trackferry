@@ -111,6 +111,8 @@ private data class AiSpeechCfg(
 private data class AiModeConfigState(
     val enabled: Boolean = false,
     val phrase: String = "超级变化形态",
+    /** 一句话提问的开头；null 是旧服务端没有这一项，不显示也不提交。 */
+    val triggers: List<String>? = null,
     val identity: String = "你是 TrackFerry 的家庭语音助手。",
     val prompt: String = "先给结论，再用一两句自然口语解释。用用户提问时的语言，避免每轮都打招呼。",
     val waitCue: Boolean = true,
@@ -120,6 +122,9 @@ private data class AiModeConfigState(
     val fallback: String = "",
     val devices: List<AiDeviceTarget> = emptyList(),
 )
+
+private fun aiOpeners(text: String): List<String> =
+    text.split('、', '，', ',', '；', ';', ' ', '\n').map(String::trim).filter(String::isNotEmpty)
 
 private data class AiTurnSummary(
     val id: Int,
@@ -530,12 +535,14 @@ internal fun AiModeConfigSheet(
     var draft by remember {
         mutableStateOf(
             AiModeConfigState(
+                triggers = if (com.trackferry.nativeapp.network.AdminApiHelper.isLive(app)) null else listOf("请问", "问一下"),
                 devices = speakers.firstOrNull { it.mode != "off" && it.inAccount }?.let { listOf(AiDeviceTarget(it.id, false)) } ?: emptyList(),
             ),
         )
     }
     var savedSnapshot by remember { mutableStateOf(draft) }
     val isDirty = draft != savedSnapshot
+    var triggersText by remember { mutableStateOf(draft.triggers.orEmpty().joinToString("、")) }
     var chatId by remember { mutableStateOf("openai") }
     var voiceId by remember { mutableStateOf("xiaoai") }
     var modelOptions by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -653,6 +660,7 @@ internal fun AiModeConfigSheet(
             val loaded = AiModeConfigState(
                 enabled = c.optBoolean("enabled", false),
                 phrase = c.optString("phrase", "超级变化形态").ifBlank { "超级变化形态" },
+                triggers = c.optJSONArray("triggers")?.let { a -> List(a.length()) { a.optString(it) }.filter(String::isNotBlank) },
                 identity = c.optString("identity", draft.identity),
                 prompt = c.optString("prompt", draft.prompt),
                 waitCue = c.optBoolean("wait_cue", true),
@@ -676,6 +684,7 @@ internal fun AiModeConfigSheet(
             )
             draft = loaded
             savedSnapshot = loaded
+            triggersText = loaded.triggers.orEmpty().joinToString("、")
             chatId = if (loaded.chat.kind == "mimo-chat") "mimo" else AI_MODEL_PRESETS.firstOrNull { it.url == loaded.chat.url && it.id != "custom" }?.id ?: "custom"
             voiceId = when {
                 loaded.speech.kind == "xiaoai" -> "xiaoai"
@@ -818,6 +827,22 @@ internal fun AiModeConfigSheet(
                                 },
                                 fontSize = DesignTokens.TypeSize.caption,
                             )
+                        }
+                        draft.triggers?.firstOrNull()?.let { opener ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
+                            ) {
+                                Text("只问一句", color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = palette.ink2)) { append("小爱同学，") }
+                                        withStyle(SpanStyle(color = palette.teal, fontWeight = FontWeight.Bold)) { append(opener) }
+                                        withStyle(SpanStyle(color = palette.ink2)) { append("……") }
+                                    },
+                                    fontSize = DesignTokens.TypeSize.caption,
+                                )
+                            }
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1296,6 +1321,17 @@ internal fun AiModeConfigSheet(
                             AiLabeledTextField("进入口令", draft.phrase, "例如：超级变化形态", fieldColors) {
                                 draft = draft.copy(phrase = it.take(30))
                             }
+                            draft.triggers?.let { openers ->
+                                AiLabeledTextField("一句话提问的开头", triggersText, "留空就关闭", fieldColors) {
+                                    triggersText = it
+                                    draft = draft.copy(triggers = aiOpeners(it))
+                                }
+                                Text(
+                                    text = "只问一句：说「小爱同学，${openers.firstOrNull() ?: "请问"}……」，直接回答，答完就结束。连着聊：先说进入口令，听到「已进入」再问。多个开头用顿号隔开。",
+                                    color = palette.ink3,
+                                    fontSize = DesignTokens.TypeSize.micro,
+                                )
+                            }
                             if (speakers.isEmpty()) {
                                 Text("当前账号还没有音箱，先回音箱页点「从小米同步」。", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
                             } else {
@@ -1672,6 +1708,7 @@ internal fun AiModeConfigSheet(
                                 val payload = JSONObject()
                                     .put("enabled", draft.enabled)
                                     .put("phrase", draft.phrase.trim())
+                                    .apply { draft.triggers?.let { put("triggers", JSONArray(it)) } }
                                     .put("identity", draft.identity.take(200))
                                     .put("prompt", truncateUtf8Bytes(draft.prompt, 6000))
                                     .put("wait_cue", draft.waitCue)
@@ -1685,6 +1722,7 @@ internal fun AiModeConfigSheet(
                                 res.onSuccess { obj ->
                                     val c = obj.optJSONObject("config")
                                     val nextDraft = draft.copy(
+                                        triggers = c?.optJSONArray("triggers")?.let { a -> List(a.length()) { a.optString(it) } } ?: draft.triggers,
                                         chat = draft.chat.copy(
                                             key = "",
                                             hasKey = c?.optJSONObject("chat")?.optBoolean("has_key", draft.chat.hasKey || draft.chat.key.isNotBlank())

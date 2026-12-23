@@ -95,7 +95,7 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
             Provider: "chat",
             BaseUrl: "https://api.deepseek.com/v1",
             Model: "deepseek-chat",
-            TriggerPhrase: "问一下",
+            TriggerPhrase: "超级变化形态",
             SystemPrompt: "先给结论，再用一两句自然口语解释。用用户提问时的语言，避免每轮都打招呼。",
             HasApiKey: true,
             Identity: "你是 TrackFerry 的家庭语音助手。",
@@ -109,7 +109,8 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
             SpeechHasKey: false,
             Fallback: "xiaoai",
             Devices: new[] { new AiTargetDevice("spk-living", true) },
-            StreamReady: true);
+            StreamReady: true,
+            Triggers: new[] { "请问", "问一下" });
 
         _aiHistory = new List<AiHistoryItem>
         {

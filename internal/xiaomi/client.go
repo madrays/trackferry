@@ -101,6 +101,7 @@ type Error struct {
 	Kind      string // network, expired, auth, upstream, protocol
 	Detail    string
 	Code      int  // Xiaomi's own code, when it gave one
+	Silent    bool // 命令已送出，音箱没有按时回执，可能已经照做
 	PerDevice bool // 仅针对单台音箱的远端调用失败（如离线/未送达），不应视为账号级限流
 }
 

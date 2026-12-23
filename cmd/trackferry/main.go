@@ -883,6 +883,10 @@ func serve() error {
 		voiceAI.Log = log
 		voiceAI.Idle = engine.WhileIdle
 		voiceAI.InterruptVoice = engine.InterruptVoice
+		voiceAI.Yield = func(ctx context.Context, id string) (bool, error) {
+			dispatcher.Halt(id) // the list too, or its next song would start over the conversation
+			return engine.Yield(ctx, id)
+		}
 		engine.BeforeStart = voiceAI.Stop
 		obs.OnDialogue = voiceAI.Accept
 		obs.DialogueListening = voiceAI.Listening

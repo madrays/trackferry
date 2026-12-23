@@ -266,7 +266,7 @@
 
 | 接口 | 说明 |
 | --- | --- |
-| `GET·PUT /api/ai-mode` | 现在的配置和状态；保存配置 |
+| `GET·PUT /api/ai-mode` | 现在的配置和状态；保存配置。`phrase` 是进入口令；`triggers` 是一句话提问的开头（字符串数组，最多 8 个，每个 2–10 字），空数组关闭，保存时不带则保留原来的 |
 | `POST /api/ai-mode/models` · `/test` · `/preview` · `/music/preview` | 列出接口上的模型；问一句试试；试听声音；试一下“找歌与点歌” |
 | `GET /api/ai-mode/history` · `/history/{id}` | 最近几轮的运行记录，只在内存里 |
 | `DELETE /api/ai-mode/session/{id}` | 结束一台音箱上正在进行的问答 |

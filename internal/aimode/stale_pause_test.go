@@ -91,7 +91,7 @@ func TestEnteringOverStalePauseReopensMicQuickly(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("mic not reopened over a stale pause; events: %+v", s.View().Events)
 	}
-	if out := logs.String(); !strings.Contains(out, "进入播报") || !strings.Contains(out, "预计播完") || strings.Contains(out, "音箱=play") || strings.Contains(out, "说明=") {
+	if out := logs.String(); !strings.Contains(out, "进入播报") || !strings.Contains(out, "预计播完") || strings.Contains(out, "=play") || strings.Contains(out, "=1000") || strings.Contains(out, "说明=") {
 		t.Fatalf("turn steps missing from the run log:\n%s", out)
 	}
 }

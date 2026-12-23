@@ -45,17 +45,32 @@ func TestInterruptVoiceStopsIdleAndAnonymousPlayback(t *testing.T) {
 	}
 }
 
-func TestInterruptVoiceLeavesIdentifiedMusicAlone(t *testing.T) {
+// L05B 停歌以后仍报“暂停、有曲目”：看状态决定停不停，就会把小爱自己的回答放过去。
+func TestInterruptVoiceStopsWhateverTheSpeakerReports(t *testing.T) {
 	e, speaker, _ := setup(t)
 	speaker.playing = "external song"
 	sent, err := e.InterruptVoice(t.Context(), "d1")
-	if sent || err != nil {
+	if !sent || err != nil {
 		t.Fatalf("sent=%t err=%v", sent, err)
 	}
 	speaker.mu.Lock()
 	defer speaker.mu.Unlock()
-	if slices.Contains(speaker.calls, "stop") || slices.Contains(speaker.calls, "volume") {
-		t.Fatal(speaker.calls)
+	stops := 0
+	for _, c := range speaker.calls {
+		if c == "stop" {
+			stops++
+		}
+	}
+	if stops != 2 {
+		t.Fatal(stops, speaker.calls)
+	}
+}
+
+func TestInterruptVoiceLeavesOurSongAlone(t *testing.T) {
+	e, speaker, _ := setup(t)
+	e.Start(t.Context(), req(speaker))
+	if sent, err := e.InterruptVoice(t.Context(), "d1"); sent || err != nil {
+		t.Fatalf("sent=%t err=%v", sent, err)
 	}
 }
 

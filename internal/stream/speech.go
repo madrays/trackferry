@@ -22,6 +22,8 @@ func (s *Server) serveSpeech(w http.ResponseWriter, r *http.Request, it *item) {
 		} else if h.speechProbePending && fromStart(rng) && now.Sub(h.speechTailProbeAt) <= 8*time.Second {
 			h.speechProbePending = false
 			h.speechPlayAt = now
+		} else if h.probes && h.speechPlayAt.IsZero() && h.count > 0 && fromStart(rng) && now.Sub(h.first.At) < probeWait {
+			h.speechPlayAt = now // #87：没有尾部探测的短语音，第二次从头拉才是真正出声
 		} else if h.speechDelivered && fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() {
 			it.data = nil
 			select {
@@ -37,11 +39,12 @@ func (s *Server) serveSpeech(w http.ResponseWriter, r *http.Request, it *item) {
 	if late {
 		h.strayAt, stray = time.Now(), h.stray
 	}
+	since := now.Sub(h.first.At)
 	h.mu.Unlock()
 	if late {
 		// Not logged like a first fetch would hide a speaker still on it after it is over.
 		if s.Log != nil {
-			s.Log.Info("音频　播完了音箱还来取", "音频", h.Label, "范围", r.Header.Get("Range"), "来自", remoteIP(r))
+			s.Log.Info("音频　播完了音箱还来取", "音频", h.Label, "范围", r.Header.Get("Range"), "距首次ms", since.Milliseconds(), "来自", remoteIP(r))
 		}
 		if stray != nil {
 			go stray()

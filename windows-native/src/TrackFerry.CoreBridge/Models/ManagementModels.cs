@@ -203,7 +203,9 @@ public sealed record AiModeConfig(
     bool SpeechHasKey = false,
     string Fallback = "",
     IReadOnlyList<AiTargetDevice>? Devices = null,
-    bool StreamReady = false);
+    bool StreamReady = false,
+    // 一句话提问的开头；null 是旧服务端没有这一项
+    IReadOnlyList<string>? Triggers = null);
 
 /// <summary>
 /// AI 问答历史记录条目（对应 GET /api/ai-mode/history）。

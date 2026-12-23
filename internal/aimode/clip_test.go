@@ -86,3 +86,44 @@ func TestSubmitSpeechStopsStuckOwnClip(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+type statusSpeaker struct {
+	clipSpeaker
+	status xiaomi.PlayStatus
+}
+
+func (s *statusSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	return s.status, nil
+}
+
+// #87 的日志：语音播完后音箱循环取了它几个小时。来取的那一刻它报的是暂停或空闲，以前因此从不去停。
+func TestLoopedClipIsStoppedBetweenRounds(t *testing.T) {
+	for _, tc := range []struct {
+		status   xiaomi.PlayStatus
+		fetching bool
+		want     bool
+	}{
+		{xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "clip"}, true, true},
+		{xiaomi.PlayStatus{}, true, true},
+		{xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: "song"}, true, false},
+		{xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "clip"}, false, false},
+	} {
+		sp := &statusSpeaker{clipSpeaker{stops: make(chan string, 1)}, tc.status}
+		s := &Service{speaker: sp}
+		if got := s.stopOwnClip(t.Context(), "d1", "clip", tc.fetching); got != tc.want || (len(sp.stops) == 1) != tc.want {
+			t.Errorf("%+v: stopped=%t", tc, got)
+		}
+	}
+}
+
+func TestPausedOnTheFinishedClipIsQuiet(t *testing.T) {
+	w := &speechWait{over: "clip"}
+	if !w.quiet(xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "clip", Duration: 2000}) {
+		t.Fatal("not quiet on its own finished clip")
+	}
+	for _, p := range []xiaomi.PlayStatus{{Status: xiaomi.PlayPaused, AudioID: "song", Duration: 2000}, {Status: xiaomi.PlayPlaying, AudioID: "clip"}} {
+		if w.quiet(p) {
+			t.Fatal("quiet", p)
+		}
+	}
+}
