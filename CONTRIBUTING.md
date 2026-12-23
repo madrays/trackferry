@@ -157,6 +157,7 @@ scripts/build-windows-client.sh --trial <目录>    # 试编当前工作区，�
 1. `scripts/release.sh x.y.z`：写好各处版本号、给更新记录写上日期、跑完验证，不提交。
 2. 看过 `git diff` 后提交，推送 `main`。
 3. `scripts/publish.sh`：先确认 Docker、GitHub 登录和 Windows 构建机可用，再构建各端安装包和镜像、打标签、创建 Release。中断后可以直接重跑，已发布的不会动。四个安装包同时构建，日志在 `dist/.logs`。
+4. 飞牛应用中心：在[开发者中心](https://developer.fnnas.com/console)提交 `dist/` 里的两个 `.fpk`，审核通过后再点“发布上线”，见 [fnos-app/README.md](fnos-app/README.md#上架)。
 
 ## 版本
 
