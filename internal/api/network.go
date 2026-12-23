@@ -47,7 +47,7 @@ type NetworkConfig struct {
 	AwayHTTPOK   bool         `json:"away_http_ok,omitempty"`
 	Prev         *awayAddress `json:"-"` // 新地址验证通过前继续用的旧地址
 	Removed      []string     `json:"-"`
-	LegacyOnly   bool         `json:"-"` // 尚未迁移为新双地址键，当前来自旧 public_url / TRACKFERRY_URL
+	LegacyOnly   bool         `json:"-"` // 地址由 public_url / TRACKFERRY_URL 临时推断
 }
 
 type awayAddress struct {
@@ -168,7 +168,7 @@ func MaskAwayURL(raw string) string {
 	return u.Scheme + "://" + masked
 }
 
-// LoadNetworkConfig 读取当前双地址配置，并自动兼容升级前的旧 public_url / TRACKFERRY_URL。
+// LoadNetworkConfig 读取双地址配置。两者都为空时，临时从取歌地址推断。
 func (s *Server) LoadNetworkConfig(ctx context.Context) NetworkConfig {
 	var cfg NetworkConfig
 	if s.Store != nil {
@@ -216,25 +216,20 @@ func (s *Server) LoadNetworkConfig(ctx context.Context) NetworkConfig {
 	return cfg
 }
 
-// SyncStreamBases 将最新的在家/在外地址同步到音频流服务。
+// SyncStreamBases 取歌地址占用对应线路，另一条仍可用作备选。
 func (s *Server) SyncStreamBases(ctx context.Context) {
 	if s.Stream == nil {
 		return
 	}
 	cfg := s.LoadNetworkConfig(ctx)
-	home := cfg.HomeURL
-	away := cfg.StreamAwayURL()
-	fallback := ""
-	if home != "" {
-		fallback = home
-	} else if away != "" {
-		fallback = away
-	} else if cfg.LegacyOnly {
-		if legacy := s.publicURL(ctx); legacy != "" && !slices.Contains(cfg.Removed, legacy) {
-			fallback = legacy
-		}
+	home, away := cfg.HomeURL, cfg.StreamAwayURL()
+	base := s.publicURL(ctx)
+	if IsHomeAddress(base) {
+		home = base
+	} else if base != "" {
+		away = base
 	}
-	s.Stream.SetBases(home, away, fallback)
+	s.Stream.SetBases(home, away, base)
 }
 
 // clientNetwork 是登录后下发给手机、电脑和电视的线路信息。
@@ -937,19 +932,6 @@ func flag(b bool) string {
 	return ""
 }
 
-// keepLegacyAway 把只存在旧取歌地址里的公网地址写成正式的在外地址。
-func keepLegacyAway(cur NetworkConfig) map[string]string {
-	if !cur.LegacyOnly || cur.AwayURL == "" {
-		return map[string]string{}
-	}
-	return map[string]string{
-		SettingAwayURL:      cur.AwayURL,
-		SettingAwayClientOK: flag(cur.AwayClientOK),
-		SettingAwayStreamOK: flag(cur.AwayStreamOK),
-		SettingAwayVerified: flag(cur.AwayVerified),
-	}
-}
-
 func (s *Server) networkSaveHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req struct {
@@ -960,13 +942,7 @@ func (s *Server) networkSaveHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Empty {
-		cur := s.LoadNetworkConfig(ctx)
-		updates := keepLegacyAway(cur)
-		updates[SettingHomeURL] = ""
-		if legacy, _ := s.Store.Setting(ctx, SettingPublicURL); IsHomeAddress(legacy) {
-			updates[SettingPublicURL] = cur.StreamAwayURL()
-		}
-		if err := s.Store.SetSettings(ctx, updates); err != nil {
+		if err := s.Store.SetSetting(ctx, SettingHomeURL, ""); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
 		}
@@ -980,9 +956,11 @@ func (s *Server) networkSaveHome(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_url", err.Error())
 		return
 	}
-	// public_url 一并改成在家地址，其中原来的公网地址先存成在外地址，外地音箱还要用。
-	updates := keepLegacyAway(s.LoadNetworkConfig(ctx))
-	updates[SettingHomeURL], updates[SettingPublicURL] = clean, clean
+	updates := map[string]string{SettingHomeURL: clean}
+	// NAS 换 IP 时，取歌地址原本和在家地址（含推断值）相同才一起更新，保留单独填写的地址。
+	if public := s.publicURL(ctx); public != "" && public == s.LoadNetworkConfig(ctx).HomeURL {
+		updates[SettingPublicURL] = clean
+	}
 	if err := s.Store.SetSettings(ctx, updates); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -1044,7 +1022,7 @@ func (s *Server) networkSaveAway(w http.ResponseWriter, r *http.Request) {
 	cur := s.LoadNetworkConfig(ctx)
 	// 换成还没验证的地址时，各设备先继续用原来那个，免得填错后全部掉线。
 	var prev awayAddress
-	if a := cur.inUse(); !verified && a.URL != clean {
+	if a := cur.inUse(); !verified && !cur.LegacyOnly && a.URL != clean {
 		if cur.AwayVerified || cur.Prev != nil {
 			prev = a
 		}
@@ -1067,8 +1045,8 @@ func (s *Server) networkSaveAway(w http.ResponseWriter, r *http.Request) {
 		settingAwayPrevOK:   strings.Join(prevOK, ","),
 		settingAwayRemoved:  strings.Join(removed, ","),
 	}
-	// 如果之前只有旧公网地址在 public_url，避免被兼容逻辑重复读取
-	if cur.HomeURL != "" {
+	// 保存后不再推断地址，保留当前推断出的在家地址，让新登录的客户端仍能拿到它。
+	if cur.LegacyOnly && cur.HomeURL != "" {
 		updates[SettingHomeURL] = cur.HomeURL
 	}
 	if err := s.Store.SetSettings(ctx, updates); err != nil {
@@ -1102,10 +1080,6 @@ func (s *Server) networkDeleteAway(w http.ResponseWriter, r *http.Request) {
 		SettingAwayStreamOK: "",
 		SettingAwayVerified: "",
 		SettingAwayHTTPOK:   "",
-	}
-	// 如果旧 public_url 存的就是这个在外地址，一并清空，免得回退兼容逻辑又把它读回来。
-	if legacy, _ := s.Store.Setting(ctx, SettingPublicURL); strings.TrimRight(strings.TrimSpace(legacy), "/") == cur.AwayURL && cur.AwayURL != "" {
-		updates[SettingPublicURL] = cur.HomeURL
 	}
 	if err := s.Store.SetSettings(ctx, updates); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())

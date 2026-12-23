@@ -22,10 +22,13 @@ func ResolveSpeakerRoute(dev store.Device, streams *stream.Server) (route, prima
 	case store.RouteAway:
 		return store.RouteAway, streams.AwayBase(), "", ""
 	}
-	// 默认自动：优先用记住的线路，没记住时从在家地址开始，另一条作为约 3 秒未取流时的切换备选。
+	// 默认自动：优先用记住的线路，没记住时从默认取歌地址开始，另一条作为约 3 秒未取流时的切换备选。
 	primary := dev.RouteLearned
 	if primary != store.RouteHome && primary != store.RouteAway {
 		primary = store.RouteHome
+		if streams.Base() == streams.AwayBase() {
+			primary = store.RouteAway
+		}
 	}
 	alt := store.RouteAway
 	if primary == store.RouteAway {

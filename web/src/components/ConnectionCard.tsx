@@ -464,7 +464,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
 
           {net.can_edit && net.suggest_home_url && (
             <div className="conn-banner">
-              <span>家里的音箱现在绕外网取歌，改用 <code className="mono">{stripProto(net.suggest_home_url)}</code></span>
+              <span>建议把在家地址设为 <code className="mono">{stripProto(net.suggest_home_url)}</code></span>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => saveHome(net.suggest_home_url!)}>使用</button>
             </div>
           )}
