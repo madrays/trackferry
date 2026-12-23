@@ -803,7 +803,7 @@ private fun prepLabel(state: String): Pair<String, Color>? = when (state) {
 }
 
 internal fun loadLyrics(context: Context, track: DemoTrack): List<LyricLine> =
-    context.resources.openRawResource(track.lyrics).bufferedReader().use { parseLyrics(it.readText()) }
+    context.resources.openRawResource(track.lyrics).bufferedReader().use { readLyrics(it.readText()) }
 
 /**
  * 全屏歌词: the whole song scrolls by itself so the line being sung sits a little above the middle,
@@ -885,7 +885,6 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
                     delay((i - jump.to + 2).coerceIn(0, 9) * 42L)
                     carry.animateTo(0f, spring(dampingRatio = .8f, stiffness = 150f))
                 }
-                val span = remember(line, lines) { spanOf(lines, i) }
                 Column(Modifier.graphicsLayer {
                     translationY = jump.px * carry.value
                     if (Build.VERSION.SDK_INT >= 31 && blur > .3f) renderEffect = BlurEffect(blur, blur, TileMode.Decal)
@@ -899,7 +898,7 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
                     drawContent()
                     // The words light up as they are sung: warm behind the front, cool ahead of it,
                     // with a soft edge that moves with the music. Only this line, only a redraw.
-                    val p = ((position.longValue + offset - line.atMs).toFloat() / span).coerceIn(0f, 1f)
+                    val p = progressOf(lines, i, position.longValue + offset)
                     val front = this.size.width * p
                     val soft = this.size.width * .08f + 24f
                     drawRect(Brush.horizontalGradient(

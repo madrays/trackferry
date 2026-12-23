@@ -42,4 +42,23 @@ class LyricsParserTest {
         assertEquals(0, LyricsParser.findActiveLineIndex(lines, positionMs = 12_200L, offsetMs = -500L))
         assertTrue(LyricsParser.lineProgress(lines[0], 8_500L, 0L) in 0.45f..0.55f)
     }
+
+    @Test
+    fun keepsThirdLineDeduplicatesAndSupportsLongMinutes() {
+        val raw = """
+            [00:01.00]原文
+            [00:01.00]原文
+            [00:01.00]音译
+            [00:01.00]音译
+            [00:01.00]译文
+            [123:04.50]<123:04.50>长<123:05.00>曲
+        """.trimIndent()
+        val lines = LyricsParser.parse(raw)
+        assertEquals(2, lines.size)
+        assertEquals("原文", lines[0].text)
+        assertEquals("音译\n译文", lines[0].translation)
+        assertEquals(7_384_500L, lines[1].startMs)
+        assertEquals("长曲", lines[1].text)
+        assertEquals(listOf(7_384_500L to "长", 7_385_000L to "曲"), lines[1].words.map { it.startMs to it.text })
+    }
 }

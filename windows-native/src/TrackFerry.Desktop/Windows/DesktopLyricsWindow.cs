@@ -4,6 +4,7 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
+using TrackFerry.CoreBridge.Lyrics;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Services;
@@ -778,9 +779,8 @@ public sealed class DesktopLyricsWindow : IDisposable
         if (idx < 0)
         {
             var first = doc.Lines[0].Text;
-            var second = _showTranslation && !string.IsNullOrWhiteSpace(doc.Lines[0].Translation)
-                ? doc.Lines[0].Translation!
-                : (doc.Lines.Count > 1 ? doc.Lines[1].Text : string.Empty);
+            var second = (_showTranslation ? LrcParser.LastTranslationLine(doc.Lines[0].Translation) : null)
+                ?? (doc.Lines.Count > 1 ? doc.Lines[1].Text : string.Empty);
             return (first, second, 0.0, true);
         }
 
@@ -791,9 +791,9 @@ public sealed class DesktopLyricsWindow : IDisposable
             return (currentText, string.Empty, progress, true);
         }
 
-        if (_showTranslation && !string.IsNullOrWhiteSpace(doc.Lines[idx].Translation))
+        if (_showTranslation && LrcParser.LastTranslationLine(doc.Lines[idx].Translation) is { } translationLine)
         {
-            return (currentText, doc.Lines[idx].Translation!, progress, true);
+            return (currentText, translationLine, progress, true);
         }
 
         var nextText = idx + 1 < doc.Lines.Count ? doc.Lines[idx + 1].Text : string.Empty;

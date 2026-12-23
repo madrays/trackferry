@@ -6,7 +6,7 @@ import { stopLabel } from '../route';
 import { SourceIcon } from './SourceIcon';
 import { length } from '../copy';
 import { position, type Sounding } from '../live';
-import { lineAt, parseLRC, plainLyrics, restAt, spanOf, type Line } from '../lyrics';
+import { lineAt, parseLRC, plainLyrics, progressOf, restAt, type Line } from '../lyrics';
 import { Fish } from './Fish';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
@@ -193,7 +193,7 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
         const b = box.current;
         if (b) {
           mark(b.children[rk] as HTMLElement | undefined, '--rest', r ? ((at - r.from) / (r.to - r.from)).toFixed(2) : '0');
-          mark(b.children[next] as HTMLElement | undefined, '--p', next >= 0 ? Math.min(1, Math.max(0, (at - lines[next].at) / spanOf(lines, next))).toFixed(2) : '0');
+          mark(b.children[next] as HTMLElement | undefined, '--p', next >= 0 ? progressOf(lines, next, at).toFixed(2) : '0');
         }
       }
       if (now.phase === 'playing' && !document.hidden) frame = requestAnimationFrame(sample);

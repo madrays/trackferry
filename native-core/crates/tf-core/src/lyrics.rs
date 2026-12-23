@@ -55,12 +55,20 @@ pub fn parse_lrc(
         }
     }
 
-    // 合并同一时间戳的多行（第二行视为双语翻译）
+    // 合并同一时间戳的多行（第二行及以后视为译文/音译，用换行分隔并去重）
     let mut grouped: BTreeMap<u64, LyricLine> = BTreeMap::new();
     for (ts, text, words) in raw_entries {
         if let Some(existing) = grouped.get_mut(&ts) {
-            if existing.translation.is_none() && !text.is_empty() && existing.text != text {
-                existing.translation = Some(text);
+            if !text.is_empty() && existing.text != text {
+                match &mut existing.translation {
+                    None => existing.translation = Some(text),
+                    Some(trans) => {
+                        if !trans.split('\n').any(|line| line == text) {
+                            trans.push('\n');
+                            trans.push_str(&text);
+                        }
+                    }
+                }
             }
         } else {
             grouped.insert(
@@ -213,7 +221,15 @@ pub fn serialize_lrc(doc: &LyricDocument) -> String {
         }
         out.push('\n');
         if let Some(trans) = &line.translation {
-            out.push_str(&format!("[{}]{}\n", format_timestamp(line.start_ms), trans));
+            for trans_line in trans.lines() {
+                if !trans_line.is_empty() {
+                    out.push_str(&format!(
+                        "[{}]{}\n",
+                        format_timestamp(line.start_ms),
+                        trans_line
+                    ));
+                }
+            }
         }
     }
     out
@@ -403,5 +419,26 @@ mod tests {
         let dumped = serialize_lrc(&doc);
         assert!(dumped.contains("[offset:200]"));
         assert!(dumped.contains("<00:01.50>渡"));
+    }
+
+    #[test]
+    fn keeps_third_line_at_same_timestamp_dedups_and_round_trips() {
+        let raw = "\
+[00:01.00]原文\n\
+[00:01.00]原文\n\
+[00:01.00]音译\n\
+[00:01.00]音译\n\
+[00:01.00]译文\n\
+[00:01.00]原文\n";
+        let doc = parse_lrc("trk-3", raw, None);
+        assert_eq!(doc.lines.len(), 1);
+        assert_eq!(doc.lines[0].text, "原文");
+        assert_eq!(doc.lines[0].translation.as_deref(), Some("音译\n译文"));
+
+        let dumped = serialize_lrc(&doc);
+        assert_eq!(dumped, "[00:01.00]原文\n[00:01.00]音译\n[00:01.00]译文\n");
+        let reparsed = parse_lrc("trk-3", &dumped, None);
+        assert_eq!(reparsed.lines[0].text, "原文");
+        assert_eq!(reparsed.lines[0].translation.as_deref(), Some("音译\n译文"));
     }
 }

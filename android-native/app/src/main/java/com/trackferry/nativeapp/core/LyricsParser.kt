@@ -7,8 +7,8 @@ import com.trackferry.nativeapp.model.LyricWord
  * 解析标准 LRC 逐行歌词与增强型 `<mm:ss.xx>` 逐字歌词，并支持双语同行合并。
  */
 object LyricsParser {
-    private val lineTimestampRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
-    private val wordTimestampRegex = Regex("""<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]+)""")
+    private val lineTimestampRegex = Regex("""\[(\d{1,4}):(\d{2})(?:\.(\d{1,3}))?]""")
+    private val wordTimestampRegex = Regex("""<(\d{1,4}):(\d{2})(?:\.(\d{1,3}))?>([^<]+)""")
     private val offsetTagRegex = Regex("""\[offset\s*:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val metaTagRegex = Regex("""^\[[a-zA-Z]+:.*]$""")
 
@@ -51,7 +51,13 @@ object LyricsParser {
             val startMs = sortedTimes[i]
             val entries = grouped[startMs].orEmpty()
             val primary = entries.first()
-            val inlineTrans = entries.getOrNull(1)?.text
+            val inlineTrans = buildList {
+                for (entry in entries.drop(1)) {
+                    if (entry.text.isNotEmpty() && entry.text != primary.text && entry.text !in this) {
+                        add(entry.text)
+                    }
+                }
+            }.takeIf { it.isNotEmpty() }?.joinToString("\n")
             val trans = translationMap[startMs] ?: inlineTrans
             val nextStart = sortedTimes.getOrNull(i + 1) ?: (startMs + 5_000L)
             val resolvedWords = resolveWordEndTimes(primary.words, nextStart)

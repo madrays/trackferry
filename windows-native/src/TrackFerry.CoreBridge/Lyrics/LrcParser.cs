@@ -13,14 +13,17 @@ public static partial class LrcParser
 {
     private static bool _native = TfCoreNative.IsAvailable;
 
-    [GeneratedRegex(@"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\[(\d{1,4}):(\d{2})(?:[\.:](\d{1,3}))?\]", RegexOptions.Compiled)]
     private static partial Regex LineTimeRegex();
 
-    [GeneratedRegex(@"<(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?>([^<]*)", RegexOptions.Compiled)]
+    [GeneratedRegex(@"<(\d{1,4}):(\d{2})(?:[\.:](\d{1,3}))?>([^<]*)", RegexOptions.Compiled)]
     private static partial Regex WordTimeRegex();
 
     [GeneratedRegex(@"^\[offset:([+-]?\d+)\]$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex OffsetTagRegex();
+
+    [GeneratedRegex(@"^\[\s*[a-zA-Z]+\s*:.*\]$", RegexOptions.Compiled)]
+    private static partial Regex MetaTagRegex();
 
     /// <summary>
     /// 解析原始主歌词 LRC 与可选双语翻译 LRC，合并同时间戳译文并补齐结束时间。
@@ -108,21 +111,52 @@ public static partial class LrcParser
 
         if (parsedEntries.Count == 0)
         {
-            return new LyricDocument(trackId, true, false, userOffsetMs + embeddedOffsetMs, Array.Empty<LyricLine>());
+            var plainLines = new List<LyricLine>();
+            foreach (var rawLine in rawLrc.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                var trimmed = rawLine.Trim();
+                if (trimmed.Length == 0 || MetaTagRegex().IsMatch(trimmed)) continue;
+                plainLines.Add(new LyricLine(
+                    TimeSpan.FromMilliseconds(-1),
+                    TimeSpan.FromMilliseconds(-1),
+                    trimmed,
+                    null,
+                    Array.Empty<LyricWord>()));
+            }
+            return new LyricDocument(trackId, plainLines.Count == 0, false, userOffsetMs + embeddedOffsetMs, plainLines);
         }
 
-        parsedEntries.Sort((a, b) => a.Time.CompareTo(b.Time));
-
-        // 解析译文映射表（容差 120ms 内视为同句译文）
-        var translations = ParseSimpleMap(translationLrc);
-        var finalLines = new List<LyricLine>(parsedEntries.Count);
-
-        for (var i = 0; i < parsedEntries.Count; i++)
+        // 合并同一时间戳的多行（第二行及以后放入译文，用换行分隔并去重）
+        var grouped = new SortedDictionary<TimeSpan, (string Text, List<(TimeSpan Start, string Word)> Words, List<string> Extras)>();
+        foreach (var entry in parsedEntries)
         {
-            var entry = parsedEntries[i];
-            var endTime = i + 1 < parsedEntries.Count
-                ? parsedEntries[i + 1].Time
-                : entry.Time + TimeSpan.FromSeconds(5);
+            if (grouped.TryGetValue(entry.Time, out var existing))
+            {
+                if (!string.IsNullOrEmpty(entry.Text) &&
+                    existing.Text != entry.Text &&
+                    !existing.Extras.Contains(entry.Text))
+                {
+                    existing.Extras.Add(entry.Text);
+                }
+            }
+            else
+            {
+                grouped[entry.Time] = (entry.Text, entry.Words, new List<string>());
+            }
+        }
+
+        var ordered = grouped.ToList();
+        // 解析译文映射表（容差 150ms 内视为同句译文）
+        var translations = ParseSimpleMap(translationLrc);
+        var finalLines = new List<LyricLine>(ordered.Count);
+
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var time = ordered[i].Key;
+            var entry = ordered[i].Value;
+            var endTime = i + 1 < ordered.Count
+                ? ordered[i + 1].Key
+                : time + TimeSpan.FromSeconds(5);
 
             var words = new List<LyricWord>(entry.Words.Count);
             if (entry.Words.Count > 0)
@@ -136,11 +170,22 @@ public static partial class LrcParser
                 }
             }
 
-            var translation = FindClosestTranslation(translations, entry.Time);
-            finalLines.Add(new LyricLine(entry.Time, endTime, entry.Text, translation, words));
+            var inlineTrans = entry.Extras.Count > 0 ? string.Join("\n", entry.Extras) : null;
+            var translation = FindClosestTranslation(translations, time) ?? inlineTrans;
+            finalLines.Add(new LyricLine(time, endTime, entry.Text, translation, words));
         }
 
         return new LyricDocument(trackId, false, anyWordTiming, embeddedOffsetMs + userOffsetMs, finalLines);
+    }
+
+    /// <summary>
+    /// 桌面歌词等固定单行副标题位置，只取多行译文的最后一行（通常为中文译文）。
+    /// </summary>
+    public static string? LastTranslationLine(string? translation)
+    {
+        if (string.IsNullOrWhiteSpace(translation)) return null;
+        var parts = translation.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length > 0 ? parts[^1] : null;
     }
 
     private static LyricDocument ParseNative(string trackId, string rawLrc, string? translation, int userOffset)

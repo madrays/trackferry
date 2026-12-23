@@ -783,9 +783,6 @@ private fun HeroLyricsStrip(
 
     val timed = lines.firstOrNull()?.atMs?.let { it >= 0L } == true
     val activeLine = if (timed && activeIdx in lines.indices) lines[activeIdx] else null
-    val activeSpan = remember(lines, activeIdx) {
-        if (timed && activeIdx in lines.indices) spanOf(lines, activeIdx) else 4_000L
-    }
     // 扫字高光色柔和跟随封面主色：既有鲜明的专辑氛围色，又保持高对比清晰易读
     val sungTint = remember(tone) { lerp(Color.White, enrichStageTone(tone), 0.42f) }
     val unsungTint = Color(0xFFEAF1F3).copy(alpha = 0.48f)
@@ -841,7 +838,7 @@ private fun HeroLyricsStrip(
                         drawContent()
                         val w = size.width
                         if (w <= 0f) return@drawWithContent
-                        val p = ((position.longValue + offset - activeLine.atMs).toFloat() / activeSpan).coerceIn(0f, 1f)
+                        val p = progressOf(lines, activeIdx, position.longValue + offset)
                         val front = w * p
                         val soft = w * 0.08f + 22f
                         drawRect(
