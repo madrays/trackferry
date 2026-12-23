@@ -204,6 +204,7 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 				Dt   int64  `json:"dt"`
 				Ar   []struct {
 					Name string `json:"name"`
+					Tns  []text `json:"tns"`
 				} `json:"ar"`
 				Fee int `json:"fee"`
 				Al  struct {
@@ -224,11 +225,16 @@ func (n *Netease) Search(ctx context.Context, q string) ([]Candidate, error) {
 	}
 	var out []Candidate
 	for _, s := range r.Result.Songs {
-		var as []string
+		var as, singers []string
 		for _, a := range s.Ar {
 			as = append(as, a.Name)
+			for _, raw := range a.Tns {
+				if t := strings.TrimSpace(unesc(raw)); t != "" {
+					singers = append(singers, t)
+				}
+			}
 		}
-		c := Candidate{Source: "netease", ID: strconv.FormatInt(s.ID, 10), Title: unesc(s.N), Artist: strings.Join(as, "/"),
+		c := Candidate{Source: "netease", ID: strconv.FormatInt(s.ID, 10), Title: unesc(s.N), Artist: strings.Join(as, "/"), singers: singers,
 			Duration: time.Duration(s.Dt) * time.Millisecond, DurationMS: s.Dt, Restricted: s.P.Pl <= 0 || s.P.St < 0}
 		titleNorm := names.Norm(c.Title)
 		for _, raw := range s.Tns {

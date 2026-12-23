@@ -45,6 +45,7 @@ type Candidate struct {
 	Also       string        `json:"also,omitempty"` // 首要译名，供展示（如 Hotel California（加州旅馆））
 	also       []string      // 全部译名与别名，用于歌名匹配
 	Artist     string        `json:"artist"`
+	singers    []string      // 平台给的歌手译名（如 Eagles 的“老鹰乐队”），用于歌手匹配
 	Duration   time.Duration `json:"-"`
 	DurationMS int64         `json:"duration_ms"`
 	Restricted bool          `json:"restricted"` // members only or paid
@@ -747,6 +748,17 @@ func shareArtist(a, b string) bool {
 	return names.SameArtist(a, b)
 }
 
+// ArtistTier 报告候选的歌手与 want 的匹配层级，平台给的译名也算。译名的英文简称不算，免得误认。
+func (c Candidate) ArtistTier(want string) names.MatchTier {
+	best := names.ArtistMatchTier(c.Artist, want)
+	for _, a := range c.singers {
+		if t := names.ArtistMatchTier(a, want); t >= names.MatchHanAlias {
+			best = max(best, t)
+		}
+	}
+	return best
+}
+
 func candidateTitles(c Candidate) []string {
 	var out []string
 	add := func(s string, split bool) {
@@ -773,6 +785,14 @@ func candidateTitles(c Candidate) []string {
 	return out
 }
 
+func singerNames(c Candidate) []string {
+	var out []string
+	for _, a := range c.singers {
+		out = append(out, names.Artists(a)...)
+	}
+	return out
+}
+
 // choose keeps the candidates that are the requested song, in the platform's order.
 func choose(cands []Candidate, readings []Reading, request string) []hit {
 	var named, latinNamed, plain, nearNamed, nearPlain []hit
@@ -790,7 +810,7 @@ func choose(cands []Candidate, readings []Reading, request string) []hit {
 					continue
 				}
 				if r.Artist != "" {
-					tier := names.ArtistMatchTier(c.Artist, r.Artist)
+					tier := c.ArtistTier(r.Artist)
 					switch {
 					case tier >= names.MatchHanAlias:
 						withArtist = withArtist || title == want
@@ -805,7 +825,7 @@ func choose(cands []Candidate, readings []Reading, request string) []hit {
 				}
 				ok = ok || title == want
 				near = near || names.NearTitle(title, want, false)
-				for _, a := range names.Artists(c.Artist) {
+				for _, a := range append(names.Artists(c.Artist), singerNames(c)...) {
 					withArtist = withArtist || a+title == want || title+a == want
 					if rest, cut := strings.CutPrefix(want, a); cut {
 						nearArtist = nearArtist || names.NearTitle(title, rest, true)

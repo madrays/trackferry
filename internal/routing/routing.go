@@ -204,6 +204,12 @@ func Readings(in intent.Intent) []online.Reading {
 			out = append(out[:2], online.Reading{Title: strings.Join(f[1:], " "), Artist: f[0]}, online.Reading{Title: in.Title})
 		}
 	}
+	// “汪峰的怒放的生命”有两个以上的“的”，听的时候没拆：多试一种，第一个“的”前面是歌手。
+	if a, t, ok := strings.Cut(in.Title, "的"); ok && strings.Contains(t, "的") {
+		if a, t = strings.TrimSpace(a), strings.TrimSpace(t); a != "" && t != "" {
+			out = append([]online.Reading{{Title: t, Artist: a}}, out...)
+		}
+	}
 	return out
 }
 

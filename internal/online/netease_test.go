@@ -288,6 +288,45 @@ func TestNeteaseSearchTranslatesAliasesAndTraditional(t *testing.T) {
 	}
 }
 
+// 平台给的歌手译名和本名一样能对上；译名对不上的照旧不认。
+func TestNeteaseMatchesTranslatedSinger(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"code":200,"result":{"songs":[
+			{"id":1,"name":"Hotel California","tns":["加州旅馆"],"dt":391000,"ar":[{"name":"Eagles","tns":["老鹰乐队"]}],"privilege":{"pl":320000,"st":0}},
+			{"id":2,"name":"加州旅馆","dt":391000,"ar":[{"name":"别人","tns":[]}],"privilege":{"pl":320000,"st":0}},
+			{"id":3,"name":"My Heart Will Go On","tns":["我心永恒"],"dt":280000,"ar":[{"name":"Céline Dion","tns":["席琳·迪翁"]},{"name":"James Horner","tns":null}],"privilege":{"pl":320000,"st":0}}
+		]}}`))
+	}))
+	defer srv.Close()
+	cands, err := (&Netease{Client: srv.Client(), Base: srv.URL}).Search(context.Background(), "x")
+	if err != nil || len(cands) != 3 {
+		t.Fatalf("search failed: len=%d err=%v", len(cands), err)
+	}
+	if cands[0].Artist != "Eagles" {
+		t.Fatalf("显示的歌手名不该变：%q", cands[0].Artist)
+	}
+	for _, c := range []struct {
+		rd   Reading
+		want string
+	}{
+		{Reading{Title: "加州旅馆", Artist: "老鹰乐队"}, "1"},
+		{Reading{Title: "Hotel California", Artist: "Eagles"}, "1"},
+		{Reading{Title: "老鹰乐队加州旅馆"}, "1"},
+		{Reading{Title: "我心永恒", Artist: "席琳迪翁"}, "3"},
+		{Reading{Title: "加州旅馆", Artist: "席琳迪翁"}, ""},
+	} {
+		got := ""
+		if hs := choose(cands, []Reading{c.rd}, ""); len(hs) == 1 {
+			got = hs[0].c.ID
+		} else if len(hs) > 1 {
+			t.Fatalf("%+v 对上了 %d 首", c.rd, len(hs))
+		}
+		if got != c.want {
+			t.Errorf("%+v：得到 %q，应为 %q", c.rd, got, c.want)
+		}
+	}
+}
+
 func TestNeteasePreferredState(t *testing.T) {
 	n := &Netease{}
 	if !n.PreferVIP() || n.Preferred() {
