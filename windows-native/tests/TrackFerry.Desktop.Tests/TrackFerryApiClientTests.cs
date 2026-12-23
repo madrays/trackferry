@@ -366,7 +366,8 @@ public sealed class TrackFerryApiClientTests
 
         using var api = new HttpTrackFerryApiClient($"http://127.0.0.1:{port}", bearerToken: "tok-member");
         Assert.True((await api.LoginAsync("secret")).Ok);
-        Assert.True((await api.UpdateSpeakerOptionsAsync("spk1", "normal", true)).Ok);
+        Assert.True((await api.UpdateSpeakerHushAsync("spk1", "normal")).Ok);
+        Assert.True((await api.UpdateSpeakerMp3Async("spk1", true)).Ok);
         Assert.True((await api.TestSpeakerTakeoverAsync("spk1")).Ok);
         Assert.True((await api.SendSpeakerControlAsync("spk1", "prev")).Ok);
 
@@ -389,7 +390,8 @@ public sealed class TrackFerryApiClientTests
         Assert.True((await api.SendTvCommandAsync("tv-1", "pause")).Ok);
 
         // A6: AI config unpack + save + test with chat object
-        var aiCfg = await api.GetAiConfigAsync();
+        var (aiCfg, _) = await api.GetAiConfigAsync();
+        Assert.NotNull(aiCfg);
         Assert.True(aiCfg.Enabled);
         Assert.Equal("问渡口", aiCfg.TriggerPhrase);
         Assert.Equal(new[] { "请问" }, aiCfg.Triggers);
@@ -515,7 +517,8 @@ public sealed class TrackFerryApiClientTests
                         ("GET", var pathValue) when pathValue.StartsWith("/api/client/v1/library/sync?since=0&") && pathValue.Split('&').Contains("cursor=1") => """{"version":2,"full_sync":true,"has_more":false,"next_cursor":0,"tracks":[{"id":2,"title":"第二首","artist":"林渡","album":"集","duration_ms":200000,"favorite":false}]}""",
                         ("GET", "/api/client/v1/outputs") => "{\"speakers\":[{\"id\":\"spk-1\",\"name\":\"客厅音箱\",\"kind\":\"oh2p\",\"online\":true}],\"tvs\":[{\"id\":\"tv-1\",\"name\":\"客厅电视\",\"kind\":\"tv\",\"online\":true}]}",
                         ("GET", var p) when p.StartsWith("/api/client/v1/comments?") => "{\"on\":true,\"total\":25,\"more\":true,\"items\":[{\"id\":99,\"user\":\"渡客\",\"text\":\"太好听了\",\"likes\":88,\"at\":1700000000000}]}",
-                        ("GET", var p) when p.StartsWith("/api/client/v1/search?") => "{\"tracks\":[],\"online\":[{\"key\":\"netease:123\",\"source\":\"netease\",\"title\":\"晴天\",\"artist\":\"周杰伦\",\"duration_ms\":269000}],\"albums\":[{\"id\":\"a1\",\"name\":\"叶惠美\",\"artist\":\"周杰伦\"}],\"artists\":[{\"name\":\"周杰伦\"}]}",
+                        ("GET", var p) when p.StartsWith("/api/client/v1/search?") => """{"tracks":[],"albums":[{"id":"a1","name":"叶惠美","artist":"周杰伦"}],"artists":[{"name":"周杰伦"}]}""",
+                        ("GET", var p) when p.StartsWith("/api/library/online?") => """{"songs":[{"key":"netease:123","source":"netease","title":"晴天","artist":"周杰伦","duration_ms":269000}],"sources":[]}""",
                         ("POST", "/api/client/v1/handoff") when body.Contains("\"target_id\":\"unconfirmed\"") => "{\"command\":{\"state\":\"pending\"}}",
                         ("POST", "/api/client/v1/handoff") => "{\"confirmed\":true}",
                         ("DELETE", "/api/client/v1/favorites") => "{\"favorite\":false}",
@@ -588,7 +591,7 @@ public sealed class TrackFerryApiClientTests
         // P5: 已收藏曲目取消收藏发 DELETE
         var favAfter = await repo.ToggleFavoriteAsync("1");
         Assert.False(favAfter);
-        // P6: search 完整解析 online/albums/artists
+        // 曲库和在线搜索结果一起展示
         var srch = await repo.SearchAsync("晴天");
         Assert.Single(srch.OnlineTracks);
         Assert.Single(srch.Albums);

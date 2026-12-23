@@ -137,12 +137,10 @@ public sealed partial class CoreMusicRepository
         try
         {
             using var doc = JsonDocument.Parse(body);
-            return (true, ParseNonMusicWords(doc.RootElement), "");
+            if (ParseNonMusicWords(doc.RootElement) is { } state) return (true, state, "");
         }
-        catch
-        {
-            return (true, null, "");
-        }
+        catch (JsonException) { }
+        return (false, null, "服务端未返回有效的放行词列表");
     }
 
     public async Task<IntentExplainState?> ExplainIntentAsync(string text, CancellationToken ct = default)
@@ -166,8 +164,11 @@ public sealed partial class CoreMusicRepository
         }
     }
 
-    private static NonMusicWordsState ParseNonMusicWords(JsonElement root)
+    private static NonMusicWordsState? ParseNonMusicWords(JsonElement root)
     {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("custom", out var custom) ||
+            custom.ValueKind != JsonValueKind.Array) return null;
+
         static List<string> ReadStrings(JsonElement parent, string name)
         {
             var res = new List<string>();

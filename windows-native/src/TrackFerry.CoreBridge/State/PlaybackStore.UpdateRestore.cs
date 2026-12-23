@@ -102,12 +102,17 @@ public sealed partial class PlaybackStore
         if (!state.AllLibrary)
         {
             if (state.Tracks.Count == 0) return;
+            var requested = state.Tracks[QueueRules.Start(state.Tracks.Count, state.Index)];
+            var sameTrack = requested.CanPlay && requested.Id == state.TrackId;
             if (state.Playing)
-                await PlayQueueAsync(state.Tracks, state.Index, state.PlaylistId, position, ct).ConfigureAwait(false);
+                await PlayQueueAsync(state.Tracks, state.Index, state.PlaylistId, sameTrack ? position : null, ct).ConfigureAwait(false);
             else
             {
                 await PrepareQueueAsync(state.Tracks, state.Index, state.PlaylistId, ct).ConfigureAwait(false);
-                await RunOnUiAsync(() => PositionSeconds = Math.Min(position.TotalSeconds, DurationSeconds));
+                await RunOnUiAsync(() =>
+                {
+                    if (sameTrack && CurrentTrack?.Id == state.TrackId) PositionSeconds = Math.Min(position.TotalSeconds, DurationSeconds);
+                });
             }
             return;
         }

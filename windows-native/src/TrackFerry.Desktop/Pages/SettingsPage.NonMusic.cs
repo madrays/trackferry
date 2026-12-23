@@ -15,31 +15,45 @@ public sealed partial class SettingsPage
 
     private NonMusicWordsState? _nonMusicState;
     private bool _nonMusicSaving;
+    private int _nonMusicVersion;
     private bool _nonMusicBuiltinShown;
+
+    private async void OnRetryNonMusicClick(object sender, RoutedEventArgs e) => await RefreshNonMusicWordsAsync();
 
     private async Task RefreshNonMusicWordsAsync()
     {
+        if (_nonMusicSaving) return;
+        var version = ++_nonMusicVersion;
+        _nonMusicState = null;
+        NonMusicExpander.IsEnabled = false;
+        RetryNonMusicBtn.Visibility = Visibility.Collapsed;
         if (_services.IsSandboxMode)
         {
             NonMusicSummaryText.Text = "演示模式";
             return;
         }
-        try
-        {
-            var state = await _services.ActiveRepository.GetNonMusicWordsAsync();
-            if (state is null) return;
-            _nonMusicState = state;
-            RenderNonMusicWords();
-        }
-        catch { }
+        NonMusicSummaryText.Text = "正在读取…";
+        NonMusicWordsState? state;
+        try { state = await _services.ActiveRepository.GetNonMusicWordsAsync(); }
+        catch (Exception) { state = null; }
+        if (version != _nonMusicVersion) return;
+        _nonMusicState = state;
+        RenderNonMusicWords();
     }
 
     private void RenderNonMusicWords()
     {
+        NonMusicExpander.IsEnabled = _nonMusicState is not null && !_nonMusicSaving;
+        if (_nonMusicState is null)
+        {
+            NonMusicSummaryText.Text = "读取失败";
+            RetryNonMusicBtn.Visibility = Visibility.Visible;
+            return;
+        }
         var palette = _services.ThemeManager.CurrentPalette;
-        var custom = _nonMusicState?.Custom ?? Array.Empty<string>();
-        var builtin = _nonMusicState?.Builtin ?? Array.Empty<string>();
-        var max = _nonMusicState?.Max ?? 200;
+        var custom = _nonMusicState.Custom;
+        var builtin = _nonMusicState.Builtin;
+        var max = _nonMusicState.Max;
 
         NonMusicSummaryText.Text = custom.Count > 0 ? $"已加 {custom.Count} 条" : $"内置 {builtin.Count} 条";
         NonMusicCustomHeaderText.Text = $"已添加（{custom.Count} / {max}）";
@@ -131,7 +145,7 @@ public sealed partial class SettingsPage
 
     private async Task<bool> AddNonMusicWordsAsync(IEnumerable<string> words)
     {
-        if (_nonMusicSaving) return false;
+        if (_nonMusicSaving || _nonMusicState is null) return false;
         var incoming = words.Select(w => w.Trim()).Where(w => w.Length > 0).ToList();
         if (incoming.Count == 0) return false;
 
@@ -142,25 +156,14 @@ public sealed partial class SettingsPage
             return false;
         }
 
-        var merged = new List<string>(_nonMusicState?.Custom ?? Array.Empty<string>());
-        var seen = new HashSet<string>(merged, StringComparer.OrdinalIgnoreCase);
-        var builtin = new HashSet<string>(_nonMusicState?.Builtin ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-        var addedCount = 0;
-        foreach (var w in incoming)
-        {
-            if (builtin.Contains(w)) continue;
-            if (seen.Add(w))
-            {
-                merged.Add(w);
-                addedCount++;
-            }
-        }
-        if (addedCount == 0)
+        var merged = NonMusicWordsState.Merge(_nonMusicState, incoming);
+        if (merged is null) return false;
+        var beforeCount = _nonMusicState.Custom.Count;
+        if (merged.Count == beforeCount)
         {
             NotifyFeedback("输入的词条已在内置或自定义放行列表中");
             return true;
         }
-        var beforeCount = _nonMusicState?.Custom.Count ?? 0;
         return await SaveNonMusicWordsListAsync(merged, saved =>
         {
             var actual = Math.Max(0, saved.Count - beforeCount);
@@ -177,8 +180,9 @@ public sealed partial class SettingsPage
 
     private async Task<bool> SaveNonMusicWordsListAsync(List<string> next, Func<IReadOnlyList<string>, string> okToastFactory)
     {
+        if (_nonMusicSaving || _nonMusicState is null || !_services.CanSettings) return false;
         _nonMusicSaving = true;
-        NonMusicAddBtn.IsEnabled = false;
+        NonMusicExpander.IsEnabled = false;
         try
         {
             var (ok, state, err) = await _services.ActiveRepository.SaveNonMusicWordsAsync(next);
@@ -187,15 +191,14 @@ public sealed partial class SettingsPage
                 NotifyFeedback(string.IsNullOrWhiteSpace(err) ? "保存放行词失败" : err);
                 return false;
             }
-            if (state is not null) _nonMusicState = state;
-            NotifyFeedback(okToastFactory(_nonMusicState?.Custom ?? Array.Empty<string>()));
-            RenderNonMusicWords();
+            _nonMusicState = state;
+            NotifyFeedback(state is null ? "放行词已提交，请重新读取后继续编辑。" : okToastFactory(state.Custom));
             return true;
         }
         finally
         {
             _nonMusicSaving = false;
-            NonMusicAddBtn.IsEnabled = true;
+            RenderNonMusicWords();
         }
     }
 
@@ -228,8 +231,9 @@ public sealed partial class SettingsPage
     private async void OnNonMusicClearClick(object sender, RoutedEventArgs e)
     {
         if (_nonMusicSaving || _nonMusicState is null || _nonMusicState.Custom.Count == 0) return;
+        var original = _nonMusicState;
         var confirmed = await ConfirmAsync("清空自定义放行词", "清空所有自定义非音乐放行词？系统内置放行词不受影响。");
-        if (!confirmed) return;
+        if (!confirmed || !ReferenceEquals(original, _nonMusicState)) return;
         await SaveNonMusicWordsListAsync(new List<string>(), _ => "已清空自定义非音乐放行词");
     }
 

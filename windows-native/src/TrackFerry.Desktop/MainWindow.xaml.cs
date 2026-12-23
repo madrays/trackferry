@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.Controls;
@@ -1011,6 +1012,7 @@ public sealed partial class MainWindow : Window
 
     public async Task OpenAddToPlaylistSheetAsync(TrackItem track)
     {
+        if (!track.CanPlay) return;
         RightDrawerBorder.Visibility = Visibility.Collapsed;
         DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
         GlobalCommentsDrawer.Close();
@@ -1058,7 +1060,9 @@ public sealed partial class MainWindow : Window
         if (tracks.Count is < 1 or > 2000) { ShowToast("一次请选择 1 到 2,000 首歌曲"); return false; }
         try
         {
-            var lists = (await _services.ActiveRepository.GetPlaylistsAsync()).Where(p => !p.IsReadOnly).ToList();
+            var targets = await PlaylistTargets.ForAsync(_services.ActiveRepository, tracks);
+            if (!targets.Local) return false;
+            var lists = (await _services.ActiveRepository.GetPlaylistsAsync()).Where(targets.CanAdd).ToList();
             var choices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
             foreach (var p in lists) choices.Items.Add($"{p.Name} · {p.DisplayTrackCount} 首");
             choices.Items.Add("新建本地歌单");
@@ -1095,8 +1099,15 @@ public sealed partial class MainWindow : Window
         _batchSaving = true;
         try
         {
-            if (!_services.IsSandboxMode && _services.LiveApiClient is { } api &&
-                tracks.All(track => long.TryParse(track.Id, out var id) && id > 0 && !track.IsMissing))
+            var client = _services.ApiClient;
+            var targets = await PlaylistTargets.ForAsync(_services.ActiveRepository, tracks);
+            if (client != _services.ApiClient || !targets.CanAdd(target))
+            {
+                ShowToast("当前无法加入这张歌单，请重新选择");
+                return false;
+            }
+            if (tracks.Count > 1 && !_services.IsSandboxMode && _services.LiveApiClient is { } api &&
+                tracks.All(track => long.TryParse(track.Id, out var id) && id > 0))
             {
                 ShowToast($"正在加入 {tracks.Count} 首…");
                 var result = await api.AddTracksToPlaylistAsync(target.Id, tracks);
@@ -1106,9 +1117,21 @@ public sealed partial class MainWindow : Window
                 await LoadSidebarPlaylistsAsync();
                 return result.Ok;
             }
-            // 在线歌曲保留原有的先转存、后加入逻辑。
-            foreach (var track in tracks) await AddTrackToPlaylistWithDownloadAsync(track, target);
-            return true;
+            var success = true;
+            var anySuccess = false;
+            foreach (var track in tracks)
+            {
+                if (client != _services.ApiClient) return false;
+                var result = await targets.AddAsync(client, track, target);
+                if (_services.IsSandboxMode && result.Ok)
+                    await _services.ActiveRepository.AddTrackToPlaylistAsync(target.Id, track.Id);
+                ShowToast(result.Message);
+                success &= result.Ok;
+                anySuccess |= result.Ok;
+            }
+            if (anySuccess && !_services.IsSandboxMode) _services.CoreRepository.NotifyPlaylistsChanged();
+            await LoadSidebarPlaylistsAsync();
+            return success;
         }
         catch (Exception ex) { ShowToast($"未能加入歌单。{ex.Message}"); return false; }
         finally { _batchSaving = false; }
@@ -1117,6 +1140,8 @@ public sealed partial class MainWindow : Window
     public async Task AcquireSelectedTracksAsync(Button button, IReadOnlyList<TrackItem> tracks)
     {
         if (!_services.CanUseHomeControl || _services.IsSandboxMode || _services.LiveApiClient is not { } api) return;
+        tracks = tracks.Where(track => track.CanPlay).ToList();
+        if (tracks.Count == 0) return;
         button.IsEnabled = false;
         try
         {
@@ -1126,33 +1151,6 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { ShowToast($"转存失败。{ex.Message}"); }
         finally { button.IsEnabled = true; }
-    }
-
-    /// <summary>
-    /// 对齐 Web 端 AddTo.tsx：在线曲目加入歌单前先执行下载/转存入库，完成后自动写入目标歌单并给出明确状态提示。
-    /// </summary>
-    public async Task AddTrackToPlaylistWithDownloadAsync(TrackItem track, PlaylistItem playlist)
-    {
-        var isServerPlaylist = (!string.IsNullOrWhiteSpace(playlist.SourceKind) &&
-                                !string.Equals(playlist.SourceKind, "local", StringComparison.OrdinalIgnoreCase))
-                               || playlist.Id.Contains('~');
-
-        if (!_services.IsLocalPlayer && track.IsOnlineSource && isServerPlaylist && !track.IsCachedOffline)
-        {
-            ShowToast($"正在提交转存《{track.Title}》，入库后将自动写入「{playlist.Name}」…");
-            var res = await _services.ApiClient.AcquireTrackForPlaylistsAsync(track, new[] { playlist.Id });
-            ShowToast(res.Message);
-        }
-        else
-        {
-            var res = await _services.ApiClient.AddTrackToServerPlaylistsAsync(new[] { playlist.Id }, track);
-            if (_services.IsSandboxMode)
-            {
-                await _services.ActiveRepository.AddTrackToPlaylistAsync(playlist.Id, track.Id);
-            }
-            ShowToast(res.Message);
-        }
-        await LoadSidebarPlaylistsAsync();
     }
 
     public void OpenEqualizerPanel()
@@ -1544,7 +1542,6 @@ public sealed partial class MainWindow : Window
             return;
         }
         _queueReorderMode = !_queueReorderMode;
-        QueueReorderBtn.Content = _queueReorderMode ? "完成排序" : "调整顺序";
         RenderQueueDrawer();
     }
 
@@ -1558,8 +1555,6 @@ public sealed partial class MainWindow : Window
             return;
         }
         store.RetainCurrentQueueTrack();
-        _queueReorderMode = false;
-        QueueReorderBtn.Content = "调整顺序";
         RenderQueueDrawer();
         ShowToast("已仅保留当前正在播放的曲目");
     }
@@ -1597,6 +1592,10 @@ public sealed partial class MainWindow : Window
         QueueItemsPanel.Children.Add(_queueAbout);
         var cur = store.CurrentTrack;
         var curIdx = store.CurrentQueueIndex;
+        var canReorder = local && store.Queue.Count - curIdx - 1 >= 2;
+        if (!canReorder) _queueReorderMode = false;
+        QueueReorderBtn.Visibility = canReorder ? Visibility.Visible : Visibility.Collapsed;
+        QueueReorderBtn.Content = _queueReorderMode ? "完成排序" : "调整顺序";
         if (store.HasPreviousQueuePage || store.HasNextQueuePage)
         {
             var paging = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -1689,19 +1688,22 @@ public sealed partial class MainWindow : Window
         var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         if (_queueReorderMode && !isCurrent && _services.PlaybackStore.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
         {
-            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = index > 0, Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var store = _services.PlaybackStore;
+            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index - 1), Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(up, $"上移《{track.Title}》");
             ToolTipService.SetToolTip(up, "上移");
             up.Click += (_, _) =>
             {
-                if (index > 0) { _services.PlaybackStore.MoveQueueItem(index, index - 1); RenderQueueDrawer(); }
+                store.MoveUpcoming(index, index - 1);
+                RenderQueueDrawer();
             };
-            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = index + 1 < _services.PlaybackStore.Queue.Count, Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index + 1), Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(down, $"下移《{track.Title}》");
             ToolTipService.SetToolTip(down, "下移");
             down.Click += (_, _) =>
             {
-                if (index < _services.PlaybackStore.Queue.Count - 1) { _services.PlaybackStore.MoveQueueItem(index, index + 1); RenderQueueDrawer(); }
+                store.MoveUpcoming(index, index + 1);
+                RenderQueueDrawer();
             };
             acts.Children.Add(up);
             acts.Children.Add(down);

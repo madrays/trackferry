@@ -27,7 +27,18 @@ public sealed record LyricCandidatesBundle(
 public sealed record NonMusicWordsState(
     IReadOnlyList<string> Builtin,
     IReadOnlyList<string> Custom,
-    int Max);
+    int Max)
+{
+    public static List<string>? Merge(NonMusicWordsState? loaded, IEnumerable<string> incoming)
+    {
+        if (loaded is null) return null;
+        var merged = loaded.Custom.ToList();
+        var seen = new HashSet<string>(loaded.Builtin.Concat(loaded.Custom), StringComparer.OrdinalIgnoreCase);
+        foreach (var word in incoming)
+            if (seen.Add(word)) merged.Add(word);
+        return merged;
+    }
+}
 
 public sealed record IntentExplainState(
     string Why,

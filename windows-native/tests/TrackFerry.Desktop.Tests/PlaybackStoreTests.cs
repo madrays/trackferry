@@ -196,6 +196,71 @@ public sealed class PlaybackStoreTests
     }
 
     [Fact]
+    public async Task LateChartTracksOrAboutCannotReplaceANewerBoard()
+    {
+        var tracks = await new SandboxMusicRepository().GetLibraryTracksAsync();
+        var lateTracks = new TaskCompletionSource<IReadOnlyList<TrackItem>>();
+        var lateAbout = new TaskCompletionSource<ListAboutModel?>();
+        var active = 1;
+        var first = ChartBoard.ReadAsync(lateTracks.Task, Task.FromResult<ListAboutModel?>(null), () => active == 1);
+        active = 2;
+        var second = ChartBoard.ReadAsync(Task.FromResult(tracks), lateAbout.Task, () => active == 2);
+        active = 3;
+        var about = new ListAboutModel("C", []);
+        var latest = await ChartBoard.ReadAsync(Task.FromResult(tracks), Task.FromResult<ListAboutModel?>(about), () => active == 3);
+        Assert.Same(about, latest?.About);
+        Assert.Same(tracks, latest?.Tracks);
+        lateAbout.SetResult(new ListAboutModel("B", []));
+        lateTracks.SetResult(tracks);
+        Assert.Null(await first);
+        Assert.Null(await second);
+    }
+
+    [Fact]
+    public async Task ChartPickSearchesForMissingEntryWithoutChangingPlaybackButPlayAllSkipsIt()
+    {
+        using var engine = new SynthFallbackAudioEngine();
+        var repo = new SandboxMusicRepository();
+        using var store = new PlaybackStore(engine, repo, new NetworkRouteManager());
+        var tracks = await repo.GetLibraryTracksAsync();
+        var missing = tracks[0] with { IsMissing = true, Title = "A", ArtistName = "B" };
+        TrackItem[] chart = [missing, tracks[1], tracks[2]];
+        await store.PlayQueueAsync([tracks[3]]);
+        string? query = null;
+        await store.PlayChartEntryAsync(chart, 0, value => query = value);
+        Assert.Equal("A B", query);
+        Assert.Equal(tracks[3], store.CurrentTrack);
+        Assert.Single(store.Queue);
+        await store.PlayQueueAsync(chart);
+        Assert.Equal(tracks[1], store.CurrentTrack);
+        Assert.Equal(chart.Skip(1), store.Queue);
+        await store.PlayChartEntryAsync(chart, 2, _ => Assert.Fail());
+        Assert.Equal(tracks[2], store.CurrentTrack);
+    }
+
+    [Fact]
+    public async Task UpcomingOrderCannotCrossThePlayingSong()
+    {
+        using var engine = new SynthFallbackAudioEngine();
+        var repo = new SandboxMusicRepository();
+        using var store = new PlaybackStore(engine, repo, new NetworkRouteManager());
+        var tracks = (await repo.GetLibraryTracksAsync()).Take(4).ToArray();
+        await store.PrepareQueueAsync(tracks, 1);
+        Assert.False(store.CanMoveUpcoming(2, 1));
+        store.MoveUpcoming(2, 1);
+        store.MoveUpcoming(1, 2);
+        store.MoveUpcoming(0, 1);
+        store.MoveUpcoming(3, 4);
+        Assert.Equal(tracks, store.Queue);
+        Assert.True(store.CanMoveUpcoming(2, 3));
+        store.MoveUpcoming(2, 3);
+        Assert.Equal(new[] { tracks[0], tracks[1], tracks[3], tracks[2] }, store.Queue);
+        Assert.Equal(1, store.CurrentQueueIndex);
+        store.MoveUpcoming(3, 2);
+        Assert.Equal(tracks, store.Queue);
+    }
+
+    [Fact]
     public async Task MoveQueueItem_KeepsCurrentQueueIndexAligned()
     {
         using var engine = new SynthFallbackAudioEngine();

@@ -150,7 +150,11 @@ public sealed record SpeakerAlarm(
     bool FallbackTone = true,
     string SourceRef = "",
     bool CanEdit = true,
-    string CreatedByName = "");
+    string CreatedByName = "")
+{
+    public bool IsRinging => ActiveStatus == "ringing";
+    public bool IsSnoozed => ActiveStatus == "snoozed";
+}
 
 /// <summary>
 /// 音乐闹钟创建/更新草稿（1:1 对齐 Go AlarmDraft）。
@@ -205,7 +209,15 @@ public sealed record AiModeConfig(
     IReadOnlyList<AiTargetDevice>? Devices = null,
     bool StreamReady = false,
     // 一句话提问的开头；null 是旧服务端没有这一项
-    IReadOnlyList<string>? Triggers = null);
+    IReadOnlyList<string>? Triggers = null)
+{
+    // 表单每次都会重建列表，按内容比较。重新输入密钥也算修改。
+    public bool HasChangesFrom(AiModeConfig original, bool newKey, bool newSpeechKey)
+        => newKey || newSpeechKey ||
+           (this with { Devices = original.Devices, Triggers = original.Triggers }) != original ||
+           !(Devices ?? []).SequenceEqual(original.Devices ?? []) ||
+           !(Triggers ?? []).SequenceEqual(original.Triggers ?? []);
+}
 
 /// <summary>
 /// AI 问答历史记录条目（对应 GET /api/ai-mode/history）。
@@ -789,6 +801,8 @@ public static class FundingGoals
 /// 统一操作结果反馈。
 /// </summary>
 public sealed record ApiActionResult(bool Ok, string Message);
+
+public sealed record TvPairResult(bool Ok, string Message, bool PasswordRequired = false, bool RenameFailed = false);
 
 /// <summary>
 /// 榜单平台摘要（对应 GET /api/charts）。

@@ -1288,16 +1288,14 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private async void OnLyricOffsetMinusClick(object sender, RoutedEventArgs e)
     {
-        await _services.PlaybackStore.AdjustLyricOffsetAsync(-500);
-        var ms = _services.PlaybackStore.CurrentLyrics?.OffsetMs ?? 0;
-        _services.MainWindow?.ShowToast($"歌词偏移：{ms / 1000.0:+0.0;-0.0;0.0} 秒");
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-500);
+        _services.MainWindow?.ShowToast(result.Message);
     }
 
     private async void OnLyricOffsetPlusClick(object sender, RoutedEventArgs e)
     {
-        await _services.PlaybackStore.AdjustLyricOffsetAsync(500);
-        var ms = _services.PlaybackStore.CurrentLyrics?.OffsetMs ?? 0;
-        _services.MainWindow?.ShowToast($"歌词偏移：{ms / 1000.0:+0.0;-0.0;0.0} 秒");
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(500);
+        _services.MainWindow?.ShowToast(result.Message);
     }
 
     private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.TogglePlayPauseAsync();
@@ -1353,13 +1351,13 @@ public sealed partial class NowPlayingImmersivePage : Page
     }
 
     private void UpdateAcquireButton(TrackItem? track) =>
-        AcquireBtn.Visibility = _services.CanUseHomeControl && (_services.IsSandboxMode || _acquireReady) && track?.IsOnlineSource == true
+        AcquireBtn.Visibility = _services.CanUseHomeControl && (_services.IsSandboxMode || _acquireReady) && track is { CanPlay: true, IsOnlineSource: true }
             ? Visibility.Visible : Visibility.Collapsed;
 
     private async void OnAcquireClick(object sender, RoutedEventArgs e)
     {
         var track = _services.PlaybackStore.CurrentTrack;
-        if (track is null) return;
+        if (track is not { CanPlay: true }) return;
         if (!track.IsOnlineSource)
         {
             _services.MainWindow?.ShowToast($"《{track.Title}》已在本地曲库中，无需重复转存。");

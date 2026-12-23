@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.Services;
 
 namespace TrackFerry.Desktop.Pages;
@@ -35,6 +36,8 @@ public sealed partial class ChartsPage : Page
     private ListAboutModel? _about;
     private bool _onlyLibrary;
     private bool _acquireReady;
+    private Task<bool>? _acquireCheck;
+    private int _boardRequest;
     private int _focusedIndex;
 
     public ChartsPage()
@@ -49,7 +52,11 @@ public sealed partial class ChartsPage : Page
                 await LoadAsync();
             }
         };
-        Unloaded += (_, _) => _services.ThemeManager.ThemeChanged -= OnThemeChanged;
+        Unloaded += (_, _) =>
+        {
+            ++_boardRequest;
+            _services.ThemeManager.ThemeChanged -= OnThemeChanged;
+        };
     }
 
     private void OnThemeChanged(object? sender, Design.ThemePreset preset)
@@ -59,8 +66,11 @@ public sealed partial class ChartsPage : Page
 
     private async Task LoadAsync()
     {
-        _ = LoadAcquireReadyAsync();
+        var request = ++_boardRequest;
+        _acquireReady = false;
+        _acquireCheck = _services.IsSandboxMode ? null : _services.LiveApiClient?.IsAcquireReadyAsync();
         var remotePlats = await _services.ApiClient.GetChartPlatformsAsync();
+        if (request != _boardRequest) return;
         if (remotePlats.Count > 0)
         {
             _platforms = remotePlats.Select(p => new PlatformSpec(
@@ -82,6 +92,7 @@ public sealed partial class ChartsPage : Page
 
     private async Task RebuildHeadersAndBoardAsync()
     {
+        var request = ++_boardRequest;
         var p = _services.ThemeManager.CurrentPalette;
         var plat = CurrentPlatform;
         if (!plat.Boards.Any(b => b.Key == _boardKey))
@@ -110,15 +121,20 @@ public sealed partial class ChartsPage : Page
 
         // 换榜后右侧从第一名看起（左侧焦点栏是固定的）
         ChartRowsScroller.ChangeView(null, 0, null, true);
-        // 优先拉取服务端真实榜单曲目；仅沙盒演示模式下使用内置演示曲库
-        var aboutTask = _services.ApiClient.GetListAboutAsync($"chart:{plat.Key}:{_boardKey}");
-        var remoteTracks = await _services.ApiClient.GetChartTracksAsync(plat.Key, _boardKey);
-        try { _about = await aboutTask; } catch (OperationCanceledException) { throw; } catch { _about = null; }
-        IReadOnlyList<TrackItem> sourceTracks = remoteTracks.Count > 0
-            ? remoteTracks
-            : (_services.IsSandboxMode ? await _services.SandboxRepository.GetLibraryTracksAsync() : Array.Empty<TrackItem>());
+        var board = _boardKey;
+        bool IsCurrent() => request == _boardRequest && plat.Key == _platformKey && board == _boardKey;
+        _currentEntries.Clear();
+        _about = null;
+        ChartRowsStack.Children.Clear();
+        RenderStatsAndFocus();
+        var result = await ChartBoard.ReadAsync(
+            _services.ApiClient.GetChartTracksAsync(plat.Key, board),
+            _services.ApiClient.GetListAboutAsync($"chart:{plat.Key}:{board}"), IsCurrent,
+            _services.IsSandboxMode ? () => _services.SandboxRepository.GetLibraryTracksAsync() : null);
+        if (!IsCurrent() || result is null) return;
 
-        _currentEntries = sourceTracks
+        _about = result.About;
+        _currentEntries = result.Tracks
             .Select((tr, rankIdx) =>
             {
                 var effSrc = tr.EffectiveSourceKey;
@@ -133,7 +149,7 @@ public sealed partial class ChartsPage : Page
                 {
                     Rank = rankIdx + 1,
                     Track = tr,
-                    State = tr.SourceTag == "缺失" ? "missing" : (IsOnlineTrack(tr) ? "online" : "library"),
+                    State = tr.IsMissing ? "missing" : (IsOnlineTrack(tr) ? "online" : "library"),
                     PlatformKey = rowKey,
                     PlatformName = rowName,
                     Origin = rowOrigin
@@ -144,6 +160,13 @@ public sealed partial class ChartsPage : Page
         _focusedIndex = Math.Clamp(_focusedIndex, 0, Math.Max(0, _currentEntries.Count - 1));
         RenderStatsAndFocus();
         RenderRows();
+        if (_acquireCheck is not null)
+        {
+            var ready = await _acquireCheck;
+            if (!IsCurrent()) return;
+            _acquireReady = ready;
+            UpdateAcquireButton();
+        }
     }
 
     private readonly List<(string Key, Border Logo, TextBlock Label, Border Line)> _platformTabs = new();
@@ -249,6 +272,7 @@ public sealed partial class ChartsPage : Page
 
         var playable = _onlyLibrary ? inLib : (inLib + online);
         UpdateAcquireButton();
+        PlayAllChartBtn.IsEnabled = playable > 0;
         PlayAllChartLabel.Text = _onlyLibrary ? $"播放这 {inLib} 首" : $"播放全榜 {playable} 首";
         ChartWhenText.Text = $"{plat.Name} · 刚刚更新";
         AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
@@ -262,12 +286,24 @@ public sealed partial class ChartsPage : Page
             ChartNoteText.Visibility = Visibility.Collapsed;
         }
 
-        UpdateFocusCard(_focusedIndex);
+        if (_onlyLibrary && _currentEntries.ElementAtOrDefault(_focusedIndex)?.State != "library")
+            _focusedIndex = _currentEntries.FindIndex(entry => entry.State == "library");
+        UpdateFocusCard(_onlyLibrary ? _focusedIndex : Math.Max(_focusedIndex, 0));
     }
 
     private void UpdateFocusCard(int index)
     {
-        if (index < 0 || index >= _currentEntries.Count) return;
+        FocusActionButton.IsEnabled = index >= 0 && index < _currentEntries.Count;
+        var search = FocusActionButton.IsEnabled && _currentEntries[index].Track.IsMissing;
+        FocusPlayIcon.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
+        FocusSearchIcon.Visibility = search ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(FocusActionButton, search ? "去搜一下" : "从这首歌开始放");
+        if (!FocusActionButton.IsEnabled)
+        {
+            FocusCoverImage.Source = null;
+            FocusRankText.Text = FocusTitleText.Text = FocusArtistText.Text = "";
+            return;
+        }
         _focusedIndex = index;
         var entry = _currentEntries[index];
         FocusCoverImage.Source = BrandAssets.CoverFor(entry.Track.CoverUri, entry.Track.AlbumTitle ?? entry.Track.Title, index);
@@ -385,8 +421,8 @@ public sealed partial class ChartsPage : Page
             else
             {
                 var srcRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-                if (!entry.Track.IsByName) srcRow.Children.Add(new Controls.SourceBadgeControl(entry.PlatformKey, entry.Origin, size: 15));
-                srcRow.Children.Add(new TextBlock { Text = entry.PlatformName, MaxWidth = 104, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3), VerticalAlignment = VerticalAlignment.Center });
+                if (!entry.Track.IsByName && !entry.Track.IsMissing) srcRow.Children.Add(new Controls.SourceBadgeControl(entry.PlatformKey, entry.Origin, size: 15));
+                srcRow.Children.Add(new TextBlock { Text = entry.Track.IsMissing ? "没找到" : entry.PlatformName, MaxWidth = 104, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3), VerticalAlignment = VerticalAlignment.Center });
                 stateEl = srcRow;
             }
             Grid.SetColumn(stateEl, 3);
@@ -418,7 +454,7 @@ public sealed partial class ChartsPage : Page
             moreBtn.Click += (_, _) =>
             {
                 var flyout = new MenuFlyout();
-                var playItem = new MenuFlyoutItem { Text = "从这首歌开始放" };
+                var playItem = new MenuFlyoutItem { Text = entry.Track.IsMissing ? "去搜一下" : "从这首歌开始放" };
                 playItem.Click += async (_, _) => await PlayFromEntryAsync(entry);
                 flyout.Items.Add(playItem);
 
@@ -430,7 +466,7 @@ public sealed partial class ChartsPage : Page
                         await _services.MainWindow.OpenAddToPlaylistSheetAsync(entry.Track);
                     }
                 };
-                flyout.Items.Add(addItem);
+                if (entry.Track.CanPlay) flyout.Items.Add(addItem);
 
                 var commentItem = new MenuFlyoutItem { Text = "查看网易云热评" };
                 commentItem.Click += async (_, _) =>
@@ -469,14 +505,9 @@ public sealed partial class ChartsPage : Page
 
     private async Task PlayFromEntryAsync(ChartEntryVm entry)
     {
-        var pool = (_onlyLibrary ? _currentEntries.Where(e => e.State == "library") : _currentEntries)
-            .Select(e => e.Track)
-            .ToList();
-        var startIdx = pool.FindIndex(t => t.Id == entry.Track.Id);
-        if (startIdx >= 0)
-        {
-            await _services.PlaybackStore.PlayQueueAsync(pool, startIdx);
-        }
+        var pool = _onlyLibrary ? _currentEntries.Where(e => e.State == "library").ToList() : _currentEntries;
+        await _services.PlaybackStore.PlayChartEntryAsync(pool.Select(e => e.Track).ToList(), pool.IndexOf(entry),
+            query => _services.MainWindow?.NavigateToSection("search", query));
     }
 
     private async void OnPlayFocusedTrackClick(object sender, RoutedEventArgs e)
@@ -493,12 +524,6 @@ public sealed partial class ChartsPage : Page
     private void UpdateAcquireButton() =>
         AcquireAllBtn.Visibility = _acquireReady && !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
             ? Visibility.Visible : Visibility.Collapsed;
-
-    private async Task LoadAcquireReadyAsync()
-    {
-        _acquireReady = !_services.IsSandboxMode && _services.LiveApiClient is { } api && await api.IsAcquireReadyAsync();
-        UpdateAcquireButton();
-    }
 
     private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
     {

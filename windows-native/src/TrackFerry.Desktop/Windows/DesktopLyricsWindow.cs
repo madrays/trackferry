@@ -1220,9 +1220,8 @@ public sealed class DesktopLyricsWindow : IDisposable
 
     private async Task AdjustOffsetAsync(int deltaMs)
     {
-        await _store.AdjustLyricOffsetAsync(deltaMs);
-        var ms = _store.CurrentLyrics?.OffsetMs ?? 0;
-        ShowInlineToast($"偏移 {ms / 1000.0:+0.0;-0.0;0.0}s");
+        var result = await _store.AdjustLyricOffsetAsync(deltaMs);
+        ShowInlineToast(result.Message);
         RenderFrame();
     }
 

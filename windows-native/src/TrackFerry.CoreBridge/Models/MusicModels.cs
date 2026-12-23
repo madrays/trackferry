@@ -107,9 +107,13 @@ public sealed record TrackItem(
     string EntryRef = "",
     string SourceKey = "",
     string Origin = "",
-    string Also = ""
+    string Also = "",
+    bool Restricted = false,
+    string Dead = ""
 )
 {
+    public bool CanPlay => !IsMissing && !Restricted && string.IsNullOrEmpty(Dead);
+
     /// <summary>显示用的歌名：外文歌带中文译名，原名（译名）。</summary>
     public string DisplayTitle => Also.Length == 0 ? Title : $"{Title}（{Also}）";
 
@@ -142,7 +146,7 @@ public sealed record TrackItem(
     public string QualityBadge => IsMissing ? "暂不可播" : string.IsNullOrWhiteSpace(Format) ? "音质未知" :
         SampleRateHz > 0 ? $"{Format.ToUpperInvariant()} {SampleRateHz / 1000.0:0.#}k" : Format.ToUpperInvariant();
 
-    public string AudioSpecLabel => IsMissing ? "暂不可播" :
+    public string AudioSpecLabel => !string.IsNullOrEmpty(Dead) ? "放不了" : Restricted ? "要会员" : IsMissing ? "暂不可播" :
         BitDepth > 0 && SampleRateHz > 0 && Format.Length > 0
             ? $"{Format.ToUpperInvariant()} · {SampleRateHz / 1000.0:0.#}kHz/{BitDepth}bit"
             : BitrateKbps > 0 ? $"{QualityBadge} · {BitrateKbps}kbps" : QualityBadge;
@@ -329,7 +333,9 @@ public sealed record SearchResultBundle(
     IReadOnlyList<TrackItem> OnlineTracks,
     IReadOnlyList<AlbumItem> Albums,
     IReadOnlyList<ArtistItem> Artists,
-    IReadOnlyList<PlaylistItem> Playlists
+    IReadOnlyList<PlaylistItem> Playlists,
+    string? OnlineError = null,
+    string? LibraryError = null
 );
 
 /// <summary>

@@ -29,8 +29,8 @@
                 <Border CornerRadius="999" BorderThickness="1" BorderBrush="{ThemeResource TfLineBrush}" Padding="8,1" VerticalAlignment="Center">
                     <TextBlock Text="仅供娱乐" FontSize="11" Foreground="{ThemeResource TfStoneBrush}" />
                 </Border>
-                <ToggleSwitch x:Name="AiEnabledToggle" OnContent="已开启" OffContent="已关闭" MinWidth="0" VerticalAlignment="Center" />
-                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存" Click="OnSaveAiConfigClick" FontSize="13" />
+                <ToggleSwitch x:Name="AiEnabledToggle" IsEnabled="False" OnContent="已开启" OffContent="已关闭" MinWidth="0" VerticalAlignment="Center" />
+                <Button x:Name="SaveAiBtn" IsEnabled="False" Style="{StaticResource TfPrimaryButtonStyle}" Content="保存" Click="OnSaveAiConfigClick" FontSize="13" />
             </StackPanel>
         </Grid>
 
@@ -67,7 +67,7 @@
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                                 <Button Content="刷新节假日日历" Click="OnRefreshCalendarClick" CornerRadius="10" Padding="12,7" FontSize="12.5" />
                                 <Button x:Name="CancelEditAlarmBtn" Content="取消编辑" Click="OnCancelEditAlarmClick" CornerRadius="10" Padding="12,7" FontSize="12.5" Visibility="Collapsed" />
-                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SaveAlarmBtn" Content="创建闹钟" Click="OnCreateAlarmClick" FontSize="13" />
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SaveAlarmBtn" IsEnabled="False" Content="创建闹钟" Click="OnCreateAlarmClick" FontSize="13" />
                             </StackPanel>
                         </Grid>
 
@@ -115,10 +115,10 @@
                             </ComboBox>
                             <StackPanel Grid.Row="1" Grid.Column="4" VerticalAlignment="Bottom" Spacing="4">
                                 <Grid>
-                                    <TextBlock Text="唤醒音量" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                                    <TextBlock x:Name="AlarmVolumeTitleText" Text="唤醒音量" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                                     <TextBlock x:Name="AlarmVolumeValueText" Text="40%" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" HorizontalAlignment="Right" />
                                 </Grid>
-                                <Slider x:Name="AlarmVolumeSlider" Minimum="10" Maximum="100" Value="40" ValueChanged="OnAlarmVolumeChanged" />
+                                <Slider x:Name="AlarmVolumeSlider" Minimum="0" Maximum="100" Value="40" ValueChanged="OnAlarmVolumeChanged" />
                             </StackPanel>
                         </Grid>
 
@@ -155,7 +155,11 @@
                 <ColumnDefinition Width="*" MaxWidth="1120" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Border CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+            <StackPanel x:Name="AiLoadPanel" Spacing="12">
+                <TextBlock x:Name="AiLoadText" Text="正在读取 AI 配置…" TextWrapping="Wrap" />
+                <Button x:Name="RetryAiBtn" Content="重试" Click="OnRetryAiClick" Visibility="Collapsed" />
+            </StackPanel>
+            <Border x:Name="AiEditor" Visibility="Collapsed" CornerRadius="18" Background="{ThemeResource TfPanelBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="200" />
@@ -192,7 +196,7 @@
                     </Grid>
 
                     <!-- 右：当前分区 -->
-                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="AiEditorScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto">
                         <Grid Padding="28,24,28,28">
 
                     <!-- 分区 1：回答模型 -->

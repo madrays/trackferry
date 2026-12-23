@@ -60,7 +60,14 @@ public sealed partial class SpeakersPage : Page
     private IReadOnlyList<StereoPairModel> _stereoPairs = Array.Empty<StereoPairModel>();
     private bool _stereoStreamReady = true;
     private AiModeConfig? _loadedAiConfig;
-    private readonly Dictionary<string, (ToggleSwitch Enabled, CheckBox Continuous)> _aiDeviceControls = new();
+    private AiModeConfig? _aiBaseline;
+    private bool _savingAi;
+    private int _aiLoadVersion;
+    private readonly Dictionary<string, (ToggleSwitch Enabled, CheckBox Continuous)> _aiDeviceControls = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AlarmSourceOptions _alarmSources = new();
+    private AlarmSourceOption? _originalAlarmSource;
+    private bool _settingAlarmKind;
+    private bool _savingAlarm;
     private long? _editingAlarmId;
     private bool _editingAlarmEnabled = true;
     private string _activeTab = "speakers";
@@ -72,6 +79,15 @@ public sealed partial class SpeakersPage : Page
     public SpeakersPage()
     {
         InitializeComponent();
+        foreach (var field in new[] { AiBaseUrlBox, AiModelBox, AiTriggerBox, AiOpenersBox, AiIdentityBox, AiPromptBox,
+                                      AiVoiceUrlBox, AiVoiceModelBox, AiVoiceNameBox, AiVoiceStyleBox })
+            field.TextChanged += (_, _) => UpdateAiSaveButton();
+        foreach (var toggle in new[] { AiEnabledToggle, AiWaitCueToggle, AiMusicSkillToggle })
+            toggle.Toggled += (_, _) => UpdateAiSaveButton();
+        AiApiKeyBox.PasswordChanged += (_, _) => UpdateAiSaveButton();
+        AiVoiceApiKeyBox.PasswordChanged += (_, _) => UpdateAiSaveButton();
+        AiProtocolCombo.SelectionChanged += (_, _) => UpdateAiSaveButton();
+        AiVoiceFallbackCombo.SelectionChanged += (_, _) => UpdateAiSaveButton();
         Loaded += async (_, _) =>
         {
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
@@ -107,10 +123,13 @@ public sealed partial class SpeakersPage : Page
     private async Task RefreshAllAsync()
     {
         _speakers = await _services.ApiClient.GetSpeakersAsync();
+        var previousDevice = _alarmSpeakers.ElementAtOrDefault(AlarmDeviceCombo.SelectedIndex)?.DeviceId;
         _alarmSpeakers = _speakers.Where(s => _services.CanManageSpeakerAlarm(s.DeviceId)).ToList();
         AlarmDeviceCombo.ItemsSource = _alarmSpeakers.Select(s => s.Name).ToList();
-        if (_alarmSpeakers.Count > 0 && AlarmDeviceCombo.SelectedIndex < 0) AlarmDeviceCombo.SelectedIndex = 0;
-        SaveAlarmBtn.IsEnabled = _alarmSpeakers.Count > 0;
+        AlarmDeviceCombo.SelectedIndex = previousDevice is not null
+            ? _alarmSpeakers.ToList().FindIndex(s => s.DeviceId == previousDevice)
+            : _alarmSpeakers.Count > 0 && !_editingAlarmId.HasValue ? 0 : -1;
+        UpdateAlarmSaveButton();
 
         TabSpeakersBtn.Content = _speakers.Count > 0 ? $"设备 {_speakers.Count}" : "设备";
         if (_services.CanSettings)
@@ -119,7 +138,7 @@ public sealed partial class SpeakersPage : Page
             _stereoPairs = stereoOverview.Pairs;
             _stereoStreamReady = stereoOverview.StreamReady;
             RenderSpeakers();
-            await RenderAiAsync();
+            if (!_savingAi) await RenderAiAsync();
         }
         await RenderAlarmsAsync();
     }
@@ -291,6 +310,7 @@ public sealed partial class SpeakersPage : Page
                 AiVoiceUrlBox.Text = vp.Url;
                 AiVoiceModelBox.Text = vp.Model;
                 AiVoiceNameBox.Text = vp.Voice;
+                UpdateAiSaveButton();
                 AiVoiceExternalPanel.Visibility = vp.Kind == "xiaoai" ? Visibility.Collapsed : Visibility.Visible;
                 BuildAiPresetButtons();
             };
@@ -414,18 +434,16 @@ public sealed partial class SpeakersPage : Page
         SelectComboByTag(hushCombo, spk.HushMode);
         if (hushCombo.SelectedIndex < 0) hushCombo.SelectedIndex = 0;
         var mp3Check = new CheckBox { Content = "无损转 MP3", IsChecked = spk.LosslessToMp3, IsEnabled = spk.CanMp3 || spk.ServerMp3, VerticalAlignment = VerticalAlignment.Center };
-        // T6：实时读取两个控件的当前值，避免连续修改“压制模式”和“无损转 MP3”时闭包旧值互相覆盖
         hushCombo.SelectionChanged += async (_, _) =>
         {
             if (hushCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string h)
             {
-                SpeakerFeedbackText.Text = (await _services.ApiClient.UpdateSpeakerOptionsAsync(spk.DeviceId, h, mp3Check.IsChecked == true)).Message;
+                SpeakerFeedbackText.Text = (await _services.ApiClient.UpdateSpeakerHushAsync(spk.DeviceId, h)).Message;
             }
         };
         mp3Check.Click += async (_, _) =>
         {
-            var curHush = (hushCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? spk.HushMode;
-            SpeakerFeedbackText.Text = (await _services.ApiClient.UpdateSpeakerOptionsAsync(spk.DeviceId, curHush, mp3Check.IsChecked == true)).Message;
+            SpeakerFeedbackText.Text = (await _services.ApiClient.UpdateSpeakerMp3Async(spk.DeviceId, mp3Check.IsChecked == true)).Message;
         };
         controlsRow.Children.Add(hushCombo);
         controlsRow.Children.Add(mp3Check);
@@ -534,6 +552,8 @@ public sealed partial class SpeakersPage : Page
             Grid.SetColumn(enableToggle, 2);
             row.Children.Add(enableToggle);
 
+            enableToggle.Toggled += (_, _) => UpdateAiSaveButton();
+            contCheck.Click += (_, _) => UpdateAiSaveButton();
             _aiDeviceControls[spk.DeviceId] = (enableToggle, contCheck);
             AiTargetDevicesStack.Children.Add(row);
         }
@@ -597,7 +617,7 @@ public sealed partial class SpeakersPage : Page
             info.Children.Add(new TextBlock { Text = $"{alarm.Name}{creatorTag}", FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
             info.Children.Add(new TextBlock
             {
-                Text = $"{alarm.DeviceName} · {repeatTxt} · 音源：{alarm.SourceLabel} · 音量 {alarm.Volume}%" + (string.IsNullOrEmpty(alarm.NextRunSummary) ? "" : $" · 下次：{alarm.NextRunSummary}"),
+                Text = $"{alarm.DeviceName} · {repeatTxt} · 音源：{alarm.SourceLabel} · {(alarm.Volume == 0 ? "沿用当前音量" : $"音量 {alarm.Volume}%")}" + (string.IsNullOrEmpty(alarm.NextRunSummary) ? "" : $" · 下次：{alarm.NextRunSummary}"),
                 FontSize = 12,
                 Foreground = new SolidColorBrush(palette.Ink2),
                 TextWrapping = TextWrapping.Wrap
@@ -607,17 +627,32 @@ public sealed partial class SpeakersPage : Page
 
             var editable = alarm.CanEdit && _services.CanManageSpeakerAlarm(alarm.DeviceId);
             var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            if (alarm.IsRinging || alarm.IsSnoozed)
+                info.Children.Add(new TextBlock { Text = alarm.IsRinging ? "响铃中" : "延后中", Foreground = new SolidColorBrush(palette.Ink) });
+
             var snoozeBtn = new Button { Content = "延后 5 分", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
-            snoozeBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.SnoozeAlarmAsync(alarm.Id)).Message;
             var stopBtn = new Button { Content = "停止", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
-            stopBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.StopAlarmAsync(alarm.Id)).Message;
+            async Task ActAsync(bool stop)
+            {
+                snoozeBtn.IsEnabled = stopBtn.IsEnabled = false;
+                var result = stop ? await _services.ApiClient.StopAlarmAsync(alarm.Id) : await _services.ApiClient.SnoozeAlarmAsync(alarm.Id);
+                SpeakerFeedbackText.Text = result.Message;
+                await RenderAlarmsAsync();
+            }
+            snoozeBtn.Click += async (_, _) => await ActAsync(false);
+            stopBtn.Click += async (_, _) => await ActAsync(true);
 
             if (editable)
             {
                 var editBtn = new Button { Content = "编辑", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
                 editBtn.Click += (_, _) => LoadAlarmIntoForm(alarm);
                 var testBtn = new Button { Content = "试响", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
-                testBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.TestAlarmAsync(alarm.Id)).Message;
+                testBtn.Click += async (_, _) =>
+                {
+                    var result = await _services.ApiClient.TestAlarmAsync(alarm.Id);
+                    SpeakerFeedbackText.Text = result.Message;
+                    if (result.Ok) await RenderAlarmsAsync();
+                };
                 var toggle = new ToggleSwitch { IsOn = alarm.Enabled, OnContent = "开", OffContent = "关", MinWidth = 72 };
                 toggle.Toggled += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.ToggleAlarmAsync(alarm.Id, toggle.IsOn)).Message;
                 var delBtn = new Button { Content = "删除", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
@@ -674,14 +709,13 @@ public sealed partial class SpeakersPage : Page
 
         AlarmNameBox.Text = alarm.Name;
         var devIdx = _alarmSpeakers.ToList().FindIndex(s => s.DeviceId == alarm.DeviceId);
-        if (devIdx >= 0) AlarmDeviceCombo.SelectedIndex = devIdx;
+        AlarmDeviceCombo.SelectedIndex = devIdx;
         AlarmHourBox.Text = $"{alarm.Hour:00}";
         AlarmMinBox.Text = $"{alarm.Minute:00}";
         SelectComboByTag(AlarmRepeatCombo, alarm.RepeatKind == "weekdays" && alarm.WeekdaysMask == 0b1111111 ? "daily" : alarm.RepeatKind);
-        var uiKind = alarm.SourceKind == "online" ? "track" : alarm.SourceKind;
-        SelectComboByTag(AlarmSourceKindCombo, uiKind);
-        _ = PopulateAlarmSourceTargetsAsync(uiKind, alarm.SourceRef);
-        SelectComboByTag(AlarmEndModeCombo, $"{alarm.EndMode}:{alarm.EndValue}");
+        SetAlarmSource(new(alarm.SourceKind, alarm.SourceRef, alarm.SourceLabel));
+        var endLabel = alarm.EndMode == "repeat_count" ? $"循环 {alarm.EndValue} 轮后停止" : $"播放 {alarm.EndValue} 分钟后停止";
+        ComboPresets.SelectCurrent(AlarmEndModeCombo, $"{alarm.EndMode}:{alarm.EndValue}", endLabel);
         SelectComboByTag(AlarmConflictCombo, alarm.ConflictMode);
         AlarmVolumeSlider.Value = alarm.Volume;
         AlarmShuffleCheck.IsChecked = alarm.Shuffle;
@@ -705,6 +739,8 @@ public sealed partial class SpeakersPage : Page
         SaveAlarmBtn.Content = "创建闹钟";
         CancelEditAlarmBtn.Visibility = Visibility.Collapsed;
         AlarmNameBox.Text = string.Empty;
+        SetAlarmSource(null);
+        ComboPresets.SelectCurrent(AlarmEndModeCombo, "duration:30", "播放 30 分钟后停止");
     }
 
     private void OnCancelEditAlarmClick(object sender, RoutedEventArgs e) => ResetAlarmForm();
@@ -712,15 +748,31 @@ public sealed partial class SpeakersPage : Page
     private async void OnRefreshCalendarClick(object sender, RoutedEventArgs e)
         => SpeakerFeedbackText.Text = (await _services.ApiClient.RefreshAlarmCalendarAsync()).Message;
 
+    private async void OnRetryAiClick(object sender, RoutedEventArgs e) => await RenderAiAsync();
+
     private async Task RenderAiAsync()
     {
-        var cfg = await _services.ApiClient.GetAiConfigAsync();
+        var version = ++_aiLoadVersion;
+        _aiBaseline = _loadedAiConfig = null;
+        AiEnabledToggle.IsEnabled = SaveAiBtn.IsEnabled = false;
+        AiEditor.Visibility = RetryAiBtn.Visibility = Visibility.Collapsed;
+        AiLoadPanel.Visibility = Visibility.Visible;
+        AiLoadText.Text = "正在读取 AI 配置…";
+        var (cfg, error) = await _services.ApiClient.GetAiConfigAsync();
+        if (version != _aiLoadVersion) return;
+        if (cfg is null)
+        {
+            AiLoadText.Text = $"AI 配置读取失败：{error}";
+            RetryAiBtn.Visibility = Visibility.Visible;
+            return;
+        }
         _loadedAiConfig = cfg;
+        AiApiKeyBox.Password = AiVoiceApiKeyBox.Password = string.Empty;
 
         AiEnabledToggle.IsOn = cfg.Enabled;
         AiBaseUrlBox.Text = cfg.BaseUrl;
         AiModelBox.Text = cfg.Model;
-        SelectComboByTag(AiProtocolCombo, cfg.Provider);
+        ComboPresets.SelectCurrent(AiProtocolCombo, cfg.Provider, cfg.Provider);
         var mp = ModelPresets.FirstOrDefault(x => string.Equals(x.Url, cfg.BaseUrl, StringComparison.OrdinalIgnoreCase) && x.Id != "custom");
         _selectedModelPresetId = cfg.Provider == "mimo-chat" ? "mimo" : (mp?.Id ?? "custom");
 
@@ -741,7 +793,7 @@ public sealed partial class SpeakersPage : Page
         AiVoiceModelBox.Text = cfg.SpeechModel;
         AiVoiceNameBox.Text = cfg.SpeechVoice;
         AiVoiceStyleBox.Text = cfg.SpeechStyle;
-        SelectComboByTag(AiVoiceFallbackCombo, cfg.Fallback);
+        ComboPresets.SelectCurrent(AiVoiceFallbackCombo, cfg.Fallback, cfg.Fallback);
         AiVoiceExternalPanel.Visibility = _selectedSpeechKind == "xiaoai" ? Visibility.Collapsed : Visibility.Visible;
 
         // 填充试听位置（首项为电脑本机直接出声，其余为账号下音箱）
@@ -755,8 +807,13 @@ public sealed partial class SpeakersPage : Page
 
         BuildAiPresetButtons();
         RenderAiTargetDevices();
+        _aiBaseline = BuildCurrentAiDraft();
+        AiLoadPanel.Visibility = Visibility.Collapsed;
+        AiEditor.Visibility = Visibility.Visible;
+        UpdateAiSaveButton();
 
         var history = await _services.ApiClient.GetAiHistoryAsync();
+        if (version != _aiLoadVersion) return;
         AiHistoryStack.Children.Clear();
         var palette = _services.ThemeManager.CurrentPalette;
         foreach (var h in history)
@@ -823,7 +880,8 @@ public sealed partial class SpeakersPage : Page
     {
         var protocol = (AiProtocolCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "chat";
         var fallback = (AiVoiceFallbackCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-        var targets = new List<AiTargetDevice>();
+        // 设备列表可能暂时读不到，保留表单里无法操作的已选音箱。
+        var targets = (_loadedAiConfig?.Devices ?? []).Where(d => !_aiDeviceControls.ContainsKey(d.Id)).ToList();
         foreach (var kv in _aiDeviceControls)
         {
             if (kv.Value.Enabled.IsOn)
@@ -851,7 +909,8 @@ public sealed partial class SpeakersPage : Page
             Fallback: fallback,
             Devices: targets,
             StreamReady: _loadedAiConfig?.StreamReady ?? false,
-            Triggers: _loadedAiConfig?.Triggers is null ? null : AiOpeners());
+            Triggers: _loadedAiConfig?.Triggers is not { } triggers ? null :
+                AiOpenersBox.Text == string.Join("、", triggers) ? triggers : AiOpeners());
     }
 
     private int ComputeWeekdaysMask()
@@ -876,60 +935,60 @@ public sealed partial class SpeakersPage : Page
 
     private void OnAlarmVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        if (AlarmVolumeValueText is not null) AlarmVolumeValueText.Text = $"{(int)Math.Round(e.NewValue)}%";
+        if (AlarmVolumeValueText is null) return;
+        var volume = (int)Math.Round(e.NewValue);
+        AlarmVolumeTitleText.Visibility = volume == 0 ? Visibility.Collapsed : Visibility.Visible;
+        AlarmVolumeValueText.Text = volume == 0 ? "沿用当前音量" : $"{volume}%";
     }
 
-    private readonly List<(string EffectiveKind, string RefJson, string Label, string MatchKey)> _alarmSourceOptions = new();
+    private void UpdateAlarmSaveButton()
+        => SaveAlarmBtn.IsEnabled = !_savingAlarm && !_alarmSources.Loading && _alarmSpeakers.Count > 0;
+
+    private void SetAlarmSource(AlarmSourceOption? original)
+    {
+        _originalAlarmSource = original;
+        var kind = original?.Category ?? "favorites";
+        _settingAlarmKind = true;
+        SelectComboByTag(AlarmSourceKindCombo, kind);
+        _settingAlarmKind = false;
+        _ = PopulateAlarmSourceTargetsAsync(kind);
+    }
 
     private async void OnAlarmSourceKindChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (AlarmSourceTargetCombo is null) return;
+        if (_settingAlarmKind || AlarmSourceTargetCombo is null) return;
         var kind = (AlarmSourceKindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "favorites";
-        await PopulateAlarmSourceTargetsAsync(kind, null);
+        await PopulateAlarmSourceTargetsAsync(kind);
     }
 
-    private static string ExtractAlarmRefMatchKey(string? rawRef)
+    private async Task PopulateAlarmSourceTargetsAsync(string kind)
     {
-        if (string.IsNullOrWhiteSpace(rawRef)) return "";
-        var s = rawRef.Trim();
-        if (!s.StartsWith("{")) return s;
-        try
-        {
-            using var doc = JsonDocument.Parse(s);
-            var r = doc.RootElement;
-            if (r.TryGetProperty("list_id", out var lid) && lid.ValueKind == JsonValueKind.String)
-                return $"list:{lid.GetString()}";
-            if (r.TryGetProperty("platform", out var plat) && r.TryGetProperty("chart_key", out var ck))
-                return $"chart:{plat.GetString()}:{ck.GetString()}";
-            if (r.TryGetProperty("track_id", out var tid) && tid.TryGetInt64(out var numId) && numId > 0)
-                return $"track:{numId}";
-            if (r.TryGetProperty("key", out var keyEl) && keyEl.ValueKind == JsonValueKind.String)
-                return $"online:{keyEl.GetString()}";
-        }
-        catch { }
-        return s;
-    }
-
-    private async Task PopulateAlarmSourceTargetsAsync(string kind, string? selectRef)
-    {
-        _alarmSourceOptions.Clear();
+        var version = _alarmSources.BeginLoad();
+        UpdateAlarmSaveButton();
         AlarmSourceTargetCombo.Items.Clear();
-        if (kind == "favorites")
-        {
-            AlarmSourceTargetCombo.Visibility = Visibility.Collapsed;
-            return;
-        }
+        AlarmSourceTargetCombo.Visibility = kind == "favorites" ? Visibility.Collapsed : Visibility.Visible;
+        var original = _originalAlarmSource?.Category == kind ? _originalAlarmSource : null;
+        var choices = new List<AlarmSourceOption>();
+        var failed = false;
+        try { await LoadAlarmChoicesAsync(kind, choices); }
+        catch (Exception) { failed = true; }
+        if (!_alarmSources.Complete(version, choices, original)) return;
+        if (failed) SpeakerFeedbackText.Text = "候选来源未能全部读取，请重新选择来源类型以重试。";
+        foreach (var item in _alarmSources.Items)
+            AlarmSourceTargetCombo.Items.Add(new ComboBoxItem { Content = item.Display ?? item.Label });
+        AlarmSourceTargetCombo.SelectedIndex = _alarmSources.SelectedIndex;
+        UpdateAlarmSaveButton();
+    }
 
-        AlarmSourceTargetCombo.Visibility = Visibility.Visible;
+    private async Task LoadAlarmChoicesAsync(string kind, List<AlarmSourceOption> choices)
+    {
         if (kind == "list")
         {
             var lists = await _services.ActiveRepository.GetPlaylistsAsync();
             foreach (var pl in lists)
             {
                 var refJson = JsonSerializer.Serialize(new { list_id = pl.Id });
-                var matchKey = $"list:{pl.Id}";
-                _alarmSourceOptions.Add(("list", refJson, pl.Name, matchKey));
-                AlarmSourceTargetCombo.Items.Add(new ComboBoxItem { Content = $"{pl.Name}（{pl.DisplayTrackCount} 首）", Tag = matchKey });
+                choices.Add(new("list", refJson, pl.Name, $"{pl.Name}（{pl.DisplayTrackCount} 首）"));
             }
         }
         else if (kind == "chart")
@@ -941,10 +1000,7 @@ public sealed partial class SpeakersPage : Page
                 foreach (var c in charts)
                 {
                     var refJson = JsonSerializer.Serialize(new { platform = p.Key, chart_key = c.Key });
-                    var matchKey = $"chart:{p.Key}:{c.Key}";
-                    var lbl = $"{p.Name} · {c.Title}";
-                    _alarmSourceOptions.Add(("chart", refJson, lbl, matchKey));
-                    AlarmSourceTargetCombo.Items.Add(new ComboBoxItem { Content = lbl, Tag = matchKey });
+                    choices.Add(new("chart", refJson, $"{p.Name} · {c.Title}"));
                 }
             }
         }
@@ -956,14 +1012,6 @@ public sealed partial class SpeakersPage : Page
             {
                 var page = await core.GetLibraryPageAsync(null, 100);
                 tracks = page.Rows;
-                var currentRef = ExtractAlarmRefMatchKey(selectRef);
-                const string trackPrefix = "track:";
-                if (currentRef?.StartsWith(trackPrefix, StringComparison.Ordinal) == true)
-                {
-                    var trackId = currentRef[trackPrefix.Length..];
-                    if (!tracks.Any(track => track.Id == trackId) && await core.GetLocalTrackAsync(trackId) is { } selected)
-                        tracks = tracks.Prepend(selected).ToArray();
-                }
             }
             else
             {
@@ -975,43 +1023,32 @@ public sealed partial class SpeakersPage : Page
                 if (long.TryParse(tr.Id, out var numId) && numId > 0)
                 {
                     var refJson = JsonSerializer.Serialize(new { track_id = numId, title = tr.Title, artist = tr.ArtistName });
-                    var matchKey = $"track:{numId}";
-                    _alarmSourceOptions.Add(("track", refJson, lbl, matchKey));
-                    AlarmSourceTargetCombo.Items.Add(new ComboBoxItem { Content = lbl, Tag = matchKey });
+                    choices.Add(new("track", refJson, lbl));
                 }
                 else
                 {
-                    var refJson = JsonSerializer.Serialize(new { source = tr.SourceTag, key = tr.Id, title = tr.Title, artist = tr.ArtistName });
-                    var matchKey = $"online:{tr.Id}";
-                    _alarmSourceOptions.Add(("online", refJson, lbl, matchKey));
-                    AlarmSourceTargetCombo.Items.Add(new ComboBoxItem { Content = lbl, Tag = matchKey });
+                    var refJson = JsonSerializer.Serialize(new { source = tr.EffectiveSourceKey, key = tr.Id, title = tr.Title, artist = tr.ArtistName });
+                    choices.Add(new("online", refJson, lbl));
                 }
-            }
-        }
-
-        if (AlarmSourceTargetCombo.Items.Count > 0)
-        {
-            var targetMatch = ExtractAlarmRefMatchKey(selectRef);
-            if (!string.IsNullOrWhiteSpace(targetMatch))
-            {
-                SelectComboByTag(AlarmSourceTargetCombo, targetMatch);
-            }
-            if (AlarmSourceTargetCombo.SelectedIndex < 0)
-            {
-                AlarmSourceTargetCombo.SelectedIndex = 0;
             }
         }
     }
 
     private async void OnCreateAlarmClick(object sender, RoutedEventArgs e)
     {
+        if (_alarmSources.Loading || _savingAlarm) return;
         if (_alarmSpeakers.Count == 0)
         {
             SpeakerFeedbackText.Text = "目前没有授权给你管理闹钟的音箱，请管理员在网页端分配。";
             return;
         }
         var idx = AlarmDeviceCombo.SelectedIndex;
-        var deviceId = idx >= 0 && idx < _alarmSpeakers.Count ? _alarmSpeakers[idx].DeviceId : _alarmSpeakers[0].DeviceId;
+        if (idx < 0 || idx >= _alarmSpeakers.Count)
+        {
+            SpeakerFeedbackText.Text = "请先选择目标音箱。";
+            return;
+        }
+        var deviceId = _alarmSpeakers[idx].DeviceId;
         var hour = int.TryParse(AlarmHourBox.Text, out var h) ? Math.Clamp(h, 0, 23) : 7;
         var min = int.TryParse(AlarmMinBox.Text, out var m) ? Math.Clamp(m, 0, 59) : 30;
         var repeat = (AlarmRepeatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "cn_workday";
@@ -1019,26 +1056,34 @@ public sealed partial class SpeakersPage : Page
         // T1：严格按 Go internal/alarm/service.go SourceRef JSON 序列化生成 source_ref
         var sourceRef = "{}";
         var sourceLabel = (AlarmSourceKindCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "我的收藏";
-        if (sourceKind != "favorites")
+        if (sourceKind == "favorites" && _originalAlarmSource is { Kind: "favorites" } saved)
         {
-            if (AlarmSourceTargetCombo.SelectedIndex < 0 || AlarmSourceTargetCombo.SelectedIndex >= _alarmSourceOptions.Count)
+            sourceRef = saved.RefJson;
+            sourceLabel = saved.Label;
+        }
+        else if (sourceKind != "favorites")
+        {
+            if (AlarmSourceTargetCombo.SelectedIndex < 0 || AlarmSourceTargetCombo.SelectedIndex >= _alarmSources.Items.Count)
             {
                 SpeakerFeedbackText.Text = "请先选择具体的歌单、榜单或单曲作为闹钟音源。";
                 return;
             }
-            var picked = _alarmSourceOptions[AlarmSourceTargetCombo.SelectedIndex];
-            sourceKind = picked.EffectiveKind;
+            var picked = _alarmSources.Items[AlarmSourceTargetCombo.SelectedIndex];
+            sourceKind = picked.Kind;
             sourceRef = picked.RefJson;
             sourceLabel = picked.Label;
         }
-        var endParts = ((AlarmEndModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "duration:30").Split(':');
+        var endParts = ((AlarmEndModeCombo.SelectedItem as ComboBoxItem)?.Tag as string)?.Split(':');
+        if (endParts is not { Length: 2 } || !int.TryParse(endParts[1], out var endVal)) return;
         var endMode = endParts[0];
-        var endVal = endParts.Length > 1 && int.TryParse(endParts[1], out var ev) ? ev : 30;
         var conflict = (AlarmConflictCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "interrupt";
         var vol = (int)Math.Round(AlarmVolumeSlider.Value);
         var mask = repeat == "daily" ? 0b1111111 : ComputeWeekdaysMask();
         var serverRepeat = repeat == "daily" ? "weekdays" : repeat;
 
+        _savingAlarm = true;
+        UpdateAlarmSaveButton();
+        var editingId = _editingAlarmId;
         ApiActionResult res;
         if (_editingAlarmId.HasValue)
         {
@@ -1058,24 +1103,45 @@ public sealed partial class SpeakersPage : Page
                 fallbackTone: AlarmFallbackToneCheck.IsChecked == true, conflictMode: conflict, sourceRef: sourceRef);
         }
 
+        _savingAlarm = false;
+        UpdateAlarmSaveButton();
         SpeakerFeedbackText.Text = res.Message;
         if (res.Ok)
         {
-            ResetAlarmForm();
+            if (editingId == _editingAlarmId) ResetAlarmForm();
             await RenderAlarmsAsync();
         }
     }
 
+    private bool AiChanged(AiModeConfig draft) => _aiBaseline is not null &&
+        draft.HasChangesFrom(_aiBaseline, AiApiKeyBox.Password.Length > 0, AiVoiceApiKeyBox.Password.Length > 0);
+
+    private void UpdateAiSaveButton()
+    {
+        var editable = !_savingAi && _aiBaseline is not null;
+        AiEditorScroll.IsEnabled = AiEnabledToggle.IsEnabled = editable;
+        SaveAiBtn.IsEnabled = editable && AiChanged(BuildCurrentAiDraft());
+    }
+
     private async void OnSaveAiConfigClick(object sender, RoutedEventArgs e)
     {
+        if (_savingAi || _aiBaseline is null || !_services.CanSettings) return;
         var draft = BuildCurrentAiDraft();
-        var res = await _services.ApiClient.SaveAiConfigAsync(draft, AiApiKeyBox.Password, AiVoiceApiKeyBox.Password);
-        SpeakerFeedbackText.Text = res.Message;
-        if (res.Ok)
+        if (!AiChanged(draft)) return;
+        _savingAi = true;
+        UpdateAiSaveButton();
+        try
         {
-            AiApiKeyBox.Password = string.Empty;
-            AiVoiceApiKeyBox.Password = string.Empty;
+            var res = await _services.ApiClient.SaveAiConfigAsync(draft, AiApiKeyBox.Password, AiVoiceApiKeyBox.Password);
+            SpeakerFeedbackText.Text = res.Message;
+            if (!res.Ok) return;
+            AiApiKeyBox.Password = AiVoiceApiKeyBox.Password = string.Empty;
             await RenderAiAsync();
+        }
+        finally
+        {
+            _savingAi = false;
+            UpdateAiSaveButton();
         }
     }
 

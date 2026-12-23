@@ -59,13 +59,16 @@
                             <TextBlock x:Name="FocusTitleText" Text="" FontSize="17" FontWeight="Bold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
                             <TextBlock x:Name="FocusArtistText" Text="" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
-                        <Button Style="{StaticResource TfPlayButtonStyle}"
+                        <Button x:Name="FocusActionButton" Style="{StaticResource TfPlayButtonStyle}"
                             Grid.Column="1"
                             Click="OnPlayFocusedTrackClick"
                             Width="40"
                             Height="40"
                             ToolTipService.ToolTip="从这首歌开始放">
-                            <controls:MorphIcon Kind="Play" Size="14" />
+                            <Grid>
+                                <controls:MorphIcon x:Name="FocusPlayIcon" Kind="Play" Size="14" />
+                                <FontIcon x:Name="FocusSearchIcon" Foreground="{ThemeResource TfInkBrush}" Glyph="&#xE721;" FontSize="14" Visibility="Collapsed" />
+                            </Grid>
                         </Button>
                     </Grid>
 
