@@ -17,6 +17,8 @@ import (
 
 const maxLyricBytes = 512 << 10
 
+var sidecarLyricsExts = []string{".lrc", ".LRC", ".Lrc"}
+
 // Lyrics of a song of the music folder: prefer timed words, then the .lrc next to it.
 func (l *Library) Lyrics(trackPath string) (string, error) {
 	sidecar, err := l.SidecarLyrics(trackPath)
@@ -60,7 +62,7 @@ func (l *Library) SidecarLyrics(trackPath string) (string, error) {
 		}
 	}
 	for _, b := range bases {
-		for _, ext := range []string{".lrc", ".LRC", ".Lrc", ".lRc", ".lrC", ".LRc", ".LrC", ".lRC"} {
+		for _, ext := range sidecarLyricsExts {
 			info, err := root.Stat(b + ext)
 			if errors.Is(err, os.ErrNotExist) {
 				continue

@@ -2,6 +2,7 @@ package subsonic
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -143,3 +144,67 @@ func TestEnhancedLyrics(t *testing.T) {
 		})
 	}
 }
+
+func TestEnhancedLyricsNoRetryOnTransportOrAuthError(t *testing.T) {
+	t.Run("超时不重试", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(200 * time.Millisecond):
+			}
+		}))
+		defer srv.Close()
+		base, _ := Base(srv.URL)
+		hc := *srv.Client()
+		hc.Timeout = 30 * time.Millisecond
+		c := NewClient(base, "demo", "test", &hc)
+		_, err := c.PlaybackLyrics(t.Context(), Song{ID: "timeout-song", Title: "歌"})
+		if !errors.Is(err, ErrTimeout) {
+			t.Errorf("期望 ErrTimeout，得到 %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Errorf("超时不应重试普通接口，请求次数=%d", calls.Load())
+		}
+	})
+
+	t.Run("登录失败不重试", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			io.WriteString(w, `{"subsonic-response":{"status":"failed","error":{"code":40,"message":"bad credentials"}}}`)
+		}))
+		defer srv.Close()
+		base, _ := Base(srv.URL)
+		c := NewClient(base, "demo", "test", srv.Client())
+		_, err := c.PlaybackLyrics(t.Context(), Song{ID: "auth-song", Title: "歌"})
+		if !errors.Is(err, ErrSignIn) {
+			t.Errorf("期望 ErrSignIn，得到 %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Errorf("登录失败不应重试普通接口，请求次数=%d", calls.Load())
+		}
+	})
+
+	t.Run("连不上不重试", func(t *testing.T) {
+		var calls atomic.Int32
+		hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return nil, errors.New("connection refused")
+		})}
+		base, _ := Base("http://127.0.0.1:1")
+		c := NewClient(base, "demo", "test", hc)
+		_, err := c.PlaybackLyrics(t.Context(), Song{ID: "down-song", Title: "歌"})
+		if !errors.Is(err, ErrUnreachable) {
+			t.Errorf("期望 ErrUnreachable，得到 %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Errorf("连不上不应重试普通接口，请求次数=%d", calls.Load())
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

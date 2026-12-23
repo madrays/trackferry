@@ -10,20 +10,22 @@ import (
 )
 
 // LyricsWithRemoteTags 只在缺少同步歌词时探测原文件。读取失败或只有纯文本时保留已有歌词。
-func LyricsWithRemoteTags(ctx context.Context, text, format string, size int64, open func(context.Context, string) (*http.Response, error)) string {
+// 第二个返回值表示此次结果是否可靠（临时失败为 false，不应写入缓存）。
+func LyricsWithRemoteTags(ctx context.Context, text, format string, size int64, open func(context.Context, string) (*http.Response, error)) (string, bool) {
 	if HasTimedLyrics(text) {
-		return text
+		return text, true
 	}
-	embedded := RemoteLyrics(ctx, format, size, open)
+	embedded, ok := RemoteLyrics(ctx, format, size, open)
 	if strings.TrimSpace(text) == "" || HasTimedLyrics(embedded) {
-		return embedded
+		return embedded, ok
 	}
-	return text
+	return text, ok
 }
 
 // RemoteLyrics is a best-effort read of the original file's tags after a server
 // returned no lyrics. An optional tag lookup must leave time for online lyrics.
-func RemoteLyrics(ctx context.Context, format string, size int64, open func(context.Context, string) (*http.Response, error)) string {
+// ok 为 false 表示超时、断网或服务端异常导致没读成，不应把空结果当成没有歌词缓存。
+func RemoteLyrics(ctx context.Context, format string, size int64, open func(context.Context, string) (*http.Response, error)) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	r := &tagRanges{ctx: ctx, open: open, left: 2 << 20}
@@ -34,7 +36,7 @@ func RemoteLyrics(ctx context.Context, format string, size int64, open func(cont
 		// first window, which the tag reader will reuse.
 		var head [12]byte
 		if _, err := r.ReadAt(head[:], 0); err != nil {
-			return ""
+			return "", !r.failed
 		}
 		ext = strings.TrimPrefix(SniffExt(head[:], "", ""), ".")
 		if off := ID3Size(head[:]); off > 0 {
@@ -47,16 +49,20 @@ func RemoteLyrics(ctx context.Context, format string, size int64, open func(cont
 		ext = "m4a"
 	case "mp3", "aac", "wav", "flac", "m4a", "ogg", "opus", "oga":
 	default:
-		return ""
+		return "", true
 	}
 	if size <= 0 {
 		size = 1 << 40 // a seek bound only; the server still decides where EOF is
 	}
 	text, _ := ReadLyrics(io.NewSectionReader(r, 0, size), "."+ext, size)
 	if len(text) > 512<<10 {
-		return ""
+		return "", true
 	}
-	return strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
+	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
+	if text == "" && r.failed {
+		return "", false
+	}
+	return text, true
 }
 
 // tagRanges reads a few bounded windows from the original audio. A server
@@ -67,6 +73,8 @@ type tagRanges struct {
 	left, requests int
 	start, end     int64
 	buf            []byte
+	window         int
+	failed         bool
 }
 
 func (r *tagRanges) ReadAt(p []byte, off int64) (int, error) {
@@ -77,25 +85,42 @@ func (r *tagRanges) ReadAt(p []byte, off int64) (int, error) {
 			n += copy(p[n:], r.buf[i:])
 			continue
 		}
-		if r.end > 0 && pos >= r.end || r.requests >= 4 || r.left <= 0 || r.ctx.Err() != nil {
+		if r.ctx.Err() != nil {
+			r.failed = true
 			return n, io.EOF
 		}
+		if r.end > 0 && pos >= r.end || r.requests >= 4 || r.left <= 0 {
+			return n, io.EOF
+		}
+		if pos > 0 && pos == r.start+int64(len(r.buf)) && r.window > 0 {
+			r.window *= 4
+		} else {
+			r.window = 32 << 10
+		}
 		r.requests++
-		count := min(r.left, max(32<<10, len(p)-n))
+		count := min(r.left, max(r.window, len(p)-n))
 		rng := fmt.Sprintf("bytes=%d-%d", pos, pos+int64(count)-1)
 		resp, err := r.open(r.ctx, rng)
 		if err != nil {
+			r.failed = true
 			return n, err
 		}
 		header := resp.StatusCode == http.StatusOK && pos == 0
 		partial := resp.StatusCode == http.StatusPartialContent && strings.HasPrefix(resp.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", pos))
 		if !header && !partial {
 			resp.Body.Close()
+			if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable && resp.StatusCode != http.StatusOK {
+				r.failed = true
+			}
 			return n, io.EOF
 		}
 		r.buf, err = io.ReadAll(io.LimitReader(resp.Body, int64(count)))
 		resp.Body.Close()
-		if err != nil || len(r.buf) == 0 {
+		if err != nil {
+			r.failed = true
+			return n, io.EOF
+		}
+		if len(r.buf) == 0 {
 			return n, io.EOF
 		}
 		// 已知到达文件末尾时，损坏的短标签也不再发出越界请求。

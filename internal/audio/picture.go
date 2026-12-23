@@ -334,7 +334,7 @@ func wavLyrics(f io.ReadSeeker, size int64) string {
 		return ""
 	}
 	end := min(size, 8+int64(binary.LittleEndian.Uint32(h[4:8])))
-	for off := int64(12); off+8 <= end; {
+	for off, chunks := int64(12), 0; off+8 <= end && chunks < 1024; chunks++ {
 		if _, err := f.Seek(off, io.SeekStart); err != nil {
 			return ""
 		}

@@ -430,13 +430,14 @@ func (m *Manager) Lyrics(ctx context.Context, guid string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	cacheable := true
 	if !preferred {
-		l = audio.LyricsWithRemoteTags(ctx, l, "", 0, func(ctx context.Context, rng string) (*http.Response, error) {
+		l, cacheable = audio.LyricsWithRemoteTags(ctx, l, "", 0, func(ctx context.Context, rng string) (*http.Response, error) {
 			return c.media(ctx, c.audio, "/track/stream", url.Values{"guid": {guid}}, rng)
 		})
 	}
-	if l == "" {
-		return "", nil
+	if l == "" || !cacheable {
+		return l, nil
 	}
 	m.mu.Lock()
 	if m.cl == c {

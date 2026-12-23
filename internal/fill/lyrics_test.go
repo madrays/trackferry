@@ -2,9 +2,11 @@ package fill
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"trackferry/internal/online"
+	"trackferry/internal/store"
 )
 
 type lyricSource struct {
@@ -47,5 +49,59 @@ func TestLookLyrics(t *testing.T) {
 				t.Errorf("得到 %q %s", got, from)
 			}
 		})
+	}
+}
+
+func TestFillerLyricsTimeoutPlainNotStored(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SaveTracks(ctx, 1, []store.TrackRow{
+		{Path: "a.mp3", Title: "山", Artist: "海"},
+		{Path: "b.mp3", Title: "山", Artist: "海"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 超时提前结束且只有纯文本：返回给用户但不存库，下次能查到同步歌词
+	reqCtx, cancel := context.WithCancel(ctx)
+	f := New(nil, st, online.New(nil, nil,
+		lyricSource{name: "甲", text: "纯文本", cancel: cancel},
+		lyricSource{name: "乙", text: "[00:01.00]同步歌词"},
+	), nil)
+	got, from := f.Lyrics(reqCtx, store.TrackRow{ID: 1, Title: "山", Artist: "海"})
+	if got != "纯文本" || from != "甲" {
+		t.Fatalf("超时拿到纯文本应返回给用户，实际 %q %q", got, from)
+	}
+	kept, err := st.TrackFill(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Lyrics != "" || !kept.LyricsTried.IsZero() {
+		t.Fatalf("超时仅得纯文本不应存库，实际 %+v", kept)
+	}
+	// 下次不超时应查到同步歌词并存库
+	f2 := New(nil, st, online.New(nil, nil,
+		lyricSource{name: "甲", text: "纯文本"},
+		lyricSource{name: "乙", text: "[00:01.00]同步歌词"},
+	), nil)
+	if got, from = f2.Lyrics(ctx, store.TrackRow{ID: 1, Title: "山", Artist: "海"}); got != "[00:01.00]同步歌词" || from != "乙" {
+		t.Fatalf("下次应找到同步歌词，实际 %q %q", got, from)
+	}
+
+	// 2. 正常问完各家只有纯文本：照旧保存
+	fPlain := New(nil, st, online.New(nil, nil,
+		lyricSource{name: "甲", text: "纯文本甲"},
+		lyricSource{name: "乙", text: "纯文本乙"},
+	), nil)
+	if got, from = fPlain.Lyrics(ctx, store.TrackRow{ID: 2, Title: "山", Artist: "海"}); got != "纯文本甲" || from != "甲" {
+		t.Fatalf("正常问完纯文本得到 %q %q", got, from)
+	}
+	kept2, err := st.TrackFill(ctx, 2)
+	if err != nil || kept2.Lyrics != "纯文本甲" {
+		t.Fatalf("正常问完只有纯文本应照旧保存，实际 %+v %v", kept2, err)
 	}
 }

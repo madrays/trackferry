@@ -75,14 +75,14 @@ func TestEmbeddedLyrics(t *testing.T) {
 
 	for _, ext := range []string{"ogg", "opus", ""} {
 		data := ogg("OpusHead", "OpusTags", "LYRICS="+timed)
-		got := RemoteLyrics(t.Context(), ext, 0, func(_ context.Context, rng string) (*http.Response, error) {
+		got, ok := RemoteLyrics(t.Context(), ext, 0, func(_ context.Context, rng string) (*http.Response, error) {
 			if rng == "" {
 				t.Error("缺少 Range")
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
 		})
-		if got != timed {
-			t.Errorf("远程 %s %q", ext, got)
+		if got != timed || !ok {
+			t.Errorf("远程 %s %q ok=%v", ext, got, ok)
 		}
 	}
 	box := func(kind string, b []byte) []byte {
@@ -175,7 +175,7 @@ func TestEmbeddedLyrics(t *testing.T) {
 		file []byte
 	}{{"wav", song}, {"", song}, {"aac", id3}, {"", id3}} {
 		requests, total := 0, 0
-		got := RemoteLyrics(t.Context(), tc.ext, 0, func(_ context.Context, rng string) (*http.Response, error) {
+		got, ok := RemoteLyrics(t.Context(), tc.ext, 0, func(_ context.Context, rng string) (*http.Response, error) {
 			var start, end int
 			if n, _ := fmt.Sscanf(rng, "bytes=%d-%d", &start, &end); n != 2 || start >= len(tc.file) {
 				t.Fatalf("请求越界 %s", rng)
@@ -187,8 +187,8 @@ func TestEmbeddedLyrics(t *testing.T) {
 			h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(tc.file)))
 			return &http.Response{StatusCode: 206, Header: h, Body: io.NopCloser(bytes.NewReader(tc.file[start : end+1]))}, nil
 		})
-		if got != timed || requests > 4 || total > 2<<20 {
-			t.Errorf("远程格式 %q 歌词 %q，%d 次请求共 %d 字节", tc.ext, got, requests, total)
+		if got != timed || !ok || requests > 4 || total > 2<<20 {
+			t.Errorf("远程格式 %q 歌词 %q ok=%v，%d 次请求共 %d 字节", tc.ext, got, ok, requests, total)
 		}
 	}
 }
@@ -227,5 +227,147 @@ func TestSYLTLineBreaks(t *testing.T) {
 				t.Errorf("得到 %q，期望 %q", got, tc.want)
 			}
 		})
+	}
+}
+
+type zeroWAVReader struct {
+	size  int64
+	pos   int64
+	seeks int
+}
+
+func (z *zeroWAVReader) Read(p []byte) (int, error) {
+	if z.pos >= z.size {
+		return 0, io.EOF
+	}
+	hdr := []byte{'R', 'I', 'F', 'F', 0xff, 0xff, 0xff, 0x7f, 'W', 'A', 'V', 'E'}
+	n := int(min(int64(len(p)), z.size-z.pos))
+	clear(p[:n])
+	if z.pos < int64(len(hdr)) {
+		copy(p[:n], hdr[z.pos:])
+	}
+	z.pos += int64(n)
+	return n, nil
+}
+
+func (z *zeroWAVReader) Seek(offset int64, whence int) (int64, error) {
+	z.seeks++
+	var next int64
+	switch whence {
+	case io.SeekStart:
+		next = offset
+	case io.SeekCurrent:
+		next = z.pos + offset
+	case io.SeekEnd:
+		next = z.size + offset
+	}
+	z.pos = next
+	return next, nil
+}
+
+func TestWAVLyricsChunkLimit(t *testing.T) {
+	r := &zeroWAVReader{size: 1 << 20}
+	if got, err := ReadLyrics(r, ".wav", r.size); err != nil || got != "" {
+		t.Fatalf("损坏全零 WAV 应返回空，实际 %q %v", got, err)
+	}
+	if r.seeks > 1024 {
+		t.Fatalf("全零 WAV 块循环次数过多：%d（期望 <= 1024）", r.seeks)
+	}
+}
+
+func TestRemoteOggLargeCoverLyrics(t *testing.T) {
+	const want = "[00:02.00]大封面后"
+	buildOgg := func(head, comment string) []byte {
+		var body bytes.Buffer
+		body.Write(make([]byte, 4)) // vendor len 0
+		body.Write(binary.LittleEndian.AppendUint32(nil, 2))
+		bigCover := "METADATA_BLOCK_PICTURE=" + strings.Repeat("A", 300<<10)
+		lyric := "LYRICS=" + want
+		for _, field := range []string{bigCover, lyric} {
+			body.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(field))))
+			body.WriteString(field)
+		}
+		packet := append([]byte(comment), body.Bytes()...)
+		var out bytes.Buffer
+		writePage := func(flags byte, seq uint32, data []byte, segs []byte) {
+			h := make([]byte, 27)
+			copy(h, "OggS")
+			h[5] = flags
+			binary.LittleEndian.PutUint32(h[18:], seq)
+			h[26] = byte(len(segs))
+			out.Write(h)
+			out.Write(segs)
+			out.Write(data)
+		}
+		writePage(2, 0, []byte(head), []byte{byte(len(head))})
+		seq := uint32(1)
+		for pos := 0; pos < len(packet); {
+			var segs []byte
+			chunkStart := pos
+			for len(segs) < 255 && pos < len(packet) {
+				rem := len(packet) - pos
+				if rem >= 255 {
+					segs = append(segs, 255)
+					pos += 255
+				} else {
+					segs = append(segs, byte(rem))
+					pos += rem
+				}
+			}
+			flags := byte(0)
+			if seq > 1 {
+				flags = 1
+			}
+			writePage(flags, seq, packet[chunkStart:pos], segs)
+			seq++
+		}
+		if len(packet)%255 == 0 {
+			writePage(1, seq, nil, []byte{0})
+		}
+		return out.Bytes()
+	}
+	for _, tc := range []struct {
+		ext, head, comment string
+	}{
+		{"ogg", "\x01vorbis", "\x03vorbis"},
+		{"opus", "OpusHead", "OpusTags"},
+	} {
+		t.Run(tc.ext, func(t *testing.T) {
+			file := buildOgg(tc.head, tc.comment)
+			requests, total := 0, 0
+			got, ok := RemoteLyrics(t.Context(), tc.ext, int64(len(file)), func(_ context.Context, rng string) (*http.Response, error) {
+				var start, end int
+				if n, _ := fmt.Sscanf(rng, "bytes=%d-%d", &start, &end); n != 2 || start >= len(file) {
+					t.Fatalf("越界 Range %s", rng)
+				}
+				end = min(end, len(file)-1)
+				requests++
+				total += end - start + 1
+				h := http.Header{}
+				h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(file)))
+				return &http.Response{StatusCode: 206, Header: h, Body: io.NopCloser(bytes.NewReader(file[start : end+1]))}, nil
+			})
+			if got != want || !ok || requests > 4 || total > 2<<20 {
+				t.Errorf("%s 读到 %q ok=%v（期望 %q），%d 次请求共 %d 字节", tc.ext, got, ok, want, requests, total)
+			}
+		})
+	}
+}
+
+func TestRemoteLyricsDistinguishesTransientFailure(t *testing.T) {
+	if got, ok := RemoteLyrics(t.Context(), "mp3", 0, func(context.Context, string) (*http.Response, error) {
+		return nil, context.DeadlineExceeded
+	}); got != "" || ok {
+		t.Errorf("超时应返回 ok=false，得到 %q %v", got, ok)
+	}
+	if got, ok := RemoteLyrics(t.Context(), "mp3", 0, func(context.Context, string) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader("bad gateway"))}, nil
+	}); got != "" || ok {
+		t.Errorf("502 应返回 ok=false，得到 %q %v", got, ok)
+	}
+	if got, ok := RemoteLyrics(t.Context(), "mp3", 0, func(context.Context, string) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader([]byte{0xff, 0xfb, 0x90, 0x64}))}, nil
+	}); got != "" || !ok {
+		t.Errorf("正常读到无歌词应返回 ok=true，得到 %q %v", got, ok)
 	}
 }

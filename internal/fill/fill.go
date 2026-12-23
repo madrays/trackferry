@@ -202,8 +202,8 @@ func (f *Filler) Lyrics(ctx context.Context, t store.TrackRow) (text, from strin
 		return kept.Lyrics, kept.LyricsFrom
 	}
 	text, from = f.LookLyrics(ctx, t.Title, t.Artist, t.DurationMS, "")
-	if ctx.Err() != nil && text == "" {
-		return "", "" // ran out of time: asked again next play, not kept as a miss
+	if ctx.Err() != nil && !audio.HasTimedLyrics(text) {
+		return text, from // ran out of time without timed lyrics: show plain if any, don't store
 	}
 	_ = f.Store.LyricsTried(context.WithoutCancel(ctx), t.ID, text, from)
 	return text, from

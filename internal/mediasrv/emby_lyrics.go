@@ -101,9 +101,10 @@ func (j *Jellyfin) embyLyrics(ctx context.Context, guid string) (string, error) 
 
 // Read from the same account that supplied the song, even if the user relinks mid-request.
 func (j *Jellyfin) tagLyrics(ctx context.Context, a Account, guid, text, ext string, size int64) string {
-	return tags.LyricsWithRemoteTags(ctx, text, ext, size, func(ctx context.Context, rng string) (*http.Response, error) {
+	got, _ := tags.LyricsWithRemoteTags(ctx, text, ext, size, func(ctx context.Context, rng string) (*http.Response, error) {
 		return j.request(ctx, a, http.MethodGet, "/Audio/"+url.PathEscape(guid)+"/stream", url.Values{"static": {"true"}}, nil, rng)
 	})
+	return got
 }
 
 func (j *Jellyfin) embySubtitle(ctx context.Context, a Account, path string) string {

@@ -283,7 +283,7 @@ func buildVorbisComment(existing []byte, tag TagData) []byte {
 		markReplaced("DATE", "YEAR")
 	}
 	if strings.TrimSpace(tag.Lyrics) != "" {
-		markReplaced("LYRICS", "UNSYNCEDLYRICS")
+		markReplaced("LYRICS", "SYNCEDLYRICS", "UNSYNCEDLYRICS")
 	}
 
 	if len(existing) >= 8 {

@@ -80,7 +80,9 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "no_lyrics", "歌词暂时读不到")
 			return
 		}
-		_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
+		if ctx.Err() == nil || audio.HasTimedLyrics(text) {
+			_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
+		}
 		reply(text, from)
 		return
 	}
@@ -101,7 +103,9 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "no_lyrics", "歌词暂时读不到") // not kept: asked again next time
 		return
 	}
-	_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
+	if ctx.Err() == nil || audio.HasTimedLyrics(text) {
+		_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, from)
+	}
 	reply(text, elsewhere(from, source))
 }
 

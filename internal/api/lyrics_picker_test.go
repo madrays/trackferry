@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"trackferry/internal/fill"
 	"trackferry/internal/library"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
@@ -266,4 +268,137 @@ func TestOnlineLyricsChoiceKeepsOriginal(t *testing.T) {
 	if raw, _, _, _, err := s.Store.OnlineLyrics(t.Context(), "demo:1"); err != nil || raw != "[0:2,05]海" {
 		t.Error(raw, err)
 	}
+}
+
+type cancelLyricProvider struct {
+	fakeLyricProvider
+	onLyrics func()
+}
+
+func (c cancelLyricProvider) Lyrics(ctx context.Context, cand online.Candidate) (string, error) {
+	if c.onLyrics != nil {
+		c.onLyrics()
+	}
+	return c.fakeLyricProvider.Lyrics(ctx, cand)
+}
+
+func TestOnlineLyricsTimeoutPlainNotStored(t *testing.T) {
+	// 1. online.ByName 分支：超时拿到纯文本应返回给用户，但不存库；正常问完只有纯文本则照旧存库
+	t.Run("ByName超时纯文本不存库", func(t *testing.T) {
+		s, admin := newServer(t)
+		s.Library = library.New(t.TempDir(), s.Store, s.Log)
+		var cancelReq context.CancelFunc
+		p1 := cancelLyricProvider{
+			fakeLyricProvider: fakeLyricProvider{
+				name:    "p1",
+				results: []online.Candidate{{Source: "p1", ID: "1", Title: "晴天", Artist: "甲"}},
+				lyrics:  map[string]string{"1": "纯文本歌词"},
+			},
+			onLyrics: func() {
+				if cancelReq != nil {
+					cancelReq()
+				}
+			},
+		}
+		p2 := fakeLyricProvider{
+			name:    "p2",
+			results: []online.Candidate{{Source: "p2", ID: "2", Title: "晴天", Artist: "甲"}},
+			lyrics:  map[string]string{"2": "[00:01.00]同步歌词"},
+		}
+		s.Router = &routing.Router{Library: s.Library, Online: online.New(s.Log, nil, p1, p2)}
+		s.Fill = fill.New(s.Library, s.Store, s.Router.Online, s.Log)
+		h := s.Handler()
+
+		key := online.NameKey("晴天", "甲")
+		reqCtx, cancel := context.WithCancel(t.Context())
+		cancelReq = cancel
+		req := httptest.NewRequest(http.MethodGet, "/api/online/lyrics?key="+url.QueryEscape(key), nil).WithContext(reqCtx)
+		req.Header.Set("Authorization", "Bearer "+admin)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+		}
+		var got map[string]string
+		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || got["lyrics"] != "纯文本歌词" {
+			t.Fatalf("应返回纯文本，得到 %+v %v", got, err)
+		}
+		if raw, _, _, hit, err := s.Store.OnlineLyrics(t.Context(), key); err != nil || hit || raw != "" {
+			t.Fatalf("超时拿到纯文本不应存库，实际 hit=%v raw=%q err=%v", hit, raw, err)
+		}
+	})
+
+	// 2. 普通平台无歌词走 lyricsElsewhere 分支：超时拿到纯文本返回给用户但不存库
+	t.Run("Elsewhere超时纯文本不存库", func(t *testing.T) {
+		s, admin := newServer(t)
+		s.Library = library.New(t.TempDir(), s.Store, s.Log)
+		var cancelReq context.CancelFunc
+		orig := fakeLyricProvider{
+			name:    "orig",
+			results: []online.Candidate{{Source: "orig", ID: "1", Title: "晴天", Artist: "甲"}},
+			lyrics:  map[string]string{},
+		}
+		p1 := cancelLyricProvider{
+			fakeLyricProvider: fakeLyricProvider{
+				name:    "p1",
+				results: []online.Candidate{{Source: "p1", ID: "1", Title: "晴天", Artist: "甲"}},
+				lyrics:  map[string]string{"1": "纯文本歌词"},
+			},
+			onLyrics: func() {
+				if cancelReq != nil {
+					cancelReq()
+				}
+			},
+		}
+		p2 := fakeLyricProvider{
+			name:    "p2",
+			results: []online.Candidate{{Source: "p2", ID: "2", Title: "晴天", Artist: "甲"}},
+			lyrics:  map[string]string{"2": "[00:01.00]同步歌词"},
+		}
+		svc := online.New(s.Log, nil, orig, p1, p2)
+		// 先搜索让 Online 记住 orig:1 的元数据
+		svc.Search(t.Context(), "晴天 甲")
+		s.Router = &routing.Router{Library: s.Library, Online: svc}
+		s.Fill = fill.New(s.Library, s.Store, svc, s.Log)
+		h := s.Handler()
+
+		reqCtx, cancel := context.WithCancel(t.Context())
+		cancelReq = cancel
+		req := httptest.NewRequest(http.MethodGet, "/api/online/lyrics?key=orig:1", nil).WithContext(reqCtx)
+		req.Header.Set("Authorization", "Bearer "+admin)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+		}
+		var got map[string]string
+		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || got["lyrics"] != "纯文本歌词" {
+			t.Fatalf("应返回纯文本，得到 %+v %v", got, err)
+		}
+		if raw, _, _, hit, err := s.Store.OnlineLyrics(t.Context(), "orig:1"); err != nil || hit || raw != "" {
+			t.Fatalf("超时拿到纯文本不应存库，实际 hit=%v raw=%q err=%v", hit, raw, err)
+		}
+	})
+
+	// 3. 正常问完各家只有纯文本：照旧存库
+	t.Run("正常纯文本照旧存库", func(t *testing.T) {
+		s, admin := newServer(t)
+		s.Library = library.New(t.TempDir(), s.Store, s.Log)
+		p1 := fakeLyricProvider{
+			name:    "p1",
+			results: []online.Candidate{{Source: "p1", ID: "1", Title: "晴天", Artist: "甲"}},
+			lyrics:  map[string]string{"1": "纯文本歌词"},
+		}
+		s.Router = &routing.Router{Library: s.Library, Online: online.New(s.Log, nil, p1)}
+		s.Fill = fill.New(s.Library, s.Store, s.Router.Online, s.Log)
+		h := s.Handler()
+
+		key := online.NameKey("晴天", "甲")
+		if code, v := ask(t, h, http.MethodGet, "/api/online/lyrics?key="+url.QueryEscape(key), admin, nil); code != 200 || v["lyrics"] != "纯文本歌词" {
+			t.Fatalf("status=%d v=%+v", code, v)
+		}
+		if raw, _, _, hit, err := s.Store.OnlineLyrics(t.Context(), key); err != nil || !hit || raw != "纯文本歌词" {
+			t.Fatalf("正常问完纯文本应存库，实际 hit=%v raw=%q err=%v", hit, raw, err)
+		}
+	})
 }

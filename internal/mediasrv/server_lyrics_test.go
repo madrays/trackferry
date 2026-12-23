@@ -206,8 +206,12 @@ func TestServersPreferTimedLyrics(t *testing.T) {
 						t.Errorf("%s 缓存 %q %v", name, got, err)
 					}
 				}
-				if reads.Load() != tc.reads {
-					t.Errorf("%s 原文件请求次数 %d，期望 %d", name, reads.Load(), tc.reads)
+				wantReads := tc.reads
+				if (name == "飞牛" || name == "Navidrome") && tc.tag == "失败" {
+					wantReads = 2
+				}
+				if reads.Load() != wantReads {
+					t.Errorf("%s 原文件请求次数 %d，期望 %d", name, reads.Load(), wantReads)
 				}
 			}
 			reads.Store(0)
@@ -215,5 +219,66 @@ func TestServersPreferTimedLyrics(t *testing.T) {
 				t.Errorf("飞牛手选 %q %v 请求 %d 次", got, err, reads.Load())
 			}
 		})
+	}
+}
+
+func TestTransientRemoteLyricsErrorNotCached(t *testing.T) {
+	const synced = "[00:03.00]恢复后的同步歌词"
+	file := filepath.Join(t.TempDir(), "song.mp3")
+	if err := os.WriteFile(file, []byte{0xff, 0xfb, 0x90, 0x64}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tags.WriteTags(file, ".mp3", tags.TagData{Lyrics: synced}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fail atomic.Bool
+	fail.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/music/api/v1/lyric/list":
+			io.WriteString(w, `{"code":0,"data":{"list":[{"content":"纯文本"}]}}`)
+		case "/rest/getSong.view":
+			io.WriteString(w, `{"subsonic-response":{"status":"ok","song":{"id":"song","title":"曲","suffix":"mp3"}}}`)
+		case "/rest/getLyricsBySongId.view":
+			io.WriteString(w, `{"subsonic-response":{"status":"ok","lyricsList":{"structuredLyrics":[{"synced":false,"line":[{"value":"纯文本"}]}]}}}`)
+		case "/music/api/v1/track/stream", "/rest/stream.view":
+			if fail.Load() {
+				http.Error(w, "temporary error", http.StatusBadGateway)
+				return
+			}
+			http.ServeContent(w, r, "song.mp3", time.Time{}, bytes.NewReader(data))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := filepath.Join(t.TempDir(), "feiniu.json")
+	if err := os.WriteFile(cfg, []byte(`{"base":"`+srv.URL+`","user":"demo","token":"sample","device_id":"demo"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := feiniu.NewManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := NewNavidrome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.acct = &Account{URL: srv.URL, User: "demo", Salt: "test", Token: "sample"}
+
+	for name, get := range map[string]func(context.Context, string) (string, error){"飞牛": f.Lyrics, "Navidrome": n.Lyrics} {
+		fail.Store(true)
+		if got, err := get(t.Context(), "song"); err != nil || got != "纯文本" {
+			t.Fatalf("%s 首次 502 时应返回纯文本，得到 %q %v", name, got, err)
+		}
+		fail.Store(false)
+		if got, err := get(t.Context(), "song"); err != nil || got != synced {
+			t.Errorf("%s 原文件恢复后应重读到同步歌词 %q，实际 %q %v", name, synced, got, err)
+		}
 	}
 }

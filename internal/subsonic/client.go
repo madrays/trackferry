@@ -801,9 +801,12 @@ func (c *Client) lyrics(ctx context.Context, s Song, enhanced bool) (string, err
 			q.Set("enhanced", "true")
 		}
 		err := c.call(ctx, "getLyricsBySongId", q, &r)
-		if err != nil && enhanced {
+		if enhanced && isAnswer(err) && !errors.Is(err, ErrSignIn) {
 			r = response{}
 			err = c.call(ctx, "getLyricsBySongId", url.Values{"id": {s.ID}}, &r)
+		}
+		if err != nil && (!isAnswer(err) || errors.Is(err, ErrSignIn)) {
+			return "", err
 		}
 		if err == nil && r.Body.LyricsList != nil {
 			items := r.Body.LyricsList.StructuredLyrics
@@ -851,14 +854,15 @@ func (c *Client) PlaybackLyrics(ctx context.Context, s Song) (string, error) {
 	if saved, ok := answers.get(key); ok {
 		embedded = string(saved.body)
 	} else {
-		embedded = audio.RemoteLyrics(ctx, s.Suffix, s.Size, func(ctx context.Context, rng string) (*http.Response, error) {
+		var readOK bool
+		embedded, readOK = audio.RemoteLyrics(ctx, s.Suffix, s.Size, func(ctx context.Context, rng string) (*http.Response, error) {
 			return c.Get(ctx, c.Original(s.ID), rng)
 		})
 		ttl := keepFor["getLyricsBySongId"]
 		if embedded == "" {
 			ttl = missFor
 		}
-		if ctx.Err() == nil {
+		if readOK && ctx.Err() == nil {
 			answers.put(scope, gen, key, []byte(embedded), nil, ttl)
 		}
 	}
