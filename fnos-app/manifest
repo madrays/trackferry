@@ -1,5 +1,5 @@
 appname=trackferry
-version=1.29.0
+version=1.29.1
 display_name=TrackFerry
 desc=掌管音响的神。说一句歌名，它先翻 NAS 上的曲库；曲库没有就去酷我、酷狗、咪咕、网易云找；都没有，把话还给小爱。找得到的歌可以放进小爱音箱、电视、Chromecast、DLNA 音响，也能在电脑和手机上直接听。
 source=thirdparty
@@ -16,4 +16,4 @@ service_port=18561
 checkport=false
 disable_authorization_path=false
 install_type=
-changelog=1.29.0：音乐文件夹可以加多个，在「应用设置 → 授权目录」授权后直接选；在飞牛 App 里铺满整个屏幕；可以给全家换一套图标；歌曲可以多选或整个文件夹加入歌单；网易云歌单不再只同步前 2,000 首；流转页重画，选了电视也不再变空。
+changelog=1.29.1：音乐文件夹可以加多个，在「应用设置 → 授权目录」授权后直接选；在飞牛 App 里铺满整个屏幕；可以给全家换一套图标；歌曲可以多选或整个文件夹加入歌单；网易云歌单不再只同步前 2,000 首；流转页重画，选了电视也不再变空；AI 问答可以直接说「请问……」只问一句，并修复部分音箱进入问答没有声音、语音播完后循环占用音箱。
