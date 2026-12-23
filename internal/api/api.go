@@ -466,7 +466,7 @@ func (s *Server) Handler() http.Handler {
 		admin("POST /api/library/scan", s.libraryScan)
 		admin("POST /api/library/forget-empty", s.libraryForgetEmpty)
 		admin("PUT /api/library/every", s.libraryEvery)
-		admin("PUT /api/library/tracks/{id}/lyrics", s.lyricsOffset)
+		member("PUT /api/library/tracks/{id}/lyrics", s.lyricsOffset)
 		if s.Stream != nil {
 			member("GET /api/here", s.hereList)
 			member("GET /api/here/audio", s.hereAudio)

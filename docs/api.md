@@ -131,7 +131,7 @@
 | `GET /api/tech?track=\|online=[&kbps=&codec=]` · `GET /api/versions?title=&artist=` | 一首歌的格式、码率、音质档位；同一首歌在曲库和各平台的版本，供“换个版本” |
 | `GET /api/cover/find?title=&artist=&album=` | 没封面的歌按歌名找一张，回图片地址，找不到 404 |
 | `GET /api/library/tracks?page=&size=&sort=name\|added` | 「全部歌曲」一页：`sort=name` 按歌名，否则按收录时间新的在前；`size` 默认 50，取值 10～100；回 `items/page/pages/total` |
-| `GET·PUT /api/library/tracks/{id}/lyrics` | 歌词，`offset_ms` 为正表示提前；PUT `{"offset_ms":500}` 记下偏移（管理员） |
+| `GET·PUT /api/library/tracks/{id}/lyrics` | 管理员和家庭成员都可用 PUT `{"offset_ms":500}` 保存曲库歌曲的偏移，正数表示提前。纯听模式下，家庭成员在网页上的调整只存本机 |
 | `GET /api/library/tracks/{id}/lyrics/candidates?q=` · `PUT /api/library/tracks/{id}/lyrics/choice` | 换歌词：列出曲库自带和各平台的候选，`q` 为自己写的搜索词；选定一份，`mode` 为 `auto`、`builtin` 或 `online` |
 | `GET /api/online/lyrics/candidates?key=&q=` · `PUT /api/online/lyrics/choice` `{"key":"","source":"","lyrics":""}` | 在线歌的同样两步 |
 | `GET /api/library/folders/tree` · `GET /api/library/folders/{id}?sort=&child_sort=&only=direct\|recursive` | 文件夹树；一个文件夹的子目录、歌曲、播放规则和续播位置。树带 `?summary=1` 只回开关和可用状态 |

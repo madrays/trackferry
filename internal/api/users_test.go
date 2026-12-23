@@ -199,6 +199,37 @@ func TestRouteRoleTableAndEnforcement(t *testing.T) {
 	}
 }
 
+func TestWebMemberLyricsOffset(t *testing.T) {
+	s, admin, _ := setupClientTestServer(t)
+	h := s.Handler()
+	const path = "/api/library/tracks/1/lyrics"
+	password := t.Name() + "1!"
+	w, user := doJSONReq(t, h, "POST", "/api/users", map[string]any{
+		"username": "listener", "password": password, "experience_policy": "switchable",
+	}, nil, admin)
+	if w.Code != http.StatusCreated {
+		t.Fatal(w.Code, w.Body)
+	}
+	cookie := loginCookie(t, h, "listener", password, "")
+	save := func(ck *http.Cookie, ms, want int) {
+		t.Helper()
+		w, _ := doJSONReq(t, h, "PUT", path, map[string]int{"offset_ms": ms}, ck, "")
+		if w.Code != want {
+			t.Errorf("save %d: got %d, want %d: %s", ms, w.Code, want, w.Body)
+		}
+	}
+	save(cookie, 350, http.StatusOK)
+	save(nil, 100, http.StatusUnauthorized)
+	id := strconv.FormatInt(int64(user["id"].(float64)), 10)
+	if w, _ := doJSONReq(t, h, "PATCH", "/api/users/"+id, map[string]bool{"disabled": true}, nil, admin); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body)
+	}
+	save(cookie, -200, http.StatusUnauthorized)
+	if w, got := do(t, h, path, admin); w.Code != http.StatusOK || got["offset_ms"] != float64(350) {
+		t.Errorf("saved offset: %d %v", w.Code, got)
+	}
+}
+
 func TestUserLifecycleAndImmediateRevocation(t *testing.T) {
 	s, adminTok := newServer(t)
 	setupAdminUser(t, s, "AdminPass123!")

@@ -29,6 +29,7 @@ class Service:
         self.calls, self.sounds, self.refuse = [], [], None
         self.closing = asyncio.Event()
         self.brand = None
+        self.lyrics = {"schema_version": 1, "track_id": 3, "synced": True, "lines": [{"t": 1000, "text": "第一句"}]}
 
     def snapshot(self):
         return {"schema_version": 1, "server_time": "2026-01-02T03:04:05.000Z", "instance_id": "a", "seq": 1,
@@ -40,6 +41,7 @@ class Service:
             web.get("/api/ha/state", self.state), web.get("/api/ha/events", self.events),
             web.get("/api/ha/browse", self.browse), web.get("/api/ha/search", self.search),
             web.get("/api/ha/cover/{id}", self.picture),
+            web.get("/api/ha/lyrics/3", self.track_lyrics),
             web.get("/api/brand", self.brand_config), web.get("/api/brand/mark", self.brand_mark),
             web.post("/api/ha/speakers/{id}/{what}", self.told), web.post("/api/ha/announce", self.announce),
             web.get("/clip.mp3", self.clip),
@@ -65,6 +67,9 @@ class Service:
 
     async def state(self, request):
         return web.json_response(self.snapshot())
+
+    async def track_lyrics(self, request):
+        return web.json_response(self.lyrics)
 
     async def picture(self, request):
         return web.Response(body=b"picture", content_type="image/png")

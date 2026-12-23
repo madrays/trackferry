@@ -103,6 +103,25 @@ async def test_player_shows_and_controls(hass, service):
         await act(hass, "media_next_track")
 
 
+@pytest.mark.parametrize("offset", [None, 500])
+async def test_lyrics_offset_during_same_play(hass, service, hass_ws_client, offset):
+    service.speakers[0]["lyrics"] = "/api/ha/lyrics/3"
+    if offset is not None:
+        service.lyrics["offset_ms"] = offset
+    await start(hass, service)
+    ws = await hass_ws_client(hass)
+
+    async def lyrics():
+        await ws.send_json_auto_id({"type": "trackferry/lyrics", "entity_id": player(hass)})
+        return (await ws.receive_json())["result"]
+
+    first = await lyrics()
+    assert first["synced"] and first["lines"] == service.lyrics["lines"]
+    assert first["offset_ms"] == (offset or 0)
+    service.lyrics["offset_ms"] = -300
+    assert (await lyrics())["offset_ms"] == -300
+
+
 async def test_old_service_offers_only_what_it_can(hass, service):
     for row in service.speakers:
         row["controls"] = ["play", "pause", "stop", "volume"]

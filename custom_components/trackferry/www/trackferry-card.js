@@ -766,18 +766,23 @@ class TrackFerryCard extends HTMLElement {
 
   // Lyrics and time
 
-  async loadLyrics(id, key) {
-    if (key === this.lyricsKey) return;
-    this.lyricsKey = key;
-    this.lyrics = null;
-    this.renderLyrics();
+  async loadLyrics(id, key, refresh = false) {
+    if (key !== this.lyricsKey) {
+      this.lyricsKey = key;
+      this.lyrics = null;
+      this.renderLyrics();
+    } else if (!refresh) return;
     if (!key) return;
+    this.lyricsRefreshAt = Date.now() + 30000;
     try {
       const data = await this._hass.callWS({ type: 'trackferry/lyrics', entity_id: id });
       if (key !== this.lyricsKey) return;
-      this.lyrics = data?.lines?.some((line) => line.text.trim()) ? data : null;
-    } catch { /* a song without lyrics looks the same */ }
-    if (key === this.lyricsKey) { this.renderLyrics(); this.tick(); }
+      const lyrics = data?.lines?.some((line) => line.text.trim()) ? data : null;
+      if (refresh && JSON.stringify(lyrics) === JSON.stringify(this.lyrics)) return;
+      this.lyrics = lyrics;
+      this.renderLyrics();
+      this.tick();
+    } catch { /* Keep the current lyrics if a refresh fails. */ }
   }
 
   renderLyrics() {
@@ -831,8 +836,9 @@ class TrackFerryCard extends HTMLElement {
       track.classList.toggle('locked', !this.can('seek'));
     }
     const lines = this.lyrics?.synced ? this.lyrics.lines : [];
+    const lyricTime = position * 1000 + (this.lyrics?.offset_ms ?? 0);
     let line = -1;
-    if (position != null) while (line + 1 < lines.length && lines[line + 1].t <= position * 1000 + 120) line += 1;
+    if (position != null) while (line + 1 < lines.length && lines[line + 1].t <= lyricTime + 120) line += 1;
     if (lines.length && line !== this.line) {
       const items = [...this.$('.lyrics ol').children];
       this.line = line;
@@ -855,7 +861,9 @@ class TrackFerryCard extends HTMLElement {
     }
     const rate = Number(a.playback_rate ?? 1) || 0;
     if (state.state !== 'playing' || !rate || position == null || document.hidden || this.onScreen === false) return;
-    const next = lines[line + 1] ? (lines[line + 1].t / 1000 - position) / rate * 1000 : 1000;
+    // Changing the offset or picking another version does not change play_id.
+    if (this.lyrics && this.lyricsKey && Date.now() >= this.lyricsRefreshAt) this.loadLyrics(this.entityId(), this.lyricsKey, true);
+    const next = lines[line + 1] ? (lines[line + 1].t - lyricTime) / rate : 1000;
     this.timer = setTimeout(() => this.tick(), Math.max(60, Math.min(1000, next)));
   }
 
