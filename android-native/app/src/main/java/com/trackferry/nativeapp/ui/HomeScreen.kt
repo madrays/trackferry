@@ -80,10 +80,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -96,6 +94,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -122,7 +121,6 @@ import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.design.toIcon
 import com.trackferry.nativeapp.model.CommentItem
 import com.trackferry.nativeapp.model.LyricLine
-import com.trackferry.nativeapp.model.LyricWord
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PerformanceTier
@@ -1626,29 +1624,6 @@ private fun InlineToolChip(
     }
 }
 
-/**
- * 根据逐字时间戳与当前有效播放进度计算平滑卡拉 OK 扫色比例 [0f, 1f]。
- */
-private fun computeKaraokeProgress(words: List<LyricWord>, effectivePositionMs: Long): Float {
-    if (words.isEmpty()) return 0f
-    var totalWeight = 0f
-    var litWeight = 0f
-    for (w in words) {
-        val weight = w.text.length.coerceAtLeast(1).toFloat()
-        totalWeight += weight
-        when {
-            effectivePositionMs >= w.endMs -> litWeight += weight
-            effectivePositionMs > w.startMs -> {
-                val span = (w.endMs - w.startMs).coerceAtLeast(1L).toFloat()
-                val frac = ((effectivePositionMs - w.startMs).toFloat() / span).coerceIn(0f, 1f)
-                litWeight += weight * frac
-            }
-        }
-    }
-    if (totalWeight <= 0f) return 0f
-    return (litWeight / totalWeight).coerceIn(0f, 1f)
-}
-
 @Composable
 private fun LyricsStageArea(
     trackKey: String,
@@ -1770,7 +1745,7 @@ private fun LyricsStageArea(
                     .alpha(lineAlpha)
                     .padding(vertical = 2.dp),
             ) {
-                if (isActive && line.words.isNotEmpty()) {
+                if (isActive) {
                     KaraokeActiveLineText(
                         line = line,
                         align = align,
@@ -1779,15 +1754,16 @@ private fun LyricsStageArea(
                         fallbackPositionMs = fallbackPositionMs,
                         offsetMs = offsetMs,
                         fontSize = fontSize,
+                        everyFrame = line.words.isNotEmpty() || performanceTier != PerformanceTier.Low,
                     )
                 } else {
                     Text(
                         text = line.text,
                         textAlign = align,
                         color = smoothColor,
-                        fontSize = if (isActive) fontSize.activeSp.sp else fontSize.idleSp.sp,
+                        fontSize = fontSize.idleSp.sp,
                         lineHeight = fontSize.lineHeightSp.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
 
@@ -1814,8 +1790,8 @@ private fun LyricsStageArea(
 }
 
 /**
- * 独立卡拉 OK 逐字渐变活跃行：仅在存在逐字时间戳（line.words 非空）时局部以 30fps 更新当前这一行，
- * 绝不连带重组外层 HomeScreen 或整个歌词 LazyColumn。
+ * 正在唱的这一行：有逐字时间就跟着字走，没有就按这一句的时长匀速扫过。
+ * 进度只触发这一行重绘，绝不连带重组外层 HomeScreen 或整个歌词 LazyColumn。
  */
 @Composable
 private fun KaraokeActiveLineText(
@@ -1826,30 +1802,35 @@ private fun KaraokeActiveLineText(
     fallbackPositionMs: Long,
     offsetMs: Long,
     fontSize: LyricFontSize,
+    everyFrame: Boolean,
 ) {
     val palette = LocalPalette.current
     val tabActive = LocalTabActive.current
     // 进度只在绘制阶段读：每帧刷新扫色，但整行不重组、不重排（以前 33ms 一次重组，高刷屏上会一格一格跳）
     val progress = remember(line) {
-        val initPos = (overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: fallbackPositionMs) + offsetMs
-        mutableFloatStateOf(computeKaraokeProgress(line.words, initPos))
+        val initPos = (overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: fallbackPositionMs)
+        mutableFloatStateOf(LyricsParser.lineProgress(line, initPos, offsetMs))
     }
 
-    LaunchedEffect(line, clockAnchor, overridePositionMs, fallbackPositionMs, offsetMs, tabActive) {
+    LaunchedEffect(line, clockAnchor, overridePositionMs, fallbackPositionMs, offsetMs, tabActive, everyFrame) {
+        fun position() = overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: fallbackPositionMs
         fun sample() {
-            val pos = (overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: fallbackPositionMs) + offsetMs
-            progress.floatValue = computeKaraokeProgress(line.words, pos)
+            progress.floatValue = LyricsParser.lineProgress(line, position(), offsetMs)
         }
         sample()
         if (overridePositionMs != null || clockAnchor == null || !tabActive || !clockAnchor.isPlaying) {
             return@LaunchedEffect
         }
         while (progress.floatValue < 1f) {
+            // 前奏里还没开唱，不用每帧醒来；省电档的匀速扫过和网页一样每秒约 30 次
+            val wait = line.startMs - offsetMs - position()
+            if (wait > 0L) delay(wait) else if (!everyFrame) delay(33L)
             withFrameNanos { sample() }
         }
     }
 
     val glowColor = if (palette.isDark) palette.stoneSoft.copy(alpha = 0.95f) else palette.stone
+    var sweep by remember { mutableStateOf<Pair<TextLayoutResult, List<SweepRow>>?>(null) }
     Text(
         text = line.text,
         textAlign = align,
@@ -1859,33 +1840,19 @@ private fun KaraokeActiveLineText(
             lineHeight = fontSize.lineHeightSp.sp,
             fontWeight = FontWeight.Bold,
         ),
-        // 字形先画成亮色，再用同一条渐变按 SrcIn 着色：效果与渐变画笔写字一致，进度变化只触发重绘
-        modifier = Modifier
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val p = progress.floatValue
-                when {
-                    p >= 0.999f -> Unit
-                    p <= 0.001f -> drawRect(color = palette.ink2, blendMode = BlendMode.SrcIn)
-                    else -> {
-                        val soft = 0.045f
-                        val lead = (p - soft).coerceIn(0f, 1f)
-                        val mid = p.coerceIn(lead, 1f)
-                        val tail = (p + soft).coerceIn(mid, 1f)
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0.00f to palette.inkBright,
-                                lead to palette.inkBright,
-                                mid to glowColor,
-                                tail to palette.ink2,
-                                1.00f to palette.ink2,
-                            ),
-                            blendMode = BlendMode.SrcIn,
-                        )
-                    }
-                }
-            },
+        onTextLayout = { sweep = it to sweepRows(it) },
+        modifier = Modifier.drawWithContent {
+            val (layout, rows) = sweep ?: return@drawWithContent
+            val soft = size.width * 0.045f
+            val total = rows.last().total.coerceAtLeast(1f)
+            // 没开唱时整句是暗的，唱完时整句是亮的，过渡色不留在两头
+            val p = when (val at = progress.floatValue) {
+                in 0f..0.001f -> -soft / total
+                in 0.999f..1f -> 1f + soft / total
+                else -> at
+            }
+            drawSweep(layout, rows, p, palette.inkBright, glowColor, palette.ink2, behind = soft, ahead = soft)
+        },
     )
 }
 

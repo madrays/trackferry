@@ -109,12 +109,45 @@ object LyricsParser {
     }
 
     /**
-     * 计算逐字歌词在当前行的进度（0f..1f）。
+     * 这一行唱到了哪里（0f..1f，按显示宽度算）：有逐字时间就跟着字走，停顿时停住；没有就整句匀速。
+     * 与网页 `progressOf` 一致，共用用例在 `native-core/testdata/lyrics_progress.tsv`。
      */
     fun lineProgress(line: LyricLine, positionMs: Long, offsetMs: Long): Float {
         val adjusted = positionMs + offsetMs
-        val span = (line.endMs - line.startMs).coerceAtLeast(1L)
-        return ((adjusted - line.startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        if (line.words.isEmpty()) {
+            val span = (line.endMs - line.startMs).coerceAtLeast(1L)
+            return ((adjusted - line.startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        }
+        var total = 0.0
+        var sung = 0.0
+        line.words.forEachIndexed { index, word ->
+            val width = textWidth(word.text)
+            total += width
+            val next = line.words.getOrNull(index + 1)
+            when {
+                adjusted < word.startMs -> Unit
+                adjusted >= word.endMs || next != null && adjusted >= next.startMs -> sung += width
+                word.text.isNotBlank() -> sung += width * (adjusted - word.startMs) / (word.endMs - word.startMs)
+            }
+        }
+        return if (total > 0.0) (sung / total).toFloat().coerceIn(0f, 1f) else 0f
+    }
+
+    /** 文字的大致显示宽度：全角和表情算 1，拉丁字母算 0.55，空格算 0.3，与网页、电视相同。 */
+    private fun textWidth(text: String): Double {
+        var width = 0.0
+        var index = 0
+        while (index < text.length) {
+            val code = text.codePointAt(index)
+            width += when (code) {
+                0x20, 0x09, 0xA0 -> 0.3
+                in 0x1100..0x115F, in 0x2E80..0xA4CF, in 0xAC00..0xD7A3, in 0xF900..0xFAFF, in 0xFE10..0xFE6F,
+                in 0xFF01..0xFF60, in 0xFFE0..0xFFE6, in 0x1F000..0x3FFFF -> 1.0
+                else -> 0.55
+            }
+            index += Character.charCount(code)
+        }
+        return width
     }
 
     private data class ParsedRaw(

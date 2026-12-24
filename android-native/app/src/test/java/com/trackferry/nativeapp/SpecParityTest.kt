@@ -199,6 +199,34 @@ class SpecParityTest {
         rule.runOnIdle { assertTrue(opened && dismissed) }
     }
 
+    /** 没有逐字时间的歌也按这一句的时长匀速扫过，不是一到就整句亮起。 */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun lineWithoutWordTimesSweepsOnTheHomePage() {
+        val lines = listOf(LyricLine(1000L, 5000L, "没有逐字时间的一句"), LyricLine(9000L, 13000L, "下一句"))
+        val at = androidx.compose.runtime.mutableLongStateOf(1000L)
+        val track = SandboxRepository().library.value.tracks.first()
+        lateinit var view: android.view.View
+        rule.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(track), pendingSeekTargetMs = at.longValue), lines)
+        }
+        fun bright(ms: Long): Int {
+            rule.runOnIdle { at.longValue = ms }
+            rule.mainClock.advanceTimeBy(900)
+            val row = rule.onNodeWithTag("home.lyrics.active", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            return rule.runOnIdle {
+                val image = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                view.draw(android.graphics.Canvas(image))
+                (row.top.toInt() until row.bottom.toInt()).sumOf { y ->
+                    (row.left.toInt() until row.right.toInt()).count { x -> android.graphics.Color.luminance(image.getPixel(x, y)) > .9f }
+                }
+            }
+        }
+        val (start, middle, end) = listOf(1000L, 3000L, 6000L).map(::bright)
+        assertTrue("刚开唱 $start，唱到一半 $middle，唱完 $end", start < end / 8 && middle in end / 4..end * 3 / 4)
+    }
+
     @Test
     fun activeLyricCentersAndControlsClearNavigation() {
         val lines = List(15) { index -> LyricLine(index * 3000L, (index + 1) * 3000L, "示例歌词 $index", "译文") }

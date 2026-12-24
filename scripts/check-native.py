@@ -154,6 +154,7 @@ def check_reports(path):
     check_report(path, "com.trackferry.nativeapp.core.NativePolicyContractTest", {
         "nativePlaybackAndLyricsMatchSharedBehavior", "sharedVectorsCrossTheActualJniBridge",
         "pcmThroughMedia3AndJniTracksPeaksAndReturnsToExactBypass", "productionAdaptersUseCoreResults",
+        "lyricProgressMatchesSharedCases",
     })
 
 

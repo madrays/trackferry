@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -890,24 +891,20 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
                     if (Build.VERSION.SDK_INT >= 31 && blur > .3f) renderEffect = BlurEffect(blur, blur, TileMode.Decal)
                 }) {
                 if (coming) RestDots(rest!!, position, offset, size)
+                var sweep by remember { mutableStateOf<Pair<TextLayoutResult, List<SweepRow>>?>(null) }
                 Text(line.text, Modifier.graphicsLayer {
                     this.alpha = alpha; scaleX = scale; scaleY = scale
                     transformOrigin = TransformOrigin(0f, .5f)
-                    if (lit) compositingStrategy = CompositingStrategy.Offscreen
                 }.then(if (!lit) Modifier else Modifier.drawWithContent {
-                    drawContent()
+                    val (layout, rows) = sweep ?: return@drawWithContent
                     // The words light up as they are sung: warm behind the front, cool ahead of it,
                     // with a soft edge that moves with the music. Only this line, only a redraw.
-                    val p = progressOf(lines, i, position.longValue + offset)
-                    val front = this.size.width * p
                     val soft = this.size.width * .08f + 24f
-                    drawRect(Brush.horizontalGradient(
-                        0f to sung, ((front - soft * 2.5f) / this.size.width).coerceIn(0f, 1f) to sung,
-                        (front / this.size.width).coerceIn(0f, 1f) to Color(0xFFFFFBF6),
-                        ((front + soft) / this.size.width).coerceIn(0f, 1f) to Color(0xFFEAF1F3).copy(alpha = .55f), 1f to Color(0xFFEAF1F3).copy(alpha = .55f)),
-                        blendMode = BlendMode.SrcIn)
+                    drawSweep(layout, rows, progressOf(lines, i, position.longValue + offset),
+                        sung, Color(0xFFFFFBF6), Color(0xFFEAF1F3).copy(alpha = .55f), behind = soft * 2.5f, ahead = soft)
                 }), color = Ink, fontSize = size, lineHeight = size * 1.24f,
-                    fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Medium)
+                    fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Medium,
+                    onTextLayout = { sweep = it to sweepRows(it) })
                 }
             }
         }

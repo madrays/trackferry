@@ -102,6 +102,19 @@ class NativePolicyContractTest {
     }
 
     @Test
+    fun lyricProgressMatchesSharedCases() {
+        assumeTrue(System.getProperty("trackferry.test.nativeLibrary") != null)
+        File(fixtures, "lyrics_progress.tsv").forEachLine { row ->
+            val (name, raw, index, probes) = row.split('\t')
+            val line = LyricsParser.parse(raw.replace("\\n", "\n"))[index.toInt()]
+            for (probe in probes.split('|')) {
+                val (at, want) = probe.split('=')
+                assertEquals("$name@$at", want.toFloat(), LyricsParser.lineProgress(line, at.toLong(), 0L), 0.001f)
+            }
+        }
+    }
+
+    @Test
     fun nativePlaybackAndLyricsMatchSharedBehavior() {
         assumeTrue(System.getProperty("trackferry.test.nativeLibrary") != null)
         check(TfCoreBridge.hasCompatiblePolicyContract)
