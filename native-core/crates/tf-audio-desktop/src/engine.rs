@@ -858,8 +858,10 @@ fn run_audio_worker(
                     current_source = Some(upcoming);
                 } else {
                     // 总长可能是估的，也可能未知。放完就以实际位置为准：界面拿位置和总长比，
-                    // 差几秒就一直等不到“播完”，也就不切下一首。
-                    let position = shared.position_ms.load(Ordering::Relaxed);
+                    // 差几秒就一直等不到“播完”，也就不切下一首。位置也要走到底，不再扣输出延迟：
+                    // 比延迟还短的片段否则会停在 0，和没放过一样。
+                    let position = src.position_ms();
+                    shared.position_ms.store(position, Ordering::Relaxed);
                     shared.duration_ms.store(position, Ordering::Relaxed);
                     is_playing = false;
                     shared.is_playing.store(false, Ordering::Relaxed);
@@ -958,8 +960,14 @@ mod tests {
 
     #[test]
     fn duration_becomes_the_real_one_when_the_song_ends_early() {
-        // 文件头声明 4 秒，实际只有 1 秒
-        let (rate, real, declared) = (8_000u32, 8_000u32 * 2, 8_000u32 * 2 * 4);
+        // 文件头声明 4 秒，实际只有 1 秒、510 毫秒或 10 毫秒（比输出延迟还短）
+        for real_ms in [1_000, 510, 10] {
+            ends_at_the_real_duration(real_ms);
+        }
+    }
+
+    fn ends_at_the_real_duration(real_ms: u32) {
+        let (rate, real, declared) = (8_000u32, 8 * 2 * real_ms, 8_000u32 * 2 * 4);
         let mut wav = Vec::new();
         wav.extend(b"RIFF");
         wav.extend((36 + declared).to_le_bytes());
@@ -992,6 +1000,6 @@ mod tests {
         let (position, duration, playing) = engine.read_clock();
         assert!(!playing);
         assert_eq!(duration, position);
-        assert!((800..=1_000).contains(&position), "{position}");
+        assert_eq!(position, u64::from(real_ms));
     }
 }

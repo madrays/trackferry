@@ -1,6 +1,7 @@
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Native;
 using TrackFerry.CoreBridge.State;
 using Xunit;
 
@@ -398,6 +399,26 @@ public sealed class PlaybackStoreTests
         Assert.True(ok);
         await native.PauseAsync();
         Assert.Equal((byte)0, native.ReadClockSnapshot().IsPlaying);
+    }
+
+    // 引擎放完时把总长改成实际位置，再短的片段也要切一次歌，且只切一次。
+    [Theory]
+    [InlineData(200, 200, 1)]
+    [InlineData(1, 1, 1)]
+    [InlineData(0.49, 0.49, 1)]
+    [InlineData(0.01, 0.01, 1)]
+    [InlineData(199.5, 200, 1)]
+    [InlineData(150, 200, 0)] // 中途出错停下
+    [InlineData(0, 200, 0)]
+    [InlineData(0, 0.4, 0)] // 还没放出声
+    [InlineData(0, 0, 0)] // 没放出来
+    public void NativeAudioEngine_TrackEndIsReportedOnce(double position, double duration, int times)
+    {
+        using var engine = new NativeAudioEngine(new SynthFallbackAudioEngine());
+        var stopped = new TfAudioClockSnapshot { PositionSeconds = position, DurationSeconds = duration };
+        Assert.False(engine.ReachedEnd(stopped)); // 没在放，不算放完
+        Assert.False(engine.ReachedEnd(new TfAudioClockSnapshot { IsPlaying = 1, DurationSeconds = duration }));
+        Assert.Equal(times, Enumerable.Range(0, 100).Count(_ => engine.ReachedEnd(stopped)));
     }
 
     [Fact]

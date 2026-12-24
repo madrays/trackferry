@@ -179,7 +179,7 @@ func (n *Navidrome) Open(ctx context.Context, guid, rng string) (*http.Response,
 	if err = n.done(err); err != nil {
 		return nil, err
 	}
-	return audio(resp)
+	return audio(resp, rng)
 }
 
 func (n *Navidrome) MP3(ctx context.Context, guid string, kbps, _ int, w io.Writer) (time.Duration, error) {
@@ -191,7 +191,7 @@ func (n *Navidrome) MP3(ctx context.Context, guid string, kbps, _ int, w io.Writ
 	if err = n.done(err); err != nil {
 		return 0, err
 	}
-	if resp, err = audio(resp); err != nil {
+	if resp, err = audio(resp, ""); err != nil {
 		return 0, err
 	}
 	defer resp.Body.Close()

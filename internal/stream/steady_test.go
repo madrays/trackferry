@@ -16,10 +16,9 @@ import (
 
 func quick(t *testing.T) {
 	t.Helper()
-	a, b, c := stallAfter, reopenWait, againAfter
-	againAfter = 100 * time.Millisecond
+	a, b := stallAfter, reopenWait
 	stallAfter, reopenWait = 150*time.Millisecond, []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { stallAfter, reopenWait, againAfter = a, b, c })
+	t.Cleanup(func() { stallAfter, reopenWait = a, b })
 }
 
 // breaking serves data but breaks off (or goes quiet) after every chunk bytes.

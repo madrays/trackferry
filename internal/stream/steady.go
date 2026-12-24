@@ -28,7 +28,8 @@ type steady struct {
 	fails  int
 	since  int64 // read since the last reopening
 	note   func(off int64)
-	spent  bool // the source answered the last reopening, but had nothing from there on to give
+	broke  error // what the last reading ended with
+	spent  bool  // the source answered the last reopening, but had nothing from there on to give
 }
 
 func (s *steady) Read(p []byte) (int, error) {
@@ -64,6 +65,7 @@ func (s *steady) read(p []byte) (int, error) {
 
 func (s *steady) reopen(cause error) error {
 	s.Close()
+	s.broke = cause
 	for {
 		if s.ctx.Err() != nil {
 			return s.ctx.Err()
@@ -109,7 +111,7 @@ func (s *steady) at(from int64) (io.ReadCloser, context.CancelFunc, error) {
 		ok = err == nil && a == from && (s.total <= 0 || total == s.total)
 	}
 	if !ok {
-		s.spent = noMore(resp) || resp.StatusCode == http.StatusOK && resp.ContentLength == s.total
+		s.spent = noMore(resp) || closed(s.broke) && resp.StatusCode == http.StatusOK && resp.ContentLength == s.total
 		resp.Body.Close()
 		cancel()
 		return nil, nil, ErrNoSeek

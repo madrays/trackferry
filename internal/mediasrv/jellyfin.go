@@ -490,7 +490,7 @@ func (j *Jellyfin) stream(ctx context.Context, path string, q url.Values, rng st
 	if err != nil {
 		return nil, err
 	}
-	return audio(resp)
+	return audio(resp, rng)
 }
 
 // Open fetches the file as it is kept.

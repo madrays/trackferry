@@ -16,12 +16,12 @@ import (
 //   - 断开后当场续传，来源有应答，但给不出后面的数据；
 //   - 播放器再从同一字节来要，来源仍然没有更多数据。
 //
+// “没有更多数据”要由来源说出来：答 416 或空内容。不理会 Range 的来源只会从头重发，说不出来，
+// 就看它是不是两次都在同一字节正常关闭连接：偶然的断线不会两次停在同一处，而来源自己就发到
+// 这里为止，再试也不会更多。超时、连接重置和 5xx 都是传输出错，停在哪里都不算。
+//
 // 512 KiB 在 320k 下约 13 秒，够盖住估算误差。再往前断的，一律按断线处理。
 const tailBytes = 512 << 10
-
-// againAfter 是第二次停在同一字节后再等多久。第一次已等满 stallAfter，前面的数据这次又都顺利
-// 到了，不必再等那么久；手机端 15 秒收不到应答就会放弃。测试会缩短它。
-var againAfter = 5 * time.Second
 
 // tails 记住各首歌上一次在结尾附近断开的位置，等播放器从那里再要一次时核对。
 type tails struct {
@@ -37,19 +37,24 @@ func (t *tails) remember(key string, off, total int64) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.at == nil || len(t.at) >= 64 { // 只为紧接着的重试而记，丢了也只是多试一次
+	if t.at == nil || len(t.at) >= 64 { // 丢了也只是多试一次
 		t.at = map[string]tail{}
 	}
 	t.at[key] = tail{off, total}
 }
 
-// asked 返回记下的断点，前提是播放器正从那个字节继续要。
-func (t *tails) asked(key, rng string) (tail, bool) {
+// take 取走记下的断点，并报告播放器是否正从那个字节继续要。断点只管紧接着的这一次：
+// 播放器去要了别处，或已经问出结果，之后的拖动和重放就与它无关。
+func (t *tails) take(key, rng string) (tail, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	x, ok := t.at[key]
+	delete(t.at, key)
 	return x, ok && rng == fmt.Sprintf("bytes=%d-", x.off)
 }
+
+// closed 报告读取是否因来源正常关闭连接而结束，尽管声明的长度还没发完。
+func closed(err error) bool { return err == io.ErrUnexpectedEOF }
 
 // noMore 报告来源是否答了“后面没有数据”，又没说明实际总长。说明了总长的照原样转给播放器。
 func noMore(resp *http.Response) bool {
@@ -58,7 +63,7 @@ func noMore(resp *http.Response) bool {
 }
 
 // more 报告来源在 last.off 之后还有没有数据。不理会 Range、从头重发的来源，在这里读过前面的部分，
-// 再把 resp 改成从断点开始的 206：浏览器不接受用整首来答一段。
+// 再把 resp 改成从断点开始的 206：浏览器不接受用整首来答一段。传输出错时改成 502，断点留给下一次。
 func more(resp *http.Response, cancel context.CancelFunc, last tail) bool {
 	if noMore(resp) {
 		return false
@@ -68,21 +73,23 @@ func more(resp *http.Response, cancel context.CancelFunc, last tail) bool {
 	}
 	t := time.AfterFunc(stallAfter, cancel)
 	defer t.Stop()
+	failed := func() bool {
+		resp.StatusCode = http.StatusBadGateway
+		resp.Header = http.Header{}
+		return true
+	}
 	buf := make([]byte, 32<<10)
 	for left := last.off; left > 0; {
 		n, err := resp.Body.Read(buf[:min(int64(len(buf)), left)])
 		left -= int64(n)
 		if err != nil && left > 0 { // 断在了更前面：说明不了什么，照原来的断线处理
-			resp.StatusCode = http.StatusBadGateway
-			resp.Header = http.Header{}
-			return true
+			return failed()
 		}
 		t.Reset(stallAfter)
 	}
-	t.Reset(againAfter)
-	n, _ := io.ReadAtLeast(resp.Body, buf, 1)
+	n, err := io.ReadAtLeast(resp.Body, buf, 1)
 	if n == 0 {
-		return false
+		return !closed(err) && failed()
 	}
 	resp.StatusCode = http.StatusPartialContent
 	resp.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", last.off, last.total-1, last.total))

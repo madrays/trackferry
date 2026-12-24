@@ -70,6 +70,10 @@ func strmOpener(target string) Opener {
 		if err != nil {
 			return nil, err
 		}
+		// 要后半段时的 416 是“后面没有了”，不是出错：照原样交出去，播放器才知道已经放完。
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && !fromStart(rng) {
+			return resp, nil
+		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 			resp.Body.Close()
 			return nil, fmt.Errorf("直链返回状态码 %d", resp.StatusCode)

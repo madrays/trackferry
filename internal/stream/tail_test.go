@@ -5,9 +5,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 // 播放器收到的数据比声明的短时，会从断点再要一次。416 给出的总长正好等于请求的起点，
@@ -31,6 +35,27 @@ func TestSongEndsWhereItsSourceHasNoMore(t *testing.T) {
 			w.Header().Set("Content-Length", fmt.Sprint(size))
 			w.Write(data[:n])
 		}
+	}
+	// hung 从头再发一遍，发到同一处就不动了；reset 则是连接被重置。
+	hung := func(w http.ResponseWriter, from int) {
+		again(from)(w, from)
+		w.(http.Flusher).Flush()
+		time.Sleep(3 * stallAfter)
+	}
+	reset := func(w http.ResponseWriter, from int) {
+		again(from)(w, from)
+		w.(http.Flusher).Flush()
+		time.Sleep(stallAfter / 3) // 让前面的数据先读走
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.(*net.TCPConn).SetLinger(0)
+		conn.Close()
+	}
+	refused := func(code int) func(http.ResponseWriter, int) {
+		return func(w http.ResponseWriter, _ int) { w.WriteHeader(code) }
 	}
 	rest := func(w http.ResponseWriter, from int) {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, size-1, size))
@@ -62,7 +87,6 @@ func TestSongEndsWhereItsSourceHasNoMore(t *testing.T) {
 		{"416 with the real size", near, false, total(size - near), ended},
 		{"empty answer", near, false, empty, ended},
 		{"range ignored", near, false, again(size - near), ended},
-		{"range ignored after a stall", near, true, again(size - near), ended},
 
 		{"middle, 416", size / 2, false, bare, cut},
 		{"middle, range ignored", size / 2, false, again(size / 2), cut},
@@ -70,6 +94,11 @@ func TestSongEndsWhereItsSourceHasNoMore(t *testing.T) {
 		{"416 with another size", near, false, total(size), cut},
 		{"second time broke earlier", near, false, again(size - 2*near), cut},
 		{"source gone", near, false, gone, cut},
+		{"range ignored after a stall", near, true, again(size - near), cut}, // 只有一次是来源自己结束的
+		{"range ignored, then a stall", near, false, hung, cut},
+		{"range ignored, then a reset", near, false, reset, cut},
+		{"token expired", near, false, refused(http.StatusUnauthorized), cut},
+		{"source down", near, false, refused(http.StatusServiceUnavailable), cut},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stop := size - tc.short
@@ -193,5 +222,101 @@ func TestReplayGivesWhatWasMissing(t *testing.T) {
 		if rng != "" && (err != nil || resp.StatusCode != http.StatusPartialContent || !bytes.Equal(got, data[stop:])) {
 			t.Fatalf("%d, %d bytes, %v", resp.StatusCode, len(got), err)
 		}
+	}
+}
+
+// 断点只管紧接着的那次重试。answers 是来源对各次请求的回答：发到多少字节为止；0 是不带总长的
+// 416，-1 是 503。不理会 Range，每次都从头发，代理当场的续传也算一次。
+func TestTailCountsOnlyForTheRetry(t *testing.T) {
+	quick(t)
+	const size, stop = 100 << 10, 98 << 10
+	type ask struct {
+		rng  string
+		code int
+	}
+	at := fmt.Sprintf("bytes=%d-", stop)
+	for _, tc := range []struct {
+		name    string
+		answers []int
+		asks    []ask
+	}{
+		{"asked again at once", []int{stop, stop, 0}, []ask{{"", 200}, {at, 416}}},
+		{"played through in between", []int{stop, stop, size, 0}, []ask{{"", 200}, {"", 200}, {at, 0}}},
+		{"dragged elsewhere in between", []int{stop, stop, 0, 0}, []ask{{"", 200}, {"bytes=9-", 0}, {at, 0}}},
+		{"dragged there after the end", []int{stop, stop, stop, 0}, []ask{{"", 200}, {at, 416}, {at, 0}}},
+		{"played again, short again", []int{stop, stop, stop, stop, stop, stop}, []ask{{"", 200}, {at, 416}, {"", 200}, {at, 416}}},
+		{"source down for one retry", []int{stop, stop, -1, stop}, []ask{{"", 200}, {at, 503}, {at, 416}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := 0
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if n >= len(tc.answers) {
+					t.Error("asked too often")
+					return
+				}
+				to := tc.answers[n]
+				n++
+				switch to {
+				case 0:
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				case -1:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					w.Header().Set("Content-Length", fmt.Sprint(size))
+					w.Write(make([]byte, to))
+				}
+			}))
+			defer up.Close()
+			s := New("", t.TempDir())
+			for i, a := range tc.asks {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest("GET", "/", nil)
+				r.Header.Set("Range", a.rng)
+				s.ProxyHere(w, r, func(ctx context.Context, rng string) (*http.Response, error) {
+					req, _ := http.NewRequestWithContext(ctx, "GET", up.URL, nil)
+					req.Header.Set("Range", rng)
+					return up.Client().Do(req)
+				}, "k", "x")
+				over := w.Header().Get("Content-Range") == fmt.Sprintf("bytes */%d", stop)
+				if over != (a.code == 416) || a.code != 0 && w.Code != a.code {
+					t.Fatalf("ask %d: %d %q", i, w.Code, w.Header().Get("Content-Range"))
+				}
+			}
+		})
+	}
+}
+
+// .strm 直链说“后面没有了”时，播放器要能知道；其他拒绝仍是出错。
+func TestSTRMTellsThePlayerWhereTheSongEnds(t *testing.T) {
+	quick(t)
+	code := http.StatusRequestedRangeNotSatisfiable
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Range", "bytes */980")
+		w.WriteHeader(code)
+	}))
+	defer up.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.mp3.strm"), []byte(up.URL+"/a.mp3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := New("", dir)
+	ask := func(rng string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Range", rng)
+		if err := s.SongHere(w, r, "a.mp3.strm", "x", false); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	if w := ask("bytes=980-"); w.Code != code || w.Header().Get("Content-Range") != "bytes */980" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Content-Range"))
+	}
+	if w := ask(""); w.Code != http.StatusBadGateway {
+		t.Fatal("416 to a whole song is a failure:", w.Code)
+	}
+	code = http.StatusForbidden
+	if w := ask("bytes=980-"); w.Code != http.StatusBadGateway {
+		t.Fatal("an expired link must stay a failure:", w.Code)
 	}
 }

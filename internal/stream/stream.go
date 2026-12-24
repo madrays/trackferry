@@ -935,12 +935,17 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Content-Type", ct)
 	}
 	if it.tail != "" {
-		if last, again := s.tails.asked(it.tail, r.Header.Get("Range")); again && !more(resp, cancel, last) {
-			if r.Context().Err() == nil {
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", last.off))
-				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		if last, again := s.tails.take(it.tail, r.Header.Get("Range")); again {
+			if !more(resp, cancel, last) {
+				if r.Context().Err() == nil {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", last.off))
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				}
+				return
 			}
-			return
+			if resp.StatusCode >= http.StatusInternalServerError {
+				s.tails.remember(it.tail, last.off, last.total)
+			}
 		}
 	}
 	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
