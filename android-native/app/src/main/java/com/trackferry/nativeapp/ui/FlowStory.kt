@@ -49,6 +49,8 @@ internal data class FlowRecord(
     val kind: String = "command", // command | push | try | test
     val listName: String = "",
     val by: String = "",
+    /** 音箱自己接着放的，没有人点。 */
+    val auto: Boolean = false,
     val seenMs: Long = 0L,
     val startMs: Long = seenMs,
     val heardMs: Int,
@@ -80,6 +82,31 @@ internal data class FlowRecord(
     val landedMs: Int get() = heardMs + lookupMs + takeoverMs
     /** 还没出声的实时记录，画面跟着时钟走。 */
     val pending: Boolean get() = open && !landed && !failed && outcome != "cancelled" && !isNative
+}
+
+/** 流转列表里的一格。chain 是收起来的一段连播的名字，inChain 是展开后的每一首。 */
+internal data class FlowRow(val key: String, val record: FlowRecord, val chain: String? = null, val open: Boolean = false, val inChain: Boolean = false, val songs: List<FlowRecord> = listOf(record))
+
+/** 同一台音箱接连自动放的歌收成一格，中间有口令或手动点歌就断开，最多 24 格，展开的不算（对应网页 chain.ts）。records 从新到旧，opened 是展开的那段里的一首。 */
+internal fun flowRows(records: List<FlowRecord>, opened: String? = null): List<FlowRow> {
+    class Group(var key: String, val songs: MutableList<FlowRecord>)
+    val groups = mutableListOf<Group>()
+    val chains = mutableMapOf<String, Group>()
+    for (r in records) {
+        if (r.auto) {
+            chains.getOrPut(r.deviceId) { Group("+${r.deviceId}", mutableListOf()).also(groups::add) }.songs += r
+        } else {
+            if (!r.isTry) chains.remove(r.deviceId)?.key = "+${r.id}"
+            groups += Group(r.id, mutableListOf(r))
+        }
+    }
+    return groups.take(24).flatMap { g ->
+        val newest = g.songs.first()
+        if (!newest.auto) return@flatMap listOf(FlowRow(g.key, newest))
+        val open = g.songs.any { it.id == opened }
+        val name = "连播" + g.songs.firstOrNull { it.listName.isNotBlank() }?.listName.orEmpty()
+        listOf(FlowRow(g.key, newest, name, open, songs = g.songs)) + if (open) g.songs.map { FlowRow(it.id, it, inChain = true) } else emptyList()
+    }
 }
 
 /** 每段线亮了多少，0 到 1。 */
@@ -211,7 +238,7 @@ internal fun flowLaneOfSong(song: JSONObject): String = when {
 private fun flowRecord(
     id: String, kind: String, said: String, deviceId: String, device: String, startMs: Long, seenMs: Long,
     route: JSONObject?, run: JSONObject?, probes: List<FlowLayerProbe>, cover: (String) -> String?,
-    clock: (Long) -> String, answer: String = "", fallbackBasis: String = "", by: String = "",
+    clock: (Long) -> String, answer: String = "", fallbackBasis: String = "", by: String = "", auto: Boolean = false,
     open: Boolean = false, player: JSONObject? = null, nowMs: Long = 0L,
 ): FlowRecord {
     val song = run?.optJSONObject("song")
@@ -251,6 +278,7 @@ private fun flowRecord(
         kind = kind,
         listName = list,
         by = by,
+        auto = auto,
         seenMs = seenMs,
         startMs = startMs,
         heardMs = heard,
@@ -294,7 +322,7 @@ internal fun flowOfPush(run: JSONObject, cover: (String) -> String?, clock: (Lon
     val started = run.optLong("started_ms", 0L)
     return flowRecord(
         "r${run.optLong("id")}", "push", run.optJSONObject("song")?.text("title").orEmpty().ifBlank { run.text("source") },
-        run.text("device_id"), run.text("device_name"), started, started, null, run, emptyList(), cover, clock,
+        run.text("device_id"), run.text("device_name"), started, started, null, run, emptyList(), cover, clock, auto = run.optJSONObject("song")?.optBoolean("auto") == true,
         open = run.text("outcome") == "running" && run.optLong("finished_ms", 0L) == 0L, nowMs = started,
     )
 }
@@ -336,7 +364,7 @@ internal fun flowOfLive(f: JSONObject, nowMs: Long, cover: (String) -> String?, 
             else -> "f${f.optLong("id")}"
         },
         kind, f.text("said"), f.text("device_id"), f.text("device"), if (up in 1 until seen) up else seen, seen,
-        route, run, flowProbes(layers), cover, clock, by = f.text("by"), open = !f.optBoolean("done", false),
+        route, run, flowProbes(layers), cover, clock, by = f.text("by"), auto = f.optBoolean("auto", false), open = !f.optBoolean("done", false),
         player = f.optJSONObject("player"), nowMs = nowMs,
     )
 }

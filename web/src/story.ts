@@ -8,6 +8,10 @@ export interface Story {
   key: string; kind: 'command' | 'test' | 'try' | 'push'; said: string; device: string; deviceId?: string; commandId?: number;
   /** The browser that put it on. */
   by?: string;
+  /** 音箱自己接着放的，没有人点。 */
+  auto?: boolean;
+  /** 实时编号，见 isStory。 */
+  flow?: string;
   /** Times are epoch ms on the server's clock. */
   start: number; seen: number; visits: Visit[]; decided: number | null; route: Route | null;
   run: TakeoverRun | null; landed: number | null; failed: boolean; end: number; open: boolean;
@@ -64,7 +68,7 @@ function make(s: Omit<Story, 'landed' | 'failed' | 'end' | 'visits' | 'decided'>
 
 export function fromFlow(f: Flow): Story {
   return make({
-    key: f.command_id ? `c${f.command_id}` : f.kind === 'push' && f.run ? `r${f.run.id}` : `f${f.id}`, kind: f.kind, said: f.said, by: f.by, device: f.device ?? '', deviceId: f.device_id, commandId: f.command_id,
+    key: f.command_id ? `c${f.command_id}` : f.kind === 'push' && f.run ? `r${f.run.id}` : `f${f.id}`, kind: f.kind, said: f.said, by: f.by, auto: f.auto, flow: `f${f.id}`, device: f.device ?? '', deviceId: f.device_id, commandId: f.command_id,
     start: f.upstream_ms && f.upstream_ms < f.seen_ms ? f.upstream_ms : f.seen_ms, seen: f.seen_ms, layers: f.layers,
     route: f.route ?? pushed(f.run), decidedAt: f.route ? f.seen_ms + f.route.ms : f.seen_ms, run: f.run ?? null, open: !f.done, audio: f.audio, player: f.player, note: f.note,
   });
@@ -80,7 +84,7 @@ export function fromCommand(c: Command, run?: TakeoverRun): Story {
 }
 
 export function fromPush(r: TakeoverRun): Story {
-  return make({ key: `r${r.id}`, kind: 'push', said: r.song?.title ?? r.source, device: r.device_name, deviceId: r.device_id, start: r.started_ms, seen: r.started_ms, layers: {}, route: pushed(r), decidedAt: r.started_ms, run: r, open: false });
+  return make({ key: `r${r.id}`, kind: 'push', said: r.song?.title ?? r.source, auto: r.song?.auto, device: r.device_name, deviceId: r.device_id, start: r.started_ms, seen: r.started_ms, layers: {}, route: pushed(r), decidedAt: r.started_ms, run: r, open: false });
 }
 
 /** In one phrase, what is going on at t. */

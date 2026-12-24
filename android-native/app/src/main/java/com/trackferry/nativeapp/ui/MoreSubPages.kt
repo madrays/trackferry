@@ -2384,6 +2384,9 @@ fun FlowSubPage(onBack: () -> Unit) {
     var selectedEarId by remember { mutableStateOf("") } // "" = 全部
     // 空的表示跟着最新的走
     var selectedRecordId by remember { mutableStateOf<String?>(null) }
+    // 正在看点开的那条时来了新的，只提示
+    var hasNewer by remember { mutableStateOf(false) }
+    var openedChain by remember { mutableStateOf<String?>(null) }
     val liveRecords = remember { mutableStateMapOf<String, FlowRecord>() }
     var clockSkewMs by remember { mutableStateOf(0L) }
     val serverNow = { System.currentTimeMillis() + clockSkewMs }
@@ -2391,19 +2394,22 @@ fun FlowSubPage(onBack: () -> Unit) {
     var tryBusy by remember { mutableStateOf(false) }
     var tryError by remember { mutableStateOf<String?>(null) }
 
+    fun formatClock(ms: Long, fallback: String = ""): String {
+        if (ms > 0L) {
+            val zdt = runCatching {
+                java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+            }.getOrNull()
+            if (zdt != null) return "%02d:%02d".format(zdt.hour, zdt.minute)
+        }
+        return fallback.let { if (it.length >= 16) it.substring(11, 16) else it }.ifBlank { "--:--" }
+    }
+    val cover = { id: String ->
+        val baseUrl = app?.activeBaseUrl().orEmpty()
+        if (app == null || baseUrl.isBlank()) null else app.apiService.coverUrl(baseUrl, id).ifBlank { null }
+    }
+
     LaunchedEffect(app, flowIsLive) {
         if (!flowIsLive || app == null) return@LaunchedEffect
-        val baseUrl = app.activeBaseUrl()
-        fun formatClock(ms: Long, fallback: String = ""): String {
-            if (ms > 0L) {
-                val zdt = runCatching {
-                    java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
-                }.getOrNull()
-                if (zdt != null) return "%02d:%02d".format(zdt.hour, zdt.minute)
-            }
-            return fallback.let { if (it.length >= 16) it.substring(11, 16) else it }.ifBlank { "--:--" }
-        }
-        val cover = { id: String -> if (baseUrl.isBlank()) null else app.apiService.coverUrl(baseUrl, id).ifBlank { null } }
 
         // 1) 先学习启用的在线音源与 Subsonic 名称/角标（对齐 FlowPage.tsx:109-114）
         AdminApiHelper.requestJson(app, "GET", "/api/sources").onSuccess { srcRoot ->
@@ -2431,9 +2437,10 @@ fun FlowSubPage(onBack: () -> Unit) {
                     arr.optJSONObject(i)?.let { flowOfCommand(it, byCommand[it.optLong("id", -1L)], cover, ::formatClock) }
                 }
                 val sent = runs.filter { it.optString("kind") == "push" }.map { flowOfPush(it, cover, ::formatClock) }
-                val tried = records.filter { it.isTry }
+                // 试过的和点开的那条留着，不被重新读取换掉
+                val kept = (records + liveRecords.values).filter { it.isTry || it.id == selectedRecordId }
                 records.clear()
-                records.addAll(tried + said + sent)
+                records.addAll((said + sent + kept).distinctBy { it.id })
             }
         }
         loadHistory()
@@ -2444,12 +2451,16 @@ fun FlowSubPage(onBack: () -> Unit) {
             if (f.optString("kind") == "try") return // 试一句由下面的输入框自己记
             val r = flowOfLive(f, serverNow(), cover, ::formatClock)
             // 点播刚开始时还没有接管编号，有了之后换成同一条
-            if (r.id != "f${f.optLong("id")}") liveRecords.remove("f${f.optLong("id")}")
+            if (r.id != "f${f.optLong("id")}") {
+                liveRecords.remove("f${f.optLong("id")}")
+                if (selectedRecordId == "f${f.optLong("id")}") selectedRecordId = r.id
+                if (openedChain == "f${f.optLong("id")}") openedChain = r.id
+            }
             liveRecords[r.id] = r
             val id = f.optLong("id")
             if (id > newest) {
                 newest = id
-                if (!first) selectedRecordId = null
+                if (!first && selectedRecordId != null) hasNewer = true
             }
         }
         AdminApiHelper.streamSse(app, "/api/live") { event, data ->
@@ -2475,9 +2486,9 @@ fun FlowSubPage(onBack: () -> Unit) {
             (liveRecords.values + records.filter { it.id !in liveRecords })
                 .filter { selectedEarId.isEmpty() || it.isTry || it.deviceId == selectedEarId }
                 .sortedByDescending { it.seenMs }
-                .take(24)
         }
     }
+    val rows by remember { derivedStateOf { flowRows(filteredRecords, openedChain) } }
     val activeRecord = filteredRecords.firstOrNull { it.id == selectedRecordId }
         ?: filteredRecords.firstOrNull { selectedEarId.isNotEmpty() && it.open && it.phase.isNotEmpty() }
         ?: filteredRecords.firstOrNull()
@@ -2519,6 +2530,29 @@ fun FlowSubPage(onBack: () -> Unit) {
 
     val listeningEars = ears.filter { it.listening && (selectedEarId.isEmpty() || it.id == selectedEarId) }
     val phaseLabel by remember { derivedStateOf { latestRecord?.let { flowPhase(it, headMs) }.orEmpty() } }
+
+    fun followNewest() {
+        selectedRecordId = null
+        hasNewer = false
+    }
+
+    /** 展开一段连播，把这台音箱更早的也读进来。 */
+    fun openChain(row: FlowRow) {
+        openedChain = if (row.open) null else row.record.id
+        if (row.open) return
+        selectedRecordId = row.record.id
+        val api = app ?: return
+        if (!flowIsLive) return
+        flowScope.launch {
+            AdminApiHelper.requestJson(api, "GET", "/api/takeover/runs?limit=500&device_id=${java.net.URLEncoder.encode(row.record.deviceId, "UTF-8")}").onSuccess { root ->
+                val arr = root.optJSONArray("runs") ?: return@onSuccess
+                val known = records.mapTo(mutableSetOf()) { it.id }
+                records.addAll((0 until arr.length()).mapNotNull(arr::optJSONObject)
+                    .filter { it.optString("kind") == "push" && "r${it.optLong("id")}" !in known }
+                    .map { flowOfPush(it, cover, ::formatClock) })
+            }
+        }
+    }
 
     fun replay() {
         following = false
@@ -2677,7 +2711,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                         onClick = {
                             app?.haptics?.lightTick()
                             selectedEarId = ""
-                            selectedRecordId = null
+                            followNewest()
                         },
                     )
                 }
@@ -2690,7 +2724,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                         onClick = {
                             app?.haptics?.lightTick()
                             selectedEarId = ear.id
-                            selectedRecordId = null
+                            followNewest()
                         },
                     )
                 }
@@ -2795,8 +2829,9 @@ fun FlowSubPage(onBack: () -> Unit) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp)) {
-                    keyedItems(filteredRecords, key = { it.id }) { rec ->
-                        val selected = rec.id == activeRecord?.id
+                    keyedItems(rows, key = { it.key }) { row ->
+                        val rec = row.record
+                        val selected = !row.open && row.songs.any { it.id == activeRecord?.id }
                         LiquidGlassSurface(
                             shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
                             elevation = if (selected) DesignTokens.Layout.dockCapsulePaddingDp else 1.dp,
@@ -2809,8 +2844,13 @@ fun FlowSubPage(onBack: () -> Unit) {
                                 .height(DesignTokens.Layout.nowBarHeightDp)
                                 .clickable {
                                     app?.haptics?.lightTick()
-                                    if (rec.id == activeRecord?.id) replay()
-                                    selectedRecordId = rec.id
+                                    if (row.chain != null) {
+                                        openChain(row)
+                                    } else {
+                                        if (rec.id == activeRecord?.id) replay()
+                                        selectedRecordId = rec.id
+                                        if (rec.id == filteredRecords.firstOrNull()?.id) hasNewer = false
+                                    }
                                 },
                         ) {
                             Row(
@@ -2840,7 +2880,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                                 }
                                 Column {
                                     Text(
-                                        text = rec.said,
+                                        text = row.chain ?: rec.said,
                                         color = if (selected) palette.inkBright else palette.ink,
                                         fontSize = DesignTokens.TypeSize.body,
                                         fontWeight = FontWeight.SemiBold,
@@ -2851,7 +2891,7 @@ fun FlowSubPage(onBack: () -> Unit) {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
                                     ) {
-                                        SourceBadgeIcon(
+                                        if (row.chain == null) SourceBadgeIcon(
                                             source = rec.hitSourceKey,
                                             origin = rec.hitOrigin.ifBlank { null },
                                             size = DesignTokens.Layout.dockBottomMarginDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
@@ -2859,6 +2899,8 @@ fun FlowSubPage(onBack: () -> Unit) {
                                         Text(
                                             text = when {
                                                 rec.isTry -> "试一句  ${rec.timeLabel}"
+                                                row.chain != null -> "${rec.device}  ${rec.timeLabel}  ${if (row.open) "收起" else "展开"}"
+                                                row.inChain -> "${rec.device}  ${rec.timeLabel}"
                                                 rec.kind == "push" -> "${if (rec.listName.isNotBlank()) "连播${rec.listName} " else "推送到"}${rec.device}  ${rec.timeLabel}"
                                                 else -> "${rec.device}  ${rec.timeLabel}"
                                             },
@@ -2872,6 +2914,18 @@ fun FlowSubPage(onBack: () -> Unit) {
                             }
                         }
                     }
+                }
+
+                if (hasNewer && selectedRecordId != null) {
+                    Text(
+                        "有新的，回到最新",
+                        color = palette.ink,
+                        fontSize = DesignTokens.TypeSize.body,
+                        modifier = Modifier.clickable {
+                            app?.haptics?.lightTick()
+                            followNewest()
+                        },
+                    )
                 }
 
                 // 「试一句，看它怎么走」52dp 全圆角胶囊 + 右侧极简箭头

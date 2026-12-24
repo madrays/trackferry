@@ -55,6 +55,7 @@ type Song struct {
 	Online     string `json:"online,omitempty"` // the online song's key, when it is not in the library
 	Source     string `json:"source,omitempty"` // the platform an online song came from
 	Origin     string `json:"origin,omitempty"` // 音源条目的上游目录/平台分类标识
+	Auto       bool   `json:"auto,omitempty"`   // a list went on to it by itself
 	MP3        bool   `json:"mp3,omitempty"`    // a lossless song the speaker got converted to 320k MP3
 }
 
@@ -94,12 +95,30 @@ const runCols = `r.id, r.device_id, COALESCE(NULLIF(d.alias, ''), d.name, x.name
 	r.started_ms, r.upstream_ms, r.finished_ms, r.outcome, r.detail, r.steps, r.song
 	FROM takeover_runs r LEFT JOIN devices d ON d.device_id = r.device_id LEFT JOIN removed_devices x ON x.device_id = r.device_id`
 
-// Runs lists recent takeover runs, newest first.
+// Runs lists recent takeover runs, newest first. Songs a list went on to by itself take at most
+// half of them, so that what somebody asked for stays in reach; it looks back 5,000 runs.
 func (s *Store) Runs(ctx context.Context, limit int) ([]TakeoverRun, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 20
 	}
-	rows, err := s.rd.QueryContext(ctx, `SELECT `+runCols+` ORDER BY r.id DESC LIMIT ?`, limit)
+	return s.runs(ctx, `WITH recent AS (
+			SELECT id, json_extract(NULLIF(song, ''), '$.auto') IS NOT NULL AS auto FROM takeover_runs
+			WHERE id > (SELECT MAX(id) FROM takeover_runs) - 5000)
+		SELECT `+runCols+` WHERE r.id IN (SELECT id FROM recent WHERE NOT auto ORDER BY id DESC LIMIT ?)
+			OR r.id IN (SELECT id FROM recent WHERE auto ORDER BY id DESC LIMIT ?)
+		ORDER BY r.id DESC LIMIT ?`, limit, (limit+1)/2, limit)
+}
+
+// DeviceRuns lists one speaker's recent takeover runs of every kind, newest first.
+func (s *Store) DeviceRuns(ctx context.Context, deviceID string, limit int) ([]TakeoverRun, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 20
+	}
+	return s.runs(ctx, `SELECT `+runCols+` WHERE r.device_id = ? ORDER BY r.id DESC LIMIT ?`, deviceID, limit)
+}
+
+func (s *Store) runs(ctx context.Context, query string, args ...any) ([]TakeoverRun, error) {
+	rows, err := s.rd.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

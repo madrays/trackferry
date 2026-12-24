@@ -985,7 +985,7 @@ func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over
 	d.mu.Lock()
 	by := q.by
 	d.mu.Unlock()
-	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by})
+	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: over})
 	t, _, err := d.TrackOf(q.dev, rt, tr)
 	if err != nil {
 		tr.Done("准备音频失败")
@@ -1005,7 +1005,7 @@ func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over
 	}
 	d.mu.Unlock()
 	d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
-	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, MP3: t.MP3}
+	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: over, MP3: t.MP3}
 	_, err = d.Engine.Start(ctx, Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Song: song, Trace: tr, Follows: over, Ended: ended, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)})
 	if err == nil {
 		d.started(q.dev, rt, list)

@@ -1663,6 +1663,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         var origin = song is { } o && source != "library" ? GetString(o, "origin") ?? "" : "";
         var title = song is { } t ? GetString(t, "title") ?? "" : "";
         var artist = song is { } a ? GetString(a, "artist") ?? "" : "";
+        var auto = song is { } listed && GetBool(listed, "auto");
         var name = title.Length > 0 ? title : "推送音频";
         long started = GetLong(run, "started_ms"), finished = GetLong(run, "finished_ms");
         var ms = started > 0 && finished > started ? (int)Math.Min(int.MaxValue, finished - started) : 0;
@@ -1681,12 +1682,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             ms,
             started > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(started) : DateTimeOffset.Now,
             [
-                new FlowStageNode("push", "手动点播", "done", 0, name),
+                new FlowStageNode("push", auto ? "自动接着放" : "手动点播", "done", 0, name),
                 new FlowStageNode(source, SourceNames.DisplayName(source, origin), "arrived", 0, string.Join(" · ", new[] { title, artist }.Where(x => x.Length > 0))),
                 new FlowStageNode("run", "播放", "done", ms, outcome),
             ],
             MatchedOrigin: origin,
-            Progress: ProgressOf(0, started, null, run, pushed: true, open: finished == 0 && GetString(run, "outcome") == "running"));
+            Progress: ProgressOf(0, started, null, run, pushed: true, open: finished == 0 && GetString(run, "outcome") == "running"),
+            Auto: auto);
     }
 
     /// <summary>决定停在哪里。没写来源的在线歌不猜成曲库。</summary>
@@ -2004,7 +2006,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 root.TryGetProperty("route", out var decided) && decided.ValueKind == JsonValueKind.Object ? decided : null,
                 root.TryGetProperty("run", out var taking) && taking.ValueKind == JsonValueKind.Object ? taking : null,
                 pushed: GetString(root, "kind") == "push", open: !done),
-            Replaces: runId > 0 ? $"live-{liveId}" : "");
+            Replaces: runId > 0 ? $"live-{liveId}" : "",
+            Auto: GetBool(root, "auto"));
         LiveFlowReceived?.Invoke(this, rec);
     }
 

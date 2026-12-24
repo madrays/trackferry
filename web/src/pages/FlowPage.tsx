@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Command, type Device, type LayerName, type Route, type TakeoverRun } from '../api';
 import { AcquireButton } from '../components/Acquire';
+import { gather, isStory } from '../chain';
 import { AddTo } from '../components/AddTo';
 import { SourceIcon } from '../components/SourceIcon';
 import { Cover } from '../components/Cover';
@@ -86,6 +87,30 @@ function Scrub({ story, t, now, playing, live, onSeek, onToggle }: { story: Stor
   );
 }
 
+/** 列表里的一条。chain 是收起来的一段连播的名字，用最新一首的封面；inChain 是展开后的每一首。 */
+function Item({ story: s, current, chain, isOpen, inChain, onClick }: { story: Story; current: boolean; chain?: string; isOpen?: boolean; inChain?: boolean; onClick: () => void }) {
+  const nat = !s.route || s.route.decision === 'native';
+  const sSrc = nat ? 'xiaomi' : laneOf(s.route!);
+  const sUp = nat ? undefined : resolveOrigin(sSrc, s.route!.origin);
+  const from = s.kind === 'try' ? '试一句' : s.kind === 'test' ? '试音' : s.kind === 'push' && !chain && !inChain ? s.route?.list ? `连播${s.route.list} ${s.device}` : `推送到${s.device}` : s.device;
+  return (
+    <li className={inChain ? 'in-chain' : undefined}>
+      <button type="button" aria-current={current || undefined} aria-expanded={chain ? isOpen : undefined} onClick={onClick}>
+        {nat ? <span className="cover nat-cover"><SourceIcon name="xiaomi" /></span> : <Cover cover={s.route!.cover} title={s.route!.title ?? ''} artist={s.route!.artist} />}
+        <span>
+          <b>{chain ?? s.said}</b>
+          <small className="flow-item-meta">
+            {!chain && <SourceIcon name={sSrc} origin={sUp} />}
+            <span>{from}</span>
+            <span className="num">{clock(s.seen).slice(0, 5)}</span>
+          </small>
+        </span>
+        {chain && <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+      </button>
+    </li>
+  );
+}
+
 export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const live = useLive();
   const [ear, setEar] = useEar(devices);
@@ -93,12 +118,19 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const [runs, setRuns] = useState<TakeoverRun[]>([]);
   const [activeSources, setActiveSources] = useState<LayerName[] | undefined>(undefined);
   const [picked, setPicked] = useState<string | null>(id ? (id[0] === 'r' ? id : `c${id}`) : null);
+  const [fresh, setFresh] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [trying, setTrying] = useState(false);
   const [head, setHead] = useState<{ at: number; since: number | null } | null>(null);
   const [, tick] = useState(0);
 
+  // 看过的都留着：连播一直往下走，展开的那段也不缺歌。
+  const addRuns = useCallback((got: TakeoverRun[]) => setRuns((cur) => {
+    const ids = new Set(got.map((r) => r.id));
+    return [...got, ...cur.filter((r) => !ids.has(r.id))];
+  }), []);
   const load = useCallback(async () => {
     try {
       const [c, r, srcs] = await Promise.all([
@@ -111,9 +143,9 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
         setActiveSources(srcs.sources.filter((s) => s.enabled).map((s) => s.source as LayerName));
       }
       setCmds(c.commands);
-      setRuns(r.runs ?? []);
+      addRuns(r.runs ?? []);
     } catch (e) { setError((e as ApiError).message); }
-  }, []);
+  }, [addRuns]);
   const latest = live.flows.at(-1);
   useEffect(() => { load(); }, [load, latest?.id, latest?.done]);
   const newest = live.flows.filter((f) => !ear || f.kind === 'try' || f.device_id === ear).at(-1);
@@ -122,10 +154,14 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const started = useRef('');
   useEffect(() => {
     if (!live.on) return;
-    if (seen.current !== null && newest && newest.id > seen.current) { setPicked(null); setHead(null); }
+    if (seen.current !== null && newest && newest.id > seen.current) {
+      if (picked) setFresh(true); // 正在看点开的那条，只提示
+      else setHead(null);
+    }
     seen.current = newest?.id ?? 0;
-  }, [live.on, newest?.id]);
-  const look = (d: string) => { setEar(d); setPicked(null); setHead(null); started.current = ''; seen.current = null; };
+  }, [live.on, newest?.id, picked]);
+  const follow = () => { setPicked(null); setFresh(false); setHead(null); started.current = ''; };
+  const look = (d: string) => { setEar(d); follow(); seen.current = null; };
 
   const all = useMemo(() => {
     const flows = live.flows.map(fromFlow).reverse();
@@ -134,8 +170,21 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
     const sent = runs.filter((r) => r.kind === 'push' && !have.has(`r${r.id}`)).map(fromPush);
     return [...flows, ...old, ...sent].sort((a, b) => b.seen - a.seen);
   }, [live.flows, cmds, runs]);
-  const stories = useMemo(() => all.filter((s) => !ear || s.kind === 'try' || s.deviceId === ear).slice(0, 24), [all, ear]);
-  const story = all.find((s) => s.key === picked) ?? (picked ? null : stories.find((s) => ear && s.open && s.player?.phase) ?? stories[0]) ?? null;
+  const stories = useMemo(() => all.filter((s) => !ear || s.kind === 'try' || s.deviceId === ear), [all, ear]);
+  const rows = useMemo(() => gather(stories).slice(0, 24), [stories]);
+  // 点开的那条可能已经排到读取范围之外，留着继续看。
+  const held = useRef<Story | null>(null);
+  const found = picked ? all.find((s) => isStory(s, picked)) : undefined;
+  if (found) held.current = found;
+  const story = (picked ? found ?? (held.current && isStory(held.current, picked) ? held.current : null) : stories.find((s) => ear && s.open && s.player?.phase) ?? stories[0]) ?? null;
+  useEffect(() => { if (found && found.key !== picked) setPicked(found.key); }, [found, picked]);
+  const pick = (s: Story) => { started.current = ''; setPicked(s.key); if (s === stories[0]) setFresh(false); };
+  const openChain = async (songs: Story[], isOpen: boolean) => {
+    if (isOpen) { setOpened(null); return; }
+    setOpened(songs[0].key);
+    pick(songs[0]);
+    try { addRuns((await api.takeoverRuns(500, songs[0].deviceId)).runs ?? []); } catch (e) { setError((e as ApiError).message); }
+  };
   const isLive = !!story && !head && (story.open || serverNow() < story.end);
 
   useEffect(() => {
@@ -178,6 +227,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
     e.preventDefault();
     if (!text.trim()) return;
     setTrying(true);
+    follow(); // 自己试的，出来就看
     setError(null);
     try { await api.tryRoute(text.trim()); } catch (err) { setError((err as ApiError).message); } finally { setTrying(false); }
   };
@@ -213,27 +263,18 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
             onToggle={() => setHead(moving ? { at: t, since: null } : { at: t >= story.end - 5 ? story.start : t, since: performance.now() })} />}
           <div className="flow-bar">
             <ul className="flow-list">
-              {stories.map((s) => {
-                const nat = !s.route || s.route.decision === 'native';
-                const sSrc = nat ? 'xiaomi' : laneOf(s.route!);
-                const sUp = nat ? undefined : resolveOrigin(sSrc, s.route!.origin);
+              {rows.map(({ key, chain, songs }) => {
+                if (!chain) return <Item key={key} story={songs[0]} current={songs[0].key === story?.key} onClick={() => pick(songs[0])} />;
+                const isOpen = songs.some((s) => isStory(s, opened));
                 return (
-                  <li key={s.key}>
-                    <button type="button" aria-current={s.key === story?.key || undefined} onClick={() => { started.current = ''; setPicked(s.key); }}>
-                      {nat ? <span className="cover nat-cover"><SourceIcon name="xiaomi" /></span> : <Cover cover={s.route!.cover} title={s.route!.title ?? ''} artist={s.route!.artist} />}
-                      <span>
-                        <b>{s.said}</b>
-                        <small className="flow-item-meta">
-                          <SourceIcon name={sSrc} origin={sUp} />
-                          <span>{s.kind === 'try' ? '试一句' : s.kind === 'test' ? '试音' : s.kind === 'push' ? s.route?.list ? `连播${s.route.list} ${s.device}` : `推送到${s.device}` : s.device}</span>
-                          <span className="num">{clock(s.seen).slice(0, 5)}</span>
-                        </small>
-                      </span>
-                    </button>
-                  </li>
+                  <Fragment key={key}>
+                    <Item story={songs[0]} chain={`连播${songs.find((s) => s.route?.list)?.route?.list ?? ''}`} isOpen={isOpen} current={!isOpen && songs.some((s) => s.key === story?.key)} onClick={() => openChain(songs, isOpen)} />
+                    {isOpen && songs.map((s) => <Item key={s.key} story={s} inChain current={s.key === story?.key} onClick={() => pick(s)} />)}
+                  </Fragment>
                 );
               })}
             </ul>
+            {picked && fresh && <button type="button" className="link" onClick={follow}>有新的，回到最新</button>}
             <form className="ask" onSubmit={tryIt}>
               <input value={text} onChange={(e) => setText(e.target.value)} placeholder="试一句，看它怎么走" aria-label="试一句点歌" maxLength={100} />
               <button disabled={trying || !text.trim()} aria-label="看它怎么走">{trying ? <span className="spinner spinner-tiny" /> : <svg viewBox="0 0 18 14" width="18" height="14" aria-hidden="true"><path d="M1 7h15M10 1l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>}</button>

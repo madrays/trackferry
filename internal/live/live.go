@@ -20,6 +20,7 @@ type Flow struct {
 	CommandID  int64          `json:"command_id,omitempty"`
 	Said       string         `json:"said"`
 	By         string         `json:"by,omitempty"`          // the browser that put it on: 客厅 iPad
+	Auto       bool           `json:"auto,omitempty"`        // a list went on by itself; nobody asked for this song
 	UpstreamMS int64          `json:"upstream_ms,omitempty"` // Xiaomi understood the words
 	SeenMS     int64          `json:"seen_ms"`
 	Intent     any            `json:"intent,omitempty"`
@@ -71,6 +72,8 @@ type Pulse struct {
 	AtMS     int64  `json:"at_ms"`
 }
 
+// keep is how many flows stay in memory. Songs that came on by themselves are counted apart,
+// so they never push out what somebody asked for.
 const keep = 12
 
 // Hub is safe for concurrent use. A nil Hub does nothing.
@@ -221,10 +224,16 @@ func (h *Hub) Begin(f Flow) *Trace {
 		f.SeenMS = f.UpdatedMS
 	}
 	h.flows = append(h.flows, &f)
-	if len(h.flows) > keep {
+	var same []*Flow
+	for _, x := range h.flows {
+		if x.Auto == f.Auto {
+			same = append(same, x)
+		}
+	}
+	if len(same) > keep {
 		// A song that is still on outlives newer requests.
-		i := max(0, slices.IndexFunc(h.flows[:len(h.flows)-1], func(x *Flow) bool { return x.Done }))
-		h.flows = slices.Delete(slices.Clone(h.flows), i, i+1)
+		drop := same[max(0, slices.IndexFunc(same[:len(same)-1], func(x *Flow) bool { return x.Done }))]
+		h.flows = slices.DeleteFunc(slices.Clone(h.flows), func(x *Flow) bool { return x == drop })
 	}
 	h.send("flow", &f)
 	return &Trace{h, &f}

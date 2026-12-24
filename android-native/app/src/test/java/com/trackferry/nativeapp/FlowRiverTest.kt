@@ -31,6 +31,7 @@ import com.trackferry.nativeapp.ui.flowOfLive
 import com.trackferry.nativeapp.ui.flowOfPush
 import com.trackferry.nativeapp.ui.flowPhase
 import com.trackferry.nativeapp.ui.flowProbes
+import com.trackferry.nativeapp.ui.flowRows
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,6 +77,23 @@ class FlowRiverTest {
 
     @After
     fun forget() = SourceCatalog.resetForTest()
+
+    @Test
+    fun longListsFoldIntoOneRowAndKeepRequests() {
+        fun auto(id: Int, dev: String) = flowOfPush(
+            JSONObject("""{"id":$id,"device_id":"$dev","kind":"push","started_ms":$id,"outcome":"confirmed","song":{"title":"歌$id","track_id":$id,"list":"歌单“测试”","auto":true}}"""), { null }, { "" })
+        fun said(id: Int, dev: String) = flowOfCommand(JSONObject("""{"id":$id,"query":"播放夜渡潮声","device_id":"$dev","seen_ms":$id}"""), null, { null }, { "" })
+        val long = (300 downTo 1).map { auto(it, "d${it % 3}") }
+        val rows = flowRows(long + said(0, "d0"))
+        assertEquals(listOf(100, 100, 100, 1), rows.map { it.songs.size })
+        assertEquals("连播歌单“测试”", rows.first().chain)
+        assertEquals("播放夜渡潮声", rows.last().record.said)
+        // 中间一句口令把连播分成两段，展开的那段每首都在
+        val split = flowRows(listOf(auto(6, "d1"), said(5, "d1"), auto(4, "d1"), auto(3, "d1"), said(1, "d1")), opened = "r3")
+        assertEquals(listOf("+c5", "c5", "+c1", "r4", "r3", "c1"), split.map { it.key })
+        // 旧记录没有标记，一首一条
+        assertEquals(2, flowRows(listOf(auto(2, "d1").copy(auto = false), auto(1, "d1").copy(auto = false))).size)
+    }
 
     @Test
     fun pushedSongsKeepTheirSource() {

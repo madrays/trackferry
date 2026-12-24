@@ -262,7 +262,8 @@ public sealed record CommandFlowRecord(
     IReadOnlyList<FlowStageNode> Stages,
     string MatchedOrigin = "",
     string Replaces = "", // 同一次点播先前用的编号，合并时换掉那条
-    FlowProgress? Progress = null);
+    FlowProgress? Progress = null,
+    bool Auto = false); // 音箱自己接着放的，没有人点
 
 public sealed class FlowHistory
 {
@@ -283,7 +284,8 @@ public sealed class FlowHistory
         }
         var before = _items.FindIndex(item => item.Timestamp <= record.Timestamp);
         _items.Insert(before < 0 ? _items.Count : before, record);
-        if (_items.Count > 100) _items.RemoveAt(100);
+        // 连播另算 100 条，不把口令和手动点播挤出去
+        if (_items.Count(item => item.Auto == record.Auto) > 100) _items.RemoveAt(_items.FindLastIndex(item => item.Auto == record.Auto));
         return true;
     }
 }

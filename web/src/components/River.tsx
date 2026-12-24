@@ -505,7 +505,7 @@ export function River({ story, now, listening, activeSources }: { story: Story |
       <div className={`rn rn-ear ${listening.length ? 'on' : ''}`} style={style('ear')}>
         {s && s.kind === 'command'
           ? <span><b>{s.device}</b><small className="num">{t < s.seen ? `${secs(Math.max(0, t - s.start))} 秒` : `${secs(s.seen - s.start)} 秒听到`}</small></span>
-          : s?.kind === 'push' ? <span><b>手动点播</b>{(s.by || s.route?.list) && <small>{s.by || s.route!.list}</small>}</span>
+          : s?.kind === 'push' ? <span><b>{s.auto ? '自动接着放' : '手动点播'}</b>{(s.by || s.route?.list) && <small>{s.by || s.route!.list}</small>}</span>
           : <span><b>{listening.length ? '在听' : '没有在听'}</b>{listening.length > 0 && <small>{listening.length > 2 ? `${listening.length} 台音箱` : listening.join('、')}</small>}</span>}
       </div>
       <div className={`rn rn-mind ${heard && !decided ? 'busy' : ''}`} style={style('mind')}>

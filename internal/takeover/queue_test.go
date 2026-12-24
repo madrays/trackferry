@@ -114,7 +114,7 @@ func TestWebQueueMovesTracksWithNextAndLast(t *testing.T) {
 func TestListPlaysOnAndStartsOver(t *testing.T) {
 	d, sp, q, asked := queueSetup(t)
 	d.turn(q)(EndPlayed) // 1 is through: 2
-	if r := sp.last(); !r.Follows || r.Song.List != "歌单“测试”" || r.Kind != "push" || (*asked)[0] != 2 {
+	if r := sp.last(); !r.Follows || !r.Song.Auto || r.Song.List != "歌单“测试”" || r.Kind != "push" || (*asked)[0] != 2 {
 		t.Fatalf("%+v %v", r, *asked)
 	}
 	sp.last().Ended(EndPlayed) // 3 is skipped: 4

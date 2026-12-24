@@ -191,7 +191,7 @@ public sealed class FlowRiverControl : UserControl
 
         var ear = flow is null
             ? (_listening.Count > 0 ? "正在听" : "没有在听", string.Join("、", _listening.Take(2)))
-            : progress.Pushed ? ("手动点播", "") : (flow.DeviceName, progress.HeardMs > 0 ? $"{progress.HeardMs / 1000.0:0.0} 秒听到" : "");
+            : progress.Pushed ? (flow.Auto ? "自动接着放" : "手动点播", "") : (flow.DeviceName, progress.HeardMs > 0 ? $"{progress.HeardMs / 1000.0:0.0} 秒听到" : "");
         var mind = flow is not null && _motion.Arrived && progress.LookupMs > 0 ? $"{progress.LookupMs:N0} ms 想好" : "TrackFerry";
         if (map.Upright)
         {

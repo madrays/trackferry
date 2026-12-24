@@ -120,7 +120,13 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) takeoverRuns(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	runs, err := s.Store.Runs(r.Context(), limit)
+	var runs []store.TakeoverRun
+	var err error
+	if dev := r.URL.Query().Get("device_id"); dev != "" {
+		runs, err = s.Store.DeviceRuns(r.Context(), dev, limit)
+	} else {
+		runs, err = s.Store.Runs(r.Context(), limit)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return

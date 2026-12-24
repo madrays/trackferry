@@ -155,5 +155,76 @@ try {
     assert.equal(await page.locator('.flow-head p').innerText(), `${names.join('、')}在听`);
     await context.close();
   }
+  // 三台音箱同时连播：每段收成一条，口令还在；点开看旧的不被切走，刷新后一样。
+  for (const [w, theme] of [[1280, 'dark'], [1280, 'light'], [390, 'dark'], [390, 'light']]) {
+    const context = await browser.newContext({ viewport: { width: w, height: w === 390 ? 844 : 1000 }, colorScheme: theme, serviceWorkers: 'block', deviceScaleFactor: 2 });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.stack));
+    const now = Date.now(), start = now - 400 * 60000, names = ['客厅音箱', '卧室音箱', '书房音箱'];
+    const devices = names.map((name, i) => ({ device_id: `d${i}`, name, alias: '', in_account: true, mode: 'takeover' }));
+    const hit = { ...song, track_id: 7, preview: false, decision: 'local', source: 'library', ms: 60, layers: [layer('library', 'hit', 60)] };
+    const say = (id, dev, query, at) => ({ id, device_id: `d${dev}`, device_name: names[dev], query, answer: '', answer_types: [], upstream_ms: at - 900, prev_poll_ms: at, seen_ms: at, stale: false, intent_kind: 'song', stage: 'taken_over', native_note: '', route: hit });
+    const run = (id, at) => ({ id, device_id: `d${id % 3}`, device_name: names[id % 3], kind: 'push', source: 'x', started_ms: at, finished_ms: at + 9000, outcome: 'confirmed', steps: played, song: { ...song, title: `潮声第${id}首`, track_id: id, list: '歌单“夜航”', auto: true } });
+    const commands = [say(2, 0, '播放中间插的歌', start + 150.5 * 60000), say(1, 0, '播放歌单夜航', start)];
+    const runs = Array.from({ length: 300 }, (_, i) => run(300 - i, start + (300 - i) * 60000));
+    const flowOf = (r) => ({ id: r.id, kind: 'push', auto: true, device_id: r.device_id, device: r.device_name, said: `林渡舟 - ${r.song.title}`, seen_ms: r.started_ms, layers: {}, run: r, done: true, updated_ms: now });
+    await page.addInitScript((hello) => {
+      window.EventSource = class extends EventTarget {
+        readyState = 1;
+        constructor() { super(); window.say = (type, data) => this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) })); setTimeout(() => window.say('hello', hello), 30); }
+        close() {}
+      };
+    }, { now_ms: now, flows: runs.slice(0, 12).reverse().map(flowOf), pulses: {} });
+    await page.route('**/*', (route) => {
+      const { origin, pathname, searchParams } = new URL(route.request().url());
+      if (origin !== 'http://localhost') return route.abort();
+      if (/^\/api\/.*(cover|art)/.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: cover });
+      if (!pathname.startsWith('/api/')) return route.fulfill({ path: assets + (pathname === '/' ? '/index.html' : pathname) });
+      const dev = searchParams.get('device_id');
+      const json = {
+        '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'admin' }, server_id: 'demo', experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: true, alarm_devices: '*', manage_lists: 'all' }, build: { version: 'test', commit: 'test' } },
+        '/api/sources': { sources: [{ source: A, label: '河口电台', enabled: true }] },
+        '/api/xiaomi': { account: { linked: true, relink_required: false } }, '/api/devices': { devices, takeover_supported: true }, '/api/commands': { commands },
+        // 和服务端一样：全部音箱时连播最多占一半，按音箱取时都给。
+        '/api/takeover/runs': { runs: dev ? runs.filter((r) => r.device_id === dev) : runs.slice(0, 60), stream_ready: true },
+      }[pathname] ?? (/^\/api\/tv/.test(pathname) ? { devices: [] } : {});
+      return route.fulfill({ json });
+    });
+    await page.goto('http://localhost/#/flow');
+    const list = page.locator('.flow-list'), title = page.locator('.flow-head h1');
+    const check = async () => {
+      await list.getByText('播放歌单夜航').waitFor({ state: 'attached', timeout: 8000 });
+      assert.equal(await list.getByText('播放中间插的歌').count(), 1);
+      assert.equal(await list.locator('[aria-expanded]').count(), 3, '三台音箱各收成一条');
+      assert.equal(await list.locator('li').count(), 5);
+      assert.match(await title.innerText(), /潮声第300首/, '没点开时跟着最新的走');
+    };
+    await check();
+    if (shots) await page.screenshot({ path: `${shots}/连播收起-${w}-${theme}.png` });
+    // 客厅的连播展开后，中间那句口令把它分成两段，每首都能看到。
+    await list.locator('[aria-expanded]').filter({ hasText: names[0] }).first().click();
+    await list.getByText('潮声第153首').waitFor({ state: 'attached', timeout: 8000 });
+    assert.equal(await list.locator('.in-chain').count(), 50);
+    assert.equal(await list.locator('[aria-expanded]').filter({ hasText: names[0] }).count(), 2);
+    await list.getByText('潮声第297首').click();
+    assert.match(await title.innerText(), /潮声第297首/);
+    const next = run(301, now);
+    runs.unshift(next);
+    await page.evaluate((f) => window.say('flow', f), flowOf(next));
+    const hint = page.getByRole('button', { name: '有新的，回到最新' });
+    await hint.waitFor({ timeout: 5000 });
+    assert.match(await title.innerText(), /潮声第297首/, '新歌不能切走正在看的');
+    assert.equal(await list.locator('.in-chain').count(), 50, '展开的那段不收起');
+    if (shots) await page.screenshot({ path: `${shots}/连播展开-${w}-${theme}.png` });
+    await hint.click();
+    assert.match(await title.innerText(), /潮声第301首/);
+    assert.equal(await hint.count(), 0);
+    runs.shift();
+    await page.reload();
+    await check();
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
   console.log('流转连线：各来源、宽窄屏、深浅色都连续');
 } finally { await browser.close(); }

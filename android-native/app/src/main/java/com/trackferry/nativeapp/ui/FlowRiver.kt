@@ -247,7 +247,7 @@ internal fun FlowVerticalRiverStage(
         Label(
             title = when {
                 record == null -> if (listeningNames.isNotEmpty()) "正在听" else "没有在听"
-                record.isPush -> "手动点播"
+                record.isPush -> if (record.auto) "自动接着放" else "手动点播"
                 else -> record.device
             },
             note = when {

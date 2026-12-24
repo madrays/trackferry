@@ -187,6 +187,20 @@ public sealed class TrackFerryApiClientTests
     }
 
     [Fact]
+    public void FlowHistory_LongListsDoNotPushOutRequests()
+    {
+        var history = new FlowHistory();
+        var asked = new CommandFlowRecord("5", "demo", "示例音箱", "播放夜渡潮声", "", "takeover", "library", "夜渡潮声", "", "已确认播放", 0,
+            DateTimeOffset.UnixEpoch, [new FlowStageNode("live", "播放", "arrived", 0, "")]);
+        history.Merge(asked);
+        for (var n = 1; n <= 300; n++)
+            history.Merge(asked with { Id = $"run-{n}", Auto = true, Timestamp = asked.Timestamp.AddMinutes(n) });
+        Assert.Equal(101, history.Items.Count);
+        Assert.Equal("run-300", history.Items[0].Id);
+        Assert.Equal("5", history.Items[^1].Id);
+    }
+
+    [Fact]
     public void FlowHistory_MergesRepeatedSnapshotsWithoutCollapsingSeparatePlays()
     {
         var history = new FlowHistory();

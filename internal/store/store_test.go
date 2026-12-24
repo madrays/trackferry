@@ -212,6 +212,42 @@ func TestTakeoverRunsAndPendingVolume(t *testing.T) {
 	}
 }
 
+func TestRunsKeepRequestsInReachOfLongLists(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	add := func(dev, kind string, song *Song) int64 {
+		r := TakeoverRun{DeviceID: dev, Kind: kind, StartedMS: 1, Song: song}
+		if err := s.StartRun(ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	old := add("d1", "push", &Song{Title: `旧记录 "auto":true`})
+	asked := add("d1", "command", nil)
+	for range 100 {
+		for _, dev := range []string{"d1", "d2", "d3"} {
+			add(dev, "push", &Song{Title: "夜渡潮声", Auto: true})
+		}
+	}
+	runs, err := s.Runs(ctx, 120)
+	if err != nil || len(runs) != 62 || runs[60].ID != asked || runs[61].ID != old || !runs[0].Song.Auto || runs[61].Song.Auto {
+		t.Fatal(len(runs), err)
+	}
+	if runs, err = s.DeviceRuns(ctx, "d1", 500); err != nil || len(runs) != 102 || runs[100].ID != asked {
+		t.Fatal(len(runs), err)
+	}
+	for range 150 {
+		add("d1", "push", &Song{Title: "手动"})
+	}
+	if runs, err = s.Runs(ctx, 120); err != nil || len(runs) != 120 || runs[119].Song.Auto {
+		t.Fatal(len(runs), err)
+	}
+}
+
 func TestReadsDoNotWaitForAWrite(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
