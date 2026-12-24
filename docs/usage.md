@@ -51,7 +51,7 @@
 **在哪儿拿**：网页「设置 → 关于 → 下载客户端」，按服务器自己的版本给出安卓、Windows、电视盒子和飞牛 NAS 应用包。也可以直接去
 [Releases](https://github.com/madrays/trackferry/releases) 找同名文件。
 
-> 电视和飞牛包的说明分别在 [docs/android-tv.md](android-tv.md) 和 [fnos-app/README.md](../fnos-app/README.md)。
+> 电视装好后[配对](../android-tv/README.md#配对电视)，功放和音响走 [DLNA 或 Chromecast 投放](configuration.md#投放到-dlna--chromecast)，要放行的端口见[部署教程](deployment.md#第四步放行端口)。飞牛包的说明在 [fnos-app/README.md](../fnos-app/README.md)，电视端的设计在 [docs/android-tv.md](android-tv.md)。
 
 ### 在本机放
 
@@ -79,7 +79,7 @@
 
 ### 音箱的三种模式
 
-先在「设置 → 小爱音箱」登录小米账号，确认「音箱取歌地址」能从音箱所在的网络打开。到「音箱」点开一台，选「观察」，对它说「播放晴天」。在「流转」确认找对了歌，再选「接管」。
+先在「设置 → 小爱音箱」登录小米账号，确认「音箱取歌地址」能从音箱所在的网络打开。到「音箱」点开一台，选「观察」，对它说「播放晴天」。在「流转」确认找对了歌，先让其他程序退出对这台音箱的控制，再选「接管」。**一只喇叭只能有一个神。** 接管后没声音，[按症状排查](troubleshooting.md#接管了没出声)。
 
 <p align="center"><img src="images/frame-d-speaker.webp" width="680" alt="单台音箱的模式、静音策略和无损转 MP3 开关"></p>
 
@@ -267,14 +267,29 @@
 在网页、安卓手机或 Windows 的“设置 → 曲库 → 音乐文件夹”点“添加文件夹”，从列表里选，或直接粘贴路径。加几个都行（最多 50 个），不同硬盘也可以。每个文件夹在“按文件夹浏览”里各占一个顶层目录，重名的后面带上存储空间的名字。
 
 - **飞牛应用包**：先在“应用中心 → TrackFerry → 应用设置 → 授权目录”加上它，权限选只读。刚授权的没出现在列表里时，粘贴完整路径也能加；重启应用后会列出来。
-- **Docker**：只能选挂进容器的文件夹。例如 `/music` 已经挂了一个，还想加 `/vol2/1000/Live`：
-  1. 在 `compose.yaml` 的 `volumes` 里加一行 `- /vol2/1000/Live:/music-live:ro`，执行 `docker compose up -d`；
-  2. 回到这一页点“添加文件夹”，选 `/music-live`。
+- **Docker**：只能选挂进容器的文件夹。
+  1. 编辑 `compose.yaml`，去掉 `volumes` 下音乐文件夹那一行开头的 `#`。把左边换成 NAS 上的实际路径，保留右边的 `:ro` 只读挂载：
+
+     ```yaml
+     - /vol1/1000/Music:/music:ro
+     ```
+
+  2. 有好几个文件夹，或以后还想再加，就一行挂一个，冒号右边各起一个不同的名字：
+
+     ```yaml
+     - /vol1/1000/Music:/music:ro
+     - /vol2/1000/Live:/music-live:ro
+     - /vol3/1000/儿歌:/music-kids:ro
+     ```
+
+  3. 在文件所在目录执行 `docker compose up -d`。
+  4. 到「设置 → 曲库 → 音乐文件夹」打开开关，主文件夹 `/music` 就能用了。再点「添加文件夹」，分别选 `/music-live` 和 `/music-kids`。
 
   以前挂成 `/music/现场` 这种写法的照常能用，它们已经在曲库里，不用再加。
 - 移除只是不再读它，文件不动。以后再加回同一个路径，收藏、歌单和进度还认得。
 - 某个文件夹暂时读不到（网络共享掉线、硬盘没插）时，它的歌先留着，不影响其他文件夹；连续 24 小时读出来都是空的才清掉。
 - 在线歌转存仍存进主文件夹，也就是最初设置的那一个。
+- 同一个 `compose.yaml` 里还能[改端口](configuration.md)，或把听过的线上歌[换到别的盘](deployment.md#把听过的线上歌放到机械盘)。
 
 #### 音乐文件夹能认哪些文件
 

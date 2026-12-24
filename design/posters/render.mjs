@@ -11,7 +11,7 @@ const [input, output = resolve(root, '../../docs/images'), ...only] = process.ar
 const files = input && existsSync(input) ? readdirSync(input) : []
 const shots = Object.fromEntries(files.filter(n => /^(?:[mdatw]-[a-zA-Z0-9_-]+|themes-[1-4])\.png$/.test(n))
   .map(n => [n.slice(0,-4), pathToFileURL(resolve(input,n)).href]))
-const jobs = readdirSync(root).filter(n => /^(poster-.+|social|topology)\.html$/.test(n))
+const jobs = readdirSync(root).filter(n => /^(poster-.+|social|gallery.*)\.html$/.test(n))
   .map(n => [n.slice(0,-5),n])
 const omitFrames = new Set(['d-flow-online', 'm-tv', 'm-versions'])
 const clientFrames = new Set([

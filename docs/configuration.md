@@ -67,7 +67,7 @@
 - **曲库服务器里的歌，由服务器转。** 飞牛音乐、Navidrome、Jellyfin、Emby 都是这样，不需要 ffmpeg，默认镜像就行。以飞牛为例：TrackFerry 请飞牛转成 MP3，把它分好的小段拼成一个普通 MP3 文件，逐帧核对、和总时长对上了才交给音箱。一首歌通常几秒就转好。
   - 采样率 48 kHz 的歌，飞牛总是不给最后一段，转出来的结尾会少一点，最多 2 秒左右（实测 0.4～2 秒），日志里会写短了多少。别的采样率完整。
   - 服务器没转成（没连上、某一段读不到、核对不上）时，有 ffmpeg 就改用 ffmpeg 转，没有就照常放原文件。
-- **音乐文件夹里的歌，由 ffmpeg 转。** 需要 ffmpeg。默认镜像不带，换成 `madrays/trackferry:ffmpeg`（或 `1.28-ffmpeg`、`1.28.0-ffmpeg` 这样固定版本），约 220 MB，只在 Docker Hub 上。这个镜像不在设置页一键更新，用 `docker compose pull && docker compose up -d` 更新。不用 Docker 的，装好 ffmpeg 放进 PATH 或用 `TRACKFERRY_FFMPEG` 指定。没有 ffmpeg 时这些歌照原样放。
+- **音乐文件夹里的歌，由 ffmpeg 转。** 需要 ffmpeg。默认镜像不带，把 `compose.yaml` 的 `image` 改成 `madrays/trackferry:ffmpeg`（或 `1.28-ffmpeg`、`1.28.0-ffmpeg` 这样固定版本），再执行 `docker compose up -d`。它约 220 MB，只在 Docker Hub 上。这个镜像不在设置页一键更新，用 `docker compose pull && docker compose up -d` 更新。不用 Docker 的，装好 ffmpeg 放进 PATH 或用 `TRACKFERRY_FFMPEG` 指定。没有 ffmpeg 时这些歌照原样放。
 - ffmpeg 转的歌第一次要等几秒才出声，ARM 小盒子可能十几秒，最多等 90 秒；同一时间只转一首，占一个 CPU 核。下一首会提前转好，转过的直接放。
 - 转不成（超时、源文件读不到、转码出错）就照常放原文件，原因写在这首歌的“链路”里。
 - MP3 是有损的。音箱能放无损的就别开。

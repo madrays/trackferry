@@ -1,112 +1,172 @@
-<div align="center">
+<!-- readme:hero -->
+<p align="center"><img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="816"></p>
 
-<img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="100%">
+<p align="center"><a href="#快速开始"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-start-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-start-dark.svg"><img src="docs/images/readme/nav-start-light.svg" align="top" alt="快速开始：跳到本页「快速开始」，飞牛应用中心或 Docker 三条命令"></picture></a><a href="docs/README.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-docs-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-docs-dark.svg"><img src="docs/images/readme/nav-docs-light.svg" align="top" alt="文档：打开文档目录，部署、使用和排查"></picture></a><a href="https://github.com/madrays/trackferry/releases/latest"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-download-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-download-dark.svg"><img src="docs/images/readme/nav-download-light.svg" align="top" alt="下载：打开最新发布页，安卓、Windows 和电视安装包"></picture></a><a href="https://github.com/madrays/trackferry"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-star-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-star-dark.svg"><img src="docs/images/readme/nav-star-light.svg" align="top" alt="点个星标：打开 GitHub 仓库，右上角点 Star"></picture></a></p>
 
-**家里会出声的东西，从今天起听同一个人的。**
+<p align="center"><a href="https://github.com/madrays/trackferry/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/madrays/trackferry.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=release&amp;logo=lu%3ATag&amp;split=true&amp;variant=secondary&amp;color=2f9e8f&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/github/release/madrays/trackferry.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=release&amp;logo=lu%3ATag&amp;split=true&amp;variant=secondary&amp;color=2f9e8f&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="最新版本，点开看发布页"></picture></a> <a href="https://hub.docker.com/r/madrays/trackferry"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/docker/pulls/madrays/trackferry.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=pulls&amp;logo=docker&amp;split=true&amp;variant=secondary&amp;color=2496ed&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/docker/pulls/madrays/trackferry.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=pulls&amp;logo=docker&amp;split=true&amp;variant=secondary&amp;color=2496ed&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="Docker 拉取次数，点开看 Docker Hub"></picture></a> <a href="https://github.com/madrays/trackferry/stargazers"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/stars/madrays/trackferry.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=stars&amp;logo=lu%3AStar&amp;split=true&amp;variant=secondary&amp;color=e3a92b&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/github/stars/madrays/trackferry.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=stars&amp;logo=lu%3AStar&amp;split=true&amp;variant=secondary&amp;color=e3a92b&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="GitHub 星标数，点开看星标列表"></picture></a> <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-MIT-7a6ff0.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=license&amp;logo=lu%3AScale&amp;split=true&amp;variant=secondary&amp;color=7a6ff0&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/badge/license-MIT-7a6ff0.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=license&amp;logo=lu%3AScale&amp;split=true&amp;variant=secondary&amp;color=7a6ff0&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="MIT 许可，点开看许可证"></picture></a></p>
 
-[快速开始](#快速开始)　·　[文档](docs/README.md)　·　[下载](https://github.com/madrays/trackferry/releases/latest)　·　[交流群](https://qm.qq.com/q/BiVvUNeUiA)
+<p align="center"><a href="internal/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-go-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-go-dark.svg"><img src="docs/images/readme/stack-go-light.svg" align="top" alt="Go：服务端，点开看 internal/"></picture></a><a href="docs/architecture.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-sqlite-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-sqlite-dark.svg"><img src="docs/images/readme/stack-sqlite-light.svg" align="top" alt="SQLite：曲库索引与数据，点开看 docs/architecture.md"></picture></a><a href="web/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-web-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-web-dark.svg"><img src="docs/images/readme/stack-web-light.svg" align="top" alt="React · TypeScript：网页，点开看 web/"></picture></a><a href="native-core/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-rust-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-rust-dark.svg"><img src="docs/images/readme/stack-rust-light.svg" align="top" alt="Rust：安卓与 Windows 共用核心，点开看 native-core/"></picture></a><a href="android-native/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-kotlin-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-kotlin-dark.svg"><img src="docs/images/readme/stack-kotlin-light.svg" align="top" alt="Kotlin · Compose：安卓手机与电视，点开看 android-native/"></picture></a><a href="windows-native/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-dotnet-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-dotnet-dark.svg"><img src="docs/images/readme/stack-dotnet-light.svg" align="top" alt="WinUI 3 · .NET 8：Windows 客户端，点开看 windows-native/"></picture></a><a href="Dockerfile"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-docker-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-docker-dark.svg"><img src="docs/images/readme/stack-docker-light.svg" align="top" alt="Docker：部署，点开看 Dockerfile"></picture></a><a href="docs/homeassistant.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/stack-ha-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stack-ha-dark.svg"><img src="docs/images/readme/stack-ha-light.svg" align="top" alt="Home Assistant：智能家居集成，点开看 docs/homeassistant.md"></picture></a></p>
 
-<p align="center"><a href="https://github.com/madrays/trackferry/releases"><img src="https://img.shields.io/github/v/release/madrays/trackferry?style=flat-square&amp;logo=github&amp;label=TrackFerry&amp;labelColor=142c38&amp;color=f8c27e" height="18" alt="最新版本"></a>&nbsp;<a href="https://hub.docker.com/r/madrays/trackferry"><img src="https://img.shields.io/docker/pulls/madrays/trackferry?style=flat-square&amp;logo=docker&amp;logoColor=white&amp;label=Docker&amp;labelColor=142c38&amp;color=8fd3d6" height="18" alt="Docker 拉取次数"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-b7e4c7?style=flat-square&amp;labelColor=142c38" height="18" alt="MIT 许可"></a></p>
+<p align="center"><b>家里会出声的东西，从今天起听同一个人的。</b></p>
+<!-- /readme:hero -->
 
-<p align="center"><sub>飞牛应用中心搜 TrackFerry · Docker <a href="#快速开始">三条命令快速开始</a></sub></p>
-
-</div>
-
-TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直接用手机、电脑、电视听。<br>有现成的曲库就接上，一个音乐文件夹也行。
+<p align="center">TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直接用手机、电脑、电视听。<br>有现成的曲库就接上，一个音乐文件夹也行。</p>
 
 <a name="一句话三秒钟"></a>
 
-<img src="docs/images/poster-flow.webp" alt="试说「播放陈奕迅的你的背包」，金线标出曲库命中的路径" width="100%">
+<p align="center"><img src="docs/images/poster-flow.webp" alt="试说「播放陈奕迅的你的背包」，金线标出曲库命中的路径" width="816"></p>
 
-**「播放陈奕迅的你的背包。」** 打开[流转](docs/usage.md#一首歌怎么选出来)，看它怎么分出歌手和歌名，最后选了哪一版。
+<!-- readme:cap-flow -->
+<p align="center"><b>「播放陈奕迅的你的背包。」</b><br>打开流转，看它怎么分出歌手和歌名，<br>最后选了哪一版。</p>
 
-<img src="docs/images/poster-library.webp" alt="作者家里的 34,023 首歌合在一面专辑墙上" width="100%">
+<p align="center"><a href="docs/usage.md#一首歌怎么选出来"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-flow-dark.svg"><img src="docs/images/readme/btn-flow-light.svg" align="top" alt="流转：看一首歌怎么选出来"></picture></a></p>
+<!-- /readme:cap-flow -->
 
-飞牛音乐、Navidrome、Jellyfin、Emby 和音乐文件夹可以一起开。同一录音只列一行，你来定[先放哪一份](docs/usage.md#曲库从哪来)。
+<p align="center"><img src="docs/images/poster-library.webp" alt="作者家里的 34,023 首歌合在一面专辑墙上" width="816"></p>
 
-<img src="docs/images/motion-lyrics.webp" alt="网页播放《Mojito》，封面旁的歌词随歌声滚动、高亮" width="100%">
+<!-- readme:cap-library -->
+<p align="center">飞牛音乐、Navidrome、Jellyfin、Emby<br>和音乐文件夹可以一起开。<br>同一录音只列一行，你来定先放哪一份。</p>
 
-**想再听刚才那句？** 点那行歌词。自带每个字的时间就逐字点亮，只有行时间就逐句走。[换歌词或校准时间](docs/usage.md#歌词格式和选用顺序)
+<p align="center"><a href="docs/usage.md#曲库从哪来"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-order-dark.svg"><img src="docs/images/readme/btn-order-light.svg" align="top" alt="先放哪一份：曲库从哪来"></picture></a></p>
+<!-- /readme:cap-library -->
 
-<img src="docs/images/poster-speakers.webp" alt="电脑和手机上的小爱音箱列表，显示在线状态和接管模式" width="100%">
+<p align="center"><img src="docs/images/motion-lyrics.webp" alt="网页播放《Mojito》，封面旁的歌词随歌声滚动、高亮" width="816"></p>
 
-厨房听歌，卧室讲故事，各放各的。先选[观察](docs/usage.md#音箱的三种模式)，看看它打算放哪首，满意了再让它接管。
+<!-- readme:cap-lyrics -->
+<p align="center"><b>想再听刚才那句？</b> 点那行歌词。<br>自带每个字的时间就逐字点亮，<br>只有行时间就逐句走。</p>
 
-<img src="docs/images/poster-everywhere.webp" alt="Windows 电脑、Android TV 和安卓手机都在显示《葡萄成熟时》，旁边是小爱音箱" width="100%">
+<p align="center"><a href="docs/usage.md#歌词格式和选用顺序"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-lyrics-dark.svg"><img src="docs/images/readme/btn-lyrics-light.svg" align="top" alt="换歌词或校准时间：歌词格式和选用顺序"></picture></a></p>
+<!-- /readme:cap-lyrics -->
 
-从厨房走到沙发，点[切换输出](docs/usage.md#切换输出)，把这首歌和后面排的歌一起交给电视。小爱能接到哪一秒，要看音箱和音频是否支持定位。
+<p align="center"><img src="docs/images/poster-speakers.webp" alt="电脑和手机上的小爱音箱列表，显示在线状态和接管模式" width="816"></p>
 
-<img src="docs/images/poster-charts.webp" alt="热歌榜的曲库匹配结果，电脑截图中排第一的是《两难》，手机截图中是《葡萄成熟时》" width="100%">
+<!-- readme:cap-speakers -->
+<p align="center">厨房听歌，卧室讲故事，各放各的。<br>先选观察，看看它打算放哪首，<br>满意了再让它接管。</p>
 
-把今天的热歌榜存成歌单，明天换榜也能接着听。想补齐收藏，就导出[缺歌清单](docs/usage.md#榜单和网易云歌单)。
+<p align="center"><a href="docs/usage.md#音箱的三种模式"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-observe-dark.svg"><img src="docs/images/readme/btn-observe-light.svg" align="top" alt="观察：音箱的三种模式"></picture></a></p>
+<!-- /readme:cap-speakers -->
 
-<img src="docs/images/poster-themes.webp" alt="同一首《Mojito》在夜渡深青、玄墨纯黑、晨雾青和暖宣纸四种主题下的播放页" width="100%">
+<p align="center"><img src="docs/images/poster-everywhere.webp" alt="Windows 电脑、Android TV 和安卓手机都在显示《葡萄成熟时》，旁边是小爱音箱" width="816"></p>
 
-白天用暖宣纸，熄灯后换玄墨纯黑。给网页[挑好日间和夜间主题](docs/usage.md#日间和夜间主题)，它就能跟着系统换。
+<!-- readme:cap-everywhere -->
+<p align="center">从厨房走到沙发，点切换输出，<br>把这首歌和后面排的歌一起交给电视。<br>小爱能接到哪一秒，<br>要看音箱和音频是否支持定位。</p>
 
-<img src="docs/images/poster-brand.webp" alt="八种界面形象，包括纸船、唱盘、锦鲤、卡带、音符、小猫、耳机和声波" width="100%">
+<p align="center"><a href="docs/usage.md#切换输出"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-output-dark.svg"><img src="docs/images/readme/btn-output-light.svg" align="top" alt="切换输出：怎么把歌交给下一台设备"></picture></a></p>
+<!-- /readme:cap-everywhere -->
 
-进度条上的锦鲤可以换成听歌小猫。也可以上传自家猫的照片，[让它陪全家听歌](docs/usage.md#界面形象)。
+<p align="center"><img src="docs/images/poster-charts.webp" alt="热歌榜的曲库匹配结果，电脑截图中排第一的是《两难》，手机截图中是《葡萄成熟时》" width="816"></p>
 
-<img src="docs/images/poster-home.webp" alt="Home Assistant、开放接口和事件推送把音箱接入家庭自动化" width="100%">
+<!-- readme:cap-charts -->
+<p align="center">把今天的热歌榜存成歌单，<br>明天换榜也能接着听。<br>想补齐收藏，就导出缺歌清单。</p>
 
-门铃响了，音箱插播一声提醒，再接着唱。用 [Home Assistant](docs/homeassistant.md#打开) 编排自动化，或直接[推送一段音频](docs/usage.md#推送音频)。
+<p align="center"><a href="docs/usage.md#榜单和网易云歌单"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-missing-dark.svg"><img src="docs/images/readme/btn-missing-light.svg" align="top" alt="缺歌清单：榜单和网易云歌单"></picture></a></p>
+<!-- /readme:cap-charts -->
+
+<p align="center"><img src="docs/images/poster-themes.webp" alt="同一首《Mojito》在夜渡深青、玄墨纯黑、晨雾青和暖宣纸四种主题下的播放页" width="816"></p>
+
+<!-- readme:cap-themes -->
+<p align="center">白天用暖宣纸，熄灯后换玄墨纯黑。<br>给网页挑好日间和夜间主题，<br>它就能跟着系统换。</p>
+
+<p align="center"><a href="docs/usage.md#日间和夜间主题"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-theme-dark.svg"><img src="docs/images/readme/btn-theme-light.svg" align="top" alt="挑好日间和夜间主题：日间和夜间主题"></picture></a></p>
+<!-- /readme:cap-themes -->
+
+<p align="center"><img src="docs/images/poster-brand.webp" alt="八种界面形象，包括纸船、唱盘、锦鲤、卡带、音符、小猫、耳机和声波" width="816"></p>
+
+<!-- readme:cap-brand -->
+<p align="center">进度条上的锦鲤可以换成听歌小猫。<br>也可以上传自家猫的照片，<br>让它陪全家听歌。</p>
+
+<p align="center"><a href="docs/usage.md#界面形象"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-brand-dark.svg"><img src="docs/images/readme/btn-brand-light.svg" align="top" alt="让它陪全家听歌：界面形象"></picture></a></p>
+<!-- /readme:cap-brand -->
+
+<p align="center"><img src="docs/images/poster-home.webp" alt="Home Assistant、开放接口和事件推送把音箱接入家庭自动化" width="816"></p>
+
+<!-- readme:cap-home -->
+<p align="center">门铃响了，音箱插播一声提醒，再接着唱。<br>用 Home Assistant 编排自动化，<br>或直接推送一段音频。</p>
+
+<p align="center"><a href="docs/homeassistant.md#打开"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-ha-dark.svg"><img src="docs/images/readme/btn-ha-light.svg" align="top" alt="Home Assistant：接入 Home Assistant"></picture></a><a href="docs/usage.md#推送音频"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-push-dark.svg"><img src="docs/images/readme/btn-push-light.svg" align="top" alt="推送一段音频：推送音频"></picture></a></p>
+<!-- /readme:cap-home -->
+
+<div align="center">
 
 ## 功能
 
+</div>
+
+<div align="center">
+
 ### 找到想听的
 
-- <a name="&#xfe0f;-开口点歌"></a>[语音点歌](docs/usage.md#能听懂的说法)　点歌手、专辑、收藏、歌单、文件夹或榜单，也能换版本、纠正听错的字。
-- <a name="-几家曲库一个曲库"></a>[合并曲库](docs/usage.md#曲库从哪来)　自定来源顺序，首选连不上就换另一家的同一录音。
-- <a name="-在线补歌"></a>[在线补歌](docs/usage.md#在线补歌)　Subsonic、酷我、酷狗、咪咕、网易云分别开关。登录自己的网易云，会员能听的也能放。
-- <a name="-榜单"></a><a name="&#xfe0f;-网易云歌单"></a>[榜单与网易云歌单](docs/usage.md#榜单和网易云歌单)　四家平台各四张榜，可只听曲库已有的歌。网易云歌单每天同步。
-- <a name="&#xfe0f;-收藏和歌单"></a>[收藏和歌单](docs/usage.md#收藏和歌单)　合并收藏，指定写入位置，批量加歌、改名、换封面。
-- <a name="-歌单搬家"></a>[歌单搬家](docs/usage.md#导入和导出歌单)　导入前先看匹配结果，自建歌单和收藏可以一起打包。
+</div>
+
+<!-- readme:find -->
+<p align="center"><a name="&#xfe0f;-开口点歌"></a><a href="docs/usage.md#能听懂的说法"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-say-m.webp"><img src="docs/images/readme/card-say.webp" width="816" align="top" alt="语音点歌：点歌手、专辑、收藏、歌单、文件夹或榜单，也能换版本、纠正听错的字。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-say-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/cap-say-dark.svg"><img src="docs/images/readme/cap-say-light.svg" align="top" alt=""></picture></a><a name="-几家曲库一个曲库"></a><a href="docs/usage.md#曲库从哪来"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-merge-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-merge-dark.webp"><img src="docs/images/readme/card-merge-light.webp" width="411" align="top" alt="合并曲库：自定来源顺序，首选连不上就换另一家的同一录音。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-merge-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-在线补歌"></a><a href="docs/usage.md#在线补歌"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-online-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-online-dark.webp"><img src="docs/images/readme/card-online-light.webp" width="411" align="top" alt="在线补歌：Subsonic、酷我、酷狗、咪咕、网易云分别开关。登录自己的网易云，会员能听的也能放。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-online-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-榜单"></a><a name="&#xfe0f;-网易云歌单"></a><a href="docs/usage.md#榜单和网易云歌单"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-charts-m.webp"><img src="docs/images/readme/card-charts.webp" width="816" align="top" alt="榜单与网易云歌单：四家平台各四张榜，可只听曲库已有的歌。网易云歌单每天同步。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-charts-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/cap-charts-dark.svg"><img src="docs/images/readme/cap-charts-light.svg" align="top" alt=""></picture></a><a name="&#xfe0f;-收藏和歌单"></a><a href="docs/usage.md#收藏和歌单"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-fav-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-fav-dark.webp"><img src="docs/images/readme/card-fav-light.webp" width="411" align="top" alt="收藏和歌单：合并收藏，指定写入位置，批量加歌、改名、换封面。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-fav-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-歌单搬家"></a><a href="docs/usage.md#导入和导出歌单"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-move-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-move-dark.svg"><img src="docs/images/readme/card-move-light.svg" align="top" alt="歌单搬家：导入前先看匹配结果，自建歌单和收藏可以一起打包。点开看说明"></picture></a></p>
+<!-- /readme:find -->
+
+<div align="center">
 
 ### 放到想听的地方
 
-- <a name="-压住小爱"></a><a name="-多台音箱"></a>[小爱音箱](docs/usage.md#压住小爱的回答)　逐台选模式，三种办法压住回答，聊完接着唱。
-- <a name="-电视端"></a><a name="-投放"></a>[电视](android-tv/README.md#用法)与[投放](docs/configuration.md#投放到-dlna--chromecast)　遥控器搜歌看词，DLNA、Chromecast 交给服务器控制，掉线重连，不抢别的应用。
-- <a name="-接力"></a><a name="-从手机继续到电视"></a>[接力](docs/usage.md#切换输出)　把歌曲、进度、队列和播放方式带到下一台设备。
-- <a name="&#xfe0f;-真实音质"></a>[实际音质](docs/usage.md#音质和版本)　看格式和码率，原地换版本，音箱放不了无损可[转 MP3](docs/configuration.md#无损转-mp3)。
-- <a name="-连续播放"></a>[连续播放](docs/usage.md#连续播放)　插到下一首、整单连播、随机接歌，故事按集数[记住进度](docs/usage.md#睡前故事从昨天那一集接着听)。
-- <a name="-原生客户端"></a><a name="-在家在外都能听"></a>[安卓和 Windows](docs/usage.md#安装与更新原生客户端)　自动发现服务器，后台播放，锁屏和耳机控制。[在外面听](docs/usage.md#在外面也想听)可自动换地址、分开选音质。
+</div>
+
+<!-- readme:play -->
+<p align="center"><a name="-压住小爱"></a><a name="-多台音箱"></a><a href="docs/usage.md#压住小爱的回答"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-xiaoai-m.webp"><img src="docs/images/readme/card-xiaoai.webp" width="816" align="top" alt="小爱音箱：逐台选模式，三种办法压住回答，聊完接着唱。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-xiaoai-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/cap-xiaoai-dark.svg"><img src="docs/images/readme/cap-xiaoai-light.svg" align="top" alt=""></picture></a><a name="-电视端"></a><a href="android-tv/README.md#用法"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-tv-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-tv-dark.webp"><img src="docs/images/readme/card-tv-light.webp" width="411" align="top" alt="电视：遥控器搜歌看词。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-tv-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-投放"></a><a href="docs/configuration.md#投放到-dlna--chromecast"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-cast-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-cast-dark.svg"><img src="docs/images/readme/card-cast-light.svg" align="top" alt="投放：DLNA、Chromecast 交给服务器控制，掉线重连，不抢别的应用。点开看说明"></picture></a><a name="-接力"></a><a name="-从手机继续到电视"></a><a href="docs/usage.md#切换输出"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-relay-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-relay-dark.webp"><img src="docs/images/readme/card-relay-light.webp" width="411" align="top" alt="接力：把歌曲、进度、队列和播放方式带到下一台设备。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-relay-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-连续播放"></a><a href="docs/usage.md#连续播放"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-queue-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-queue-dark.webp"><img src="docs/images/readme/card-queue-light.webp" width="411" align="top" alt="连续播放：插到下一首、整单连播、随机接歌。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-queue-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="&#xfe0f;-真实音质"></a><a href="docs/usage.md#音质和版本"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-quality-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-quality-dark.webp"><img src="docs/images/readme/card-quality-light.webp" width="411" align="top" alt="实际音质：看格式和码率，原地换版本。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-quality-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a href="docs/configuration.md#无损转-mp3"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-mp3-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-mp3-dark.webp"><img src="docs/images/readme/card-mp3-light.webp" width="411" align="top" alt="无损转 MP3：音箱放不了无损，可转 MP3。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-mp3-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-原生客户端"></a><a href="docs/usage.md#安装与更新原生客户端"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-clients-m.webp"><img src="docs/images/readme/card-clients.webp" width="816" align="top" alt="安卓和 Windows：自动发现服务器，后台播放，锁屏和耳机控制。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-clients-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/cap-clients-dark.svg"><img src="docs/images/readme/cap-clients-light.svg" align="top" alt=""></picture></a><a href="docs/usage.md#睡前故事从昨天那一集接着听"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-story-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-story-dark.svg"><img src="docs/images/readme/card-story-light.svg" align="top" alt="记住进度：故事按集数记住进度，从昨天那一集接着听。点开看说明"></picture></a><a name="-在家在外都能听"></a><a href="docs/usage.md#在外面也想听"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-away-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-away-dark.webp"><img src="docs/images/readme/card-away-light.webp" width="411" align="top" alt="在外面听：安卓、Windows 和电视自动换地址，在家在外分开选音质。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-away-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a></p>
+<!-- /readme:play -->
+
+<div align="center">
 
 ### 一家人一起用
 
-- <a name="-家庭成员"></a>[家庭成员](docs/usage.md#家庭成员与权限)　各自登录，共用收藏和歌单，分配歌单管理者和闹钟权限。
-- <a name="-音乐闹钟"></a>[音乐闹钟](docs/usage.md#音乐闹钟)　用单曲、收藏、歌单或榜单叫醒你，认工作日和调休。
-- <a name="&#xfe0f;-传声"></a><a name="-ai-问答实验性"></a>[传声](docs/usage.md#传声)　按住说「吃饭了」，让几台音箱都播一遍。[AI 问答](docs/usage.md#ai-问答实验性)可接自己的模型，聊天或凭歌词猜歌。
-- <a name="-home-assistant"></a><a name="-事件推送"></a>[智能家居](docs/homeassistant.md#能做什么)　翻曲库、点歌、播报，给 Music Assistant 当播放器。[事件推送](docs/usage.md#事件推送)把播放、缺歌等消息发到群里或 Webhook。
-- <a name="-缓存与空间"></a>[缓存与空间](docs/usage.md#缓存与空间)　线上歌、转码和封面共用上限，默认 4 GB，可分类清空。
-- <a name="&#xfe0f;-一键更新"></a>[更新与退回](docs/deployment.md#更新与退回)　支持页面更新的版本会验签，新程序起不来会自动退回。
+</div>
+
+<!-- readme:family -->
+<p align="center"><a name="-home-assistant"></a><a href="docs/homeassistant.md#能做什么"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-home-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-home-dark.svg"><img src="docs/images/readme/card-home-light.svg" align="top" alt="智能家居：翻曲库、点歌、播报，给 Music Assistant 当播放器。点开看说明"></picture></a><a name="-家庭成员"></a><a href="docs/usage.md#家庭成员与权限"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-family-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-family-dark.svg"><img src="docs/images/readme/card-family-light.svg" align="top" alt="家庭成员：各自登录，共用收藏和歌单，分配歌单管理者和闹钟权限。点开看说明"></picture></a><a name="-音乐闹钟"></a><a href="docs/usage.md#音乐闹钟"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-alarm-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-alarm-dark.svg"><img src="docs/images/readme/card-alarm-light.svg" align="top" alt="音乐闹钟：用单曲、收藏、歌单或榜单叫醒你，认工作日和调休。点开看说明"></picture></a><a name="&#xfe0f;-传声"></a><a href="docs/usage.md#传声"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-intercom-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-intercom-dark.svg"><img src="docs/images/readme/card-intercom-light.svg" align="top" alt="传声：按住说「吃饭了」，让几台音箱都播一遍。点开看说明"></picture></a><a name="-ai-问答实验性"></a><a href="docs/usage.md#ai-问答实验性"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-ai-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-ai-dark.webp"><img src="docs/images/readme/card-ai-light.webp" width="411" align="top" alt="AI 问答（实验性）：可接自己的模型，聊天或凭歌词猜歌。点开看说明"></picture><picture><source media="(max-width: 767px)" srcset="docs/images/readme/cap-ai-m.svg"><img src="docs/images/readme/blank.svg" align="top" alt=""></picture></a><a name="-事件推送"></a><a href="docs/usage.md#事件推送"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-push-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-push-dark.svg"><img src="docs/images/readme/card-push-light.svg" align="top" alt="事件推送：把播放、缺歌等消息发到群里或 Webhook。点开看说明"></picture></a><a name="-缓存与空间"></a><a href="docs/usage.md#缓存与空间"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-cache-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-cache-dark.svg"><img src="docs/images/readme/card-cache-light.svg" align="top" alt="缓存与空间：线上歌、转码和封面共用上限，默认 4 GB，可分类清空。点开看说明"></picture></a><a name="&#xfe0f;-一键更新"></a><a href="docs/deployment.md#更新与退回"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/card-update-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-update-dark.svg"><img src="docs/images/readme/card-update-light.svg" align="top" alt="更新与退回：支持页面更新的版本会验签，新程序起不来会自动退回。点开看说明"></picture></a></p>
+<!-- /readme:family -->
 
 <a name="几个常用例子"></a>
 
-**试试这两句**　「收藏这首」→「加到通勤歌单」。只想写到一家，就说「加到飞牛的通勤歌单」。[看看还能怎么说](docs/usage.md#能听懂的说法)
+<p align="center"><b>试试这两句</b><br>「收藏这首」→「加到通勤歌单」。<br>只想写到一家，就说「加到飞牛的通勤歌单」。</p>
+
+<!-- readme:phrases -->
+<p align="center"><a href="docs/usage.md#能听懂的说法"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-phrases-dark.svg"><img src="docs/images/readme/btn-phrases-light.svg" align="top" alt="看看还能怎么说：能听懂的说法"></picture></a></p>
+<!-- /readme:phrases -->
+
+<div align="center">
 
 ## 整体结构
 
-你用小爱、手机、电脑或电视点歌，NAS 上的 [TrackFerry](docs/architecture.md#点歌流程) 先查自家曲库，再按需找线上版本，把歌送到你选的设备。
+</div>
 
-<details>
-<summary>展开看完整结构图</summary>
+<p align="center">你用小爱、手机、电脑或电视点歌，<br>NAS 上的 TrackFerry 先查自家曲库，<br>再按需找线上版本，把歌送到你选的设备。</p>
 
-<p align="center">
-  <img src="docs/images/topology.webp" width="510" alt="歌从哪里来：飞牛音乐、Navidrome、Jellyfin、Emby 曲库服务器，可同时挂载的音乐文件夹，四家榜单和网易云歌单，四家在线平台与 Subsonic 服务器。谁来发号施令：对小爱说‘播放潮汐’，手机或电脑（第 2 端）的网页、安卓或 Windows 原生应用，点歌看歌词的电视应用（第 3 端），接入自动化的 Home Assistant 媒体播放器。中间是 NAS 上一个 Docker 容器里的 TrackFerry 服务端（第 1 端），负责听懂口令、层层找歌、压住小爱、断点续播、下一首排队、连播与随机、换版本、接力换设备、多曲库合一、收藏与歌单、缺歌清单、缓存与空间、事件推送、AI 问答和验签自更新。声音落在各放各的小爱音箱、装了 TrackFerry 的电视、DLNA 功放音响或电视盒子、用 Google 投放协议的 Chromecast，也能从手机或电脑本机直出，或经 AirPlay、Cast 播放。">
-</p>
+<!-- readme:process -->
+<p align="center"><a href="docs/architecture.md#点歌流程"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-process-dark.svg"><img src="docs/images/readme/btn-process-light.svg" align="top" alt="TrackFerry 点歌流程：架构里的点歌流程"></picture></a></p>
+<!-- /readme:process -->
 
-[服务端](docs/architecture.md)用 Go 和 SQLite，内置 React 网页。安卓和 Windows 共用 [Rust 核心](native-core/README.md)，[电视端](docs/android-tv.md)用 Compose for TV 和 Media3。
+<!-- readme:topology -->
+<p align="center"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/topology-m.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/topology-dark.webp"><img src="docs/images/readme/topology-light.webp" width="824" align="top" alt="歌从哪里来：飞牛音乐、Navidrome、Jellyfin、Emby 曲库服务器，可同时挂载的音乐文件夹，四家榜单和网易云歌单，四家在线平台与 Subsonic 服务器。谁来发号施令：对小爱说‘播放潮汐’，手机或电脑（第 2 端）的网页、安卓或 Windows 原生应用，点歌看歌词的电视应用（第 3 端），接入自动化的 Home Assistant 媒体播放器。中间是 NAS 上一个 Docker 容器里的 TrackFerry 服务端（第 1 端），负责听懂口令、层层找歌、压住小爱、断点续播、下一首排队、连播与随机、换版本、接力换设备、多曲库合一、收藏与歌单、缺歌清单、缓存与空间、事件推送、AI 问答和验签自更新。声音落在各放各的小爱音箱、装了 TrackFerry 的电视、DLNA 功放音响或电视盒子、用 Google 投放协议的 Chromecast，也能从手机或电脑本机直出，或经 AirPlay、Cast 播放。"></picture></p>
+<!-- /readme:topology -->
 
-</details>
+<p align="center">服务端用 Go 和 SQLite，内置 React 网页。<br>安卓和 Windows 共用 Rust 核心，<br>电视端用 Compose for TV 和 Media3。</p>
+
+<!-- readme:parts -->
+<p align="center"><a href="docs/architecture.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-server-dark.svg"><img src="docs/images/readme/btn-server-light.svg" align="top" alt="服务端：架构说明"></picture></a><a href="native-core/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-core-dark.svg"><img src="docs/images/readme/btn-core-light.svg" align="top" alt="Rust 核心：安卓和 Windows 共用的核心"></picture></a><a href="docs/android-tv.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-tvdesign-dark.svg"><img src="docs/images/readme/btn-tvdesign-light.svg" align="top" alt="电视端：电视端设计说明"></picture></a></p>
+<!-- /readme:parts -->
+
+<div align="center">
 
 ## 界面
 
-网页和安卓手机、电视、Windows 客户端的截图均为实拍，已脱敏。封面、歌手照、音乐平台图标和歌词都做了模糊处理，歌词只保留正在唱的一句。版权归各自权利人。点图可放大。
+</div>
+
+<p align="center">网页和安卓手机、电视、Windows 客户端的<br>截图均为实拍，已脱敏。<br>封面、歌手照、音乐平台图标和歌词<br>都做了模糊处理，歌词只保留正在唱的一句。<br>版权归各自权利人。点图可放大。</p>
 
 <a name="-手机口袋里的总控台"></a>
 
+<div align="center">
+
 ### 手机网页
+
+</div>
 
 <p align="center">
   <img src="docs/images/frame-m-now-dark.webp" alt="深色播放页《Mojito》" width="32%">
@@ -120,66 +180,35 @@ TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直
   <img src="docs/images/frame-m-output.webp" alt="切换输出的设备列表" width="32%">
 </p>
 
-<details>
-<summary>展开看更多手机网页（5 张）</summary>
-
-<p align="center">
-  <img src="docs/images/frame-m-lyrics.webp" alt="当前歌词与进度" width="32%">
-  <img src="docs/images/frame-m-speakers.webp" alt="音箱列表与立体声组合" width="32%">
-  <img src="docs/images/frame-m-search.webp" alt="按歌手、专辑、歌曲搜索" width="32%">
-</p>
-
-<p align="center">
-  <img src="docs/images/frame-m-charts.webp" alt="手机热歌榜首是《葡萄成熟时》，歌曲旁标有来源" width="32%">
-  <img src="docs/images/frame-m-settings.webp" alt="按类别查看设置" width="32%">
-</p>
-
-</details>
-
 <a name="&#xfe0f;-电脑同一套更宽"></a>
+
+<div align="center">
 
 ### 电脑网页
 
+</div>
+
 <p align="center">
-  <img src="docs/images/frame-d-now-dark.webp" alt="深色播放页《Mojito》" width="49%">
-  <img src="docs/images/frame-d-library.webp" alt="曲库专辑墙" width="49%">
+  <img src="docs/images/frame-d-now-dark.webp" alt="深色播放页《Mojito》" width="48.4%">
+  <img src="docs/images/frame-d-library.webp" alt="曲库专辑墙" width="48.4%">
 </p>
 
 <p align="center">
-  <img src="docs/images/frame-d-flow.webp" alt="试一句的流转与耗时" width="49%">
-  <img src="docs/images/frame-d-album.webp" alt="《七里香》专辑曲目" width="49%">
+  <img src="docs/images/frame-d-flow.webp" alt="试一句的流转与耗时" width="48.4%">
+  <img src="docs/images/frame-d-album.webp" alt="《七里香》专辑曲目" width="48.4%">
 </p>
-
-<details>
-<summary>展开看更多电脑网页（8 张）</summary>
-
-<p align="center">
-  <img src="docs/images/frame-d-now-light.webp" alt="浅色播放页《稻香》" width="49%">
-  <img src="docs/images/frame-d-search.webp" alt="搜索周杰伦的结果" width="49%">
-</p>
-
-<p align="center">
-  <img src="docs/images/frame-d-artist.webp" alt="陈奕迅的专辑" width="49%">
-  <img src="docs/images/frame-d-charts.webp" alt="电脑热歌榜首是《两难》，曲库已有 31 首" width="49%">
-</p>
-
-<p align="center">
-  <img src="docs/images/frame-d-say.webp" alt="「怎么说」把「我想听原野是我家」分成口令和歌名" width="49%">
-  <img src="docs/images/frame-d-speakers.webp" alt="音箱和立体声组合" width="49%">
-</p>
-
-<p align="center">
-  <img src="docs/images/frame-d-speaker.webp" alt="单台音箱的接管和转码选项" width="49%">
-  <img src="docs/images/frame-d-settings.webp" alt="各类设置和曲库来源" width="49%">
-</p>
-
-</details>
 
 <a name="-电视大屏也归它管"></a>
 
+<div align="center">
+
 ### 原生客户端
 
-[安卓手机](android-native/README.md) · [Windows](windows-native/README.md) · [Android TV](android-tv/README.md)
+</div>
+
+<!-- readme:clients -->
+<p align="center"><a href="android-native/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-android-dark.svg"><img src="docs/images/readme/btn-android-light.svg" align="top" alt="安卓手机：安卓手机客户端说明"></picture></a><a href="windows-native/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-windows-dark.svg"><img src="docs/images/readme/btn-windows-light.svg" align="top" alt="Windows：Windows 客户端说明"></picture></a><a href="android-tv/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-androidtv-dark.svg"><img src="docs/images/readme/btn-androidtv-light.svg" align="top" alt="Android TV：Android TV 客户端说明"></picture></a></p>
+<!-- /readme:clients -->
 
 <p align="center">
   <img src="docs/images/poster-android.webp" alt="安卓手机的「此刻」播放《葡萄成熟时》，后面是曲库专辑墙" width="32%">
@@ -187,11 +216,27 @@ TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直
   <img src="docs/images/poster-tv.webp" alt="Android TV 播放《葡萄成熟时》，左侧是封面和频谱，右侧是同步歌词" width="32%">
 </p>
 
+<!-- readme:gallery -->
+<p align="center"><a href="docs/gallery.md"><picture><source media="(max-width: 767px)" srcset="docs/images/gallery-phone.webp"><img src="docs/images/gallery-wide.webp" width="816" alt="看全部界面：手机网页、电脑网页、安卓、Windows 和电视，共 32 张，点开进图集"></picture></a></p>
+<!-- /readme:gallery -->
+
+<div align="center">
+
 ## 快速开始
 
-**飞牛 fnOS**　在应用中心安装 TrackFerry，点桌面图标就能看到初始化码。也可以[手动安装 FPK](fnos-app/README.md#安装和首次打开)。
+</div>
 
-**Docker**　在 NAS 上下载部署文件、启动服务，从日志里取初始化码。
+<!-- readme:start -->
+<p align="center"><a href="fnos-app/README.md#安装和首次打开"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/start-fnos-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/start-fnos-dark.svg"><img src="docs/images/readme/start-fnos-light.svg" align="top" alt="飞牛 fnOS：在应用中心安装 TrackFerry，点桌面图标就能看到初始化码。点开看说明"></picture></a><a href="docs/deployment.md#第一步放好文件"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/start-docker-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/start-docker-dark.svg"><img src="docs/images/readme/start-docker-light.svg" align="top" alt="Docker：在 NAS 上下载部署文件、启动服务，从日志里取初始化码。点开看说明"></picture></a></p>
+<!-- /readme:start -->
+
+<p align="center"><b>飞牛 fnOS</b><br>在应用中心安装就行，也可以手动安装。</p>
+
+<!-- readme:fpk -->
+<p align="center"><a href="fnos-app/README.md#安装和首次打开"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/btn-fpk-dark.svg"><img src="docs/images/readme/btn-fpk-light.svg" align="top" alt="手动安装 FPK：飞牛应用包的安装步骤"></picture></a></p>
+<!-- /readme:fpk -->
+
+<p align="center"><b>Docker</b><br>在 NAS 上依次执行这三条命令：</p>
 
 ```sh
 mkdir -p trackferry && cd trackferry && curl -fLO https://raw.githubusercontent.com/madrays/trackferry/main/compose.yaml
@@ -199,123 +244,37 @@ docker compose up -d
 docker compose logs trackferry
 ```
 
-打开 `http://<NAS 地址>:18561`，填初始化码，设置管理密码。没有小爱就在下一步跳过关联小米账号。在「设置 → 曲库」连上一家曲库，进「搜索」点一首歌，先在本机听。网页打不开，先看 NAS 防火墙有没有放行 TCP 18561。
+<p align="center">打开 <code>http://&lt;NAS 地址&gt;:18561</code>，<br>填初始化码，设置管理密码。<br>没有小爱就在下一步跳过关联小米账号。<br>在「设置 → 曲库」连上一家曲库，<br>进「搜索」点一首歌，先在本机听。</p>
 
-<details>
-<summary><b>用音乐文件夹，或改端口、缓存盘</b></summary>
+<p align="center">网页打不开，<br>先看 NAS 防火墙有没有放行 TCP 18561。</p>
 
-Docker 需要 Linux NAS 和 Compose v2。支持 amd64、arm64，另有未经实机验证的 armv7 镜像。没找到初始化码可执行 `docker exec trackferry /trackferry setup-code`。
+<p align="center"><b>装好了，接着做这些</b></p>
 
-网页默认用 TCP 18561，电视直连用 TCP 18562。要改端口，请看[配置](docs/configuration.md)。线上歌默认存进 `data/cache`，也可以[换到别的盘](docs/deployment.md#把听过的线上歌放到机械盘)。
+<!-- readme:more -->
+<p align="center"><a href="docs/usage.md#用几个音乐文件夹"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/more-folder-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/more-folder-dark.svg"><img src="docs/images/readme/more-folder-light.svg" align="top" alt="音乐文件夹和端口：把 NAS 上的文件夹挂成曲库，也能改端口、换缓存盘。点开看说明"></picture></a><a href="docs/usage.md#音箱的三种模式"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/more-takeover-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/more-takeover-dark.svg"><img src="docs/images/readme/more-takeover-light.svg" align="top" alt="接管和没声音：先观察再接管小爱音箱，没声音时按症状排查。点开看说明"></picture></a><a href="docs/usage.md#装到手机或电脑桌面"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/more-devices-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/more-devices-dark.svg"><img src="docs/images/readme/more-devices-light.svg" align="top" alt="装到各端和功放：手机、电脑、电视各有装法，功放和音响走投放。点开看说明"></picture></a><a href="docs/deployment.md#更新与退回"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/more-upgrade-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/more-upgrade-dark.svg"><img src="docs/images/readme/more-upgrade-light.svg" align="top" alt="更新：Docker 在页面里点一下或用命令，飞牛走应用中心。点开看说明"></picture></a><a href="docs/deployment.md#从源码构建"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/more-source-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/more-source-dark.svg"><img src="docs/images/readme/more-source-light.svg" align="top" alt="从源码构建：想自己修改，或拉不到镜像时，用源码构建并启动。点开看说明"></picture></a></p>
+<!-- /readme:more -->
 
-用音乐文件夹时，编辑 `compose.yaml`，去掉 `volumes` 下音乐文件夹那一行开头的 `#`。把左边换成 NAS 上的实际路径，保留右边的 `:ro` 只读挂载。
-
-```yaml
-- /vol1/1000/Music:/music:ro
-```
-
-有好几个文件夹就一行挂一个，冒号右边各起一个不同的名字：
-
-```yaml
-- /vol1/1000/Music:/music:ro
-- /vol2/1000/Live:/music-live:ro
-- /vol3/1000/儿歌:/music-kids:ro
-```
-
-在文件所在目录再执行 `docker compose up -d`。到「设置 → 曲库 → 音乐文件夹」打开开关，主文件夹 `/music` 就能用了。再点「添加文件夹」，分别选 `/music-live` 和 `/music-kids`。
-
-</details>
-
-<details>
-<summary><b>接管小爱音箱，或排查没声音的原因</b></summary>
-
-登录小米账号，在「设置 → 小爱音箱 → 音箱取歌地址」填音箱能访问的 NAS 地址，点「保存并试一下」。老配置的 `TRACKFERRY_URL` 只提供初始值，网页保存的地址优先。
-
-把音箱设为「观察」，说「播放晴天」，去「流转」看它找得对不对。先让其他程序退出对这台音箱的控制，再改成「接管」。**一只喇叭只能有一个神。**
-
-**MP3 能放，FLAC 没声音？** 点开那台音箱，检查「无损转 MP3」。L05B、L05C、LX05、L16A 默认开启，能放无损的音箱可以关掉。
-
-- 飞牛音乐、Navidrome、Jellyfin 和 Emby 可以在各自的服务器转码，用默认镜像即可。
-- 音乐文件夹需要 ffmpeg。把 `compose.yaml` 的 `image` 改成 `madrays/trackferry:ffmpeg`，再执行 `docker compose up -d`。这个镜像要用命令更新。
-
-[查看转码耗时、音质和限制](docs/configuration.md#无损转-mp3)
-
-管理页打不开或音箱取不到歌，先查 TCP 18561。[按症状排查](docs/troubleshooting.md#接管了没出声)
-
-</details>
-
-<details>
-<summary><b>装到手机、电脑和电视，接上功放</b></summary>
-
-iPhone 用 Safari 打开，点「分享 → 添加到主屏幕」。安卓、Windows 和电视在网页「设置 → 关于 → 下载客户端」找对应版本。[安装与更新](docs/usage.md#安装与更新原生客户端) · [给家人开账号](docs/usage.md#给家人开账号)
-
-电视打开应用选 NAS，再在「更多 → 电视和投放」里输入电视上的配对码。DLNA 和 Chromecast 也在这里打开。电视直连用 TCP 18562，HTTPS 反代走网页端口。自动发现用 UDP 5353，DLNA 搜索用 UDP 1900。[放行端口](docs/deployment.md#第四步放行端口)
-
-</details>
-
-<details>
-<summary><b>更新</b></summary>
-
-两种装法，更新方式不一样。
-
-**Docker 部署**
-
-“设置 → 关于”会提示新版本，点“更新”即可——它把新程序下载到 `data/update`，下次启动时接管，
-镜像本身不动，起不来会自动退回旧版本。用的是 `ffmpeg` 镜像时没有这个按钮，用下面的命令更新。
-
-也可以用命令：先备份 `data`，再在 `compose.yaml` 所在目录执行：
-
-```sh
-docker compose pull && docker compose up -d
-```
-
-**飞牛应用包（fnOS）**
-
-在应用中心里更新，和别的应用一样：有新版时应用中心会提示，点更新即可。
-
-不想等应用中心审核，就在「设置 → 关于」打开「抢先更新」，新版本一发布就能在页面里直接装；应用中心更新到同一版后自动换回去。
-
-- 升级走应用中心，或抢先更新；
-- 数据（管理密码、曲库索引、音箱设置、缓存）都保留，位置不变；
-- 缓存目录如果放在你自己授权的目录里，升级也不会动它。
-
-</details>
-
-<details>
-<summary><b>从源码构建</b></summary>
-
-```sh
-git clone https://github.com/madrays/trackferry.git && cd trackferry
-```
-
-修改 `compose.yaml` 后执行：
-
-```sh
-docker compose -f compose.yaml -f compose.build.yaml up -d --build
-```
-
-</details>
+<div align="center">
 
 ## 文档
 
-| 使用 | 了解与参与 |
-| --- | --- |
-| 🚀 [部署教程](docs/deployment.md) | 🧭 [架构](docs/architecture.md) |
-| 🗣️ [使用说明](docs/usage.md) | 🔌 [接口](docs/api.md) |
-| 📱 [装到手机](docs/usage.md#装到手机或电脑桌面) | 🎧 [音箱的三种模式](docs/usage.md#音箱的三种模式) |
-| 📺 [电视端](docs/android-tv.md) | 🔁 [连续播放](docs/usage.md#连续播放) |
-| 📲 [原生客户端](docs/usage.md#安装与更新原生客户端) | 🐟 [飞牛应用包](fnos-app/README.md) |
-| 🏠 [接入 Home Assistant](docs/homeassistant.md) | 🤝 [参与贡献](CONTRIBUTING.md) |
-| ⚙️ [配置](docs/configuration.md) | 📝 [更新记录](CHANGELOG.md) |
-| 🩺 [问题排查](docs/troubleshooting.md) | 💛 [致谢](docs/credits.md) |
-| 🔐 [隐私与安全](docs/security.md) | 🔔 [事件推送](docs/api.md#事件推送) |
-| 🚗 [在外面也想听](docs/usage.md#在外面也想听) | ⏰ [音乐闹钟](docs/usage.md#音乐闹钟) |
-| 📦 [导入和导出歌单](docs/usage.md#导入和导出歌单) | 🧰 [备份和诊断](docs/usage.md#备份和诊断) |
-| 🎵 [曲库从哪来](docs/usage.md#曲库从哪来) | 🤖 [AI 问答（实验性）](docs/usage.md#ai-问答实验性) |
-| 🏆 [榜单和网易云歌单](docs/usage.md#榜单和网易云歌单) | ❤️ [收藏和歌单](docs/usage.md#收藏和歌单) |
-| 📚 [故事歌单与跨设备进度](docs/usage.md#睡前故事从昨天那一集接着听) | 🔄 [更新与退回](docs/deployment.md#更新与退回) |
+</div>
+
+<!-- readme:docs -->
+<p align="center"><b>使用</b></p>
+
+<p align="center"><a href="docs/deployment.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-deploy-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-deploy-dark.svg"><img src="docs/images/readme/use-deploy-light.svg" align="top" alt="部署教程：打开文档"></picture></a><a href="docs/usage.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-usage-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-usage-dark.svg"><img src="docs/images/readme/use-usage-light.svg" align="top" alt="使用说明：打开文档"></picture></a><a href="docs/usage.md#装到手机或电脑桌面"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-phone-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-phone-dark.svg"><img src="docs/images/readme/use-phone-light.svg" align="top" alt="装到手机：打开文档"></picture></a><a href="android-tv/README.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-tv-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-tv-dark.svg"><img src="docs/images/readme/use-tv-light.svg" align="top" alt="电视端：打开文档"></picture></a><a href="docs/usage.md#安装与更新原生客户端"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-native-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-native-dark.svg"><img src="docs/images/readme/use-native-light.svg" align="top" alt="原生客户端：打开文档"></picture></a><a href="docs/homeassistant.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-ha-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-ha-dark.svg"><img src="docs/images/readme/use-ha-light.svg" align="top" alt="接入 Home Assistant：打开文档"></picture></a><a href="docs/configuration.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-config-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-config-dark.svg"><img src="docs/images/readme/use-config-light.svg" align="top" alt="配置：打开文档"></picture></a><a href="docs/troubleshooting.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-fix-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-fix-dark.svg"><img src="docs/images/readme/use-fix-light.svg" align="top" alt="问题排查：打开文档"></picture></a><a href="docs/security.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-privacy-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-privacy-dark.svg"><img src="docs/images/readme/use-privacy-light.svg" align="top" alt="隐私与安全：打开文档"></picture></a><a href="docs/usage.md#在外面也想听"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-away-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-away-dark.svg"><img src="docs/images/readme/use-away-light.svg" align="top" alt="在外面也想听：打开文档"></picture></a><a href="docs/usage.md#导入和导出歌单"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-move-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-move-dark.svg"><img src="docs/images/readme/use-move-light.svg" align="top" alt="导入和导出歌单：打开文档"></picture></a><a href="docs/usage.md#曲库从哪来"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-library-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-library-dark.svg"><img src="docs/images/readme/use-library-light.svg" align="top" alt="曲库从哪来：打开文档"></picture></a><a href="docs/usage.md#榜单和网易云歌单"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-charts-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-charts-dark.svg"><img src="docs/images/readme/use-charts-light.svg" align="top" alt="榜单和网易云歌单：打开文档"></picture></a><a href="docs/usage.md#睡前故事从昨天那一集接着听"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/use-story-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/use-story-dark.svg"><img src="docs/images/readme/use-story-light.svg" align="top" alt="故事歌单与跨设备进度：打开文档"></picture></a></p>
+
+<p align="center"><b>了解与参与</b></p>
+
+<p align="center"><a href="docs/architecture.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-arch-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-arch-dark.svg"><img src="docs/images/readme/know-arch-light.svg" align="top" alt="架构：打开文档"></picture></a><a href="docs/api.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-api-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-api-dark.svg"><img src="docs/images/readme/know-api-light.svg" align="top" alt="接口：打开文档"></picture></a><a href="docs/android-tv.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-tvdesign-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-tvdesign-dark.svg"><img src="docs/images/readme/know-tvdesign-light.svg" align="top" alt="电视端设计：打开文档"></picture></a><a href="fnos-app/README.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-fnos-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-fnos-dark.svg"><img src="docs/images/readme/know-fnos-light.svg" align="top" alt="飞牛应用包：打开文档"></picture></a><a href="CONTRIBUTING.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-join-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-join-dark.svg"><img src="docs/images/readme/know-join-light.svg" align="top" alt="参与贡献：打开文档"></picture></a><a href="docs/usage.md#音箱的三种模式"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-modes-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-modes-dark.svg"><img src="docs/images/readme/know-modes-light.svg" align="top" alt="音箱的三种模式：打开文档"></picture></a><a href="docs/usage.md#连续播放"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-loop-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-loop-dark.svg"><img src="docs/images/readme/know-loop-light.svg" align="top" alt="连续播放：打开文档"></picture></a><a href="docs/usage.md#音乐闹钟"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-alarm-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-alarm-dark.svg"><img src="docs/images/readme/know-alarm-light.svg" align="top" alt="音乐闹钟：打开文档"></picture></a><a href="docs/usage.md#收藏和歌单"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-fav-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-fav-dark.svg"><img src="docs/images/readme/know-fav-light.svg" align="top" alt="收藏和歌单：打开文档"></picture></a><a href="docs/usage.md#ai-问答实验性"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-ai-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-ai-dark.svg"><img src="docs/images/readme/know-ai-light.svg" align="top" alt="AI 问答（实验性）：打开文档"></picture></a><a href="docs/api.md#事件推送"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-push-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-push-dark.svg"><img src="docs/images/readme/know-push-light.svg" align="top" alt="事件推送：打开文档"></picture></a><a href="docs/usage.md#备份和诊断"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-backup-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-backup-dark.svg"><img src="docs/images/readme/know-backup-light.svg" align="top" alt="备份和诊断：打开文档"></picture></a><a href="docs/deployment.md#更新与退回"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-rollback-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-rollback-dark.svg"><img src="docs/images/readme/know-rollback-light.svg" align="top" alt="更新与退回：打开文档"></picture></a><a href="CHANGELOG.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-log-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-log-dark.svg"><img src="docs/images/readme/know-log-light.svg" align="top" alt="更新记录：打开文档"></picture></a><a href="docs/credits.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/know-credits-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/know-credits-dark.svg"><img src="docs/images/readme/know-credits-light.svg" align="top" alt="致谢：打开文档"></picture></a></p>
+<!-- /readme:docs -->
+
+<div align="center">
 
 ## 参与
+
+</div>
 
 <img src="https://tfapi.iuio.de/add55890/card.svg" alt="下一程 · 原生客户端：第一档 ¥500 已攒满，安卓 + Windows 原生端已经可以用了；下一档 iOS + Mac 原生端从 ¥1000 改成了 ¥3000；底下一栏是已经上船的同路人" width="100%">
 
@@ -345,7 +304,11 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
 
 </div>
 
+<div align="center">
+
 ## 同路人
+
+</div>
 
 TrackFerry 最早就是用了 [xiaomusic](https://github.com/hanxi/xiaomusic) 之后才想做的。现在 xiaomusic 停更了，作者 hanxi 转去做 Songloft，停更公告里还顺手推荐了 TrackFerry，感谢大佬抬一手 🙏
 
@@ -401,7 +364,11 @@ TrackFerry 不合用的话，这两个也值得看看：
 | 在哪用 | 网页 + Android TV，安卓 / Windows 原生端 | 全平台原生客户端 + Kodi | 网页，扫码就进 |
 | 适合 | 想让小爱、电视、功放乖乖听话 | 想要功能多、客户端全 | 办公室，或一家人抢一只音箱 |
 
+<div align="center">
+
 ## 版权与使用说明
+
+</div>
 
 TrackFerry 是面向个人与家庭的自托管本地音乐播放与管理工具，使用前请留意以下约定：
 
@@ -414,7 +381,11 @@ TrackFerry 是面向个人与家庭的自托管本地音乐播放与管理工具
 
 请尊重知识产权，支持正版音乐。
 
+<div align="center">
+
 ## 致谢与许可
+
+</div>
 
 感谢 [xiaomusic](https://github.com/hanxi/xiaomusic)、[fnmusic-miot](https://github.com/le5inioo/fnmusic-miot)、[songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot)、[fnos_music_ext](https://github.com/javycoder/fnos_music_ext) 和 [musicdl](https://github.com/CharlesPikachu/musicdl)。
 

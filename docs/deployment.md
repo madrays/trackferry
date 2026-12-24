@@ -190,6 +190,8 @@ docker compose start
 
 ## 更新与退回
 
+两种装法，更新方式不一样。这里讲 Docker 部署，飞牛应用包看[飞牛的更新说明](../fnos-app/README.md#更新)。
+
 “设置 → 关于”每天检查两次新版本，不会自己安装。
 
 **在线更新**：在“设置 → 关于”点“更新”。程序从 GitHub 下载新版本，核对签名，备份数据库，然后在容器里重启，`compose.yaml` 不用改。新版本连续三次启动不了，会退回上一个正常的版本并还原数据库。从 1.1.0 开始支持。
@@ -198,7 +200,7 @@ docker compose start
 
 连不上 GitHub 时，在同一处填代理地址，支持 http、https、socks5，如 `http://192.168.1.2:7890`。代理只用于检查和下载更新，点歌、曲库、小米和在线音源都不经过它。
 
-新版本放在 `data/update`。镜像比它新时自动改用镜像里的程序；想放弃在线更新、回到镜像的版本，停下容器，删掉 `data/update/installed.json` 再启动。容器需要 `restart: unless-stopped`，数据目录不能挂载成 `noexec`。
+新版本放在 `data/update`，镜像本身不动。镜像比它新时自动改用镜像里的程序；想放弃在线更新、回到镜像的版本，停下容器，删掉 `data/update/installed.json` 再启动。容器需要 `restart: unless-stopped`，数据目录不能挂载成 `noexec`。
 
 **用命令更新**：先备份，再在 `compose.yaml` 所在目录执行：
 
@@ -221,6 +223,8 @@ docker compose pull && docker compose up -d
 ```sh
 git clone https://github.com/madrays/trackferry.git && cd trackferry
 ```
+
+修改 `compose.yaml` 后执行：
 
 ```sh
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
