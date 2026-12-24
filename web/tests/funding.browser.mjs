@@ -8,10 +8,23 @@ const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.ur
 const shots = process.argv[2];
 const partners = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: `船客${i + 1}`, amount: 5000 - i * 500, count: 1, first_at: '2026-10-01', last_at: '2026-10-01' }));
 const funding = { raised: 200, backers: 6, updated: '2026-10-01', from: 'self', goals: [{ at: 500, title: '下一站' }], partners };
+// 两页都测宽窄布局下的成功内容。首读失败走同一请求逻辑，但各有自己的回退界面。
+const partnersPage = ['partners', '.pt', '.pt-card', '.pt-empty'];
+const aboutPage = ['account/about', '.fund', '.fund-door', '.fund[data-bare]'];
+const desktop = { width: 1280, height: 900 }, phone = { width: 390, height: 844 };
+const cases = [
+  [partnersPage, desktop, 'dark', true],
+  [partnersPage, phone, 'light', true],
+  [partnersPage, phone, 'dark', false],
+  [aboutPage, desktop, 'dark', true],
+  [aboutPage, phone, 'light', true],
+  [aboutPage, desktop, 'light', false],
+];
 const browser = await launchBrowser();
 try {
-  for (const [w, h] of [[1280, 900], [390, 844]]) for (const theme of ['dark', 'light']) for (const [hash, box, loaded] of [['partners', '.pt', '.pt-card'], ['account/about', '.fund', '.fund-door']]) for (const ok of [true, false]) {
-    const context = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, serviceWorkers: 'block' });
+  for (const [[hash, box, loaded, fallback], viewport, theme, ok] of cases) {
+    const w = viewport.width;
+    const context = await browser.newContext({ viewport, colorScheme: theme, serviceWorkers: 'block' });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.stack));
@@ -34,11 +47,12 @@ try {
     await page.goto(`http://localhost/#/${hash}`);
     const busy = page.locator(`${box}[aria-busy=true]`);
     await busy.waitFor({ timeout: 8000 }).catch(async (e) => { console.error(at, errors, page.url(), await page.locator('body').innerText()); throw e; });
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme, at);
     await busy.getByRole('status').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${at} 加载时不能横向溢出`);
     if (shots && ok) { await busy.scrollIntoViewIfNeeded(); await page.waitForTimeout(1200); await page.screenshot({ path: `${shots}/${hash.replace('/', '-')}-${w}-${theme}.png`, fullPage: true }); }
     answer();
-    if (ok) await page.locator(loaded).first().waitFor({ timeout: 5000 });
+    await page.locator(ok ? loaded : fallback).first().waitFor({ timeout: 5000 });
     await busy.waitFor({ state: 'detached', timeout: 5000 });
     assert.deepEqual(errors, []);
     await context.close();
