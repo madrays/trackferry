@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { playerScope } from '../experience';
 import { useSession } from '../session';
 import { api, ApiError, type LayerName, type LyricCandidate, type LyricResolved } from '../api';
@@ -246,7 +246,10 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
     <div className={`lyric ${size ? `lyric-${size}` : ''}`}>
       <ol ref={box} className={`sheet-words ${follow ? 'follow' : ''} ${free ? 'free' : ''} ${jump ? 'jump' : ''}`} aria-label="歌词" tabIndex={0} onWheel={mine} onTouchMove={mine} onKeyDown={mine}>
         {lines.map((l, k) => {
-          const sung = k === i && rest < 0, words = <span className="w">{l.text}</span>;
+          const sung = k === i && rest < 0;
+          const words = l.text.split('\n').map((part, j) => (
+            <Fragment key={j}>{j > 0 && <br />}<span className="w" dir="auto">{part}</span></Fragment>
+          ));
           return (
             <li key={k} className={sung ? 'now' : k === rest ? 'next' : ''} aria-current={k === i || undefined} style={{ '--d': follow ? Math.min(5, Math.abs(k - Math.max(focus, 0))) : 0 } as React.CSSProperties}>
               {k === rest && <span className="rest" aria-hidden="true"><i /><i /><i /></span>}

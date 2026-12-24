@@ -1564,12 +1564,14 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) { .sheet-words.follow:not(.free) li:not(.now):not(.next) { filter: blur(calc(var(--d) * .42px)); } }
 /* iOS WebKit draws flickering coloured seams at the edges of blurred lines inside the masked, scrolling sheet; there the lines fade by opacity only. */
 @supports (-webkit-touch-callout: none) { .sheet-words.follow li, .sheet-words.follow:not(.free) li:not(.now):not(.next) { filter: none; } }
-.sheet-words.follow li.now .w { background: linear-gradient(90deg, var(--ink-bright) calc(var(--p, 1) * 100% - .5em), rgb(var(--ink-rgb) / .45) calc(var(--p, 1) * 100% + .5em)); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* 折行由默认的 slice 把各行首尾相接，先扫完上一行再扫下一行；换行符隔开的原文和译文各是一段 .w，同时扫完。从右往左的文字从右边开始。 */
+.sheet-words.follow li.now .w { --sweep: 90deg; background: linear-gradient(var(--sweep), var(--ink-bright) calc(var(--p, 1) * 100% - .5em), rgb(var(--ink-rgb) / .45) calc(var(--p, 1) * 100% + .5em)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sheet-words.follow li.now .w:dir(rtl) { --sweep: 270deg; }
 /* 浅色：远处的行不靠压暗墨色变淡（会发灰发脏），而是换成带水色的半透明字，再垫一圈白光，像深色下的辉光那样退进水里 */
 :root[data-theme="light"] .sheet-words li { color: rgb(var(--lyric-ink-rgb) / .78); font-weight: 500; }
 :root[data-theme="light"] .sheet-words.follow li { opacity: calc(.86 - var(--d) * .13); }
 :root[data-theme="light"] .sheet-words.follow li.now { color: var(--ink-bright); font-weight: 620; }
-:root[data-theme="light"] .sheet-words.follow li.now .w { background-image: linear-gradient(90deg, var(--ink-bright) calc(var(--p, 1) * 100% - .5em), rgb(var(--lyric-ink-rgb) / .5) calc(var(--p, 1) * 100% + .5em)); }
+:root[data-theme="light"] .sheet-words.follow li.now .w { background-image: linear-gradient(var(--sweep), var(--ink-bright) calc(var(--p, 1) * 100% - .5em), rgb(var(--lyric-ink-rgb) / .5) calc(var(--p, 1) * 100% + .5em)); }
 :root[data-theme="light"].bend .shell .dock-glass { backdrop-filter: var(--bend, blur(6px)) brightness(1.07) contrast(.96); }
 .sheet-words li.next { opacity: .9; }
 .sheet-words .rest { display: block; height: 1em; line-height: 1em; margin: .1em 0 .25em; transform-origin: 0 50%; animation: rest-breathe 2.6s ease-in-out infinite; }

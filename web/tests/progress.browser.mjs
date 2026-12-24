@@ -49,6 +49,7 @@ const state = {
   failHits: 0,
   randomDelayMs: 0,
   lastSeek: null,
+  lyrics: null,
 };
 
 function createFakeServer() {
@@ -229,7 +230,7 @@ function createFakeServer() {
         }
         if (p === '/api/devices/spk1/controls') return json({ state: 'playing', volume: 40, mode: 'loop' });
         if (p.includes('/lyrics')) {
-          return json({ lyrics: '[00:02.00]第一句歌词\n[00:10.00]第二句歌词\n[00:20.00]第三句歌词', offset_ms: 0 });
+          return json({ lyrics: state.lyrics ?? '[00:02.00]第一句歌词\n[00:10.00]第二句歌词\n[00:20.00]第三句歌词', offset_ms: 0 });
         }
         if (p.includes('/comments')) return json({ on: false, items: [] });
         if (p === '/api/playlists') return json({ playlists: [] });
@@ -867,6 +868,70 @@ try {
     assert.equal(stopSt.swim, false, `停止后不应保留可拖进度条: ${JSON.stringify(stopSt)}`);
     assert.equal(stopSt.paused, true, `停止后不应出声: ${JSON.stringify(stopSt)}`);
     await ctxStop.close();
+  }
+
+  // 10. 折行的当前句按行依次扫亮：两行等长时进度到一半，第一行已亮、第二行后半还没亮。
+  {
+    state.lyrics = '[00:00.00]晚风轻轻吹过安静的码头和远处亮着灯的灯塔潮水一遍遍拍着石阶有人在夜色里轻声说着再见和挥手告别慢慢走远\n[00:10.00]下一句歌词';
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark', serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    await seedHereQueue(page, {
+      song: { key: 't1', n: 0, track_id: 1, title: '歌词折行', artist: '林渡舟', duration_ms: 30000 },
+      at: 5000,
+    });
+    await page.goto(`${base}/#/home`);
+    await page.waitForSelector('.sheet-words li.now .w', { timeout: 6000 });
+    await waitStable(page);
+    await page.waitForFunction(() => document.querySelector('.sheet-words li.now')?.style.getPropertyValue('--p') === '0.50');
+    const lines = await page.evaluate(() => {
+      const line = document.querySelector('.sheet-words li.now');
+      const spans = line ? [...line.querySelectorAll('.w')] : [];
+      return spans.flatMap((s) => [...s.getClientRects()].map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })));
+    });
+    assert.equal(lines.length, 2, `五十字的长句应折成两行，实得 ${lines.length} 行`);
+    const [top, bottom] = lines;
+    assert.ok(Math.abs(top.w - bottom.w) < top.w * 0.1, `两行应等长，实得 ${top.w} 与 ${bottom.w}`);
+    const pad = 4;
+    const clipX = Math.max(0, Math.floor(Math.min(top.x, bottom.x) - pad));
+    const clipY = Math.max(0, Math.floor(Math.min(top.y, bottom.y) - pad));
+    const clip = {
+      x: clipX,
+      y: clipY,
+      width: Math.ceil(Math.max(top.x + top.w, bottom.x + bottom.w) + pad - clipX),
+      height: Math.ceil(Math.max(top.y + top.h, bottom.y + bottom.h) + pad - clipY),
+    };
+    const png = await page.screenshot({ clip });
+    const bright = await page.evaluate(async ({ src, lines, clip }) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const g = canvas.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
+      return lines.map((r) => {
+        const x0 = Math.max(0, Math.floor(r.x - clip.x));
+        const y0 = Math.max(0, Math.floor(r.y - clip.y));
+        const x1 = Math.min(canvas.width, Math.ceil(r.x + r.w - clip.x));
+        const y1 = Math.min(canvas.height, Math.ceil(r.y + r.h - clip.y));
+        const middle = Math.floor((x0 + x1) / 2);
+        const count = (left, right) => {
+          let n = 0;
+          for (let y = y0; y < y1; y++) for (let x = left; x < right; x++) {
+            const i = (y * canvas.width + x) * 4;
+            if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) > 190) n++;
+          }
+          return n;
+        };
+        return { left: count(x0, middle), right: count(middle, x1) };
+      });
+    }, { src: `data:image/png;base64,${png.toString('base64')}`, lines, clip });
+    assert.ok(bright[0].right > 200, `进度一半时第一行后半应已亮，实得 ${JSON.stringify(bright)}`);
+    assert.ok(bright[1].right < 20, `进度一半时第二行后半不应亮，实得 ${JSON.stringify(bright)}`);
+    await ctx.close();
+    state.lyrics = null;
   }
 
   console.log('此刻页进度条全场景（本机/音箱/电视、各类音频流、加载/恢复/失败/纯听/只读态、多视口主题与触摸）均正常');
