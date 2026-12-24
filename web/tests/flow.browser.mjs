@@ -80,7 +80,7 @@ try {
       assert.doesNotMatch(await page.locator('.rn-spk').innerText(), /秒出声/);
     }
     // 各段线的中点都要有亮色：整条路没有断口。
-    const connected = () => {
+    const checkLine = (report) => {
       const river = document.querySelector('.river'), cv = river.querySelector('canvas'), g = cv.getContext('2d'), box = river.getBoundingClientRect(), k = cv.width / box.width;
       const at = (q) => { const e = river.querySelector(q); return [parseFloat(e.style.left) / 100 * box.width, parseFloat(e.style.top) / 100 * box.height]; };
       const tall = box.width < 720, src = at('.rn-src.hit'), missing = [];
@@ -91,11 +91,19 @@ try {
         for (let i = 3; i < p.length; i += 4) most = Math.max(most, p[i]);
         if (most < 150) missing.push([d, most]);
       }
-      return missing.length === 0;
+      return report ? missing : missing.length === 0;
     };
-    await page.waitForFunction(connected, null, { timeout: 5000 }).catch((error) => {
-      throw new Error([name, w, theme, '的线断了'].join(' '), { cause: error });
+    const line = `${name} ${w}×${h} ${theme} 的线断了，断口 [偏移像素, 最大透明度] `;
+    await page.waitForFunction(checkLine, false, { timeout: 5000 }).catch(async (error) => {
+      const gaps = await page.evaluate(checkLine, true);
+      throw new Error(line + JSON.stringify(gaps), { cause: error });
     });
+    // 首次连通后隔三帧只复查一次，避免短暂亮起就通过。
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+    });
+    const gaps = await page.evaluate(checkLine, true);
+    assert.deepEqual(gaps, [], line + JSON.stringify(gaps));
     if (shots) await page.screenshot({ path: `${shots}/${name}-${w}-${theme}.png` });
     assert.deepEqual(errors, []);
     await context.close();
