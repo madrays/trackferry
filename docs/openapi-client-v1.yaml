@@ -2012,13 +2012,9 @@ paths:
             enum: ['1']
       responses:
         '200':
-          description: 电视播放状态和当前队列
-        '400':
-          description: 投屏的列表超过 20000 首，且没有传 from 或 relay，错误码 large_queue
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+          description: |
+            电视播放状态和当前队列。投屏的列表超过 20000 首、又没有传 from 或 relay 时，只给正在放的那首附近 200 首，
+            count 和 index 按这一段算。发 jump、remove 时把 revision、entry 原样带回，index 用这一段里的位置。
         '403':
           description: 纯听模式禁止读取快照，错误码 local_only
         '409':

@@ -98,3 +98,27 @@ play: 1 @0/1 loop buffering <nil>
 back: 1 2 8 3 4 5 @1/6 loop buffering <nil>
 ended: 1 2 8 3 4 5 @2/6 order buffering <nil>
 ended at the end: 1 2 8 3 4 5 @5/6 order ended <nil>`
+
+// A place in the list means the song it was when it was picked, or nothing.
+func TestAPlaceOfAnOlderListIsRefused(t *testing.T) {
+	fast(t)
+	prepare := func(context.Context, tv.Ref) (Media, error) { return Media{URL: "u"}, nil }
+	p := newPlayer("dlna-p", "音响", &fakeRenderer{state: Stopped}, nil, prepare, slog.New(slog.DiscardHandler))
+	ctx := context.Background()
+	items := []tv.Ref{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}}
+	if err := p.do(ctx, tv.Command{Action: "load", Items: items}); err != nil {
+		t.Fatal(err)
+	}
+	seen := p.revision
+	if err := p.do(ctx, tv.Command{Action: "remove", Index: 1, Revision: seen}); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"jump", "remove"} {
+		if err := p.do(ctx, tv.Command{Action: action, Index: 2, Revision: seen}); err != tv.ErrMoved {
+			t.Fatal(action, err)
+		}
+	}
+	if err := p.do(ctx, tv.Command{Action: "jump", Index: 2, Revision: p.revision}); err != nil || p.queue[p.index].ID != 4 {
+		t.Fatal(err, p.index)
+	}
+}

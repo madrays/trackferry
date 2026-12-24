@@ -354,7 +354,7 @@ func (s *Server) clientTVSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "no_tv", "电视遥控服务未启用")
 		return
 	}
-	s.tvSnapshot(w, r)
+	s.outputSnapshot(w, r, true)
 }
 
 func (s *Server) clientTVCommand(w http.ResponseWriter, r *http.Request) {

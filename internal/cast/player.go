@@ -447,8 +447,11 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 
 func (p *player) do(ctx context.Context, c tv.Command) error {
 	p.mu.Lock()
-	n, index, state := len(p.queue), p.index, p.last.State
+	n, index, state, revision := len(p.queue), p.index, p.last.State, p.revision
 	p.mu.Unlock()
+	if (c.Action == "jump" || c.Action == "remove") && c.Revision != "" && c.Revision != revision {
+		return tv.ErrMoved // the list changed since the command was taken: that place is another song's now
+	}
 	switch c.Action {
 	case "load":
 		if c.Index < 0 || c.Index >= len(c.Items) {

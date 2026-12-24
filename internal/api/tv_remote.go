@@ -101,7 +101,45 @@ func (s *Server) tvOutputs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"devices": out, "now_ms": time.Now().UnixMilli(), "pairing": prompt})
 }
 
-func (s *Server) tvSnapshot(w http.ResponseWriter, r *http.Request) {
+// stretchBefore and stretchMost are how much of a long list a client gets that knows only whole
+// lists: some songs before the one that is on, and all of them together.
+const (
+	stretchBefore = 20
+	stretchMost   = 200
+)
+
+// stretch makes p a list of its own out of the songs around the one that is on. Where it begins
+// goes into the revision, which a client sends back as it got it along with a place in the list:
+// unstretch then finds the very song, wherever the stretch of a later answer begins.
+func stretch(p tv.Playback) tv.Playback {
+	from := min(max(p.Index-stretchBefore, 0), max(len(p.Queue)-stretchMost, 0))
+	p.Queue = p.Queue[from:min(from+stretchMost, len(p.Queue))]
+	p.Index, p.Count, p.Revision = p.Index-from, len(p.Queue), p.Revision+"@"+strconv.Itoa(from)
+	return p
+}
+
+// unstretch puts a command for a stretch into terms of the whole list; false: no such place.
+func unstretch(c *tv.Command) bool {
+	revision, at, ok := strings.Cut(c.Revision, "@")
+	if !ok {
+		return true
+	}
+	from, err := strconv.Atoi(at)
+	if err != nil || from < 0 || c.Index < 0 || c.Index >= stretchMost {
+		return false
+	}
+	c.Revision = revision
+	if c.Action == "jump" || c.Action == "remove" {
+		c.Index += from
+	}
+	return true
+}
+
+func (s *Server) tvSnapshot(w http.ResponseWriter, r *http.Request) { s.outputSnapshot(w, r, false) }
+
+// outputSnapshot tells what an output plays. app: a list too long is answered with a stretch of
+// it, for the apps, which know nothing of pages.
+func (s *Server) outputSnapshot(w http.ResponseWriter, r *http.Request, app bool) {
 	p, ok := s.Remote.State(r.PathValue("id"), true)
 	if !ok {
 		writeError(w, 409, "offline", tv.ErrOffline.Error())
@@ -118,7 +156,12 @@ func (s *Server) tvSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(p.Queue) > tv.MaxQueue {
 		if q.Get("relay") != "1" {
-			checkQueue(w, len(p.Queue))
+			if !app {
+				checkQueue(w, len(p.Queue))
+				return
+			}
+			p = stretch(p)
+			writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvMetadata(p.Queue)})
 			return
 		}
 		p.Queue = nil
@@ -171,6 +214,10 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	kept := cast.Is(id) // this server plays it on the device: the list never leaves here
+	if kept && !unstretch(&c) {
+		writeError(w, 400, "bad_command", "播放指令无效")
+		return
+	}
 	if req.From != nil {
 		if c.Action != "load" || len(c.Items) != 0 || req.Source != "" {
 			writeError(w, 400, "bad_command", "每次只发送一个队列")
