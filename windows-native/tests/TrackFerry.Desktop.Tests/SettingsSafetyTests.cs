@@ -244,6 +244,30 @@ public sealed class SettingsSafetyTests
     }
 
     [Theory]
+    [InlineData("""{"sync":{"outcome":"ok","count":1},"devices":[]}""", true, "已从小米账号同步")]
+    [InlineData("""{"devices":[]}""", true, "已从小米账号同步")]
+    [InlineData("""{"sync":{"outcome":"empty"}}""", false, "没有小爱音箱")]
+    [InlineData("""{"sync":{"outcome":"relink_required"}}""", false, "登录已失效")]
+    [InlineData("""{"sync":{"outcome":"error","error_kind":"network"}}""", false, "连不上小米")]
+    [InlineData("""{"sync":{"outcome":"error"}}""", false, "获取音箱列表失败")]
+    public async Task SpeakerSyncReportsWhatXiaomiAnswered(string json, bool ok, string message)
+    {
+        using var api = new LocalApi(_ => (200, json));
+        var result = await api.Client.SyncSpeakersFromXiaomiAsync();
+        Assert.Equal(ok, result.Ok);
+        Assert.Contains(message, result.Message);
+    }
+
+    [Fact]
+    public async Task LastSpeakerOfAnEmptyAccountCanBeDeleted()
+    {
+        using var api = new LocalApi(path => (200, path == "/api/devices"
+            ? """{"devices":[{"device_id":"last","in_account":true,"deletable":true},{"device_id":"kept","in_account":true},{"device_id":"gone","in_account":false}]}""" : "{}"));
+        var speakers = await api.Client.GetSpeakersAsync();
+        Assert.Equal(new[] { "last", "gone" }, speakers.Where(s => s.Deletable).Select(s => s.DeviceId));
+    }
+
+    [Theory]
     [InlineData("""{"stopped":true}""", true)]
     [InlineData("""{"stopped":false}""", false)]
     [InlineData("{}", false)]

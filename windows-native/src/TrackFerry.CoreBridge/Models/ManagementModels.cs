@@ -73,7 +73,8 @@ public sealed record SpeakerDevice(
     bool UsesMusicApi = false,
     IReadOnlyList<string>? Notes = null,
     string? WatchState = null,
-    int WatchRecorded = 0);
+    int WatchRecorded = 0,
+    bool Deletable = false);
 
 /// <summary>
 /// 立体声组合模型（对应 GET /api/stereo）。

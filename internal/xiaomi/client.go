@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -427,6 +428,7 @@ type Device struct {
 	Hardware string `json:"hardware"`
 	MiotDID  string `json:"miotDID"`
 	Presence string `json:"presence"`
+	Account  string `json:"-"` // tells accounts apart, without being the account's number
 }
 
 // ErrUnauthorized means the serviceToken was rejected and must be renewed.
@@ -462,7 +464,18 @@ func (c *Client) DeviceList(ctx context.Context, s Session, master bool) ([]Devi
 	if out.Code != 0 {
 		return nil, errf(KindUpstream, "device_list: code %d %s", out.Code, out.Message)
 	}
-	return out.Data, nil
+	devs := make([]Device, 0, len(out.Data))
+	sum := sha256.Sum256([]byte("trackferry:" + s.UserID))
+	for _, d := range out.Data {
+		if strings.TrimSpace(d.DeviceID) != "" {
+			d.Account = hex.EncodeToString(sum[:8])
+			devs = append(devs, d)
+		}
+	}
+	if len(devs) == 0 && len(out.Data) > 0 { // not an account without speakers
+		return nil, errf(KindProtocol, "device_list: none of %d entries has a deviceID", len(out.Data))
+	}
+	return devs, nil
 }
 
 // Record is one Xiao AI conversation entry.

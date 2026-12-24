@@ -254,7 +254,7 @@ export function SpeakerRow({ device, watch, onChange, onDeleted, tests, onAI, st
   );
 }
 
-/** What is left to do with a speaker that left the account: keep it, or delete it for good. */
+/** What is left to do with a speaker that left the account, or whose account is empty now: keep it, or delete it for good. */
 function DeleteSpeaker({ device, onDeleted }: { device: Device; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -272,7 +272,7 @@ function DeleteSpeaker({ device, onDeleted }: { device: Device; onDeleted: () =>
   };
   return (
     <>
-      <p className="spk-hint">设置会保留，回到账号里就恢复。重新绑定后多出一台新的，这台就可以删除。</p>
+      <p className="spk-hint">{device.in_account ? '小米说这个账号里没有音箱。已经解绑的可以删除；登录错了账号就先换回来，设置都还在。' : '设置会保留，回到账号里就恢复。重新绑定后多出一台新的，这台就可以删除。'}</p>
       <p className="spk-hint"><button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={remove}>{busy ? '正在删除…' : '删除这台音箱'}</button></p>
       {error && <p className="spk-hint" role="alert">{error}</p>}
     </>
@@ -289,7 +289,7 @@ function SpeakerSettings({ device, watch, onChange, onDeleted, tests, onClose, o
       <section className="spk-part">
         {device.in_account && <ModeSwitch device={device} onChange={onChange} />}
         {device.in_account && device.takeover_allowed && <p className="spk-hint">{modeHint[device.mode]}</p>}
-        {!device.in_account && <DeleteSpeaker device={device} onDeleted={onDeleted} />}
+        {(!device.in_account || device.deletable) && <DeleteSpeaker device={device} onDeleted={onDeleted} />}
         <TakeoverGuide device={device} />
       </section>
       {on && device.mode === 'takeover' && device.takeover_allowed && <section className="spk-part"><HushPick device={device} onChange={onChange} /></section>}

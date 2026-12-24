@@ -29,6 +29,11 @@ func TestChosenSpeakersFollowDeletionAndRebinding(t *testing.T) {
 	if c := s.View().Config; !c.Enabled || len(c.Devices) != 1 || c.Devices[0] != (DevicePrefs{"new", true}) {
 		t.Fatalf("%+v", c)
 	}
+	s.path = filepath.Join(path, "missing", "ai.json") // cannot be written: nothing changes
+	if err := s.Forget("new"); err == nil || !s.View().Config.Enabled {
+		t.Fatalf("failed write: %v %+v", err, s.View().Config)
+	}
+	s.path = path
 	if err := s.Forget("new"); err != nil {
 		t.Fatal(err)
 	}

@@ -87,6 +87,7 @@ internal data class SpeakerDeviceState(
     val playingSong: String? = null,
     val recordedCount: Int = 0,
     val inAccount: Boolean = true,
+    val deletable: Boolean = false, // 已离开账号，或小米说账号里一台都没有
     val takeoverAllowed: Boolean = true,
     val canHush: Boolean = true,
     val canWake: Boolean = true,
@@ -97,6 +98,22 @@ internal data class SpeakerDeviceState(
 /** 不在账号里的音箱只剩保留的设置：不在线，也没有接入。旧服务端仍会带着原来的在线和模式。 */
 internal fun SpeakerDeviceState.asShown(): SpeakerDeviceState =
     if (inAccount) this else copy(isOnline = false, mode = "off", watchState = "paused", playingSong = null)
+
+/** 没读到音箱时同步接口也回 200，结果在 sync.outcome 里（对齐 copy.ts 的 explainSync）。返回是否成功和提示。 */
+internal fun syncResultOf(root: JSONObject, inAccount: Int): Pair<Boolean, String> {
+    val sync = root.optJSONObject("sync")
+    return when (sync?.optString("outcome") ?: "ok") {
+        "ok" -> true to "已同步 $inAccount 台小米音箱"
+        "empty" -> false to "这个小米账号下没有小爱音箱。请确认登录的账号和「小爱音箱」App 里绑定音箱的是同一个"
+        "relink_required" -> false to "小米登录已失效，请重新登录，音箱的设置会保留"
+        else -> false to when (sync?.optString("error_kind")) {
+            "network" -> "连不上小米服务器，请检查 NAS 的外网连接"
+            "upstream" -> "小米服务器拒绝了获取音箱的请求"
+            "protocol" -> "小米返回了看不懂的内容，接口可能变了"
+            else -> "获取音箱列表失败"
+        }
+    }
+}
 
 private data class AlarmActiveState(
     val status: String, // "ringing" | "snoozed"
@@ -479,6 +496,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                         playingSong = prev?.playingSong,
                         recordedCount = prev?.recordedCount ?: 0,
                         inAccount = obj.optBoolean("in_account", true),
+                        deletable = !obj.optBoolean("in_account", true) || obj.optBoolean("deletable", false),
                         takeoverAllowed = obj.optBoolean("takeover_allowed", root.optBoolean("takeover_supported", true)),
                         canHush = obj.optBoolean("can_hush", true),
                         canWake = obj.optBoolean("can_wake", false),
@@ -727,8 +745,9 @@ fun SpeakersAlarmsPage(onBack: () -> Unit) {
                                             AdminApiHelper.requestJson(app, "POST", "/api/devices/sync")
                                                 .onSuccess {
                                                     applyDevicesJson(it)
-                                                    lastSyncLabel = "刚刚同步"
-                                                    syncNotice = "已同步 ${speakers.count { it.inAccount }} 台小米音箱"
+                                                    val (ok, notice) = syncResultOf(it, speakers.count { s -> s.inAccount })
+                                                    if (ok) lastSyncLabel = "刚刚同步"
+                                                    syncNotice = notice
                                                 }
                                                 .onFailure { err ->
                                                     syncNotice = err.message ?: "同步失败"
@@ -2441,14 +2460,16 @@ private fun AlarmSwitchCard(
 /**
  * 1:1 复刻 `web/src/components/Speaker.tsx:200-218` 的音箱设置抽屉。
  */
-/** 已不在账号中的音箱：设置留着，或确认一次后删除（对齐 Speaker.tsx 的 DeleteSpeaker）。 */
+/** 已不在账号中、或账号里一台都没有时的音箱：设置留着，或确认一次后删除（对齐 Speaker.tsx 的 DeleteSpeaker）。 */
 @Composable
-private fun DeleteSpeakerPart(speakerId: String, busy: Boolean, onDelete: () -> Unit) {
+private fun DeleteSpeakerPart(speakerId: String, inAccount: Boolean, busy: Boolean, onDelete: () -> Unit) {
     val palette = LocalPalette.current
     var confirming by remember(speakerId) { mutableStateOf(false) }
     Text(
         text = if (confirming) {
             "它的设置、闹钟和立体声组合会一起删除，点歌记录保留。以后再回到账号里，按新音箱处理。"
+        } else if (inAccount) {
+            "小米说这个账号里没有音箱。已经解绑的可以删除；登录错了账号就先换回来，设置都还在。"
         } else {
             "设置会保留，回到账号里就恢复。重新绑定后多出一台新的，这台就可以删除。"
         },
@@ -2524,10 +2545,8 @@ private fun SpeakerSettingsDialog(
                 if (!errorText.isNullOrBlank()) {
                     Text(errorText, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
                 }
-                if (!speaker.inAccount) {
-                    DeleteSpeakerPart(speaker.id, busy, onDelete)
-                    return@Column
-                }
+                if (speaker.deletable) DeleteSpeakerPart(speaker.id, speaker.inAccount, busy, onDelete)
+                if (!speaker.inAccount) return@Column
                 if (speaker.notes.isNotBlank()) {
                     Text(speaker.notes, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
                 }

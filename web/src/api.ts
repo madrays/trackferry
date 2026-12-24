@@ -187,6 +187,8 @@ export interface Device {
   first_seen_at: string;
   last_seen_at: string;
   in_account: boolean;
+  /** It left the account, or Xiaomi's last answer was an account without speakers. */
+  deletable?: boolean;
   /** config.yaml permits choosing takeover for this speaker. */
   takeover_allowed: boolean;
   /** Wake can be pressed from here. */

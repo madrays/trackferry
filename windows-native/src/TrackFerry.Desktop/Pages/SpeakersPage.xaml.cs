@@ -368,6 +368,21 @@ public sealed partial class SpeakersPage : Page
         Grid.SetColumn(text, 1);
         row.Children.Add(text);
 
+        var deleteBtn = BuildDeleteSpeakerButton(spk, name, palette);
+        Grid.SetColumn(deleteBtn, 2);
+        row.Children.Add(deleteBtn);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
+            Padding = new Thickness(20, 16, 20, 16),
+            Child = row
+        };
+    }
+
+    private Button BuildDeleteSpeakerButton(SpeakerDevice spk, string name, Design.TrackFerryPalette palette)
+    {
         var deleteBtn = Segmented.Secondary("删除", palette);
         deleteBtn.VerticalAlignment = VerticalAlignment.Center;
         deleteBtn.Click += async (_, _) =>
@@ -389,16 +404,7 @@ public sealed partial class SpeakersPage : Page
             if (result.Ok) await RefreshAllAsync();
             else deleteBtn.IsEnabled = true;
         };
-        Grid.SetColumn(deleteBtn, 2);
-        row.Children.Add(deleteBtn);
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(14),
-            Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
-            Padding = new Thickness(20, 16, 20, 16),
-            Child = row
-        };
+        return deleteBtn;
     }
 
     private Border BuildSpeakerCard(SpeakerDevice spk, Design.TrackFerryPalette palette)
@@ -459,12 +465,15 @@ public sealed partial class SpeakersPage : Page
         testBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.TestSpeakerTakeoverAsync(spk.DeviceId)).Message;
         headerActions.Children.Add(aiBtn);
         headerActions.Children.Add(testBtn);
+        if (spk.Deletable) headerActions.Children.Add(BuildDeleteSpeakerButton(spk, string.IsNullOrWhiteSpace(spk.Alias) ? spk.Name : $"{spk.Alias} ({spk.Name})", palette));
 
         Grid.SetColumn(titleStack, 1);
         Grid.SetColumn(headerActions, 2);
         header.Children.Add(titleStack);
         header.Children.Add(headerActions);
         stack.Children.Add(header);
+        if (spk.Deletable)
+            stack.Children.Add(new TextBlock { Text = "小米说这个账号里没有音箱。已经解绑的可以删除；登录错了账号就先换回来，设置都还在。", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink3), TextWrapping = TextWrapping.Wrap });
 
         var controlsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var modeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };

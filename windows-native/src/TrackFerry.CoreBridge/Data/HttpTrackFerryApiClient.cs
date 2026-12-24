@@ -423,7 +423,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     UsesMusicApi: GetBool(d, "uses_music_api"),
                     Notes: notes,
                     WatchState: string.IsNullOrEmpty(w.State) ? null : w.State,
-                    WatchRecorded: w.Recorded));
+                    WatchRecorded: w.Recorded,
+                    Deletable: !inAccount || GetBool(d, "deletable")));
             }
 
             // 并发补充在线且已接入音箱的实时播放态/音量（GET /api/devices/{id}/control）
@@ -480,13 +481,36 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    public Task<ApiActionResult> SyncSpeakersFromXiaomiAsync(CancellationToken ct = default)
-        => SendJsonAsync(HttpMethod.Post, "/api/devices/sync", new { }, "已从小米账号同步音箱列表。", ct);
+    /// <summary>没读到音箱时接口也回 200，结果在 sync.outcome 里（对齐 copy.ts 的 explainSync）。</summary>
+    public async Task<ApiActionResult> SyncSpeakersFromXiaomiAsync(CancellationToken ct = default)
+    {
+        var (ok, doc, err) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/devices/sync", new { }, ct);
+        using (doc)
+        {
+            if (!ok) return new ApiActionResult(false, err);
+            var sync = default(JsonElement);
+            var known = doc is not null && doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("sync", out sync) && sync.ValueKind == JsonValueKind.Object;
+            return (known ? GetString(sync, "outcome") : null) switch
+            {
+                null or "ok" => new ApiActionResult(true, "已从小米账号同步音箱列表。"),
+                "empty" => new ApiActionResult(false, "这个小米账号下没有小爱音箱。请确认登录的账号和「小爱音箱」App 里绑定音箱的是同一个。"),
+                "relink_required" => new ApiActionResult(false, "小米登录已失效，请重新登录，音箱的设置会保留。"),
+                _ => new ApiActionResult(false, GetString(sync, "error_kind") switch
+                {
+                    "network" => "连不上小米服务器，请检查 NAS 的外网连接。",
+                    "upstream" => "小米服务器拒绝了获取音箱的请求。",
+                    "protocol" => "小米返回了看不懂的内容，接口可能变了。",
+                    _ => "获取音箱列表失败。"
+                })
+            };
+        }
+    }
 
     public Task<ApiActionResult> UpdateSpeakerModeAsync(string deviceId, string mode, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Patch, $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { mode }, "音箱接入模式已更新。", ct);
 
-    /// <summary>只能删除已不在小米账号中的音箱，仍在账号里的由服务端拒绝。</summary>
+    /// <summary>服务端会先向小米核对，仍在账号里或核对不了的都不删。</summary>
     public Task<ApiActionResult> DeleteSpeakerAsync(string deviceId, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Delete, $"/api/devices/{Uri.EscapeDataString(deviceId)}", null, "已删除这台音箱。", ct);
 

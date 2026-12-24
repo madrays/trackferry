@@ -145,8 +145,11 @@ func (s *Service) Save(c Config) error {
 
 // Forget takes a deleted speaker off the chosen ones. Without any left the answers are switched off.
 func (s *Service) Forget(id string) error {
+	if err := s.replaceDevices(func(p DevicePrefs) (DevicePrefs, bool) { return p, p.ID != id }); err != nil {
+		return err
+	}
 	s.Stop(id)
-	return s.replaceDevices(func(p DevicePrefs) (DevicePrefs, bool) { return p, p.ID != id })
+	return nil
 }
 
 // Follow gives the choices of speakers that were linked again to the ids they have now.

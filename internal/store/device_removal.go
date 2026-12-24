@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -30,21 +31,24 @@ func execAll(ctx context.Context, tx *sql.Tx, stmts [][]any) error {
 // DeleteDevice removes a speaker that is no longer in the account, with its settings, alarms,
 // alarm grants and stereo pair. What it heard and played stays, under the name it had. If it
 // ever returns to the account it starts as a new speaker.
-func (s *Store) DeleteDevice(ctx context.Context, id string, now time.Time) error {
+//
+// emptyAt is when the account was found to have no speakers at all, zero if it was not: SyncDevices
+// is not told of an empty list, so those last seen before it count as gone too. also is what has to
+// go with the speaker outside the database: if it fails, nothing is deleted.
+func (s *Store) DeleteDevice(ctx context.Context, id string, emptyAt, now time.Time, also func() error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var in int
-	err = tx.QueryRowContext(ctx, "SELECT in_account FROM devices WHERE device_id = ?", id).Scan(&in)
+	d, err := scanDevice(tx.QueryRowContext(ctx, "SELECT "+deviceCols+" FROM devices WHERE device_id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if in == 1 {
+	if d.InAccount && !d.LastSeenAt.Before(emptyAt) {
 		return ErrInAccount
 	}
 	if err := execAll(ctx, tx, [][]any{
@@ -58,6 +62,11 @@ func (s *Store) DeleteDevice(ctx context.Context, id string, now time.Time) erro
 	}
 	if err := dropDevice(ctx, tx, id, "", now); err != nil {
 		return err
+	}
+	if also != nil {
+		if err := also(); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -75,35 +84,42 @@ func dropDevice(ctx context.Context, tx *sql.Tx, id, movedTo string, now time.Ti
 	})
 }
 
+// pushSpeakers reads the settings of pushing audio, and the speakers they name.
+func pushSpeakers(ctx context.Context, tx *sql.Tx) (cfg map[string]json.RawMessage, speakers []string, err error) {
+	var raw string
+	err = tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", SettingPushConfig).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if json.Unmarshal([]byte(raw), &cfg) != nil || json.Unmarshal(cfg["speakers"], &speakers) != nil {
+		return nil, nil, nil // unreadable: nothing in it names a speaker
+	}
+	return cfg, speakers, nil
+}
+
 // replacePushSpeaker takes a speaker off the list that may be pushed to, or puts another in its
 // place. An empty list means every speaker, so when the last one goes pushing is switched off.
 func replacePushSpeaker(ctx context.Context, tx *sql.Tx, id, with string) error {
-	var raw string
-	err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", SettingPushConfig).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	cfg, speakers, err := pushSpeakers(ctx, tx)
+	if err != nil || !slices.Contains(speakers, id) {
 		return err
 	}
-	cfg := map[string]json.RawMessage{}
-	var speakers []string
-	if json.Unmarshal([]byte(raw), &cfg) != nil || json.Unmarshal(cfg["speakers"], &speakers) != nil {
-		return nil // unreadable: nothing in it names a speaker
+	kept := []string{}
+	for _, v := range speakers {
+		if v == id {
+			v = with
+		}
+		if v != "" && !slices.Contains(kept, v) {
+			kept = append(kept, v)
+		}
 	}
-	at := slices.Index(speakers, id)
-	if at < 0 {
-		return nil
-	}
-	if with != "" && !slices.Contains(speakers, with) {
-		speakers[at] = with
-	} else {
-		speakers = slices.Delete(speakers, at, at+1)
-	}
-	if len(speakers) == 0 {
+	if len(kept) == 0 {
 		cfg["enabled"] = json.RawMessage("false")
 	}
-	if cfg["speakers"], err = json.Marshal(speakers); err != nil {
+	if cfg["speakers"], err = json.Marshal(kept); err != nil {
 		return err
 	}
 	b, err := json.Marshal(cfg)
@@ -115,81 +131,104 @@ func replacePushSpeaker(ctx context.Context, tx *sql.Tx, id, with string) error 
 }
 
 // rejoin finds speakers of the account that are an earlier one linked again under a new device
-// id, and hands them what belonged to it. The only proof taken is miot_did, the id Xiaomi's
-// cloud addresses the hardware by: names and models are not, a home may have several alike.
-// added holds the ids that are new in this sync.
-func rejoin(ctx context.Context, tx *sql.Tx, found []DiscoveredDevice, added map[string]bool, now time.Time) (int, error) {
-	ids := map[string]map[string]bool{} // did → device ids that report it now
+// id, and hands them what belonged to it. The proof taken is miot_did, the id Xiaomi's cloud
+// addresses the hardware by, and only while nothing speaks against it: names and models are no
+// proof, a home may have several alike. In any doubt both records stay, for the user to sort out.
+func rejoin(ctx context.Context, tx *sql.Tx, found []DiscoveredDevice, now time.Time) (map[string]string, error) {
+	first, unsure := map[string]DiscoveredDevice{}, map[string]bool{} // by did
+	byID := map[string]DiscoveredDevice{}
 	for _, d := range found {
-		if d.DeviceID == "" {
-			continue
+		if o, ok := first[d.MiotDID]; ok && o.DeviceID != d.DeviceID {
+			unsure[d.MiotDID] = true
 		}
-		if ids[d.MiotDID] == nil {
-			ids[d.MiotDID] = map[string]bool{}
+		first[d.MiotDID] = d
+		if o, ok := byID[d.DeviceID]; ok && o != d { // one speaker listed twice, differently
+			unsure[d.MiotDID], unsure[o.MiotDID] = true, true
 		}
-		ids[d.MiotDID][d.DeviceID] = true
+		byID[d.DeviceID] = d
 	}
-	moved := 0
-	for _, d := range found {
-		if d.DeviceID == "" || d.MiotDID == "" || d.MiotDID == "0" || d.Hardware == "" || len(ids[d.MiotDID]) != 1 {
+	moved := map[string]string{}
+	for did, d := range first {
+		if v := strings.TrimSpace(did); v == "" || v == "0" || unsure[did] {
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT device_id FROM devices WHERE in_account = 0 AND miot_did = ? AND hardware = ? AND device_id <> ?
-			ORDER BY last_seen_at DESC, device_id`, d.MiotDID, d.Hardware, d.DeviceID)
+		old, err := earlier(ctx, tx, d)
 		if err != nil {
-			return moved, err
+			return nil, err
 		}
-		var olds []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return moved, err
-			}
-			olds = append(olds, id)
+		if old == "" {
+			continue
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return moved, err
+		if err := moveDevice(ctx, tx, old, d.DeviceID, now); err != nil {
+			return nil, err
 		}
-		for _, old := range olds {
-			// Only the latest record, and only onto a speaker nobody has set up yet.
-			if err := moveDevice(ctx, tx, old, d.DeviceID, added[d.DeviceID], now); err != nil {
-				return moved, err
-			}
-			added[d.DeviceID] = false
-			moved++
-		}
+		moved[old] = d.DeviceID
 	}
 	return moved, nil
 }
 
-// moveDevice hands what belonged to old over to id and drops old. When id is fresh it takes the
-// settings and its alarms go on. Otherwise its own settings stand, and the alarms come over
-// switched off: they may have been made anew already and would ring twice. Alarm grants are not
-// moved: they ended when the speaker left the account.
-func moveDevice(ctx context.Context, tx *sql.Tx, old, id string, fresh bool, now time.Time) error {
-	stmts := [][]any{}
-	if fresh {
-		stmts = append(stmts, []any{`UPDATE devices SET (mode, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak) =
-			(SELECT mode, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak FROM devices WHERE device_id = ?)
-			WHERE device_id = ?`, old, id})
-	} else {
-		stmts = append(stmts, []any{"UPDATE alarms SET enabled = 0 WHERE device_id = ?", old})
+// earlier returns the record a speaker of the account had before it was linked again, or "".
+// They have to be the only two with this miot_did, of the same account and model, and never in
+// the account together. And nobody may have set up the new one yet: its settings would be lost.
+func earlier(ctx context.Context, tx *sql.Tx, found DiscoveredDevice) (string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT "+deviceCols+" FROM devices WHERE miot_did = ? ORDER BY in_account", found.MiotDID)
+	if err != nil {
+		return "", err
 	}
-	stmts = append(stmts, [][]any{
+	defer rows.Close()
+	var both []Device
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			return "", err
+		}
+		both = append(both, d)
+	}
+	if err := rows.Err(); err != nil || len(both) != 2 {
+		return "", err
+	}
+	old, d := both[0], both[1]
+	if old.InAccount || d.DeviceID != found.DeviceID || !old.LastSeenAt.Before(d.FirstSeenAt) ||
+		d.Account == "" || old.Account != d.Account || d.Hardware == "" || old.Hardware != d.Hardware || old.Model != d.Model {
+		return "", nil
+	}
+	if used, err := setUp(ctx, tx, d); err != nil || used {
+		return "", err
+	}
+	return old.DeviceID, nil
+}
+
+// setUp reports whether somebody chose anything for a speaker. What was learned does not count.
+func setUp(ctx context.Context, tx *sql.Tx, d Device) (bool, error) {
+	if d.Mode != ModeOff || d.Hush != "" || d.MP3 || d.MP3Off || d.CoverAudioID != "" || d.RoutePin != "" {
+		return true, nil
+	}
+	_, speakers, err := pushSpeakers(ctx, tx)
+	if err != nil || slices.Contains(speakers, d.DeviceID) {
+		return true, err
+	}
+	var used bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM alarms WHERE device_id = ?1) OR EXISTS (SELECT 1 FROM alarm_grants WHERE device_id = ?1)
+		OR EXISTS (SELECT 1 FROM stereo_pairs WHERE ?1 IN (lead_device_id, peer_device_id)) OR EXISTS (SELECT 1 FROM settings WHERE key = ?2)`,
+		d.DeviceID, SettingPlayMode+d.DeviceID).Scan(&used)
+	return used, err
+}
+
+// moveDevice hands what belonged to old over to id, which nobody set up yet, and drops old. Alarms
+// stay on or off as they were. Alarm grants are not moved: they ended when the speaker left the account.
+func moveDevice(ctx context.Context, tx *sql.Tx, old, id string, now time.Time) error {
+	if err := execAll(ctx, tx, [][]any{
+		{`UPDATE devices SET (mode, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak) =
+			(SELECT mode, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak FROM devices WHERE device_id = ?)
+			WHERE device_id = ?`, old, id},
 		{"UPDATE alarms SET device_id = ? WHERE device_id = ?", id, old},
-		// A speaker is in one pair at most; the one it is in now stands.
-		{`DELETE FROM stereo_pairs WHERE ? IN (lead_device_id, peer_device_id)
-			AND EXISTS (SELECT 1 FROM stereo_pairs WHERE ? IN (lead_device_id, peer_device_id))`, old, id},
 		{"UPDATE stereo_pairs SET lead_device_id = ? WHERE lead_device_id = ?", id, old},
 		{"UPDATE stereo_pairs SET peer_device_id = ? WHERE peer_device_id = ?", id, old},
-		{"INSERT OR IGNORE INTO settings(key, value) SELECT ?, value FROM settings WHERE key = ?", SettingPlayMode + id, SettingPlayMode + old},
+		{"INSERT INTO settings(key, value) SELECT ?, value FROM settings WHERE key = ?", SettingPlayMode + id, SettingPlayMode + old},
 		{"INSERT OR IGNORE INTO pending_volume(device_id, volume, set_ms) SELECT ?, volume, set_ms FROM pending_volume WHERE device_id = ?", id, old},
 		{"UPDATE OR IGNORE commands SET device_id = ? WHERE device_id = ?", id, old},
 		{"UPDATE takeover_runs SET device_id = ? WHERE device_id = ?", id, old},
-	}...)
-	if err := execAll(ctx, tx, stmts); err != nil {
+	}); err != nil {
 		return err
 	}
 	if err := replacePushSpeaker(ctx, tx, old, id); err != nil {
