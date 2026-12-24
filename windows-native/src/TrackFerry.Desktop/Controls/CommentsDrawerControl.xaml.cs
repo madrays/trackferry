@@ -48,12 +48,12 @@ public sealed partial class CommentsDrawerControl : UserControl
         SongArtistText.Text = track.ArtistName;
         Visibility = Visibility.Visible;
         UpdateTabVisual();
-        await LoadCommentsPageAsync(reset: true);
+        await LoadCommentsPageAsync(reset: true, locateId: highlightCommentId);
     }
 
     private int _nextOffset;
 
-    private async Task LoadCommentsPageAsync(bool reset)
+    private async Task LoadCommentsPageAsync(bool reset, string? locateId = null)
     {
         if (_currentTrack is null) return;
         if (reset)
@@ -89,7 +89,18 @@ public sealed partial class CommentsDrawerControl : UserControl
         SourceSummaryText.Text = _totalCount > 0 ? $"网易云　共 {_totalCount:N0} 条" : "网易云";
 
         RenderList();
-        if (reset) CommentsScroller.ChangeView(null, 0, null, true);
+        if (!reset) return;
+        // 从气泡点进来的停在那一条（对齐 Comments.tsx 的 start），其余从第一条开始
+        var target = string.IsNullOrEmpty(locateId)
+            ? null
+            : CommentsListStack.Children.OfType<StackPanel>().FirstOrDefault(b => b.Tag as string == locateId);
+        if (target is null)
+        {
+            CommentsScroller.ChangeView(null, 0, null, true);
+            return;
+        }
+        CommentsScroller.UpdateLayout();
+        target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
     }
 
     public void Close()
@@ -163,6 +174,7 @@ public sealed partial class CommentsDrawerControl : UserControl
             var item = ordered[idx];
             var box = new StackPanel
             {
+                Tag = item.Id,
                 Spacing = 7,
                 Padding = new Thickness(2, 16, 2, 15)
             };

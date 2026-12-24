@@ -36,8 +36,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -127,7 +128,8 @@ sealed interface SheetRoute {
     data object Queue : SheetRoute
     data object Eq : SheetRoute
     data class Quality(val track: Track? = null) : SheetRoute
-    data object Comments : SheetRoute
+    /** [at]：从哪条热评气泡点进来的，抽屉停在那一条；空则从第一条开始。 */
+    data class Comments(val at: String? = null) : SheetRoute
     data object Output : SheetRoute
     data object SwitchOutput : SheetRoute
     data object Theme : SheetRoute
@@ -1251,12 +1253,23 @@ fun CommentsBottomSheet(
     }
 }
 
+/** 一个标签自己的评论：切走再切回来，取过的都还在（对齐 `Comments.tsx` 的 `lists`）。 */
+private class CommentTab {
+    var items by mutableStateOf<List<CommentItem>?>(null)
+    var total by mutableStateOf(0L)
+    var more by mutableStateOf(false)
+    var next by mutableIntStateOf(0)
+    var busy by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+}
+
 @Composable
 internal fun CommentsSheetContent(
     resetKey: Any?,
     trackTitle: String,
     trackArtist: String = "",
     trackOnlineKey: String? = null,
+    startId: String? = null,
     comments: List<CommentItem>,
     @Suppress("UNUSED_PARAMETER") onToggleLike: (String) -> Unit = {},
 ) {
@@ -1265,53 +1278,62 @@ internal fun CommentsSheetContent(
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val scope = rememberCoroutineScope()
     var activeTab by remember(resetKey) { mutableStateOf("hot") }
-    var expandedIds by remember(resetKey) { mutableStateOf(emptySet<String>()) }
+    var expandedIds by remember(resetKey) { mutableStateOf(setOfNotNull(startId)) }
     var foldableIds by remember(resetKey) { mutableStateOf(emptySet<String>()) }
-    val listState = rememberLazyListState()
 
-    val isLive = AdminApiHelper.rememberIsLive(app)
-    var remoteItems by remember(resetKey, trackTitle, trackArtist, trackOnlineKey) { mutableStateOf<List<CommentItem>?>(null) }
-    var remoteTotal by remember(resetKey, trackTitle, trackArtist, trackOnlineKey) { mutableStateOf(0L) }
-    var remoteMore by remember(resetKey, trackTitle, trackArtist, trackOnlineKey) { mutableStateOf(false) }
-    var remoteNext by remember(resetKey, trackTitle, trackArtist, trackOnlineKey) { mutableStateOf(0) }
-    var loadingPage by remember(resetKey, trackTitle, trackArtist, trackOnlineKey) { mutableStateOf(false) }
+    val live = AdminApiHelper.rememberIsLive(app) && (trackTitle.isNotBlank() || !trackOnlineKey.isNullOrBlank())
+    val tabs = remember(resetKey, trackTitle, trackArtist, trackOnlineKey) {
+        mapOf("hot" to CommentTab(), "new" to CommentTab())
+    }
+    val tab = tabs.getValue(activeTab)
+    // 每次换歌、切标签都是新的位置，从第一条开始
+    val listState = remember(tabs, activeTab) { LazyListState() }
 
-    LaunchedEffect(activeTab, trackTitle, trackArtist, trackOnlineKey, isLive) {
-        listState.scrollToItem(0)
-        remoteItems = null
-        remoteTotal = 0L
-        remoteMore = false
-        remoteNext = 0
-        if (!isLive || (trackTitle.isBlank() && trackOnlineKey.isNullOrBlank())) return@LaunchedEffect
-        loadingPage = true
-        val baseUrl = app?.activeBaseUrl().orEmpty()
-        val token = app?.serverConfig?.value?.deviceToken.orEmpty()
-        if (baseUrl.isNotBlank() && token.isNotBlank()) {
-            app?.apiService?.getCommentsPage(
-                baseUrl = baseUrl,
-                token = token,
-                title = trackTitle,
-                artist = trackArtist,
-                onlineKey = trackOnlineKey,
-                tab = activeTab,
-                offset = 0,
-            )?.onSuccess { page ->
-                remoteItems = page.items
-                remoteTotal = page.total
-                remoteMore = page.more
-                remoteNext = page.nextOffset
+    fun load(key: String) {
+        val t = tabs.getValue(key)
+        if (t.busy) return
+        t.busy = true
+        t.failed = false
+        scope.launch {
+            try {
+                val baseUrl = app?.activeBaseUrl().orEmpty()
+                val token = app?.serverConfig?.value?.deviceToken.orEmpty()
+                val page = if (baseUrl.isBlank() || token.isBlank()) null else app?.apiService?.getCommentsPage(
+                    baseUrl = baseUrl,
+                    token = token,
+                    title = trackTitle,
+                    artist = trackArtist,
+                    onlineKey = trackOnlineKey,
+                    tab = key,
+                    offset = t.next,
+                )?.getOrNull()
+                if (page == null) {
+                    t.failed = true
+                } else {
+                    t.items = (t.items.orEmpty() + page.items).distinctBy { it.id }
+                    if (page.total > 0L) t.total = page.total
+                    t.more = page.more
+                    t.next = page.nextOffset
+                }
+            } finally {
+                t.busy = false
             }
         }
-        loadingPage = false
     }
 
-    val displayed = remember(comments, remoteItems, activeTab, isLive) {
-        if (isLive && remoteItems != null) {
-            remoteItems.orEmpty()
-        } else if (activeTab == "hot") {
-            comments.sortedByDescending { it.likeCount }
-        } else {
-            comments.withIndex()
+    LaunchedEffect(tabs, activeTab, live) {
+        if (live && tab.items == null) load(activeTab)
+    }
+
+    // 服务器那一页没到时，热评先按原次序显示手里的；最新没有可先显示的，不拿热评冒充。
+    // 演示模式没有服务器，两个标签都从手里的评论排出来。
+    val fetched = tab.items
+    val displayed = remember(comments, fetched, activeTab, live) {
+        when {
+            fetched != null -> fetched
+            live -> if (activeTab == "hot") comments else emptyList()
+            activeTab == "hot" -> comments.sortedByDescending { it.likeCount }
+            else -> comments.withIndex()
                 .sortedWith(
                     compareByDescending<IndexedValue<CommentItem>> {
                         it.value.timestampMs.takeIf { ts -> ts > 0L }
@@ -1322,7 +1344,26 @@ internal fun CommentsSheetContent(
         }
     }
 
-    val effectiveTotal = if (isLive && remoteTotal > 0L) remoteTotal else displayed.size.toLong()
+    // LazyColumn 换数据时会按 key 跟着原来最上面那条走，那条排到后面，画面就到了页尾。
+    // 还停在顶部就留在顶部；已经往下读了就不管，让它跟着正在读的那条。
+    DisposableEffect(listState, displayed) {
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            listState.requestScrollToItem(0)
+        }
+        onDispose {}
+    }
+
+    // 从气泡点进来：那一条展开并停在中间（对齐 `Comments.tsx` 的 `start`）
+    LaunchedEffect(resetKey, startId) {
+        val index = displayed.indexOfFirst { it.id == startId }
+        if (index <= 0) return@LaunchedEffect
+        listState.scrollToItem(index)
+        val info = listState.layoutInfo
+        val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return@LaunchedEffect
+        listState.scrollToItem(index, -((info.viewportSize.height - size) / 2).coerceAtLeast(0))
+    }
+
+    val effectiveTotal = if (tab.total > 0L) tab.total else displayed.size.toLong()
     val totalText = remember(effectiveTotal) {
         if (effectiveTotal > 0L) {
             "网易云 · 共 ${String.format(Locale.US, "%,d", effectiveTotal)} 条"
@@ -1408,8 +1449,10 @@ internal fun CommentsSheetContent(
                     .heightIn(min = 120.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "还没有评论",
+                if (tab.failed) {
+                    CommentsRetry { load(activeTab) }
+                } else Text(
+                    text = if (live && fetched == null) "正在加载…" else "还没有评论",
                     color = palette.ink3,
                     fontSize = 12.5.sp,
                 )
@@ -1423,7 +1466,7 @@ internal fun CommentsSheetContent(
             ) {
                 keyedItemsIndexed(displayed, key = { _, it -> "${activeTab}_${it.id}" }) { index, item ->
                     val isExpanded = item.id in expandedIds
-                    val canFold = item.id in foldableIds || isExpanded
+                    val canFold = item.id in foldableIds
                     val yearText = remember(item.timeLabel) { extractCommentYear(item.timeLabel) }
 
                     Column(
@@ -1485,7 +1528,7 @@ internal fun CommentsSheetContent(
                             maxLines = if (isExpanded) Int.MAX_VALUE else 6,
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { layoutResult ->
-                                if (!isExpanded && (layoutResult.hasVisualOverflow || layoutResult.lineCount > 6)) {
+                                if (layoutResult.hasVisualOverflow || layoutResult.lineCount > 6) {
                                     if (item.id !in foldableIds) {
                                         foldableIds = foldableIds + item.id
                                     }
@@ -1526,45 +1569,16 @@ internal fun CommentsSheetContent(
                             .heightIn(min = 64.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (isLive && remoteMore && !loadingPage) {
-                            Text(
-                                text = "加载更多评论",
-                                color = palette.stone,
-                                fontSize = DesignTokens.TypeSize.caption,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                    .clickable {
-                                        loadingPage = true
-                                        scope.launch {
-                                            val baseUrl = app?.activeBaseUrl().orEmpty()
-                                            val token = app?.serverConfig?.value?.deviceToken.orEmpty()
-                                            if (baseUrl.isNotBlank() && token.isNotBlank()) {
-                                                app?.apiService?.getCommentsPage(
-                                                    baseUrl = baseUrl,
-                                                    token = token,
-                                                    title = trackTitle,
-                                                    artist = trackArtist,
-                                                    onlineKey = trackOnlineKey,
-                                                    tab = activeTab,
-                                                    offset = remoteNext,
-                                                )?.onSuccess { page ->
-                                                    remoteItems = (remoteItems.orEmpty() + page.items).distinctBy { it.id }
-                                                    remoteMore = page.more
-                                                    remoteNext = page.nextOffset
-                                                }
-                                            }
-                                            loadingPage = false
-                                        }
-                                    }
-                                    .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
-                            )
-                        } else if (loadingPage) {
+                        if (tab.busy) {
                             Text(
                                 text = "正在加载…",
                                 color = palette.ink3,
                                 fontSize = DesignTokens.TypeSize.micro,
                             )
+                        } else if (tab.failed) {
+                            CommentsRetry { load(activeTab) }
+                        } else if (tab.more) {
+                            CommentsEndAction("加载更多评论") { load(activeTab) }
                         } else {
                             Text(
                                 text = "没有更多了",
@@ -1577,6 +1591,23 @@ internal fun CommentsSheetContent(
             }
         }
     }
+}
+
+@Composable
+private fun CommentsRetry(onClick: () -> Unit) = CommentsEndAction("没取到，再试一次", onClick)
+
+@Composable
+private fun CommentsEndAction(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = LocalPalette.current.stone,
+        fontSize = DesignTokens.TypeSize.caption,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
+    )
 }
 
 /**

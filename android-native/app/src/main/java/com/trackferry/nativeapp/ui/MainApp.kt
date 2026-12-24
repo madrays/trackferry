@@ -157,7 +157,7 @@ data class TrackFerryActions(
     val openCreatePlaylist: () -> Unit,
     val openHistorySheet: () -> Unit,
     val openAddToPlaylist: (Track) -> Unit,
-    val openCommentsSheet: () -> Unit,
+    val openCommentsSheet: (at: String?) -> Unit,
     val openQueueSheet: () -> Unit,
     val openOutputSheet: () -> Unit,
     val openEqSheet: () -> Unit,
@@ -413,7 +413,7 @@ fun TrackFerryRoot(
                 openCreatePlaylist = { openRootSheet(SheetRoute.CreatePlaylist(pendingTrack = null)) },
                 openHistorySheet = { openRootSheet(SheetRoute.History) },
                 openAddToPlaylist = { t -> openRootSheet(SheetRoute.AddToPlaylist(t)) },
-                openCommentsSheet = { openRootSheet(SheetRoute.Comments) },
+                openCommentsSheet = { at -> openRootSheet(SheetRoute.Comments(at)) },
                 openQueueSheet = { openRootSheet(SheetRoute.Queue) },
                 openOutputSheet = openPlaybackSheet,
                 openEqSheet = { openRootSheet(SheetRoute.Eq) },
@@ -542,7 +542,7 @@ fun TrackFerryRoot(
                                         }
                                     },
                                     onOpenSwitchOutputSheet = openOutputSwitchSheet,
-                                    onOpenCommentsSheet = { openRootSheet(SheetRoute.Comments) },
+                                    onOpenCommentsSheet = { at -> openRootSheet(SheetRoute.Comments(at)) },
                                     onToggleCommentBubbles = {
                                         app.haptics.lightTick()
                                         app.playbackStore.toggleCommentBubbles()
@@ -1137,6 +1137,7 @@ fun TrackFerryRoot(
                                     trackOnlineKey = currentTrack?.let { t ->
                                         if (t.id.toLongOrNull() == null) t.id.removePrefix("online:") else null
                                     },
+                                    startId = route.at,
                                     comments = comments,
                                 )
 

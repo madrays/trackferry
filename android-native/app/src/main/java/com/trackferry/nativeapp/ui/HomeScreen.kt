@@ -215,7 +215,7 @@ fun HomeScreen(
     onOpenEqSheet: () -> Unit,
     onOpenOutputSheet: () -> Unit,
     onOpenSwitchOutputSheet: () -> Unit = onOpenOutputSheet,
-    onOpenCommentsSheet: () -> Unit,
+    onOpenCommentsSheet: (at: String?) -> Unit,
     onToggleCommentBubbles: () -> Unit,
     onOpenHistorySheet: () -> Unit,
     onOpenFlowPage: () -> Unit = {},
@@ -694,7 +694,7 @@ fun HomeScreen(
                                 active = playback.showCommentBubbles && comments.isNotEmpty(),
                                 hasComments = comments.isNotEmpty(),
                                 onToggleBubbles = onToggleCommentBubbles,
-                                onOpenComments = onOpenCommentsSheet,
+                                onOpenComments = { onOpenCommentsSheet(null) },
                             )
                         }
                         if (listen) Box(Modifier.spec("listen.home.history").semantics { contentDescription = "最近播放" }) {
@@ -1901,7 +1901,7 @@ private fun CommentBubblesOverlay(
     trackKey: String,
     comments: List<CommentItem>,
     paused: Boolean,
-    onOpenAllComments: () -> Unit,
+    onOpenAllComments: (at: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -2183,9 +2183,9 @@ private fun CommentBubblesOverlay(
                                 .clickable {
                                     litKey = null
                                     if (actions != null) {
-                                        actions.openCommentsSheet()
+                                        actions.openCommentsSheet(b.comment.id)
                                     } else {
-                                        onOpenAllComments()
+                                        onOpenAllComments(b.comment.id)
                                     }
                                 }
                                 .padding(horizontal = 13.dp, vertical = 6.dp),
