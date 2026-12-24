@@ -15,19 +15,18 @@ from pathlib import Path
 # web 和 page 都重建 Go 嵌入的 dist。native 还要跑两个 Gradle 工程和 dotnet。
 # 两个 Gradle 工程分开跑。Go 有实时时限，冷启动 Gradle 同跑时会超时。
 GROUPS = [('web', 'design', 'android'), ('tv', 'windows', 'ha'), ('go',), ('page',), ('native',)]
-SERVER = 'go.mod go.sum internal funding'
 DESIGN = 'design :(exclude)design/posters'
 CHECKS = {
-    'go': ('后端：gofmt、go vet、go test -race', 'go node npm',
-           f'{SERVER} cmd scripts/*.go docs/openapi-client-v1.yaml native-core/testdata '
-           'native-core/crates/tf-core/testdata/go_wire_golden.json web :(exclude)web/tests'),
+    'go': ('后端：gofmt、go vet、go test -race', 'go',
+           'go.mod go.sum cmd internal funding scripts/*.go docs/openapi-client-v1.yaml native-core/testdata '
+           'native-core/crates/tf-core/testdata/go_wire_golden.json'),
     'web': ('网页：单元测试、类型检查、构建', 'node npm', 'web native-core/testdata'),
-    'page': ('网页实测：设计基准、纯听模式、流转连线、文件夹', 'go node npm',
-             f'web {DESIGN} cmd/demo {SERVER}'),
+    # 纯后端改动交给 go 和 native。网页实测由 parity.mjs 在启动演示服前重新构建网页。
+    'page': ('网页实测：设计基准、纯听模式、流转连线、文件夹', 'go node npm', f'web {DESIGN} cmd/demo'),
     'design': ('各端一致：令牌、列表规则、写死数值', 'node',
                f'{DESIGN} web/src internal android-native/app/src android-tv/app/src windows-native/src native-core/crates'),
     'native': ('跨端契约：Go、Rust、JNI、P/Invoke', 'go node rustc cargo java dotnet',
-               f'{SERVER} native-core web/package.json web/src web/tests docs/openapi-client-v1.yaml '
+               'go.mod internal native-core web/package.json web/src web/tests docs/openapi-client-v1.yaml '
                'VERSION android-native android-tv windows-native scripts/check-native.py scripts/check-native.sh'),
     'android': ('安卓手机单元测试', 'java', f'VERSION android-native native-core {DESIGN}'),
     'tv': ('电视单元测试', 'java', f'VERSION android-tv native-core/testdata {DESIGN}'),
@@ -141,12 +140,12 @@ def stop(children):
         p.wait()
 
 
-def run_group(names, logs, built):
+def run_group(names, logs):
     jobs = {}
     try:
         for name in names:
             path = logs / (name + '.log')
-            cmd = ['bash', '-c', 'source scripts/verify.sh && run "$@"', 'verify', name, 'built' if built else 'clean']
+            cmd = ['bash', '-c', 'source scripts/verify.sh && run "$1"', 'verify', name]
             with path.open('wb') as log:
                 output = None if name == 'accept' else log
                 start = time.monotonic()
@@ -165,7 +164,7 @@ def run_group(names, logs, built):
 
 def verify(args, logs, cache):
     if args.accept_ui:
-        return int(any(rc for _, rc, _, _ in run_group(['accept'], logs, False)))
+        return int(any(rc for _, rc, _, _ in run_group(['accept'], logs)))
     pending = {}
     for name in dict.fromkeys(args.names or CHECKS):
         marker = cache / name / (key(name) + '.ok')
@@ -178,7 +177,6 @@ def verify(args, logs, cache):
         else:
             pending[name] = marker
     failed = []
-    built = False
     for group in GROUPS:
         names = [n for n in group if n in pending]
         if not names:
@@ -188,7 +186,7 @@ def verify(args, logs, cache):
             pending[name].parent.mkdir(exist_ok=True)
             if args.force:
                 record(pending[name], passed=False)  # 重测失败不能留下旧的成功记录
-        for name, rc, path, elapsed in run_group(names, logs, built):
+        for name, rc, path, elapsed in run_group(names, logs):
             version.cache_clear()
             label = f'{name}  {CHECKS[name][0]}'
             if rc:
@@ -202,7 +200,6 @@ def verify(args, logs, cache):
             else:
                 record(pending[name])
                 print(f'  ✓ {label}（{elapsed} 秒）', flush=True)
-                built |= name in ('web', 'go')
                 continue
             failed.append(name)
     if failed:

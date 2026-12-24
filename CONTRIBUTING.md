@@ -48,7 +48,7 @@ scripts/verify.sh
 
 | 检查 | 内容 | 另外需要 |
 | --- | --- | --- |
-| `go` | gofmt、`go vet`、`go test -race` | Go、Node（构建嵌入的网页） |
+| `go` | gofmt、`go vet`、`go test -race` | Go，缺少 `internal/webui/dist` 时还需 Node 构建网页 |
 | `web` | 网页单元测试、类型检查、构建 | Node |
 | `page` | 浏览器里实测：设计基准、纯听模式、流转连线、文件夹 | Playwright 的 Chromium |
 | `design` | 令牌和列表规则由脚本生成、原生端没有新增写死的颜色和尺寸 | Python 3.9 |

@@ -20,21 +20,20 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   exec python3 -B scripts/verify.py "$@"
 fi
 
-# 实跑时从锁文件准备一次依赖。Go 会嵌入 dist，不能沿用别的版本留下的网页。
+npm_ready() { [ web/node_modules/.package-lock.json -nt web/package-lock.json ] || (cd web && npm ci --no-audit --no-fund); }
+
 run() {
   case $1 in
-    web|go|page|accept)
-      if [ "$2" != built ]; then
-        (cd web && npm ci --no-audit --no-fund) || return 1
-        if [ "$1" = go ]; then (cd web && npm run build) || return 1; fi
-      fi ;;
-  esac
-  case $1 in
-    accept) accept_ui ;;
-    go) bad="$(gofmt -l cmd internal funding scripts)" && [ -z "$bad" ] || { echo "没有 gofmt：$bad"; return 1; }
+    accept) npm_ready && accept_ui ;;
+    go)
+      # go:embed 需要 dist 才能编译，后端测试不检查网页内容。
+      if [ ! -d internal/webui/dist ]; then
+        npm_ready && (cd web && npm run build) || return 1
+      fi
+      bad="$(gofmt -l cmd internal funding scripts)" && [ -z "$bad" ] || { echo "没有 gofmt：$bad"; return 1; }
       go vet ./... && go test -race ./... ;;
-    web) (cd web && npm test && npm run build) ;;
-    page) node design/parity/parity.mjs all && node design/parity/local-player/check.mjs && (cd web && npm run test:browser) ;;
+    web) npm_ready && (cd web && npm test && npm run build) ;;
+    page) npm_ready && node design/parity/parity.mjs all && node design/parity/local-player/check.mjs && (cd web && npm run test:browser) ;;
     design) python3 -B design/parity/check_generated.py && python3 -B design/parity/check_list_rules.py && node design/parity/literals.mjs ;;
     native) bash scripts/check-native.sh ;;
     android) (cd android-native && ./gradlew -q testDebugUnitTest) ;;
