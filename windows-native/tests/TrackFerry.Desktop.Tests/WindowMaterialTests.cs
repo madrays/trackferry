@@ -62,9 +62,30 @@ public sealed class WindowMaterialTests
     {
         const string line = "清晨 e\u0301 🌊\n水面和月光";
         var starts = System.Globalization.StringInfo.ParseCombiningCharacters(line);
-        Assert.Equal(0, StageStyles.HighlightLength(starts, line.Length, 0));
-        Assert.Equal(line.Length, StageStyles.HighlightLength(starts, line.Length, 1));
+        var stops = StageStyles.SweepStops(line);
+        Assert.Equal(0, StageStyles.HighlightLength(stops, 0));
+        Assert.Equal(line.Length, StageStyles.HighlightLength(stops, 1));
         foreach (var progress in new[] { 0.15, 0.6, 0.9, 0.3, 0.01 })
-            Assert.Contains(StageStyles.HighlightLength(starts, line.Length, progress), starts.Append(line.Length));
+            Assert.Contains(StageStyles.HighlightLength(stops, progress), starts.Append(line.Length));
+        Assert.Equal(0, StageStyles.HighlightLength(StageStyles.SweepStops(""), 1));
+        Assert.Equal(0, StageStyles.HighlightLength(stops, double.NaN));
+    }
+
+    [Theory]
+    [InlineData("[00:01.000]<00:01.000>纸<00:01.400>船<00:01.800>漂<00:02.200>远\n[00:02.600]下句",
+        "999=|1000=|1010=纸|1399=纸|1400=纸|1410=纸船|1900=纸船漂|2590=纸船漂远|2600=纸船漂远|1500=纸船")]
+    [InlineData("[00:01.000]<00:01.000>Hey<00:01.500> <00:02.000>小<00:02.400>鱼🐟<00:02.800>\n[00:04.000]下句",
+        "1100=H|1490=Hey|1900=Hey|2100=Hey 小|2450=Hey 小鱼|2700=Hey 小鱼🐟|3500=Hey 小鱼🐟")]
+    public void SweepLightsTheWordBeingSung(string raw, string probes)
+    {
+        var doc = TrackFerry.CoreBridge.Lyrics.LrcParser.Parse("id", raw);
+        var line = doc.Lines[0];
+        var stops = StageStyles.SweepStops(line.Text);
+        foreach (var probe in probes.Split('|').Select(value => value.Split('=')))
+        {
+            var progress = TrackFerry.CoreBridge.Lyrics.LrcParser.ComputeLineProgress(
+                line, TimeSpan.FromMilliseconds(int.Parse(probe[0])), doc.OffsetMs);
+            Assert.Equal(probe[1], line.Text[..StageStyles.HighlightLength(stops, progress)]);
+        }
     }
 }

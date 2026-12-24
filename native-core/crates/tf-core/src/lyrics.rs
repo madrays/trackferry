@@ -30,6 +30,8 @@ pub fn parse_lrc(
     let mut offset_ms: i64 = 0;
     let mut raw_entries: Vec<(u64, String, Vec<WordTiming>)> = Vec::new();
     let mut is_word_timed = false;
+    // 只有时间、没有字的行标出上一句唱到哪里为止
+    let mut marked_ends: Vec<u64> = Vec::new();
 
     for raw_line in raw_lrc.lines() {
         let line = raw_line.trim();
@@ -42,11 +44,19 @@ pub fn parse_lrc(
         }
 
         let (timestamps, body) = extract_line_timestamps(line);
-        if timestamps.is_empty() || body.is_empty() {
+        if timestamps.is_empty() {
             continue;
         }
 
-        let (clean_text, words) = parse_word_timings(body);
+        let (clean_text, mut words) = parse_word_timings(body, timestamps[0]);
+        if clean_text.trim().is_empty() {
+            marked_ends.extend(timestamps);
+            continue;
+        }
+        // 字的时间是绝对时间，一行重复几次时只对得上其中一次
+        if timestamps.len() > 1 {
+            words.clear();
+        }
         if !words.is_empty() {
             is_word_timed = true;
         }
@@ -108,19 +118,28 @@ pub fn parse_lrc(
     }
 
     let mut lines: Vec<LyricLine> = grouped.into_values().collect();
+    marked_ends.sort_unstable();
     for index in 0..lines.len() {
-        let end = lines.get(index + 1).map_or_else(
-            || lines[index].start_ms.saturating_add(5000),
-            |line| line.start_ms,
-        );
+        let next = lines.get(index + 1).map(|line| line.start_ms);
         let line = &mut lines[index];
+        let end = sung_end(line, next, &marked_ends);
         line.end_ms = Some(end);
+        // 字的时间只往后走，也不早于这一行
+        let mut previous = line.start_ms;
+        for word in &mut line.words {
+            word.start_ms = word.start_ms.max(previous);
+            previous = word.start_ms;
+        }
         for word_index in 0..line.words.len() {
             let start = line.words[word_index].start_ms;
-            let word_end = line
-                .words
-                .get(word_index + 1)
-                .map_or_else(|| end.max(start.saturating_add(250)), |word| word.start_ms);
+            let word_end = match (
+                line.words[word_index].end_ms,
+                line.words.get(word_index + 1),
+            ) {
+                (OPEN_END, Some(word)) => word.start_ms,
+                (OPEN_END, None) => end.max(start.saturating_add(250)),
+                (marked, _) => marked,
+            };
             line.words[word_index].end_ms = word_end.max(start.saturating_add(80));
         }
     }
@@ -133,6 +152,31 @@ pub fn parse_lrc(
         is_instrumental,
         lines,
     }
+}
+
+/// 还没标出结束时间的字，整理时用下一个字或行末补上。
+const OPEN_END: u64 = u64::MAX;
+
+/// 一行唱到什么时候：有标记用标记，否则到下一行，长间奏里不会一直拖着（与网页 `spanOf` 一致）。
+fn sung_end(line: &LyricLine, next: Option<u64>, marked_ends: &[u64]) -> u64 {
+    let marked = marked_ends
+        .iter()
+        .copied()
+        .find(|&end| end > line.start_ms)
+        .filter(|&end| !next.is_some_and(|next| end >= next));
+    let span = match marked {
+        Some(end) => (end - line.start_ms).max(400),
+        None => {
+            let units = line.text.encode_utf16().count()
+                + line
+                    .translation
+                    .as_ref()
+                    .map_or(0, |text| 1 + text.encode_utf16().count());
+            next.map_or(4_000, |next| next - line.start_ms)
+                .clamp(400, 600 + units.max(1) as u64 * 420)
+        }
+    };
+    line.start_ms.saturating_add(span)
 }
 
 #[derive(Deserialize)]
@@ -306,7 +350,8 @@ fn extract_line_timestamps(mut line: &str) -> (Vec<u64>, &str) {
     (timestamps, line.trim())
 }
 
-fn parse_word_timings(body: &str) -> (String, Vec<WordTiming>) {
+/// 拆出每个字的开始时间；空标记是停顿，记成前一个字的结束时间。标记前的字从行首算起。
+fn parse_word_timings(body: &str, line_start: u64) -> (String, Vec<WordTiming>) {
     if !body.contains('<') {
         return (body.to_string(), Vec::new());
     }
@@ -314,15 +359,27 @@ fn parse_word_timings(body: &str) -> (String, Vec<WordTiming>) {
     let mut words: Vec<WordTiming> = Vec::new();
     let mut plain = String::new();
     let mut rest = body;
+    let mut timed = false;
+    // 没有自己时间的文字（标记前的字、不是时间的尖括号）跟着前一个字走
+    let untimed = |words: &mut Vec<WordTiming>, text: &str| match words.last_mut() {
+        Some(word) => word.text.push_str(text),
+        None => words.push(WordTiming {
+            start_ms: line_start,
+            end_ms: OPEN_END,
+            text: text.to_string(),
+        }),
+    };
 
     while let Some(open) = rest.find('<') {
         if open > 0 {
             let prefix = &rest[..open];
             plain.push_str(prefix);
+            untimed(&mut words, prefix);
         }
         let after_open = &rest[open + 1..];
         let Some(close) = after_open.find('>') else {
             plain.push_str(&rest[open..]);
+            untimed(&mut words, &rest[open..]);
             break;
         };
         let tag = &after_open[..close];
@@ -331,24 +388,29 @@ fn parse_word_timings(body: &str) -> (String, Vec<WordTiming>) {
         let segment = &after_tag[..next_open];
 
         if let Some(ms) = parse_timestamp_str(tag) {
-            if let Some(prev) = words.last_mut() {
-                prev.end_ms = ms.max(prev.start_ms);
+            timed = true;
+            if segment.trim().is_empty() {
+                if let Some(prev) = words.last_mut().filter(|word| word.end_ms == OPEN_END) {
+                    prev.end_ms = ms.max(prev.start_ms);
+                }
             }
             if !segment.is_empty() {
                 plain.push_str(segment);
                 words.push(WordTiming {
                     start_ms: ms,
-                    end_ms: ms,
+                    end_ms: OPEN_END,
                     text: segment.to_string(),
                 });
             }
         } else {
-            plain.push('<');
-            plain.push_str(tag);
-            plain.push('>');
-            plain.push_str(segment);
+            let literal = format!("<{tag}>{segment}");
+            plain.push_str(&literal);
+            untimed(&mut words, &literal);
         }
         rest = &after_tag[next_open..];
+    }
+    if !timed {
+        words.clear();
     }
 
     (plain, words)
@@ -419,6 +481,37 @@ mod tests {
         let dumped = serialize_lrc(&doc);
         assert!(dumped.contains("[offset:200]"));
         assert!(dumped.contains("<00:01.50>渡"));
+    }
+
+    #[test]
+    fn keeps_pauses_marked_ends_and_text_without_its_own_time() {
+        let doc = parse_lrc(
+            "trk-2",
+            "[00:01.00]前<00:01.50>海<00:01.90><00:02.50>风\n[00:03.00]\n[00:20.00]晚<安>\n[00:30.00][00:40.00]<00:30.00>回<00:30.50>声",
+            None,
+        );
+        let spans = |index: usize| -> Vec<_> {
+            doc.lines[index]
+                .words
+                .iter()
+                .map(|word| (word.start_ms, word.end_ms, word.text.as_str()))
+                .collect()
+        };
+        assert_eq!(
+            spans(0),
+            [
+                (1_000, 1_500, "前"),
+                (1_500, 1_900, "海"),
+                (2_500, 3_000, "风")
+            ]
+        );
+        assert_eq!(doc.lines[0].end_ms, Some(3_000));
+        // 尖括号里不是时间，就是普通歌词
+        assert_eq!(doc.lines[1].text, "晚<安>");
+        assert!(doc.lines[1].words.is_empty());
+        assert_eq!(doc.lines[1].end_ms, Some(22_280));
+        // 重复的行没法共用一份字时间，按整句走
+        assert!(doc.lines[2].words.is_empty() && doc.lines[3].words.is_empty());
     }
 
     #[test]

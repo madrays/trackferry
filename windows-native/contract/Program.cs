@@ -66,6 +66,19 @@ try
             throw new InvalidDataException($"逐字歌词时间或文字不符 {fields[0]}");
         count++;
     }
+    foreach (var line in File.ReadLines(Path.Combine(args[1], "lyrics_progress.tsv")))
+    {
+        var fields = line.Split('\t');
+        var lyrics = LrcParser.Parse("id", fields[1].Replace("\\n", "\n"));
+        var sung = lyrics.Lines[int.Parse(fields[2])];
+        foreach (var probe in fields[3].Split('|').Select(value => value.Split('=')))
+        {
+            var actual = LrcParser.ComputeLineProgress(sung, TimeSpan.FromMilliseconds(int.Parse(probe[0])), lyrics.OffsetMs);
+            if (Math.Abs(actual - double.Parse(probe[1], System.Globalization.CultureInfo.InvariantCulture)) >= 0.001)
+                throw new InvalidDataException($"歌词进度不符 {fields[0]}@{probe[0]}：{actual:F4}，应为 {probe[1]}");
+        }
+        count++;
+    }
     foreach (var line in File.ReadLines(Path.Combine(args[1], "playback.tsv")))
     {
         var fields = line.Split('\t');

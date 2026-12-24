@@ -91,6 +91,8 @@ public sealed class DesktopLyricsWindow : IDisposable
     private bool _trackingUnlockLeave;
     private bool _isDragging;
     private bool _disposed;
+    private string _sweepText = string.Empty;
+    private (int End, double Width)[] _sweepStops = [];
 
     public bool IsVisible => _isVisible;
     public bool IsLocked => _isLocked;
@@ -851,9 +853,13 @@ public sealed class DesktopLyricsWindow : IDisposable
         {
             var layoutBounds = layout.LayoutBounds;
             var left = (float)(bounds.X + layoutBounds.X);
-            var fullW = Math.Max(1f, (float)layoutBounds.Width);
-            var clampedP = (float)Math.Clamp(progress, 0.0, 1.0);
-            var clipWidth = fullW * clampedP;
+            if (!string.Equals(text, _sweepText, StringComparison.Ordinal))
+                (_sweepText, _sweepStops) = (text, StageStyles.SweepStops(text));
+            // 按正在唱的字在画面上的真实位置扫，长句被截断、夹着表情时也对得上
+            var sweep = StageStyles.SweepAt(_sweepStops, progress);
+            var from = layout.GetCaretPosition(sweep.Start, false).X;
+            var to = layout.GetCaretPosition(Math.Max(sweep.Start, sweep.End - 1), true).X;
+            var clipWidth = Math.Max(1f, from + (to - from) * (float)sweep.Part - (float)layoutBounds.X);
             var clipRect = new Rect(left - 3.0, bounds.Y - 6.0, clipWidth + 6.0, bounds.Height + 12.0);
 
             using var gradBrush = new CanvasLinearGradientBrush(_canvasDevice, new CanvasGradientStop[]

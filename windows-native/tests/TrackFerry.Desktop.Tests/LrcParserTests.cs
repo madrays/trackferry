@@ -84,4 +84,31 @@ public sealed class LrcParserTests
         Assert.True(doc.Lines[0].StartTime < TimeSpan.Zero);
         Assert.Equal(-1, LrcParser.FindActiveLineIndex(doc, TimeSpan.FromSeconds(10)));
     }
+
+    public static TheoryData<string, string, int, string> SharedProgress()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(root.FullName, "native-core"))) root = root.Parent!;
+        var data = new TheoryData<string, string, int, string>();
+        foreach (var row in File.ReadLines(Path.Combine(root.FullName, "native-core", "testdata", "lyrics_progress.tsv")))
+        {
+            var fields = row.Split('\t');
+            data.Add(fields[0], fields[1].Replace("\\n", "\n"), int.Parse(fields[2]), fields[3]);
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(SharedProgress))]
+    public void ProgressFollowsSharedCases(string name, string raw, int index, string probes)
+    {
+        var doc = LrcParser.Parse(name, raw);
+        foreach (var probe in probes.Split('|').Select(value => value.Split('=')))
+        {
+            var actual = LrcParser.ComputeLineProgress(
+                doc.Lines[index], TimeSpan.FromMilliseconds(int.Parse(probe[0])), doc.OffsetMs);
+            var expected = double.Parse(probe[1], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(Math.Abs(actual - expected) < 0.001, $"{name}@{probe[0]}：{actual:F4}，应为 {expected}");
+        }
+    }
 }

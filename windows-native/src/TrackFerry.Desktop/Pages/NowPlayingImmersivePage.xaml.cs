@@ -54,7 +54,8 @@ public sealed partial class NowPlayingImmersivePage : Page
     private bool _showLyricTranslation = true;
     private double _lyricFontSize = 23;
     private TextBlock? _sungLine;
-    private int[] _textBoundaries = [];
+    private (int End, double Width)[] _sungStops = [];
+    private int _sungLength;
     private readonly TextHighlighter _sung = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly SolidColorBrush _lyricInkBrush = new();
     private readonly SolidColorBrush _lyricInk2Brush = new();
@@ -245,7 +246,9 @@ public sealed partial class NowPlayingImmersivePage : Page
         }
         ImmersiveScrim.Background = scrim;
         ImmersiveScrim.Visibility = scene == "paper" ? Visibility.Collapsed : Visibility.Visible;
-        _sung.Foreground = new SolidColorBrush(Mix(coverAccent, pal.Ink, pal.IsDark ? 0.53 : 0.62));
+        // 和网页一样用主墨色：掺进封面颜色的话，深色封面会让唱过的字比没唱的还暗
+        _sung.Foreground = new SolidColorBrush(pal.Ink);
+        ShowSung(_sungLength);
         PrimarySwatch.Fill = new SolidColorBrush(coverColor);
         AccentSwatch.Fill = new SolidColorBrush(coverAccent);
         RefreshStagePanel();
@@ -443,6 +446,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         {
             if (!ReferenceEquals(LyricsList.ItemsSource, doc.Lines))
             {
+                ReleaseSungLine();
                 LyricsList.ItemsSource = doc.Lines;
                 _lastLyricIdx = -1;
             }
@@ -465,6 +469,7 @@ public sealed partial class NowPlayingImmersivePage : Page
                 existing.Count != 1 ||
                 existing[0].Text != hintText)
             {
+                ReleaseSungLine();
                 LyricsList.ItemsSource = new[]
                 {
                     new LyricLine(TimeSpan.Zero, TimeSpan.FromMinutes(10), hintText, null, Array.Empty<LyricWord>())
@@ -479,8 +484,9 @@ public sealed partial class NowPlayingImmersivePage : Page
     {
         if (args.InRecycleQueue)
         {
-            if (args.ItemContainer.ContentTemplateRoot is Border { Child: StackPanel stack } && stack.Children[0] is TextBlock text)
-                text.TextHighlighters.Clear();
+            // 滚出屏幕的控件会拿去显示别的行，不能再往上面画
+            if (args.ItemContainer.ContentTemplateRoot is Border { Child: StackPanel stack } && stack.Children[0] == _sungLine)
+                ReleaseSungLine();
             return;
         }
         if (args.Phase == 0) args.RegisterUpdateCallback(OnLyricContainerChanging);
@@ -534,25 +540,44 @@ public sealed partial class NowPlayingImmersivePage : Page
         translation.Visibility = _showLyricTranslation && !string.IsNullOrWhiteSpace(translation.Text)
             ? Visibility.Visible : Visibility.Collapsed;
         translation.FontSize = Math.Max(13, baseSize - 7);
-        main.TextHighlighters.Clear();
-        if (!active || _lastLyricIdx < 0) return;
-        if (_sungLine != main) _sungLine?.TextHighlighters.Clear();
+        if (!active || _lastLyricIdx < 0)
+        {
+            if (_sungLine == main) ReleaseSungLine();
+            return;
+        }
+        ReleaseSungLine();
         _sungLine = main;
-        _textBoundaries = System.Globalization.StringInfo.ParseCombiningCharacters(main.Text);
-        _sung.Ranges.Clear();
-        main.TextHighlighters.Add(_sung);
+        _sungStops = StageStyles.SweepStops(main.Text);
         UpdateLyricSweep();
+    }
+
+    private void ReleaseSungLine()
+    {
+        _sungLine?.TextHighlighters.Clear();
+        _sungLine = null;
+        _sungLength = 0;
     }
 
     private void UpdateLyricSweep()
     {
-        var store = _services.PlaybackStore;
-        if (_lastLyricIdx < 0 || _sungLine is null || _sungLine.TextHighlighters.Count == 0) return;
-        var text = _sungLine.Text;
-        var length = StageStyles.HighlightLength(_textBoundaries, text.Length, store.ActiveLyricLineProgress);
-        if ((_sung.Ranges.Count == 0 ? 0 : _sung.Ranges[0].Length) == length) return;
+        if (_lastLyricIdx < 0 || _sungLine is null) return;
+        var length = StageStyles.HighlightLength(_sungStops, _services.PlaybackStore.ActiveLyricLineProgress);
+        if (length != _sungLength) ShowSung(length);
+    }
+
+    /// <summary>
+    /// 点亮当前行的前几个字符。WinUI 不会因为已挂上的高亮改了范围或颜色就重画，
+    /// 必须取下来改好再挂回去；只在多亮一个字时才做，不跟着每次计时刷新。
+    /// </summary>
+    private void ShowSung(int length)
+    {
+        _sungLength = length;
+        if (_sungLine is null) return;
+        _sungLine.TextHighlighters.Clear();
         _sung.Ranges.Clear();
-        if (length > 0) _sung.Ranges.Add(new TextRange { StartIndex = 0, Length = length });
+        if (length == 0) return;
+        _sung.Ranges.Add(new TextRange { StartIndex = 0, Length = length });
+        _sungLine.TextHighlighters.Add(_sung);
     }
 
     private async Task LoadCommentsAsync(TrackItem track)
