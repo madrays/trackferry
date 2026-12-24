@@ -637,12 +637,14 @@ export function useSeek(key: string | number | undefined, to: ((ms: number, sign
 }
 
 /** How far the song is; it can be dragged. The fish swims at its head. */
-export function Progress({ now, total, seek, aim, buffered = [], estimated = false, waiting = false }: { now: Sounding; total?: number; seek?: (ms: number) => void; aim?: number | null; buffered?: MediaRange[]; estimated?: boolean; waiting?: boolean }) {
+export function Progress({ now, total, seek, aim, buffered = [], estimated = false, waiting = false, unseekableReason }: { now: Sounding; total?: number; seek?: (ms: number) => void; aim?: number | null; buffered?: MediaRange[]; estimated?: boolean; waiting?: boolean; unseekableReason?: string }) {
   const [at, setAt] = useState(() => position(now));
   const [drag, setDrag] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const grip = useRef<number | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const f = () => setAt(position(now));
     f();
@@ -652,13 +654,29 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   }, [now.phase, now.at, now.since, now.read]); // eslint-disable-line react-hooks/exhaustive-deps
   const here = Math.max(0, total ? Math.min(at, total) : at);
   const can = !!seek && !!total;
+  const loading = waiting || now.phase === 'resuming';
+  const locked = !!total && !can && !loading;
+  useEffect(() => {
+    if (can) { clearTimeout(hintTimer.current); setHint(null); }
+  }, [can]);
+  useEffect(() => () => clearTimeout(hintTimer.current), []);
   const preview = (can ? drag : null) ?? aim ?? (can ? hover : null);
   const under = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width))) * total!; };
+  const noticeReason = locked ? (unseekableReason || '当前音频暂不支持拖动进度') : loading ? (unseekableReason || '正在缓冲，稍候即可拖动') : '';
   const down = (e: React.PointerEvent) => {
-    if (!can || e.button) return;
+    if (e.button) return;
+    if (!can) {
+      if (total && noticeReason) {
+        e.stopPropagation();
+        clearTimeout(hintTimer.current);
+        setHint(noticeReason);
+        hintTimer.current = setTimeout(() => setHint(null), 2200);
+      }
+      return;
+    }
     e.stopPropagation();
     grip.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported capture */ }
     setDrag(under(e.clientX));
   };
   const move = (e: React.PointerEvent) => {
@@ -674,20 +692,23 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   };
   const key = (e: React.KeyboardEvent) => {
     if (!can) return;
-    const from = aim ?? here;
+    const live = position(now);
+    const from = aim ?? Math.max(0, total ? Math.min(live, total) : live);
     const to = { ArrowLeft: from - 5000, ArrowRight: from + 5000, ArrowDown: from - 5000, ArrowUp: from + 5000, PageDown: from - 30000, PageUp: from + 30000, Home: 0, End: total! }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     const ms = Math.max(0, Math.min(total!, to));
     seek!(ms);
   };
-  const loading = waiting || now.phase === 'resuming';
   return (
-    <div className={`swim ${now.phase} ${can ? 'can' : ''} ${drag !== null ? 'held' : ''} ${loading ? 'is-waiting' : ''}`}>
+    <div className={`swim ${now.phase} ${can ? 'can' : ''} ${locked ? 'locked' : ''} ${drag !== null ? 'held' : ''} ${loading ? 'is-waiting' : ''}`}>
       <span className="num" title={estimated ? '按取流和音箱回读估算，可能有延迟' : undefined}>{estimated && '≈'}{length(here) || '0:00'}</span>
-      <div ref={bar} style={{ '--f': total ? here / total : 0 } as React.CSSProperties} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onPointerLeave={() => setHover(null)} onKeyDown={key}
-        {...(can ? { role: 'slider', tabIndex: 0, 'aria-label': estimated ? '音箱估算播放进度' : '播放进度', 'aria-valuemin': 0, 'aria-valuemax': Math.round(total! / 1000), 'aria-valuenow': Math.round(here / 1000), 'aria-valuetext': `${length(here) || '0:00'}，共 ${length(total)}` } : {})}>
-        {total ? <>{buffered.filter((range) => range.from < total).map((range) => <span key={range.from} className="swim-buffer" style={{ left: `${range.from / total * 100}%`, width: `${(Math.min(total, range.to) - range.from) / total * 100}%` }} aria-hidden="true" />)}{loading && <span className="swim-shimmer" aria-hidden="true" />}<i /><b><Fish mood={loading ? 'searching' : now.phase === 'playing' ? 'idle' : 'waiting'} /></b>{preview != null && <span className="swim-preview" style={{ left: `${Math.max(0, Math.min(total, preview)) / total * 100}%` }}><em className="num">{aim != null && drag === null ? '跳到 ' : ''}{length(preview) || '0:00'}</em></span>}</> : null}
+      <div ref={bar} style={{ '--f': total ? here / total : 0 } as React.CSSProperties} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onPointerLeave={() => setHover(null)} onDragStart={(e) => e.preventDefault()} onKeyDown={key}
+        title={locked ? noticeReason : undefined}
+        {...(can
+          ? { role: 'slider', tabIndex: 0, 'aria-label': estimated ? '音箱估算播放进度' : '播放进度', 'aria-valuemin': 0, 'aria-valuemax': Math.round(total! / 1000), 'aria-valuenow': Math.round(here / 1000), 'aria-valuetext': `${length(here) || '0:00'}，共 ${length(total)}` }
+          : locked ? { role: 'progressbar', 'aria-label': noticeReason, 'aria-disabled': true, 'aria-valuemin': 0, 'aria-valuemax': Math.round(total! / 1000), 'aria-valuenow': Math.round(here / 1000), 'aria-valuetext': `${length(here) || '0:00'}，共 ${length(total)}，不可拖动` } : {})}>
+        {total ? <>{buffered.filter((range) => range.from < total).map((range) => <span key={range.from} className="swim-buffer" style={{ left: `${range.from / total * 100}%`, width: `${(Math.min(total, range.to) - range.from) / total * 100}%` }} aria-hidden="true" />)}{loading && <span className="swim-shimmer" aria-hidden="true" />}<i /><b><Fish mood={loading ? 'searching' : now.phase === 'playing' ? 'idle' : 'waiting'} /></b>{preview != null ? <span className="swim-preview" style={{ left: `${Math.max(0, Math.min(total, preview)) / total * 100}%` }}><em className="num">{aim != null && drag === null ? '跳到 ' : ''}{length(preview) || '0:00'}</em></span> : hint != null ? <span className="swim-preview swim-hint" style={{ left: '50%' }}><em role="status">{hint}</em></span> : null}</> : null}
       </div>
       <span className="num">{total ? length(total) : ''}</span>
       {aim != null && <span className="sr-only" role="status">正在定位到 {length(aim) || '0:00'}</span>}

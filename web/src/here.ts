@@ -8,7 +8,7 @@ import type { Session } from './api';
 import { art as drawnArt, coverURL, findCoverURL } from './stage/art';
 import { serverNow, type Sounding } from './live';
 import { arrange, putNext, step, takeOff, type Slot } from './playlist';
-import { mediaRanges, sameRanges, seekPoint, type MediaRange } from './media-clock';
+import { hasSeekableRange, mediaRanges, sameRanges, seekPoint, type MediaRange } from './media-clock';
 import { EQ_BANDS, eqPreamp, eqPreset, eqWidth, type EQName } from './eq';
 import { QUEUE_MAX_QUEUE } from './listRules';
 
@@ -16,7 +16,7 @@ import { QUEUE_MAX_QUEUE } from './listRules';
 
 export interface HereSong extends Slot { title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number; track_id?: number; online?: string; source?: OnlineSong['source']; origin?: string; automatic?: boolean }
 type New = Omit<HereSong, 'n'>;
-export interface Here extends QueueScope { songs: HereSong[]; i: number; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; drift: boolean; seeking: number | null; seekable: MediaRange[]; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number } | null }
+export interface Here extends QueueScope { songs: HereSong[]; i: number; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; drift: boolean; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number } | null }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
 export const hereName = '本机';
@@ -28,7 +28,7 @@ const KEPT = 300; // fallback if the whole list won't fit in browser storage
 let savedSongs: HereSong[] | undefined;
 let savedRevision: string | undefined;
 let localOwner = '';
-let s: Here = { songs: [], i: 0, list: '', mode: 'loop', on: false, waiting: false, at: 0, since: 0, total: 0, drift: false, seeking: null, seekable: [], buffered: [], volume: 100, canVolume: false, canEQ: false, eq: 'flat', kbps: 0, homeKbps: 0, awayKbps: 320, route: 'home', hasBothRoutes: false, codec: 'mp3', said: null };
+let s: Here = { songs: [], i: 0, list: '', mode: 'loop', on: false, waiting: false, at: 0, since: 0, total: 0, drift: false, seeking: null, seekable: [], unseekable: false, buffered: [], volume: 100, canVolume: false, canEQ: false, eq: 'flat', kbps: 0, homeKbps: 0, awayKbps: 320, route: 'home', hasBothRoutes: false, codec: 'mp3', said: null };
 
 function readOwnedLocalQueue(owner: string): Partial<Here> | null {
   if (!owner) return null;
@@ -52,6 +52,7 @@ function readOwnedLocalQueue(owner: string): Partial<Here> | null {
       volume: k.volume ?? 100,
       on: false,
       waiting: false,
+      unseekable: false,
     };
   } catch {
     return null;
@@ -148,12 +149,13 @@ export async function bindPlayer(session: Session | null) {
   if (reset || ownerChanged || (next && !preserve)) {
     newIntent();
     ++loadID;
+    failingLoad = 0;
     clearTimeout(seekTimer);
     loaded = '';
     wanted = null;
     stolen = null;
     if (audio) { pause(audio); audio.removeAttribute('src'); audio.load(); }
-    set({ songs: [], i: 0, at: 0, total: 0, on: false, waiting: false, seeking: null, buffered: [], seekable: [],
+    set({ songs: [], i: 0, at: 0, total: 0, on: false, waiting: false, seeking: null, buffered: [], seekable: [], unseekable: false,
       drift: false, list: '', playlist_id: undefined, session_ms: undefined, said: null, mode: 'loop' });
     tell(null);
     savedSongs = undefined;
@@ -189,7 +191,7 @@ export async function bindPlayer(session: Session | null) {
       source = state.source;
       set({ songs: state.songs, i: state.i, list: state.list, drift: state.drift, mode: state.mode,
         playlist_id: state.playlist_id, session_ms: state.playlist_id ? Date.now() : undefined,
-        volume: state.volume, at: Math.max(0, state.at), total: song.duration_ms, on: false, waiting: false });
+        volume: state.volume, at: Math.max(0, state.at), total: song.duration_ms, on: false, waiting: false, unseekable: false });
       tell(song);
     }
     changed();
@@ -201,7 +203,7 @@ export const useHere = () => useSyncExternalStore((f) => { subs.add(f); return (
 export const hereSong = (x: Here): HereSong | null => x.songs[x.i] ?? null;
 /** The state as it is, outside React. */
 export const hereNow = () => s;
-export const hereSounding = (x: Here): Sounding | null => hereSong(x) && { phase: x.seeking !== null || x.waiting ? 'resuming' : !x.on ? 'paused' : 'playing', at: x.at, since: x.since, seek: x.seekable.length > 0, read: where };
+export const hereSounding = (x: Here): Sounding | null => hereSong(x) && { phase: x.seeking !== null || x.waiting ? 'resuming' : !x.on ? 'paused' : 'playing', at: x.at, since: x.since, seek: !x.unseekable, read: where };
 
 let lastServerSave = 0;
 let finishedLoad = -1;
@@ -318,11 +320,12 @@ let revived = 0; // times in a row music came back after the system stopped it
 let stolen: { intent: number; load: number } | null = null;
 const pause = (a: HTMLAudioElement) => { if (!a.paused) { pausing = true; a.pause(); } };
 let loaded = ''; // the song the element has
-let wanted: number | null = null;
+let wanted: { ms: number; reason: 'resume' | 'seek' } | null = null;
 let missed = 0; // songs in a row that could not be played
 let intent = 0;
 let pendingList = 0;
 let loadID = 0;
+let failingLoad = 0;
 let seekTimer: ReturnType<typeof setTimeout> | undefined;
 let lastSaved = 0;
 let lastMediaTime = 0;
@@ -347,20 +350,24 @@ const mark = (x: Partial<Here> = {}) => { set({ at: where(), since: serverNow(),
 
 function syncRanges(a: HTMLAudioElement) {
   const seekable = mediaRanges(a.seekable), buffered = mediaRanges(a.buffered);
-  if (!sameRanges(s.seekable, seekable) || !sameRanges(s.buffered, buffered)) set({ seekable, buffered });
-  if (wanted !== null && seekable.length) {
+  const canSeek = hasSeekableRange(seekable);
+  if (!sameRanges(s.seekable, seekable) || !sameRanges(s.buffered, buffered) || (canSeek && s.unseekable)) {
+    set({ seekable, buffered, ...(canSeek ? { unseekable: false } : {}) });
+  }
+  if (wanted !== null && canSeek) {
     const to = wanted;
     wanted = null;
-    beginSeek(a, to, seekable);
+    beginSeek(a, to.ms, seekable);
   }
 }
 
 function beginSeek(a: HTMLAudioElement, ms: number, ranges = mediaRanges(a.seekable)) {
   const point = seekPoint(ranges, ms);
-  if (point === null) { say('这首歌暂时不能定位'); return; }
+  if (point === null) { set({ seeking: null }); say('这首歌暂时不能定位'); return; }
   clearTimeout(seekTimer);
   const at = where();
-  if (!a.seeking && Math.abs(point - nativePosition(a)) < 1) { mark({ seeking: null }); return; }
+  const nowAt = nativePosition(a);
+  if (!a.seeking && Math.abs(point - nowAt) < 1) { lastMediaTime = nowAt; mark({ at: nowAt, seeking: null }); return; }
   set({ at, seeking: point });
   try {
     a.currentTime = point / 1000;
@@ -430,11 +437,14 @@ function element() {
     }
     missed = 0;
     syncRanges(a);
+    const canSeek = hasSeekableRange(mediaRanges(a.seekable));
     if (wanted !== null) {
+      const missedSeek = wanted;
       wanted = null;
-      say('这首歌不能从上次的位置接着放，已从头播放');
+      if (missedSeek.reason === 'resume') say('这首歌不能从上次的位置接着放，已从头播放');
+      else if (missedSeek.ms > 0) say('这首歌暂时不能定位');
     }
-    mark({ on: true, waiting: false });
+    mark({ on: true, waiting: false, unseekable: !canSeek, ...(!canSeek ? { seeking: null } : {}) });
     if (!document.hidden) revived = 0;
   });
   a.addEventListener('seeking', () => { if (loaded && a.seeking && s.seeking === null) set({ at: lastMediaTime, seeking: nativePosition(a) }); });
@@ -446,7 +456,19 @@ function element() {
     keep();
     if (store) savePlaylistPosition(false, true);
   });
-  for (const name of ['canplay', 'progress']) a.addEventListener(name, () => { if (loaded) syncRanges(a); });
+  a.addEventListener('canplay', () => {
+    if (!loaded) return;
+    syncRanges(a);
+    if (a.paused && !s.on && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !hasSeekableRange(mediaRanges(a.seekable))) {
+      if (wanted !== null) {
+        const missedSeek = wanted;
+        wanted = null;
+        if (missedSeek.reason === 'seek' && missedSeek.ms > 0) say('这首歌暂时不能定位');
+      }
+      set({ seeking: null, unseekable: true });
+    }
+  });
+  a.addEventListener('progress', () => { if (loaded) syncRanges(a); });
   a.addEventListener('loadedmetadata', () => {
     if (!loaded) return;
     if (Number.isFinite(a.duration) && a.duration > 0) set({ total: a.duration * 1000 });
@@ -502,16 +524,19 @@ async function broken() {
   if (!x || loaded !== x.key) return;
   const load = loadID;
   const action = intent;
+  failingLoad = load;
   const at = s.seeking === null ? lastMediaTime : s.at;
   loaded = '';
   wanted = null;
   clearTimeout(seekTimer);
-  set({ at, seeking: null, seekable: [], buffered: [] });
+  set({ at, seeking: null, seekable: [], unseekable: false, buffered: [] });
   let why = '放不了';
   try {
     const r = await fetch(url(x), { headers: { Range: 'bytes=0-1' }, credentials: 'same-origin' });
     if (!r.ok) why = (await r.json()).message ?? why; else r.body?.cancel();
-  } catch { why = '连不上 TrackFerry'; }
+  } catch { why = '连不上 TrackFerry'; } finally {
+    if (failingLoad === load) failingLoad = 0;
+  }
   if (load !== loadID || action !== intent || hereSong(s)?.key !== x.key) return;
   if (store && previousVersion?.load === load) {
     const before = previousVersion;
@@ -542,13 +567,14 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   if (store && (!automatic || sound || s.on)) store.claim();
   const a = element();
   loadID++;
+  failingLoad = 0;
   clearTimeout(seekTimer);
-  wanted = at > 0 ? at : null;
+  wanted = at > 0 ? { ms: at, reason: 'resume' } : null;
   lastMediaTime = at;
   lastSaved = Date.now();
   loaded = x.key;
   a.src = url(x);
-  set({ i, at, since: serverNow(), total: x.duration_ms, on: sound, waiting: sound, seeking: null, seekable: [], buffered: [] });
+  set({ i, at, since: serverNow(), total: x.duration_ms, on: sound, waiting: sound, seeking: null, seekable: [], unseekable: false, buffered: [] });
   tell(x);
   position();
   keep();
@@ -592,7 +618,7 @@ function go(dir: 1 | -1, by: boolean) {
   let to = step(s.songs.length, s.i, dir, s.mode, by);
   if (to === null) {
     mark({ on: false, waiting: false });
-    if (audio && s.seekable.length) beginSeek(audio, 0);
+    if (audio && hasSeekableRange(s.seekable)) beginSeek(audio, 0);
     else keep();
     return;
   }
@@ -624,20 +650,53 @@ export const here = {
   toggle() {
     if (store) store.claim();
     newIntent();
+    failingLoad = 0;
     const a = element(), x = hereSong(s);
     if (!x) return;
-    if (s.on) { savePlaylistPosition(false,true); pause(a); mark({ on: false, waiting: false }); } else if (loaded !== x.key) start(s.i, s.at);
+    if (s.on) {
+      savePlaylistPosition(false, true);
+      clearTimeout(seekTimer);
+      if (wanted?.reason === 'seek') wanted = null;
+      pause(a);
+      mark({ on: false, waiting: false, seeking: null });
+    } else if (loaded !== x.key) start(s.i, s.at);
     else { finishedLoad = -1; set({ on: true, waiting: true }); sing(a); void drift(); }
     if (store) keep();
   },
   next: () => go(1, true),
-  previous() { if (where() > 4000 && s.seekable.length) here.seek(0); else go(-1, true); },
+  previous() { if (where() > 4000 && hasSeekableRange(s.seekable)) here.seek(0); else go(-1, true); },
   seek(ms: number) {
-    if (!audio || !loaded || !hereSong(s) || !Number.isFinite(ms)) return;
-    newIntent();
-    wanted = null;
-    const end = s.total > 0 ? s.total - 50 : ms;
-    beginSeek(audio, Math.max(0, Math.min(ms, end)));
+    const x = hereSong(s);
+    if (!x || !Number.isFinite(ms)) return;
+    if (failingLoad === loadID && loadID > 0) return;
+    const end = s.total > 0 ? Math.max(0, s.total - 50) : ms;
+    const target = Math.max(0, Math.min(ms, end));
+    if (!audio || loaded !== x.key) {
+      // 只有真正没在播也没在加载（例如恢复队列未点播放）时才直接改停靠位置，出错处理期间不打断 broken()。
+      if (s.on || s.waiting) return;
+      if (store) store.claim();
+      newIntent();
+      lastMediaTime = target;
+      set({ at: target, since: serverNow(), seeking: null });
+      position();
+      keep();
+      return;
+    }
+    const ranges = mediaRanges(audio.seekable);
+    if (hasSeekableRange(ranges)) {
+      newIntent();
+      wanted = null;
+      beginSeek(audio, target, ranges);
+      return;
+    }
+    if (s.unseekable) {
+      say('这首歌暂时不能定位');
+      return;
+    }
+    // 正在加载首包或转码：先记住目标位置，等可定位区间到达后立刻跳过去；不发 newIntent，避免打断随机补歌 drift()。
+    cancelReceive?.();
+    wanted = { ms: target, reason: 'seek' };
+    set({ seeking: target });
   },
   mode(m: PlayMode) { set({ ...(m === 'one' ? {} : arrange(s, m)), mode: m }); keep(); },
   clearUpcoming() {
@@ -734,13 +793,14 @@ export const here = {
     if (store) { store.claim(); sleepAfter(0); source = undefined; changed(); }
     newIntent();
     loadID++;
+    failingLoad = 0;
     wanted = null;
     loaded = '';
     clearTimeout(seekTimer);
     if (audio) pause(audio);
     audio?.removeAttribute('src');
     audio?.load();
-    set({ songs: [], i: 0, list: '', drift: false, on: false, waiting: false, at: 0, total: 0, seeking: null, seekable: [], buffered: [] });
+    set({ songs: [], i: 0, list: '', drift: false, on: false, waiting: false, at: 0, total: 0, seeking: null, seekable: [], unseekable: false, buffered: [] });
     tell(null);
     keep();
   },
@@ -944,7 +1004,7 @@ export function hereTransfer() {
  */
 export function correctHere(index: number, ms: number, key: string) {
   const song = hereSong(s);
-  if (!song || s.i !== index || song.key !== key || !s.on || s.waiting || s.seeking !== null || !s.seekable.length) return false;
+  if (!song || s.i !== index || song.key !== key || !s.on || s.waiting || s.seeking !== null || !hasSeekableRange(s.seekable)) return false;
   if (Math.abs(where() - ms) < 1500) return false;
   here.seek(ms);
   return true;

@@ -431,7 +431,7 @@ small { font-size: 13px; }
 .words > .title { flex: 0 1 auto; min-height: 0; overflow: hidden; }
 /* With the local controls under it the title shares the height with them, so it is sized by height too. */
 @media (min-width: 761px) { .words:has(> .ctls) h1 { font-size: clamp(34px, calc(var(--w) * .98), min(15vh, 150px)); } }
-.words > * { animation: rise .9s var(--out) both; } .words > :nth-child(2) { animation-delay: .45s; } .words > :nth-child(3) { animation-delay: .62s; }
+.words > * { animation: rise .9s var(--out) both; } .words > :nth-child(2) { animation-delay: .45s; } .words > :nth-child(3) { animation-delay: .62s; } .words > :is(.lyric, .transport, .ctls) { animation-delay: 0s; }
 @keyframes rise { from { opacity: 0; transform: translateY(26px); } }
 .said { font-size: 17px; color: var(--ink2); margin-bottom: 14px; } .said span { color: var(--ink3); margin-left: 12px; font-size: 14px; }
 .words h1 { --w: calc((100vw - var(--raft) - 2 * var(--gut) - 9vw) / var(--n)); font-size: clamp(34px, calc(var(--w) * .98), min(23vh, 230px)); line-height: 1.12; font-weight: 420; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-block: .06em; }
@@ -839,7 +839,7 @@ h1 { font-weight: 480; } h2 { font-weight: 520; } b { font-weight: 540; }
 .sheet-words.follow li { opacity: calc(.74 - var(--d) * .11); transform: scale(.94); } .sheet-words.follow.free li { opacity: .82; } .sheet-words.follow li.now { opacity: 1; color: var(--ink-bright); transform: scale(1.12); font-weight: 560; }
 .transport { display: flex; align-items: center; gap: 18px; margin-top: 14px; } .transport > :first-child { flex: 1; min-width: 0; }
 .expand { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--ink2); } .expand:hover { color: var(--ink); }
-.swim { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 14px; align-items: center; color: var(--ink2); font-size: 14px; } .swim > span:last-child { text-align: right; } .swim > div { position: relative; height: 3px; border-radius: 2px; background: rgb(var(--ink-rgb) / .22); }
+.swim { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 14px; align-items: center; color: var(--ink2); font-size: 14px; -webkit-user-select: none; user-select: none; } .swim > span:last-child { text-align: right; } .swim > div { position: relative; height: 3px; border-radius: 2px; background: rgb(var(--ink-rgb) / .22); }
 .swim > div:empty { visibility: hidden; } .swim i { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, var(--teal), var(--peach)); transform-origin: 0 50%; transform: scaleX(var(--f)); transition: transform .5s linear; } .swim b { position: absolute; left: 0; top: 50%; width: 100%; height: 0; transform: translateX(calc(var(--f) * 100%)); transition: transform .5s linear; } .swim .fish { position: absolute; left: 0; top: 0; width: 58px; transform: translate(-72%, -50%); pointer-events: none; }
 .player-wide { --shore: 58svh; } .player-wide .crossing, .player-wide .below { display: none; } .player-wide .words { bottom: 34px; } .player-wide .sheet-words { max-height: none; } .player-wide .sheet-words li { font-size: clamp(22px, 2.3vw, 36px); max-width: 24em; } .player-wide::after { height: 46%; }
 
@@ -1224,7 +1224,8 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
 @media (min-width: 761px) { .words .ctls { max-width: 460px; } }
 
 /* ---- the song can be moved in ---- */
-.swim.can > div { cursor: pointer; touch-action: none; outline: none; } .swim.can > div::before { content: ''; position: absolute; inset: -20px 0; } .swim.can > div:focus-visible { height: 6px; border-radius: 3px; } .swim.can > div:focus-visible .fish { width: 72px; filter: drop-shadow(0 0 10px rgb(var(--peach-rgb) / .75)); }
+.swim.can > div { cursor: pointer; touch-action: none; outline: none; } .swim.can > div::before, .swim.locked > div::before, .swim.is-waiting > div::before { content: ''; position: absolute; inset: -18px 0; } .swim.can > div:focus-visible { height: 6px; border-radius: 3px; } .swim.can > div:focus-visible .fish { width: 72px; filter: drop-shadow(0 0 10px rgb(var(--peach-rgb) / .75)); }
+.swim.locked > div { cursor: default; background: rgb(var(--ink-rgb) / .14); } .swim.locked i { background: rgb(var(--ink-rgb) / .42); } .swim.locked .fish { opacity: .55; filter: saturate(.25); } .swim-preview.swim-hint { width: 0; background: none; }
 .swim > div { transition: height .2s var(--out); } .swim i, .swim b { transition: transform .26s linear; } .swim.held i, .swim.held b { transition: none; } .swim.held > div { height: 6px; border-radius: 3px; } .swim.resuming i { animation: wait 1.2s ease-in-out infinite alternate; } @keyframes wait { to { opacity: .5; } }
 .swim .fish { transition: width .25s var(--out); } .swim.held .fish { width: 72px; } @media (hover: hover) { .swim.can:hover > div { height: 5px; } }
 .swim em { position: absolute; left: 0; bottom: 34px; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px; background: var(--tooltip-bg); box-shadow: 0 4px 16px rgb(var(--shadow-rgb) / .3), inset 0 0 0 .5px rgb(var(--ink-rgb) / .2); color: var(--ink); font-size: 15px; font-style: normal; font-weight: 560; line-height: 1.5; text-shadow: none; pointer-events: none; }
@@ -1461,7 +1462,7 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
 @media (max-width: 760px) {
   .words .ctls, .player .words .ctls { margin: 4px 0 0; } .words .ctl-play, .player .words .ctl-play { width: 100%; max-width: none; justify-content: space-between; padding: 0; margin: 0; } .player .ctl-play { max-width: none; }
   .player .lyric { margin-top: 10px; } .player .lyric > .sheet-words { margin-top: 0; } .player .deck-foot, .scene:not(.player) .deck-foot { justify-content: space-between; } .speaker .ctls { max-width: none; }
-  .player .transport { margin-top: 8px; } .swim { grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 14px; }
+  .player .transport { margin-top: 8px; } .swim { grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 14px; } .swim.can > div::before, .swim.locked > div::before, .swim.is-waiting > div::before { inset: -14px 0 -12px; }
   .at-home .scene:has(.scene-alerts) { padding-top: calc(var(--safe-top) + 112px); } .player:has(.scene-alerts) .raft { top: calc(var(--safe-top) + 118px); }
   .shell.at-home .colophon { display: none; }
 }

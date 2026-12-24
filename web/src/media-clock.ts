@@ -11,10 +11,16 @@ export function sameRanges(a: MediaRange[], b: MediaRange[]): boolean {
   return a.length === b.length && a.every((range, index) => range.from === b[index].from && range.to === b[index].to);
 }
 
-export function seekPoint(ranges: MediaRange[], wanted: number): number | null {
+/** Whether at least one range has a real positive span (Chromium reports [0, 0] when Range is unsupported). */
+export function hasSeekableRange(ranges: readonly MediaRange[]): boolean {
+  return ranges.some((range) => Number.isFinite(range.from) && range.to > range.from);
+}
+
+export function seekPoint(ranges: readonly MediaRange[], wanted: number): number | null {
   if (!Number.isFinite(wanted)) return null;
   let closest: number | null = null;
   for (const range of ranges) {
+    if (!Number.isFinite(range.from) || range.to <= range.from) continue;
     const point = Math.min(range.to, Math.max(range.from, wanted));
     if (closest === null || Math.abs(point - wanted) < Math.abs(closest - wanted)) closest = point;
   }
