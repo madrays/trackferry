@@ -1999,9 +1999,26 @@ paths:
           required: true
           schema:
             type: string
+        - name: from
+          in: query
+          description: 只取列表里从这个位置（0 起）开始的 60 首，返回 playback、from 和 items
+          schema:
+            type: integer
+        - name: relay
+          in: query
+          description: 传 1 时，超过 20000 首的列表只返回正在放的那首，并带 whole=false
+          schema:
+            type: string
+            enum: ['1']
       responses:
         '200':
           description: 电视播放状态和当前队列
+        '400':
+          description: 投屏的列表超过 20000 首，且没有传 from 或 relay，错误码 large_queue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: 纯听模式禁止读取快照，错误码 local_only
         '409':
@@ -2011,6 +2028,10 @@ paths:
     post:
       summary: 向电视或投放设备发送播放控制指令
       tags: [Outputs]
+      description: |
+        action 为 load 时，可用 items 直接给出列表，也可用 source 让服务端展开。source 为 library 时放整个曲库，
+        order 为 added 或 name。投放设备的列表留在服务端，不限首数；配对的电视最多 20000 首。
+        from 用来接过另一台输出正在放的列表，含 output，以及音箱的 run_id 或投放设备的 revision 和 entry。
       security:
         - DeviceBearer: []
       parameters:

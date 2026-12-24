@@ -174,18 +174,22 @@ export function HereQueue({ onClose }: { onClose: () => void }) {
     onRemoveNow={() => on && here.remove(on.key)} onPlay={(r) => here.jump(r.key)} onRemove={(r) => here.remove(r.key)} onMore={rest.length > n ? () => setN((x) => x + STEP) : undefined} onStop={here.stop} onClose={onClose} />;
 }
 
-export function TVQueue({ device, items, error, busy, send, onClose }: {
-  device: TVOutput; items: TVTrack[] | undefined; error: string | null; busy: string;
+export function TVQueue({ device, items, need, error, busy, send, onClose }: {
+  device: TVOutput; items: Record<number, TVTrack> | undefined; /** asks for the songs from a place on, when they are not all in items */ need?: (at: number) => void; error: string | null; busy: string;
   send: (command: TVCommand, key?: string) => void; onClose: () => void;
 }) {
   const [n, setN] = useState(STEP);
   const p = device.playback;
-  const rows = (items ?? []).map((item, index) => ({ ...item, key: String(index) }));
-  const songs = upcoming(rows.length, p.index, p.mode).map((i) => rows[i]);
-  const now = rows[p.index] ?? (p.current.title ? { key: 'now', title: p.current.title, artist: p.current.artist ?? '' } : null);
+  const row = (at: number): Row | undefined => items?.[at] && { ...items[at], key: String(at) };
+  // What comes, up to the first song that is not here yet: that one is asked for.
+  const next = upcoming(p.count, p.index, p.mode, n + 1);
+  const gap = items ? next.slice(0, n).find((at) => !items[at]) : undefined;
+  useEffect(() => { if (gap !== undefined) need?.(gap); }, [gap, need]);
+  const songs = next.slice(0, gap === undefined ? n : next.indexOf(gap)).map((at) => row(at)!);
+  const now = row(p.index) ?? (p.current.title ? { key: 'now', title: p.current.title, artist: p.current.artist ?? '' } : null);
   return <Frame where={device.name} list="" mode={p.mode} total={p.count} busy={busy} error={error}
-    loading={p.count > 0 && !items && !error} lost={!items && !!error} playing={p.phase === 'playing'} now={now} wishes={[]} songs={songs.slice(0, n)}
+    loading={p.count > 0 && !items && !error} lost={!items && !!error} playing={p.phase === 'playing'} now={now} wishes={[]} songs={songs}
     onPlay={(row) => send({ action: 'jump', index: Number(row.key) }, row.key)}
     onRemove={(row) => send({ action: 'remove', index: Number(row.key) }, row.key)}
-    onMore={songs.length > n ? () => setN((x) => x + STEP) : undefined} onStop={() => send({ action: 'stop' })} onClose={onClose} />;
+    onMore={gap !== undefined ? need && (() => need(gap)) : next.length > n ? () => setN((x) => x + STEP) : undefined} onStop={() => send({ action: 'stop' })} onClose={onClose} />;
 }

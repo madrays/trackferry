@@ -299,13 +299,14 @@ type ListedSlot struct {
 	Online Item
 }
 
-// Listing is all that comes after the song on a speaker, in order.
+// Listing is a stretch of what comes after the song on a speaker, in order.
 type Listing struct {
 	List   string
 	Total  int
 	Aside  bool // what plays was asked for by hand
 	Wishes []Wish
 	Songs  []ListedSlot
+	Left   int // songs after these
 
 	// Where the list came from, for people.
 	Web        bool   // put on from a page or an app, not by voice
@@ -318,8 +319,9 @@ type Listing struct {
 	Online     int    // songs of it the library does not have
 }
 
-// Listing tells what comes; false when no song of ours is on.
-func (d *Dispatcher) Listing(ctx context.Context, dev string) (Listing, bool) {
+// Listing tells what comes, limit songs of it after the first from; false when no song of ours
+// is on. Only those are copied: a list may be the whole library.
+func (d *Dispatcher) Listing(ctx context.Context, dev string, from, limit int) (Listing, bool) {
 	mode := d.PlayMode(ctx, dev)
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -338,13 +340,12 @@ func (d *Dispatcher) Listing(ctx context.Context, dev string) (Listing, bool) {
 		out.List, out.Total = "", 1
 		return out, true
 	}
-	appendSlot := func(at int) {
+	page, total := listrules.UpcomingPage(len(q.ids), q.pos, mode, from, limit)
+	for _, at := range page {
 		id := q.ids[at]
 		out.Songs = append(out.Songs, ListedSlot{Slot: Slot{At: at, ID: id}, Online: q.outside[id]})
 	}
-	for _, i := range listrules.Upcoming(len(q.ids), q.pos, mode) {
-		appendSlot(i)
-	}
+	out.Left = total - min(max(from, 0), total) - len(page)
 	return out, true
 }
 
@@ -1173,7 +1174,7 @@ func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int
 			}
 		}
 	}
-	var items []Item
+	items := make([]Item, 0, len(q.ids)+len(q.wishes)+1)
 	for _, id := range q.ids[:pos] {
 		if it, ok := item(id); ok {
 			items = append(items, it)
@@ -1191,7 +1192,21 @@ func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int
 			items = append(items, it)
 		}
 	}
-	return items, at, Continuation{List: q.list, Mode: q.mode, Drift: q.drift, PlaylistID: q.playlistID, SessionMS: q.sessionMS}
+	return items, at, q.scope()
+}
+
+// Scope is what SnapshotContinuation tells beside the songs.
+func (d *Dispatcher) Scope(dev string) Continuation {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if q := d.queues[dev]; q != nil {
+		return q.scope()
+	}
+	return Continuation{}
+}
+
+func (q *queue) scope() Continuation {
+	return Continuation{List: q.list, Mode: q.mode, Drift: q.drift, PlaylistID: q.playlistID, SessionMS: q.sessionMS}
 }
 
 // sameItem says whether slot id of a queue holds the song current.

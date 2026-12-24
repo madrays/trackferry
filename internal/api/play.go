@@ -60,7 +60,7 @@ func (s *Server) speaker(w http.ResponseWriter, r *http.Request, id string) (sto
 
 // playRequest is what is to be played on a speaker.
 type playRequest struct {
-	Source    string  `json:"source"` // favorites | playlist | artist | album | picks | track | online
+	Source    string  `json:"source"` // favorites | playlist | artist | album | folder | library | picks | track | online
 	ID        string  `json:"id"`     // the playlist, album or online song
 	Name      string  `json:"name"`   // the artist
 	Track     int64   `json:"track_id"`
@@ -68,7 +68,7 @@ type playRequest struct {
 	Position  int64   `json:"position_ms"`
 	FromStart bool    `json:"from_start"`
 	Only      string  `json:"only"`      // "library": only the library's songs of the list
-	Order     string  `json:"order"`     // "title": an album's songs by their titles
+	Order     string  `json:"order"`     // "title": an album's songs by their titles; library: added | name
 	Tracks    []int64 `json:"track_ids"` // the discovery draw already on screen
 	Title     string  `json:"title"`
 	Artist    string  `json:"artist"`
@@ -173,7 +173,7 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 		s.answerRun(w, r, d)(s.Dispatcher.Push(r.Context(), d, routing.FromOnline(found)))
 		return
 	}
-	list, songs, ok := s.collectSongs(w, r, req.Source, req.ID, req.Name, req.Tracks, req.Only, req.Order)
+	list, songs, ok := s.collectSongs(w, r, req.Source, req.ID, req.Name, req.Tracks, req.Only, req.Order, true)
 	if !ok {
 		return
 	}

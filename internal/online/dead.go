@@ -157,7 +157,13 @@ func (s *Service) Follow(order []Want) {
 	a := &s.ahead
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.next == nil || len(a.next)+len(order) > followMost {
+	online := 0 // only these are kept: a long list of the library's songs pushes nobody else's out
+	for _, w := range order {
+		if w.Key != "" {
+			online++
+		}
+	}
+	if a.next == nil || len(a.next)+online > followMost {
 		a.next = map[string]Want{}
 	}
 	for i := 0; i+1 < len(order); i++ {

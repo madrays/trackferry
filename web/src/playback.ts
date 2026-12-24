@@ -4,7 +4,7 @@ import { remoteEnabled } from './experience';
 import { localPlayer } from './experience';
 import { hereNow, playbackSource } from './here';
 import { readPlace, type Place } from './nav';
-import { commandTV, tvID } from './tv';
+import { activeTV, commandTV, tvID } from './tv';
 import { setTook } from './took';
 import { QUEUE_PUSH_MOST } from './listRules';
 import { cancelPendingList, listHere, playHere, playListHere, playOnlineHere, type HereSong } from './here';
@@ -12,8 +12,9 @@ import { cancelPendingList, listHere, playHere, playListHere, playOnlineHere, ty
 type Snapshot = { list: string; tracks: HereListed[]; playlistID?: string; ordered?: boolean };
 export type ListPlayback =
   | { collection: Collection; start?: number; ref?: string; at?: number; snapshot?: Snapshot }
-  /** whole: 点的是一整页（「全部歌曲」），只放这一页；否则是随手翻到的几首，放完接着随机 */
-  | { picks: Snapshot & { whole?: boolean }; start?: number };
+  /** whole: 点的是一整页（「全部歌曲」），只放这一页；否则是随手翻到的几首，放完接着随机。
+   *  all: 这一页所在的整个曲库按什么排；列表留在服务端的输出（音箱、投屏）从点的那首起放整个曲库 */
+  | { picks: Snapshot & { whole?: boolean; all?: 'added' | 'name' }; start?: number };
 /** Online songs that belong together, in their order: an artist's or an album's, from a typed search. */
 export type OnlinePlayback = { online: { list: string; songs: OnlineSong[] }; start: number };
 /** A row of songs as a page shows them, of the library and online: a search's. */
@@ -31,6 +32,10 @@ function windowed<T>(songs: T[], start: number): { songs: T[]; start: number } {
   const from = Math.max(0, Math.min(start, songs.length - SENT_MOST));
   return { songs: songs.slice(from, from + SENT_MOST), start: start - from };
 }
+
+/** Speakers and cast devices are played by the server, which keeps their list whatever its length;
+ *  a TrackFerry TV holds its own. */
+const listOnServer = (output: string) => !tvID(output) || !!activeTV(output)?.kind;
 
 /** The same selection drives both outputs. A newer play supersedes an unresolved one. */
 export async function playOn(output: string, what: Playback, how: 'now' | 'next' | 'last' = 'now'): Promise<'started' | 'queued' | undefined> {
@@ -63,6 +68,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
     return 'started';
   }
 
+  if ('picks' in what && what.picks.all && listOnServer(output)) what = { collection: { source: 'library', order: what.picks.all }, start: what.start };
   if ('online' in what) { const w = windowed(what.online.songs, what.start); what = { online: { ...what.online, songs: w.songs }, start: w.start }; }
   if ('rows' in what) { const w = windowed(what.rows.songs, what.start); what = { rows: { ...what.rows, songs: w.songs }, start: w.start }; }
   const controller = new AbortController();

@@ -728,7 +728,7 @@ const catalogSortLabels: Record<CatalogSort, string> = { added: '最近收录', 
 
 /**
  * 曲库最下方的「全部歌曲」：滚到附近才去要第一页，一页 50 首，翻页只换这 50 首；
- * 几万首的曲库也只有一页在页面上，播放也只排这一页。
+ * 几万首的曲库也只有一页在页面上。本机和电视只排这一页，音箱和投屏从点的那首起放整个曲库。
  */
 function AllSongs({ total, devices, navigate }: { total: number; devices: Device[]; navigate: Nav }) {
   const box = useRef<HTMLElement>(null);
@@ -782,7 +782,7 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
       {error && <div className="catalog-state catalog-error" role="alert"><p>{error}</p><button className="btn" onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
       {!view && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载歌曲…</div>}
       {view && view.items.length > 0 && <div className={data ? undefined : 'all-songs-stale'}>
-        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, whole: true } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
+        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, whole: true, all: sort } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
       </div>}
       <BatchActionBar batch={batch} />
       {view && view.pages > 1 && (
@@ -902,7 +902,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       {!data && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载{title}…</div>}
       {data?.total === 0 && <p className="catalog-state muted">曲库里还没有{title}。</p>}
       {data && data.total > 0 && kind === 'tracks' && (
-        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], whole: true } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
+        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], whole: true, all: sort === 'name' ? 'name' : 'added' } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
       )}
       {kind === 'tracks' && <BatchActionBar batch={batch} />}
       {data && data.total > 0 && kind !== 'tracks' && (

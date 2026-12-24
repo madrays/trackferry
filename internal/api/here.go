@@ -180,7 +180,7 @@ func (s *Server) hereList(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var ok bool
-		if list, songs, ok = s.collectSongs(w, r, q.Get("source"), q.Get("id"), q.Get("name"), nil, q.Get("only"), q.Get("order")); !ok {
+		if list, songs, ok = s.collectSongs(w, r, q.Get("source"), q.Get("id"), q.Get("name"), nil, q.Get("only"), q.Get("order"), false); !ok {
 			return
 		}
 	}

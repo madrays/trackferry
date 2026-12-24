@@ -41,7 +41,13 @@ func folderRecursive(node library.FolderNode, only string) bool {
 }
 
 func checkFolderQueue(w http.ResponseWriter, node library.FolderNode, recursive bool) bool {
-	if node.Count(recursive) > listrules.MaxQueue {
+	return checkQueue(w, node.Count(recursive))
+}
+
+// checkQueue refuses a list too long to hand over whole, with what is needed to show every song
+// of it, to a device that plays it itself.
+func checkQueue(w http.ResponseWriter, songs int) bool {
+	if songs > listrules.MaxQueue {
 		writeError(w, 400, "large_queue", "一次最多播放 20,000 首，请选择子目录或较小的歌单")
 		return false
 	}
@@ -64,8 +70,9 @@ type listSong struct {
 // the songs of the library and the online ones together, as the list shows them. A song neither
 // the library nor any platform has is left out. Every output — this browser, a speaker, a
 // television — plays the same list from this. only "library" keeps the library's songs of it.
-func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string) (string, []listSong, bool) {
-	list, songs, _, ok := s.collectList(w, r, source, id, name, picks, only, order)
+// kept: the list stays here, for a speaker or a cast device, so it may be of any length.
+func (s *Server) collectSongs(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string, kept bool) (string, []listSong, bool) {
+	list, songs, _, ok := s.collectList(w, r, source, id, name, picks, only, order, kept)
 	return list, songs, ok
 }
 
@@ -76,7 +83,7 @@ type listSource struct {
 }
 
 // collectList is collectSongs that also gives the list played through, when it is one.
-func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string) (list string, songs []listSong, from *listSource, ok bool) {
+func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string, kept bool) (list string, songs []listSong, from *listSource, ok bool) {
 	var es []lists.Entry
 	switch {
 	case source == "playlist":
@@ -114,7 +121,7 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 			return
 		}
 		recursive := folderRecursive(node, only)
-		if !checkFolderQueue(w, node, recursive) {
+		if !kept && !checkFolderQueue(w, node, recursive) {
 			return
 		}
 		if order == "" && s.Lists != nil && s.Lists.PlaylistListening(r.Context(), lists.FolderKey(node.ID)).ByTitle {
@@ -130,6 +137,25 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 			return
 		}
 		return list, songs, &listSource{list: lists.List{ID: lists.FolderKey(node.ID)}}, true
+	case source == "library": // every song, as 「全部歌曲」 pages through them
+		if order != "" && order != "added" && order != "name" {
+			writeError(w, 400, "bad_order", "全部歌曲只能按最近收录或歌名排")
+			return
+		}
+		view := s.Library.Snapshot()
+		if !kept && !checkQueue(w, view.Len()) {
+			return
+		}
+		list = "全部歌曲"
+		songs = make([]listSong, 0, view.Len())
+		for t := range view.CatalogRows(order) {
+			songs = append(songs, listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS})
+		}
+		if len(songs) == 0 {
+			writeError(w, http.StatusNotFound, "empty", "曲库里还没有歌")
+			return
+		}
+		return list, songs, nil, true
 	default:
 		var ids []int64
 		if list, ids, ok = s.collect(w, r, source, id, name, picks, order); !ok {
@@ -170,7 +196,7 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 		}
 	}
 	if s.Router != nil && s.Router.Online != nil {
-		var order []online.Want
+		order := make([]online.Want, 0, len(songs))
 		for _, x := range songs {
 			if x.Online != "" {
 				order = append(order, online.Want{Key: x.Online, Title: x.Title, Artist: x.Artist})

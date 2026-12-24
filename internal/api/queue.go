@@ -82,22 +82,20 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		About  *listAbout `json:"about,omitempty"`
 	}{Wishes: []queued{}, Songs: []queued{}}
 	dev := r.PathValue("id")
-	l, on := s.Dispatcher.Listing(r.Context(), dev)
+	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
+	l, on := s.Dispatcher.Listing(r.Context(), dev, from, listrules.Page)
 	out.On, out.List, out.Total, out.Aside, out.Mode = on, l.List, l.Total, l.Aside, s.Dispatcher.PlayMode(r.Context(), dev)
 	if on {
 		a := s.queueAbout(r.Context(), l, out.Mode)
 		out.About = &a
 	}
-	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
-	from = min(max(0, from), len(l.Songs))
-	to := min(from+listrules.Page, len(l.Songs))
-	for _, x := range l.Songs[from:to] {
+	for _, x := range l.Songs {
 		out.Songs = append(out.Songs, s.queueSong(x))
 	}
 	for _, x := range l.Wishes {
 		out.Wishes = append(out.Wishes, s.named(queued{Pick: takeover.Pick{Wish: x.ID, Slot: takeover.Slot{ID: x.Track}}, Title: x.Title, Artist: x.Artist}))
 	}
-	out.Left = len(l.Songs) - to
+	out.Left = l.Left
 	writeJSON(w, http.StatusOK, out)
 }
 
