@@ -44,11 +44,11 @@ go run ./cmd/trackferry
 scripts/verify.sh
 ```
 
-这是唯一的验证入口，开发完、推送前、发版都用它。它按文件内容判断哪些检查还没对现在的代码跑过，只跑那些；通过后内容没变就不再重跑。
+开发中只跑相关项，如 `scripts/verify.sh go web`。合并、推送或发版前跑上面的完整命令。同一仓库的各工作目录共用通过记录，按内容和工具链复用，每项保留最近 32 份，日志各自保存。入口需要 Python 3.9 以上。
 
 | 检查 | 内容 | 另外需要 |
 | --- | --- | --- |
-| `go` | gofmt、`go vet`、`go test -race` | Go |
+| `go` | gofmt、`go vet`、`go test -race` | Go、Node（构建嵌入的网页） |
 | `web` | 网页单元测试、类型检查、构建 | Node |
 | `page` | 浏览器里实测：设计基准、纯听模式、流转连线、文件夹 | Playwright 的 Chromium |
 | `design` | 令牌和列表规则由脚本生成、原生端没有新增写死的颜色和尺寸 | Python 3.9 |
@@ -56,7 +56,7 @@ scripts/verify.sh
 | `android`、`tv`、`windows` | 各端单元测试 | 同上 |
 | `ha` | Home Assistant 集成，第一次会下载 Home Assistant 到临时目录 | Python 3.14、uv |
 
-`--list` 只看状态，`--force` 全部重跑，后面写名字只跑那几项，如 `scripts/verify.sh go web`。仓库没有开持续集成，检查都在本机跑；缺工具链跑不了的，在 Pull Request 里写明，由维护者补跑。
+`--list` 只看状态，`--force` 强制重跑指定项（不写名字就全部重跑）。仓库没有开持续集成，缺工具链跑不了的，在 Pull Request 里写明，由维护者补跑。
 
 改 Home Assistant 卡片时运行 `node tests/homeassistant/card/serve.mjs`，打开 `http://127.0.0.1:18602/tests/homeassistant/card/preview.html`，里面是虚构的音箱和曲库；地址参数 `dark=1`、`w=900`、`tab=library`、`idle=1` 切换深色、宽屏、标签和空闲。
 
