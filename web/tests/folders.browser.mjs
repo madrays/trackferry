@@ -2,14 +2,14 @@
 // Every request is intercepted, including assets. No live server is needed.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 
 const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const root = { id: 'r', name: '样例目录', direct_tracks: 0, total_tracks: 1000, child_count: 1000 };
 const children = Array.from({ length: root.child_count }, (_, i) => ({
   id: String(i), parent_id: root.id, name: '示例' + i, direct_tracks: 1, total_tracks: 1, child_count: 0,
 }));
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
   page.setDefaultTimeout(15000);

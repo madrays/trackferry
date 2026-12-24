@@ -12,7 +12,7 @@ from contextlib import ExitStack, suppress
 from functools import lru_cache
 from pathlib import Path
 
-# web 和 page 都重建 Go 嵌入的 dist。native 还要跑两个 Gradle 工程和 dotnet。
+# web 和 page 共用 Go 嵌入的 dist。native 还要跑两个 Gradle 工程和 dotnet。
 # 两个 Gradle 工程分开跑。Go 有实时时限，冷启动 Gradle 同跑时会超时。
 GROUPS = [('web', 'design', 'android'), ('tv', 'windows', 'ha'), ('go',), ('page',), ('native',)]
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -22,7 +22,7 @@ CHECKS = {
            'go.mod go.sum cmd internal funding scripts/*.go docs/openapi-client-v1.yaml native-core/testdata '
            'native-core/crates/tf-core/testdata/go_wire_golden.json'),
     'web': ('网页：单元测试、类型检查、构建', 'node npm', 'web native-core/testdata'),
-    # 纯后端改动交给 go 和 native。网页实测由 parity.mjs 在启动演示服前重新构建网页。
+    # 纯后端改动交给 go 和 native。没有本轮网页产物时由 parity.mjs 构建。
     'page': ('网页实测：设计基准、纯听模式、流转连线、文件夹', 'go node npm', f'web {DESIGN} cmd/demo'),
     'design': ('各端一致：令牌、列表规则、写死数值', 'node',
                f'{DESIGN} web/src internal android-native/app/src android-tv/app/src windows-native/src native-core/crates'),
@@ -149,12 +149,30 @@ def stop(children):
         p.wait()
 
 
-def run_group(names, logs):
+def dist_key():
+    root = Path('internal/webui/dist')
+    try:
+        if not (root / 'index.html').is_file():
+            return None
+        h = hashlib.sha256()
+        for path in sorted(root.rglob('*')):
+            if path.is_symlink():
+                return None
+            if path.is_file():
+                h.update(os.fsencode(path) + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+        return h.digest()
+    except OSError:
+        return None
+
+
+def run_group(names, logs, *, reuse_web=False):
     jobs = {}
     try:
         for name in names:
             path = logs / (name + '.log')
-            cmd = ['bash', '-c', 'source scripts/verify.sh && run "$1"', 'verify', name]
+            cmd = ['bash', '-c', 'source scripts/verify.sh && run "$@"', 'verify', name]
+            if name == 'page' and reuse_web:
+                cmd.append('--no-build')
             with path.open('wb') as log:
                 output = None if name == 'accept' else log
                 start = time.monotonic()
@@ -177,6 +195,7 @@ def verify(args, logs, cache):
     selected = dict.fromkeys(args.names or CHECKS)
     external = {'page'} if os.getenv('FLOW_DIST') or os.getenv('TRACKFERRY_UI_PREVIEW') else set()
     failed = []
+    built = None
     for group in (selected,) if args.list else GROUPS:
         # 等前一组结束再取快照，避免跳过或撤销别的版本的记录。
         version.cache_clear()
@@ -198,7 +217,9 @@ def verify(args, logs, cache):
             marker.parent.mkdir(exist_ok=True)
             if args.force:
                 record(marker, passed=False)
-        for name, rc, path, elapsed in run_group(pending, logs):
+        # 跨工作树的通过记录不能证明本机有产物。只复用本轮实跑且输入、输出都没变的构建。
+        reuse = 'page' in pending and built is not None and built == (key('web'), dist_key())
+        for name, rc, path, elapsed in run_group(pending, logs, reuse_web=reuse):
             version.cache_clear()
             label = f'{name}  {CHECKS[name][0]}'
             if rc:
@@ -210,6 +231,8 @@ def verify(args, logs, cache):
             elif key(name) != pending[name].stem:
                 print(f'  ! {name}  通过，但测试期间文件又变了，需要再跑', flush=True)
             else:
+                if name == 'web' and (digest := dist_key()) is not None:
+                    built = (pending[name].stem, digest)
                 if name not in external:
                     record(pending[name])
                 print(f'  ✓ {label}（{elapsed} 秒）', flush=True)

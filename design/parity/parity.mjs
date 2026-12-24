@@ -10,7 +10,7 @@
 // 不带 --write 是核对：有出入就列出来并以 1 退出；带 --write 是以网页为准重写基准。
 // spec / shots 默认先构建管理页，再在 18581 端口起一个演示服（不和开着的 18561 抢），用完关掉；
 // 已有服务时用 --base http://127.0.0.1:18561 --no-build 跳过。
-import { createRequire } from 'node:module';
+import { inPairs, launchBrowser } from '../../web/tests/browser.mjs';
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -30,14 +30,6 @@ const cmd = args[0];
 const write = args.includes('--write');
 const noBuild = args.includes('--no-build');
 const baseArg = args.includes('--base') ? args[args.indexOf('--base') + 1] : '';
-
-let chromium;
-try {
-  ({ chromium } = createRequire(path.join(WEB, 'package.json'))('playwright'));
-} catch {
-  console.error('✗ 缺少 playwright：先运行 (cd web && npm ci)');
-  process.exit(2);
-}
 
 const readJSON = async (f) => JSON.parse(await readFile(f, 'utf8'));
 const writeJSON = (f, v) => writeFile(f, JSON.stringify(v, null, 2) + '\n');
@@ -304,7 +296,7 @@ async function shots(browser, base) {
   const made = new Set();
   const scratch = await browser.newPage();
   for (const shot of target.shots) {
-    for (const id of shot.presets) {
+    await inPairs(shot.presets, async (id) => {
       const preset = all.find((p) => p.id === id);
       const pg = target.pages.find((p) => p.id === shot.page);
       const ctx = await context(browser, base, target, preset, target.shotScale);
@@ -314,16 +306,16 @@ async function shots(browser, base) {
       const name = `${pg.id}-${preset.id}.png`;
       made.add(name);
       const file = path.join(REF, name);
-      if (!existsSync(file)) { if (write) await writeFile(file, png); else problems.push(`${name}：还没有基准图`); continue; }
+      if (!existsSync(file)) { if (write) await writeFile(file, png); else problems.push(`${name}：还没有基准图`); return; }
       const ratio = await diffRatio(scratch, png, await readFile(file));
       if (ratio > target.shotTolerance) {
-        if (write) { await writeFile(file, png); console.log(`  ${name} 变了 ${(ratio * 100).toFixed(2)}%，已更新`); continue; }
+        if (write) { await writeFile(file, png); console.log(`  ${name} 变了 ${(ratio * 100).toFixed(2)}%，已更新`); return; }
         const out = path.join(os.tmpdir(), 'trackferry-parity');
         await mkdir(out, { recursive: true });
         await writeFile(path.join(out, name), png);
         problems.push(`${name}：${(ratio * 100).toFixed(2)}% 像素不同（上限 ${(target.shotTolerance * 100).toFixed(2)}%），现在的截图在 ${path.join(out, name)}`);
       }
-    }
+    });
   }
   await scratch.close();
   for (const f of await readdir(REF)) if (f.endsWith('.png') && !made.has(f)) problems.push(`${f}：targets.json 里已经没有这张`);
@@ -366,7 +358,7 @@ async function brandUpload(browser, base) {
   } finally { await ctx.close(); }
 }
 
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 let ok = true;
 try {
   if (!['tokens', 'spec', 'shots', 'all'].includes(cmd)) {

@@ -2,13 +2,13 @@
 // Run with npm run build && node tests/funding.browser.mjs [截图目录] from web/. 全部请求都拦截，不连网。
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 
 const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const shots = process.argv[2];
 const partners = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: `船客${i + 1}`, amount: 5000 - i * 500, count: 1, first_at: '2026-10-01', last_at: '2026-10-01' }));
 const funding = { raised: 200, backers: 6, updated: '2026-10-01', from: 'self', goals: [{ at: 500, title: '下一站' }], partners };
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 try {
   for (const [w, h] of [[1280, 900], [390, 844]]) for (const theme of ['dark', 'light']) for (const [hash, box, loaded] of [['partners', '.pt', '.pt-card'], ['account/about', '.fund', '.fund-door']]) for (const ok of [true, false]) {
     const context = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, serviceWorkers: 'block' });

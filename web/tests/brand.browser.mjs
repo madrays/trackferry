@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 
 const dist = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const sheet = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><path fill="red" d="M0 0h128v128H0z"/><path fill="lime" d="M128 0h128v128H128z"/><path fill="blue" d="M0 128h128v128H0z"/><path fill="yellow" d="M128 128h128v128H128z"/></svg>';
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ serviceWorkers: 'block' });
   const errors = [];

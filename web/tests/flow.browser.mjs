@@ -2,7 +2,7 @@
 // Every request is intercepted, including assets. No live server is needed.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser.mjs';
 
 const assets = process.env.FLOW_DIST ?? fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const shots = process.argv[2];
@@ -23,9 +23,19 @@ const cases = {
     run: { steps: steps(['mute', 80], ['stop1', 200], ['play', 420], ['fetched', 700], ['confirmed', 1300]) } },
   交给小爱: { hit: '小爱', said: '今天天气怎么样', route: { preview: false, decision: 'native', reason: '不是点歌', ms: 4, layers: [] } },
 };
-const browser = await chromium.launch();
+// 两种布局的连线路径不同。在线推送、多来源和交还音箱各测两种布局。
+const matrix = [
+  ['推送在线歌', 1280, 'dark'], ['推送在线歌', 390, 'light'],
+  ['推送曲库歌', 1280, 'dark'], ['推送外部网址', 390, 'light'],
+  ['取流未确认', 1280, 'light'], ['取流后失败', 390, 'dark'],
+  ['语音点歌', 1280, 'light'], ['语音点歌', 390, 'dark'],
+  ['交给小爱', 1280, 'dark'], ['交给小爱', 390, 'light'],
+];
+assert.deepEqual(new Set(matrix.map(([name]) => name)), new Set(Object.keys(cases)));
+const browser = await launchBrowser();
 try {
-  for (const [name, c] of Object.entries(cases)) for (const [w, h] of [[1280, 1000], [390, 844]]) for (const theme of ['dark', 'light']) {
+  for (const [name, w, theme] of matrix) {
+    const c = cases[name], h = w === 390 ? 844 : 1000;
     const context = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, serviceWorkers: 'block', deviceScaleFactor: 2 });
     const page = await context.newPage();
     const errors = [];
@@ -35,7 +45,6 @@ try {
     const flow = { id: 1, kind: push ? 'push' : 'command', command_id: push ? undefined : 5, device_id: 'd1', device: '客厅音箱', said: c.said ?? `${c.run.song.artist} - ${c.run.song.title}`, by: push ? '书房电脑' : undefined,
       upstream_ms: push ? 0 : seen - 900, seen_ms: seen, layers: Object.fromEntries((c.route?.layers ?? []).map((l) => [l.name, l])), route: c.route, run, done: !run || !!c.status,
       player: run && !c.status && { status: 1, position: 0, duration: 0, volume: 30, ours: true, elapsed: 58000, phase: 'playing', at_ms: now }, updated_ms: now };
-    const on = [A, B, ...(c.all ? ['kuwo', 'kugou', 'migu', 'netease'] : [])];
     await page.addInitScript((hello) => {
       window.EventSource = class extends EventTarget {
         readyState = 1;
@@ -56,8 +65,12 @@ try {
       return route.fulfill({ json });
     });
     await page.goto('http://localhost/#/flow');
-    await page.waitForSelector('.rn-src.hit', { state: 'attached', timeout: 8000 }).catch(async (e) => { console.error(errors, await page.locator('body').innerText()); throw e; });
-    await page.waitForTimeout(1500);
+    await page.waitForSelector('.rn-src.hit', { state: 'attached', timeout: 8000 }).catch(async (e) => { console.error(name, w, theme, errors, await page.locator('body').innerText()); throw e; });
+    // 历史记录会从头重放，命中来源时连线可能还没画完。
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('.scrub-bar');
+      return bar && Number(bar.ariaValueNow) >= Number(bar.ariaValueMax);
+    }, null, { timeout: 5000 });
     const hit = await page.locator('.rn-src.hit b').first().innerText();
     assert.match(hit, new RegExp(c.hit), `${name} 应停在${c.hit}`);
     assert.equal(await page.locator('.rn-src.hit').count(), 1, `${name} 只该有一个来源亮着`);
@@ -67,7 +80,7 @@ try {
       assert.doesNotMatch(await page.locator('.rn-spk').innerText(), /秒出声/);
     }
     // 各段线的中点都要有亮色：整条路没有断口。
-    const gaps = await page.evaluate(() => {
+    const connected = () => {
       const river = document.querySelector('.river'), cv = river.querySelector('canvas'), g = cv.getContext('2d'), box = river.getBoundingClientRect(), k = cv.width / box.width;
       const at = (q) => { const e = river.querySelector(q); return [parseFloat(e.style.left) / 100 * box.width, parseFloat(e.style.top) / 100 * box.height]; };
       const tall = box.width < 720, src = at('.rn-src.hit'), missing = [];
@@ -78,10 +91,12 @@ try {
         for (let i = 3; i < p.length; i += 4) most = Math.max(most, p[i]);
         if (most < 150) missing.push([d, most]);
       }
-      return missing;
+      return missing.length === 0;
+    };
+    await page.waitForFunction(connected, null, { timeout: 5000 }).catch((error) => {
+      throw new Error([name, w, theme, '的线断了'].join(' '), { cause: error });
     });
     if (shots) await page.screenshot({ path: `${shots}/${name}-${w}-${theme}.png` });
-    assert.deepEqual(gaps, [], `${name} ${w} ${theme} 的线断了`);
     assert.deepEqual(errors, []);
     await context.close();
   }
@@ -115,14 +130,18 @@ try {
     });
     await page.goto('http://localhost/#/flow');
     await page.locator('.pulses li').first().waitFor({ timeout: 8000 });
-    await page.waitForTimeout(1500);
+    await page.locator('.flow-list li').first().waitFor({ timeout: 8000 });
     if (shots) await page.screenshot({ path: `${shots}/选了电视-2000-dark.png`, fullPage: true });
     assert.equal(await page.locator('.flow-list li').count(), 1, '选了电视也要列出音箱的记录');
     assert.equal(await page.locator('.spks [aria-pressed=true]').innerText().then((s) => s.includes('全部')), true, '选了电视时看全部音箱');
     commands = [];
-    await page.reload();
+    const [empty] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === '/api/commands', { timeout: 8000 }),
+      page.reload(),
+    ]);
+    await empty.finished();
     await page.locator('.pulses li').first().waitFor({ timeout: 8000 });
-    await page.waitForTimeout(1500);
+    await page.locator('.flow-head p').filter({ hasText: names.join('、') }).waitFor({ timeout: 8000 });
     if (shots) await page.screenshot({ path: `${shots}/没有记录-2000-dark.png`, fullPage: true });
     assert.equal(await page.locator('.flow-cols > div').count(), 1, '没有详情时不留空栏');
     assert.equal(await page.locator('.flow-head p').innerText(), `${names.join('、')}在听`);

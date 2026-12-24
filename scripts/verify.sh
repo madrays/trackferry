@@ -39,7 +39,7 @@ run() {
       bad="$(gofmt -l cmd internal funding scripts)" && [ -z "$bad" ] || { echo "没有 gofmt：$bad"; return 1; }
       go vet ./... && go test -race ./... ;;
     web) npm_ready && (cd web && npm test && npm run build) ;;
-    page) npm_ready && node design/parity/parity.mjs all && node design/parity/local-player/check.mjs && (cd web && npm run test:browser) ;;
+    page) npm_ready && node design/parity/parity.mjs all "${@:2}" && node design/parity/local-player/check.mjs && (cd web && npm run test:browser) ;;
     design) python3 -B design/parity/check_generated.py && python3 -B design/parity/check_list_rules.py && node design/parity/literals.mjs ;;
     native) bash scripts/check-native.sh ;;
     android) (cd android-native && ./gradlew -q testDebugUnitTest) ;;

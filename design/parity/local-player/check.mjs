@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { inPairs, launchBrowser } from '../../../web/tests/browser.mjs';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dir, '../../..');
-const { chromium } = createRequire(path.join(root, 'web/package.json'))('playwright');
 const load = async (name) => JSON.parse(await readFile(path.join(dir, name), 'utf8'));
 const target = await load('targets.json');
 const cases = await load('cases.json');
@@ -19,7 +18,7 @@ const headers = { 'X-Requested-With': 'trackferry', 'X-TrackFerry-Experience': '
 const password = 'listen-' + Math.random().toString(36).slice(2);
 const failures = [];
 const spec = { viewport: target.viewport, elements: {} };
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 const session = async (context) => (await context.request.get(base + '/api/session', { headers })).json();
 
 async function newSession(preset = 'night', local = true) {
@@ -113,7 +112,7 @@ async function compare(page, image, name) {
 
 async function screens() {
   await mkdir(path.join(dir, 'reference'), { recursive: true });
-  for (const preset of Object.keys(cases.themes)) {
+  await inPairs(Object.keys(cases.themes), async (preset) => {
     const context = await newSession(preset);
     for (const [name, config] of Object.entries(target.pages)) {
       if (name !== 'home' && !['night', 'mist'].includes(preset)) continue;
@@ -137,7 +136,7 @@ async function screens() {
       await page.close();
     }
     await context.close();
-  }
+  });
   if (write) await writeFile(path.join(dir, 'spec.json'), JSON.stringify(spec, null, 2) + '\n');
   else assert.deepEqual(spec, await load('spec.json'));
 }
