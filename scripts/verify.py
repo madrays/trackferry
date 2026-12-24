@@ -15,6 +15,7 @@ from pathlib import Path
 # web 和 page 都重建 Go 嵌入的 dist。native 还要跑两个 Gradle 工程和 dotnet。
 # 两个 Gradle 工程分开跑。Go 有实时时限，冷启动 Gradle 同跑时会超时。
 GROUPS = [('web', 'design', 'android'), ('tv', 'windows', 'ha'), ('go',), ('page',), ('native',)]
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 DESIGN = 'design :(exclude)design/posters'
 CHECKS = {
     'go': ('后端：gofmt、go vet、go test -race', 'go',
@@ -114,7 +115,15 @@ def record(marker, passed=True):
             old.unlink()
 
 
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def stop(children):
+    if not children:
+        return
+    for sig in SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
     # 两个网页基准会用 detached 启动 go run，发信号前先找到它们另开的进程组。
     groups = {p.pid for p in children if p.poll() is None}
     if not groups:
@@ -165,28 +174,31 @@ def run_group(names, logs):
 def verify(args, logs, cache):
     if args.accept_ui:
         return int(any(rc for _, rc, _, _ in run_group(['accept'], logs)))
-    pending = {}
-    for name in dict.fromkeys(args.names or CHECKS):
-        marker = cache / name / (key(name) + '.ok')
-        # 外部构建目录和预览输出不受仓库快照管理，每次按要求实跑。
-        external = name == 'page' and (os.getenv('FLOW_DIST') or os.getenv('TRACKFERRY_UI_PREVIEW'))
-        if not args.force and not external and marker.is_file():
-            print(f'  ✓ {name}  {CHECKS[name][0]}（内容没变，已测过）')
-        elif args.list:
-            print(f'  · {name}  {CHECKS[name][0]}（要跑）')
-        else:
-            pending[name] = marker
+    selected = dict.fromkeys(args.names or CHECKS)
+    external = {'page'} if os.getenv('FLOW_DIST') or os.getenv('TRACKFERRY_UI_PREVIEW') else set()
     failed = []
-    for group in GROUPS:
-        names = [n for n in group if n in pending]
-        if not names:
+    for group in (selected,) if args.list else GROUPS:
+        # 等前一组结束再取快照，避免跳过或撤销别的版本的记录。
+        version.cache_clear()
+        pending = {}
+        for name in group:
+            if name not in selected:
+                continue
+            marker = cache / name / (key(name) + '.ok')
+            if not args.force and name not in external and marker.is_file():
+                print(f'  ✓ {name}  {CHECKS[name][0]}（内容没变，已测过）')
+            elif args.list:
+                print(f'  · {name}  {CHECKS[name][0]}（要跑）')
+            else:
+                pending[name] = marker
+        if not pending:
             continue
-        print('  验证中：' + '、'.join(names), flush=True)
-        for name in names:
-            pending[name].parent.mkdir(exist_ok=True)
+        print('  验证中：' + '、'.join(pending), flush=True)
+        for marker in pending.values():
+            marker.parent.mkdir(exist_ok=True)
             if args.force:
-                record(pending[name], passed=False)  # 重测失败不能留下旧的成功记录
-        for name, rc, path, elapsed in run_group(names, logs):
+                record(marker, passed=False)
+        for name, rc, path, elapsed in run_group(pending, logs):
             version.cache_clear()
             label = f'{name}  {CHECKS[name][0]}'
             if rc:
@@ -198,9 +210,11 @@ def verify(args, logs, cache):
             elif key(name) != pending[name].stem:
                 print(f'  ! {name}  通过，但测试期间文件又变了，需要再跑', flush=True)
             else:
-                record(pending[name])
+                if name not in external:
+                    record(pending[name])
                 print(f'  ✓ {label}（{elapsed} 秒）', flush=True)
                 continue
+            record(pending[name], passed=False)
             failed.append(name)
     if failed:
         print('没有通过：' + ' '.join(failed), file=sys.stderr)
@@ -234,7 +248,6 @@ def main():
 
 
 if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except KeyboardInterrupt:
-        sys.exit(130)
+    for sig in SIGNALS:
+        signal.signal(sig, interrupted)
+    sys.exit(main())

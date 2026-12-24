@@ -11,6 +11,7 @@ set -uo pipefail
 # verify.py 每项开一个独立进程组，加载下面的命令；兼容系统 Bash 3.2。
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   cd "$(dirname "$0")/.." || exit 1
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
   if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
     for j in /opt/homebrew/opt/openjdk@17 /usr/local/opt/openjdk@17; do [ ! -x "$j/bin/java" ] || { export JAVA_HOME="$j"; break; }; done
@@ -20,14 +21,19 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   exec python3 -B scripts/verify.py "$@"
 fi
 
-npm_ready() { [ web/node_modules/.package-lock.json -nt web/package-lock.json ] || (cd web && npm ci --no-audit --no-fund); }
+npm_ready() (
+  cd web || exit 1
+  stamp=node_modules/.trackferry-package-lock.json
+  cmp -s package-lock.json "$stamp" && exit 0
+  npm ci --no-audit --no-fund && cp package-lock.json "$stamp"
+)
 
 run() {
   case $1 in
     accept) npm_ready && accept_ui ;;
     go)
       # go:embed 需要 dist 才能编译，后端测试不检查网页内容。
-      if [ ! -d internal/webui/dist ]; then
+      if [ -z "$(find internal/webui/dist -type f -print -quit 2>/dev/null)" ]; then
         npm_ready && (cd web && npm run build) || return 1
       fi
       bad="$(gofmt -l cmd internal funding scripts)" && [ -z "$bad" ] || { echo "没有 gofmt：$bad"; return 1; }
