@@ -1425,7 +1425,7 @@ internal fun AiModeConfigSheet(
                             if (speakers.isEmpty()) {
                                 Text("当前账号还没有音箱，先回音箱页点「从小米同步」。", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
                             } else {
-                                speakers.forEach { spk ->
+                                speakers.filter { s -> s.inAccount || draft.devices.any { it.id == s.id } }.forEach { spk ->
                                     val target = draft.devices.firstOrNull { it.id == spk.id }
                                     val checked = target != null
                                     val eligible = spk.inAccount && spk.mode != "off"
@@ -1444,7 +1444,7 @@ internal fun AiModeConfigSheet(
                                     ) {
                                         AiSwitchRow(
                                             title = spk.name,
-                                            subtitle = "${spk.hardware} · ${if (!spk.inAccount) "已不在当前账号" else if (spk.mode == "off") "需先设为观察或接管" else if (spk.isOnline) "在线" else "离线"}",
+                                            subtitle = "${spk.hardware} · ${if (!spk.inAccount) "已不在账号中" else if (spk.mode == "off") "需先设为观察或接管" else if (spk.isOnline) "在线" else "离线"}",
                                             checked = checked,
                                             enabled = editEnabled,
                                             onCheckedChange = { on ->

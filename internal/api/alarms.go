@@ -199,8 +199,13 @@ func (s *Server) alarmCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "这台音箱没有授权给你管理闹钟")
 		return
 	}
-	if _, err := s.Store.Device(r.Context(), in.DeviceID); err != nil {
+	d, err := s.Store.Device(r.Context(), in.DeviceID)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "no_device", "目标音箱不存在")
+		return
+	}
+	if !d.InAccount {
+		writeError(w, http.StatusConflict, "device_missing", "目标音箱已不在账号中，换一台再试")
 		return
 	}
 	if p.UserID > 0 {
@@ -249,8 +254,14 @@ func (s *Server) alarmUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "这台音箱没有授权给你管理闹钟")
 		return
 	}
-	if _, err := s.Store.Device(r.Context(), in.DeviceID); err != nil {
+	// An alarm left on a speaker that is gone may be changed or switched off, not set on it anew.
+	d, err := s.Store.Device(r.Context(), in.DeviceID)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "no_device", "目标音箱不存在")
+		return
+	}
+	if !d.InAccount && (in.DeviceID != existing.DeviceID || in.Enabled && !existing.Enabled) {
+		writeError(w, http.StatusConflict, "device_missing", "目标音箱已不在账号中，换一台再试")
 		return
 	}
 	in.ID = id

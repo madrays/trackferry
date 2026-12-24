@@ -236,6 +236,17 @@ class SettingsReliabilityTest {
     }
 
     @Test
+    fun speakerOutOfAccountIsNeitherOnlineNorConnected() {
+        // 旧服务端仍会带着原来的在线和接管
+        val gone = speaker("old", mode = "takeover", inAccount = false).asShown()
+        assertFalse(gone.isOnline)
+        assertEquals("off", gone.mode)
+        assertEquals("paused", gone.watchState)
+        val present = speaker("new", mode = "takeover", inAccount = true)
+        assertEquals(present, present.asShown())
+    }
+
+    @Test
     fun settingPickIndexButtonDistinguishesDuplicateLabelsByIndex() {
         var pickedIdx = 0
         rule.setContent {

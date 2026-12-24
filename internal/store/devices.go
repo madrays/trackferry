@@ -67,14 +67,16 @@ type DiscoveredDevice struct {
 
 // SyncResult summarises a device-list sync.
 type SyncResult struct {
-	Added   int `json:"added"`
-	Updated int `json:"updated"`
-	Missing int `json:"missing"`
+	Added    int `json:"added"`
+	Updated  int `json:"updated"`
+	Missing  int `json:"missing"`
+	Rejoined int `json:"rejoined"` // linked again under a new id, recognised and merged
 }
 
 // SyncDevices records the account's current device list. New speakers start in mode "off";
 // existing ones keep the mode the user chose. Speakers no longer in the account are kept,
-// marked in_account = 0, so their history and settings survive.
+// marked in_account = 0, so their history and settings survive: Xiaomi's list now and then
+// leaves one out. Only DeleteDevice removes them, or rejoin when the same hardware is back.
 func (s *Store) SyncDevices(ctx context.Context, found []DiscoveredDevice, now time.Time) (SyncResult, error) {
 	var res SyncResult
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -83,7 +85,7 @@ func (s *Store) SyncDevices(ctx context.Context, found []DiscoveredDevice, now t
 	}
 	defer tx.Rollback()
 	at := ts(now)
-	seen := map[string]bool{}
+	seen, added := map[string]bool{}, map[string]bool{}
 	for _, d := range found {
 		if d.DeviceID == "" || seen[d.DeviceID] {
 			continue
@@ -95,6 +97,10 @@ func (s *Store) SyncDevices(ctx context.Context, found []DiscoveredDevice, now t
 		}
 		if exists == 0 {
 			res.Added++
+			added[d.DeviceID] = true
+			if _, err := tx.ExecContext(ctx, "DELETE FROM removed_devices WHERE device_id = ?", d.DeviceID); err != nil {
+				return res, err
+			}
 		} else {
 			res.Updated++
 		}
@@ -133,6 +139,9 @@ func (s *Store) SyncDevices(ctx context.Context, found []DiscoveredDevice, now t
 		}
 	}
 	res.Missing = len(gone)
+	if res.Rejoined, err = rejoin(ctx, tx, found, added, now); err != nil {
+		return res, err
+	}
 	return res, tx.Commit()
 }
 

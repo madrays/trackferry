@@ -124,14 +124,14 @@ public sealed partial class SpeakersPage : Page
     {
         _speakers = await _services.ApiClient.GetSpeakersAsync();
         var previousDevice = _alarmSpeakers.ElementAtOrDefault(AlarmDeviceCombo.SelectedIndex)?.DeviceId;
-        _alarmSpeakers = _speakers.Where(s => _services.CanManageSpeakerAlarm(s.DeviceId)).ToList();
+        _alarmSpeakers = _speakers.Where(s => s.InAccount && _services.CanManageSpeakerAlarm(s.DeviceId)).ToList();
         AlarmDeviceCombo.ItemsSource = _alarmSpeakers.Select(s => s.Name).ToList();
         AlarmDeviceCombo.SelectedIndex = previousDevice is not null
             ? _alarmSpeakers.ToList().FindIndex(s => s.DeviceId == previousDevice)
             : _alarmSpeakers.Count > 0 && !_editingAlarmId.HasValue ? 0 : -1;
         UpdateAlarmSaveButton();
 
-        TabSpeakersBtn.Content = _speakers.Count > 0 ? $"设备 {_speakers.Count}" : "设备";
+        TabSpeakersBtn.Content = _speakers.Any(s => s.InAccount) ? $"设备 {_speakers.Count(s => s.InAccount)}" : "设备";
         if (_services.CanSettings)
         {
             var stereoOverview = await _services.ApiClient.GetStereoPairsAsync();
@@ -336,7 +336,7 @@ public sealed partial class SpeakersPage : Page
         {
             SpeakerCardsStack.Children.Add(new TextBlock
             {
-                Text = $"已不在当前小米账号中（{missing.Count}）",
+                Text = "已不在账号中",
                 FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(palette.Ink3),
@@ -344,11 +344,61 @@ public sealed partial class SpeakersPage : Page
             });
             foreach (var spk in missing)
             {
-                SpeakerCardsStack.Children.Add(BuildSpeakerCard(spk, palette));
+                SpeakerCardsStack.Children.Add(BuildGoneSpeakerCard(spk, palette));
             }
         }
 
         RenderStereoPairsSection(palette);
+    }
+
+    /// <summary>已不在账号中的音箱：只剩保留的设置和删除，不显示在线、接管和播放控制。</summary>
+    private Border BuildGoneSpeakerCard(SpeakerDevice spk, Design.TrackFerryPalette palette)
+    {
+        var name = string.IsNullOrWhiteSpace(spk.Alias) ? spk.Name : $"{spk.Alias} ({spk.Name})";
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new Image { Source = BrandAssets.Speaker(), Width = 42, Height = 48, Stretch = Stretch.Uniform, Opacity = 0.55 });
+
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = name, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink2) });
+        text.Children.Add(new TextBlock { Text = $"{spk.Hardware} · 不在账号中", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink3) });
+        text.Children.Add(new TextBlock { Text = "设置会保留，回到账号里就恢复。重新绑定后多出一台新的，这台就可以删除。", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink3), TextWrapping = TextWrapping.Wrap });
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+
+        var deleteBtn = Segmented.Secondary("删除", palette);
+        deleteBtn.VerticalAlignment = VerticalAlignment.Center;
+        deleteBtn.Click += async (_, _) =>
+        {
+            var confirm = new ContentDialog
+            {
+                RequestedTheme = DialogLook.Theme, Foreground = DialogLook.Ink, BorderBrush = DialogLook.Line, CornerRadius = DialogLook.Corner,
+                Title = $"删除「{name}」？",
+                Content = new TextBlock { Text = "它的设置、闹钟和立体声组合会一起删除，点歌记录保留。以后再回到账号里，按新音箱处理。", TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "确认删除",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            deleteBtn.IsEnabled = false;
+            var result = await _services.ApiClient.DeleteSpeakerAsync(spk.DeviceId);
+            SpeakerFeedbackText.Text = result.Message;
+            if (result.Ok) await RefreshAllAsync();
+            else deleteBtn.IsEnabled = true;
+        };
+        Grid.SetColumn(deleteBtn, 2);
+        row.Children.Add(deleteBtn);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
+            Padding = new Thickness(20, 16, 20, 16),
+            Child = row
+        };
     }
 
     private Border BuildSpeakerCard(SpeakerDevice spk, Design.TrackFerryPalette palette)
@@ -357,8 +407,7 @@ public sealed partial class SpeakersPage : Page
         {
             CornerRadius = new CornerRadius(14),
             Background = new SolidColorBrush(_services.ThemeManager.GetCardGlassColor()),
-            Padding = new Thickness(20, 16, 20, 16),
-            Opacity = spk.InAccount ? 1.0 : 0.72
+            Padding = new Thickness(20, 16, 20, 16)
         };
 
         var stack = new StackPanel { Spacing = 12 };
@@ -397,7 +446,7 @@ public sealed partial class SpeakersPage : Page
         titleStack.Children.Add(new TextBlock { Text = $"{spk.Hardware} · {presence}{watchTxt} · {nowText}", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
 
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        if (spk.CanWake && spk.InAccount)
+        if (spk.CanWake)
         {
             var wakeBtn = Segmented.Secondary("唤醒", palette);
             wakeBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.SendSpeakerControlAsync(spk.DeviceId, "wake")).Message;
@@ -406,7 +455,7 @@ public sealed partial class SpeakersPage : Page
         var aiBtn = Segmented.Secondary("AI 问答", palette);
         aiBtn.Click += (_, _) => { SwitchMainTab("ai"); SwitchAiSection("devices"); };
         var testBtn = Segmented.Secondary("接管测试", palette);
-        testBtn.IsEnabled = spk.TakeoverAllowed && spk.InAccount;
+        testBtn.IsEnabled = spk.TakeoverAllowed;
         testBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.TestSpeakerTakeoverAsync(spk.DeviceId)).Message;
         headerActions.Children.Add(aiBtn);
         headerActions.Children.Add(testBtn);
@@ -420,8 +469,8 @@ public sealed partial class SpeakersPage : Page
         var controlsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var modeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         modeRow.Children.Add(BuildModeButton(spk, "off", "不接入", palette, true));
-        modeRow.Children.Add(BuildModeButton(spk, "observe", "观察", palette, spk.InAccount));
-        modeRow.Children.Add(BuildModeButton(spk, "takeover", "接管", palette, spk.InAccount && spk.TakeoverAllowed));
+        modeRow.Children.Add(BuildModeButton(spk, "observe", "观察", palette, true));
+        modeRow.Children.Add(BuildModeButton(spk, "takeover", "接管", palette, spk.TakeoverAllowed));
         controlsRow.Children.Add(new Border { Background = Segmented.WellBrush(palette), CornerRadius = new CornerRadius(8), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center, Child = modeRow });
 
         var hushCombo = new ComboBox { Width = 136 };
@@ -517,7 +566,7 @@ public sealed partial class SpeakersPage : Page
         var savedTargets = (_loadedAiConfig?.Devices ?? Array.Empty<AiTargetDevice>())
             .ToDictionary(d => d.Id, d => d.Continuous, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var spk in _speakers)
+        foreach (var spk in _speakers.Where(s => s.InAccount || savedTargets.ContainsKey(s.DeviceId)))
         {
             var isTarget = savedTargets.TryGetValue(spk.DeviceId, out var continuous);
             var row = new Grid { Padding = new Thickness(8, 6, 8, 6), ColumnSpacing = 12 };

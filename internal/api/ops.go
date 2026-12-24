@@ -787,7 +787,7 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 	for _, ba := range in.Alarms {
 		label := firstNonEmpty(strings.TrimSpace(ba.Name), "未命名闹钟")
 		d, ok := matchDevice(ba.DeviceName, ba.Hardware)
-		if !ok {
+		if !ok || !d.InAccount {
 			skippedAlarms = append(skippedAlarms, label+"（找不到音箱）")
 			continue
 		}

@@ -26,6 +26,7 @@ public interface ITrackFerryApiClient : IDisposable
     Task<IReadOnlyList<SpeakerDevice>> GetSpeakersAsync(CancellationToken ct = default);
     Task<ApiActionResult> SyncSpeakersFromXiaomiAsync(CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerModeAsync(string deviceId, string mode, CancellationToken ct = default);
+    Task<ApiActionResult> DeleteSpeakerAsync(string deviceId, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerHushAsync(string deviceId, string hushMode, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerMp3Async(string deviceId, bool losslessToMp3, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerCoverAudioIdAsync(string deviceId, string coverAudioId, CancellationToken ct = default);

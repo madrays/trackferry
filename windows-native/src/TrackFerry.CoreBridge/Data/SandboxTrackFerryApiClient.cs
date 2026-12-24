@@ -205,6 +205,12 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
         return Task.FromResult(new ApiActionResult(true, $"已将「{_speakers[idx].Name}」接入模式切换为 {mode}。"));
     }
 
+    public Task<ApiActionResult> DeleteSpeakerAsync(string deviceId, CancellationToken ct = default)
+    {
+        var removed = _speakers.RemoveAll(s => s.DeviceId == deviceId && !s.InAccount) > 0;
+        return Task.FromResult(removed ? new ApiActionResult(true, "已删除这台音箱。") : new ApiActionResult(false, "这台音箱还在小米账号里，不能删除。"));
+    }
+
     public Task<ApiActionResult> UpdateSpeakerHushAsync(string deviceId, string hushMode, CancellationToken ct = default)
     {
         var idx = _speakers.FindIndex(s => s.DeviceId == deviceId);

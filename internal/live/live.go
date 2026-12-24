@@ -188,6 +188,16 @@ func (h *Hub) Pulse(p Pulse) {
 	h.send("pulse", p)
 }
 
+// Forget drops the last look at a speaker that is no longer read.
+func (h *Hub) Forget(deviceID string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.pulses, deviceID)
+}
+
 // Broadcast 向所有已订阅的实时通道客户端广播一条自定义事件（如网络地址变更或扫码验证完成）。
 func (h *Hub) Broadcast(event string, data any) {
 	if h == nil || event == "" {

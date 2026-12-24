@@ -163,7 +163,7 @@ func localRoute(pattern string) bool {
 func remoteRoute(pattern string) bool {
 	switch pattern {
 	case "GET /api/live", "GET /api/logs/stream", "POST /api/devices/{id}/play", "GET /api/devices/{id}/queue",
-		"POST /api/devices/sync", "PATCH /api/devices/{id}", "POST /api/devices/{id}/takeover-test",
+		"POST /api/devices/sync", "PATCH /api/devices/{id}", "DELETE /api/devices/{id}", "POST /api/devices/{id}/takeover-test",
 		"GET /api/stereo", "POST /api/stereo", "DELETE /api/stereo/{id}", "POST /api/stereo/test",
 		"PUT /api/cast/{id}", "POST /api/alarms/calendar/refresh",
 		"POST /api/devices/{id}/queue", "GET /api/devices/{id}/handoff", "POST /api/devices/{id}/handoff",

@@ -143,6 +143,45 @@ func (s *Service) Save(c Config) error {
 	return nil
 }
 
+// Forget takes a deleted speaker off the chosen ones. Without any left the answers are switched off.
+func (s *Service) Forget(id string) error {
+	s.Stop(id)
+	return s.replaceDevices(func(p DevicePrefs) (DevicePrefs, bool) { return p, p.ID != id })
+}
+
+// Follow gives the choices of speakers that were linked again to the ids they have now.
+func (s *Service) Follow(moved map[string]string) error {
+	return s.replaceDevices(func(p DevicePrefs) (DevicePrefs, bool) {
+		if to := moved[p.ID]; to != "" {
+			p.ID = to
+		}
+		return p, true
+	})
+}
+
+func (s *Service) replaceDevices(f func(DevicePrefs) (DevicePrefs, bool)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.cfg
+	c.Devices = []DevicePrefs{}
+	for _, p := range s.cfg.Devices {
+		if q, keep := f(p); keep && !slices.ContainsFunc(c.Devices, func(x DevicePrefs) bool { return x.ID == q.ID }) {
+			c.Devices = append(c.Devices, q)
+		}
+	}
+	if slices.Equal(c.Devices, s.cfg.Devices) {
+		return nil
+	}
+	if len(c.Devices) == 0 {
+		c.Enabled = false
+	}
+	if err := writeConfig(s.path, c); err != nil {
+		return errors.New("无法保存 AI 配置")
+	}
+	s.cfg = c
+	return nil
+}
+
 func (s *Service) Chat(p Provider) Provider {
 	s.mu.Lock()
 	defer s.mu.Unlock()

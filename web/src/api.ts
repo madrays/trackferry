@@ -1427,6 +1427,8 @@ export const api = {
   onlineShelves: (kind: 'album' | 'artist', q: string, page = 1) => request<ShelfPage>('GET', `/api/library/online/${kind}s?q=${encodeURIComponent(q)}&page=${page}`),
   onlineArtistAlbums: (source: string, id: string, page = 1) => request<ShelfPage>('GET', `/api/library/online/artists/${encodeURIComponent(source)}/${encodeURIComponent(id)}/albums?page=${page}`),
   setMode: (id: string, mode: Mode) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mode }),
+  /** Only a speaker that is no longer in the account can be deleted. */
+  deleteDevice: (id: string) => request<void>('DELETE', `/api/devices/${encodeURIComponent(id)}`),
   setCoverAudioID: (id: string, cover_audio_id: string) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { cover_audio_id }),
   logs: (params?: { level?: string; topic?: string; q?: string; limit?: number }) => {
     const sp = new URLSearchParams();

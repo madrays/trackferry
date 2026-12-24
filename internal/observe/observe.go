@@ -353,6 +353,7 @@ func (o *Observer) tick(ctx context.Context, between bool) {
 	for id := range o.watches {
 		if !active[id] {
 			delete(o.watches, id)
+			o.Live.Forget(id)
 		}
 	}
 }

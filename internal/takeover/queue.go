@@ -170,7 +170,7 @@ const (
 	ModeOrder   = "order"   // the selected order once, then stop
 )
 
-const settingMode = "play.mode."
+const settingMode = store.SettingPlayMode
 
 // PlayMode is how a speaker goes through a list.
 func (d *Dispatcher) PlayMode(ctx context.Context, dev string) string {

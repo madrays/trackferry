@@ -40,7 +40,7 @@ public sealed partial class ConsoleHubPage : Page
 
     private async Task RefreshSummariesAsync()
     {
-        var speakers = await _services.ApiClient.GetSpeakersAsync();
+        var speakers = (await _services.ApiClient.GetSpeakersAsync()).Where(s => s.InAccount).ToList();
         var online = speakers.Count(s => string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase));
         SpeakersStateBadge.Text = speakers.Count == 0 ? "未同步" : $"{online}/{speakers.Count} 在线";
         SpeakersAlertDot.Visibility = online == 0 ? Visibility.Visible : Visibility.Collapsed;

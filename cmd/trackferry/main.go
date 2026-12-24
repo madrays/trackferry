@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the runtime image has no zoneinfo
@@ -351,6 +352,7 @@ func serve() error {
 	} else if err != nil {
 		return err
 	}
+	var aiFollow atomic.Pointer[func(context.Context)] // set once the AI settings are read
 	sink := func(ctx context.Context, found []xiaomi.Device) error {
 		devs := make([]store.DiscoveredDevice, 0, len(found))
 		for _, d := range found {
@@ -359,7 +361,10 @@ func serve() error {
 		}
 		res, err := st.SyncDevices(ctx, devs, time.Now())
 		if err == nil {
-			log.Info("音箱　列表已保存", "新增", res.Added, "更新", res.Updated, "不见了", res.Missing)
+			log.Info("音箱　列表已保存", "新增", res.Added, "更新", res.Updated, "不见了", res.Missing, "重新绑定", res.Rejoined)
+			if f := aiFollow.Load(); f != nil {
+				(*f)(ctx)
+			}
 		}
 		return err
 	}
@@ -881,6 +886,17 @@ func serve() error {
 	} else {
 		voiceAI.Store = st
 		voiceAI.Log = log
+		follow := func(ctx context.Context) {
+			moved, err := st.MovedDevices(ctx)
+			if err == nil {
+				err = voiceAI.Follow(moved)
+			}
+			if err != nil {
+				log.Warn("AI 问答　重新绑定的音箱没能换过来", "原因", err)
+			}
+		}
+		aiFollow.Store(&follow)
+		follow(ctx) // a sync may have come first
 		voiceAI.Idle = engine.WhileIdle
 		voiceAI.InterruptVoice = engine.InterruptVoice
 		voiceAI.Yield = func(ctx context.Context, id string) (bool, error) {

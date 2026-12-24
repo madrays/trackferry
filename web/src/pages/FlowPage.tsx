@@ -165,7 +165,8 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const fishPicture = useBrandPicture();
   useBackdrop(song ? playingPicture(song, 600) : fishPicture);
 
-  const pulses = Object.values(live.pulses);
+  const gone = new Set(devices.filter((d) => !d.in_account).map((d) => d.device_id));
+  const pulses = Object.values(live.pulses).filter((p) => !gone.has(p.device_id));
   const ears = pulses.filter((p) => p.state === 'listening' && (!ear || p.device_id === ear));
   const command = cmds?.find((c) => c.id === story?.commandId);
   const run = story?.run;

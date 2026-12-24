@@ -364,6 +364,7 @@ func (s *Server) Handler() http.Handler {
 	member("GET /api/devices", s.devices)
 	admin("POST /api/devices/sync", s.devicesSync)
 	admin("PATCH /api/devices/{id}", s.deviceUpdate)
+	admin("DELETE /api/devices/{id}", s.deviceDelete)
 	if s.Live != nil {
 		member("GET /api/live", s.liveEvents)
 	}
@@ -1205,6 +1206,55 @@ func (s *Server) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.deviceView(d))
 }
 
+// deviceDelete removes a speaker that is no longer in the account, on the user's word only: Xiaomi's
+// list now and then leaves a speaker out, so being absent is no reason.
+func (s *Server) deviceDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	fail := func(err error) {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "no_device", "没有这台音箱")
+		case errors.Is(err, store.ErrInAccount):
+			writeError(w, http.StatusConflict, "in_account", "这台音箱还在小米账号里，不能删除。不想用可以设为「不接入」")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		}
+	}
+	d, err := s.Store.Device(r.Context(), id)
+	if err == nil && d.InAccount {
+		err = store.ErrInAccount
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	// The AI settings are a file of their own: first, so a failure leaves the speaker to try again.
+	if s.AI != nil {
+		if err := s.AI.Forget(id); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if s.Alarms != nil {
+		for alarmID, a := range s.Alarms.Active() {
+			if a.DeviceID == id {
+				s.Alarms.Stop(r.Context(), alarmID)
+			}
+		}
+	}
+	if err := s.Store.DeleteDevice(r.Context(), id, time.Now()); err != nil {
+		fail(err)
+		return
+	}
+	if s.Dispatcher != nil {
+		s.Dispatcher.Halt(id)
+		s.Dispatcher.Forget(id)
+	}
+	s.Live.Forget(id)
+	s.Log.Info("音箱　删除了不在账号里的音箱", "音箱", firstNonEmpty(d.Alias, d.Name))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type deviceView struct {
 	store.Device
 	TakeoverAllowed bool `json:"takeover_allowed"`
@@ -1219,7 +1269,12 @@ type deviceView struct {
 	Notes         []xiaomi.Note `json:"notes"`
 }
 
+// deviceView is a speaker as clients see it. One that left the account keeps its settings in the
+// database, but is offline and not connected to everyone, clients that do not look at in_account too.
 func (s *Server) deviceView(d store.Device) deviceView {
+	if !d.InAccount {
+		d.Presence, d.Mode = "offline", store.ModeOff
+	}
 	d.Hush = firstNonEmpty(takeover.HushStyle(d.Hush, d.Hardware, d.MiotDID), takeover.HushChosenNormal)
 	notes := xiaomi.Notes(d.Hardware)
 	if notes == nil {

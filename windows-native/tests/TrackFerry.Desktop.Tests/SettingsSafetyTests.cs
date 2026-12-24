@@ -226,6 +226,23 @@ public sealed class SettingsSafetyTests
         Assert.Equal(27, speaker.Volume);
     }
 
+    [Fact]
+    public async Task SpeakerOutOfAccountIsNeitherOnlineNorConnectedAndCanBeDeleted()
+    {
+        using var api = new LocalApi(path => path == "/api/devices/new" ? (409, """{"error":"in_account","message":"还在账号里"}""") : (200, path == "/api/devices"
+            ? """{"devices":[{"device_id":"old","presence":"online","mode":"takeover","in_account":false}]}""" : "{}"));
+        var speaker = Assert.Single(await api.Client.GetSpeakersAsync());
+        Assert.False(speaker.InAccount);
+        Assert.Equal(("offline", "off"), (speaker.Presence, speaker.Mode));
+        Assert.DoesNotContain(api.Requests, r => r.Path == "/api/devices/old/control");
+
+        Assert.True((await api.Client.DeleteSpeakerAsync("old")).Ok);
+        Assert.Contains(api.Requests, r => r is { Method: "DELETE", Path: "/api/devices/old" });
+        var refused = await api.Client.DeleteSpeakerAsync("new");
+        Assert.False(refused.Ok);
+        Assert.Contains("还在账号里", refused.Message);
+    }
+
     [Theory]
     [InlineData("""{"stopped":true}""", true)]
     [InlineData("""{"stopped":false}""", false)]

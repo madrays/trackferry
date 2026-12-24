@@ -449,7 +449,7 @@ public sealed partial class DiscoverHomePage : Page
             return;
         }
         var p = _services.ThemeManager.CurrentPalette;
-        var speakers = await _services.ApiClient.GetSpeakersAsync();
+        var speakers = (await _services.ApiClient.GetSpeakersAsync()).Where(s => s.InAccount).ToList();
         if (!_services.CanUseHomeControl || !IsLoaded) return;
         var targets = await _services.ActiveRepository.GetOutputTargetsAsync();
         if (!_services.CanUseHomeControl || !IsLoaded) return;

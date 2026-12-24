@@ -418,6 +418,33 @@ func TestRecoverVolumesAfterCrash(t *testing.T) {
 	}
 }
 
+// A speaker that left the account cannot be reached: it is left alone, and its volume put back
+// once it returns.
+func TestRecoverVolumesWaitsForASpeakerOutOfTheAccount(t *testing.T) {
+	e, sp, st := setup(t)
+	ctx := t.Context()
+	sp.volume = 0
+	d1 := store.DiscoveredDevice{DeviceID: "d1", Name: "书房", Hardware: "LX06"}
+	other := store.DiscoveredDevice{DeviceID: "other", Name: "客厅", Hardware: "LX06"}
+	st.SetPendingVolume(ctx, "d1", 55, time.Now())
+	for _, found := range [][]store.DiscoveredDevice{{d1, other}, {other}} {
+		if _, err := st.SyncDevices(ctx, found, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.recoverOnce(ctx)
+	if all, _ := st.PendingVolumes(ctx); sp.volume != 0 || all["d1"] != 55 {
+		t.Fatalf("volume %d pending %v", sp.volume, all)
+	}
+	if _, err := st.SyncDevices(ctx, []store.DiscoveredDevice{d1, other}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.recoverOnce(ctx)
+	if sp.volume != 55 {
+		t.Fatalf("not put back: %d", sp.volume)
+	}
+}
+
 func TestDispatcherOnlyActsOnEnabledTakeoverSpeakers(t *testing.T) {
 	e, _, st := setup(t)
 	ctx := context.Background()

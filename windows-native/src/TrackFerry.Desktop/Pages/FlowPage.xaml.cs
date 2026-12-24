@@ -331,7 +331,7 @@ public sealed partial class FlowPage : Page
         try
         {
             var speakers = await _services.ApiClient.GetSpeakersAsync();
-            var devId = speakers.FirstOrDefault(s => s.InAccount)?.DeviceId ?? speakers.FirstOrDefault()?.DeviceId ?? "";
+            var devId = speakers.FirstOrDefault(s => s.InAccount)?.DeviceId ?? "";
             var flow = await _services.ApiClient.SimulateVoiceCommandAsync(devId, text);
             _flows.Merge(flow);
             _selectedFlowId = flow.Id;

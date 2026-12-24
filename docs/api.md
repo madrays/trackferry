@@ -64,7 +64,8 @@
 | `PATCH /api/commands/{id}` | 标注小爱当时的反应 |
 | `POST /api/route/try` `{"text":"播放晴天"}` | 试一句，不出声 |
 | `GET /api/intent` · `POST /api/intent` | 说法示例；解释一句话 |
-| `GET /api/devices` · `POST /api/devices/sync` · `PATCH /api/devices/{id}` | 音箱列表、同步、改模式、别名，或压住小爱的方式 `{"hush":"normal\|strong\|wait"}` |
+| `GET /api/devices` · `POST /api/devices/sync` · `PATCH /api/devices/{id}` | 音箱列表、同步、改模式、别名，或压住小爱的方式 `{"hush":"normal\|strong\|wait"}`。`in_account` 为 `false` 的音箱，`presence` 固定为 `offline`、`mode` 固定为 `off`，原来的设置仍保存在服务端 |
+| `DELETE /api/devices/{id}` | 删除一台已不在账号中的音箱，连同它的设置、闹钟和立体声组合，仅管理员。成功返回 204；没有这台返回 404 `no_device`；还在账号里返回 409 `in_account` |
 | `POST /api/devices/{id}/takeover-test` | 接管测试，会出声 |
 | `GET·POST /api/devices/{id}/control` | 播放状态与音量；控制：`{"action":"play\|pause\|stop\|next\|previous\|wake"}`、`{"action":"volume","volume":35}`、`{"action":"seek","position":毫秒,"run_id":播放记录ID}` 或 `{"action":"mode","mode":"loop\|shuffle\|one"}`。`run_id` 可选，控制端应传当前记录 ID；换歌后该定位返回 409。成功返回 204；播放中的定位要等音箱回读，暂停中的定位留到恢复播放时生效 |
 | `GET·POST /api/devices/{id}/queue` | 播放列表；点一首放、移出 |

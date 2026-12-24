@@ -1220,6 +1220,9 @@ func (e *Engine) recoverOnce(ctx context.Context) {
 		return
 	}
 	for dev, v := range pending {
+		if d, err := e.st.Device(ctx, dev); err == nil && !d.InAccount {
+			continue // not in the account: it cannot be reached. Its volume is put back once it returns
+		}
 		e.recoverVolume(ctx, dev, v)
 	}
 }

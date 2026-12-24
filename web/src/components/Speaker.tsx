@@ -228,7 +228,7 @@ function TakeoverGuide({ device }: { device: Device }) {
 }
 
 /** One speaker as one row of the list; its settings open over the page. */
-export function SpeakerRow({ device, watch, onChange, tests, onAI, stereoBadge }: { device: Device; watch?: WatchStatus; onChange: (d: Device) => void; tests: boolean; onAI?: () => void; stereoBadge?: { text: string; active: boolean } | null }) {
+export function SpeakerRow({ device, watch, onChange, onDeleted, tests, onAI, stereoBadge }: { device: Device; watch?: WatchStatus; onChange: (d: Device) => void; onDeleted: () => void; tests: boolean; onAI?: () => void; stereoBadge?: { text: string; active: boolean } | null }) {
   const [open, setOpen] = useState(false);
   const f = onDeck(useLive().flows, device.device_id);
   const song = f?.player?.phase === 'playing' ? songOf(f)?.title : undefined;
@@ -249,22 +249,47 @@ export function SpeakerRow({ device, watch, onChange, tests, onAI, stereoBadge }
         <span className={`spk-mode spk-mode-${mode}`}>{device.in_account ? modeLabel[device.mode] : '设置'}</span>
         <svg className="spk-go" viewBox="0 0 8 12" width="8" height="12" aria-hidden="true"><path d="M1.5 1l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
-      {open && <SpeakerSettings device={device} watch={watch} onChange={onChange} tests={tests} onAI={onAI && (() => { setOpen(false); onAI(); })} onClose={() => setOpen(false)} />}
+      {open && <SpeakerSettings device={device} watch={watch} onChange={onChange} onDeleted={onDeleted} tests={tests} onAI={onAI && (() => { setOpen(false); onAI(); })} onClose={() => setOpen(false)} />}
     </li>
   );
 }
 
+/** What is left to do with a speaker that left the account: keep it, or delete it for good. */
+function DeleteSpeaker({ device, onDeleted }: { device: Device; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async () => {
+    if (!confirm(`删除「${deviceTitle(device)}」？它的设置、闹钟和立体声组合会一起删除，点歌记录保留。以后再回到账号里，按新音箱处理。`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteDevice(device.device_id);
+      onDeleted();
+    } catch (e) {
+      setError((e as ApiError).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <p className="spk-hint">设置会保留，回到账号里就恢复。重新绑定后多出一台新的，这台就可以删除。</p>
+      <p className="spk-hint"><button className="btn btn-small btn-danger" type="button" disabled={busy} onClick={remove}>{busy ? '正在删除…' : '删除这台音箱'}</button></p>
+      {error && <p className="spk-hint" role="alert">{error}</p>}
+    </>
+  );
+}
+
 /** Everything that is set on one speaker. */
-function SpeakerSettings({ device, watch, onChange, tests, onClose, onAI }: { device: Device; watch?: WatchStatus; onChange: (d: Device) => void; tests: boolean; onClose: () => void; onAI?: () => void }) {
+function SpeakerSettings({ device, watch, onChange, onDeleted, tests, onClose, onAI }: { device: Device; watch?: WatchStatus; onChange: (d: Device) => void; onDeleted: () => void; tests: boolean; onClose: () => void; onAI?: () => void }) {
   const on = device.in_account && device.mode !== 'off';
   const noFLAC = device.notes?.some((n) => n.kind === 'flac') ?? false; // converted unless switched off
   return (
     <Sheet title={deviceTitle(device)} onClose={onClose} className="spk-sheet">
       <p className="spk-meta">{deviceSubtitle(device)}{on && watch ? <span className={watch.state === 'error' ? 'bad' : ''}>{watchText[watch.state]}{watch.error ? `：${watch.error}` : watch.recorded > 0 ? `，启动后听到 ${watch.recorded} 次点歌` : ''}</span> : null}</p>
       <section className="spk-part">
-        <ModeSwitch device={device} onChange={onChange} />
+        {device.in_account && <ModeSwitch device={device} onChange={onChange} />}
         {device.in_account && device.takeover_allowed && <p className="spk-hint">{modeHint[device.mode]}</p>}
-        {!device.in_account && <p className="spk-hint">设置会保留，重新绑定后恢复。</p>}
+        {!device.in_account && <DeleteSpeaker device={device} onDeleted={onDeleted} />}
         <TakeoverGuide device={device} />
       </section>
       {on && device.mode === 'takeover' && device.takeover_allowed && <section className="spk-part"><HushPick device={device} onChange={onChange} /></section>}

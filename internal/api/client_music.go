@@ -457,6 +457,10 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no_device", "没有这台音箱")
 		return
 	}
+	if !d.InAccount {
+		writeError(w, http.StatusConflict, "device_off", "这台音箱已不在账号中")
+		return
+	}
 	items := make([]takeover.Item, 0, len(refs))
 	for _, ref := range refs {
 		if ref.ID > 0 && s.Library != nil {

@@ -397,15 +397,17 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     curArtist ??= GetString(curObj, "artist");
                 }
 
+                // 不在账号里的音箱只剩保留的设置；旧服务端仍会带着原来的在线和模式。
+                var inAccount = GetBool(d, "in_account");
                 list.Add(new SpeakerDevice(
                     id,
                     GetString(d, "name") ?? "未命名音箱",
                     GetString(d, "alias") ?? "",
                     GetString(d, "model") ?? "",
                     GetString(d, "hardware") ?? "",
-                    GetString(d, "presence") ?? "offline",
-                    GetString(d, "mode") ?? "off",
-                    GetBool(d, "in_account"),
+                    inAccount ? GetString(d, "presence") ?? "offline" : "offline",
+                    inAccount ? GetString(d, "mode") ?? "off" : "off",
+                    inAccount,
                     GetBool(d, "takeover_allowed"),
                     GetBool(d, "can_wake"),
                     GetBool(d, "can_hush"),
@@ -483,6 +485,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public Task<ApiActionResult> UpdateSpeakerModeAsync(string deviceId, string mode, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Patch, $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { mode }, "音箱接入模式已更新。", ct);
+
+    /// <summary>只能删除已不在小米账号中的音箱，仍在账号里的由服务端拒绝。</summary>
+    public Task<ApiActionResult> DeleteSpeakerAsync(string deviceId, CancellationToken ct = default)
+        => SendJsonAsync(HttpMethod.Delete, $"/api/devices/{Uri.EscapeDataString(deviceId)}", null, "已删除这台音箱。", ct);
 
     public Task<ApiActionResult> UpdateSpeakerHushAsync(string deviceId, string hushMode, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Patch, $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { hush = hushMode }, "音箱静音策略已保存。", ct);

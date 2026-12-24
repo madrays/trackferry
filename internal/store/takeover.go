@@ -90,9 +90,9 @@ func (s *Store) SaveRun(ctx context.Context, r *TakeoverRun) error {
 	return err
 }
 
-const runCols = `r.id, r.device_id, COALESCE(NULLIF(d.alias, ''), d.name, ''), COALESCE(r.command_id, 0), r.kind, r.source,
+const runCols = `r.id, r.device_id, COALESCE(NULLIF(d.alias, ''), d.name, x.name, ''), COALESCE(r.command_id, 0), r.kind, r.source,
 	r.started_ms, r.upstream_ms, r.finished_ms, r.outcome, r.detail, r.steps, r.song
-	FROM takeover_runs r LEFT JOIN devices d ON d.device_id = r.device_id`
+	FROM takeover_runs r LEFT JOIN devices d ON d.device_id = r.device_id LEFT JOIN removed_devices x ON x.device_id = r.device_id`
 
 // Runs lists recent takeover runs, newest first.
 func (s *Store) Runs(ctx context.Context, limit int) ([]TakeoverRun, error) {
