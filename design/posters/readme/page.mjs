@@ -1,6 +1,6 @@
 // README 的内容清单：每张图画什么、链接到哪里、排在哪一段。
 import { marks } from './marks.mjs'
-import { pal, trio, svg, button, icon, chevron, box, hair, T, M, W, mid, n } from './kit.mjs'
+import { pal, trio, svg, button, starButton, icon, chevron, box, hair, T, M, W, mid, n } from './kit.mjs'
 import { panels, height, topology } from './panels.mjs'
 
 const REPO = 'https://github.com/madrays/trackferry'
@@ -142,7 +142,10 @@ const caption = (c, p, m) => { const w = m ? 358 : 824, [b, end] = words(c, m ? 
 
 export function images() {
   const f = {}
-  for (const [id, name, , to] of nav) Object.assign(f, trio('nav-' + id, `${name}：${to}`, (p, m) => m ? button(name, id, { main: id === 'start', top: 8, w: 164, fs: 16, p }) : button(name, id, { main: id === 'start', p })))
+  for (const [id, name, , to] of nav) Object.assign(f, trio('nav-' + id, `${name}：${to}`, (p, m) => {
+    const opt = m ? { main: id === 'start', top: 8, w: 164, fs: 16, p } : { main: id === 'start', p }
+    return id === 'star' ? starButton(name, opt) : button(name, id, opt)
+  }))
   for (const [id, mk, name, , where, size = 18] of stack) Object.assign(f, trio('stack-' + id, `${name}：${where}`, (p, m) => {
     const ls = m ? name.split(id === 'ha' ? ' ' : ' · ') : [name], w = m ? 82 : Math.ceil(M(name, 12, 420)) + 30
     return [w, m ? 62 : 46, `<path transform="translate(${n(w / 2 - size / 2)} ${n(11 - size / 2)}) scale(${n(size / 24)})" fill="${p.mark}" d="${marks[mk]}"/>` + ls.map((l, k) => T(l, w / 2, 38 + k * 14, m ? 11.5 : 12, 420, p.sub, 'middle')).join('')]
@@ -241,7 +244,7 @@ function badges() {
   return [
     one('github/release/madrays/trackferry', 'release', 'lu%3ATag', '2f9e8f', REPO + '/releases', '最新版本，点开看发布页'),
     one('docker/pulls/madrays/trackferry', 'pulls', 'docker', '2496ed', 'https://hub.docker.com/r/madrays/trackferry', 'Docker 拉取次数，点开看 Docker Hub'),
-    one('github/stars/madrays/trackferry', 'stars', 'lu%3AStar', 'e3a92b', REPO + '/stargazers', 'GitHub 星标数，点开看星标列表'),
+    one('github/stars/madrays/trackferry', 'stars', 'lu%3AStar', 'e3a92b', REPO, 'GitHub 星标数，点开看仓库首页'),
     one('badge/license-MIT-7a6ff0', 'license', 'lu%3AScale', '7a6ff0', 'LICENSE', 'MIT 许可，点开看许可证'),
   ].join(' ')
 }
