@@ -557,17 +557,28 @@ func (x *index) ordinary(ids []int) []int {
 	return good
 }
 
-// Find is the free-text search of the management page.
-func (l *Library) Find(q string, limit int) []Match {
-	l.mu.RLock()
-	x := l.idx
-	l.mu.RUnlock()
-	var terms []string
+// Terms are the words of a search, folded for comparison.
+func Terms(q string) (terms []string) {
 	for _, f := range strings.Fields(q) {
 		if n := names.Norm(f); n != "" {
 			terms = append(terms, n)
 		}
 	}
+	return terms
+}
+
+// Fits reports whether a song's title, singer and album have every one of terms, as Find looks.
+func (v SyncSnapshot) Fits(id int64, terms []string) bool {
+	i, ok := v.x.byID[id]
+	return ok && !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(v.x.hay[i], term) })
+}
+
+// Find is the free-text search of the management page.
+func (l *Library) Find(q string, limit int) []Match {
+	l.mu.RLock()
+	x := l.idx
+	l.mu.RUnlock()
+	terms := Terms(q)
 	out := []Match{}
 	if len(terms) == 0 {
 		return out

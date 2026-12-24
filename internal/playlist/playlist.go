@@ -25,6 +25,8 @@ const (
 
 var modes = []Mode{Order, Loop, Shuffle, One}
 
+func (m Mode) Valid() bool { return slices.Contains(modes, m) }
+
 // Kind 是一条的来历。
 type Kind uint8
 
@@ -98,7 +100,7 @@ func New(songs []Song, start int, mode Mode, seed uint64) (*List, error) {
 	if len(songs) == 0 {
 		return nil, ErrEmpty
 	}
-	if !slices.Contains(modes, mode) {
+	if !mode.Valid() {
 		return nil, ErrMode
 	}
 	if start < -1 || start >= len(songs) {
@@ -239,7 +241,7 @@ func (l *List) Select(slot, round int) error {
 // SetMode 换播放模式，正在放的不变。打开随机时当前这首排第一，其余打乱；
 // 换回顺序或列表循环时回到原顺序；单曲循环不动顺序。
 func (l *List) SetMode(mode Mode) error {
-	if !slices.Contains(modes, mode) {
+	if !mode.Valid() {
 		return ErrMode
 	}
 	if mode == l.mode {

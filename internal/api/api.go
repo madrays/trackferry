@@ -40,6 +40,7 @@ import (
 	"trackferry/internal/observe"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
+	"trackferry/internal/sessions"
 	"trackferry/internal/space"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -109,8 +110,9 @@ type Options struct {
 	SetupLog     func(code string) // prints the setup code where the owner finds it
 	Web          http.Handler      // embedded UI; nil serves nothing at /
 	Log          *slog.Logger
-	LogRing      *logx.Ring     // 网页实时日志与脱敏诊断报告数据源；nil 时返回空
-	Alarms       *alarm.Service // 服务端音乐闹钟；nil 时不启用
+	LogRing      *logx.Ring        // 网页实时日志与脱敏诊断报告数据源；nil 时返回空
+	Alarms       *alarm.Service    // 服务端音乐闹钟；nil 时不启用
+	Sessions     *sessions.Service // 播放会话；nil 时不启用
 }
 
 // Server serves the HTTP API.

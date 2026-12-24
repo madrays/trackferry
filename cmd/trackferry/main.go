@@ -49,6 +49,7 @@ import (
 	"trackferry/internal/privs"
 	"trackferry/internal/relay"
 	"trackferry/internal/routing"
+	"trackferry/internal/sessions"
 	"trackferry/internal/space"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -1030,6 +1031,9 @@ func serve() error {
 		})
 	}
 	go obs.Run(ctx)
+	options.Sessions = sessions.New(st, log)
+	defer options.Sessions.Close() // 接口都停了、数据库还开着的时候写完
+	go options.Sessions.Run(ctx)
 	srv := api.New(options)
 	srv.SyncStreamBases(ctx)
 	httpSrv := &http.Server{

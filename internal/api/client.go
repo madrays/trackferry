@@ -69,7 +69,8 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("PUT "+clientAPI+"/me/experience", s.experienceUpdate)
 	dev("POST "+clientAPI+"/network/ack", s.clientNetworkAck)
 	dev("POST "+clientAPI+"/logout", s.clientLogout)
-	appDownload := func(pattern string, h http.HandlerFunc) {
+	// 网页会话和原生端设备都能用
+	either := func(pattern string, h http.HandlerFunc) {
 		s.recordRoute(pattern, RouteMember)
 		device, web := s.clientAuth(h), s.requireRole(RouteMember, h)
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -80,9 +81,18 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 			web.ServeHTTP(w, r)
 		})
 	}
-	appDownload("GET "+clientAPI+"/update", s.clientUpdateStatus)
-	appDownload("POST "+clientAPI+"/update/app", s.clientUpdatePrepare)
-	appDownload("GET "+clientAPI+"/update/app/file", s.clientUpdateFile)
+	either("GET "+clientAPI+"/update", s.clientUpdateStatus)
+	either("POST "+clientAPI+"/update/app", s.clientUpdatePrepare)
+	either("GET "+clientAPI+"/update/app/file", s.clientUpdateFile)
+	either("POST "+clientAPI+"/play-sessions", s.playSessionCreate)
+	either("GET "+clientAPI+"/play-sessions", s.playSessionList)
+	either("DELETE "+clientAPI+"/play-sessions", s.playSessionDelete)
+	either("DELETE "+clientAPI+"/play-sessions/{id}", s.playSessionDelete)
+	either("POST "+clientAPI+"/play-sessions/{id}/restore", s.playSessionRestore)
+	either("GET "+clientAPI+"/play-sessions/{id}/window", s.playSessionWindow)
+	either("GET "+clientAPI+"/play-sessions/{id}/find", s.playSessionFind)
+	either("GET "+clientAPI+"/play-sessions/{id}/order", s.playSessionOrder)
+	either("POST "+clientAPI+"/play-sessions/{id}/ops", s.playSessionOps)
 	dev("POST "+clientAPI+"/update/server/check", s.clientUpdateServerCheck)
 	dev("POST "+clientAPI+"/update/server/install", s.clientUpdateServerInstall)
 

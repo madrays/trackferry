@@ -45,6 +45,84 @@ components:
       description: 安卓用 universal，Windows 用 x64。
       schema: { type: string, enum: [universal, x64] }
   schemas:
+    PlaySong:
+      type: object
+      description: 曲库的歌只给 id；在线歌给 online 和自己的资料。
+      properties:
+        id: { type: integer, format: int64 }
+        online: { type: string, maxLength: 512 }
+        source: { type: string }
+        origin: { type: string }
+        title: { type: string }
+        artist: { type: string }
+        album: { type: string }
+        cover: { type: string }
+        duration_ms: { type: integer, format: int64 }
+    PlaySource:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [songs] }
+        songs:
+          type: array
+          items: { $ref: '#/components/schemas/PlaySong' }
+    PlayEntry:
+      allOf:
+        - $ref: '#/components/schemas/PlaySong'
+        - type: object
+          required: [slot, index, round, kind, playable]
+          properties:
+            slot: { type: integer, description: 固定条目号，不变也不重用 }
+            index: { type: integer, description: 这一轮的第几首，从 0 数 }
+            round: { type: integer, description: 比会话的 round 大 1 的是下一轮 }
+            kind: { type: string, enum: [listed, queued, auto] }
+            playable: { type: boolean }
+            why: { type: string, description: 放不了的原因 }
+    PlaySession:
+      type: object
+      required: [id, rev, total, mode, at, index, round, position_ms, seq, saved, used_at]
+      properties:
+        id: { type: string }
+        rev: { type: integer, format: int64, description: 歌或顺序每改一次就变大 }
+        total: { type: integer }
+        mode: { type: string, enum: [order, loop, shuffle, one] }
+        at: { type: integer, description: 当前条目号，列表空了是 -1 }
+        index: { type: integer }
+        round: { type: integer }
+        position_ms: { type: integer, format: int64 }
+        seq: { type: integer, format: int64, description: 收到过的最大位置序号 }
+        saved: { type: boolean, description: 最近一次写进数据库是否成功 }
+        used_at: { type: string, format: date-time }
+        window:
+          type: array
+          items: { $ref: '#/components/schemas/PlayEntry' }
+        current: { $ref: '#/components/schemas/PlayEntry' }
+        gone:
+          type: array
+          description: 已经不在、或不是这一轮的条目号
+          items: { type: integer }
+        playing:
+          type: array
+          description: 只含正在放的那首、没有动的插入的 key
+          items: { type: string }
+        skipped: { type: integer, description: 曲库里没有、没带上的歌数 }
+    PlayOp:
+      type: object
+      required: [op]
+      description: 除 at 外都要带 key，同一个 key 只做一次。
+      properties:
+        op: { type: string, enum: [at, insert, remove, move, swap, mode, clear_upcoming] }
+        key: { type: string, maxLength: 64 }
+        slot: { type: integer, description: at、remove、move、swap 必填 }
+        round: { type: integer, description: at 必填 }
+        position_ms: { type: integer, format: int64 }
+        seq: { type: integer, format: int64, minimum: 1, description: at 必填，不大于已收到的就丢掉 }
+        paused: { type: boolean }
+        where: { type: string, enum: [next, end] }
+        source: { $ref: '#/components/schemas/PlaySource' }
+        song: { $ref: '#/components/schemas/PlaySong' }
+        after: { type: integer, description: move 必填，-1 是最前 }
+        mode: { type: string, enum: [order, loop, shuffle, one] }
     ListAbout:
       type: object
       required: [summary]
@@ -1829,6 +1907,195 @@ paths:
       responses:
         '200':
           description: 设置已保存
+
+  /api/client/v1/play-sessions:
+    get:
+      summary: 这台设备留着的播放列表，最近用的在前
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      responses:
+        '200':
+          description: 最多 3 张，每张带 current
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: '#/components/schemas/PlaySession' }
+    post:
+      summary: 建一份播放列表，成为当前这张
+      description: capabilities 里有 play_sessions 才能用。现在来源只支持 songs。请求体最多 16 MB。
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, source, mode]
+              properties:
+                key: { type: string, maxLength: 64, description: 重发时返回同一份 }
+                source: { $ref: '#/components/schemas/PlaySource' }
+                start: { type: integer, minimum: 0, description: 来源里的第几首，省略时由模式决定 }
+                mode: { type: string, enum: [order, loop, shuffle, one] }
+                position_ms: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '201':
+          description: 建好了，带当前这首前 50 后 200 的窗口
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaySession' }
+        '400':
+          description: unsupported_source、bad_list、bad_mode 或 bad_request
+        '404':
+          description: 里面没有能放的歌
+        '409':
+          description: 要开始的那首已不在曲库
+        '413':
+          description: 请求体过大
+    delete:
+      summary: 清掉这台设备的全部播放列表
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      responses:
+        '204':
+          description: 已清掉
+  /api/client/v1/play-sessions/{id}:
+    delete:
+      summary: 删掉一份播放列表
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: 已删掉，或本来就没有
+  /api/client/v1/play-sessions/{id}/restore:
+    post:
+      summary: 放回一份播放列表，停在原来的歌和进度
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 已成为当前列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaySession' }
+        '404':
+          description: 没有这份会话，或者不是这台设备的
+  /api/client/v1/play-sessions/{id}/window:
+    get:
+      summary: 取一段，按条目号（around）或按第几首（from）
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: around, in: query, description: 条目号，省略时以当前这首为准, schema: { type: integer } }
+        - { name: before, in: query, description: 前面几首，默认 50, schema: { type: integer } }
+        - { name: after, in: query, description: 后面几首，默认 200, schema: { type: integer } }
+        - { name: from, in: query, description: 从第几首起，从 0 数；不能和 around 一起给, schema: { type: integer } }
+        - { name: limit, in: query, description: 取几首，默认 100，最多 500, schema: { type: integer } }
+      responses:
+        '200':
+          description: 这一段。around 那条不在时以当前这首为准，并写进 gone
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaySession' }
+        '404':
+          description: 没有这份会话，或者不是这台设备的
+  /api/client/v1/play-sessions/{id}/find:
+    get:
+      summary: 在整份列表里按歌名、歌手和专辑找
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 前 100 个和总数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rev: { type: integer, format: int64 }
+                  total: { type: integer }
+                  songs:
+                    type: array
+                    items: { $ref: '#/components/schemas/PlayEntry' }
+        '404':
+          description: 没有这份会话，或者不是这台设备的
+  /api/client/v1/play-sessions/{id}/order:
+    get:
+      summary: 整份顺序，供断网后接着放；格式见 docs/api.md 的播放会话
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: TFPL 第 1 版
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404':
+          description: 没有这份会话，或者不是这台设备的
+  /api/client/v1/play-sessions/{id}/ops:
+    post:
+      summary: 按顺序做一批操作
+      description: rev 对不上也照做，返回里带新窗口。有一个操作写错就一个都不做。
+      tags: [PlaySessions]
+      security:
+        - DeviceBearer: []
+        - WebSession: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rev, ops]
+              properties:
+                rev: { type: integer, format: int64, description: 设备手里列表的 rev }
+                ops:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: '#/components/schemas/PlayOp' }
+      responses:
+        '200':
+          description: 做完之后的样子。没带 window 表示手里的还能用
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlaySession' }
+        '400':
+          description: bad_ops、bad_mode、bad_list 或 unsupported_source
+        '404':
+          description: 没有这份会话，或者不是这台设备的
 
   /api/client/v1/folders/tree:
     get:

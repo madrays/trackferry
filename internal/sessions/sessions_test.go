@@ -1,0 +1,553 @@
+package sessions_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	. "trackferry/internal/sessions"
+
+	"trackferry/internal/playlist"
+	"trackferry/internal/store"
+	"trackferry/internal/store/storetest"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// home 是一台服务器：一个管理员、一个成员，各登录几次。
+type home struct {
+	t   testing.TB
+	dir string
+	st  *store.Store
+	*Service
+	member int64
+}
+
+func newHome(t testing.TB) *home {
+	h := &home{t: t, dir: t.TempDir()}
+	h.st = storetest.Open(t, h.dir)
+	h.Service = New(h.st, quiet)
+	cred := store.AdminCredential{Hash: []byte("h"), Salt: []byte("s"), Iterations: 1}
+	if err := h.st.SetAdminCredential(t.Context(), cred, false); err != nil {
+		t.Fatal(err)
+	}
+	u, err := h.st.CreateMember(t.Context(), "mama", "妈妈", cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.member = u.ID
+	return h
+}
+
+func (h *home) login(user int64, token string) Owner {
+	h.t.Helper()
+	if err := h.st.CreateSessionForUser(h.t.Context(), user, token, time.Now().Add(90*24*time.Hour), token); err != nil {
+		h.t.Fatal(err)
+	}
+	return store.WebOwner(user, token)
+}
+
+func (h *home) app(user int64, id string) Owner {
+	h.t.Helper()
+	if err := h.st.CreateClientDevice(h.t.Context(), store.ClientDevice{ID: id, UserID: user, Name: id, Platform: "phone"}, []byte(id)); err != nil {
+		h.t.Fatal(err)
+	}
+	return store.AppOwner(user, id)
+}
+
+func songs(n int) []playlist.Song {
+	out := make([]playlist.Song, n)
+	for i := range out {
+		out[i].ID = int64(i + 1)
+	}
+	return out
+}
+
+func (h *home) create(o Owner, key string, n int, mode playlist.Mode) string {
+	h.t.Helper()
+	id, err := h.Create(h.t.Context(), o, key, songs(n), 0, mode, 0)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+type look struct {
+	State
+	Order []int64
+}
+
+func (h *home) look(o Owner, id string) (l look, err error) {
+	err = h.View(context.Background(), o, id, func(st State, list *playlist.List) {
+		l.State = st
+		for _, e := range list.Page(0, list.Len()) {
+			l.Order = append(l.Order, e.Song.ID)
+		}
+	})
+	return l, err
+}
+
+func (h *home) see(o Owner, id string) look {
+	h.t.Helper()
+	l, err := h.look(o, id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return l
+}
+
+func (h *home) do(o Owner, id string, rev uint64, ops ...Op) Result {
+	h.t.Helper()
+	r, err := h.Apply(context.Background(), o, id, rev, ops, 50, 200)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r
+}
+
+func (h *home) rows() (n int) {
+	h.t.Helper()
+	ids, err := h.st.AllPlaySessionIDs(h.t.Context())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return len(ids)
+}
+
+// restart 模拟服务重启：写完、关掉、用同一个数据库重新开。
+func (h *home) restart() {
+	h.Close()
+	h.Service = New(h.st, quiet)
+}
+
+func insert(key string, last bool, ids ...int64) Op {
+	op := Op{Do: Insert, Key: key, Last: last}
+	for _, id := range ids {
+		op.Songs = append(op.Songs, playlist.Song{ID: id})
+	}
+	return op
+}
+
+func TestOnlyItsOwnLoginSeesASession(t *testing.T) {
+	h := newHome(t)
+	mine, other, mama := h.login(1, "a"), h.login(1, "b"), h.login(h.member, "c")
+	id := h.create(mine, "k", 3, playlist.Loop)
+	for _, loaded := range []bool{true, false} {
+		if !loaded {
+			h.restart()
+		}
+		for _, o := range []Owner{other, mama, h.app(h.member, fmt.Sprint("p", loaded)), {User: h.member, Device: mine.Device}, {}} {
+			if _, err := h.look(o, id); !errors.Is(err, ErrNotFound) {
+				t.Fatal("别人看得到", o, err)
+			}
+			if _, err := h.Apply(t.Context(), o, id, 0, []Op{{Do: Clear, Key: "x"}}, 0, 0); !errors.Is(err, ErrNotFound) {
+				t.Fatal("别人改得了", o, err)
+			}
+			if err := h.Restore(t.Context(), o, id); !errors.Is(err, ErrNotFound) {
+				t.Fatal(err)
+			}
+			if err := h.Delete(t.Context(), o, id); err != nil {
+				t.Fatal(err)
+			}
+			if ids, err := h.IDs(t.Context(), o); err != nil || len(ids) != 0 {
+				t.Fatal(ids, err)
+			}
+		}
+		if got := h.see(mine, id); got.Total != 3 {
+			t.Fatal("被别人动过", got)
+		}
+	}
+	if _, err := h.look(mine, "没有这个编号"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestRestartKeepsListPlaceAndRound(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	online := playlist.Online{Source: "s", Origin: "o", Key: "s:1", Title: "歌", Artist: "人", Album: "辑", Cover: "图", DurationMS: 9}
+	id := h.create(me, "k", 50, playlist.Shuffle)
+	h.do(me, id, 0, Op{Do: Insert, Key: "i", Songs: []playlist.Song{{Online: &online}}})
+	var next playlist.Entry
+	_ = h.View(t.Context(), me, id, func(_ State, l *playlist.List) { next = l.Page(l.Len()+3, 1)[0] }) // 下一轮的第 4 首
+	r := h.do(me, id, 1, Op{Do: At, Slot: next.Slot, Round: next.Round, PositionMS: 42000, Seq: 7, Paused: true})
+	if r.Changed || r.State.Current != next {
+		t.Fatal("进下一轮后不对", r.State, next)
+	}
+	was := h.see(me, id)
+	h.restart()
+	got := h.see(me, id)
+	got.UsedAt, was.UsedAt = time.Time{}, time.Time{}
+	if !reflect.DeepEqual(got, was) || got.PositionMS != 42000 || got.Seq != 7 || got.Current.Round != 1 {
+		t.Fatal("重启后不一样", got, was)
+	}
+	// 重启前做过的插入，重发时不再做。
+	if r := h.do(me, id, got.Rev, insert("i", false, 999)); r.Changed || r.State.Total != 51 {
+		t.Fatal("重发又插了一次", r.State)
+	}
+}
+
+func TestRepeatedLateAndStaleOps(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	id := h.create(me, "k", 5, playlist.Loop)
+	if again := h.create(me, "k", 9, playlist.Order); again != id || h.rows() != 1 {
+		t.Fatal("同一个 key 建了两份")
+	}
+	r := h.do(me, id, 0, insert("a", false, 10))
+	if !r.Changed || r.State.Rev != 1 || len(r.Window) == 0 {
+		t.Fatal("插入后要给新窗口", r)
+	}
+	h.do(me, id, 1, insert("b", true, 11))
+	if r = h.do(me, id, 2, insert("a", false, 10)); r.Changed || r.State.Rev != 2 {
+		t.Fatal("重发改了列表", r.State)
+	}
+	// 清空的重发晚到，不能把后来加的清掉。
+	h.do(me, id, 2, Op{Do: Clear, Key: "c"}, insert("d", true, 12))
+	h.do(me, id, 2, Op{Do: Clear, Key: "c"})
+	if got := h.see(me, id).Order; !slices.Equal(got, []int64{1, 12}) {
+		t.Fatal(got)
+	}
+
+	id = h.create(me, "k2", 5, playlist.Loop)
+	h.do(me, id, 0, Op{Do: At, Slot: 3, PositionMS: 100, Seq: 5})
+	r = h.do(me, id, 0, Op{Do: At, Slot: 1, PositionMS: 900, Seq: 4}, Op{Do: At, Slot: 1, PositionMS: 900, Seq: 5})
+	if r.Changed || r.State.Current.Slot != 3 || r.State.PositionMS != 100 {
+		t.Fatal("旧位置盖掉了新的", r.State)
+	}
+	// 删正在放的：换到下一首，从头放；之后还报那首的位置，就说它不在了。
+	r = h.do(me, id, 0, Op{Do: Remove, Key: "r", Slot: 3})
+	if r.State.Current.Slot != 4 || r.State.PositionMS != 0 {
+		t.Fatal(r.State)
+	}
+	r = h.do(me, id, 1, Op{Do: At, Slot: 3, Seq: 6}, Op{Do: Move, Key: "m", Slot: 3, After: 0}, Op{Do: Swap, Key: "s", Slot: 3, Songs: songs(1)})
+	if !slices.Equal(r.Gone, []int{3, 3, 3}) || !r.Changed || len(r.Window) == 0 || r.State.Current.Slot != 4 || r.State.Rev != 1 {
+		t.Fatal(r)
+	}
+	if r = h.do(me, id, 1, Op{Do: Move, Key: "m2", Slot: 1, After: 3}); !slices.Equal(r.Gone, []int{3}) {
+		t.Fatal("不在的是 3，不是 1", r.Gone)
+	}
+	// 手里的旧了：操作照做，同时给新窗口。
+	r = h.do(me, id, 0, Op{Do: At, Slot: 0, Seq: 7})
+	if !r.Changed || r.State.Current.Slot != 0 || len(r.Window) == 0 {
+		t.Fatal(r)
+	}
+	if r = h.do(me, id, 1, insert("p", false, 1)); !slices.Equal(r.Playing, []string{"p"}) || r.Changed {
+		t.Fatal(r)
+	}
+}
+
+func TestConcurrentOpsOnOneSession(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	id, other := h.create(me, "k", 1, playlist.Loop), h.create(me, "k2", 1, playlist.Loop)
+	var wg sync.WaitGroup
+	for w := range 8 {
+		wg.Go(func() {
+			for i := range 25 {
+				song := int64(100 + w*25 + i)
+				for range 2 { // 每个都重发一次
+					if _, err := h.Apply(context.Background(), me, id, 0, []Op{insert(fmt.Sprint(song), i%2 == 0, song)}, 5, 5); err != nil {
+						t.Error(err)
+					}
+				}
+				h.look(me, other)
+				if i%10 == 0 {
+					h.Close() // 边改边写
+				}
+			}
+		})
+	}
+	wg.Wait()
+	h.restart()
+	got := h.see(me, id)
+	slices.Sort(got.Order)
+	if len(got.Order) != 201 || len(slices.Compact(got.Order)) != 201 || got.Rev != 200 {
+		t.Fatal("丢了或重了", len(got.Order), got.Rev)
+	}
+}
+
+func TestKeepsThreePerDeviceForThirtyDays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		me, phone := h.login(1, "a"), h.app(1, "p")
+		h.create(phone, "k", 2, playlist.Loop)
+		var ids []string
+		for i := range 4 {
+			ids = append(ids, h.create(me, fmt.Sprint(i), i+2, playlist.Loop))
+			time.Sleep(time.Minute)
+			if i == 2 { // 放回最早那张：该被挤掉的变成第二张
+				if err := h.Restore(t.Context(), me, ids[0]); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+			}
+		}
+		if got, _ := h.IDs(t.Context(), me); !slices.Equal(got, []string{ids[3], ids[0], ids[2]}) {
+			t.Fatal("留下的不对", got, ids)
+		}
+		if _, err := h.look(me, ids[1]); !errors.Is(err, ErrNotFound) || h.rows() != 4 {
+			t.Fatal(err)
+		}
+
+		ctx, stop := context.WithCancel(t.Context())
+		go h.Run(ctx)
+		time.Sleep(29 * 24 * time.Hour)
+		h.do(me, ids[3], 0, Op{Do: At, Slot: 1, Seq: 1})
+		time.Sleep(3 * 24 * time.Hour)
+		if got, _ := h.IDs(t.Context(), me); !slices.Equal(got, ids[3:]) || h.rows() != 1 {
+			t.Fatal("30 天没用的没删，或删多了", got)
+		}
+		stop()
+		h.Close()
+		synctest.Wait()
+	})
+}
+
+// 退出、踢下线、改密码、停用、删成员、登录过期，走哪条路都立即清空，内存里的也写不回去。
+func TestSignedOutMeansGone(t *testing.T) {
+	ctx := t.Context()
+	yes := true
+	for name, out := range map[string]func(h *home) error{
+		"网页退出": func(h *home) error { return h.st.DeleteSession(ctx, "web") },
+		"踢网页": func(h *home) error {
+			l, _ := h.st.ListUserSessions(ctx, h.member, time.Now())
+			return h.st.DeleteSessionByHashHex(ctx, h.member, l[0].ID)
+		},
+		"登录过期":  func(h *home) error { return h.st.PruneSessions(ctx, time.Now().Add(100*24*time.Hour)) },
+		"原生端退出": func(h *home) error { return h.st.RevokeClientDevice(ctx, "app", time.Now()) },
+		"改密码":   func(h *home) error { return h.st.RevokeUserClientDevices(ctx, h.member, time.Now()) },
+		"停用":    func(h *home) error { _, err := h.st.UpdateUser(ctx, h.member, nil, nil, &yes); return err },
+		"删成员":   func(h *home) error { return h.st.DeleteUser(ctx, h.member) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			admin := h.app(1, "admin")
+			keep := h.create(admin, "k", 2, playlist.Loop)
+			owners := []Owner{h.login(h.member, "web"), h.app(h.member, "app")}
+			gone := 0
+			for _, o := range owners {
+				id := h.create(o, "k", 3, playlist.Loop)
+				h.do(o, id, 0, insert("i", true, 9)) // 还没写盘
+			}
+			if err := out(h); err != nil {
+				t.Fatal(err)
+			}
+			h.Close()
+			for _, o := range owners {
+				if ids, _ := h.IDs(ctx, o); len(ids) == 0 {
+					gone++
+					if _, err := h.Create(ctx, o, "k9", songs(2), 0, playlist.Loop, 0); !errors.Is(err, ErrNotFound) {
+						t.Fatal("退出之后还能建", err)
+					}
+				}
+			}
+			want := 1
+			if name == "停用" || name == "删成员" {
+				want = 2
+			}
+			if gone != want || h.rows() != 3-want || h.see(admin, keep).Total != 2 {
+				t.Fatal("清得不对", gone, h.rows())
+			}
+		})
+	}
+}
+
+func TestUserClearsThisDevice(t *testing.T) {
+	h := newHome(t)
+	me, phone := h.login(1, "a"), h.app(1, "p")
+	a, b := h.create(me, "1", 2, playlist.Loop), h.create(me, "2", 2, playlist.Loop)
+	kept := h.create(phone, "1", 2, playlist.Loop)
+	if err := h.Delete(t.Context(), me, a); err != nil || h.rows() != 2 {
+		t.Fatal(err)
+	}
+	if err := h.Delete(t.Context(), me, ""); err != nil || h.rows() != 1 {
+		t.Fatal(err)
+	}
+	for _, id := range []string{a, b} {
+		if _, err := h.look(me, id); !errors.Is(err, ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	h.see(phone, kept)
+}
+
+func TestDamagedRowsOnlyLoseThemselves(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	var ids []string
+	for i := range 3 {
+		ids = append(ids, h.create(me, fmt.Sprint(i), 3, playlist.Loop))
+	}
+	h.Close()
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(h.dir, "t.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	for _, q := range []string{
+		`UPDATE play_session_lists SET list = x'00112233' WHERE id = '` + ids[0] + `'`,
+		`UPDATE play_session_lists SET done = '{坏的' WHERE id = '` + ids[1] + `'`,
+		`UPDATE play_sessions SET slot = 99, round = 7, position_ms = 5 WHERE id = '` + ids[2] + `'`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.Service = New(h.st, quiet)
+	if _, err := h.look(me, ids[0]); !errors.Is(err, ErrNotFound) || h.rows() != 2 {
+		t.Fatal("坏的那份该当作没有并删掉", err, h.rows())
+	}
+	for _, id := range ids[1:] {
+		if got := h.see(me, id); got.Total != 3 || got.Current.Slot != 0 {
+			t.Fatal(got)
+		}
+		h.do(me, id, 0, insert("x", true, 9))
+	}
+}
+
+// 写盘次数：清单合并写，位置只写小行，断电最多丢两秒。
+func TestWritesAreMerged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		me := h.login(1, "a")
+		id := h.create(me, "k", 100, playlist.Loop)
+		raw, err := sql.Open("sqlite", "file:"+filepath.Join(h.dir, "t.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(`CREATE TABLE writes(what TEXT);
+			CREATE TRIGGER w1 AFTER UPDATE ON play_sessions BEGIN INSERT INTO writes VALUES ('pos'); END;
+			CREATE TRIGGER w2 AFTER UPDATE ON play_session_lists BEGIN INSERT INTO writes VALUES ('list'); END;`); err != nil {
+			t.Fatal(err)
+		}
+		writes := func() (pos, list int) {
+			synctest.Wait()
+			if err := raw.QueryRow(`SELECT count(*) FILTER (WHERE what='pos'), count(*) FILTER (WHERE what='list') FROM writes`).Scan(&pos, &list); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = raw.Exec(`DELETE FROM writes`)
+			return
+		}
+		seq := int64(0)
+		at := func(slot int, ms int64) {
+			seq++
+			h.do(me, id, 0, Op{Do: At, Slot: slot, PositionMS: ms, Seq: seq})
+		}
+		for i := range 40 { // 两秒内连着插 40 首
+			h.do(me, id, 0, insert(fmt.Sprint(i), true, int64(1000+i)))
+			time.Sleep(40 * time.Millisecond)
+		}
+		time.Sleep(3 * time.Second)
+		if pos, list := writes(); pos != 1 || list != 1 {
+			t.Fatal("连续编辑写了", pos, list)
+		}
+		for i := range 10 { // 连按十下下一首
+			at(i+1, 0)
+			time.Sleep(50 * time.Millisecond)
+		}
+		time.Sleep(2 * time.Second)
+		if pos, list := writes(); pos != 1 || list != 0 {
+			t.Fatal("连着切歌写了", pos, list)
+		}
+		for i := range 60 { // 一分钟，每秒报一次
+			at(10, int64(i)*1000)
+			time.Sleep(time.Second)
+		}
+		time.Sleep(20 * time.Second)
+		if pos, list := writes(); pos < 4 || pos > 5 || list != 0 {
+			t.Fatal("一分钟的进度写了", pos, list)
+		}
+		// 很久没用就从内存放掉，再用时读回来。
+		ctx, stop := context.WithCancel(t.Context())
+		go h.Run(ctx)
+		time.Sleep(20 * time.Minute)
+		if n := h.InMemory(); n != 0 {
+			t.Fatal("没有放掉", n)
+		}
+		if got := h.see(me, id); got.Current.Slot != 10 || got.PositionMS != 59000 || got.Total != 140 {
+			t.Fatal(got.State)
+		}
+		stop()
+		raw.Close()
+		synctest.Wait()
+	})
+}
+
+// 内存里的份数有上限，放掉的读回来还是原样。
+func TestMemoryIsBounded(t *testing.T) {
+	h := newHome(t)
+	ids := map[string]Owner{}
+	for i := range 20 {
+		o := h.login(1, fmt.Sprint("t", i))
+		for k := range 2 {
+			ids[h.create(o, fmt.Sprint(k), 3, playlist.Loop)] = o
+		}
+	}
+	if n := h.InMemory(); n > 24 {
+		t.Fatal(n)
+	}
+	for id, o := range ids {
+		h.see(o, id)
+	}
+	if n := h.InMemory(); n > 24 {
+		t.Fatal(n)
+	}
+}
+
+// 17 万首实测：go test ./internal/sessions -run '^$' -bench . -benchmem
+func BenchmarkBig(b *testing.B) {
+	const big = 171188
+	h := newHome(b)
+	me := h.login(1, "a")
+	in := songs(big)
+	bench := func(name string, f func(i int)) {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				f(i)
+			}
+		})
+	}
+	n := 0
+	bench("创建并打乱", func(int) {
+		n++
+		if _, err := h.Create(b.Context(), me, fmt.Sprint("n", n), in, 5, playlist.Shuffle, 0); err != nil {
+			b.Fatal(err)
+		}
+	})
+	id, err := h.Create(b.Context(), me, "k", in, big/2, playlist.Shuffle, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	bench("取窗口250", func(int) {
+		_ = h.View(b.Context(), me, id, func(st State, l *playlist.List) { l.Around(st.Current.Slot, 50, 199) })
+	})
+	bench("插入一首", func(i int) { h.do(me, id, 0, insert(fmt.Sprint("i", i), false, int64(big+i+1))) })
+	bench("报位置", func(i int) { h.do(me, id, 0, Op{Do: At, Slot: 7 * i % big, Seq: int64(i + 1)}) })
+	h.Close()
+	bench("从库里读回", func(int) {
+		h.Service = New(h.st, quiet)
+		_ = h.View(b.Context(), me, id, func(State, *playlist.List) {})
+	})
+	i := 0
+	bench("插入后写整份", func(int) {
+		i++
+		h.do(me, id, 0, insert(fmt.Sprint("w", i), false, int64(2*big+i)))
+		h.Close()
+	})
+	bench("换歌后写小行", func(i int) {
+		h.do(me, id, 0, Op{Do: At, Slot: i % big, Seq: int64(1<<40 + i)})
+		h.Close()
+	})
+}
