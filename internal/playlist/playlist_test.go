@@ -1,0 +1,404 @@
+package playlist_test
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"math/rand/v2"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	. "trackferry/internal/playlist"
+	"trackferry/internal/playlist/sessiontest"
+)
+
+// player 让共用用例按歌名操作核心。
+type player struct {
+	t     *testing.T
+	lists map[string]*List
+}
+
+func song(name string) Song {
+	if strings.HasPrefix(name, "@") {
+		return Song{Online: &Online{Source: "test", Key: name, Title: "歌" + name, Artist: "人", Cover: "图"}}
+	}
+	return Song{ID: int64(name[0])}
+}
+
+func songs(names string) (out []Song) {
+	for _, n := range strings.Fields(names) {
+		out = append(out, song(n))
+	}
+	return out
+}
+
+func name(e Entry) string {
+	if e.Song.Online != nil {
+		return e.Song.Online.Key
+	}
+	return string(rune(e.Song.ID))
+}
+
+func order(l *List) (out []string) {
+	for _, e := range l.Page(0, l.Len()) {
+		out = append(out, name(e))
+	}
+	return out
+}
+
+func slot(l *List, song string) int {
+	for _, e := range l.Page(0, l.Len()) {
+		if name(e) == song {
+			return e.Slot
+		}
+	}
+	return -1
+}
+
+func look(l *List, do Step) sessiontest.Got {
+	g := sessiontest.Got{Do: []string{Keep: "keep", Play: "play", Restart: "restart", Stop: "stop"}[do], Order: order(l)}
+	if e, ok := l.Current(); ok {
+		g.At, g.Round = name(e), e.Round
+	}
+	return g
+}
+
+func (p *player) Start(s sessiontest.Start) sessiontest.Got {
+	names := strings.Fields(s.Songs)
+	l, err := New(songs(s.Songs), slices.Index(names, s.At), Mode(s.Mode), 7)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.lists = map[string]*List{"": l}
+	return look(l, Keep)
+}
+
+func (p *player) Do(s sessiontest.Step) sessiontest.Got {
+	l := p.lists[s.On]
+	do, err := Keep, error(nil)
+	var window []Entry
+	switch s.Op {
+	case "next":
+		do = l.Next(s.Ended)
+	case "previous":
+		do = l.Previous(s.PositionMS)
+	case "play_next":
+		err = l.PlayNext(songs(s.Songs)...)
+	case "append":
+		err = l.Append(songs(s.Songs)...)
+	case "follow":
+		err = l.Follow(songs(s.Songs)...)
+	case "remove":
+		do, err = l.Remove(slot(l, s.Song))
+	case "move":
+		behind := -1
+		if s.Behind != "" {
+			behind = slot(l, s.Behind)
+		}
+		err = l.Move(slot(l, s.Song), behind)
+	case "clear":
+		l.ClearUpcoming()
+	case "mode":
+		err = l.SetMode(Mode(s.Mode))
+	case "select":
+		now, _ := l.Current()
+		err = l.Select(slot(l, s.Song), now.Round+s.Round)
+	case "window":
+		now, _ := l.Current()
+		window, _ = l.Around(now.Slot, s.Before, s.After)
+	case "page":
+		window = l.Page(s.From, s.Limit)
+	case "reload":
+		l = reload(p.t, l)
+		p.lists[s.On] = l
+	case "copy":
+		c := l.Clone()
+		p.lists["copy"] = c
+		g := look(c, Keep)
+		g.Same = reflect.DeepEqual(look(l, Keep), g)
+		g.Same = g.Same && reflect.DeepEqual(l.Page(0, 2*l.Len()), c.Page(0, 2*l.Len()))
+		return g
+	case "follow_window":
+		followWindow(p.t, l, s.Count)
+	default:
+		p.t.Fatal("不认识的操作", s.Op)
+	}
+	if err != nil && !errors.Is(err, ErrPlaying) {
+		p.t.Fatal(s.Op, err)
+	}
+	g := look(l, do)
+	if err != nil {
+		g.Do = "refused"
+	}
+	now, _ := l.Current()
+	var parts []string
+	for i, e := range window {
+		if e.Round > now.Round && (i == 0 || window[i-1].Round == now.Round) {
+			parts = append(parts, "|")
+		}
+		parts = append(parts, name(e))
+	}
+	g.Window = strings.Join(parts, " ")
+	return g
+}
+
+func reload(t *testing.T, l *List) *List {
+	t.Helper()
+	back, err := Decode(l.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return back
+}
+
+func followWindow(t *testing.T, l *List, count int) {
+	t.Helper()
+	now, _ := l.Current()
+	window, _ := l.Around(now.Slot, 0, count)
+	again, _ := l.Around(now.Slot, 0, count)
+	saved, _ := reload(t, l).Around(now.Slot, 0, count)
+	if !reflect.DeepEqual(window, again) || !reflect.DeepEqual(window, saved) || len(window) != count+1 {
+		t.Fatal("重取的窗口不一样", window, again, saved)
+	}
+	for _, want := range window[1:] {
+		jumped := l.Clone()
+		if err := jumped.Select(want.Slot, want.Round); err != nil {
+			t.Fatal(err)
+		}
+		l.Next(true)
+		if got, _ := l.Current(); !reflect.DeepEqual(got, want) {
+			t.Fatal("放的和窗口不一样", got, want)
+		}
+		if got, _ := jumped.Current(); !reflect.DeepEqual(got, want) {
+			t.Fatal("设备报上来的位置不一样", got, want)
+		}
+	}
+}
+
+func TestSessions(t *testing.T) {
+	sessiontest.Core(t, func(t *testing.T) sessiontest.Player { return &player{t: t} })
+}
+
+// 随便怎么操作：该在的歌不丢、不重，当前这首始终有效，存取后完全一样。
+func TestRandomEditsKeepEverySong(t *testing.T) {
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 1))
+		pick := func(l *List) int { return l.Page(r.IntN(l.Len()), 1)[0].Slot }
+		var first []Song
+		want := map[int64]bool{} // 该在列表里的歌；负数是在线歌
+		id := func(s Song) int64 {
+			if s.Online != nil {
+				return -int64(len(s.Online.Key))
+			}
+			return s.ID
+		}
+		some := func(n int) (out []Song) {
+			for range n {
+				if n := r.IntN(60) + 1; n > 50 {
+					out = append(out, Song{Online: &Online{Key: strings.Repeat("k", n)}})
+				} else {
+					out = append(out, Song{ID: int64(n)})
+				}
+			}
+			return out
+		}
+		put := func(s []Song) []Song {
+			for _, x := range s {
+				want[id(x)] = true
+			}
+			return s
+		}
+		all := []Mode{Order, Loop, Shuffle, One}
+		first = put(some(1 + r.IntN(40)))
+		l, err := New(first, r.IntN(len(first)+1)-1, all[r.IntN(4)], seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var log []string
+		for range 120 {
+			op := r.IntN(12)
+			if l.Len() == 0 {
+				op = 0
+			}
+			now, _ := l.Current()
+			log = append(log, fmt.Sprint(op))
+			err := error(nil)
+			switch op {
+			case 0:
+				err = l.PlayNext(put(some(1 + r.IntN(12)))...)
+			case 1:
+				err = l.Append(put(some(1 + r.IntN(3)))...)
+			case 2:
+				err = l.Follow(put(some(r.IntN(20)))...)
+			case 3, 4:
+				gone := pick(l)
+				i := slices.IndexFunc(l.Page(0, l.Len()), func(e Entry) bool { return e.Slot == gone })
+				delete(want, id(l.Page(i, 1)[0].Song))
+				_, err = l.Remove(gone)
+				if e := l.Select(gone, now.Round); !errors.Is(e, ErrGone) {
+					t.Fatal("删掉的还能选", e)
+				}
+			case 5:
+				after := pick(l)
+				if r.IntN(4) == 0 {
+					after = -1
+				}
+				err = l.Move(pick(l), after)
+			case 6:
+				err = l.SetMode(all[r.IntN(4)])
+			case 7:
+				l.Previous(int64(r.IntN(8000)))
+			case 8:
+				err = l.Select(pick(l), now.Round)
+			case 9:
+				l.Next(false)
+			case 10:
+				l.Next(true)
+			case 11:
+				if r.IntN(10) == 0 {
+					l.ClearUpcoming()
+					clear(want)
+					want[id(now.Song)] = true
+				}
+			}
+			if err != nil && !errors.Is(err, ErrPlaying) {
+				t.Fatal(seed, log, err)
+			}
+			got := map[int64]bool{}
+			page := l.Page(0, l.Len())
+			for _, e := range page {
+				got[id(e.Song)] = true
+			}
+			if len(page) != l.Len() || len(got) != len(page) || !maps.Equal(got, want) {
+				t.Fatal(seed, log, "丢了或重了", len(page), len(got), len(want))
+			}
+			at, ok := l.Current()
+			if ok != (l.Len() > 0) || ok && !reflect.DeepEqual(page[at.Index], at) {
+				t.Fatal(seed, log, "当前这首不对", at)
+			}
+			back := reload(t, l)
+			if !reflect.DeepEqual(back.Page(0, 2*l.Len()), l.Page(0, 2*l.Len())) || !slices.Equal(back.Encode(), l.Encode()) {
+				t.Fatal(seed, log, "存取后不一样")
+			}
+		}
+	}
+}
+
+func TestEveryRoundPlaysEachSongOnce(t *testing.T) {
+	const n = 3000 // 超过两块，也测到分块
+	in := make([]Song, n)
+	for i := range in {
+		in[i].ID = int64(i + 1)
+	}
+	l, _ := New(in, 5, Shuffle, 3)
+	var rounds [][]string
+	last := ""
+	for round := range 5 {
+		at, _ := l.Current()
+		if at.Index != 0 || at.Round != round || fmt.Sprint(at.Song.ID) == last {
+			t.Fatal("新一轮的开头不对", at)
+		}
+		seen := map[int64]bool{}
+		var heard []string
+		for range n {
+			at, _ = l.Current()
+			seen[at.Song.ID] = true
+			last = fmt.Sprint(at.Song.ID)
+			heard = append(heard, last)
+			l.Next(true)
+		}
+		if len(seen) != n {
+			t.Fatal("一轮没放全", len(seen))
+		}
+		rounds = append(rounds, heard)
+	}
+	if slices.Equal(rounds[0], rounds[1]) || slices.Equal(rounds[1], rounds[2]) {
+		t.Fatal("新一轮没有重新打乱")
+	}
+}
+
+func TestRefusesWhatItCannotHold(t *testing.T) {
+	for _, bad := range []Song{{}, {ID: -1}, {ID: math.MaxInt32 + 1}, {Online: &Online{}}, {ID: 1, Online: &Online{Key: "k"}}} {
+		if _, err := New([]Song{{ID: 1}, bad}, 0, Loop, 1); !errors.Is(err, ErrSong) {
+			t.Fatal(bad, err)
+		}
+	}
+	if _, err := New(nil, -1, Loop, 1); !errors.Is(err, ErrEmpty) {
+		t.Fatal(err)
+	}
+	if _, err := New(songs("a"), 1, Loop, 1); !errors.Is(err, ErrGone) {
+		t.Fatal(err)
+	}
+	if _, err := New(songs("a"), 0, "", 1); !errors.Is(err, ErrMode) {
+		t.Fatal(err)
+	}
+	l, _ := New(songs("a b"), 0, Order, 1)
+	before := l.Encode()
+	_, gone := l.Remove(9)
+	for _, err := range []error{gone, l.Move(9, 0), l.Move(0, 9), l.Select(9, 0), l.Select(1, 1), l.SetMode("x"), l.Append(Song{ID: 3}, Song{})} {
+		if err == nil {
+			t.Fatal("该拒绝的没有拒绝")
+		}
+	}
+	if !slices.Equal(before, l.Encode()) {
+		t.Fatal("拒绝之后列表变了")
+	}
+	if got, ok := l.Around(9, 0, 0); ok || len(got) != 1 || got[0].Slot != 0 {
+		t.Fatal("条目不在时要给当前这首", got, ok)
+	}
+}
+
+func saved(t testing.TB) []byte {
+	l, err := New(songs("a @m b c d"), 1, Shuffle, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Follow(songs("p q")...)
+	l.PlayNext(songs("@n")...)
+	return l.Encode()
+}
+
+func TestDecodeRefusesDamage(t *testing.T) {
+	good := saved(t)
+	for i := range good {
+		bad := slices.Clone(good)
+		bad[i] ^= 0x41
+		if _, err := Decode(bad); err == nil {
+			t.Fatal("改坏了还能读", i)
+		}
+		if _, err := Decode(good[:i]); err == nil {
+			t.Fatal("截断了还能读", i)
+		}
+	}
+	if _, err := Decode(resum(slices.Replace(slices.Clone(good), 4, 5, 2))); !errors.Is(err, ErrVersion) {
+		t.Fatal(err)
+	}
+}
+
+// 校验和对、内容乱的数据也不能崩溃；读得出来的必须是能用的列表。
+func FuzzDecode(f *testing.F) {
+	f.Add(saved(f))
+	l, _ := New(songs("a b"), 0, Order, 1)
+	f.Add(l.Encode())
+	f.Fuzz(func(t *testing.T, b []byte) {
+		if len(b) < 4 {
+			return
+		}
+		l, err := Decode(resum(b))
+		if err != nil {
+			return
+		}
+		for range 3 {
+			l.Next(false)
+			l.Append(Song{ID: 1 << 30})
+			l.Page(0, 2*l.Len())
+		}
+		if at, ok := l.Current(); ok {
+			l.Remove(at.Slot)
+		}
+		reload(t, l)
+	})
+}
