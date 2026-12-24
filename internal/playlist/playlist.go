@@ -274,7 +274,7 @@ func (l *List) arrange(keep bool) {
 	}
 }
 
-// next 是下一轮的顺序。随机时重新打乱，刚放完的那首不排第一。
+// next 是下一轮的顺序。随机时重新打乱，刚放完的那首不排第一；换过版本后同一首可能有两条，所以按歌比。
 func (l *List) next() *seq {
 	if l.mode != Shuffle {
 		return l.order
@@ -282,8 +282,10 @@ func (l *List) next() *seq {
 	if l.ahead == nil {
 		slots := l.base.slice(0, l.base.n)
 		shuffle(slots, l.seed)
-		if n := len(slots); slots[0] == l.order.slice(n-1, n)[0] {
-			k := 1 + int(l.seed%uint64(n-1))
+		n := len(slots)
+		last := l.items[l.order.slice(n-1, n)[0]]
+		for i := uint64(0); l.items[slots[0]] == last && i < uint64(n-1); i++ {
+			k := 1 + (l.seed%uint64(n-1)+i)%uint64(n-1)
 			slots[0], slots[k] = slots[k], slots[0]
 		}
 		l.ahead = newSeq(slots)
@@ -417,18 +419,28 @@ func (l *List) Dealt() {
 	l.ahead = nil
 }
 
-// Missing 数一数有几首已经不在曲库，以及一共几首；在线歌不算不在。
-func (l *List) Missing(has func(id int64) bool) (gone, total int) {
+// Missing 是已经不在曲库的歌；在线歌不算。
+func (l *List) Missing(has func(id int64) bool) (gone []int64) {
 	for _, c := range l.items {
 		if c > 0 && !has(int64(c)) {
-			gone++
+			gone = append(gone, int64(c))
 		}
 	}
-	return gone, l.order.n
+	return gone
+}
+
+// Relink 把曲库里换了编号的歌改成新编号，条目、顺序和当前这首都不变。
+func (l *List) Relink(to map[int64]int64) {
+	for slot, c := range l.items {
+		if id := to[int64(c)]; c > 0 && id > 0 && id <= math.MaxInt32 {
+			l.items[slot] = int32(id)
+		}
+	}
+	l.changed()
 }
 
 // Renew 用重新展开的来源换掉列表：点播放时就在的换成 listed，自动接的换成 auto，给 nil 的不换。
-// 正在放的接着放，手动排的都留下，还在的歌条目号不变；随机时其余的重新打乱。
+// 正在放的接着放，还在的歌条目号不变；随机时其余的重新打乱。手动排过的列表不能用它，手动排的会丢。
 func (l *List) Renew(listed, auto []Song) error {
 	want, err := l.codes(listed)
 	if err != nil {
@@ -439,39 +451,15 @@ func (l *List) Renew(listed, auto []Song) error {
 		return err
 	}
 	var old [Auto + 1][]int32 // 原顺序里各种来历的，不含当前这首
-	seen := 0                 // 当前这首前面有几首是点播放时就在的
+	at := -1                  // 当前这首前面有几首是点播放时就在的
 	for _, slot := range l.base.slice(0, l.base.n) {
 		if slot == l.at {
-			seen = len(old[Listed])
+			at = len(old[Listed])
 		} else {
 			old[l.kinds[slot]] = append(old[l.kinds[slot]], slot)
 		}
 	}
-	// 手动排的按现在的播放顺序分三段：当前之前的、紧跟当前的、更后面的。
-	var before, next, later []int32
-	run := true
-	for i, slot := range l.order.slice(0, l.order.n) {
-		switch queued := l.kinds[slot] == Queued; {
-		case i == l.pos:
-		case queued && i < l.pos:
-			before = append(before, slot)
-		case queued && run:
-			next = append(next, slot)
-		case queued:
-			later = append(later, slot)
-		default:
-			run = i < l.pos
-		}
-	}
-	placed := make(map[int32]bool, len(want)+len(more))
-	stay := slices.Concat(before, next, later)
-	if listed == nil {
-		stay = append(stay, old[Listed]...)
-	}
-	for _, slot := range stay {
-		placed[slot] = true
-	}
-	have, at := l.find(slices.Concat(want, more)), -1
+	have, placed := l.find(slices.Concat(want, more)), map[int32]bool{}
 	put := func(codes []int32, kind Kind) (out []int32) {
 		for _, c := range codes {
 			slot, ok := have[c]
@@ -480,12 +468,11 @@ func (l *List) Renew(listed, auto []Song) error {
 				l.items, l.kinds = append(l.items, c), append(l.kinds, kind)
 				have[c] = slot
 			}
-			switch {
-			case slot == l.at:
+			if slot == l.at {
 				if kind == Listed && l.kinds[slot] == Listed {
 					at = len(out)
 				}
-			case !placed[slot]:
+			} else if !placed[slot] {
 				placed[slot], l.kinds[slot] = true, kind
 				out = append(out, slot)
 			}
@@ -495,28 +482,24 @@ func (l *List) Renew(listed, auto []Song) error {
 	if listed != nil {
 		old[Listed] = put(want, Listed)
 	}
+	for _, slot := range old[Listed] {
+		placed[slot] = true
+	}
 	if auto != nil {
 		old[Auto] = put(more, Auto)
 	} else { // 有的已经算进 listed 了
-		old[Auto] = slices.DeleteFunc(old[Auto], func(slot int32) bool { return l.kinds[slot] != Auto })
+		old[Auto] = slices.DeleteFunc(old[Auto], func(slot int32) bool { return placed[slot] })
 	}
-	if at < 0 { // 来源里没有当前这首，或它是手动排的：停在原来的位置
-		at = min(seen, len(old[Listed]))
-	}
+	at = min(at, len(old[Listed])) // 来源里没有当前这首时，停在原来的位置
 	if l.kinds[l.at] == Auto {
 		at = len(old[Listed])
 	}
-	head := slices.Concat(old[Listed][:at], before)
-	tail := slices.Concat(old[Listed][at:], later, old[Auto])
-	now := append([]int32{l.at}, next...)
 	shuffled := l.order != l.base
-	l.base = newSeq(slices.Concat(head, now, tail))
-	l.order = l.base
+	l.base = newSeq(slices.Concat(old[Listed][:at], []int32{l.at}, old[Listed][at:], old[Auto]))
 	if shuffled {
-		rest := slices.Concat(head, tail)
-		shuffle(rest, l.seed)
-		l.seed = random(l.seed).next()
-		l.order = newSeq(slices.Concat(now, rest))
+		l.arrange(true)
+	} else {
+		l.order = l.base
 	}
 	keep := make([]bool, len(l.items))
 	for _, slot := range l.base.slice(0, l.base.n) {
@@ -527,8 +510,38 @@ func (l *List) Renew(listed, auto []Song) error {
 			l.items[slot] = 0
 		}
 	}
+	l.tidy()
 	l.changed()
 	return nil
+}
+
+// tidy 丢掉已经没有条目在用的在线歌，免得加了又删的资料一直存着；以后再加，用的是新资料。
+func (l *List) tidy() {
+	if len(l.online) == 0 {
+		return
+	}
+	to := make([]int32, len(l.online)+1) // 第几首在线歌 → 新的负数，0 是没人用
+	for _, c := range l.items {
+		if c < 0 {
+			to[-c] = c
+		}
+	}
+	kept := make([]Online, 0, len(l.online))
+	for i, o := range l.online {
+		if to[i+1] == 0 {
+			delete(l.keys, o.Key)
+			continue
+		}
+		kept = append(kept, o)
+		to[i+1] = -int32(len(kept))
+		l.keys[o.Key] = to[i+1]
+	}
+	l.online = kept
+	for slot, c := range l.items {
+		if c < 0 {
+			l.items[slot] = to[-c]
+		}
+	}
 }
 
 // Swap 把一条换成同一首歌的另一个版本，位置、来历、轮次和当前这首都不变。
@@ -542,6 +555,7 @@ func (l *List) Swap(slot int, song Song) error {
 		return err
 	}
 	l.items[slot] = codes[0]
+	l.tidy()
 	l.changed()
 	return nil
 }
@@ -583,7 +597,10 @@ func (l *List) Remove(slot int) (Step, error) {
 	for _, s := range l.orders() {
 		s.drop(gone)
 	}
-	l.items[slot] = 0
+	online := l.items[slot] < 0
+	if l.items[slot] = 0; online {
+		l.tidy()
+	}
 	l.changed()
 	return step, nil
 }
@@ -601,6 +618,7 @@ func (l *List) ClearUpcoming() {
 	for _, s := range l.orders() {
 		*s = *newSeq([]int32{l.at})
 	}
+	l.tidy()
 	l.changed()
 }
 

@@ -5,12 +5,17 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	crand "crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -29,7 +34,10 @@ const (
 	idleAfter = 10 * time.Minute // 这么久没用就从内存放掉
 	keepOpen  = 24               // 内存里最多留几份；打乱的 17 万首一份约 2.5 MB
 	keepFor   = 30 * 24 * time.Hour
-	keepDone  = 500 // 记住最近多少个做过的操作
+	closeWait = 5 * time.Second // 停服时最多重试这么久；整个停服容器只给 20 秒
+	// 记住做过的多少个操作。会话还在就可能有晚到的重发，所以按一份会话一辈子够用来定：
+	// 每天改 600 多次、连着 30 天也不会忘。一个 8 字节，最多 160 KB，平常几十个。
+	keepDone = 20000
 )
 
 // ErrNotFound：没有这份会话，或者它不是你的。两种情况不区分。
@@ -42,8 +50,8 @@ type Owner = store.PlayOwner
 type Origin struct {
 	List       string          `json:"list,omitempty"`        // 显示的名字
 	PlaylistID string          `json:"playlist_id,omitempty"` // 记着进度的歌单、专辑或文件夹，上报进度用
-	Source     json.RawMessage `json:"source,omitempty"`      // 能重新展开的来源；手选的歌没有
-	Follow     bool            `json:"follow,omitempty"`      // 后面接了随机的歌
+	Source     json.RawMessage `json:"source,omitempty"`      // 能重新展开的来源；手选的歌和手动改过的列表没有
+	Follow     bool            `json:"follow,omitempty"`      // 后面接了随机的歌，也能重新挑；手动改过就不再挑
 }
 
 // Service 管着全部会话。
@@ -65,14 +73,14 @@ type session struct {
 	mu     sync.Mutex // 以下归它管
 	owner  Owner
 	list   *playlist.List
-	done   []string // 最近做过的操作的键
+	done   []uint64 // 做过的操作，keyMark 算的
 	// 放到哪一首在 list 里
 	position, seq int64
+	step          playlist.Step // 见 State.Step
 	used          time.Time
-	origin        Origin // 清空过就不再带来源，免得又展开回来
-	path          string // pathOf 这首的曲库路径
-	pathOf        int64
-	checked       int64 // 按哪一版曲库核对过失效的歌
+	origin        Origin
+	checked       int64 // 按哪一版曲库找回过失效的歌
+	asked         int64 // 按哪一版曲库看过要不要重新展开
 
 	touched time.Time // 最近一次访问，只用来决定什么时候放掉
 	saved   time.Time
@@ -97,9 +105,12 @@ type State struct {
 	Current    playlist.Entry // 列表空了时 Slot 是 -1
 	PositionMS int64
 	Seq        int64
-	UsedAt     time.Time
-	Saved      bool // 最近一次写盘是成功的
-	Origin     Origin
+	// 删掉正在放的那首以后，设备该怎么出声：Play 换到当前这首，Stop 停下，Keep 不用动。
+	// 设备报过位置才变回 Keep，所以答复丢了、重发一次，得到的还是同一个结果。
+	Step   playlist.Step
+	UsedAt time.Time
+	Saved  bool // 最近一次写盘是成功的
+	Origin Origin
 }
 
 func (e *session) state() State {
@@ -107,17 +118,20 @@ func (e *session) state() State {
 	if !ok {
 		now.Slot, now.Index = -1, -1
 	}
-	return State{e.id, e.list.Rev(), e.list.Len(), e.list.Mode(), now, e.position, e.seq, e.used, !e.failed, e.origin}
+	return State{e.id, e.list.Rev(), e.list.Len(), e.list.Mode(), now, e.position, e.seq, e.step, e.used, !e.failed, e.origin}
 }
 
 // Create 用排好的列表建一份会话，成为这台设备当前的列表，原来的留作「上一张」。
-// 同一个 key 重发时返回已经建好的那份。
+// 同一个 key 重发时返回已经建好的那份；那份已经不在了就返回 ErrNotFound，不再建。
 func (s *Service) Create(ctx context.Context, owner Owner, key string, list *playlist.List, positionMS int64, from Origin) (id string, err error) {
 	raw := make([]byte, 16)
 	crand.Read(raw)
 	now := time.Now()
 	e := &session{id: hex.EncodeToString(raw), owner: owner, list: list, position: positionMS, used: now, touched: now, saved: now, origin: from}
-	e.notePath(s.lib)
+	// 正在用的、刚放回来的可能还没写盘，先记下，才不会被当成最久没用的挤掉。
+	if err := s.touch(ctx, owner.User); err != nil {
+		return "", err
+	}
 	row := e.row(true)
 	row.CreateKey = key
 	id, dropped, err := s.st.AddPlaySession(ctx, row)
@@ -133,34 +147,63 @@ func (s *Service) Create(ctx context.Context, owner Owner, key string, list *pla
 		s.open[id] = e
 	}
 	s.mu.Unlock()
+	for _, old := range s.sweep() {
+		_ = s.save(context.WithoutCancel(ctx), old)
+	}
 	s.sweep()
 	return id, nil
+}
+
+// Created 是用这个 key 建过的会话，没建过是空的；建过但已经不在了，返回 ErrNotFound。
+func (s *Service) Created(ctx context.Context, owner Owner, key string) (string, error) {
+	id, err := s.st.PlaySessionCreated(ctx, owner, key)
+	if errors.Is(err, store.ErrNotFound) {
+		err = ErrNotFound
+	}
+	return id, err
+}
+
+// held 是现在内存里的。
+func (s *Service) held() []*session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Values(s.open))
+}
+
+// touch 把内存里的使用时间记进数据库，要按最久没用来清理之前调用。user 为 0 是所有账号。
+func (s *Service) touch(ctx context.Context, user int64) error {
+	used := map[string]int64{}
+	for _, e := range s.held() {
+		e.mu.Lock()
+		if e.list != nil && (user == 0 || e.owner.User == user) {
+			used[e.id] = e.used.UnixMilli()
+		}
+		e.mu.Unlock()
+	}
+	if err := s.st.TouchPlaySessions(ctx, used); !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	return nil // 有的刚被删掉
 }
 
 // row 是要写进数据库的样子。
 func (e *session) row(withList bool) store.PlaySession {
 	now := e.state()
-	p := store.PlaySession{ID: e.id, Owner: e.owner, Slot: now.Current.Slot, Round: now.Current.Round, Position: e.position, Seq: e.seq, UsedMS: e.used.UnixMilli()}
-	if e.pathOf != 0 && e.pathOf == now.Current.Song.ID {
-		p.Path = e.path
-	}
+	p := store.PlaySession{ID: e.id, Owner: e.owner, Slot: now.Current.Slot, Round: now.Current.Round, Position: e.position, Seq: e.seq, Step: int(e.step), UsedMS: e.used.UnixMilli()}
 	if withList {
-		done, _ := json.Marshal(e.done)
 		origin, _ := json.Marshal(e.origin)
-		p.List, p.Origin, p.Done = e.list.Encode(), string(origin), string(done)
+		p.List, p.Origin = e.list.Encode(), string(origin)
+		for _, mark := range e.done {
+			p.Done = binary.LittleEndian.AppendUint64(p.Done, mark)
+		}
 	}
 	return p
 }
 
-// notePath 趁当前这首还在曲库里，记下它的路径。
-func (e *session) notePath(lib *library.Library) {
-	now, _ := e.list.Current()
-	if now.Song.ID == 0 || lib == nil {
-		return
-	}
-	if t, ok := lib.Track(now.Song.ID); ok {
-		e.path, e.pathOf = t.ListPath(), now.Song.ID
-	}
+// keyMark 是一个操作的键存下来的样子。
+func keyMark(key string) uint64 {
+	sum := sha256.Sum256([]byte(key))
+	return binary.LittleEndian.Uint64(sum[:])
 }
 
 // View 看一份会话。look 里不能留着 list 不还。
@@ -170,14 +213,26 @@ func (s *Service) View(ctx context.Context, owner Owner, id string, look func(St
 
 // Restore 把留着的一张放回来，成为当前这张，歌和进度都是原来的。
 func (s *Service) Restore(ctx context.Context, owner Owner, id string) error {
-	return s.with(ctx, owner, id, func(e *session) {
+	var used time.Time
+	if err := s.with(ctx, owner, id, func(e *session) {
 		e.used = time.Now()
+		used = e.used
 		e.posNew = true
 		s.later(e, turnDelay)
-	})
+	}); err != nil {
+		return err
+	}
+	// 当场记下：同时在建新的一张时，要么它不会被挤掉，要么在这里就知道已经被挤掉了。
+	// 数据库正忙就不等，和别的改动一样稍后再写。
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if errors.Is(s.st.TouchPlaySessions(ctx, map[string]int64{id: used.UnixMilli()}), store.ErrNotFound) {
+		return ErrNotFound
+	}
+	return nil
 }
 
-// IDs 是这台设备留着的会话，最近用的在前。
+// IDs 是这台设备留着的会话。大致是最近用的在前，准确的先后看各自的 UsedAt。
 func (s *Service) IDs(ctx context.Context, owner Owner) ([]string, error) {
 	return s.st.PlaySessionIDs(ctx, owner)
 }
@@ -223,8 +278,8 @@ func (s *Service) with(ctx context.Context, owner Owner, id string, do func(*ses
 		return ErrNotFound
 	}
 	e.touched = time.Now()
+	s.heal(ctx, e)
 	do(e)
-	e.notePath(s.lib)
 	return nil
 }
 
@@ -245,17 +300,19 @@ func (s *Service) load(ctx context.Context, e *session, owner Owner) error {
 		}
 		return ErrNotFound
 	}
-	if p.Slot >= 0 {
-		_ = list.Select(p.Slot, p.Round) // 对不上就停在清单自己记的那首
+	if _, ok := list.Current(); ok && (p.Slot < 0 || list.Select(p.Slot, p.Round) != nil) {
+		p.Position = 0 // 对不上就停在清单自己记的那首，秒数是别的歌的，不能用
 	}
-	e.origin, e.path, e.pathOf, e.checked = Origin{}, p.Path, 0, 0
+	e.origin, e.checked, e.asked = Origin{}, 0, 0
 	_ = json.Unmarshal([]byte(p.Origin), &e.origin)
-	if now, ok := list.Current(); ok {
-		e.pathOf = now.Song.ID
-	}
 	e.done = nil
-	_ = json.Unmarshal([]byte(p.Done), &e.done)
-	e.owner, e.list, e.position, e.seq = owner, list, p.Position, p.Seq
+	for b := p.Done; len(b) >= 8; b = b[8:] {
+		e.done = append(e.done, binary.LittleEndian.Uint64(b))
+	}
+	e.owner, e.list, e.position, e.seq, e.step = owner, list, p.Position, p.Seq, playlist.Keep
+	if step := playlist.Step(p.Step); step == playlist.Play || step == playlist.Stop {
+		e.step = step
+	}
 	e.used, e.saved = time.UnixMilli(p.UsedMS), time.Now()
 	e.listNew, e.posNew, e.failed = false, false, false
 	return nil
@@ -273,26 +330,27 @@ func (s *Service) later(e *session, wait time.Duration) {
 	}
 	e.timer = time.AfterFunc(max(wait, 0), func() {
 		defer logx.Recover(s.log, "播放列表")
-		s.save(e)
+		_ = s.save(context.Background(), e)
+		s.sweep() // 没写完的不能放掉，写完再看一次
 	})
 }
 
-// save 把没写的写下去。清单没写时位置和它一起写，两边不会对不上。
-func (s *Service) save(e *session) {
+// save 把没写的写下去。清单没写时位置和它一起写，两边不会对不上。没写成会自动再试，也返回错误。
+func (s *Service) save(ctx context.Context, e *session) error {
 	e.saving.Lock()
 	defer e.saving.Unlock()
 	e.mu.Lock()
 	e.due = time.Time{}
 	if e.list == nil || !e.listNew && !e.posNew {
 		e.mu.Unlock()
-		return
+		return nil
 	}
 	withList := e.listNew
 	row := e.row(withList)
 	e.listNew, e.posNew, e.writing = false, false, true
 	e.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err := s.st.SavePlaySession(ctx, row)
 	cancel()
 
@@ -303,7 +361,7 @@ func (s *Service) save(e *session) {
 	case err == nil:
 		e.saved, e.failed = time.Now(), false
 	case errors.Is(err, store.ErrNotFound): // 已经退出登录或清掉了
-		e.list = nil
+		e.list, err = nil, nil
 	default:
 		if !e.failed {
 			s.log.Warn("播放列表　没存进数据库，稍后再试", "原因", err)
@@ -311,6 +369,7 @@ func (s *Service) save(e *session) {
 		e.failed, e.posNew, e.listNew = true, true, e.listNew || withList
 		s.later(e, tickEvery)
 	}
+	return err
 }
 
 // forget 把已经删掉的从内存拿走。
@@ -328,35 +387,40 @@ func (s *Service) forget(ids []string) {
 	}
 }
 
-// sweep 放掉很久没用的，再多就从最久没用的放起。没写完的和正在用的留着。
-func (s *Service) sweep() {
+// sweep 放掉很久没用的，再多就从最久没用的放起。正在用的留着。
+// 该放掉却还没写完的，返回给调用方：写完再来一次才能放。
+func (s *Service) sweep() (unsaved []*session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	type idle struct {
-		id string
-		at time.Time
+		*session
+		at   time.Time
+		busy bool
 	}
 	var rest []idle
 	for id, e := range s.open {
 		if e.pins > 0 || !e.mu.TryLock() {
 			continue
 		}
-		busy, at, empty := e.listNew || e.posNew || e.writing, e.touched, e.list == nil
+		x, empty := idle{e, e.touched, e.listNew || e.posNew || e.writing}, e.list == nil
 		e.mu.Unlock()
-		switch {
-		case busy:
-		case empty || time.Since(at) > idleAfter:
+		if empty || !x.busy && time.Since(x.at) > idleAfter {
 			delete(s.open, id)
-		default:
-			rest = append(rest, idle{id, at})
+		} else {
+			rest = append(rest, x)
 		}
 	}
 	if over := len(s.open) - keepOpen; over > 0 {
 		slices.SortFunc(rest, func(a, b idle) int { return a.at.Compare(b.at) })
 		for _, x := range rest[:min(over, len(rest))] {
-			delete(s.open, x.id)
+			if x.busy {
+				unsaved = append(unsaved, x.session)
+			} else {
+				delete(s.open, x.id)
+			}
 		}
 	}
+	return unsaved
 }
 
 // Run 定时收拾内存，每天清一次很久没用的，直到 ctx 结束。
@@ -367,7 +431,11 @@ func (s *Service) Run(ctx context.Context) {
 	for {
 		if time.Since(pruned) >= 24*time.Hour {
 			pruned = time.Now()
-			if err := s.st.PrunePlaySessions(ctx, pruned.Add(-keepFor)); err != nil && ctx.Err() == nil {
+			err := s.touch(ctx, 0)
+			if err == nil {
+				err = s.st.PrunePlaySessions(ctx, pruned.Add(-keepFor))
+			}
+			if err != nil && ctx.Err() == nil {
 				s.log.Warn("播放列表　没清掉很久没用的", "原因", err)
 			}
 		}
@@ -399,15 +467,34 @@ func (s *Service) dropDeleted(ctx context.Context) {
 	s.forget(slices.DeleteFunc(held, func(id string) bool { return slices.Contains(ids, id) }))
 }
 
-// Close 写完所有没写的。要在数据库关闭之前调用。
-func (s *Service) Close() {
-	s.mu.Lock()
-	all := make([]*session, 0, len(s.open))
-	for _, e := range s.open {
-		all = append(all, e)
-	}
-	s.mu.Unlock()
-	for _, e := range all {
-		s.save(e)
+// Close 写完所有没写的，写不进去就再试几次；还是不行，返回有几份没存下。要在数据库关闭之前调用。
+func (s *Service) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	for {
+		var bad []*session
+		var why error
+		for _, e := range s.held() {
+			if err := s.save(ctx, e); err != nil {
+				bad, why = append(bad, e), cmp.Or(why, err)
+			}
+		}
+		if len(bad) == 0 {
+			return nil
+		}
+		select {
+		case <-time.After(closeWait / 10):
+			continue
+		case <-ctx.Done():
+		}
+		for _, e := range bad { // 数据库就要关了，别再定时去写
+			e.mu.Lock()
+			if e.timer != nil {
+				e.timer.Stop()
+			}
+			e.due = time.Time{}
+			e.mu.Unlock()
+		}
+		return fmt.Errorf("%d 份播放列表最后的改动没存下：%w", len(bad), why)
 	}
 }

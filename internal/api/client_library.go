@@ -483,7 +483,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 
 		// 在线音源引用：online:<key>
 		if onlineKey, isOnline := strings.CutPrefix(ref, "online:"); isOnline {
-			if onlineKey == "" || len(onlineKey) > 200 || s.Router == nil || s.Dispatcher == nil || s.Dispatcher.Open == nil {
+			if onlineKey == "" || len(onlineKey) > maxOnlineKey || s.Router == nil || s.Dispatcher == nil || s.Dispatcher.Open == nil {
 				writeError(w, http.StatusNotFound, "no_audio", "这首在线歌曲暂不可播")
 				return
 			}

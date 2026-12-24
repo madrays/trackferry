@@ -73,7 +73,7 @@ func (h *here) drop(key string, x *heard) {
 // shown. index=1 gives a browser that cannot find its way in FLAC one that says where what is.
 func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 	if key := r.URL.Query().Get("online"); key != "" {
-		if len(key) > 200 || s.Dispatcher == nil || s.Dispatcher.Open == nil {
+		if len(key) > maxOnlineKey || s.Dispatcher == nil || s.Dispatcher.Open == nil {
 			writeError(w, http.StatusNotFound, "no_audio", "这首放不了")
 			return
 		}

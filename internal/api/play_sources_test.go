@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
+	"trackferry/internal/playlist"
 	"trackferry/internal/routing"
 	"trackferry/internal/sessions"
 	"trackferry/internal/store"
@@ -114,7 +116,7 @@ func sourceServer(t *testing.T) *sources {
 		t.Fatal(err)
 	}
 	s.Sessions = sessions.New(s.Store, s.Library, s.Log)
-	t.Cleanup(s.Sessions.Close)
+	t.Cleanup(func() { _ = s.Sessions.Close() })
 	h := s.Handler()
 	x.web = caller{t: t, h: h, ck: loginCookie(t, h, "", "AdminPass123!", "")}
 	return x
@@ -616,6 +618,258 @@ func TestPlaySessionMends(t *testing.T) {
 	}
 }
 
+func (x *sources) ops(id string, more obj, ops ...obj) sessionReply {
+	x.web.t.Helper()
+	body := obj{"rev": 0, "ops": ops}
+	for k, v := range more {
+		body[k] = v
+	}
+	return x.web.do("POST", "/"+id+"/ops", body, 200)
+}
+
+// 删掉正在放的那首，答复里直接说停下还是换歌；没收到答复重发一次，说的还一样。
+func TestPlaySessionSaysWhatToPlay(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	id := x.make(ids(1, 2, 3), "order", obj{"start": 1}, 201).ID
+	for range 2 {
+		if r := x.ops(id, nil, obj{"op": "remove", "key": "a", "slot": 1}); r.Step != "play" || r.At != 2 || r.PositionMS != 0 {
+			t.Fatalf("%+v", r.sessionView)
+		}
+	}
+	if r := x.ops(id, nil, obj{"op": "at", "slot": 2, "round": 0, "seq": 1}); r.Step != "keep" {
+		t.Fatal(r.Step)
+	}
+	for range 2 {
+		if r := x.ops(id, nil, obj{"op": "remove", "key": "b", "slot": 2}); r.Step != "stop" || r.At != 0 || r.Total != 1 {
+			t.Fatalf("%+v", r.sessionView)
+		}
+	}
+}
+
+// 来源断开以后重发：建过的、插过的照样认得，不再去读来源；挤掉的不重新建。
+func TestPlaySessionRepeatsWithoutSource(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	far := obj{"type": "playlist", "id": "jellyfin~p"}
+	create := obj{"key": "一", "mode": "order", "source": far}
+	made := x.web.do("POST", "", create, 201)
+	insert := obj{"op": "insert", "key": "i", "where": "end", "source": far}
+	was := x.ops(made.ID, nil, obj{"op": "insert", "key": "i0", "where": "end", "source": ids(1)}, insert)
+	x.srv.down = true
+	if again := x.web.do("POST", "", create, 201); again.ID != made.ID || again.Total != was.Total {
+		t.Fatalf("%+v", again.sessionView)
+	}
+	if r := x.ops(made.ID, obj{"rev": was.Rev}, insert); r.Rev != was.Rev || r.Window != nil {
+		t.Fatalf("%+v", r.sessionView)
+	}
+	for range 3 {
+		time.Sleep(2 * time.Millisecond)
+		x.make(ids(1), "order", nil, 201)
+	}
+	if r := x.web.do("POST", "", create, 404); r.Error != "no_session" || len(x.web.do("GET", "", nil, 200).Sessions) != 3 {
+		t.Fatal(r.Error)
+	}
+}
+
+// 一批里同一份来源只展开一次；整份来源合计有上限，单独一份不受限。改了包级变量，不能并行。
+func TestPlaySessionBatchSharesSources(t *testing.T) {
+	x := sourceServer(t)
+	made := x.make(ids(1), "order", nil, 201)
+	owner := store.WebOwner(1, x.web.ck.Value)
+	read := func(sources ...string) []sessions.Op {
+		t.Helper()
+		var in []sessionOp
+		for i, raw := range sources {
+			in = append(in, sessionOp{Op: sessions.Insert, Key: fmt.Sprint(i), Where: "end", Source: json.RawMessage(raw)})
+		}
+		w := httptest.NewRecorder()
+		ops, _, ok := x.readOps(w, httptest.NewRequest("POST", sessionsPath, nil), owner, made.ID, in)
+		if !ok {
+			t.Fatal(w.Body.String())
+		}
+		return ops
+	}
+	all, other := `{"type":"library"}`, `{"type":"library","sort":"name"}`
+	ops := read(all, other, all, all)
+	if &ops[0].Songs[0] != &ops[2].Songs[0] || &ops[0].Songs[0] != &ops[3].Songs[0] || &ops[0].Songs[0] == &ops[1].Songs[0] {
+		t.Fatal("同一份来源没有共用")
+	}
+	r := x.ops(made.ID, nil, obj{"op": "insert", "key": "a", "where": "end", "source": obj{"type": "library"}},
+		obj{"op": "insert", "key": "b", "where": "next", "source": ids(3, 99)}, obj{"op": "insert", "key": "c", "where": "end", "source": obj{"type": "library"}})
+	if r.Total != x.Library.Snapshot().Len() || r.Skipped != 1 {
+		t.Fatal(r.Total, r.Skipped)
+	}
+	defer func(most int) { sessionOpsSongs = most }(sessionOpsSongs)
+	sessionOpsSongs = 5
+	x.ops(made.ID, nil, obj{"op": "insert", "key": "d", "where": "end", "source": obj{"type": "library"}},
+		obj{"op": "insert", "key": "e", "where": "end", "source": obj{"type": "library"}})
+	if refused := x.web.do("POST", "/"+made.ID+"/ops", obj{"rev": 0, "ops": []obj{{"op": "clear_upcoming", "key": "f"},
+		{"op": "insert", "key": "g", "where": "end", "source": obj{"type": "library"}},
+		{"op": "insert", "key": "h", "where": "end", "source": obj{"type": "library", "sort": "name"}}}}, 400); refused.Error != "too_many_songs" || len(x.all(made.ID)) != r.Total {
+		t.Fatal(refused.Error)
+	}
+}
+
+// 手里的窗口还没过期，里面的歌却变得不能放了：带着核对码报位置，就给新窗口。
+func TestPlaySessionNoticesUnplayable(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	one := x.make(ids(21), "order", obj{"follow": true}, 201)
+	seq := 0
+	at := func(check string) sessionReply {
+		seq++
+		return x.ops(one.ID, obj{"rev": one.Rev, "check": check}, obj{"op": "at", "slot": 0, "round": 0, "seq": seq})
+	}
+	if r := at(one.Check); one.Check == "" || r.Window != nil {
+		t.Fatal("什么都没变也给了窗口")
+	}
+	auto := one.Window[1]
+	row, _ := x.Library.Track(auto.ID)
+	x.Library.SetRandomExcluded(map[string]bool{row.ListPath(): true})
+	r := at(one.Check)
+	if len(r.Window) == 0 || r.Window[1].Playable || r.Rev != one.Rev {
+		t.Fatalf("%+v", r.sessionView)
+	}
+	if again := at(r.Check); again.Window != nil {
+		t.Fatal("拿到新的以后还在给")
+	}
+	if part := x.web.do("GET", "/"+one.ID+"/window?around="+fmt.Sprint(auto.Slot)+"&before=1&after=2", nil, 200); at(part.Check).Window != nil {
+		t.Fatal("自己取的一段也该认得")
+	}
+	x.Library.SetRandomExcluded(nil)
+	if r := at(r.Check); len(r.Window) == 0 || !r.Window[1].Playable {
+		t.Fatal("又能放了也要说")
+	}
+	if r := at("乱写的"); len(r.Window) == 0 {
+		t.Fatal("认不出的核对码就给新窗口")
+	}
+}
+
+// 起点：/api/here 给的 ref 能直接用；明说从 0 秒放，就不接上次。
+func TestPlaySessionStart(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	pop := library.FolderID("files", "流行")
+	folder, _ := x.here("source=folder&id=" + pop)
+	if r := x.make(obj{"type": "folder", "id": pop}, "order", obj{"ref": folder.Songs[1].Ref}, 201); r.Index != 1 || r.Window[1].ID != folder.Songs[1].ID {
+		t.Fatalf("%+v", r.sessionView)
+	}
+	if r := x.make(obj{"type": "folder", "id": pop}, "order", obj{"ref": "lib:没有这个.mp3"}, 409); r.Error != "track_moved" {
+		t.Fatal(r.Error)
+	}
+	album, key := obj{"type": "album", "id": "辑1"}, lists.AlbumKey("辑1")
+	if err := x.Lists.SetPlaylistListening(t.Context(), key, lists.Listening{Remember: true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	third := x.make(album, "order", nil, 201).Window[2].ID
+	if err := x.Lists.RecordPlaylistProgress(t.Context(), key, store.PlaylistProgress{TrackID: third, Position: 23000, SessionMS: now, SampleMS: now}); err != nil {
+		t.Fatal(err)
+	}
+	if r := x.make(album, "order", obj{"position_ms": 0}, 201); r.Resumed || r.Index != 0 || r.PositionMS != 0 {
+		t.Fatalf("%+v", r.sessionView)
+	}
+	if r := x.make(album, "order", nil, 201); !r.Resumed || r.Index != 2 || r.PositionMS != 23000 {
+		t.Fatalf("%+v", r.sessionView)
+	}
+}
+
+// 重扫换了编号：会话列表、整份顺序和搜索不用先取窗口，看到的就是找回来的。用户改过的列表不变样。
+func TestPlaySessionMendsEverywhere(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	source := obj{"type": "folder", "id": library.FolderID("files", "流行"), "recursive": true}
+	rescan := func(songs ...int64) {
+		t.Helper()
+		var rows []store.TrackRow
+		for _, id := range songs {
+			row, _ := x.Library.Track(id)
+			row.ID, row.ListRoot, row.ListRel = 0, "", ""
+			rows = append(rows, row)
+		}
+		if err := errors.Join(x.Store.DropTracks(t.Context(), songs), x.Store.SaveTracks(t.Context(), 2, rows, nil)); err != nil {
+			t.Fatal(err)
+		}
+		x.load(t)
+	}
+	made := x.make(source, "order", nil, 201)
+	edited := x.ops(made.ID, nil, obj{"op": "remove", "key": "删", "slot": 1}, obj{"op": "move", "key": "拖", "slot": 8, "after": 2})
+	titles := func(w []sessionEntry) (out []string) {
+		for _, e := range w {
+			if !e.Playable {
+				t.Fatalf("没找回来：%+v", e)
+			}
+			out = append(out, e.Title)
+		}
+		return out
+	}
+	want := titles(edited.Window)
+	order := func() *playlist.List {
+		t.Helper()
+		w, _ := doJSONReq(t, x.web.h, "GET", sessionsPath+"/"+made.ID+"/order", nil, x.web.ck, "")
+		l, err := playlist.Decode(w.Body.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for _, look := range []func() string{
+		func() string { return x.web.do("GET", "", nil, 200).Sessions[0].Current.Title },
+		func() string {
+			now, _ := order().Current()
+			row, _ := x.Library.Track(now.Song.ID)
+			return row.Title
+		},
+		func() string {
+			return x.web.do("GET", "/"+made.ID+"/find?q="+url.QueryEscape(want[0]), nil, 200).Songs[0].Title
+		},
+	} {
+		var now []int64
+		for _, e := range x.web.do("GET", "/"+made.ID+"/window", nil, 200).Window {
+			now = append(now, e.ID)
+		}
+		rescan(now...)
+		if got := look(); got != want[0] {
+			t.Fatal(got, want[0])
+		}
+		if got := titles(x.web.do("GET", "/"+made.ID+"/window", nil, 200).Window); !slices.Equal(got, want) {
+			t.Fatal(got, want)
+		}
+	}
+	// 文件真没了：留在原位标成放不了，不拿来源里的补。
+	var gone []int64
+	for _, e := range x.web.do("GET", "/"+made.ID+"/window", nil, 200).Window[1:] {
+		gone = append(gone, e.ID)
+	}
+	if err := x.Store.DropTracks(t.Context(), gone); err != nil {
+		t.Fatal(err)
+	}
+	x.load(t)
+	if r := x.web.do("GET", "/"+made.ID+"/window", nil, 200); r.Total != len(want) || r.Window[1].Playable || !r.Window[0].Playable {
+		t.Fatalf("%+v", r.sessionView)
+	}
+}
+
+// 能进列表的在线歌，标识再长也能去取音频。
+func TestLongOnlineKeyReachesAudio(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	x.Dispatcher = &takeover.Dispatcher{Open: func(*routing.Route, online.Player) stream.Opener { return nil }}
+	for n, refused := range map[int]bool{maxOnlineKey: false, maxOnlineKey + 1: true} {
+		key := "kuwo:" + strings.Repeat("1", n-5)
+		code := 201
+		if refused {
+			code = 400
+		}
+		x.make(obj{"type": "songs", "songs": []obj{{"online": key, "title": "示例"}}}, "order", nil, code)
+		// 假的平台没有这首：去找过才会说 gone，没去找就是 no_audio。
+		if _, v := doJSONReq(t, x.web.h, "GET", "/api/here/audio?online="+key, nil, x.web.ck, ""); (v["error"] == "no_audio") != refused {
+			t.Fatal(n, v)
+		}
+	}
+}
+
 // 17 万首实测：go test ./internal/api -run '^$' -bench PlaySources -benchmem
 func BenchmarkPlaySources(b *testing.B) {
 	const big = 171188
@@ -635,7 +889,7 @@ func BenchmarkPlaySources(b *testing.B) {
 	s.Router = &routing.Router{Library: s.Library}
 	s.Lists = &lists.Service{St: s.Store, Lib: s.Library, Log: s.Log}
 	s.Sessions = sessions.New(s.Store, s.Library, s.Log)
-	b.Cleanup(s.Sessions.Close)
+	b.Cleanup(func() { _ = s.Sessions.Close() })
 	h := s.Handler()
 	x := &sources{Server: s, web: caller{t: b, h: h, ck: loginCookie(b, h, "", "AdminPass123!", "")}}
 	folder := library.FolderID("files", "大目录")

@@ -73,7 +73,7 @@ func sessionServer(t *testing.T) (s *Server, web, app caller) {
 	}
 	s.Router = &routing.Router{Library: s.Library, Online: online.New(s.Log, &http.Client{Transport: noNet{}})}
 	s.Sessions = sessions.New(s.Store, s.Library, s.Log)
-	t.Cleanup(s.Sessions.Close)
+	t.Cleanup(func() { _ = s.Sessions.Close() })
 	h := s.Handler()
 	web = caller{t: t, h: h, ck: loginCookie(t, h, "", "AdminPass123!", "")}
 	doJSONReq(t, h, "POST", "/api/users", obj{"username": "mama", "password": "MamaPass123!", "experience_policy": "local_only"}, web.ck, "")

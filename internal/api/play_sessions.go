@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -25,12 +27,18 @@ const (
 	// 一次传完：要么整份建好，要么什么都没有，断了重发也不会剩半份。只传编号时 17 万首约 2.5 MB。
 	sessionBody   = 16 << 20
 	sessionOpsMax = 200
+	// 在线歌标识最长多少字节；取音频的接口收同样长的，能进列表的就能去取。
+	maxOnlineKey  = 512
 	windowMax     = 500
 	windowBefore  = 50
 	windowAfter   = 200
 	findMax       = 100
 	maxPositionMS = int64(7 * 24 * time.Hour / time.Millisecond)
 )
+
+// sessionOpsSongs：一批操作要插入的整份来源合计最多这么多首，约 16 MB；17 万首的曲库能放五份。
+// 只有一份时不管多长都收。测试会改小。
+var sessionOpsSongs = 1_000_000
 
 // sessionSong 是列表里的一首歌：曲库的只有 id，在线的带 online 和自己的资料。请求和返回用同一种写法。
 type sessionSong struct {
@@ -67,7 +75,9 @@ type sessionView struct {
 	Seq        int64          `json:"seq"`
 	Saved      bool           `json:"saved"`
 	UsedAt     time.Time      `json:"used_at"`
+	Step       string         `json:"step,omitempty"`  // 只在操作的答复里：keep | play | stop
 	Window     []sessionEntry `json:"window,omitzero"` // 没有这一项表示手里的不用换
+	Check      string         `json:"check,omitempty"` // 窗口的核对码，下次操作时带回来
 	Current    *sessionEntry  `json:"current,omitempty"`
 	Gone       []int          `json:"gone,omitempty"`
 	Playing    []string       `json:"playing,omitempty"`
@@ -147,7 +157,7 @@ func (x sessionSong) song() (playlist.Song, error) {
 	switch {
 	case x.ID > 0 && x.Online == "":
 		return playlist.Song{ID: x.ID}, nil
-	case x.ID == 0 && x.Online != "" && len(x.Online) <= 512 && len(x.Source)+len(x.Origin) <= 200 &&
+	case x.ID == 0 && x.Online != "" && len(x.Online) <= maxOnlineKey && len(x.Source)+len(x.Origin) <= 200 &&
 		len(x.Title) <= 300 && len(x.Artist) <= 300 && len(x.Album) <= 300 && len(x.Cover) <= 2000 && x.DurationMS >= 0:
 		return playlist.Song{Online: &playlist.Online{Source: x.Source, Origin: x.Origin, Key: x.Online, Title: x.Title, Artist: x.Artist, Album: x.Album, Cover: x.Cover, DurationMS: x.DurationMS}}, nil
 	}
@@ -196,6 +206,28 @@ func (s *Server) showSongs(in []playlist.Entry) []sessionEntry {
 	return out
 }
 
+// windowCheck 是窗口的核对码：取的是哪一段，和那时里面哪些能放。
+func windowCheck(slot, before, after int, shown []sessionEntry) string {
+	h := fnv.New32a()
+	for _, e := range shown {
+		fmt.Fprint(h, e.Playable, " ")
+	}
+	return fmt.Sprintf("%d.%d.%d.%x", slot, before, after, h.Sum32())
+}
+
+// windowStale 说设备手里那段里有没有歌变得能放或不能放了。列表本身变了由 rev 管。
+func (s *Server) windowStale(r *http.Request, owner sessions.Owner, id, check string) (stale bool, err error) {
+	var slot, before, after int
+	if n, _ := fmt.Sscanf(check, "%d.%d.%d.", &slot, &before, &after); n < 3 {
+		return true, nil
+	}
+	var held []playlist.Entry
+	err = s.Sessions.View(r.Context(), owner, id, func(_ sessions.State, l *playlist.List) {
+		held, _ = l.Around(slot, min(before, windowMax), min(after, windowMax))
+	})
+	return windowCheck(slot, before, after, s.showSongs(held)) != check, err
+}
+
 // answerSession 返回一份会话和当前这首前后的窗口。
 func (s *Server) answerSession(w http.ResponseWriter, r *http.Request, code int, owner sessions.Owner, id string, skipped int, resumed bool) {
 	var st sessions.State
@@ -209,6 +241,7 @@ func (s *Server) answerSession(w http.ResponseWriter, r *http.Request, code int,
 	}
 	out := sessionViewOf(st)
 	out.Window, out.Skipped, out.Resumed = s.showSongs(window), skipped, resumed
+	out.Check = windowCheck(out.At, windowBefore, windowAfter, out.Window)
 	writeJSON(w, code, out)
 }
 
@@ -224,14 +257,18 @@ func (s *Server) playSessionCreate(w http.ResponseWriter, r *http.Request) {
 		songAt                    // 都不给就接着上次放，没有上次就由模式决定
 		FromStart bool            `json:"from_start"` // folder：不接上次，按顺序从头放
 		Mode      playlist.Mode   `json:"mode"`       // 列表自己定了播放方式时以列表的为准
-		Position  int64           `json:"position_ms"`
+		Position  *int64          `json:"position_ms"`
 		Follow    bool            `json:"follow"` // 单首：放完按设置接随机的一整轮
 		List      string          `json:"list"`   // 手选的歌叫什么
 	}
 	if !readJSONLimit(w, r, &req, sessionBody) {
 		return
 	}
-	if !goodKey(req.Key) || req.Position < 0 || req.Position > maxPositionMS || len(req.List) > 300 {
+	position := int64(0)
+	if req.Position != nil {
+		position = *req.Position
+	}
+	if !goodKey(req.Key) || position < 0 || position > maxPositionMS || len(req.List) > 300 {
 		writeError(w, http.StatusBadRequest, "bad_request", "请求少了 key，或播放进度无效")
 		return
 	}
@@ -239,9 +276,22 @@ func (s *Server) playSessionCreate(w http.ResponseWriter, r *http.Request) {
 		sessionError(w, playlist.ErrMode)
 		return
 	}
+	// 重发的先认出来：来源这时可能已经读不到了。
+	if id, err := s.Sessions.Created(r.Context(), owner, req.Key); err != nil {
+		sessionError(w, err)
+		return
+	} else if id != "" {
+		s.answerSession(w, r, http.StatusCreated, owner, id, 0, false)
+		return
+	}
 	x, ok := s.expandSource(w, r, req.Source, req.songAt)
 	if !ok {
 		return
+	}
+	if path, ok := strings.CutPrefix(req.Ref, "lib:"); ok && x.refs == nil && req.Track == 0 { // 文件夹里的歌，/api/here 给的 ref 就是路径
+		if t, ok := s.Library.ByListPath(path); ok {
+			req.Track = t.ID
+		}
 	}
 	songs, start, resumed := x.songs, -1, false
 	switch {
@@ -280,9 +330,9 @@ func (s *Server) playSessionCreate(w http.ResponseWriter, r *http.Request) {
 	restart := req.FromStart && x.Type == "folder"
 	if start < 0 && restart {
 		start = 0
-	} else if start < 0 && req.Position == 0 {
-		if at, position, found := s.resumeAt(r.Context(), key, rules, songs); found {
-			start, req.Position, resumed = at, position, true
+	} else if start < 0 && req.Position == nil {
+		if at, ms, found := s.resumeAt(r.Context(), key, rules, songs); found {
+			start, position, resumed = at, ms, true
 		}
 	}
 	if rules.Ordered || restart {
@@ -308,7 +358,7 @@ func (s *Server) playSessionCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	id, err := s.Sessions.Create(r.Context(), owner, req.Key, list, req.Position, from)
+	id, err := s.Sessions.Create(r.Context(), owner, req.Key, list, position, from)
 	if err != nil {
 		sessionError(w, err)
 		return
@@ -355,6 +405,8 @@ func (s *Server) playSessionList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, v)
 	}
+	// 刚用过的可能还没写盘，数据库给的先后不算数。
+	slices.SortStableFunc(out, func(a, b sessionView) int { return b.UsedAt.Compare(a.UsedAt) })
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
 }
 
@@ -441,6 +493,12 @@ func (s *Server) playSessionWindow(w http.ResponseWriter, r *http.Request) {
 	}
 	out := sessionViewOf(st)
 	out.Window, out.Gone = s.showSongs(window), gone
+	if !q.Has("from") {
+		if around < 0 || gone != nil {
+			around = out.At
+		}
+		out.Check = windowCheck(around, before, after, out.Window)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -454,6 +512,10 @@ func (s *Server) playSessionFind(w http.ResponseWriter, r *http.Request) {
 	terms := library.Terms(q)
 	if len(terms) == 0 || len(q) > 300 {
 		writeError(w, http.StatusBadRequest, "bad_query", "输入歌名或歌手再找")
+		return
+	}
+	if err := s.mendSession(r, owner, r.PathValue("id")); err != nil {
+		sessionError(w, err)
 		return
 	}
 	var all []playlist.Entry
@@ -492,6 +554,10 @@ func (s *Server) playSessionOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := s.mendSession(r, owner, r.PathValue("id")); err != nil {
+		sessionError(w, err)
+		return
+	}
 	var body []byte
 	if err := s.Sessions.View(r.Context(), owner, r.PathValue("id"), func(_ sessions.State, l *playlist.List) { body = l.Encode() }); err != nil {
 		sessionError(w, err)
@@ -520,17 +586,14 @@ type sessionOp struct {
 
 var errOp = errors.New("有一个操作说不清")
 
-// errAnswered：来源展不开，原因已经答复了。
-var errAnswered = errors.New("已经答复")
-
-// readOp 核对一个操作。skipped 是曲库里已经没有、所以没带上的歌。
-func (s *Server) readOp(w http.ResponseWriter, r *http.Request, x sessionOp) (op sessions.Op, skipped int, err error) {
+// readOp 核对一个操作，还不展开要插的来源。
+func readOp(x sessionOp) (op sessions.Op, err error) {
 	op = sessions.Op{Do: x.Op, Key: x.Key, PositionMS: x.PositionMS, Seq: x.Seq, Paused: x.Paused, Last: x.Where == "end", Mode: x.Mode}
 	bad := x.Op != sessions.At && !goodKey(x.Key)
 	switch x.Op {
 	case sessions.At, sessions.Remove, sessions.Move, sessions.Swap:
 		if x.Slot == nil {
-			return op, 0, errOp
+			return op, errOp
 		}
 		op.Slot = *x.Slot
 	}
@@ -545,33 +608,79 @@ func (s *Server) readOp(w http.ResponseWriter, r *http.Request, x sessionOp) (op
 		}
 	case sessions.Mode:
 		if !x.Mode.Valid() {
-			return op, 0, playlist.ErrMode
+			return op, playlist.ErrMode
 		}
 	case sessions.Insert:
-		if bad = bad || x.Where != "next" && x.Where != "end"; !bad {
-			from, ok := s.expandSource(w, r, x.Source, songAt{})
-			if !ok {
-				return op, 0, errAnswered
-			}
-			op.Songs = from.songs
-		}
+		bad = bad || x.Where != "next" && x.Where != "end"
 	case sessions.Swap:
 		if bad = bad || x.Song == nil; !bad {
 			var song playlist.Song
-			if song, err = x.Song.song(); err == nil {
-				op.Songs = s.pickSongs([]playlist.Song{song})
-			}
+			song, err = x.Song.song()
+			op.Songs = []playlist.Song{song}
 		}
 	case sessions.Remove, sessions.Clear:
 	default:
 		bad = true
 	}
 	if bad {
-		return op, 0, errOp
+		return op, errOp
 	}
-	asked := len(op.Songs)
-	op.Songs = slices.DeleteFunc(op.Songs, noSong)
-	return op, asked - len(op.Songs), err
+	return op, err
+}
+
+// readOps 核对一批操作，备好要插、要换的歌；做过的不再展开来源。有一个不对就答复原因，一个都不做。
+// skipped 是曲库里已经没有、所以没带上的歌。
+func (s *Server) readOps(w http.ResponseWriter, r *http.Request, owner sessions.Owner, id string, in []sessionOp) (ops []sessions.Op, skipped int, ok bool) {
+	var keys []string
+	for _, x := range in {
+		op, err := readOp(x)
+		if errors.Is(err, errOp) {
+			writeError(w, http.StatusBadRequest, "bad_ops", err.Error())
+			return nil, 0, false
+		} else if err != nil {
+			sessionError(w, err)
+			return nil, 0, false
+		}
+		ops, keys = append(ops, op), append(keys, op.Key)
+	}
+	done, err := s.Sessions.Done(r.Context(), owner, id, keys)
+	if err != nil {
+		sessionError(w, err)
+		return nil, 0, false
+	}
+	whole, total := map[string][]playlist.Song{}, 0 // 这一批里展开过的整份来源，一样的只展开一次
+	for i := range ops {
+		op := &ops[i]
+		if op.Do == sessions.At || done[op.Key] {
+			op.Songs = nil
+			continue
+		}
+		switch op.Do {
+		case sessions.Swap:
+			op.Songs = s.pickSongs(op.Songs)
+		case sessions.Insert:
+			raw := string(in[i].Source)
+			if op.Songs = whole[raw]; op.Songs != nil {
+				continue
+			}
+			x, ok := s.expandSource(w, r, in[i].Source, songAt{})
+			if !ok {
+				return nil, 0, false
+			}
+			if op.Songs = x.songs; x.raw != nil { // 手选的歌已经受请求体大小限制
+				if whole[raw] = x.songs; total > 0 && total+len(x.songs) > sessionOpsSongs {
+					writeError(w, http.StatusBadRequest, "too_many_songs", "一次要插入的歌太多，分几次来")
+					return nil, 0, false
+				}
+				total += len(x.songs)
+				continue
+			}
+		}
+		asked := len(op.Songs)
+		op.Songs = slices.DeleteFunc(op.Songs, noSong)
+		skipped += asked - len(op.Songs)
+	}
+	return ops, skipped, true
 }
 
 func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
@@ -580,8 +689,9 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Rev uint64      `json:"rev"`
-		Ops []sessionOp `json:"ops"`
+		Rev   uint64      `json:"rev"`
+		Check string      `json:"check"` // 手里那个窗口的核对码
+		Ops   []sessionOp `json:"ops"`
 	}
 	if !readJSONLimit(w, r, &req, sessionBody) {
 		return
@@ -590,40 +700,29 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_ops", "一次要有 1 到 200 个操作")
 		return
 	}
-	// 先全部核对再动手：有一个说不清就一个都不做。
-	ops, skipped := make([]sessions.Op, 0, len(req.Ops)), 0
-	for _, x := range req.Ops {
-		op, missing, err := s.readOp(w, r, x)
-		if errors.Is(err, errAnswered) {
-			return
-		}
-		if errors.Is(err, errOp) {
-			writeError(w, http.StatusBadRequest, "bad_ops", err.Error())
-			return
-		}
-		if err != nil {
-			sessionError(w, err)
-			return
-		}
-		skipped += missing
-		if missing > 0 && len(op.Songs) == 0 {
-			continue // 要插的、要换的都不在曲库了
-		}
-		ops = append(ops, op)
+	id := r.PathValue("id")
+	ops, skipped, ok := s.readOps(w, r, owner, id, req.Ops)
+	if !ok {
+		return
 	}
-	if err := s.mendSession(r, owner, r.PathValue("id")); err != nil {
+	if err := s.mendSession(r, owner, id); err != nil {
 		sessionError(w, err)
 		return
 	}
-	res, err := s.Sessions.Apply(r.Context(), owner, r.PathValue("id"), req.Rev, ops, windowBefore, windowAfter)
+	res, err := s.Sessions.Apply(r.Context(), owner, id, req.Rev, ops, windowBefore, windowAfter)
+	if err == nil && !res.Changed && req.Check != "" {
+		res.Changed, err = s.windowStale(r, owner, id, req.Check)
+	}
 	if err != nil {
 		sessionError(w, err)
 		return
 	}
 	out := sessionViewOf(res.State)
 	out.Gone, out.Playing, out.Skipped = res.Gone, res.Playing, skipped
+	out.Step = [...]string{playlist.Keep: "keep", playlist.Play: "play", playlist.Restart: "restart", playlist.Stop: "stop"}[res.State.Step]
 	if res.Changed {
 		out.Window = s.showSongs(res.Window)
+		out.Check = windowCheck(out.At, windowBefore, windowAfter, out.Window)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

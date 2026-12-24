@@ -137,8 +137,26 @@ func (h *home) rows() (n int) {
 
 // restart 模拟服务重启：写完、关掉、用同一个数据库重新开。
 func (h *home) restart() {
-	h.Close()
+	h.t.Helper()
+	if err := h.Close(); err != nil {
+		h.t.Fatal(err)
+	}
 	h.Service = New(h.st, h.lib, quiet)
+}
+
+// raw 绕过服务直接改数据库，用来造坏数据和写入失败。
+func (h *home) raw(queries ...string) {
+	h.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dir, "t.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range queries {
+		if _, err := db.Exec(q); err != nil {
+			h.t.Fatal(q, err)
+		}
+	}
 }
 
 func insert(key string, last bool, ids ...int64) Op {
@@ -401,26 +419,18 @@ func TestDamagedRowsOnlyLoseThemselves(t *testing.T) {
 		ids = append(ids, h.create(me, fmt.Sprint(i), 3, playlist.Loop))
 	}
 	h.Close()
-	raw, err := sql.Open("sqlite", "file:"+filepath.Join(h.dir, "t.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	for _, q := range []string{
-		`UPDATE play_session_lists SET list = x'00112233' WHERE id = '` + ids[0] + `'`,
-		`UPDATE play_session_lists SET done = '{坏的' WHERE id = '` + ids[1] + `'`,
-		`UPDATE play_sessions SET slot = 99, round = 7, position_ms = 5 WHERE id = '` + ids[2] + `'`,
-	} {
-		if _, err := raw.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
+	h.raw(
+		`UPDATE play_session_lists SET list = x'00112233' WHERE id = '`+ids[0]+`'`,
+		`UPDATE play_session_lists SET done = '{坏的' WHERE id = '`+ids[1]+`'`,
+		`UPDATE play_sessions SET slot = 99, round = 7, position_ms = 5 WHERE id = '`+ids[2]+`'`,
+	)
 	h.Service = New(h.st, h.lib, quiet)
 	if _, err := h.look(me, ids[0]); !errors.Is(err, ErrNotFound) || h.rows() != 2 {
 		t.Fatal("坏的那份该当作没有并删掉", err, h.rows())
 	}
 	for _, id := range ids[1:] {
-		if got := h.see(me, id); got.Total != 3 || got.Current.Slot != 0 {
+		// 对不上的条目号退回清单记的那首时，不能套用别的歌的秒数。
+		if got := h.see(me, id); got.Total != 3 || got.Current.Slot != 0 || got.PositionMS != 0 {
 			t.Fatal(got)
 		}
 		h.do(me, id, 0, insert("x", true, 9))
@@ -507,7 +517,7 @@ func (h *home) scan(drop []int64, add ...string) {
 	}
 }
 
-// 曲库变了：当前这首按路径找回，过半失效才重新展开；换不得的时候不换。
+// 曲库变了：换了编号的都按路径找回；还是少了一半以上，没动过手的才按来源重新展开。
 func TestMend(t *testing.T) {
 	h := newHome(t)
 	h.lib = library.New(t.TempDir(), h.st, quiet)
@@ -539,12 +549,13 @@ func TestMend(t *testing.T) {
 		return h.see(me, id).Order
 	}
 	mend()
-	h.restart() // 路径和来源都要能从库里读回来
-	h.scan([]int64{2}, "2")
-	if got := mend(); !slices.Equal(got, []int64{1, 7, 3, 4, 5, 6}) || asked != 0 {
-		t.Fatal(got, asked)
+	h.do(me, id, 0, Op{Do: Mode, Key: "m", Mode: playlist.Loop}) // 换播放模式不算动过手
+	h.restart()
+	h.scan([]int64{2, 5}, "2", "5")
+	if got := h.see(me, id).Order; !slices.Equal(got, []int64{1, 7, 3, 4, 8, 6}) {
+		t.Fatal("看一眼就该找回来", got)
 	}
-	h.scan([]int64{1, 3, 4, 5})
+	h.scan([]int64{1, 3, 4, 8})
 	give = []int64{7} // 展开出来的还不如剩的多
 	if got := mend(); len(got) != 6 || asked != 1 {
 		t.Fatal(got, asked)
@@ -552,34 +563,219 @@ func TestMend(t *testing.T) {
 	if mend(); asked != 1 {
 		t.Fatal("同一版曲库又问了一次")
 	}
-	h.scan(nil, "1", "3", "4")
-	give = []int64{8, 7, 9, 10, 6}
-	if got := mend(); !slices.Equal(got, give) || asked != 2 {
-		t.Fatal(got, asked)
+	h.restart()
+	h.scan(nil, "1", "3", "同一处换了别的歌")
+	if got := mend(); !slices.Equal(got, []int64{9, 7, 10, 4, 8, 6}) || asked != 1 {
+		t.Fatal("隔一版再回来的也要找回", got, asked)
 	}
-	if v := h.see(me, id); v.Current.Song.ID != 7 {
-		t.Fatalf("%+v", v.Current)
+	h.scan([]int64{9, 10, 6})
+	give = []int64{11, 7}
+	if got := mend(); !slices.Equal(got, give) || asked != 2 || h.see(me, id).Current.Song.ID != 7 {
+		t.Fatal(got, asked)
 	}
 	h.restart()
 	if got := h.see(me, id); !slices.Equal(got.Order, give) || !reflect.DeepEqual(got.Origin, from) {
 		t.Fatalf("%+v", got)
 	}
 	// 等来源的时候列表被改过：不换。
-	h.scan([]int64{8, 9, 10})
+	h.scan([]int64{7, 11})
 	if err := h.Mend(t.Context(), me, id, func(Origin) ([]playlist.Song, []playlist.Song) {
 		h.do(me, id, 0, insert("x", true, 99))
 		return songs(20), nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.see(me, id).Order; len(got) != 6 {
+	if got := h.see(me, id).Order; len(got) != 3 {
 		t.Fatal(got)
 	}
-	// 清空以后不再按来源展开。
-	h.do(me, id, 0, Op{Do: Clear, Key: "c"})
-	if o := h.see(me, id).Origin; o.Source != nil || o.List != from.List || o.PlaylistID != from.PlaylistID {
-		t.Fatalf("%+v", o)
+}
+
+// 用户动过手的列表：换了编号的照样找回，找不到的留在原位，删掉的和挪过的都不变，也不再问来源。
+func TestEditedListIsNeverRebuilt(t *testing.T) {
+	h := newHome(t)
+	h.lib = library.New(t.TempDir(), h.st, quiet)
+	h.scan(nil, "1", "2", "3", "4", "5", "6")
+	h.restart()
+	me := h.login(1, "a")
+	for i, c := range []struct {
+		op   Op
+		want []int64
+	}{
+		{Op{Do: Remove, Slot: 2}, []int64{1, 2, 4, 5, 6}},
+		{Op{Do: Move, Slot: 5, After: 0}, []int64{1, 6, 2, 3, 4, 5}},
+		{insert("", false, 6), []int64{1, 6, 2, 3, 4, 5}},
+		{Op{Do: Swap, Slot: 1, Songs: songs(1)}, []int64{1, 1, 3, 4, 5, 6}},
+		{Op{Do: Clear}, []int64{1}},
+	} {
+		id, err := h.Create(t.Context(), me, fmt.Sprint(i), list(t, songs(6), 0, playlist.Order), 0, Origin{Source: []byte(`{}`), Follow: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.op.Key = "x"
+		h.do(me, id, 0, c.op)
+		h.restart()
+		old := h.see(me, id)
+		if o := old.Origin; !slices.Equal(old.Order, c.want) || o.Source != nil || o.Follow {
+			t.Fatal(c.op.Do, old.Order, o)
+		}
 	}
+	id := h.create(me, "删和挪", 6, playlist.Order)
+	h.do(me, id, 0, Op{Do: Remove, Key: "r", Slot: 1}, Op{Do: Move, Key: "m", Slot: 5, After: 0})
+	h.scan([]int64{1, 2, 3, 4, 5, 6}, "2", "3", "5", "6")
+	if err := h.Mend(t.Context(), me, id, func(Origin) (a, b []playlist.Song) { t.Fatal("又去问来源了"); return }); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.see(me, id).Order; !slices.Equal(got, []int64{1, 10, 8, 4, 9}) {
+		t.Fatal(got)
+	}
+}
+
+// 刚放回的、正在用的，使用时间还没写盘，也不能当成最久没用的清掉。
+func TestCleanupUsesLatestUse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		me := h.login(1, "a")
+		var ids []string
+		for i := range 3 {
+			ids = append(ids, h.create(me, fmt.Sprint(i), 3, playlist.Loop))
+			time.Sleep(time.Second)
+		}
+		if err := h.Restore(t.Context(), me, ids[0]); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+		h.do(me, ids[1], 0, Op{Do: At, Slot: 1, Seq: 1})
+		h.create(me, "新的", 1, playlist.Loop)
+		h.see(me, ids[0])
+		h.see(me, ids[1])
+		if _, err := h.look(me, ids[2]); !errors.Is(err, ErrNotFound) {
+			t.Fatal("该挤掉的是没再用过的那张", err)
+		}
+		// 每天清理的前一刻还在用。
+		ctx, stop := context.WithCancel(t.Context())
+		go h.Run(ctx)
+		time.Sleep(30*24*time.Hour - 100*time.Millisecond)
+		h.do(me, ids[1], 0, Op{Do: At, Slot: 2, Seq: 2})
+		time.Sleep(200 * time.Millisecond)
+		h.see(me, ids[1])
+		stop()
+		h.Close()
+		synctest.Wait()
+	})
+}
+
+// 做过的操作、建过的列表，隔很久、重启后、被挤掉后再重发，都不再做一遍。
+func TestLateRepeatsDoNothing(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	id := h.create(me, "k", 2, playlist.Loop)
+	h.do(me, id, 0, Op{Do: Clear, Key: "清空"})
+	for i := range 700 {
+		h.do(me, id, 0, insert(fmt.Sprint(i), true, int64(i+2)))
+	}
+	h.restart()
+	if r := h.do(me, id, 701, Op{Do: Clear, Key: "清空"}, insert("0", true, 9999)); r.Changed || r.State.Total != 701 {
+		t.Fatal("晚到的重发又做了一遍", r.State)
+	}
+	if done, err := h.Done(t.Context(), me, id, []string{"清空", "没做过"}); err != nil || !done["清空"] || done["没做过"] {
+		t.Fatal(done, err)
+	}
+
+	again := func(key string, want string) {
+		t.Helper()
+		got, err := h.Created(t.Context(), me, key)
+		made, err2 := h.Create(t.Context(), me, key, list(t, songs(1), 0, playlist.Loop), 0, Origin{})
+		if want == "" && (!errors.Is(err, ErrNotFound) || !errors.Is(err2, ErrNotFound)) || got != want || made != want {
+			t.Fatal(key, got, made, err, err2)
+		}
+	}
+	for i := range 2 {
+		time.Sleep(2 * time.Millisecond)
+		h.create(me, fmt.Sprint(i), 1, playlist.Loop)
+	}
+	again("k", id)
+	time.Sleep(2 * time.Millisecond)
+	last := h.create(me, "2", 1, playlist.Loop)
+	h.restart()
+	again("k", "") // 挤掉了
+	if err := h.Delete(t.Context(), me, last); err != nil {
+		t.Fatal(err)
+	}
+	again("2", "") // 自己删的
+	if id, err := h.Created(t.Context(), h.login(1, "b"), "k"); id != "" || err != nil {
+		t.Fatal("别的设备用同样的 key 不相干", id, err)
+	}
+}
+
+// 删掉正在放的那首：该停还是换歌，答复丢了重发、重启之后都还是同一个结果，直到设备报过位置。
+func TestRemovingCurrentSaysWhatToPlay(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	id := h.create(me, "k", 4, playlist.Order)
+	remove := func(slot int) Op { return Op{Do: Remove, Key: fmt.Sprint(slot), Slot: slot} }
+	step := func(want playlist.Step, at int, ops ...Op) {
+		t.Helper()
+		for range 2 {
+			if st := h.do(me, id, 0, ops...).State; st.Step != want || st.Current.Slot != at {
+				t.Fatal(st.Step, st.Current)
+			}
+			h.restart()
+		}
+	}
+	step(playlist.Keep, 0, remove(1))
+	step(playlist.Play, 2, remove(0))
+	step(playlist.Play, 2, Op{Do: At, Slot: 0, Seq: 1}) // 旧的还在报，不算换过去了
+	step(playlist.Keep, 3, Op{Do: At, Slot: 3, Seq: 2})
+	step(playlist.Stop, 2, remove(3))
+	step(playlist.Stop, 2, insert("i", true, 8))
+	step(playlist.Stop, 4, remove(2)) // 已经停了，再删也不自己响
+	step(playlist.Keep, 4, Op{Do: At, Slot: 4, Seq: 3})
+}
+
+// 不在的条目也算收过序号，重启后更早的位置不能再顶上来。
+func TestRejectedPositionKeepsItsSeq(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	id := h.create(me, "k", 4, playlist.Loop)
+	h.do(me, id, 0, Op{Do: At, Seq: 7, Slot: 1}, Op{Do: Remove, Key: "r", Slot: 3})
+	h.restart()
+	if r := h.do(me, id, 1, Op{Do: At, Seq: 9, Slot: 3}); !slices.Equal(r.Gone, []int{3}) {
+		t.Fatal(r.Gone)
+	}
+	h.restart()
+	if st := h.do(me, id, 1, Op{Do: At, Seq: 8, Slot: 0}).State; st.Current.Slot != 1 || st.Seq != 9 {
+		t.Fatal(st)
+	}
+}
+
+// 停服时写不进去：先重试，还不行就报错，不能悄悄丢。
+func TestCloseReportsWhatIsNotSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		me := h.login(1, "a")
+		id := h.create(me, "k", 2, playlist.Order)
+		broken := `CREATE TRIGGER broken BEFORE UPDATE ON play_sessions BEGIN SELECT RAISE(ABORT, '写不进去'); END`
+		h.raw(broken)
+		h.do(me, id, 0, insert("a", true, 3))
+		go func() {
+			time.Sleep(2 * time.Second)
+			h.raw(`DROP TRIGGER broken`)
+		}()
+		h.restart() // 两秒后好了，重试要接得上
+		if got := h.see(me, id); got.Total != 3 {
+			t.Fatal(got.State)
+		}
+		h.raw(broken)
+		h.do(me, id, 1, insert("b", true, 4))
+		if err := h.Close(); err == nil || h.see(me, id).Saved {
+			t.Fatal("没写成却没说", err)
+		}
+		h.raw(`DROP TRIGGER broken`)
+		h.restart()
+		if got := h.see(me, id); got.Total != 4 {
+			t.Fatal(got.State)
+		}
+	})
 }
 
 // 内存里的份数有上限，放掉的读回来还是原样。
@@ -601,6 +797,37 @@ func TestMemoryIsBounded(t *testing.T) {
 	if n := h.InMemory(); n > 24 {
 		t.Fatal(n)
 	}
+}
+
+// 改过还没写盘的也算数：新建时当场写完再放，其他时候写完就放。
+func TestUnsavedSessionsAreBoundedToo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		ids := map[string]Owner{}
+		for i := range 40 {
+			o := h.login(1, fmt.Sprint("t", i))
+			id := h.create(o, "k", 2, playlist.Order)
+			h.do(o, id, 0, insert("i", true, 3))
+			time.Sleep(time.Millisecond)
+			if ids[id] = o; h.InMemory() > 24 {
+				t.Fatal(i, h.InMemory())
+			}
+		}
+		for id, o := range ids {
+			h.do(o, id, 1, insert("j", true, 4))
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if n := h.InMemory(); n > 24 {
+			t.Fatal("写完了还没放", n)
+		}
+		for id, o := range ids {
+			if got := h.see(o, id); got.Total != 4 {
+				t.Fatal("放掉的丢了改动", got.State)
+			}
+		}
+		h.Close()
+	})
 }
 
 // 17 万首实测：go test ./internal/sessions -run '^$' -bench . -benchmem

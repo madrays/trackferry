@@ -21,6 +21,7 @@ const (
 )
 
 // Op 是一个操作。除了 At 都要带 Key，同一个 Key 只做一次；At 带递增的 Seq，晚到的旧位置丢掉。
+// 要插、要换的歌都已经不在曲库时 Songs 是空的，什么都不改，但也算做过。
 type Op struct {
 	Do, Key     string
 	Slot, Round int // Round 只给 At
@@ -36,10 +37,21 @@ type Op struct {
 // Result 是一批操作之后的样子。
 type Result struct {
 	State   State
-	Changed bool // 设备手里的列表已经不对了，要用下面的新窗口
+	Changed bool // 设备手里的列表已经不对了，要换成下面的窗口
 	Window  []playlist.Entry
 	Gone    []int    // 这些条目已经不在，或已经不是这一轮
 	Playing []string // 这些插入只含正在放的那首，没有动
+}
+
+// Done 是这些 key 里已经做过的，不用再为它们展开来源。
+func (s *Service) Done(ctx context.Context, owner Owner, id string, keys []string) (done map[string]bool, err error) {
+	done = map[string]bool{}
+	err = s.with(ctx, owner, id, func(e *session) {
+		for _, key := range keys {
+			done[key] = slices.Contains(e.done, keyMark(key))
+		}
+	})
+	return done, err
 }
 
 // Apply 按顺序做一批操作。每个操作都指向固定条目，所以 rev 对不上也照做：按收到的先后执行，
@@ -52,7 +64,8 @@ func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64,
 				e.moveTo(s, op, &out)
 				continue
 			}
-			if slices.Contains(e.done, op.Key) {
+			mark, rev := keyMark(op.Key), e.list.Rev()
+			if slices.Contains(e.done, mark) {
 				continue
 			}
 			switch err := e.edit(op); {
@@ -67,7 +80,10 @@ func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64,
 			case err != nil:
 				s.log.Warn("播放列表　有一个操作没做成", "操作", op.Do, "原因", err)
 			}
-			e.done = append(e.done, op.Key)
+			if op.Do != Mode && e.list.Rev() != rev { // 用户动过手，以后不再按来源展开，免得把他的改动冲掉
+				e.origin.Source, e.origin.Follow = nil, false
+			}
+			e.done = append(e.done, mark)
 			if over := len(e.done) - keepDone; over > 0 {
 				e.done = slices.Delete(e.done, 0, over)
 			}
@@ -81,9 +97,7 @@ func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64,
 			s.later(e, listDelay)
 		}
 		out.Changed = was.Rev != rev || out.State.Rev != was.Rev || len(out.Gone) > 0
-		if out.Changed {
-			out.Window, _ = e.list.Around(out.State.Current.Slot, before, after)
-		}
+		out.Window, _ = e.list.Around(out.State.Current.Slot, before, after)
 	})
 	return out, err
 }
@@ -92,14 +106,14 @@ func (e *session) moveTo(s *Service, op Op, out *Result) {
 	if op.Seq <= e.seq {
 		return
 	}
-	e.seq = op.Seq
+	e.seq, e.posNew = op.Seq, true // 收到过的序号都要存下，重启后才认得出晚到的
 	was, _ := e.list.Current()
 	if e.list.Select(op.Slot, op.Round) != nil {
 		out.Gone = append(out.Gone, op.Slot)
+		s.later(e, turnDelay)
 		return
 	}
-	e.position = op.PositionMS
-	e.posNew = true
+	e.position, e.step = op.PositionMS, playlist.Keep
 	if op.Paused || was.Slot != op.Slot || was.Round != op.Round {
 		s.later(e, turnDelay)
 	} else {
@@ -118,17 +132,22 @@ func (e *session) edit(op Op) error {
 		step, err := e.list.Remove(op.Slot)
 		if step != playlist.Keep { // 删的是正在放的那首
 			e.position = 0
+			if e.step != playlist.Stop { // 已经停下的，再删也不自己响起来
+				e.step = step
+			}
 		}
 		return err
 	case Move:
 		return e.list.Move(op.Slot, op.After)
 	case Swap:
+		if len(op.Songs) == 0 {
+			return nil
+		}
 		return e.list.Swap(op.Slot, op.Songs[0])
 	case Mode:
 		return e.list.SetMode(op.Mode)
 	case Clear:
 		e.list.ClearUpcoming()
-		e.origin.Source, e.origin.Follow = nil, false
 	}
 	return nil
 }

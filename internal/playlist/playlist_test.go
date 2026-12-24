@@ -267,7 +267,8 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 					err = l.Swap(e.Slot, put(x)[0])
 				}
 			case 13:
-				if r.IntN(5) == 0 {
+				queued := slices.ContainsFunc(l.Page(0, l.Len()), func(e Entry) bool { return e.Kind == Queued })
+				if !queued { // 手动排过的不能重新展开
 					var in [Auto + 1][]Song
 					for _, k := range []Kind{Listed, Auto} {
 						if r.IntN(3) > 0 {
@@ -316,27 +317,31 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 	}
 }
 
-// 按重新展开的来源换列表：当前这首和手动排的不动，还在的歌条目号不变。
+// 按重新展开的来源换列表：当前这首不动，还在的歌条目号不变。
 func TestRenew(t *testing.T) {
 	make := func(mode Mode) *List {
 		l, err := New(songs("a b c d"), 1, mode, 7)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(l.Follow(songs("x y")...), l.PlayNext(songs("q")...), l.Append(songs("z")...)); err != nil {
+		if err := l.Follow(songs("x y")...); err != nil {
 			t.Fatal(err)
 		}
 		return l
 	}
-	for _, c := range []struct{ listed, auto, want string }{
-		{"a b c d", "x y", "a b q c d z x y"},
-		{"e a b f d", "y w", "e a b q f d z y w"},
-		{"c d e", "", "c b q d e z x y"}, // 来源里没有当前这首：停在原来第几首的位置
-		{"", "w b c", "a b q c d z w"},
-		{"b x", "", "b q x z y"},
-		{"q b z", "", "b q z x y"},
+	for _, c := range []struct{ at, listed, auto, want string }{
+		{"b", "a b c d", "x y", "a b c d x y"},
+		{"b", "e a b f d", "y w", "e a b f d y w"},
+		{"b", "c d e", "", "c b d e x y"}, // 来源里没有当前这首：停在原来第几首的位置
+		{"b", "", "w b c", "a b c d w"},
+		{"b", "b x", "", "b x y"},
+		{"y", "a e", "", "a e y x"}, // 正在放自动接的：点播放时就在的都算放过了
+		{"y", "", "w x y z", "a b c d y w x z"},
 	} {
 		l := make(Order)
+		if err := l.Select(slot(l, c.at), 0); err != nil {
+			t.Fatal(err)
+		}
 		was := map[string]int{}
 		for _, n := range order(l) {
 			was[n] = slot(l, n)
@@ -345,8 +350,9 @@ func TestRenew(t *testing.T) {
 		if err := l.Renew(songs(c.listed), songs(c.auto)); err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Join(order(l), " "); got != c.want || l.Rev() == rev {
-			t.Fatalf("%q %q：要 %s，得到 %s", c.listed, c.auto, c.want, got)
+		now, _ := l.Current()
+		if got := strings.Join(order(l), " "); got != c.want || l.Rev() == rev || name(now) != c.at {
+			t.Fatalf("%q %q：要 %s，得到 %s，当前 %s", c.listed, c.auto, c.want, got, name(now))
 		}
 		for _, n := range order(l) {
 			if old, ok := was[n]; ok && slot(l, n) != old {
@@ -358,14 +364,75 @@ func TestRenew(t *testing.T) {
 	if err := l.Renew(songs("e a b f d"), songs("y w")); err != nil {
 		t.Fatal(err)
 	}
-	if got := order(l); got[0] != "b" || got[1] != "q" || len(got) != 9 {
+	if got := order(l); got[0] != "b" || len(got) != 7 {
 		t.Fatal(got)
 	}
-	if err := l.SetMode(Order); err != nil || strings.Join(order(l), " ") != "e a b q f d z y w" {
+	if err := l.SetMode(Order); err != nil || strings.Join(order(l), " ") != "e a b f d y w" {
 		t.Fatal(order(l), err)
 	}
-	if gone, total := l.Missing(func(id int64) bool { return id != 'e' && id != 'q' }); gone != 2 || total != 9 {
-		t.Fatal(gone, total)
+}
+
+// 曲库里换了编号：只换编号，条目、顺序和当前这首都不动。
+func TestRelink(t *testing.T) {
+	l, _ := New(songs("a b @m c d"), 1, Loop, 7)
+	if gone := l.Missing(func(id int64) bool { return id == 'a' || id == 'd' }); !slices.Equal(gone, []int64{'b', 'c'}) {
+		t.Fatal(gone)
+	}
+	at, _ := l.Current()
+	l.Relink(map[int64]int64{'b': 'x', 'z': 'y', 0: 5, 'd': math.MaxInt32 + 1})
+	now, _ := l.Current()
+	if strings.Join(order(l), " ") != "a x @m c d" || now.Slot != at.Slot || name(now) != "x" || l.Rev() != 1 {
+		t.Fatal(order(l), now)
+	}
+}
+
+// 换过版本后同一首有两条：放完一条，下一轮不从另一条开始。
+func TestNewRoundStartsWithAnotherSong(t *testing.T) {
+	for seed := range uint64(60) {
+		l, err := New(songs("a b c d"), -1, Order, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.Dealt()
+		if err := errors.Join(l.Swap(3, song("a")), l.Swap(1, song("a"))); err != nil { // a a c a
+			t.Fatal(err)
+		}
+		if w := l.Page(3, 2); name(w[0]) != "a" || name(w[1]) != "c" {
+			t.Fatal(seed, name(w[0]), name(w[1]))
+		}
+	}
+	l, _ := New(songs("a b"), 0, Shuffle, 7) // 只剩同一首也不能卡住
+	if err := l.Swap(1, song("a")); err != nil || len(l.Page(0, 4)) != 4 {
+		t.Fatal(err)
+	}
+}
+
+// 在线歌加了又删：资料不越积越多，再加时用新的。
+func TestRemovedOnlineSongsLeaveNothing(t *testing.T) {
+	online := func(key, title string) Song { return Song{Online: &Online{Key: key, Title: title}} }
+	l, _ := New(songs("a @keep"), 0, Order, 7)
+	for i := range 300 {
+		if err := l.PlayNext(online(fmt.Sprint("k", i), "删掉的歌名")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Remove(i + 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b := l.Encode(); strings.Contains(string(b), "删掉的歌名") || len(b) > 2000 {
+		t.Fatal("还留着删掉的", len(b))
+	}
+	if err := l.Append(online("k1", "新歌名")); err != nil {
+		t.Fatal(err)
+	}
+	if w := reload(t, l).Page(1, 2); name(w[0]) != "@keep" || w[1].Song.Online.Title != "新歌名" {
+		t.Fatal(w)
+	}
+	if err := l.Swap(slot(l, "k1"), song("b")); err != nil {
+		t.Fatal(err)
+	}
+	if l.ClearUpcoming(); strings.Contains(string(l.Encode()), "@keep") {
+		t.Fatal("清空后还留着")
 	}
 }
 

@@ -1056,7 +1056,11 @@ func serve() error {
 	}
 	go obs.Run(ctx)
 	options.Sessions = sessions.New(st, lib, log)
-	defer options.Sessions.Close() // 接口都停了、数据库还开着的时候写完
+	defer func() { // 接口都停了、数据库还开着的时候写完
+		if err := options.Sessions.Close(); err != nil {
+			log.Error("停止　播放列表没存好", "原因", err)
+		}
+	}()
 	go options.Sessions.Run(ctx)
 	srv := api.New(options)
 	srv.SyncStreamBases(ctx)
