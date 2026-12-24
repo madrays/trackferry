@@ -25,7 +25,7 @@ import (
 	"trackferry/internal/tv"
 )
 
-func setupAdminUser(t *testing.T, s *Server, password string) {
+func setupAdminUser(t testing.TB, s *Server, password string) {
 	t.Helper()
 	hash, salt, err := auth.Hash(password)
 	if err != nil {
@@ -38,7 +38,7 @@ func setupAdminUser(t *testing.T, s *Server, password string) {
 	}
 }
 
-func doJSONReq(t *testing.T, h http.Handler, method, path string, body any, ck *http.Cookie, bearer string) (*httptest.ResponseRecorder, map[string]any) {
+func doJSONReq(t testing.TB, h http.Handler, method, path string, body any, ck *http.Cookie, bearer string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -65,7 +65,7 @@ func doJSONReq(t *testing.T, h http.Handler, method, path string, body any, ck *
 	return w, out
 }
 
-func loginCookie(t *testing.T, h http.Handler, username, password, ua string) *http.Cookie {
+func loginCookie(t testing.TB, h http.Handler, username, password, ua string) *http.Cookie {
 	t.Helper()
 	payload := map[string]any{"password": password}
 	if username != "" {

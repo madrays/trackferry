@@ -1,6 +1,7 @@
 package library
 
 import (
+	"iter"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -542,12 +543,17 @@ func (x *index) pick(ids []int) (Match, int) {
 	return Match{TrackRow: x.rows[good[rand.IntN(len(good))]]}, len(ids)
 }
 
+// lasting is a song of 1–12 minutes that every speaker decodes easily.
+func lasting(t store.TrackRow) bool {
+	return (t.DurationMS == 0 || t.DurationMS > 60_000 && t.DurationMS < 720_000) && formatRank(t) < 4
+}
+
 // ordinary keeps ordinary songs, or all if there are none.
 func (x *index) ordinary(ids []int) []int {
 	var good []int
 	for _, i := range ids {
 		t := x.rows[i]
-		if (t.DurationMS == 0 || t.DurationMS > 60_000 && t.DurationMS < 720_000) && names.VersionPenalty(t.Title, "") == 0 && formatRank(t) < 4 {
+		if lasting(t) && names.VersionPenalty(t.Title, "") == 0 {
 			good = append(good, i)
 		}
 	}
@@ -570,7 +576,36 @@ func Terms(q string) (terms []string) {
 // Fits reports whether a song's title, singer and album have every one of terms, as Find looks.
 func (v SyncSnapshot) Fits(id int64, terms []string) bool {
 	i, ok := v.x.byID[id]
-	return ok && !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(v.x.hay[i], term) })
+	return ok && v.x.fits(i, terms)
+}
+
+func (x *index) fits(i int, terms []string) bool {
+	return !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(x.hay[i], term) })
+}
+
+// FindRows goes through every song Find finds, in its order, without its limit.
+func (v SyncSnapshot) FindRows(q string) iter.Seq[store.TrackRow] {
+	return func(yield func(store.TrackRow) bool) {
+		terms, any := Terms(q), false
+		if len(terms) == 0 {
+			return
+		}
+		for i := range v.x.rows {
+			if v.x.fits(i, terms) {
+				if any = true; !yield(v.x.rows[i]) {
+					return
+				}
+			}
+		}
+		if any {
+			return
+		}
+		for _, m := range v.x.nearTerms(strings.Join(terms, "")) {
+			if !yield(m.TrackRow) {
+				return
+			}
+		}
+	}
 }
 
 // Find is the free-text search of the management page.

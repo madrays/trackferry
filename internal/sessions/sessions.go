@@ -11,11 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
 
+	"trackferry/internal/library"
 	"trackferry/internal/logx"
 	"trackferry/internal/playlist"
 	"trackferry/internal/store"
@@ -38,9 +38,18 @@ var ErrNotFound = errors.New("这份播放列表已经不在了")
 // Owner 是会话归谁：账号加上哪一次登录。
 type Owner = store.PlayOwner
 
+// Origin 是一份列表从哪来。
+type Origin struct {
+	List       string          `json:"list,omitempty"`        // 显示的名字
+	PlaylistID string          `json:"playlist_id,omitempty"` // 记着进度的歌单、专辑或文件夹，上报进度用
+	Source     json.RawMessage `json:"source,omitempty"`      // 能重新展开的来源；手选的歌没有
+	Follow     bool            `json:"follow,omitempty"`      // 后面接了随机的歌
+}
+
 // Service 管着全部会话。
 type Service struct {
 	st  *store.Store
+	lib *library.Library
 	log *slog.Logger
 
 	mu   sync.Mutex
@@ -60,6 +69,10 @@ type session struct {
 	// 放到哪一首在 list 里
 	position, seq int64
 	used          time.Time
+	origin        Origin // 清空过就不再带来源，免得又展开回来
+	path          string // pathOf 这首的曲库路径
+	pathOf        int64
+	checked       int64 // 按哪一版曲库核对过失效的歌
 
 	touched time.Time // 最近一次访问，只用来决定什么时候放掉
 	saved   time.Time
@@ -71,8 +84,8 @@ type session struct {
 	due     time.Time
 }
 
-func New(st *store.Store, log *slog.Logger) *Service {
-	return &Service{st: st, log: log, open: map[string]*session{}}
+func New(st *store.Store, lib *library.Library, log *slog.Logger) *Service {
+	return &Service{st: st, lib: lib, log: log, open: map[string]*session{}}
 }
 
 // State 是一份会话现在的样子。
@@ -86,6 +99,7 @@ type State struct {
 	Seq        int64
 	UsedAt     time.Time
 	Saved      bool // 最近一次写盘是成功的
+	Origin     Origin
 }
 
 func (e *session) state() State {
@@ -93,20 +107,17 @@ func (e *session) state() State {
 	if !ok {
 		now.Slot, now.Index = -1, -1
 	}
-	return State{e.id, e.list.Rev(), e.list.Len(), e.list.Mode(), now, e.position, e.seq, e.used, !e.failed}
+	return State{e.id, e.list.Rev(), e.list.Len(), e.list.Mode(), now, e.position, e.seq, e.used, !e.failed, e.origin}
 }
 
-// Create 建一份会话，成为这台设备当前的列表，原来的留作「上一张」。
+// Create 用排好的列表建一份会话，成为这台设备当前的列表，原来的留作「上一张」。
 // 同一个 key 重发时返回已经建好的那份。
-func (s *Service) Create(ctx context.Context, owner Owner, key string, songs []playlist.Song, start int, mode playlist.Mode, positionMS int64) (id string, err error) {
-	list, err := playlist.New(songs, start, mode, rand.Uint64())
-	if err != nil {
-		return "", err
-	}
+func (s *Service) Create(ctx context.Context, owner Owner, key string, list *playlist.List, positionMS int64, from Origin) (id string, err error) {
 	raw := make([]byte, 16)
 	crand.Read(raw)
 	now := time.Now()
-	e := &session{id: hex.EncodeToString(raw), owner: owner, list: list, position: positionMS, used: now, touched: now, saved: now}
+	e := &session{id: hex.EncodeToString(raw), owner: owner, list: list, position: positionMS, used: now, touched: now, saved: now, origin: from}
+	e.notePath(s.lib)
 	row := e.row(true)
 	row.CreateKey = key
 	id, dropped, err := s.st.AddPlaySession(ctx, row)
@@ -130,11 +141,26 @@ func (s *Service) Create(ctx context.Context, owner Owner, key string, songs []p
 func (e *session) row(withList bool) store.PlaySession {
 	now := e.state()
 	p := store.PlaySession{ID: e.id, Owner: e.owner, Slot: now.Current.Slot, Round: now.Current.Round, Position: e.position, Seq: e.seq, UsedMS: e.used.UnixMilli()}
+	if e.pathOf != 0 && e.pathOf == now.Current.Song.ID {
+		p.Path = e.path
+	}
 	if withList {
 		done, _ := json.Marshal(e.done)
-		p.List, p.Done = e.list.Encode(), string(done)
+		origin, _ := json.Marshal(e.origin)
+		p.List, p.Origin, p.Done = e.list.Encode(), string(origin), string(done)
 	}
 	return p
+}
+
+// notePath 趁当前这首还在曲库里，记下它的路径。
+func (e *session) notePath(lib *library.Library) {
+	now, _ := e.list.Current()
+	if now.Song.ID == 0 || lib == nil {
+		return
+	}
+	if t, ok := lib.Track(now.Song.ID); ok {
+		e.path, e.pathOf = t.ListPath(), now.Song.ID
+	}
 }
 
 // View 看一份会话。look 里不能留着 list 不还。
@@ -198,6 +224,7 @@ func (s *Service) with(ctx context.Context, owner Owner, id string, do func(*ses
 	}
 	e.touched = time.Now()
 	do(e)
+	e.notePath(s.lib)
 	return nil
 }
 
@@ -220,6 +247,11 @@ func (s *Service) load(ctx context.Context, e *session, owner Owner) error {
 	}
 	if p.Slot >= 0 {
 		_ = list.Select(p.Slot, p.Round) // 对不上就停在清单自己记的那首
+	}
+	e.origin, e.path, e.pathOf, e.checked = Origin{}, p.Path, 0, 0
+	_ = json.Unmarshal([]byte(p.Origin), &e.origin)
+	if now, ok := list.Current(); ok {
+		e.pathOf = now.Song.ID
 	}
 	e.done = nil
 	_ = json.Unmarshal([]byte(p.Done), &e.done)

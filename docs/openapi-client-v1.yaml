@@ -62,7 +62,15 @@ components:
       type: object
       required: [type]
       properties:
-        type: { type: string, enum: [songs] }
+        type: { type: string, enum: [songs, library, album, artist, folder, favorites, playlist, chart, search, shelf, random] }
+        id: { type: string, description: 专辑、文件夹、歌单、榜单的编号，或歌手名 }
+        sort: { type: string, description: library 用 added、name；album 用 title；folder 用 source、title、added }
+        recursive: { type: boolean, description: folder 是否含子文件夹，省略时本层没有歌才含 }
+        only: { type: string, enum: [library], description: favorites、playlist、chart 只要曲库有的 }
+        source: { type: string, description: favorites 只看一处的收藏 }
+        q: { type: string, maxLength: 100, description: search 必填 }
+        seed: { type: integer, minimum: 0, description: shelf 必填，同一个数是同一轮 }
+        pool: { type: string, enum: [library, favorites], description: random 从哪里挑 }
         songs:
           type: array
           items: { $ref: '#/components/schemas/PlaySong' }
@@ -106,6 +114,9 @@ components:
           description: 只含正在放的那首、没有动的插入的 key
           items: { type: string }
         skipped: { type: integer, description: 曲库里没有、没带上的歌数 }
+        list: { type: string, description: 列表叫什么 }
+        playlist_id: { type: string, description: 有它就按它上报歌单进度 }
+        resumed: { type: boolean, description: 创建时接上了上次放到的地方 }
     PlayOp:
       type: object
       required: [op]
@@ -1928,7 +1939,7 @@ paths:
                     items: { $ref: '#/components/schemas/PlaySession' }
     post:
       summary: 建一份播放列表，成为当前这张
-      description: capabilities 里有 play_sessions 才能用。现在来源只支持 songs。请求体最多 16 MB。
+      description: capabilities 里有 play_sessions 才能用。来源不限首数。请求体最多 16 MB。
       tags: [PlaySessions]
       security:
         - DeviceBearer: []
@@ -1943,9 +1954,15 @@ paths:
               properties:
                 key: { type: string, maxLength: 64, description: 重发时返回同一份 }
                 source: { $ref: '#/components/schemas/PlaySource' }
-                start: { type: integer, minimum: 0, description: 来源里的第几首，省略时由模式决定 }
-                mode: { type: string, enum: [order, loop, shuffle, one] }
+                start: { type: integer, minimum: 0, description: 来源里的第几首。它和下面三个给一种就行，都省略时接上次或由模式决定 }
+                track_id: { type: integer, format: int64 }
+                ref: { type: string }
+                online: { type: string }
+                from_start: { type: boolean, description: folder 不接上次，按顺序从头放 }
+                mode: { type: string, enum: [order, loop, shuffle, one], description: 列表设了按顺序放的以列表为准 }
                 position_ms: { type: integer, format: int64, minimum: 0 }
+                follow: { type: boolean, description: 放完按设置接一整轮随机的 }
+                list: { type: string, maxLength: 300, description: 给手选的歌起的名字 }
       responses:
         '201':
           description: 建好了，带当前这首前 50 后 200 的窗口
@@ -1953,11 +1970,13 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PlaySession' }
         '400':
-          description: unsupported_source、bad_list、bad_mode 或 bad_request
+          description: unsupported_source、bad_list、bad_mode、bad_order、bad_scope、bad_query、bad_seed、bad_pool 或 bad_request
         '404':
-          description: 里面没有能放的歌
+          description: 里面没有能放的歌（empty），或找不到这个来源（no_list、no_folder）
         '409':
-          description: 要开始的那首已不在曲库
+          description: 要开始的那首已不在曲库或列表里
+        '502':
+          description: 歌单、收藏或榜单没读到
         '413':
           description: 请求体过大
     delete:

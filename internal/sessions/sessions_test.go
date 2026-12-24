@@ -17,6 +17,7 @@ import (
 
 	. "trackferry/internal/sessions"
 
+	"trackferry/internal/library"
 	"trackferry/internal/playlist"
 	"trackferry/internal/store"
 	"trackferry/internal/store/storetest"
@@ -29,6 +30,7 @@ type home struct {
 	t   testing.TB
 	dir string
 	st  *store.Store
+	lib *library.Library // 只有核对失效的歌时才有
 	*Service
 	member int64
 }
@@ -36,7 +38,7 @@ type home struct {
 func newHome(t testing.TB) *home {
 	h := &home{t: t, dir: t.TempDir()}
 	h.st = storetest.Open(t, h.dir)
-	h.Service = New(h.st, quiet)
+	h.Service = New(h.st, h.lib, quiet)
 	cred := store.AdminCredential{Hash: []byte("h"), Salt: []byte("s"), Iterations: 1}
 	if err := h.st.SetAdminCredential(t.Context(), cred, false); err != nil {
 		t.Fatal(err)
@@ -73,9 +75,18 @@ func songs(n int) []playlist.Song {
 	return out
 }
 
+func list(t testing.TB, in []playlist.Song, start int, mode playlist.Mode) *playlist.List {
+	t.Helper()
+	l, err := playlist.New(in, start, mode, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
 func (h *home) create(o Owner, key string, n int, mode playlist.Mode) string {
 	h.t.Helper()
-	id, err := h.Create(h.t.Context(), o, key, songs(n), 0, mode, 0)
+	id, err := h.Create(h.t.Context(), o, key, list(h.t, songs(n), 0, mode), 0, Origin{})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -127,7 +138,7 @@ func (h *home) rows() (n int) {
 // restart 模拟服务重启：写完、关掉、用同一个数据库重新开。
 func (h *home) restart() {
 	h.Close()
-	h.Service = New(h.st, quiet)
+	h.Service = New(h.st, h.lib, quiet)
 }
 
 func insert(key string, last bool, ids ...int64) Op {
@@ -347,7 +358,7 @@ func TestSignedOutMeansGone(t *testing.T) {
 			for _, o := range owners {
 				if ids, _ := h.IDs(ctx, o); len(ids) == 0 {
 					gone++
-					if _, err := h.Create(ctx, o, "k9", songs(2), 0, playlist.Loop, 0); !errors.Is(err, ErrNotFound) {
+					if _, err := h.Create(ctx, o, "k9", list(t, songs(2), 0, playlist.Loop), 0, Origin{}); !errors.Is(err, ErrNotFound) {
 						t.Fatal("退出之后还能建", err)
 					}
 				}
@@ -404,7 +415,7 @@ func TestDamagedRowsOnlyLoseThemselves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.Service = New(h.st, quiet)
+	h.Service = New(h.st, h.lib, quiet)
 	if _, err := h.look(me, ids[0]); !errors.Is(err, ErrNotFound) || h.rows() != 2 {
 		t.Fatal("坏的那份该当作没有并删掉", err, h.rows())
 	}
@@ -484,6 +495,93 @@ func TestWritesAreMerged(t *testing.T) {
 	})
 }
 
+// scan 让曲库里只有这些路径的歌；换过的编号都比原来大。
+func (h *home) scan(drop []int64, add ...string) {
+	h.t.Helper()
+	var rows []store.TrackRow
+	for _, p := range add {
+		rows = append(rows, store.TrackRow{Path: p, Title: p, DurationMS: 1000, Tagged: true})
+	}
+	if err := errors.Join(h.st.DropTracks(h.t.Context(), drop), h.st.SaveTracks(h.t.Context(), 1, rows, nil), h.lib.Load(h.t.Context())); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// 曲库变了：当前这首按路径找回，过半失效才重新展开；换不得的时候不换。
+func TestMend(t *testing.T) {
+	h := newHome(t)
+	h.lib = library.New(t.TempDir(), h.st, quiet)
+	h.scan(nil, "1", "2", "3", "4", "5", "6")
+	h.restart()
+	me := h.login(1, "a")
+	from := Origin{List: "一份", PlaylistID: "p", Source: []byte(`{"type":"library"}`)}
+	id, err := h.Create(t.Context(), me, "k", list(t, songs(6), 1, playlist.Order), 0, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	var give []int64
+	mend := func() []int64 {
+		t.Helper()
+		if err := h.Mend(t.Context(), me, id, func(o Origin) ([]playlist.Song, []playlist.Song) {
+			asked++
+			if !reflect.DeepEqual(o, from) {
+				t.Fatalf("%+v", o)
+			}
+			var out []playlist.Song
+			for _, id := range give {
+				out = append(out, playlist.Song{ID: id})
+			}
+			return out, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return h.see(me, id).Order
+	}
+	mend()
+	h.restart() // 路径和来源都要能从库里读回来
+	h.scan([]int64{2}, "2")
+	if got := mend(); !slices.Equal(got, []int64{1, 7, 3, 4, 5, 6}) || asked != 0 {
+		t.Fatal(got, asked)
+	}
+	h.scan([]int64{1, 3, 4, 5})
+	give = []int64{7} // 展开出来的还不如剩的多
+	if got := mend(); len(got) != 6 || asked != 1 {
+		t.Fatal(got, asked)
+	}
+	if mend(); asked != 1 {
+		t.Fatal("同一版曲库又问了一次")
+	}
+	h.scan(nil, "1", "3", "4")
+	give = []int64{8, 7, 9, 10, 6}
+	if got := mend(); !slices.Equal(got, give) || asked != 2 {
+		t.Fatal(got, asked)
+	}
+	if v := h.see(me, id); v.Current.Song.ID != 7 {
+		t.Fatalf("%+v", v.Current)
+	}
+	h.restart()
+	if got := h.see(me, id); !slices.Equal(got.Order, give) || !reflect.DeepEqual(got.Origin, from) {
+		t.Fatalf("%+v", got)
+	}
+	// 等来源的时候列表被改过：不换。
+	h.scan([]int64{8, 9, 10})
+	if err := h.Mend(t.Context(), me, id, func(Origin) ([]playlist.Song, []playlist.Song) {
+		h.do(me, id, 0, insert("x", true, 99))
+		return songs(20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.see(me, id).Order; len(got) != 6 {
+		t.Fatal(got)
+	}
+	// 清空以后不再按来源展开。
+	h.do(me, id, 0, Op{Do: Clear, Key: "c"})
+	if o := h.see(me, id).Origin; o.Source != nil || o.List != from.List || o.PlaylistID != from.PlaylistID {
+		t.Fatalf("%+v", o)
+	}
+}
+
 // 内存里的份数有上限，放掉的读回来还是原样。
 func TestMemoryIsBounded(t *testing.T) {
 	h := newHome(t)
@@ -522,11 +620,11 @@ func BenchmarkBig(b *testing.B) {
 	n := 0
 	bench("创建并打乱", func(int) {
 		n++
-		if _, err := h.Create(b.Context(), me, fmt.Sprint("n", n), in, 5, playlist.Shuffle, 0); err != nil {
+		if _, err := h.Create(b.Context(), me, fmt.Sprint("n", n), list(b, in, 5, playlist.Shuffle), 0, Origin{}); err != nil {
 			b.Fatal(err)
 		}
 	})
-	id, err := h.Create(b.Context(), me, "k", in, big/2, playlist.Shuffle, 0)
+	id, err := h.Create(b.Context(), me, "k", list(b, in, big/2, playlist.Shuffle), 0, Origin{})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -537,7 +635,7 @@ func BenchmarkBig(b *testing.B) {
 	bench("报位置", func(i int) { h.do(me, id, 0, Op{Do: At, Slot: 7 * i % big, Seq: int64(i + 1)}) })
 	h.Close()
 	bench("从库里读回", func(int) {
-		h.Service = New(h.st, quiet)
+		h.Service = New(h.st, h.lib, quiet)
 		_ = h.View(b.Context(), me, id, func(State, *playlist.List) {})
 	})
 	i := 0

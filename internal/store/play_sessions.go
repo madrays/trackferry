@@ -36,6 +36,8 @@ type PlaySession struct {
 	Position  int64
 	Seq       int64
 	UsedMS    int64
+	Path      string // 当前这首的曲库路径
+	Origin    string // 列表从哪来，和清单一起写
 	List      []byte // 保存时为 nil 表示清单没变
 	Done      string
 }
@@ -53,18 +55,18 @@ func (s *Store) AddPlaySession(ctx context.Context, p PlaySession) (id string, d
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return id, nil, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO play_sessions(id, user_id, device, create_key, slot, round, position_ms, seq, used_ms)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+	res, err := tx.ExecContext(ctx, `INSERT INTO play_sessions(id, user_id, device, create_key, slot, round, position_ms, seq, used_ms, path)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
 		WHERE EXISTS (SELECT 1 FROM sessions WHERE user_id = ?2 AND 'web:' || hex(token_hash) = ?3)
 		   OR EXISTS (SELECT 1 FROM client_devices WHERE user_id = ?2 AND 'app:' || id = ?3 AND revoked_at = '')`,
-		p.ID, p.Owner.User, p.Owner.Device, p.CreateKey, p.Slot, p.Round, p.Position, p.Seq, p.UsedMS)
+		p.ID, p.Owner.User, p.Owner.Device, p.CreateKey, p.Slot, p.Round, p.Position, p.Seq, p.UsedMS, p.Path)
 	if err != nil {
 		return "", nil, err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return "", nil, errors.Join(err, ErrNotFound)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO play_session_lists(id, list, done) VALUES (?, ?, ?)`, p.ID, p.List, p.Done); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO play_session_lists(id, list, origin, done) VALUES (?, ?, ?, ?)`, p.ID, p.List, p.Origin, p.Done); err != nil {
 		return "", nil, err
 	}
 	if dropped, err = playIDs(tx.QueryContext(ctx, `DELETE FROM play_sessions WHERE user_id = ?1 AND id <> ?3 AND (
@@ -79,10 +81,10 @@ func (s *Store) AddPlaySession(ctx context.Context, p PlaySession) (id string, d
 // PlaySession 读回一份会话。不是 owner 的一律当作没有。
 func (s *Store) PlaySession(ctx context.Context, owner PlayOwner, id string) (PlaySession, error) {
 	p := PlaySession{ID: id, Owner: owner}
-	err := s.rd.QueryRowContext(ctx, `SELECT p.create_key, p.slot, p.round, p.position_ms, p.seq, p.used_ms, l.list, l.done
+	err := s.rd.QueryRowContext(ctx, `SELECT p.create_key, p.slot, p.round, p.position_ms, p.seq, p.used_ms, p.path, l.origin, l.list, l.done
 		FROM play_sessions p JOIN play_session_lists l ON l.id = p.id
 		WHERE p.id = ? AND p.user_id = ? AND p.device = ?`, id, owner.User, owner.Device).
-		Scan(&p.CreateKey, &p.Slot, &p.Round, &p.Position, &p.Seq, &p.UsedMS, &p.List, &p.Done)
+		Scan(&p.CreateKey, &p.Slot, &p.Round, &p.Position, &p.Seq, &p.UsedMS, &p.Path, &p.Origin, &p.List, &p.Done)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -96,8 +98,8 @@ func (s *Store) SavePlaySession(ctx context.Context, p PlaySession) error {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE play_sessions SET slot = ?, round = ?, position_ms = ?, seq = ?, used_ms = ? WHERE id = ?`,
-		p.Slot, p.Round, p.Position, p.Seq, p.UsedMS, p.ID)
+	res, err := tx.ExecContext(ctx, `UPDATE play_sessions SET slot = ?, round = ?, position_ms = ?, seq = ?, used_ms = ?, path = ? WHERE id = ?`,
+		p.Slot, p.Round, p.Position, p.Seq, p.UsedMS, p.Path, p.ID)
 	if err != nil {
 		return err
 	}
@@ -105,7 +107,7 @@ func (s *Store) SavePlaySession(ctx context.Context, p PlaySession) error {
 		return errors.Join(err, ErrNotFound)
 	}
 	if p.List != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE play_session_lists SET list = ?, done = ? WHERE id = ?`, p.List, p.Done, p.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE play_session_lists SET list = ?, origin = ?, done = ? WHERE id = ?`, p.List, p.Origin, p.Done, p.ID); err != nil {
 			return err
 		}
 	}

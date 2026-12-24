@@ -11,14 +11,16 @@ CREATE TABLE play_sessions (
     position_ms INTEGER NOT NULL,
     seq         INTEGER NOT NULL,
     used_ms     INTEGER NOT NULL,
+    path        TEXT NOT NULL, -- 当前这首的曲库路径，换了编号时靠它找回
     UNIQUE (user_id, device, create_key)
 );
 CREATE INDEX idx_play_sessions_used ON play_sessions(used_ms);
 
--- list 是 internal/playlist 的存取格式；done 是最近做过的操作的键，重发时不再做一遍。
+-- list 是 internal/playlist 的存取格式；origin 是列表从哪来（JSON）；done 是最近做过的操作的键，重发时不再做一遍。
 CREATE TABLE play_session_lists (
     id   TEXT PRIMARY KEY REFERENCES play_sessions(id) ON DELETE CASCADE,
     list BLOB NOT NULL,
+    origin TEXT NOT NULL,
     done TEXT NOT NULL
 );
 

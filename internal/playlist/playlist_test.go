@@ -221,7 +221,7 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 		}
 		var log []string
 		for range 120 {
-			op := r.IntN(13)
+			op := r.IntN(14)
 			if l.Len() == 0 {
 				op = 0
 			}
@@ -266,6 +266,26 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 					delete(want, id(e.Song))
 					err = l.Swap(e.Slot, put(x)[0])
 				}
+			case 13:
+				if r.IntN(5) == 0 {
+					var in [Auto + 1][]Song
+					for _, k := range []Kind{Listed, Auto} {
+						if r.IntN(3) > 0 {
+							in[k] = some(1 + r.IntN(30))
+						}
+					}
+					for _, e := range l.Page(0, l.Len()) {
+						if in[e.Kind] != nil && e.Slot != now.Slot {
+							delete(want, id(e.Song))
+						}
+					}
+					put(in[Listed])
+					put(in[Auto])
+					err = l.Renew(in[Listed], in[Auto])
+					if e, _ := l.Current(); e.Slot != now.Slot {
+						t.Fatal(seed, log, "换了当前这首")
+					}
+				}
 			case 11:
 				if r.IntN(10) == 0 {
 					l.ClearUpcoming()
@@ -293,6 +313,79 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 				t.Fatal(seed, log, "存取后不一样")
 			}
 		}
+	}
+}
+
+// 按重新展开的来源换列表：当前这首和手动排的不动，还在的歌条目号不变。
+func TestRenew(t *testing.T) {
+	make := func(mode Mode) *List {
+		l, err := New(songs("a b c d"), 1, mode, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(l.Follow(songs("x y")...), l.PlayNext(songs("q")...), l.Append(songs("z")...)); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for _, c := range []struct{ listed, auto, want string }{
+		{"a b c d", "x y", "a b q c d z x y"},
+		{"e a b f d", "y w", "e a b q f d z y w"},
+		{"c d e", "", "c b q d e z x y"}, // 来源里没有当前这首：停在原来第几首的位置
+		{"", "w b c", "a b q c d z w"},
+		{"b x", "", "b q x z y"},
+		{"q b z", "", "b q z x y"},
+	} {
+		l := make(Order)
+		was := map[string]int{}
+		for _, n := range order(l) {
+			was[n] = slot(l, n)
+		}
+		rev := l.Rev()
+		if err := l.Renew(songs(c.listed), songs(c.auto)); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(order(l), " "); got != c.want || l.Rev() == rev {
+			t.Fatalf("%q %q：要 %s，得到 %s", c.listed, c.auto, c.want, got)
+		}
+		for _, n := range order(l) {
+			if old, ok := was[n]; ok && slot(l, n) != old {
+				t.Fatal(n, "换了条目号")
+			}
+		}
+	}
+	l := make(Shuffle)
+	if err := l.Renew(songs("e a b f d"), songs("y w")); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(l); got[0] != "b" || got[1] != "q" || len(got) != 9 {
+		t.Fatal(got)
+	}
+	if err := l.SetMode(Order); err != nil || strings.Join(order(l), " ") != "e a b q f d z y w" {
+		t.Fatal(order(l), err)
+	}
+	if gone, total := l.Missing(func(id int64) bool { return id != 'e' && id != 'q' }); gone != 2 || total != 9 {
+		t.Fatal(gone, total)
+	}
+}
+
+// 已经打乱好的：这一轮照给的顺序，下一轮重新打乱。
+func TestDealt(t *testing.T) {
+	names := strings.Split("a b c d e f g h i j k l", " ")
+	l, err := New(songs(strings.Join(names, " ")), 3, Order, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Dealt()
+	if now, _ := l.Current(); l.Mode() != Shuffle || name(now) != "d" || !slices.Equal(order(l), names) {
+		t.Fatal(l.Mode(), order(l))
+	}
+	var next []string
+	for _, e := range l.Page(len(names), len(names)) {
+		next = append(next, name(e))
+	}
+	if slices.Equal(next, names) || !slices.Equal(slices.Sorted(slices.Values(next)), names) {
+		t.Fatal("下一轮", next)
 	}
 }
 

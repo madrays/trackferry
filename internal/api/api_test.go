@@ -22,7 +22,7 @@ import (
 	"trackferry/internal/xiaomi"
 )
 
-func newServer(t *testing.T) (*Server, string) {
+func newServer(t testing.TB) (*Server, string) {
 	t.Helper()
 	ctx := context.Background()
 	data := t.TempDir()

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"iter"
 	"net/http"
 	"slices"
 	"time"
@@ -109,53 +110,24 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 		slices.Reverse(all)
 		list, es = "我的收藏", all
 		from = &listSource{lists.List{ID: "favorites", Local: s.Lists.Home() == lists.HomeLocal}, all}
-	case source == "folder":
-		if only != "" && only != "direct" && only != "recursive" {
-			writeError(w, 400, "bad_scope", "请选择本层歌曲或包含子目录")
-			return
+	case source == "folder" || source == "library":
+		name, n, rows, ok := s.libraryRows(w, r, source, id, only, order, kept)
+		if !ok {
+			return "", nil, nil, false
 		}
-		view := s.Library.Snapshot()
-		node, found := view.FolderNode(id)
-		if !found {
-			writeError(w, 404, "no_folder", "找不到这个文件夹")
-			return
+		songs = make([]listSong, 0, n)
+		for t := range rows {
+			x := listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS}
+			if source == "folder" {
+				x.Ref = "lib:" + t.ListPath()
+			}
+			songs = append(songs, x)
 		}
-		recursive := folderRecursive(node, only)
-		if !kept && !checkFolderQueue(w, node, recursive) {
-			return
+		if source == "folder" {
+			node, _ := s.Library.Snapshot().FolderNode(id)
+			from = &listSource{list: lists.List{ID: lists.FolderKey(node.ID)}}
 		}
-		if order == "" && s.Lists != nil && s.Lists.PlaylistListening(r.Context(), lists.FolderKey(node.ID)).ByTitle {
-			order = "title"
-		}
-		list = "文件夹“" + node.Name + "”"
-		songs = make([]listSong, 0, node.Count(recursive))
-		for t := range view.FolderRows(node.ID, recursive, order) {
-			songs = append(songs, listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Ref: "lib:" + t.ListPath(), Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS})
-		}
-		if len(songs) == 0 {
-			writeError(w, http.StatusNotFound, "empty", list+"里没有可放的歌")
-			return
-		}
-		return list, songs, &listSource{list: lists.List{ID: lists.FolderKey(node.ID)}}, true
-	case source == "library": // every song, as 「全部歌曲」 pages through them
-		if order != "" && order != "added" && order != "name" {
-			writeError(w, 400, "bad_order", "全部歌曲只能按最近收录或歌名排")
-			return
-		}
-		view := s.Library.Snapshot()
-		if !kept && !checkQueue(w, view.Len()) {
-			return
-		}
-		list = "全部歌曲"
-		songs = make([]listSong, 0, view.Len())
-		for t := range view.CatalogRows(order) {
-			songs = append(songs, listSong{Item: takeover.Item{ID: t.ID, Title: t.Title, Artist: t.Artist}, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS})
-		}
-		if len(songs) == 0 {
-			writeError(w, http.StatusNotFound, "empty", "曲库里还没有歌")
-			return
-		}
-		return list, songs, nil, true
+		return name, songs, from, true
 	default:
 		var ids []int64
 		if list, ids, ok = s.collect(w, r, source, id, name, picks, order); !ok {
@@ -175,6 +147,57 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 		}
 		return list, songs, from, len(songs) > 0
 	}
+	if only == "library" {
+		list += "里曲库有的"
+	}
+	songs, ok = s.entrySongs(w, r, list, es, only)
+	return list, songs, from, ok
+}
+
+// libraryRows goes through the songs of a folder or of the whole library in the order they play,
+// without holding them all: there may be as many as the library has. n is how many there are.
+func (s *Server) libraryRows(w http.ResponseWriter, r *http.Request, source, id, only, order string, kept bool) (list string, n int, rows iter.Seq[store.TrackRow], ok bool) {
+	view := s.Library.Snapshot()
+	if source == "library" { // every song, as 「全部歌曲」 pages through them
+		if order != "" && order != "added" && order != "name" {
+			writeError(w, 400, "bad_order", "全部歌曲只能按最近收录或歌名排")
+			return
+		}
+		if !kept && !checkQueue(w, view.Len()) {
+			return
+		}
+		if view.Len() == 0 {
+			writeError(w, http.StatusNotFound, "empty", "曲库里还没有歌")
+			return
+		}
+		return "全部歌曲", view.Len(), view.CatalogRows(order), true
+	}
+	if only != "" && only != "direct" && only != "recursive" {
+		writeError(w, 400, "bad_scope", "请选择本层歌曲或包含子目录")
+		return
+	}
+	node, found := view.FolderNode(id)
+	if !found {
+		writeError(w, 404, "no_folder", "找不到这个文件夹")
+		return
+	}
+	recursive := folderRecursive(node, only)
+	if !kept && !checkFolderQueue(w, node, recursive) {
+		return
+	}
+	if order == "" && s.Lists != nil && s.Lists.PlaylistListening(r.Context(), lists.FolderKey(node.ID)).ByTitle {
+		order = "title"
+	}
+	list = "文件夹“" + node.Name + "”"
+	if node.Count(recursive) == 0 {
+		writeError(w, http.StatusNotFound, "empty", list+"里没有可放的歌")
+		return
+	}
+	return list, node.Count(recursive), view.FolderRows(node.ID, recursive, order), true
+}
+
+// entrySongs are the songs of a list that play, in its order, each once.
+func (s *Server) entrySongs(w http.ResponseWriter, r *http.Request, list string, es []lists.Entry, only string) (songs []listSong, ok bool) {
 	// What the list keeps of its online songs is what finds them when their turn comes.
 	s.Lists.Prepare(context.WithoutCancel(r.Context()), es)
 	seenID, seenKey := map[int64]bool{}, map[string]bool{}
@@ -206,14 +229,11 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 		}
 		s.Router.Online.Follow(order)
 	}
-	if only == "library" {
-		list += "里曲库有的"
-	}
 	if len(songs) == 0 {
 		writeError(w, http.StatusNotFound, "empty", list+"里没有可放的歌")
-		return
+		return nil, false
 	}
-	return list, songs, from, true
+	return songs, true
 }
 
 // startOf is where a list starts: the song named by its ref or its library id; -1 when neither

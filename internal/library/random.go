@@ -127,6 +127,13 @@ func (l *Library) randomBlocked(x *index) map[int]bool {
 	return out
 }
 
+// RandomExcluded reports whether a song was taken out of what plays at random.
+func (l *Library) RandomExcluded(id int64) bool {
+	x := l.index()
+	i, ok := x.byID[id]
+	return ok && l.randomBlocked(x)[i]
+}
+
 func (l *Library) randomMusic(x *index) []int {
 	blocked := l.randomBlocked(x)
 	order := l.Sources(context.Background()).Order

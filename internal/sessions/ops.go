@@ -128,6 +128,7 @@ func (e *session) edit(op Op) error {
 		return e.list.SetMode(op.Mode)
 	case Clear:
 		e.list.ClearUpcoming()
+		e.origin.Source, e.origin.Follow = nil, false
 	}
 	return nil
 }

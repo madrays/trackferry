@@ -173,19 +173,20 @@ func (s *Server) clientPing(w http.ResponseWriter, r *http.Request) {
 	}
 	foldersEnabled, foldersAvailable := s.foldersVisible(r)
 	capabilities := map[string]bool{
-		"library":   s.Library != nil,
-		"folders":   foldersEnabled && foldersAvailable,
-		"live":      s.Live != nil,
-		"stream":    s.Stream != nil,
-		"transcode": s.canMP3(),
-		"aac":       s.Stream != nil && s.Stream.AAC(),
-		"online":    s.Router != nil && s.Router.Online != nil,
-		"lists":     s.Lists != nil,
-		"comments":  s.Comments != nil,
-		"outputs":   s.Xiaomi != nil || s.Remote != nil || s.Cast != nil,
-		"users":     true,
-		"update":    s.Update != nil,
-		"announce":  s.Engine != nil && s.Stream != nil,
+		"library":       s.Library != nil,
+		"folders":       foldersEnabled && foldersAvailable,
+		"live":          s.Live != nil,
+		"stream":        s.Stream != nil,
+		"transcode":     s.canMP3(),
+		"aac":           s.Stream != nil && s.Stream.AAC(),
+		"online":        s.Router != nil && s.Router.Online != nil,
+		"lists":         s.Lists != nil,
+		"comments":      s.Comments != nil,
+		"outputs":       s.Xiaomi != nil || s.Remote != nil || s.Cast != nil,
+		"users":         true,
+		"update":        s.Update != nil,
+		"announce":      s.Engine != nil && s.Stream != nil,
+		"play_sessions": s.Sessions != nil && s.Library != nil,
 	}
 	multiUser := false
 	if s.Store != nil {

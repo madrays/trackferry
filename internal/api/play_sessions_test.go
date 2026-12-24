@@ -27,7 +27,7 @@ type sessionReply struct {
 
 // caller 用一次登录去调接口：网页带 Cookie，客户端带令牌。
 type caller struct {
-	t     *testing.T
+	t     testing.TB
 	h     http.Handler
 	ck    *http.Cookie
 	token string
@@ -72,7 +72,7 @@ func sessionServer(t *testing.T) (s *Server, web, app caller) {
 		t.Fatal(err)
 	}
 	s.Router = &routing.Router{Library: s.Library, Online: online.New(s.Log, &http.Client{Transport: noNet{}})}
-	s.Sessions = sessions.New(s.Store, s.Log)
+	s.Sessions = sessions.New(s.Store, s.Library, s.Log)
 	t.Cleanup(s.Sessions.Close)
 	h := s.Handler()
 	web = caller{t: t, h: h, ck: loginCookie(t, h, "", "AdminPass123!", "")}
@@ -184,8 +184,8 @@ func TestPlaySessionFlow(t *testing.T) {
 func TestPlaySessionRefusals(t *testing.T) {
 	s, web, app := sessionServer(t)
 	t.Parallel()
-	for _, kind := range []string{"library", "folder", "playlist", "shelf", "", "random"} {
-		if r := web.do("POST", "", obj{"key": "k", "source": obj{"type": kind, "id": 5}, "mode": "loop"}, 400); r.Error != "unsupported_source" {
+	for _, kind := range []string{"history", ""} {
+		if r := web.do("POST", "", obj{"key": "k", "source": obj{"type": kind}, "mode": "loop"}, 400); r.Error != "unsupported_source" {
 			t.Fatal(kind, r.Error)
 		}
 	}
@@ -218,8 +218,8 @@ func TestPlaySessionRefusals(t *testing.T) {
 	if web.do("GET", id+"/window", nil, 200).Total != 2 {
 		t.Fatal("被别人删了")
 	}
-	if _, ping := doJSONReq(t, web.h, "GET", clientAPI+"/ping", nil, nil, ""); ping["capabilities"].(map[string]any)["play_sessions"] != nil {
-		t.Fatal("来源接齐之前不能告诉客户端有这个能力")
+	if _, ping := doJSONReq(t, web.h, "GET", clientAPI+"/ping", nil, nil, ""); ping["capabilities"].(map[string]any)["play_sessions"] != true {
+		t.Fatal("没告诉客户端有这个能力")
 	}
 }
 
