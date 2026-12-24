@@ -23,7 +23,7 @@ type player struct {
 
 func song(name string) Song {
 	if strings.HasPrefix(name, "@") {
-		return Song{Online: &Online{Source: "test", Key: name, Title: "歌" + name, Artist: "人", Cover: "图"}}
+		return Song{Online: &Online{Source: "test", Key: name, Origin: "源", Title: "歌" + name, Artist: "人", Album: "辑", Cover: "图", DurationMS: 200000}}
 	}
 	return Song{ID: int64(name[0])}
 }

@@ -40,10 +40,11 @@ func (l *List) Encode() []byte {
 	num(l.rev)
 	num(uint64(len(l.online)))
 	for _, o := range l.online {
-		for _, s := range []string{o.Source, o.Key, o.Title, o.Artist, o.Cover} {
+		for _, s := range []string{o.Source, o.Origin, o.Key, o.Title, o.Artist, o.Album, o.Cover} {
 			num(uint64(len(s)))
 			b = append(b, s...)
 		}
+		num(uint64(max(o.DurationMS, 0)))
 	}
 	ids(l.items)
 	for i := 0; i < len(l.kinds); { // 来历按区间存
@@ -120,8 +121,8 @@ func Decode(b []byte) (*List, error) {
 	l.round = int(r.num(most))
 	l.seed = r.num(1<<64 - 1)
 	l.rev = r.num(1<<64 - 1)
-	for n := r.num(uint64(len(r.b) / 5)); n > 0 && !r.bad; n-- { // 每首至少五个长度
-		o := Online{r.text(), r.text(), r.text(), r.text(), r.text()}
+	for n := r.num(uint64(len(r.b) / 8)); n > 0 && !r.bad; n-- { // 每首至少八个数
+		o := Online{r.text(), r.text(), r.text(), r.text(), r.text(), r.text(), r.text(), int64(r.num(1<<63 - 1))}
 		if o.Key == "" || l.keys[o.Key] != 0 {
 			return nil, ErrCorrupt
 		}

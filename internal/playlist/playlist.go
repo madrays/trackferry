@@ -57,7 +57,8 @@ var (
 
 // Online 是不在曲库里的歌。Key 带来源前缀，相同就是同一首。
 type Online struct {
-	Source, Key, Title, Artist, Cover string
+	Source, Origin, Key, Title, Artist, Album, Cover string
+	DurationMS                                       int64
 }
 
 // Song 是曲库里的歌（ID 大于 0），或一首在线歌。
@@ -220,12 +221,15 @@ func (l *List) Previous(positionMS int64) Step {
 }
 
 // Select 换到指定条目。设备可能已经自己放进了下一轮，所以要连轮次一起给。
+// 不打乱时每轮都一样，断网时设备可能自己转了好几轮，都接受。
 func (l *List) Select(slot, round int) error {
-	if !l.has(slot) || round != l.round && (round != l.round+1 || !l.wraps()) {
+	ahead := round - l.round
+	if !l.has(slot) || ahead < 0 || round > math.MaxInt32 || ahead > 0 && !l.wraps() || ahead > 1 && l.mode == Shuffle {
 		return ErrGone
 	}
-	if round != l.round {
+	if ahead > 0 {
 		l.turn()
+		l.round = round
 	}
 	l.at = int32(slot)
 	l.pos = l.order.index(l.at)

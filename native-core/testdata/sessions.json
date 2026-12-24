@@ -165,6 +165,8 @@
       {"op": "window", "before": 0, "after": 99, "want": {"window": "b c | a b c"}},
       {"op": "page", "from": 4, "limit": 9, "want": {"window": "| b c"}},
       {"op": "select", "song": "a", "round": 1, "want": {"at": "a", "round": 1}}]},
+    {"name": "列表循环时设备断网自己转了几轮", "core": true, "start": {"songs": "a b c", "at": "b", "mode": "loop"}, "steps": [
+      {"op": "select", "song": "c", "round": 5, "want": {"at": "c", "round": 5, "order": "a b c"}}]},
     {"name": "同一轮重取一致，跨到下一轮也一致", "core": true, "start": {"songs": "a b c d e f g", "at": "d", "mode": "shuffle"}, "steps": [
       {"op": "follow_window", "count": 5, "want": {"round": 0}},
       {"op": "follow_window", "count": 7, "want": {"round": 1}}]},
