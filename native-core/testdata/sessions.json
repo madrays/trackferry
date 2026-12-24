@@ -3,7 +3,7 @@
     "播放列表的共用用例，与语言无关。规则实现在 internal/playlist；以后 Rust 离线核心和各端跑同一份。",
     "歌用一个词表示，@ 开头的是在线歌。同一个词就是同一首歌。start.at 省略表示没点具体哪首。",
     "op：next（ended 为真是自己放完的，否则是人按的）、previous（position_ms 省略按 0）、play_next、append、follow（自动接歌）、",
-    "    remove、move（挪到 behind 后面，省略是挪到最前）、clear（只留正在放的）、mode、select（round 是比当前多几轮，省略按 0）、",
+    "    remove、move（挪到 behind 后面，省略是挪到最前）、swap（把 song 原位换成 songs 这个版本）、clear（只留正在放的）、mode、select（round 是比当前多几轮，省略按 0）、",
     "    window（当前这首前 before 后 after 首）、page（从第 from 首起 limit 首）、reload（存下再读回）、copy（以后的步骤用 on: copy 指副本）、",
     "    hear（自己放完 count 首，记下连当前在内听到的歌）、follow_window（取后 count 首两次并在存取后再取一次，都要一样；再逐首放过去，要和窗口一致）。",
     "want：do（play 换歌、restart 本首从头、stop 没有了、keep 不受影响、refused 拒绝且什么都不变）、at 当前歌、first 当前歌排在第一位、order 整份播放顺序、",
@@ -154,6 +154,23 @@
       {"op": "next", "want": {"do": "stop"}},
       {"op": "reload", "want": {"order": ""}},
       {"op": "append", "songs": "x y", "want": {"at": "x", "order": "x y"}}]},
+
+    {"name": "换版本不动位置和来历", "core": true, "start": {"songs": "a b c", "at": "b", "mode": "loop"}, "steps": [
+      {"op": "follow", "songs": "p", "want": {"order": "a b c p"}},
+      {"op": "swap", "song": "b", "songs": "@m", "want": {"do": "keep", "at": "@m", "order": "a @m c p", "round": 0}},
+      {"op": "swap", "song": "p", "songs": "q", "want": {"at": "@m", "order": "a @m c q"}},
+      {"op": "append", "songs": "x", "want": {"order": "a @m c x q"}},
+      {"op": "reload", "want": {"at": "@m", "order": "a @m c x q"}},
+      {"op": "append", "songs": "b", "want": {"order": "a @m c x b q"}}]},
+    {"name": "随机时换版本，还原后还在原来的位置", "core": true, "start": {"songs": "a b c d", "at": "b", "mode": "shuffle"}, "steps": [
+      {"op": "swap", "song": "b", "songs": "x", "want": {"at": "x", "first": true, "songs": "a x c d"}},
+      {"op": "mode", "mode": "loop", "want": {"at": "x", "order": "a x c d"}}]},
+    {"name": "换成的版本已在列表里时两条都留着", "core": true, "start": {"songs": "a b c d", "at": "b", "mode": "loop"}, "steps": [
+      {"op": "swap", "song": "b", "songs": "d", "want": {"do": "keep", "at": "d", "order": "a d c d"}},
+      {"op": "reload", "want": {"order": "a d c d"}},
+      {"op": "play_next", "songs": "d", "want": {"do": "keep", "at": "d", "order": "a d d c"}},
+      {"op": "next", "ended": true, "want": {"do": "play", "at": "d"}},
+      {"op": "next", "ended": true, "want": {"do": "play", "at": "c"}}]},
 
     {"name": "窗口和分页", "core": true, "start": {"songs": "a b c d e", "at": "c", "mode": "order"}, "steps": [
       {"op": "window", "before": 1, "after": 1, "want": {"window": "b c d"}},

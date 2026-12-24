@@ -373,13 +373,25 @@ func (l *List) add(songs []Song, kind Kind, spot func(*seq) int) error {
 	return nil
 }
 
-// find 找出这些歌现在的条目号。
+// find 找出这些歌现在的条目号。换过版本后同一首可能有两条，这时认不在放的、靠前加进来的那条。
 func (l *List) find(codes []int32) map[int32]int32 {
 	have := make(map[int32]int32, len(codes))
+	note := func(c, slot int32) {
+		if was, ok := have[c]; !ok || was == l.at {
+			have[c] = slot
+		}
+	}
 	if len(codes) <= few {
 		for _, c := range codes {
-			if i := slices.Index(l.items, c); i >= 0 {
-				have[c] = int32(i)
+			for from := 0; ; { // 最多看两条
+				i := slices.Index(l.items[from:], c)
+				if i < 0 {
+					break
+				}
+				from += i + 1
+				if note(c, int32(from-1)); have[c] != l.at {
+					break
+				}
 			}
 		}
 		return have
@@ -390,10 +402,25 @@ func (l *List) find(codes []int32) map[int32]int32 {
 	}
 	for slot, c := range l.items {
 		if want[c] {
-			have[c] = int32(slot)
+			note(c, int32(slot))
 		}
 	}
 	return have
+}
+
+// Swap 把一条换成同一首歌的另一个版本，位置、来历、轮次和当前这首都不变。
+// 那个版本已在列表别处时不动它，和网页现在的做法一样。
+func (l *List) Swap(slot int, song Song) error {
+	if !l.has(slot) {
+		return ErrGone
+	}
+	codes, err := l.codes([]Song{song})
+	if err != nil || codes[0] == l.items[slot] {
+		return err
+	}
+	l.items[slot] = codes[0]
+	l.changed()
+	return nil
 }
 
 // Move 把一条挪到另一条后面；after 为 -1 时挪到最前。

@@ -99,6 +99,8 @@ func (p *player) Do(s sessiontest.Step) sessiontest.Got {
 			behind = slot(l, s.Behind)
 		}
 		err = l.Move(slot(l, s.Song), behind)
+	case "swap":
+		err = l.Swap(slot(l, s.Song), song(s.Songs))
 	case "clear":
 		l.ClearUpcoming()
 	case "mode":
@@ -219,7 +221,7 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 		}
 		var log []string
 		for range 120 {
-			op := r.IntN(12)
+			op := r.IntN(13)
 			if l.Len() == 0 {
 				op = 0
 			}
@@ -257,6 +259,13 @@ func TestRandomEditsKeepEverySong(t *testing.T) {
 				l.Next(false)
 			case 10:
 				l.Next(true)
+			case 12:
+				if x := some(1); !want[id(x[0])] {
+					i := r.IntN(l.Len())
+					e := l.Page(i, 1)[0]
+					delete(want, id(e.Song))
+					err = l.Swap(e.Slot, put(x)[0])
+				}
 			case 11:
 				if r.IntN(10) == 0 {
 					l.ClearUpcoming()
@@ -338,7 +347,7 @@ func TestRefusesWhatItCannotHold(t *testing.T) {
 	l, _ := New(songs("a b"), 0, Order, 1)
 	before := l.Encode()
 	_, gone := l.Remove(9)
-	for _, err := range []error{gone, l.Move(9, 0), l.Move(0, 9), l.Select(9, 0), l.Select(1, 1), l.SetMode("x"), l.Append(Song{ID: 3}, Song{})} {
+	for _, err := range []error{gone, l.Swap(9, Song{ID: 3}), l.Swap(0, Song{}), l.Move(9, 0), l.Move(0, 9), l.Select(9, 0), l.Select(1, 1), l.SetMode("x"), l.Append(Song{ID: 3}, Song{})} {
 		if err == nil {
 			t.Fatal("该拒绝的没有拒绝")
 		}
