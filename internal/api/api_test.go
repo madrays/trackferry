@@ -16,6 +16,7 @@ import (
 
 	"trackferry/internal/config"
 	"trackferry/internal/store"
+	"trackferry/internal/store/storetest"
 	"trackferry/internal/stream"
 	"trackferry/internal/takeover"
 	"trackferry/internal/xiaomi"
@@ -25,11 +26,7 @@ func newServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	ctx := context.Background()
 	data := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(data, "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t, data)
 	boot, err := st.RecordBoot(ctx, "test", "abc", time.Now())
 	if err != nil {
 		t.Fatal(err)

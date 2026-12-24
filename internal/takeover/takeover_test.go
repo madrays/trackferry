@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
+	"trackferry/internal/store/storetest"
 	"trackferry/internal/stream"
 	"trackferry/internal/xiaomi"
 )
@@ -148,11 +148,7 @@ var fast = Timing{Settle: 5 * time.Millisecond, Guard: 300 * time.Millisecond, P
 
 func setup(t *testing.T) (*Engine, *fakeSpeaker, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t, t.TempDir())
 	sp := newSpeaker()
 	return New(sp, st, slog.New(slog.NewTextHandler(io.Discard, nil)), fast), sp, st
 }

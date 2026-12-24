@@ -141,6 +141,8 @@ func TestPauseThatStillSaysPlayingCountsWhenPositionStands(t *testing.T) {
 		}
 		at := time.Since(start).Milliseconds()
 		if pressedFrom >= 0 && slices.Contains(sp.calls[pressedFrom:], "pause") {
+			// 同一毫秒内也要先前进再停住，否则与从不报告进度的音箱无法区分。
+			at++
 			pausedAt = at
 		}
 		return at
