@@ -1,213 +1,214 @@
 <div align="center">
 
-<img src="docs/images/hero.webp" alt="TrackFerry：掌控喇叭的神" width="100%">
+<img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="100%">
 
-<br>
+**家里会出声的东西，从今天起听同一个人的。**
 
-[![Release](https://img.shields.io/github/v/release/madrays/trackferry?style=for-the-badge&logo=github&label=Release&labelColor=142c38&color=f2a98f)](https://github.com/madrays/trackferry/releases)
-[![Stars](https://img.shields.io/github/stars/madrays/trackferry?style=for-the-badge&logo=github&label=Stars&labelColor=142c38&color=f8c27e)](https://github.com/madrays/trackferry/stargazers)
-[![Docker Pulls](https://img.shields.io/docker/pulls/madrays/trackferry?style=for-the-badge&logo=docker&logoColor=white&label=Pulls&labelColor=142c38&color=8fd3d6)](https://hub.docker.com/r/madrays/trackferry)
-[![License](https://img.shields.io/badge/License-MIT-b7e4c7?style=for-the-badge&labelColor=142c38)](LICENSE)
+[快速开始](#快速开始)　·　[文档](docs/README.md)　·　[下载](https://github.com/madrays/trackferry/releases/latest)　·　[交流群](https://qm.qq.com/q/BiVvUNeUiA)
 
-<img src="https://img.shields.io/badge/amd64_%7C_arm64_%7C_armv7-142c38?style=flat-square&logo=linux&logoColor=white" alt="amd64、arm64 与 armv7">
-<img src="https://img.shields.io/badge/Go-142c38?style=flat-square&logo=go" alt="Go">
-<img src="https://img.shields.io/badge/React-142c38?style=flat-square&logo=react" alt="React">
-<img src="https://img.shields.io/badge/Rust-142c38?style=flat-square&logo=rust" alt="Rust">
-<img src="https://img.shields.io/badge/Kotlin_%C2%B7_Compose-142c38?style=flat-square&logo=kotlin&logoColor=b7e4c7" alt="Kotlin 与 Jetpack Compose">
-<img src="https://img.shields.io/badge/WinUI_3_%C2%B7_.NET_8-142c38?style=flat-square&logo=dotnet&logoColor=8fd3d6" alt="WinUI 3 与 .NET 8">
-<img src="https://img.shields.io/badge/Android_TV-142c38?style=flat-square&logo=android&logoColor=b7e4c7" alt="Android TV">
-<img src="https://img.shields.io/badge/SQLite-142c38?style=flat-square&logo=sqlite&logoColor=8fd3d6" alt="SQLite">
+<p align="center"><a href="https://github.com/madrays/trackferry/releases"><img src="https://img.shields.io/github/v/release/madrays/trackferry?style=flat-square&amp;logo=github&amp;label=TrackFerry&amp;labelColor=142c38&amp;color=f8c27e" height="18" alt="最新版本"></a>&nbsp;<a href="https://hub.docker.com/r/madrays/trackferry"><img src="https://img.shields.io/docker/pulls/madrays/trackferry?style=flat-square&amp;logo=docker&amp;logoColor=white&amp;label=Docker&amp;labelColor=142c38&amp;color=8fd3d6" height="18" alt="Docker 拉取次数"></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-b7e4c7?style=flat-square&amp;labelColor=142c38" height="18" alt="MIT 许可"></a></p>
 
-<br><br>
-
-<a href="#快速开始"><img src="docs/images/tab-start.svg" alt="快速开始" height="44"></a>
-<a href="#功能"><img src="docs/images/tab-features.svg" alt="功能" height="44"></a>
-<a href="#界面"><img src="docs/images/tab-screens.svg" alt="界面" height="44"></a>
-<a href="#文档"><img src="docs/images/tab-docs.svg" alt="文档" height="44"></a>
-<a href="https://github.com/madrays/trackferry"><img src="docs/images/tab-star.svg" alt="点个星标" height="44"></a>
+<p align="center"><sub>飞牛应用中心搜 TrackFerry · Docker <a href="#快速开始">三条命令快速开始</a></sub></p>
 
 </div>
 
-<br>
+TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直接用手机、电脑、电视听。<br>有现成的曲库就接上，一个音乐文件夹也行。
 
-<p align="center">家里会出声的东西，从今天起听同一个人的。</p>
+<a name="一句话三秒钟"></a>
 
-<br>
+<img src="docs/images/poster-flow.webp" alt="试说「播放陈奕迅的你的背包」，金线标出曲库命中的路径" width="100%">
 
-> [!NOTE]
-> 升级服务端前建议先备份 `data` 目录；碰到问题欢迎在 [Issues](https://github.com/madrays/trackferry/issues) 反馈。
+**「播放陈奕迅的你的背包。」** 打开[流转](docs/usage.md#一首歌怎么选出来)，看它怎么分出歌手和歌名，最后选了哪一版。
 
-TrackFerry 住在你的 NAS 里。对小爱说一声，或者在手机上选一首，就能把歌送到小爱音箱、Android TV、DLNA 功放或 Chromecast。手机和电脑也能直接放，家里没有小爱照样用。
+<img src="docs/images/poster-library.webp" alt="作者家里的 34,023 首歌合在一面专辑墙上" width="100%">
 
-歌先从自己的地盘找：飞牛音乐、Navidrome、Jellyfin、Emby，或者一个普通的音乐文件夹，接一家就能用。已经有多家曲库，也可以一起接，同一录音合并显示，按「来源顺序」优先播放。想补歌，再按需添加 Subsonic 服务器和酷我、酷狗、咪咕、网易云等在线音源。启用的来源都找不到时，才把话筒还给小爱。
+飞牛音乐、Navidrome、Jellyfin、Emby 和音乐文件夹可以一起开。同一录音只列一行，你来定[先放哪一份](docs/usage.md#曲库从哪来)。
 
-不知道听什么？四家平台的榜单摆在那，曲库里有的会标出来；网易云上攒的歌单也能整张搬过来。
+<img src="docs/images/motion-lyrics.webp" alt="网页播放《Mojito》，封面旁的歌词随歌声滚动、高亮" width="100%">
 
-歌还会跟着你走。厨房音箱上放到一半，坐到沙发上在“切换到”里点一下电视，当前曲目、播放位置和队列就一起换过去；出门前还可以接回手机。小爱音箱能接到多准，取决于设备和音频能否定位。
+**想再听刚才那句？** 点那行歌词。自带每个字的时间就逐字点亮，只有行时间就逐句走。[换歌词或校准时间](docs/usage.md#歌词格式和选用顺序)
 
-你只管开口，或者点一下。
+<img src="docs/images/poster-speakers.webp" alt="电脑和手机上的小爱音箱列表，显示在线状态和接管模式" width="100%">
 
-## 整体结构
+厨房听歌，卧室讲故事，各放各的。先选[观察](docs/usage.md#音箱的三种模式)，看看它打算放哪首，满意了再让它接管。
 
-<img src="docs/images/topology.svg" alt="整体结构：网页、安卓和 Windows 原生端等四种发号施令的方式，四处歌源（曲库服务器、音乐文件夹、榜单与歌单、在线找歌），五类出声设备，都经过 NAS 上的 TrackFerry" width="100%">
+<img src="docs/images/poster-everywhere.webp" alt="Windows 电脑、Android TV 和安卓手机都在显示《葡萄成熟时》，旁边是小爱音箱" width="100%">
 
-几端分工：
+从厨房走到沙发，点[切换输出](docs/usage.md#切换输出)，把这首歌和后面排的歌一起交给电视。小爱能接到哪一秒，要看音箱和音频是否支持定位。
 
-- **服务端**（Go + SQLite）：NAS 上一个 Docker 容器，是大脑。听小爱的对话、找歌、推流、记账，网页关了它照样干活。
-- **网页**（React + TypeScript，嵌在服务端里）：手机、平板、电脑打开就能用，装到主屏就是一个应用。遥控所有喇叭，也能自己出声。
-- **原生客户端**：[安卓](android-native/README.md)（Kotlin + Jetpack Compose + Media3）和 [Windows](windows-native/README.md)（WinUI 3 + .NET 8），共用一份 Rust 核心 [native-core](native-core/README.md)。锁屏和通知栏能控制，后台不掉线。
-- **电视端**（Kotlin + Compose for TV + Media3）：Android TV 应用。大屏点歌、看歌词，自己就是一只喇叭，也能被手机遥控、和手机互相接力。
+<img src="docs/images/poster-charts.webp" alt="热歌榜的曲库匹配结果，电脑截图中排第一的是《两难》，手机截图中是《葡萄成熟时》" width="100%">
 
-## 一句话，三秒钟
+把今天的热歌榜存成歌单，明天换榜也能接着听。想补齐收藏，就导出[缺歌清单](docs/usage.md#榜单和网易云歌单)。
 
-<img src="docs/images/desk-flow.webp" alt="流转：一句“放一首成都”经过曲库、四个在线音源，最终在客厅音箱出声" width="100%">
+<img src="docs/images/poster-themes.webp" alt="同一首《Mojito》在夜渡深青、玄墨纯黑、晨雾青和暖宣纸四种主题下的播放页" width="100%">
 
-对客厅的小爱说“放一首成都”。
+白天用暖宣纸，熄灯后换玄墨纯黑。给网页[挑好日间和夜间主题](docs/usage.md#日间和夜间主题)，它就能跟着系统换。
 
-曲库里没有。四家在线音源同时问，网易云先给出完整版。TrackFerry 先让小爱安静，再把歌推给音箱，等音箱真的取了流、报了在播，最后把音量还回去。图里这一次，从听到点歌到音箱出声用了 3.1 秒。
+<img src="docs/images/poster-brand.webp" alt="八种界面形象，包括纸船、唱盘、锦鲤、卡带、音符、小猫、耳机和声波" width="100%">
 
-这一路经过了谁、为什么选这首、每一步花了多久，都画在“流转”页上，事后还能回放。小爱嘴快想抢在前奏前面说“好的”？有三种压法，按音箱选。
+进度条上的锦鲤可以换成听歌小猫。也可以上传自家猫的照片，[让它陪全家听歌](docs/usage.md#界面形象)。
+
+<img src="docs/images/poster-home.webp" alt="Home Assistant、开放接口和事件推送把音箱接入家庭自动化" width="100%">
+
+门铃响了，音箱插播一声提醒，再接着唱。用 [Home Assistant](docs/homeassistant.md#打开) 编排自动化，或直接[推送一段音频](docs/usage.md#推送音频)。
 
 ## 功能
 
-<img src="docs/images/hero.svg" alt="小爱点歌，曲库优先" width="100%">
+### 找到想听的
 
-<table>
-<tr>
-<td width="33%" valign="top"><h3>🗣️ 开口点歌</h3>歌名、歌手、专辑、歌单、收藏都能点，“放热歌榜”“放我网易云喜欢的歌”也行。“换成林屿的版本”“收藏这首”接得住，听错一个字会按曲库纠正。</td>
-<td width="33%" valign="top"><h3>🎵 几家曲库，一个曲库</h3>飞牛音乐、Navidrome、Jellyfin、Emby、音乐文件夹可以同时开，在「来源顺序」里排先后。同一首歌只显示一份，放排前面的；那家连不上，自动换下一家。</td>
-<td width="33%" valign="top"><h3>🌊 在线补歌</h3>曲库没有的，先问你加的 Subsonic 服务器，再从酷我、酷狗、咪咕、网易云找免费完整版；登录自己的网易云，会员能听的也能放。每个来源单独开关。</td>
-</tr>
-<tr>
-<td valign="top"><h3>🏆 榜单</h3>网易云、酷我、酷狗、QQ 音乐各四张，每张前 100 首。曲库有的会标出来，能只放曲库有的，能存成歌单。电视上也有。</td>
-<td valign="top"><h3>☁️ 网易云歌单</h3>贴分享链接，或从登录的账号里挑，“我喜欢的音乐”也行，每天自动同步。曲库没有的歌进缺歌清单，能导出表格，补进曲库后自己消失。</td>
-<td valign="top"><h3>❤️ 收藏和歌单</h3>收藏页汇总各个来源，同一录音只显示一行。新建歌单可选 TrackFerry 或支持创建的曲库。同名歌单可一起加，也可以指定来源。用榜单存出的本地歌单一样能换封面、改名和删除。</td>
-</tr>
-<tr>
-<td valign="top"><h3>📡 投放</h3>DLNA 和 Chromecast 设备直接出现在“切换到”里，由服务器驱动。设备掉线自动重连，被别的应用占着不硬抢。</td>
-<td valign="top"><h3>📺 电视端</h3>同一局域网里自动找到 NAS，输入配对码就连上。曲库、搜索、榜单、歌词都在大屏上，声音从电视出。</td>
-<td valign="top"><h3>🔀 接力</h3>正在放的歌，可以从音箱换到电视，再接回手机。队列和播放方式一起带过去，支持定位的音频从原进度附近接着放。</td>
-</tr>
-<tr>
-<td valign="top"><h3>🎚️ 真实音质</h3>“此刻”页标的是实际取到的格式和码率，不是猜的。点一下看同一首歌的其他版本，从当前进度换过去。音箱放不了无损，可以先在 NAS 上转成 MP3。</td>
-<td valign="top"><h3>🔁 连续播放</h3>专辑、歌手、收藏、歌单、榜单按各自的列表放；单曲播完可停止，也可从曲库或收藏里接随机音乐。想听的排到“下一首放”。故事歌单可以排除出音乐随机，按集数播一遍，并记住听到哪一集。</td>
-<td valign="top"><h3>🤫 压住小爱</h3>普通、加强、等她说完，三种方式按音箱选。小爱负责听，TrackFerry 负责放；听歌时和她聊两句，聊完从断点接着唱。</td>
-</tr>
-<tr>
-<td valign="top"><h3>🔊 多台音箱</h3>每台各放各的，分别设为不接入、观察或接管。观察只记录会放什么，不出声，适合先试再交权。</td>
-<td valign="top"><h3>🧹 缓存与空间</h3>线上歌、转码的 MP3、封面共用一个上限，默认 4 GB，满了先删最久没用的。放在哪、盘还剩多少、各占多少一眼看清，能分类清空。</td>
-<td valign="top"><h3>🔔 事件推送</h3>放了一首歌、有歌放不了、音箱上的一句话、歌单刷新了，推到钉钉、飞书、企业微信、Telegram 等群，或你自己的 Webhook，送不到再试 3 次。</td>
-</tr>
-<tr>
-<td valign="top"><h3>🏠 Home Assistant</h3>每只音箱都是一个媒体播放器，状态实时推送；能翻曲库、点歌、播报，也能给 Music Assistant 当播放器。</td>
-<td valign="top"><h3>🤖 AI 问答（实验性）</h3>对小爱说“请问……”问一句，或说口令进入连着聊，接上自己的大模型问问题，回答用选好的声音播报。哼不出歌名？说一句歌词或描述一下，它帮你猜是哪首。</td>
-<td valign="top"><h3>⬆️ 一键更新</h3>设置页点一下就升级。更新包验签，新版本起不来自动退回旧版本。</td>
-</tr>
-<tr>
-<td valign="top"><h3>📱 原生客户端</h3>安卓和 Windows 纯原生 App：锁屏和通知栏控制、后台不掉线、局域网自动找到服务端，App 里一键更新自己和服务端。</td>
-<td valign="top"><h3>👨‍👩‍👧 家庭成员</h3>每人一个账号。收藏和歌单全家共用，歌单可以指定专人管，闹钟按人和音箱授权；系统设置只有管理员能动。</td>
-<td valign="top"><h3>⏰ 音乐闹钟</h3>到点用收藏、歌单、榜单或单曲叫醒，按法定工作日和调休响；响铃时说「停止播放」就停。</td>
-</tr>
-<tr>
-<td valign="top"><h3>🚗 在家在外都能听</h3>填一次外网地址，安卓、Windows 和电视出门自动切过去，回家再切回来。两边的音质分开选。</td>
-<td valign="top"><h3>🎙️ 传声</h3>按住说句话，家里的音箱就播出来，播完从断点接着放歌。门铃、提醒也能用一个网址推过来。</td>
-<td valign="top"><h3>📦 歌单搬家</h3>导入 M3U8、CSV 或一段文本，先预览能对上几首。也能导出单张，或把自建歌单和收藏一次打包。歌词不对，还能换一份。</td>
-</tr>
-</table>
+- <a name="&#xfe0f;-开口点歌"></a>[语音点歌](docs/usage.md#能听懂的说法)　点歌手、专辑、收藏、歌单、文件夹或榜单，也能换版本、纠正听错的字。
+- <a name="-几家曲库一个曲库"></a>[合并曲库](docs/usage.md#曲库从哪来)　自定来源顺序，首选连不上就换另一家的同一录音。
+- <a name="-在线补歌"></a>[在线补歌](docs/usage.md#在线补歌)　Subsonic、酷我、酷狗、咪咕、网易云分别开关。登录自己的网易云，会员能听的也能放。
+- <a name="-榜单"></a><a name="&#xfe0f;-网易云歌单"></a>[榜单与网易云歌单](docs/usage.md#榜单和网易云歌单)　四家平台各四张榜，可只听曲库已有的歌。网易云歌单每天同步。
+- <a name="&#xfe0f;-收藏和歌单"></a>[收藏和歌单](docs/usage.md#收藏和歌单)　合并收藏，指定写入位置，批量加歌、改名、换封面。
+- <a name="-歌单搬家"></a>[歌单搬家](docs/usage.md#导入和导出歌单)　导入前先看匹配结果，自建歌单和收藏可以一起打包。
 
-## 几个常用例子
+### 放到想听的地方
 
-- **开口放自己曲库里的歌。** 连好曲库后，对小爱说「播放晴天」，或者在手机上搜到这首歌，再选要出声的设备。只有一个曲库时，连好就可以听。
-- **收藏一首歌，顺手加到通勤歌单。** 点红心或说「收藏这首」，在收藏页就能看见这首歌的位置。说「加到通勤歌单」，会写入能访问的完全同名歌单。只想加到飞牛，就说「加到飞牛的通勤歌单」。
-- **睡前故事从昨天那一集接着听。** 建张「睡前故事」歌单，在「顺序与进度」里按集数排序、开启按顺序播放一次和跨设备记进度，再把其中的曲目排除出音乐随机。明天直接说「播放睡前故事歌单」，或在手机、电视上点「继续播放」。前奏和说书就此各走各的。
+- <a name="-压住小爱"></a><a name="-多台音箱"></a>[小爱音箱](docs/usage.md#压住小爱的回答)　逐台选模式，三种办法压住回答，聊完接着唱。
+- <a name="-电视端"></a><a name="-投放"></a>[电视](android-tv/README.md#用法)与[投放](docs/configuration.md#投放到-dlna--chromecast)　遥控器搜歌看词，DLNA、Chromecast 交给服务器控制，掉线重连，不抢别的应用。
+- <a name="-接力"></a><a name="-从手机继续到电视"></a>[接力](docs/usage.md#切换输出)　把歌曲、进度、队列和播放方式带到下一台设备。
+- <a name="&#xfe0f;-真实音质"></a>[实际音质](docs/usage.md#音质和版本)　看格式和码率，原地换版本，音箱放不了无损可[转 MP3](docs/configuration.md#无损转-mp3)。
+- <a name="-连续播放"></a>[连续播放](docs/usage.md#连续播放)　插到下一首、整单连播、随机接歌，故事按集数[记住进度](docs/usage.md#睡前故事从昨天那一集接着听)。
+- <a name="-原生客户端"></a><a name="-在家在外都能听"></a>[安卓和 Windows](docs/usage.md#安装与更新原生客户端)　自动发现服务器，后台播放，锁屏和耳机控制。[在外面听](docs/usage.md#在外面也想听)可自动换地址、分开选音质。
+
+### 一家人一起用
+
+- <a name="-家庭成员"></a>[家庭成员](docs/usage.md#家庭成员与权限)　各自登录，共用收藏和歌单，分配歌单管理者和闹钟权限。
+- <a name="-音乐闹钟"></a>[音乐闹钟](docs/usage.md#音乐闹钟)　用单曲、收藏、歌单或榜单叫醒你，认工作日和调休。
+- <a name="&#xfe0f;-传声"></a><a name="-ai-问答实验性"></a>[传声](docs/usage.md#传声)　按住说「吃饭了」，让几台音箱都播一遍。[AI 问答](docs/usage.md#ai-问答实验性)可接自己的模型，聊天或凭歌词猜歌。
+- <a name="-home-assistant"></a><a name="-事件推送"></a>[智能家居](docs/homeassistant.md#能做什么)　翻曲库、点歌、播报，给 Music Assistant 当播放器。[事件推送](docs/usage.md#事件推送)把播放、缺歌等消息发到群里或 Webhook。
+- <a name="-缓存与空间"></a>[缓存与空间](docs/usage.md#缓存与空间)　线上歌、转码和封面共用上限，默认 4 GB，可分类清空。
+- <a name="&#xfe0f;-一键更新"></a>[更新与退回](docs/deployment.md#更新与退回)　支持页面更新的版本会验签，新程序起不来会自动退回。
+
+<a name="几个常用例子"></a>
+
+**试试这两句**　「收藏这首」→「加到通勤歌单」。只想写到一家，就说「加到飞牛的通勤歌单」。[看看还能怎么说](docs/usage.md#能听懂的说法)
+
+## 整体结构
+
+你用小爱、手机、电脑或电视点歌，NAS 上的 [TrackFerry](docs/architecture.md#点歌流程) 先查自家曲库，再按需找线上版本，把歌送到你选的设备。
+
+<details>
+<summary>展开看完整结构图</summary>
+
+<p align="center">
+  <img src="docs/images/topology.webp" width="510" alt="歌从哪里来：飞牛音乐、Navidrome、Jellyfin、Emby 曲库服务器，可同时挂载的音乐文件夹，四家榜单和网易云歌单，四家在线平台与 Subsonic 服务器。谁来发号施令：对小爱说‘播放潮汐’，手机或电脑（第 2 端）的网页、安卓或 Windows 原生应用，点歌看歌词的电视应用（第 3 端），接入自动化的 Home Assistant 媒体播放器。中间是 NAS 上一个 Docker 容器里的 TrackFerry 服务端（第 1 端），负责听懂口令、层层找歌、压住小爱、断点续播、下一首排队、连播与随机、换版本、接力换设备、多曲库合一、收藏与歌单、缺歌清单、缓存与空间、事件推送、AI 问答和验签自更新。声音落在各放各的小爱音箱、装了 TrackFerry 的电视、DLNA 功放音响或电视盒子、用 Google 投放协议的 Chromecast，也能从手机或电脑本机直出，或经 AirPlay、Cast 播放。">
+</p>
+
+[服务端](docs/architecture.md)用 Go 和 SQLite，内置 React 网页。安卓和 Windows 共用 [Rust 核心](native-core/README.md)，[电视端](docs/android-tv.md)用 Compose for TV 和 Media3。
+
+</details>
 
 ## 界面
 
-### 📱 手机：口袋里的总控台
+网页和安卓手机、电视、Windows 客户端的截图均为实拍，已脱敏。封面、歌手照、音乐平台图标和歌词都做了模糊处理，歌词只保留正在唱的一句。版权归各自权利人。点图可放大。
+
+<a name="-手机口袋里的总控台"></a>
+
+### 手机网页
 
 <p align="center">
-  <img src="docs/images/m-home.webp" alt="此刻：歌词与真实音质" width="24%">
-  <img src="docs/images/m-search.webp" alt="搜索" width="24%">
-  <img src="docs/images/m-library.webp" alt="曲库" width="24%">
-  <img src="docs/images/m-speakers.webp" alt="音箱" width="24%">
+  <img src="docs/images/frame-m-now-dark.webp" alt="深色播放页《Mojito》" width="32%">
+  <img src="docs/images/frame-m-library.webp" alt="曲库专辑封面墙" width="32%">
+  <img src="docs/images/frame-m-now-light.webp" alt="浅色播放页《稻香》" width="32%">
 </p>
 
 <p align="center">
-  <img src="docs/images/m-flow.webp" alt="流转" width="24%">
-  <img src="docs/images/m-tv.webp" alt="电视和投放" width="24%">
-  <img src="docs/images/m-settings.webp" alt="设置" width="24%">
-  <img src="docs/images/m-versions.webp" alt="换个版本" width="24%">
+  <img src="docs/images/frame-m-flow.webp" alt="试一句的流转路径" width="32%">
+  <img src="docs/images/frame-m-queue.webp" alt="《七里香》专辑的播放列表，正在播放《我的地盘》" width="32%">
+  <img src="docs/images/frame-m-output.webp" alt="切换输出的设备列表" width="32%">
 </p>
 
-- **此刻**：歌词跟着唱，切歌、拖进度、调音量、换播放方式、收藏、加歌单、换一只喇叭，都在一屏里
-- **搜索**：曲库和在线音源一起搜，在线结果也按歌手、专辑分好组，点一下就放，也能排到下一首
-- **曲库**：几家曲库合成一份，收藏、歌单、专辑、歌手、随手翻到的，每一处都能整张、整单连播；网易云歌单也在“歌单”里
-- **榜单**：四家平台的榜单，曲库有的会标出来，每首写明是曲库有、平台有还是按歌名找
-- **音箱**：每台的模式、音量、队列和压住小爱的方式，一眼看完
-- **电视和投放**：配对电视，开关 DLNA 和 Chromecast；也能用浏览器自带的 AirPlay 或 Cast 把这台手机的声音送出去
-- **整页跟着封面变色**，底栏是会折射的液态玻璃。好看不算功能，但确实好看
+<details>
+<summary>展开看更多手机网页（5 张）</summary>
 
-安卓手机和 Windows 电脑也可以装原生客户端（见[安装与更新](docs/usage.md#安装与更新原生客户端)）。它连接同一台服务器，支持锁屏、通知栏和耳机控制。
+<p align="center">
+  <img src="docs/images/frame-m-lyrics.webp" alt="当前歌词与进度" width="32%">
+  <img src="docs/images/frame-m-speakers.webp" alt="音箱列表与立体声组合" width="32%">
+  <img src="docs/images/frame-m-search.webp" alt="按歌手、专辑、歌曲搜索" width="32%">
+</p>
 
-### 🖥️ 电脑：同一套，更宽
+<p align="center">
+  <img src="docs/images/frame-m-charts.webp" alt="手机热歌榜首是《葡萄成熟时》，歌曲旁标有来源" width="32%">
+  <img src="docs/images/frame-m-settings.webp" alt="按类别查看设置" width="32%">
+</p>
 
-| 此刻 | 曲库 |
-| :---: | :---: |
-| ![此刻](docs/images/desk-home.webp) | ![曲库](docs/images/readme-library.webp) |
+</details>
 
-### 📺 电视：大屏也归它管
+<a name="&#xfe0f;-电脑同一套更宽"></a>
 
-| 首页 | 正在播放 |
-| :---: | :---: |
-| ![电视首页](docs/images/tv-home.webp) | ![电视正在播放](docs/images/tv-player.webp) |
+### 电脑网页
 
-网页「设置 → 下载客户端」里按服务器自己的版本给出安卓、Windows、电视盒子和飞牛应用包。
-也可以去 [Releases](https://github.com/madrays/trackferry/releases) 找同名文件——64 位盒子用
-`trackferry-tv-<版本>-android-arm64-v8a.apk`，32 位用 `...-armeabi-v7a.apk`（拿不准就用 32 位的，
-64 位盒子也能装），之后可以在设置页一键更新。说明见 [docs/android-tv.md](docs/android-tv.md)。
+<p align="center">
+  <img src="docs/images/frame-d-now-dark.webp" alt="深色播放页《Mojito》" width="49%">
+  <img src="docs/images/frame-d-library.webp" alt="曲库专辑墙" width="49%">
+</p>
 
-管理员可以在「设置 → 设备与安全 → 界面形象」为全家选一套[播放动画](docs/usage.md#界面形象)。除了锦鲤，还有纸船、听歌小猫等 7 套形象，也能在网页上换成自己的图片。
+<p align="center">
+  <img src="docs/images/frame-d-flow.webp" alt="试一句的流转与耗时" width="49%">
+  <img src="docs/images/frame-d-album.webp" alt="《七里香》专辑曲目" width="49%">
+</p>
 
-### 📚 从手机继续到电视
+<details>
+<summary>展开看更多电脑网页（8 张）</summary>
 
-| 手机 · 歌单顺序与进度 | Android TV · 继续播放 |
-| :---: | :---: |
-| <img src="docs/images/readme-listening.webp" alt="手机上的顺序和进度设置" width="280"> | <img src="docs/images/readme-tv-listening.webp" alt="Android TV 上的歌单与继续播放按钮" width="620"> |
+<p align="center">
+  <img src="docs/images/frame-d-now-light.webp" alt="浅色播放页《稻香》" width="49%">
+  <img src="docs/images/frame-d-search.webp" alt="搜索周杰伦的结果" width="49%">
+</p>
 
-在手机或网页上编辑歌单、换封面和设置顺序。电视上可以选集、继续播放或从头开始，播放进度记在服务器上。
+<p align="center">
+  <img src="docs/images/frame-d-artist.webp" alt="陈奕迅的专辑" width="49%">
+  <img src="docs/images/frame-d-charts.webp" alt="电脑热歌榜首是《两难》，曲库已有 31 首" width="49%">
+</p>
 
-<sub>界面截图来自网页和 Android TV 模拟器，使用演示曲库与测试设备。</sub>
+<p align="center">
+  <img src="docs/images/frame-d-say.webp" alt="「怎么说」把「我想听原野是我家」分成口令和歌名" width="49%">
+  <img src="docs/images/frame-d-speakers.webp" alt="音箱和立体声组合" width="49%">
+</p>
+
+<p align="center">
+  <img src="docs/images/frame-d-speaker.webp" alt="单台音箱的接管和转码选项" width="49%">
+  <img src="docs/images/frame-d-settings.webp" alt="各类设置和曲库来源" width="49%">
+</p>
+
+</details>
+
+<a name="-电视大屏也归它管"></a>
+
+### 原生客户端
+
+[安卓手机](android-native/README.md) · [Windows](windows-native/README.md) · [Android TV](android-tv/README.md)
+
+<p align="center">
+  <img src="docs/images/poster-android.webp" alt="安卓手机的「此刻」播放《葡萄成熟时》，后面是曲库专辑墙" width="32%">
+  <img src="docs/images/poster-windows.webp" alt="Windows 的沉浸舞台显示《葡萄成熟时》的封面和歌词，后面是曲库窗口" width="32%">
+  <img src="docs/images/poster-tv.webp" alt="Android TV 播放《葡萄成熟时》，左侧是封面和频谱，右侧是同步歌词" width="32%">
+</p>
 
 ## 快速开始
 
-准备一台 NAS（amd64 或 arm64；32 位 armv7 也有镜像，但还没在实机上测过）。要用小爱点歌时，再准备同一局域网内的小爱音箱。只用手机、电脑、电视或投放设备也可以。
+**飞牛 fnOS**　在应用中心安装 TrackFerry，点桌面图标就能看到初始化码。也可以[手动安装 FPK](fnos-app/README.md#安装和首次打开)。
 
-两种装法，选一个：
-
-- **Docker**（下面这段）：任何有 Docker 的 NAS 都能用。
-- **飞牛应用包**：fnOS 用户按 CPU 装 `trackferry-<版本>-fnos-x86.fpk` 或 `-fnos-arm.fpk`，在应用中心里点装，不需要 Docker、不用写配置。
-  装完打开桌面图标，**初始化码直接显示在页面上**。详见 [fnos-app/README.md](fnos-app/README.md)。
-
-**1. 下载部署文件**
+**Docker**　在 NAS 上下载部署文件、启动服务，从日志里取初始化码。
 
 ```sh
 mkdir -p trackferry && cd trackferry && curl -fLO https://raw.githubusercontent.com/madrays/trackferry/main/compose.yaml
+docker compose up -d
+docker compose logs trackferry
 ```
 
-**2. 看一眼配置**
+打开 `http://<NAS 地址>:18561`，填初始化码，设置管理密码。没有小爱就在下一步跳过关联小米账号。在「设置 → 曲库」连上一家曲库，进「搜索」点一首歌，先在本机听。网页打不开，先看 NAS 防火墙有没有放行 TCP 18561。
 
-`compose.yaml` 里可能要改的只有三处：
+<details>
+<summary><b>用音乐文件夹，或改端口、缓存盘</b></summary>
 
-- **端口**：默认 18561，电视端自动用 18562；
-- **音乐文件夹**：只读挂一个文件夹当曲库（挂上后在「设置 → 曲库 → 音乐文件夹」打开，能和飞牛音乐、Navidrome、Jellyfin、Emby 同时开；Docker 和飞牛应用包能用，可以加好几个文件夹）；
-- **在线歌的缓存**：默认放在 `data/cache`。线上歌、转码的文件、封面共用一个上限，默认 4 GB，满了先删最久没用的，在「设置 → 设备与安全 → 缓存与空间」里调或分类清空。想把线上歌放到别的盘就挂一个 `/cache`；转码的文件默认在 `data/mp3`，挂了 `/cache` 后可在同一页改成放缓存盘。
+Docker 需要 Linux NAS 和 Compose v2。支持 amd64、arm64，另有未经实机验证的 armv7 镜像。没找到初始化码可执行 `docker exec trackferry /trackferry setup-code`。
 
-音箱从「设置 → 小爱音箱 → 音箱取歌地址」显示的地址取流。请填音箱能访问的 NAS 地址，点「保存并试一下」检查。手机端显示服务器当前用于取流的地址。
+网页默认用 TCP 18561，电视直连用 TCP 18562。要改端口，请看[配置](docs/configuration.md)。线上歌默认存进 `data/cache`，也可以[换到别的盘](docs/deployment.md#把听过的线上歌放到机械盘)。
 
-> 老版本升级上来的 `compose.yaml` 里如果还留着 `TRACKFERRY_URL`，不删也能用：
-> 它只作为全新部署的初始值，页面里设过的值优先。
-
-想用音乐文件夹的话，顺手把 `volumes` 里音乐文件夹那一行的 `#` 去掉，改成自己的路径，末尾的 `:ro` 保留；起来后在「设置 → 曲库 → 音乐文件夹」把开关打开：
+用音乐文件夹时，编辑 `compose.yaml`，去掉 `volumes` 下音乐文件夹那一行开头的 `#`。把左边换成 NAS 上的实际路径，保留右边的 `:ro` 只读挂载。
 
 ```yaml
 - /vol1/1000/Music:/music:ro
@@ -221,54 +222,36 @@ mkdir -p trackferry && cd trackferry && curl -fLO https://raw.githubusercontent.
 - /vol3/1000/儿歌:/music-kids:ro
 ```
 
-`/music` 是主文件夹，打开开关就有。另外两个在同一页点「添加文件夹」，选 `/music-live` 和 `/music-kids`。
+在文件所在目录再执行 `docker compose up -d`。到「设置 → 曲库 → 音乐文件夹」打开开关，主文件夹 `/music` 就能用了。再点「添加文件夹」，分别选 `/music-live` 和 `/music-kids`。
 
-> [!WARNING]
-> **音箱放 FLAC 不出声？** L05B、L05C、LX05、L16A 等型号放不了无损，TrackFerry 默认先把无损歌转成 320k MP3 再给它们（你的能放无损就在音箱页关掉“无损转 MP3”）。飞牛音乐里的歌由飞牛转，默认镜像就行（48 kHz 的歌结尾会少最多 2 秒左右）。音乐文件夹里的歌要 ffmpeg：把 `compose.yaml` 里的 `image` 改成 **`madrays/trackferry:ffmpeg`**。别的型号不出声，装了 ffmpeg 后在“音箱”页点开那台音箱，打开 **“无损转 MP3”**。
->
-> ffmpeg 的代价：每首歌第一次要等几秒（ARM 小盒子可能十几秒）、转码时占一个 CPU 核、MP3 有损；这个镜像约 220 MB，不能在设置页一键更新。详见[无损转 MP3](docs/configuration.md#无损转-mp3)。
+</details>
 
-**3. 启动**
+<details>
+<summary><b>接管小爱音箱，或排查没声音的原因</b></summary>
 
-```sh
-docker compose up -d
-```
+登录小米账号，在「设置 → 小爱音箱 → 音箱取歌地址」填音箱能访问的 NAS 地址，点「保存并试一下」。老配置的 `TRACKFERRY_URL` 只提供初始值，网页保存的地址优先。
 
-**4. 拿到初始化码**
+把音箱设为「观察」，说「播放晴天」，去「流转」看它找得对不对。先让其他程序退出对这台音箱的控制，再改成「接管」。**一只喇叭只能有一个神。**
 
-码在容器启动日志里，单独一个框，`docker compose logs trackferry` 就能看到。
-也可以用命令再看一次：
+**MP3 能放，FLAC 没声音？** 点开那台音箱，检查「无损转 MP3」。L05B、L05C、LX05、L16A 默认开启，能放无损的音箱可以关掉。
 
-```sh
-docker exec trackferry /trackferry setup-code
-```
+- 飞牛音乐、Navidrome、Jellyfin 和 Emby 可以在各自的服务器转码，用默认镜像即可。
+- 音乐文件夹需要 ffmpeg。把 `compose.yaml` 的 `image` 改成 `madrays/trackferry:ffmpeg`，再执行 `docker compose up -d`。这个镜像要用命令更新。
 
-**5. 完成设置**
+[查看转码耗时、音质和限制](docs/configuration.md#无损转-mp3)
 
-打开 `http://<NAS 地址>:18561`，填初始化码，设管理密码，然后：
+管理页打不开或音箱取不到歌，先查 TCP 18561。[按症状排查](docs/troubleshooting.md#接管了没出声)
 
-- 在「设置 → 曲库」连上飞牛音乐、Navidrome、Jellyfin、Emby，或打开音乐文件夹；接一家就能用，开了不止一家再在「来源顺序」里排先后。有补歌需要，可以在「设置 → 找歌」另加 Subsonic 服务器；
-- 有小爱就登录小米账号（没有可以跳过），先把音箱设为“观察”，看过流转觉得靠谱，再改成“接管”。
+</details>
 
-**6. 装到手机，全家一起用**
+<details>
+<summary><b>装到手机、电脑和电视，接上功放</b></summary>
 
-iPhone 用 Safari 打开，分享 → 添加到主屏幕。
+iPhone 用 Safari 打开，点「分享 → 添加到主屏幕」。安卓、Windows 和电视在网页「设置 → 关于 → 下载客户端」找对应版本。[安装与更新](docs/usage.md#安装与更新原生客户端) · [给家人开账号](docs/usage.md#给家人开账号)
 
-安卓和 Windows 也可以装原生客户端：在网页「设置 → 下载客户端」下载，锁屏能控制、后台不掉线，App 里一键更新。
-两种方式的取舍见[装到手机或电脑桌面](docs/usage.md#装到手机或电脑桌面)。
+电视打开应用选 NAS，再在「更多 → 电视和投放」里输入电视上的配对码。DLNA 和 Chromecast 也在这里打开。电视直连用 TCP 18562，HTTPS 反代走网页端口。自动发现用 UDP 5353，DLNA 搜索用 UDP 1900。[放行端口](docs/deployment.md#第四步放行端口)
 
-只有管理员一个账号时，全家用同一个管理密码登录；想各用各的，在「设置 → 设备与安全 → 家庭成员」给家人开账号，见[家庭成员与权限](docs/usage.md#家庭成员与权限)。每台设备会自动起个名字，在「设置 → 设备与安全 → 这台设备」里改成“客厅 iPad”这样好认的，往音箱送歌时会写上是谁点的。见[家里多人一起用](docs/usage.md#家里多人一起用)。
-
-**7. 电视和投放（可选）**
-
-- **电视：** 在 [Releases](https://github.com/madrays/trackferry/releases) 下载电视应用装到盒子上，打开后选这台 NAS，在网页“更多 → 电视和投放 → 配对电视”里输入屏幕上的配对码。
-- **投放：** 同一个页面里打开局域网里的 DLNA / Chromecast 设备，它就出现在“切换到”里。
-
-> [!IMPORTANT]
-> 接管前，先让 xiaomusic 等程序退出对这台音箱的控制。一只喇叭只能有一个神。
-
-> [!TIP]
-> 管理页打不开或音箱不出声，先检查 TCP 18561。电视可用 HTTPS 反代这个端口，局域网直连用 TCP 18562。UDP 5353 用于自动发现，不能组播时仍可手动连接。DLNA 搜索使用 UDP 1900。见[部署教程](docs/deployment.md#第四步放行端口)。
+</details>
 
 <details>
 <summary><b>更新</b></summary>

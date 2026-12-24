@@ -1,5 +1,7 @@
 # native-core
 
+[文档首页](../docs/README.md) · [上一篇 · 架构](../docs/architecture.md) · [下一篇 · 接口](../docs/api.md)
+
 安卓和 Windows 原生客户端共用的 Rust 核心，一处实现、两端调用。
 
 | crate | 做什么 | 谁在用 |

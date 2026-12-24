@@ -1,5 +1,7 @@
 # 在 Home Assistant 里自由发挥
 
+[文档首页](README.md) · [上一篇 · 智能家居](homeassistant.md) · [下一篇 · 排查](troubleshooting.md)
+
 装好 [TrackFerry 集成](homeassistant.md) 以后，音箱就是 Home Assistant 里普通的实体：卡片、自动化、脚本、模板和自己写的前端都能用。本文把能用的东西列全，示例里的实体 ID 换成你自己的。
 
 在“开发者工具 → 状态”里搜 `trackferry_id`，就能看到每台音箱的媒体播放器和它现在的全部属性。

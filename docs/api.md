@@ -1,6 +1,12 @@
 # 接口
 
-管理页使用的 JSON 接口，也可以给脚本用。接口可能随版本调整。
+[文档首页](README.md) · [上一篇 · 原生核心](../native-core/README.md) · [下一篇 · 致谢](credits.md)
+
+这里是管理页使用的 JSON 接口，脚本也能调用。接口可能随版本调整。
+
+- **接客户端**　[鉴权与角色](#鉴权与角色) · [安卓和 Windows 契约](openapi-client-v1.yaml) · [电视](#android-tv) · [连接地址](#在家和在外的地址)
+- **控制播放**　[点歌与音箱](#点歌与音箱) · [曲库与音源](#曲库与音源) · [列表与榜单](#列表与榜单) · [电视遥控与投放](#电视遥控与投放)
+- **做自动化**　[事件推送](#事件推送) · [推送音频](#推送音频) · [Home Assistant](homeassistant.md#接口) · [音乐闹钟](#音乐闹钟)
 
 ## 播放体验
 
@@ -101,12 +107,14 @@
 
 ## 在家和在外的地址
 
+客户端连接地址由 `/api/network` 管理，音箱取歌地址由 `/api/public-url` 管理。保存取歌地址不会覆盖已配置的客户端地址。只有两个连接地址都为空时才从取歌地址推断，推断的公网地址只供音箱取歌。
+
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/network` | 两个地址 `home_url`、`away_url`，在外地址能不能给客户端用 `away_client_ok`、给音箱取歌 `away_stream_ok`，验证过没有 `away_verified`，当前线路 `current_route`。管理员另有 `devices`（各设备拿到新地址没有）和 `ipv6_hint` |
 | `POST /api/network/check` `{"url":""}` | 检测一个在外地址（管理员）：`status` 为 `both_ok`、`stream_only`、`client_only`、`other_service` 或 `unreachable` |
 | `POST /api/network/verify/start` `{"url":""}` · `GET /api/network/verify-status/{id}` | 用手机流量验证（管理员）：返回要打开的 `verify_url`，再查结果。`GET /api/network/verify/{token}` 是手机打开的那一页，不用登录 |
-| `PUT /api/network/home` `{"url":""}` | 保存在家地址（管理员）；`{"empty":true}` 清空 |
+| `PUT /api/network/home` `{"url":""}` | 保存在家地址（管理员）。取歌地址原先与在家地址相同时同步更新。`{"empty":true}` 清空在家地址 |
 | `PUT·DELETE /api/network/away` | 保存、删除在外地址（管理员）。没验证过返回 `400 not_verified`，带 `force_unverified` 仍然保存；公网 HTTP 要带 `allow_http`，否则返回 `400 insecure_http` |
 
 ## 曲库与音源
@@ -290,7 +298,9 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 
 榜单和网页同一份：`GET /api/tv/v1/charts` 列出平台和榜单，`GET /api/tv/v1/charts/{platform}` 给每张榜的 `summary`（曲库有几首），`GET /api/tv/v1/charts/{platform}/{key}` 给整张榜。每首带 `state`（`library`、`online`、`missing`）：曲库的歌带 `track`（和 `/queue` 里的歌同样的字段，不带文件路径），在线能放的带 `key` 和 `source`，按歌名去找的带 `by_name`。`POST /api/tv/v1/charts/{platform}/{key}/save` 用 `{"name":""}` 把榜单存成歌单。
 
-`GET /api/tv/v1/queue?source=random` 返回随机的 30 首，电视点播单曲后用它接着放。`/lyrics/{id}` 带上这首歌的 `offset_ms`，`PUT /api/tv/v1/lyrics/{id}/offset` 用 `{"offset_ms":300}` 改它，范围是 ±60000，正数让歌词提前。这个值和网页共用。
+`GET /api/tv/v1/queue?source=random` 按[共享列表规则](../design/list-rules.json)返回最多 500 首随机歌曲，供电视在单曲后续播。关闭单曲续播时返回空列表。
+
+`/lyrics/{id}` 带上这首歌的 `offset_ms`，`PUT /api/tv/v1/lyrics/{id}/offset` 用 `{"offset_ms":300}` 改它，范围是 ±60000，正数让歌词提前。这个值和网页共用。
 
 `GET /api/tv/v1/app?abi=armeabi-v7a|arm64-v8a` 说明和服务器同版本的电视应用：`version`、`phase`（空、`download`、`ready`、`failed`）、进度 `done`/`total`、就绪后的 `size` 和 `sha256`，失败时的 `error`。`POST` 同一路径让服务器从 Release 取包并核对签名。就绪后 `GET /api/tv/v1/app/apk?abi=` 下载安装包，响应头 `X-TrackFerry-SHA256` 和 `X-TrackFerry-Version` 给出校验值和版本。
 

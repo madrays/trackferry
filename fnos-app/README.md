@@ -1,6 +1,14 @@
 # 飞牛应用包
 
-把 TrackFerry 打成飞牛 fnOS 的 `.fpk`，在应用中心里一键装、一键起停。
+[文档首页](../docs/README.md) · [上一篇 · 部署](../docs/deployment.md) · [下一篇 · 配置](../docs/configuration.md)
+
+## 安装和首次打开
+
+1. 在飞牛应用中心安装 TrackFerry。也可从 [Releases](https://github.com/madrays/trackferry/releases/latest) 下载应用包，在应用中心选「手动安装」。Intel 和 AMD 选 `trackferry-<版本>-fnos-x86.fpk`，ARM64 选 `trackferry-<版本>-fnos-arm.fpk`。
+2. 启动后点桌面图标，按页面显示的初始化码设置管理密码。「文件管理 → 应用文件 → trackferry」里的 `初始化码.txt` 也有说明。
+3. 在「设置 → 曲库」[连接曲库](../docs/usage.md#曲库从哪来)。用音乐文件夹时，先在应用设置中给目录只读权限。遇到问题先看[常见问题](#常见问题)。
+
+**自己打包**　在 `fnos-app` 目录运行下列命令。
 
 ```
 ./build.sh                 x86 与 ARM 各打一个包（不签名：自用、侧载）
@@ -373,16 +381,16 @@ trackferry version   1.15.0（commit 也写进去）
 
 `wizard/uninstall` 里让用户选：
 
-- **保留**（默认）：管理密码、音箱设置、曲库索引都留着，重装接着用
+- **保留**（默认）：管理密码、小米账号关联、音箱设置和曲库索引都留着，重装接着用
 - **删除**：清空应用数据目录（`TRIM_PKGVAR` 是软链时先解析成真实目录，只认名字是 trackferry 的那一个），重装等于全新
 
-两种情况都不动：音乐文件（本来就没复制）、用户选的缓存目录、小米账号关联。
+两种选择都会保留应用数据目录之外的音乐文件和另设的缓存目录。选择「删除」会一并清除本机保存的小米登录凭据，重装后需要重新关联。
 
 ---
 
 ## 与 Docker 部署的关系
 
-两条路互不干扰，但**不能同时跑**——都占 18561。从 Docker 换到这个包时：
+默认配置下，两种装法都占用 18561，不能同时启动。从 Docker 换到这个包时：
 
 ```bash
 docker stop trackferry && docker rm trackferry

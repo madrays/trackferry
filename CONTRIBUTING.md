@@ -6,7 +6,7 @@
 
 ```
 cmd/trackferry     程序入口
-cmd/demo           虚构数据的演示服，截图和界面比对用
+cmd/demo           虚构数据的演示服，本地预览和界面比对用
 internal/          后端，各包职责见 docs/architecture.md
 web/               管理页（React + TypeScript + Vite），构建后嵌入程序
 android-tv/        电视应用（Compose for TV + Media3），见 docs/android-tv.md
@@ -118,9 +118,13 @@ git commit -F 说明.txt
 
 Pull Request 的标题和说明遵循同样的语言、换行与署名规则。
 
+## 文档截图
+
+文档截图可以用真实页面。发布前必须脱敏，不得出现域名、内网地址、账号、设备标识、真实对话和点歌记录、目录名。封面、歌手照和音乐平台图标要做模糊处理。测试样例和设计基准仍用虚构数据。出图方法见 [design/posters/README.md](design/posters/README.md)。
+
 ## 不进仓库的东西
 
-凭据、真实对话、家庭地址、设备标识、音频地址，以及开发方案、审查报告、交接记录这类过程文件，都放 `.private/`；运行数据在 `data/`。两者都被忽略。`docs/` 只写现状，截图与测试样例一律用虚构数据。完整的划分见 [AGENTS.md](AGENTS.md#四什么能进仓库)。
+凭据、真实对话、家庭地址、设备标识、音频地址，以及开发方案、审查报告、交接记录这类过程文件，都放 `.private/`；运行数据在 `data/`。两者都被忽略。`docs/` 只写现状。完整的划分见 [AGENTS.md](AGENTS.md#四什么能进仓库)。
 
 想让钩子拦住自己家的域名、地址或机器名，把它们一行一个写进 `.private/denylist.txt`。`scripts/check-private.sh` 可以随时查整个仓库。
 
