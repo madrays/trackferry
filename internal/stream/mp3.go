@@ -453,7 +453,7 @@ func (s *Server) SongHereAt(w http.ResponseWriter, r *http.Request, rel, label s
 	if aac {
 		ctype, ext = "audio/mp4", ".m4a"
 	}
-	s.heard(w, r, &item{h: &Handle{Label: label}, path: out, ctype: ctype, name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ext})
+	s.heard(w, r, &item{h: &Handle{Label: label}, path: out, ctype: ctype, name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ext}, rel)
 	return nil
 }
 

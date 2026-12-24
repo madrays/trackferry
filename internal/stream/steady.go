@@ -28,6 +28,7 @@ type steady struct {
 	fails  int
 	since  int64 // read since the last reopening
 	note   func(off int64)
+	spent  bool // the source answered the last reopening, but had nothing from there on to give
 }
 
 func (s *steady) Read(p []byte) (int, error) {
@@ -108,6 +109,7 @@ func (s *steady) at(from int64) (io.ReadCloser, context.CancelFunc, error) {
 		ok = err == nil && a == from && (s.total <= 0 || total == s.total)
 	}
 	if !ok {
+		s.spent = noMore(resp) || resp.StatusCode == http.StatusOK && resp.ContentLength == s.total
 		resp.Body.Close()
 		cancel()
 		return nil, nil, ErrNoSeek

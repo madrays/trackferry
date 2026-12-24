@@ -252,8 +252,9 @@ type item struct {
 	head       []byte
 	off, total int64
 	expires    time.Time
-	here       bool // heard in a browser, not on a speaker
-	speech     bool // short-lived AI reply
+	here       bool   // heard in a browser, not on a speaker
+	tail       string // key in tails; empty for downloads and speakers
+	speech     bool   // short-lived AI reply
 	speechSize int64
 }
 
@@ -297,6 +298,7 @@ type Server struct {
 	mu      sync.Mutex
 	items   map[string]*item
 	indexes indexes
+	tails   tails
 
 	toneOnce       sync.Once
 	tone           []byte
@@ -640,12 +642,16 @@ func (s *Server) song(rel, label string, d time.Duration) (*item, string, error)
 	return it, ext, nil
 }
 
-// ProxyHere answers a browser's request for remote MP3 audio.
-func (s *Server) ProxyHere(w http.ResponseWriter, r *http.Request, open Opener, label string) {
-	s.heard(w, r, proxied(open, label, 0))
+// ProxyHere answers a browser's request for remote MP3 audio. key tells the song from others.
+func (s *Server) ProxyHere(w http.ResponseWriter, r *http.Request, open Opener, key, label string) {
+	s.heard(w, r, proxied(open, label, 0), "online:"+key)
 }
 
-func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item) {
+func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item, key string) {
+	// 下载要的是完整文件：短了就该报错，不能当成播完存下来。
+	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" {
+		it.tail = key
+	}
 	it.here, it.h.fetched, it.h.restarted = true, make(chan struct{}), make(chan struct{})
 	s.serve(w, r, it)
 }
@@ -928,6 +934,15 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 	if ct := resp.Header.Get("Content-Type"); !it.fixedType && strings.HasPrefix(strings.ToLower(ct), "audio/") {
 		w.Header().Set("Content-Type", ct)
 	}
+	if it.tail != "" {
+		if last, again := s.tails.asked(it.tail, r.Header.Get("Range")); again && !more(resp, cancel, last) {
+			if r.Context().Err() == nil {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", last.off))
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			}
+			return
+		}
+	}
 	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
 		if v := resp.Header.Get(k); v != "" {
 			w.Header().Set(k, v)
@@ -936,11 +951,15 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
 		body := io.Reader(resp.Body)
-		if st := s.steady(r.Context(), it, resp, cancel); st != nil {
+		st := s.steady(r.Context(), it, resp, cancel)
+		if st != nil {
 			defer st.Close()
 			body = st
 		}
 		n, err := io.Copy(w, body)
+		if err != nil && st != nil && st.spent && it.tail != "" && st.end == st.total {
+			s.tails.remember(it.tail, st.off, st.total)
+		}
 		if s.Log != nil && !it.here {
 			s.Log.Info("音频　传完", "音频", it.h.Label, "字节", n, "完整", err == nil)
 		}

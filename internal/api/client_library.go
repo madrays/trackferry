@@ -524,7 +524,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 						s.here.drop(onlineKey, x)
 					}
 					return resp, err
-				}, x.label)
+				}, onlineKey, x.label)
 			}
 			return
 		}

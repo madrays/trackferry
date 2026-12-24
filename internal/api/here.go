@@ -104,7 +104,7 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 					s.here.drop(key, x)
 				}
 				return resp, err
-			}, x.label)
+			}, key, x.label)
 		}
 		return
 	}

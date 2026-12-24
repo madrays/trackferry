@@ -238,7 +238,7 @@ func (s *Server) SongHere(w http.ResponseWriter, r *http.Request, rel, label str
 			path:  out,
 			ctype: "audio/mpeg",
 			name:  strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ".mp3",
-		})
+		}, rel)
 		return nil
 	}
 	it, ext, err := s.song(rel, label, 0)
@@ -248,6 +248,6 @@ func (s *Server) SongHere(w http.ResponseWriter, r *http.Request, rel, label str
 	if index && ext == ".flac" {
 		s.index(r.Context(), rel, it)
 	}
-	s.heard(w, r, it)
+	s.heard(w, r, it, rel)
 	return nil
 }
