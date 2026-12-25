@@ -986,7 +986,12 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
     catch (e) { setError((e as Error).message); }
     finally { setSorting(false); }
   };
-  if (!album) return <>{error ? <><Back navigate={navigate} title="专辑" /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
+  if (!album) return (
+    <article className="artist">
+      <Back navigate={navigate} title="专辑" />
+      {error ? <Notice tone="error" title={error} /> : <div className="boot"><span className="spinner" /></div>}
+    </article>
+  );
   const total = tracks?.reduce((a, t) => a + t.duration_ms, 0) ?? 0;
   const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks, playlistID: listening?.remember ? `libalbum:${id}` : undefined, ordered: listening?.ordered } : undefined };
   const resume = data?.resume;

@@ -12,16 +12,40 @@ if (url.searchParams.has('fnos')) {
   history.replaceState(history.state, '', url.pathname + url.search + url.hash);
 }
 
-// 只在打开和转屏时看：弹出键盘也会让网页变矮，那时顶栏不能跳。
+const onScroll = () => document.documentElement.classList.toggle('fnos-scrolled', scrollY > 8);
+let watchingScroll = false;
+
+// 只在打开和窗口宽度变化时重判：弹出键盘只改高度，不能触发，顶栏不能跳。
 // in-fnos 是铺满了；fnos-row 是其中手机竖着的，顶栏和飞牛的按钮组排在同一行（fnos.css）。
 function settle() {
   const wide = innerWidth > innerHeight;
   const sides = [screen.width, screen.height];
   const screenHeight = wide ? Math.min(...sides) : Math.max(...sides);
   const fills = fillsFnosApp({ entry, ua: navigator.userAgent, screenHeight, height: innerHeight });
+  const row = fills && !wide && innerWidth <= 760;
   document.documentElement.classList.toggle('in-fnos', fills);
-  document.documentElement.classList.toggle('fnos-row', fills && !wide && innerWidth <= 760);
+  document.documentElement.classList.toggle('fnos-row', row);
+  if (row) {
+    onScroll();
+    if (!watchingScroll) {
+      addEventListener('scroll', onScroll, { passive: true });
+      watchingScroll = true;
+    }
+  } else {
+    if (watchingScroll) {
+      removeEventListener('scroll', onScroll);
+      watchingScroll = false;
+    }
+    document.documentElement.classList.remove('fnos-scrolled');
+  }
 }
+
+let width = innerWidth;
 settle();
-addEventListener('orientationchange', () => setTimeout(settle, 300));
-addEventListener('scroll', () => document.documentElement.classList.toggle('fnos-scrolled', scrollY > 8), { passive: true });
+if (entry) {
+  addEventListener('resize', () => {
+    if (innerWidth === width) return;
+    width = innerWidth;
+    settle();
+  });
+}

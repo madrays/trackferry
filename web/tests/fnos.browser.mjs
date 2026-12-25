@@ -23,6 +23,7 @@ const android = { width: 360, height: 780, bar: 28, inset: 0, ua: 'Mozilla/5.0 (
 const plain = { width: 390, height: 844, bar: 0, inset: 0 };
 const tv = { id: 'tv1', name: '虚构客厅里名字特别特别长的大电视', paired_at: '2026-01-01T00:00:00Z', online: true, playback: { revision: 'r1', entry: '', current: { id: 0, title: '', artist: '' }, index: 0, count: 0, position_ms: 0, duration_ms: 0, phase: 'idle', seekable: false, mode: 'loop', at_ms: Date.now() } };
 const chart = { list: { guid: 'chart:netease:hot', name: '热歌榜', synced_ms: Date.now(), total: 20 }, summary: { total: 20, library: 6, online: 14, by_name: 0 }, entries: Array.from({ length: 20 }, (_, i) => ({ ref: `r${i}`, title: `虚构歌曲${i}`, artist: '虚构歌手', state: 'online', source: 'netease', key: `k${i}`, duration_ms: 200000 })) };
+const funding = { raised: 1680, backers: 18, updated: '2026-12-20', partners: Array.from({ length: 18 }, (_, i) => ({ id: i + 1, name: `虚构同路人${i + 1}`, amount: (18 - i) * 1500, first_at: `2026-0${(i % 9) + 1}-12`, last_at: `2026-12-${String((i % 20) + 1).padStart(2, '0')}`, count: 1, message: '虚构留言' })) };
 const platforms = [['netease', '网易云音乐'], ['kuwo', '酷我'], ['kugou', '酷狗'], ['qq', 'QQ 音乐']].map(([key, name]) => ({ key, name, plays: true, charts: [{ key: 'hot', title: '热歌榜' }, { key: 'new', title: '新歌榜' }] }));
 
 let cookies = [];
@@ -39,7 +40,7 @@ for (let i = 0; ; i++) {
   await c.close();
 }
 
-async function open(phone, hash, { session, theme = 'dark' } = {}) {
+async function open(phone, hash, { session, theme = 'dark', routes } = {}) {
   const { width, height } = phone, errors = [];
   const context = await browser.newContext({ viewport: { width, height }, screen: { width, height }, isMobile: true, hasTouch: true, reducedMotion: 'reduce', colorScheme: theme, serviceWorkers: 'block', ...(phone.ua && { userAgent: phone.ua }) });
   await context.addCookies(cookies);
@@ -54,6 +55,7 @@ async function open(phone, hash, { session, theme = 'dark' } = {}) {
   await page.route('**/api/charts/*', (r) => r.fulfill({ json: { charts: [] } }));
   await page.route(/\/api\/lists\/chart/, (r) => r.fulfill({ json: chart }));
   if (session) await page.route('**/api/session', async (r) => { const was = await (await r.fetch()).json(); await r.fulfill({ json: { ...was, ...session } }); });
+  if (routes) await routes(page);
   await page.goto(`${base}/${phone.ua ? '?fnos=1' : ''}${hash}`);
   return { page, async close() { assert.deepEqual(errors, [], hash); await context.close(); } };
 }
@@ -252,6 +254,215 @@ const checks = {
         assert.ok(q.back <= q.tree && q.treeEnd <= q.chip && q.end <= q.w && q.wide >= 60 && q.arrow >= 12, `${width} ${name} ${JSON.stringify(q)}`);
       }
       assert.equal(await page.getByRole('button', { name: '目录树', exact: true }).count(), 1);
+      await close();
+    }
+  },
+  async 文件夹返回链接保留读屏名() {
+    for (const [hash, expected] of [['#/library/folders', '曲库'], [inner, /.+/]]) {
+      const { page, close } = await open(iphone, hash);
+      await page.locator('.folders-shell').waitFor();
+      await page.waitForTimeout(300);
+      const back = page.locator('.folders-back');
+      assert.equal(await page.locator('.folders-topbar').getByRole('link', { name: expected }).count(), 1, `${hash}：读屏名应存在`);
+      const info = await back.evaluate((el) => {
+        const svg = el.querySelector('svg'), span = el.querySelector('span');
+        return { svg: svg && getComputedStyle(svg).display, span: span && getComputedStyle(span).display, text: span?.textContent?.trim() };
+      });
+      assert.equal(info.svg, 'none', `${hash}：原箭头图标隐藏`);
+      assert.notEqual(info.span, 'none', `${hash}：文字 span 不被 display:none 移除`);
+      assert.ok(info.text, `${hash}：有文字`);
+      await close();
+    }
+  },
+  async 纯听同路人滚动后返回和标题不被模糊层盖住() {
+    const { page, close } = await open(iphone, '#/partners', { session: listen, routes: async (p) => { await p.route('**/api/about/funding*', (r) => r.fulfill({ json: funding })); } });
+    await page.locator('.pt-podium').waitFor();
+    await page.waitForTimeout(300);
+    // 未滚动时不挂模糊层
+    const before = await page.evaluate(() => {
+      const s = getComputedStyle(document.querySelector('.shell'), '::after');
+      return { content: s.content, blur: s.backdropFilter, scrolled: document.documentElement.classList.contains('fnos-scrolled') };
+    });
+    assert.deepEqual(before, { content: 'none', blur: 'none', scrolled: false }, '未滚动不应有模糊层');
+    await page.evaluate(() => scrollTo(0, 420));
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => {
+      const shell = document.querySelector('.shell');
+      const s = getComputedStyle(shell, '::after');
+      const back = document.querySelector('.pt-back'), title = document.querySelector('.pt .row-title'), sky = document.querySelector('.pt-sky');
+      const traps = (el) => {
+        const list = [];
+        for (let p = el.parentElement; p && p !== shell; p = p.parentElement) {
+          const st = getComputedStyle(p);
+          if (st.isolation === 'isolate' || (st.zIndex !== 'auto' && st.position !== 'static') || st.opacity !== '1' || st.transform !== 'none' || st.filter !== 'none') list.push(p.className || p.tagName);
+        }
+        return list;
+      };
+      return {
+        scrolled: document.documentElement.classList.contains('fnos-scrolled'),
+        blur: s.backdropFilter,
+        afterZ: Number(s.zIndex),
+        backZ: Number(getComputedStyle(back).zIndex),
+        titleZ: Number(getComputedStyle(title).zIndex),
+        backTraps: traps(back),
+        titleTraps: traps(title),
+        skyZ: getComputedStyle(sky).zIndex,
+      };
+    });
+    assert.equal(after.scrolled, true);
+    assert.match(after.blur, /blur\(/);
+    assert.ok(after.backZ > after.afterZ && after.titleZ > after.afterZ, JSON.stringify(after));
+    assert.deepEqual(after.backTraps, [], `返回按钮被层叠上下文困住：${after.backTraps}`);
+    assert.deepEqual(after.titleTraps, [], `标题被层叠上下文困住：${after.titleTraps}`);
+    assert.equal(after.skyZ, '-1', '星空背景仍在内容后面');
+    await close();
+    // 首页不需要模糊层
+    const home = await open(iphone, '#/home');
+    await home.page.locator('.scene .words').waitFor();
+    const homeAfter = await home.page.evaluate(() => {
+      document.documentElement.classList.add('fnos-scrolled');
+      const s = getComputedStyle(document.querySelector('.shell'), '::after');
+      return { content: s.content, blur: s.backdropFilter };
+    });
+    assert.deepEqual(homeAfter, { content: 'none', blur: 'none' }, '首页不需要模糊层');
+    await home.close();
+  },
+  async 运行中改宽度和只改高度() {
+    const { page, close } = await open(iphone, '#/library/tracks');
+    await page.locator('.tracks li').first().waitFor();
+    const topBefore = await page.locator('.back').evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    // 只改高度（模拟弹出键盘，甚至矮于宽度）：不重判，顶栏不跳
+    for (const height of [460, 350]) {
+      await page.setViewportSize({ width: 402, height });
+      const state = await page.evaluate(() => ({ row: document.documentElement.classList.contains('fnos-row'), top: Math.round(document.querySelector('.back').getBoundingClientRect().top) }));
+      assert.deepEqual(state, { row: true, top: topBefore }, `只改高度到 ${height} 不应触发`);
+    }
+    // 宽度变宽（横屏/展开）：立刻去掉 fnos-row，无需等待
+    await page.setViewportSize({ width: 874, height: 402 });
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('fnos-row')), false, '转横屏应立刻去掉 fnos-row');
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('in-fnos')), true);
+    // 横屏时先滚到中间，再转回竖屏：马上就有模糊层（fnos-scrolled）
+    await page.evaluate(() => scrollTo(0, 300));
+    await page.setViewportSize({ width: 402, height: 874 });
+    const restored = await page.evaluate(() => ({ row: document.documentElement.classList.contains('fnos-row'), scrolled: document.documentElement.classList.contains('fnos-scrolled'), blur: getComputedStyle(document.querySelector('.shell'), '::after').backdropFilter }));
+    assert.equal(restored.row, true, '转回竖屏应立刻加上 fnos-row');
+    assert.equal(restored.scrolled, true, '已在中间时应马上有 fnos-scrolled');
+    assert.match(restored.blur, /blur\(/);
+    // 分屏变宽（平板宽度）与变窄
+    await page.setViewportSize({ width: 820, height: 1180 });
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('fnos-row')), false, '平板宽度应去掉 fnos-row');
+    await page.setViewportSize({ width: 400, height: 1180 });
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('fnos-row')), true, '分屏变窄应立刻加上 fnos-row');
+    await close();
+    // 普通浏览器不装滚动监听，滚动后不加 fnos-scrolled
+    const p = await open(plain, '#/library/tracks');
+    await p.page.locator('.tracks li').first().waitFor();
+    await p.page.evaluate(() => scrollTo(0, 300));
+    await p.page.waitForTimeout(100);
+    assert.equal(await p.page.evaluate(() => document.documentElement.classList.contains('fnos-scrolled')), false, '普通浏览器不应挂 fnos-scrolled');
+    await p.close();
+  },
+  async 漏掉的三种状态() {
+    // 4a. 非管理员直接打开流转页
+    {
+      const { page, close } = await open(iphone, '#/flow', { session: { can: { settings: false, alarm_devices: [] } } });
+      await page.locator('.empty').waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual(await inMenu(page, iphone.bar), [], '非管理员流转页不碰按钮组');
+      const q = await page.locator('.empty p').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left }; });
+      assert.ok(q.top >= iphone.bar + 44 + 8 && q.left >= 16, `非管理员流转页被顶栏盖住：${JSON.stringify(q)}`);
+      await close();
+    }
+    // 4b. 首页冷启动读不出数据时的错误提示
+    {
+      const { page, close } = await open(iphone, '#/home', {
+        routes: async (p) => {
+          await p.route('**/api/observer', (r) => r.fulfill({ status: 500, json: { error: '读取状态失败' } }));
+          await p.route('**/api/commands*', (r) => r.fulfill({ status: 500, json: { error: '读取状态失败' } }));
+        },
+      });
+      await page.locator('.content > .notice').waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual(await inMenu(page, iphone.bar), [], '首页冷启动错误提示不碰按钮组');
+      const q = await page.evaluate(() => ({ notice: document.querySelector('.content > .notice').getBoundingClientRect().top, brand: document.querySelector('.topbar .brand').getBoundingClientRect().bottom }));
+      assert.ok(q.notice >= iphone.bar + 44 + 8 && q.notice > q.brand, `首页冷启动错误压在状态栏/顶栏下面：${JSON.stringify(q)}`);
+      await close();
+    }
+    // 4c. 专辑页加载中（飞牛 App 与普通浏览器都要有返回和标题）
+    for (const phone of [iphone, plain]) {
+      let release;
+      const hold = new Promise((r) => { release = r; });
+      const { page, close } = await open(phone, '#/library/album/demo-loading-album', {
+        routes: async (p) => { await p.route('**/api/library/albums/*', async (r) => { await hold; await r.abort(); }); },
+      });
+      await page.locator('.boot .spinner').waitFor();
+      await page.waitForTimeout(300);
+      const back = page.locator('.back');
+      assert.equal(await back.isVisible(), true, `${phone.ua ? '飞牛' : '普通'}专辑加载页应有返回`);
+      if (phone.ua) {
+        const title = page.locator('.row-title');
+        assert.equal(await title.isVisible(), true, '飞牛专辑加载页应有标题');
+        assert.equal((await title.textContent()).trim(), '专辑');
+        assert.deepEqual(await inMenu(page, phone.bar), []);
+        assert.deepEqual((await row(page, phone.bar)).bad, []);
+      } else {
+        const left = await back.evaluate((e) => e.getBoundingClientRect().left);
+        assert.ok(left >= 16, `普通浏览器返回按钮应有左边距：${left}`);
+      }
+      release();
+      await close();
+    }
+  },
+  async 矮屏下拉菜单向上和向下高度() {
+    const { page, close } = await open(iphone, '#/account');
+    await page.locator('.st-group-bar-wrap').waitFor();
+    await page.getByRole('tab', { name: '小爱音箱' }).click();
+    await page.locator('#set-speaker-voice button').first().click();
+    await page.getByRole('tab', { name: '连续播放' }).click();
+    const btn = page.getByRole('combobox', { name: '最长放多久' });
+    await btn.waitFor();
+    await page.setViewportSize({ width: 402, height: 440 });
+    await page.waitForTimeout(150);
+    // 向下展开恢复原来限高（min(320px, 50svh) = 220px）
+    await btn.evaluate((e) => scrollBy(0, e.getBoundingClientRect().top - 175));
+    await page.waitForTimeout(100);
+    await btn.evaluate((e) => e.click());
+    await page.locator('.pick-menu.menu-down').waitFor();
+    const downH = await page.locator('.pick-menu.menu-down').evaluate((e) => e.getBoundingClientRect().height);
+    assert.ok(downH >= 200, `向下展开高度被误压：${downH}`);
+    await btn.evaluate((e) => e.click());
+    await page.locator('.pick-menu').waitFor({ state: 'detached' });
+    // 向上展开至少能看到三项（>= 142px）
+    await btn.evaluate((e) => scrollBy(0, e.getBoundingClientRect().top - 310));
+    await page.waitForTimeout(100);
+    await btn.evaluate((e) => e.click());
+    await page.locator('.pick-menu:not(.menu-down)').waitFor();
+    const upH = await page.locator('.pick-menu:not(.menu-down)').evaluate((e) => e.getBoundingClientRect().height);
+    assert.ok(upH >= 142, `向上展开看不到三项：${upH}`);
+    await close();
+  },
+  async 音箱页和电视页有提示时标题还在() {
+    for (const [hash, mark] of [['#/speakers', '.spk-tabs'], ['#/tv', '.tv-settings']]) {
+      const { page, close } = await open(iphone, hash);
+      await page.locator(mark).first().waitFor();
+      page.tv = tv;
+      await page.locator('.tv-arrival').waitFor();
+      await page.waitForTimeout(400);
+      const checkTitle = async (when) => {
+        const s = await page.evaluate(() => {
+          const t = document.querySelector('.topbar-sub-title'), n = document.querySelector('.tv-arrival');
+          const tr = t.getBoundingClientRect(), nr = n.getBoundingClientRect();
+          const st = getComputedStyle(t);
+          return { opacity: st.opacity, pe: st.pointerEvents, titleBottom: tr.bottom, noticeTop: nr.top };
+        });
+        assert.equal(s.opacity, '1', `${hash} ${when}：标题应保留`);
+        assert.notEqual(s.pe, 'none', `${hash} ${when}：标题仍可点`);
+        assert.ok(s.noticeTop >= s.titleBottom, `${hash} ${when}：提示在标题下一行 ${JSON.stringify(s)}`);
+      };
+      await checkTitle('顶部');
+      await page.evaluate(() => scrollTo(0, 200));
+      await page.waitForTimeout(300);
+      await checkTitle('滚动后');
       await close();
     }
   },
