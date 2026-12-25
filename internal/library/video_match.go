@@ -16,7 +16,7 @@ import (
 // 视频配歌，宁可不配也不配错。依次试四条，前一条对上就停：
 // 和歌同目录同名；在歌旁边的 MV 子目录里同名；「歌手 - 歌名」或反过来；上级文件夹是歌手。
 // 每条都要版本一致，长度也要合理。只有歌名、没写歌手的不配，差一个字的也不配。
-// 版本写在哪一段都算：歌名、歌手、中间多出来的一段、上级文件夹。
+// 歌名、歌手、中间多出来的一段都要核对版本。配给别处的歌还要看上级文件夹。
 
 // 文件名里和歌名无关的字样。
 var videoNoise = regexp.MustCompile(`(?i)\bofficial\s*(?:music\s*|lyrics?\s*|hd\s*|4k\s*)?(?:video|mv)\b|\b(?:music|lyrics?)\s+video\b|\bofficial\b|\bmv\b|` +
@@ -355,8 +355,7 @@ func (m *mvMatcher) sameName(dir, stem, folders string) []int {
 	version := versionsOf(stem)
 	fit := func(files []songFile) (hits []int) {
 		for _, f := range files {
-			if versionsOf(m.x.rows[f.i].Title+" "+f.stem) == version &&
-				(len(versionList(folders)) == 0 || m.sameVersion(f.i, version, "", folders)) {
+			if versionsOf(m.x.rows[f.i].Title+" "+f.stem) == version {
 				hits = append(hits, f.i)
 			}
 		}
@@ -373,9 +372,15 @@ func (m *mvMatcher) sameName(dir, stem, folders string) []int {
 			return nil // 「01 后来」「09 后来」是两个人唱的
 		}
 	}
+	// 旁边的同名文件共用目录里的版本词。配给其他副本时要逐份核对，免得现场配到录音室版。
+	checkFolders := len(hits) > 0 && len(versionList(folders)) > 0
 	out := slices.Clone(hits)
 	for _, i := range hits {
-		out = append(out, m.copies(i)...)
+		for _, j := range m.copies(i) {
+			if !checkFolders || m.sameVersion(j, version, "", folders) {
+				out = append(out, j)
+			}
+		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

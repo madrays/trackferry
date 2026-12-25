@@ -55,6 +55,17 @@ func matchIndex() *index {
 		{"歌手丙/潮汐.flac", "潮汐 (Instrumental)", "歌手丙", "", 240},
 		{"The Chainsmokers/Closer.flac", "Closer feat. Halsey", "The Chainsmokers", "Collage", 244},
 		{"组合/某夜.flac", "某夜", "小鬼-王琳凯", "", 200},
+		// 版本只写在文件夹上，别处还有同一歌手的录音室版。
+		{"五月天/诺亚方舟演唱会/02 温柔.flac", "温柔", "五月天", "", 240},
+		{"五月天/录音室/温柔.flac", "温柔", "五月天", "爱情万岁", 240},
+		{"Eason/DUO Live/03 K歌之王.flac", "K歌之王", "陈奕迅", "DUO", 240},
+		{"Live/单曲.flac", "单曲", "甲乙", "", 240},
+		{"现场/张三/平凡.flac", "平凡", "张三", "平凡", 240},
+		{"翻唱合集/李四 - 小路.flac", "小路", "李四", "", 240},
+		{"伴奏/王五 - 大海 (伴奏).flac", "大海 (伴奏)", "王五", "", 240},
+		{"DJ/赵六/夜.flac", "夜", "赵六", "", 240},
+		{"普通/陈七/山.flac", "山", "陈七", "专辑", 240},
+		{"Live/晴天.flac", "晴天", "歌手丁", "", 240},
 	} {
 		rows = append(rows, store.TrackRow{ID: int64(len(rows) + 1), Path: s.path, Root: path.Dir(s.path), Title: s.title, Artist: s.artist, Album: s.album, DurationMS: s.secs * 1000, Tagged: true})
 	}
@@ -71,6 +82,17 @@ func TestMatchVideos(t *testing.T) {
 	}{
 		{"周杰伦/叶惠美/03 晴天.mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
 		{"周杰伦/叶惠美/MV/03 晴天.mkv", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
+		{"五月天/诺亚方舟演唱会/02 温柔.mp4", 0, []string{"五月天/诺亚方舟演唱会/02 温柔.flac"}},
+		{"五月天/诺亚方舟演唱会/MV/02 温柔.mp4", 0, []string{"五月天/诺亚方舟演唱会/02 温柔.flac"}},
+		{"Eason/DUO Live/03 K歌之王.mp4", 0, []string{"Eason/DUO Live/03 K歌之王.flac"}},
+		{"Live/单曲.mp4", 0, []string{"Live/单曲.flac"}},
+		{"现场/张三/平凡.mp4", 0, []string{"现场/张三/平凡.flac"}},
+		{"翻唱合集/李四 - 小路.mp4", 0, []string{"翻唱合集/李四 - 小路.flac"}},
+		{"伴奏/王五 - 大海 (伴奏).mp4", 0, []string{"伴奏/王五 - 大海 (伴奏).flac"}},
+		{"DJ/赵六/夜.mp4", 0, []string{"DJ/赵六/夜.flac"}},
+		{"MV/演唱会/陈七 - 山.mp4", 0, nil},
+		{"普通/陈七/山.mp4", 0, []string{"普通/陈七/山.flac"}},
+		{"Live/晴天 (Live).mp4", 0, nil},
 		{"MV/周杰伦 - 晴天.mp4", 5 * min, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
 		{"MV/晴天-周杰伦【官方MV】1080P.mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
 		{"MV/周杰伦/晴天.mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
@@ -179,6 +201,16 @@ func TestMatchVideos(t *testing.T) {
 			t.Errorf("%s（%d 秒）\n  配到 %s\n  应是 %s", c.video, c.length/1000, strings.Join(got, "、"), strings.Join(c.want, "、"))
 		}
 	}
+	t.Run("专辑标明演唱会时仍配给另一份现场版", func(t *testing.T) {
+		v := store.VideoRow{Path: "五月天/诺亚方舟演唱会/01 倔强.mp4"}
+		live := x.rows[x.byPath["现场/倔强.flac"]]
+		live.ID, live.Path, live.Root = int64(len(x.rows)+1), "五月天/诺亚方舟演唱会/01 倔强.flac", path.Dir(v.Path)
+		both := newIndex(append(slices.Clone(x.rows), live))
+		got := newMVMatcher(both, []store.VideoRow{v}).match(v)
+		if !slices.Equal(got, []int{both.byPath["现场/倔强.flac"], both.byPath[live.Path]}) {
+			t.Errorf("%s 配到 %v", v.Path, got)
+		}
+	})
 }
 
 // 跳过正则的判断不能漏掉任何一种字样。
