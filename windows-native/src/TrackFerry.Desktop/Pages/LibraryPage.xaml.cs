@@ -40,10 +40,14 @@ public sealed partial class LibraryPage : Page
             _services.ThemeManager.ThemeChanged += OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
             _services.CoreRepository.LibraryChanged += OnLibraryChanged;
+            _services.MvTracks.Changed -= MarkFolderMvs;
+            _services.MvTracks.Changed += MarkFolderMvs;
+            MarkFolderMvs();
         };
         Unloaded += (_, _) =>
         {
             CancelFolderRequests();
+            _services.MvTracks.Changed -= MarkFolderMvs;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
         };

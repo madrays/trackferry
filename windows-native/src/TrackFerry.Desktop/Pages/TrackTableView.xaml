@@ -64,6 +64,7 @@
             ContainerContentChanging="OnContainerContentChanging"
             DoubleTapped="OnListDoubleTapped"
             DragItemsStarting="OnDragItemsStarting"
+            SelectionChanged="OnTracksSelectionChanged"
             RightTapped="OnListRightTapped">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
@@ -110,10 +111,14 @@
                                 <Grid VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <controls:SourceBadgeControl x:Name="RowSourceIcon" BadgeSize="13" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed" />
-                                    <TextBlock Grid.Column="1" Text="{x:Bind SourceTag}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <Border x:Name="RowMvMark" Visibility="Collapsed" Margin="0,0,6,0" Padding="4,0" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" AutomationProperties.Name="有 MV">
+                                        <TextBlock Text="MV" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
+                                    </Border>
+                                    <controls:SourceBadgeControl x:Name="RowSourceIcon" Grid.Column="1" BadgeSize="13" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind SourceTag}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                 </Grid>
                             </StackPanel>
                         </Grid>

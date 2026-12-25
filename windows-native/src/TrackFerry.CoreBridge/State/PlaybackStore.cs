@@ -586,6 +586,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         TimeSpan? startPosition, CancellationToken ct)
     {
         var myGen = Interlocked.Increment(ref _playRequestGeneration);
+        _mvHolds = false;
         await RunOnUiAsync(() =>
         {
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
@@ -641,12 +642,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 throw;
             }
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
+            if (_mvHolds) await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
             if (startPosition is { TotalSeconds: > 0.1 } pos)
             {
                 await _audioEngine.SeekAsync(pos, ct).ConfigureAwait(false);
                 if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
             }
-            await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
+            if (!_mvHolds) await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
             if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
             Interlocked.Exchange(ref _pendingHistory, myGen);
         }
@@ -763,6 +765,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
 
         var targetState = !IsPlaying;
+        if (targetState) _mvHolds = false;
         var resumePos = PositionSeconds;
         var needReload = targetState && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop &&
                          (_engineStopped || _audioEngine.ReadClockSnapshot().DurationSeconds <= 0.1);
@@ -1831,13 +1834,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
     }
 
-    private async Task AdvanceBackgroundLocalTrackAsync(CancellationToken ct)
+    private Task AdvanceBackgroundLocalTrackAsync(CancellationToken ct) => AdvanceBackgroundAsync(false, ct);
+
+    private async Task AdvanceBackgroundAsync(bool isManual, CancellationToken ct)
     {
         var localQueue = _savedLocalQueue;
         var library = _savedLibraryQueue;
         var count = library is null ? localQueue?.Count ?? 0 : _savedLibraryCount;
         var current = library is null ? _savedLocalQueueIndex : _savedLibraryIndex;
-        var nextIdx = QueueRules.Next(count, current, PlaybackMode, false, _savedShuffleSeed); // 随机的列表已真打乱，按列表往下
+        var nextIdx = QueueRules.Next(count, current, PlaybackMode, isManual, _savedShuffleSeed); // 随机的列表已真打乱，按列表往下
         if (nextIdx < 0)
         {
             await _audioEngine.StopAsync(ct).ConfigureAwait(false);
@@ -1879,7 +1884,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         var streamUri = await _repository.ResolveStreamUriAsync(nextTrack, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
         await _audioEngine.LoadTrackAsync(nextTrack, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
-        await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
+        if (_mvHolds) await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
+        else await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
     }
 
     public void Dispose()

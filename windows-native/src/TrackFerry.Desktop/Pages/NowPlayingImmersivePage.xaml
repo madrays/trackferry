@@ -45,6 +45,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="2">
                         <Button x:Name="ModeSplitBtn" Content="封面" Click="OnModeSplitClick" MinWidth="64" ToolTipService.ToolTip="封面和歌词并排" />
                         <Button x:Name="ModePureLyricsBtn" Content="歌词" Click="OnModePureLyricsClick" MinWidth="64" ToolTipService.ToolTip="只看歌词，字更大" />
+                        <Button x:Name="ModeMvBtn" Content="MV" Click="OnModeMvClick" MinWidth="64" Visibility="Collapsed" AutomationProperties.Name="看 MV" ToolTipService.ToolTip="看这首歌的 MV" />
                     </StackPanel>
                 </Border>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
@@ -304,5 +305,7 @@
                 </Grid>
             </Border>
         </Grid>
+        <!-- 看 MV 时盖在最上面，其余几层都收起 -->
+        <controls:MvView x:Name="MvLayer" Visibility="Collapsed" />
     </Grid>
 </Page>

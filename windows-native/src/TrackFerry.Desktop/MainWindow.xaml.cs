@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Mv;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Design;
@@ -101,9 +102,12 @@ public sealed partial class MainWindow : Window
         ApplyThemePreset(_services.ThemeManager.CurrentPreset);
         SidebarCard.Visibility = Visibility.Collapsed;
         FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
+        _services.Mv.Changed += OnMvChanged;
+        Closed += (_, _) => _services.Mv.Changed -= OnMvChanged;
         Activated += async (_, args) =>
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+            _ = _services.MvTracks.RefreshAsync(MvIndex.AtLeast);
             if (_services.IsLocalPlayer && !_experienceOpen)
                 await _services.RefreshIdentityAsync();
             else if (!_services.IsSandboxMode && _services.LiveApiClient is { } client)
@@ -111,6 +115,7 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private bool _mvFromList;
     private CancellationTokenSource? _toastCts;
 
     private void OnBrandAssetsChanged(object? sender, EventArgs e)
@@ -405,6 +410,7 @@ public sealed partial class MainWindow : Window
         SidebarPlaylistsStack.Children.Clear();
         _sidebarPlaylistsRequest++;
         _sleepTimerEndUtc = null;
+        _services.Mv.Abandon(); // 没登录了，歌也不接着放
         CloseImmersiveOverlay();
         NativeUpdateGate.Visibility = Visibility.Collapsed;
         NativeUpdateReminder.Visibility = Visibility.Collapsed;
@@ -491,8 +497,26 @@ public sealed partial class MainWindow : Window
         _immersiveOverlayPage.SetRenderPaused(false);
     }
 
+    /// <summary>看一首歌的 MV。从列表点开的，看完回到列表。</summary>
+    public void OpenMv(TrackItem track)
+    {
+        if (_services.Mv.Show is not null || LoginGateHost.Visibility == Visibility.Visible || NativeUpdateGate.Visibility == Visibility.Visible) return;
+        _mvFromList = ImmersiveOverlayHost.Visibility != Visibility.Visible;
+        if (_mvFromList) OpenImmersiveOverlay();
+        RightDrawerBorder.Visibility = DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
+        _services.Mv.Open(track);
+    }
+
+    private void OnMvChanged()
+    {
+        if (_services.Mv.Show is not null || !_mvFromList) return;
+        _mvFromList = false;
+        CloseImmersiveOverlay();
+    }
+
     public void CloseImmersiveOverlay()
     {
+        _services.Mv.Close(); // 播放页收起，MV 也一起关
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
         ImmersiveOverlayHost.Visibility = Visibility.Collapsed;
         if (_immersiveOverlayPage is not null)
@@ -583,6 +607,7 @@ public sealed partial class MainWindow : Window
         }
         var store = _services.PlaybackStore;
         store.SyncFromClock();
+        _services.TickMv();
         _services.Smtc?.SyncTimeline();
         _services.DesktopLyricsWindow?.RenderFrame();
 
@@ -644,6 +669,7 @@ public sealed partial class MainWindow : Window
             {
                 _sleepTimerEndUtc = null;
                 BarTimerLabel.Visibility = Visibility.Collapsed;
+                _services.Mv.Sleep();
                 if (store.IsPlaying) _ = store.TogglePlayPauseAsync();
             }
             else
@@ -695,6 +721,7 @@ public sealed partial class MainWindow : Window
         var minimized = _appWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
         var paused = minimized || !_appWindow.IsVisible || ImmersiveOverlayHost.Visibility != Visibility.Visible;
         _immersiveOverlayPage?.SetRenderPaused(paused);
+        _services.SetWindowShown(!minimized && _appWindow.IsVisible);
         GlobalAnnouncePanel.OnWindowVisible(!minimized && _appWindow.IsVisible);
     }
 
@@ -1221,9 +1248,9 @@ public sealed partial class MainWindow : Window
         else GlobalThemePanel.Open();
     }
 
-    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.TogglePlayPauseAsync();
-    private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.PreviousAsync();
-    private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.NextAsync();
+    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.TogglePlayAsync();
+    private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PreviousTrackAsync();
+    private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.NextTrackAsync();
     private async void OnToggleFavoriteClick(object sender, RoutedEventArgs e) => await ToggleFavoriteWithToastAsync();
 
     /// <summary>收藏 / 取消收藏当前这首，并提示结果；播放条、全屏页、迷你播放器共用。</summary>
@@ -1787,7 +1814,7 @@ public sealed partial class MainWindow : Window
 
     private void OnFocusSearchAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (NativeUpdateGate.Visibility == Visibility.Visible || LoginGateHost.Visibility == Visibility.Visible) return;
+        if (NativeUpdateGate.Visibility == Visibility.Visible || LoginGateHost.Visibility == Visibility.Visible || _services.Mv.Show is not null) return;
         if (_isSidebarCollapsed) OnToggleSidebarClick(sender, new RoutedEventArgs());
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -1813,7 +1840,7 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleMuteAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        _services.PlaybackStore.ToggleMute();
+        _services.ToggleMute();
         args.Handled = true;
     }
 
@@ -1826,27 +1853,25 @@ public sealed partial class MainWindow : Window
     private async void OnPrevTrackAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        await _services.PlaybackStore.PreviousAsync();
+        await _services.PreviousTrackAsync();
     }
 
     private async void OnNextTrackAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        await _services.PlaybackStore.NextAsync();
+        await _services.NextTrackAsync();
     }
 
     private void OnVolumeUpAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        _services.PlaybackStore.SetVolume(_services.PlaybackStore.Volume + 0.05f);
-        ShowToast($"音量 {Math.Round(_services.PlaybackStore.Volume * 100)}%");
+        ShowToast($"音量 {_services.NudgeVolume(0.05f)}%");
     }
 
     private void OnVolumeDownAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        _services.PlaybackStore.SetVolume(_services.PlaybackStore.Volume - 0.05f);
-        ShowToast($"音量 {Math.Round(_services.PlaybackStore.Volume * 100)}%");
+        ShowToast($"音量 {_services.NudgeVolume(-0.05f)}%");
     }
 
     private bool FocusOwnsPlaybackKey() => GlobalAnnouncePanel.IsOpen ||
@@ -1857,7 +1882,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender.Key == VirtualKey.Space && sender.Modifiers == VirtualKeyModifiers.None && FocusOwnsPlaybackKey()) return;
         args.Handled = true;
-        await _services.PlaybackStore.TogglePlayPauseAsync();
+        await _services.TogglePlayAsync();
     }
 
     private void OnToggleFullScreenAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -1910,6 +1935,11 @@ public sealed partial class MainWindow : Window
         else if (_vm.IsImmersiveFullScreen)
         {
             ToggleImmersiveFullScreen();
+            args.Handled = true;
+        }
+        else if (_services.Mv.Show is not null)
+        {
+            _services.Mv.Close();
             args.Handled = true;
         }
         else if (ImmersiveOverlayHost.Visibility == Visibility.Visible)

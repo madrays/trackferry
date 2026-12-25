@@ -69,6 +69,9 @@ public sealed partial class NowPlayingImmersivePage : Page
     private int _commentsLoadVersion;
     private CancellationTokenSource? _commentsCts;
     private bool _acquireReady;
+    private bool _secondary;      // 别的屏幕上的歌词页，不放 MV
+    private bool _mvOpen;
+    private bool _fullBeforeMv;
 
     public event EventHandler? CollapseRequested;
 
@@ -118,10 +121,14 @@ public sealed partial class NowPlayingImmersivePage : Page
             _services.WaterStageEnabledChanged += OnWaterStageChanged;
             _services.ThemeManager.BackdropChanged += OnBackdropChanged;
             _services.StageChanged += OnStageChanged;
+            _services.Mv.Changed += OnMvChanged;
+            _services.MvTracks.Changed += UpdateMvButton;
+            MvLayer.CoverOpened += TintFromCover;
             ApplyScrimForBackdrop();
             SetRenderPaused(_hostPaused);
             SyncTrackAndProgress(force: true);
             SelectViewMode(_viewMode);
+            OnMvChanged();
             if (_services.CanUseHomeControl && !_services.IsSandboxMode && _services.LiveApiClient is { } api)
             {
                 _acquireReady = await api.IsAcquireReadyAsync();
@@ -141,6 +148,9 @@ public sealed partial class NowPlayingImmersivePage : Page
             _services.ThemeManager.BackdropChanged -= OnBackdropChanged;
             _syncTimer.Stop();
             _services.StageChanged -= OnStageChanged;
+            _services.Mv.Changed -= OnMvChanged;
+            _services.MvTracks.Changed -= UpdateMvButton;
+            MvLayer.CoverOpened -= TintFromCover;
             SetFrameUpdates(false);
             _commentsCts?.Cancel();
             _commentsCts?.Dispose();
@@ -176,15 +186,21 @@ public sealed partial class NowPlayingImmersivePage : Page
             (byte)Math.Round(first.G + (second.G - first.G) * ratio),
             (byte)Math.Round(first.B + (second.B - first.B) * ratio));
 
-    private async void OnAlbumArtOpened(object sender, RoutedEventArgs args)
+    private void OnAlbumArtOpened(object sender, RoutedEventArgs args)
     {
-        var source = AlbumArtImage.Source;
+        if (!_mvOpen) TintFromCover(AlbumArtImage);
+    }
+
+    /// <summary>背景跟着封面的颜色走；看 MV 时用 MV 那首歌的。</summary>
+    private async void TintFromCover(Image cover)
+    {
+        var source = cover.Source;
         try
         {
             var sample = new RenderTargetBitmap();
-            await sample.RenderAsync(AlbumArtImage, 32, 32);
+            await sample.RenderAsync(cover, 32, 32);
             using var reader = DataReader.FromBuffer(await sample.GetPixelsAsync());
-            if (!IsLoaded || source != AlbumArtImage.Source) return;
+            if (!IsLoaded || source != cover.Source || _mvOpen == (cover == AlbumArtImage)) return;
             var pixels = new List<Color>(1024);
             while (reader.UnconsumedBufferLength >= 4)
             {
@@ -320,7 +336,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         _viewMode = mode == "pure" ? "pure" : "split";
         var isPure = _viewMode == "pure";
         StageBody.ColumnSpacing = isPure ? 0 : 48;
-        BubblesCanvas.Visibility = isPure ? Visibility.Collapsed : Visibility.Visible;
+        BubblesCanvas.Visibility = isPure || _mvOpen ? Visibility.Collapsed : Visibility.Visible;
 
         LeftStageHost.Visibility = isPure ? Visibility.Collapsed : Visibility.Visible;
         LeftStageCol.Width = isPure ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
@@ -347,6 +363,8 @@ public sealed partial class NowPlayingImmersivePage : Page
         ModeTabWell.Background = Segmented.WellBrush(p);
         Segmented.StyleSegment(ModeSplitBtn, _viewMode == "split", p, 13);
         Segmented.StyleSegment(ModePureLyricsBtn, _viewMode == "pure", p, 13);
+        Segmented.StyleSegment(ModeMvBtn, false, p, 13);
+        MvLayer.Restyle();
 
         var enabled = _animate;
         var bubbleBrush = new SolidColorBrush(enabled && _bubblesEnabled ? p.Stone : p.Ink3);
@@ -357,6 +375,51 @@ public sealed partial class NowPlayingImmersivePage : Page
             _bubblesEnabled ? "关闭热评气泡" : "开启热评气泡";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BubbleToggleBtn, bubbleAction);
         ToolTipService.SetToolTip(BubbleToggleBtn, bubbleAction);
+    }
+
+    private void OnModeMvClick(object sender, RoutedEventArgs args)
+    {
+        if (_services.PlaybackStore.CurrentTrack is { } track) _services.MainWindow?.OpenMv(track);
+    }
+
+    /// <summary>有 MV 的歌才有这个按钮，其余时候和没有这个功能一样。</summary>
+    private void UpdateMvButton()
+    {
+        var wanted = !_secondary && _services.MvTracks.Has(_services.PlaybackStore.CurrentTrack?.Id) ? Visibility.Visible : Visibility.Collapsed;
+        if (ModeMvBtn.Visibility != wanted) ModeMvBtn.Visibility = wanted;
+    }
+
+    /// <summary>MV 开着时歌曲那几层整个收起，看不见也按不到；关掉再摆回来。</summary>
+    private void OnMvChanged()
+    {
+        if (_secondary) return;
+        var open = _services.Mv.Show is not null;
+        if (open != _mvOpen)
+        {
+            _mvOpen = open;
+            var window = _services.MainWindow;
+            CloseStagePanel();
+            StageLayout.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+            MvLayer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            BubblesCanvas.Visibility = open || _viewMode == "pure" ? Visibility.Collapsed : Visibility.Visible;
+            if (open) _fullBeforeMv = window?.IsStageFullScreen == true;
+            else
+            {
+                if (!_fullBeforeMv && window?.IsStageFullScreen == true) window.ToggleImmersiveFullScreen();
+                _dominant = _accent = null;
+                ApplyScrimForBackdrop();
+                SyncTrackAndProgress(force: false);
+                ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), LyricsList.Items.Count);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded || _mvOpen) return;
+                    TintFromCover(AlbumArtImage);
+                    if (ModeMvBtn.Visibility == Visibility.Visible) ModeMvBtn.Focus(FocusState.Programmatic);
+                    else ModeSplitBtn.Focus(FocusState.Programmatic);
+                });
+            }
+        }
+        MvLayer.Refresh();
     }
 
     private void SyncTrackAndProgress(bool force)
@@ -398,13 +461,17 @@ public sealed partial class NowPlayingImmersivePage : Page
             PureSubtitleText.Text = SubtitleText.Text;
 
             AlbumArtImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
-            _dominant = _accent = null;
-            ApplyScrimForBackdrop();
+            if (!_mvOpen)
+            {
+                _dominant = _accent = null;
+                ApplyScrimForBackdrop();
+            }
 
             _ = LoadCommentsAsync(track);
             _lastLyricIdx = -1;
         }
 
+        UpdateMvButton();
         FavIcon.SetActive(track?.IsFavorite == true);
         UpdateAcquireButton(track);
         PlayPauseIcon.SetActive(store.IsPlaying);
@@ -1180,6 +1247,8 @@ public sealed partial class NowPlayingImmersivePage : Page
         StageLayout.Padding = new Thickness(36, active ? 22 : 40, 36, 18);
         SizeStagePanel();
         ToolTipService.SetToolTip(FullScreenButton, active ? "退出全屏 (Esc)" : "全屏播放");
+        MvLayer.SetFullScreen(active);
+        _secondary = secondary;
         if (!secondary) return;
         StageHeader.Visibility = StageFooter.Visibility = BubblesCanvas.Visibility = Visibility.Collapsed;
         SelectViewMode("pure");
@@ -1323,9 +1392,9 @@ public sealed partial class NowPlayingImmersivePage : Page
         _services.MainWindow?.ShowToast(result.Message);
     }
 
-    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.TogglePlayPauseAsync();
-    private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.PreviousAsync();
-    private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.PlaybackStore.NextAsync();
+    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await _services.TogglePlayAsync();
+    private async void OnPrevClick(object sender, RoutedEventArgs e) => await _services.PreviousTrackAsync();
+    private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.NextTrackAsync();
     private async void OnFavoriteClick(object sender, RoutedEventArgs e)
     {
         if (_services.MainWindow is { } main) await main.ToggleFavoriteWithToastAsync();

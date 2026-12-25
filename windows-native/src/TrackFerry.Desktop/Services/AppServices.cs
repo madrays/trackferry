@@ -349,6 +349,7 @@ public sealed partial class AppServices : IDisposable
         };
         PlaybackStore.SetHomeControlAllowed(false);
         ThemeManager = new ThemeManager();
+        (MvTracks, Mv) = BuildMv();
         RegisterSystemNetworkAndPowerHooks();
     }
 
@@ -367,6 +368,11 @@ public sealed partial class AppServices : IDisposable
             Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
         }
         catch { }
+        try
+        {
+            Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+        }
+        catch { }
     }
 
     private void OnSystemNetworkOrPowerChanged(object? sender, EventArgs e)
@@ -380,6 +386,7 @@ public sealed partial class AppServices : IDisposable
         {
             ScheduleRouteRecheck(delayMs: 1200);
         }
+        else if (e.Mode == Microsoft.Win32.PowerModes.Suspend) OnUi(Mv.Halt);
     }
 
     /// <summary>网络变化、睡眠唤醒或换歌顺便探测时重新评估在家/在外线路（去抖约 1 秒，不打断当前播放）。</summary>
@@ -433,13 +440,13 @@ public sealed partial class AppServices : IDisposable
             if (dq.HasThreadAccess) action();
             else dq.TryEnqueue(() => action());
         });
-        Smtc ??= new SmtcController(PlaybackStore);
+        Smtc ??= new SmtcController(PlaybackStore, this);
         DesktopLyricsWindow ??= new DesktopLyricsWindow(PlaybackStore, ThemeManager, this);
-        Hotkeys ??= new GlobalHotkeyManager(hwnd, PlaybackStore, ToggleDesktopLyrics, ToggleDesktopLyricsLock, BindingFor);
+        Hotkeys ??= new GlobalHotkeyManager(hwnd, this, ToggleDesktopLyrics, ToggleDesktopLyricsLock, BindingFor);
         Hotkeys.SetEnabled(_globalHotkeysEnabled);
         TrayIcon ??= new TrayIconManager(
             hwnd,
-            PlaybackStore,
+            this,
             ShowMainWindow,
             ToggleMiniPlayer,
             ToggleDesktopLyrics,
@@ -457,6 +464,7 @@ public sealed partial class AppServices : IDisposable
     public async Task EnterSandboxModeAsync()
     {
         StopReconnectLoop();
+        LeaveMv();
         LiveApiClient?.StopLiveStream();
         CoreRepository.AttachApiClient(null);
         ApiClient = SandboxApiClient;
@@ -523,6 +531,7 @@ public sealed partial class AppServices : IDisposable
         if (epoch != Volatile.Read(ref _connectionEpoch)) return (NetworkRouteKind.Disconnected, "连接已变化", false);
         var previous = CurrentMe;
         NativeUpdates.Attach(null);
+        LeaveMv();
         LiveApiClient?.Dispose();
         CoreRepository.HomeControlAllowed = false;
         PlaybackStore.SetHomeControlAllowed(false);
@@ -607,6 +616,7 @@ public sealed partial class AppServices : IDisposable
             return;
         }
         var resume = !client.HomeControlAllowed;
+        if (previous.User.Id != identity.User.Id || previous.IsLocalPlayer != identity.IsLocalPlayer) Mv.Abandon();
         CurrentMe = identity;
         Recent.Bind(identity);
         if (identity.User.Id > 0) SyncServerNetworkUrls(client, AddressesOf(identity));
@@ -628,6 +638,7 @@ public sealed partial class AppServices : IDisposable
         {
             _ = client.RefreshSourceCatalogAsync();
             _ = RefreshBrandAsync(client);
+            _ = MvTracks.RefreshAsync();
         }
         if (identity.User.Id > 0 &&
             (previous.User.Id != identity.User.Id || !string.Equals(previous.ServerId, identity.ServerId, StringComparison.Ordinal)))
@@ -942,6 +953,7 @@ public sealed partial class AppServices : IDisposable
         Interlocked.Increment(ref _connectionEpoch);
         if (LiveApiClient is { } client) SuspendHome(client);
         SavePlaybackSessionNow();
+        LeaveMv();
         CurrentMe = ClientMeInfo.Unconfirmed;
         _ = PlaybackStore.ResetAccountAsync();
         MainWindow?.DispatcherQueue.TryEnqueue(() => Recent.Bind(CurrentMe));
@@ -1174,6 +1186,7 @@ public sealed partial class AppServices : IDisposable
         _sessionSaveCts?.Dispose();
         _sessionSaveCts = null;
         StopReconnectLoop();
+        DisposeMv();
         DesktopLyricsWindow?.Dispose();
         MiniPlayerWindow?.Close();
         DetachedQueueWindow?.Close();

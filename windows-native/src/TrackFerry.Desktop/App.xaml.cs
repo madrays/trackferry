@@ -115,7 +115,7 @@ public partial class App : Application
         if (string.IsNullOrWhiteSpace(rawArgs)) return;
         if (rawArgs.Contains("--action=playpause", StringComparison.OrdinalIgnoreCase))
         {
-            await AppServices.Instance.PlaybackStore.TogglePlayPauseAsync();
+            await AppServices.Instance.TogglePlayAsync();
         }
         else if (rawArgs.Contains("--action=immersive", StringComparison.OrdinalIgnoreCase))
         {

@@ -64,7 +64,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             || route.StartsWith("/api/lists/", StringComparison.Ordinal) &&
                !route.EndsWith("/managers", StringComparison.Ordinal) && !route.EndsWith("/sync", StringComparison.Ordinal)
             || route.StartsWith("/api/client/v1/", StringComparison.Ordinal) && route.Split('/').ElementAtOrDefault(4)
-                is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search" or "folders" or "lists";
+                is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search" or "folders" or "lists" or "mv";
     }
 
     public Task<JsonDocument?> GetFoldersTreeJsonAsync(CancellationToken ct = default, bool summary = false)

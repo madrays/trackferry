@@ -205,7 +205,7 @@ Go 单进程：对话轮询、路由、接管、音频服务和管理接口都�
 
 ### 歌曲的 MV
 
-服务端认出视频、配到歌上并取流，网页和安卓手机已经能看，电视和 Windows 还没有入口。接口见 [MV](api.md#mv)。代码在 `internal/library/video*.go`、`internal/store/videos.go` 和 `internal/api/mv.go`，网页在 `web/src/mv.ts` 和 `web/src/components/MV.tsx`。
+服务端认出视频、配到歌上并取流，网页、安卓手机、电视和 Windows 都能看。接口见 [MV](api.md#mv)。代码在 `internal/library/video*.go`、`internal/store/videos.go` 和 `internal/api/mv.go`，网页在 `web/src/mv.ts` 和 `web/src/components/MV.tsx`，Windows 的规则在 `TrackFerry.CoreBridge/Mv/`，界面在 `Controls/MvView.cs`。
 
 - **扫描**：跟着曲库扫描顺手记下视频，不另走一遍目录，也不影响歌曲统计和同步记录；没读完整的文件夹不删记录。「MV 文件夹」在歌曲扫描完以后单独读，按链接指向的实际路径跳过主音乐文件夹和另加的音乐文件夹，读不了只记日志，不算曲库同步失败。音乐文件夹没当曲库用、而有音乐服务器打开时，也在这时找它和另加的文件夹里的视频，不收里面的歌；路径和当曲库用时一样，来回切换时编号和选择不变。只找配置过或挂载进来的，不碰系统目录。整个空了按掉线先留一天，和歌曲分开计时。
 - **配歌**（`video_match.go`）：依次试同目录同名、歌旁边的 MV 子目录同名、「歌手 - 歌名」两种顺序、上级文件夹是歌手，前一条对上就停。前两种放法共用目录里的版本词，只核对歌名和文件名里的版本。配给其他副本或按歌手找歌时，还要核对上两级文件夹名里的版本。署名里的版本词也算，歌手名字自带的除外。多出来的一段只能是专辑名。语言要一致，长度要合理。只有歌名、分不清是谁唱的不配。规则要改时先在 `video_match_test.go` 的例子表里加一行。

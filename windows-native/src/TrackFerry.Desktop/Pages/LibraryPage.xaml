@@ -494,7 +494,7 @@
                                 </StackPanel>
                             </StackPanel>
                             <ListView x:Name="FolderTracksList" MaxHeight="540" SelectionMode="None" IsItemClickEnabled="True"
-                                      ItemClick="OnFolderTrackClicked" ContainerContentChanging="OnFolderTrackChanging">
+                                      ItemClick="OnFolderTrackClicked" ContainerContentChanging="OnFolderTrackChanging" RightTapped="OnFolderTrackRightTapped">
                                 <ListView.ItemContainerStyle>
                                     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -513,9 +513,18 @@
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis">
-                                                    <Run Text="{x:Bind ArtistName}" /><Run Text=" · " /><Run Text="{x:Bind AlbumTitle}" />
-                                                </TextBlock>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="FolderMvMark" Visibility="Collapsed" Margin="0,0,6,0" Padding="4,0" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" AutomationProperties.Name="有 MV">
+                                                        <TextBlock Text="MV" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis">
+                                                        <Run Text="{x:Bind ArtistName}" /><Run Text=" · " /><Run Text="{x:Bind AlbumTitle}" />
+                                                    </TextBlock>
+                                                </Grid>
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind DurationLabel}" HorizontalAlignment="Right" />

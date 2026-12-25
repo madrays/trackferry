@@ -1169,13 +1169,13 @@ public sealed class DesktopLyricsWindow : IDisposable
         switch (actionId)
         {
             case "prev":
-                _ = _store.PreviousAsync();
+                _ = _services?.PreviousTrackAsync() ?? _store.PreviousAsync();
                 break;
             case "play":
-                _ = _store.TogglePlayPauseAsync();
+                _ = _services?.TogglePlayAsync() ?? _store.TogglePlayPauseAsync();
                 break;
             case "next":
-                _ = _store.NextAsync();
+                _ = _services?.NextTrackAsync() ?? _store.NextAsync();
                 break;
             case "color":
                 _paletteExpanded = !_paletteExpanded;
