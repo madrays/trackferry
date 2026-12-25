@@ -9,7 +9,6 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.accessibility.AccessibilityManager
@@ -20,11 +19,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -76,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,6 +125,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -178,8 +175,8 @@ private const val TEN_MS = 10_000L
 private const val REST_MS = 3_000L
 internal const val MV_DOUBLE_TAP_MS = 300L
 internal const val MV_HOP_SHOW_MS = 750L
-private const val MV_SINGLE_TAP_WAIT_MS = 260L
 private const val MV_FADE_MS = 350
+private const val MV_WATER_STEP_MS = 66L
 
 private fun animated() = ValueAnimator.areAnimatorsEnabled()
 
@@ -360,10 +357,15 @@ private fun MvScreen(
             immersive = false
         }
     }
-    // 手机横屏/竖屏切换时收起展开的弹幕/气泡卡片
+    // 手机横屏/竖屏切换或热评浮层隐藏时复位展开状态
     LaunchedEffect(wide) {
         commentLit = false
         dismissLitSignal++
+    }
+    LaunchedEffect(showFloatingComments) {
+        if (!showFloatingComments) {
+            commentLit = false
+        }
     }
 
     BackHandler(enabled = !leaving) {
@@ -518,73 +520,89 @@ private fun MvScreen(
             var mode = 0 // 0=待定 1=横划进度 2=竖屏下滑关闭
             var latestAim = fromMs
             var dragged = false
+            var settled = false
 
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) {
-                    if (mode == 1) {
-                        val commitTarget = latestAim
-                        aimMs = null
-                        scrubbing = false
-                        mv.seekTo(commitTarget)
-                        touched++
-                    } else if (mode == 2) {
-                        if (pulled.value > enoughPull) mv.close() else settlePull()
-                    } else if (!dragged && !change.isConsumed) {
-                        val dir = if (startPos.x < stageW / 2f) -1 else 1
-                        val canSeek = latestOn && latestPhase == MvPhase.ON && totalMs > 0L
-                        val nextHop = tapTracker.onTap(SystemClock.elapsedRealtime(), dir, hop, canSeek)
-                        if (nextHop != null) {
-                            pendingSingleTap?.cancel()
-                            pendingSingleTap = null
-                            hop = nextHop
-                            mv.jump(dir * TEN_MS)
-                        } else {
-                            pendingSingleTap?.cancel()
-                            pendingSingleTap = scope.launch {
-                                delay(MV_SINGLE_TAP_WAIT_MS)
-                                if (latestIdle) {
-                                    touched++
-                                } else if (latestCanHide) {
-                                    idle = true
-                                } else {
-                                    touched++
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        settled = true
+                        if (mode == 1) {
+                            val commitTarget = latestAim
+                            aimMs = null
+                            scrubbing = false
+                            if (!change.isConsumed) {
+                                mv.seekTo(commitTarget)
+                            }
+                            touched++
+                        } else if (mode == 2) {
+                            if (!change.isConsumed && pulled.value > enoughPull) mv.close() else settlePull()
+                        } else if (!dragged && !change.isConsumed) {
+                            val dir = if (startPos.x < stageW / 2f) -1 else 1
+                            val canSeek = latestOn && latestPhase == MvPhase.ON && totalMs > 0L
+                            val nextHop = tapTracker.onTap(change.uptimeMillis, dir, hop, canSeek)
+                            if (nextHop != null) {
+                                pendingSingleTap?.cancel()
+                                pendingSingleTap = null
+                                hop = nextHop
+                                mv.jump(dir * TEN_MS)
+                            } else {
+                                pendingSingleTap?.cancel()
+                                pendingSingleTap = scope.launch {
+                                    delay(MV_DOUBLE_TAP_MS)
+                                    if (latestIdle) {
+                                        touched++
+                                    } else if (latestCanHide) {
+                                        idle = true
+                                    } else {
+                                        touched++
+                                    }
                                 }
                             }
                         }
+                        break
                     }
-                    break
+                    val dx = change.position.x - startPos.x
+                    val dy = change.position.y - startPos.y
+                    if (mode == 0) {
+                        if (abs(dx) >= touchSlopPx && abs(dx) > abs(dy) && latestOn && totalMs > 0L) {
+                            mode = 1
+                            dragged = true
+                            pendingSingleTap?.cancel()
+                            tapTracker.reset()
+                            scrubbing = true
+                            touched++
+                        } else if (!latestWide && dy >= touchSlopPx && dy > abs(dx)) {
+                            mode = 2
+                            dragged = true
+                            pendingSingleTap?.cancel()
+                            tapTracker.reset()
+                        } else if (abs(dx) >= touchSlopPx || abs(dy) >= touchSlopPx) {
+                            // 横屏里纵向滑动等系统手势不应被当成单击
+                            dragged = true
+                            pendingSingleTap?.cancel()
+                            tapTracker.reset()
+                        }
+                    }
+                    if (mode == 1) {
+                        change.consume()
+                        latestAim = mvSwipeSeekTargetMs(fromMs, dx, stageW, totalMs)
+                        aimMs = latestAim
+                    } else if (mode == 2) {
+                        change.consume()
+                        scope.launch { pulled.snapTo(dy.coerceAtLeast(0f)) }
+                    }
                 }
-                val dx = change.position.x - startPos.x
-                val dy = change.position.y - startPos.y
-                if (mode == 0) {
-                    if (abs(dx) >= touchSlopPx && abs(dx) > abs(dy) && latestOn && totalMs > 0L) {
-                        mode = 1
-                        dragged = true
-                        pendingSingleTap?.cancel()
-                        tapTracker.reset()
-                        scrubbing = true
+            } finally {
+                if (!settled) {
+                    if (mode == 1) {
+                        aimMs = null
+                        scrubbing = false
                         touched++
-                    } else if (!latestWide && dy >= touchSlopPx && dy > abs(dx)) {
-                        mode = 2
-                        dragged = true
-                        pendingSingleTap?.cancel()
-                        tapTracker.reset()
-                    } else if (abs(dx) >= touchSlopPx || abs(dy) >= touchSlopPx) {
-                        // 横屏里纵向滑动等系统手势不应被当成单击
-                        dragged = true
-                        pendingSingleTap?.cancel()
-                        tapTracker.reset()
+                    } else if (mode == 2) {
+                        settlePull()
                     }
-                }
-                if (mode == 1) {
-                    change.consume()
-                    latestAim = mvSwipeSeekTargetMs(fromMs, dx, stageW, totalMs)
-                    aimMs = latestAim
-                } else if (mode == 2) {
-                    change.consume()
-                    scope.launch { pulled.snapTo(dy.coerceAtLeast(0f)) }
                 }
             }
         }
@@ -592,6 +610,24 @@ private fun MvScreen(
 
     val loading = on && (s.waiting && s.playing || s.phase == MvPhase.OPENING || s.phase == MvPhase.HUSHING || s.phase == MvPhase.ON && s.playing && !s.seen)
     val portraitHasCapsule = (on && hasComments) || s.items.size > 1
+    val portraitMetrics = portraitDeckMetrics(
+        hasCapsule = portraitHasCapsule,
+        safeBottom = safeBottom,
+        screenHeightDp = areaHeightDp,
+        density = density,
+    )
+    val portraitFrameNarrow = !wide && area.width > 0f && area.height > 0f && run {
+        val topPx = with(density) { (safeTop + DesignTokens.Layout.nowBarHeightDp).roundToPx() }
+        val minDeckPx = with(density) { portraitMetrics.minDeckHeight(on).roundToPx() }
+        mvPortraitFrameSize(
+            totalWidthPx = area.width.roundToInt(),
+            totalHeightPx = area.height.roundToInt(),
+            topBarHeightPx = topPx,
+            minDeckHeightPx = minDeckPx,
+            ratio = ratio,
+            playingMode = on,
+        ).width < area.width.roundToInt()
+    }
     val wideGrowLabel = when {
         lockedWide && !tall -> "退出横屏"
         lockedWide || immersive -> "退出全屏"
@@ -640,10 +676,22 @@ private fun MvScreen(
                 wideHidden = wideHidden,
                 ratio = ratio,
                 on = on,
-                minPortraitDeckDp = portraitMinDeckDp(on, portraitHasCapsule, safeBottom, areaHeightDp),
+                minPortraitDeckDp = portraitMetrics.minDeckHeight(on),
                 onArea = { area = it },
             ) {
-                // 0. 竖屏水面自然倒影（仅播放出画后显示，位于画面正下方、品牌与文字之下）
+                // 0a. 竖屏画面上沿向上柔和镜像延伸（对齐网页 .mv-sky，铺在品牌栏与安全区后面）
+                if (!wide && on && s.seen) {
+                    Box(Modifier.layoutId(Slot.Sky)) {
+                        MvSkyReflection(
+                            track = s.track,
+                            sampledFrame = sampledFrame,
+                            isDark = palette.isDark,
+                            featherSides = portraitFrameNarrow,
+                        )
+                    }
+                }
+
+                // 0b. 竖屏水面自然倒影（仅播放出画后显示，位于画面正下方、品牌与文字之下）
                 if (!wide && on && s.seen) {
                     Box(Modifier.layoutId(Slot.Reflection)) {
                         MvWaterReflection(
@@ -652,6 +700,7 @@ private fun MvScreen(
                             playing = s.playing && !leaving,
                             motionEnabled = motionEnabled,
                             isDark = palette.isDark,
+                            featherSides = portraitFrameNarrow,
                         )
                     }
                 }
@@ -922,13 +971,14 @@ private fun MvScreen(
                             s = s,
                             on = on,
                             loading = loading,
-                            screenHeightDp = areaHeightDp,
+                            metrics = portraitMetrics,
                             safeStart = safeStart,
                             safeEnd = safeEnd,
-                            safeBottom = safeBottom,
                             comments = comments,
                             showComments = showComments,
                             showFloatingComments = showFloatingComments,
+                            bubblesPaused = !s.playing || more || reading != null,
+                            dismissLitSignal = dismissLitSignal,
                             hasCapsule = portraitHasCapsule,
                             aimMs = aimMs,
                             scrubbing = scrubbing,
@@ -986,22 +1036,65 @@ private fun MvScreen(
     }
 }
 
-private enum class Slot { Reflection, FrameGlow, Frame, Touch, StageOverlay, Drift, WideScrim, Top, Deck, Say }
+private enum class Slot { Sky, Reflection, FrameGlow, Frame, Touch, StageOverlay, Drift, WideScrim, Top, Deck, Say }
 
-private fun portraitMinDeckDp(on: Boolean, hasCapsule: Boolean, safeBottom: Dp, screenHeightDp: Float): Dp {
-    val capsule = if (hasCapsule) DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.spaceXlDp else 0.dp
-    val bottom = maxOf(DesignTokens.Layout.spaceXlDp, safeBottom)
-    if (!on) {
-        return DesignTokens.Layout.updateGateRingDp + DesignTokens.Layout.dockHeightDp + capsule + bottom
+/** 竖屏底部操作区与预留高度共用的唯一一组尺寸，防止竖拍视频时控件伸进安全区。 */
+internal data class MvPortraitDeckMetrics(
+    val compact: Boolean,
+    val titleTopPad: Dp,
+    val titleBottomPad: Dp,
+    val titleTextHeight: Dp,
+    val bubblesBottomPad: Dp,
+    val progressHeight: Dp,
+    val mainTopPad: Dp,
+    val mainButtonSize: Dp,
+    val mainBottomGap: Dp,
+    val capsuleHeight: Dp,
+    val bottomPad: Dp,
+) {
+    fun minDeckHeight(on: Boolean): Dp {
+        val titleBlock = titleTopPad + titleTextHeight + titleBottomPad
+        if (!on) {
+            return titleBlock +
+                DesignTokens.Layout.updateGateRingDp +
+                DesignTokens.Layout.spaceSmDp +
+                DesignTokens.Layout.space2xlDp +
+                capsuleHeight +
+                bottomPad
+        }
+        return titleBlock +
+            progressHeight +
+            mainTopPad +
+            mainButtonSize +
+            mainBottomGap +
+            capsuleHeight +
+            bottomPad
     }
-    val mainGap = portraitMainBottomGap(screenHeightDp)
-    // 歌名+歌手(~68) + 小鱼进度(44) + 主播控(60) + 底距 + 胶囊 + 底部安全区
-    return DesignTokens.Layout.nowBarBottomOffsetDp +
-        DesignTokens.Layout.chipHeightDp +
-        DesignTokens.Layout.announceRowDp +
-        mainGap +
-        capsule +
-        bottom
+}
+
+internal fun portraitDeckMetrics(
+    hasCapsule: Boolean,
+    safeBottom: Dp,
+    screenHeightDp: Float,
+    density: Density,
+): MvPortraitDeckMetrics {
+    val compact = screenHeightDp in 1f..720f
+    val titleTextHeight = with(density) {
+        DesignTokens.TypeSize.lyricActiveLineHeight.toDp() + DesignTokens.TypeSize.bodyLineHeight.toDp()
+    }
+    return MvPortraitDeckMetrics(
+        compact = compact,
+        titleTopPad = if (compact) DesignTokens.Layout.spaceLgDp else DesignTokens.Layout.space3xlDp,
+        titleBottomPad = if (compact) DesignTokens.Layout.spaceSmDp else DesignTokens.Layout.spaceLgDp,
+        titleTextHeight = titleTextHeight,
+        bubblesBottomPad = if (compact) DesignTokens.Layout.spaceMdDp else DesignTokens.Layout.space2xlDp,
+        progressHeight = DesignTokens.Layout.trackCoverSizeDp,
+        mainTopPad = DesignTokens.Layout.spaceXsDp,
+        mainButtonSize = DesignTokens.Layout.announceRowDp,
+        mainBottomGap = portraitMainBottomGap(screenHeightDp),
+        capsuleHeight = if (hasCapsule) DesignTokens.Layout.dockHeightDp else 0.dp,
+        bottomPad = maxOf(DesignTokens.Layout.spaceXlDp, safeBottom),
+    )
 }
 
 /** 844dp 竖屏上主按钮中心离底约 160dp，小屏（如 640dp）自动收紧底距保完整可见。 */
@@ -1030,7 +1123,10 @@ private fun MvStageLayout(
 ) {
     val minDeckPx = with(LocalDensity.current) { minPortraitDeckDp.roundToPx() }
     val glowPadPx = with(LocalDensity.current) { DesignTokens.Layout.trackCoverSizeDp.roundToPx() }
-    Layout(content = content, modifier = Modifier.fillMaxSize()) { measurables, c ->
+    val skyOverlapPx = with(LocalDensity.current) { DesignTokens.Layout.space2xlDp.roundToPx() }
+    val skyBleedPx = with(LocalDensity.current) { DesignTokens.Layout.folderTreeToggleDp.roundToPx() }
+    val waterBleedPx = with(LocalDensity.current) { DesignTokens.Layout.space2xlDp.roundToPx() }
+    Layout(content = content, modifier = Modifier.fillMaxSize().clipToBounds()) { measurables, c ->
         val w = c.maxWidth
         val h = c.maxHeight
         onArea(Size(w.toFloat(), h.toFloat()))
@@ -1050,7 +1146,8 @@ private fun MvStageLayout(
         val frameY = if (wide) (h - frameSize.height) / 2 else top.height
 
         val frame = at(Slot.Frame)!!.measure(Constraints.fixed(frameSize.width, frameSize.height))
-        val reflection = at(Slot.Reflection)?.measure(Constraints.fixed(frameSize.width, frameSize.height))
+        val sky = at(Slot.Sky)?.measure(Constraints.fixed(frameSize.width + skyBleedPx * 2, frameSize.height))
+        val reflection = at(Slot.Reflection)?.measure(Constraints.fixed(frameSize.width + waterBleedPx * 2, frameSize.height))
         val glow = at(Slot.FrameGlow)?.measure(
             Constraints.fixed(
                 (frameSize.width + glowPadPx * 2).coerceAtMost(w),
@@ -1076,7 +1173,8 @@ private fun MvStageLayout(
         )
 
         layout(w, h) {
-            reflection?.place(frameX, (frameY + frameSize.height - 1).coerceAtLeast(0))
+            sky?.place(frameX - skyBleedPx, frameY + skyOverlapPx - frameSize.height)
+            reflection?.place(frameX - waterBleedPx, (frameY + frameSize.height - 1).coerceAtLeast(0))
             glow?.place((w - glow.width) / 2, (h - glow.height) / 2)
             frame.place(frameX, frameY)
             if (wideHidden) {
@@ -1164,13 +1262,14 @@ private fun MvPortraitDeck(
     s: MvShow,
     on: Boolean,
     loading: Boolean,
-    screenHeightDp: Float,
+    metrics: MvPortraitDeckMetrics,
     safeStart: Dp,
     safeEnd: Dp,
-    safeBottom: Dp,
     comments: List<CommentItem>,
     showComments: Boolean,
     showFloatingComments: Boolean,
+    bubblesPaused: Boolean,
+    dismissLitSignal: Int,
     hasCapsule: Boolean,
     aimMs: Long?,
     scrubbing: Boolean,
@@ -1184,11 +1283,8 @@ private fun MvPortraitDeck(
     act: (() -> Unit) -> () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val compact = screenHeightDp in 1f..720f
     val maxDeckWidth = DesignTokens.Layout.folderListMaxDp + DesignTokens.Layout.announceRowDp
     val hasTalkArea = on && comments.isNotEmpty() && showComments
-    val mainBottomGap = portraitMainBottomGap(screenHeightDp)
-    val bottomPad = maxOf(DesignTokens.Layout.spaceXlDp, safeBottom)
 
     Column(
         modifier = Modifier
@@ -1198,7 +1294,7 @@ private fun MvPortraitDeck(
             .padding(
                 start = maxOf(DesignTokens.Layout.gutterDp, safeStart),
                 end = maxOf(DesignTokens.Layout.gutterDp, safeEnd),
-                bottom = bottomPad,
+                bottom = metrics.bottomPad,
             ),
     ) {
         if (!hasTalkArea && on) {
@@ -1211,8 +1307,8 @@ private fun MvPortraitDeck(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    top = if (compact) DesignTokens.Layout.spaceLgDp else DesignTokens.Layout.space3xlDp,
-                    bottom = if (compact) DesignTokens.Layout.spaceSmDp else DesignTokens.Layout.spaceLgDp,
+                    top = metrics.titleTopPad,
+                    bottom = metrics.titleBottomPad,
                 )
                 .testTag("mv.portrait.title"),
         ) {
@@ -1242,7 +1338,7 @@ private fun MvPortraitDeck(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(bottom = if (compact) DesignTokens.Layout.spaceMdDp else DesignTokens.Layout.space2xlDp)
+                    .padding(bottom = metrics.bubblesBottomPad)
                     .testTag("mv.portrait.bubbles"),
             ) {
                 // 18:50 最终规格：热评区矮于 72dp 就不飘，避免与进度条或歌名挤在一起
@@ -1250,12 +1346,13 @@ private fun MvPortraitDeck(
                     CommentBubblesOverlay(
                         trackKey = "${s.id}:${s.track.id}",
                         comments = comments,
-                        paused = !s.playing,
+                        paused = bubblesPaused,
                         onOpenAllComments = onOpenAllComments,
                         wideRange = true,
                         apart = true,
                         reducedMotion = !motionEnabled,
                         onLitChanged = onLitChanged,
+                        dismissSignal = dismissLitSignal,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1284,13 +1381,13 @@ private fun MvPortraitDeck(
                 onScrubChange = onScrubChange,
                 onAimChange = onAimChange,
                 modifier = Modifier
-                    .heightIn(min = DesignTokens.Layout.trackCoverSizeDp)
+                    .heightIn(min = metrics.progressHeight)
                     .testTag("mv.progress"),
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = DesignTokens.Layout.spaceXsDp, bottom = mainBottomGap)
+                    .padding(top = metrics.mainTopPad, bottom = metrics.mainBottomGap)
                     .testTag("mv.mainControls"),
                 horizontalArrangement = Arrangement.spacedBy(
                     DesignTokens.Layout.folderRowIconDp,
@@ -1952,56 +2049,65 @@ uniform float time;
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(size, float2(1.0));
     float v = clamp(uv.y, 0.0, 1.0);
-    float dx = (sin(time * 1.5 + uv.y * 28.0) + sin(time * 0.9 + uv.y * 12.0)) * (0.4 + v * 4.5);
+    float dx = (sin(time * 1.5 + uv.y * 28.0) + sin(time * 0.9 + uv.y * 12.0)) * (0.3 + v * 4.0);
     float2 p = clamp(fragCoord + float2(dx, 0.0), float2(0.0), size - float2(1.0));
-    half4 c = content.eval(p);
-    float fade = mix(0.95, 0.0, smoothstep(0.0, 0.96, v));
-    return half4(c.rgb * fade, c.a * fade);
+    return content.eval(p);
 }
 """
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object Api33MvWaterShader {
-    fun create(): Any? = runCatching { RuntimeShader(MV_WATER_AGSL) }.getOrNull()
+private class Api33MvWaterShader {
+    private val shader: RuntimeShader? = runCatching { RuntimeShader(MV_WATER_AGSL) }.getOrNull()
+    private var lastW = -1f
+    private var lastH = -1f
+    private var lastT = Float.NaN
+    private var cached: androidx.compose.ui.graphics.RenderEffect? = null
 
-    fun build(holder: Any?, width: Float, height: Float, time: Float): androidx.compose.ui.graphics.RenderEffect? {
-        val shader = holder as? RuntimeShader ?: return null
+    fun effect(width: Float, height: Float, time: Float): androidx.compose.ui.graphics.RenderEffect? {
+        val s = shader ?: return null
         if (width <= 1f || height <= 1f) return null
+        if (cached != null && width == lastW && height == lastH && time == lastT) return cached
         return runCatching {
-            shader.setFloatUniform("size", width, height)
-            shader.setFloatUniform("time", time)
-            RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-        }.getOrNull()
+            s.setFloatUniform("size", width, height)
+            s.setFloatUniform("time", time)
+            RenderEffect.createRuntimeShaderEffect(s, "content").asComposeRenderEffect()
+        }.getOrNull()?.also {
+            lastW = width
+            lastH = height
+            lastT = time
+            cached = it
+        }
     }
 }
 
-/** 竖屏视频正下方的水面自然倒影：外层离屏渐隐彻底消除硬底边，兼容 Android 9 与软件渲染。 */
 @Composable
-private fun MvWaterReflection(
+private fun MvReflectionSource(track: Track, sampledFrame: ImageBitmap?) {
+    val previewAmbient = LocalMvPreviewAmbient.current
+    when {
+        sampledFrame != null -> Image(
+            bitmap = sampledFrame,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        previewAmbient != null -> previewAmbient()
+        else -> MvBlur(track, Modifier.fillMaxSize())
+    }
+}
+
+/** 竖屏视频正上方的镜像延伸（对齐网页 .mv-sky）：画面顶边 100% 起步向上柔和过渡，铺在品牌栏和安全区后消除硬边。 */
+@Composable
+private fun MvSkyReflection(
     track: Track,
     sampledFrame: ImageBitmap?,
-    playing: Boolean,
-    motionEnabled: Boolean,
     isDark: Boolean,
+    featherSides: Boolean,
 ) {
-    val previewAmbient = LocalMvPreviewAmbient.current
-    val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        motionEnabled &&
-        !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-    val waveTime = if (playing && useAgsl) {
-        rememberInfiniteTransition(label = "MvWater").animateFloat(
-            initialValue = 0f,
-            targetValue = 62.83185f,
-            animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "MvWaterT",
-        )
-    } else null
-    val shaderHolder: Any? = remember(useAgsl) {
-        if (useAgsl) Api33MvWaterShader.create() else null
-    }
-    val peakAlpha = if (isDark) 0.34f else 0.22f
+    val deep = if (isDark) 0.34f else 0.22f
+    val softDp = if (isDark) DesignTokens.Layout.folderChildArtDp else DesignTokens.Layout.folderRowIconDp
+    val overlapDp = DesignTokens.Layout.space2xlDp
+    val sideFeatherDp = DesignTokens.Layout.spaceXlDp
 
-    // 外层始终使用 Offscreen + DstIn，确保底部在 90% 高度前彻底渐隐到 0，零硬切底边
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2011,43 +2117,178 @@ private fun MvWaterReflection(
             }
             .drawWithContent {
                 drawContent()
+                val h = size.height.coerceAtLeast(1f)
+                val overlapFrac = (overlapDp.toPx() / h).coerceIn(0.01f, 0.30f)
+                val softFrac = (softDp.toPx() / h).coerceIn(overlapFrac + 0.01f, 0.85f)
+                val midFrac = maxOf(softFrac, 0.40f)
+                val midStart = (1f - midFrac).coerceIn(0f, 1f)
+                val softAt = (1f - softFrac).coerceIn(midStart, 1f)
+                val solidAt = (1f - overlapFrac).coerceIn(softAt, 1f)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color.Transparent,
+                            midStart to Color.Black.copy(alpha = deep),
+                            softAt to Color.Black.copy(alpha = deep),
+                            solidAt to Color.Black,
+                            1.00f to Color.Black,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                    if (featherSides && size.width > 1f) {
+                        val edgeFrac = maxOf(0.22f, sideFeatherDp.toPx() / size.width).coerceAtMost(0.35f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0.00f to Color.Transparent,
+                                edgeFrac to Color.Black,
+                                1f - edgeFrac to Color.Black,
+                                1.00f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { scaleY = -1f }
+                .blur(DesignTokens.Layout.folderIndentDp),
+        ) {
+            MvReflectionSource(track, sampledFrame)
+        }
+    }
+}
+
+/** 竖屏视频正下方的水面自然倒影（对齐网页 .mv-water）：顶边 100% 起步 16dp 降到 deep 再渐隐，API 33+ 按 15fps 限频水波。 */
+@Composable
+private fun MvWaterReflection(
+    track: Track,
+    sampledFrame: ImageBitmap?,
+    playing: Boolean,
+    motionEnabled: Boolean,
+    isDark: Boolean,
+    featherSides: Boolean,
+) {
+    val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        motionEnabled &&
+        !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    var waveTimeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing, useAgsl) {
+        if (!playing || !useAgsl) return@LaunchedEffect
+        while (true) {
+            delay(MV_WATER_STEP_MS)
+            waveTimeSec = (waveTimeSec + MV_WATER_STEP_MS / 1000f) % 62.83185f
+        }
+    }
+    val shaderHolder: Any? = remember(useAgsl) {
+        if (useAgsl) Api33MvWaterShader() else null
+    }
+    val deep = if (isDark) 0.34f else 0.22f
+    val dropDp = DesignTokens.Layout.space3xlDp
+    val sideFeatherDp = DesignTokens.Layout.spaceXlDp
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                clip = true
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                val h = size.height.coerceAtLeast(1f)
+                val dropFrac = (dropDp.toPx() / h).coerceIn(0.02f, 0.38f)
+                val holdEnd = maxOf(dropFrac, if (featherSides) 0.20f else 0.40f)
+                val fadeEnd = if (featherSides) 0.62f else 1.00f
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.00f to Color.Black.copy(alpha = peakAlpha),
-                        0.28f to Color.Black.copy(alpha = peakAlpha * 0.58f),
-                        0.64f to Color.Black.copy(alpha = peakAlpha * 0.16f),
-                        0.92f to Color.Transparent,
+                        0.00f to Color.Black,
+                        dropFrac to Color.Black.copy(alpha = deep),
+                        holdEnd to Color.Black.copy(alpha = deep),
+                        fadeEnd to Color.Transparent,
                         1.00f to Color.Transparent,
                     ),
                     blendMode = BlendMode.DstIn,
                 )
+                if (featherSides && size.width > 1f) {
+                    val edgeFrac = maxOf(0.22f, sideFeatherDp.toPx() / size.width).coerceAtMost(0.35f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0.00f to Color.Transparent,
+                            edgeFrac to Color.Black,
+                            1f - edgeFrac to Color.Black,
+                            1.00f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
             },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleY = -1f
                     if (useAgsl && shaderHolder != null) {
-                        Api33MvWaterShader.build(shaderHolder, size.width, size.height, waveTime?.value ?: 0f)?.let {
+                        (shaderHolder as Api33MvWaterShader).effect(size.width, size.height, waveTimeSec)?.let {
                             renderEffect = it
                         }
                     }
-                }
-                .blur(DesignTokens.Layout.spaceMdDp),
+                },
         ) {
-            when {
-                sampledFrame != null -> Image(
-                    bitmap = sampledFrame,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                previewAmbient != null -> previewAmbient()
-                else -> MvBlur(track, Modifier.fillMaxSize())
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { scaleY = -1f }
+                    .blur(DesignTokens.Layout.folderChipPadDp),
+            ) {
+                MvReflectionSource(track, sampledFrame)
             }
         }
     }
+}
+
+/** Android 12 以下没有 Modifier.blur，对 48×27 低分采样做两次 3×3 均化，消除放大后的像素块和硬边。 */
+private fun softenLowResBitmap(bitmap: Bitmap) {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 3 || h < 3) return
+    val src = IntArray(w * h)
+    val dst = IntArray(w * h)
+    bitmap.getPixels(src, 0, w, 0, 0, w, h)
+    var cur = src
+    var nxt = dst
+    repeat(2) {
+        for (y in 0 until h) {
+            val y0 = (y - 1).coerceAtLeast(0)
+            val y1 = y
+            val y2 = (y + 1).coerceAtMost(h - 1)
+            for (x in 0 until w) {
+                val x0 = (x - 1).coerceAtLeast(0)
+                val x1 = x
+                val x2 = (x + 1).coerceAtMost(w - 1)
+                var r = 0
+                var g = 0
+                var b = 0
+                val p00 = cur[y0 * w + x0]; val p01 = cur[y0 * w + x1]; val p02 = cur[y0 * w + x2]
+                val p10 = cur[y1 * w + x0]; val p11 = cur[y1 * w + x1]; val p12 = cur[y1 * w + x2]
+                val p20 = cur[y2 * w + x0]; val p21 = cur[y2 * w + x1]; val p22 = cur[y2 * w + x2]
+                r = ((p00 ushr 16) and 0xFF) + ((p01 ushr 16) and 0xFF) + ((p02 ushr 16) and 0xFF) +
+                    ((p10 ushr 16) and 0xFF) + ((p11 ushr 16) and 0xFF) + ((p12 ushr 16) and 0xFF) +
+                    ((p20 ushr 16) and 0xFF) + ((p21 ushr 16) and 0xFF) + ((p22 ushr 16) and 0xFF)
+                g = ((p00 ushr 8) and 0xFF) + ((p01 ushr 8) and 0xFF) + ((p02 ushr 8) and 0xFF) +
+                    ((p10 ushr 8) and 0xFF) + ((p11 ushr 8) and 0xFF) + ((p12 ushr 8) and 0xFF) +
+                    ((p20 ushr 8) and 0xFF) + ((p21 ushr 8) and 0xFF) + ((p22 ushr 8) and 0xFF)
+                b = (p00 and 0xFF) + (p01 and 0xFF) + (p02 and 0xFF) +
+                    (p10 and 0xFF) + (p11 and 0xFF) + (p12 and 0xFF) +
+                    (p20 and 0xFF) + (p21 and 0xFF) + (p22 and 0xFF)
+                nxt[y * w + x] = (0xFF shl 24) or ((r / 9) shl 16) or ((g / 9) shl 8) or (b / 9)
+            }
+        }
+        val tmp = cur
+        cur = nxt
+        nxt = tmp
+    }
+    bitmap.setPixels(cur, 0, w, 0, 0, w, h)
 }
 
 private fun captureLowResSurface(surfaceView: SurfaceView, handler: Handler, onResult: (ImageBitmap) -> Unit) {
@@ -2061,6 +2302,9 @@ private fun captureLowResSurface(surfaceView: SurfaceView, handler: Handler, onR
             target,
             { code ->
                 if (code == PixelCopy.SUCCESS) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        softenLowResBitmap(target)
+                    }
                     onResult(target.asImageBitmap())
                 } else {
                     target.recycle()

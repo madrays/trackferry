@@ -25,6 +25,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -58,6 +59,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w412dp-h915dp-xxhdpi", sdk = [34], application = android.app.Application::class)
@@ -550,5 +552,192 @@ class MvUiTest {
             """{"on":false,"total":10,"items":[{"id":"1","user":"甲","text":"不应显示","likes":99,"at":1700000000000}]}"""
         )
         assertFalse(disabled.on)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun portraitLitCommentDismissesOnFirstBackAndClosesOnSecondBack() {
+        page(comments = sampleComments(), seen = true, motion = false)
+        pump(300L)
+        rule.onNodeWithText("凌晨三点听到这首，窗外真的起雾了。").performClick()
+        pump(100L)
+        rule.onNodeWithText("全部热评").assertIsDisplayed()
+
+        // 第一次返回只收起展开的热评卡片，不退出 MV
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        pump(150L)
+        assertTrue("第一次返回应先收起热评卡片", rule.onAllNodesWithText("全部热评").fetchSemanticsNodes().isEmpty())
+        assertNotNull("收起卡片时不应直接退出 MV", mv.show.value)
+
+        // 第二次返回按原规则关闭 MV
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        pump(300L)
+        assertNull("第二次返回应正常关闭 MV", mv.show.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun togglingOffCommentsWhileCardLitResetsBackAndIdleHiding() {
+        val store = PlaybackStore()
+        page(comments = sampleComments(), store = store, seen = true, motion = false)
+        // 先切到横屏点开弹幕卡片，再点热评开关关掉热评
+        rule.onNodeWithContentDescription("横屏").performClick()
+        pump(600L)
+        rule.onNodeWithTag("mv.drift.item.0").performClick()
+        pump(100L)
+        rule.onNodeWithText("全部热评").assertIsDisplayed()
+
+        // 卡片开着时直接关掉热评开关
+        rule.onNodeWithTag("mv.talkToggle").performClick()
+        pump(200L)
+        assertFalse(store.state.value.showCommentBubbles)
+        assertTrue(rule.onAllNodesWithText("全部热评").fetchSemanticsNodes().isEmpty())
+
+        // commentLit 必须复位：3 秒后控件照常自动收起
+        pump(3_500L)
+        assertTrue("关掉热评后 commentLit 应复位，横屏控件应能再次自动收起", rule.onAllNodesWithTag("mv.wide.deck").fetchSemanticsNodes().isEmpty())
+
+        // 按一次返回应立刻退回竖屏，而不是被残留的 commentLit 吞掉
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        pump(200L)
+        rule.onNodeWithTag("mv.root.portrait").assertIsDisplayed()
+
+        // 竖屏再打开热评并点开气泡，然后关掉热评 -> 按一次返回直接关掉 MV
+        rule.onNodeWithTag("mv.talkToggle").performClick()
+        pump(300L)
+        rule.onNodeWithText("凌晨三点听到这首，窗外真的起雾了。").performClick()
+        pump(100L)
+        rule.onNodeWithText("全部热评").assertIsDisplayed()
+        rule.onNodeWithTag("mv.talkToggle").performClick()
+        pump(200L)
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        pump(300L)
+        assertNull("竖屏卡片开着时关掉热评，返回键不能被吞", mv.show.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun shrinkingBubbleAreaBelowMinimumWhileLitResetsBackHandler() {
+        host.videos = listOf(
+            FakeMvHost.video(1, width = 1920, height = 1080),
+            FakeMvHost.video(2, width = 1080, height = 1920),
+        )
+        page(
+            comments = sampleComments(),
+            safeInsets = PaddingValues(top = 44.dp, bottom = 34.dp),
+            seen = true,
+            motion = false,
+        )
+        pump(300L)
+        rule.onNodeWithText("凌晨三点听到这首，窗外真的起雾了。").performClick()
+        pump(100L)
+        rule.onNodeWithText("全部热评").assertIsDisplayed()
+
+        // 换到 9:16 竖拍视频后热评区矮于 72dp 隐藏，commentLit 应随之复位
+        rule.runOnIdle {
+            mv.swap(host.videos[1])
+            host.player.listener.onFrame()
+        }
+        pump(300L)
+        assertTrue(rule.onAllNodesWithText("全部热评").fetchSemanticsNodes().isEmpty())
+
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        pump(300L)
+        assertNull("热评区太矮隐藏后返回键应直接关闭 MV", mv.show.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun portraitBubblesPauseWhileSwapOrCommentsSheetIsOpen() {
+        host.videos = listOf(FakeMvHost.video(1), FakeMvHost.video(2))
+        page(comments = sampleComments(), seen = true, motion = true)
+        pump(600L)
+        val firstBubble = "凌晨三点听到这首，窗外真的起雾了。"
+        val y0 = rule.onNodeWithText(firstBubble).fetchSemanticsNode().boundsInRoot.top
+        pump(600L)
+        val yMoving = rule.onNodeWithText(firstBubble).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("正常播放时竖屏气泡应持续上移 ($y0 -> $yMoving)", yMoving < y0 - 5f)
+
+        // 打开「换一个 MV」抽屉时气泡必须停住
+        rule.onNodeWithTag("mv.swapBtn").performClick()
+        pump(200L)
+        rule.onNodeWithText("换一个 MV").assertIsDisplayed()
+        val ySwapOpen = rule.onNodeWithText(firstBubble).fetchSemanticsNode().boundsInRoot.top
+        pump(1_000L)
+        val ySwapLater = rule.onNodeWithText(firstBubble).fetchSemanticsNode().boundsInRoot.top
+        assertEquals("换一个 MV 抽屉打开时气泡应停住", ySwapOpen, ySwapLater, 1f)
+
+        // 关闭抽屉，打开「全部热评」抽屉时气泡同样必须停住
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        pump(400L)
+        rule.onNodeWithText(firstBubble).performClick()
+        pump(100L)
+        rule.onNodeWithText("全部热评").performClick()
+        pump(200L)
+        val yCommentsOpen = rule.onAllNodesWithText(firstBubble).fetchSemanticsNodes().first().boundsInRoot.top
+        pump(1_000L)
+        val yCommentsLater = rule.onAllNodesWithText(firstBubble).fetchSemanticsNodes().first().boundsInRoot.top
+        assertEquals("全部热评抽屉打开时气泡应停住", yCommentsOpen, yCommentsLater, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun verticalVideoPortraitKeepsBottomControlsAboveSafeArea() {
+        host.videos = listOf(
+            FakeMvHost.video(1, width = 1080, height = 1920),
+            FakeMvHost.video(2, width = 1920, height = 1080),
+        )
+        val safeBottomDp = 34f
+        page(
+            comments = sampleComments(),
+            safeInsets = PaddingValues(top = 44.dp, bottom = safeBottomDp.dp),
+            seen = true,
+            motion = false,
+        )
+        val d = rule.density.density
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val safeLimitY = root.bottom - safeBottomDp * d
+        val capsule = rule.onNodeWithTag("mv.capsule").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val controls = rule.onNodeWithTag("mv.mainControls").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val play = rule.onNodeWithTag("mv.playPause").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "竖拍视频时底部胶囊不能伸进安全区 (bottom=${capsule.bottom / d}dp, limit=${safeLimitY / d}dp)",
+            capsule.bottom <= safeLimitY + 1f,
+        )
+        assertTrue(
+            "竖拍视频时底部胶囊不能被预留不足压扁 (height=${capsule.height / d}dp)",
+            capsule.height >= 62f * d - 1f,
+        )
+        assertTrue(
+            "竖拍视频时主按钮不能被预留不足压扁 (height=${play.height / d}dp)",
+            play.height >= 60f * d - 1f,
+        )
+        assertTrue("主按钮行不能压到胶囊上", controls.bottom <= capsule.top + 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun doubleTapBetween260And300MsDoesNotToggleControlsFirst() {
+        page(comments = sampleComments(), seen = true, motion = false)
+        rule.onNodeWithTag("mv.wide.deck").assertIsDisplayed()
+
+        val frame = rule.onNodeWithTag("mv.frame")
+        val bounds = frame.fetchSemanticsNode().boundsInRoot
+        val rightPoint = Offset(bounds.width * 0.78f, bounds.height * 0.5f)
+
+        // 第一次点右半边，推进 270ms（含点击自身耗时后实际间隔约 286ms，介于 260~300ms 之间），不应提前把控件切掉
+        frame.performTouchInput { click(rightPoint) }
+        rule.mainClock.advanceTimeBy(270L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("mv.wide.deck").assertIsDisplayed()
+
+        // 紧接着在 ~286ms 处第二次点右半边：应判定为双击进 10 秒，且不触发单击隐藏
+        frame.performTouchInput { click(rightPoint) }
+        rule.mainClock.advanceTimeBy(400L)
+        rule.waitForIdle()
+        assertEquals("260~300ms 间隔连点应触发双击前进 10 秒", 10_000L, host.player.clock.atMs)
+        rule.onNodeWithTag("mv.wide.deck").assertIsDisplayed()
     }
 }

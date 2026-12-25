@@ -136,15 +136,17 @@ class MvScreenshotTest {
         safeInsets: PaddingValues? = null,
         blocked: Boolean = false,
         twoVideos: Boolean = true,
+        videoWidth: Int = 1920,
+        videoHeight: Int = 1080,
         advanceMs: Long = 1_600L,
         wakeAfterAdvance: Boolean = false,
     ): View {
         host.videos = if (blocked) {
             listOf(FakeMvHost.video(1, video = "hevc", audio = "ac3"), FakeMvHost.video(2, video = "hevc"))
         } else if (twoVideos) {
-            listOf(FakeMvHost.video(1, width = 1920, height = 1080), FakeMvHost.video(2, width = 1280, height = 720))
+            listOf(FakeMvHost.video(1, width = videoWidth, height = videoHeight), FakeMvHost.video(2, width = 1280, height = 720))
         } else {
-            listOf(FakeMvHost.video(1, width = 1920, height = 1080))
+            listOf(FakeMvHost.video(1, width = videoWidth, height = videoHeight))
         }
         lateinit var rootView: View
         rule.setContent {
@@ -429,6 +431,22 @@ class MvScreenshotTest {
         rule.onNodeWithTag("mv.wide.deck").assertIsDisplayed()
         rule.onNodeWithTag("mv.drift").assertIsDisplayed()
         savePng(rule.runOnIdle { capture(rootView) }, "11-亮画面-横屏.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun render12VerticalVideoPortrait() {
+        val view = renderMv(
+            preset = ThemePreset.Night,
+            safeInsets = PaddingValues(top = 44.dp, bottom = 34.dp),
+            videoWidth = 1080,
+            videoHeight = 1920,
+            advanceMs = 1_600L,
+        )
+        rule.onNodeWithTag("mv.topbar").assertIsDisplayed()
+        rule.onNodeWithTag("mv.progress").assertIsDisplayed()
+        rule.onNodeWithTag("mv.capsule").assertIsDisplayed()
+        savePng(rule.runOnIdle { capture(view) }, "12-竖拍视频-竖屏.png")
     }
 }
 

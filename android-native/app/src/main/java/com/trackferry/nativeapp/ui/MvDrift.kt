@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -237,12 +239,16 @@ internal fun MvDriftOverlay(
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val tabActive = LocalTabActive.current
+    val latestOnLitChanged by rememberUpdatedState(onLitChanged)
 
     var litKey by remember(trackKey) { mutableStateOf<Int?>(null) }
     LaunchedEffect(dismissSignal) {
         if (dismissSignal > 0) litKey = null
     }
-    LaunchedEffect(litKey) { onLitChanged(litKey != null) }
+    LaunchedEffect(litKey) { latestOnLitChanged(litKey != null) }
+    DisposableEffect(Unit) {
+        onDispose { latestOnLitChanged(false) }
+    }
 
     val still = !tabActive || paused || litKey != null
 

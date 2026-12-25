@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -33,6 +34,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -272,10 +274,12 @@ internal fun CommentBubblesOverlay(
     apart: Boolean = false,
     reducedMotion: Boolean = !ValueAnimator.areAnimatorsEnabled(),
     onLitChanged: (Boolean) -> Unit = {},
+    dismissSignal: Int = 0,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val tabActive = LocalTabActive.current
+    val latestOnLitChanged by rememberUpdatedState(onLitChanged)
 
     val ordered = remember(trackKey, comments) { orderCommentsForOverlay(comments) }
     var elapsedSec by remember(trackKey) { mutableFloatStateOf(0f) }
@@ -284,7 +288,13 @@ internal fun CommentBubblesOverlay(
     var litKey by remember(trackKey) { mutableStateOf<Int?>(null) }
     val activeBubbles = remember(trackKey) { mutableStateListOf<FloatingBubbleState>() }
 
-    LaunchedEffect(litKey) { onLitChanged(litKey != null) }
+    LaunchedEffect(dismissSignal) {
+        if (dismissSignal > 0) litKey = null
+    }
+    LaunchedEffect(litKey) { latestOnLitChanged(litKey != null) }
+    DisposableEffect(Unit) {
+        onDispose { latestOnLitChanged(false) }
+    }
 
     val still = !tabActive || paused || litKey != null
     var areaHeightDp by remember { mutableFloatStateOf(300f) }
