@@ -3,6 +3,7 @@ package library
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"trackferry/internal/listrules"
@@ -56,6 +57,37 @@ func TestRound(t *testing.T) {
 	short.SetRandomExcluded(map[string]bool{"9": true})
 	if len(short.Round(1)) != 0 || !short.RandomExcluded(10) || short.RandomExcluded(1) {
 		t.Fatal("排除的又放了")
+	}
+}
+
+func TestRoundCache(t *testing.T) {
+	rows := []store.TrackRow{{ID: 1, Path: "a"}, {ID: 2, Path: "b"}, {ID: 3, Path: "c"}}
+	lib := &Library{idx: newIndex(rows[:2])}
+	// 同一轮再取，只需给调用方一份副本。
+	if n := testing.AllocsPerRun(10, func() { lib.Round(0) }); n > 1 {
+		t.Errorf("重复取同一轮分配了 %v 次", n)
+	}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			ids := lib.Round(0)
+			slices.Sort(ids)
+			if !slices.Equal(ids, []int64{1, 2}) {
+				t.Error(ids)
+			}
+			clear(ids)
+		})
+	}
+	wg.Wait()
+	lib.SetRandomRules(map[string]bool{"a": true}, nil)
+	if got := lib.Round(0); !slices.Equal(got, []int64{2}) {
+		t.Fatal(got)
+	}
+	lib.idx = newIndex(rows)
+	got := lib.Round(0)
+	slices.Sort(got)
+	if !slices.Equal(got, []int64{2, 3}) {
+		t.Fatal(got)
 	}
 }
 

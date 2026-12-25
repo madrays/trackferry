@@ -15,7 +15,13 @@ import (
 // 先放有封面的原版，再放没封面或没写歌手的，最后放其他版本。每一段里先每位歌手一首，再每位
 // 歌手第二首，依次往下。排除随机的始终不给；时长和格式的条件和随机播放一样。
 func (l *Library) Round(seed uint64) []int64 {
-	x := l.index()
+	r := &l.round
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, rev := l.index(), l.RandomRevision()
+	if r.born == x.born && r.revision == rev && r.seed == seed {
+		return slices.Clone(r.ids)
+	}
 	blocked := l.randomBlocked(x)
 	type card struct {
 		key    uint64
@@ -60,5 +66,6 @@ func (l *Library) Round(seed uint64) []int64 {
 	for i, c := range cards {
 		out[i] = c.id
 	}
-	return out
+	r.born, r.revision, r.seed, r.ids = x.born, rev, seed, out
+	return slices.Clone(out)
 }

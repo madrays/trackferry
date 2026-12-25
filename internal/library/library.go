@@ -133,6 +133,12 @@ type Library struct {
 		revision uint64
 		blocked  map[int]bool
 	}
+	round struct {
+		mu             sync.Mutex // 只串行算这一轮，不占曲库锁
+		born           int64
+		revision, seed uint64
+		ids            []int64
+	}
 	loaded  bool // idx is what the database holds
 	running bool
 	seen    int
