@@ -80,6 +80,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -183,6 +184,7 @@ private fun animated() = ValueAnimator.areAnimatorsEnabled()
 /** 仅用于测试/离线渲染注入模拟视频帧与安全区，生产环境均为 null。 */
 internal val LocalMvPreviewFrame = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
 internal val LocalMvPreviewAmbient = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
+internal val LocalMvPreviewSampledFrame = staticCompositionLocalOf<ImageBitmap?> { null }
 internal val LocalMvSafeInsetsOverride = staticCompositionLocalOf<PaddingValues?> { null }
 internal val LocalMvMotionOverride = staticCompositionLocalOf<Boolean?> { null }
 
@@ -357,15 +359,10 @@ private fun MvScreen(
             immersive = false
         }
     }
-    // 手机横屏/竖屏切换或热评浮层隐藏时复位展开状态
+    // 手机横屏/竖屏切换时复位展开状态（浮层隐藏或卸载由浮层自身的 onLitChanged(false) 复位）
     LaunchedEffect(wide) {
         commentLit = false
         dismissLitSignal++
-    }
-    LaunchedEffect(showFloatingComments) {
-        if (!showFloatingComments) {
-            commentLit = false
-        }
     }
 
     BackHandler(enabled = !leaving) {
@@ -470,6 +467,7 @@ private fun MvScreen(
     )
 
     // 低分辨率实时画面采样，供倒影和周边氛围色自然延伸（API 26+ 真机，模拟器/Robolectric 静默回退到封面）
+    val previewSampledFrame = LocalMvPreviewSampledFrame.current
     var surfaceRef by remember { mutableStateOf<SurfaceView?>(null) }
     var sampledFrame by remember(s.id, item?.id) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(surfaceRef, s.seen, s.playing, on, leaving) {
@@ -480,8 +478,10 @@ private fun MvScreen(
             captureLowResSurface(sv, handler) { bmp -> sampledFrame = bmp }
             if (!s.playing) break
             delay(if (motionEnabled) 450L else 1_200L)
+            withFrameNanos { }
         }
     }
+    val activeSampledFrame = previewSampledFrame ?: sampledFrame
 
     val act = { f: () -> Unit -> { touched++; f() } }
 
@@ -669,7 +669,7 @@ private fun MvScreen(
                 .offset { IntOffset(0, pulled.value.roundToInt()) },
         ) {
             // 整屏柔和氛围背景：竖屏时从状态栏/品牌栏一直延伸到底部，无纯黑硬边；横屏时铺在画面两侧
-            MvBack(track = s.track, wide = wide, on = on && s.seen, sampledFrame = sampledFrame)
+            MvBack(track = s.track, wide = wide, on = on && s.seen, sampledFrame = activeSampledFrame)
 
             MvStageLayout(
                 wide = wide,
@@ -684,7 +684,7 @@ private fun MvScreen(
                     Box(Modifier.layoutId(Slot.Sky)) {
                         MvSkyReflection(
                             track = s.track,
-                            sampledFrame = sampledFrame,
+                            sampledFrame = activeSampledFrame,
                             isDark = palette.isDark,
                             featherSides = portraitFrameNarrow,
                         )
@@ -696,7 +696,7 @@ private fun MvScreen(
                     Box(Modifier.layoutId(Slot.Reflection)) {
                         MvWaterReflection(
                             track = s.track,
-                            sampledFrame = sampledFrame,
+                            sampledFrame = activeSampledFrame,
                             playing = s.playing && !leaving,
                             motionEnabled = motionEnabled,
                             isDark = palette.isDark,
@@ -2087,7 +2087,7 @@ private fun MvReflectionSource(track: Track, sampledFrame: ImageBitmap?) {
         sampledFrame != null -> Image(
             bitmap = sampledFrame,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize(),
         )
         previewAmbient != null -> previewAmbient()
@@ -2177,6 +2177,7 @@ private fun MvWaterReflection(
         if (!playing || !useAgsl) return@LaunchedEffect
         while (true) {
             delay(MV_WATER_STEP_MS)
+            withFrameNanos { }
             waveTimeSec = (waveTimeSec + MV_WATER_STEP_MS / 1000f) % 62.83185f
         }
     }

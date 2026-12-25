@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
 import androidx.compose.foundation.Canvas as ComposeCanvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -86,6 +90,11 @@ class MvScreenshotTest {
 
     private fun outDir(): File? =
         (System.getProperty("trackferry.mv.screenshots") ?: System.getenv("TRACKFERRY_MV_SHOTS"))
+            ?.takeIf { it.isNotBlank() }
+            ?.let { File(it).apply { mkdirs() } }
+
+    private fun reflectionOutDir(): File? =
+        (System.getProperty("trackferry.mv.reflectionShots") ?: System.getenv("TRACKFERRY_MV_REFLECTION_SHOTS"))
             ?.takeIf { it.isNotBlank() }
             ?.let { File(it).apply { mkdirs() } }
 
@@ -448,6 +457,125 @@ class MvScreenshotTest {
         rule.onNodeWithTag("mv.capsule").assertIsDisplayed()
         savePng(rule.runOnIdle { capture(view) }, "12-竖拍视频-竖屏.png")
     }
+
+    private fun renderFixedSampleReflection(
+        preset: ThemePreset,
+        videoWidth: Int,
+        videoHeight: Int,
+        fileName: String,
+    ) {
+        val sampled = fixed48x27SeamSampleBitmap()
+        host.videos = listOf(FakeMvHost.video(1, width = videoWidth, height = videoHeight))
+        lateinit var rootView: View
+        rule.setContent {
+            rootView = LocalView.current
+            TrackFerryTheme(preset) {
+                CompositionLocalProvider(
+                    LocalHazeState provides null,
+                    LocalGlassBlurEnabled provides false,
+                    LocalMvPreviewFrame provides {
+                        Image(
+                            bitmap = sampled,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    },
+                    LocalMvPreviewAmbient provides null,
+                    LocalMvPreviewSampledFrame provides sampled,
+                    LocalMvSafeInsetsOverride provides PaddingValues(top = 44.dp, bottom = 34.dp),
+                    LocalMvMotionOverride provides false,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        MvHostLayer(
+                            mv = mv,
+                            showComments = false,
+                            commentsFor = { emptyList() },
+                        )
+                    }
+                }
+            }
+        }
+        rule.runOnIdle {
+            mv.open(demoTrack(), 7)
+            host.player.clock = MvClock(atMs = 10_000L, totalMs = 90_000L, loadedMs = 42_000L)
+            host.player.listener.onChanged()
+            host.player.listener.onFrame()
+            mv.check()
+        }
+        rule.mainClock.advanceTimeBy(400L)
+        rule.waitForIdle()
+
+        val frame = rule.onNodeWithTag("mv.frame").fetchSemanticsNode().boundsInRoot
+        val bmp = rule.runOnIdle { capture(rootView) }
+        reflectionOutDir()?.let { dir ->
+            FileOutputStream(File(dir, fileName)).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            }
+        }
+
+        val cx = ((frame.left + frame.right) / 2f).toInt().coerceIn(0, bmp.width - 1)
+        val skyY = (frame.top - 4f).toInt().coerceIn(0, bmp.height - 1)
+        val waterY = (frame.bottom + 4f).toInt().coerceIn(0, bmp.height - 1)
+        val skyPx = bmp.getPixel(cx, skyY)
+        val waterPx = bmp.getPixel(cx, waterY)
+        val skyR = android.graphics.Color.red(skyPx)
+        val skyB = android.graphics.Color.blue(skyPx)
+        val waterR = android.graphics.Color.red(waterPx)
+        val waterG = android.graphics.Color.green(waterPx)
+        assertTrue(
+            "$fileName 天空接缝处应呈顶边橙红色，实际 rgb($skyR, ${android.graphics.Color.green(skyPx)}, $skyB)",
+            skyR > skyB + 30,
+        )
+        assertTrue(
+            "$fileName 水面接缝处应呈底边翠绿色，实际 rgb($waterR, $waterG, ${android.graphics.Color.blue(waterPx)})",
+            waterG > waterR + 30,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun render13ReflectionSeamHorizontalDark() {
+        renderFixedSampleReflection(ThemePreset.Night, 1920, 1080, "横向-深色.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun render14ReflectionSeamHorizontalLight() {
+        renderFixedSampleReflection(ThemePreset.Mist, 1920, 1080, "横向-浅色.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun render15ReflectionSeamVerticalDark() {
+        renderFixedSampleReflection(ThemePreset.Night, 1080, 1920, "竖拍-深色.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h844dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun render16ReflectionSeamVerticalLight() {
+        renderFixedSampleReflection(ThemePreset.Mist, 1080, 1920, "竖拍-浅色.png")
+    }
+}
+
+/** 48×27 固定采样图：顶 3 行珊瑚橙红、底 3 行亮翠绿、中部深蓝/深青并带左右参考竖带，用于核验接缝与比例。 */
+private fun fixed48x27SeamSampleBitmap(): ImageBitmap {
+    val bmp = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888)
+    for (y in 0 until 27) {
+        for (x in 0 until 48) {
+            val c = when {
+                y <= 2 -> android.graphics.Color.rgb(255, 77, 46)
+                y >= 24 -> android.graphics.Color.rgb(24, 224, 160)
+                y == 13 -> android.graphics.Color.rgb(244, 201, 93)
+                x in 7..10 -> android.graphics.Color.rgb(77, 163, 255)
+                x in 37..40 -> android.graphics.Color.rgb(198, 120, 255)
+                y < 13 -> android.graphics.Color.rgb(26, 47, 107)
+                else -> android.graphics.Color.rgb(18, 64, 74)
+            }
+            bmp.setPixel(x, y, c)
+        }
+    }
+    return bmp.asImageBitmap()
 }
 
 /** 离线渲染用的 16:9 虚构海面灯塔画面（对标网页演示视频），仅测试使用。 */

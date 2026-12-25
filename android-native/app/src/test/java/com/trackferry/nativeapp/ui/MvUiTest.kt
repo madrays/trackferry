@@ -740,4 +740,41 @@ class MvUiTest {
         assertEquals("260~300ms 间隔连点应触发双击前进 10 秒", 10_000L, host.player.clock.atMs)
         rule.onNodeWithTag("mv.wide.deck").assertIsDisplayed()
     }
+
+    @Test
+    fun cancelledStageGesturesResetWithoutSeekingOrClosing() {
+        page(comments = sampleComments(), seen = true, motion = false)
+        val frameNode = rule.onNodeWithTag("mv.frame")
+        val initialBounds = frameNode.fetchSemanticsNode().boundsInRoot
+        val d = rule.density.density
+
+        // 1. 横划进度途中被系统取消：不跳进度，进度提示复位
+        frameNode.performTouchInput {
+            down(Offset(initialBounds.width * 0.2f, initialBounds.height * 0.5f))
+            moveBy(Offset(initialBounds.width * 0.45f, 0f))
+        }
+        pump(64L)
+        rule.onNodeWithTag("mv.aim").assertIsDisplayed()
+        assertEquals("横划未抬手时不应提前跳进度", 0L, host.player.clock.atMs)
+
+        frameNode.performTouchInput { cancel() }
+        pump(200L)
+        assertEquals("横划被系统取消后不应跳进度", 0L, host.player.clock.atMs)
+        assertTrue("横划被系统取消后进度提示应复位", rule.onAllNodesWithTag("mv.aim").fetchSemanticsNodes().isEmpty())
+
+        // 2. 竖屏下拉超过关闭阈值途中被系统取消：不关页面，下拉位移复位
+        frameNode.performTouchInput {
+            down(Offset(initialBounds.width * 0.5f, initialBounds.height * 0.2f))
+            moveBy(Offset(0f, 180f * d))
+        }
+        pump(64L)
+        val pulledTop = rule.onNodeWithTag("mv.frame").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("下拉途中画面应明显下移 (${initialBounds.top} -> $pulledTop)", pulledTop > initialBounds.top + 120f * d)
+
+        frameNode.performTouchInput { cancel() }
+        pump(300L)
+        assertNotNull("竖屏下拉被系统取消后不应关闭 MV", mv.show.value)
+        val settledTop = rule.onNodeWithTag("mv.frame").fetchSemanticsNode().boundsInRoot.top
+        assertEquals("竖屏下拉被系统取消后下拉位移应复位", initialBounds.top, settledTop, 1f)
+    }
 }
