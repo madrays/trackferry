@@ -294,12 +294,15 @@ public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected =
     }
 
     /// <summary>同一台音箱接连自动放的歌收成一组，中间有口令、手动点歌或换了来源就断开（对应网页 chain.ts）。</summary>
-    private static List<Group> Groups(IEnumerable<CommandFlowRecord> flows)
+    private static List<Group> Groups(IReadOnlyList<CommandFlowRecord> flows)
     {
+        // 接管可能晚于下一首连播。已有口令时，只按听到口令的时间断开
+        var shown = flows.Where(flow => !flow.Cut).Select(flow => flow.Id).ToHashSet();
         var groups = new List<Group>();
         var chains = new Dictionary<string, Group>();
         foreach (var flow in flows)
         {
+            if (flow.Cut && shown.Contains(flow.Id)) continue;
             // 刚开始的歌还没有来源，跟着相邻的走
             if (chains.TryGetValue(flow.DeviceId, out var chain) && flow.Auto && (flow.ListName.Length == 0 || chain.List.Length == 0 || flow.ListName == chain.List))
             {
@@ -328,7 +331,7 @@ public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected =
             if (open && older is { Count: > 0 })
             {
                 var have = flows.Select(flow => flow.Id).ToHashSet();
-                whole = Groups(flows.Concat(older.Where(flow => !have.Contains(flow.Id))).OrderByDescending(flow => flow.Timestamp)).FirstOrDefault(one => one.Has(opened)) ?? group;
+                whole = Groups(flows.Concat(older.Where(flow => !have.Contains(flow.Id))).OrderByDescending(flow => flow.Timestamp).ToList()).FirstOrDefault(one => one.Has(opened)) ?? group;
             }
             rows.Add(new FlowRow(group.Key, newest, !open && group.Has(selected), newest.Auto ? "连播" + whole.List : "", open));
             if (!open) continue;
