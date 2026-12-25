@@ -149,7 +149,7 @@ func (s *Service) Create(ctx context.Context, owner Owner, key string, list *pla
 	for _, old := range s.sweep() {
 		_ = s.save(context.WithoutCancel(ctx), old)
 	}
-	s.sweep()
+	s.sweepLater()
 	return id, nil
 }
 
@@ -272,11 +272,7 @@ func (s *Service) with(ctx context.Context, owner Owner, id string, do func(*ses
 		}
 		s.mu.Unlock()
 		if loaded {
-			for _, old := range s.sweep() { // 不等写盘：写完它自己会放掉
-				old.mu.Lock()
-				s.later(old, 0)
-				old.mu.Unlock()
-			}
+			s.sweepLater()
 		}
 	}()
 	if e.list == nil {
@@ -339,7 +335,7 @@ func (s *Service) later(e *session, wait time.Duration) {
 	e.timer = time.AfterFunc(max(wait, 0), func() {
 		defer logx.Recover(s.log, "播放列表")
 		_ = s.save(context.Background(), e)
-		s.sweep() // 没写完的不能放掉，写完再看一次
+		s.sweepLater()
 	})
 }
 
@@ -392,6 +388,18 @@ func (s *Service) forget(ids []string) {
 			e.list = nil
 			e.mu.Unlock()
 		}
+	}
+}
+
+// 写完再查时，最久没用的可能换了，仍超出的也要安排写盘。
+func (s *Service) sweepLater() {
+	for _, old := range s.sweep() {
+		old.mu.Lock()
+		// 正在写的写完会再查，失败的按原定时间重试。
+		if !old.writing && !old.failed && (old.listNew || old.posNew) {
+			s.later(old, 0)
+		}
+		old.mu.Unlock()
 	}
 }
 

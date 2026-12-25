@@ -886,6 +886,40 @@ func TestReadingBackIsBoundedToo(t *testing.T) {
 	})
 }
 
+// 最旧的一份写失败后又被使用，重试写完时该放的是另一份。
+func TestSweepAfterSavePicksNewOldest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		var owners [25]Owner
+		var ids [25]string
+		for i := range ids {
+			owners[i] = h.login(1, fmt.Sprint("t", i))
+			ids[i] = h.create(owners[i], "k", 2, playlist.Order)
+		}
+		h.restart()
+		h.raw(`CREATE TRIGGER broken BEFORE UPDATE ON play_sessions BEGIN SELECT RAISE(ABORT, '写不进去'); END`)
+		for i, id := range ids {
+			h.do(owners[i], id, 0, Op{Do: At, Seq: 1, PositionMS: 5000})
+			time.Sleep(time.Millisecond) // 让访问先后确定
+		}
+		synctest.Wait()
+		if h.see(owners[0], ids[0]).Saved {
+			t.Fatal("最旧的一份应该已尝试写盘并失败")
+		}
+		h.raw(`DROP TRIGGER broken`)
+		h.do(owners[0], ids[0], 0, insert("i", true, 3))
+		time.Sleep(2 * time.Second) // 清单写完，其余位置还没到 15 秒
+		synctest.Wait()
+		if n := h.InMemory(); n > 24 {
+			t.Fatal("写完没接着放下一份", n)
+		}
+		if got := h.see(owners[1], ids[1]); got.PositionMS != 5000 {
+			t.Fatal("放掉的丢了位置", got.State)
+		}
+		h.Close()
+	})
+}
+
 func BenchmarkBig(b *testing.B) {
 	const big = 171188
 	h := newHome(b)
