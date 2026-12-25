@@ -81,6 +81,7 @@ func (d *castDevice) now() string {
 // NetworkRepository.tvSnapshot and tvQueueCommand, Windows' GetRemotePlaybackSnapshotAsync and
 // TvQueueCommandAsync. They know nothing of pages.
 type oldSnapshot struct {
+	Whole    *bool `json:"whole"`
 	Playback struct {
 		Revision string `json:"revision"`
 		Entry    string `json:"entry"`
@@ -181,6 +182,9 @@ func TestReleasedAppsFollowACastList(t *testing.T) {
 				}
 				if c.n > 5 && len(o.Items) != stretchMost {
 					t.Fatal("长列表应给附近的一段", len(o.Items))
+				}
+				if whole := o.Whole == nil || *o.Whole; whole != (c.n == 5) {
+					t.Fatal("要说清是不是整份", c.n, whole)
 				}
 				// Any row picked plays the song it shows.
 				for _, i := range []int{0, len(o.Items) / 2, len(o.Items) - 1} {

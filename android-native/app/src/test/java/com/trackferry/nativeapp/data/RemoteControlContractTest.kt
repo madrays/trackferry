@@ -57,6 +57,25 @@ class RemoteControlContractTest {
     }
 
     @Test
+    fun longCastListIsShownButNotMoved() = runBlocking {
+        server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
+            val body = """{"playback":{"revision":"r0@5","entry":"e","index":0,"count":1,"phase":"playing"},
+                "items":[{"id":1,"title":"甲"}],"whole":false}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val base = "http://127.0.0.1:${server.address.port}"
+        val service = ClientApiService()
+        val repository = NetworkRepository(
+            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
+            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
+            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
+        )
+        assertEquals("甲", repository.tvSnapshot("tv-1").getOrThrow().tracks.single().title)
+        assertTrue(repository.takeTvSnapshot("tv-1").exceptionOrNull()?.message.orEmpty().contains("20,000"))
+    }
+
+    @Test
     fun folderResumeUsesTrackIdentityAndRecursiveScope() = runBlocking {
         val id = "fld:files:root"
         server.createContext("/api/client/v1/folders/$id") { exchange ->

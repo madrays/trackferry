@@ -161,7 +161,7 @@ func (s *Server) outputSnapshot(w http.ResponseWriter, r *http.Request, app bool
 				return
 			}
 			p = stretch(p)
-			writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvMetadata(p.Queue)})
+			writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvMetadata(p.Queue), "whole": false})
 			return
 		}
 		p.Queue = nil

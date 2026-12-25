@@ -1326,7 +1326,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     GetLong(pb, "duration_ms"),
                     GetInt(pb, "volume", 50),
                     queue, GetInt(pb, "index", -1), Revision: GetString(pb, "revision"), Entry: GetString(pb, "entry"),
-                    PlaylistId: GetString(pb, "playlist_id"));
+                    PlaylistId: GetString(pb, "playlist_id"), Whole: GetBool(r, "whole", true)); // 列表太长时只有附近一段
             }
             else
             {

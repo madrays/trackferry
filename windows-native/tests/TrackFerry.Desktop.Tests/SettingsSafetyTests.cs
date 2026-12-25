@@ -246,6 +246,18 @@ public sealed class SettingsSafetyTests
         Assert.DoesNotContain(api.Requests, request => request.Method == "POST");
     }
 
+    /// <summary>投屏放超过两万首的列表：给的是附近一段，同样不能接走。</summary>
+    [Fact]
+    public async Task LongCastListIsNotMoved()
+    {
+        using var api = new LocalApi(path => path == "/api/client/v1/outputs/cast-1/snapshot"
+            ? (200, """{"playback":{"phase":"playing","index":0,"count":1,"revision":"r0@5","entry":"e","current":{"title":"正在放"}},"items":[{"id":10,"title":"正在放"}],"whole":false}""")
+            : (404, "{}"));
+        var snapshot = await api.Client.GetRemotePlaybackSnapshotAsync(OutputTargetKind.DlnaRenderer, "cast-1");
+        Assert.Equal("正在放", snapshot?.Title);
+        Assert.False(snapshot!.Whole);
+    }
+
     [Fact]
     public async Task MissingTvPositionKeepsLocalClock()
     {

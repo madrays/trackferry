@@ -1095,7 +1095,7 @@ class PlaybackController(
             netRepo.takeSpeakerSnapshot(prevTargetId, s.qualityTier.key).getOrElse { return Result.failure(it) }
             else null
         val sourceTv = if (moving && sourceSnap == null)
-            netRepo.tvSnapshot(prevTargetId).getOrElse { return Result.failure(it) }
+            netRepo.takeTvSnapshot(prevTargetId).getOrElse { return Result.failure(it) }
             else null
         if (stale()) return expired()
         val sourceTracks = sourceSnap?.tracks ?: sourceTv?.tracks ?: s.queue
