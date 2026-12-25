@@ -9,7 +9,7 @@
     "want：do（play 换歌、restart 本首从头、stop 没有了、keep 不受影响、refused 拒绝且什么都不变）、at 当前歌、first 当前歌排在第一位、order 整份播放顺序、",
     "    songs 有哪些歌（不比顺序）、not_at 当前歌不能是它、heard 听到的歌（不比顺序，不能重复）、window 窗口内容（| 后面是下一轮）、round 从 0 数的轮次、same 副本和原来那份的顺序与位置相同。",
     "随机不比具体顺序。旧实现没有的操作也算不同。core 为真的用例是新核心才有的能力，旧实现不跑。",
-    "known 是旧实现与用例不同的地方：speaker 音箱，cast 投屏，web 网页 playlist.ts，native 安卓和 Windows 共用的 Rust 队列。各处的比对测试要求差异恰好是这些。"
+    "known 是旧实现与用例不同的地方：speaker 音箱，cast 投屏，native 安卓和 Windows 共用的 Rust 队列。各处的比对测试要求差异恰好是这些。网页 playlist.ts 只在服务端答复前先改手里的，跑得到的用例要全部相同。"
   ],
   "cases": [
     {"name": "从中间开始", "start": {"songs": "a b c d", "at": "c", "mode": "loop"}, "want": {"at": "c", "order": "a b c d"}, "steps": [
@@ -21,7 +21,7 @@
     {"name": "随机开始时没点哪首", "start": {"songs": "a b c d e", "mode": "shuffle"}, "want": {"songs": "a b c d e"}, "steps": [
       {"op": "hear", "count": 4, "want": {"heard": "a b c d e"}}]},
     {"name": "来源里重复的歌只留第一份", "start": {"songs": "a b a c b", "at": "b", "mode": "loop"}, "want": {"at": "b", "order": "a b c"}, "steps": [],
-      "known": {"speaker": "列表收什么放什么，去重在展开来源时做", "cast": "列表收什么放什么，去重在展开来源时做", "web": "playlist.ts 不去重，由 here.ts 建列表时做", "native": "列表收什么放什么，去重由各端做"}},
+      "known": {"speaker": "列表收什么放什么，去重在展开来源时做", "cast": "列表收什么放什么，去重在展开来源时做", "native": "列表收什么放什么，去重由各端做"}},
 
     {"name": "顺序放到底就停", "start": {"songs": "a b", "at": "b", "mode": "order"}, "steps": [
       {"op": "next", "ended": true, "want": {"do": "stop", "at": "b"}}]},
@@ -43,7 +43,7 @@
 
     {"name": "放了超过 4 秒按上一首回到开头", "start": {"songs": "a b c", "at": "b", "mode": "loop"}, "steps": [
       {"op": "previous", "position_ms": 4001, "want": {"do": "restart", "at": "b"}}],
-      "known": {"speaker": "不看秒数，直接去上一首", "web": "playlist.ts 不管秒数，由 here.ts 按 4 秒判断", "native": "不管秒数，由各端判断：安卓 4 秒，Windows 5 秒"}},
+      "known": {"speaker": "不看秒数，直接去上一首", "native": "不管秒数，由各端判断：安卓 4 秒，Windows 5 秒"}},
     {"name": "4 秒内按上一首去上一首", "start": {"songs": "a b c", "at": "b", "mode": "loop"}, "steps": [
       {"op": "previous", "position_ms": 4000, "want": {"do": "play", "at": "a"}}],
       "known": {"cast": "超过 3 秒就回到开头"}},
@@ -85,16 +85,16 @@
       "known": {"cast": "不让删正在放的", "native": "停在新的最后一首，不回到第一首"}},
     {"name": "顺序时删掉正在放的最后一首", "start": {"songs": "a b c", "at": "c", "mode": "order"}, "steps": [
       {"op": "remove", "song": "c", "want": {"do": "stop", "at": "b", "order": "a b"}}],
-      "known": {"speaker": "说后面没有歌，也不删", "cast": "不让删正在放的", "web": "回到第一首接着放"}},
+      "known": {"speaker": "说后面没有歌，也不删", "cast": "不让删正在放的"}},
     {"name": "挪动", "start": {"songs": "a b c d", "at": "b", "mode": "loop"}, "steps": [
       {"op": "move", "song": "d", "behind": "b", "want": {"do": "keep", "at": "b", "order": "a b d c"}},
       {"op": "move", "song": "a", "behind": "c", "want": {"at": "b", "order": "b d c a"}},
       {"op": "move", "song": "c", "want": {"at": "b", "order": "c b d a"}},
       {"op": "move", "song": "b", "behind": "a", "want": {"at": "b", "order": "c d a b"}}],
-      "known": {"speaker": "没有这个操作", "cast": "没有这个操作", "web": "playlist.ts 没有；here.ts 只能把后面的上下挪一格"}},
+      "known": {"speaker": "没有这个操作", "cast": "没有这个操作"}},
     {"name": "清空只留正在放的", "start": {"songs": "a b c d", "at": "b", "mode": "loop"}, "steps": [
       {"op": "clear", "want": {"do": "keep", "at": "b", "order": "b"}}],
-      "known": {"speaker": "没有这个操作", "cast": "没有这个操作", "web": "playlist.ts 没有，由 here.ts 清空，结果相同", "native": "核心没有，由各端自己清空"}},
+      "known": {"speaker": "没有这个操作", "cast": "没有这个操作", "native": "核心没有，由各端自己清空"}},
 
     {"name": "打开随机不换正在放的，关掉还原", "start": {"songs": "a b c d e f", "at": "c", "mode": "loop"}, "steps": [
       {"op": "mode", "mode": "shuffle", "want": {"do": "keep", "at": "c", "songs": "a b c d e f"}},
@@ -113,7 +113,7 @@
       {"op": "move", "song": "d", "behind": "a", "want": {"at": "a", "songs": "a b c d"}},
       {"op": "next", "ended": true, "want": {"at": "d"}},
       {"op": "mode", "mode": "loop", "want": {"at": "d", "order": "a b c d"}}],
-      "known": {"speaker": "没有这个操作", "cast": "没有这个操作", "web": "playlist.ts 没有；here.ts 只能把后面的上下挪一格"}},
+      "known": {"speaker": "没有这个操作", "cast": "没有这个操作"}},
     {"name": "换到单曲循环不动顺序", "start": {"songs": "a b c", "at": "b", "mode": "order"}, "steps": [
       {"op": "mode", "mode": "one", "want": {"do": "keep", "at": "b", "order": "a b c"}},
       {"op": "mode", "mode": "order", "want": {"do": "keep", "at": "b", "order": "a b c"}}]},
@@ -121,7 +121,7 @@
       {"op": "hear", "count": 4, "want": {"heard": "a b c d e"}},
       {"op": "next", "ended": true, "want": {"do": "play", "first": true, "songs": "a b c d e"}},
       {"op": "hear", "count": 4, "want": {"heard": "a b c d e"}}],
-      "known": {"speaker": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它", "cast": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它", "web": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它", "native": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它"}},
+      "known": {"speaker": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它", "cast": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它", "native": "刚放完的占新一轮第一位、从第二首放起，所以第二轮听不到它"}},
     {"name": "两首歌随机时轮流放", "start": {"songs": "a b", "at": "a", "mode": "shuffle"}, "steps": [
       {"op": "next", "ended": true, "want": {"at": "b"}},
       {"op": "next", "ended": true, "want": {"at": "a"}},

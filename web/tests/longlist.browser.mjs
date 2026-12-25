@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './browser.mjs';
+import { makeMp3, NAS } from './nas.mjs';
 
 const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const TOTAL = 171188, AT = 100000, PAGE = 60;
@@ -14,13 +15,15 @@ const outputs = [
   { id: 'dlna-1', name: '客厅音响', kind: 'dlna', online: true, playback },
   { id: 'tv1', name: '卧室电视', online: true, playback: { ...playback, count: 0, index: 0, current: { title: '' }, phase: 'idle' } },
 ];
+const sound = makeMp3(30);
 const browser = await launchBrowser();
 
 async function open(output, hash) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
-  const sent = [], asked = [], errors = [];
+  const sent = [], asked = [], errors = [], nas = new NAS();
+  nas.library = TOTAL;
   page.on('pageerror', (e) => errors.push(e.stack));
   await page.addInitScript(({ output, now }) => {
     localStorage.setItem('trackferry.speaker', output);
@@ -35,7 +38,12 @@ async function open(output, hash) {
     const request = route.request(), { origin, pathname, searchParams } = new URL(request.url());
     if (origin !== 'http://localhost') return route.abort();
     if (!pathname.startsWith('/api/')) return route.fulfill({ path: assets + (pathname === '/' ? '/index.html' : pathname) });
-    if (request.method() === 'POST' && /\/(play|commands)$/.test(pathname)) sent.push({ path: pathname, body: request.postDataJSON() });
+    if (pathname.startsWith('/api/client/v1/play-sessions')) { const r = nas.http(request.method(), pathname + new URL(request.url()).search, request.postDataJSON()); return route.fulfill({ status: r.status, json: r.json }); }
+    if (pathname === '/api/here/audio') {
+      const from = Number(/bytes=(\d+)/.exec(request.headers().range ?? '')?.[1] ?? 0);
+      return route.fulfill({ status: 206, contentType: 'audio/mpeg', body: sound.subarray(from), headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${from}-${sound.length - 1}/${sound.length}` } });
+    }
+    if (request.method() === 'POST' && /\/(play|commands|handoff)$/.test(pathname)) sent.push({ path: pathname, body: request.postDataJSON() });
     if (pathname.endsWith('/snapshot')) {
       asked.push(searchParams.toString());
       const from = Number(searchParams.get('from'));
@@ -45,14 +53,14 @@ async function open(output, hash) {
     const json = {
       '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'admin' }, server_id: 'demo', experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: true, alarm_devices: '*', manage_lists: 'all' }, build: { version: 'test', commit: 'test' } },
       '/api/xiaomi': { account: { linked: true, relink_required: false } }, '/api/devices': { devices: [speaker], takeover_supported: true },
-      '/api/tv/outputs': { devices: outputs.map((d) => ({ ...d, playback: { ...d.playback, at_ms: Date.now() } })), now_ms: Date.now() },
+      '/api/tv/outputs': { devices: (output === 'here' ? [] : outputs).map((d) => ({ ...d, playback: { ...d.playback, at_ms: Date.now() } })), now_ms: Date.now() },
       '/api/library/tracks': { items: Array.from({ length: 50 }, (_, i) => song(i + 1)), total: TOTAL, page: 1, pages: Math.ceil(TOTAL / 50) },
       '/api/devices/d1/play': { outcome: '' }, '/api/sources': { sources: [] }, '/api/observer': { devices: [] }, '/api/takeover/runs': { runs: [], stream_ready: true }, '/api/commands': { commands: [] },
     }[pathname] ?? (/\/commands(\/|$)/.test(pathname) ? { id: 'c1', state: 'done' } : {});
     return route.fulfill({ json });
   });
   await page.goto('http://localhost/' + hash);
-  return { page, sent, asked, errors, close: () => context.close() };
+  return { page, sent, asked, errors, nas, close: () => context.close() };
 }
 
 try {
@@ -76,5 +84,19 @@ try {
   assert.ok(t.asked.length <= 3, '打开列表只该要眼前这几段：' + t.asked);
   assert.deepEqual(t.errors, []);
   await t.close();
-  console.log('长列表：音箱和投屏放整个曲库，电视只带一页，投屏列表分段取');
+  // 本机：点哪首从哪首放起，整份在服务端；转到音箱时由服务端直接交过去，这里不经手。
+  const h = await open('here', '#/library/tracks');
+  await h.page.getByRole('button', { name: /^播放虚构歌曲7，/ }).click();
+  await h.page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0);
+  await h.page.goto('http://localhost/#/home');
+  await h.page.locator(`.ctl-list[title*="${TOTAL}"]`).waitFor();
+  assert.equal(h.nas.playing(), 7);
+  assert.deepEqual([h.nas.sent[0].body.source, h.nas.sent[0].body.track_id], [{ type: 'library', sort: 'added' }, 7]);
+  await h.page.getByRole('button', { name: '切换输出' }).click();
+  await h.page.getByRole('button', { name: /书房音箱/ }).last().click();
+  for (const end = Date.now() + 8000; !h.sent.length && Date.now() < end;) await h.page.waitForTimeout(30);
+  assert.deepEqual([h.sent[0]?.path, h.sent[0]?.body.from, h.sent[0]?.body.items], ['/api/devices/d1/handoff', { session: h.nas.now.id }, undefined]);
+  assert.deepEqual(h.errors, []);
+  await h.close();
+  console.log('长列表：本机、音箱和投屏放整个曲库，电视只带一页，投屏列表分段取');
 } finally { await browser.close(); }

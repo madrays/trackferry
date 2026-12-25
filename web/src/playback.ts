@@ -2,24 +2,24 @@ import { api, type Collection, type HereListed, type OnlineSong, type Single } f
 import { HERE } from './ear';
 import { remoteEnabled } from './experience';
 import { localPlayer } from './experience';
-import { hereNow, playbackSource } from './here';
 import { readPlace, type Place } from './nav';
 import { activeTV, commandTV, tvID } from './tv';
 import { setTook } from './took';
 import { QUEUE_PUSH_MOST } from './listRules';
-import { cancelPendingList, listHere, playHere, playListHere, playOnlineHere, type HereSong } from './here';
+import { cancelPendingList, hereNow, listedHere, listHere, onlineHere, playbackSource, playHere, playSongsHere, type New } from './here';
 
 type Snapshot = { list: string; tracks: HereListed[]; playlistID?: string; ordered?: boolean };
 export type ListPlayback =
-  | { collection: Collection; start?: number; ref?: string; at?: number; snapshot?: Snapshot }
-  /** whole: 点的是一整页（「全部歌曲」），只放这一页；否则是随手翻到的几首，放完接着随机。
-   *  all: 这一页所在的整个曲库按什么排；列表留在服务端的输出（音箱、投屏）从点的那首起放整个曲库 */
-  | { picks: Snapshot & { whole?: boolean; all?: 'added' | 'name' }; start?: number };
+  /** song：点的那首的资料，页面上有就带上，本机点下去就能出声 */
+  | { collection: Collection; start?: number; ref?: string; at?: number; snapshot?: Snapshot; song?: New }
+  /** all: 点的是「全部歌曲」的一页，这是整个曲库的排法。本机、音箱和投屏从点的那首起放整个曲库，电视只放这一页。
+   *  seed: 随手翻到的几首，出自哪一轮。本机沿这一轮往下放，别的输出放完这几首接着随机 */
+  | { picks: Snapshot & ({ all: 'added' | 'name'; seed?: undefined } | { seed: number; all?: undefined }); start?: number };
 /** Online songs that belong together, in their order: an artist's or an album's, from a typed search. */
 export type OnlinePlayback = { online: { list: string; songs: OnlineSong[] }; start: number };
 /** A row of songs as a page shows them, of the library and online: a search's. */
 export type RowPlayback = { rows: { list: string; songs: HereListed[] }; start: number };
-export type Playback = ListPlayback | OnlinePlayback | RowPlayback | { single: Single; song: Omit<HereSong, 'n'> };
+export type Playback = ListPlayback | OnlinePlayback | RowPlayback | { single: Single; song: New };
 
 let sending: AbortController | undefined;
 
@@ -46,12 +46,12 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
   cancelPendingList();
   if (output === HERE) {
     if (localPlayer() && how === 'now') playbackSource();
-    if ('online' in what) { playOnlineHere(what.online.list, what.online.songs, what.start); return 'started'; }
-    if ('rows' in what) { playListHere(what.rows.list, what.rows.songs.map((x, i) => ({ ...x, ref: String(i) })), String(what.start)); return 'started'; }
+    if ('online' in what) { playSongsHere(what.online.list, what.online.songs.map(onlineHere), what.start); return 'started'; }
+    if ('rows' in what) { playSongsHere(what.rows.list, what.rows.songs.map(listedHere), what.start); return 'started'; }
     if ('single' in what) return playHere(what.song, how) ? 'queued' : 'started';
-    if ('picks' in what) playListHere(what.picks.list, what.picks.tracks, what.start, !what.picks.whole);
-    else if (what.snapshot) playListHere(what.snapshot.list, what.snapshot.tracks, what.ref ?? what.start, false, { playlistID: what.snapshot.playlistID, ordered: what.snapshot.ordered, position: what.at });
-    else if (!await listHere(what.collection, what.ref ?? what.start, what.at)) return;
+    if (!await ('picks' in what
+      ? listHere(what.picks.all ? { source: 'library', order: what.picks.all } : { source: 'shelf', seed: what.picks.seed! }, { start: what.start, songs: what.picks.tracks, part: true })
+      : listHere(what.collection, { start: what.start, ref: what.ref, at: what.at, song: what.song, songs: what.snapshot?.tracks, ordered: what.snapshot?.ordered, remember: !!what.snapshot?.playlistID }))) return;
     if (localPlayer()) {
       const origin = readPlace();
       let place: Place | undefined = origin ?? undefined;
@@ -84,7 +84,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
         const item = what.single.source === 'track' ? { id: what.single.track_id } : { online: what.single.id, title: what.song.title, artist: what.song.artist };
         await commandTV(tv, { action: how === 'now' ? 'load' : 'insert', items: [item], drift: how === 'now' ? true : undefined, queue_mode: how === 'now' ? undefined : how }, controller.signal);
       } else {
-        const selection = 'picks' in what ? { source: 'picks', name: what.picks.whole ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) } : {
+        const selection = 'picks' in what ? { source: 'picks', name: what.picks.all ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) } : {
           source: what.collection.source,
           from_start: what.collection.source === 'folder' ? what.collection.from_start : undefined,
           source_id: 'id' in what.collection ? what.collection.id : undefined,
@@ -108,7 +108,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
       if (r.queued) return 'queued';
     } else {
       const send = 'single' in what ? what.single
-        : { ...('collection' in what ? { ...what.collection, ref: what.ref, position_ms: what.at } : { source: 'picks' as const, name: what.picks.whole ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) }), track_id: what.start };
+        : { ...('collection' in what ? { ...what.collection, ref: what.ref, position_ms: what.at } : { source: 'picks' as const, name: what.picks.all ? what.picks.list : undefined, track_ids: what.picks.tracks.map((t) => t.id) }), track_id: what.start };
       const r = await api.play(output, send, controller.signal);
       if (controller.signal.aborted) return;
       setTook(r.took);

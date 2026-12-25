@@ -9,6 +9,7 @@ import (
 
 	"trackferry/internal/library"
 	"trackferry/internal/listrules"
+	"trackferry/internal/sessions"
 	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
 )
@@ -205,6 +206,60 @@ func TestListLongerThanADeviceTakes(t *testing.T) {
 		// Nor does anybody send one in: the body holds a list a device can take at most.
 		many := strings.TrimSuffix(strings.Repeat(`{"id":1},`, listrules.MaxQueue+1), ",")
 		ask("POST", "/api/devices/d2/handoff", `{"items":[`+many+`]}`, 400)
+	})
+
+	step("长列表在播放会话和别的输出之间接力", func(t *testing.T) {
+		s.Sessions = sessions.New(s.Store, s.Library, s.Log)
+		t.Cleanup(func() { _ = s.Sessions.Close() })
+		setupAdminUser(t, s, "AdminPass123!") // a play session is a login's own: the fixed token has none
+		h := s.Handler()
+		ck := loginCookie(t, h, "", "AdminPass123!", "")
+		ask := func(method, path, body string, code int) map[string]any {
+			t.Helper()
+			w, out := doJSONReq(t, h, method, path, json.RawMessage(body), ck, "")
+			if w.Code != code {
+				t.Fatalf("%s %s：%d %.300s", method, path, w.Code, w.Body)
+			}
+			return out
+		}
+		at := want[12000]
+		mine := ask("POST", sessionsPath, fmt.Sprintf(`{"key":"a","source":{"type":"library","sort":"added"},"mode":"loop","track_id":%d}`, at), 201)
+		from := fmt.Sprintf(`"from":{"session":%q}`, mine["id"])
+		ask("POST", "/api/devices/d2/handoff", `{`+from+`,"position_ms":5000,"mode":"loop","drift":false}`, 409)
+		if got, i := on("d2", at); !slices.Equal(got, want) || i != 12000 {
+			t.Fatal("会话到音箱丢了歌", len(got), i)
+		}
+		ask("POST", "/api/tv/outputs/dlna-b/commands", `{"action":"load",`+from+`,"mode":"loop","drift":false}`, 202)
+		if c := report("dlna-b", refs[:3], 0); c == nil || len(c.Items) != n || c.Index != 12000 {
+			t.Fatal("会话到投屏不对")
+		}
+		// A paired television holds its list itself: it gets as much as it can take, with the song that is on.
+		ask("POST", "/api/tv/outputs/paired/commands", `{"action":"load",`+from+`,"mode":"loop","drift":false}`, 202)
+		c := s.Remote.Sync("paired", tv.Heartbeat{Epoch: "e", Sequence: 3}).Command
+		if c == nil || len(c.Items) != tv.MaxQueue || c.Items[c.Index].ID != at {
+			t.Fatal("会话到电视不对")
+		}
+		if got := ask("POST", "/api/devices/d2/handoff", `{"from":{"session":"没有的"}}`, 404); got["error"] != "no_session" {
+			t.Fatal(got)
+		}
+
+		// And from a speaker or a cast device into a session: the same songs, order and place.
+		ask("POST", "/api/devices/d1/play", fmt.Sprintf(`{"source":"library","order":"added","track_id":%d}`, at), 202)
+		sounding(s, "d1", 42, at)
+		for key, source := range map[string]string{
+			"b": `{"type":"output","output":"d1","run_id":42}`,
+			"c": `{"type":"output","output":"tv:dlna-a","revision":"r1","entry":"e1"}`,
+		} {
+			i := map[string]int{"b": 12000, "c": 700}[key]
+			got := ask("POST", sessionsPath, `{"key":"`+key+`","source":`+source+`,"mode":"shuffle","position_ms":5000,"list":"接来的"}`, 201)
+			next := got["window"].([]any)[windowBefore+1].(map[string]any)
+			if got["total"] != float64(n) || got["index"] != float64(i) || got["list"] != "接来的" || got["mode"] != "shuffle" || next["id"] != float64(want[i+1]) {
+				t.Fatal(key, got["total"], got["index"], got["mode"], next)
+			}
+		}
+		if got := ask("POST", sessionsPath, `{"key":"d","source":{"type":"output","output":"d1","run_id":1},"mode":"loop"}`, 409); got["error"] != "moved" {
+			t.Fatal(got)
+		}
 	})
 
 	step("随机时整份打乱不丢歌", func(t *testing.T) {

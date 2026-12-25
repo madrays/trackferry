@@ -360,6 +360,53 @@ func TestPlaySourceSearch(t *testing.T) {
 }
 
 // 随手翻到的、随机：不重复，排除的不放；明确点的列表不受排除影响。
+// 曲库页随手翻到的一页一页取，和同一个 seed 的播放会话是同一轮；手选的歌说已经打乱好，就照给的顺序放。
+func TestShelfPagesAreOneRound(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	shelf := func(query string, code int) (r struct {
+		Round int
+		Picks []store.TrackRow
+	}) {
+		w, _ := doJSONReq(t, x.web.h, "GET", "/api/library/shelf"+query, nil, x.web.ck, "")
+		if w.Code != code || json.Unmarshal(w.Body.Bytes(), &r) != nil {
+			t.Fatal(query, w.Code, w.Body.String())
+		}
+		return r
+	}
+	var seen []string
+	for from := 0; ; from += 12 {
+		r := shelf(fmt.Sprint("?seed=7&from=", from), 200)
+		for _, p := range r.Picks {
+			seen = append(seen, fmt.Sprint(p.ID))
+		}
+		if len(seen) >= r.Round || len(r.Picks) == 0 {
+			break
+		}
+	}
+	one := x.make(obj{"type": "shelf", "seed": 7}, "order", nil, 201)
+	if len(seen) < 13 || !slices.Equal(seen, x.all(one.ID)) {
+		t.Fatal(seen, x.all(one.ID))
+	}
+	if r := shelf("?seed=7&from=9999", 200); len(r.Picks) != 0 || r.Round != len(seen) {
+		t.Fatalf("%+v", r)
+	}
+	shelf("?seed=x", 400)
+	if r := shelf("", 200); r.Round != 0 || len(r.Picks) == 0 {
+		t.Fatalf("不带 seed 的旧用法变了：%+v", r)
+	}
+
+	songs := ids(5, 3, 9, 1, 7)
+	songs["dealt"] = true
+	dealt := x.make(songs, "shuffle", obj{"start": 2}, 201)
+	if got := x.all(dealt.ID); dealt.Index != 2 || dealt.Mode != playlist.Shuffle || !slices.Equal(got, []string{"5", "3", "9", "1", "7"}) {
+		t.Fatal(dealt.Index, dealt.Mode, got)
+	}
+	if e := dealt.Window[0]; e.AlbumID == "" {
+		t.Fatalf("少了专辑编号：%+v", e)
+	}
+}
+
 func TestPlaySourceRandom(t *testing.T) {
 	x := sourceServer(t)
 	t.Parallel()

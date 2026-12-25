@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"trackferry/internal/live"
+	"trackferry/internal/playlist"
+	"trackferry/internal/sessions"
 	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
@@ -127,7 +129,8 @@ func speakerPosition(w http.ResponseWriter, f live.Flow, run store.TakeoverRun) 
 // relayed names what another output plays, for a list too long to go through the page: it is
 // read here and handed on as it stands. Run, or revision and entry, say which song the page saw.
 type relayed struct {
-	Output   string  `json:"output"` // a speaker, or tv:<id>
+	Output   string  `json:"output"`  // a speaker, or tv:<id>
+	Session  string  `json:"session"` // instead of output: a play session of the device that asks
 	RunID    int64   `json:"run_id"`
 	Revision string  `json:"revision"`
 	Entry    string  `json:"entry"`
@@ -135,8 +138,12 @@ type relayed struct {
 }
 
 // relay reads the list of from and where it stands.
-func (s *Server) relay(w http.ResponseWriter, from relayed) (items []takeover.Item, index int, ok bool) {
-	if id, isTV := strings.CutPrefix(from.Output, "tv:"); isTV {
+func (s *Server) relay(w http.ResponseWriter, r *http.Request, from relayed) (items []takeover.Item, index int, ok bool) {
+	if from.Session != "" {
+		if items, index, ok = s.sessionItems(w, r, from.Session); !ok {
+			return
+		}
+	} else if id, isTV := strings.CutPrefix(from.Output, "tv:"); isTV {
 		p, online := s.Remote.State(id, true)
 		if !online || len(p.Queue) == 0 || len(p.Queue) != p.Count || p.Index >= len(p.Queue) {
 			writeError(w, 409, "offline", tv.ErrOffline.Error())
@@ -164,6 +171,40 @@ func (s *Server) relay(w http.ResponseWriter, from relayed) (items []takeover.It
 			return
 		}
 		items[index] = takeover.Item{ID: x.ID, Online: x.Online, Title: x.Title, Artist: x.Artist}
+	}
+	return items, index, true
+}
+
+// sessionItems is the round of a play session that is on, in the order it plays.
+func (s *Server) sessionItems(w http.ResponseWriter, r *http.Request, id string) (items []takeover.Item, index int, ok bool) {
+	owner, ok := s.sessionOwner(w, r)
+	if !ok {
+		return nil, 0, false
+	}
+	if err := s.mendSession(r, owner, id); err != nil {
+		sessionError(w, err)
+		return nil, 0, false
+	}
+	index = -1
+	if err := s.Sessions.View(r.Context(), owner, id, func(now sessions.State, l *playlist.List) {
+		if now.Current.Slot >= 0 {
+			index = now.Current.Index
+		}
+		items = make([]takeover.Item, 0, l.Len())
+		for _, e := range l.Page(0, l.Len()) {
+			it := takeover.Item{ID: e.Song.ID}
+			if o := e.Song.Online; o != nil {
+				it = takeover.Item{Online: o.Key, Title: o.Title, Artist: o.Artist}
+			}
+			items = append(items, it)
+		}
+	}); err != nil {
+		sessionError(w, err)
+		return nil, 0, false
+	}
+	if index < 0 || index >= len(items) {
+		writeError(w, http.StatusConflict, "moved", tv.ErrMoved.Error())
+		return nil, 0, false
 	}
 	return items, index, true
 }
@@ -229,7 +270,7 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "bad_queue", "每次只发送一个队列")
 			return
 		}
-		if items, req.Index, ok = s.relay(w, *req.From); !ok {
+		if items, req.Index, ok = s.relay(w, r, *req.From); !ok {
 			return
 		}
 		check = items[req.Index : req.Index+1] // the rest was taken from here

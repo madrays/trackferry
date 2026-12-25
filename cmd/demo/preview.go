@@ -28,6 +28,7 @@ import (
 	"trackferry/internal/logx"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
+	"trackferry/internal/sessions"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
 	"trackferry/internal/takeover"
@@ -204,6 +205,9 @@ func runPreview() error {
 		return err
 	}
 
+	plays := sessions.New(st, lib, log)
+	defer plays.Close()
+	go plays.Run(ctx)
 	srv := api.New(api.Options{
 		Config:  config.Config{Listen: ":" + port, DataDir: tmp, PublicBaseURL: base, TakeoverSpeakers: []string{"客厅触屏音箱", "卧室音箱 Pro", "书房小爱 Play"}},
 		Store:   st,
@@ -222,6 +226,8 @@ func runPreview() error {
 		Log:     log,
 		LogRing: ring,
 		Alarms:  alSvc,
+
+		Sessions: plays,
 	})
 
 	httpSrv := &http.Server{Addr: ":" + port, Handler: wrapPreviewMotion(srv.Handler(), lib, log)}

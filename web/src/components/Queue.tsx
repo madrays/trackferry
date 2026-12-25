@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type Coming, type Device, type ListAbout as About, type PlayMode, type Prep, type Queue as Q, type TVCommand, type TVOutput, type TVTrack } from '../api';
 import { deviceTitle, length } from '../copy';
-import { here, hereName, hereSong, useHere } from '../here';
+import { here, hereName, hereSong, keptLists, useHere } from '../here';
+import { coming } from '../playlist';
+import type { Kept } from '../playSession';
 import { onDeck, songOf, useLive } from '../live';
 import { QUEUE_PAGE, upcoming } from '../listRules';
 import { Cover } from './Cover';
@@ -11,7 +13,7 @@ import { Sheet } from './Sheet';
 import { SourceIcon } from './SourceIcon';
 import { sourceTooltip } from '../route';
 
-interface Row { key: string; title: string; artist: string; cover?: string; duration_ms?: number; automatic?: boolean; source?: string; origin?: string; online?: string; prep?: Prep }
+interface Row { key: string; title: string; artist: string; cover?: string; duration_ms?: number; automatic?: boolean; /** 放不了的原因 */ why?: string; source?: string; origin?: string; online?: string; prep?: Prep }
 
 const prepText = { ready: '已备好', asking: '在准备', dead: '放不了' } as const;
 
@@ -57,8 +59,8 @@ function End({ onSeen }: { onSeen: () => void }) {
 
 function Songs({ rows, busy, onPlay, onRemove, order }: { rows: Row[]; busy: string; onPlay: (r: Row) => void; onRemove: (r: Row) => void; order?: (row: Row) => ReactNode }) {
   return <>{rows.map((r) => (
-    <li key={r.key} className={[busy === r.key && 'q-busy', r.prep?.state === 'dead' && 'q-dead'].filter(Boolean).join(' ')}>
-      <button type="button" className="q-song" disabled={!!busy} onClick={() => onPlay(r)} aria-label={`现在放${r.title}`}><Cover cover={r.cover} title={r.title} artist={r.artist} /><span><b>{r.title}</b><Line r={r} text={[r.artist, length(r.duration_ms), r.automatic && '随机接上'].filter(Boolean).join('　')} /></span></button>
+    <li key={r.key} className={[busy === r.key && 'q-busy', (r.why || r.prep?.state === 'dead') && 'q-dead'].filter(Boolean).join(' ')}>
+      <button type="button" className="q-song" disabled={!!busy} onClick={() => onPlay(r)} aria-label={`现在放${r.title}`}><Cover cover={r.cover} title={r.title} artist={r.artist} /><span><b>{r.title}</b><Line r={r} text={[r.artist, length(r.duration_ms), r.automatic && '随机接上', r.why].filter(Boolean).join('　')} /></span></button>
       {order?.(r)}
       <button type="button" className="q-x" disabled={!!busy} onClick={() => onRemove(r)} aria-label={`移出${r.title}`}>{busy === r.key ? <span className="spinner spinner-tiny" /> : <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>}</button>
     </li>
@@ -158,20 +160,40 @@ export function SpeakerQueue({ device, onStop, onClose }: { device: Device; onSt
 /** Rows of the list of this device drawn at once. */
 const STEP = QUEUE_PAGE;
 
+/** 被新列表换下来的，留在服务端，能放回原来的歌和进度。 */
+function KeptLists({ kept, onBack }: { kept: Kept[]; onBack: (x: Kept) => void }) {
+  return <><h3>原来的列表</h3><ol>{kept.map((x) => (
+    <li key={x.id}><button type="button" className="q-song" onClick={() => onBack(x)} aria-label={`放回${x.list || x.title}`}><Cover cover={x.cover} title={x.title} artist={x.artist} /><span><b>{x.list || x.title}</b><small>{x.total > 1 ? `第 ${x.index + 1} 首，共 ${x.total} 首　` : ''}{x.title}</small></span></button><span className="q-back">放回</span></li>
+  ))}</ol></>;
+}
+
 export function HereQueue({ onClose }: { onClose: () => void }) {
   const h = useHere();
   const [n, setN] = useState(STEP);
   const [editing, setEditing] = useState(false);
+  const [kept, setKept] = useState<Kept[]>([]);
+  const [showKept, setShowKept] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const on = hereSong(h);
-  const pending = h.songs.slice(h.i + 1);
-  const rest = editing ? pending : upcoming(h.songs.length, h.i, h.mode).map((i) => h.songs[i]);
-  return <Frame where={hereName} list={h.list} about={hereAbout(h.list, h.mode)} mode={h.mode} total={h.songs.length} busy="" error={null} loading={false} playing={h.on} now={on} wishes={[]} songs={rest.slice(0, n)}
-    tools={<div className="q-tools">{pending.length > 1 && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? '完成排序' : '调整顺序'}</button>}{h.songs.length > 1 && <button type="button" onClick={() => { here.clearUpcoming(); setEditing(false); }}>仅保留当前曲目</button>}</div>}
+  useEffect(() => { keptLists().then(setKept, () => {}); }, []); // 读不到就不显示，不影响列表
+  const pending = h.songs.filter((x, k) => k > h.i && x.round === on?.round);
+  const rest = editing ? pending : coming(h);
+  const more = rest.length > n || h.more && !editing;
+  const back = async (x: Kept) => {
+    setError(null);
+    try { await here.back(x.id); setKept(await keptLists()); setShowKept(false); setN(STEP); } catch (e) { setError((e as ApiError).message); }
+  };
+  const list = kept.length > 0 && (showKept || !on);
+  return <Frame where={hereName} list={h.list} about={on ? hereAbout(h.list, h.mode) : undefined} mode={h.mode} total={h.count} busy="" error={error} loading={false} playing={h.on} now={on} wishes={[]} songs={rest.slice(0, n)}
+    tools={<>
+      <div className="q-tools">{pending.length > 1 && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? '完成排序' : '调整顺序'}</button>}{h.count > 1 && <button type="button" onClick={() => { here.clearUpcoming(); setEditing(false); }}>仅保留当前曲目</button>}{on && kept.length > 0 && <button type="button" aria-pressed={showKept} onClick={() => setShowKept(!showKept)}>原来的列表</button>}</div>
+      {list && <KeptLists kept={kept} onBack={(x) => void back(x)} />}
+    </>}
     order={editing ? (row) => {
       const at = pending.findIndex((item) => item.key === row.key);
       return <span className="q-order"><button type="button" disabled={at <= 0} aria-label={`上移${row.title}`} onClick={() => here.moveUpcoming(row.key, -1)}>↑</button><button type="button" disabled={at >= pending.length - 1} aria-label={`下移${row.title}`} onClick={() => here.moveUpcoming(row.key, 1)}>↓</button></span>;
     } : undefined}
-    onRemoveNow={() => on && here.remove(on.key)} onPlay={(r) => here.jump(r.key)} onRemove={(r) => here.remove(r.key)} onMore={rest.length > n ? () => setN((x) => x + STEP) : undefined} onStop={here.stop} onClose={onClose} />;
+    onRemoveNow={() => on && here.remove(on.key)} onPlay={(r) => here.jump(r.key)} onRemove={(r) => here.remove(r.key)} onMore={more ? () => { setN((x) => x + STEP); if (h.more && rest.length < n + STEP) here.more(); } : undefined} onStop={here.stop} onClose={onClose} />;
 }
 
 export function TVQueue({ device, items, need, error, busy, send, onClose }: {

@@ -15,12 +15,13 @@ import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
 import { ListAbout } from '../components/ListAbout';
 import { Play, PlaybackTarget, usePlayOn } from '../components/Play';
-import { EntryMenu } from '../components/EntryMenu';
+import { EntryMenu, entryHere } from '../components/EntryMenu';
 import { TrackMenu } from '../components/TrackMenu';
 import { Sheet } from '../components/Sheet';
 import { Pick } from '../components/Pick';
 import { SourceIcon } from '../components/SourceIcon';
 import { useToast } from '../components/Toast';
+import { trackHere } from '../here';
 import type { ListPlayback } from '../playback';
 import { day, length } from '../copy';
 import { Singers } from '../components/Singers';
@@ -53,6 +54,10 @@ export function Library({ place, devices, navigate }: { place: Place; devices: D
 
 // Coming back from an album or a singer should find the same page; a new visit gets a new draw, if the last is some minutes old.
 let keptShelf: Shelf | null = null;
+// 随手翻到的：同一个 seed 是同一轮，from 是翻到第几首。一次取 12 首，宽屏一排只摆得下 6 首（app.css .paged）。
+const newFlip = () => ({ seed: Math.floor(Math.random() * 2 ** 48), from: 0 });
+let flip = newFlip();
+const flipBy = () => (matchMedia('(min-width: 761px)').matches ? 6 : 12);
 let keepNext = false;
 // What was last known shows at once while it is asked for again.
 let keptLib: LibraryStatus | null = null, keptFn: FeiniuInfo | null = null, keptAt = 0;
@@ -121,7 +126,7 @@ export function Tracks({ tracks, from, devices, numbered = false, showAlbum = fa
   return (
     <ol className={`tracks ${paged ? 'paged' : ''} ${selecting ? 'is-selecting' : ''}`.trim()}>
       {tracks.map((t, i) => {
-        const what = { ...from, start: t.id };
+        const what = 'collection' in from ? { ...from, start: t.id, song: trackHere(t) } : { ...from, start: t.id };
         const picked = selecting && selection.selected.has(t.id);
         const cls = [on.has(t.id) ? 'on-now' : '', picked ? 'is-selected' : ''].filter(Boolean).join(' ') || undefined;
         return (
@@ -579,6 +584,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const [shelf, setShelf] = useState<Shelf | null>(() => (keepNext || Date.now() - keptAt < DRAW ? keptShelf : null));
   const fresh = useRef(!shelf);
   const [drawing, setDrawing] = useState(false);
+  const [toast, say] = useToast();
   useEffect(() => { keepNext = false; }, []);
   const [lib, setLib] = useState<LibraryStatus | null>(keptLib);
   const [foldersReady, setFoldersReady] = useState(false);
@@ -603,12 +609,11 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
         setLib(keptLib = l.library);
         setFoldersReady(!!l.folders_enabled && !!l.folders_available);
         setFn(keptFn = f);
-        if (!l.library.running) {
-          const s = await api.shelf();
+        // Every draw differs; keep the one already on screen.
+        if (!l.library.running && (fresh.current || !keptShelf || (await api.shelf()).albums !== keptShelf.albums)) {
+          const s = await api.shelf(flip.seed, flip.from);
           if (!on) return;
-          // Every draw differs; keep the one already on screen.
-          if (fresh.current || !keptShelf || keptShelf.albums !== s.albums) {
-            fresh.current = false; keptShelf = s; keptAt = Date.now(); setShelf(s); }
+          fresh.current = false; keptShelf = s; keptAt = Date.now(); setShelf(s);
           keep(s.newest); keep(s.wall);
         }
         setError(null);
@@ -624,7 +629,12 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const redraw = async () => {
     setDrawing(true);
     try {
-      const s = await api.shelf();
+      // 沿这一轮往后翻，翻完才重新洗牌：不会总翻到同几首，也不漏
+      const from = flip.from + flipBy(), over = from >= (shelf?.round ?? 0);
+      const to = over ? newFlip() : { ...flip, from };
+      const s = await api.shelf(to.seed, to.from);
+      flip = to;
+      if (over && shelf?.round) say({ tone: 'ok', text: '这一轮翻完了，换了一轮新的' });
       keptShelf = s;
       keptAt = Date.now();
       setShelf(s);
@@ -696,7 +706,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
           <Favorites devices={devices} navigate={navigate} />
           <Playlists devices={devices} navigate={navigate} />
           {shelf?.picks && shelf.picks.length > 0 && (
-            <section className="shelf">{wall ? <h2>随手翻到的</h2> : <div className="shelf-head"><h2>随手翻到的</h2><div className="redraw">{pills}</div></div>}<Tracks key={shelf.picks[0].id} tracks={shelf.picks} from={{ picks: { list: '随手翻到的', tracks: shelf.picks } }} devices={devices} showAlbum paged navigate={navigate} /></section>
+            <section className="shelf">{wall ? <h2>随手翻到的</h2> : <div className="shelf-head"><h2>随手翻到的</h2><div className="redraw">{pills}</div></div>}<Tracks key={shelf.picks[0].id} tracks={shelf.picks} from={{ picks: { list: '随手翻到的', tracks: shelf.picks, seed: flip.seed } }} devices={devices} showAlbum paged navigate={navigate} /></section>
           )}
           {!!shelf?.albums && (
             <section className="shelf">
@@ -716,6 +726,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
           )}
           {lib.tracks > 0 && !running && <AllSongs total={lib.tracks} devices={devices} navigate={navigate} />}
         </>
+        {toast}
 
     </div>
   );
@@ -728,7 +739,7 @@ const catalogSortLabels: Record<CatalogSort, string> = { added: '最近收录', 
 
 /**
  * 曲库最下方的「全部歌曲」：滚到附近才去要第一页，一页 50 首，翻页只换这 50 首；
- * 几万首的曲库也只有一页在页面上。本机和电视只排这一页，音箱和投屏从点的那首起放整个曲库。
+ * 几万首的曲库也只有一页在页面上。电视只排这一页，其他输出从点的那首起放整个曲库。
  */
 function AllSongs({ total, devices, navigate }: { total: number; devices: Device[]; navigate: Nav }) {
   const box = useRef<HTMLElement>(null);
@@ -782,7 +793,7 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
       {error && <div className="catalog-state catalog-error" role="alert"><p>{error}</p><button className="btn" onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
       {!view && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载歌曲…</div>}
       {view && view.items.length > 0 && <div className={data ? undefined : 'all-songs-stale'}>
-        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, whole: true, all: sort } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
+        <Tracks key={`${view.page}/${sort}`} tracks={view.items} from={{ picks: { list: '全部歌曲', tracks: view.items, all: sort } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
       </div>}
       <BatchActionBar batch={batch} />
       {view && view.pages > 1 && (
@@ -902,7 +913,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
       {!data && !error && <div className="catalog-state muted" role="status"><span className="spinner spinner-tiny" aria-hidden="true" />正在加载{title}…</div>}
       {data?.total === 0 && <p className="catalog-state muted">曲库里还没有{title}。</p>}
       {data && data.total > 0 && kind === 'tracks' && (
-        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], whole: true, all: sort === 'name' ? 'name' : 'added' } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
+        <Tracks key={`${key}`} tracks={data.items as Track[]} from={{ picks: { list: '全部歌曲', tracks: data.items as Track[], all: sort === 'name' ? 'name' : 'added' } }} devices={devices} showAlbum navigate={navigate} selection={batch.selection} />
       )}
       {kind === 'tracks' && <BatchActionBar batch={batch} />}
       {data && data.total > 0 && kind !== 'tracks' && (
@@ -1301,7 +1312,7 @@ function MixedEntries({ entries, collection, devices, navigate, list }: { entrie
       <EntryRow key={e.ref} e={e} i={i} from={collection} devices={devices} navigate={navigate} list={list} ranked={false} current={current.get(e.track?.id ?? 0)} busy={pressed === e.ref} failed={false} onPlay={async () => {
         if (player.busy) return;
         setPressed(e.ref);
-        try { await player.go({ collection, ref: e.ref }); } finally { setPressed(''); }
+        try { await player.go({ collection, ref: e.ref, song: entryHere(e) }); } finally { setPressed(''); }
       }} />
     ))}</ol>
     {player.toast}
@@ -1332,7 +1343,7 @@ function EntryRow({ e, i, from, devices, ranked, navigate, onPlay, busy, failed,
         ) : stateWord(e, failed)}
       </span>
       <span className="num entry-len">{length(t?.duration_ms ?? e.duration_ms)}</span>
-      <EntryMenu e={e} from={e.state === 'missing' ? null : { collection: from, ref: e.ref }} devices={devices} navigate={navigate} list={list} />
+      <EntryMenu e={e} from={e.state === 'missing' ? null : { collection: from, ref: e.ref, song: entryHere(e) }} devices={devices} navigate={navigate} list={list} />
     </li>
   );
 }
@@ -1357,7 +1368,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
   const playFrom = async (e: ListEntry) => {
     if (player.busy) return;
     setPressed(e.ref);
-    const ok = await player.go({ collection: from, ref: e.ref });
+    const ok = await player.go({ collection: from, ref: e.ref, song: entryHere(e) });
     setPressed('');
     if (!ok) setFailed((x) => new Set(x).add(e.ref));
   };

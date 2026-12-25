@@ -6,24 +6,10 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './browser.mjs';
+import { makeMp3, NAS } from './nas.mjs';
 
 const DIST = process.env.FLOW_DIST ?? fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const COVER = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#2c5662"/></svg>';
-
-// 构造 30 秒合法 CBR MP3（MPEG1 Layer 3, 128kbps, 44100Hz, stereo, 每帧 417 字节）
-function makeMp3(seconds = 30) {
-  const frameSize = 417;
-  const frames = Math.ceil((seconds * 44100) / 1152);
-  const buf = Buffer.alloc(frames * frameSize);
-  for (let i = 0; i < frames; i++) {
-    const off = i * frameSize;
-    buf[off] = 0xff;
-    buf[off + 1] = 0xfb;
-    buf[off + 2] = 0x90;
-    buf[off + 3] = 0x04;
-  }
-  return buf;
-}
 
 const MP3_30S = makeMp3(30);
 const MIME = {
@@ -47,7 +33,8 @@ const state = {
   failTrack: '', // 指定 track 参数返回 502，诊断请求（Range: bytes=0-1）走 failDiagDelayMs
   failDiagDelayMs: 350,
   failHits: 0,
-  randomDelayMs: 0,
+  sessionDelayMs: 0,
+  nas: new NAS(),
   lastSeek: null,
   lyrics: null,
 };
@@ -157,17 +144,10 @@ function createFakeServer() {
             build: { version: 'test', commit: 'test' },
           });
         }
-        if (p === '/api/here') {
-          const reply = () => json({
-            list: '随心听',
-            songs: [
-              { id: 101, title: '补入一', artist: '林渡舟', duration_ms: 30000 },
-              { id: 102, title: '补入二', artist: '林渡舟', duration_ms: 30000 },
-              { id: 103, title: '补入三', artist: '林渡舟', duration_ms: 30000 },
-            ],
-          });
-          if (state.randomDelayMs > 0) {
-            const t = setTimeout(reply, state.randomDelayMs);
+        if (p.startsWith('/api/client/v1/play-sessions')) {
+          const reply = () => { const r = state.nas.http(req.method, p + u.search, body ? JSON.parse(body) : undefined); json(r.json, r.status); };
+          if (state.sessionDelayMs > 0) {
+            const t = setTimeout(reply, state.sessionDelayMs);
             res.on('close', () => clearTimeout(t));
           } else {
             reply();
@@ -275,8 +255,11 @@ async function waitStable(page) {
   });
 }
 
+// 用旧版存在浏览器里的列表开头，顺带走一遍搬到服务端。
 async function seedHereQueue(page, { song, songs, i = 0, at = 0, drift = false, theme = 'dark' }) {
   const list = songs ?? [song];
+  state.nas = new NAS();
+  state.nas.names = Object.fromEntries(list.map((x) => [x.track_id ?? x.online, { title: x.title, artist: x.artist, duration_ms: x.duration_ms }]));
   await page.addInitScript(({ songs: items, i: idx, at: pos, drift: dr, theme: t }) => {
     localStorage.setItem('trackferry.play-output', 'here');
     localStorage.setItem('trackferry.speaker', 'here');
@@ -715,6 +698,8 @@ try {
     state.tv = null;
     state.audioMode = 'range_ok';
     state.audioDelayMs = 0;
+    state.nas = new NAS();
+    state.nas.names = { 1: { title: '纯听恢复曲', artist: '林渡舟', duration_ms: 30000 } };
     const ctx = await browser.newContext({ viewport: { width: 1564, height: 846 }, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     await page.goto(`${base}/#/home`);
@@ -741,6 +726,7 @@ try {
     await dragBar(page, 0.2, 0.5);
     await page.waitForTimeout(300);
     assert.match(await page.locator('.swim > span').first().innerText(), /^0:1[456]$/);
+    assert.ok(Math.abs(state.nas.now.position - 15000) < 1500, `旧列表应已搬到服务端，位置也报过：${state.nas.now.position}`);
     await page.reload();
     await page.waitForSelector('.swim.can', { timeout: 6000 });
     const afterReload = await page.locator('.swim > span').first().innerText();
@@ -749,14 +735,14 @@ try {
     state.experience = 'home_control';
   }
 
-  // 9. 加载中拖动不打断单曲随机补歌 drift()；同时暂停、切歌、停止都能正确作废旧拖动目标
+  // 9. 加载中拖动不打断单曲后面接随机歌；同时暂停、切歌、停止都能正确作废旧拖动目标
   {
     state.experience = 'home_control';
     state.speaker = null;
     state.tv = null;
     state.audioMode = 'range_ok';
     state.audioDelayMs = 900;
-    state.randomDelayMs = 450;
+    state.sessionDelayMs = 450;
 
     // 9a. 单曲刚开播加载中拖动，随机补歌不被打断
     const ctxDrift = await browser.newContext({ viewport: { width: 1564, height: 846 }, serviceWorkers: 'block' });
@@ -777,13 +763,13 @@ try {
       const a = document.querySelector('audio');
       return a && !a.paused && !a.seeking && a.currentTime >= 16;
     }, null, { timeout: 6000 });
-    await pDrift.waitForFunction(() => document.querySelector('.ctl-list small')?.textContent?.trim() === '4', null, { timeout: 4000 });
+    await pDrift.waitForFunction(() => document.querySelector('.ctl-list small')?.textContent?.trim() === '10', null, { timeout: 4000 });
     const listBadge = await pDrift.evaluate(() => document.querySelector('.ctl-list small')?.textContent?.trim() ?? '');
-    assert.equal(listBadge, '4', `加载中拖动不应打断随机补歌，列表数实得 ${JSON.stringify(listBadge || '1')}`);
+    assert.equal(listBadge, '10', `加载中拖动不应打断接上随机歌，列表数实得 ${JSON.stringify(listBadge || '1')}`);
     await ctxDrift.close();
 
     // 9b. 加载中拖动后点暂停，旧拖动目标必须作废
-    state.randomDelayMs = 0;
+    state.sessionDelayMs = 0;
     const ctxPause = await browser.newContext({ viewport: { width: 1564, height: 846 }, serviceWorkers: 'block' });
     const pPause = await ctxPause.newPage();
     await seedHereQueue(pPause, {

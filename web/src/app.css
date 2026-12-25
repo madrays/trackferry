@@ -1445,6 +1445,7 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
 /* 带来源图标的那一行：图标右下角的服务器角标会探出图标外，这一行不能裁 */
 .q-song small.q-line { display: flex; align-items: center; gap: 6px; overflow: visible; } .q-song small.q-line > span:not(.src-icon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-song small.q-line > .src-icon { flex: none; width: 15px; height: 15px; margin: 0; border-radius: 4px; }
+.q-back { flex: none; padding: 0 14px; color: var(--stone); font-size: 14px; pointer-events: none; }
 .q-prep { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-style: normal; line-height: 1.5; background: rgb(var(--ink-rgb) / .1); color: var(--ink2); }
 .q-prep-ready { background: rgb(var(--ok-rgb) / .16); color: var(--ok); } .q-prep-asking { animation: q-prep 1.6s ease-in-out infinite; } .q-prep-dead { background: rgb(var(--bad-rgb) / .14); color: var(--bad); }
 @keyframes q-prep { 50% { opacity: .45; } } @media (prefers-reduced-motion: reduce) { .q-prep-asking { animation: none; } }
@@ -2119,6 +2120,7 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
 .play-state::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); }
 .play-state.ok::before { background: var(--ok); box-shadow: 0 0 0 4px rgb(var(--ok-rgb) / .16); }
 .play-state.bad, .shell ~ .play-state.bad { background: var(--bad-toast-bg); color: var(--bad-toast-ink); }
+.play-act { flex: none; min-height: 32px; margin: -4px -8px -4px 2px; padding: 0 14px; border: 0; border-radius: 16px; background: rgb(var(--ink-rgb) / .1); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .play-state.bad::before { background: var(--bad); box-shadow: 0 0 0 4px rgb(var(--bad-rgb) / .18); }
 .play-state.busy::before { width: 10px; height: 10px; background: none; border: 2px solid rgb(var(--ink-rgb) / .25); border-top-color: var(--stone); animation: srv-spin .8s linear infinite; }
 @keyframes srv-spin { to { transform: rotate(1turn); } }

@@ -376,7 +376,7 @@ export function HereButtons({ foot, tail }: { foot?: ReactNode; tail?: ReactNode
   </button>;
   return (
     <>
-      <Deck name={hereName} state={h.on ? 'playing' : 'paused'} waiting={h.waiting} off={!h.songs.length} alone={h.songs.length < 2} mode={h.mode} count={h.songs.length}
+      <Deck name={hereName} state={h.on ? 'playing' : 'paused'} waiting={h.waiting} off={!h.count} alone={h.count < 2} mode={h.mode} count={h.count}
         onMode={(m) => { here.mode(m); say({ tone: 'ok', text: playModes[m].name }); }} onToggle={here.toggle} onPrevious={here.previous} onNext={here.next} onList={() => setOpen(true)}
         vol={h.canVolume ? { value: h.volume, live: here.volume, set: here.volume } : null} foot={foot} tail={<>{eq}{tail}</>} />
       {open && <HereQueue onClose={() => setOpen(false)} />}

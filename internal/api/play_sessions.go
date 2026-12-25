@@ -58,6 +58,7 @@ type sessionEntry struct {
 	Round int    `json:"round"`
 	Kind  string `json:"kind"` // listed | queued | auto
 	sessionSong
+	AlbumID  string `json:"album_id,omitempty"` // 只有曲库的歌有，去专辑页用
 	Playable bool   `json:"playable"`
 	Why      string `json:"why,omitempty"`
 }
@@ -196,6 +197,7 @@ func (s *Server) showSongs(in []playlist.Entry) []sessionEntry {
 			}
 		} else if t, ok := view.Track(e.Song.ID); ok {
 			x.sessionSong = sessionSong{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS}
+			x.AlbumID = t.AlbumID
 		} else {
 			x.Playable, x.Why = false, "曲库里没有这首歌了"
 		}
@@ -287,6 +289,9 @@ func (s *Server) playSessionCreate(w http.ResponseWriter, r *http.Request) {
 		if t, ok := s.Library.ByListPath(path); ok && slices.Contains(x.songs, playlist.Song{ID: t.ID}) {
 			req.Track = t.ID
 		}
+	}
+	if req.Start == nil && req.songAt == (songAt{}) {
+		req.Start = x.at
 	}
 	songs, start, resumed := x.songs, -1, false
 	switch {

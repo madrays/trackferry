@@ -25,7 +25,7 @@ export interface CastListing { devices: CastDevice[]; scanning: boolean; last_ms
 /** whole false: the list is too long to send, and items holds only the song that is on. */
 export interface TVSnapshot { playback: TVPlayback; items: TVTrack[]; whole?: false }
 /** What another output plays, for a list too long to go through this page: the server hands it on itself. */
-export interface RelayFrom { output: string; run_id?: number; revision?: string; entry?: string; swap?: TVRef }
+export interface RelayFrom { output?: string; /** this device's own list, instead of output */ session?: string; run_id?: number; revision?: string; entry?: string; swap?: TVRef }
 export interface TVCommand extends QueueScope { action: 'load' | 'insert' | 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'seek' | 'jump' | 'mode' | 'remove' | 'volume'; items?: TVRef[]; index?: number; position_ms?: number; mode?: PlayMode; volume?: number; revision?: string; entry?: string; queue_mode?: 'next' | 'last'; source?: string; source_id?: string; name?: string; track_id?: number; ref?: string; from_start?: boolean; only?: string; order?: string; track_ids?: number[]; from?: RelayFrom }
 export interface TVResult { id: string; state: 'pending' | 'done' | 'failed' | 'superseded'; message?: string }
 
@@ -115,7 +115,9 @@ export type HookTemplateFields = Partial<Record<HookEvent, string[]>>;
 /** What can be sent to a speaker to play. */
 export type Collection =
   | { source: 'library_random' }
-  /** every song of the library, as 「全部歌曲」 orders them; only for an output whose list the server keeps */
+  /** 随手翻到的一整轮，同一个 seed 是同一轮；只有本机会用 */
+  | { source: 'shelf'; seed: number }
+  /** every song of the library, as 「全部歌曲」 orders them; not for a television that holds its own list */
   | { source: 'library'; order: 'added' | 'name' }
   | { source: 'favorites'; id?: string }
   | { source: 'playlist' | 'album'; id: string; /** only the library's songs of the list */ only?: 'library'; /** an album's songs by their titles */ order?: 'title' }
@@ -466,7 +468,7 @@ export interface Track {
 export interface Album { id: string; name: string; artist: string; cover: string; tracks: number; added_ms: number }
 export interface Artist { name: string; cover: string; tracks: number }
 export interface CatalogPage<T> { items: T[]; page: number; pages: number; total: number }
-export interface Shelf { newest: Album[] | null; wall: Album[] | null; artists: Artist[] | null; favorites: Track[] | null; picks: Track[] | null; albums: number }
+export interface Shelf { newest: Album[] | null; wall: Album[] | null; artists: Artist[] | null; favorites: Track[] | null; picks: Track[] | null; /** 这一轮共几首 */ round?: number; albums: number }
 
 export interface FeiniuServer { base: string; name: string; version: string; gate: boolean }
 export interface FeiniuDiscovery {
@@ -1075,7 +1077,7 @@ export function setUnauthorizedHandler(f: () => void) {
   onUnauthorized = f;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'trackferry' };
   const version = experienceVersion();
   if (!remoteEnabled() && /^\/api\/(?:devices|tv|cast|observer|commands|takeover|xiaomi|alarms|playing|listening|sources|acquire|feiniu|library\/missing|intent|route|public-url|home|live|announce|push)(?:[/?]|$)/.test(path))
@@ -1091,6 +1093,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
       credentials: 'same-origin',
       signal,
       cache,
+      keepalive,
       body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
     });
   } catch (error) {
@@ -1273,7 +1276,8 @@ export const api = {
   /** 用户名加密码登录；Jellyfin、Emby 也可以给 key（控制台里建的 API 密钥），不给密码。 */
   linkLibraryServer: (kind: MediaKind, d: { url: string; user: string; password?: string; key?: string }) => request<{ report: MediaReport; libraries?: MediaView[]; sources?: LibrarySources }>('POST', `/api/library/servers/${kind}`, d),
   unlinkLibraryServer: (kind: MediaKind) => request<{ libraries: MediaView[]; sources: LibrarySources }>('DELETE', `/api/library/servers/${kind}`),
-  shelf: () => request<Shelf>('GET', '/api/library/shelf'),
+  /** seed：随手翻到的歌取这一轮从 from 起的 12 首；不带就只看专辑和歌手。 */
+  shelf: (seed?: number, from = 0) => request<Shelf>('GET', `/api/library/shelf${seed === undefined ? '' : `?seed=${seed}&from=${from}`}`),
   album: (id: string, order?: 'title') => request<{ album: Album; tracks: Track[]; listening?: PlaylistListening; random_excluded?: boolean; resume?: PlaylistResume | null; about?: ListAbout }>('GET', `/api/library/albums/${encodeURIComponent(id)}${order ? `?order=${order}` : ''}`),
   artist: (name: string) => request<{ artist?: Artist; tracks: Track[] | null }>('GET', `/api/library/artist?name=${encodeURIComponent(name)}`),
   artists: (page: number, sort: 'name' | 'tracks' | 'added', signal: AbortSignal) =>
@@ -1383,7 +1387,8 @@ export const api = {
   }),
   queuePlay: (id: string, s: Coming) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, { action: 'play', wish: s.wish, at: s.at, id: s.id }),
   queueRemove: (id: string, s: Coming | null) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, s ? { action: 'remove', wish: s.wish, at: s.at, id: s.id } : { action: 'remove', now: true }),
-  hereList: (what: { source: string; id?: string; name?: string }) => request<{ list: string; songs: HereListed[]; playlist_id?: string; listening?: PlaylistListening; resume?: PlaylistResume | null }>('GET', `/api/here?${new URLSearchParams(Object.entries(what).filter(([, v]) => v) as [string, string][])}`),
+  /** 播放会话（playSession.ts）。last：页面正要关，浏览器替它送完。 */
+  playSession: <T>(method: string, path: string, body?: unknown, last = false) => request<T>(method, path, body, undefined, undefined, false, last),
   announceTargets: () => request<AnnounceTargets>('GET', '/api/announce'),
   announce: (sound: Blob, devices: string[], volume: number, chime: boolean) => request<AnnounceJob>('POST', `/api/announce?${new URLSearchParams([...devices.map((d) => ['device', d]), ['volume', String(volume)], ['chime', chime ? '1' : '0']])}`, sound),
   announceState: (id: string) => request<AnnounceJob>('GET', `/api/announce/${encodeURIComponent(id)}`),

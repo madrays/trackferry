@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './browser.mjs';
+import { NAS } from './nas.mjs';
 
 const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const root = { id: 'r', name: '样例目录', direct_tracks: 0, total_tracks: 1000, child_count: 1000 };
@@ -18,7 +19,7 @@ try {
   let fail = true;
   let rules = { ordered: false, remember: false, by_title: false };
   const saved = { index: 1, ref: 'lib:chapter2', track_id: 2, position_ms: 49000, title: '章节2' };
-  const songs = [1, 2].map((id) => ({ id, ref: 'lib:chapter' + id, title: '章节' + id, artist: '示例', duration_ms: 60000 }));
+  const nas = new NAS();
   let treeReads = 0;
   await page.route('**/*', async (route) => {
     const { origin, pathname } = new URL(route.request().url());
@@ -39,8 +40,9 @@ try {
     } else if (pathname.endsWith('/listening')) {
       rules = route.request().postDataJSON();
       json = rules;
-    } else if (pathname === '/api/here') {
-      json = { list: '示例', songs, listening: rules, playlist_id: 'libfolder:1', resume: saved };
+    } else if (pathname.startsWith('/api/client/v1/play-sessions')) {
+      const { search } = new URL(route.request().url()), r = nas.http(route.request().method(), pathname + search, route.request().postDataJSON());
+      return route.fulfill({ status: r.status, json: r.json });
     } else if (pathname === '/api/here/audio') {
       return route.abort();
     } else if (pathname.startsWith('/api/library/folders/')) {

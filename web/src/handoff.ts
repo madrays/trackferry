@@ -1,7 +1,6 @@
 import { api, type PlayMode, type QueueScope, type RelayFrom, type TVRef, type TVTrack } from './api';
 import { HERE } from './ear';
 import { correctHere, hereSong, hereNow, hereTransfer, receiveHere } from './here';
-import { QUEUE_MAX_QUEUE } from './listRules';
 import { onSpeaker, type Flow } from './live';
 import { commandTV, tvID, tvPosition } from './tv';
 import { setTook } from './took';
@@ -33,7 +32,7 @@ export async function take(source: string, signal?: AbortSignal): Promise<Taken>
   if (source === HERE) {
     const t = hereTransfer();
     if (!t) throw new Error('等本机开始播放后再切换');
-    return { source, refs: t.items, index: t.index, at: t.position_ms, mode: t.mode, drift: t.drift, list: t.list, playlist_id:t.playlist_id, session_ms:t.session_ms, playing: true, read, release: async () => { if (!t.pauseIfCurrent()) throw new Error('本机已经换了歌，两边可能都在放'); } };
+    return { source, relay: await t.relay?.(), refs: t.items, index: t.index, at: t.position_ms, mode: t.mode, drift: t.drift, list: t.list, playlist_id:t.playlist_id, session_ms:t.session_ms, playing: true, read, release: async () => { if (!t.pauseIfCurrent()) throw new Error('本机已经换了歌，两边可能都在放'); } };
   }
   const tv = tvID(source);
   if (tv) {
@@ -49,9 +48,6 @@ export async function take(source: string, signal?: AbortSignal): Promise<Taken>
   return { source, relay: s.whole === false ? { output: source, run_id: s.run_id } : undefined, refs: s.items, tracks: s.tracks, index: s.index, at: s.position_ms, mode: s.mode, drift: s.drift ?? false, list: s.list, playlist_id:s.playlist_id, session_ms:s.session_ms, playing: true, read: asked + (Date.now() - asked) / 2, release: (sig) => api.speakerHandoffPause(source, s.run_id, sig) };
 }
 
-/** The server's own words for a list too long for a device to hold. */
-const tooLong = `一次最多播放 ${QUEUE_MAX_QUEUE.toLocaleString('en-US')} 首，请选择子目录或较小的歌单`;
-
 const sameSong = (a?: TVRef, b?: TVRef) => !!a && !!b && (a.id ? a.id === b.id : !!a.online && a.online === b.online);
 
 /**
@@ -64,8 +60,7 @@ export async function give(taken: Taken, target: string, signal: AbortSignal) {
   const at = Math.max(0, taken.at + (taken.playing ? Date.now() - taken.read : 0));
   if (target === HERE) {
     if (!tracks) throw new Error('本机已经在放了');
-    if (taken.relay) throw new Error(tooLong);
-    await receiveHere(tracks, index, at, scope, signal, () => taken.release(signal));
+    await receiveHere(tracks, index, at, scope, signal, () => taken.release(signal), taken.relay);
     const released = Date.now(), key = hereSong(hereNow())?.key;
     // Self-healing: the source now stands where it stopped; this device follows if it is far off.
     // The pause takes a moment to show there, so it is looked at a few times before giving up.
@@ -74,7 +69,7 @@ export async function give(taken: Taken, target: string, signal: AbortSignal) {
       for (let n = 0; n < 6 && !signal.aborted; n++) {
         const again = await take(taken.source, signal).catch(() => null);
         if (again && !again.playing) {
-          if (again.index === index && sameSong(again.refs[index], refs[index])) correctHere(index, again.at + (Date.now() - released), key);
+          if (again.index === index && sameSong(again.refs[index], refs[index])) correctHere(again.at + (Date.now() - released), key);
           break;
         }
         await new Promise((r) => setTimeout(r, 500));

@@ -223,13 +223,18 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "bad_command", "每次只发送一个队列")
 			return
 		}
-		items, index, ok := s.relay(w, *req.From)
+		items, index, ok := s.relay(w, r, *req.From)
 		if !ok {
 			return
 		}
 		if !kept && len(items) > tv.MaxQueue {
-			writeError(w, 400, "large_queue", "队列超过电视支持的长度")
-			return
+			if req.From.Session == "" {
+				writeError(w, 400, "large_queue", "队列超过电视支持的长度")
+				return
+			}
+			// 电视自己存列表，装不下整份：从正在放的那首起能带多少带多少，快到末尾时往前补
+			at := min(index, len(items)-tv.MaxQueue)
+			items, index = items[at:at+tv.MaxQueue], index-at
 		}
 		c.Items, c.Index = refsOf(items), index
 	}

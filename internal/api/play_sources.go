@@ -31,6 +31,8 @@ type playSource struct {
 	Seed      *uint64  `json:"seed"`      // shelf：同一个 seed 是同一轮
 	Pool      string   `json:"pool"`      // random：library | favorites
 	Songs     songList `json:"songs"`     // songs
+	Dealt     bool     `json:"dealt"`     // songs：已经打乱好了，随机时这一轮就按给的顺序放
+	relayed            // output：别的输出正在放的那一份
 }
 
 // scope 是 playlistScope 认的写法。
@@ -54,6 +56,7 @@ type expanded struct {
 	songs []playlist.Song // 用不了的是空位，这样「从第几首开始」不会错位；只有手选的歌会有
 	refs  []string        // 歌单里的每首在歌单里叫什么；曲库里的来源没有
 	dealt bool            // 已经打乱好了
+	at    *int            // 来源自己说了从第几首开始
 }
 
 // songAt 指明一首歌，三种写法给一种就行；都没给是整份。
@@ -95,7 +98,7 @@ func (s *Server) expandSource(w http.ResponseWriter, r *http.Request, raw json.R
 	if json.Unmarshal(raw, &kind) != nil {
 		return bad(errSessionSong)
 	}
-	if !slices.Contains([]string{"songs", "library", "album", "artist", "folder", "favorites", "playlist", "chart", "search", "shelf", "random"}, kind.Type) {
+	if !slices.Contains([]string{"songs", "library", "album", "artist", "folder", "favorites", "playlist", "chart", "search", "shelf", "random", "output"}, kind.Type) {
 		return bad(errSource)
 	}
 	x := &out.playSource
@@ -104,14 +107,30 @@ func (s *Server) expandSource(w http.ResponseWriter, r *http.Request, raw json.R
 	if dec.Decode(x) != nil {
 		return bad(errSessionSong)
 	}
-	if x.Type != "songs" { // 手选的歌太长，也没有别处可以再展开
+	if x.Type != "songs" && x.Type != "output" { // 手选的歌太长，也没有别处可以再展开；别的输出之后会换歌
 		out.raw = raw
 	}
 	source, id, only := x.scope()
 	switch x.Type {
 	case "songs":
 		out.songs = s.pickSongs(x.Songs)
-		out.Songs = nil
+		out.Songs, out.dealt = nil, x.Dealt
+		return out, true
+	case "output":
+		if !s.requireHomeControl(w, r) {
+			return out, false
+		}
+		items, index, ok := s.relay(w, r, x.relayed)
+		if !ok {
+			return out, false
+		}
+		out.dealt, out.at, out.songs = true, &index, make([]playlist.Song, len(items))
+		for i, it := range items {
+			if out.songs[i].ID = it.ID; it.ID == 0 {
+				out.songs[i].Online = &playlist.Online{Key: it.Online, Title: it.Title, Artist: it.Artist}
+			}
+		}
+		out.songs = s.pickSongs(out.songs)
 		return out, true
 	case "library", "folder":
 		list, n, rows, ok := s.libraryRows(w, r, source, id, only, x.Sort, true)

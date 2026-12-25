@@ -62,7 +62,7 @@ components:
       type: object
       required: [type]
       properties:
-        type: { type: string, enum: [songs, library, album, artist, folder, favorites, playlist, chart, search, shelf, random] }
+        type: { type: string, enum: [songs, library, album, artist, folder, favorites, playlist, chart, search, shelf, random, output] }
         id: { type: string, description: 专辑、文件夹、歌单、榜单的编号，或歌手名 }
         sort: { type: string, description: library 用 added、name；album 用 title；folder 用 source、title、added }
         recursive: { type: boolean, description: folder 是否含子文件夹，省略时本层没有歌才含 }
@@ -74,6 +74,12 @@ components:
         songs:
           type: array
           items: { $ref: '#/components/schemas/PlaySong' }
+        dealt: { type: boolean, description: songs 已是打乱好的顺序，随机模式下这一轮照着放 }
+        output: { type: string, description: 'output 必填，要接过来的输出：音箱编号，或 tv:设备编号' }
+        run_id: { type: integer, format: int64, description: output 是音箱时，它那次播放的编号 }
+        revision: { type: string, description: output 是投放设备时，它的列表版本 }
+        entry: { type: string, description: output 是投放设备时，它正在放的条目 }
+        swap: { type: object, additionalProperties: true, description: output 接过来时换掉正在放的那首 }
     PlayEntry:
       allOf:
         - $ref: '#/components/schemas/PlaySong'
@@ -86,6 +92,7 @@ components:
             kind: { type: string, enum: [listed, queued, auto] }
             playable: { type: boolean }
             why: { type: string, description: 放不了的原因 }
+            album_id: { type: string, description: 曲库里的专辑编号，没有就省略 }
     PlaySession:
       type: object
       required: [id, rev, total, mode, at, index, round, position_ms, seq, saved, used_at]
@@ -2331,6 +2338,7 @@ paths:
         action 为 load 时，可用 items 直接给出列表，也可用 source 让服务端展开。source 为 library 时放整个曲库，
         order 为 added 或 name。投放设备的列表留在服务端，不限首数；配对的电视最多 20000 首。
         from 用来接过另一台输出正在放的列表，含 output，以及音箱的 run_id 或投放设备的 revision 和 entry。
+        接本设备自己的播放会话时改给 session（会话编号），接到配对的电视时超过 20000 首的部分从当前这首起截取。
       security:
         - DeviceBearer: []
       parameters:

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api, ApiError, type ChartPlatform, type ChartView, type Collection, type Device, type ListEntry, type ListInfo, type ListSummary, type ListAbout as ListAboutText, type Track } from '../api';
-import { EntryMenu } from '../components/EntryMenu';
+import { EntryMenu, entryHere } from '../components/EntryMenu';
 import { Cover } from '../components/Cover';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
@@ -42,7 +42,7 @@ const search = (e: ListEntry, navigate: Nav) => { lookFor(`${e.title} ${e.artist
 
 /** The big button of the song in focus: the chart from it, or a search for one no platform has. */
 function Act({ e, from, devices, navigate }: { e: ListEntry; from: Collection; devices: Device[]; navigate: Nav }) {
-  if (e.state !== 'missing') return <Play what={{ collection: from, ref: e.ref }} title={e.title} devices={devices} />;
+  if (e.state !== 'missing') return <Play what={{ collection: from, ref: e.ref, song: entryHere(e) }} title={e.title} devices={devices} />;
   return (
     <button type="button" className="play-btn bd-find" aria-label={`去搜${e.title}`} title="去搜一下" onClick={() => search(e, navigate)}>
       <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
@@ -75,7 +75,7 @@ function Row({ e, rank, from, devices, navigate, onLook, onPlay, busy, failed }:
         {state === 'library' ? '曲库' : state === 'failed' ? '放不了' : state === 'missing' ? '没找到' : src ? <span className="entry-src"><SourceIcon name={src.source} origin={src.origin} keyHint={src.key} /><span>{sourceDisplayName(src.source, src.origin, src.key)}</span></span> : e.by_name ? '按歌名找' : ''}
       </span>
       <span className="num bd-len">{length(e.track?.duration_ms ?? e.duration_ms)}</span>
-      <EntryMenu e={e} from={e.state === 'missing' ? null : { collection: from, ref: e.ref }} devices={devices} navigate={navigate} />
+      <EntryMenu e={e} from={e.state === 'missing' ? null : { collection: from, ref: e.ref, song: entryHere(e) }} devices={devices} navigate={navigate} />
     </li>
   );
 }
@@ -149,7 +149,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
   const playFrom = async (e: ListEntry) => {
     if (player.busy) return;
     setPressed(e.ref);
-    const ok = await player.go({ collection: from, ref: e.ref });
+    const ok = await player.go({ collection: from, ref: e.ref, song: entryHere(e) });
     setPressed('');
     if (!ok) setFailed((x) => new Set(x).add(e.ref));
   };

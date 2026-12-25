@@ -3,7 +3,7 @@ import { api, type Device, type ListEntry, type OnlineSong, type Single } from '
 import { length, singer, singers } from '../copy';
 import { connected } from '../ear';
 import { useTarget } from '../outputs';
-import { onlineHere, trackHere } from '../here';
+import { onlineHere, trackHere, type New } from '../here';
 import type { Place } from '../nav';
 import { playOn, type Playback } from '../playback';
 import { sourceDisplayName, sourceTooltip } from '../route';
@@ -26,13 +26,18 @@ export function entryOnline(e: ListEntry): OnlineSong | null {
   return e.state === 'online' && e.key ? { key: e.key, source: (e.source ?? 'kuwo') as OnlineSong['source'], origin: e.origin, title: e.title, artist: e.artist, album: e.album, duration_ms: e.duration_ms ?? 0, restricted: false, cover: e.cover } : null;
 }
 
+/** The entry as this device plays it. */
+export function entryHere(e: ListEntry): New | undefined {
+  const o = entryOnline(e);
+  return e.track ? trackHere(e.track) : o ? onlineHere(o) : undefined;
+}
+
 /** The entry on its own, to put after the song that is on or at the end. */
 function alone(e: ListEntry): Playback | null {
-  if (e.track) return { single: { source: 'track', track_id: e.track.id }, song: trackHere(e.track) };
-  const o = entryOnline(e);
-  if (!o) return null;
-  const single: Single = { source: 'online', id: o.key, title: e.title, artist: e.artist };
-  return { single, song: onlineHere(o) };
+  const song = entryHere(e);
+  if (!song) return null;
+  const single: Single = e.track ? { source: 'track', track_id: e.track.id } : { source: 'online', id: song.key, title: e.title, artist: e.artist };
+  return { single, song };
 }
 
 /** What else can be done with a song of a list: play the list from it, put it next or last, keep it. */

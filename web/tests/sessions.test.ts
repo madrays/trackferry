@@ -2,44 +2,48 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { PlayMode } from '../src/api.ts';
-import { arrange, putNext, step, takeOff, type List, type Slot } from '../src/playlist.ts';
+import { next, previous, put, takeOff, type Entry, type Hand } from '../src/playlist.ts';
 
-// 和 internal/playlist 共用的用例。和用例不同的，要恰好是 known.web 写的那些。
+// 和 internal/playlist 共用的用例。规则归服务端，网页只是在答复前先把手里的改对，结果要和它一样。
+// 换模式、清空、挪动由服务端重排，这里不跑；4 秒规则在 here.ts。
 type Want = { do?: string; at?: string; first?: boolean; not_at?: string; order?: string; songs?: string; heard?: string };
 type Step = { op: string; ended?: boolean; songs?: string; song?: string; mode?: PlayMode; count?: number; want: Want };
-type Case = { name: string; core?: boolean; start: { songs: string; at?: string; mode: PlayMode }; want?: Want; steps: Step[]; known?: { web?: string } };
+type Case = { name: string; core?: boolean; start: { songs: string; at?: string; mode: PlayMode }; want?: Want; steps: Step[] };
 const { cases } = JSON.parse(readFileSync(new URL('../../native-core/testdata/sessions.json', import.meta.url), 'utf8')) as { cases: Case[] };
 
 const sorted = (words: string[]) => [...words].sort().join(' ');
 
+const mine = (c: Case) => new Set(c.start.songs.split(' ')).size === c.start.songs.split(' ').length
+  && c.steps.every((x) => ['next', 'previous', 'remove', 'play_next', 'append', 'hear'].includes(x.op) && !((x as { position_ms?: number }).position_ms! > 4000));
+
 function play(c: Case): string {
-  let mode = c.start.mode;
-  let l: List<Slot> = { songs: c.start.songs.split(' ').map((key, n) => ({ key, n })), i: 0 };
-  l.i = Math.max(0, l.songs.findIndex((x) => x.key === c.start.at));
-  if (mode === 'shuffle') l = arrange(l, mode);
+  const words = c.start.songs.split(' '), on = c.start.at ?? words[0];
+  // 随机时服务端给的顺序里，点的那首排第一
+  const dealt = c.start.mode === 'shuffle' ? [on, ...words.filter((x) => x !== on).reverse()] : words;
+  const song = (key: string) => ({ key, online: key, round: 0 });
+  let l: Hand<Entry> = { songs: dealt.map((key, index) => ({ ...song(key), index })), i: dealt.indexOf(on), count: dealt.length, mode: c.start.mode };
   const at = () => l.songs[l.i].key, order = () => l.songs.map((x) => x.key);
 
-  // here.ts 的 go()：playlist.ts 只算去哪，随机放到底的重新打乱在那边做。
-  const go = (dir: 1 | -1, by: boolean) => {
-    const was = at();
-    let to = step(l.songs.length, l.i, dir, mode, by);
-    if (to === null) return dir === 1 ? 'stop' : 'restart'; // 没有上一首时回到本首开头
-    if (dir === 1 && to === 0 && mode === 'shuffle' && l.songs.length > 2) { l = arrange(l, mode); to = 1; }
-    l = { ...l, i: to };
-    return at() === was ? 'restart' : 'play';
-  };
   const act = (s: Step): string => {
-    const was = at(), before = order().join(' ');
+    const was = l.songs[l.i];
     switch (s.op) {
-      case 'next': return go(1, !s.ended);
-      case 'previous': return go(-1, true);
-      case 'mode': mode = s.mode!; if (mode !== 'one') l = arrange(l, mode); return 'keep';
-      case 'remove': l = takeOff(l, s.song!); return at() === was ? 'keep' : 'play';
-      case 'play_next': l = putNext(l, { key: s.songs! }); return order().join(' ') === before ? 'refused' : 'keep';
-      case 'append': { // here.ts 的 playHere('last')，这里没有自动接的歌
-        const n = Math.max(...l.songs.map((x) => x.n)) + 1;
-        const songs = [...l.songs.filter((x) => x.key !== s.songs), { key: s.songs!, n }];
-        l = { songs, i: songs.findIndex((x) => x.key === was) };
+      case 'next': case 'previous': {
+        const t = s.op === 'next' ? next(l, !s.ended) : previous(l);
+        if (typeof t !== 'object') return t === 'end' ? 'stop' : t === 'again' ? 'restart' : t;
+        l = { ...l, i: t.to };
+        return 'play';
+      }
+      case 'remove': { // 同 playSession.ts 的 removeOn()
+        const x = l.songs.find((y) => y.key === s.song)!;
+        if (x !== was) { l = takeOff(l, x); return 'keep'; }
+        const t = next(l, true);
+        l = takeOff({ ...l, i: typeof t === 'object' ? t.to : l.i - 1 }, x);
+        return typeof t === 'object' ? 'play' : 'stop';
+      }
+      case 'play_next': case 'append': {
+        const then = put(l, song(s.songs!), s.op === 'append');
+        if (then === l) return 'refused';
+        l = then;
         return 'keep';
       }
       default: return 'unsupported';
@@ -70,8 +74,4 @@ function play(c: Case): string {
   return found;
 }
 
-for (const c of cases.filter((x) => !x.core)) test(`播放列表用例：${c.name}`, () => {
-  const found = play(c), known = c.known?.web;
-  if (!known) assert.equal(found, '');
-  else assert.notEqual(found, '', `和用例已经一致，known 里的 web 该删了：${known}`);
-});
+for (const c of cases.filter((x) => !x.core && mine(x))) test(`播放列表用例：${c.name}`, () => assert.equal(play(c), ''));
