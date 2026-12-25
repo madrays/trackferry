@@ -15,7 +15,8 @@
                     "navigationBarBackgroundColor": "auto",
                     "statusBarStyle": "default",
                     "backgroundColor": "auto",
-                    "pageOrientation": "auto"
+                    "pageOrientation": "auto",
+                    "desktopMode": false
                 }
             }
         }
