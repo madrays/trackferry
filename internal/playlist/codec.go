@@ -56,10 +56,15 @@ func (l *List) Encode() []byte {
 		num(uint64(i - from))
 	}
 	ids(l.base.slice(0, l.base.n))
-	if l.order == l.base {
+	switch { // 播放顺序：0 和原顺序是同一份，1 打乱过，2 是来源给好的这一轮
+	case l.order == l.base:
 		num(0)
-	} else {
+	case l.dealt:
+		num(2)
+	default:
 		num(1)
+	}
+	if l.order != l.base {
 		ids(l.order.slice(0, l.order.n))
 	}
 	return le.AppendUint32(b, crc32.ChecksumIEEE(b))
@@ -138,8 +143,9 @@ func Decode(b []byte) (*List, error) {
 		l.kinds = append(l.kinds, slices.Repeat([]Kind{k}, int(n))...)
 	}
 	base := r.ids()
-	order, apart := base, r.num(1) == 1
-	if apart {
+	order, how := base, r.num(2)
+	apart := how > 0
+	if l.dealt = how == 2; apart {
 		order = r.ids()
 	}
 	if r.bad || len(r.b) != 0 || !l.valid(base) || !l.valid(order) {

@@ -62,12 +62,17 @@ func (s *Service) Done(ctx context.Context, owner Owner, id string, keys []strin
 func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64, ops []Op, before, after int) (out Result, err error) {
 	err = s.with(ctx, owner, id, func(e *session) {
 		was := e.state()
+		asked := map[uint64]bool{} // 这一批里已经算过的键
 		for _, op := range ops {
 			if op.Do == At {
 				e.moveTo(s, op, &out)
 				continue
 			}
 			mark, rev := keyMark(op.Key), e.list.Rev()
+			if asked[mark] { // 同一批里重复的，前面已经说过该怎么出声
+				continue
+			}
+			asked[mark] = true
 			if step, did := e.did(mark); did {
 				out.then(step)
 				continue
@@ -116,10 +121,11 @@ func (r *Result) then(step playlist.Step) {
 }
 
 func (e *session) moveTo(s *Service, op Op, out *Result) {
-	if now, ok := e.list.Current(); ok && op.Slot == now.Slot && op.Round == now.Round {
-		out.Step = playlist.Keep // 设备自己已经换过来了
-	}
 	if op.Seq <= e.seq {
+		// 整批重发时，最后报的那次还算数：设备自己已经换过来了。更早的是过时的位置，什么都说明不了。
+		if now, ok := e.list.Current(); ok && op.Seq == e.seq && op.Slot == now.Slot && op.Round == now.Round {
+			out.Step = playlist.Keep
+		}
 		return
 	}
 	e.seq, e.posNew = op.Seq, true // 收到过的序号都要存下，重启后才认得出晚到的

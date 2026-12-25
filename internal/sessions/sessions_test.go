@@ -735,6 +735,31 @@ func TestRemovingCurrentSaysWhatToPlay(t *testing.T) {
 	step(playlist.Stop, -1, remove(4), Op{Do: At, Slot: 0, Seq: 3}) // 空了以后，0 号不算当前这首
 }
 
+// 该怎么出声只看这一批新说的：过时的位置和同一批里重复的键都不能改掉它。
+func TestStepIgnoresStaleAndRepeated(t *testing.T) {
+	h := newHome(t)
+	me := h.login(1, "a")
+	id := h.create(me, "k", 2, playlist.Order)
+	h.do(me, id, 0, Op{Do: At, Slot: 0, Seq: 1})
+	h.do(me, id, 0, Op{Do: At, Slot: 1, Seq: 2})
+	stop := []Op{{Do: Remove, Key: "last", Slot: 1}, {Do: At, Slot: 0, Seq: 1}}
+	for range 2 { // 第二次是重发
+		if r := h.do(me, id, 0, stop...); r.Step != playlist.Stop || r.State.Current.Slot != 0 {
+			t.Fatal("过时的位置抹掉了停下", r.Step, r.State.Current)
+		}
+		h.restart()
+	}
+
+	id = h.create(me, "k2", 3, playlist.Order)
+	twice := []Op{{Do: Remove, Key: "k1", Slot: 0}, {Do: At, Slot: 1, Seq: 1}, {Do: Remove, Key: "k1", Slot: 0}}
+	for range 2 {
+		if r := h.do(me, id, 0, twice...); r.Step != playlist.Keep || r.State.Current.Slot != 1 {
+			t.Fatal("设备已经换过去了，不该再放一次", r.Step, r.State.Current)
+		}
+		h.restart()
+	}
+}
+
 // 不在的条目也算收过序号，重启后更早的位置不能再顶上来。
 func TestRejectedPositionKeepsItsSeq(t *testing.T) {
 	h := newHome(t)

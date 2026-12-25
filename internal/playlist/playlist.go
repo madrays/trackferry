@@ -92,6 +92,7 @@ type List struct {
 	seed  uint64 // 下一次打乱用
 	rev   uint64
 	ahead *seq // 算好的下一轮，列表一变就作废
+	dealt bool // 这一轮是 Dealt 给的，还没重新打乱过
 }
 
 // New 建一份列表，从 songs 的第 start 首开始；start 为 -1 时由模式决定。
@@ -252,7 +253,7 @@ func (l *List) SetMode(mode Mode) error {
 	case Shuffle:
 		l.arrange(true)
 	case Order, Loop:
-		l.order = l.base
+		l.order, l.dealt = l.base, false
 	}
 	l.changed()
 	return nil
@@ -268,7 +269,7 @@ func (l *List) arrange(keep bool) {
 	}
 	shuffle(slots[first:], l.seed)
 	l.seed = random(l.seed).next()
-	l.order = newSeq(slots)
+	l.order, l.dealt = newSeq(slots), false
 	if !keep {
 		l.at = slots[0]
 	}
@@ -297,7 +298,7 @@ func (l *List) next() *seq {
 func (l *List) turn() {
 	l.order = l.next()
 	if l.mode == Shuffle {
-		l.seed = random(l.seed).next()
+		l.seed, l.dealt = random(l.seed).next(), false
 	}
 	l.ahead = nil
 	l.round++
@@ -415,7 +416,11 @@ func (l *List) find(codes []int32) map[int32]int32 {
 // Dealt 用在歌已经打乱好的时候：改成随机，但这一轮就按现在的顺序放，下一轮起才重新打乱。
 func (l *List) Dealt() {
 	l.mode = Shuffle
-	l.order = newSeq(l.base.slice(0, l.base.n))
+	l.asDealt()
+}
+
+func (l *List) asDealt() {
+	l.order, l.dealt = newSeq(l.base.slice(0, l.base.n)), true
 	l.ahead = nil
 }
 
@@ -496,10 +501,9 @@ func (l *List) Renew(listed, auto []Song) error {
 		at = len(old[Listed])
 	}
 	shuffled := l.order != l.base
-	dealt := shuffled && slices.Equal(l.order.slice(0, l.order.n), l.base.slice(0, l.base.n))
 	l.base = newSeq(slices.Concat(old[Listed][:at], []int32{l.at}, old[Listed][at:], old[Auto]))
-	if dealt {
-		l.Dealt()
+	if l.dealt { // 单曲循环时也留着这一轮，模式不变
+		l.asDealt()
 	} else if shuffled {
 		l.arrange(true)
 	} else {

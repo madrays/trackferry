@@ -101,7 +101,7 @@ components:
         seq: { type: integer, format: int64, description: 收到过的最大位置序号 }
         saved: { type: boolean, description: 最近一次写进数据库是否成功 }
         used_at: { type: string, format: date-time }
-        step: { type: string, enum: [keep, play, stop], description: 只在操作的返回里，只说这一次请求。play 换到 at 这首从头放，stop 停下，其余都是 keep；同一个 key 重发时和第一次一样 }
+        step: { type: string, enum: [keep, play, stop], description: 只在操作的返回里，只说这一次请求。play 换到 at 这首从头放，原来暂停着就仍然暂停，已经在放 at 这首时不用重来；stop 停下；其余都是 keep。同一个 key 重发时和第一次一样 }
         window:
           type: array
           items: { $ref: '#/components/schemas/PlayEntry' }
@@ -1972,11 +1972,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PlaySession' }
         '400':
-          description: unsupported_source、bad_list、bad_mode、bad_order、bad_scope、bad_query、bad_seed、bad_pool 或 bad_request
+          description: unsupported_source、bad_list、bad_mode、bad_order、bad_scope、bad_query、bad_seed、bad_pool、bad_request 或 bad_json
         '404':
-          description: 里面没有能放的歌（empty），或找不到这个来源（no_list、no_folder）
+          description: 里面没有能放的歌（empty），或找不到这个来源（no_list、no_folder、no_charts）
         '409':
-          description: 要开始的那首已不在曲库或列表里
+          description: 要开始的那首已不在曲库或列表里（track_moved），或几处有同一个编号的歌单（ambiguous_list）
         '410':
           description: 这个 key 建过的那份已经不在了（stale_create）。是晚到的重发，丢掉这个请求，不重试也不换 key 重建
         '502':
@@ -2041,8 +2041,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PlaySession' }
+        '400':
+          description: 参数不是数字，或 from 和 around 一起给了（bad_window）
         '404':
-          description: 没有这份会话，或者不是这台设备的
+          description: 没有这份会话，或者不是这台设备的（no_session）
   /api/client/v1/play-sessions/{id}/find:
     get:
       summary: 在整份列表里按歌名、歌手和专辑找
@@ -2066,8 +2068,10 @@ paths:
                   songs:
                     type: array
                     items: { $ref: '#/components/schemas/PlayEntry' }
+        '400':
+          description: 没给要找的词，或太长（bad_query）
         '404':
-          description: 没有这份会话，或者不是这台设备的
+          description: 没有这份会话，或者不是这台设备的（no_session）
   /api/client/v1/play-sessions/{id}/order:
     get:
       summary: 整份顺序，供断网后接着放；格式见 docs/api.md 的播放会话
@@ -2084,7 +2088,7 @@ paths:
             application/octet-stream:
               schema: { type: string, format: binary }
         '404':
-          description: 没有这份会话，或者不是这台设备的
+          description: 没有这份会话，或者不是这台设备的（no_session）
   /api/client/v1/play-sessions/{id}/ops:
     post:
       summary: 按顺序做一批操作
@@ -2117,9 +2121,17 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PlaySession' }
         '400':
-          description: bad_ops、too_many_songs、bad_mode、bad_list 或 unsupported_source
+          description: bad_ops、bad_mode、too_many_songs 或 bad_json；插入的来源不对时是 bad_list、unsupported_source、bad_order、bad_scope、bad_query、bad_seed 或 bad_pool
         '404':
-          description: 没有这份会话，或者不是这台设备的
+          description: >-
+            按 error 区分。no_session 是没有这份会话，或者不是这台设备的，这时才用新的 key 重建；
+            no_list、no_folder、no_charts、empty 是要插入的来源找不到或没有歌，会话还在，这一批没做
+        '409':
+          description: 要插入的歌单在几处有同一个编号（ambiguous_list）
+        '413':
+          description: 请求体过大（too_large）
+        '502':
+          description: 要插入的歌单、收藏或榜单没读到（lists）
 
   /api/client/v1/folders/tree:
     get:

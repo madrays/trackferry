@@ -484,6 +484,47 @@ func TestRenewKeepsDealtOrder(t *testing.T) {
 	}
 }
 
+// 来源给好的这一轮切到单曲循环后重新展开：还是单曲循环，这一轮也还在；存取之后一样。
+func TestRenewKeepsModeAndRound(t *testing.T) {
+	names := strings.Split("a b c d e f g h i j k l", " ")
+	l, err := New(songs(strings.Join(names, " ")), 2, Order, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Dealt()
+	if err := l.SetMode(One); err != nil {
+		t.Fatal(err)
+	}
+	l = reload(t, l)
+	want := strings.Split("a b c m e f g h i j k l n", " ")
+	if err := l.Renew(songs(strings.Join(want, " ")), nil); err != nil {
+		t.Fatal(err)
+	}
+	if l = reload(t, l); l.Mode() != One || !slices.Equal(order(l), want) {
+		t.Fatal(l.Mode(), order(l))
+	}
+}
+
+// 只有一两首的随机列表，顺序和原来碰巧一样，也算打乱过：加歌后要重新打乱。
+func TestRenewShufflesSmallLists(t *testing.T) {
+	want := strings.Split("a b c d e f g h i j k l", " ")
+	for _, few := range []string{"a", "a b", "a b c"} {
+		for seed := range uint64(20) {
+			l, err := New(songs(few), 0, Shuffle, seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l = reload(t, l)
+			if err := l.Renew(songs(strings.Join(want, " ")), nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := order(l); slices.Equal(got, want) || got[0] != "a" {
+				t.Fatal(few, seed, got)
+			}
+		}
+	}
+}
+
 func TestEveryRoundPlaysEachSongOnce(t *testing.T) {
 	const n = 3000 // 超过两块，也测到分块
 	in := make([]Song, n)
