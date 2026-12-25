@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1294,6 +1295,7 @@ internal fun CommentsSheetContent(
         if (t.busy) return
         t.busy = true
         t.failed = false
+        val from = t.next
         scope.launch {
             try {
                 val baseUrl = app?.activeBaseUrl().orEmpty()
@@ -1312,7 +1314,8 @@ internal fun CommentsSheetContent(
                 } else {
                     t.items = (t.items.orEmpty() + page.items).distinctBy { it.id }
                     if (page.total > 0L) t.total = page.total
-                    t.more = page.more
+                    // 只有下一页的位置前进了才继续加载，免得停在原地反复拉同一页
+                    t.more = page.more && page.nextOffset > from
                     t.next = page.nextOffset
                 }
             } finally {
@@ -1345,18 +1348,31 @@ internal fun CommentsSheetContent(
     }
 
     // LazyColumn 换数据时会按 key 跟着原来最上面那条走，那条排到后面，画面就到了页尾。
-    // 还停在顶部就留在顶部；已经往下读了就不管，让它跟着正在读的那条。
+    // 还停在顶部就留在顶部；只滑了一点点时，第一条换了也留在顶部；已经往下读了就不管，让它跟着正在读的那条。
+    val firstShown = remember(listState) { arrayOfNulls<String>(1) }
     DisposableEffect(listState, displayed) {
-        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+        val firstId = displayed.firstOrNull()?.id
+        if (listState.firstVisibleItemIndex == 0 &&
+            (listState.firstVisibleItemScrollOffset == 0 || firstShown[0] != firstId)) {
             listState.requestScrollToItem(0)
         }
+        firstShown[0] = firstId
         onDispose {}
     }
 
-    // 从气泡点进来：那一条展开并停在中间（对齐 `Comments.tsx` 的 `start`）
-    LaunchedEffect(resetKey, startId) {
+    // 从气泡点进来：那一条展开并停在中间（对齐 `Comments.tsx` 的 `start`）。
+    // 评论可能比抽屉晚到，到了再定位一次；用户自己滑过就不再拉回来。
+    var startJumped by remember(resetKey, startId) { mutableStateOf(false) }
+    var userScrolled by remember(listState) { mutableStateOf(false) }
+    val dragging by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragging) {
+        if (dragging) userScrolled = true
+    }
+    LaunchedEffect(resetKey, startId, displayed) {
+        if (startJumped || startId == null || userScrolled) return@LaunchedEffect
         val index = displayed.indexOfFirst { it.id == startId }
         if (index <= 0) return@LaunchedEffect
+        startJumped = true
         listState.scrollToItem(index)
         val info = listState.layoutInfo
         val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return@LaunchedEffect

@@ -2,6 +2,7 @@ package com.trackferry.tv
 
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextLayoutResult
@@ -15,6 +16,19 @@ internal data class SweepRow(val left: Float, val right: Float, val rtl: Boolean
         val along = total * progress - from
         return if (rtl) right - along else left + along
     }
+
+    /** 这一行是否已经轮到（前沿进入或越过这一行的起点）。 */
+    internal fun hasStarted(progress: Float): Boolean {
+        val at = frontAt(progress)
+        return if (rtl) at <= right else at >= left
+    }
+}
+
+/** 开头和结尾把过渡带移出文字两端；[total] 取最短一段，所有折行都能移出去。 */
+internal fun edgeProgress(progress: Float, total: Float, behind: Float, ahead: Float): Float = when {
+    progress in 0f..0.001f -> -ahead / total
+    progress in 0.999f..1f -> 1f + behind / total
+    else -> progress
 }
 
 /** 折行后的各行，从左到右或从右到左看这一行自己的文字。 */
@@ -60,7 +74,8 @@ internal fun DrawScope.drawSweep(
     rows.forEachIndexed { i, row ->
         val way = if (row.rtl) -1f else 1f
         val at = row.frontAt(progress)
-        val brush = Brush.horizontalGradient(
+        val brush = if (!row.hasStarted(progress)) SolidColor(unsung)
+        else Brush.horizontalGradient(
             0f to sung, behind / (behind + ahead) to front, 1f to unsung,
             startX = at - way * behind, endX = at + way * ahead,
         )

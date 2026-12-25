@@ -131,16 +131,15 @@ pub fn parse_lrc(
             previous = word.start_ms;
         }
         for word_index in 0..line.words.len() {
-            let start = line.words[word_index].start_ms;
             let word_end = match (
                 line.words[word_index].end_ms,
                 line.words.get(word_index + 1),
             ) {
                 (OPEN_END, Some(word)) => word.start_ms,
-                (OPEN_END, None) => end.max(start.saturating_add(250)),
+                (OPEN_END, None) => end,
                 (marked, _) => marked,
             };
-            line.words[word_index].end_ms = word_end.max(start.saturating_add(80));
+            line.words[word_index].end_ms = word_end;
         }
     }
 
@@ -356,61 +355,86 @@ fn parse_word_timings(body: &str, line_start: u64) -> (String, Vec<WordTiming>) 
         return (body.to_string(), Vec::new());
     }
 
-    let mut words: Vec<WordTiming> = Vec::new();
-    let mut plain = String::new();
-    let mut rest = body;
+    let mut pieces: Vec<(u64, String)> = Vec::new();
+    let mut text = String::new();
+    let mut pending: Option<u64> = None;
     let mut timed = false;
-    // 没有自己时间的文字（标记前的字、不是时间的尖括号）跟着前一个字走
-    let untimed = |words: &mut Vec<WordTiming>, text: &str| match words.last_mut() {
-        Some(word) => word.text.push_str(text),
-        None => words.push(WordTiming {
-            start_ms: line_start,
-            end_ms: OPEN_END,
-            text: text.to_string(),
-        }),
-    };
+    let mut rest = body;
 
     while let Some(open) = rest.find('<') {
         if open > 0 {
-            let prefix = &rest[..open];
-            plain.push_str(prefix);
-            untimed(&mut words, prefix);
+            text.push_str(&rest[..open]);
         }
         let after_open = &rest[open + 1..];
         let Some(close) = after_open.find('>') else {
-            plain.push_str(&rest[open..]);
-            untimed(&mut words, &rest[open..]);
+            text.push_str(&rest[open..]);
+            rest = "";
             break;
         };
         let tag = &after_open[..close];
         let after_tag = &after_open[close + 1..];
-        let next_open = after_tag.find('<').unwrap_or(after_tag.len());
-        let segment = &after_tag[..next_open];
 
         if let Some(ms) = parse_timestamp_str(tag) {
             timed = true;
-            if segment.trim().is_empty() {
-                if let Some(prev) = words.last_mut().filter(|word| word.end_ms == OPEN_END) {
-                    prev.end_ms = ms.max(prev.start_ms);
-                }
+            if let Some(at) = pending.take() {
+                pieces.push((at, std::mem::take(&mut text)));
+            } else if !text.is_empty() {
+                pieces.push((line_start, std::mem::take(&mut text)));
             }
-            if !segment.is_empty() {
-                plain.push_str(segment);
+            pending = Some(ms);
+        } else {
+            text.push_str(&format!("<{tag}>"));
+        }
+        rest = after_tag;
+    }
+    text.push_str(rest);
+    if let Some(at) = pending {
+        pieces.push((at, text));
+    } else if !text.is_empty() {
+        pieces.push((line_start, text));
+    }
+
+    if !timed {
+        return (body.to_string(), Vec::new());
+    }
+
+    // 与网页一致：最前面的非空片段去掉行首空白，最后面的非空片段去掉行尾空白
+    for piece in &mut pieces {
+        piece.1 = piece.1.trim_start().to_string();
+        if !piece.1.is_empty() {
+            break;
+        }
+    }
+    for piece in pieces.iter_mut().rev() {
+        piece.1 = piece.1.trim_end().to_string();
+        if !piece.1.is_empty() {
+            break;
+        }
+    }
+
+    let mut words: Vec<WordTiming> = Vec::new();
+    let mut plain = String::new();
+    for (at, text) in pieces {
+        plain.push_str(&text);
+        if text.trim().is_empty() {
+            if let Some(prev) = words.last_mut().filter(|word| word.end_ms == OPEN_END) {
+                prev.end_ms = at.max(prev.start_ms);
+            }
+            // 中间的空白保留宽度，像网页一样等到下一个字开始时才把它算进去
+            if !text.is_empty() {
                 words.push(WordTiming {
-                    start_ms: ms,
+                    start_ms: at,
                     end_ms: OPEN_END,
-                    text: segment.to_string(),
+                    text,
                 });
             }
-        } else {
-            let literal = format!("<{tag}>{segment}");
-            plain.push_str(&literal);
-            untimed(&mut words, &literal);
+            continue;
         }
-        rest = &after_tag[next_open..];
-    }
-    if !timed {
-        words.clear();
+        words.push(WordTiming {
+            start_ms: at,
+            end_ms: OPEN_END,
+            text,
+        });
     }
 
     (plain, words)
@@ -533,5 +557,47 @@ mod tests {
         let reparsed = parse_lrc("trk-3", &dumped, None);
         assert_eq!(reparsed.lines[0].text, "原文");
         assert_eq!(reparsed.lines[0].translation.as_deref(), Some("音译\n译文"));
+    }
+
+    #[test]
+    fn word_spaces_and_short_words_follow_the_web() {
+        let spans = |raw: &str| -> Vec<(u64, u64, String)> {
+            parse_lrc("trk", raw, None).lines[0]
+                .words
+                .iter()
+                .map(|word| (word.start_ms, word.end_ms, word.text.clone()))
+                .collect()
+        };
+
+        let trailing = parse_lrc(
+            "trk",
+            "[00:01.000]<00:01.000>风<00:01.500>吹<00:02.000>   <00:02.500>\n[00:03.000]下句",
+            None,
+        );
+        assert_eq!(trailing.lines[0].text, "风吹");
+        assert_eq!(
+            spans("[00:01.000]<00:01.000>风<00:01.500>吹<00:02.000>   <00:02.500>\n[00:03.000]下句"),
+            [(1_000, 1_500, "风".into()), (1_500, 2_000, "吹".into())]
+        );
+
+        let leading = parse_lrc(
+            "trk",
+            "[00:01.000]<00:01.000>   <00:01.500>风<00:02.000>吹\n[00:03.000]下句",
+            None,
+        );
+        assert_eq!(leading.lines[0].text, "风吹");
+        assert_eq!(
+            spans("[00:01.000]<00:01.000>   <00:01.500>风<00:02.000>吹\n[00:03.000]下句"),
+            [(1_500, 2_000, "风".into()), (2_000, 2_440, "吹".into())]
+        );
+
+        assert_eq!(
+            spans("[00:01.000]<00:01.000>快<00:01.350>走\n[00:01.400]下句"),
+            [(1_000, 1_350, "快".into()), (1_350, 1_400, "走".into())]
+        );
+        assert_eq!(
+            spans("[00:01.000]<00:01.000>哒<00:01.040><00:02.000>哒\n[00:02.500]"),
+            [(1_000, 1_040, "哒".into()), (2_000, 2_500, "哒".into())]
+        );
     }
 }

@@ -15,6 +15,7 @@ internal data class LyricLine(
     val text: String,
     val endMs: Long = -1,
     val words: List<LyricWord> = emptyList(),
+    val plain: Boolean = false,
 )
 /** An interlude: the music is heading for line [next], from [fromMs] to [toMs]. */
 internal data class LyricRest(val next: Int, val fromMs: Long, val toMs: Long)
@@ -134,9 +135,9 @@ internal fun parseLyrics(text: String): List<LyricLine> {
     }
 }
 
-/** Words as the browser shows them: timed lines when there are any, else the plain text, unlit (atMs -1). */
+/** Words as the browser shows them: timed lines when there are any, else the plain text, unlit (but marked [LyricLine.plain]). */
 internal fun readLyrics(text: String): List<LyricLine> = parseLyrics(text).ifEmpty {
-    text.removePrefix("\uFEFF").lineSequence().map { it.replace(anyTag, "").trim() }.filter { it.isNotEmpty() }.map { LyricLine(-1, it) }.toList()
+    text.removePrefix("\uFEFF").lineSequence().map { it.replace(anyTag, "").trim() }.filter { it.isNotEmpty() }.map { LyricLine(-1, it, plain = true) }.toList()
 }
 private val anyTag = Regex("""\[[^\]]*]""")
 
@@ -183,7 +184,7 @@ internal fun restAt(lines: List<LyricLine>, index: Int, atMs: Long): LyricRest? 
 }
 
 internal fun lineIndex(lines: List<LyricLine>, positionMs: Long): Int {
-    if (lines.firstOrNull()?.atMs?.let { it < 0 } == true) return -1 // words without times: none is lit
+    if (lines.firstOrNull()?.plain == true) return -1 // words without times: none is lit
     val index = lines.binarySearchBy(positionMs) { it.atMs }
     return if (index >= 0) index else -index - 2
 }

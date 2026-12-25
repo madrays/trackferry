@@ -102,4 +102,11 @@ class LyricsTest {
         assertEquals(-1, lineIndex(lines, 60_000))
         assertEquals(2, readLyrics("[00:01.00]一\n[00:02.00]二").size)
     }
+
+    @Test
+    fun positiveOffsetBeforeZeroStillLightsTheSong() {
+        val lines = parseLyrics("[offset:+500]\n[00:00.200]首句\n[00:04.200]次句\n[00:08.000]三句")
+        assertEquals(-300L, lines.first().atMs)
+        assertEquals(listOf(0, 0, 1, 2), listOf(0L, 1_000L, 5_000L, 9_000L).map { lineIndex(lines, it) })
+    }
 }

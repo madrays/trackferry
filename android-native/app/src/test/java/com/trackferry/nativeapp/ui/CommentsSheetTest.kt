@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.test.core.app.ApplicationProvider
@@ -36,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -58,18 +60,24 @@ open class CommentsSheetTest {
     private lateinit var server: HttpServer
     private val pool = Executors.newCachedThreadPool()
     private val gates = ConcurrentHashMap<String, CountDownLatch>()
+    private val requestCounts = ConcurrentHashMap<String, AtomicInteger>()
     private var shown by mutableStateOf(true)
     private var song by mutableStateOf("纸船")
     private var held by mutableStateOf(emptyList<CommentItem>())
+    private var serverHotOrder: List<Int>? = null
+    private var stuckNext = false
 
     /** 服务器的次序不等于点赞或时间的次序：赞最多的排第 18，第 1 条反而最早写。 */
     private fun page(song: String, tab: String, offset: Int): String {
-        val items = (offset + 1..offset + PAGE).joinToString(",") { n ->
+        val ids = if (tab == "hot" && offset == 0 && serverHotOrder != null) serverHotOrder!! else (offset + 1..offset + PAGE).toList()
+        val items = ids.joinToString(",") { n ->
             val likes = if (n == 18) 9_000 else 1_000 - n
             val at = 1_600_000_000_000L + n * 86_400_000L
             """{"id":"$song-$tab-$n","user":"听众$n","text":"${text(song, tab, n)}","likes":$likes,"at":$at}"""
         }
-        return """{"on":true,"matched":"id","total":${if (tab == "hot") 321 else 654},"more":${offset == 0},"next":${offset + PAGE},"items":[$items]}"""
+        val more = if (stuckNext) true else offset == 0
+        val next = if (stuckNext) offset else offset + PAGE
+        return """{"on":true,"matched":"id","total":${if (tab == "hot") 321 else 654},"more":$more,"next":$next,"items":[$items]}"""
     }
 
     private fun text(song: String, tab: String, n: Int) = "$song$tab 第${n}条"
@@ -87,6 +95,7 @@ open class CommentsSheetTest {
                 val q = ex.requestURI.query.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }
                 val tab = q.getValue("tab")
                 val offset = q.getValue("offset").toInt()
+                requestCounts["$tab-$offset"]?.incrementAndGet() ?: requestCounts.putIfAbsent("$tab-$offset", AtomicInteger(1)).let { }
                 gates["$tab-$offset"]?.await(20, TimeUnit.SECONDS)
                 val body = page(q.getValue("title"), tab, offset).toByteArray()
                 ex.sendResponseHeaders(200, body.size.toLong())
@@ -106,8 +115,8 @@ open class CommentsSheetTest {
         pool.shutdownNow()
     }
 
-    private fun open(at: String? = null) {
-        held = firstPage(song)
+    private fun open(at: String? = null, initial: List<CommentItem>? = null) {
+        held = initial ?: firstPage(song)
         rule.setContent {
             TrackFerryTheme(preset = ThemePreset.Night) {
                 CompositionLocalProvider(LocalHazeState provides null, LocalGlassBlurEnabled provides false) {
@@ -237,6 +246,58 @@ open class CommentsSheetTest {
         rule.onAllNodesWithText("热评", useUnmergedTree = true)[1].performClick()
         rule.waitForIdle()
         assertAtTop("hot")
+    }
+
+    @Test
+    fun microScrollStaysNearTopWhenServerPageReordersFirst() {
+        val hot = hold("hot")
+        open()
+        list().performTouchInput {
+            swipe(start = androidx.compose.ui.geometry.Offset(centerX, centerY), end = androidx.compose.ui.geometry.Offset(centerX, centerY - 60f), durationMillis = 150)
+        }
+        rule.waitForIdle()
+        assertTrue("轻滑后仍应看到前两条", drawn("hot", 1) && drawn("hot", 2))
+        serverHotOrder = (2..18).toList() + listOf(1, 19, 20)
+        hot.countDown()
+        waitText("共 321 条")
+        assertTrue("应留在顶部附近，看到新的第 1 条", drawn("hot", 2))
+        assertTrue("不应被甩到页尾", !drawn("hot", 20))
+    }
+
+    @Test
+    fun bubbleTargetWaitsForPageWhenCacheIsEmpty() {
+        val hot = hold("hot")
+        open(at = "纸船-hot-9", initial = emptyList())
+        hot.countDown()
+        waitText("共 321 条")
+        val box = list().getUnclippedBoundsInRoot()
+        val one = seen("hot", 9).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals((box.top + box.bottom).value / 2, (one.top + one.bottom).value / 2, 30f)
+    }
+
+    @Test
+    fun bubbleTargetIsNotLocatedAgainAfterUserScrolls() {
+        val hot = hold("hot")
+        open(at = "纸船-hot-9")
+        val box = list().getUnclippedBoundsInRoot()
+        val one = seen("hot", 9).getUnclippedBoundsInRoot()
+        assertEquals((box.top + box.bottom).value / 2, (one.top + one.bottom).value / 2, 30f)
+        list().performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        hot.countDown()
+        waitText("共 321 条")
+        assertTrue("用户已经自己滚动过，不应再拉回第 9 条", !drawn("hot", 9))
+    }
+
+    @Test
+    fun stuckNextOffsetStopsLoadingMore() {
+        stuckNext = true
+        open()
+        waitText("共 321 条")
+        list().performScrollToNode(hasText("没有更多了"))
+        rule.waitForIdle()
+        assertTrue("下一页位置没前进时不应再显示加载更多", !rule.onAllNodesWithText("加载更多评论", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertEquals(1, requestCounts["hot-0"]?.get() ?: 0)
     }
 
     private companion object {

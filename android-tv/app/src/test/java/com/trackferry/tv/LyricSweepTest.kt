@@ -19,4 +19,23 @@ class LyricSweepTest {
         assertEquals(listOf(300f, 100f, 100f), fronts(.75f))
         assertEquals(listOf(400f, 200f, 50f), fronts(1f))
     }
+
+    @Test
+    fun sweepMovesTheSoftEdgeOutAtBothEndsAndWaitsForTheNextRow() {
+        val rows = chainRows(listOf(SweepRow(0f, 800f, false), SweepRow(0f, 800f, false))) { false }
+        val soft = 800f * 0.08f + 24f
+        val behind = soft * 2.5f
+        val total = rows.minOf { it.total }
+
+        val atStart = edgeProgress(0f, total, behind, soft)
+        assertTrue("没开唱时第一行不应开始", !rows[0].hasStarted(atStart))
+        assertTrue("没开唱时整行都应落在前沿之外", rows[0].frontAt(atStart) + soft <= rows[0].left)
+
+        val mid = edgeProgress(0.46f, total, behind, soft)
+        assertTrue("第一行还在扫", rows[0].hasStarted(mid))
+        assertTrue("第一行没扫完，第二行不应提前亮", !rows[1].hasStarted(mid))
+
+        val atEnd = edgeProgress(1f, total, behind, soft)
+        assertTrue("唱完后行尾不应留着过渡色", rows[1].frontAt(atEnd) - behind >= rows[1].right)
+    }
 }

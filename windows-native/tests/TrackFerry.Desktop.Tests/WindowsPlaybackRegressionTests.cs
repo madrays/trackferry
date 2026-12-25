@@ -15,6 +15,7 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("tf-playback-");
     private readonly HttpListener _listener = new();
     private readonly ConcurrentQueue<string> _calls = new();
+    private readonly ConcurrentQueue<string> _bodies = new();
     private readonly NetworkRouteManager _route = new((_, _, _) => Task.FromResult(new PingProbeResult(true, "mock", null, 1)));
     private CoreMusicRepository _repository = null!;
     private Task _server = null!;
@@ -43,6 +44,11 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
             catch (Exception) when (!_listener.IsListening) { return; }
             var path = context.Request.Url!.AbsolutePath;
             _calls.Enqueue(context.Request.HttpMethod + " " + path);
+            var requestBody = "";
+            if (context.Request.HasEntityBody)
+                using (var reader = new StreamReader(context.Request.InputStream, context.Request.ContentEncoding))
+                    requestBody = await reader.ReadToEndAsync();
+            _bodies.Enqueue(requestBody);
             var (status, body) = _reply(path);
             context.Response.StatusCode = status;
             context.Response.Close(Encoding.UTF8.GetBytes(body), false);
@@ -129,6 +135,23 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
         _reply = _ => (200, """{"offset_ms":0}""");
         Assert.True((await store.AdjustLyricOffsetAsync(500)).Ok);
         Assert.Equal(0, store.CurrentLyrics?.OffsetMs);
+    }
+
+    [Fact]
+    public async Task OffsetSaveStoresOnlyUserAdjustment()
+    {
+        _reply = path => path.EndsWith("/lyrics")
+            ? (200, """{"lyrics":"[offset:+500]\n[00:02.000]第一句\n[00:05.000]第二句","offset_ms":0}""")
+            : (200, """{"offset_ms":500}""");
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "42" };
+        await store.PrepareQueueAsync([song]);
+        Assert.Equal(0, store.CurrentLyrics?.OffsetMs);
+        Assert.Equal(1500, store.CurrentLyrics?.Lines[0].StartTime.TotalMilliseconds);
+        Assert.True((await store.AdjustLyricOffsetAsync(500)).Ok);
+        Assert.Equal(500, store.CurrentLyrics?.OffsetMs);
+        Assert.Contains(_bodies, body => body.Contains("\"offset_ms\":500"));
     }
 
     [Fact]

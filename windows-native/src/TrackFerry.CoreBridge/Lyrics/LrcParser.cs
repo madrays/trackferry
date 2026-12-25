@@ -88,17 +88,29 @@ public static partial class LrcParser
             {
                 anyWordTiming = true;
                 var prefix = body[..wordMatches[0].Index];
-                var sb = new System.Text.StringBuilder(prefix);
+                var pieces = new List<(TimeSpan Start, string Text)>();
                 if (prefix.Length > 0)
-                    wordList.Add((ParseTimestamp(lastMatch.Groups[1].Value, lastMatch.Groups[2].Value, lastMatch.Groups[3].Value), prefix));
+                    pieces.Add((ParseTimestamp(lastMatch.Groups[1].Value, lastMatch.Groups[2].Value, lastMatch.Groups[3].Value), prefix));
                 foreach (Match wm in wordMatches)
                 {
                     var wt = ParseTimestamp(wm.Groups[1].Value, wm.Groups[2].Value, wm.Groups[3].Value);
                     // 空标记也留着：它是前一个字的结束时间
-                    wordList.Add((wt, wm.Groups[4].Value));
-                    sb.Append(wm.Groups[4].Value);
+                    pieces.Add((wt, wm.Groups[4].Value));
                 }
-                plainText = sb.ToString();
+                for (var p = 0; p < pieces.Count; p++)
+                {
+                    var trimmedStart = pieces[p].Text.TrimStart();
+                    pieces[p] = (pieces[p].Start, trimmedStart);
+                    if (trimmedStart.Length > 0) break;
+                }
+                for (var p = pieces.Count - 1; p >= 0; p--)
+                {
+                    var trimmedEnd = pieces[p].Text.TrimEnd();
+                    pieces[p] = (pieces[p].Start, trimmedEnd);
+                    if (trimmedEnd.Length > 0) break;
+                }
+                wordList = pieces;
+                plainText = string.Concat(pieces.Select(piece => piece.Text));
             }
             else
             {
@@ -128,7 +140,7 @@ public static partial class LrcParser
                     null,
                     Array.Empty<LyricWord>()));
             }
-            return new LyricDocument(trackId, plainLines.Count == 0, false, userOffsetMs + embeddedOffsetMs, plainLines);
+            return new LyricDocument(trackId, plainLines.Count == 0, false, userOffsetMs, plainLines);
         }
 
         // 合并同一时间戳的多行（第二行及以后放入译文，用换行分隔并去重）
@@ -172,13 +184,31 @@ public static partial class LrcParser
                 previous = wStart;
                 if (entry.Words[w].Word.Length == 0) continue;
                 var wEnd = w + 1 < entry.Words.Count ? entry.Words[w + 1].Start : endTime;
-                if (wEnd <= wStart) wEnd = wStart + TimeSpan.FromMilliseconds(80);
                 words.Add(new LyricWord(wStart, wEnd, entry.Words[w].Word));
             }
             finalLines.Add(new LyricLine(time, endTime, entry.Text, translation, words));
         }
 
-        return new LyricDocument(trackId, false, anyWordTiming, embeddedOffsetMs + userOffsetMs, finalLines);
+        if (embeddedOffsetMs != 0)
+        {
+            TimeSpan Shift(TimeSpan value)
+            {
+                var shifted = value - TimeSpan.FromMilliseconds(embeddedOffsetMs);
+                return shifted < TimeSpan.Zero ? TimeSpan.Zero : shifted;
+            }
+            finalLines = finalLines.Select(line => line with
+            {
+                StartTime = Shift(line.StartTime),
+                EndTime = Shift(line.EndTime),
+                Words = line.Words.Select(word => word with
+                {
+                    StartTime = Shift(word.StartTime),
+                    EndTime = Shift(word.EndTime),
+                }).ToArray(),
+            }).ToList();
+        }
+
+        return new LyricDocument(trackId, false, anyWordTiming, userOffsetMs, finalLines);
     }
 
     /// <summary>一行唱到什么时候：有标记用标记，否则到下一行，长间奏里不会一直拖着（与核心和网页一致）。</summary>
@@ -203,7 +233,7 @@ public static partial class LrcParser
 
     private static LyricDocument ParseNative(string trackId, string rawLrc, string? translation, int userOffset)
     {
-        var request = new { id = trackId, lrc = rawLrc, translation, user_offset = userOffset };
+        var request = new { id = trackId, lrc = rawLrc, translation, bake_offset = true, user_offset = userOffset };
         var pointer = TfCoreNative.tf_lyrics_parse(JsonSerializer.Serialize(request));
         using var result = JsonDocument.Parse(TfCoreNative.ConsumeJsonString(pointer));
         var data = result.RootElement.GetProperty("data");
