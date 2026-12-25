@@ -537,6 +537,7 @@ function Screen({ s }: { s: Showing }) {
       pushed = false; // 按了返回：先竖回来
       e.stopImmediatePropagation();
       setLay('');
+      setLain(false);
     };
     addEventListener('popstate', f, true);
     return () => { removeEventListener('popstate', f, true); popTurn(); };
@@ -548,23 +549,25 @@ function Screen({ s }: { s: Showing }) {
   }, []);
 
   // 手机真的横过来了，就不用页面自己转了。
-  useEffect(() => { if (!portrait && lay && !full) { setLay(''); popTurn(); } }, [portrait, lay, full]);
+  useEffect(() => { if (!portrait && lay && !full) { setLay(''); setLain(false); popTurn(); } }, [portrait, lay, full]);
   useLayoutEffect(() => {
     if (!turned) return;
     document.documentElement.dataset.turned = '';
     return () => { delete document.documentElement.dataset.turned; };
   }, [turned]);
 
-  // 三秒不动，按钮淡出；手指、鼠标或键盘一动就回来。
+  // 三秒不动，按钮淡出；手指、鼠标或键盘一动就回来。开着抽屉时不计时，关上后再重新计。
+  const [reading, setReading] = useState<{ at?: number } | null>(null);
+  const covered = more || !!reading || !!picking;
+  const coverNow = useRef(covered);
+  coverNow.current = covered;
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
   const wake = useCallback(() => {
     setIdle(false);
     clearTimeout(rest.current);
-    rest.current = setTimeout(() => { if (!held.current) setIdle(true); }, 3000);
+    if (!coverNow.current) rest.current = setTimeout(() => { if (!held.current && !coverNow.current) setIdle(true); }, 3000);
   }, []);
-  useEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, more, wide]);
-  const [reading, setReading] = useState<{ at?: number } | null>(null);
-  const covered = more || !!reading || !!picking;
+  useEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, covered, wide]);
   const hidden = idle && playing && seen && !covered && !closing;
   const talkSong = useMemo(() => ({ title: song.title, artist: singer(song.artist) ?? '' }), [song.title, song.artist]);
   const talk = useTalk(talkSong), bubbles = useBubbles();
@@ -594,7 +597,7 @@ function Screen({ s }: { s: Showing }) {
     pushTurn();
     setLay(how);
   };
-  const stand = () => { if (filling()) unfill(); else { setLay(''); popTurn(); } };
+  const stand = () => { if (filling()) unfill(); else { setLay(''); setLain(false); popTurn(); } };
   const big = full || !!lay;
   // 浏览器会在视频上叠自己的小窗按钮；我们有自己的，就不让它再出来，真要进小窗时才放开。
   const canFloat = useRef(false);
@@ -681,15 +684,15 @@ function Screen({ s }: { s: Showing }) {
   const tap = (e: React.MouseEvent) => {
     if (letGo.current || swiped.current) return;
     if (!touch.current) { toggle(); return; }
-    const p = spot(e), dir = p.x < p.w / 2 ? -1 : 1, was = lastTap.current, at = performance.now();
+    clearTimeout(single.current);
+    const gap = 300, p = spot(e), dir = p.x < p.w / 2 ? -1 : 1, was = lastTap.current, at = performance.now();
     lastTap.current = { at, dir };
-    if (on && total && at - was.at < 300 && was.dir === dir) {
-      clearTimeout(single.current);
+    if (on && total && at - was.at < gap && was.dir === dir) {
       jump(dir * 10);
       setHop((h) => ({ dir, n: h?.dir === dir ? h.n + 10 : 10, key: at }));
       return;
     }
-    single.current = setTimeout(() => { if (idle) wake(); else { clearTimeout(rest.current); setIdle(true); } }, 260);
+    single.current = setTimeout(() => { if (idle) wake(); else { clearTimeout(rest.current); setIdle(true); } }, gap);
   };
   // Esc 先退全屏。有的浏览器退全屏的同时也会把这一下告诉页面，紧跟着的不算。
   const escape = () => { if (big) stand(); else if (performance.now() - out.current > 400) close(); };
@@ -756,7 +759,7 @@ function Screen({ s }: { s: Showing }) {
             </>}
             <div className={`mv-acts${wide ? '' : ' glass'}`}>
               {on && wide && h.canVolume && <div className="ctl-vol mv-vol"><button type="button" className="foot-btn" aria-label={h.volume ? '静音' : '打开声音'} title={h.volume ? '静音' : '打开声音'} onClick={hush}>{h.volume ? icons.volume : icons.mute}</button><input type="range" min={0} max={100} value={h.volume} style={{ '--v': `${h.volume}%` } as CSSProperties} aria-label="音量" onChange={(e) => here.volume(Number(e.target.value))} /></div>}
-              {on && talk && <TalkButton><span className="mv-lab" aria-hidden="true">热评</span></TalkButton>}
+              {on && talk && <TalkButton what={wide ? '热评弹幕' : undefined}><span className="mv-lab" aria-hidden="true">热评</span></TalkButton>}
               {change && act(swap, draw(swapSign), change)}
               {on && ours && act('小窗播放', draw('M4 5.5h16v13H4zM12 12h5.5v4H12z'), float, '', '小窗')}
               {on && wide && (fillable || big) && act(grow, draw(lain && big ? standSign : big ? shrinkSign : fillSign), big ? stand : fill)}

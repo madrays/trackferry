@@ -99,9 +99,9 @@ small:has(> .mv-tag) { padding: 9px 0 9px 3px; margin: -9px 0 -9px -3px; }
 :root.in-fnos .mv-turned .mv-top { left: calc(var(--safe-top) + 8px); }
 .fly { position: absolute; top: calc(var(--fly-top) + var(--lane) * var(--fly-step)); max-width: min(26em, 62cqw); will-change: transform; transition: top .5s var(--out); }
 .fly-in { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px; border-radius: 17px 17px 17px 6px; background: rgb(9 15 18 / .38); color: rgb(var(--ink-rgb) / .97); text-shadow: 0 1px 3px rgb(0 0 0 / .6); font-size: 14.5px; cursor: pointer; transition: background .25s, opacity .35s; } .fly-in::after { content: ''; position: absolute; inset: -5px 0; }
-.fly-in > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fly-in .talk-likes { color: rgb(var(--ink-rgb) / .8); font-size: 12px; } .fly-in:focus-visible { outline-offset: 1px; border-radius: 17px 17px 17px 6px; } @media (hover: hover) { .fly-in:hover { background: rgb(9 15 18 / .6); } }
+.fly-in > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fly-in .talk-likes { flex: none; color: rgb(var(--ink-rgb) / .8); font-size: 12px; } .fly-in:focus-visible { outline-offset: 1px; border-radius: 17px 17px 17px 6px; } @media (hover: hover) { .fly-in:hover { background: rgb(9 15 18 / .6); } }
 .drift.has-lit .fly { opacity: .35 !important; } .drift .fly:has([aria-expanded=true]) { visibility: hidden; }
-.mv .fly-open { position: absolute; z-index: 2; top: var(--fly-top); left: clamp(max(22px, var(--sl)), var(--at), 100cqw - 382px - var(--sr)); width: max-content; max-width: min(360px, 100cqw - 32px); -webkit-backdrop-filter: none; backdrop-filter: none; animation: fade .2s both; transform: none; } .mv .bub.lit p { max-height: 42cqh; }
+.mv .fly-open { position: absolute; z-index: 2; top: var(--fly-top); left: clamp(max(22px, var(--sl)), var(--at), 100% - 382px - var(--sr)); width: max-content; max-width: min(360px, 100% - max(22px, var(--sl)) - 22px - var(--sr)); -webkit-backdrop-filter: none; backdrop-filter: none; animation: fade .2s both; transform: none; } .mv .bub.lit p { max-height: 42cqh; }
 @container mv (max-height: 480px) { .drift { --fly-top: max(max(12px, var(--st)) + 50px, var(--fly-min)); --fly-step: 38px; } .fly-in { height: 31px; padding: 0 12px; font-size: 13.5px; }
   .mv-idle .fly { top: calc(max(12px, var(--st), var(--fly-min)) + var(--lane) * var(--fly-step)); } }
 
@@ -109,7 +109,7 @@ small:has(> .mv-tag) { padding: 9px 0 9px 3px; margin: -9px 0 -9px -3px; }
 .mv-tall .mv-in { display: flex; flex-direction: column; }
 .mv-tall .mv-stage { position: relative; z-index: 1; flex: none; display: grid; justify-items: center; }
 /* --rest 是画面以外要留的高：放不下时先缩画面，进度条和主按钮总是完整的 */
-.mv-tall .mv-in { --rest: 318px; } .mv-tall .mv-frame { width: min(100cqw, min(56cqh, 100cqh - var(--safe-top) - 56px - var(--rest)) * var(--ratio)); }
+.mv-tall .mv-in { --rest: 318px; } .mv-tall .mv-frame { width: min(100cqw, min(56cqh, 100cqh - var(--safe-top) - 56px - var(--rest) - max(0px, var(--sb) - 20px)) * var(--ratio)); }
 .mv-sky { --soft: 46px; position: absolute; z-index: -1; bottom: calc(100% - 14px); left: -20px; width: calc(100% + 40px); height: 100%; opacity: 0; transition: opacity .8s; transform: scaleY(-1); filter: blur(9px); --deep: .34; -webkit-mask: linear-gradient(#000 14px, rgb(0 0 0 / var(--deep)) var(--soft) 40%, transparent); mask: linear-gradient(#000 14px, rgb(0 0 0 / var(--deep)) var(--soft) 40%, transparent); pointer-events: none; } .mv[data-seen] .mv-sky { opacity: 1; } :root[data-theme=light] .mv-sky { --deep: .22; --soft: 34px; }
 .mv-water { position: absolute; z-index: -1; top: calc(100% - 1px); left: -14px; width: calc(100% + 28px); height: 100%; opacity: 0; transition: opacity .8s; filter: blur(5px); --deep: .34; -webkit-mask: linear-gradient(#000, rgb(0 0 0 / var(--deep)) 16px 40%, transparent); mask: linear-gradient(#000, rgb(0 0 0 / var(--deep)) 16px 40%, transparent); pointer-events: none; } .mv[data-seen] .mv-water { opacity: 1; } :root[data-theme=light] .mv-water { --deep: .22; }
 .mv-tall .mv-top { position: relative; z-index: 3; order: -1; flex: none; } .mv-tall .mv-top .brand { display: flex; } .mv-tall .mv-x { margin: -2px -11px -2px auto; }
@@ -129,7 +129,7 @@ small:has(> .mv-tag) { padding: 9px 0 9px 3px; margin: -9px 0 -9px -3px; }
 .mv-tall .bub-track { left: calc(var(--x) * .75); max-width: calc(100% - var(--x) * .75); } .mv-tall .bub-track:has(.lit) { left: 0; right: 0; max-width: 100%; } .mv-tall .bub { max-width: min(300px, 100%); } .mv-tall .bub.lit { width: 100%; max-width: 100%; }
 .mv-tall .mv-seek { flex: none; display: grid; align-items: center; height: 44px; } .mv-tall .mv-main { flex: none; justify-content: center; gap: 34px; max-width: none; margin: 0 0 max(20px, min(56px, 7cqh)); } .mv-tall .mv-main > * { margin: 0; }
 .mv-tall .mv-acts { flex: none; align-self: center; display: flex; width: min(100%, 400px); height: 62px; padding: 4px; border-radius: 31px; } .mv-tall .mv-acts > button { flex: 1; width: auto; height: 54px; border-radius: 27px; display: grid; align-content: center; justify-items: center; gap: 2px; } .mv-tall .mv-acts > button:only-child { max-width: 140px; margin: auto; } .mv-tall .mv-lab { display: block; font-size: 11px; line-height: 1.3; }
-.mv-tall .mv-said { flex: none; justify-items: start; text-align: left; margin: 0 0 max(20px, min(48px, 6cqh)); padding: 14px 0 4px; } .mv-tall .mv-said b { font-size: 18px; } .mv-tall:has(.mv-said) .mv-frame { width: 100%; height: min(max(56.25cqw, 34cqh), 100cqh - var(--safe-top) - 56px - 356px); aspect-ratio: auto; } .mv-tall:has(.mv-said) .mv-cover { opacity: 1; width: 100%; aspect-ratio: auto; } .mv-tall:has(.mv-said):not(.mv-closing) .mv-cover { -webkit-mask: linear-gradient(transparent, #000 40px calc(100% - 40px), transparent); mask: linear-gradient(transparent, #000 40px calc(100% - 40px), transparent); }
+.mv-tall .mv-said { flex: none; justify-items: start; text-align: left; margin: 0 0 max(20px, min(48px, 6cqh)); padding: 14px 0 4px; } .mv-tall .mv-said b { font-size: 18px; } .mv-tall:has(.mv-said) .mv-frame { width: 100%; height: min(max(56.25cqw, 34cqh), 100cqh - var(--safe-top) - 56px - 356px - max(0px, var(--sb) - 20px)); aspect-ratio: auto; } .mv-tall:has(.mv-said) .mv-cover { opacity: 1; width: 100%; aspect-ratio: auto; } .mv-tall:has(.mv-said):not(.mv-closing) .mv-cover { -webkit-mask: linear-gradient(transparent, #000 40px calc(100% - 40px), transparent); mask: linear-gradient(transparent, #000 40px calc(100% - 40px), transparent); }
 
 @container mv (max-height: 720px) {
   .mv-tall .mv-in > * { --rest: 258px; } .mv-tall .mv-name { padding: 10px 0 4px; } .mv-tall .mv-name h2 { font-size: 20px; } .mv-tall .mv-name p { font-size: 14px; }
@@ -152,4 +152,6 @@ html[data-turned] .sheet.sheet[open] { inset: 0 auto auto 100vw; width: min(400p
 .mv-pick .picks button { min-height: 60px; }
 
 @media (prefers-reduced-motion: reduce) { .mv-closing { display: none; }
-  .mv .bub-track { animation: bub-rise var(--life) linear forwards !important; } } /* 气泡不升，只淡入淡出；全站的关动效会让它们一直留着 */
+  .mv .bub-track { animation: bub-rise var(--life) linear forwards !important; } /* 气泡不升，只淡入淡出；全站的关动效会让它们一直留着 */
+  .mv .bubbles.still .bub-track { animation-play-state: paused !important; }
+  .mv .fly { max-width: min(26em, 62cqw, 92% - 30% * var(--lane) - max(22px, var(--sr))); } }

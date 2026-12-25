@@ -74,9 +74,9 @@ function setBubbles(on: boolean) {
 export const useBubbles = () => useSyncExternalStore(watchBubbles, bubblesOn);
 
 /** The switch itself, wherever comments can float. */
-export function TalkButton({ className = '', children }: { className?: string; children?: ReactNode }) {
+export function TalkButton({ className = '', what = '热评气泡', children }: { className?: string; what?: string; children?: ReactNode }) {
   const on = useBubbles();
-  return <button type="button" className={`foot-btn foot-talk ${on ? 'on' : ''} ${className}`} aria-pressed={on} onClick={() => setBubbles(!on)} aria-label={on ? '收起热评气泡' : '飘出热评气泡'} title={on ? '收起热评' : '热评'}>
+  return <button type="button" className={`foot-btn foot-talk ${on ? 'on' : ''} ${className}`} aria-pressed={on} onClick={() => setBubbles(!on)} aria-label={on ? `收起${what}` : `飘出${what}`} title={on ? '收起热评' : '热评'}>
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5ZM8 10h8M8 13h5" /></svg>{children}
   </button>;
 }
@@ -89,12 +89,14 @@ const rise = (c: SongComment) => Math.min(14, Math.max(9, 8 + glyphs(c.text) / 1
 const SPOTS = [0.04, 0.42, 0.18, 0.56, 0.08, 0.32, 0.5, 0.24];
 
 /** The one opened out, by its key. A tap elsewhere, or Esc, lets it go on. */
-function useLit() {
+function useLit(onClose?: (kb: boolean) => void) {
   const [lit, setLit] = useState<number | null>(null);
+  const shut = useRef(onClose);
+  shut.current = onClose;
   useEffect(() => {
     if (lit === null) return;
-    const away = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.bub.lit')) setLit(null); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setLit(null); };
+    const away = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.bub.lit')) { shut.current?.(false); setLit(null); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { shut.current?.(true); setLit(null); } };
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc); };
@@ -183,8 +185,11 @@ interface Drifting { key: number; c: SongComment; lane: number }
 export function Drift({ page, paused, onOpen }: { page: CommentsPage; paused?: boolean; onOpen: (id: number) => void }) {
   const list = useMemo(() => inOrder(page), [page]);
   const root = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const mode = useRef<'key' | 'pointer' | 'all'>('pointer');
+  const was = useRef<number | null>(null);
   const [up, setUp] = useState<Drifting[]>([]);
-  const [lit, setLit] = useLit();
+  const [lit, setLit] = useLit((kb) => { mode.current = kb ? 'key' : 'pointer'; });
   const [held, setHeld] = useState(false);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const hidden = useHidden();
@@ -242,18 +247,35 @@ export function Drift({ page, paused, onOpen }: { page: CommentsPage; paused?: b
   }, [up, still, box, speed, calm, gone]);
   // 鼠标还在上面时那张卡片就没了，收不到「移开」，不能一直停着。
   useEffect(() => { if (lit === null) setHeld(false); }, [lit]);
+  useLayoutEffect(() => {
+    const prev = was.current;
+    was.current = lit;
+    if (lit !== null) {
+      card.current?.focus({ preventScroll: true, ...(mode.current !== 'key' && { focusVisible: false }) });
+      return;
+    }
+    if (prev === null || mode.current === 'all') return;
+    const put = () => {
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement !== root.current?.closest('dialog')) return;
+      const el = root.current?.querySelector<HTMLElement>(`[data-fly="${prev}"] .fly-in`) ?? root.current?.closest('.mv')?.querySelector<HTMLElement>('.ctl-main, .mv-x');
+      el?.focus({ preventScroll: true, ...(mode.current !== 'key' && { focusVisible: false }) });
+    };
+    if (mode.current === 'key') { put(); return; }
+    const raf = requestAnimationFrame(put);
+    return () => cancelAnimationFrame(raf);
+  }, [lit]);
   const open = up.find((x) => x.key === lit);
   const at = open && (calm ? box.w * (.08 + .3 * open.lane) : box.w - Number(moves.current.get(open.key)?.anim.currentTime ?? 0) / 1000 * speed);
   return (
     <div className={`drift ${still ? 'still' : ''} ${lit !== null ? 'has-lit' : ''}`} ref={root} aria-label="网易云热评" role="region" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
       {up.map((x) => <div key={x.key} data-fly={x.key} className="fly" style={{ '--lane': x.lane, left: calm ? `${8 + 30 * x.lane}%` : '100%' } as React.CSSProperties}>
-        <div className="fly-in" role="button" tabIndex={0} aria-expanded={lit === x.key} aria-label={`${nameOf(x.c)}：${x.c.text}`} onClick={() => setLit(x.key)}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setLit(x.key); } }}>
+        <div className="fly-in" role="button" tabIndex={0} aria-expanded={lit === x.key} aria-label={`${nameOf(x.c)}：${x.c.text}`} onClick={() => { mode.current = 'pointer'; setLit(x.key); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); mode.current = 'key'; setLit(x.key); } }}>
           <span>{x.c.text.replace(/\s+/g, ' ')}</span>{x.c.likes > 0 && <span className="talk-likes num"><Heart />{likes(x.c.likes)}</span>}
         </div>
       </div>)}
-      {open && <div className="bub lit fly-open" style={{ '--at': `${Math.round(at!)}px` } as React.CSSProperties}>
-        <BubbleIn c={open.c} on total={page.total} onAll={() => { setLit(null); onOpen(open.c.id); }} />
+      {open && <div ref={card} tabIndex={-1} className="bub lit fly-open" style={{ '--at': `${Math.round(at!)}px` } as React.CSSProperties}>
+        <BubbleIn c={open.c} on total={page.total} onAll={() => { mode.current = 'all'; setLit(null); onOpen(open.c.id); }} />
       </div>}
     </div>
   );

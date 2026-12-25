@@ -1308,6 +1308,282 @@ const checks = {
     await video('v.disablePictureInPicture');
     await close();
   },
+  async 减少动态效果时气泡暂停真的停住() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { phone: true, motion: 'reduce' });
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    const bub = page.locator('.mv .bub').first();
+    await bub.waitFor();
+    const stateOf = () => page.evaluate(async () => {
+      const t = document.querySelector('.mv .bub-track'), a = t.getAnimations()[0];
+      if (a) await a.ready;
+      return { css: getComputedStyle(t).animationPlayState, time: a?.currentTime ?? -1 };
+    });
+    assert.equal((await stateOf()).css, 'running');
+    // 暂停视频：气泡真的停住
+    await page.locator('.mv').getByRole('button', { name: '暂停', exact: true }).tap();
+    await page.locator('.mv .bubbles.still').waitFor();
+    let a = await stateOf();
+    assert.equal(a.css, 'paused', '暂停播放时气泡应停住');
+    await page.waitForTimeout(350);
+    assert.equal((await stateOf()).time, a.time, '暂停期间动画时间不应继续走');
+    await page.locator('.mv').getByRole('button', { name: '播放', exact: true }).tap();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.mv .bub-track')).animationPlayState === 'running');
+    // 点开一条：停住且时间不走
+    await bub.tap();
+    await page.locator('.mv .bub.lit').waitFor();
+    a = await stateOf();
+    assert.equal(a.css, 'paused', '点开气泡时应停住');
+    await page.waitForTimeout(350);
+    assert.equal((await stateOf()).time, a.time, '点开期间动画时间不应继续走');
+    // 切后台：停住
+    await page.keyboard.press('Escape');
+    await page.locator('.mv .bub.lit').waitFor({ state: 'detached' });
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await page.locator('.mv .bubbles.still').waitFor();
+    assert.equal((await stateOf()).css, 'paused', '切后台时气泡应停住');
+    await close();
+  },
+  async 飞牛页面内旋转点开靠右弹幕不裁切() {
+    state.talk = { ...talk, items: talk.items.map((x) => ({ ...x, text: '这一条特别长，用来撑满弹幕展开卡片的最大宽度，确认右边不会被裁掉。'.repeat(2) })) };
+    const { page, video, close } = await open('#/library/tracks', { ...phoneOn, fnos: true, iphone: true });
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    await page.getByRole('button', { name: '横屏', exact: true }).tap();
+    await page.locator('.mv-turned').waitFor();
+    await page.locator('.fly').first().waitFor();
+    for (const sr of [0, 34]) {
+      await page.evaluate((sr) => {
+        document.querySelector('.mv').style.setProperty('--sr', `${sr}px`);
+        const fly = document.querySelector('.fly'), move = fly.getAnimations()[0];
+        if (move) move.currentTime = 120; // 刚从右边进场，位置靠右
+      }, sr);
+      await page.locator('.fly-in').first().evaluate((el) => el.click());
+      await page.locator('.fly-open').waitFor();
+      const box = await page.evaluate(() => {
+        const d = document.querySelector('.drift').getBoundingClientRect(), c = document.querySelector('.fly-open').getBoundingClientRect();
+        return { driftBottom: d.bottom, driftTop: d.top, cardBottom: c.bottom, cardTop: c.top };
+      });
+      // 页面顺时针转 90 度：画面的右边在屏幕底边
+      assert.ok(box.cardTop >= box.driftTop - .5, `sr=${sr} 卡片左边不越界：${JSON.stringify(box)}`);
+      assert.ok(box.cardBottom <= box.driftBottom - sr - .5, `sr=${sr} 卡片右边被裁或压安全区：${JSON.stringify(box)}`);
+      await page.keyboard.press('Escape');
+      await page.locator('.fly-open').waitFor({ state: 'detached' });
+    }
+    await close();
+  },
+  async 键盘点开弹幕焦点进卡片且收起不掉body() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    const fly = page.locator('.fly-in').first(), card = page.locator('.fly-open');
+    await fly.waitFor();
+    await page.waitForTimeout(800);
+    for (const key of ['Enter', 'Space']) {
+      await fly.focus();
+      await page.keyboard.press(key);
+      await card.waitFor();
+      assert.equal(await page.evaluate(() => document.querySelector('.fly-open')?.contains(document.activeElement) ?? false), true, `${key} 点开后焦点应进卡片`);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('bub-all') ?? false), true, `${key} 点开后再按 Tab 应到全部热评`);
+      await page.keyboard.press('Escape');
+      await card.waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => document.activeElement !== document.body && document.querySelector('.mv').contains(document.activeElement)), true, `${key} 收起后焦点不能掉到 body`);
+    }
+    // 鼠标点开时不要出现多余的焦点框，点别处收起后焦点也不掉到 body
+    await fly.click({ force: true });
+    await card.waitFor();
+    assert.equal(await page.evaluate(() => !!document.querySelector('.fly-open:focus-visible, .fly-open :focus-visible')), false, '鼠标点开不能出现多余焦点框');
+    await page.mouse.click(640, 500);
+    await card.waitFor({ state: 'detached' });
+    await page.waitForTimeout(100);
+    const afterClick = await page.evaluate(() => ({ tag: document.activeElement?.tagName, cls: document.activeElement?.className, inMv: document.querySelector('.mv').contains(document.activeElement), fv: document.activeElement?.matches(':focus-visible') }));
+    assert.equal(afterClick.tag !== 'BODY' && afterClick.inMv, true, `点别处收起后焦点不能掉到 body：${JSON.stringify(afterClick)}`);
+    assert.equal(afterClick.fv, false, '鼠标收起后不出现多余焦点框');
+    await close();
+    // 手指点开时同样不要出现多余的焦点框
+    const t = await open('#/library/tracks', { ...phoneOn, side: true });
+    await tag(t.page, 1).tap();
+    await t.video('!v.paused && v.currentTime > .1');
+    await t.page.locator('.fly-in').first().waitFor();
+    await t.page.waitForTimeout(1500);
+    const hand = await finger(t.page), fb = await t.page.locator('.fly-in').first().boundingBox();
+    await hand.tap(fb.x + fb.width / 2, fb.y + fb.height / 2);
+    await t.page.locator('.fly-open').waitFor();
+    assert.equal(await t.page.evaluate(() => !!document.querySelector('.fly-open:focus-visible, .fly-open :focus-visible')), false, '手指点开不能出现多余焦点框');
+    await t.close();
+  },
+  async 减少动态效果时第三行长弹幕按剩余宽度省略() {
+    state.talk = { ...talk, items: [1, 2, 3].map((i) => ({ id: i, user: `听众${i}`, text: `第${i}条很长很长的虚构热评用来占满第三行剩余宽度，确认省略号和点赞数都完整露出。`.repeat(2), likes: 1234, at: Date.UTC(2020, 1, 1) })) };
+    const { page, video, close } = await open('#/library/tracks', { motion: 'reduce', size: { width: 1000, height: 640 } });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.waitForFunction(() => [...document.querySelectorAll('.fly')].some((el) => el.style.getPropertyValue('--lane') === '2'), null, { timeout: 10000 });
+    const box = await page.evaluate(() => {
+      const drift = document.querySelector('.drift').getBoundingClientRect();
+      const fly = [...document.querySelectorAll('.fly')].find((el) => el.style.getPropertyValue('--lane') === '2');
+      const fb = fly.getBoundingClientRect(), span = fly.querySelector('.fly-in > span:first-child'), likes = fly.querySelector('.talk-likes').getBoundingClientRect();
+      return { driftRight: drift.right, flyRight: fb.right, likesRight: likes.right, likesWidth: likes.width, clippedText: span.scrollWidth > span.clientWidth };
+    });
+    assert.ok(box.flyRight <= box.driftRight - 16, `第三行弹幕右边不能被裁：${JSON.stringify(box)}`);
+    assert.ok(box.likesRight <= box.flyRight + .5 && box.likesRight <= box.driftRight && box.likesWidth > 10, `点赞数应完整露出：${JSON.stringify(box)}`);
+    assert.equal(box.clippedText, true, '长热评应按剩余宽度省略');
+    await close();
+  },
+  async 竖屏底部安全区和高画幅不裁底部按钮() {
+    state.talk = talk;
+    for (const [width, height, fnos] of [[390, 844, false], [390, 844, true], [360, 640, false], [360, 640, true]]) {
+      for (const [label, vw, vh] of [['9:16', 1080, 1920], ['1:1', 1000, 1000]]) {
+        state = { ...fresh(), talk, mvs: { 1: [mv(11, { width: vw, height: vh })] } };
+        const { page, video, close } = await open('#/library/tracks', { phone: true, fnos, size: { width, height } });
+        await page.addInitScript(({ vw, vh }) => {
+          Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { get: () => vw });
+          Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { get: () => vh });
+        }, { vw, vh });
+        await page.goto(`${base}/${fnos ? '?fnos=1' : ''}#/library/tracks`);
+        await tag(page, 1).tap();
+        await video('!v.paused && v.currentTime > .1');
+        await page.evaluate(() => document.querySelector('.mv').style.setProperty('--sb', '34px'));
+        await page.waitForTimeout(100);
+        const acts = await page.evaluate(() => document.querySelector('.mv-acts').getBoundingClientRect().bottom);
+        assert.ok(acts <= height - 26 + .5, `${width}×${height} fnos=${fnos} ${label} 底部按钮压进安全区：${acts} > ${height - 26}`);
+        await close();
+      }
+    }
+  },
+  async 页面内旋转退出后再全屏按钮文案正确() {
+    for (const how of ['back', 'button', 'rotate']) {
+      state = fresh();
+      const { page, video, close } = await open('#/library/tracks', phoneOn);
+      await page.evaluate(() => {
+        window.blockFS = true;
+        const orig = Element.prototype.requestFullscreen;
+        Element.prototype.requestFullscreen = function () { return window.blockFS ? Promise.reject(new Error('禁止全屏')) : orig.call(this); };
+      });
+      await tag(page, 1).tap();
+      await video('!v.paused && v.currentTime > .1');
+      await page.getByRole('button', { name: '横屏', exact: true }).tap();
+      await page.locator('.mv-turned').waitFor();
+      if (how === 'back') {
+        await page.evaluate(() => history.back());
+        await page.locator('.mv-tall').waitFor();
+      } else if (how === 'button') {
+        await page.getByRole('button', { name: '退出横屏' }).tap();
+        await page.locator('.mv-tall').waitFor();
+      } else {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.locator('.mv-wide:not(.mv-turned)').waitFor();
+      }
+      await page.evaluate(() => { window.blockFS = false; });
+      if (how !== 'rotate') await page.setViewportSize({ width: 844, height: 390 });
+      await page.getByRole('button', { name: '全屏', exact: true }).tap();
+      await page.waitForFunction(() => document.fullscreenElement?.classList.contains('mv'));
+      assert.equal(await page.getByRole('button', { name: '退出全屏', exact: true }).count(), 1, `${how} 退出后普通全屏应叫退出全屏`);
+      assert.equal(await page.getByRole('button', { name: '退出横屏', exact: true }).count(), 0, `${how} 退出后不应再叫退出横屏`);
+      await page.evaluate(() => document.exitFullscreen());
+      await close();
+    }
+  },
+  async 触屏先点左再快点右不乱闪() {
+    const { page, video, close } = await open('#/library/tracks', { ...phoneOn, side: true });
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    await page.locator('.mv[data-seen]').waitFor();
+    const hand = await finger(page);
+    await page.waitForFunction(() => !document.querySelector('.mv-idle'));
+    // 点左半边后很快连点右半边两次（双击快进）：前一次左点的单击定时器应被清掉，不能把控件藏掉
+    await hand.tap(100, 180);
+    await page.waitForTimeout(80);
+    await hand.tap(550, 180, 2);
+    await page.waitForTimeout(350);
+    assert.equal(await page.locator('.mv-idle').count(), 0, '旧单击定时器应被清掉，控件不能多闪一次');
+    await close();
+    // 间隔 275 毫秒（落在 260～300 毫秒之间）：用虚拟时钟避免机器忙时跨过 300ms 边界
+    const t2 = await open('#/library/tracks', { ...phoneOn, side: true, clock: true });
+    await tag(t2.page, 1).tap();
+    await t2.page.clock.runFor(600);
+    await t2.video('!v.paused && v.currentTime > .1');
+    await t2.page.locator('.mv[data-seen]').waitFor();
+    await t2.page.getByRole('button', { name: '前进 10 秒' }).tap();
+    await t2.page.clock.runFor(400);
+    await t2.page.evaluate(() => {
+      window.sawIdle = document.querySelector('.mv').classList.contains('mv-idle');
+      window.idleObs = new MutationObserver(() => { if (document.querySelector('.mv')?.classList.contains('mv-idle')) window.sawIdle = true; });
+      window.idleObs.observe(document.querySelector('.mv'), { attributes: true, attributeFilter: ['class'] });
+    });
+    const hand2 = await finger(t2.page), from = await now(t2.page);
+    await t2.page.clock.pauseAt(await t2.page.evaluate(() => Date.now()));
+    await hand2.tap(550, 180);
+    await t2.page.clock.runFor(275);
+    await hand2.tap(550, 180);
+    await t2.page.clock.runFor(150);
+    await t2.video('Math.abs(v.currentTime - arg) < 2', from + 10);
+    assert.equal(await t2.page.evaluate(() => window.sawIdle), false, '260～300ms 内的双击不能先切换一次控件');
+    await t2.close();
+  },
+  async 抽屉开着超过三秒再关控件不立刻消失() {
+    state.talk = talk;
+    state.mvs[1] = [mv(11), mv(12)];
+    const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.locator('.mv[data-seen]').waitFor();
+    const watchIdle = () => page.evaluate(() => {
+      window.sawIdle = document.querySelector('.mv').classList.contains('mv-idle');
+      window.idleObs?.disconnect();
+      window.idleObs = new MutationObserver(() => { if (document.querySelector('.mv')?.classList.contains('mv-idle')) window.sawIdle = true; });
+      window.idleObs.observe(document.querySelector('.mv'), { attributes: true, attributeFilter: ['class'] });
+    });
+    // 1. 全部热评抽屉
+    await page.locator('.fly-in').first().waitFor();
+    await page.waitForTimeout(800);
+    await page.locator('.fly-in').first().click({ force: true });
+    await page.getByRole('button', { name: /全部热评/ }).click();
+    await page.locator('.talk-sheet').waitFor();
+    await page.waitForTimeout(3300);
+    await watchIdle();
+    await page.locator('.talk-sheet').getByRole('button', { name: '关闭' }).click();
+    await page.locator('.talk-sheet').waitFor({ state: 'detached' });
+    await page.waitForTimeout(1000);
+    assert.equal(await page.evaluate(() => window.sawIdle), false, '关掉全部热评抽屉后 1 秒内控件不应消失');
+    await page.locator('.mv-idle').waitFor({ timeout: 4000 });
+    // 2. 换一个抽屉
+    await page.mouse.move(500, 300);
+    await page.waitForFunction(() => !document.querySelector('.mv-idle'));
+    await page.getByRole('button', { name: '换一个' }).click();
+    await page.locator('.mv-pick').waitFor();
+    await page.waitForTimeout(3300);
+    await watchIdle();
+    await page.locator('.mv-pick .sheet-x').click();
+    await page.locator('.mv-pick').waitFor({ state: 'detached' });
+    await page.waitForTimeout(1000);
+    assert.equal(await page.evaluate(() => window.sawIdle), false, '关掉换一个抽屉后 1 秒内控件不应消失');
+    await page.locator('.mv-idle').waitFor({ timeout: 4000 });
+    await close();
+  },
+  async 横屏热评开关读屏名称叫热评弹幕() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/home', phoneOn);
+    const home = page.locator('.home .foot-talk');
+    await home.waitFor();
+    assert.equal(await home.getAttribute('aria-label'), '收起热评气泡');
+    await tag(page, 1).evaluate((b) => b.click());
+    await video('!v.paused && v.currentTime > .1');
+    const mvBtn = page.locator('.mv .foot-talk');
+    await mvBtn.waitFor();
+    assert.equal(await mvBtn.getAttribute('aria-label'), '收起热评气泡', 'MV 竖屏仍叫热评气泡');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.locator('.mv-wide').waitFor();
+    assert.equal(await mvBtn.getAttribute('aria-label'), '收起热评弹幕', 'MV 横屏叫热评弹幕');
+    await mvBtn.tap();
+    assert.equal(await mvBtn.getAttribute('aria-label'), '飘出热评弹幕', 'MV 横屏关掉后叫飘出热评弹幕');
+    await page.getByRole('button', { name: '关闭 MV' }).tap();
+    await closed(page);
+    assert.equal(await home.getAttribute('aria-label'), '飘出热评气泡', '播放页保持原文字');
+    await close();
+  },
 };
 try {
   for (const [name, check] of Object.entries(checks)) {
