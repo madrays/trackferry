@@ -59,3 +59,16 @@ export function button(name, ic, { main = false, h = 44, pad = 20, fs = 15, w = 
   const body = box(GAP, 0, full - GAP * 2, h, main ? p.gold : p.fill) + icon(ic, x + 8, h / 2, 16, main ? c : p.sub, ic === 'start') + T(name, x + 24, mid(h / 2, fs), fs, wt, c)
   return [full, h + gap + top, top ? `<g transform="translate(0 ${top})">${body}</g>` : body]
 }
+
+// 星标按钮：描边星、文字、细竖线和右上箭头，底、高、圆角、字重和普通按钮一致。
+export function starButton(name, { h = 44, pad = 18, fs = 15, w = 0, gap = 0, top = 0, p }) {
+  const wt = 520, inner = 16 + 8 + M(name, fs, wt) + 10 + 1 + 10 + 11
+  const full = w || Math.ceil(inner + pad * 2 + GAP * 2), x = GAP + pad, cy = h / 2
+  const div = x + 16 + 8 + M(name, fs, wt) + 10, ax = div + 1 + 10 + 5.5
+  const body = box(GAP, 0, full - GAP * 2, h, p.fill)
+    + icon('star', x + 8, cy, 16, '#e3a92b')
+    + T(name, x + 24, mid(cy, fs), fs, wt, p.ink)
+    + `<path d="M${n(div)} ${n(cy - 9)}v18" stroke="${p.line}"/>`
+    + `<path transform="translate(${n(ax)} ${n(cy)})" d="M-4 4L4-4M-1-4H4V1" fill="none" stroke="${p.sub}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+  return [full, h + gap + top, top ? `<g transform="translate(0 ${top})">${body}</g>` : body]
+}
