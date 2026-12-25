@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Mv;
@@ -315,6 +318,279 @@ public sealed class MvDanmakuTests
     }
 
     [Fact]
+    public void ResizeClearsActiveItemsWithoutResettingSpawnInterval()
+    {
+        var engine = new MvDanmakuEngine();
+        engine.SetComments([Comment("1", "第一条"), Comment("2", "第二条")], serverEnabled: true);
+        engine.SetViewport(1280, 720, controlsVisible: true);
+
+        // 首次有尺寸立即出首条，出条间隔归零
+        Assert.Single(engine.Step(0).Spawned);
+
+        // 拖动窗口边缘连续改尺寸：清空在屏弹幕，但不重置 3.2 秒间隔
+        engine.Step(0.5);
+        Assert.True(engine.SetViewport(1200, 700, controlsVisible: true));
+        Assert.Empty(engine.ActiveItems);
+        Assert.Empty(engine.Step(0).Spawned);
+
+        engine.Step(1.0); // 累计 1.5s
+        Assert.True(engine.SetViewport(1120, 680, controlsVisible: true));
+        Assert.Empty(engine.Step(0).Spawned);
+
+        Assert.Empty(engine.Step(1.5).Spawned); // 累计 3.0s < 3.2s
+        Assert.Single(engine.Step(0.25).Spawned); // 累计 3.25s >= 3.2s 才出下一条
+    }
+
+    [Fact]
+    public async Task FailedCommentsRequestIsNotCachedAndAllowsRetry()
+    {
+        var store = new HotCommentsStore(initialEnabled: true);
+        var repo = new FakeCommentsRepo(new CommentPage("101", 1, 20, 0, false, [], Enabled: true, Failed: true));
+        var track = Song();
+
+        var first = await store.LoadAsync(repo, track);
+        Assert.False(first.HasComments);
+        Assert.False(store.TryGetCached(track, out _));
+        Assert.Equal(1, repo.Calls);
+
+        // 恢复后再次读取应重新请求并写入缓存
+        repo.NextPage = new CommentPage("101", 1, 20, 12, false, [Comment("1", "又连上了", 99)], Enabled: true);
+        var second = await store.LoadAsync(repo, track);
+        Assert.True(second.HasComments);
+        Assert.True(store.TryGetCached(track, out var cached));
+        Assert.Same(second, cached);
+        Assert.Equal(2, repo.Calls);
+
+        // 命中缓存不再重复请求
+        var third = await store.LoadAsync(repo, track);
+        Assert.Same(second, third);
+        Assert.Equal(2, repo.Calls);
+    }
+
+    [Fact]
+    public async Task CoreMusicRepositoryReturnsFailedCommentPageOnHttpErrorWithoutThrowing()
+    {
+        var requestCount = 0;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(cts.Token); }
+                catch { break; }
+
+                using (client)
+                await using (var stream = client.GetStream())
+                using (var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true))
+                {
+                    var reqLine = await reader.ReadLineAsync();
+                    if (string.IsNullOrEmpty(reqLine)) continue;
+                    var path = reqLine.Split(' ')[1];
+                    string? line;
+                    while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync())) { }
+
+                    string response;
+                    if (path == "/api/client/v1/ping")
+                    {
+                        var ping = """{"server_id":"srv-1","name":"Mock","version":"1.20.0","protocol_version":1}""";
+                        response = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(ping)}\r\nConnection: close\r\n\r\n{ping}";
+                    }
+                    else
+                    {
+                        var n = Interlocked.Increment(ref requestCount);
+                        if (n <= 2)
+                        {
+                            response = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        }
+                        else
+                        {
+                            var body = """{"on":true,"total":1,"more":false,"items":[{"id":7,"user":"渡客","text":"网络恢复后的热评","likes":66,"at":1700000000000}]}""";
+                            response = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}";
+                        }
+                    }
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(response), cts.Token);
+                }
+            }
+        });
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "tf-mv-cmt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var baseUrl = $"http://127.0.0.1:{port}";
+            var router = new NetworkRouteManager();
+            using var repo = new CoreMusicRepository(tempDir, "test-pc", router);
+            repo.ConfigureServer(new ServerEndpointConfig("srv-1", "Mock", baseUrl, "", "tok-1"));
+            await router.EvaluateRouteAsync(forceWan: false);
+
+            var store = new HotCommentsStore(initialEnabled: true);
+            var track = Song("101", "雾里的灯塔", "林渡舟");
+
+            // 第 1 次 500：直接调仓库返回 Failed=true，不抛异常，现有调用方行为不变
+            var failedPage = await repo.GetCommentsAsync(track.Id, track.Title, track.ArtistName, "hot", 0);
+            Assert.True(failedPage.Failed);
+            Assert.Empty(failedPage.Items);
+
+            // 第 2 次 500：经 HotCommentsStore 失败不进缓存
+            var first = await store.LoadAsync(repo, track);
+            Assert.False(first.HasComments);
+            Assert.False(store.TryGetCached(track, out _));
+
+            // 第 3 次 200：无需重启或清缓存即可重试并写入缓存
+            var second = await store.LoadAsync(repo, track);
+            Assert.True(second.HasComments);
+            Assert.Equal("网络恢复后的热评", second.Items[0].Content);
+            Assert.True(store.TryGetCached(track, out _));
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+            try { await serverTask; } catch { }
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ClearCachePreventsStaleRequestFinallyFromRemovingNewInFlightRequest()
+    {
+        var store = new HotCommentsStore(initialEnabled: true);
+        var clearEvents = 0;
+        store.CacheCleared += () => clearEvents++;
+
+        var firstTcs = new TaskCompletionSource<CommentPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTcs = new TaskCompletionSource<CommentPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repo = new FakeCommentsRepo(new CommentPage("101", 1, 20, 0, false, []))
+        {
+            Handler = call => call == 1 ? firstTcs.Task : secondTcs.Task,
+        };
+        var track = Song();
+
+        // 旧请求发出但尚未返回
+        var oldLoad = store.LoadAsync(repo, track);
+        Assert.Equal(1, repo.Calls);
+
+        // 清空缓存后，新请求在旧请求返回之前进入在途表
+        store.ClearCache();
+        Assert.Equal(1, clearEvents);
+        var newLoadA = store.LoadAsync(repo, track);
+        Assert.Equal(2, repo.Calls);
+
+        // 旧请求此时完成并执行 finally，不得写入缓存，更不得删掉新请求的在途记录
+        firstTcs.SetResult(new CommentPage("101", 1, 20, 1, false, [Comment("old", "旧设置的热评")], Enabled: true));
+        await oldLoad;
+        Assert.False(store.TryGetCached(track, out _));
+
+        // 另一处并发请求同一首歌应复用新请求的在途记录，不再发起第三次请求
+        var newLoadB = store.LoadAsync(repo, track);
+        Assert.Equal(2, repo.Calls);
+
+        secondTcs.SetResult(new CommentPage("101", 1, 20, 1, false, [Comment("new", "新设置的热评")], Enabled: true));
+        var snapA = await newLoadA;
+        var snapB = await newLoadB;
+        Assert.Same(snapA, snapB);
+        Assert.Equal("new", snapA.Items[0].Id);
+        Assert.True(store.TryGetCached(track, out var cached));
+        Assert.Same(snapA, cached);
+    }
+
+    [Fact]
+    public void ControlLayoutMatchesFinalSpecAndNeverOverlapsDownTo400Width()
+    {
+        var normal = MvControlLayout.Compute(1280, 720, on: true, hasComments: true, hasSwap: true);
+        Assert.False(normal.IsShort);
+        Assert.Equal(22, normal.SideMargin);
+        Assert.Equal(12, normal.BottomMargin);
+        Assert.Equal(140, normal.ShadeTopHeight);
+        Assert.Equal(280, normal.ShadeBottomHeight);
+        Assert.Equal(40, normal.SeekRowHeight);
+        Assert.Equal(60, normal.ControlRowHeight);
+        Assert.Equal(92, normal.BottomMargin + normal.ControlRowHeight + normal.SeekRowHeight / 2);
+        Assert.True(normal.CenterCentered);
+        Assert.True(normal.ShowSongInfo);
+        Assert.True(normal.ShowThumb);
+        Assert.True(normal.ShowVolume);
+        Assert.True(normal.ShowMute);
+        Assert.True(normal.ShowTalk);
+        Assert.True(normal.ShowSwap);
+        Assert.True(normal.ShowFull);
+
+        var shortScreen = MvControlLayout.Compute(900, 480, on: true, hasComments: true, hasSwap: true);
+        Assert.True(shortScreen.IsShort);
+        Assert.Equal(16, shortScreen.SideMargin);
+        Assert.Equal(6, shortScreen.BottomMargin);
+        Assert.Equal(104, shortScreen.ShadeTopHeight);
+        Assert.Equal(190, shortScreen.ShadeBottomHeight);
+        Assert.Equal(34, shortScreen.SeekRowHeight);
+        Assert.Equal(54, shortScreen.ControlRowHeight);
+        Assert.Equal(77, shortScreen.BottomMargin + shortScreen.ControlRowHeight + shortScreen.SeekRowHeight / 2);
+
+        // 480～600 宽且有热评与换一个时：先省歌名，不重叠，且中间三键和热评/换一个/全屏均保留
+        var w540 = MvControlLayout.Compute(540, 720, on: true, hasComments: true, hasSwap: true);
+        Assert.False(w540.CenterCentered);
+        Assert.False(w540.ShowSongInfo);
+        Assert.True(w540.ShowTalk);
+        Assert.True(w540.ShowSwap);
+        Assert.True(w540.ShowFull);
+
+        // 400 宽极限场景：省歌名并收起静音，保留热评、换一个、全屏和中间三键，不重叠
+        var w400 = MvControlLayout.Compute(400, 720, on: true, hasComments: true, hasSwap: true);
+        Assert.False(w400.ShowSongInfo);
+        Assert.False(w400.ShowMute);
+        Assert.True(w400.ShowTalk);
+        Assert.True(w400.ShowSwap);
+        Assert.True(w400.ShowFull);
+
+        // 全覆盖检查：400 到 1280 任何宽度、高矮屏与按钮组合都绝不重叠且全屏始终可点
+        foreach (var height in new[] { 720.0, 480.0 })
+        {
+            for (var width = 400.0; width <= 1280.0; width += 10.0)
+            {
+                foreach (var hasComments in new[] { false, true })
+                {
+                    foreach (var hasSwap in new[] { false, true })
+                    {
+                        var layout = MvControlLayout.Compute(width, height, on: true, hasComments, hasSwap);
+                        var rowWidth = width - layout.SideMargin * 2;
+                        Assert.True(layout.ShowFull);
+                        if (!hasComments) Assert.False(layout.ShowTalk);
+                        if (!hasSwap) Assert.False(layout.ShowSwap);
+
+                        if (layout.CenterCentered)
+                        {
+                            Assert.True(layout.ShowSongInfo);
+                            var halfSide = (rowWidth - layout.CenterKeysWidth - layout.ColumnGap * 2) / 2.0;
+                            Assert.True(layout.RightToolsWidth <= halfSide + 1e-6,
+                                $"居中模式下右侧溢出：w={width}, h={height}, right={layout.RightToolsWidth}, half={halfSide}");
+                        }
+                        else
+                        {
+                            Assert.False(layout.ShowSongInfo);
+                            var used = layout.CenterKeysWidth + layout.ColumnGap + layout.RightToolsWidth;
+                            Assert.True(used <= rowWidth + 1e-6,
+                                $"窄宽模式下控件重叠：w={width}, h={height}, used={used}, row={rowWidth}");
+                        }
+                    }
+                }
+            }
+        }
+
+        // 放不了/断流时按网页保留歌名和「换一个」，隐藏进度条相关按钮
+        var blocked = MvControlLayout.Compute(800, 600, on: false, hasComments: true, hasSwap: true);
+        Assert.True(blocked.ShowSongInfo);
+        Assert.True(blocked.ShowSwap);
+        Assert.False(blocked.ShowVolume);
+        Assert.False(blocked.ShowMute);
+        Assert.False(blocked.ShowTalk);
+        Assert.False(blocked.ShowFull);
+    }
+
+    [Fact]
     public void TextNormalizationAndLikesFormattingMatchSpec()
     {
         Assert.Equal("第一行 第二行 第三行", MvDanmakuEngine.SingleLineText("  第一行\n\n第二行\t  第三行 "));
@@ -351,6 +627,7 @@ public sealed class MvDanmakuTests
     private sealed class FakeCommentsRepo(CommentPage next) : IMusicRepository
     {
         public CommentPage NextPage { get; set; } = next;
+        public Func<int, Task<CommentPage>>? Handler { get; set; }
         public int Calls { get; private set; }
         public bool IsSandboxMode => false;
         public FaultInjectionConfig FaultConfig => new();
@@ -377,13 +654,13 @@ public sealed class MvDanmakuTests
         public Task SaveLyricOffsetAsync(string trackId, int offsetMs, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CommentPage> GetCommentsAsync(string trackId, int page = 1, int pageSize = 10, CancellationToken ct = default)
         {
-            Calls++;
-            return Task.FromResult(NextPage);
+            var call = ++Calls;
+            return Handler is not null ? Handler(call) : Task.FromResult(NextPage);
         }
         public Task<CommentPage> GetCommentsAsync(string trackId, string? title, string? artist, string tab = "hot", int offset = 0, CancellationToken ct = default)
         {
-            Calls++;
-            return Task.FromResult(NextPage);
+            var call = ++Calls;
+            return Handler is not null ? Handler(call) : Task.FromResult(NextPage);
         }
         public Task<IReadOnlyList<OutputTarget>> GetOutputTargetsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task PushTrackToRemoteTargetAsync(string targetId, TrackItem track, TimeSpan position, CancellationToken ct = default) => throw new NotImplementedException();

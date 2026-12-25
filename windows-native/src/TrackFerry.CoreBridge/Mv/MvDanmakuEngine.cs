@@ -205,7 +205,7 @@ public sealed class MvDanmakuEngine
     }
 
     /// <summary>
-    /// 更新画面尺寸或控件显隐。宽高变了会清空在屏条目重新计算路程（返回 true）；
+    /// 更新画面尺寸或控件显隐。宽高变了会清空在屏条目重新计算路程（返回 true），但不重置出条间隔；
     /// 只有控件收起/展开时保留在屏条目，只更新行顶距（返回 false）。
     /// </summary>
     public bool SetViewport(double width, double height, bool controlsVisible)
@@ -218,7 +218,7 @@ public sealed class MvDanmakuEngine
         _controlsVisible = controlsVisible;
         if (resized)
         {
-            Reset();
+            _active.Clear();
             return true;
         }
         return false;

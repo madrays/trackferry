@@ -1561,7 +1561,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
 
         using var doc = await GetClientV1Async(qs.ToString(), ct).ConfigureAwait(false);
-        if (doc is null) return new CommentPage(trackId, offset / 20 + 1, 20, 0, false, Array.Empty<TrackComment>());
+        if (doc is null) return new CommentPage(trackId, offset / 20 + 1, 20, 0, false, Array.Empty<TrackComment>(), Failed: true);
 
         var r = doc.RootElement;
         if (r.TryGetProperty("on", out var onEl) && onEl.ValueKind == JsonValueKind.False)

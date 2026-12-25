@@ -44,6 +44,7 @@ public sealed class MvView : UserControl
     private static readonly Color DarkInk = Color.FromArgb(255, 246, 243, 236);
     private static readonly Color DarkInk2 = Color.FromArgb(199, 246, 243, 236);
     private static readonly Color DarkInkMuted = Color.FromArgb(158, 246, 243, 236);
+    private static readonly Color DarkTalkBar = Color.FromArgb(255, 246, 248, 251);
     private static readonly Color DarkHover = Color.FromArgb(46, 246, 243, 236);
     private static readonly Color DarkFill = Color.FromArgb(38, 246, 243, 236);
     private static readonly Color DarkSliderTrack = Color.FromArgb(72, 246, 243, 236);
@@ -70,8 +71,8 @@ public sealed class MvView : UserControl
     private readonly TextBlock _messageTitle = new() { FontSize = 22, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _messageText = new() { FontSize = 15, LineHeight = 24, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
 
-    private readonly Border _shadeTop = new() { VerticalAlignment = VerticalAlignment.Top, Height = 130, IsHitTestVisible = false };
-    private readonly Border _shadeBottom = new() { VerticalAlignment = VerticalAlignment.Bottom, Height = 240, IsHitTestVisible = false };
+    private readonly Border _shadeTop = new() { VerticalAlignment = VerticalAlignment.Top, Height = 140, IsHitTestVisible = false };
+    private readonly Border _shadeBottom = new() { VerticalAlignment = VerticalAlignment.Bottom, Height = 280, IsHitTestVisible = false };
 
     private readonly Grid _top = new() { VerticalAlignment = VerticalAlignment.Top };
     private readonly Border _dragRegion = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Top, Height = 38 };
@@ -80,12 +81,15 @@ public sealed class MvView : UserControl
     private readonly Grid _bottom = new() { VerticalAlignment = VerticalAlignment.Bottom };
     private readonly RowDefinition _seekRowDef = new() { Height = new GridLength(40) };
     private readonly RowDefinition _controlRowDef = new() { Height = new GridLength(60) };
-    private readonly Grid _seekRow = new() { ColumnSpacing = 12 };
-    private readonly Grid _controlRow = new() { ColumnSpacing = 20 };
+    private readonly Grid _seekRow = new() { ColumnSpacing = 14 };
+    private readonly Grid _controlRow = new();
+    private readonly ColumnDefinition _leftCol = new() { Width = new GridLength(1, GridUnitType.Star) };
+    private readonly ColumnDefinition _centerCol = new() { Width = GridLength.Auto };
+    private readonly ColumnDefinition _rightCol = new() { Width = new GridLength(1, GridUnitType.Star) };
 
     private readonly FishProgressBar _progress = new() { ThemePreset = ThemePreset.Night, IsolatedSurface = true, Height = 40 };
-    private readonly TextBlock _elapsed = new() { Text = "0:00", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, MinWidth = 38 };
-    private readonly TextBlock _duration = new() { Text = "0:00", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 38 };
+    private readonly TextBlock _elapsed = new() { Text = "0:00", FontSize = 14, VerticalAlignment = VerticalAlignment.Center, MinWidth = 44 };
+    private readonly TextBlock _duration = new() { Text = "0:00", FontSize = 14, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 44 };
 
     private readonly Grid _songInfo = new() { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Border _thumbBox = new() { Width = 44, Height = 44, CornerRadius = new(10), VerticalAlignment = VerticalAlignment.Center };
@@ -102,7 +106,7 @@ public sealed class MvView : UserControl
     private readonly MorphIcon _forwardIcon = new() { Kind = IconKind.Refresh, Size = 24 };
     private readonly MorphIcon _muteIcon = new() { Kind = IconKind.Volume, Size = 20 };
     private readonly MorphIcon _talkIcon = new() { Kind = IconKind.Comments, Size = 20 };
-    private readonly Border _talkBar = new() { Width = 18, Height = 2.5, CornerRadius = new(1.25), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(0, 0, 0, 5), IsHitTestVisible = false };
+    private readonly Border _talkBar = new() { Width = 18, Height = 2, CornerRadius = new(1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(0, 0, 0, 3), IsHitTestVisible = false };
     private readonly MorphIcon _swapIcon = new() { Kind = IconKind.Handoff, Size = 20 };
     private readonly MorphIcon _fullIcon = new() { Kind = IconKind.Expand, Size = 20 };
 
@@ -120,7 +124,8 @@ public sealed class MvView : UserControl
     private int _coverSampleVersion;
     private bool _isFull;
     private bool _awake = true;
-    private bool _dragging;
+    private bool _scrubbing;
+    private bool _volumeDragging;
     private double _scrubSeconds;
     private bool _syncing;
     private bool _drawerOpen;
@@ -204,9 +209,10 @@ public sealed class MvView : UserControl
         {
             if (!_syncing) _services.PlaybackStore.LocalVolume = (float)(args.NewValue / 100);
         };
-        _volume.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => { _dragging = true; Wake(); }), true);
-        _volume.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => { _dragging = false; Wake(); }), true);
-        _volume.AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { _dragging = false; Wake(); }), true);
+        _volume.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => { _volumeDragging = true; Wake(); }), true);
+        _volume.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => { _volumeDragging = false; Wake(); }), true);
+        _volume.AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => { _volumeDragging = false; Wake(); }), true);
+        _volume.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => { _volumeDragging = false; Wake(); }), true);
 
         _danmaku.OpenAllRequested += commentId =>
         {
@@ -367,9 +373,9 @@ public sealed class MvView : UserControl
         _rightTools.Children.Add(_swap);
         _rightTools.Children.Add(_full);
 
-        _controlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _controlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _controlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _controlRow.ColumnDefinitions.Add(_leftCol);
+        _controlRow.ColumnDefinitions.Add(_centerCol);
+        _controlRow.ColumnDefinitions.Add(_rightCol);
         Grid.SetColumn(_songInfo, 0);
         Grid.SetColumn(_centerKeys, 1);
         Grid.SetColumn(_rightTools, 2);
@@ -401,6 +407,7 @@ public sealed class MvView : UserControl
     {
         _services.MvPlayerChanged += OnPlayerChanged;
         _services.HotComments.EnabledChanged += OnHotCommentsEnabledChanged;
+        _services.HotComments.CacheCleared += OnHotCommentsCacheCleared;
         _ui.AnimationsEnabledChanged += OnAnimationsEnabledChanged;
         _rootXaml = XamlRoot;
         if (_rootXaml is not null) _rootXaml.Changed += OnXamlRootChanged;
@@ -428,12 +435,15 @@ public sealed class MvView : UserControl
     {
         _services.MvPlayerChanged -= OnPlayerChanged;
         _services.HotComments.EnabledChanged -= OnHotCommentsEnabledChanged;
+        _services.HotComments.CacheCleared -= OnHotCommentsCacheCleared;
         _ui.AnimationsEnabledChanged -= OnAnimationsEnabledChanged;
         if (_rootXaml is not null) _rootXaml.Changed -= OnXamlRootChanged;
         _rootXaml = null;
         if (_contrast is not null) _contrast.Changed -= OnContrastChanged;
         _contrast = null;
         _drawn = null;
+        _scrubbing = false;
+        _volumeDragging = false;
         _commentsCts?.Cancel();
         _commentsCts?.Dispose();
         _commentsCts = null;
@@ -466,6 +476,12 @@ public sealed class MvView : UserControl
         if (!IsLoaded) return;
         _danmaku.SetSwitchEnabled(enabled);
         UpdateTalkVisual();
+    });
+
+    private void OnHotCommentsCacheCleared() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!IsLoaded || _services.Mv.Show is not { } show) return;
+        _ = LoadHotCommentsAsync(show.Track);
     });
 
     /// <summary>收起点开的那条热评卡片（给主窗口 Esc 优先消费）。</summary>
@@ -585,20 +601,25 @@ public sealed class MvView : UserControl
         EndPoint = new(0, 1),
         GradientStops =
         {
-            new GradientStop { Offset = 0, Color = Color.FromArgb(102, 0, 0, 0) },
-            new GradientStop { Offset = 1, Color = Color.FromArgb(0, 0, 0, 0) },
+            new GradientStop { Offset = 0.00, Color = Color.FromArgb(112, 0, 0, 0) },
+            new GradientStop { Offset = 0.36, Color = Color.FromArgb(82, 0, 0, 0) },
+            new GradientStop { Offset = 0.70, Color = Color.FromArgb(31, 0, 0, 0) },
+            new GradientStop { Offset = 1.00, Color = Color.FromArgb(0, 0, 0, 0) },
         },
     };
 
     private static LinearGradientBrush BottomFade() => new()
     {
-        StartPoint = new(0, 0),
-        EndPoint = new(0, 1),
+        StartPoint = new(0, 1),
+        EndPoint = new(0, 0),
         GradientStops =
         {
-            new GradientStop { Offset = 0, Color = Color.FromArgb(0, 0, 0, 0) },
-            new GradientStop { Offset = 0.55, Color = Color.FromArgb(124, 0, 0, 0) },
-            new GradientStop { Offset = 1, Color = Color.FromArgb(208, 0, 0, 0) },
+            new GradientStop { Offset = 0.00, Color = Color.FromArgb(204, 0, 0, 0) },
+            new GradientStop { Offset = 0.18, Color = Color.FromArgb(184, 0, 0, 0) },
+            new GradientStop { Offset = 0.38, Color = Color.FromArgb(143, 0, 0, 0) },
+            new GradientStop { Offset = 0.60, Color = Color.FromArgb(82, 0, 0, 0) },
+            new GradientStop { Offset = 0.80, Color = Color.FromArgb(31, 0, 0, 0) },
+            new GradientStop { Offset = 1.00, Color = Color.FromArgb(0, 0, 0, 0) },
         },
     };
 
@@ -638,42 +659,68 @@ public sealed class MvView : UserControl
     {
         var width = ActualWidth;
         var height = ActualHeight;
-        var isShort = height > 0 && MvDanmakuEngine.IsShortScreen(height);
-        var narrow = width > 0 && width <= 860;
-        var compact = width > 0 && width <= 720;
-        var tiny = width > 0 && width <= 560;
-
-        _close.Margin = isShort ? new Thickness(16, 12, 8, 0) : new Thickness(22, 18, 8, 0);
-        _bottom.Margin = isShort ? new Thickness(16, 0, 16, 10) : new Thickness(22, 0, 22, 18);
-        _shadeBottom.Height = isShort ? 170 : 240;
-
         var on = _drawn is not null && _drawn.Phase is not (MvPhase.Held or MvPhase.Blocked or MvPhase.Failed);
-        var seekH = isShort ? 34 : 40;
-        var ctlH = isShort ? 54 : 60;
-        _seekRowDef.Height = on ? new GridLength(seekH) : new GridLength(0);
-        _controlRowDef.Height = new GridLength(ctlH);
-        _progress.Height = seekH;
+        var hasComments = _hotComments?.HasComments == true;
+        var hasSwap = _drawn is { Items.Count: > 1 };
+        var layout = MvControlLayout.Compute(width, height, on, hasComments, hasSwap);
 
-        var mainSize = isShort ? 54 : 60;
-        _play.Width = _play.Height = mainSize;
-        _play.CornerRadius = new CornerRadius(mainSize / 2.0);
-        _playIcon.Size = isShort ? 36 : 42;
+        _close.Margin = new Thickness(layout.SideMargin, layout.TopCloseMargin, 8, 0);
+        _bottom.Margin = new Thickness(layout.SideMargin, 0, layout.SideMargin, layout.BottomMargin);
+        _shadeTop.Height = layout.ShadeTopHeight;
+        _shadeBottom.Height = layout.ShadeBottomHeight;
 
-        var tenSize = isShort ? 44 : 48;
-        _back.Width = _back.Height = _forward.Width = _forward.Height = tenSize;
-        _back.CornerRadius = _forward.CornerRadius = new CornerRadius(tenSize / 2.0);
-        _backIcon.Size = _forwardIcon.Size = isShort ? 22 : 24;
+        _seekRowDef.Height = on ? new GridLength(layout.SeekRowHeight) : new GridLength(0);
+        _controlRowDef.Height = new GridLength(layout.ControlRowHeight);
+        _progress.Height = layout.SeekRowHeight;
+        _seekRow.ColumnSpacing = layout.SeekSpacing;
+        _elapsed.MinWidth = _duration.MinWidth = layout.SeekTimeWidth;
+        _elapsed.FontSize = _duration.FontSize = layout.SeekFontSize;
 
-        var thumbSize = isShort ? 38 : 44;
-        _thumbBox.Width = _thumbBox.Height = thumbSize;
-        _thumbBox.CornerRadius = new CornerRadius(isShort ? 8 : 10);
-        _thumbBox.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        _play.Width = _play.Height = layout.MainButtonSize;
+        _play.CornerRadius = new CornerRadius(layout.MainButtonSize / 2.0);
+        _playIcon.Size = layout.MainIconSize;
 
-        _centerKeys.Spacing = compact ? 6 : isShort ? 12 : 20;
-        _controlRow.ColumnSpacing = compact ? 10 : isShort ? 12 : 20;
+        _back.Width = _back.Height = _forward.Width = _forward.Height = layout.TenButtonSize;
+        _back.CornerRadius = _forward.CornerRadius = new CornerRadius(layout.TenButtonSize / 2.0);
+        _backIcon.Size = _forwardIcon.Size = layout.TenIconSize;
 
-        _volume.Visibility = on && !narrow ? Visibility.Visible : Visibility.Collapsed;
-        _mute.Visibility = on && !tiny ? Visibility.Visible : Visibility.Collapsed;
+        _thumbBox.Width = _thumbBox.Height = layout.ThumbSize;
+        _thumbBox.CornerRadius = new CornerRadius(layout.ThumbCornerRadius);
+        _thumbBox.Visibility = layout.ShowThumb ? Visibility.Visible : Visibility.Collapsed;
+        _songInfo.Visibility = layout.ShowSongInfo ? Visibility.Visible : Visibility.Collapsed;
+
+        _centerKeys.Spacing = layout.CenterSpacing;
+
+        if (!on)
+        {
+            _leftCol.Width = new GridLength(1, GridUnitType.Star);
+            _centerCol.Width = new GridLength(0);
+            _rightCol.Width = GridLength.Auto;
+            _centerKeys.Margin = new Thickness(0);
+            _rightTools.Margin = layout.ShowSwap ? new Thickness(layout.ColumnGap, 0, 0, 0) : new Thickness(0);
+        }
+        else if (layout.CenterCentered)
+        {
+            _leftCol.Width = new GridLength(1, GridUnitType.Star);
+            _centerCol.Width = GridLength.Auto;
+            _rightCol.Width = new GridLength(1, GridUnitType.Star);
+            _centerKeys.Margin = new Thickness(layout.ColumnGap, 0, layout.ColumnGap, 0);
+            _rightTools.Margin = new Thickness(0);
+        }
+        else
+        {
+            _leftCol.Width = new GridLength(0);
+            _centerCol.Width = GridLength.Auto;
+            _rightCol.Width = new GridLength(1, GridUnitType.Star);
+            _centerKeys.Margin = new Thickness(0);
+            _rightTools.Margin = new Thickness(layout.ColumnGap, 0, 0, 0);
+        }
+
+        _volume.Visibility = layout.ShowVolume ? Visibility.Visible : Visibility.Collapsed;
+        _mute.Visibility = layout.ShowMute ? Visibility.Visible : Visibility.Collapsed;
+        _talk.Visibility = layout.ShowTalk ? Visibility.Visible : Visibility.Collapsed;
+        _swap.Visibility = layout.ShowSwap ? Visibility.Visible : Visibility.Collapsed;
+        _full.Visibility = layout.ShowFull ? Visibility.Visible : Visibility.Collapsed;
 
         if (width > 0)
         {
@@ -727,6 +774,8 @@ public sealed class MvView : UserControl
             _drawn = null;
             _track = null;
             _lastFrame = default;
+            _scrubbing = false;
+            _volumeDragging = false;
             _hotComments = null;
             _commentsCts?.Cancel();
             _commentsCts?.Dispose();
@@ -771,11 +820,8 @@ public sealed class MvView : UserControl
 
             var sharp = show.Item is { } item ? MvRules.Sharpness(item.Width, item.Height) : "";
             _facts.Text = $"{show.Track.ArtistName} · MV{(sharp.Length > 0 ? " " + sharp : "")}";
-            _swap.Visibility = show.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            _full.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             _seekRow.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             _centerKeys.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            _talk.Visibility = on && _hotComments?.HasComments == true ? Visibility.Visible : Visibility.Collapsed;
 
             _frame.Visibility = stuck ? Visibility.Collapsed : Visibility.Visible;
             _message.Visibility = stuck ? Visibility.Visible : Visibility.Collapsed;
@@ -834,8 +880,8 @@ public sealed class MvView : UserControl
         _commentsCts = cts;
 
         _hotComments = null;
-        _talk.Visibility = Visibility.Collapsed;
         _danmaku.SetSnapshot(null);
+        UpdateLayoutMetrics();
 
         HotCommentsSnapshot snapshot;
         try
@@ -854,8 +900,7 @@ public sealed class MvView : UserControl
         if (version != _commentsVersion || _track != track.Id) return;
 
         _hotComments = snapshot;
-        var on = _drawn is not null && _drawn.Phase is not (MvPhase.Held or MvPhase.Blocked or MvPhase.Failed);
-        _talk.Visibility = on && snapshot.HasComments ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLayoutMetrics();
         UpdateTalkVisual();
         _danmaku.SetSwitchEnabled(_services.HotComments.Enabled);
         _danmaku.SetSnapshot(snapshot);
@@ -873,10 +918,11 @@ public sealed class MvView : UserControl
         var on = _services.HotComments.Enabled;
         var high = IsHighContrast;
         var bright = high ? _ui.UIElementColor(UIElementType.Highlight) : DarkInk;
+        var barColor = high ? _ui.UIElementColor(UIElementType.Highlight) : DarkTalkBar;
         var muted = high ? _ui.UIElementColor(UIElementType.ButtonText) : DarkInkMuted;
 
         _talk.Foreground = new SolidColorBrush(on ? bright : muted);
-        _talkBar.Background = new SolidColorBrush(bright);
+        _talkBar.Background = new SolidColorBrush(barColor);
         _talkBar.OpacityTransition = _ui.AnimationsEnabled ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(200) } : null;
         _talkBar.Opacity = on ? 1 : 0;
 
@@ -919,12 +965,15 @@ public sealed class MvView : UserControl
         var mv = _services.Mv;
         if (mv.Show is not { } show) return;
         var total = mv.Duration;
-        var at = _dragging ? _scrubSeconds : mv.Position;
+        var at = _scrubbing ? _scrubSeconds : mv.Position;
 
-        _syncing = true;
         var volume = _services.PlaybackStore.LocalVolume * 100.0;
-        if (Math.Abs(_volume.Value - volume) > 0.5) _volume.Value = volume;
-        _syncing = false;
+        if (!_volumeDragging)
+        {
+            _syncing = true;
+            if (Math.Abs(_volume.Value - volume) > 0.5) _volume.Value = volume;
+            _syncing = false;
+        }
 
         var canSeek = show.Phase == MvPhase.On;
         _progress.IsEnabled = _back.IsEnabled = _forward.IsEnabled = canSeek;
@@ -968,7 +1017,8 @@ public sealed class MvView : UserControl
     /// <summary>有画面、正在放、没在操作、没开抽屉和热评卡时才淡出；暂停或开着抽屉时不淡出。</summary>
     private bool MayRest() =>
         _services.Mv is { Playing: true, Show: { Phase: MvPhase.On, Seen: true } }
-        && !_dragging
+        && !_scrubbing
+        && !_volumeDragging
         && _menu is null
         && !_drawerOpen
         && !_danmaku.HasOpenCard;
@@ -1070,7 +1120,7 @@ public sealed class MvView : UserControl
 
     private void OnProgressScrubStarted(object? sender, double seconds)
     {
-        _dragging = true;
+        _scrubbing = true;
         _scrubSeconds = seconds;
         _elapsed.Text = MvRules.Clock(seconds);
         Wake();
@@ -1084,13 +1134,13 @@ public sealed class MvView : UserControl
 
     private void OnProgressScrubCanceled(object? sender, EventArgs args)
     {
-        _dragging = false;
+        _scrubbing = false;
         Wake();
     }
 
     private void OnProgressSeekCommitted(object? sender, double seconds)
     {
-        _dragging = false;
+        _scrubbing = false;
         _services.Mv.SeekTo(seconds);
         Wake();
     }

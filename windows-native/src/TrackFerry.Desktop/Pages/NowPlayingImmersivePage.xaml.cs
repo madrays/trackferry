@@ -121,6 +121,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             _services.ThemeManager.BackdropChanged += OnBackdropChanged;
             _services.StageChanged += OnStageChanged;
             _services.HotComments.EnabledChanged += OnHotCommentsEnabledChanged;
+            _services.HotComments.CacheCleared += OnHotCommentsCacheCleared;
             _services.Mv.Changed += OnMvChanged;
             _services.MvTracks.Changed += UpdateMvButton;
             MvLayer.CoverOpened += TintFromCover;
@@ -150,6 +151,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             _syncTimer.Stop();
             _services.StageChanged -= OnStageChanged;
             _services.HotComments.EnabledChanged -= OnHotCommentsEnabledChanged;
+            _services.HotComments.CacheCleared -= OnHotCommentsCacheCleared;
             _services.Mv.Changed -= OnMvChanged;
             _services.MvTracks.Changed -= UpdateMvButton;
             MvLayer.CoverOpened -= TintFromCover;
@@ -385,6 +387,12 @@ public sealed partial class NowPlayingImmersivePage : Page
         if (!IsLoaded) return;
         if (!enabled) ClearAllBubbles();
         UpdateModeTabsVisual();
+    });
+
+    private void OnHotCommentsCacheCleared() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!IsLoaded || _services.PlaybackStore.CurrentTrack is not { } track) return;
+        _ = LoadCommentsAsync(track);
     });
 
     internal bool DismissMvPopup() => _mvOpen && MvLayer.DismissPopup();

@@ -54,6 +54,9 @@ public sealed class HotCommentsStore
 
     public event Action<bool>? EnabledChanged;
 
+    /// <summary>缓存被清空（如服务端热评开关变更、换服），正在显示的页面应按新设置重读。</summary>
+    public event Action? CacheCleared;
+
     public bool Toggle()
     {
         Enabled = !Enabled;
@@ -127,6 +130,7 @@ public sealed class HotCommentsStore
             _order.Clear();
             _inFlight.Clear();
         }
+        CacheCleared?.Invoke();
     }
 
     /// <summary>
@@ -144,7 +148,7 @@ public sealed class HotCommentsStore
             {
                 var epoch = _epoch;
                 task = FetchAndCacheAsync(repository, track, key, epoch);
-                _inFlight[key] = task;
+                if (!task.IsCompleted) _inFlight[key] = task;
             }
         }
         return await task.WaitAsync(ct).ConfigureAwait(false);
@@ -155,6 +159,10 @@ public sealed class HotCommentsStore
         try
         {
             var page = await repository.GetCommentsAsync(track.Id, track.Title, track.ArtistName, "hot", 0, CancellationToken.None).ConfigureAwait(false);
+            if (page.Failed)
+            {
+                return HotCommentsSnapshot.Empty(key, serverEnabled: false);
+            }
             var snapshot = page.Enabled && page.Items.Count > 0
                 ? new HotCommentsSnapshot(
                     key,
@@ -190,7 +198,10 @@ public sealed class HotCommentsStore
         {
             lock (_gate)
             {
-                _inFlight.Remove(key);
+                if (_epoch == epoch)
+                {
+                    _inFlight.Remove(key);
+                }
             }
         }
     }

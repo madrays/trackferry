@@ -36,9 +36,8 @@ public sealed class MvDanmakuOverlay : UserControl
     }
 
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(200);
-    private static readonly Color PillBg = Color.FromArgb(118, 9, 15, 18);
-    private static readonly Color PillHoverBg = Color.FromArgb(184, 9, 15, 18);
-    private static readonly Color PillRim = Color.FromArgb(32, 246, 243, 236);
+    private static readonly Color PillBg = Color.FromArgb(97, 9, 15, 18);
+    private static readonly Color PillHoverBg = Color.FromArgb(153, 9, 15, 18);
     private static readonly Color PillInk = Color.FromArgb(242, 246, 243, 236);
     private static readonly Color PillMuted = Color.FromArgb(158, 246, 243, 236);
     private static readonly Color HeartColor = Color.FromArgb(255, 236, 106, 92);
@@ -130,7 +129,13 @@ public sealed class MvDanmakuOverlay : UserControl
     {
         if (_engine.ControlsVisible == visible) return;
         var prevTop = _engine.Layout.Top;
-        _engine.SetViewport(ActualWidth, ActualHeight, visible);
+        var resized = _engine.SetViewport(ActualWidth, ActualHeight, visible);
+        if (resized)
+        {
+            ClearVisuals();
+            SyncRunning();
+            return;
+        }
         var nextTop = _engine.Layout.Top;
         if (Math.Abs(nextTop - prevTop) > 0.5)
         {
@@ -349,7 +354,6 @@ public sealed class MvDanmakuOverlay : UserControl
         var high = _highContrast;
         var bg = high ? _ui.UIElementColor(UIElementType.Window) : PillBg;
         var hoverBg = high ? _ui.UIElementColor(UIElementType.Highlight) : PillHoverBg;
-        var rim = high ? _ui.UIElementColor(UIElementType.WindowText) : PillRim;
         var ink = high ? _ui.UIElementColor(UIElementType.WindowText) : PillInk;
         var muted = high ? _ui.UIElementColor(UIElementType.WindowText) : PillMuted;
         var heart = high ? _ui.UIElementColor(UIElementType.Highlight) : HeartColor;
@@ -406,8 +410,8 @@ public sealed class MvDanmakuOverlay : UserControl
             Padding = new Thickness(padH, 0, padH, 0),
             CornerRadius = new CornerRadius(radius, radius, radius, tail),
             Background = new SolidColorBrush(bg),
-            BorderBrush = new SolidColorBrush(rim),
-            BorderThickness = new Thickness(1),
+            BorderBrush = high ? new SolidColorBrush(_ui.UIElementColor(UIElementType.WindowText)) : null,
+            BorderThickness = high ? new Thickness(1) : new Thickness(0),
             Child = row,
         };
         AutomationProperties.SetName(pill, $"{AuthorOf(comment)}：{single}");
@@ -683,6 +687,18 @@ public sealed class MvDanmakuOverlay : UserControl
         var left = MvDanmakuEngine.ComputeOpenCardX(anchorX, ActualWidth, cardW, layout.IsShort);
         var top = Math.Clamp(layout.Top, 12, Math.Max(12, ActualHeight - cardH - 16));
 
+        var openKey = slot.Item.Key;
+        allBtn.Loaded += (_, _) =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_openKey == openKey && allBtn.IsLoaded)
+                {
+                    allBtn.Focus(FocusState.Programmatic);
+                }
+            });
+        };
+
         _cardDismiss.Visibility = Visibility.Visible;
         _cardCanvas.Children.Clear();
         Canvas.SetLeft(card, left);
@@ -690,7 +706,6 @@ public sealed class MvDanmakuOverlay : UserControl
         _cardCanvas.Children.Add(card);
 
         CardOpenChanged?.Invoke(true);
-        allBtn.Focus(FocusState.Programmatic);
     }
 
     private void RemoveSlot(int key)

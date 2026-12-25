@@ -2583,6 +2583,10 @@ public sealed partial class SettingsPage : Page
         if (_isInitializing || !_services.CanSettings || !CommentsExpander.IsEnabled || _lastSnap?.Comments is null) return;
         CommentsCoverRow.Visibility = CommentsEnableSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
         var res = await _services.ApiClient.SaveCommentsSettingsAsync(new CommentsSettingsModel(CommentsEnableSwitch.IsOn, CommentsCoverFallbackSwitch.IsOn));
+        if (res.Ok)
+        {
+            _services.HotComments.ClearCache();
+        }
         CommentsSettingSummaryText.Text = !CommentsEnableSwitch.IsOn ? "关" : (CommentsCoverFallbackSwitch.IsOn ? "开 · 含翻唱" : "开 · 仅原版");
         NotifyFeedback(res.Message);
     }

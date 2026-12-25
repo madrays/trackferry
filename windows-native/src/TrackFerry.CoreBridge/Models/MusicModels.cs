@@ -291,7 +291,8 @@ public sealed record CommentPage(
     bool HasMore,
     IReadOnlyList<TrackComment> Items,
     int? NextOffset = null,
-    bool Enabled = true
+    bool Enabled = true,
+    bool Failed = false
 );
 
 /// <summary>
