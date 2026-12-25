@@ -79,6 +79,7 @@ type Route struct {
 	asked string
 	queue []int64
 	order []int64
+	mix   bool // queue stands in the list's order; a speaker in shuffle mixes what follows the first
 	// outside are the online songs of a list, under the negative ids of queue and order.
 	outside map[int64]Outside
 	ahead   []online.Candidate // online songs to play on after it
@@ -86,6 +87,10 @@ type Route struct {
 
 // Ahead is the online songs that play on after this one, in order.
 func (r *Route) Ahead() []online.Candidate { return r.ahead }
+
+// Mix says that a speaker in shuffle mixes what follows the first song of Queue: the list was
+// not mixed here, and nobody asked for its order.
+func (r *Route) Mix() bool { return r.mix }
 
 // Match is the local file chosen, if any.
 func (r *Route) Match() *library.Match { return r.match }

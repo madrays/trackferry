@@ -3,6 +3,7 @@ package takeover
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -86,8 +87,13 @@ func (d *Dispatcher) goesOn(req *Request, rt *routing.Route, web bool) {
 			q.outside[id] = Item{Online: o.Key, Title: o.Title, Artist: o.Artist}
 		}
 		if !rt.Shuffled {
-			if at := slices.Index(q.order, ids[0]); at >= 0 && (rt.Ordered || d.PlayMode(context.Background(), dev) == ModeLoop) {
+			mode := d.PlayMode(context.Background(), dev)
+			if at := slices.Index(q.order, ids[0]); at >= 0 && (rt.Ordered || mode == ModeLoop) {
 				q.ids, q.pos = slices.Clone(q.order), at
+			} else if rt.Mix() && mode == ModeShuffle {
+				q.ids = slices.Clone(ids)
+				rest := q.ids[1:]
+				rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
 			}
 		}
 		req.Progress = d.progressOf(q, rt)

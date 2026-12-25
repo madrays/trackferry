@@ -33,6 +33,8 @@ type Intent struct {
 	Control string `json:"control,omitempty"` // pause | resume | next | previous | stop; add | remove | list_add | list_remove; favorites | playlist | album
 	// Follow: only means something right after a song.
 	Follow bool `json:"follow,omitempty"`
+	// InOrder: a folder asked for with 顺序播放 or 循环播放, so not mixed whatever the speaker is set to.
+	InOrder bool `json:"in_order,omitempty"`
 }
 
 // Music reports whether the command is something TrackFerry handles.

@@ -91,9 +91,10 @@ func chart(body string) (Intent, bool) {
 
 // list recognises "播放我的收藏", "播放测试歌单", "随机播放歌单测试".
 func list(q string) (Intent, bool) {
-	body, ok := "", false
+	body, ok, inOrder := "", false, false
 	for _, v := range listVerbs {
 		if body, ok = strings.CutPrefix(q, v); ok {
+			inOrder = v == "顺序播放" || v == "循环播放"
 			break
 		}
 	}
@@ -119,6 +120,7 @@ func list(q string) (Intent, bool) {
 		}
 	}
 	if in, ok := folder(body); ok {
+		in.InOrder = inOrder
 		return in, true
 	}
 	return album(body)

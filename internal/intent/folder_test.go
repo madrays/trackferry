@@ -16,6 +16,9 @@ func TestFolderRequests(t *testing.T) {
 		"播放这首歌所在的文件夹":     {Kind: KindList, Control: ListFolder, Follow: true},
 		"播放这首歌所在的目录":      {Kind: KindList, Control: ListFolder, Follow: true},
 		"播放文件夹里的歌":        {Kind: KindList, Control: ListFolder, Follow: true},
+		"随机播放华语文件夹":       {Kind: KindList, Control: ListFolder, Title: "华语"},
+		"顺序播放华语文件夹":       {Kind: KindList, Control: ListFolder, Title: "华语", InOrder: true},
+		"循环播放这个文件夹":       {Kind: KindList, Control: ListFolder, Follow: true, InOrder: true},
 	} {
 		if got := Parse(q); got != want {
 			t.Errorf("%s: %+v, want %+v", q, got, want)
