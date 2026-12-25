@@ -269,12 +269,14 @@ internal fun TvMineScreen(
                 targetState = shown,
                 transitionSpec = { fadeIn(tween(220, easing = Settle)) togetherWith fadeOut(tween(90)) },
                 label = "settings pane",
-                modifier = Modifier.fillMaxSize(),
+                // 按钮往左挂出去一点才和标题对齐，两头留出它的光的位置，不然会被滚动的边裁掉
+                modifier = Modifier.focusBleed().fillMaxSize(),
             ) { active ->
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = FocusBleed),
                     verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 18.dp),
                 ) {
                     when (active) {
@@ -371,12 +373,14 @@ private fun SettingNavRow(
 
 /** 右边每一页的开头：大标题，下面一句现在的状态。 */
 @Composable
-private fun PaneTitle(title: String, short: Boolean, note: String, dot: Color? = null) {
+private fun PaneTitle(title: String, short: Boolean, note: String, dot: Color? = null, failed: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(bottom = if (short) 0.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 6.dp)) {
         FitText(title, color = Ink, fontSize = if (short) 24.sp else 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
         if (note.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             if (dot != null) Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
-            FitText(note, color = Ink.copy(alpha = .72f), fontSize = if (short) 13.sp else 15.sp)
+            // 失败的原因要看得全，放不下就换行
+            if (failed) Text(note, color = Accent, fontSize = if (short) 13.sp else 15.sp, lineHeight = if (short) 19.sp else 22.sp)
+            else FitText(note, color = Ink.copy(alpha = .72f), fontSize = if (short) 13.sp else 15.sp)
         }
     }
 }
@@ -618,7 +622,7 @@ private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focu
         else -> false
     }
 
-    PaneTitle("应用更新", short, statusLine)
+    PaneTitle("应用更新", short, statusLine, failed = step is TvUpdate.Step.Failed)
     Column(Modifier.fillMaxWidth()) {
         InfoRow("当前版本", "v$version", short)
         InfoRow(
