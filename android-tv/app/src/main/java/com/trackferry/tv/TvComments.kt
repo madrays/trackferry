@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
@@ -124,6 +124,23 @@ private class Floating(val n: Long, val c: TvComment, val lane: Float, val life:
     /** 已经升过自己一个身位，下一条可以出来了。 */
     var clear by mutableStateOf(false)
 }
+
+/** 整页热评的列表跟着哪首歌走：换歌从第一条重新看，同一首歌重新取热评不跳回顶部。 */
+internal class CommentList {
+    private var song: String? = null
+    var state: LazyListState = LazyListState()
+        private set
+
+    fun follow(title: String, artist: String, online: String?): LazyListState {
+        val key = "$title\u0001$artist\u0001${online.orEmpty()}"
+        if (key != song) {
+            song = key
+            state = LazyListState()
+        }
+        return state
+    }
+}
+
 private val Rise = CubicBezierEasing(.3f, .1f, .5f, 1f)
 
 /**
@@ -197,7 +214,7 @@ internal fun CommentsPanel(nas: NasConnection, title: String, artist: String, on
     var next by remember(first) { mutableStateOf(first.next) }
     var more by remember(first) { mutableStateOf(first.more) }
     var busy by remember(first) { mutableStateOf(false) }
-    val list = rememberLazyListState()
+    val list = remember { CommentList() }.follow(title, artist, online)
     LaunchedEffect(first) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last ->
             if (!more || busy || last < items.size - 4) return@collect

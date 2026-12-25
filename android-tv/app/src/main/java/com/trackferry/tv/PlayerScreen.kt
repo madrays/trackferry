@@ -447,10 +447,10 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val talkOnline = nasKey?.takeIf { it.toLongOrNull() == null }
     val talk = rememberComments(nas, playback.title, playback.artist, talkOnline)
     val afloat by CommentSettings.afloat.collectAsState()
-    // 版本、音效、热评和全屏歌词打开后直接停在内容上：正在用的那个、第一条、调歌词快慢的按钮
+    // 版本、音效、热评和全屏歌词打开后直接停在内容上：正在用的那个、第一条、换歌词的按钮
     fun content(): Boolean = when (panel) {
         PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments -> insideFocus.take()
-        PlayerPanel.Lyrics -> if (lyrics.isNotEmpty()) adjustFocus.take() else !loadingLyrics && lyricsSourceFocus.take()
+        PlayerPanel.Lyrics -> !loadingLyrics && lyricsSourceFocus.take()
         else -> false
     }
     LaunchedEffect(panel) {
@@ -477,7 +477,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
             else -> dismiss.take()
         }
     }
-    LaunchedEffect(panel, loadingLyrics, lyrics.isNotEmpty(), talk.items.isNotEmpty()) { withFrameNanos {}; landing.land(::content) }
+    LaunchedEffect(panel, loadingLyrics, talk.items.isNotEmpty()) { withFrameNanos {}; landing.land(::content) }
     // 开着的时候换了歌，内容整个重来，拿着焦点的那一行没了：当作重新打开。内容还在（音效、歌词已备好）就不动
     val wasInside = remember(nasKey) { inside[0] }
     LaunchedEffect(nasKey) {

@@ -52,6 +52,13 @@ internal const val DRIFT_STAY = 7_000f
 private const val DRIFT_GAP = 72f
 /** 十五秒左右横穿一屏，dp 每秒。一行里都一样快，后面的追不上前面的。 */
 internal fun driftSpeed(width: Float) = (width / 15).coerceIn(56f, 128f)
+/** 原地淡入时第几行从屏宽多少开始。 */
+internal fun driftStart(lane: Int) = .07f + .3f * lane
+/** 一行最宽多宽，dp：原有上限，原地淡入时还不超过它右边剩下的地方。 */
+internal fun driftMaxWidth(width: Float, lane: Int, stay: Boolean): Float {
+    val cap = minOf(26 * 19f, width * .62f)
+    return if (stay) minOf(cap, width * (1f - driftStart(lane))) else cap
+}
 /** 原地淡入淡出时，过了 [gone]（0 到 1）有多亮。 */
 internal fun driftShade(gone: Float) = when {
     gone < .1f -> gone / .1f
@@ -88,7 +95,12 @@ internal class DriftRun(items: List<TvComment>, private val width: Float, privat
         if (over) up.removeAll(::done)
         idle += ms
         if (idle < DRIFT_EVERY || order.isEmpty()) return
-        val lane = (0 until lanes).map { ((made + it) % lanes).toInt() }.firstOrNull(::free) ?: return
+        var lane = -1
+        for (i in 0 until lanes) {
+            val pick = ((made + i) % lanes).toInt()
+            if (free(pick)) { lane = pick; break }
+        }
+        if (lane < 0) return
         up += Fly(made, order[(made % order.size).toInt()], lane)
         made++
         idle = 0f
@@ -160,10 +172,10 @@ private fun FlyLine(f: Fly, width: Dp, stay: Boolean, top: () -> Float) {
     Row(
         Modifier.graphicsLayer {
             translationY = (top() + 48f * f.lane) * density
-            translationX = (if (stay) width.value * (.07f + .3f * f.lane) else width.value - f.far.floatValue) * density
+            translationX = (if (stay) width.value * driftStart(f.lane) else width.value - f.far.floatValue) * density
             alpha = if (stay) f.shade.floatValue else 1f
         }.onSizeChanged { f.wide = it.width / density }
-            .widthIn(max = minOf(26 * 19f, width.value * .62f).dp).height(39.dp)
+            .widthIn(max = driftMaxWidth(width.value, f.lane, stay).dp).height(39.dp)
             .background(Color(0x61090F12), RoundedCornerShape(topStart = 19.5.dp, topEnd = 19.5.dp, bottomEnd = 19.5.dp, bottomStart = 7.dp))
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically,

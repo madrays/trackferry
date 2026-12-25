@@ -23,6 +23,21 @@ class DriftTest {
     }
 
     @Test
+    fun standingLinesLeaveRoomForTheirLikes() {
+        val width = 960f
+        for (lane in 0..2) {
+            val start = width * driftStart(lane)
+            val max = driftMaxWidth(width, lane, stay = true)
+            assertTrue("第 ${lane + 1} 行右边会被裁", start + max <= width + .001f)
+        }
+        assertEquals(width * .33f, driftMaxWidth(width, 2, stay = true), .001f)
+        assertEquals("两行时不变", driftMaxWidth(width, 0, stay = false), driftMaxWidth(width, 0, stay = true), 0f)
+        assertEquals("两行时不变", driftMaxWidth(width, 1, stay = false), driftMaxWidth(width, 1, stay = true), 0f)
+        assertEquals("窄屏也不超出去", 600f * .33f, driftMaxWidth(600f, 2, stay = true), .001f)
+        assertEquals("飘着时不变", driftMaxWidth(width, 2, stay = false), minOf(494f, width * .62f), 0f)
+    }
+
+    @Test
     fun theFirstComesAtOnceAndTheNextOnlyAfterAPause() {
         val run = DriftRun(said(5), 960f, 2, stay = false)
         run.tick(20f)
