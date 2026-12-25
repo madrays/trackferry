@@ -76,6 +76,7 @@ const server = http.createServer(async (req, res) => {
     if (stream) return state.gone || !items.length ? json({ error: 'no_mv', message: '没有这个 MV' }, 404) : bytes(req, res, clip, 'video/mp4');
     if (req.method === 'PUT') state.mvs[track] = body.video ? [mv(body.video, { auto: false })] : body.video === null ? [mv(11)] : [];
     await wait(state.infoDelay);
+    if (state.infoFails) return json({ error: 'internal', message: '服务端正忙' }, 500);
     return json({ items: state.mvs[track] ?? [] });
   }
   if (p === '/api/devices/spk1/handoff/pause') await wait(state.stopDelay);
@@ -438,6 +439,55 @@ const checks = {
     await closed(t.page);
     await t.page.waitForFunction(() => navigator.mediaSession.playbackState === 'playing');
     await t.close();
+  },
+  async 切到后台键还给歌小窗除外() {
+    const t = await open('#/home');
+    await playSong(t.page);
+    await tag(t.page, 1).click();
+    await t.video('!v.paused && v.currentTime > .1');
+    const hide = (hidden, small) => t.page.evaluate(({ hidden, small }) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, value: small ? document.querySelector('.mv-video video') : null });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, { hidden, small });
+    const owner = (mv) => t.page.waitForFunction((mv) => (navigator.mediaSession.metadata?.album === 'MV') === mv, mv);
+    await hide(true, true);
+    await t.page.waitForTimeout(100);
+    await owner(true);
+    await t.video('!v.paused');
+    await hide(false);
+    await hide(true);
+    await owner(false);
+    await t.video('v.paused');
+    await hide(false);
+    await owner(true);
+    await hide(true);
+    await owner(false);
+    await press(t.page, 'play');
+    await closed(t.page);
+    assert.equal((await audio(t.page)).paused, false);
+    await t.close();
+  },
+  async 没问到放哪个时歌接着放() {
+    for (const set of [{ infoFails: true }, { empty: true }]) {
+      const t = await open('#/home');
+      await playSong(t.page);
+      state.infoFails = set.infoFails;
+      state.infoDelay = 150;
+      const kept = state.mvs[1];
+      if (set.empty) state.mvs[1] = [];
+      await tag(t.page, 1).evaluate((b) => b.click());
+      await t.page.locator('.mv[data-phase=failed]').waitFor();
+      await t.page.waitForFunction(() => !document.querySelector('audio').paused);
+      await t.page.waitForTimeout(300);
+      assert.equal(await t.page.locator('.mv[data-phase=failed]').count(), 1, '说明留着，不自己关掉');
+      state.infoFails = false;
+      state.mvs[1] = kept;
+      await t.page.getByRole('button', { name: '重试' }).click();
+      await t.video('!v.paused && v.currentTime > .1');
+      assert.equal((await audio(t.page)).paused, true);
+      await t.close();
+    }
   },
   async 音箱没停时媒体键放不出MV() {
     state.stopFails = true;

@@ -134,10 +134,11 @@ function run(of: Showing, item: MVItem | null, at = 0) {
   void (async () => {
     let items = current()?.items ?? [];
     if (!item) {
-      try { items = (await api.mvOf(song.id)).items; } catch (e) { if (current()) fail(of, (e as ApiError).message); return; }
+      const missed = (why: string) => { fail(of, why); lv.back(); leaving = lv; }; // 还没放出来，歌接着放
+      try { items = (await api.mvOf(song.id)).items; } catch (e) { if (current()) missed((e as ApiError).message); return; }
       if (!current()) return;
       infos.set(song.id, items);
-      if (!items.length) { fail(of, '这首歌的 MV 已经不在了。'); return; }
+      if (!items.length) { missed('这首歌的 MV 已经不在了。'); return; }
       item = choose(items, canOf(video));
       if (!item) { patch(of, { items }); block(of, whyNot(items[0], canOf(video))); return; }
       if (item.id !== items[0].id) load(item.id);
@@ -424,14 +425,17 @@ function Screen({ s }: { s: Showing }) {
     return () => events.forEach(([e, f]) => video.removeEventListener(e, f));
   }, [video]);
   useEffect(() => { video.volume = h.canVolume ? h.volume / 100 : 1; }, [video, h.canVolume, h.volume]);
-  useKeys(song, video, playing, phase === 'on' && !closing);
-
-  // 退到后台、锁屏就停下，不转成只放声音；开着小窗的除外。
+  // 退到后台、锁屏就停下，不转成只放声音，按键也还给歌；开着小窗的除外。
+  const [away, setAway] = useState(false);
   useEffect(() => {
-    const f = () => { if (document.hidden && !floating(video)) video.pause(); };
+    const look = () => setAway(document.hidden && !floating(video));
+    const f = () => { if (document.hidden && !floating(video)) video.pause(); look(); };
+    const floats = ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged'];
     document.addEventListener('visibilitychange', f);
-    return () => document.removeEventListener('visibilitychange', f);
+    for (const e of floats) video.addEventListener(e, look);
+    return () => { document.removeEventListener('visibilitychange', f); for (const e of floats) video.removeEventListener(e, look); };
   }, [video]);
+  useKeys(song, video, playing, phase === 'on' && !closing && !away);
   // 睡眠定时到了：MV 一起停，关掉以后歌也不再响。
   const until = useSleepUntil(), wasUntil = useRef(until);
   useEffect(() => {
@@ -439,7 +443,8 @@ function Screen({ s }: { s: Showing }) {
     wasUntil.current = until;
   }, [until]); // eslint-disable-line react-hooks/exhaustive-deps
   // 歌在本机响了，或那台设备又放起来了：声音只留一边。
-  useEffect(() => { if (h.on && phase !== 'blocked') close('away'); }, [h.on, phase]);
+  const back = phase === 'blocked' || phase === 'failed' && !!s.leave?.over; // 没放出来，歌已经接回去了
+  useEffect(() => { if (h.on && !back) close('away'); }, [h.on, back]);
   const farNow = s.leave && !s.leave.over && s.leave.far ? s.leave.far.state() : null, farHeld = useRef(false);
   useEffect(() => {
     const settled = phase === 'on' || phase === 'failed'; // 断流以后那边也可能又放起来
@@ -520,7 +525,7 @@ function Screen({ s }: { s: Showing }) {
             {phase === 'on' && !playing && !waiting && !closing && <span className="mv-play" aria-hidden="true">{icons.play}</span>}
             {!on && <div className="mv-said" role="alert">
               <b>{phase === 'blocked' ? '这里放不了这个 MV' : phase === 'held' ? 'MV 还没开始放' : 'MV 停下了'}</b>
-              <p>{note}{phase === 'blocked' && (h.on ? '歌接着放，不受影响。' : '')}</p>
+              <p>{note}{back && (h.on ? '歌接着放，不受影响。' : '')}</p>
               <div>{phase !== 'blocked' && <button ref={first} type="button" className="btn btn-primary" onClick={retry}>重试</button>}
                 <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
             </div>}
