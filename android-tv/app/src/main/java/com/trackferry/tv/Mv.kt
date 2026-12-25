@@ -84,14 +84,18 @@ internal fun mvSharpness(width: Int, height: Int): String {
 internal fun mvFacts(v: MvItem) = listOf(mvSharpness(v.width, v.height), v.container.uppercase(), if (v.duration > 0) clock(v.duration) else "")
     .filter { it.isNotBlank() }.joinToString(" · ")
 
-/** 播放列表里眼前这首：[key] 认是不是同一首，[on] 是在放或正要放。 */
-internal data class MvOn(val key: String, val track: Long?, val on: Boolean, val count: Int)
+/** 播放列表里眼前这首：[key] 认是不是同一首，[on] 是在放或正要放，[entry] 是它在这份列表里的条目。 */
+internal data class MvOn(val key: String, val track: Long?, val on: Boolean, val count: Int, val entry: String = key)
 
 /** 电视自己放歌的那一边。 */
 internal interface MvDeck {
     /** 应用里的音量，MV 跟着用。 */
     val volume: Float
     fun song(): MvOn?
+    /** 这个条目还在列表里，说明没换过列表。 */
+    fun holds(entry: String): Boolean
+    /** 歌的播放器还没接上或列表还没读回来，等有歌了再做。 */
+    fun later(then: () -> Unit)
     fun pause()
     /** 停着的时候把解码器让出来，列表和秒数不动。 */
     fun free()
@@ -114,7 +118,11 @@ internal class MvLeave(track: Long, private val deck: MvDeck) {
         deck.free()
     }
 
-    private fun once(end: () -> Unit) { if (!over) { over = true; end() } }
+    private fun once(end: () -> Unit) {
+        if (over) return
+        over = true
+        if (was && deck.song() == null) deck.later(end) else end()
+    }
 
     /** 停的时候是哪首，现在还是哪首、还停着，才动它。 */
     private fun same(): Boolean { val now = deck.song(); return now != null && now.key == song?.key && !now.on }
@@ -185,9 +193,15 @@ internal class MvShow(
     /** 关掉了；窗口可能晚一帧才走，这时按键已经归歌。 */
     var over = false
         private set
-    private var front = true
+    /** 在前台；不在时谁按播放都不出声。 */
+    var front = true
+        private set
     /** 用户最后是要放还是要停。打开途中说过停的，打开以后也不能自己放起来。 */
     private var wants = true
+    /** 用户最后按的是暂停：退出和看完都不接着放歌。离开前台不算用户按的。 */
+    private var quiet = false
+    /** 点开那一刻在放的歌。 */
+    private var before: MvOn? = null
     private var awake = true
     /** 试过放不了的，不再自动选它。 */
     private val bad = mutableSetOf<Long>()
@@ -195,6 +209,8 @@ internal class MvShow(
     /** 放起来过，歌已经为它停下；没有的话歌一直在响。 */
     val started get() = leave != null
     val songOn get() = deck.song()?.on == true
+    /** MV 已经不占声音，播放、暂停键归歌；正在挑另一个时也一样。 */
+    val out get() = over || phase == MvPhase.Blocked || phase == MvPhase.Failed
     fun playable(v: MvItem) = v.id !in bad && mvVerdict(v, can).fit != MvFit.No
 
     fun start() = load(null, 0)
@@ -204,7 +220,9 @@ internal class MvShow(
         why = ""
         seen = false
         wants = true
+        quiet = false
         on = true
+        before = deck.song()
         job?.cancel()
         job = scope.launch {
             val found = try { ask() } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -212,6 +230,7 @@ internal class MvShow(
                 return@launch
             }
             if (over) return@launch
+            if (leave == null && newcomer()) { close(MvEnd.Away); return@launch }
             items = found
             if (found.isEmpty()) { fail(GONE); return@launch }
             val same = found.firstOrNull { it.id == prefer && playable(it) }
@@ -236,19 +255,29 @@ internal class MvShow(
     }
 
     /** 换成另一个，从头放。 */
-    fun swap(v: MvItem) { if (!over && (v.id != item?.id || phase != MvPhase.On)) { wants = true; play(v, 0) } }
+    fun swap(v: MvItem) { if (!over && (v.id != item?.id || phase != MvPhase.On)) { job?.cancel(); wants = true; quiet = false; play(v, 0) } }
     fun retry() { if (phase == MvPhase.Failed) { bad.clear(); load(item?.id, at) } }
 
     fun hold(play: Boolean) {
-        if (over || phase != MvPhase.Opening && phase != MvPhase.On) return
+        if (over || phase != MvPhase.Opening && phase != MvPhase.On || play && !front) return
+        quiet = !play
+        halt(play)
+    }
+    private fun halt(play: Boolean) {
         wants = play
         on = play
         video?.on = play
     }
     fun toggle() = hold(!on)
+    /** 手机、网页或音箱发来暂停、停止：歌本来就停着，要停的是 MV。 */
+    fun songPaused() {
+        hold(false)
+        quiet = true
+        before = before?.copy(on = false)
+    }
     /** 说原因时和关掉以后，播放、暂停键归歌；null 是切换。MV 断在半路时按播放，就是不看了、接着听歌。 */
     fun songHold(play: Boolean?) {
-        if (!(play ?: !songOn)) { deck.pause(); return }
+        if (!(play ?: !songOn)) { quiet = true; deck.pause(); return }
         if (leave?.over == false) close(MvEnd.Away)
         deck.resume()
     }
@@ -292,7 +321,7 @@ internal class MvShow(
         letGo()
         why = reason
         phase = MvPhase.Blocked
-        leave?.back()
+        if (quiet) leave?.drop() else leave?.back()
     }
     private fun fail(reason: String) {
         if (over) return
@@ -311,12 +340,21 @@ internal class MvShow(
         over = true
         job?.cancel()
         letGo()
-        when (how) { MvEnd.Back -> leave?.back(); MvEnd.Over -> leave?.done(); MvEnd.Away -> leave?.drop() }
+        when (if (quiet) MvEnd.Away else how) { MvEnd.Back -> leave?.back(); MvEnd.Over -> leave?.done(); MvEnd.Away -> leave?.drop() }
         closed()
     }
 
     /** 歌在电视上响了（手机、网页或音箱接力过来的）：声音只留一边。 */
-    fun songStarted() { if (phase != MvPhase.Blocked && leave?.over == false) close(MvEnd.Away) }
+    fun songStarted() {
+        if (phase == MvPhase.Opening && leave == null && newcomer() || phase != MvPhase.Blocked && leave?.over == false) close(MvEnd.Away)
+    }
+
+    /** 点开以后才送来并放起来的歌。原来就在放的，和同一份列表自己放到下一首的，都不算。 */
+    private fun newcomer(): Boolean {
+        val now = deck.song()?.takeIf { it.on } ?: return false
+        val was = before?.takeIf { it.on } ?: return true
+        return now.entry != was.entry && !deck.holds(was.entry)
+    }
 
     /** 按下一首：关掉 MV，放列表里的下一首；没有下一首时像平常那样关掉。 */
     fun next() {
@@ -328,7 +366,7 @@ internal class MvShow(
     }
 
     /** 离开前台、屏保或待机：停下，不转成只放声音，回来也等人按。还没放起来的就算了，歌照常。 */
-    fun pause() { front = false; if (phase == MvPhase.Opening && leave == null) close() else hold(false) }
+    fun pause() { front = false; if (phase == MvPhase.Opening && leave == null) close() else if (!out) halt(false) }
     fun resumed() { front = true }
     fun sleep() { awake = false; video?.sleep(); seen = false }
     fun wake() { awake = true; video?.wake() }
@@ -389,6 +427,9 @@ internal fun mvKey(code: Int, mode: MvMode, down: Boolean, repeat: Int = 0): MvD
         }
     }
 }
+
+/** 没人动时按钮和进度条该不该收起。收按钮不算有人动，否则进度条又要多留一轮。 */
+internal fun mvRests(on: Boolean, seen: Boolean, mode: MvMode) = on && seen && (mode == MvMode.Stage || mode == MvMode.Buttons)
 
 /** 返回键：先收起挑选和按钮，再关掉。null 是关掉；画面还没出来时按钮收不起来，直接关。 */
 internal fun mvBack(mode: MvMode, seen: Boolean = true): MvMode? = when (mode) {

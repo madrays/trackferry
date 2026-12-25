@@ -95,6 +95,8 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
         buttons = to == MvMode.Buttons
         if (to == MvMode.Stage) stage.take() // 按钮马上就没了，先把焦点接过来
     }
+    // 正在挑另一个时停了下来：收起挑选，说原因，焦点落到那里的按钮上
+    LaunchedEffect(show.phase) { if (show.out) picking = false }
     fun back() { mvBack(mode, show.seen)?.let(::go) ?: show.close() }
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // 画面后面不要系统再压一层灰
@@ -106,9 +108,10 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
         val jump = remember { MvJump() }
         var touched by remember { mutableIntStateOf(0) }
         var awake by remember { mutableStateOf(true) }
-        LaunchedEffect(touched, show.on, show.seen, mode) {
+        val rests = mvRests(show.on, show.seen, mode)
+        LaunchedEffect(touched, rests) {
             awake = true
-            if (!show.on || !show.seen || mode == MvMode.Pick || mode == MvMode.Notice) return@LaunchedEffect
+            if (!rests) return@LaunchedEffect
             delay(REST_MS)
             awake = false
             if (buttons) go(MvMode.Stage)
@@ -138,7 +141,7 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { e ->
                 val key = e.nativeKeyEvent
                 val down = key.action == android.view.KeyEvent.ACTION_DOWN
-                val act = mvKey(key.keyCode, if (show.over) MvMode.Notice else mode, down, key.repeatCount)
+                val act = mvKey(key.keyCode, if (show.out) MvMode.Notice else mode, down, key.repeatCount)
                 touched++
                 if (!down && act == MvDo.None) land()
                 when (act) {

@@ -66,8 +66,13 @@ class MvTest {
         val did = mutableListOf<String>()
         var key = "a"
         var free = false
+        var entries = listOf("1", "2", "3")
+        var at = 0
+        var late: (() -> Unit)? = null
         override val volume = 1f
-        override fun song() = track?.let { MvOn(key, it, on, count) }
+        override fun song() = track?.let { MvOn(key, it, on, count, entries[at]) }
+        override fun holds(entry: String) = entry in entries
+        override fun later(then: () -> Unit) { late = then }
         override fun pause() { on = false; did += "停" }
         override fun free() { free = true }
         override fun ready() { free = false }
@@ -329,6 +334,139 @@ class MvTest {
         c.show.toggle()
         c.show.songHold(false)
         assertEquals("关掉后马上归歌", listOf("停", "放", "停"), c.deck.did)
+    }
+
+    @Test fun aNewListSentWhileOpeningWinsOverTheMv() {
+        fun opening(deck: Deck, change: (Stage) -> Unit): Stage {
+            val reply = CompletableDeferred<List<MvItem>>()
+            val s = Stage(deck, emptyList(), ask = { reply.await() })
+            s.show.start()
+            change(s)
+            reply.complete(listOf(item()))
+            return s
+        }
+        fun Deck.load() { key = "n"; track = 9; entries = listOf("8", "9"); at = 0; on = true }
+        for (told in listOf(true, false)) for (deck in listOf(Deck(1), Deck(1, on = false), Deck(null))) {
+            val s = opening(deck) { it.deck.load(); if (told) it.show.songStarted() }
+            assertTrue(s.closed && s.opened.isEmpty())
+            assertEquals("新歌不能被停", emptyList<String>(), deck.did)
+        }
+        val same = opening(Deck(1)) { it.show.songStarted() }
+        assertTrue("打开前就在放的不算", !same.closed && same.now.on)
+        val onward = opening(Deck(1)) { it.deck.at = 1; it.deck.key = "b"; it.show.songStarted() }
+        assertTrue("同一份列表自己放到下一首不算", !onward.closed && onward.now.on)
+        val again = opening(Deck(1)) { it.deck.on = false; it.show.songPaused(); it.deck.on = true; it.show.songStarted() }
+        assertTrue("遥控停了又放，听最后一次的", again.closed && again.deck.on)
+    }
+
+    @Test fun aPauseByTheUserKeepsTheSongQuietAfterwards() {
+        fun stage(track: Long = 1) = Stage(Deck(track), listOf(item(), item(2))).also { it.show.start() }
+        for (stop in listOf<(MvShow) -> Unit>({ it.hold(false) }, { it.songPaused() })) {
+            val a = stage()
+            stop(a.show)
+            assertFalse("MV 也停住", a.now.on || a.show.on)
+            a.show.close()
+            assertEquals("退出不接着放", listOf("停"), a.deck.did)
+            assertFalse("解码器照样还回去", a.deck.free)
+            for (track in listOf(1L, 2L)) {
+                val b = stage(track)
+                stop(b.show)
+                b.show.ended(b.now)
+                assertEquals("看完也不放", listOf("停"), b.deck.did)
+            }
+            val c = stage()
+            stop(c.show)
+            c.show.hold(true)
+            c.show.close()
+            assertEquals("又按了播放，以最后一次为准", listOf("停", "放"), c.deck.did)
+            val d = stage()
+            stop(d.show)
+            d.show.refused(d.now.also { d.show.drawn(it) }, MvVerdict(MvFit.No, MvPart.Sound, "DTS"))
+            assertEquals("放不了时也不接", listOf("停"), d.deck.did)
+        }
+        for (stop in listOf<(MvShow) -> Unit>({ it.songHold(false) }, { it.songPaused() })) {
+            val a = stage()
+            a.show.broke(a.now, MvFault.Broken)
+            stop(a.show)
+            a.show.close()
+            assertFalse("断流后按过暂停", a.deck.on)
+            val b = stage()
+            b.show.broke(b.now, MvFault.Broken)
+            stop(b.show)
+            b.show.songHold(true)
+            assertTrue(b.closed && b.deck.on)
+            val c = stage()
+            c.show.broke(c.now, MvFault.Broken)
+            stop(c.show)
+            c.show.retry()
+            c.show.close()
+            assertTrue("重试就是要放", c.deck.on)
+        }
+        val away = stage()
+        away.show.pause()
+        away.show.resumed()
+        away.show.close()
+        assertTrue("按主页键不算用户按了暂停", away.deck.on)
+    }
+
+    @Test fun aLateRetryDoesNotReplaceWhatWasPicked() {
+        val replies = ArrayDeque(listOf(CompletableDeferred(listOf(item(1), item(2))), CompletableDeferred<List<MvItem>>()))
+        val late = replies.last()
+        val s = Stage(Deck(1), emptyList(), ask = { replies.removeFirst().await() })
+        s.show.start()
+        s.show.broke(s.now, MvFault.Broken)
+        s.show.retry()
+        s.show.swap(item(2))
+        late.complete(listOf(item(1), item(2)))
+        assertEquals(2L, s.now.item.id)
+        assertEquals(2, s.opened.size)
+        assertEquals(MvPhase.On, s.show.phase)
+    }
+
+    @Test fun closingBeforeTheSongPlayerIsBackStillGoesOn() {
+        val s = Stage(Deck(1), listOf(item()))
+        s.show.start()
+        s.show.pause()
+        s.deck.track = null // 回来时歌的播放器还没接上
+        s.show.resumed()
+        s.show.close()
+        assertEquals(listOf("停"), s.deck.did)
+        s.deck.track = 1
+        s.deck.late?.invoke()
+        assertEquals("接上以后再接着放", listOf("停", "放"), s.deck.did)
+        val none = Deck(null)
+        MvLeave(1, none).back()
+        assertNull("本来就没歌，不用等", none.late)
+    }
+
+    @Test fun nothingPlaysInTheBackground() {
+        val s = Stage(Deck(1), listOf(item()))
+        s.show.start()
+        s.show.pause()
+        s.show.sleep()
+        s.show.hold(true)
+        assertFalse(s.now.on || s.show.on)
+        s.show.wake()
+        s.show.resumed()
+        s.show.hold(true)
+        assertTrue(s.now.on)
+    }
+
+    @Test fun playKeysAreTheSongsWhilePickingAfterTheMvStopped() {
+        val a = Stage(Deck(1), listOf(item()))
+        a.show.start()
+        assertFalse(a.show.out)
+        a.show.broke(a.now, MvFault.Broken)
+        assertTrue("断了", a.show.out)
+        val b = Stage(Deck(1), listOf(item(audio = "ac3")))
+        b.show.start()
+        assertTrue("放不了", b.show.out)
+    }
+
+    @Test fun puttingTheButtonsAwayIsNotATouch() {
+        assertEquals(mvRests(true, true, MvMode.Buttons), mvRests(true, true, MvMode.Stage))
+        for (still in listOf(mvRests(false, true, MvMode.Stage), mvRests(true, false, MvMode.Buttons), mvRests(true, true, MvMode.Pick), mvRests(true, true, MvMode.Notice)))
+            assertEquals("这些时候不收", false, still)
     }
 
     @Test fun seekingNeverFallsOffTheEnd() {

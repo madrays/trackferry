@@ -415,8 +415,8 @@ internal class TvRemote(
                     player.play()
                     pending = Waiting(id,player.currentMediaItem?.mediaId.orEmpty(), action,SystemClock.elapsedRealtime()+17_000,0)
                 }
-                "pause" -> { player.pause(); reply(id,true) }
-                "stop" -> { player.pause(); player.seekToDefaultPosition(); reply(id,true) }
+                "pause" -> { player.pause(); NasPlayback.pauseMv?.invoke(); reply(id,true) }
+                "stop" -> { player.pause(); player.seekToDefaultPosition(); NasPlayback.pauseMv?.invoke(); reply(id,true) }
                 "next" -> { if (!player.hasNextMediaItem()) { reply(id,false,"没有下一首"); return }; TvOrder.next(player); reply(id,true) }
                 "previous" -> { player.seekToPrevious(); reply(id,true) }
                 "jump" -> {

@@ -930,6 +930,8 @@ internal object NasPlayback {
     val revoked = MutableStateFlow(false)
     val remoteSelection = MutableStateFlow<String?>(null)
     val relocated = MutableStateFlow<NasConnection?>(null)
+    /** 开着 MV 时，遥控发来的暂停也要告诉它。 */
+    var pauseMv: (() -> Unit)? = null
     val calls = Call.Factory { request ->
         if (request.url.host != "trackferry.invalid" || request.url.encodedPath != "/$API/audio") throw IOException("不支持的音频地址")
         (connection ?: throw IOException("电视尚未连接曲库")).audio(request)

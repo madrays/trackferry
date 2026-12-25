@@ -77,7 +77,7 @@ internal class MvHost(
         show = MvShow(song, deck, TvMvCan(context), scope,
             ask = { (nas() ?: throw java.io.IOException("not connected")).let { withContext(Dispatchers.IO) { it.mvs(song.id) } } },
             open = { of, item, at -> ExoVideo(context, of, item, at, deck.volume) },
-            closed = { show = null }).also { it.start() }
+            closed = { show = null; NasPlayback.pauseMv = null }).also { NasPlayback.pauseMv = it::songPaused; it.start() }
     }
 }
 internal val LocalMvHost = compositionLocalOf<MvHost?> { null }
@@ -100,13 +100,20 @@ internal class TvMvCan(private val context: Context) : MvCan {
 /** 放歌的播放器借给 MV 用的那几样。停着的时候解码器一并让出来，列表和秒数留在播放器里。 */
 internal class TvMvDeck(private val player: () -> Player?) : MvDeck {
     private var freed = false
+    private var late: (() -> Unit)? = null
 
     override fun song(): MvOn? {
         val p = player() ?: return null
         val media = p.currentMediaItem ?: return null
         val ref = media.identity // 退到后台后服务可能重开，条目的随机串会变，歌的编号不会
-        return MvOn(ref ?: media.mediaId, ref?.toLongOrNull(), p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playerError == null, p.mediaItemCount)
+        return MvOn(ref ?: media.mediaId, ref?.toLongOrNull(), p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playerError == null, p.mediaItemCount, media.mediaId)
     }
+    override fun holds(entry: String) = player()?.let { p -> (0 until p.mediaItemCount).any { p.getMediaItemAt(it).mediaId == entry } } == true
+    override fun later(then: () -> Unit) { late = then }
+    /** 歌的播放器有动静；列表回来了就做刚才欠着的事。 */
+    fun settle() { if (late != null && song() != null) late.also { late = null }?.invoke() }
+    /** 又离开了，欠着的不再做。 */
+    fun forget() { late = null }
     override val volume get() = player()?.volume ?: 1f
     override fun pause() { player()?.pause() }
     override fun free() {
@@ -215,6 +222,11 @@ internal class ExoVideo(context: Context, private val show: MvShow, item: MvItem
         override fun seekToNext() = say { next() }
         override fun seekToPrevious() = player.seekTo(0)
         override fun stop() = say { close() }
+        // 离开前台后还收得到这些键，由 MvShow 决定理不理
+        override fun play() = say { hold(true) }
+        override fun pause() = say { hold(false) }
+        override fun setPlayWhenReady(playWhenReady: Boolean) = say { hold(playWhenReady) }
+        override fun prepare() { if (show.front) super.prepare() }
     }
 
     private inner class Guard : MediaSession.Callback {

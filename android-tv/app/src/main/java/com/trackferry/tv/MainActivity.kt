@@ -48,7 +48,8 @@ class MainActivity : ComponentActivity() {
     private var connection: ListenableFuture<MediaController>? = null
     private var controller by mutableStateOf<MediaController?>(null)
     private var connectionFailed by mutableStateOf(false)
-    private val mv by lazy { MvHost(this, lifecycleScope, TvMvDeck { controller }) { nas } }
+    private val deck = TvMvDeck { controller }
+    private val mv by lazy { MvHost(this, lifecycleScope, deck) { nas } }
     private var backAt = 0L
     private var backHint: Toast? = null
 
@@ -182,6 +183,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         mv.show?.sleep()
+        deck.forget()
         NasPlayback.visible = false
         disconnect()
         super.onStop()
@@ -206,7 +208,8 @@ class MainActivity : ComponentActivity() {
                     connectionFailed = true
                     null
                 }
-
+                controller?.addListener(object : Player.Listener { override fun onEvents(player: Player, events: Player.Events) = deck.settle() })
+                deck.settle()
             }
         }, ContextCompat.getMainExecutor(this))
     }
