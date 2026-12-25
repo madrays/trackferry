@@ -31,6 +31,27 @@
       "rows": [{ "key": "+r2", "chain": true, "flows": ["f5", "r4", "r3"] }, { "key": "+d1", "chain": true, "flows": ["r2", "r1"] }]
     },
     {
+      "name": "口令 c5 查歌时接了 r6，接管 r7 不能再用 c5 断一次",
+      "flows": [
+        { "id": "r8", "device": "d1", "auto": true, "list": "歌单“夜航”" }, { "id": "c5", "device": "d1", "cut": true },
+        { "id": "r6", "device": "d1", "auto": true, "list": "歌单“夜航”" }, { "id": "c5", "device": "d1" }, { "id": "r4", "device": "d1", "auto": true, "list": "歌单“夜航”" }
+      ],
+      "rows": [
+        { "key": "+c5", "chain": true, "flows": ["r8", "r6"] }, { "key": "c5", "chain": false, "flows": ["c5"] }, { "key": "+d1", "chain": true, "flows": ["r4"] }
+      ],
+      "opened": "r8", "older": [{ "id": "c5", "device": "d1", "cut": true }], "whole": ["r8", "r6"]
+    },
+    {
+      "name": "口令后接上的 r6 和 r8 来源不同，换来源时另起一段",
+      "flows": [
+        { "id": "r8", "device": "d1", "auto": true, "list": "歌单“夜航”" }, { "id": "c5", "device": "d1", "cut": true },
+        { "id": "r6", "device": "d1", "auto": true, "list": "文件夹“晨光”" }, { "id": "c5", "device": "d1" }
+      ],
+      "rows": [
+        { "key": "+r6", "chain": true, "flows": ["r8"] }, { "key": "+c5", "chain": true, "flows": ["r6"] }, { "key": "c5", "chain": false, "flows": ["c5"] }
+      ]
+    },
+    {
       "name": "口令已经排到读取范围之外，只剩接管记录，仍然断开",
       "flows": [{ "id": "r4", "device": "d1", "auto": true }, { "id": "c3", "device": "d1", "cut": true }, { "id": "r2", "device": "d1", "auto": true }, { "id": "c1", "device": "d1", "cut": true }],
       "rows": [{ "key": "+c3", "chain": true, "flows": ["r4"] }, { "key": "+c1", "chain": true, "flows": ["r2"] }]

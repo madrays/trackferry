@@ -9,7 +9,10 @@ const listOf = (s: Story) => s.route?.list ?? '';
 export function gather(stories: Story[]): FlowRow[] {
   const rows: FlowRow[] = [];
   const open = new Map<string, { row: FlowRow; list: string }>();
+  // 接管可能晚于下一首连播。已有口令时，只按听到口令的时间断开。
+  const shown = new Set(stories.filter((s) => !s.cut).map((s) => s.key));
   for (const s of stories) {
+    if (s.cut && shown.has(s.key)) continue;
     const dev = s.run?.device_id ?? s.deviceId ?? '';
     const chain = open.get(dev), list = listOf(s);
     // 刚开始的歌还没有来源，跟着相邻的走。

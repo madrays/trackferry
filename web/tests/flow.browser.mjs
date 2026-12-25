@@ -245,6 +245,18 @@ try {
     runs.splice(0, 2);
     await page.reload();
     await check();
+    // 听到口令后第 297 首先开始，接管晚到，不能把同一来源的 300 和 297 再断开。
+    const at = start + 297 * 60000;
+    commands[0] = say(2, 0, '播放中间插的歌', at - 500);
+    runs.splice(3, 0, { ...run(303, at + 500), kind: 'command', command_id: 2, song: undefined });
+    await page.reload();
+    await list.getByText('播放歌单夜航').waitFor({ state: 'attached', timeout: 8000 });
+    assert.equal(await list.getByText('播放中间插的歌').count(), 1);
+    const livingRoom = list.locator('[aria-expanded]').filter({ hasText: names[0] });
+    assert.equal(await livingRoom.count(), 2, '只在听到口令时断开一次');
+    await livingRoom.first().click();
+    await list.getByText('潮声第297首').waitFor({ state: 'attached', timeout: 8000 });
+    assert.equal(await list.locator('.in-chain').count(), 2);
     assert.deepEqual(errors, []);
     await context.close();
   }

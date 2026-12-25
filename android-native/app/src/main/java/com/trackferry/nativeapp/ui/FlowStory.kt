@@ -98,7 +98,10 @@ private class FlowGroup(var key: String, var list: String, val songs: MutableLis
 private fun flowGroups(records: List<FlowRecord>): List<FlowGroup> {
     val groups = mutableListOf<FlowGroup>()
     val chains = mutableMapOf<String, FlowGroup>()
+    // 接管可能晚于下一首连播。已有口令时，只按听到口令的时间断开。
+    val shown = records.filterNot { it.cut }.mapTo(mutableSetOf()) { it.id }
     for (r in records) {
+        if (r.cut && r.id in shown) continue
         val chain = if (r.isTry) null else chains[r.deviceId]
         // 刚开始的歌还没有来源，跟着相邻的走
         if (r.auto && chain != null && (r.listName.isBlank() || chain.list.isBlank() || r.listName == chain.list)) {
