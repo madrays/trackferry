@@ -440,7 +440,8 @@ func (l *List) Relink(to map[int64]int64) {
 }
 
 // Renew 用重新展开的来源换掉列表：点播放时就在的换成 listed，自动接的换成 auto，给 nil 的不换。
-// 正在放的接着放，还在的歌条目号不变；随机时其余的重新打乱。手动排过的列表不能用它，手动排的会丢。
+// 正在放的接着放，还在的歌条目号不变；随机时其余的重新打乱，还在放 Dealt 给的那一轮时照来源的新顺序。
+// 手动排过的列表不能用它，手动排的会丢。
 func (l *List) Renew(listed, auto []Song) error {
 	want, err := l.codes(listed)
 	if err != nil {
@@ -495,8 +496,11 @@ func (l *List) Renew(listed, auto []Song) error {
 		at = len(old[Listed])
 	}
 	shuffled := l.order != l.base
+	dealt := shuffled && slices.Equal(l.order.slice(0, l.order.n), l.base.slice(0, l.base.n))
 	l.base = newSeq(slices.Concat(old[Listed][:at], []int32{l.at}, old[Listed][at:], old[Auto]))
-	if shuffled {
+	if dealt {
+		l.Dealt()
+	} else if shuffled {
 		l.arrange(true)
 	} else {
 		l.order = l.base

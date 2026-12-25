@@ -16,6 +16,9 @@ const (
 	PlaySessionsPerUser   = 60
 )
 
+// ErrStaleCreate：用这个 createKey 建过的会话已经不在了，这是一次晚到的重发。
+var ErrStaleCreate = errors.New("这个创建请求已经过期了")
+
 // PlayOwner 是一份播放会话归谁：账号，加上哪一次登录。
 type PlayOwner struct {
 	User   int64
@@ -37,14 +40,13 @@ type PlaySession struct {
 	Round     int
 	Position  int64
 	Seq       int64
-	Step      int
 	UsedMS    int64
 	Origin    string // 列表从哪来，和清单一起写
 	List      []byte // 保存时为 nil 表示清单没变
-	Done      []byte // 做过的操作的键
+	Done      []byte // 做过的操作的键和结果
 }
 
-// PlaySessionCreated 是用这个 createKey 建过的会话。没建过是空的；建过但已经不在了，返回 ErrNotFound。
+// PlaySessionCreated 是用这个 createKey 建过的会话。没建过是空的；建过但已经不在了，返回 ErrStaleCreate。
 func (s *Store) PlaySessionCreated(ctx context.Context, owner PlayOwner, createKey string) (string, error) {
 	return playSessionCreated(ctx, s.rd, owner, createKey)
 }
@@ -59,13 +61,13 @@ func playSessionCreated(ctx context.Context, from interface {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil
 	case err == nil && !alive:
-		return "", ErrNotFound
+		return "", ErrStaleCreate
 	}
 	return id, err
 }
 
 // AddPlaySession 存一份新会话，同一设备和账号多出来的旧会话一起删掉，返回删了哪些。
-// 同一个 CreateKey 已经建过时不再建，返回原来那份的编号；那份已经不在了，或登录已经失效，返回 ErrNotFound。
+// 同一个 CreateKey 已经建过时不再建，返回原来那份的编号；那份已经不在了返回 ErrStaleCreate。登录已经失效返回 ErrNotFound。
 func (s *Store) AddPlaySession(ctx context.Context, p PlaySession) (id string, dropped []string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -75,11 +77,11 @@ func (s *Store) AddPlaySession(ctx context.Context, p PlaySession) (id string, d
 	if id, err = playSessionCreated(ctx, tx, p.Owner, p.CreateKey); id != "" || err != nil {
 		return id, nil, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO play_sessions(id, user_id, device, slot, round, position_ms, seq, step, used_ms)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+	res, err := tx.ExecContext(ctx, `INSERT INTO play_sessions(id, user_id, device, slot, round, position_ms, seq, used_ms)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
 		WHERE EXISTS (SELECT 1 FROM sessions WHERE user_id = ?2 AND 'web:' || hex(token_hash) = ?3)
 		   OR EXISTS (SELECT 1 FROM client_devices WHERE user_id = ?2 AND 'app:' || id = ?3 AND revoked_at = '')`,
-		p.ID, p.Owner.User, p.Owner.Device, p.Slot, p.Round, p.Position, p.Seq, p.Step, p.UsedMS)
+		p.ID, p.Owner.User, p.Owner.Device, p.Slot, p.Round, p.Position, p.Seq, p.UsedMS)
 	if err != nil {
 		return "", nil, err
 	}
@@ -105,10 +107,10 @@ func (s *Store) AddPlaySession(ctx context.Context, p PlaySession) (id string, d
 // PlaySession 读回一份会话。不是 owner 的一律当作没有。
 func (s *Store) PlaySession(ctx context.Context, owner PlayOwner, id string) (PlaySession, error) {
 	p := PlaySession{ID: id, Owner: owner}
-	err := s.rd.QueryRowContext(ctx, `SELECT p.slot, p.round, p.position_ms, p.seq, p.step, p.used_ms, l.origin, l.list, l.done
+	err := s.rd.QueryRowContext(ctx, `SELECT p.slot, p.round, p.position_ms, p.seq, p.used_ms, l.origin, l.list, l.done
 		FROM play_sessions p JOIN play_session_lists l ON l.id = p.id
 		WHERE p.id = ? AND p.user_id = ? AND p.device = ?`, id, owner.User, owner.Device).
-		Scan(&p.Slot, &p.Round, &p.Position, &p.Seq, &p.Step, &p.UsedMS, &p.Origin, &p.List, &p.Done)
+		Scan(&p.Slot, &p.Round, &p.Position, &p.Seq, &p.UsedMS, &p.Origin, &p.List, &p.Done)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -122,8 +124,8 @@ func (s *Store) SavePlaySession(ctx context.Context, p PlaySession) error {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE play_sessions SET slot = ?, round = ?, position_ms = ?, seq = ?, step = ?, used_ms = ? WHERE id = ?`,
-		p.Slot, p.Round, p.Position, p.Seq, p.Step, p.UsedMS, p.ID)
+	res, err := tx.ExecContext(ctx, `UPDATE play_sessions SET slot = ?, round = ?, position_ms = ?, seq = ?, used_ms = ? WHERE id = ?`,
+		p.Slot, p.Round, p.Position, p.Seq, p.UsedMS, p.ID)
 	if err != nil {
 		return err
 	}

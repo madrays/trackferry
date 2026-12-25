@@ -456,6 +456,34 @@ func TestDealt(t *testing.T) {
 	}
 }
 
+// 已经打乱好的重新展开：这一轮还按来源给的顺序；自己打乱过的才重新打乱。
+func TestRenewKeepsDealtOrder(t *testing.T) {
+	names := strings.Split("a b c d e f g h i j k l", " ")
+	l, err := New(songs(strings.Join(names, " ")), 3, Order, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Dealt()
+	want := strings.Split("a c d m e f g h i j k l n", " ")
+	if err := l.Renew(songs(strings.Join(want, " ")), nil); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := l.Current(); name(now) != "d" || l.Mode() != Shuffle || !slices.Equal(order(l), want) {
+		t.Fatal(name(now), order(l))
+	}
+	l = reload(t, l)
+	next := l.Page(l.Len(), 1)[0]
+	if err := l.Select(next.Slot, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Renew(songs(strings.Join(names, " ")), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(l); slices.Equal(got, names) || got[0] != name(next) {
+		t.Fatal("第二轮本来就是打乱的", got)
+	}
+}
+
 func TestEveryRoundPlaysEachSongOnce(t *testing.T) {
 	const n = 3000 // 超过两块，也测到分块
 	in := make([]Song, n)

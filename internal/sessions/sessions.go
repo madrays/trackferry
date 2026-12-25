@@ -43,6 +43,9 @@ const (
 // ErrNotFound：没有这份会话，或者它不是你的。两种情况不区分。
 var ErrNotFound = errors.New("这份播放列表已经不在了")
 
+// ErrStale：这个 key 建过的那份已经不在了。是晚到的重发，丢掉就好。
+var ErrStale = store.ErrStaleCreate
+
 // Owner 是会话归谁：账号加上哪一次登录。
 type Owner = store.PlayOwner
 
@@ -73,10 +76,9 @@ type session struct {
 	mu     sync.Mutex // 以下归它管
 	owner  Owner
 	list   *playlist.List
-	done   []uint64 // 做过的操作，keyMark 算的
+	done   []uint64 // 做过的操作：keyMark，加上最低两位的 playlist.Step
 	// 放到哪一首在 list 里
 	position, seq int64
-	step          playlist.Step // 见 State.Step
 	used          time.Time
 	origin        Origin
 	checked       int64 // 按哪一版曲库找回过失效的歌
@@ -105,12 +107,9 @@ type State struct {
 	Current    playlist.Entry // 列表空了时 Slot 是 -1
 	PositionMS int64
 	Seq        int64
-	// 删掉正在放的那首以后，设备该怎么出声：Play 换到当前这首，Stop 停下，Keep 不用动。
-	// 设备报过位置才变回 Keep，所以答复丢了、重发一次，得到的还是同一个结果。
-	Step   playlist.Step
-	UsedAt time.Time
-	Saved  bool // 最近一次写盘是成功的
-	Origin Origin
+	UsedAt     time.Time
+	Saved      bool // 最近一次写盘是成功的
+	Origin     Origin
 }
 
 func (e *session) state() State {
@@ -118,11 +117,11 @@ func (e *session) state() State {
 	if !ok {
 		now.Slot, now.Index = -1, -1
 	}
-	return State{e.id, e.list.Rev(), e.list.Len(), e.list.Mode(), now, e.position, e.seq, e.step, e.used, !e.failed, e.origin}
+	return State{e.id, e.list.Rev(), e.list.Len(), e.list.Mode(), now, e.position, e.seq, e.used, !e.failed, e.origin}
 }
 
 // Create 用排好的列表建一份会话，成为这台设备当前的列表，原来的留作「上一张」。
-// 同一个 key 重发时返回已经建好的那份；那份已经不在了就返回 ErrNotFound，不再建。
+// 同一个 key 重发时返回已经建好的那份；那份已经不在了就返回 ErrStale，不再建。登录已经失效返回 ErrNotFound。
 func (s *Service) Create(ctx context.Context, owner Owner, key string, list *playlist.List, positionMS int64, from Origin) (id string, err error) {
 	raw := make([]byte, 16)
 	crand.Read(raw)
@@ -154,13 +153,9 @@ func (s *Service) Create(ctx context.Context, owner Owner, key string, list *pla
 	return id, nil
 }
 
-// Created 是用这个 key 建过的会话，没建过是空的；建过但已经不在了，返回 ErrNotFound。
+// Created 是用这个 key 建过的会话，没建过是空的；建过但已经不在了，返回 ErrStale。
 func (s *Service) Created(ctx context.Context, owner Owner, key string) (string, error) {
-	id, err := s.st.PlaySessionCreated(ctx, owner, key)
-	if errors.Is(err, store.ErrNotFound) {
-		err = ErrNotFound
-	}
-	return id, err
+	return s.st.PlaySessionCreated(ctx, owner, key)
 }
 
 // held 是现在内存里的。
@@ -189,7 +184,7 @@ func (s *Service) touch(ctx context.Context, user int64) error {
 // row 是要写进数据库的样子。
 func (e *session) row(withList bool) store.PlaySession {
 	now := e.state()
-	p := store.PlaySession{ID: e.id, Owner: e.owner, Slot: now.Current.Slot, Round: now.Current.Round, Position: e.position, Seq: e.seq, Step: int(e.step), UsedMS: e.used.UnixMilli()}
+	p := store.PlaySession{ID: e.id, Owner: e.owner, Slot: now.Current.Slot, Round: now.Current.Round, Position: e.position, Seq: e.seq, UsedMS: e.used.UnixMilli()}
 	if withList {
 		origin, _ := json.Marshal(e.origin)
 		p.List, p.Origin = e.list.Encode(), string(origin)
@@ -200,10 +195,22 @@ func (e *session) row(withList bool) store.PlaySession {
 	return p
 }
 
-// keyMark 是一个操作的键存下来的样子。
+// stepBits 是 session.done 里留给 playlist.Step 的位。
+const stepBits = 3
+
+// keyMark 是一个操作的键存下来的样子，stepBits 那两位空着。
 func keyMark(key string) uint64 {
 	sum := sha256.Sum256([]byte(key))
-	return binary.LittleEndian.Uint64(sum[:])
+	return binary.LittleEndian.Uint64(sum[:]) &^ stepBits
+}
+
+// did 说这个键的操作做过没有，做过的话当时该怎么出声。
+func (e *session) did(mark uint64) (playlist.Step, bool) {
+	i := slices.IndexFunc(e.done, func(was uint64) bool { return was&^stepBits == mark })
+	if i < 0 {
+		return playlist.Keep, false
+	}
+	return playlist.Step(e.done[i] & stepBits), true
 }
 
 // View 看一份会话。look 里不能留着 list 不还。
@@ -265,7 +272,11 @@ func (s *Service) with(ctx context.Context, owner Owner, id string, do func(*ses
 		}
 		s.mu.Unlock()
 		if loaded {
-			s.sweep()
+			for _, old := range s.sweep() { // 不等写盘：写完它自己会放掉
+				old.mu.Lock()
+				s.later(old, 0)
+				old.mu.Unlock()
+			}
 		}
 	}()
 	if e.list == nil {
@@ -309,10 +320,7 @@ func (s *Service) load(ctx context.Context, e *session, owner Owner) error {
 	for b := p.Done; len(b) >= 8; b = b[8:] {
 		e.done = append(e.done, binary.LittleEndian.Uint64(b))
 	}
-	e.owner, e.list, e.position, e.seq, e.step = owner, list, p.Position, p.Seq, playlist.Keep
-	if step := playlist.Step(p.Step); step == playlist.Play || step == playlist.Stop {
-		e.step = step
-	}
+	e.owner, e.list, e.position, e.seq = owner, list, p.Position, p.Seq
 	e.used, e.saved = time.UnixMilli(p.UsedMS), time.Now()
 	e.listNew, e.posNew, e.failed = false, false, false
 	return nil

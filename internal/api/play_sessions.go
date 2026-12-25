@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -75,9 +74,9 @@ type sessionView struct {
 	Seq        int64          `json:"seq"`
 	Saved      bool           `json:"saved"`
 	UsedAt     time.Time      `json:"used_at"`
-	Step       string         `json:"step,omitempty"`  // 只在操作的答复里：keep | play | stop
+	Step       string         `json:"step,omitempty"`  // 只在操作的答复里，说的是这一次请求：keep | play | stop
 	Window     []sessionEntry `json:"window,omitzero"` // 没有这一项表示手里的不用换
-	Check      string         `json:"check,omitempty"` // 窗口的核对码，下次操作时带回来
+	Check      string         `json:"check,omitempty"` // 有 window 就有，见 songsCheck；下次操作时带回来
 	Current    *sessionEntry  `json:"current,omitempty"`
 	Gone       []int          `json:"gone,omitempty"`
 	Playing    []string       `json:"playing,omitempty"`
@@ -114,6 +113,8 @@ func sessionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no_session", err.Error())
+	case errors.Is(err, sessions.ErrStale):
+		writeError(w, http.StatusGone, "stale_create", err.Error())
 	case errors.Is(err, playlist.ErrMode):
 		writeError(w, http.StatusBadRequest, "bad_mode", err.Error())
 	case errors.Is(err, errSource):
@@ -206,26 +207,17 @@ func (s *Server) showSongs(in []playlist.Entry) []sessionEntry {
 	return out
 }
 
-// windowCheck 是窗口的核对码：取的是哪一段，和那时里面哪些能放。
-func windowCheck(slot, before, after int, shown []sessionEntry) string {
-	h := fnv.New32a()
-	for _, e := range shown {
-		fmt.Fprint(h, e.Playable, " ")
-	}
-	return fmt.Sprintf("%d.%d.%d.%x", slot, before, after, h.Sum32())
-}
+// started 让重启前给出的 check 都作废：后两个版本号只在内存里，重启后从头数。
+var started = strconv.FormatInt(time.Now().UnixNano(), 36)
 
-// windowStale 说设备手里那段里有没有歌变得能放或不能放了。列表本身变了由 rev 管。
-func (s *Server) windowStale(r *http.Request, owner sessions.Owner, id, check string) (stale bool, err error) {
-	var slot, before, after int
-	if n, _ := fmt.Sscanf(check, "%d.%d.%d.", &slot, &before, &after); n < 3 {
-		return true, nil
+// songsCheck 是 showSongs 会给出什么的版本：曲库、排除随机、线上放不了的歌，变一样就换一个。
+// 列表本身变了由 rev 管。要在 showSongs 之前取：中间变了，下次对不上，会再给一次。
+func (s *Server) songsCheck() string {
+	dead := uint64(0)
+	if s.Router != nil && s.Router.Online != nil {
+		dead = s.Router.Online.DeadRevision()
 	}
-	var held []playlist.Entry
-	err = s.Sessions.View(r.Context(), owner, id, func(_ sessions.State, l *playlist.List) {
-		held, _ = l.Around(slot, min(before, windowMax), min(after, windowMax))
-	})
-	return windowCheck(slot, before, after, s.showSongs(held)) != check, err
+	return fmt.Sprintf("%s.%d.%d.%d", started, s.Library.Snapshot().Version(), s.Library.RandomRevision(), dead)
 }
 
 // answerSession 返回一份会话和当前这首前后的窗口。
@@ -236,12 +228,15 @@ func (s *Server) answerSession(w http.ResponseWriter, r *http.Request, code int,
 		st = now
 		window, _ = l.Around(now.Current.Slot, windowBefore, windowAfter)
 	}); err != nil {
+		if code == http.StatusCreated && errors.Is(err, sessions.ErrNotFound) { // 建过，但刚被挤掉或读不出来
+			err = sessions.ErrStale
+		}
 		sessionError(w, err)
 		return
 	}
 	out := sessionViewOf(st)
+	out.Check = s.songsCheck()
 	out.Window, out.Skipped, out.Resumed = s.showSongs(window), skipped, resumed
-	out.Check = windowCheck(out.At, windowBefore, windowAfter, out.Window)
 	writeJSON(w, code, out)
 }
 
@@ -288,8 +283,8 @@ func (s *Server) playSessionCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if path, ok := strings.CutPrefix(req.Ref, "lib:"); ok && x.refs == nil && req.Track == 0 { // 文件夹里的歌，/api/here 给的 ref 就是路径
-		if t, ok := s.Library.ByListPath(path); ok {
+	if path, ok := strings.CutPrefix(req.Ref, "lib:"); ok && x.refs == nil { // 文件夹里的歌，/api/here 给的 ref 就是路径
+		if t, ok := s.Library.ByListPath(path); ok && slices.Contains(x.songs, playlist.Song{ID: t.ID}) {
 			req.Track = t.ID
 		}
 	}
@@ -492,13 +487,8 @@ func (s *Server) playSessionWindow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := sessionViewOf(st)
+	out.Check = s.songsCheck()
 	out.Window, out.Gone = s.showSongs(window), gone
-	if !q.Has("from") {
-		if around < 0 || gone != nil {
-			around = out.At
-		}
-		out.Check = windowCheck(around, before, after, out.Window)
-	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -655,24 +645,27 @@ func (s *Server) readOps(w http.ResponseWriter, r *http.Request, owner sessions.
 			op.Songs = nil
 			continue
 		}
+		done[op.Key] = true // 这一批里再有同样的 key 也不做
 		switch op.Do {
 		case sessions.Swap:
 			op.Songs = s.pickSongs(op.Songs)
 		case sessions.Insert:
 			raw := string(in[i].Source)
-			if op.Songs = whole[raw]; op.Songs != nil {
-				continue
+			if op.Songs = whole[raw]; op.Songs == nil {
+				x, ok := s.expandSource(w, r, in[i].Source, songAt{})
+				if !ok {
+					return nil, 0, false
+				}
+				if op.Songs = x.songs; x.raw != nil {
+					whole[raw] = x.songs
+				}
 			}
-			x, ok := s.expandSource(w, r, in[i].Source, songAt{})
-			if !ok {
-				return nil, 0, false
-			}
-			if op.Songs = x.songs; x.raw != nil { // 手选的歌已经受请求体大小限制
-				if whole[raw] = x.songs; total > 0 && total+len(x.songs) > sessionOpsSongs {
+			if whole[raw] != nil { // 手选的歌已经受请求体大小限制，不算
+				if total > 0 && total+len(op.Songs) > sessionOpsSongs {
 					writeError(w, http.StatusBadRequest, "too_many_songs", "一次要插入的歌太多，分几次来")
 					return nil, 0, false
 				}
-				total += len(x.songs)
+				total += len(op.Songs) // 一样的来源也要再插一遍，照样算
 				continue
 			}
 		}
@@ -690,7 +683,7 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Rev   uint64      `json:"rev"`
-		Check string      `json:"check"` // 手里那个窗口的核对码
+		Check string      `json:"check"` // 和手里的窗口一起来的
 		Ops   []sessionOp `json:"ops"`
 	}
 	if !readJSONLimit(w, r, &req, sessionBody) {
@@ -710,19 +703,16 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.Sessions.Apply(r.Context(), owner, id, req.Rev, ops, windowBefore, windowAfter)
-	if err == nil && !res.Changed && req.Check != "" {
-		res.Changed, err = s.windowStale(r, owner, id, req.Check)
-	}
 	if err != nil {
 		sessionError(w, err)
 		return
 	}
 	out := sessionViewOf(res.State)
 	out.Gone, out.Playing, out.Skipped = res.Gone, res.Playing, skipped
-	out.Step = [...]string{playlist.Keep: "keep", playlist.Play: "play", playlist.Restart: "restart", playlist.Stop: "stop"}[res.State.Step]
-	if res.Changed {
+	out.Step = [...]string{playlist.Keep: "keep", playlist.Play: "play", playlist.Restart: "restart", playlist.Stop: "stop"}[res.Step]
+	if check := s.songsCheck(); res.Changed || req.Check != "" && req.Check != check {
+		out.Check = check
 		out.Window = s.showSongs(res.Window)
-		out.Check = windowCheck(out.At, windowBefore, windowAfter, out.Window)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

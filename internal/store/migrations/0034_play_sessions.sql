@@ -9,13 +9,13 @@ CREATE TABLE play_sessions (
     round       INTEGER NOT NULL,
     position_ms INTEGER NOT NULL,
     seq         INTEGER NOT NULL,
-    step        INTEGER NOT NULL, -- 删掉正在放的那首以后该怎么出声，设备报过位置就归零
     used_ms     INTEGER NOT NULL
 );
 CREATE INDEX idx_play_sessions_owner ON play_sessions(user_id, device);
 CREATE INDEX idx_play_sessions_used ON play_sessions(used_ms);
 
--- list 是 internal/playlist 的存取格式；origin 是列表从哪来（JSON）；done 是做过的操作的键，每个 8 字节，重发时不再做一遍。
+-- list 是 internal/playlist 的存取格式；origin 是列表从哪来（JSON）；done 是做过的操作，每个 8 字节：
+-- 键的哈希，最低两位是该怎么出声。重发时不再做一遍，答复和第一次一样。
 CREATE TABLE play_session_lists (
     id   TEXT PRIMARY KEY REFERENCES play_sessions(id) ON DELETE CASCADE,
     list BLOB NOT NULL,

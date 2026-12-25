@@ -685,7 +685,7 @@ func TestLateRepeatsDoNothing(t *testing.T) {
 		t.Helper()
 		got, err := h.Created(t.Context(), me, key)
 		made, err2 := h.Create(t.Context(), me, key, list(t, songs(1), 0, playlist.Loop), 0, Origin{})
-		if want == "" && (!errors.Is(err, ErrNotFound) || !errors.Is(err2, ErrNotFound)) || got != want || made != want {
+		if want == "" && (!errors.Is(err, ErrStale) || !errors.Is(err2, ErrStale)) || got != want || made != want {
 			t.Fatal(key, got, made, err, err2)
 		}
 	}
@@ -707,7 +707,7 @@ func TestLateRepeatsDoNothing(t *testing.T) {
 	}
 }
 
-// 删掉正在放的那首：该停还是换歌，答复丢了重发、重启之后都还是同一个结果，直到设备报过位置。
+// 删掉正在放的那首：该停还是换歌，重发、重启后再重发都还是同一个结果；别的请求不受它影响。
 func TestRemovingCurrentSaysWhatToPlay(t *testing.T) {
 	h := newHome(t)
 	me := h.login(1, "a")
@@ -716,20 +716,23 @@ func TestRemovingCurrentSaysWhatToPlay(t *testing.T) {
 	step := func(want playlist.Step, at int, ops ...Op) {
 		t.Helper()
 		for range 2 {
-			if st := h.do(me, id, 0, ops...).State; st.Step != want || st.Current.Slot != at {
-				t.Fatal(st.Step, st.Current)
+			if r := h.do(me, id, 0, ops...); r.Step != want || r.State.Current.Slot != at {
+				t.Fatal(r.Step, r.State.Current)
 			}
 			h.restart()
 		}
 	}
 	step(playlist.Keep, 0, remove(1))
 	step(playlist.Play, 2, remove(0))
-	step(playlist.Play, 2, Op{Do: At, Slot: 0, Seq: 1}) // 旧的还在报，不算换过去了
+	step(playlist.Keep, 2, Op{Do: At, Slot: 0, Seq: 1}) // 换歌只在删的那次说；旧的还在报，得到 gone
+	step(playlist.Play, 2, remove(0), Op{Do: At, Slot: 0, Seq: 1})
+	step(playlist.Keep, 2, remove(0), Op{Do: At, Slot: 2, Seq: 1}) // 设备自己换过来了
 	step(playlist.Keep, 3, Op{Do: At, Slot: 3, Seq: 2})
 	step(playlist.Stop, 2, remove(3))
-	step(playlist.Stop, 2, insert("i", true, 8))
-	step(playlist.Stop, 4, remove(2)) // 已经停了，再删也不自己响
-	step(playlist.Keep, 4, Op{Do: At, Slot: 4, Seq: 3})
+	step(playlist.Keep, 2, insert("i", true, 8))
+	step(playlist.Stop, 4, remove(3), remove(2)) // 没收到停下的答复又删一首：已经停了，不自己响
+	step(playlist.Play, 4, remove(2))
+	step(playlist.Stop, -1, remove(4), Op{Do: At, Slot: 0, Seq: 3}) // 空了以后，0 号不算当前这首
 }
 
 // 不在的条目也算收过序号，重启后更早的位置不能再顶上来。
@@ -831,6 +834,33 @@ func TestUnsavedSessionsAreBoundedToo(t *testing.T) {
 }
 
 // 17 万首实测：go test ./internal/sessions -run '^$' -bench . -benchmem
+// 读回来就报位置的也算：一读进来就超了，不等 15 秒，马上写完放掉。
+func TestReadingBackIsBoundedToo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		ids := map[string]Owner{}
+		for i := range 40 {
+			o := h.login(1, fmt.Sprint("t", i))
+			ids[h.create(o, "k", 2, playlist.Order)] = o
+			time.Sleep(time.Millisecond)
+		}
+		h.restart()
+		for id, o := range ids {
+			h.do(o, id, 0, Op{Do: At, Slot: 0, Seq: 1, PositionMS: 5000})
+		}
+		synctest.Wait()
+		if n := h.InMemory(); n > 24 {
+			t.Fatal(n)
+		}
+		for id, o := range ids {
+			if got := h.see(o, id); got.PositionMS != 5000 {
+				t.Fatal("放掉的丢了位置", got.State)
+			}
+		}
+		h.Close()
+	})
+}
+
 func BenchmarkBig(b *testing.B) {
 	const big = 171188
 	h := newHome(b)

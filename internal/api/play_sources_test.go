@@ -647,6 +647,48 @@ func TestPlaySessionSaysWhatToPlay(t *testing.T) {
 	}
 }
 
+// step 只属于删歌的那一次：放回、重启之后做别的，都不会让客户端自己响起来或停下。
+func TestPlaySessionStepIsNotSticky(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	reopen := func() {
+		t.Helper()
+		if err := x.Sessions.Close(); err != nil {
+			t.Fatal(err)
+		}
+		x.Sessions = sessions.New(x.Store, x.Library, x.Log)
+	}
+	id := x.make(ids(1, 2, 3), "order", nil, 201).ID
+	cut := obj{"op": "remove", "key": "删", "slot": 0}
+	if r := x.ops(id, nil, cut); r.Step != "play" {
+		t.Fatal(r.Step)
+	}
+	if r := x.ops(id, nil, obj{"op": "mode", "key": "先换", "mode": "loop"}); r.Step != "keep" {
+		t.Fatal("换播放模式却说要放：", r.Step)
+	}
+	x.web.do("POST", "/"+id+"/restore", nil, 200)
+	reopen()
+	if r := x.ops(id, nil, obj{"op": "mode", "key": "再换", "mode": "one"}); r.Step != "keep" {
+		t.Fatal("放回并重启后，换播放模式却说要放：", r.Step)
+	}
+	if r := x.ops(id, nil, cut); r.Step != "play" || r.Total != 2 {
+		t.Fatal("重启后重发同一次删除，要得到同样的结果：", r.Step)
+	}
+
+	only := x.make(ids(1), "order", nil, 201).ID
+	last := obj{"op": "remove", "key": "删", "slot": 0}
+	if r := x.ops(only, nil, last); r.Step != "stop" || r.At != -1 {
+		t.Fatal(r.Step, r.At)
+	}
+	add := obj{"op": "insert", "key": "加", "where": "end", "source": ids(2)}
+	if r := x.ops(only, nil, add); r.Step != "keep" || r.At < 0 {
+		t.Fatal("删空后插歌还说停下：", r.Step)
+	}
+	if r := x.ops(only, nil, last, add); r.Step != "stop" || r.Total != 1 {
+		t.Fatal("整批重发，要得到删除那次的结果：", r.Step)
+	}
+}
+
 // 来源断开以后重发：建过的、插过的照样认得，不再去读来源；挤掉的不重新建。
 func TestPlaySessionRepeatsWithoutSource(t *testing.T) {
 	x := sourceServer(t)
@@ -667,7 +709,7 @@ func TestPlaySessionRepeatsWithoutSource(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 		x.make(ids(1), "order", nil, 201)
 	}
-	if r := x.web.do("POST", "", create, 404); r.Error != "no_session" || len(x.web.do("GET", "", nil, 200).Sessions) != 3 {
+	if r := x.web.do("POST", "", create, 410); r.Error != "stale_create" || len(x.web.do("GET", "", nil, 200).Sessions) != 3 {
 		t.Fatal(r.Error)
 	}
 }
@@ -702,12 +744,33 @@ func TestPlaySessionBatchSharesSources(t *testing.T) {
 	}
 	defer func(most int) { sessionOpsSongs = most }(sessionOpsSongs)
 	sessionOpsSongs = 5
-	x.ops(made.ID, nil, obj{"op": "insert", "key": "d", "where": "end", "source": obj{"type": "library"}},
-		obj{"op": "insert", "key": "e", "where": "end", "source": obj{"type": "library"}})
-	if refused := x.web.do("POST", "/"+made.ID+"/ops", obj{"rev": 0, "ops": []obj{{"op": "clear_upcoming", "key": "f"},
-		{"op": "insert", "key": "g", "where": "end", "source": obj{"type": "library"}},
-		{"op": "insert", "key": "h", "where": "end", "source": obj{"type": "library", "sort": "name"}}}}, 400); refused.Error != "too_many_songs" || len(x.all(made.ID)) != r.Total {
-		t.Fatal(refused.Error)
+	x.ops(made.ID, nil, obj{"op": "insert", "key": "d", "where": "end", "source": obj{"type": "library"}}) // 只有一份，多长都收
+	for _, second := range []obj{{"type": "library", "sort": "name"}, {"type": "library"}} {               // 和前面一样的那份，同样要再插一遍
+		if refused := x.web.do("POST", "/"+made.ID+"/ops", obj{"rev": 0, "ops": []obj{{"op": "clear_upcoming", "key": "f"},
+			{"op": "insert", "key": "g", "where": "end", "source": obj{"type": "library"}},
+			{"op": "insert", "key": "h", "where": "end", "source": second}}}, 400); refused.Error != "too_many_songs" || len(x.all(made.ID)) != r.Total {
+			t.Fatal(second, refused.Error)
+		}
+	}
+	// 同一个 key 只做一次，第二条不占数。
+	same := obj{"op": "insert", "key": "i", "where": "end", "source": obj{"type": "library"}}
+	x.ops(made.ID, nil, same, same)
+}
+
+// 一批里两条同样的 key：第二条不做，也就不去读它的来源、不数它跳过的歌。
+func TestPlaySessionBatchRepeatsKey(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	made := x.make(ids(1), "order", nil, 201)
+	add := func(key string, source obj) obj {
+		return obj{"op": "insert", "key": key, "where": "end", "source": source}
+	}
+	if r := x.ops(made.ID, nil, add("a", ids(2)), add("a", ids(98, 99))); r.Total != 2 || r.Skipped != 0 {
+		t.Fatal(r.Total, r.Skipped)
+	}
+	x.srv.down = true
+	if r := x.ops(made.ID, nil, add("b", ids(3)), add("b", obj{"type": "playlist", "id": "jellyfin~p"})); r.Total != 3 {
+		t.Fatal(r.Total)
 	}
 }
 
@@ -742,8 +805,87 @@ func TestPlaySessionNoticesUnplayable(t *testing.T) {
 		t.Fatal("又能放了也要说")
 	}
 	if r := at("乱写的"); len(r.Window) == 0 {
-		t.Fatal("认不出的核对码就给新窗口")
+		t.Fatal("认不出的 check 就给新窗口")
 	}
+}
+
+// 随机进了下一轮，手里那段的 check 照样管用：没变就不给窗口，变了一定给。按第几首取的也带 check。
+func TestPlaySessionCheckAcrossRounds(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	for range 20 {
+		one := x.make(ids(21), "shuffle", obj{"follow": true}, 201)
+		all := x.web.do("GET", "/"+one.ID+"/window?from=0&limit=500", nil, 200)
+		if all.Check == "" {
+			t.Fatal("按第几首取的没有 check")
+		}
+		held := x.web.do("GET", "/"+one.ID+"/window?around=0&before=2&after=1", nil, 200)
+		next := all.Window[one.Total]
+		if r := x.ops(one.ID, obj{"rev": one.Rev, "check": held.Check}, obj{"op": "at", "slot": next.Slot, "round": 1, "seq": 1}); r.Round != 1 || r.Window != nil {
+			t.Fatal("什么都没变，换轮却多给了窗口")
+		}
+		two := x.make(ids(21), "shuffle", obj{"follow": true}, 201)
+		all = x.web.do("GET", "/"+two.ID+"/window?from=0&limit=500", nil, 200)
+		held = x.web.do("GET", "/"+two.ID+"/window?around=0&before=0&after=1", nil, 200)
+		row, _ := x.Library.Track(held.Window[1].ID)
+		x.Library.SetRandomExcluded(map[string]bool{row.ListPath(): true})
+		r := x.ops(two.ID, obj{"rev": two.Rev, "check": held.Check}, obj{"op": "at", "slot": all.Window[two.Total].Slot, "round": 1, "seq": 1})
+		if x.Library.SetRandomExcluded(nil); len(r.Window) == 0 {
+			t.Fatal("手里有一首不能放了，换轮时没说")
+		}
+	}
+}
+
+// check 只在歌真的可能变得能放或不能放时才换：平时每小时重读一遍规则、重读一遍曲库，都不该让各端重取窗口。
+func TestPlaySessionCheckChangesOnlyWithReason(t *testing.T) {
+	x := sourceServer(t)
+	t.Parallel()
+	made := x.make(obj{"type": "songs", "songs": []obj{{"id": 1}, {"id": 21}, {"online": "kuwo:77", "title": "放不了的", "artist": "某人"}}}, "order", nil, 201)
+	check, seq := made.Check, 0
+	beat := func(want bool, what string) sessionReply {
+		t.Helper()
+		seq++
+		r := x.ops(made.ID, obj{"rev": made.Rev, "check": check}, obj{"op": "at", "slot": 0, "round": 0, "seq": seq})
+		if (r.Window != nil) != want || (r.Check != "") != want {
+			t.Fatal(what, r.Check, len(r.Window))
+		}
+		if want {
+			check = r.Check
+		}
+		return r
+	}
+	rules := func() {
+		x.Library.SetRandomRules(map[string]bool{"流行/20.mp3": true}, map[string][]string{"fld:x": {"a", "b"}})
+	}
+	beat(false, "没变")
+	x.load(t)
+	beat(false, "重读曲库")
+	rules()
+	beat(true, "排除随机")
+	rules()
+	beat(false, "同样的规则")
+	x.set(t, library.SettingOrder, "files")
+	x.load(t)
+	if r := beat(true, "关掉一个来源"); r.Window[1].Playable {
+		t.Fatalf("%+v", r.Window[1])
+	}
+	x.set(t, library.SettingOrder, "files,jellyfin")
+	x.load(t)
+	if r := beat(true, "又打开"); !r.Window[1].Playable {
+		t.Fatalf("%+v", r.Window[1])
+	}
+	x.Router.Online.SetEnabled("kuwo", false)
+	if _, err := x.Router.Online.TakeOr(t.Context(), "kuwo:77", "放不了的", "某人"); !errors.Is(err, online.ErrUnplayable) {
+		t.Fatal(err)
+	}
+	if r := beat(true, "在线歌放不了"); r.Window[2].Playable {
+		t.Fatalf("%+v", r.Window[2])
+	}
+	x.Router.Online.SetEnabled("kuwo", true)
+	if r := beat(true, "平台打开，重新能试"); !r.Window[2].Playable {
+		t.Fatalf("%+v", r.Window[2])
+	}
+	beat(false, "之后不再变")
 }
 
 // 起点：/api/here 给的 ref 能直接用；明说从 0 秒放，就不接上次。
@@ -754,6 +896,12 @@ func TestPlaySessionStart(t *testing.T) {
 	folder, _ := x.here("source=folder&id=" + pop)
 	if r := x.make(obj{"type": "folder", "id": pop}, "order", obj{"ref": folder.Songs[1].Ref}, 201); r.Index != 1 || r.Window[1].ID != folder.Songs[1].ID {
 		t.Fatalf("%+v", r.sessionView)
+	}
+	if r := x.make(obj{"type": "folder", "id": pop}, "order", obj{"ref": folder.Songs[1].Ref, "track_id": folder.Songs[0].ID}, 201); r.Index != 1 {
+		t.Fatal("和 /api/here 一样先认 ref：", r.Index)
+	}
+	if r := x.make(obj{"type": "folder", "id": pop}, "order", obj{"ref": "lib:儿歌/18.mp3", "track_id": folder.Songs[1].ID}, 201); r.Index != 1 {
+		t.Fatal("ref 不在这份里就看编号：", r.Index)
 	}
 	if r := x.make(obj{"type": "folder", "id": pop}, "order", obj{"ref": "lib:没有这个.mp3"}, 409); r.Error != "track_moved" {
 		t.Fatal(r.Error)

@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -58,9 +59,20 @@ func (l *Library) ScopeFolder(id string) string { return l.index().scopedFolder(
 // ActiveFolder gives the folder a kept rule is for, and whether that folder is in use now.
 func (l *Library) ActiveFolder(stored string) (string, bool) { return l.index().activeFolder(stored) }
 
+// RandomRevision changes whenever the songs taken out of random play may have changed.
+func (l *Library) RandomRevision() uint64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.randomRevision
+}
+
+// SetRandomRules is called again every hour, mostly with the same rules: those change nothing.
 func (l *Library) SetRandomRules(paths map[string]bool, folders map[string][]string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if maps.Equal(paths, l.randomExcluded) && maps.EqualFunc(folders, l.randomExcludedFolders, slices.Equal) {
+		return
+	}
 	l.randomExcluded, l.randomExcludedFolders = paths, folders
 	l.randomRevision++
 	l.randomCache.index = nil
