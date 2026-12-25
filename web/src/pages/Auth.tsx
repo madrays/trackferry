@@ -11,10 +11,14 @@ function AuthShell({ title, lead, children }: { title: string; lead: ReactNode; 
   useEffect(() => {
     if (!water) return;
     water.show(fishPicture);
-    const set = () => { const bounds = raft.current!.getBoundingClientRect(); water.place(null, bounds.bottom - 2); };
+    // 画布的下半截是倒影，水线在一个身子高的地方。手机上表单变高时形象会让位，水线跟着走。
+    const box = raft.current!, fish = box.querySelector('canvas')!;
+    const set = () => water.place(null, box.offsetTop + fish.offsetTop + fish.offsetWidth - 2);
     set();
     addEventListener('resize', set);
-    return () => removeEventListener('resize', set);
+    const room = new ResizeObserver(set);
+    room.observe(box);
+    return () => { removeEventListener('resize', set); room.disconnect(); };
   }, [water, fishPicture.src]);
   return (
     <main className="auth" onPointerDown={(e) => water?.ripple(e.clientX, e.clientY)}>
