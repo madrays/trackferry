@@ -254,15 +254,10 @@ export function Drift({ page, paused, onOpen }: { page: CommentsPage; paused?: b
       card.current?.focus({ preventScroll: true, ...(mode.current !== 'key' && { focusVisible: false }) });
       return;
     }
-    if (prev === null || mode.current === 'all') return;
-    const put = () => {
-      if (document.activeElement && document.activeElement !== document.body && document.activeElement !== root.current?.closest('dialog')) return;
-      const el = root.current?.querySelector<HTMLElement>(`[data-fly="${prev}"] .fly-in`) ?? root.current?.closest('.mv')?.querySelector<HTMLElement>('.ctl-main, .mv-x');
-      el?.focus({ preventScroll: true, ...(mode.current !== 'key' && { focusVisible: false }) });
-    };
-    if (mode.current === 'key') { put(); return; }
-    const raf = requestAnimationFrame(put);
-    return () => cancelAnimationFrame(raf);
+    if (prev === null || mode.current !== 'key') return;
+    if (document.activeElement && document.activeElement !== document.body && document.activeElement !== root.current?.closest('dialog')) return;
+    const el = root.current?.querySelector<HTMLElement>(`[data-fly="${prev}"] .fly-in`) ?? root.current?.closest('.mv')?.querySelector<HTMLElement>('.ctl-main');
+    el?.focus({ preventScroll: true });
   }, [lit]);
   const open = up.find((x) => x.key === lit);
   const at = open && (calm ? box.w * (.08 + .3 * open.lane) : box.w - Number(moves.current.get(open.key)?.anim.currentTime ?? 0) / 1000 * speed);

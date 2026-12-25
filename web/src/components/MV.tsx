@@ -543,7 +543,7 @@ function Screen({ s }: { s: Showing }) {
     return () => { removeEventListener('popstate', f, true); popTurn(); };
   }, []);
   useEffect(() => {
-    const f = () => { setFull(filling()); if (!filling()) { setLay(''); setLain(false); } out.current = performance.now(); };
+    const f = () => { const on = filling(); setFull(on); if (!on) { setLay(''); setLain(false); popTurn(); } out.current = performance.now(); };
     for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, f);
     return () => { for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.removeEventListener(e, f); };
   }, []);
@@ -567,7 +567,7 @@ function Screen({ s }: { s: Showing }) {
     clearTimeout(rest.current);
     if (!coverNow.current) rest.current = setTimeout(() => { if (!held.current && !coverNow.current) setIdle(true); }, 3000);
   }, []);
-  useEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, covered, wide]);
+  useLayoutEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, covered, wide]);
   const hidden = idle && playing && seen && !covered && !closing;
   const talkSong = useMemo(() => ({ title: song.title, artist: singer(song.artist) ?? '' }), [song.title, song.artist]);
   const talk = useTalk(talkSong), bubbles = useBubbles();

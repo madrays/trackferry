@@ -1373,7 +1373,7 @@ const checks = {
     }
     await close();
   },
-  async 键盘点开弹幕焦点进卡片且收起不掉body() {
+  async 键盘点开弹幕焦点进卡片收起回原处() {
     state.talk = talk;
     const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
     await tag(page, 1).click();
@@ -1382,6 +1382,7 @@ const checks = {
     await fly.waitFor();
     await page.waitForTimeout(800);
     for (const key of ['Enter', 'Space']) {
+      await fly.evaluate((el) => { window.__openedFly = el; });
       await fly.focus();
       await page.keyboard.press(key);
       await card.waitFor();
@@ -1390,20 +1391,23 @@ const checks = {
       assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('bub-all') ?? false), true, `${key} 点开后再按 Tab 应到全部热评`);
       await page.keyboard.press('Escape');
       await card.waitFor({ state: 'detached' });
-      assert.equal(await page.evaluate(() => document.activeElement !== document.body && document.querySelector('.mv').contains(document.activeElement)), true, `${key} 收起后焦点不能掉到 body`);
+      assert.equal(await page.evaluate(() => document.activeElement === window.__openedFly), true, `${key} 收起后焦点回到原来那条弹幕`);
     }
-    // 鼠标点开时不要出现多余的焦点框，点别处收起后焦点也不掉到 body
+    // 鼠标点开时不要出现多余的焦点框，点别处收起后不把焦点放回弹幕，空格交给播放键
     await fly.click({ force: true });
     await card.waitFor();
     assert.equal(await page.evaluate(() => !!document.querySelector('.fly-open:focus-visible, .fly-open :focus-visible')), false, '鼠标点开不能出现多余焦点框');
     await page.mouse.click(640, 500);
     await card.waitFor({ state: 'detached' });
     await page.waitForTimeout(100);
-    const afterClick = await page.evaluate(() => ({ tag: document.activeElement?.tagName, cls: document.activeElement?.className, inMv: document.querySelector('.mv').contains(document.activeElement), fv: document.activeElement?.matches(':focus-visible') }));
-    assert.equal(afterClick.tag !== 'BODY' && afterClick.inMv, true, `点别处收起后焦点不能掉到 body：${JSON.stringify(afterClick)}`);
-    assert.equal(afterClick.fv, false, '鼠标收起后不出现多余焦点框');
+    const afterClick = await page.evaluate(() => ({ tag: document.activeElement?.tagName, cls: document.activeElement?.className, inMv: document.querySelector('.mv').contains(document.activeElement), fly: !!document.activeElement?.closest?.('.fly-in') }));
+    assert.equal(afterClick.fly || afterClick.inMv, false, '点别处收起后不要把焦点放回弹幕：' + JSON.stringify(afterClick));
+    await page.keyboard.press('Space');
+    await video('v.paused');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.fly-open').count(), 0, '鼠标收起后按空格不能重新打开卡片');
     await close();
-    // 手指点开时同样不要出现多余的焦点框
+    // 手指点开时同样不要出现多余的焦点框，点别处收起后空格也交给播放键
     const t = await open('#/library/tracks', { ...phoneOn, side: true });
     await tag(t.page, 1).tap();
     await t.video('!v.paused && v.currentTime > .1');
@@ -1413,7 +1417,55 @@ const checks = {
     await hand.tap(fb.x + fb.width / 2, fb.y + fb.height / 2);
     await t.page.locator('.fly-open').waitFor();
     assert.equal(await t.page.evaluate(() => !!document.querySelector('.fly-open:focus-visible, .fly-open :focus-visible')), false, '手指点开不能出现多余焦点框');
+    await hand.tap(333, 250);
+    await t.page.locator('.fly-open').waitFor({ state: 'detached' });
+    await t.page.waitForTimeout(100);
+    const afterTap = await t.page.evaluate(() => ({ tag: document.activeElement?.tagName, cls: document.activeElement?.className, inMv: document.querySelector('.mv').contains(document.activeElement), fly: !!document.activeElement?.closest?.('.fly-in') }));
+    assert.equal(afterTap.fly || afterTap.inMv, false, '手指点别处收起后不要把焦点放回弹幕：' + JSON.stringify(afterTap));
+    await t.page.keyboard.press('Space');
+    await t.video('v.paused');
+    await t.page.waitForTimeout(100);
+    assert.equal(await t.page.locator('.fly-open').count(), 0, '手指收起后按空格不能重新打开卡片');
     await t.close();
+  },
+  async 键盘收起时原弹幕飘走焦点在播放键() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    const fly = page.locator('.fly-in').first(), card = page.locator('.fly-open');
+    await fly.waitFor();
+    await page.waitForTimeout(800);
+    await fly.focus();
+    await page.keyboard.press('Enter');
+    await card.waitFor();
+    await page.evaluate(() => document.querySelector('.fly').remove());
+    await page.keyboard.press('Escape');
+    await card.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ctl-main') ?? false), true, '原弹幕不在时焦点应到播放键');
+    await close();
+  },
+  async 暂停三秒后媒体键恢复不闪没控件() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.locator('.mv[data-seen]').waitFor();
+    await page.getByRole('button', { name: '暂停', exact: true }).click();
+    await video('v.paused');
+    await page.waitForTimeout(3300);
+    assert.equal(await page.locator('.mv-idle').count(), 0);
+    await page.evaluate(() => {
+      window.sawIdle = false;
+      const look = () => { if (document.querySelector('.mv')?.classList.contains('mv-idle')) window.sawIdle = true; window.__raf = requestAnimationFrame(look); };
+      look();
+    });
+    await press(page, 'play');
+    await video('!v.paused');
+    await page.waitForTimeout(120);
+    const saw = await page.evaluate(() => { cancelAnimationFrame(window.__raf); return { sawIdle: window.sawIdle, idle: document.querySelector('.mv').classList.contains('mv-idle') }; });
+    assert.deepEqual(saw, { sawIdle: false, idle: false }, '媒体键恢复后控件不能先闪没：' + JSON.stringify(saw));
+    await close();
   },
   async 减少动态效果时第三行长弹幕按剩余宽度省略() {
     state.talk = { ...talk, items: [1, 2, 3].map((i) => ({ id: i, user: `听众${i}`, text: `第${i}条很长很长的虚构热评用来占满第三行剩余宽度，确认省略号和点赞数都完整露出。`.repeat(2), likes: 1234, at: Date.UTC(2020, 1, 1) })) };
@@ -1485,6 +1537,30 @@ const checks = {
       await page.evaluate(() => document.exitFullscreen());
       await close();
     }
+  },
+  async 页面内旋转后进出全屏按一次返回关掉MV() {
+    state = fresh();
+    const { page, video, close } = await open('#/library/tracks', phoneOn);
+    await page.evaluate(() => {
+      window.blockFS = true;
+      const orig = Element.prototype.requestFullscreen;
+      Element.prototype.requestFullscreen = function () { return window.blockFS ? Promise.reject(new Error('禁止全屏')) : orig.call(this); };
+    });
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    await page.evaluate(() => history.pushState(null, '', location.href));
+    await page.getByRole('button', { name: '横屏', exact: true }).tap();
+    await page.locator('.mv-turned').waitFor();
+    await page.evaluate(() => { window.blockFS = false; });
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.fullscreenElement?.classList.contains('mv'));
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await page.locator('.mv-tall').waitFor();
+    await page.waitForTimeout(200);
+    await page.evaluate(() => history.back());
+    await closed(page);
+    await close();
   },
   async 触屏先点左再快点右不乱闪() {
     const { page, video, close } = await open('#/library/tracks', { ...phoneOn, side: true });
