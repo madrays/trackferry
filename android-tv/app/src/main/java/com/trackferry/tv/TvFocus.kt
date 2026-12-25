@@ -19,6 +19,31 @@ internal fun FocusRequester.take(): Boolean = runCatching { requestFocus(FocusDi
 /** 按顺序试，放上一个就停。 */
 internal fun focusFirst(vararg targets: FocusRequester): Boolean = targets.any { it.take() }
 
+/**
+ * 打开一页时焦点落在内容上。内容还没来就先停在返回键（它一直在，焦点不会丢），来了再过去；
+ * 等的时候用户自己挪开了，就不再抢。
+ */
+internal class PanelFocus {
+    private var waiting = false
+    private var held = false
+
+    /** 刚打开，或内容整个换了：[content] 放得上就直接放，放不上先 [hold]。 */
+    fun open(content: () -> Boolean, hold: () -> Boolean) { waiting = true; if (!land(content)) hold() }
+
+    /** 内容来了；回答这一次有没有把焦点放过去。 */
+    fun land(content: () -> Boolean): Boolean {
+        if (!waiting || !content()) return false
+        waiting = false
+        return true
+    }
+
+    /** 返回键有没有焦点。停在那里等的时候离开了，就是用户自己挪的。 */
+    fun holding(focused: Boolean) { if (held && !focused) waiting = false; held = focused }
+
+    /** 这一页关了。 */
+    fun close() { waiting = false; held = false }
+}
+
 /** 横着能滚的一排，两头各多留这么宽。 */
 internal val FocusBleed: Dp = 14.dp
 

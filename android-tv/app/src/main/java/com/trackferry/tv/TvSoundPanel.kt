@@ -21,7 +21,7 @@ import androidx.compose.ui.focus.focusRequester
 
 /** 播放页里的五段音效切换：直接铺在舞台上。 */
 @Composable
-internal fun SoundPanel(short: Boolean, modifier: Modifier = Modifier) {
+internal fun SoundPanel(short: Boolean, first: FocusRequester, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val chosen by SoundSettings.preset.collectAsState()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 18.dp)) {
@@ -29,7 +29,7 @@ internal fun SoundPanel(short: Boolean, modifier: Modifier = Modifier) {
             Text("音效", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
             Text("和网页里的预设一样，只作用于这台电视", color = Muted, fontSize = 14.sp)
         }
-        EqPresets(chosen) { SoundSettings.choose(context, it) }
+        EqPresets(chosen, focus = first) { SoundSettings.choose(context, it) }
         if (!short) Text("小爱音箱自己解码播放，收不到这里的音效。", color = Muted, fontSize = 13.sp)
     }
 }

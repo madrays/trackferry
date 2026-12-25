@@ -204,6 +204,9 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val talkFocus = remember { FocusRequester() }
     val dismiss = remember { FocusRequester() }
     val adjustFocus = remember { FocusRequester() }
+    val insideFocus = remember { FocusRequester() } // 面板里该先停的那一个
+    val landing = remember { PanelFocus() }
+    val inside = remember { booleanArrayOf(false) } // 焦点在面板的内容里；只在换歌那一刻看，不为它重组
     val mvFocus = remember { FocusRequester() }
     var onMv by remember { mutableStateOf(false) }
     DisposableEffect(player) {
@@ -223,28 +226,6 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         while (playback.playing) {
             position.longValue = player.currentPosition.coerceAtLeast(0)
             delay(33)
-        }
-    }
-    LaunchedEffect(panel) {
-        withFrameNanos {}
-        runCatching {
-            when {
-                panel == PlayerPanel.Lyrics && from == PlayerPanel.LyricsSource -> {
-                    from = PlayerPanel.Main
-                    focusFirst(lyricsSourceFocus, dismiss)
-                }
-                panel == PlayerPanel.Queue -> focusFirst(nowFocus, dismiss)
-                panel != PlayerPanel.Main -> dismiss.requestFocus()
-                else -> when (from) {
-                    PlayerPanel.Queue -> queueFocus.requestFocus()
-                    PlayerPanel.Lyrics -> lyricsFocus.requestFocus()
-                    PlayerPanel.Sound -> soundFocus.requestFocus()
-                    PlayerPanel.Comments -> focusFirst(talkFocus, playFocus)
-                    PlayerPanel.Versions -> focusFirst(versionFocus, playFocus)
-                    PlayerPanel.Playlists -> focusFirst(playlistFocus, playFocus)
-                    else -> playFocus.requestFocus()
-                }
-            }
         }
     }
     fun close() {
@@ -466,6 +447,43 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val talkOnline = nasKey?.takeIf { it.toLongOrNull() == null }
     val talk = rememberComments(nas, playback.title, playback.artist, talkOnline)
     val afloat by CommentSettings.afloat.collectAsState()
+    // 版本、音效、热评和全屏歌词打开后直接停在内容上：正在用的那个、第一条、调歌词快慢的按钮
+    fun content(): Boolean = when (panel) {
+        PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments -> insideFocus.take()
+        PlayerPanel.Lyrics -> if (lyrics.isNotEmpty()) adjustFocus.take() else !loadingLyrics && lyricsSourceFocus.take()
+        else -> false
+    }
+    LaunchedEffect(panel) {
+        withFrameNanos {}
+        when (panel) {
+            PlayerPanel.Main -> {
+                landing.close()
+                when (from) {
+                    PlayerPanel.Queue -> focusFirst(queueFocus, playFocus)
+                    PlayerPanel.Lyrics -> focusFirst(lyricsFocus, playFocus)
+                    PlayerPanel.Sound -> focusFirst(soundFocus, playFocus)
+                    PlayerPanel.Comments -> focusFirst(talkFocus, playFocus)
+                    PlayerPanel.Versions -> focusFirst(versionFocus, playFocus)
+                    PlayerPanel.Playlists -> focusFirst(playlistFocus, playFocus)
+                    else -> playFocus.take()
+                }
+            }
+            PlayerPanel.Queue -> focusFirst(nowFocus, dismiss)
+            PlayerPanel.Lyrics -> if (from == PlayerPanel.LyricsSource) {
+                from = PlayerPanel.Main
+                focusFirst(lyricsSourceFocus, dismiss)
+            } else landing.open(::content) { dismiss.take() }
+            PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments -> landing.open(::content) { dismiss.take() }
+            else -> dismiss.take()
+        }
+    }
+    LaunchedEffect(panel, loadingLyrics, lyrics.isNotEmpty(), talk.items.isNotEmpty()) { withFrameNanos {}; landing.land(::content) }
+    // 开着的时候换了歌，内容整个重来，拿着焦点的那一行没了：当作重新打开。内容还在（音效、歌词已备好）就不动
+    val wasInside = remember(nasKey) { inside[0] }
+    LaunchedEffect(nasKey) {
+        withFrameNanos {}
+        if (wasInside && !inside[0] && panel != PlayerPanel.Main) landing.open(::content) { dismiss.take() }
+    }
     val bitmap = rememberSongArt(nas, playback.cover, playback.title, playback.artist, playback.album, large = true, quick = false)
     val seed = playback.album.ifBlank { playback.title }
     val tone = remember(bitmap, seed) { coverTone(bitmap, seed) }
@@ -497,13 +515,13 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                             else -> "返回此刻"
                         },
                         TvGlyph.Back,
-                        if (panel == PlayerPanel.Main) Modifier else Modifier.focusRequester(dismiss),
+                        if (panel == PlayerPanel.Main) Modifier else Modifier.focusRequester(dismiss).onFocusChanged { landing.holding(it.isFocused) },
                         size = 34.dp,
                         onClick = if (panel == PlayerPanel.Main) back else ::close,
                     )
                     if (wideTitle) Box(Modifier.graphicsLayer { alpha = 0.68f }) { FerryBrand() }
                 }
-                Row(Modifier.weight(1f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).then(if (panel == PlayerPanel.Lyrics) Modifier.onFocusChanged { inside[0] = it.hasFocus } else Modifier).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (panel == PlayerPanel.Main) {
                         GlyphButton(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite,
                             size = 34.dp,
@@ -549,13 +567,13 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     }
                 }
                 PlayerPanel.Versions -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
-                    if (nas != null) VersionsPanel(nas, playback.title, playback.artist, nasKey.orEmpty(), Modifier.widthIn(max = 860.dp), ::swap)
+                    if (nas != null) VersionsPanel(nas, playback.title, playback.artist, nasKey.orEmpty(), Modifier.widthIn(max = 860.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus }, insideFocus, { landing.land(::content) }, ::swap)
                 }
                 PlayerPanel.Sound -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopStart) {
-                    SoundPanel(short, Modifier.widthIn(max = 720.dp))
+                    SoundPanel(short, insideFocus, Modifier.widthIn(max = 720.dp).onFocusChanged { inside[0] = it.hasFocus })
                 }
                 PlayerPanel.Comments -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
-                    if (nas != null) CommentsPanel(nas, playback.title, playback.artist, talkOnline, talk, Modifier.widthIn(max = 980.dp)) {
+                    if (nas != null) CommentsPanel(nas, playback.title, playback.artist, talkOnline, talk, Modifier.widthIn(max = 980.dp).onFocusChanged { inside[0] = it.hasFocus }, top = insideFocus) {
                         TvButton("飘在画面上", selected = afloat, glyph = TvGlyph.Talk) { CommentSettings.choose(context, !afloat) }
                     }
                 }
@@ -717,13 +735,23 @@ private fun offsetText(ms: Long) = if (ms % 1000 == 0L) "${ms / 1000} 秒" else 
 
 /** Every copy of the song there is, each fetched once to read its real quality; one plays from here. */
 @Composable
-private fun VersionsPanel(nas: NasConnection, title: String, artist: String, current: String, modifier: Modifier, choose: (TvVersion) -> Unit) {
+private fun VersionsPanel(nas: NasConnection, title: String, artist: String, current: String, modifier: Modifier, first: FocusRequester, ready: () -> Unit, choose: (TvVersion) -> Unit) {
     var list by remember(title, artist) { mutableStateOf<List<TvVersion>?>(null) }
     var error by remember(title, artist) { mutableStateOf("") }
     LaunchedEffect(title, artist) {
         try { list = withContext(Dispatchers.IO) { nas.versions(title, artist) } }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.tvMessage("暂时查不到其它版本") }
+    }
+    fun keyOf(v: TvVersion) = v.track.online.ifBlank { v.track.id.toString() }
+    // 先停在正在用的那个；没列出来就停在第一个。它可能在屏幕外，先滚到再停
+    val at = list.orEmpty().indexOfFirst { keyOf(it) == current }.coerceAtLeast(0)
+    val rows = rememberLazyListState()
+    LaunchedEffect(list) {
+        if (list.isNullOrEmpty()) return@LaunchedEffect
+        rows.scrollToItem((at - 1).coerceAtLeast(0))
+        withFrameNanos {}
+        ready()
     }
     Column(modifier) {
         Text("换个版本", color = Ink, fontFamily = FontFamily.SansSerif, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
@@ -733,11 +761,10 @@ private fun VersionsPanel(nas: NasConnection, title: String, artist: String, cur
             list!!.isEmpty() -> "曲库和平台都没有同名同歌手的版本"
             else -> "按实际格式和码率标出，选一个从当前进度接着放"
         }, Modifier.padding(top = 4.dp, bottom = 8.dp), color = Muted, fontSize = 14.sp)
-        LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            keyedItemsIndexed(list.orEmpty(), key = { _, v -> v.track.online.ifBlank { "t${v.track.id}" } }) { _, v ->
-                val key = v.track.online.ifBlank { v.track.id.toString() }
-                val on = key == current
-                FerryTile(Modifier.fillMaxWidth(), { if (!on && v.error.isBlank()) choose(v) }, selected = on) {
+        LazyColumn(state = rows, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            keyedItemsIndexed(list.orEmpty(), key = { _, v -> v.track.online.ifBlank { "t${v.track.id}" } }) { i, v ->
+                val on = keyOf(v) == current
+                FerryTile(Modifier.fillMaxWidth().then(if (i == at) Modifier.focusRequester(first) else Modifier), { if (!on && v.error.isBlank()) choose(v) }, selected = on) {
                     Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         val verSrc = v.track.source.ifBlank { if (v.track.id > 0) "library" else "" }
                         val verOrigin = v.track.origin.ifBlank { v.tech.upstream }
