@@ -465,6 +465,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     // 热评：曲库的歌按歌名和歌手找，在线歌再带上它的 key
     val talkOnline = nasKey?.takeIf { it.toLongOrNull() == null }
     val talk = rememberComments(nas, playback.title, playback.artist, talkOnline)
+    val afloat by CommentSettings.afloat.collectAsState()
     val bitmap = rememberSongArt(nas, playback.cover, playback.title, playback.artist, playback.album, large = true, quick = false)
     val seed = playback.album.ifBlank { playback.title }
     val tone = remember(bitmap, seed) { coverTone(bitmap, seed) }
@@ -554,7 +555,9 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     SoundPanel(short, Modifier.widthIn(max = 720.dp))
                 }
                 PlayerPanel.Comments -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
-                    if (nas != null) CommentsPanel(nas, playback.title, playback.artist, talkOnline, talk, Modifier.widthIn(max = 980.dp))
+                    if (nas != null) CommentsPanel(nas, playback.title, playback.artist, talkOnline, talk, Modifier.widthIn(max = 980.dp)) {
+                        TvButton("飘在画面上", selected = afloat, glyph = TvGlyph.Talk) { CommentSettings.choose(context, !afloat) }
+                    }
                 }
                 PlayerPanel.Lyrics -> FullLyrics(lyrics, position, offset, playback, bitmap, seed, loadingLyrics, short, Modifier.weight(1f).fillMaxWidth())
                 PlayerPanel.LyricsSource -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
@@ -589,7 +592,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                             val b = breath.floatValue; scaleX = b; scaleY = b
                         }, radius = 20, glow = if (short) 22.dp else 40.dp)
                         // 气泡从封面下沿浮起，到封面上方淡掉；看排队时不冒，免得压住列表
-                        if (panel == PlayerPanel.Main && !short) CommentBubbles(talk.items, Modifier.matchParentSize())
+                        if (panel == PlayerPanel.Main && !short && afloat) CommentBubbles(talk.items, Modifier.matchParentSize())
                     }
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Top) {
                         if (panel == PlayerPanel.Queue) {

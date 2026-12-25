@@ -116,17 +116,18 @@ internal fun FishTrack(position: LongState, duration: Long, modifier: Modifier, 
 
 /**
  * The 小鱼 bar to seek with the remote: left and right move by 5 s, longer when held. Focus shows
- * as a thicker line, a bigger fish and the time above it, never as a frame.
+ * as a thicker line, a bigger fish and the time above it, never as a frame. [lit] shows the same
+ * without focus, while the page itself moves the position.
  */
 @Composable
 internal fun FishSeekBar(
     position: LongState, duration: Long, seekable: Boolean, modifier: Modifier,
-    currentPosition: () -> Long, seek: (Long) -> Unit, playing: Boolean, buffering: Boolean = false,
+    currentPosition: () -> Long, seek: (Long) -> Unit, playing: Boolean, buffering: Boolean = false, lit: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     var aim by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(aim) { if (aim != null) { delay(900); aim = null } }
-    val grow by animateFloatAsState(if (focused) 1f else 0f, tween(220), label = "fish focus")
+    val grow by animateFloatAsState(if (focused || lit) 1f else 0f, tween(220), label = "fish focus")
     val shimmerClock = rememberClock(buffering)
     val calm by Motion.calm.collectAsState()
     val brand by TvBrand.state.collectAsState()

@@ -337,6 +337,7 @@ internal class NasConnection(val link: TvLink) {
     // 只在同一连接的首页和播放页间复用，不同服务器的曲目编号可以相同。
     val lyricCache = LruCache<String, TrackLyrics>(16)
     val techCache = LruCache<String, TvTech>(20)
+    val commentCache = LruCache<String, TvComments>(8)
     private val art = object : LruCache<String, Bitmap>(28 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }

@@ -46,13 +46,13 @@ internal enum class TvGlyph {
     Back, Play, Pause, Previous, Next, Shuffle, Repeat, RepeatOne, Order, Volume,
     Queue, Favorite, Home, Discover, Search, Profile, Add, Lyrics, Lock, Settings,
     About, Close, Talk, Speaker, Screen, Download,
-    Folder, FolderTree, Chart, Library, Globe, Filter, Sort, SaveList, ChevronLeft, ChevronRight, ChevronUp, More, Film,
+    Folder, FolderTree, Chart, Library, Globe, Filter, Sort, SaveList, ChevronLeft, ChevronRight, ChevronUp, More, Film, Back10, Ahead10, Swap,
 }
 
 /** 只有图标的按钮。[main] 是播放键：和网页一样没有底，靠图标大一圈；记号同 [lightMark]。 */
 @Composable
 internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Modifier, size: Dp = 38.dp, main: Boolean = false,
-                         selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+                         selected: Boolean = false, enabled: Boolean = true, icon: Dp = if (main) size * .62f else if (size >= 44.dp) 23.dp else 18.dp, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
@@ -75,7 +75,7 @@ internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Mod
                 focused || main -> Ink
                 else -> Ink.copy(alpha = .72f)
             }
-            StageIcon(glyph, Modifier.size(if (main) size * .62f else if (size >= 44.dp) 23.dp else 18.dp), tint)
+            StageIcon(glyph, Modifier.size(icon), tint)
         }
     }
 }
@@ -415,6 +415,25 @@ internal fun StageIcon(glyph: TvGlyph, modifier: Modifier = Modifier, color: Col
             TvGlyph.Film -> {
                 roundRect(3.4f, 5.4f, 17.2f, 13.2f, 2.6f)
                 path(10.2f, 9.2f, 14.8f, 12f, 10.2f, 14.8f, close = true)
+            }
+
+            TvGlyph.Back10, TvGlyph.Ahead10 -> {
+                // 绕一圈的箭头，中间写着 10；往前跳的是往后跳的镜像
+                val ahead = glyph == TvGlyph.Ahead10
+                fun x(v: Float) = if (ahead) 24f - v else v
+                drawArc(color, if (ahead) 0f else 180f, if (ahead) 317f else -317f, false, Offset(3f * u, 3f * u), Size(18f * u, 18f * u), style = thinStroke)
+                path(x(5.42f), 5.86f, x(3f), 8f, s = thinStroke)
+                path(x(3f), 3.2f, x(3f), 8f, x(7.8f), 8f, s = thinStroke)
+                val digit = Stroke(1.35f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                path(8.4f, 10.4f, 9.7f, 9.5f, 9.7f, 14.7f, s = digit)
+                roundRect(11.9f, 9.5f, 3.6f, 5.2f, 1.8f, s = digit)
+            }
+
+            TvGlyph.Swap -> {
+                line(4f, 8f, 19.5f, 8f)
+                path(16.2f, 4.7f, 19.7f, 8f, 16.2f, 11.3f)
+                line(20f, 16f, 4.5f, 16f)
+                path(7.8f, 12.7f, 4.3f, 16f, 7.8f, 19.3f)
             }
 
             TvGlyph.Talk -> {

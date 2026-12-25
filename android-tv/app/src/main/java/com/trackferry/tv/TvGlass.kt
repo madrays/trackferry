@@ -54,9 +54,6 @@ internal val DialogScrim = Color(0xD204060A)
 /** 关闭时焦点和选中直接到位，不走动画，供低端电视保持流畅。 */
 internal val LocalGlassEffects = staticCompositionLocalOf { true }
 
-/** 弹层里面为 true。只剩 MV 页还在写它。 */
-internal val LocalInOverlay = staticCompositionLocalOf { false }
-
 /** 彻底清除 tv.material3.Surface 默认的按压灰底、禁用灰底与默认外边框。 */
 @Composable
 internal fun clearSurfaceColors(

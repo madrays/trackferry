@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
         Motion.markLaunch()
         intro = savedInstanceState == null
         ScreenSettings.load(this)
+        CommentSettings.load(this)
         TvBrand.init(this)
         setContent {
             val ownStage = page == Page.Library || page == Page.Player || page == Page.Demo || page == Page.Follow
