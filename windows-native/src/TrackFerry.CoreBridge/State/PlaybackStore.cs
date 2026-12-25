@@ -1404,9 +1404,19 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
     }
 
+    /// <summary>正在看的音箱列表太长、接不过去时的说明；能接时为 null。</summary>
+    public string? HandoffRefusal(OutputTarget target)
+        => ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && ActiveOutputTarget.Id != target.Id && ActiveRemoteSnapshot is { Whole: false }
+            ? "列表超过 20,000 首，不能从这里接力，原设备继续播放" : null;
+
     private async Task<bool> HandoffIfCurrentAsync(OutputTarget target, CancellationToken ct)
     {
         var previous = ActiveOutputTarget;
+        if (HandoffRefusal(target) is { } refusal)
+        {
+            RunOnUi(() => StatusBanner = refusal);
+            return false;
+        }
         if (target.Kind == OutputTargetKind.LocalDesktop && previous.Kind != OutputTargetKind.LocalDesktop)
             return await HandoffBackToLocalAsync(previous, target, ct).ConfigureAwait(false);
         if (CurrentTrack is null) return false;

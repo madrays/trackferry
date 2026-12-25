@@ -1326,7 +1326,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             }
             else
             {
-                var tHandoff = GetJsonAsync($"/api/devices/{Uri.EscapeDataString(targetId)}/handoff", ct);
+                var tHandoff = GetJsonAsync($"/api/devices/{Uri.EscapeDataString(targetId)}/handoff?relay=1", ct); // 列表太长时只给正在放的那首
                 var tQueue = GetJsonAsync($"/api/devices/{Uri.EscapeDataString(targetId)}/queue", ct);
                 var tCtrl = GetJsonAsync($"/api/devices/{Uri.EscapeDataString(targetId)}/control", ct);
                 await Task.WhenAll(tHandoff, tQueue, tCtrl);
@@ -1345,6 +1345,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var left = 0;
                 long runId = 0;
                 string? playlistId = null;
+                var whole = true;
 
                 // T3：优先从 /handoff 的 tracks[] + index 还原带完整元数据的队列与当前曲目
                 using (var doc = tHandoff.Result)
@@ -1354,6 +1355,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var r = doc.RootElement;
                         posMs = GetLong(r, "position_ms", -1);
                         runId = GetLong(r, "run_id");
+                        whole = GetBool(r, "whole", true);
                         playlistId = GetString(r, "playlist_id");
                         var tracks = ParseRemoteQueueItems(r, "tracks", "items", "queue");
                         queue.AddRange(tracks);
@@ -1444,7 +1446,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                 }
                 return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks,
-                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about);
+                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about, Whole: whole && total <= ListRules.MaxQueue);
             }
         }
         catch

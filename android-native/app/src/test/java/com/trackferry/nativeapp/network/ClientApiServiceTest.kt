@@ -10,6 +10,15 @@ import org.junit.Test
 class ClientApiServiceTest {
 
     @Test
+    fun speakerListTooLongIsNotTakenForOneSong() {
+        val whole = """{"run_id":41,"items":[{"id":7}],"tracks":[{"id":7,"title":"虚构歌曲"}],"index":0,"position_ms":5000}"""
+        assertEquals(1, ClientApiService.parseSpeakerHandoffSnapshotJson(whole).tracks.size)
+        val long = """{"run_id":41,"items":[],"tracks":[],"index":-1,"position_ms":5000,"whole":false,"current":{"id":7,"title":"虚构歌曲"}}"""
+        val refused = runCatching { ClientApiService.parseSpeakerHandoffSnapshotJson(long) }.exceptionOrNull()
+        assertTrue(refused?.message.orEmpty().contains("20,000"))
+    }
+
+    @Test
     fun parsesAuthAndPairingResponses() {
         val authJson = """
             {

@@ -3,8 +3,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Native;
+using TrackFerry.CoreBridge.State;
 using Xunit;
 
 namespace TrackFerry.Desktop.Tests;
@@ -16,6 +19,8 @@ public sealed class SettingsSafetyTests
         private readonly HttpListener _listener = new();
         public HttpTrackFerryApiClient Client { get; }
         public ConcurrentQueue<(string Method, string Path, JsonElement Body)> Requests { get; } = new();
+
+        public ConcurrentQueue<string> Queries { get; } = new();
 
         public LocalApi(Func<string, (int Status, string Json)> reply)
         {
@@ -40,6 +45,7 @@ public sealed class SettingsSafetyTests
                 var path = request.Url!.AbsolutePath;
                 var body = request.HasEntityBody ? await JsonSerializer.DeserializeAsync<JsonElement>(request.InputStream) : default;
                 Requests.Enqueue((request.HttpMethod, path, body));
+                Queries.Enqueue(request.Url.Query);
                 var (status, json) = reply(path);
                 ctx.Response.StatusCode = status;
                 ctx.Response.Close(Encoding.UTF8.GetBytes(json), false);
@@ -201,6 +207,43 @@ public sealed class SettingsSafetyTests
         Assert.Equal("song", playback.Title);
         Assert.Equal(volume == "0" ? 0 : 45, playback.Volume);
         Assert.Equal(long.TryParse(position, out var ms) ? ms : -1, playback.PositionMs);
+    }
+
+    /// <summary>音箱放超过两万首的列表：看得到正在放的歌，但手里只有一段，不能当整份接走。</summary>
+    [Fact]
+    public async Task LongSpeakerListShowsTheSongAndIsNotMoved()
+    {
+        using var api = new LocalApi(path => path switch
+        {
+            "/api/devices/d/handoff" => (200, """{"run_id":41,"items":[{"id":10}],"tracks":[{"id":10,"title":"正在放","artist":"歌手","duration_ms":200000}],"index":0,"position_ms":42000,"whole":false}"""),
+            "/api/devices/d/queue" => (200, """{"total":20040,"left":0,"wishes":[],"songs":[{"at":10,"id":9,"title":"下一首"}]}"""),
+            "/api/devices/d/control" => (200, """{"phase":"playing","volume":30}"""),
+            _ => (404, "{}")
+        });
+        var snapshot = await api.Client.GetRemotePlaybackSnapshotAsync(OutputTargetKind.XiaoAiSpeaker, "d");
+        Assert.NotNull(snapshot);
+        Assert.Equal("正在放", snapshot.Title);
+        Assert.Equal(42000, snapshot.PositionMs);
+        Assert.Equal(200000, snapshot.DurationMs);
+        Assert.Equal(20040, snapshot.Total);
+        Assert.False(snapshot.Whole);
+        Assert.Contains("?relay=1", api.Queries);
+
+        using var audio = new SynthFallbackAudioEngine();
+        var repository = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repository, new NetworkRouteManager(), api.Client);
+        var local = store.ActiveOutputTarget;
+        var speaker = new OutputTarget("d", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        await store.SelectOutputTargetAsync(speaker);
+        Assert.Equal("正在放", store.CurrentTrack?.Title);
+        foreach (var target in new[] { local, speaker with { Id = "other" } })
+        {
+            Assert.False(await store.HandoffCurrentToTargetAsync(target));
+            Assert.Contains("20,000", store.HandoffRefusal(target));
+            Assert.Equal(speaker, store.ActiveOutputTarget);
+        }
+        Assert.Null(store.HandoffRefusal(speaker));
+        Assert.DoesNotContain(api.Requests, request => request.Method == "POST");
     }
 
     [Fact]

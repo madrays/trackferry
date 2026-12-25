@@ -145,8 +145,18 @@ func TestListLongerThanADeviceTakes(t *testing.T) {
 		at := want[12000]
 		ask("POST", "/api/devices/d1/play", fmt.Sprintf(`{"source":"library","order":"added","track_id":%d}`, at), 202)
 		sounding(s, "d1", 41, at)
-		if got := ask("GET", "/api/devices/d1/handoff", "", 400); got["error"] != "large_queue" {
-			t.Fatal(got)
+		// The released apps read what plays from this without relay. Windows shows "current" and
+		// keeps such a song from being moved; Android finds no song to go on with and says so.
+		old := ask("GET", "/api/devices/d1/handoff", "", 200)
+		song, _ := s.Library.Track(at)
+		if cur, _ := old["current"].(map[string]any); cur["title"] != song.Title || cur["artist"] != song.Artist || cur["duration_ms"] != 200000. {
+			t.Fatal("旧客户端看不到正在放的歌", old)
+		}
+		if old["run_id"] != 41. || old["position_ms"] != 5000. || old["whole"] != false {
+			t.Fatal(old)
+		}
+		if len(old["items"].([]any)) != 0 || len(old["tracks"].([]any)) != 0 || old["index"] != -1. {
+			t.Fatal("旧客户端会悄悄只接过去一部分", old)
 		}
 		now := ask("GET", "/api/devices/d1/handoff?relay=1", "", 200)
 		if now["whole"] != false || now["list"] != "全部歌曲" || len(now["items"].([]any)) != 1 || now["position_ms"] != 5000. {

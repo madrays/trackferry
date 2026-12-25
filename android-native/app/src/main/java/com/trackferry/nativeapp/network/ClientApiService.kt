@@ -1945,6 +1945,8 @@ class ClientApiService(
             qualityKey: String = "original",
         ): SpeakerHandoffSnapshot {
             val obj = JSONObject(body)
+            // 列表太长时服务端不给整份：说清楚，不能只接过来一首
+            if (!obj.optBoolean("whole", true)) error("列表超过 20,000 首，不能从这里接力，音箱继续播放")
             val itemsArr = obj.optJSONArray("items") ?: JSONArray()
             val items = buildList(itemsArr.length()) {
                 for (i in 0 until itemsArr.length()) {

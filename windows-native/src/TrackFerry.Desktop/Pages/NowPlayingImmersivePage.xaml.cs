@@ -1304,7 +1304,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             item.Click += async (_, _) =>
             {
                 var ok = await _services.PlaybackStore.HandoffCurrentToTargetAsync(t);
-                _services.MainWindow?.ShowToast(ok ? $"已接力推送至 {t.Name}" : $"推送至 {t.Name} 失败");
+                _services.MainWindow?.ShowToast(ok ? $"已接力推送至 {t.Name}" : _services.PlaybackStore.HandoffRefusal(t) ?? $"推送至 {t.Name} 失败");
             };
             flyout.Items.Add(item);
         }

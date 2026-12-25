@@ -43,32 +43,43 @@ func (s *Server) speakerSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current := playedItem(run.Song)
-	if q := s.Dispatcher.Queue(d.DeviceID); q != nil && q.Total > tv.MaxQueue {
-		// Too long to send, and asked for every few seconds: not even copied. Who can have this
-		// server hand it on by itself (relayed) is told only what plays.
-		if r.URL.Query().Get("relay") != "1" {
-			writeError(w, 400, "large_queue", "队列超过电视支持的长度")
-			return
-		}
-		if pos, ok := speakerPosition(w, f, run); ok {
-			items := refsOf([]takeover.Item{current})
-			body := s.handoffBody(r, d.DeviceID, run.ID, items, 0, pos, s.Dispatcher.Scope(d.DeviceID))
-			body["whole"] = false
-			writeJSON(w, 200, body)
-		}
-		return
+	var queued []takeover.Item
+	var index int
+	var c takeover.Continuation
+	// A list too long to send is not even copied: this is asked for every few seconds.
+	q := s.Dispatcher.Queue(d.DeviceID)
+	long := q != nil && q.Total > tv.MaxQueue
+	if !long {
+		queued, index, c = s.Dispatcher.SnapshotContinuation(d.DeviceID, current)
+		long = len(queued) > tv.MaxQueue // with the songs asked for by hand
 	}
-	queued, index, continuation := s.Dispatcher.SnapshotContinuation(d.DeviceID, current)
-	if len(queued) > tv.MaxQueue {
-		writeError(w, 400, "large_queue", "队列超过电视支持的长度")
-		return
-	}
-	items := refsOf(queued)
 	pos, ok := speakerPosition(w, f, run)
 	if !ok {
 		return
 	}
-	writeJSON(w, 200, s.handoffBody(r, d.DeviceID, run.ID, items, index, pos, continuation))
+	if !long {
+		writeJSON(w, 200, s.handoffBody(r, d.DeviceID, run.ID, refsOf(queued), index, pos, c))
+		return
+	}
+	c = s.Dispatcher.Scope(d.DeviceID)
+	items, index := refsOf([]takeover.Item{current}), 0
+	song := s.tvMetadata(items)[0]
+	relay := r.URL.Query().Get("relay") == "1"
+	if !relay {
+		// The released apps take what is in the list for all of it and would go on with that one
+		// song. So it is told beside an empty list: Windows shows it from there, and neither
+		// Windows nor Android moves it elsewhere.
+		items, index = []tv.Ref{}, -1
+	}
+	body := s.handoffBody(r, d.DeviceID, run.ID, items, index, pos, c)
+	body["whole"] = false
+	if !relay {
+		if song.DurationMS == 0 {
+			song.DurationMS = run.Song.DurationMS
+		}
+		body["current"] = song
+	}
+	writeJSON(w, 200, body)
 }
 
 // handoffBody is what a speaker plays, to go on elsewhere. tracks: the same queue with what the

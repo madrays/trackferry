@@ -1450,7 +1450,7 @@ public sealed partial class MainWindow : Window
                 {
                     ShowToast($"正在将当前队列与进度推至 {t.Name}…");
                     var ok = await _services.PlaybackStore.HandoffCurrentToTargetAsync(t);
-                    ShowToast(ok ? $"已接力推送至 {t.Name}" : $"推送至 {t.Name} 失败");
+                    ShowToast(ok ? $"已接力推送至 {t.Name}" : _services.PlaybackStore.HandoffRefusal(t) ?? $"推送至 {t.Name} 失败");
                     await RenderDeviceSwitchDrawerAsync();
                 };
                 actions.Children.Add(handoffBtn);
