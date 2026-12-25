@@ -79,8 +79,8 @@ export interface Far {
   name: string;
   /** 停下来，确认停了才算成 */
   stop(): Promise<void>;
-  /** 现在怎样：held 还停在这首；playing 又响了；gone 已经不在了；other 换了别的歌 */
-  state(): 'held' | 'playing' | 'gone' | 'other';
+  /** 现在怎样：held 真停在这首；playing 在响；busy 小爱在说话、正要接着放，说不准；gone 已经不在了；other 换了别的歌 */
+  state(): 'held' | 'playing' | 'busy' | 'gone' | 'other';
   resume(): Promise<void>;
   next(): Promise<void>;
 }
@@ -92,45 +92,95 @@ export interface Player {
 }
 
 export interface Leave {
-  far: Far | null;
-  /** 请别处的歌停下，确认停稳了才有结果；失败了可以再叫一次。本机的歌当场就停了，不用等。 */
+  readonly far: Far | null;
+  /** 请别处的歌停下，确认停稳了才有结果；失败了可以再叫一次，已经停了的不再去请。本机的歌当场就停了，不用等。 */
   hush(): Promise<void>;
   /** 中途关掉：回到原来的歌和秒数 */
   back(): void;
-  /** 完整看完：眼前就是这首的放下一首，从别处点进来的回到原来的歌 */
+  /** 完整看完：原来放着这首的放下一首，原来就停着的还停着，从别处点进来的回到原来的歌 */
   done(): void;
   /** 什么都不接：歌已经在别处响了，或睡眠定时到了 */
   drop(): void;
+  /** 看的人自己按了播放或暂停，以最后一次为准：停着的，关掉或看完都不再响 */
+  want(on: boolean): void;
+  readonly wants: boolean;
+  /** 关掉后马上又重开：收回还没办成的「接着放」，把停歌的记录交给下一次；没有可收回的是 null */
+  recall(): Carry | null;
   readonly over: boolean;
 }
+/** 上一次交过来的：哪台设备、它放的是哪首、请它停到哪一步；sent 是已经发出去的「接着放」，要等它办完再停。 */
+export interface Carry { far: Far; track: number; quiet: Promise<void> | null; sent: Promise<void> | null }
 
 /** 让正在放的歌停下，给 MV 让出声音，并记住怎么回去。必须在点击当中调用。 */
-export function leave(track: number, player: Player, far: Far | null, tell: (text: string) => void): Leave {
+export function leave(track: number, player: Player, far: Far | null, tell: (text: string) => void, again: () => Far | null = () => null, carry: Carry | null = null): Leave {
   const song = player.song();
   const was = !!song?.on, mine = !!song && song.track === track;
   if (was) player.toggle();
+  let refused = false; // 上次没请停
+  const asked = (p: Promise<void>) => p.catch((e) => { quiet = null; refused = true; throw e; });
   let quiet: Promise<void> | null = null; // 没请它停过，就不用管它
-  let over = false;
+  let farTrack = track, sent: Promise<void> | null = null, waiting = false; // waiting：等它停稳，还没请它接着放
+  if (carry) {
+    ({ far, track: farTrack } = carry);
+    if (carry.quiet) { quiet = asked(carry.quiet); quiet.catch(() => {}); }
+  }
+  let over = false, wants = true;
   const once = (f: () => void) => () => { if (!over) { over = true; f(); } };
   /** 停的时候是哪首，现在还是哪首、还停着，才动它。 */
   const same = () => { const now = player.song(); return !!now && !!song && now.key === song.key && !now.on; };
-  const resume = () => { if (was && same()) player.toggle(); };
-  const farGoes = (f: Far, how: 'resume' | 'next') => void quiet?.then(async () => {
+  const resume = () => { if (was && wants && same()) player.toggle(); };
+  const farGoes = (f: Far, how: 'resume' | 'next') => { waiting = !!quiet; void quiet?.then(async () => {
+    if (!waiting) return; // 又重开了，不接
+    waiting = false;
     const state = f.state();
     if (state === 'gone') tell(`${f.name}上的歌已经停了，要听就重新点一次`);
     if (state === 'gone' || state === 'other') return;
-    await f[how]().catch((e: Error) => tell(`${f.name}没能接着放：${e.message}`));
-  }, () => {});
+    const going = f[how]().catch((e: Error) => tell(`${f.name}没能接着放：${e.message}`));
+    if (how === 'resume') sent = going;
+    await going;
+    sent = null;
+  }, () => { waiting = false; }); };
   return {
-    far,
-    hush: () => quiet ??= (far ? far.stop() : Promise.resolve()).catch((e) => { quiet = null; throw e; }),
-    back: once(() => { resume(); if (far) farGoes(far, 'resume'); }),
+    get far() { return far; },
+    hush: () => {
+      if (quiet) return quiet;
+      const state = refused ? far?.state() : undefined; // 再试时可能已经有人把它停了，或换了别的歌
+      if (state === 'gone' || state === 'other') { far = again(); farTrack = track; }
+      const f = far, before = carry?.sent;
+      return quiet = asked(!f || state === 'held' ? Promise.resolve() : before ? before.then(() => f.stop()) : f.stop());
+    },
+    back: once(() => { resume(); if (far && wants) farGoes(far, 'resume'); }),
     done: once(() => {
-      if (far && quiet) { farGoes(far, 'next'); if (!mine) resume(); return; }
+      if (!wants) return;
+      if (far && quiet) { farGoes(far, farTrack === track ? 'next' : 'resume'); if (!mine) resume(); return; }
       if (!mine) resume();
-      else if (same() && song!.count > 1) player.next(); // 只有这一首时没有下一首，就停在这里
+      else if (was && same() && player.song()!.count > 1) player.next(); // 只有这一首时没有下一首，就停在这里
     }),
     drop: once(() => {}),
+    want(on) { wants = on; },
+    get wants() { return wants; },
+    recall() {
+      if (!far || !waiting && !sent) return null;
+      const got = { far, track: farTrack, quiet: waiting ? quiet : null, sent };
+      waiting = false;
+      sent = null;
+      return got;
+    },
     get over() { return over; },
   };
+}
+
+/** 要加的文件夹为什么没有单独保存，说给管理员听。before、after 是保存前后的「MV 文件夹」，auto 是自动找的音乐文件夹。 */
+export function coveredWhy(dir: string, auto: string[], before: string[], after: string[]): string {
+  const last = (d: string) => d.split('/').filter(Boolean).pop() ?? d;
+  if (auto.some((d) => inside(dir, d))) return `「${last(dir)}」在音乐文件夹里，已经会自动找，不用加。`;
+  const holder = after.find((d) => inside(dir, d));
+  if (!holder) return `「${last(dir)}」没有保存。`;
+  if (inside(holder, dir)) return `「${last(dir)}」已经添加过了。`;
+  return before.some((d) => inside(d, dir) && inside(dir, d)) ? `原来的「${last(dir)}」已包含在「${last(holder)}」里。` : `「${last(dir)}」已经包含在「${last(holder)}」里，不用加。`;
+}
+/** dir 就是 parent，或者在它里面。 */
+export function inside(dir: string, parent: string): boolean {
+  const [a, b] = [dir, parent].map((d) => d.replace(/\/+$/, '') + '/');
+  return a.startsWith(b);
 }

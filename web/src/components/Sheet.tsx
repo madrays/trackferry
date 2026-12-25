@@ -1,16 +1,20 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
+let locks = 0;
+/** Keeps the page underneath from scrolling while any dialog is up, whichever of them closes first. */
+export function lockScroll() {
+  if (!locks++) document.documentElement.style.overflow = 'hidden';
+  return () => { if (!--locks) document.documentElement.style.overflow = ''; };
+}
+
 /** Comes up from the bottom of a phone, stands in the middle of a desktop. A pull down closes it. */
 export function Sheet({ title, onClose, children, footer, className = '' }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; className?: string }) {
   const box = useRef<HTMLDialogElement>(null);
   const pull = useRef<{ y: number; id: number } | null>(null);
   useEffect(() => {
-    const d = box.current!;
-    d.showModal();
-    const was = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    return () => { document.documentElement.style.overflow = was; };
+    box.current!.showModal();
+    return lockScroll();
   }, []);
   const move = (e: React.PointerEvent) => {
     if (pull.current?.id !== e.pointerId) return;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type MVFolders } from '../api';
+import { coveredWhy, inside } from '../mv';
 import { FolderPick, troubles } from './FolderPick';
 import { Setting } from './Setting';
 
@@ -19,12 +20,21 @@ export function MVFoldersCard() {
     api.library().then((l) => setPackaged(!!l.packaged), () => {});
   }, []);
   const folders = data?.folders ?? [];
-  const shut = (data?.auto ?? []).filter((f) => f.error === 'missing' || f.error === 'denied');
-  const save = async (dirs: string[]) => {
+  const auto = data?.auto ?? [];
+  const shut = (error: string) => {
+    const those = auto.filter((f) => f.error === error);
+    return those.length > 0 && <p className="st-note">{those.map((f) => `「${f.dir}」`).join('、')}读不到，里面的 MV 找不出来。{packaged
+      ? '到飞牛「应用中心 → TrackFerry → 应用设置 → 授权目录」添加它，权限选只读。'
+      : error === 'missing' ? '在 compose.yaml 的 volumes 里把音乐文件夹只读挂到这个路径，再执行 docker compose up -d。' : '在 NAS 上给它读取权限。'}</p>;
+  };
+  const save = async (dirs: string[], added = '') => {
+    const before = folders.map((f) => f.dir);
     const res = await api.setMVFolders(dirs);
     setData(res);
     setError('');
-    setNote(res.covered?.length ? `${res.covered.map((d) => `「${last(d)}」`).join('、')}这里已经会自动找，不用加。` : '');
+    const covered = res.covered ?? [], twice = before.some((d) => inside(d, added) && inside(added, d)); // 加了一样的，服务端不另说
+    const after = res.folders.map((f) => f.dir), found = (res.auto ?? []).map((f) => f.dir);
+    setNote((covered.length || !twice ? covered : [added]).map((d) => coveredWhy(d, found, before, after)).join(''));
   };
   const remove = async (dir: string) => {
     setBusy(dir);
@@ -33,14 +43,13 @@ export function MVFoldersCard() {
   return (
     <Setting id="mv" icon={icon} title="MV 文件夹" state={folders.length ? `${folders.length} 个` : undefined} light={folders.some((f) => f.error === 'missing' || f.error === 'denied') ? 'warn' : folders.length ? 'ok' : 'off'}
       says="和歌放在一起的不用加"
-      aside={shut.length > 0 && <p className="st-note">{shut.map((f) => `「${f.dir}」`).join('、')}读不到，里面的 MV 找不出来。{packaged
-        ? '到飞牛「应用中心 → TrackFerry → 应用设置 → 授权目录」添加它，权限选只读。'
-        : shut.some((f) => f.error === 'missing') ? '在 compose.yaml 的 volumes 里把音乐文件夹只读挂到这个路径，再执行 docker compose up -d。' : '在 NAS 上给它读取权限。'}</p>}>
+      aside={shut('denied')}>
       <div className="st-body fold-list">
+        {shut('missing') /* 没挂音乐文件夹的人多半用不上，展开了再说 */}
         {folders.length > 0 && <ul role="list">{folders.map((f) => (
           <li key={f.dir}>
             <div><b>{last(f.dir)}</b><small className="mono">{f.dir}</small>
-              {f.error === 'covered' ? <small>这里已经会自动找，可以移除</small> : f.error ? <small className="fold-bad">{f.error === 'missing' ? '现在找不到' : troubles[f.error] ?? f.error}</small> : <small className="num">{f.videos.toLocaleString('zh-CN')} 个视频</small>}</div>
+              {f.error === 'covered' ? <small>{auto.some((a) => inside(f.dir, a.dir)) ? '这里已经会自动找，可以移除' : '没有单独扫描，可以移除'}</small> : f.error ? <small className="fold-bad">{f.error === 'missing' ? '现在找不到' : troubles[f.error] ?? f.error}</small> : <small className="num">{f.videos.toLocaleString('zh-CN')} 个视频</small>}</div>
             <button type="button" className="btn btn-small btn-quiet" disabled={!!busy} aria-label={`移除 ${last(f.dir)}`} onClick={() => void remove(f.dir)}>{busy === f.dir ? '正在移除…' : '移除'}</button>
           </li>
         ))}</ul>}
@@ -48,7 +57,7 @@ export function MVFoldersCard() {
         {note && <p className="hint" role="status">{note}</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
       </div>
-      {adding && <FolderPick title="添加 MV 文件夹" packaged={packaged} onClose={() => setAdding(false)} add={async (dir) => { await save([...folders.map((f) => f.dir), dir]); setAdding(false); }} />}
+      {adding && <FolderPick title="添加 MV 文件夹" packaged={packaged} onClose={() => setAdding(false)} add={async (dir) => { await save([...folders.map((f) => f.dir), dir], dir); setAdding(false); }} />}
     </Setting>
   );
 }

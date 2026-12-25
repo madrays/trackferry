@@ -12,7 +12,7 @@ import { coverURL } from '../stage/art';
 import { activeTV, commandTV, tvID } from '../tv';
 import { Cover } from './Cover';
 import { icons } from './Deck';
-import { Sheet } from './Sheet';
+import { lockScroll, Sheet } from './Sheet';
 import { useToast } from './Toast';
 import './mv.css';
 
@@ -37,7 +37,7 @@ async function refreshMVs(admin: boolean) {
   const ask = ++listAsk;
   try {
     const r = await api.mvList();
-    const any = r.tracks.length > 0 || admin && (await api.mvPool('')).total > 0;
+    const any = r.tracks.length > 0 || admin && r.rev !== '0' && (await api.mvPool('')).total > 0; // "0" 是一个视频都没有
     if (ask !== listAsk || r.rev === rev && any === anyVideo) return;
     if (r.rev !== rev) { owned = new Set(r.tracks); infos.clear(); }
     rev = r.rev;
@@ -77,6 +77,7 @@ interface Showing {
   closing: boolean;
 }
 let show: Showing | null = null;
+let leaving: Leave | null = null; // 上一次关掉的，那边可能还没接着放
 let picking: MVSong | null = null;
 let farOf: (track: number) => Far | null = () => null;
 let tell: (text: string) => void = () => {};
@@ -86,7 +87,7 @@ const now = (of: Showing) => show?.video === of.video && !show.closing ? show : 
 const canOf = (v: HTMLVideoElement): Can => (type) => v.canPlayType(type);
 const streamOf = (track: number, id?: number) => `/api/mv/${track}/stream${id ? `?v=${id}` : ''}`;
 const player = {
-  song: () => { const h = hereNow(), s = hereSong(h); return s && { key: s.key, track: s.track_id, on: h.on, count: h.songs.length }; },
+  song: () => { const h = hereNow(), s = hereSong(h); return s && { key: s.key, track: s.track_id, on: h.on, count: h.count }; },
   toggle: () => here.toggle(),
   next: () => here.next(),
 };
@@ -106,26 +107,35 @@ function openMV(song: MVSong) {
     changed();
     return;
   }
-  show = { ...base, leave: leave(song.id, player, farOf(song.id), (text) => tell(text)) };
+  show = base;
   run(show, item);
 }
 
+let turn = 0; // 第几次开始放；换了一个或重试以后，前一次迟到的回复不算
 /** 放起来，再核对是不是该放这一个。已经知道是哪个时直接放它。 */
 function run(of: Showing, item: MVItem | null, at = 0) {
-  const { video, song } = of, lv = show!.leave!;
+  const nth = ++turn, current = () => nth === turn ? now(of) : null;
+  const { video, song } = of;
+  if (!show!.leave || show!.leave.over) {
+    const look = () => farOf(song.id), carry = leaving?.recall() ?? null;
+    leaving = null;
+    show = { ...show!, leave: leave(song.id, player, look(), (text) => tell(text), look, carry) };
+  }
+  const lv = show!.leave!, may = () => lv.wants && !lv.over; // 睡眠定时到了，或又按了暂停，就不再响
+  lv.want(true);
   const load = (id?: number) => {
     video.src = streamOf(song.id, id);
-    if (at) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
-    video.play().catch(() => {}); // 被拦下时画面停着，按钮就是「播放」
+    if (at) video.addEventListener('loadedmetadata', () => { if (nth === turn) video.currentTime = at; }, { once: true });
+    if (may()) video.play().catch(() => {}); // 被拦下时画面停着，按钮就是「播放」
     if (lv.far) video.pause();
   };
   load(item?.id);
   patch(of, { phase: 'opening', why: '', item });
   void (async () => {
-    let items = now(of)?.items ?? [];
+    let items = current()?.items ?? [];
     if (!item) {
-      try { items = (await api.mvOf(song.id)).items; } catch (e) { fail(of, (e as ApiError).message); return; }
-      if (!now(of)) return;
+      try { items = (await api.mvOf(song.id)).items; } catch (e) { if (current()) fail(of, (e as ApiError).message); return; }
+      if (!current()) return;
       infos.set(song.id, items);
       if (!items.length) { fail(of, '这首歌的 MV 已经不在了。'); return; }
       item = choose(items, canOf(video));
@@ -136,21 +146,30 @@ function run(of: Showing, item: MVItem | null, at = 0) {
     if (lv.far) {
       patch(of, { phase: 'hushing' });
       try { await lv.hush(); } catch (e) {
-        if (now(of)) patch(of, { phase: 'held', why: `${lv.far.name}没有停下来：${(e as Error).message.replace(/。$/, '')}。两边一起响会很乱，所以 MV 先不放。` });
+        if (current()) patch(of, { phase: 'held', why: `${lv.far.name}没有停下来：${(e as Error).message.replace(/。$/, '')}。两边一起响会很乱，所以 MV 先不放。` });
         return;
       }
-      if (!now(of)) return;
-      if (!document.hidden) video.play().catch(() => {});
+      if (!current()) return;
+      if (!document.hidden && may()) video.play().catch(() => {});
     }
     patch(of, { phase: 'on' });
     if (video.error) void broken(of);
   })();
 }
 
+/** 放开这个视频，不再下载。 */
+function unload(video: HTMLVideoElement) {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+}
 /** 放不了：说清原因，歌接着放。 */
 function block(of: Showing, why: string) {
-  of.video.pause();
-  now(of)?.leave?.back();
+  turn++;
+  unload(of.video);
+  const s = now(of);
+  s?.leave?.back();
+  leaving = s?.leave ?? leaving;
   patch(of, { phase: 'blocked', why });
 }
 function fail(of: Showing, why: string) {
@@ -159,11 +178,11 @@ function fail(of: Showing, why: string) {
   patch(of, { phase: 'failed', why });
 }
 async function broken(of: Showing) {
-  const s = now(of), code = of.video.error?.code;
+  const s = now(of), code = of.video.error?.code, nth = turn;
   if (!s || !code || s.phase !== 'on') return;
   let status = 0;
   try { status = (await fetch(streamOf(s.song.id, s.item?.id), { method: 'HEAD', credentials: 'same-origin' })).status; } catch { /* 连不上 */ }
-  if (!now(of) || of.video.error?.code !== code) return;
+  if (!now(of) || nth !== turn || of.video.error?.code !== code) return;
   if (status === 401) { void api.mvOf(s.song.id).catch(() => {}); return; } // 登录没了，走统一的登录页
   if (status === 404) { infos.delete(s.song.id); fail(of, '这个 MV 的文件不在了，可能被移走或删除。'); return; }
   if (!status || status >= 500) { fail(of, '连不上 TrackFerry，MV 停在这里了。'); return; }
@@ -179,7 +198,6 @@ function retry() {
 /** 换成另一个视频，从头放。 */
 function play(item: MVItem, items = show?.items) {
   if (!show) return;
-  if (!show.leave || show.leave.over) show = { ...show, leave: leave(show.song.id, player, farOf(show.song.id), (text) => tell(text)) };
   show = { ...show, items: items ?? [] };
   run(show, item);
 }
@@ -190,6 +208,7 @@ function close(how: 'back' | 'end' | 'away' = 'back') {
   const { video, leave: lv } = show;
   video.pause();
   if (how === 'end') lv?.done(); else if (how === 'away') lv?.drop(); else lv?.back();
+  leaving = lv ?? leaving;
   show = { ...show, closing: true };
   changed();
 }
@@ -197,9 +216,7 @@ function gone() {
   if (!show) return;
   const { video } = show;
   show = null;
-  video.pause();
-  video.removeAttribute('src');
-  video.load();
+  unload(video);
   changed();
 }
 
@@ -290,43 +307,50 @@ const filling = () => !!(document.fullscreenElement ?? (document as OldDocument)
 const unfill = () => { if (document.exitFullscreen) void document.exitFullscreen().catch(() => {}); else (document as OldDocument).webkitExitFullscreen?.(); };
 const floating = (v: OldVideo) => document.pictureInPictureElement === v || v.webkitPresentationMode === 'picture-in-picture';
 
-/** 耳机和键盘上的播放键，看 MV 时归 MV 管，关掉后还给歌。 */
-function useKeys(song: MVSong, video: HTMLVideoElement, playing: boolean) {
+const setKey = (a: MediaSessionAction, f: MediaSessionActionHandler | null) => { try { navigator.mediaSession?.setActionHandler(a, f); } catch { /* 这个浏览器没有 */ } };
+/** 播放、暂停键归歌。MV 还开着时也记下按的是哪个，关掉后照着办；还没开始放的 MV 跟着停。 */
+function songKeys() {
+  setKey('play', () => { show?.leave?.want(true); if (!hereNow().on) here.toggle(); });
+  setKey('pause', () => { show?.leave?.want(false); show?.video.pause(); if (hereNow().on) here.toggle(); });
+}
+/** 耳机和键盘上的播放键、锁屏信息，MV 真能放的时候归 MV，其余都还给歌。 */
+function useKeys(song: MVSong, video: HTMLVideoElement, playing: boolean, mine: boolean) {
+  useEffect(songKeys, []);
   useEffect(() => {
     const ms = navigator.mediaSession;
-    if (!ms) return;
-    const set = (a: MediaSessionAction, f: MediaSessionActionHandler | null) => { try { ms.setActionHandler(a, f); } catch { /* 这个浏览器没有 */ } };
+    if (!ms || !mine) return;
+    const set = setKey;
     const was = ms.metadata, art = coverURL(song.cover, 600);
     const meta = ms.metadata = new MediaMetadata({ title: song.title, artist: singer(song.artist), album: 'MV', artwork: art ? [{ src: new URL(art, location.href).href, sizes: '600x600' }] : [] });
-    set('play', () => { void video.play().catch(() => {}); });
-    set('pause', () => video.pause());
+    set('play', () => { show?.leave?.want(true); void video.play().catch(() => {}); });
+    set('pause', () => { show?.leave?.want(false); video.pause(); });
     set('seekto', (d) => { if (d.seekTime !== undefined) video.currentTime = d.seekTime; });
     set('previoustrack', () => { video.currentTime = 0; });
     set('nexttrack', () => { // 关掉 MV，放下一首
-      const lv = show?.leave;
-      if (lv?.far || player.song()?.track === song.id) close('end');
-      else { close('away'); here.next(); }
+      const p = player.song();
+      if (show?.leave?.far) { show.leave.want(true); close('end'); return; }
+      close('away');
+      if (p && (p.track !== song.id || p.count > 1)) here.next();
     });
     set('stop', () => close());
     return () => {
       if (ms.metadata === meta) ms.metadata = was;
-      set('play', () => { if (!hereNow().on) here.toggle(); });
-      set('pause', () => { if (hereNow().on) here.toggle(); });
+      songKeys();
       set('seekto', (d) => { if (d.seekTime !== undefined) here.seek(d.seekTime * 1000); });
       set('previoustrack', here.previous);
       set('nexttrack', here.next);
       set('stop', here.stop);
       ms.playbackState = hereNow().on ? 'playing' : hereSong(hereNow()) ? 'paused' : 'none';
     };
-  }, [song, video]);
-  useEffect(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; }, [playing]);
+  }, [song, video, mine]);
+  useEffect(() => { if (mine && navigator.mediaSession) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; }, [playing, mine]);
 }
 
 function Screen({ s }: { s: Showing }) {
   const { video, song, phase, item, closing } = s;
   const { canSettings } = useSession();
   const h = useHere();
-  const box = useRef<HTMLDialogElement>(null), root = useRef<HTMLDivElement>(null), slot = useRef<HTMLDivElement>(null), cover = useRef<HTMLDivElement>(null), main = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDialogElement>(null), root = useRef<HTMLDivElement>(null), slot = useRef<HTMLDivElement>(null), cover = useRef<HTMLDivElement>(null), main = useRef<HTMLButtonElement>(null), first = useRef<HTMLButtonElement>(null);
   const [t, setT] = useState({ at: 0, total: 0, loaded: 0 });
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -343,18 +367,19 @@ function Screen({ s }: { s: Showing }) {
   const total = t.total || (item?.duration_ms ?? 0) / 1000;
 
   useLayoutEffect(() => {
-    const d = box.current!, was = document.documentElement.style.overflow;
+    const d = box.current!;
     slot.current!.append(video);
     d.showModal();
-    document.documentElement.style.overflow = 'hidden';
-    main.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+    const unlock = lockScroll();
     return () => {
-      document.documentElement.style.overflow = was;
+      unlock();
       d.close(); // 先关掉，底下的页面才接得住焦点
       const { opener } = s;
       (opener && opener !== document.body && opener.isConnected ? opener : document.querySelector<HTMLElement>(`[data-mv="${song.id}"]`))?.focus({ preventScroll: true });
     };
   }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 焦点在主按钮上：能放时是播放键，放不了时是「重试」或「回到歌曲」。
+  useLayoutEffect(() => { (on ? main : first).current?.focus({ preventScroll: true, ...(on && { focusVisible: false }) }); }, [on]);
 
   // 从封面的位置展开，关掉时收回去。
   useLayoutEffect(() => {
@@ -399,7 +424,7 @@ function Screen({ s }: { s: Showing }) {
     return () => events.forEach(([e, f]) => video.removeEventListener(e, f));
   }, [video]);
   useEffect(() => { video.volume = h.canVolume ? h.volume / 100 : 1; }, [video, h.canVolume, h.volume]);
-  useKeys(song, video, playing);
+  useKeys(song, video, playing, phase === 'on' && !closing);
 
   // 退到后台、锁屏就停下，不转成只放声音；开着小窗的除外。
   useEffect(() => {
@@ -417,8 +442,10 @@ function Screen({ s }: { s: Showing }) {
   useEffect(() => { if (h.on && phase !== 'blocked') close('away'); }, [h.on, phase]);
   const farNow = s.leave && !s.leave.over && s.leave.far ? s.leave.far.state() : null, farHeld = useRef(false);
   useEffect(() => {
-    if (farNow === 'held') farHeld.current = true;
-    else if (farHeld.current && phase === 'on' && (farNow === 'playing' || farNow === 'other')) close('away');
+    const settled = phase === 'on' || phase === 'failed'; // 断流以后那边也可能又放起来
+    if (!settled) farHeld.current = false; // 停稳以前报来的不算
+    else if (farNow === 'held') farHeld.current = true;
+    if ((on || settled) && farNow === 'other' || settled && farHeld.current && farNow === 'playing') close('away'); // 还在等的时候换了歌也让开
   }, [farNow, phase]);
   useEffect(() => {
     const f = () => close();
@@ -441,7 +468,7 @@ function Screen({ s }: { s: Showing }) {
   useEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, more]);
   const hidden = idle && playing && seen && !more && !picking && !closing;
 
-  const toggle = () => { if (phase !== 'on') return; if (video.paused) void video.play().catch(() => {}); else video.pause(); };
+  const toggle = () => { if (phase !== 'on') return; s.leave?.want(video.paused); if (video.paused) void video.play().catch(() => {}); else video.pause(); };
   const jump = (by: number) => { if (on && total) { video.currentTime = Math.max(0, Math.min(total, video.currentTime + by)); setT((x) => ({ ...x, at: video.currentTime })); } };
   const seek = (to: number) => { video.currentTime = to; setT((x) => ({ ...x, at: to })); setAim(null); };
   const fillable = document.fullscreenEnabled || 'webkitFullscreenEnabled' in document || !!(video as OldVideo).webkitEnterFullscreen;
@@ -479,7 +506,7 @@ function Screen({ s }: { s: Showing }) {
   return createPortal(
     <dialog ref={box} className="mv-box" aria-label={`《${song.title}》的 MV`} onCancel={(e) => { if (e.target !== box.current) return; e.preventDefault(); escape(); }} onClose={(e) => { if (e.target === box.current) close(); }} onKeyDown={key}>
       <div ref={root} className={`mv${wide ? ' mv-wide' : ''}${hidden ? ' mv-idle' : ''}${closing ? ' mv-closing' : ''}`} style={{ '--ratio': shown } as CSSProperties} data-phase={phase} data-seen={seen && landed && on || undefined}
-        onPointerMove={(e) => { if (e.pointerType === 'mouse') wake(); }} onPointerDown={(e) => { touch.current = e.pointerType !== 'mouse'; if (!touch.current) wake(); }}>
+        onPointerMove={(e) => { if (e.pointerType === 'mouse') wake(); }} onPointerDown={(e) => { touch.current = e.pointerType !== 'mouse'; if (!touch.current || (e.target as Element).closest('.mv-top, .mv-deck')) wake(); }}>
         <div className="mv-back" aria-hidden="true"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /></div>
         <header className="mv-top">
           {b('关闭 MV', draw('M6 6l12 12M18 6 6 18'), () => close())}
@@ -494,8 +521,8 @@ function Screen({ s }: { s: Showing }) {
             {!on && <div className="mv-said" role="alert">
               <b>{phase === 'blocked' ? '这里放不了这个 MV' : phase === 'held' ? 'MV 还没开始放' : 'MV 停下了'}</b>
               <p>{note}{phase === 'blocked' && (h.on ? '歌接着放，不受影响。' : '')}</p>
-              <div>{phase !== 'blocked' && <button type="button" className="btn btn-primary" onClick={retry}>重试</button>}
-                <button type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
+              <div>{phase !== 'blocked' && <button ref={first} type="button" className="btn btn-primary" onClick={retry}>重试</button>}
+                <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
             </div>}
           </div>
         </div>
@@ -540,7 +567,7 @@ function farFrom(track: number, target: string, devices: Device[], flows: () => 
     const p = tv.playback, busy = (x: string) => x === 'playing' || x === 'buffering';
     if (p.current.id !== track || !busy(p.phase)) return null;
     const send = (action: 'play' | 'pause' | 'next') => { const q = activeTV(target)?.playback ?? p; return commandTV(tv.id, { action, revision: q.revision, entry: q.entry }); };
-    return { name: tv.name, stop: () => send('pause'), resume: () => send('play'), next: () => send('next'), state: () => {
+    return { name: tv.name, stop: () => send('pause'), resume: () => send('play'), next: async () => { if ((activeTV(target)?.playback ?? p).count > 1) await send('next'); }, state: () => {
       const q = activeTV(target)?.playback;
       return !q || q.phase === 'idle' || q.phase === 'ended' || q.phase === 'error' ? 'gone' : q.entry !== p.entry ? 'other' : busy(q.phase) ? 'playing' : 'held';
     } };
@@ -548,9 +575,9 @@ function farFrom(track: number, target: string, devices: Device[], flows: () => 
   const d = tvID(target) || target === HERE ? undefined : connected(devices).find((x) => x.device_id === target);
   const f = d && onDeck(flows(), target), run = f?.run?.id;
   if (!d || !f || !run || songOf(f)?.track_id !== track || f.player?.phase === 'paused') return null;
-  return { name: deviceTitle(d), stop: () => api.speakerHandoffPause(target, run), resume: () => api.press(target, 'play'), next: () => api.press(target, 'next'), state: () => {
+  return { name: deviceTitle(d), stop: () => api.speakerHandoffPause(target, run), resume: () => api.press(target, 'play'), next: () => api.press(target, 'next').catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }), state: () => {
     const x = onDeck(flows(), target);
-    return !x ? 'gone' : x.run?.id !== run ? 'other' : x.player?.phase === 'playing' ? 'playing' : 'held';
+    return !x ? 'gone' : x.run?.id !== run ? 'other' : x.player?.phase === 'playing' ? 'playing' : x.player?.phase === 'paused' ? 'held' : 'busy';
   } };
 }
 
@@ -565,7 +592,7 @@ export function MVHost({ devices }: { devices: Device[] }) {
   useEffect(() => {
     farOf = (track) => farFrom(track, latest.current.target, latest.current.devices, () => latest.current.flows);
     tell = (text) => say({ tone: 'bad', text });
-    return () => { show?.leave?.drop(); gone(); picking = null; farOf = () => null; tell = () => {}; forgetMVs(); };
+    return () => { show?.leave?.drop(); leaving?.recall(); leaving = null; gone(); picking = null; farOf = () => null; tell = () => {}; forgetMVs(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let last = 0;
@@ -576,8 +603,8 @@ export function MVHost({ devices }: { devices: Device[] }) {
     return () => { clearInterval(timer); for (const e of ['visibilitychange', 'online']) (e === 'online' ? window : document).removeEventListener(e, ask); };
   }, [canSettings]);
   return <>
-    {s && <Screen key={s.song.id} s={s} />}
-    {pick && <Picker key={pick.id} song={pick} onDone={(items, text) => {
+    {s && <Screen key={`screen-${s.song.id}`} s={s} />}
+    {pick && <Picker key={`picker-${pick.id}`} song={pick} onDone={(items, text) => {
       openPicker(null);
       if (!items) return;
       infos.set(pick.id, items);
