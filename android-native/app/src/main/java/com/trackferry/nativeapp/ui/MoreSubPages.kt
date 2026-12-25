@@ -2453,6 +2453,7 @@ fun FlowSubPage(onBack: () -> Unit) {
 
         // 3) 实时：正在走的这一条，走到哪就亮到哪
         var newest = 0L
+        var connected = false
         fun take(f: JSONObject, first: Boolean) {
             if (f.optString("kind") == "try") return // 试一句由下面的输入框自己记
             val r = flowOfLive(f, serverNow(), cover, ::formatClock)
@@ -2475,8 +2476,9 @@ fun FlowSubPage(onBack: () -> Unit) {
             withContext(Dispatchers.Main) {
                 if (event == "hello") {
                     clockSkewMs = body.optLong("now_ms", System.currentTimeMillis()) - System.currentTimeMillis()
-                    // 断线期间放完的，改从历史里看
-                    if (liveRecords.isNotEmpty()) loadHistory()
+                    // 断线期间放完的，改从历史里看；第一次连上时上面刚读过
+                    if (connected) loadHistory()
+                    connected = true
                     liveRecords.clear()
                     val flows = body.optJSONArray("flows") ?: JSONArray()
                     for (i in 0 until flows.length()) flows.optJSONObject(i)?.let { take(it, first = newest == 0L) }
@@ -2579,6 +2581,7 @@ fun FlowSubPage(onBack: () -> Unit) {
         if (q.isEmpty() || tryBusy) return
         app?.haptics?.lightTick()
         tryError = null
+        followNewest() // 自己试的，出来就看，之后照旧跟着最新的走
         val targetDevice = ears.firstOrNull { it.id == selectedEarId } ?: ears.firstOrNull()
             ?: FlowSpeakerEar("", "试一句", listening = false, everySec = 0f, lastMs = 0, recorded = 0, ignored = 0)
         if (AdminApiHelper.isLive(app)) {
@@ -2619,7 +2622,6 @@ fun FlowSubPage(onBack: () -> Unit) {
                             seenMs = serverNow(),
                         )
                         records.add(0, rec)
-                        selectedRecordId = rec.id
                         tryText = ""
                         tryError = null
                     }
@@ -2691,7 +2693,6 @@ fun FlowSubPage(onBack: () -> Unit) {
             seenMs = serverNow(),
         )
         records.add(0, newRec)
-        selectedRecordId = newRec.id
     }
 
     val listState = rememberLazyListState()
