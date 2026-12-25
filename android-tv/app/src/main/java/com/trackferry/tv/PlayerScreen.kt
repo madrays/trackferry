@@ -89,9 +89,7 @@ import androidx.media3.session.MediaController
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 import androidx.compose.animation.core.Animatable
@@ -500,7 +498,6 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         TvGlyph.Back,
                         if (panel == PlayerPanel.Main) Modifier else Modifier.focusRequester(dismiss),
                         size = 34.dp,
-                        immersive = true,
                         onClick = if (panel == PlayerPanel.Main) back else ::close,
                     )
                     if (wideTitle) Box(Modifier.graphicsLayer { alpha = 0.68f }) { FerryBrand() }
@@ -508,24 +505,24 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 Row(Modifier.weight(1f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (panel == PlayerPanel.Main) {
                         GlyphButton(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite,
-                            size = 34.dp, immersive = true,
+                            size = 34.dp,
                             selected = favorite == true, enabled = nas != null && nasKey != null && !writing, onClick = ::saveFavorite)
-                        if (nas != null && nasKey != null) PlayerTopAction("歌单", TvGlyph.Add, Modifier.focusRequester(playlistFocus)) {
+                        if (nas != null && nasKey != null) TopTool("歌单", TvGlyph.Add, Modifier.focusRequester(playlistFocus)) {
                             playlistSong = PlaylistSong(if (nasTrack != null) SongRef(nasTrack) else SongRef(0, nasKey, playback.title, playback.artist, playback.album), playback.title)
                             panel = PlayerPanel.Playlists
                         }
-                        if (mvHere) PlayerTopAction("MV", TvGlyph.Film, Modifier.focusRequester(mvFocus).onFocusChanged { onMv = it.hasFocus }) {
+                        if (mvHere) TopTool("MV", TvGlyph.Film, Modifier.focusRequester(mvFocus).onFocusChanged { onMv = it.hasFocus }) {
                             mv?.open(MvSong(nasTrack!!, playback.title, playback.artist, playback.album, playback.cover), player = true)
                         }
                         // 在线歌能下到曲库时才出现；下着的时候字换成到了哪一步
                         val task = acquireTask
                         if (onlineKey != null && (task != null || acquire?.let { it.on && it.ready } == true))
-                            PlayerTopAction(when { acquiring -> "加入中"; task == null -> "转存"; task.status == "failed" -> "重试转存"; else -> task.label },
+                            TopTool(when { acquiring -> "加入中"; task == null -> "转存"; task.status == "failed" -> "重试转存"; else -> task.label },
                                 TvGlyph.Download, accent = task?.status == "failed", onClick = ::download)
-                        tech?.let { t -> if (t.label.isNotBlank()) PlayerTopAction("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
-                        PlayerTopAction(if (preset == "off") "音效" else eqPreset(preset).label, TvGlyph.Volume, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
-                        if (talk.items.isNotEmpty()) PlayerTopAction("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
-                        PlayerTopAction("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
+                        tech?.let { t -> if (t.label.isNotBlank()) TopTool("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
+                        TopTool(if (preset == "off") "音效" else eqPreset(preset).label, TvGlyph.Volume, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
+                        if (talk.items.isNotEmpty()) TopTool("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
+                        TopTool("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
                     } else if (panel == PlayerPanel.Lyrics) {
                         if (lyrics.isNotEmpty()) {
                             Text(when {
@@ -533,11 +530,11 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 offset > 0 -> "这首歌提前 ${offsetText(offset)}"
                                 else -> "这首歌延后 ${offsetText(-offset)}"
                             } + if (nasTrack != null && offset != saved) " · 保存中" else "", color = Muted, fontSize = 13.sp)
-                            PlayerTopAction("延后 0.1s", null) { adjust(-100) }
-                            PlayerTopAction("提前 0.1s", null, Modifier.focusRequester(adjustFocus)) { adjust(100) }
-                            if (offset != 0L) PlayerTopAction("还原", null) { adjustFocus.take(); adjust(-offset) } // 按下后这个键就没了
+                            TopTool("延后 0.1s", null) { adjust(-100) }
+                            TopTool("提前 0.1s", null, Modifier.focusRequester(adjustFocus)) { adjust(100) }
+                            if (offset != 0L) TopTool("还原", null) { adjustFocus.take(); adjust(-offset) } // 按下后这个键就没了
                         }
-                        if (nas != null && nasKey != null) PlayerTopAction("换歌词", TvGlyph.Lyrics, Modifier.focusRequester(lyricsSourceFocus)) { panel = PlayerPanel.LyricsSource }
+                        if (nas != null && nasKey != null) TopTool("换歌词", TvGlyph.Lyrics, Modifier.focusRequester(lyricsSourceFocus)) { panel = PlayerPanel.LyricsSource }
                     }
                 }
             }
@@ -553,7 +550,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 PlayerPanel.Versions -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
                     if (nas != null) VersionsPanel(nas, playback.title, playback.artist, nasKey.orEmpty(), Modifier.widthIn(max = 860.dp), ::swap)
                 }
-                PlayerPanel.Sound -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
+                PlayerPanel.Sound -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopStart) {
                     SoundPanel(short, Modifier.widthIn(max = 720.dp))
                 }
                 PlayerPanel.Comments -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
@@ -674,14 +671,14 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         horizontalArrangement = Arrangement.spacedBy(if (short) 16.dp else 26.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GlyphButton(playModeLabel(mode), modeGlyph, size = modeBtnSize, immersive = true) {
+                        GlyphButton(playModeLabel(mode), modeGlyph, size = modeBtnSize) {
                             val next = nextPlayMode(mode)
                             player.setMode(next)
                             notice = playModeNotice(next)
                         }
-                        GlyphButton("上一首", TvGlyph.Previous, size = stepBtnSize, immersive = true, enabled = canPrev) { TvOrder.previous(player) }
+                        GlyphButton("上一首", TvGlyph.Previous, size = stepBtnSize, enabled = canPrev) { TvOrder.previous(player) }
                         GlyphButton(if (playback.wantsPlay && playback.state != Player.STATE_ENDED) "暂停" else "播放", if (playback.wantsPlay && playback.state != Player.STATE_ENDED) TvGlyph.Pause else TvGlyph.Play,
-                            Modifier.focusRequester(playFocus).focusProperties { if (playback.seekable) up = seekFocus }.liquidHalo(buffering), size = playBtnSize, glass = true, immersive = true) {
+                            Modifier.focusRequester(playFocus).focusProperties { if (playback.seekable) up = seekFocus }.liquidHalo(buffering), size = playBtnSize, main = true) {
                             when {
                                 playback.failed || playback.state == Player.STATE_IDLE -> { player.prepare(); player.play() }
                                 playback.state == Player.STATE_ENDED -> { player.seekToDefaultPosition(0); player.play() }
@@ -689,8 +686,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 else -> player.play()
                             }
                         }
-                        GlyphButton("下一首", TvGlyph.Next, size = stepBtnSize, immersive = true, enabled = canNext) { TvOrder.next(player) }
-                        GlyphButton("播放队列", TvGlyph.Queue, Modifier.focusRequester(queueFocus), size = modeBtnSize, immersive = true, enabled = playback.items.isNotEmpty()) { panel = PlayerPanel.Queue }
+                        GlyphButton("下一首", TvGlyph.Next, size = stepBtnSize, enabled = canNext) { TvOrder.next(player) }
+                        GlyphButton("播放队列", TvGlyph.Queue, Modifier.focusRequester(queueFocus), size = modeBtnSize, enabled = playback.items.isNotEmpty()) { panel = PlayerPanel.Queue }
                     }
                     Text(clock(playback.duration), Modifier.align(Alignment.CenterEnd).width(56.dp), color = Ink.copy(alpha = .66f), fontSize = 13.sp, textAlign = TextAlign.End)
                 }
@@ -703,7 +700,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 14.dp)
-                    .glass(toastShape, GlassStyle.Panel)
+                    .glass(toastShape, GlassStyle.Dense)
                     .padding(horizontal = 16.dp, vertical = 7.dp),
                 color = Ink,
                 fontSize = 13.5.sp,
@@ -733,11 +730,11 @@ private fun VersionsPanel(nas: NasConnection, title: String, artist: String, cur
             list!!.isEmpty() -> "曲库和平台都没有同名同歌手的版本"
             else -> "按实际格式和码率标出，选一个从当前进度接着放"
         }, Modifier.padding(top = 4.dp, bottom = 8.dp), color = Muted, fontSize = 14.sp)
-        LazyColumn(contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             keyedItemsIndexed(list.orEmpty(), key = { _, v -> v.track.online.ifBlank { "t${v.track.id}" } }) { _, v ->
                 val key = v.track.online.ifBlank { v.track.id.toString() }
                 val on = key == current
-                FerryTile(Modifier.fillMaxWidth(), { if (!on && v.error.isBlank()) choose(v) }) {
+                FerryTile(Modifier.fillMaxWidth(), { if (!on && v.error.isBlank()) choose(v) }, selected = on) {
                     Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         val verSrc = v.track.source.ifBlank { if (v.track.id > 0) "library" else "" }
                         val verOrigin = v.track.origin.ifBlank { v.tech.upstream }
@@ -780,7 +777,7 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
     var fresh by remember { mutableIntStateOf(-1) }
     val freshFocus = remember { FocusRequester() }
     LaunchedEffect(fresh) { if (fresh >= 0) { withFrameNanos {}; freshFocus.take() } }
-    LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    LazyColumn(state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         keyedItemsIndexed(rows, key = { _, i -> i }) { at, i ->
             val item = playback.items[i]
             val current = i == playback.itemIndex
@@ -788,9 +785,9 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
             val extras = item.mediaMetadata.extras
             val source = p?.source?.ifBlank { null } ?: extras?.getString("source").orEmpty()
             val origin = if (p?.source.isNullOrBlank()) extras?.getString("origin").orEmpty() else p!!.origin
-            FerryTile(Modifier.fillMaxWidth().then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }), { choose(i) }) {
+            FerryTile(Modifier.fillMaxWidth().then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }), { choose(i) }, selected = current) {
                 Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (current) "▶" else "${i + 1}", color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
+                    Text(if (current) "▶" else "${i + 1}", Modifier.widthIn(min = 24.dp), color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
                     Column(Modifier.weight(1f)) {
                         TrackTitle(item.mediaMetadata.title?.toString().orEmpty(), current, current && playback.playing, 18.sp)
                         item.mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() }?.let { FitText(it, color = Muted, fontSize = 13.sp) }
@@ -1032,21 +1029,15 @@ private fun TvLyricsSourcePanel(
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 keyedItemsIndexed(shown, key = { _, c -> c.id }) { idx, c ->
                     val isSel = c.selected || c.id == selectedId
-                    var focused by remember { mutableStateOf(false) }
-                    val rowShape = RoundedCornerShape(14.dp)
-                    val rowStyle = when {
-                        focused -> GlassStyle.Lit
-                        isSel -> GlassStyle.Selected
-                        else -> GlassStyle.Panel
-                    }
-                    Surface(
+                    FerryTile(
+                        modifier = Modifier.fillMaxWidth().then(if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier),
+                        selected = isSel,
                         onClick = {
-                            if (savingId.isNotBlank()) return@Surface
+                            if (savingId.isNotBlank()) return@FerryTile
                             scope.launch {
                                 savingId = c.id
                                 error = null
@@ -1061,15 +1052,6 @@ private fun TvLyricsSourcePanel(
                                 }
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                            .onFocusChanged { focused = it.isFocused }
-                            .glass(rowShape, rowStyle),
-                        shape = ClickableSurfaceDefaults.shape(rowShape),
-                        colors = clearSurfaceColors(),
-                        border = clearSurfaceBorder(),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1088,7 +1070,7 @@ private fun TvLyricsSourcePanel(
                                         c.durationMs > 0 -> clock(c.durationMs)
                                         else -> ""
                                     },
-                                    color = if (isSel || focused) Accent else Muted,
+                                    color = if (isSel) Accent else Muted,
                                     fontSize = 13.sp,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1112,110 +1094,10 @@ private fun TvLyricsSourcePanel(
     }
 }
 
-/**
- * 沉浸播放页专用顶栏工具项：
- * 平时极简轻透低干扰（无框无底，微淡白图标+短字），聚焦时浮起一层通透水晶光晕，绝不破坏舞台沉浸感。
- */
+/** 播放页顶上的小工具：平时很淡，不抢封面和歌词。 */
 @Composable
-private fun PlayerTopAction(
-    label: String,
-    glyph: TvGlyph?,
-    modifier: Modifier = Modifier,
-    accent: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.04f)
-    val ink = when {
-        focused -> Ink
-        accent -> Accent
-        else -> Ink.copy(alpha = .60f)
-    }
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .tapToClick(onClick = onClick)
-            .scaleBy(scale)
-            .height(32.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.glass(shape, GlassStyle.Halo) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(content = ink, focusedContent = ink, disabledContent = ink),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Row(
-            Modifier.fillMaxHeight().padding(horizontal = 9.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            glyph?.let { StageIcon(it, Modifier.size(14.dp), ink) }
-            Text(label, color = ink, fontSize = 13.sp, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false)
-        }
-    }
-}
-
-/**
- * 全站统一功能按钮（零胶囊堆砌、绝不方圆混搭）：
- * - 次级/工具按钮（primary = false）：平时无底无框，仅展示干净的 SVG 图标 + 文字（选中态用底部短白线指示）；
- * - 页面主行动（primary = true）：同系 8dp 轻透挺拔玻璃底，与次级按钮自然拉开层级；
- * - 聚焦态统一轻盈浮起柔和象牙白圆角块（8dp）+ 深炭字。
- */
-@Composable
-internal fun TvButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false,
-                      selected: Boolean = false, glyph: TvGlyph? = null, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.03f)
-    val style = when {
-        focused -> GlassStyle.Bright
-        primary -> GlassStyle.Primary
-        else -> null
-    }
-    val ink = when {
-        !enabled -> if (focused) GlassDarkInk.copy(alpha = .55f) else Ink.copy(alpha = .32f)
-        focused -> GlassDarkInk
-        primary || selected -> Ink
-        else -> Ink.copy(alpha = .78f)
-    }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier
-            .tapToClick(enabled = enabled, onClick = onClick)
-            .scaleBy(scale)
-            .height(36.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (style != null) Modifier.glass(shape, style) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(content = ink, focusedContent = ink, disabledContent = ink),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Box(
-            Modifier.fillMaxHeight().padding(horizontal = if (primary) 16.dp else 11.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                glyph?.let { StageIcon(it, Modifier.size(14.5.dp), ink) }
-                FitText(label, color = ink, fontSize = 14.sp, fontWeight = if (focused || primary || selected) FontWeight.SemiBold else FontWeight.Medium)
-            }
-            if (selected && !focused && !primary) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .width(18.dp)
-                        .height(2.dp)
-                        .background(FocusRing, RoundedCornerShape(1.dp)),
-                )
-            }
-        }
-    }
-}
+private fun TopTool(label: String, glyph: TvGlyph?, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) =
+    TvButton(label, modifier, glyph = glyph, look = ButtonLook.Quiet, tone = if (accent) Accent else null, onClick = onClick)
 
 private data class LyricJump(val seq: Int, val px: Float, val to: Int, val at: Long)
 

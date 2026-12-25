@@ -20,10 +20,10 @@ internal fun FocusRequester.take(): Boolean = runCatching { requestFocus(FocusDi
 internal fun focusFirst(vararg targets: FocusRequester): Boolean = targets.any { it.take() }
 
 /** 横着能滚的一排，两头各多留这么宽。 */
-internal val FocusBleed: Dp = 6.dp
+internal val FocusBleed: Dp = 14.dp
 
 /**
- * 能滚的一排会裁掉超出边界的部分，最边上的按钮选中放大后圆角就被切成直角。
+ * 能滚的一排会裁掉超出边界的部分，最边上的封面有焦点时放大、往外散光，会被切齐。
  * 这里把这一排两头各放宽 [FocusBleed]，里面再用同样宽的内边距补回来：看着位置没变，放大的边不会被裁。
  */
 internal fun Modifier.focusBleed(): Modifier = layout { measurable, c ->

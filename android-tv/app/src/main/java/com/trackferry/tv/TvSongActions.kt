@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,75 +91,73 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 finally { busy = false }
             }
         }
-        CompositionLocalProvider(LocalInOverlay provides true) {
-        Box(Modifier.fillMaxSize().background(DialogScrim), contentAlignment = Alignment.Center) {
-            val shape = RoundedCornerShape(24.dp)
-            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(.54f).heightIn(max = 620.dp)
-                .glass(shape, GlassStyle.Dense)
-                .padding(horizontal = 26.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (picking) {
-                    TvPlaylistPicker(nas, PlaylistSong(track)) { message -> said = message; picking = false; changed() }
-                    return@Column
-                }
-                Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        FitText(track.title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                        FitText(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "没有歌手信息" },
-                            color = Muted, fontSize = 14.sp)
-                    }
-                    if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp)) else LibraryPill()
-                }
-                var focusSet = false
-                fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()
-                if (key != null) {
-                    ActionRow(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite, mod(), enabled = !busy, on = favorite == true) {
-                        act {
-                            if (online) {
-                                val want = !(favorite ?: withContext(Dispatchers.IO) { nas.onlineFavorite(key) })
-                                val (saved, targets) = withContext(Dispatchers.IO) { nas.setOnlineFavorite(key, want) }
-                                favorite = saved
-                                changed()
-                                val bad = targets.firstOrNull { !it.ok }
-                                when {
-                                    bad != null -> bad.message.ifBlank { "「${bad.name}」那边没存上" }
-                                    targets.any { it.status == "queued" } -> "已收藏，转存好后同步到曲库服务器"
-                                    saved -> "已收藏"
-                                    else -> "已取消收藏"
-                                }
-                            } else {
-                                val saved = withContext(Dispatchers.IO) { nas.setFavorite(track.id, !(favorite ?: nas.favorite(track.id))) }
-                                favorite = saved
-                                changed()
-                                if (saved) "已收藏" else "已取消收藏"
-                            }
-                        }
-                    }
-                    ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !busy) { said = ""; picking = true }
-                    if (mv != null && hasMv(track.id)) ActionRow("看 MV", TvGlyph.Film, mod()) {
-                        onDismiss()
-                        mv.open(MvSong(track.id, track.title, track.artist, track.album, track.cover))
-                    }
-                    val t = task
-                    val canGet = acquire?.let { it.on && it.ready } == true
-                    if (online && (canGet || t != null)) ActionRow(when {
-                        t == null -> "转存到曲库"
-                        t.status == "failed" -> "没转存成，重试"
-                        else -> "转存到曲库 · ${t.label}"
-                    }, TvGlyph.Download, mod(), enabled = !busy, note = acquire?.via?.takeIf { it.isNotEmpty() && t == null }?.let { "经$it" } ?: "") {
-                        if (t != null && t.status != "failed") { said = "《${track.title}》${t.label}"; return@ActionRow }
-                        act {
-                            val (added, a) = withContext(Dispatchers.IO) { nas.enqueueAcquire(track) }
-                            acquire = a
-                            task = added
-                            poll++
-                            if (added?.status == "existed") "《${track.title}》曲库里已经有了" else "《${track.title}》已加入转存队列"
-                        }
-                    }
-                }
-                if (look != null) ActionRow("去搜一下", TvGlyph.Search, mod()) { onDismiss(); look("${track.title} ${track.artist}".trim()) }
-                ActionRow("关闭", TvGlyph.Close, mod(), onClick = onDismiss)
-                if (said.isNotBlank() || busy) Text(if (busy) "正在处理…" else said, color = if (busy) Muted else Ink, fontSize = 14.sp)
+    Box(Modifier.fillMaxSize().background(DialogScrim), contentAlignment = Alignment.Center) {
+        val shape = RoundedCornerShape(24.dp)
+        Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(.54f).heightIn(max = 620.dp)
+            .glass(shape, GlassStyle.Dense)
+            .padding(horizontal = 26.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (picking) {
+                TvPlaylistPicker(nas, PlaylistSong(track)) { message -> said = message; picking = false; changed() }
+                return@Column
             }
+            Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    FitText(track.title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                    FitText(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "没有歌手信息" },
+                        color = Muted, fontSize = 14.sp)
+                }
+                if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp)) else LibraryPill()
+            }
+            var focusSet = false
+            fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()
+            if (key != null) {
+                ActionRow(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite, mod(), enabled = !busy, on = favorite == true) {
+                    act {
+                        if (online) {
+                            val want = !(favorite ?: withContext(Dispatchers.IO) { nas.onlineFavorite(key) })
+                            val (saved, targets) = withContext(Dispatchers.IO) { nas.setOnlineFavorite(key, want) }
+                            favorite = saved
+                            changed()
+                            val bad = targets.firstOrNull { !it.ok }
+                            when {
+                                bad != null -> bad.message.ifBlank { "「${bad.name}」那边没存上" }
+                                targets.any { it.status == "queued" } -> "已收藏，转存好后同步到曲库服务器"
+                                saved -> "已收藏"
+                                else -> "已取消收藏"
+                            }
+                        } else {
+                            val saved = withContext(Dispatchers.IO) { nas.setFavorite(track.id, !(favorite ?: nas.favorite(track.id))) }
+                            favorite = saved
+                            changed()
+                            if (saved) "已收藏" else "已取消收藏"
+                        }
+                    }
+                }
+                ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !busy) { said = ""; picking = true }
+                if (mv != null && hasMv(track.id)) ActionRow("看 MV", TvGlyph.Film, mod()) {
+                    onDismiss()
+                    mv.open(MvSong(track.id, track.title, track.artist, track.album, track.cover))
+                }
+                val t = task
+                val canGet = acquire?.let { it.on && it.ready } == true
+                if (online && (canGet || t != null)) ActionRow(when {
+                    t == null -> "转存到曲库"
+                    t.status == "failed" -> "没转存成，重试"
+                    else -> "转存到曲库 · ${t.label}"
+                }, TvGlyph.Download, mod(), enabled = !busy, note = acquire?.via?.takeIf { it.isNotEmpty() && t == null }?.let { "经$it" } ?: "") {
+                    if (t != null && t.status != "failed") { said = "《${track.title}》${t.label}"; return@ActionRow }
+                    act {
+                        val (added, a) = withContext(Dispatchers.IO) { nas.enqueueAcquire(track) }
+                        acquire = a
+                        task = added
+                        poll++
+                        if (added?.status == "existed") "《${track.title}》曲库里已经有了" else "《${track.title}》已加入转存队列"
+                    }
+                }
+            }
+            if (look != null) ActionRow("去搜一下", TvGlyph.Search, mod()) { onDismiss(); look("${track.title} ${track.artist}".trim()) }
+            ActionRow("关闭", TvGlyph.Close, mod(), onClick = onDismiss)
+            if (said.isNotBlank() || busy) Text(if (busy) "正在处理…" else said, color = if (busy) Muted else Ink, fontSize = 14.sp)
         }
         }
     }

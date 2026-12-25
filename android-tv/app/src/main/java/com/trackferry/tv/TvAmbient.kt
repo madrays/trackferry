@@ -6,18 +6,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -314,56 +305,6 @@ internal fun GlowCover(seed: String, bitmap: Bitmap?, tone: Color, modifier: Mod
             Offset(-size.width * .05f, size.height * .72f), Size(size.width * 1.1f, size.height * .5f))
     }) {
         FerryCover(seed, bitmap, Modifier.fillMaxSize(), radius)
-    }
-}
-
-/**
- * The big buttons of the stage: a cream pill for the main action, glass for the rest. Focus warms
- * the fill and lifts the pill a little; it never draws a frame around it.
- */
-/**
- * 舞台操作按钮：同系 8dp 圆角几何，主行动带轻透玻璃底，次级入口平时无底无框、仅展示 SVG 图标与文字。
- */
-@Composable
-internal fun PillButton(label: String, glyph: TvGlyph? = null, modifier: Modifier = Modifier, primary: Boolean = false,
-                        enabled: Boolean = true, short: Boolean = false, trailing: String = "", onClick: () -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.03f)
-    val style = when {
-        focused -> GlassStyle.Bright
-        primary -> GlassStyle.Primary
-        else -> null
-    }
-    val ink = when {
-        !enabled -> if (focused) GlassDarkInk.copy(alpha = .55f) else Ink.copy(alpha = .32f)
-        focused -> GlassDarkInk
-        primary -> Ink
-        else -> Ink.copy(alpha = .82f)
-    }
-    androidx.tv.material3.Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier
-            .tapToClick(enabled = enabled, onClick = onClick)
-            .scaleBy(scale)
-            .height(if (short) 38.dp else 44.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (style != null) Modifier.glass(shape, style) else Modifier),
-        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(content = ink, focusedContent = ink, disabledContent = ink),
-        border = clearSurfaceBorder(),
-        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Row(Modifier.fillMaxHeight().padding(horizontal = if (primary) (if (short) 16.dp else 20.dp) else (if (short) 10.dp else 13.dp)),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            glyph?.let { StageIcon(it, Modifier.size(if (short) 15.dp else 17.dp), ink) }
-            androidx.tv.material3.Text(label, color = ink, fontSize = if (short) 14.sp else 15.5.sp, fontWeight = if (focused || primary) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-            if (trailing.isNotEmpty()) {
-                androidx.tv.material3.Text(trailing, color = ink.copy(alpha = if (focused) .78f else .55f), fontSize = if (short) 15.sp else 17.sp, maxLines = 1)
-            }
-        }
     }
 }
 

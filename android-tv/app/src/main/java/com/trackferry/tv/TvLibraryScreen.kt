@@ -366,48 +366,6 @@ private fun LibraryAmbientBackdrop(
     AmbientStage(coverBackdrop, tone, heard.playing, focus = Offset(.24f, .42f))
 }
 
-/** 顶栏一级主导航：开放式无框设计，当前页以亮白文字 + 底部居中细光条指示，聚焦时柔和浮起象牙白圆角块。 */
-@Composable
-internal fun StageNav(label: String, glyph: TvGlyph, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.03f)
-    val tint = when {
-        focused -> GlassDarkInk
-        selected -> Ink
-        else -> Ink.copy(alpha = 0.62f)
-    }
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .tapToClick(onClick = onClick)
-            .scaleBy(scale)
-            .height(34.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.glass(shape, GlassStyle.Bright) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                StageIcon(glyph, Modifier.size(14.5.dp), tint)
-                Text(label, color = tint, fontSize = 13.5.sp, fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-            }
-            if (selected && !focused) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .width(18.dp)
-                        .height(2.dp)
-                        .background(FocusRing, RoundedCornerShape(1.dp)),
-                )
-            }
-        }
-    }
-}
-
 // ——— Home ———
 
 /**
@@ -1061,16 +1019,13 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                                     label = "上一首",
                                     glyph = TvGlyph.Previous,
                                     size = if (short) 40.dp else 44.dp,
-                                    glass = true,
-                                    immersive = true,
                                     enabled = playback.items.isNotEmpty() || !playback.mediaId.isNullOrBlank(),
                                 ) { TvOrder.previous(player) }
                                 GlyphButton(
                                     label = if (playing) "暂停" else "播放",
                                     glyph = if (playing) TvGlyph.Pause else TvGlyph.Play,
                                     size = if (short) 48.dp else 54.dp,
-                                    primary = true,
-                                    immersive = true,
+                                    main = true,
                                 ) {
                                     when {
                                         playback.failed || playback.state == Player.STATE_IDLE -> { player.prepare(); player.play() }
@@ -1083,13 +1038,11 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                                     label = "下一首",
                                     glyph = TvGlyph.Next,
                                     size = if (short) 40.dp else 44.dp,
-                                    glass = true,
-                                    immersive = true,
                                     enabled = player.hasNextMediaItem() || player.mediaItemCount > 1,
                                 ) { TvOrder.next(player) }
                             }
                             Box(Modifier.align(Alignment.CenterEnd)) {
-                                HeroImmersiveEntry(short = short, onClick = open)
+                                TvButton("进入播放页", glyph = TvGlyph.Lyrics, trailing = "›", onClick = open)
                             }
                         }
                     }
@@ -1113,44 +1066,13 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                         color = Ink.copy(alpha = .68f),
                         fontSize = if (short) 13.5.sp else 16.sp,
                     )
-                    Row(Modifier.padding(top = if (short) 14.dp else 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillButton("随便听听", TvGlyph.Play, primary = false, enabled = picks.isNotEmpty(), short = short, onClick = startPicks)
-                        PillButton("搜索", TvGlyph.Search, short = short, onClick = search)
+                    val heroLook = if (short) ButtonLook.Plain else ButtonLook.Large
+                    Row(Modifier.padding(top = if (short) 14.dp else 18.dp).hang(heroLook), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvButton("随便听听", glyph = TvGlyph.Play, primary = true, enabled = picks.isNotEmpty(), look = heroLook, onClick = startPicks)
+                        TvButton("搜索", glyph = TvGlyph.Search, look = heroLook, onClick = search)
                     }
                 }
             }
-        }
-    }
-}
-
-/** 首屏极简无框「进入播放页」文字入口：平时无底无框融入舞台，聚焦时轻透浮起一层通透水晶光晕。 */
-@Composable
-private fun HeroImmersiveEntry(short: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.04f)
-    val ink = if (focused) Ink else Ink.copy(alpha = 0.72f)
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .tapToClick(onClick = onClick)
-            .scaleBy(scale)
-            .height(if (short) 34.dp else 38.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.glass(shape, GlassStyle.Halo) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(content = ink, focusedContent = ink),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Row(
-            Modifier.fillMaxHeight().padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StageIcon(TvGlyph.Lyrics, Modifier.size(if (short) 14.dp else 15.5.dp), ink)
-            Text("进入播放页", color = ink, fontSize = if (short) 13.5.sp else 14.5.sp, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
-            Text("›", color = ink.copy(alpha = if (focused) 0.90f else 0.55f), fontSize = if (short) 15.sp else 17.sp, maxLines = 1)
         }
     }
 }
@@ -1159,7 +1081,7 @@ private fun HeroImmersiveEntry(short: Boolean, onClick: () -> Unit) {
 @Composable
 private fun PickMosaic(nas: NasConnection, picks: List<NasTrack>, modifier: Modifier) {
     val shape = RoundedCornerShape(16.dp)
-    Column(modifier.clip(shape).border(1.dp, Color.White.copy(alpha = .14f), shape)) {
+    Column(modifier.clip(shape)) {
         for (r in 0..1) Row(Modifier.weight(1f)) {
             for (c in 0..1) {
                 val track = picks.getOrNull(r * 2 + c)
@@ -1186,8 +1108,7 @@ private fun PickCard(nas: NasConnection, track: NasTrack, side: Dp, modifier: Mo
                 FerryCover(track.title, bitmap, Modifier.fillMaxSize(), radius = 14)
                 if (focused) Box(Modifier.align(Alignment.Center).size(side * .32f)
                     .clip(CircleShape)
-                    .background(Color(0xA80B1218))
-                    .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape), contentAlignment = Alignment.Center) {
+                    .background(Color(0xA80B1218)), contentAlignment = Alignment.Center) {
                     StageIcon(TvGlyph.Play, Modifier.size(side * .13f))
                 }
             }
@@ -1201,51 +1122,48 @@ private fun PickCard(nas: NasConnection, track: NasTrack, side: Dp, modifier: Mo
 
 @Composable private fun Spacer(height: Dp) = Box(Modifier.height(height))
 
+/** 停在哪个入口上，背景就往哪个颜色走。 */
 private val entryTones = mapOf(Discover.Picks to Color(0xFF5FA8B4), Discover.Albums to Color(0xFFD08C6C), Discover.Artists to Color(0xFF9A86C8))
 
+/** 封面往左淡出，融进背景。 */
+private val EntryFade = Brush.horizontalGradient(0f to Color.Transparent, .2f to Color.Black.copy(alpha = .16f), .7f to Color.Black.copy(alpha = .9f), 1f to Color.Black)
+
 /**
- * One way in, as one card: the next cover fills its right side and fades into the colour of the
- * entry; OK plays at once. 更多 is its own narrow button right beside it, one press of → away:
+ * One way in, straight on the stage: the next cover sits at the right and fades out towards the
+ * words, with no card behind it; OK plays at once. 更多 is its own narrow button right beside it, one press of → away:
  * a long press on a remote repeats OK, so the page it opened took the release as a click.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: List<String>, enabled: Boolean, modifier: Modifier,
                       focus: FocusRequester, short: Boolean, onFocus: () -> Unit, play: () -> Unit, more: () -> Unit) {
-    val tone = entryTones.getValue(kind)
-    val base = lerp(Color(0xFF0C1217), tone, .30f)
-    val cardShape = RoundedCornerShape(14.dp)
-    val leftShape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
-    val rightShape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
     var focused by remember { mutableStateOf(false) }
     var moreFocused by remember { mutableStateOf(false) }
-    val anyFocused = focused || moreFocused
-    val cardScale = rememberFocusScale(anyFocused, 1.03f)
     val near = animateFloatAsState(if (focused) 1.06f else 1f, tween(500), label = "entry cover")
     val lead = covers.firstOrNull { it.isNotBlank() }
     val bitmap = rememberArtwork(nas, lead.orEmpty(), large = false)
 
-    // 融合成一整张完整圆角卡片：左侧播放、右侧一体「更多」区，视觉统一但保持两个独立可聚焦按钮。
-    Box(
-        modifier
-            .scaleBy(cardScale)
-            .clip(cardShape)
-            .background(base.copy(alpha = if (enabled) .86f else .46f))
-            .border(
-                width = if (anyFocused) 2.dp else 1.dp,
-                color = if (anyFocused) FocusRing else Color.White.copy(alpha = 0.16f),
-                shape = cardShape,
-            ),
-    ) {
+    // 左侧播放、右侧「更多」是两个独立可聚焦的按钮，下面垫着同一张往左淡出的封面。
+    Box(modifier) {
         if (lead != null) {
             Box(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.64f).graphicsLayer {
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.6f)
+                    .graphicsLayer {
+                        shape = RoundedCornerShape(14.dp); clip = true
+                        alpha = if (enabled) 1f else .5f
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.horizontalGradient(0f to Color.Transparent, .6f to Color.Transparent, 1f to Color.Black.copy(alpha = .5f)))
+                        drawRect(EntryFade, blendMode = BlendMode.DstIn)
+                    },
+            ) {
+                FerryCover(lead, bitmap, Modifier.fillMaxSize().graphicsLayer {
                     scaleX = near.value; scaleY = near.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.7f, .5f)
-                },
-            ) { FerryCover(lead, bitmap, Modifier.fillMaxSize(), radius = 0) }
+                }, radius = 0)
+            }
         }
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to base, .40f to base.copy(alpha = .94f), .74f to base.copy(alpha = .36f), 1f to base.copy(alpha = .18f))))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = .28f))))
 
         Row(Modifier.fillMaxSize()) {
             Surface(
@@ -1256,14 +1174,10 @@ private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: 
                     .weight(1f)
                     .fillMaxHeight()
                     .focusRequester(focus)
-                    .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() },
-                shape = ClickableSurfaceDefaults.shape(leftShape),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    focusedContainerColor = Color.White.copy(alpha = 0.10f),
-                    pressedContainerColor = Color.White.copy(alpha = 0.14f),
-                    disabledContainerColor = Color.Transparent,
-                ),
+                    .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+                    .lightMark(focused, axis = LightAxis.Beside, enabled = enabled),
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+                colors = clearSurfaceColors(),
                 border = clearSurfaceBorder(),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f),
             ) {
@@ -1282,8 +1196,6 @@ private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: 
                 }
             }
 
-            Box(Modifier.fillMaxHeight().width(1.dp).background(Color.White.copy(alpha = if (anyFocused) 0.24f else 0.12f)))
-
             Surface(
                 onClick = more,
                 enabled = enabled,
@@ -1292,18 +1204,13 @@ private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: 
                     .width(if (short) 48.dp else 54.dp)
                     .fillMaxHeight()
                     .onFocusChanged { moreFocused = it.isFocused; if (it.isFocused) onFocus() }
-                    .then(if (moreFocused) Modifier.glass(rightShape, GlassStyle.Bright) else Modifier),
-                shape = ClickableSurfaceDefaults.shape(rightShape),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Black.copy(alpha = 0.26f),
-                    focusedContainerColor = Color.Transparent,
-                    pressedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Black.copy(alpha = 0.15f),
-                ),
+                    .lightMark(moreFocused, enabled = enabled, inset = 8.dp),
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+                colors = clearSurfaceColors(),
                 border = clearSurfaceBorder(),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .98f),
             ) {
-                val moreInk = if (moreFocused) GlassDarkInk else Ink.copy(alpha = 0.88f)
+                val moreInk = Ink.copy(alpha = if (moreFocused) 1f else .8f)
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("›", color = moreInk, fontSize = if (short) 20.sp else 24.sp, fontWeight = FontWeight.Light)
                     Text("更多", color = moreInk, fontSize = if (short) 10.sp else 11.sp, fontWeight = FontWeight.Medium)
@@ -1349,7 +1256,7 @@ private fun PlaylistShelf(nas: NasConnection, lists: List<Collection>, loading: 
                         ) { open(item) }
                     }
                     if (lists.size == 1) Box(
-                        Modifier.weight(1.3f).fillMaxHeight().glass(RoundedCornerShape(14.dp), GlassStyle.Panel).padding(16.dp),
+                        Modifier.weight(1.3f).fillMaxHeight().padding(16.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text("在手机或网页新建歌单后，会显示在这里。", color = Muted, fontSize = 14.sp)
@@ -1401,44 +1308,41 @@ private fun ListCard(nas: NasConnection, item: Collection, index: Int, wide: Boo
     val bitmap = rememberArtwork(nas, item.cover)
     val count = if (item.count > 0) "${item.count} 首" else ""
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (wide) 10.dp else 14.dp)
+    @Composable
+    fun Art(modifier: Modifier) {
+        if (favorite) Box(modifier, contentAlignment = Alignment.Center) {
+            FavoriteBackdrop(Modifier.fillMaxSize())
+            FavoriteHeart(Modifier.fillMaxSize(.52f))
+        } else ListArt(item, bitmap, index, modifier)
+    }
+    val title = if (favorite) "我喜欢的音乐" else item.title
+    val note = count.ifBlank { if (favorite) "还没有收藏" else "" }
     Surface(
         onClick = open,
         modifier = modifier
             .tapToClick(onClick = open)
             .onFocusChanged { focused = it.isFocused }
-            .coverFocus(focused, shape, scaleTarget = 1.05f)
-            .then(
-                if (wide && !favorite) Modifier.glass(shape, if (focused) GlassStyle.Lit else GlassStyle.Panel)
-                else Modifier.border(1.dp, Color.White.copy(alpha = if (focused) 0f else 0.16f), shape),
-            ),
-        shape = ClickableSurfaceDefaults.shape(shape),
+            .then(if (wide) Modifier else Modifier.coverFocus(focused, shape)),
+        shape = ClickableSurfaceDefaults.shape(if (wide) OpenShape else shape),
         colors = clearSurfaceColors(),
         border = clearSurfaceBorder(),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .98f),
     ) {
-        if (favorite) Box(Modifier.fillMaxSize()) {
-            FavoriteBackdrop(Modifier.fillMaxSize())
-            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                FavoriteHeart(Modifier.size(if (short) 40.dp else 54.dp))
-                Column {
-                    Text("我喜欢的音乐", color = Ink, fontSize = if (short) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(count.ifBlank { "还没有收藏" }, color = Ink.copy(alpha = .82f), fontSize = 12.sp)
-                }
-            }
-        } else if (wide) Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ListArt(item, bitmap, index, Modifier.fillMaxHeight().aspectRatio(1f).clip(RoundedCornerShape(9.dp)))
+        // 少的时候横着排：图是图，字直接写在背景上，不再套一层底
+        if (wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Art(Modifier.fillMaxHeight().aspectRatio(1f).coverFocus(focused, shape).clip(shape))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                FitText(item.title, color = Ink, fontSize = if (short) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold)
-                if (count.isNotEmpty()) Text(count, color = if (focused) Ink.copy(alpha = .85f) else Muted, fontSize = 12.sp)
+                FitText(title, color = if (focused) Ink else Ink.copy(alpha = .88f), fontSize = if (short) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
+                if (note.isNotEmpty()) Text(note, color = if (focused) Ink.copy(alpha = .85f) else Muted, fontSize = 13.sp)
             }
-        } else Box(Modifier.fillMaxSize()) {
-            ListArt(item, bitmap, index, Modifier.fillMaxSize())
+        } else Box(Modifier.fillMaxSize().clip(shape)) {
+            Art(Modifier.fillMaxSize())
             val base = remember(bitmap, item.title) { lerp(Color(0xFF1D2937), coverTone(bitmap, item.title), .21f) }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to base.copy(alpha = .96f))))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 9.dp, vertical = 7.dp)) {
-                FitText(item.title, color = Ink, fontSize = if (short) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)
-                if (count.isNotEmpty()) Text(count, color = if (focused) Ink.copy(alpha = .90f) else Ink.copy(alpha = .70f), fontSize = 11.sp)
+                FitText(title, color = Ink, fontSize = if (short) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)
+                if (note.isNotEmpty()) Text(note, color = Ink.copy(alpha = if (focused) .90f else .70f), fontSize = 11.sp)
             }
         }
     }
@@ -1525,11 +1429,11 @@ private fun CoverCard(nas: NasConnection, item: Collection, round: Boolean, modi
     var focused by remember { mutableStateOf(false) }
     val artShape = if (round) CircleShape else RoundedCornerShape(10.dp)
     Surface(onClick = open, modifier = modifier.tapToClick(onClick = open).onFocusChanged { focused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        shape = ClickableSurfaceDefaults.shape(OpenShape),
         colors = clearSurfaceColors(),
         border = clearSurfaceBorder(),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f)) {
-        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
+        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
             Box(Modifier.fillMaxWidth().aspectRatio(1f).coverFocus(focused, artShape).clip(artShape)) {
                 FerryCover(item.title, bitmap, Modifier.fillMaxSize(), radius = 0)
             }
@@ -1564,7 +1468,6 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, open: () 
     Box(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Row(Modifier.widthIn(max = 800.dp).fillMaxWidth(.76f).clip(shape)
             .background(Brush.horizontalGradient(listOf(lerp(Backdrop, tone, .45f).copy(alpha = .94f), Color(0xEE0D151B))))
-            .border(.8.dp, Color.White.copy(alpha = .12f), shape)
             .drawWithContent {
                 drawContent()
                 val f = if (playback.duration > 0) (position.longValue.toFloat() / playback.duration).coerceIn(0f, 1f) else 0f
@@ -1575,17 +1478,12 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, open: () 
                 drawLine(Brush.horizontalGradient(listOf(FishLow, FishHigh), inset, inset + w), Offset(inset, y), Offset(inset + w * f, y), 2.dp.toPx())
             }
             .padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(onClick = open, modifier = Modifier.tapToClick(onClick = open).weight(1f).onFocusChanged { focused = it.isFocused },
+            Surface(onClick = open, modifier = Modifier.tapToClick(onClick = open).weight(1f).onFocusChanged { focused = it.isFocused }.lightMark(focused, axis = LightAxis.Beside),
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(26.dp)),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    focusedContainerColor = Color.White.copy(alpha = .12f),
-                    pressedContainerColor = Color.White.copy(alpha = .16f),
-                    disabledContainerColor = Color.Transparent,
-                ),
+                colors = clearSurfaceColors(),
                 border = clearSurfaceBorder(),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f)) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 3.dp, bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 3.dp, bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
                     FerryCover(playback.title, bitmap, Modifier.size(38.dp).clip(CircleShape), radius = 19)
                     Column(Modifier.weight(1f)) {
                         FitText(playback.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -1600,22 +1498,22 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, open: () 
                     BassDot(Modifier.size(14.dp), playback.playing)
                 }
             }
-            GlyphButton(playModeLabel(mode), modeGlyph, size = 34.dp, immersive = true) {
+            GlyphButton(playModeLabel(mode), modeGlyph, size = 34.dp) {
                 val next = nextPlayMode(mode)
                 player.setMode(next)
                 modeTip = playModeNotice(next)
             }
-            GlyphButton("上一首", TvGlyph.Previous, size = 34.dp, immersive = true, enabled = playback.items.isNotEmpty() || !playback.mediaId.isNullOrBlank()) {
+            GlyphButton("上一首", TvGlyph.Previous, size = 34.dp, enabled = playback.items.isNotEmpty() || !playback.mediaId.isNullOrBlank()) {
                 TvOrder.previous(player)
             }
-            GlyphButton(if (active) "暂停" else "播放", if (active) TvGlyph.Pause else TvGlyph.Play, size = 38.dp, glass = true, immersive = true) {
+            GlyphButton(if (active) "暂停" else "播放", if (active) TvGlyph.Pause else TvGlyph.Play, size = 40.dp, main = true) {
                 if (active) player.pause() else {
                     if (playback.failed || playback.state == Player.STATE_IDLE) player.prepare()
                     if (playback.state == Player.STATE_ENDED) player.seekToDefaultPosition()
                     player.play()
                 }
             }
-            GlyphButton("下一首", TvGlyph.Next, size = 34.dp, immersive = true, enabled = player.hasNextMediaItem() || player.mediaItemCount > 1) { TvOrder.next(player) }
+            GlyphButton("下一首", TvGlyph.Next, size = 34.dp, enabled = player.hasNextMediaItem() || player.mediaItemCount > 1) { TvOrder.next(player) }
         }
     }
 }
@@ -1803,7 +1701,7 @@ internal fun TvTrackRow(nas: NasConnection, track: NasTrack, modifier: Modifier 
                         onMore: (() -> Unit)? = null, onClick: () -> Unit) {
     val bitmap = rememberSongArt(nas, track.cover, track.title, track.artist, track.album)
     val rowContent: @Composable (Modifier) -> Unit = { tileMod ->
-        FerryTile(tileMod, onClick = onClick, onLongClick = onMore) {
+        FerryTile(tileMod, onClick = onClick, onLongClick = onMore, selected = current) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (index != null) Text(index.toString().padStart(2, '0'), Modifier.width(30.dp), color = Muted.copy(alpha = .80f), fontSize = 13.sp)
                 FerryCover(track.title, bitmap, Modifier.size(38.dp), radius = 6)
@@ -1850,7 +1748,7 @@ internal fun TvTrackRow(nas: NasConnection, track: NasTrack, modifier: Modifier 
 /** 列表来历的细节，一条一行，和网页、手机展开后的一样。 */
 @Composable
 internal fun TvListAboutPoints(about: ListAbout, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().background(Color.White.copy(alpha = .06f), RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 12.dp),
+    Column(modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         about.points.forEach { Text("·  $it", color = Muted, fontSize = 15.sp) }
     }

@@ -2,13 +2,13 @@ package com.trackferry.tv
 
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -23,29 +23,24 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.currentValueOf
-import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import kotlin.math.abs
-
-/** 柔和象牙白焦点实底上的高对比深炭字色。 */
-internal val GlassDarkInk = Color(0xFF10151B)
 
 /** 全站统一焦点光环色：纯净柔白，不与任何专辑封面抢戏，暗底彩底皆一眼明确。 */
 internal val FocusRing = Color(0xF0F6F8FB)
@@ -56,10 +51,10 @@ internal val FocusAmber = Color(0xFFF2B134)
 /** 弹窗全屏暗幕遮罩色，彻底压住背景干扰，保证弹窗文字锐利可读。 */
 internal val DialogScrim = Color(0xD204060A)
 
-/** 关闭时全部玻璃退化为轻量半透明底加细边，供低端电视保持流畅。 */
+/** 关闭时焦点和选中直接到位，不走动画，供低端电视保持流畅。 */
 internal val LocalGlassEffects = staticCompositionLocalOf { true }
 
-/** 位于独立 Dialog 弹窗或次级玻璃容器内部时为 true。 */
+/** 弹层里面为 true。只剩 MV 页还在写它。 */
 internal val LocalInOverlay = staticCompositionLocalOf { false }
 
 /** 彻底清除 tv.material3.Surface 默认的按压灰底、禁用灰底与默认外边框。 */
@@ -79,6 +74,14 @@ internal fun clearSurfaceColors(
     disabledContentColor = disabledContent,
 )
 
+/** tv 的 Surface 会按自己的外形裁掉里面的内容；封面放在里面又要往外散光时用它，四周让出光的位置。 */
+internal val OpenShape: Shape = object : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val out = 28f * density.density
+        return Outline.Rectangle(Rect(-out, -out, size.width + out, size.height + out))
+    }
+}
+
 @Composable
 internal fun clearSurfaceBorder() = ClickableSurfaceDefaults.border(
     border = Border.None,
@@ -92,273 +95,15 @@ internal fun clearSurfaceBorder() = ClickableSurfaceDefaults.border(
 internal val StageVoid = Color(0xFF0B0B0E)
 
 /**
- * 纯净克制的液态玻璃材质：
- * 轻暗磨砂衬底 + 上亮下暗白纱 + 轻盈左上高光 + 三段对角锐利亮边。
- * 全部 Brush 与 Outline 按尺寸缓存，绘制阶段零分配。
+ * 浮在别的内容上面的弹层底：只有一层实底，不描边、不叠玻璃。
+ * 页面上的内容不用它，直接铺在背景上。
  */
-internal data class GlassStyle(
-    val veilTop: Float,
-    val veilBottom: Float,
-    val sheen: Float,
-    val rim: Float,
-    val base: Color = Color.Transparent,
-) {
-    companion object {
-        /** 设置页右栏、播放页面板、搜索框等：高通透水晶玻璃，让背后光影自然穿透。 */
-        val Panel = GlassStyle(
-            veilTop = 0.20f,
-            veilBottom = 0.08f,
-            sheen = 0.14f,
-            rim = 0.62f,
-            base = Color(0x1A080E16),
-        )
-
-        /** 圆形播控键与静止态玻璃按键：轻透晶莹、绝不发黑发闷。 */
-        val Pill = GlassStyle(
-            veilTop = 0.22f,
-            veilBottom = 0.10f,
-            sheen = 0.18f,
-            rim = 0.58f,
-            base = Color(0x14080E16),
-        )
-
-        /** 主行动按键（播放/暂停大圆键、主操作键）：更通透明亮的水晶高光感。 */
-        val Primary = GlassStyle(
-            veilTop = 0.34f,
-            veilBottom = 0.18f,
-            sheen = 0.24f,
-            rim = 0.82f,
-            base = Color(0x1E101924),
-        )
-
-        /** 浮层内部的子控件与徽标容器。 */
-        val Inset = GlassStyle(
-            veilTop = 0.16f,
-            veilBottom = 0.07f,
-            sheen = 0.10f,
-            rim = 0.42f,
-            base = Color(0x200A1018),
-        )
-
-        /** 极轻透弱强调态。 */
-        val Subtle = GlassStyle(
-            veilTop = 0.08f,
-            veilBottom = 0.03f,
-            sheen = 0f,
-            rim = 0.20f,
-        )
-
-        /** 列表行与输入框聚焦态：干净通透的柔白光带。 */
-        val Lit = GlassStyle(
-            veilTop = 0.24f,
-            veilBottom = 0.13f,
-            sheen = 0.16f,
-            rim = 0.64f,
-            base = Color(0x1E0A1018),
-        )
-
-        /** 沉浸舞台（播放页与首屏播控）聚焦态：通透晶亮白纱 + 锐利亮边，背景色彩自然透出，清晰而不刺眼。 */
-        val Halo = GlassStyle(
-            veilTop = 0.40f,
-            veilBottom = 0.24f,
-            sheen = 0.26f,
-            rim = 0.96f,
-            base = Color(0x1EFFFFFF),
-        )
-
-        /** 独立弹窗本体（配合背后暗幕遮罩）：深邃但保留通透毛玻璃呼吸感与亮边，绝非死黑砖块。 */
-        val Dense = GlassStyle(
-            veilTop = 0.16f,
-            veilBottom = 0.05f,
-            sheen = 0.14f,
-            rim = 0.58f,
-            base = Color(0xB80A1118),
-        )
-
-        /** 按钮、导航、设置左栏获得焦点时的统一柔和象牙白实底，配深炭字。 */
-        val Bright = GlassStyle(
-            veilTop = 0.96f,
-            veilBottom = 0.90f,
-            sheen = 0.26f,
-            rim = 0.92f,
-            base = Color(0xFFEBE7E0),
-        )
-
-        /** 顶栏当前页、榜单当前选中项、设置左栏当前项（未聚焦时）。 */
-        val Selected = GlassStyle(
-            veilTop = 0.22f,
-            veilBottom = 0.12f,
-            sheen = 0.12f,
-            rim = 0.54f,
-            base = Color(0x1E0C141E),
-        )
-    }
+internal enum class GlassStyle(val top: Color, val bottom: Color) {
+    Dense(Color(0xF01A2127), Color(0xF010161B)),
 }
 
-internal fun Modifier.glass(shape: Shape, style: GlassStyle = GlassStyle.Panel): Modifier = this.then(GlassElement(shape, style))
-
-private data class GlassElement(val shape: Shape, val style: GlassStyle) : ModifierNodeElement<GlassNode>() {
-    override fun create() = GlassNode(shape, style)
-
-    override fun update(node: GlassNode) {
-        if (node.shape != shape || node.style != style) {
-            node.shape = shape
-            node.style = style
-            node.invalidateDraw()
-        }
-    }
-
-    override fun InspectorInfo.inspectableProperties() {
-        name = "glass"
-    }
-}
-
-private class GlassNode(var shape: Shape, var style: GlassStyle) :
-    Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
-
-    private var built: BuiltGlass? = null
-
-    override fun ContentDrawScope.draw() {
-        val s = style
-        val glass = built?.takeIf { it.matches(size, layoutDirection, shape, s) }
-            ?: BuiltGlass.create(this, shape, s).also { built = it }
-        val outline = glass.outline
-        if (s.base != Color.Transparent) drawOutline(outline, s.base)
-        drawOutline(outline, glass.veil)
-        if (s.sheen > 0f) drawOutline(outline, glass.sheen)
-        drawOutline(outline, glass.rim, style = glass.rimStroke)
-        drawContent()
-    }
-}
-
-private class BuiltGlass(
-    val size: Size,
-    val layoutDirection: LayoutDirection,
-    val shape: Shape,
-    val style: GlassStyle,
-    val outline: Outline,
-    val veil: Brush,
-    val sheen: Brush,
-    val rim: Brush,
-    val rimStroke: Stroke,
-    val calmFill: Color,
-    val calmRim: Color,
-) {
-    fun matches(size: Size, direction: LayoutDirection, shape: Shape, style: GlassStyle) =
-        this.size == size && layoutDirection == direction && this.shape == shape && this.style == style
-
-    companion object {
-        private const val RIM_WIDTH_DP = 1.0f
-
-        fun create(scope: DrawScope, shape: Shape, style: GlassStyle): BuiltGlass {
-            val size = scope.size
-            val outline = shape.createOutline(size, scope.layoutDirection, scope)
-            return BuiltGlass(
-                size = size,
-                layoutDirection = scope.layoutDirection,
-                shape = shape,
-                style = style,
-                outline = outline,
-                veil = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = style.veilTop), Color.White.copy(alpha = style.veilBottom)),
-                    endY = size.height,
-                ),
-                sheen = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = style.sheen),
-                    0.46f to Color.Transparent,
-                    start = Offset.Zero,
-                    end = Offset(size.width * 0.78f, size.height * 1.45f),
-                ),
-                rim = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = style.rim),
-                    0.46f to Color.White.copy(alpha = style.rim * 0.14f),
-                    1f to Color.White.copy(alpha = style.rim * 0.42f),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                ),
-                rimStroke = Stroke(width = RIM_WIDTH_DP * scope.density),
-                calmFill = Color.White.copy(alpha = (style.veilTop + style.veilBottom) / 2f),
-                calmRim = Color.White.copy(alpha = style.rim * 0.42f),
-            )
-        }
-    }
-}
-
-/**
- * 统一的表格式列表行聚焦修饰符：
- * 未聚焦完全干净（只留底部分隔线，无 AI 卡片框）；
- * 聚焦时亮起柔和光带 + 左侧 3dp 精致纯白圆头指示条 + 极细白边。
- */
-internal fun Modifier.listRowFocus(focused: Boolean, shape: Shape, showDivider: Boolean = true): Modifier =
-    this.then(ListRowFocusElement(focused, shape, showDivider))
-
-private data class ListRowFocusElement(
-    val focused: Boolean,
-    val shape: Shape,
-    val showDivider: Boolean,
-) : ModifierNodeElement<ListRowFocusNode>() {
-    override fun create() = ListRowFocusNode(focused, shape, showDivider)
-    override fun update(node: ListRowFocusNode) {
-        if (node.focused != focused || node.shape != shape || node.showDivider != showDivider) {
-            node.focused = focused
-            node.shape = shape
-            node.showDivider = showDivider
-            node.invalidateDraw()
-        }
-    }
-    override fun InspectorInfo.inspectableProperties() { name = "listRowFocus" }
-}
-
-private class ListRowFocusNode(
-    var focused: Boolean,
-    var shape: Shape,
-    var showDivider: Boolean,
-) : Modifier.Node(), DrawModifierNode {
-    private var lastSize = Size.Zero
-    private var lastDir = LayoutDirection.Ltr
-    private var lastShape: Shape? = null
-    private var outline: Outline? = null
-    private var fillBrush: Brush? = null
-    private var stroke: Stroke? = null
-
-    override fun ContentDrawScope.draw() {
-        if (focused) {
-            if (lastSize != size || lastDir != layoutDirection || lastShape != shape || outline == null) {
-                lastSize = size
-                lastDir = layoutDirection
-                lastShape = shape
-                outline = shape.createOutline(size, layoutDirection, this)
-                fillBrush = Brush.horizontalGradient(
-                    0f to Color.White.copy(alpha = 0.19f),
-                    0.55f to Color.White.copy(alpha = 0.13f),
-                    1f to Color.White.copy(alpha = 0.08f),
-                )
-                stroke = Stroke(width = 1f * density)
-            }
-            val o = outline!!
-            drawOutline(o, fillBrush!!)
-            drawOutline(o, Color.White.copy(alpha = 0.34f), style = stroke!!)
-            val barW = 3f * density
-            val barInsetY = (size.height * 0.22f).coerceIn(6f * density, 14f * density)
-            drawRoundRect(
-                color = FocusRing,
-                topLeft = Offset(2f * density, barInsetY),
-                size = Size(barW, (size.height - barInsetY * 2f).coerceAtLeast(8f * density)),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
-        } else if (showDivider) {
-            val inset = 12f * density
-            val y = size.height - 0.5f * density
-            drawLine(
-                color = Color.White.copy(alpha = 0.07f),
-                start = Offset(inset, y),
-                end = Offset((size.width - inset).coerceAtLeast(inset), y),
-                strokeWidth = 0.75f * density,
-            )
-        }
-        drawContent()
-    }
-}
+internal fun Modifier.glass(shape: Shape, style: GlassStyle = GlassStyle.Dense): Modifier =
+    background(Brush.verticalGradient(listOf(style.top, style.bottom)), shape)
 
 /** 利落的焦点微放大，仅在绘制阶段读取，不触发重组。 */
 @Composable
@@ -366,7 +111,7 @@ internal fun rememberFocusScale(focused: Boolean, target: Float = 1.03f): State<
     val full = LocalGlassEffects.current
     return animateFloatAsState(
         targetValue = if (focused) target else 1f,
-        animationSpec = if (!full) snap() else tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        animationSpec = if (!full) snap() else tween(durationMillis = if (focused) 320 else 180, easing = Settle),
         label = "focusScale",
     )
 }
@@ -377,80 +122,60 @@ internal fun Modifier.scaleBy(scale: State<Float>): Modifier = graphicsLayer {
     scaleY = s
 }
 
-/** 封面/歌单/发现卡片统一聚焦态：克制微放大（1.04x）+ 轻薄左上反光 + 锐利 2dp 纯净白光环。 */
+/**
+ * 封面、歌单图这类本来就有形状的内容停上焦点：图略微放大，从边上往外散开一圈柔光，
+ * 下沿托一道光条，和 [lightMark] 是同一个记号。[bar] 为 false 时光条由里面的内容自己画。
+ */
 @Composable
-internal fun Modifier.coverFocus(focused: Boolean, shape: Shape, scaleTarget: Float = 1.04f): Modifier {
+internal fun Modifier.coverFocus(focused: Boolean, shape: Shape, scaleTarget: Float = 1.06f, bar: Boolean = true): Modifier {
     val scale = rememberFocusScale(focused, scaleTarget)
     val full = LocalGlassEffects.current
     val strength = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = if (!full) snap() else tween(durationMillis = 135, easing = FastOutSlowInEasing),
+        animationSpec = if (!full) snap() else tween(durationMillis = if (focused) 320 else 180, easing = Settle),
         label = "coverFocus",
     )
-    return this.scaleBy(scale).then(CoverFocusElement(strength, shape))
+    return this.scaleBy(scale).then(CoverFocusElement(strength, shape, bar))
 }
 
-private class CoverFocusElement(val strength: State<Float>, val shape: Shape) : ModifierNodeElement<CoverFocusNode>() {
-    override fun create() = CoverFocusNode(strength, shape)
+private class CoverFocusElement(val strength: State<Float>, val shape: Shape, val bar: Boolean) : ModifierNodeElement<CoverFocusNode>() {
+    override fun create() = CoverFocusNode(strength, shape, bar)
     override fun update(node: CoverFocusNode) {
         node.strength = strength
         node.shape = shape
+        node.bar = bar
     }
-    override fun equals(other: Any?) = other is CoverFocusElement && other.strength === strength && other.shape == shape
+    override fun equals(other: Any?) = other is CoverFocusElement && other.strength === strength && other.shape == shape && other.bar == bar
     override fun hashCode() = 31 * System.identityHashCode(strength) + shape.hashCode()
     override fun InspectorInfo.inspectableProperties() { name = "coverFocus" }
 }
 
-private class BuiltCoverFocus(
-    val size: Size,
-    val layoutDirection: LayoutDirection,
-    val shape: Shape,
-    val outline: Outline,
-    val sheen: Brush,
-    val ringStroke: Stroke,
-) {
-    fun matches(size: Size, direction: LayoutDirection, shape: Shape) =
-        this.size == size && layoutDirection == direction && this.shape == shape
+/** 光往外散多远，和贴着边时有多亮。 */
+private const val HALO_REACH = 13f
+private const val HALO_STEPS = 13
 
-    companion object {
-        fun create(scope: DrawScope, shape: Shape): BuiltCoverFocus {
-            val size = scope.size
-            val outline = shape.createOutline(size, scope.layoutDirection, scope)
-            val sheen = Brush.linearGradient(
-                0f to Color.White.copy(alpha = 0.16f),
-                0.36f to Color.White.copy(alpha = 0.04f),
-                0.64f to Color.Transparent,
-                start = Offset.Zero,
-                end = Offset(size.width * 0.7f, size.height * 1.4f),
-            )
-            return BuiltCoverFocus(
-                size = size,
-                layoutDirection = scope.layoutDirection,
-                shape = shape,
-                outline = outline,
-                sheen = sheen,
-                ringStroke = Stroke(width = 2.2f * scope.density),
-            )
-        }
-    }
+/** 往外散的光：从宽到窄叠一组描边，压在图下面只露外侧。每层的浓度按平滑衰减倒推，看不出一圈圈的边。 */
+private val Halo: List<Pair<Float, Float>> = run {
+    fun glow(step: Int) = .7f * (1f - step / HALO_STEPS.toFloat()).let { it * it }
+    (HALO_STEPS - 1 downTo 0).map { i -> HALO_REACH * 2 * (i + 1) / HALO_STEPS to 1f - (1f - glow(i)) / (1f - glow(i + 1)) }
 }
 
-private class CoverFocusNode(var strength: State<Float>, var shape: Shape) :
-    Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
-
-    private var built: BuiltCoverFocus? = null
+private class CoverFocusNode(var strength: State<Float>, var shape: Shape, var bar: Boolean) : Modifier.Node(), DrawModifierNode {
+    private var outline: Outline? = null
+    private var builtFor: Triple<Size, LayoutDirection, Shape>? = null
 
     override fun ContentDrawScope.draw() {
         val s = strength.value
+        if (s <= 0.01f) { drawContent(); return }
+        val key = Triple(size, layoutDirection, shape)
+        val edge = outline?.takeIf { builtFor == key } ?: shape.createOutline(size, layoutDirection, this).also { outline = it; builtFor = key }
+        for ((width, alpha) in Halo) drawOutline(edge, Color.White, alpha = alpha * s, style = Stroke(width * density))
         drawContent()
-        if (s <= 0.01f) return
-        val full = currentValueOf(LocalGlassEffects)
-        val cached = built?.takeIf { it.matches(size, layoutDirection, shape) }
-            ?: BuiltCoverFocus.create(this, shape).also { built = it }
-        if (full) {
-            drawOutline(cached.outline, cached.sheen, alpha = s)
+        if (bar) {
+            val w = size.width * .42f * (.4f + .6f * s)
+            val h = 3.2f * density
+            drawRoundRect(FocusRing, Offset((size.width - w) / 2, size.height - h / 2), Size(w, h), CornerRadius(h / 2), alpha = s)
         }
-        drawOutline(cached.outline, FocusRing, alpha = s, style = cached.ringStroke)
     }
 }
 

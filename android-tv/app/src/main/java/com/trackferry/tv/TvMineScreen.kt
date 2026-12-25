@@ -80,11 +80,10 @@ import kotlinx.coroutines.launch
 
 private enum class SettingItem { Server, Sound, HomeQuality, AwayQuality, Screen, Update, About }
 
-private val RowDivider = Color.White.copy(alpha = .08f)
 private val OnlineGreen = Color(0xFF6FE0B8)
 
 /**
- * 电视设置页：左栏 7 项干净列表，右栏整块玻璃面板。
+ * 电视设置页：左栏 7 项，右边直接铺在背景上，中间只隔一条两头渐隐的细线。
  * 短屏及底部有播放条时，两栏独立滚动，焦点往返保留当前设置项。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -194,12 +193,11 @@ internal fun TvMineScreen(
         Modifier
             .fillMaxSize()
             .padding(horizontal = gutter, vertical = if (short) 4.dp else 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (short) 20.dp else 30.dp),
-    ) {
-        // 左栏（38%）：无品牌头、无分组文字，仅以留白分隔三组
+            ) {
+        // 左栏：无品牌头、无分组文字，仅以留白分隔三组
         Column(
             Modifier
-                .weight(0.38f)
+                .weight(0.33f)
                 .fillMaxHeight()
                 .focusRestorer(railRequesters.getValue(shown))
                 .focusGroup()
@@ -217,7 +215,8 @@ internal fun TvMineScreen(
                 }
                 SettingNavRow(
                     title = titleOf(item),
-                    value = valueOf(item),
+                    // 右边正开着的这一项，值就写在右边的标题下面，左边不再重复
+                    value = if (shown == item) "" else valueOf(item),
                     glyph = glyphOf(item),
                     selected = shown == item,
                     alertDot = item == SettingItem.Update && hasUpdate,
@@ -248,13 +247,13 @@ internal fun TvMineScreen(
             }
         }
 
-        // 右栏（62%）：整块通透玻璃面板，不套二级装饰卡片
+        Box(Modifier.padding(horizontal = if (short) 22.dp else 36.dp).fillMaxHeight().padding(bottom = 18.dp).width(1.dp)
+            .background(Brush.verticalGradient(0f to Color.Transparent, .2f to Color.White.copy(alpha = .16f), .75f to Color.White.copy(alpha = .10f), 1f to Color.Transparent)))
+
         Box(
             Modifier
-                .weight(0.62f)
+                .weight(0.67f)
                 .fillMaxHeight()
-                .padding(bottom = if (short) 6.dp else 12.dp)
-                .glass(RoundedCornerShape(26.dp), GlassStyle.Panel)
                 .onFocusChanged { inRightPane = it.hasFocus }
                 .focusProperties {
                     onEnter = { if (canEnterRight) rightTarget.requestFocus() }
@@ -264,12 +263,11 @@ internal fun TvMineScreen(
                         }
                     }
                 }
-                .focusGroup()
-                .padding(horizontal = if (short) 20.dp else 26.dp, vertical = if (short) 14.dp else 20.dp),
+                .focusGroup(),
         ) {
             AnimatedContent(
                 targetState = shown,
-                transitionSpec = { fadeIn(tween(110)) togetherWith fadeOut(tween(80)) },
+                transitionSpec = { fadeIn(tween(220, easing = Settle)) togetherWith fadeOut(tween(90)) },
                 label = "settings pane",
                 modifier = Modifier.fillMaxSize(),
             ) { active ->
@@ -277,7 +275,7 @@ internal fun TvMineScreen(
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 18.dp),
                 ) {
                     when (active) {
                         SettingItem.Server -> ServerPane(link, both, short, rightTarget, settings)
@@ -333,118 +331,74 @@ private fun SettingNavRow(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val style = when {
-        focused -> GlassStyle.Bright
-        selected -> GlassStyle.Selected
-        else -> null
-    }
-    val titleColor = when {
-        focused -> GlassDarkInk
-        selected -> Ink
-        else -> Ink.copy(alpha = .88f)
-    }
-    val valueColor = when {
-        focused -> GlassDarkInk.copy(alpha = .72f)
-        alertDot -> FocusAmber
-        selected -> Accent
-        else -> Muted
-    }
-    val itemShape = RoundedCornerShape(10.dp)
+    val ink = if (focused || selected) Ink else Ink.copy(alpha = .66f)
     Surface(
         onClick = onClick,
         modifier = modifier
             .tapToClick(onClick = onClick)
             .fillMaxWidth()
-            .height(if (short) 42.dp else 48.dp)
+            .height(if (short) 40.dp else 46.dp)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .then(
-                when {
-                    focused -> Modifier.glass(itemShape, GlassStyle.Bright)
-                    selected -> Modifier.listRowFocus(true, itemShape, showDivider = false)
-                    else -> Modifier
-                },
-            ),
-        shape = ClickableSurfaceDefaults.shape(itemShape),
-        colors = clearSurfaceColors(content = titleColor, focusedContent = GlassDarkInk),
+            .lightMark(focused, selected, LightAxis.Beside),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        colors = clearSurfaceColors(content = ink, focusedContent = ink),
         border = clearSurfaceBorder(),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            Modifier.fillMaxSize().padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            StageIcon(glyph, Modifier.size(16.dp), titleColor)
+            StageIcon(glyph, Modifier.size(17.dp), ink)
             Text(
                 title,
                 Modifier.weight(1f),
-                color = titleColor,
-                fontSize = if (short) 15.sp else 16.sp,
-                fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = ink,
+                fontSize = if (short) 15.sp else 17.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (alertDot) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) GlassDarkInk else FocusAmber))
-            }
-            Text(
-                value,
-                color = valueColor,
-                fontSize = if (short) 13.sp else 14.sp,
-                fontWeight = if (alertDot || focused) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-            )
+            if (alertDot) Box(Modifier.size(6.dp).clip(CircleShape).background(FocusAmber))
+            if (value.isNotEmpty()) Text(value, color = if (alertDot) FocusAmber else Muted.copy(alpha = .82f), fontSize = if (short) 12.sp else 13.sp, maxLines = 1)
         }
     }
 }
 
+/** 右边每一页的开头：大标题，下面一句现在的状态。 */
 @Composable
-private fun PaneTitle(title: String, note: String) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        if (note.isNotBlank()) {
-            Text(
-                note,
-                color = Muted,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
-            )
+private fun PaneTitle(title: String, short: Boolean, note: String, dot: Color? = null) {
+    Column(Modifier.fillMaxWidth().padding(bottom = if (short) 0.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 6.dp)) {
+        FitText(title, color = Ink, fontSize = if (short) 24.sp else 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
+        if (note.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (dot != null) Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+            FitText(note, color = Ink.copy(alpha = .72f), fontSize = if (short) 13.sp else 15.sp)
         }
     }
 }
 
+/** 一行信息：名字小而淡，内容大而亮，左对齐排在同一条竖线上，不用在整行两头来回找。 */
 @Composable
-private fun InfoRow(label: String, value: String, valueColor: Color = Ink, mono: Boolean = false, divider: Boolean = true) {
+private fun InfoRow(label: String, value: String, short: Boolean, valueColor: Color = Ink, divider: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            Modifier.fillMaxWidth().padding(vertical = if (short) 9.dp else 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, color = Muted, fontSize = 15.sp, maxLines = 1)
-            Spacer(Modifier.width(16.dp))
-            Text(
-                value,
-                color = valueColor,
-                fontSize = 15.sp,
-                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(label, Modifier.width(if (short) 104.dp else 132.dp), color = Muted.copy(alpha = .86f), fontSize = if (short) 13.sp else 15.sp, maxLines = 1)
+            FitText(value, Modifier.weight(1f), color = valueColor, fontSize = if (short) 16.sp else 20.sp, fontWeight = FontWeight.Medium)
         }
-        if (divider) Box(Modifier.fillMaxWidth().height(1.dp).background(RowDivider))
+        if (divider) Hairline()
     }
 }
+
+@Composable
+private fun Hairline() = Box(Modifier.fillMaxWidth().height(1.dp)
+    .background(Brush.horizontalGradient(0f to Color.White.copy(alpha = .13f), .6f to Color.White.copy(alpha = .08f), 1f to Color.Transparent)))
 
 @Composable
 private fun OptionRow(
@@ -455,60 +409,18 @@ private fun OptionRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .tapToClick(onClick = onClick)
-            .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .then(
-                when {
-                    focused -> Modifier.listRowFocus(true, shape, showDivider = false)
-                    chosen -> Modifier.glass(shape, GlassStyle.Selected)
-                    else -> Modifier.listRowFocus(false, shape, showDivider = true)
-                },
-            ),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f),
-    ) {
+    FerryTile(modifier.fillMaxWidth(), onClick = onClick, selected = chosen) {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = if (short) 9.dp else 11.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (short) 8.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    label,
-                    color = if (chosen || focused) Ink else Ink.copy(alpha = .90f),
-                    fontSize = 16.sp,
-                    fontWeight = if (chosen || focused) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                )
-                if (desc.isNotBlank()) {
-                    Text(
-                        desc,
-                        color = if (focused) Ink.copy(alpha = .78f) else Muted,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(label, color = if (chosen || LocalTileLit.current) Ink else Ink.copy(alpha = .8f), fontSize = if (short) 16.sp else 19.sp,
+                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                FitText(desc, color = Muted, fontSize = if (short) 12.sp else 14.sp)
             }
-            if (chosen) {
-                Text(
-                    "正在使用 ✓",
-                    color = if (focused) Ink else Accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-            }
+            if (chosen) Text("正在使用", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
@@ -527,34 +439,14 @@ private fun ServerPane(link: TvLink, both: Boolean, short: Boolean, focus: Focus
         link.alternate != null && link.alternate.web -> link.alternate
         else -> null
     }
-    PaneTitle(link.server.name, if (both) "双线路已就绪" else "已保存一条线路")
+    val away = link.server.web
+    PaneTitle(link.server.name, short, (if (away) "在外连接" else "在家直连") + if (both) "，双线路已就绪" else "，已保存一条线路", dot = if (away) Accent else OnlineGreen)
     Column(Modifier.fillMaxWidth()) {
-        InfoRow(
-            label = "当前线路",
-            value = if (link.server.web) "在外连接" else "在家直连",
-            valueColor = if (link.server.web) Accent else OnlineGreen,
-        )
-        InfoRow(
-            label = "在家地址",
-            value = homeServer?.address?.host ?: "未配置",
-            mono = homeServer != null,
-        )
-        InfoRow(
-            label = "在外地址",
-            value = awayServer?.address?.host ?: "尚未添加",
-            valueColor = if (awayServer != null) Ink else Muted,
-            mono = awayServer != null,
-        )
-        InfoRow(
-            label = "本线路音质",
-            value = qualityName(link.activeKbps),
-            divider = false,
-        )
+        InfoRow("在家地址", homeServer?.address?.host ?: "未配置", short, valueColor = if (homeServer != null) Ink else Muted)
+        InfoRow("在外地址", awayServer?.address?.host ?: "尚未添加", short, valueColor = if (awayServer != null) Ink else Muted)
+        InfoRow("本线路音质", qualityName(link.activeKbps), short, divider = false)
     }
-    Spacer(Modifier.height(if (short) 2.dp else 6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        TvButton("打开连接设置", Modifier.focusRequester(focus), primary = true, onClick = openConnection)
-    }
+    TvButton("打开连接设置", Modifier.hang().focusRequester(focus), primary = true, onClick = openConnection)
 }
 
 /* ==================== 2. 音效 ==================== */
@@ -571,7 +463,7 @@ private fun SoundPane(sound: String, short: Boolean, focus: FocusRequester, onCh
         if (activePreset.width > 1f) append(" · 宽声场 ×${activePreset.width}")
         if (preamp != 0f) append(" · ${"%.1f".format(preamp)} dB")
     }
-    PaneTitle("音效", note)
+    PaneTitle("音效", short, note)
 
     // 无框单线 EQ 曲线，移动焦点即时预览
     val animated = List(5) { idx ->
@@ -582,7 +474,7 @@ private fun SoundPane(sound: String, short: Boolean, focus: FocusRequester, onCh
         ).value
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Canvas(Modifier.fillMaxWidth().height(if (short) 88.dp else 108.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(if (short) 88.dp else 136.dp)) {
             val w = size.width
             val h = size.height
             val padX = 14.dp.toPx()
@@ -638,35 +530,15 @@ private fun SoundPane(sound: String, short: Boolean, focus: FocusRequester, onCh
         }
     }
 
-    // 4 列 × 2 行紧凑胶囊
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        EQ_PRESETS.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { preset ->
-                    val chosen = preset.name == sound
-                    EqPresetCapsule(
-                        label = preset.label,
-                        chosen = chosen,
-                        height = if (short) 40.dp else 44.dp,
-                        modifier = (if (chosen) Modifier.focusRequester(focus) else Modifier).weight(1f),
-                        onFocused = { isFocused ->
-                            if (isFocused) previewName = preset.name
-                            else if (previewName == preset.name) previewName = null
-                        },
-                        onClick = { onChoose(preset.name) },
-                    )
-                }
-            }
-        }
-    }
+    EqPresets(sound, focus = focus, onLook = { previewName = it }, onChoose = onChoose)
 }
 
 /* ==================== 3. 在家 / 在外音质 ==================== */
 
 @Composable
 private fun QualityPane(title: String, away: Boolean, chosen: Int, short: Boolean, focus: FocusRequester, onChoose: (Int) -> Unit) {
-    PaneTitle(title, if (away) "在外网络 · 下一首生效" else "局域网 · 下一首生效")
-    Column(verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 6.dp)) {
+    PaneTitle(title, short, if (away) "在外网络 · 下一首生效" else "局域网 · 下一首生效")
+    Column {
         QUALITIES.forEach { (kbps, name) ->
             val isChosen = kbps == chosen
             OptionRow(
@@ -685,8 +557,8 @@ private fun QualityPane(title: String, away: Boolean, chosen: Int, short: Boolea
 
 @Composable
 private fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, onChoose: (Boolean) -> Unit) {
-    PaneTitle("屏保", "暂停后始终按系统时间进入屏保")
-    Column(verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 8.dp)) {
+    PaneTitle("屏保", short, "暂停后始终按系统时间进入屏保")
+    Column {
         OptionRow(
             label = "播放时不进屏保",
             desc = "听歌期间保持封面、光影与歌词常亮展示",
@@ -746,9 +618,9 @@ private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focu
         else -> false
     }
 
-    PaneTitle("应用更新", "Ed25519 签名校验 · ${TvUpdate.abi}")
+    PaneTitle("应用更新", short, statusLine)
     Column(Modifier.fillMaxWidth()) {
-        InfoRow("当前版本", "v$version", mono = true)
+        InfoRow("当前版本", "v$version", short)
         InfoRow(
             "最新版本",
             when {
@@ -757,23 +629,14 @@ private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focu
                 step is TvUpdate.Step.Failed -> "未查到"
                 else -> "检查中"
             },
+            short,
             valueColor = if (targetVersion.isNotBlank() && targetVersion != version) Accent else Ink,
-            mono = targetVersion.isNotBlank() || step is TvUpdate.Step.Current,
-            divider = false,
         )
+        InfoRow("安装包", "Ed25519 签名校验 · ${TvUpdate.abi}", short, divider = false)
     }
 
-    Text(
-        statusLine,
-        color = if (step is TvUpdate.Step.Failed) Accent else Ink.copy(alpha = .88f),
-        fontSize = 14.5.sp,
-        lineHeight = 21.sp,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-    )
-
-    // 单根细进度线
-    ThinProgressLine(fraction = fraction, pulsing = pulsing)
+    // 有进度才画线，平时不留一根空线
+    if (fraction != null || pulsing) ThinProgressLine(fraction = fraction, pulsing = pulsing)
 
     val actionLabel = when (val s = step) {
         is TvUpdate.Step.Available -> "立即更新到 ${s.version}"
@@ -787,8 +650,7 @@ private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focu
     }
     val isPrimary = step is TvUpdate.Step.Available || step is TvUpdate.Step.Permission || step is TvUpdate.Step.Failed
 
-    Spacer(Modifier.height(if (short) 2.dp else 4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         // 常驻焦点锚点，更新进行中也不销毁或置灰，防止焦点弹回顶部
         TvButton(
             label = actionLabel,
@@ -860,23 +722,13 @@ private fun ThinProgressLine(fraction: Float?, pulsing: Boolean) {
 
 @Composable
 private fun AboutPane(serverName: String, version: String, short: Boolean) {
-    PaneTitle("关于", "TrackFerry TV")
-    // 关于页没有可聚焦控件，短屏上必须在首屏内完整显示信息。
-    if (!short) Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Image(rememberTvBrandPainter(), contentDescription = null, modifier = Modifier.size(52.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("TrackFerry", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("把家里的音乐，送到每一处", color = Muted, fontSize = 13.5.sp)
-        }
+    Row(horizontalArrangement = Arrangement.spacedBy(if (short) 12.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Image(rememberTvBrandPainter(), contentDescription = null, modifier = Modifier.size(if (short) 44.dp else 76.dp))
+        PaneTitle("TrackFerry TV", short, "把家里的音乐，送到每一处")
     }
     Column(Modifier.fillMaxWidth()) {
-        InfoRow("应用版本", "v$version (${TvUpdate.abi})", mono = true)
-        InfoRow("已连服务器", serverName)
-        if (short) Text("github.com/madrays/trackferry", color = Teal, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        else InfoRow("项目地址", "github.com/madrays/trackferry", valueColor = Teal, mono = true, divider = false)
+        InfoRow("应用版本", "v$version (${TvUpdate.abi})", short)
+        InfoRow("已连服务器", serverName, short)
+        InfoRow("项目地址", "github.com/madrays/trackferry", short, valueColor = Teal, divider = false)
     }
 }

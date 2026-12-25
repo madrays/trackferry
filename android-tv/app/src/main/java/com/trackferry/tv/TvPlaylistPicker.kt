@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -97,7 +98,7 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("加入歌单", color = Ink, fontSize = 32.sp)
+        Text("加入歌单", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         FitText(song.title, color = Muted, fontSize = 16.sp)
         if (song.ref.online && lists != null && !remoteOK) Text("在线歌只能加进本地歌单", color = Muted, fontSize = 13.sp)
         if (saving) Text("正在写入歌单…", color = Teal, fontSize = 15.sp)
@@ -195,7 +196,7 @@ internal fun TvBatchAction(nas: NasConnection, tracks: List<NasTrack>, folder: T
                         LazyColumn(Modifier.weight(1f)) {
                             keyedItems(rows, key = { it.id }) { track ->
                                 val checked = track.id in selected
-                                FerryTile(Modifier.fillMaxWidth(), onClick = {
+                                FerryTile(Modifier.fillMaxWidth(), selected = checked, onClick = {
                                     note = ""
                                     if (checked) selected = selected - track.id
                                     else if (selected.size < 2000) selected = selected + track.id

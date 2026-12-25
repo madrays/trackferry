@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -45,8 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +54,6 @@ internal val Muted = Color(0xFFB7BFBE)
 internal val Accent = Color(0xFFFFC4A1)
 internal val Teal = Color(0xFF9DD5D6)
 internal val Backdrop = Color(0xFF10181D)
-internal val Glass = Color.White.copy(alpha = .09f)
 
 internal val CurrentTrackInk = Color(0xFFF4C95D)
 
@@ -260,24 +256,4 @@ internal fun FerryCover(seed: String, bitmap: Bitmap?, modifier: Modifier = Modi
             }
         }
     }
-}
-
-@Composable
-internal fun FerryTile(modifier: Modifier = Modifier, onClick: () -> Unit, enabled: Boolean = true, onLongClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    var focus by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        onLongClick = onLongClick,
-        enabled = enabled,
-        modifier = modifier
-            .tapToClick(enabled = enabled, onLongClick = onLongClick, onClick = onClick)
-            .onMenuKey(onLongClick)
-            .onFocusChanged { focus = it.isFocused }
-            .listRowFocus(focus, shape, showDivider = true),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-    ) { content() }
 }

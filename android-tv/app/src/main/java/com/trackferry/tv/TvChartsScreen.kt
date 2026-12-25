@@ -1,16 +1,13 @@
 package com.trackferry.tv
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,7 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -42,8 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import androidx.media3.common.Player
 import kotlinx.coroutines.CancellationException
@@ -236,12 +230,13 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
         if (platforms != null) {
             Row(Modifier.fillMaxWidth().onFocusChanged { if (it.hasFocus) state.focused = -1 }, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 TvAnchorScrolling(anchorOffsetPx = with(LocalDensity.current) { FocusBleed.toPx() }) {
-                    LazyRow(Modifier.weight(1f).focusBleed(), contentPadding = PaddingValues(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(Modifier.weight(1f).hang().focusBleed(), contentPadding = PaddingValues(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         keyedItems(platforms, key = { it.key }) { x ->
-                            ChartPlatformTab(
-                                platform = x,
+                            TvButton(
+                                x.name,
+                                if (x.key == p?.key) Modifier.focusRequester(tabFocus) else Modifier,
                                 selected = x.key == p?.key,
-                                modifier = if (x.key == p?.key) Modifier.focusRequester(tabFocus) else Modifier,
+                                icon = { SourceIcon(x.key, "", size = 18.dp) },
                             ) {
                                 if (state.platform != x.key) { state.platform = x.key; state.chart = "" }
                             }
@@ -276,21 +271,15 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
             }
         }
 
-        // 第 2 行：带极淡底轨的极简文字底线子榜 Tab 条
+        // 第 2 行：这个平台的几张榜
         if (charts.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().onFocusChanged { if (it.hasFocus) state.focused = -1 }) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.08f)),
-                )
                 TvAnchorScrolling(anchorOffsetPx = with(LocalDensity.current) { FocusBleed.toPx() }) {
-                    LazyRow(Modifier.fillMaxWidth().focusBleed(), contentPadding = PaddingValues(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(Modifier.fillMaxWidth().hang(ButtonLook.Nav).focusBleed(), contentPadding = PaddingValues(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         keyedItems(charts, key = { it.key }) { c ->
                             val mine = state.counts[p?.key]?.get(c.key) ?: 0
-                            ChartTabChip(title = c.title, mine = mine, selected = c.key == key) { state.chart = c.key }
+                            TvButton(c.title, selected = c.key == key, look = ButtonLook.Nav,
+                                trailing = if (mine > 0) "$mine" else "", trailingTone = Gold) { state.chart = c.key }
                         }
                     }
                 }
@@ -300,7 +289,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
         when {
             error.isNotEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(error, color = Accent, fontSize = 16.sp)
-                TvButton("再试一次", Modifier.focusRequester(retryFocus), primary = true) { tabFocus.take(); error = ""; state.loaded = null; retry++ }
+                TvButton("再试一次", Modifier.hang().focusRequester(retryFocus), primary = true) { tabFocus.take(); error = ""; state.loaded = null; retry++ }
             }
             page == null -> Text(if (platforms == null) "正在读榜单…" else "正在读${p?.name.orEmpty()}$title…", color = Muted, fontSize = 16.sp)
             else -> {
@@ -370,107 +359,6 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
     }
 }
 
-@Composable
-private fun ChartPlatformTab(platform: ChartPlatform, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.03f)
-    val style = when {
-        focused -> GlassStyle.Bright
-        selected -> GlassStyle.Selected
-        else -> null
-    }
-    val tint = when {
-        focused -> GlassDarkInk
-        selected -> Ink
-        else -> Ink.copy(alpha = 0.72f)
-    }
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .tapToClick(onClick = onClick)
-            .scaleBy(scale)
-            .height(36.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (style != null) Modifier.glass(shape, style) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Row(
-            Modifier.fillMaxHeight().padding(start = 10.dp, end = 13.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SourceIcon(platform.key, "", size = 18.dp)
-            Text(
-                platform.name,
-                color = tint,
-                fontSize = 14.sp,
-                fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ChartTabChip(title: String, mine: Int, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val tint = when {
-        focused -> GlassDarkInk
-        selected -> Ink
-        else -> Muted
-    }
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .tapToClick(onClick = onClick)
-            .height(34.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.glass(shape, GlassStyle.Bright) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    title,
-                    color = tint,
-                    fontSize = 13.5.sp,
-                    fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                )
-                if (mine > 0) {
-                    Text(
-                        mine.toString(),
-                        color = if (focused) GlassDarkInk.copy(alpha = 0.72f) else Gold,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-            }
-            if (selected && !focused) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .width(22.dp)
-                        .height(2.dp)
-                        .background(FocusRing, RoundedCornerShape(1.dp)),
-                )
-            }
-        }
-    }
-}
-
 private fun ago(ms: Long): String {
     if (ms <= 0) return "每半小时同步"
     val m = ((System.currentTimeMillis() - ms) / 60_000).toInt()
@@ -483,7 +371,7 @@ private fun ChartRow(nas: NasConnection, e: ChartEntry, short: Boolean, current:
     val bitmap = rememberSongArt(nas, e.track?.cover?.ifBlank { null } ?: e.cover, e.title, e.artist, e.album)
     val top = e.rank <= 3
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        StageTile(modifier.weight(1f), onLongClick = onMore, onClick = open) {
+        FerryTile(modifier.weight(1f), onLongClick = onMore, selected = current, onClick = open) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (short) 5.dp else 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

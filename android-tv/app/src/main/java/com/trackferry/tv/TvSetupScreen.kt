@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.tv.material3.Text
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -217,10 +219,10 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
         }
         val current = attempt
         when {
-            current != null -> StagePanel(Modifier.fillMaxWidth()) { PairCode(current, error, Modifier.focusRequester(first), ::cancelAttempt) }
+            current != null -> PairCode(current, error, Modifier.focusRequester(first), ::cancelAttempt)
             confirmForget && saved != null -> {
                 Heading("换一台服务器？", "这台电视会忘掉「${saved.server.name}」，之后要重新配对。")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvButton("忘掉它，重新找", Modifier.focusRequester(first), onClick = onForget)
                     TvButton("取消") { confirmForget = false }
                 }
@@ -235,7 +237,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                     Example("在外", "网页在外用的 https 网址，比如 https://music.example.com")
                 }
                 if (error.isNotBlank()) Text(error, color = Accent, fontSize = 17.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvButton(if (busy) "正在连接…" else "连接", Modifier.focusRequester(connect), enabled = !busy && entered.isNotBlank(), primary = true, onClick = ::submit)
                     TvButton("返回", enabled = !busy) { step = Step.Pick; error = "" }
                 }
@@ -253,7 +255,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                     if (routes.none { it.web }) Text("还没存在外地址。出门也想听，连上以后在「设置 › 连接」里加。", color = Muted, fontSize = 15.sp)
                 }
                 if (error.isNotBlank()) Text(error, color = Accent, fontSize = 17.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvButton("再试一次", Modifier.focusRequester(first), enabled = !asking) { error = ""; sweep++ }
                     TvButton("输入新地址", enabled = !busy) { entered = ""; error = ""; step = Step.Address }
                     TvButton("换一台服务器", enabled = !busy) { confirmForget = true }
@@ -270,14 +272,14 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                     settled -> "这个网络里没找到。电视和 NAS 不在同一个网络，或者要从外面连，就输入地址。"
                     else -> "正在这个网络里找 TrackFerry…"
                 })
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     servers.take(4).forEachIndexed { i, target ->
                         ServerCard(target, !busy, if (i == 0) Modifier.focusRequester(first) else Modifier) { choose(target.address, target.pin, false) }
                     }
                     AddressCard(!busy, if (servers.isEmpty()) Modifier.focusRequester(first) else Modifier) { entered = ""; error = ""; step = Step.Address }
                 }
                 if (error.isNotBlank()) Text(error, color = Accent, fontSize = 17.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvButton("再找一次", enabled = !busy) { error = ""; sweep++ }
                     if (onBack == null) TvButton("先听听试音曲", onClick = demo)
                 }
@@ -306,7 +308,7 @@ private fun Example(label: String, text: String) {
 @Composable
 private fun AddressCard(enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    StageTile(modifier.fillMaxWidth().height(70.dp).onFocusChanged { focused = it.isFocused }, enabled = enabled, quiet = true, onClick = onClick) {
+    FerryTile(modifier.fillMaxWidth().height(70.dp).onFocusChanged { focused = it.isFocused }, enabled = enabled, quiet = true, onClick = onClick) {
         Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) { StageIcon(TvGlyph.Add, Modifier.size(22.dp), if (focused) Ink else Muted) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -321,7 +323,7 @@ private fun AddressCard(enabled: Boolean, modifier: Modifier, onClick: () -> Uni
 @Composable
 private fun ServerCard(target: Discovered, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    StageTile(modifier.fillMaxWidth().height(86.dp).onFocusChanged { focused = it.isFocused }, enabled = enabled, onClick = onClick) {
+    FerryTile(modifier.fillMaxWidth().height(86.dp).onFocusChanged { focused = it.isFocused }, enabled = enabled, onClick = onClick) {
         Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(54.dp).clip(CircleShape)
                 .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(FishLow.copy(alpha = .30f), FishHigh.copy(alpha = .26f)))),
@@ -341,7 +343,7 @@ private fun ServerCard(target: Discovered, enabled: Boolean, modifier: Modifier,
     }
 }
 
-/** The code to type on the phone, one key cap per digit, and how long it still holds. */
+/** The code to type on the phone, and how long it still holds. */
 @Composable
 private fun PairCode(attempt: PairAttempt, trouble: String, focus: Modifier, cancel: () -> Unit) {
     val started = remember(attempt) { android.os.SystemClock.elapsedRealtime() }
@@ -355,10 +357,10 @@ private fun PairCode(attempt: PairAttempt, trouble: String, focus: Modifier, can
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(if (attempt.server.web) "在网页上确认配对" else "在网页上输入配对码", color = Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 attempt.code.forEachIndexed { i, digit ->
                     if (i == 3) Box(Modifier.width(14.dp))
-                    KeyCap(digit)
+                    Text(digit.toString(), Modifier.width(46.dp), color = Ink, fontSize = 60.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             Text(if (attempt.server.web) "打开 TrackFerry 网页的「电视」页，输入这 6 位数字，再输入管理密码批准。" else "打开 TrackFerry 网页的「电视」页，输入这 6 位数字并批准。", color = Muted, fontSize = 16.sp)
@@ -366,19 +368,9 @@ private fun PairCode(attempt: PairAttempt, trouble: String, focus: Modifier, can
                 Text(attempt.server.name, color = Teal, fontSize = 15.sp)
                 Text(if (trouble.isNotBlank()) trouble else "等待批准…", color = if (trouble.isNotBlank()) Accent else Muted, fontSize = 14.sp)
             }
-            TvButton("取消配对", focus, onClick = cancel)
+            TvButton("取消配对", focus.hang(), onClick = cancel)
         }
         Countdown(left, 300)
-    }
-}
-
-@Composable
-private fun KeyCap(digit: Char) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-    Box(Modifier.size(width = 62.dp, height = 78.dp)
-        .glass(shape, GlassStyle.Panel)
-        .padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
-        Text(digit.toString(), color = Ink, fontSize = 42.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -409,7 +401,7 @@ private fun Countdown(left: Int, total: Int) {
  */
 @Composable
 internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, modifier: Modifier = Modifier, glyph: TvGlyph? = null,
-                     inset: Boolean = true, editFirst: Boolean = false, ime: ImeAction = ImeAction.Done,
+                     editFirst: Boolean = false, ime: ImeAction = ImeAction.Done,
                      onFocusChange: (Boolean) -> Unit = {}, submit: () -> Unit) {
     var focus by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -419,7 +411,6 @@ internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, mod
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val shape = RoundedCornerShape(12.dp)
     fun edit() {
         // 接着原来的内容改，光标放在末尾
         draft = TextFieldValue(value, TextRange(value.length))
@@ -450,12 +441,6 @@ internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, mod
         }
     }
     BackHandler(editing) { rest() }
-    // inset = false 时外层已经自带统一玻璃容器（例如搜索栏），内部不再叠画第二层玻璃框。
-    val surface = when {
-        !inset -> Modifier
-        focus -> Modifier.glass(shape, GlassStyle.Lit)
-        else -> Modifier.glass(shape, GlassStyle.Inset)
-    }
     val textStyle = TextStyle(color = Ink, fontSize = 20.sp)
     Row(
         modifier.fillMaxWidth().focusRequester(box)
@@ -481,8 +466,8 @@ internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, mod
                 true
             }
             .clickable(remember { MutableInteractionSource() }, indication = null) { if (!editing) edit() }
-            .then(surface)
-            .padding(horizontal = 12.dp, vertical = if (inset) 12.dp else 8.dp).semantics { contentDescription = hint },
+            .inputLine(focus)
+            .padding(horizontal = 4.dp, vertical = 9.dp).semantics { contentDescription = hint },
         horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         glyph?.let { StageIcon(it, Modifier.size(18.dp), if (focus) Accent else Muted) }
@@ -499,6 +484,12 @@ internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, mod
         if (focus && !editing) Text(if (value.isEmpty()) "按确认输入" else "按确认修改", color = Muted, fontSize = 13.sp, maxLines = 1)
     }
 }
+
+/** 输入框没有框，只有一条底线；停上焦点就是同一道光条，铺满整行。 */
+@Composable
+private fun Modifier.inputLine(focused: Boolean): Modifier = drawBehind {
+    drawRect(Color.White.copy(alpha = .22f), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
+}.lightMark(focused, inset = 0.dp)
 
 internal fun Throwable.tvMessage(fallback: String): String = when (this) {
     is TvHttpError -> message ?: fallback

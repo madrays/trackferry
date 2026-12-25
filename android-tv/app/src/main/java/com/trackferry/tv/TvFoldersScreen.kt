@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,7 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -237,13 +234,9 @@ private fun TvFolderSleeve(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .size(width)
+                .coverFocus(focused, pocketShape)
                 .clip(pocketShape)
-                .background(Color(0xFF14181E))
-                .border(
-                    width = if (focused) 2.2.dp else 0.75.dp,
-                    color = if (focused) FocusRing else Color.White.copy(alpha = 0.16f),
-                    shape = pocketShape,
-                ),
+                .background(Color(0xFF1A2027)),
             contentAlignment = Alignment.Center,
         ) {
             if (showCollage) {
@@ -468,7 +461,7 @@ internal fun TvFoldersScreen(
             ) {
                 LazyRow(
                     state = crumbListState,
-                    modifier = Modifier.weight(1f).focusBleed(),
+                    modifier = Modifier.weight(1f).hang(ButtonLook.Quiet).focusBleed(),
                     contentPadding = PaddingValues(horizontal = FocusBleed),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -480,30 +473,9 @@ internal fun TvFoldersScreen(
                         ) {
                             if (idx > 0) Text("›", color = Muted, fontSize = 14.sp)
                             val isLast = idx == crumbs.lastIndex
-                            var focused by remember { mutableStateOf(false) }
-                            val shape = RoundedCornerShape(14.dp)
-                            Surface(
-                                onClick = { if (!isLast) state.activeId = crumb.id },
-                                enabled = !isLast,
-                                modifier = Modifier.onFocusChanged { focused = it.isFocused },
-                                shape = ClickableSurfaceDefaults.shape(shape),
-                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f, pressedScale = 0.98f),
-                                border = ClickableSurfaceDefaults.border(
-                                    focusedBorder = Border(BorderStroke(1.5.dp, FocusRing), shape = shape),
-                                ),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = if (isLast) Color.White.copy(alpha = 0.10f) else Color.Transparent,
-                                    focusedContainerColor = Color.White.copy(alpha = 0.18f),
-                                ),
-                            ) {
-                                Text(
-                                    text = crumb.name,
-                                    color = if (isLast || focused) Ink else Muted,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
+                            // 当前这一层只是说明在哪，不能停焦点
+                            if (isLast) Text(crumb.name, Modifier.padding(horizontal = 10.dp), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            else TvButton(crumb.name, look = ButtonLook.Quiet) { state.activeId = crumb.id }
                         }
                     }
                 }
@@ -568,13 +540,11 @@ internal fun TvFoldersScreen(
             ) {
                 // Hero 纳入 LazyColumn 随内容向上滚出，首屏就能完整看到一整行子文件夹，不再被底部裁切。
                 item(key = "tv_folder_hero", contentType = "hero") {
-                    val heroShape = RoundedCornerShape(16.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = if (short) 10.dp else 12.dp)
-                            .glass(heroShape, GlassStyle.Panel)
-                            .padding(horizontal = 18.dp, vertical = if (short) 10.dp else 12.dp),
+                            .padding(start = rowHPad, top = if (short) 4.dp else 8.dp, bottom = if (short) 4.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
@@ -622,7 +592,7 @@ internal fun TvFoldersScreen(
                                 if (claimed) base else base.focusRequester(heroFocus).also { claimed = true }
                             }
                             // 全部改为干净无底 SVG + 文字；「含子目录」用层叠目录图标 + 竖分隔线 + 青色调数字明确区分范围
-                            Row(Modifier.focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.hang().focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (d.remember && d.resumeIndex >= 0 && folder.totalTracks > 0) {
                                     TvButton("继续第 ${d.resumeIndex + 1} 首", heroBtnModifier(), glyph = TvGlyph.Play) {
                                         launchFolderPlayback(
@@ -653,10 +623,7 @@ internal fun TvFoldersScreen(
                                     }
                                     if (isMixed) {
                                         Box(Modifier.width(1.dp).height(16.dp).background(Color.White.copy(alpha = 0.16f)))
-                                        FolderRecursiveAction(
-                                            total = folder.totalTracks,
-                                            modifier = heroBtnModifier(),
-                                        ) {
+                                        TvButton("含子目录", heroBtnModifier(), glyph = TvGlyph.FolderTree, trailing = "共 ${folder.totalTracks} 首", trailingTone = Teal) {
                                             launchFolderPlayback(folder.id, folder.name, "recursive")
                                         }
                                     }
@@ -823,54 +790,6 @@ internal fun TvFoldersScreen(
     }
 }
 
-/** 文件夹页「含子目录播放」专用无底操作：层叠目录图标 + 青色高亮总数，和「仅播本层」一眼区分范围。 */
-@Composable
-private fun FolderRecursiveAction(
-    total: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.03f)
-    val tint = if (focused) GlassDarkInk else Teal
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .tapToClick(onClick = onClick)
-            .scaleBy(scale)
-            .height(36.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.glass(shape, GlassStyle.Bright) else Modifier),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = clearSurfaceColors(content = tint, focusedContent = tint),
-        border = clearSurfaceBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .97f),
-    ) {
-        Row(
-            Modifier.fillMaxHeight().padding(horizontal = 11.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StageIcon(TvGlyph.FolderTree, Modifier.size(15.dp), tint)
-            Text(
-                "含子目录",
-                color = if (focused) GlassDarkInk else Ink.copy(alpha = 0.88f),
-                fontSize = 14.sp,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-            Text(
-                "共 $total 首",
-                color = if (focused) GlassDarkInk.copy(alpha = 0.72f) else Teal,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
 @Composable
 private fun TvFolderCard(
     nas: NasConnection,
@@ -880,7 +799,6 @@ private fun TvFolderCard(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale = rememberFocusScale(focused, 1.04f)
     val shape = RoundedCornerShape(14.dp)
 
     Column(
@@ -890,10 +808,9 @@ private fun TvFolderCard(
         Surface(
             onClick = onClick,
             modifier = modifier
-                .scaleBy(scale)
                 .width(side)
                 .onFocusChanged { focused = it.isFocused },
-            shape = ClickableSurfaceDefaults.shape(shape),
+            shape = ClickableSurfaceDefaults.shape(OpenShape),
             colors = clearSurfaceColors(),
             border = clearSurfaceBorder(),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 0.98f),
