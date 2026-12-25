@@ -1232,6 +1232,71 @@ const checks = {
     await video('!v.paused');
     await close();
   },
+  async 手机上电视上线的提示不挡页面() {
+    const tv = { id: 'tv1', name: '虚构客厅里名字特别特别长的大电视', paired_at: '2026-01-01T00:00:00Z', online: true, playback: { revision: 'r1', entry: '', current: { id: 0, title: '', artist: '' }, index: 0, count: 0, position_ms: 0, duration_ms: 0, phase: 'idle', seekable: false, mode: 'loop', at_ms: Date.now() } };
+    const pages = { home: '.topbar .brand', library: '.library-output', 'library/tracks': '.content h1', charts: '.board', search: '.search-top input', more: '.content h1', speakers: '.content h1', flow: '.flow-scene', account: '.content h1', tv: '.content h1', say: '.say-words', partners: '.pt' };
+    const makesRoom = ['library', 'library/tracks', 'charts', 'search', 'more'];
+    // 飞牛 App 里只是整条往下挪，每种排法看一页
+    for (const [width, height, fnos, only] of [[360, 780, false, Object.keys(pages)], [390, 844, true, ['home', 'charts', 'search', 'account']]]) for (const hash of only) {
+      const mark = pages[hash], what = `${hash}${fnos ? ' 飞牛 App' : ''}`;
+      state = fresh();
+      const { page, close } = await open(`#/${hash}`, { ...phoneOn, fnos, size: { width, height }, clock: true });
+      await page.locator(mark).first().waitFor();
+      await page.waitForTimeout(500);
+      await page.evaluate(() => { window.slid = 0; addEventListener('transitionrun', (e) => { if (['height', 'padding-top'].includes(e.propertyName) && (e.target.matches('.shell, .search-top'))) window.slid++; }); });
+      const top = () => page.locator(mark).first().evaluate((e) => Math.round(e.getBoundingClientRect().top + scrollY));
+      const was = await top(), notice = page.locator('.tv-arrival'), room = makesRoom.includes(hash);
+      state.tv = tv;
+      await page.clock.fastForward(2000); // 不等下一次查询
+      await notice.waitFor();
+      await page.waitForTimeout(500);
+      const seen = await page.evaluate(() => {
+        const n = document.querySelector('.tv-arrival').getBoundingClientRect(), hit = [], shown = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest('.tv-arrival');
+        const cross = (q) => q.width > 1 && q.height > 1 && q.left < n.right && q.right > n.left && q.top < n.bottom && q.bottom > n.top;
+        const text = document.createTreeWalker(document.querySelector('.shell'), NodeFilter.SHOW_TEXT);
+        while (text.nextNode()) {
+          const t = text.currentNode, range = document.createRange();
+          range.selectNodeContents(t);
+          if (t.data.trim() && shown(t.parentElement) && [...range.getClientRects()].some(cross)) hit.push(t.data);
+        }
+        for (const e of document.querySelectorAll('.shell :is(button, a, input, img)')) if (shown(e) && cross(e.getBoundingClientRect())) hit.push(e.className || e.tagName);
+        return { hit, brand: document.querySelector('.shell .topbar .brand').checkVisibility(), top: n.top, inside: n.left >= 0 && n.right <= innerWidth, wide: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.deepEqual(seen.hit, [], `${what}：提示压住了这些`);
+      assert.equal(seen.brand, hash === 'home', `${what}：品牌只在首页`);
+      assert.ok(seen.inside && !seen.wide, `${what}：没有伸出屏幕`);
+      if (fnos) assert.ok(seen.top >= 72, `${what}：在飞牛菜单下面`);
+      assert.equal(await top() - was, room ? 40 : 0, `${what}：只有需要的页面让出一行`);
+      assert.equal(await page.evaluate(() => window.slid), room ? 1 : 0, `${what}：慢慢让开`);
+      await page.clock.fastForward(15_000);
+      await notice.waitFor({ state: 'detached' });
+      await page.waitForTimeout(500);
+      assert.equal(await top(), was, `${what}：提示走了回到原处`);
+      assert.equal(await page.evaluate(() => window.slid), room ? 2 : 0, `${what}：慢慢收回`);
+      await close();
+    }
+    // 往下翻过以后：返回按钮和居中的标题都不被压住，列表也不挪
+    state = fresh();
+    {
+      const { page, close } = await open('#/account', { ...phoneOn, size: { width: 360, height: 640 } });
+      await page.locator('.content h1').waitFor();
+      await page.evaluate(() => scrollTo(0, 200));
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.topbar-sub-title')).opacity === '1');
+      state.tv = tv;
+      await page.locator('.tv-arrival').waitFor();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.topbar-sub-title')).opacity === '0');
+      await close();
+    }
+    // 正在看 MV：播放页盖在提示上面
+    state = fresh();
+    const { page, video, close } = await open('#/library/tracks', phoneOn);
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    state.tv = tv;
+    await page.locator('.tv-arrival').waitFor({ state: 'attached' });
+    assert.ok(await page.evaluate(() => { const b = document.querySelector('.tv-arrival').getBoundingClientRect(); return !!document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2).closest('.mv-box'); }), '提示不盖在 MV 上');
+    await close();
+  },
   async 只有一个小窗按钮() {
     const { page, video, close } = await open('#/library/tracks');
     await page.evaluate(() => { HTMLVideoElement.prototype.requestPictureInPicture = async function () { window.asked = this.disablePictureInPicture; throw new Error('测试里不真开'); }; });
