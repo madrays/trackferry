@@ -244,7 +244,7 @@ private fun androidx.compose.foundation.layout.BoxScope.MvNotice(show: MvShow, f
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!blocked) TvButton("重试", Modifier.focusRequester(first), primary = true) { show.retry() }
             TvButton("回到歌曲", if (blocked) Modifier.focusRequester(first) else Modifier, primary = blocked) { show.close() }
-            if (blocked && show.items.any(show::playable)) TvButton("换一个", glyph = TvGlyph.Film, onClick = pick)
+            if (show.another) TvButton("换一个", glyph = TvGlyph.Film, onClick = pick)
         }
     }
 }

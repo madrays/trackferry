@@ -214,6 +214,7 @@ class MvTest {
         assertEquals(MvPhase.Failed, s.show.phase)
         assertTrue(s.now.released)
         assertEquals("断了不自动接歌", listOf("停"), s.deck.did)
+        assertTrue("断了也能换另一个", s.show.another)
         s.show.retry()
         assertEquals(2L to 61_000L, s.now.item.id to s.now.from)
         s.show.broke(s.now, MvFault.Gone)

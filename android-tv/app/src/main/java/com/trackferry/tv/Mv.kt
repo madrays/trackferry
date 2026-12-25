@@ -212,6 +212,8 @@ internal class MvShow(
     /** MV 已经不占声音，播放、暂停键归歌；正在挑另一个时也一样。 */
     val out get() = over || phase == MvPhase.Blocked || phase == MvPhase.Failed
     fun playable(v: MvItem) = v.id !in bad && mvVerdict(v, can).fit != MvFit.No
+    /** 眼前这个不行时，还有别的能放 */
+    val another get() = items.any { it.id != item?.id && playable(it) }
 
     fun start() = load(null, 0)
 
