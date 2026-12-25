@@ -45,8 +45,8 @@ public sealed partial class ConsoleHubPage : Page
         SpeakersStateBadge.Text = speakers.Count == 0 ? "未同步" : $"{online}/{speakers.Count} 在线";
         SpeakersAlertDot.Visibility = online == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var flows = await _services.ApiClient.GetRecentFlowsAsync();
-        if (flows.FirstOrDefault(flow => !flow.Cut) is { } latest)
+        var flows = (await _services.ApiClient.GetRecentFlowsAsync()).Items;
+        if (flows.FirstOrDefault(flow => !flow.Cut && !flow.Trial) is { } latest)
         {
             var source = latest.MatchedSource == "library" ? "曲库" : SourceNames.Of(latest.MatchedSource);
             FlowSummaryText.Text = $"上次点歌「{latest.SpokenText}」 · {source} · {latest.TotalMs} ms";

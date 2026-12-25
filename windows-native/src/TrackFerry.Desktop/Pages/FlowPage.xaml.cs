@@ -89,6 +89,7 @@ public sealed partial class FlowPage : Page
             _api.LiveConnected -= OnLiveConnected;
         }
         _life?.Cancel();
+        _life?.Dispose();
         _life = null;
         _reading.Clear();
     }
@@ -103,8 +104,11 @@ public sealed partial class FlowPage : Page
 
     private void OnThemeChanged(object? sender, ThemePreset preset) => DispatcherQueue.TryEnqueue(() =>
     {
-        _rows.Clear(); // 颜色变了，每行重画
+        if (_life is null) return;
         RenderAll();
+        // 颜色变了，画着的每行原地重画，焦点和位置不动；没画的滚到时再画
+        for (var i = 0; i < _rows.Count; i++)
+            if (HistoryList.TryGetElement(i) is RowButton button) FillRow(button, _rows[i].Row);
     });
 
     private void OnLiveFlowReceived(object? sender, CommandFlowRecord record)
@@ -148,9 +152,9 @@ public sealed partial class FlowPage : Page
     private async Task LoadHistoryAsync(ITrackFerryApiClient api, CancellationToken ct)
     {
         var load = ++_loads;
-        var records = await api.GetRecentFlowsAsync(ct);
+        var read = await api.GetRecentFlowsAsync(ct);
         if (ct.IsCancellationRequested || load != _loads) return; // 又重连过，用后读的那份
-        _flows.Reload(records);
+        _flows.Reload(read);
         if (_picked is { Progress.Open: true } && _flows.Items.All(flow => flow.Id != _picked.Id)) Follow();
         RenderAll();
     }
@@ -246,6 +250,7 @@ public sealed partial class FlowPage : Page
         _reading.Remove(device);
         if (songs is null)
         {
+            if (!_rows.Any(slot => slot.Row.Open && slot.Row.Flow.DeviceId == device)) return; // 已经收起了，不用再说
             _services.MainWindow?.ShowToast("没读到这段连播更早的歌，收起后再点开重试", MainWindow.ToastKind.Error);
             return;
         }
@@ -591,13 +596,11 @@ public sealed partial class FlowPage : Page
         RenderAll();
         try
         {
-            var speakers = await api.GetSpeakersAsync(life.Token);
-            var devId = speakers.FirstOrDefault(s => s.InAccount)?.DeviceId ?? "";
-            var flow = await api.SimulateVoiceCommandAsync(devId, text, life.Token);
+            var flow = await api.SimulateVoiceCommandAsync("", text, life.Token); // 试一句不分音箱
             if (life.IsCancellationRequested) return;
-            var news = _flows.IsNews(flow);
-            _flows.Merge(flow);
             TryRouteInput.Text = string.Empty;
+            var news = _flows.IsNews(flow);
+            if (!_flows.MergeTry(flow, api.IsSandbox)) return; // 实时消息会送来
             if (_picked is not null && news) ShowNewer(true); // 等结果时又点开了别的
             RenderAll();
             if (_picked is null) River.Replay();

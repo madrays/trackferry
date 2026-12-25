@@ -266,12 +266,17 @@ public sealed record CommandFlowRecord(
     FlowProgress? Progress = null,
     bool Auto = false, // 音箱自己接着放的，没有人点
     string ListName = "", // 从哪个列表放的，如 歌单“夜航”
-    bool Cut = false) // 只用来断开连播，不显示
+    bool Cut = false, // 只用来断开连播，不显示
+    bool Trial = false, // 试一句，不出声
+    long AtMs = 0) // 说的是到这时为止的情况，用服务端的钟；0 是说不准，MaxValue 是不会再变
 {
     /// <summary>列表里写在来源前面的那一句，和网页一致。</summary>
     public string From => Progress is not { Pushed: true } || Auto ? DeviceName
         : ListName.Length > 0 ? $"连播{ListName} {DeviceName}" : $"推送到{DeviceName}";
 }
+
+/// <summary>读一次历史的结果。接管记录和口令分两次读，Runs、Said 是各自读到了没有。</summary>
+public sealed record FlowReading(IReadOnlyList<CommandFlowRecord> Items, bool Runs, bool Said);
 
 /// <summary>流转列表里的一行。Chain 是收起来的一段连播的名字，InChain 是展开后的每一首，More 表示这段读满了还没到开头。</summary>
 public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected = false, string Chain = "", bool Open = false, bool InChain = false, bool More = false)
@@ -385,13 +390,12 @@ public sealed class FlowHistory
     public void Interrupt() => _stale.UnionWith(_items.Where(item => item.Progress is { Open: true }).Select(item => item.Id));
 
     /// <summary>并入重新读到的历史。断线前没走完的换成历史里的结果，历史里已经找不到的去掉。</summary>
-    public void Reload(IReadOnlyList<CommandFlowRecord> records)
+    public void Reload(FlowReading read)
     {
-        foreach (var record in records) Merge(record, historical: true);
+        foreach (var record in read.Items) Merge(record, historical: true);
         // 口令和接管记录分两次读，各自读到了才能说找不到
         bool Run(CommandFlowRecord item) => item.Cut || item.Progress is { Pushed: true } || item.Id.StartsWith("live-", StringComparison.Ordinal);
-        bool runs = records.Any(Run), said = records.Any(item => !Run(item));
-        _items.RemoveAll(item => _stale.Contains(item.Id) && (Run(item) ? runs : said) && _stale.Remove(item.Id));
+        _items.RemoveAll(item => _stale.Contains(item.Id) && (Run(item) ? read.Runs : read.Said) && _stale.Remove(item.Id));
     }
 
     /// <summary>实时来的这条是不是新的一次，要不要提示“有新的”。先问再 Merge。device 是正在看的音箱，空的表示全部。</summary>
@@ -403,19 +407,49 @@ public sealed class FlowHistory
         return _items.Count == 0 || record.Timestamp > _items[0].Timestamp.AddSeconds(-30);
     }
 
+    /// <summary>本机试一句的结果。连着服务器时实时消息会送来同一条，只有沙盒或没送到才由本机记下。</summary>
+    public bool MergeTry(CommandFlowRecord flow, bool sandbox) => sandbox || Failed(flow) && !_items.Any(item => Arrived(item, flow)) ? Merge(flow) : false;
+
+    private static bool Failed(CommandFlowRecord flow) => flow.Trial && flow.MatchedSource == "error";
+
+    /// <summary>failed 这次其实送到了，只是没等到回答。</summary>
+    private static bool Arrived(CommandFlowRecord flow, CommandFlowRecord failed) =>
+        flow.Trial && !Failed(flow) && Failed(failed) && flow.SpokenText == failed.SpokenText && flow.Timestamp >= failed.Timestamp;
+
+    /// <summary>口令已经排到读取范围之外时，从它的接管记录补上结果，原话和时间不变。</summary>
+    private static CommandFlowRecord WithResult(CommandFlowRecord said, CommandFlowRecord run)
+    {
+        var ends = run.TotalMs > 0 ? (int)Math.Clamp((run.Timestamp - said.Timestamp).TotalMilliseconds + run.TotalMs, 0, int.MaxValue) : said.TotalMs;
+        var before = said.Progress ?? new FlowProgress();
+        var done = said with
+        {
+            Outcome = run.Outcome, TotalMs = ends, AtMs = run.AtMs,
+            Progress = (run.Progress ?? new FlowProgress()) with { Pushed = false, HeardMs = before.HeardMs, LookupMs = before.LookupMs, CoverUrl = run.Progress?.CoverUrl ?? before.CoverUrl },
+        };
+        return run.MatchedTitle.Length == 0 ? done : done with { MatchedSource = run.MatchedSource, MatchedTitle = run.MatchedTitle, MatchedArtist = run.MatchedArtist, MatchedOrigin = run.MatchedOrigin };
+    }
+
     public bool Merge(CommandFlowRecord record, bool historical = false)
     {
         if (record.Replaces.Length > 0) _items.RemoveAll(item => item.Id == record.Replaces);
         _stale.Remove(record.Replaces);
-        if (_stale.Remove(record.Id) && historical) _items.RemoveAll(item => item.Id == record.Id);
+        _items.RemoveAll(item => Arrived(record, item));
+        var stale = _stale.Remove(record.Id);
         var index = _items.FindIndex(item => item.Id == record.Id);
         if (index >= 0)
         {
             var previous = _items[index];
-            if (historical || (previous with { Stages = record.Stages }) == record && previous.Stages.SequenceEqual(record.Stages))
-                return false;
-            _items[index] = record;
-            return true;
+            if (record.Cut && !previous.Cut) record = WithResult(previous, record); // 同一条口令只留一条
+            var spoken = previous.Cut && !record.Cut;
+            if (!historical && !spoken)
+            {
+                _items[index] = record;
+                return (previous with { Stages = record.Stages, AtMs = record.AtMs }) != record || !previous.Stages.SequenceEqual(record.Stages);
+            }
+            // 接管成功时服务端就写了结束时间，歌还在放，所以历史说结束了也要比实时消息新才算
+            var ended = previous.Progress is { Open: true } && record.Progress is not { Open: true } && record.AtMs > previous.AtMs;
+            if (!spoken && !stale && !ended) return false;
+            _items.RemoveAt(index);
         }
         var before = _items.FindIndex(item => item.Timestamp <= record.Timestamp);
         _items.Insert(before < 0 ? _items.Count : before, record);

@@ -24,6 +24,15 @@ public sealed class FlowRiverTests
 
     private static CommandFlowRecord Heard(string id, string device, bool auto) => Flow("library") with { Id = id, DeviceId = device, Auto = auto };
 
+    private static bool Is(JsonElement flow, string name) => flow.TryGetProperty(name, out var value) && value.GetBoolean();
+
+    [Fact]
+    public void Rows_ReadTheSharedCasesByValue()
+    {
+        using var doc = JsonDocument.Parse("""{"auto":false,"cut":true}""");
+        Assert.Equal((false, true, false), (Is(doc.RootElement, "auto"), Is(doc.RootElement, "cut"), Is(doc.RootElement, "list")));
+    }
+
     [Fact]
     public void Rows_FollowTheCasesSharedWithTheWeb()
     {
@@ -33,9 +42,9 @@ public sealed class FlowRiverTests
         foreach (var one in doc.RootElement.GetProperty("cases").EnumerateArray())
         {
             List<CommandFlowRecord> Flows(string name) => one.GetProperty(name).EnumerateArray().Select(flow =>
-                Heard(flow.GetProperty("id").GetString()!, flow.GetProperty("device").GetString()!, flow.TryGetProperty("auto", out _)) with
+                Heard(flow.GetProperty("id").GetString()!, flow.GetProperty("device").GetString()!, Is(flow, "auto")) with
                 {
-                    ListName = flow.TryGetProperty("list", out var list) ? list.GetString()! : "", Cut = flow.TryGetProperty("cut", out _),
+                    ListName = flow.TryGetProperty("list", out var list) ? list.GetString()! : "", Cut = Is(flow, "cut"),
                     Timestamp = DateTimeOffset.FromUnixTimeSeconds(int.Parse(flow.GetProperty("id").GetString()![1..])),
                 }).ToList();
             var flows = Flows("flows");
@@ -84,15 +93,54 @@ public sealed class FlowRiverTests
     public void History_AfterReconnectingFillsTheGapAndFinishesWhatWasUnderWay()
     {
         var history = new FlowHistory();
-        foreach (var flow in new[] { At("run-1", "d1", 10, open: true), At("2", "d1", 20, open: true), At("live-3", "d2", 30, open: true), At("run-4", "d2", 40, open: true) }) history.Merge(flow);
+        foreach (var flow in new[] { At("run-1", "d1", 10, open: true), At("2", "d1", 20, open: true), At("live-3", "d2", 30, open: true) }) history.Merge(flow);
         history.Interrupt();
-        history.Merge(At("run-4", "d2", 40, open: true)); // 重连带来的，还在放
-        IReadOnlyList<CommandFlowRecord> read = [At("run-5", "d1", 50), At("run-4", "d2", 40), At("run-3", "d2", 30), At("run-1", "d1", 10)];
-        history.Reload(read);
-        Assert.Equal(["run-5", "run-4", "run-3", "2", "run-1"], history.Items.Select(flow => flow.Id));
-        Assert.Equal(["run-4", "2"], history.Items.Where(flow => flow.Progress!.Open).Select(flow => flow.Id)); // 口令这次没读到，先留着
-        history.Reload([.. read, At("2", "d1", 20)]);
-        Assert.Equal("run-4", Assert.Single(history.Items, flow => flow.Progress!.Open).Id);
+        IReadOnlyList<CommandFlowRecord> read = [At("run-5", "d1", 50), At("run-3", "d2", 30), At("run-1", "d1", 10)];
+        history.Reload(new(read, Runs: true, Said: false));
+        Assert.Equal(["run-5", "run-3", "2", "run-1"], history.Items.Select(flow => flow.Id));
+        Assert.Equal("2", Assert.Single(history.Items, flow => flow.Progress!.Open).Id); // 口令这次没读到，先留着
+        history.Reload(new([.. read, At("2", "d1", 20)], true, true));
+        Assert.DoesNotContain(history.Items, flow => flow.Progress!.Open);
+    }
+
+    [Theory]
+    [InlineData(45_000, 44_000, false)] // 历史后写下的结束，实时那份是之前的
+    [InlineData(45_000, 45_000, true)] // 接管成功就写结束时间，歌还在放，只有实时消息知道
+    [InlineData(45_000, 60_000, true)]
+    [InlineData(0, 44_000, true)] // 历史说不准，等实时消息
+    public void History_FinishesALiveEntryOnlyWithNewerNews(long written, long told, bool open)
+    {
+        var history = new FlowHistory();
+        history.Merge(At("run-4", "d2", 40, open: true));
+        history.Interrupt();
+        history.Merge(At("run-4", "d2", 40, open: true) with { AtMs = told }); // 重连带来的
+        history.Reload(new([At("run-4", "d2", 40) with { AtMs = written }], true, true));
+        var flow = Assert.Single(history.Items);
+        Assert.Equal((open, open ? "正在接管" : "已确认播放"), (flow.Progress!.Open, flow.Outcome));
+        history.Merge(At("run-4", "d2", 40, open: true) with { AtMs = 70_000 }); // 之后的实时消息照旧为准
+        Assert.True(Assert.Single(history.Items).Progress!.Open);
+    }
+
+    [Fact]
+    public void History_HearingTheSameThingAgainOnlyMovesItsTime()
+    {
+        var history = new FlowHistory();
+        Assert.True(history.Merge(At("run-4", "d2", 40, open: true) with { AtMs = 41_000 }));
+        Assert.False(history.Merge(At("run-4", "d2", 40, open: true) with { AtMs = 60_000 })); // 不重画
+        history.Reload(new([At("run-4", "d2", 40) with { AtMs = 45_000 }], true, true));
+        Assert.True(Assert.Single(history.Items).Progress!.Open);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)] // 接管记录没读到，不能说它没了
+    public void History_DropsAnUnfinishedPushThatLeftNoRun(bool runs, int left)
+    {
+        var history = new FlowHistory();
+        history.Merge(At("live-9", "d1", 50, open: true));
+        history.Interrupt();
+        history.Reload(new([At("10", "d1", 50)], runs, true));
+        Assert.Equal(left, history.Items.Count);
     }
 
     [Fact]
@@ -101,8 +149,62 @@ public sealed class FlowRiverTests
         var history = new FlowHistory();
         history.Merge(At("live-3", "d2", 30, open: true));
         history.Interrupt();
-        history.Reload([]);
+        history.Reload(new([], false, false));
         Assert.Single(history.Items);
+    }
+
+    private static CommandFlowRecord CutAt(string id, int seconds, int ms = 0) => At(id, "d1", seconds) with { Cut = true, SpokenText = "夜渡潮声", TotalMs = ms, AtMs = seconds * 1000 + ms, Progress = new FlowProgress(Taking: true, Landed: true, Pushed: true, TakeoverMs: 700) };
+
+    [Fact]
+    public void History_ARequestAndItsTakeoverAreOneEntry()
+    {
+        var history = new FlowHistory();
+        history.Merge(CutAt("5", 3), historical: true); // 口令那次没读到
+        Assert.True(history.Merge(At("5", "d1", 2), historical: true));
+        history.Merge(CutAt("5", 3), historical: true);
+        var flow = Assert.Single(history.Items);
+        Assert.Equal((false, 2L), (flow.Cut, flow.Timestamp.ToUnixTimeSeconds()));
+    }
+
+    [Theory]
+    [InlineData(true)] // 重连后没再听到它
+    [InlineData(false)] // 重连后又听到，但比历史旧
+    public void History_TakesTheResultWhenTheRequestItselfIsOutOfReach(bool silent)
+    {
+        var history = new FlowHistory();
+        var asked = At("5", "d1", 2, open: true) with { SpokenText = "放夜渡潮声", MatchedTitle = "", AtMs = 2100, Progress = new FlowProgress(Open: true, HeardMs: 900) };
+        history.Merge(asked);
+        history.Interrupt();
+        if (!silent) history.Merge(asked);
+        history.Reload(new([CutAt("5", 3, 500)], true, true));
+        var flow = Assert.Single(history.Items);
+        Assert.Equal((false, "放夜渡潮声", "夜渡潮声", "已确认播放", 1500, 2L), (flow.Cut, flow.SpokenText, flow.MatchedTitle, flow.Outcome, flow.TotalMs, flow.Timestamp.ToUnixTimeSeconds()));
+        Assert.Equal(new FlowProgress(Taking: true, Landed: true, HeardMs: 900, TakeoverMs: 700), flow.Progress);
+    }
+
+    [Fact]
+    public void History_TakeoversDoNotTakeUpTheRoomOfRequests()
+    {
+        var history = new FlowHistory();
+        for (var n = 1; n <= 400; n++) history.Merge(At($"{n}", "d1", n * 10));
+        for (var n = 1; n <= 400; n++) history.Merge(CutAt($"{n}", n * 10 + 1), historical: true);
+        Assert.Equal((400, 0), (history.Items.Count, history.Items.Count(flow => flow.Cut)));
+    }
+
+    [Fact]
+    public void History_AFailedTryGivesWayToTheOneThatWentThrough()
+    {
+        CommandFlowRecord Tried(string id, int seconds, string source = "library") => At(id, "", seconds) with { Trial = true, MatchedSource = source, Progress = new FlowProgress() };
+        var history = new FlowHistory();
+        history.Merge(Tried("live-1", 10));
+        Assert.True(history.MergeTry(Tried("try-err-1", 20, "error"), sandbox: false)); // 前一次成功的不算这次的
+        Assert.Equal(["try-err-1", "live-1"], history.Items.Select(flow => flow.Id));
+        history.Merge(Tried("live-2", 21)); // 其实送到了，只是没等到回答
+        Assert.Equal(["live-2", "live-1"], history.Items.Select(flow => flow.Id));
+        Assert.False(history.MergeTry(Tried("try-err-2", 20, "error"), sandbox: false));
+        Assert.False(history.MergeTry(Tried("try-3", 30), sandbox: false));
+        Assert.Equal(2, history.Items.Count);
+        Assert.True(history.MergeTry(Tried("try-3", 30), sandbox: true));
     }
 
     [Fact]

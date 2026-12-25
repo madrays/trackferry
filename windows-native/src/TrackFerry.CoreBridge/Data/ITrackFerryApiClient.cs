@@ -82,7 +82,7 @@ public interface ITrackFerryApiClient : IDisposable
         => Task.FromResult(new ApiActionResult(false, "未取得源设备的播放记录"));
 
     // 5. 实时流转与点歌记录
-    Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default);
+    Task<FlowReading> GetRecentFlowsAsync(CancellationToken ct = default);
     /// <summary>一台音箱更早放过的歌，展开连播时读。</summary>
     Task<IReadOnlyList<CommandFlowRecord>?> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<CommandFlowRecord>?>([]);
 

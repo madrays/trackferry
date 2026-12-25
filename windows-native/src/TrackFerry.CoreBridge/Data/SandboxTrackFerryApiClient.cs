@@ -449,8 +449,8 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
 
     public Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default) => Task.FromResult<SongTech?>(null);
 
-    public Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default)
-        => Task.FromResult<IReadOnlyList<CommandFlowRecord>>(_flows.ToList());
+    public Task<FlowReading> GetRecentFlowsAsync(CancellationToken ct = default)
+        => Task.FromResult(new FlowReading(_flows.ToList(), true, true));
 
     public Task<CommandFlowRecord> SimulateVoiceCommandAsync(string deviceId, string spokenText, CancellationToken ct = default)
     {

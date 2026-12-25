@@ -262,7 +262,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     private void OnLiveFlowReceived(object? sender, CommandFlowRecord rec)
     {
-        if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) return;
+        if (rec.Trial || ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) return;
         if (!string.IsNullOrWhiteSpace(rec.DeviceId) &&
             !string.Equals(rec.DeviceId, ActiveOutputTarget.Id, StringComparison.OrdinalIgnoreCase))
         {
