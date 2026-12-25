@@ -139,7 +139,8 @@
 }
 
 /* ---- 深色扩展：玄墨纯黑（OLED 暗室向） ---- */
-:root.in-fnos { --safe-top: calc(max(env(safe-area-inset-top, 0px), 28px) + 44px); }
+/* 飞牛 App 里：--fnos-bar 是状态栏（安卓上取不到就按 28），下面 44 是右上角的按钮组。手机竖着时和它并排，见 fnos.css */
+:root.in-fnos { --fnos-bar: max(env(safe-area-inset-top, 0px), 28px); --safe-top: calc(var(--fnos-bar) + 44px); }
 :root[data-preset="obsidian"] {
   --ink-rgb: 242 240 234;
   --ink-inv-rgb: 10 12 14;
@@ -646,7 +647,7 @@ small { font-size: 13px; }
   .words { left: var(--gut); right: var(--gut); top: calc(var(--shore) + 66px); bottom: auto; text-align: center; } .words h1 { --w: calc((100vw - 2 * var(--gut)) / var(--n)); font-size: clamp(27px, calc(var(--w) * .96), 62px); -webkit-line-clamp: 2; } .said { font-size: 15px; margin-bottom: 4px; } .said span { display: block; margin: 0; } .by { font-size: 16px; margin-top: 2px; }
   .below { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 70px); flex-direction: column; gap: 12px; align-items: stretch; padding: 0; } .verdict { justify-content: center; gap: 16px; } .ask { flex: none; }
   /* 上面一格放形象，下面一格放表单，跟着页面一起滚。形象按格子的高度缩；图画到水线下面 .16 个身子，也要留在格子里 */
-  .auth { --top: max(24px, var(--safe-top)); justify-items: stretch; padding-top: var(--top); padding-bottom: 40px; }
+  .auth { --top: max(24px, var(--row-end, var(--safe-top))); justify-items: stretch; padding-top: var(--top); padding-bottom: 40px; }
   .auth:has(.auth-raft) { grid-template-rows: minmax(112px, 1fr) auto; align-items: end; }
   .auth-raft { position: relative; left: auto; top: auto; width: auto; height: 100%; container-type: size; }
   .auth-raft .fish { --s: min(52vw, 30svh, 100cqh / 1.16); position: absolute; width: var(--s); left: calc(50% - var(--s) / 2); top: max(0px, min(38svh - var(--top), 100cqh - .16 * var(--s)) - var(--s)); }

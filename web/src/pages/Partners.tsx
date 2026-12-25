@@ -273,6 +273,7 @@ export function Partners({ navigate, backLabel = '设置' }: { navigate: (p: Pla
         <button type="button" className="pt-back glass" onClick={back}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg>{backLabel}
         </button>
+        <span className="row-title" aria-hidden="true">同路人</span>
         <a className="pt-claim glass" href="https://tfapi.iuio.de/claim" target="_blank" rel="noreferrer">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
           凭单号修改我的名片

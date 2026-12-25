@@ -43,7 +43,7 @@ export function Library({ place, devices, navigate }: { place: Place; devices: D
   if (place.kind === 'folders' || place.kind === 'folder') return <FoldersPage folderId={place.kind === 'folder' ? place.id : undefined} {...props} />;
   if (place.kind === 'artists' || place.kind === 'albums' || place.kind === 'tracks') return <Catalog kind={place.kind} place={place} {...props} />;
   return <>
-    {(!localPlayer() || place.kind) && <div className="library-output">{localPlayer() ? <QueueButton /> : <PlaybackTarget devices={devices} />}</div>}
+    {(!localPlayer() || place.kind) && <div className={`library-output ${place.kind ? '' : 'is-front'}`}>{localPlayer() ? <QueueButton /> : <PlaybackTarget devices={devices} />}</div>}
     {place.kind === 'album' ? <AlbumPage key={place.id} id={place.id!} {...props} />
       : place.kind === 'artist' ? <ArtistPage key={place.id} name={place.id!} {...props} />
       : place.kind === 'favorites' ? <FavoritesPage {...props} />
@@ -284,7 +284,7 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
   const hit = lists?.filter((l) => l.name.toLowerCase().includes(q.trim().toLowerCase())) ?? [];
   return (
     <article className="artist">
-      <Back navigate={navigate} />
+      <Back navigate={navigate} title="歌单" />
       <header className="list-head list-head-bar">
         <div className="list-head-title">
           <h1>歌单</h1>
@@ -389,8 +389,8 @@ function FavoritesPage({ devices, navigate }: { devices: Device[]; navigate: Nav
   const collection = { source: 'favorites' as const, id: source || undefined };
   return (
     <article className="artist">
-      <Back navigate={navigate} />
-      <header className="fixed-head list-overview">
+      <Back navigate={navigate} title="收藏的" />
+      <header className="fixed-head list-overview fav-head">
         <EditableListCover id="favorites" title="我的收藏" />
         <div><div className="list-head"><h1>收藏的</h1>{fav && <span className="num">{total.toLocaleString('zh-CN')} 首</span>}{total > 0 && <Play what={{ collection }} title="收藏" devices={devices} label="播放收藏" />}{total > 0 && <PlaylistExportButton id="favorites" name="我的收藏" />}</div><ListAbout about={fav?.about} /></div>
       </header>
@@ -512,7 +512,7 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
   };
   return (
     <article className="artist">
-      <Back navigate={navigate} />
+      <Back navigate={navigate} title="歌单" />
       {error && <Notice tone="error" title={error} />}
       {!list && !error && <div className="boot"><span className="spinner" /></div>}
       {list && <>
@@ -877,7 +877,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
   return (
     <article className="artist catalog">
       <div className="catalog-top">
-        <CatalogLink to={{ page: 'library' }} navigate={navigate} className="back"><Chevron back />曲库</CatalogLink>
+        <CatalogLink to={{ page: 'library' }} navigate={navigate} className="back"><Chevron back />曲库</CatalogLink><span className="row-title" aria-hidden="true">全部{title}</span>
         {localPlayer() ? <QueueButton /> : <PlaybackTarget devices={devices} />}
       </div>
       <header className="catalog-head">
@@ -949,8 +949,9 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
   );
 }
 
-function Back({ navigate }: { navigate: Nav }) {
-  return <button className="back" onClick={() => (history.length > 1 ? history.back() : navigate({ page: 'library' }))}><svg viewBox="0 0 18 14" width="18" height="14" aria-hidden="true"><path d="M17 7H2M8 1L2 7l6 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>曲库</button>;
+/** title 只在飞牛 App 里和返回排在一行（fnos.css）；别处页面里自己有标题。 */
+function Back({ navigate, title }: { navigate: Nav; title: string }) {
+  return <><button className="back" onClick={() => (history.length > 1 ? history.back() : navigate({ page: 'library' }))}><svg viewBox="0 0 18 14" width="18" height="14" aria-hidden="true"><path d="M17 7H2M8 1L2 7l6 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>曲库</button><span className="row-title" aria-hidden="true">{title}</span></>;
 }
 
 /** How an album's songs are listed (#54), kept on this device: the album's own order, or by title. */
@@ -985,14 +986,14 @@ function AlbumPage({ id, devices, navigate }: { id: string; devices: Device[]; n
     catch (e) { setError((e as Error).message); }
     finally { setSorting(false); }
   };
-  if (!album) return <>{error ? <><Back navigate={navigate} /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
+  if (!album) return <>{error ? <><Back navigate={navigate} title="专辑" /><Notice tone="error" title={error} /></> : <div className="boot"><span className="spinner" /></div>}</>;
   const total = tracks?.reduce((a, t) => a + t.duration_ms, 0) ?? 0;
   const from = { collection: { source: 'album' as const, id }, snapshot: tracks ? { list: `专辑“${album.name}”`, tracks, playlistID: listening?.remember ? `libalbum:${id}` : undefined, ordered: listening?.ordered } : undefined };
   const resume = data?.resume;
   return (
     <article className="album">
       <div className="album-side">
-        <Back navigate={navigate} />
+        <Back navigate={navigate} title="专辑" />
         <Cover className="hero" cover={album.cover} title={album.name} artist={album.artist} size={1024} eager />
       </div>
       <div className="album-main">
@@ -1041,7 +1042,7 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
   useBackdrop(tracks ? songPicture({ title: name, cover: lead?.cover }) : undefined);
   return (
     <article className="artist">
-      <Back navigate={navigate} />
+      <Back navigate={navigate} title="歌手" />
       <header className="artist-head">
         <Cover key={lead?.cover} className="hero" cover={lead?.cover} title={name} size={600} eager />
         <div><h1>{name}</h1>{tracks && <p className="album-by"><span className="num">{tracks.length.toLocaleString('zh-CN')} 首，{list.length} 张专辑</span>{tracks.length > 0 && <Play what={from} title={`${name}的歌`} devices={devices} label="播放这位歌手" />}</p>}</div>
@@ -1134,7 +1135,7 @@ function MissingPage({ navigate }: { navigate: Nav }) {
   };
   return (
     <article className="artist">
-      <Back navigate={navigate} />
+      <Back navigate={navigate} title="缺歌清单" />
       <header className="lack-head">
         <div><h1>缺歌清单</h1><p>最近在线放过、曲库还没有的歌。补进曲库后自动消失。</p></div>
         {!!songs?.length && (
@@ -1402,7 +1403,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
   const l = d?.list, s = d?.summary;
   return (
     <article className="artist">
-      <Back navigate={navigate} />
+      <Back navigate={navigate} title={shelf === 'album' ? '专辑' : shelf === 'artist' ? '歌手' : chart ? '榜单' : '歌单'} />
       {error && <Notice tone="error" title={error} />}
       {!d && !error && <div className="boot"><span className="spinner" /></div>}
       {l && s && <>

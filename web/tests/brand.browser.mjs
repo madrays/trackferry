@@ -156,7 +156,7 @@ try {
     await p.route('**/*', serve);
     await p.goto('http://localhost/?fnos=1');
     await p.locator('.auth-raft canvas').waitFor();
-    await p.setViewportSize({ width: 360, height: 352 });
+    await p.setViewportSize({ width: 360, height: 400 });
     await p.waitForTimeout(300);
     const at = () => p.evaluate(() => { const fish = document.querySelector('.auth-raft canvas'), q = fish.getBoundingClientRect(); return { top: q.top, cell: document.querySelector('.auth-raft').getBoundingClientRect().top, line: q.top + fish.offsetWidth - 2, water: window.waterline }; });
     let q = await at();

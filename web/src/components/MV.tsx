@@ -744,7 +744,7 @@ function Screen({ s }: { s: Showing }) {
             {wide && excuse}
           </div>
           {wide && floats && <Drift page={talk} paused={stopped} onOpen={(id) => setReading({ at: id })} />}
-          <header className={wide ? 'mv-top' : 'mv-top topbar'}>{!wide && <span className="brand" aria-hidden="true"><Brand /></span>}<button type="button" className="mv-x" aria-label="关闭 MV" title="关闭 MV" onClick={() => close()}>{draw('M6.5 6.5l11 11M17.5 6.5l-11 11', 20)}</button></header>
+          <header className={wide ? 'mv-top' : 'mv-top topbar'}>{!wide && <span className="brand" aria-hidden="true"><Brand /></span>}<button type="button" className="mv-x" aria-label="关闭 MV" title="关闭 MV" onClick={() => close()}>{draw('M6.5 6.5l11 11M17.5 6.5l-11 11', 20)}<svg className="mv-x-down" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5.5 9l6.5 6.5L18.5 9" /></svg></button></header>
           <footer className="mv-deck" onPointerDownCapture={hold}>
             <div className="mv-name"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /><span><h2>{song.title}</h2><p>{[singer(song.artist), ['MV', item && sharpness(item.width, item.height)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p></span></div>
             <div className="mv-talk">{!wide && floats && <Bubbles page={talk} apart paused={stopped} onOpen={(id) => setReading({ at: id })} />}</div>

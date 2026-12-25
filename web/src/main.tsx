@@ -7,5 +7,6 @@ import './fnos';
 import App from './App';
 import 'misans/lib/Normal/MiSansVF.min.css';
 import './app.css';
+import './fnos.css';
 initTheme();
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

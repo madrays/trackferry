@@ -20,7 +20,7 @@ small:has(> .mv-tag) { padding: 9px 0 9px 3px; margin: -9px 0 -9px -3px; }
 .mv-box { position: fixed; inset: 0; width: 100%; height: calc(100% + var(--vp-short, 0px)); max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: hidden; overflow: clip; } .mv-box::backdrop { background: none; }
 .mv { --bar: env(safe-area-inset-top, 0px); --st: var(--bar); --sr: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); position: absolute; inset: 0; container-type: size; overflow: hidden; overflow: clip; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 /* 飞牛 App 不报状态栏，右上角还有它自己的菜单：状态栏下面 44 高（见 app.css 的 in-fnos） */
-:root.in-fnos .mv { --bar: calc(var(--safe-top) - 44px); }
+:root.in-fnos .mv { --bar: var(--fnos-bar); --menu: calc(var(--fnos-bar) + 44px); }
 .mv-in { position: absolute; inset: 0; container: mv / size; isolation: isolate; overflow: hidden; overflow: clip; color: var(--ink); } /* clip：弹幕在屏幕外也拿得到焦点，不能把整页带着滚 */
 /* 顺时针转 90 度：画面的左边在手机顶上，安全区跟着换 */
 .mv-turned { --st: env(safe-area-inset-right, 0px); --sr: env(safe-area-inset-bottom, 0px); --sb: env(safe-area-inset-left, 0px); --sl: var(--bar); }
@@ -94,9 +94,9 @@ small:has(> .mv-tag) { padding: 9px 0 9px 3px; margin: -9px 0 -9px -3px; }
 /* ---- 弹幕：最多三行，矮的画面两行，都在画面上部 ---- */
 .drift { position: absolute; z-index: 2; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; --fly-top: max(max(18px, var(--st)) + 54px, var(--fly-min)); --fly-step: 42px; --fly-min: 0px; }
 /* 飞牛 App 的菜单：横着拿时在画面右上角，弹幕从它下面出来；页面自己转过来时在画面左上角，弹幕飘到它跟前就淡掉，关闭按钮挪到它右边 */
-:root.in-fnos .mv-wide:not(.mv-turned) .drift { --fly-min: calc(var(--safe-top) + 6px); }
-:root.in-fnos .mv-turned .drift { left: var(--safe-top); -webkit-mask: linear-gradient(90deg, transparent, #000 28px); mask: linear-gradient(90deg, transparent, #000 28px); }
-:root.in-fnos .mv-turned .mv-top { left: calc(var(--safe-top) + 8px); }
+:root.in-fnos .mv-wide:not(.mv-turned) .drift { --fly-min: calc(var(--menu) + 6px); }
+:root.in-fnos .mv-turned .drift { left: var(--menu); -webkit-mask: linear-gradient(90deg, transparent, #000 28px); mask: linear-gradient(90deg, transparent, #000 28px); }
+:root.in-fnos .mv-turned .mv-top { left: calc(var(--menu) + 8px); }
 .fly { position: absolute; top: calc(var(--fly-top) + var(--lane) * var(--fly-step)); max-width: min(26em, 62cqw); will-change: transform; transition: top .5s var(--out); }
 .fly-in { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px; border-radius: 17px 17px 17px 6px; background: rgb(9 15 18 / .38); color: rgb(var(--ink-rgb) / .97); text-shadow: 0 1px 3px rgb(0 0 0 / .6); font-size: 14.5px; cursor: pointer; transition: background .25s, opacity .35s; } .fly-in::after { content: ''; position: absolute; inset: -5px 0; }
 .fly-in > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fly-in .talk-likes { flex: none; color: rgb(var(--ink-rgb) / .8); font-size: 12px; } .fly-in:focus-visible { outline-offset: 1px; border-radius: 17px 17px 17px 6px; } @media (hover: hover) { .fly-in:hover { background: rgb(9 15 18 / .6); } }

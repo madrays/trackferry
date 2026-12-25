@@ -1159,11 +1159,14 @@ const checks = {
       await tag(page, 1).evaluate((b) => b.click());
       await video('!v.paused && v.currentTime > .1');
       await page.waitForTimeout(300);
-      assert.deepEqual([await box('.mv .brand-fish'), await box('.mv .brand-word')], home, `${what}：品牌和播放页重合`);
-      const frame = await box('.mv-frame'), x = await box('.mv-x'), seek = await box('.mv-seek'), main = await box('.mv-main .ctl-main'), acts = await box('.mv-acts');
+      const frame = await box('.mv-frame'), x = await box('.mv-x'), fish = await box('.mv .brand-fish');
+      // 飞牛 App 自己的 × 在右上角，那里关闭按钮改在最左边，品牌跟在后面，和播放页同一行
+      if (fnos) assert.ok(x.x < 20 && x.right <= fish.x && fish.y === home[0].y, `${what}：关闭按钮在最左边`);
+      else assert.deepEqual([fish, await box('.mv .brand-word')], home, `${what}：品牌和播放页重合`);
+      const seek = await box('.mv-seek'), main = await box('.mv-main .ctl-main'), acts = await box('.mv-acts');
       assert.ok(frame.y >= bar.bottom - .5, `${what}：画面不高过品牌栏底边`);
       assert.ok(frame.x <= 0 && frame.right >= width, `${what}：画面左右到边`);
-      assert.ok(x.bottom <= frame.y + 6 && x.y >= (fnos ? 72 : 0), `${what}：关闭按钮在品牌栏里，不碰菜单`);
+      assert.ok(x.bottom <= frame.y + 6 && x.y >= (fnos ? 28 : 0), `${what}：关闭按钮在品牌栏里`);
       assert.ok(frame.bottom <= seek.y && seek.bottom <= main.y && main.bottom <= acts.y && acts.bottom <= height, `${what}：进度条和按钮都完整`);
       await close();
     }
@@ -1236,9 +1239,9 @@ const checks = {
     const tv = { id: 'tv1', name: '虚构客厅里名字特别特别长的大电视', paired_at: '2026-01-01T00:00:00Z', online: true, playback: { revision: 'r1', entry: '', current: { id: 0, title: '', artist: '' }, index: 0, count: 0, position_ms: 0, duration_ms: 0, phase: 'idle', seekable: false, mode: 'loop', at_ms: Date.now() } };
     const pages = { home: '.topbar .brand', library: '.library-output', 'library/tracks': '.content h1', charts: '.board', search: '.search-top input', more: '.content h1', speakers: '.content h1', flow: '.flow-scene', account: '.content h1', tv: '.content h1', say: '.say-words', partners: '.pt' };
     const makesRoom = ['library', 'library/tracks', 'charts', 'search', 'more'];
-    // 飞牛 App 里只是整条往下挪，每种排法看一页
+    // 飞牛 App 里和按钮组同一行就停在它左边，不然在它下面；每种排法看一页
     for (const [width, height, fnos, only] of [[360, 780, false, Object.keys(pages)], [390, 844, true, ['home', 'charts', 'search', 'account']]]) for (const hash of only) {
-      const mark = pages[hash], what = `${hash}${fnos ? ' 飞牛 App' : ''}`;
+      const mark = fnos && hash === 'search' ? '.search-top .chip' : pages[hash], what = `${hash}${fnos ? ' 飞牛 App' : ''}`;
       state = fresh();
       const { page, close } = await open(`#/${hash}`, { ...phoneOn, fnos, size: { width, height }, clock: true });
       await page.locator(mark).first().waitFor();
@@ -1260,12 +1263,12 @@ const checks = {
           if (t.data.trim() && shown(t.parentElement) && [...range.getClientRects()].some(cross)) hit.push(t.data);
         }
         for (const e of document.querySelectorAll('.shell :is(button, a, input, img)')) if (shown(e) && cross(e.getBoundingClientRect())) hit.push(e.className || e.tagName);
-        return { hit, brand: document.querySelector('.shell .topbar .brand').checkVisibility(), top: n.top, inside: n.left >= 0 && n.right <= innerWidth, wide: document.documentElement.scrollWidth > innerWidth };
+        return { hit, brand: document.querySelector('.shell .topbar .brand').checkVisibility(), clear: n.top >= 72 || n.right <= innerWidth - 112, inside: n.left >= 0 && n.right <= innerWidth, wide: document.documentElement.scrollWidth > innerWidth };
       });
       assert.deepEqual(seen.hit, [], `${what}：提示压住了这些`);
       assert.equal(seen.brand, hash === 'home', `${what}：品牌只在首页`);
       assert.ok(seen.inside && !seen.wide, `${what}：没有伸出屏幕`);
-      if (fnos) assert.ok(seen.top >= 72, `${what}：在飞牛菜单下面`);
+      if (fnos) assert.ok(seen.clear, `${what}：不碰飞牛菜单`);
       assert.equal(await top() - was, room ? 40 : 0, `${what}：只有需要的页面让出一行`);
       assert.equal(await page.evaluate(() => window.slid), room ? 1 : 0, `${what}：慢慢让开`);
       await page.clock.fastForward(15_000);

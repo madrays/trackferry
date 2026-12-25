@@ -1539,6 +1539,31 @@
     margin-bottom: 10px;
   }
 
+  /* 返回和上一级名字先占地方；窄的时候目录树只留图标，播放到太长就省略 */
+  .folders-topbar-right {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .folders-topbar-right > .chip {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .folders-topbar-left {
+    flex: 1 0 84px;
+  }
+
+  .folders-back {
+    max-width: 100%;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .folders-back svg {
+    flex: none;
+  }
+
   .folders-crumbs-inline {
     display: none;
   }
@@ -1605,6 +1630,18 @@
     grid-template-columns: 1fr;
   }
 
+}
+
+@media (max-width: 430px) {
+  .folders-mobile-tree-btn {
+    flex: none;
+    width: 38px;
+    padding: 0;
+  }
+
+  .folders-mobile-tree-btn span {
+    display: none;
+  }
 }
 
 /* 平板和触屏没有悬停：悬停才露面的播放按钮常显，目录树抽屉里不放快捷播放（点进去再放）。
