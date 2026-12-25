@@ -81,6 +81,9 @@ class PlaybackController(
     private var clockJob: Job? = null
     private var remoteSyncJob: Job? = null
     private var tvSnapshot: NetworkRepository.TvSnapshot? = null
+
+    /** 选中的电视或投屏最近一次报来的状态。 */
+    internal val tvNow: NetworkRepository.TvSnapshot? get() = tvSnapshot
     private var activeTrackId: String? = null
     private var activeQualityKey: String = QualityTier.Original.key
     /** 放到一半线路断了：记下请求序号、位置和音质，选好新线路后从这里接着放。 */

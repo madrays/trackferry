@@ -719,6 +719,7 @@ internal fun TrackMenuSheetContent(
     onPlayNext: (Track) -> Unit,
     onAddToTail: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
+    onWatchMv: ((Track) -> Unit)? = null,
     onToggleFavorite: ((Track) -> Unit)? = null,
     onOpenVersions: (() -> Unit)? = null,
     fromPlaylistName: String? = null,
@@ -851,6 +852,16 @@ internal fun TrackMenuSheetContent(
                 label = "加入歌单",
                 onClick = { onAddToPlaylist(track) },
             )
+            if (onWatchMv != null && LocalMv.current.has(track)) {
+                TrackMenuActionRow(
+                    icon = TfIcon.Film,
+                    label = "看 MV",
+                    onClick = {
+                        onDismiss()
+                        onWatchMv(track)
+                    },
+                )
+            }
             if (onToggleFavorite != null) {
                 TrackMenuActionRow(
                     icon = if (track.isFavorite) TfIcon.HeartFilled else TfIcon.HeartOutline,

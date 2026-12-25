@@ -1734,13 +1734,15 @@ private fun LibraryPagedTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = palette.ink2,
-                    fontSize = DesignTokens.TypeSize.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MvLine(track) {
+                    Text(
+                        text = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
+                        color = palette.ink2,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Box(
                 modifier = Modifier

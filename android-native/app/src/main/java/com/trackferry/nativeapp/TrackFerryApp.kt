@@ -29,6 +29,8 @@ import com.trackferry.nativeapp.network.ServerDiscovery
 import com.trackferry.nativeapp.network.ServerGate
 import com.trackferry.nativeapp.network.mergeServerUrls
 import com.trackferry.nativeapp.player.AudioDspController
+import com.trackferry.nativeapp.player.AppMvHost
+import com.trackferry.nativeapp.player.MvController
 import com.trackferry.nativeapp.player.PlaybackController
 import com.trackferry.nativeapp.player.PlaybackStore
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +41,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -86,6 +90,9 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     lateinit var playbackStore: PlaybackStore
         private set
     lateinit var playbackController: PlaybackController
+        private set
+
+    lateinit var mv: MvController
         private set
 
     private val _themePreset = MutableStateFlow(ThemePreset.Night)
@@ -334,6 +341,8 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         )
 
         playbackController.onConnectionLost = { checkRoute() }
+        mv = MvController(AppMvHost(this), CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate))
+        watchMvList()
         appScope.launch {
             playbackStore.state.map { it.currentTrack?.id }.distinctUntilChanged().collect { tryHomeOnTrackChange() }
         }
@@ -383,6 +392,19 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
         watchNetwork()
         checkRoute(syncAfter = true)
+    }
+
+    /** 哪些歌有 MV：登录确认、线路恢复和曲库变化时各问一次，回到前台由界面来叫。 */
+    private fun watchMvList() {
+        appScope.launch(Dispatchers.Main.immediate) {
+            combine(_currentMe, _routeStatus, networkRepository.library) { me, route, library ->
+                Triple(me.userId, route.kind != RouteKind.Offline, library.catalogRevision)
+            }.distinctUntilChanged().collectLatest { (user, online, _) ->
+                if (user <= 0 || !online) return@collectLatest
+                delay(MV_SETTLE_MS) // 同步时曲库会连着变几次，等它停下来
+                mv.refresh()
+            }
+        }
     }
 
     private fun idleRoute(config: ServerConfig) = if (config.isSandboxMode) {
@@ -556,6 +578,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
         if (accountChanged) networkRepository.clearLocalMirrorAndCaches()
         if (accountChanged) nativeUpdates.resetConnection()
+        if (accountChanged || modeChanged) appScope.launch(Dispatchers.Main.immediate) { mv.reset() }
         if (!modeChanged && !accountChanged && !addressChanged) refreshCurrentMe()
         if (prev.serverId.isNotBlank() && config.serverId.isNotBlank() && prev.serverId != config.serverId) {
             audioCacheManager.clearAll()
@@ -675,6 +698,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     private companion object {
         const val NETWORK_SETTLE_MS = 800L
+        const val MV_SETTLE_MS = 1_200L
         const val RETRY_MS = 15_000L
     }
 }

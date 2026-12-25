@@ -1,0 +1,268 @@
+package com.trackferry.nativeapp.player
+
+import android.view.KeyEvent
+import com.trackferry.nativeapp.network.MvList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MvControllerTest {
+    private val host = FakeMvHost()
+
+    private fun TestScope.controller() = MvController(host, backgroundScope, StandardTestDispatcher(testScheduler))
+    private fun TestScope.opened() = controller().also { it.open(FakeMvHost.track(), 7); runCurrent() }
+    private fun TestScope.tick() { advanceTimeBy(300); runCurrent() }
+
+    private class Far(private val halt: suspend () -> Unit = {}) : MvFar {
+        val calls = mutableListOf<String>()
+        var at = MvFar.State.HELD
+        override val name = "客厅小爱"
+        override suspend fun stop() { calls += "停"; halt() }
+        override fun state() = at
+        override suspend fun resume() { calls += "接着放" }
+        override suspend fun next() { calls += "下一首" }
+    }
+
+    @Test
+    fun songStopsFirstAndComesBackAfterMvIsReleased() = runTest {
+        val mv = opened()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertTrue(host.player.playing)
+        mv.close()
+        assertNull(mv.show.value)
+        assertEquals(listOf("停", "MV", "放开", "放"), host.log)
+    }
+
+    @Test
+    fun finishingGoesToTheNextSong() = runTest {
+        opened()
+        host.player.listener.onEnded()
+        assertEquals(listOf("停", "MV", "放开", "下一首"), host.log)
+    }
+
+    @Test
+    fun unplayableMvNeverInterruptsTheSong() = runTest {
+        host.videos = listOf(FakeMvHost.video(1, audio = "ac3"))
+        val mv = opened()
+        assertEquals(MvPhase.BLOCKED, mv.show.value?.phase)
+        assertTrue("AC3" in mv.show.value!!.why)
+        assertEquals(emptyList<String>(), host.log)
+        tick()
+        assertEquals("歌在响也不关掉说明", MvPhase.BLOCKED, mv.show.value?.phase)
+    }
+
+    @Test
+    fun soundFoundUnplayableAfterOpeningIsExplainedInsteadOfPlayedSilently() = runTest {
+        host.videos = listOf(FakeMvHost.video(1, audio = ""))
+        val mv = opened()
+        host.player.listener.onUnplayable(MvVerdict(MvFit.NO, MvPart.SOUND, "DTS"))
+        assertEquals(MvPhase.BLOCKED, mv.show.value?.phase)
+        assertTrue(Regex("声音.*DTS").containsMatchIn(mv.show.value!!.why))
+        assertEquals(listOf("停", "MV", "放开", "放"), host.log)
+    }
+
+    @Test
+    fun missingOrUnreachableMvIsExplainedAndSongKeepsPlaying() = runTest {
+        host.videos = emptyList()
+        val mv = opened()
+        assertEquals(MvPhase.FAILED, mv.show.value?.phase)
+        mv.close()
+        host.itemsError = IllegalStateException("连不上")
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertEquals(MvPhase.FAILED, mv.show.value?.phase)
+        tick()
+        assertEquals("歌一直在放，不算别处抢了声音", MvPhase.FAILED, mv.show.value?.phase)
+        assertEquals(emptyList<String>(), host.log)
+        host.itemsError = null
+        host.videos = listOf(FakeMvHost.video(1))
+        mv.retry()
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+    }
+
+    @Test
+    fun retryContinuesTheSameVideoFromWhereItBroke() = runTest {
+        host.videos = listOf(FakeMvHost.video(1), FakeMvHost.video(2, width = 640, height = 360))
+        val mv = opened()
+        mv.swap(host.videos[1])
+        runCurrent()
+        assertEquals("http://demo.invalid/7/2", host.player.url)
+        host.player.clock = MvClock(42_000, 90_000, 50_000)
+        host.player.listener.onTrouble(MvTrouble.CUT)
+        assertEquals(MvPhase.FAILED, mv.show.value?.phase)
+        assertTrue("断了就放开播放器", host.player.gone)
+        mv.retry()
+        runCurrent()
+        assertEquals("http://demo.invalid/7/2", host.player.url)
+        assertEquals(42_000, host.player.clock.atMs)
+        assertEquals("歌只停一次", 1, host.log.count { it == "停" })
+        mv.close()
+        assertEquals("放", host.log.last())
+    }
+
+    @Test
+    fun speakerMustConfirmItStoppedBeforeMvMakesSound() = runTest {
+        val stopped = CompletableDeferred<Unit>()
+        val far = Far { stopped.await() }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        assertEquals(MvPhase.HUSHING, mv.show.value?.phase)
+        assertTrue(host.players.isEmpty())
+        stopped.complete(Unit)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        mv.close()
+        runCurrent()
+        assertEquals(listOf("停", "接着放"), far.calls)
+    }
+
+    @Test
+    fun speakerThatKeepsPlayingHoldsTheMv() = runTest {
+        var bad = true
+        val far = Far { if (bad) error("小爱没有确认暂停。") }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        assertEquals(MvPhase.HELD, mv.show.value?.phase)
+        assertTrue("客厅小爱没有停下来：小爱没有确认暂停。两边" in mv.show.value!!.why)
+        assertTrue(host.players.isEmpty())
+        bad = false
+        mv.retry()
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+    }
+
+    @Test
+    fun mvYieldsWhenTheSongStartsElsewhere() = runTest {
+        val mv = opened()
+        host.song = host.song!!.copy(on = true)
+        tick()
+        assertNull(mv.show.value)
+        assertEquals(listOf("停", "MV", "放开"), host.log)
+
+        host.log.clear()
+        val far = Far()
+        host.song = null
+        host.far = far
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        far.at = MvFar.State.PLAYING // 状态还没更新过来，不能当成又响了
+        tick()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        far.at = MvFar.State.HELD
+        tick()
+        far.at = MvFar.State.PLAYING
+        tick()
+        assertNull(mv.show.value)
+        assertEquals(listOf("停"), far.calls)
+    }
+
+    @Test
+    fun sleepTimerStopsMvAndSongStaysSilent() = runTest {
+        host.until = 5_000
+        val mv = opened()
+        tick()
+        host.until = 0
+        host.clockNow = 5_001
+        tick()
+        assertFalse(host.player.playing)
+        mv.close()
+        assertEquals(listOf("停", "MV", "放开"), host.log)
+    }
+
+    @Test
+    fun cancelledSleepTimerChangesNothing() = runTest {
+        host.until = 5_000
+        opened()
+        tick()
+        host.until = 0
+        tick()
+        assertTrue(host.player.playing)
+    }
+
+    @Test
+    fun backgroundPausesAndKeysCannotStartItThere() = runTest {
+        val mv = opened()
+        mv.setVisible(false)
+        assertFalse(host.player.playing)
+        host.player.play()
+        assertFalse(host.player.playing)
+        mv.setVisible(true)
+        assertFalse("回来以后由用户自己接着放", host.player.playing)
+        mv.toggle()
+        assertTrue(host.player.playing)
+    }
+
+    @Test
+    fun skipKeyClosesMvAndPlaysTheNextSong() = runTest {
+        opened()
+        host.player.listener.onSkip()
+        assertEquals(listOf("停", "MV", "放开", "下一首"), host.log)
+        host.log.clear()
+        host.song = MvDeck.Song("9", 9, true, 3) // 从别处点进来的
+        opened()
+        host.player.listener.onSkip()
+        assertEquals(listOf("停", "MV", "放开", "下一首"), host.log)
+    }
+
+    @Test
+    fun headsetKeysReachingTheSongAreHandedToTheMvOnlyWhileWatching() = runTest {
+        val mv = opened()
+        assertTrue(mv.takeKey(KeyEvent.KEYCODE_HEADSETHOOK, true))
+        assertTrue("松开那一下也归 MV", mv.takeKey(KeyEvent.KEYCODE_HEADSETHOOK, false))
+        assertFalse(host.player.playing)
+        assertFalse(host.song!!.on)
+        assertFalse("音量键不管", mv.takeKey(KeyEvent.KEYCODE_VOLUME_UP, true))
+        mv.close()
+        assertFalse("关掉就还给歌", mv.takeKey(KeyEvent.KEYCODE_HEADSETHOOK, true))
+    }
+
+    @Test
+    fun awayAsksOnceBeforeAnythingStops() = runTest {
+        host.away = true
+        val mv = opened()
+        assertEquals(MvPhase.ASKING, mv.show.value?.phase)
+        assertEquals(emptyList<String>(), host.log)
+        mv.agree()
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        mv.close()
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+    }
+
+    @Test
+    fun listIsKeptWhenOfflineAndClearedForAnotherAccount() = runTest {
+        val mv = controller()
+        host.lists += Result.success(MvList("\"a\"", setOf(7L)))
+        mv.refresh()
+        runCurrent()
+        assertEquals(setOf(7L), mv.owned.value)
+        host.lists += Result.failure(IllegalStateException("断网"))
+        mv.refresh()
+        runCurrent()
+        assertEquals(setOf(7L), mv.owned.value)
+        mv.refresh()
+        runCurrent()
+        assertEquals("没变的清单照旧", setOf(7L), mv.owned.value)
+        assertEquals(listOf("", "\"a\"", "\"a\""), host.etags)
+        mv.reset()
+        assertEquals(emptySet<Long>(), mv.owned.value)
+        mv.refresh()
+        runCurrent()
+        assertEquals("", host.etags.last())
+    }
+}

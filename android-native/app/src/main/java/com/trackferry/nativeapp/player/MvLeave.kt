@@ -1,0 +1,130 @@
+package com.trackferry.nativeapp.player
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+
+// 看 MV 时原来的歌怎么停、看完怎么接。与网页 web/src/mv.ts 的 leave 一致；
+// 真正的暂停、继续由调用的人给进来，这里不碰界面和播放器。
+
+/** 正在别的设备上放着的同一首歌。 */
+interface MvFar {
+    enum class State { /** 还停在这首 */ HELD, /** 又响了 */ PLAYING, /** 已经不在了 */ GONE, /** 换了别的歌 */ OTHER }
+
+    val name: String
+    /** 停下来，确认停了才算成；没停下来就抛出原因。 */
+    suspend fun stop()
+    fun state(): State
+    suspend fun resume()
+    suspend fun next()
+}
+
+/** 本机的播放器。 */
+interface MvDeck {
+    data class Song(val key: String, val track: Long?, val on: Boolean, val count: Int)
+
+    /** 本机队列里眼前这首；没有是 null。 */
+    fun song(): Song?
+    fun toggle()
+    fun next()
+}
+
+/**
+ * 创建时就让本机正在放的歌停下，给 MV 让出声音，并记住怎么回去。都在 [scope] 的同一个线程上用。
+ * [scope] 要比播放页活得久：关掉以后可能还在等音箱停稳。
+ */
+class MvLeave(
+    track: Long,
+    private val deck: MvDeck,
+    val far: MvFar?,
+    private val scope: CoroutineScope,
+    private val tell: (String) -> Unit
+) {
+    private val song = deck.song()
+    private val was = song?.on == true
+    private val mine = song != null && song.track == track
+    private var quiet: Deferred<Result<Unit>>? = null // 没请它停过，就不用管它
+    var over = false
+        private set
+
+    init {
+        if (was) deck.toggle()
+    }
+
+    /** 请别处的歌停下，确认停稳了才返回；失败了可以再叫一次。本机的歌当场就停了，不用等。 */
+    suspend fun hush() {
+        val f = far ?: return
+        val asked = quiet ?: scope.async {
+            try {
+                Result.success(f.stop())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }.also { quiet = it }
+        asked.await().onFailure {
+            if (quiet === asked) quiet = null
+            throw it
+        }
+    }
+
+    /** 中途关掉：回到原来的歌和秒数。 */
+    fun back() = once {
+        resume()
+        farGoes { it.resume() }
+    }
+
+    /** 完整看完：眼前就是这首的放下一首，从别处点进来的回到原来的歌。 */
+    fun done() = once {
+        if (far != null && quiet != null) {
+            farGoes { it.next() }
+            if (!mine) resume()
+        } else if (!mine) {
+            resume()
+        } else if (same() && song!!.count > 1) {
+            deck.next() // 只有这一首时没有下一首，就停在这里
+        }
+    }
+
+    /** 什么都不接：歌已经在别处响了，或睡眠定时到了。 */
+    fun drop() = once {}
+
+    private inline fun once(act: () -> Unit) {
+        if (over) return
+        over = true
+        act()
+    }
+
+    /** 停的时候是哪首，现在还是哪首、还停着，才动它。 */
+    private fun same(): Boolean {
+        val now = deck.song()
+        return now != null && song != null && now.key == song.key && !now.on
+    }
+
+    private fun resume() {
+        if (was && same()) deck.toggle()
+    }
+
+    private fun farGoes(go: suspend (MvFar) -> Unit) {
+        val f = far ?: return
+        val asked = quiet ?: return
+        scope.launch {
+            if (asked.await().isFailure) return@launch
+            when (f.state()) {
+                MvFar.State.GONE -> return@launch tell("${f.name}上的歌已经停了，要听就重新点一次")
+                MvFar.State.OTHER -> return@launch
+                else -> Unit
+            }
+            try {
+                go(f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                tell("${f.name}没能接着放：${e.message ?: "没有回应"}")
+            }
+        }
+    }
+}

@@ -83,6 +83,8 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.trackferry.nativeapp.player.PlaybackClock
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,6 +101,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -181,7 +184,7 @@ val LocalTabActive = compositionLocalOf { true }
 /** 低频播放时钟锚点流：供首页进度条与歌词局部按帧插值，避免 MainApp 全树高频重组。 */
 val LocalPlaybackClock = staticCompositionLocalOf<StateFlow<PlaybackClock>?> { null }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -433,8 +436,13 @@ fun TrackFerryRoot(
         val dialogDepth = remember(enableHaze) { if (enableHaze) androidx.compose.runtime.mutableIntStateOf(0) else null }
         val sheetHazeActive = enableHaze && sheetHazeState != null && (sheetStack.isNotEmpty() || lastRenderedRoute != null)
 
+        val mvOwned by app.mv.owned.collectAsState()
+        val mvEntry = remember(mvOwned) { MvEntry(mvOwned, app.mv::open) }
+        val mvOpen by remember { app.mv.show.map { it != null }.distinctUntilChanged() }.collectAsState(false)
+
         CompositionLocalProvider(
             LocalTrackFerryActions provides actions,
+            LocalMv provides mvEntry,
             LocalListening provides listen,
             LocalHazeState provides hazeState,
             LocalSheetHazeState provides if (sheetHazeActive) sheetHazeState else null,
@@ -443,8 +451,10 @@ fun TrackFerryRoot(
             LocalCoverAuthToken provides serverConfig.deviceToken,
             LocalPlaybackClock provides app.playbackStore.clock,
         ) {
+            // 看 MV 时整页盖住，读屏不该再读到底下的页面
             Box(modifier = Modifier.fillMaxSize().then(if ((dialogDepth?.intValue ?: 0) > 0)
-                Modifier.blur(DesignTokens.Glass.sheetBlurRadius) else Modifier)) {
+                Modifier.blur(DesignTokens.Glass.sheetBlurRadius) else Modifier)
+                .then(if (mvOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
                 // 仅在弹窗打开时挂接整屏模糊源，平时零第二层离屏录制消耗
                 Box(
                     modifier = Modifier
@@ -461,7 +471,7 @@ fun TrackFerryRoot(
                     if (currentTrack != null) {
                         WaterStageBackground(
                             artwork = currentTrack.artwork,
-                            isActive = isForeground && activeTab == RootTab.Home,
+                            isActive = isForeground && activeTab == RootTab.Home && !mvOpen,
                             performanceTier = performanceTier,
                             enableRippleTap = activeTab == RootTab.Home,
                         )
@@ -1006,6 +1016,10 @@ fun TrackFerryRoot(
                                         app.haptics.lightTick()
                                         pushSheet(SheetRoute.AddToPlaylist(track))
                                     },
+                                    onWatchMv = { track ->
+                                        app.haptics.lightTick()
+                                        mvEntry.watch(track)
+                                    },
                                     onToggleFavorite = { track ->
                                         app.haptics.lightTick()
                                         app.repository.setFavorite(track, !track.isFavorite)
@@ -1287,6 +1301,10 @@ fun TrackFerryRoot(
                         }
                     }
                 }
+
+            }
+            Box(Modifier.fillMaxSize()) {
+                MvHostLayer(app.mv)
 
                 // 播放或接力错误轻提示条（自动 3.5s 消失或点击关闭）
                 val playbackErr = playback.errorMessage

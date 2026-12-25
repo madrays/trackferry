@@ -1594,12 +1594,7 @@ class NetworkRepository(
         return apiService.pauseSpeakerHandoff(baseUrl, token, deviceId, runId)
     }
 
-    private fun isLibraryTrack(track: Track): Boolean {
-        if (track.id.contains(':')) return false
-        val sk = track.sourceKey.trim().lowercase()
-        return sk.isBlank() || sk == "library" || sk == "feiniu" || sk == "folder" ||
-            sk == "navidrome" || sk == "jellyfin" || sk == "emby"
-    }
+    private fun isLibraryTrack(track: Track): Boolean = track.inLibrary()
 
     private fun resolveOnlineKeyForTrack(track: Track): String {
         val raw = track.id.removePrefix("online:").trim()
@@ -2222,3 +2217,14 @@ internal fun rustTrackArray(res: org.json.JSONObject?): org.json.JSONArray? {
     }
     return res.optJSONArray("data")
 }
+
+/** 是曲库里的歌，不是在线搜来的。 */
+internal fun Track.inLibrary(): Boolean {
+    if (id.contains(':')) return false
+    val sk = sourceKey.trim().lowercase()
+    return sk.isBlank() || sk == "library" || sk == "feiniu" || sk == "folder" ||
+        sk == "navidrome" || sk == "jellyfin" || sk == "emby"
+}
+
+/** 曲库里的编号；在线的歌没有。 */
+internal fun Track.libraryNumber(): Long? = if (inLibrary()) id.toLongOrNull()?.takeIf { it > 0 } else null

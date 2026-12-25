@@ -102,6 +102,8 @@ class ServerGateTest {
         get(c, "${lan.base}/api/client/v1/stream/12?quality=320", "tok")
         assertEquals("/music/api/client/v1/stream/12?quality=320", wan.seen.single().path)
         assertEquals("Bearer tok", wan.seen.single().auth)
+        get(c, "${lan.base}/api/client/v1/mv/12/stream?v=3", "tok")
+        assertEquals("/music/api/client/v1/mv/12/stream?v=3", wan.seen.last().path)
         // 选路探测必须打到指定的地址，不能被改写
         get(c, "${lan.base}/api/client/v1/ping")
         assertEquals("/api/client/v1/ping", lan.seen.single().path)

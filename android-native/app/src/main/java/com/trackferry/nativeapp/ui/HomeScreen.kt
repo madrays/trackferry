@@ -999,6 +999,10 @@ fun HomeScreen(
                             size = DesignTokens.Layout.chipRadiusDp,
                         )
                     }
+                    if (LocalMv.current.has(track)) {
+                        Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp))
+                        MvTag(track, big = true)
+                    }
                     // 对齐 Home.tsx:495 AcquireButton：在线歌曲且服务端已配置转存时展示「转存到曲库」下载键
                     if (isOnlineTrack && !listen && acquireReady) {
                         Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))

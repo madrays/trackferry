@@ -64,7 +64,7 @@ enum class TfIcon {
     Back, ChevronDown, ChevronRight, Close, Check,
     Spectrum, Sliders, Download, Trash, DragHandle, Plus,
     Wifi, Refresh, Search, MoreDots, Shuffle, Repeat, RepeatOne,
-    Wake, FlowRoute, Mute,
+    Wake, FlowRoute, Mute, Film,
 }
 
 @Composable
@@ -118,6 +118,16 @@ fun TfVectorIcon(
                     close()
                 }
                 drawPath(p, tint, style = Fill)
+            }
+            TfIcon.Film -> {
+                drawRect(tint, Offset(4f * s, 6.5f * s), Size(16f * s, 11f * s), style = stroke)
+                val p = Path().apply {
+                    moveTo(10.4f * s, 9.6f * s)
+                    lineTo(10.4f * s, 14.4f * s)
+                    lineTo(14.4f * s, 12f * s)
+                    close()
+                }
+                drawPath(p, tint, style = stroke)
             }
             TfIcon.Queue -> {
                 drawLine(tint, Offset(4f * s, 6.5f * s), Offset(15f * s, 6.5f * s), sw, StrokeCap.Round)

@@ -1524,13 +1524,15 @@ private fun SyncedEntryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = entry.artist,
-                    color = palette.ink3,
-                    fontSize = DesignTokens.TypeSize.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MvLine(entry.track.takeIf { entry.state == "library" }) {
+                    Text(
+                        text = entry.artist,
+                        color = palette.ink3,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Row(
                 modifier = Modifier.widthIn(max = DesignTokens.Layout.updateGateRingInnerDp),
@@ -3379,13 +3381,15 @@ private fun DetailTrackRow(
                     if (showAlbum && track.album.isNotBlank()) append(" · ${track.album}")
                     append(" · ${formatDuration(track.durationMs)}")
                 }
-                Text(
-                    text = meta,
-                    color = palette.ink3,
-                    fontSize = DesignTokens.TypeSize.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MvLine(track) {
+                    Text(
+                        text = meta,
+                        color = palette.ink3,
+                        fontSize = DesignTokens.TypeSize.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Box(
                 modifier = Modifier

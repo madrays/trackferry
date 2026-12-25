@@ -1504,6 +1504,7 @@ fun SearchScreen(
                                                 }
                                             }
                                         }
+                                        MvTag(track, Modifier.padding(horizontal = DesignTokens.Layout.spaceSmDp))
                                         // 对齐 Search.tsx:252：不可播（要会员/放不了）曲目隐藏右侧 ··· 菜单按钮
                                         if (!isUnavailable) {
                                             Box(

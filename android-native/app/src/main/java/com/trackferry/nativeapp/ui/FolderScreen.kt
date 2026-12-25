@@ -1325,13 +1325,15 @@ fun FolderBrowseScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
-                                                    Text(
-                                                        text = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
-                                                        color = palette.ink2,
-                                                        fontSize = DesignTokens.TypeSize.micro,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
+                                                    MvLine(track) {
+                                                        Text(
+                                                            text = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
+                                                            color = palette.ink2,
+                                                            fontSize = DesignTokens.TypeSize.micro,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
                                                 }
                                                 Text(
                                                     text = formatDuration(track.durationMs),

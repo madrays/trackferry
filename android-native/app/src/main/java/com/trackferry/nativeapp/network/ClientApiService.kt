@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.BuildConfig
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.core.TfCoreBridge
+import com.trackferry.nativeapp.player.MvItem
 import com.trackferry.nativeapp.model.Album
 import com.trackferry.nativeapp.model.Artist
 import com.trackferry.nativeapp.model.ArtworkPalette
@@ -243,6 +244,9 @@ data class SpeakerHandoffSnapshot(
     val sessionMs: Long,
 )
 
+/** 有 MV 的歌，曲库编号。 */
+data class MvList(val etag: String, val tracks: Set<Long>)
+
 /**
  * 对接主端口 18561 的 `/api/client/v1` 通用客户端通道：
  * 局域网明文 HTTP 与公网 HTTPS 反代共用同一套接口路径与 Bearer Token 鉴权。
@@ -442,6 +446,47 @@ class ClientApiService(
             PairingSession(pairId = pairId, status = "error", error = err.message ?: "网络异常")
         }
     }
+
+    /** 哪些歌有 MV。和 [etag] 一样时给 null；旧服务端没有这个接口，当成都没有。 */
+    suspend fun mvList(baseUrl: String, token: String, etag: String): Result<MvList?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/mv", token)
+                .apply { if (etag.isNotBlank()) header("If-None-Match", etag) }
+                .get().build()
+            baseClient.newCall(req).execute().use { resp ->
+                when {
+                    resp.code == 304 -> null
+                    resp.code == 404 -> MvList("", emptySet())
+                    !resp.isSuccessful -> error("读取 MV 清单失败：HTTP ${resp.code}")
+                    else -> parseMvListJson(resp.body?.string().orEmpty(), resp.header("ETag").orEmpty())
+                }
+            }
+        }
+    }
+
+    /** 一首歌的 MV，第一个是默认的；没有就是空的。 */
+    suspend fun mvOf(baseUrl: String, token: String, track: Long): Result<List<MvItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/mv/$track", token).get().build()
+            val resp = try {
+                baseClient.newCall(req).execute()
+            } catch (_: java.io.IOException) {
+                error("连不上 TrackFerry，请检查网络后重试。")
+            }
+            resp.use {
+                val body = resp.body?.string().orEmpty()
+                when {
+                    resp.code == 404 -> emptyList()
+                    !resp.isSuccessful -> error(extractErrorMessage(body, "读取 MV 失败：HTTP ${resp.code}"))
+                    else -> parseMvItemsJson(body)
+                }
+            }
+        }
+    }
+
+    /** 视频地址。登录放在请求头里，不写进地址。 */
+    fun mvStreamUrl(baseUrl: String, track: Long, video: Long): String =
+        "${baseUrl.trimEnd('/')}/api/client/v1/mv/$track/stream?v=$video"
 
     /** 查询当前设备所属用户与权限能力（`GET /api/client/v1/me`）。 */
     suspend fun fetchMe(baseUrl: String, token: String, known: Boolean = false, expectedServer: String = ""): Result<com.trackferry.nativeapp.model.ClientMeInfo> = withContext(Dispatchers.IO) {
@@ -1399,6 +1444,28 @@ class ClientApiService(
     }
 
     companion object {
+        internal fun parseMvListJson(body: String, etag: String): MvList {
+            val tracks = JSONObject(body).optJSONArray("tracks") ?: JSONArray()
+            return MvList(etag, (0 until tracks.length()).mapNotNullTo(HashSet()) { i -> tracks.optLong(i).takeIf { it > 0 } })
+        }
+
+        internal fun parseMvItemsJson(body: String): List<MvItem> {
+            val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
+            return (0 until items.length()).mapNotNull { items.optJSONObject(it) }.map { v ->
+                MvItem(
+                    id = v.optLong("id"),
+                    name = v.optString("name"),
+                    container = v.optString("container"),
+                    video = v.optString("video"),
+                    audio = v.optString("audio"),
+                    width = v.optInt("width"),
+                    height = v.optInt("height"),
+                    durationMs = v.optLong("duration_ms"),
+                    size = v.optLong("size"),
+                )
+            }
+        }
+
         private val fallbackPalettes = listOf(
             ArtworkPalette(Color(0xFF1F4D53), Color(0xFF0E252B), Color(0xFF9AD9D8), styleId = 0),
             ArtworkPalette(Color(0xFF2E6E6C), Color(0xFF163B3D), Color(0xFFE6C5B2), styleId = 1),
