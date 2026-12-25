@@ -197,9 +197,13 @@ func overlap(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	a, b = realDir(a), realDir(b)
-	in := func(p, dir string) bool { return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/") }
-	return in(a, b) || in(b, a)
+	return within(a, b) || within(b, a)
+}
+
+// within reports whether a folder is dir, or inside it.
+func within(p, dir string) bool {
+	p, dir = realDir(p), realDir(dir)
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
 // readableDir checks a folder picked in the page: a full path, not of the system, readable.

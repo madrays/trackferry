@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,7 +27,7 @@ import (
 var videoExts = map[string]string{".mp4": "mp4", ".m4v": "mp4", ".mov": "mov", ".mkv": "mkv", ".webm": "webm", ".avi": "avi",
 	".ts": "ts", ".m2ts": "ts", ".mts": "ts", ".mpg": "mpeg", ".mpeg": "mpeg", ".wmv": "wmv", ".flv": "flv"}
 
-// settingMVFolders 是「MV 文件夹」，完整路径的 JSON 列表。这里只找视频，不收歌。
+// settingMVFolders 是音乐文件夹以外另加的「MV 文件夹」，完整路径的 JSON 列表。这里只找视频，不收歌。
 const settingMVFolders = "library.mv_folders"
 
 const maxMVFolders = 10
@@ -108,12 +109,12 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	if err != nil || len(vs) == 0 {
 		return t, err
 	}
-	folder, active := l.Sources(ctx).Folder, l.activeMVFolders(ctx)
+	music, active := l.musicFolder(l.Sources(ctx).Folder), l.activeMVFolders(ctx)
 	vs = slices.DeleteFunc(vs, func(v store.VideoRow) bool {
 		if strings.HasPrefix(v.Root, "/") {
 			return !slices.Contains(active, v.Root)
 		}
-		return !folder // 音乐文件夹没有当曲库用
+		return music == "" && !l.inExtra(v.Path)
 	})
 	byRef := make(map[string]store.VideoRow, len(vs))
 	for _, v := range vs {
@@ -374,13 +375,17 @@ func (s *videoScan) dropUnseen(ctx context.Context, root string) error {
 	if s.partial[root] {
 		return nil
 	}
-	var gone []int64
-	for p, v := range s.known {
-		if v.Root == root && !s.seen[p] {
-			gone = append(gone, v.ID)
+	return s.drop(ctx, func(v store.VideoRow) bool { return v.Root == root && !s.seen[v.Path] })
+}
+
+func (s *videoScan) drop(ctx context.Context, gone func(store.VideoRow) bool) error {
+	var ids []int64
+	for _, v := range s.known {
+		if gone(v) {
+			ids = append(ids, v.ID)
 		}
 	}
-	return s.st.DropVideos(ctx, gone)
+	return s.st.DropVideos(ctx, ids)
 }
 
 func (s *videoScan) holds(root string) bool {
@@ -402,64 +407,160 @@ func (s *videoScan) inMusicFolder(l *Library) bool {
 	return false
 }
 
-// scanMVFolders 读「MV 文件夹」。用音乐服务器当曲库时也读。
+// walk 走一个文件夹，把里面的视频记到 root 名下，路径以 as 开头；整个读完了才删没见到的。
+// flat：只看这一层，下面的另外走。
+func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, flat bool) error {
+	err := walkDirFollowSymlinks(top, skipReal, func(p string, d fs.DirEntry, werr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if werr != nil {
+			s.partial[root] = true
+			return fs.SkipDir
+		}
+		if p != top && (skip(d.Name()) || flat && d.IsDir()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || videoExts[strings.ToLower(filepath.Ext(p))] == "" {
+			return nil
+		}
+		var fi fs.FileInfo
+		if !d.Type().IsRegular() {
+			if fi, werr = os.Stat(p); werr != nil || !fi.Mode().IsRegular() {
+				return nil
+			}
+		}
+		rel, _ := filepath.Rel(top, p)
+		s.see(root, path.Join(as, filepath.ToSlash(rel)), d, fi)
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.SkipDir) {
+		return err
+	}
+	if err := s.save(ctx); err != nil {
+		return err
+	}
+	return s.dropUnseen(ctx, root)
+}
+
+// musicFolder 是现在能找 MV 的主文件夹，没有就是空的。没当曲库用时也找，但只限真的配置过或挂载进来的：
+// Docker 没挂载、飞牛没设置的不算，也不碰系统目录。
+func (l *Library) musicFolder(source bool) string {
+	dir := l.Dir()
+	if source {
+		return dir
+	}
+	if l.FolderBlock != nil {
+		if why := l.FolderBlock(); why != "" && why != FolderNotDocker { // 直接安装的可以在配置里写
+			return ""
+		}
+	}
+	for _, d := range []string{dir, realDir(dir)} {
+		if clean, err := ValidateFolderDir(d); err != nil || clean == "" {
+			return ""
+		}
+	}
+	return dir
+}
+
+// emptyVideos 报告一个空了的文件夹要不要先留着它的视频：可能是网络共享掉线。
+// 按完整路径计时，和歌曲的分开，互不影响。
+func (l *Library) emptyVideos(ctx context.Context, dir string, known bool) (bool, error) {
+	return l.keepEmptyExtra(ctx, ExtraFolder{Name: dir, Dir: dir}, known, false, time.Now())
+}
+
+// scanMVFolders 在歌曲以外单独找视频：「MV 文件夹」，和没当曲库用的音乐文件夹。
 func (l *Library) scanMVFolders(ctx context.Context) error {
 	s, err := l.newVideoScan(ctx)
 	if err != nil {
 		return err
 	}
+	switch src := l.Sources(ctx); {
+	case src.Folder: // 视频跟着歌曲一起扫过了
+		err = l.clearEmptyVideos(ctx)
+	case len(src.Order) > 0: // 音源全关着时没有歌可配
+		err = l.scanMusicVideos(ctx, s, l.musicFolder(false))
+	}
+	if err != nil {
+		return err
+	}
 	active := l.activeMVFolders(ctx)
-	for _, v := range s.known {
-		if strings.HasPrefix(v.Root, "/") && !slices.Contains(active, v.Root) {
-			if err := l.st.DropVideoRoot(ctx, v.Root); err != nil {
-				return err
-			}
-		}
+	if err := s.drop(ctx, func(v store.VideoRow) bool { return strings.HasPrefix(v.Root, "/") && !slices.Contains(active, v.Root) }); err != nil {
+		return err
 	}
 	for _, dir := range active {
-		// 整个空了可能是网络共享掉线，和另加的音乐文件夹一样先留着。
-		if held, err := l.keepEmptyExtra(ctx, ExtraFolder{Name: dir, Dir: dir}, s.holds(dir), false, time.Now()); err != nil {
+		if held, err := l.emptyVideos(ctx, dir, s.holds(dir)); err != nil {
 			return err
 		} else if held {
 			continue
 		}
-		whole := true
-		err := walkDirFollowSymlinks(dir, "", func(p string, d fs.DirEntry, werr error) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if werr != nil {
-				whole = false
-				return fs.SkipDir
-			}
-			if p != dir && skip(d.Name()) {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() || videoExts[strings.ToLower(filepath.Ext(p))] == "" {
-				return nil
-			}
-			var fi fs.FileInfo
-			if !d.Type().IsRegular() {
-				if fi, werr = os.Stat(p); werr != nil || !fi.Mode().IsRegular() {
-					return nil
-				}
-			}
-			s.see(dir, filepath.ToSlash(p), d, fi)
-			return nil
-		})
-		if err != nil && !errors.Is(err, fs.SkipDir) {
+		if err := s.walk(ctx, dir, "", dir, dir, false); err != nil {
 			return err
 		}
-		if err := s.save(ctx); err != nil {
+	}
+	return nil
+}
+
+// scanMusicVideos 找没当曲库用的音乐文件夹里的视频。只记视频，不碰歌曲和同步结果。
+// 路径和当曲库用时一样，来回切换时编号和管理员的选择都不变。
+func (l *Library) scanMusicVideos(ctx context.Context, s *videoScan, main string) error {
+	extras := l.ExtraFolders()
+	for _, f := range extras {
+		if held, err := l.emptyVideos(ctx, f.Dir, s.holds(f.Name)); err != nil {
+			return err
+		} else if held {
+			continue
+		}
+		if err := s.walk(ctx, f.Dir, "", f.Name, f.Name, false); err != nil {
 			return err
 		}
-		if whole {
-			if err := s.dropUnseen(ctx, dir); err != nil {
-				return err
-			}
+	}
+	if main == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(main)
+	if err != nil {
+		return nil // 读不到的什么都不删，设置页会说原因
+	}
+	if held, err := l.emptyVideos(ctx, main, s.inMusicFolder(l)); err != nil || held {
+		return err
+	}
+	if len(entries) == 0 && folderTrouble(main) != "empty" {
+		return nil // 刚恢复，下次再读
+	}
+	roots, _ := topFolders(main, entries, extras)
+	for _, root := range roots {
+		skipReal := ""
+		if root != "" {
+			skipReal = realDir(main)
+		}
+		if err := s.walk(ctx, filepath.Join(main, root), skipReal, root, root, root == ""); err != nil {
+			return err
+		}
+	}
+	return s.drop(ctx, func(v store.VideoRow) bool {
+		return !strings.HasPrefix(v.Root, "/") && !l.inExtra(v.Path) && !slices.Contains(roots, v.Root)
+	})
+}
+
+// clearEmptyVideos 在音乐文件夹当曲库用时清掉单独的计时，以后再切回来重新算起。
+func (l *Library) clearEmptyVideos(ctx context.Context) error {
+	dirs := []string{l.Dir()}
+	for _, f := range l.ExtraFolders() {
+		dirs = append(dirs, f.Dir)
+	}
+	for _, dir := range dirs {
+		key := settingEmptySince + "." + dir
+		if v, err := l.st.Setting(ctx, key); err != nil {
+			return err
+		} else if v == "" {
+			continue
+		}
+		if err := l.st.SetSetting(ctx, key, ""); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -477,9 +578,9 @@ func (l *Library) mvFolders(ctx context.Context) ([]string, error) {
 	return dirs, nil
 }
 
-// inLibrary 报告一个文件夹是不是已经跟着曲库一起扫了，再单独读一遍会重复。
+// inLibrary 报告一个文件夹是不是和自动找的音乐文件夹重叠，再单独读一遍会重复。
 func (l *Library) inLibrary(ctx context.Context, dir string) bool {
-	return l.Sources(ctx).Folder && (overlap(dir, l.Dir()) || slices.ContainsFunc(l.ExtraFolders(), func(f ExtraFolder) bool { return overlap(dir, f.Dir) }))
+	return overlap(dir, l.musicFolder(l.Sources(ctx).Folder)) || slices.ContainsFunc(l.ExtraFolders(), func(f ExtraFolder) bool { return overlap(dir, f.Dir) })
 }
 
 func (l *Library) activeMVFolders(ctx context.Context) []string {
@@ -494,66 +595,99 @@ func (l *Library) activeMVFolders(ctx context.Context) []string {
 type MVFolder struct {
 	Dir    string `json:"dir"`
 	Videos int    `json:"videos"`
-	Error  string `json:"error,omitempty"` // missing、denied、empty，covered：已经在曲库的文件夹里
+	Error  string `json:"error,omitempty"` // missing、denied、empty，covered：和自动找的音乐文件夹重叠
 }
 
-// MVFolders 列出「MV 文件夹」。
-func (l *Library) MVFolders(ctx context.Context) ([]MVFolder, error) {
+// MVFolders 列出「MV 文件夹」，和不用添加、自动会找的音乐文件夹。
+func (l *Library) MVFolders(ctx context.Context) (added, auto []MVFolder, err error) {
 	dirs, err := l.mvFolders(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	t, err := l.mvTable(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	extras := l.ExtraDirs()
+	music := l.musicFolder(l.Sources(ctx).Folder)
 	count := map[string]int{}
 	for _, v := range t.videos {
-		count[v.Root]++
+		if dir := extras[v.Root]; strings.HasPrefix(v.Root, "/") {
+			count[v.Root]++
+		} else if dir != "" {
+			count[dir]++
+		} else {
+			count[music]++
+		}
 	}
-	out := []MVFolder{}
+	added, auto = []MVFolder{}, []MVFolder{}
 	for _, dir := range dirs {
 		f := MVFolder{Dir: dir, Videos: count[dir]}
 		if f.Error = folderTrouble(dir); l.inLibrary(ctx, dir) {
 			f.Error = "covered"
 		}
-		out = append(out, f)
+		added = append(added, f)
 	}
-	return out, nil
+	why := ""
+	if l.FolderBlock != nil {
+		why = l.FolderBlock()
+	}
+	switch main := (MVFolder{Dir: music, Videos: count[music]}); {
+	case music == "" && why == FolderMissing && l.Dir() != "":
+		auto = append(auto, MVFolder{Dir: l.Dir(), Error: "missing"}) // 没挂载，或者设好的不见了
+	case music != "":
+		main.Error = folderTrouble(music)
+		// 默认的 /music 不在，而它本来就用不上：直接安装没配置过，或者只用另加的文件夹。
+		if music != "/music" || main.Error != "missing" || why == "" && len(extras) == 0 {
+			auto = append(auto, main)
+		}
+	}
+	for _, f := range l.ExtraFolders() {
+		auto = append(auto, MVFolder{Dir: f.Dir, Videos: count[f.Dir], Error: folderTrouble(f.Dir)})
+	}
+	return added, auto, nil
 }
 
 // SetMVFolders 换掉「MV 文件夹」的整份名单，然后重新扫描。原来就有的不再检查，网盘临时掉线也能改别的。
-func (l *Library) SetMVFolders(ctx context.Context, raw []string) error {
-	if len(raw) > maxMVFolders {
-		return ErrSourceRule(fmt.Sprintf("最多添加 %d 个 MV 文件夹。", maxMVFolders))
-	}
+// covered 是不用单独保存的：和自动找的音乐文件夹重叠，或者在名单里另一个的里面。
+func (l *Library) SetMVFolders(ctx context.Context, raw []string) (covered []string, err error) {
 	had, err := l.mvFolders(ctx)
 	if err != nil {
 		l.log.Warn("MV　" + err.Error()) // 坏了的记录整份换掉
 	}
-	dirs := []string{}
+	dirs, covered := []string{}, []string{}
 	for _, r := range raw {
 		dir := r
 		if !slices.Contains(had, r) {
 			if dir, err = readableDir(r); err != nil {
-				return err
-			}
-			if l.inLibrary(ctx, dir) {
-				return ErrSourceRule("这个文件夹和音乐文件夹是同一个或互相包含，里面的 MV 会自动认出来，不用再加。")
+				return nil, err
 			}
 		}
-		if slices.ContainsFunc(dirs, func(d string) bool { return overlap(d, dir) }) {
-			return ErrSourceRule("和已添加的 MV 文件夹是同一个或互相包含：" + dir)
+		switch {
+		case slices.Contains(dirs, dir):
+		case l.inLibrary(ctx, dir), slices.ContainsFunc(dirs, func(d string) bool { return within(dir, d) }):
+			covered = append(covered, dir)
+		default:
+			dirs = slices.DeleteFunc(dirs, func(d string) bool {
+				if !within(d, dir) {
+					return false
+				}
+				covered = append(covered, d)
+				return true
+			})
+			dirs = append(dirs, dir)
 		}
-		dirs = append(dirs, dir)
+	}
+	if len(dirs) > maxMVFolders {
+		return nil, ErrSourceRule(fmt.Sprintf("最多添加 %d 个 MV 文件夹。", maxMVFolders))
 	}
 	unlock := l.pauseScan()
 	defer unlock()
 	if err := l.saveJSON(ctx, settingMVFolders, dirs); err != nil {
-		return err
+		return nil, err
 	}
 	l.videosChanged()
-	return nil
+	return covered, nil
 }
 
 // runVideoHeads 在后台读文件头，不挡住扫描。

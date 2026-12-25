@@ -271,7 +271,13 @@ func TestMVChanges(t *testing.T) {
 	if got := do("PUT", "/api/mv/folders", string(body), 200); !strings.Contains(got, `"error":"empty"`) {
 		t.Fatal(got)
 	}
-	if got := do("GET", "/api/mv/folders", "", 200); !strings.Contains(got, folder) {
+	auto := fmt.Sprintf(`"auto":[{"dir":"%s","videos":2}]`, f.root)
+	if got := do("GET", "/api/mv/folders", "", 200); !strings.Contains(got, folder) || !strings.Contains(got, auto) || strings.Contains(got, "covered") {
+		t.Fatal(got)
+	}
+	// 已经会自动找的不用存，告诉网页是哪个。
+	both, _ := json.Marshal(map[string][]string{"folders": {f.root, folder}})
+	if got := do("PUT", "/api/mv/folders", string(both), 200); !strings.Contains(got, fmt.Sprintf(`"covered":["%s"]`, f.root)) || !strings.Contains(got, `"folders":[{"dir":"`+folder) {
 		t.Fatal(got)
 	}
 	do("PUT", "/api/mv/folders", `{"folders":[]}`, 200)

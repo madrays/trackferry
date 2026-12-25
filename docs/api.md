@@ -179,16 +179,16 @@
 
 ## MV
 
-曲库文件夹和「MV 文件夹」里的视频，按文件名配到歌上。歌曲数据里没有「有没有 MV」的字段：先取一次编号清单，界面只查编号在不在里面。清单带 ETag，没变时返回 304。
+音乐文件夹（用音乐服务器当曲库时也算）和「MV 文件夹」里的视频，按文件名配到歌上。歌曲数据里没有「有没有 MV」的字段：先取一次编号清单，界面只查编号在不在里面。清单带 ETag，没变时返回 304。
 
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/mv` | 有 MV 的歌 `{"rev":"…","tracks":[12,98]}`，没有就是空数组 |
 | `GET /api/mv/{track}` | 这首歌的视频 `{"items":[…]}`，第一个是默认的。字段见[契约](openapi-client-v1.yaml)里的 `MV`，不含目录 |
 | `GET /api/mv/{track}/stream?v=视频编号` | 原文件，不转码，支持 Range、If-Range、HEAD 和 ETag；省略 `v` 给默认那个。没配给这首歌的返回 404 `no_mv` |
-| `PUT /api/mv/{track}` `{"video":7}` | 指定这首歌的 MV，只剩这一个；`0` 是不要，`null` 恢复自动。返回同 `GET`（管理员） |
+| `PUT /api/mv/{track}` `{"video":7}` | 指定这首歌的 MV，只剩这一个；`0` 是不要，`null` 恢复自动。指定的文件不在了先用自动配的，回来后照旧。返回同 `GET`（管理员） |
 | `GET /api/mv/pool?q=` | 按文件名找扫到的视频，最多 50 个，`total` 是一共扫到多少（管理员） |
-| `GET·PUT /api/mv/folders` `{"folders":["/vol1/MV"]}` | 「MV 文件夹」，只找视频不收歌。`PUT` 要写整份名单，保存后自动扫描。返回每个文件夹的 `dir`、`videos` 和 `error`（`missing`、`denied`、`empty`，`covered` 是已经在音乐文件夹里）（管理员） |
+| `GET·PUT /api/mv/folders` `{"folders":["/vol1/MV"]}` | 「MV 文件夹」，只找视频不收歌。`PUT` 要写整份名单，保存后自动扫描。返回 `folders` 和 `auto`，每项是 `dir`、`videos` 和 `error`（`missing`、`denied`、`empty`，`covered` 是和自动找的重叠）。`auto` 是不用添加、自动会找的音乐文件夹，没配置过时是空数组；Docker 没挂载时写 `missing`。`PUT` 另有 `covered`：和自动找的文件夹相同或互相包含，或者在名单里另一个文件夹的里面，这些不保存，其余照存（管理员） |
 
 - 三个读取接口在原生端是 `/api/client/v1/mv…`，在电视是 `/api/tv/v1/mv…`。纯听模式也能看。`GET /api/client/v1/ping` 的 `capabilities` 里有 `mv` 才有。
 - 每个分段请求都核对登录，传到一半退出或被踢下线，十几秒内断开。地址里不带令牌，不能直接交给投屏设备。

@@ -132,13 +132,20 @@ func (s *Server) mvPool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": mvViews(found), "total": total})
 }
 
-func (s *Server) mvFolders(w http.ResponseWriter, r *http.Request) {
-	folders, err := s.Library.MVFolders(r.Context())
+func (s *Server) mvFolders(w http.ResponseWriter, r *http.Request) { s.mvFoldersReply(w, r, nil) }
+
+// mvFoldersReply 的 covered 只在保存后有：没有单独存下的那些。
+func (s *Server) mvFoldersReply(w http.ResponseWriter, r *http.Request, covered []string) {
+	folders, auto, err := s.Library.MVFolders(r.Context())
 	if err != nil {
 		s.mvError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders})
+	out := map[string]any{"folders": folders, "auto": auto}
+	if covered != nil {
+		out["covered"] = covered
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) mvFoldersSave(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +159,13 @@ func (s *Server) mvFoldersSave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_dir", "folders 要写全部 MV 文件夹，清空时写 []")
 		return
 	}
-	if err := s.Library.SetMVFolders(r.Context(), req.Folders); err != nil {
+	covered, err := s.Library.SetMVFolders(r.Context(), req.Folders)
+	if err != nil {
 		s.mvError(w, err)
 		return
 	}
-	s.Log.Info("MV　改了文件夹", "个数", len(req.Folders))
-	s.mvFolders(w, r)
+	s.Log.Info("MV　改了文件夹", "个数", len(req.Folders)-len(covered))
+	s.mvFoldersReply(w, r, covered)
 }
 
 var videoTypes = map[string]string{"mp4": "video/mp4", "mov": "video/quicktime", "mkv": "video/x-matroska", "webm": "video/webm", "avi": "video/x-msvideo",

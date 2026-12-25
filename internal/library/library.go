@@ -794,36 +794,7 @@ func (l *Library) scan(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	roots := []string{}
-	var clash []string // made in the music folder after an extra folder took the name
-	loose := false
-	for _, e := range entries {
-		if skip(e.Name()) {
-			continue
-		}
-		isDir := e.IsDir()
-		isRegular := e.Type().IsRegular()
-		// 兼容符号链接及 FUSE/CD2 挂载中 d_type 未知的目录与音频文件。
-		if !isDir && !isRegular {
-			if fi, serr := os.Stat(filepath.Join(dir, e.Name())); serr == nil {
-				isDir = fi.IsDir()
-				isRegular = fi.Mode().IsRegular()
-			}
-		}
-		if isDir {
-			if slices.ContainsFunc(extras, func(f ExtraFolder) bool { return f.Name == e.Name() }) {
-				clash = append(clash, e.Name())
-				continue
-			}
-			roots = append(roots, e.Name())
-		} else if ext := strings.ToLower(filepath.Ext(e.Name())); isRegular && (isScannableExt(ext) || videoExts[ext] != "") {
-			loose = true
-		}
-	}
-	sort.Strings(roots)
-	if loose {
-		roots = append([]string{""}, roots...)
-	}
+	roots, clash := topFolders(dir, entries, extras)
 	l.mu.RLock()
 	forget := l.forget
 	l.mu.RUnlock()
@@ -899,6 +870,41 @@ func (l *Library) scan(ctx context.Context) (err error) {
 		}
 	}
 	return l.Load(ctx)
+}
+
+// topFolders lists the roots of the music folder: its folders, "" for what lies loose in it. clash
+// are those made after an extra folder took the name.
+func topFolders(dir string, entries []fs.DirEntry, extras []ExtraFolder) (roots, clash []string) {
+	roots = []string{}
+	loose := false
+	for _, e := range entries {
+		if skip(e.Name()) {
+			continue
+		}
+		isDir := e.IsDir()
+		isRegular := e.Type().IsRegular()
+		// 兼容符号链接及 FUSE/CD2 挂载中 d_type 未知的目录与音频文件。
+		if !isDir && !isRegular {
+			if fi, serr := os.Stat(filepath.Join(dir, e.Name())); serr == nil {
+				isDir = fi.IsDir()
+				isRegular = fi.Mode().IsRegular()
+			}
+		}
+		if isDir {
+			if slices.ContainsFunc(extras, func(f ExtraFolder) bool { return f.Name == e.Name() }) {
+				clash = append(clash, e.Name())
+				continue
+			}
+			roots = append(roots, e.Name())
+		} else if ext := strings.ToLower(filepath.Ext(e.Name())); isRegular && (isScannableExt(ext) || videoExts[ext] != "") {
+			loose = true
+		}
+	}
+	sort.Strings(roots)
+	if loose {
+		roots = append([]string{""}, roots...)
+	}
+	return roots, clash
 }
 
 // dropGone drops the tracks of folders no longer there. A folder read empty while tracks are

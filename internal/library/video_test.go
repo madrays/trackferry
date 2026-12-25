@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -387,19 +388,36 @@ func TestMVFolders(t *testing.T) {
 	mv := t.TempDir()
 	put(t, mv, "歌手甲/远山.mp4", clip)
 	put(t, mv, "歌手甲/远山.flac", flac("远山", "歌手甲", 200)) // 里面的歌不收
-	for _, bad := range [][]string{{""}, {"MV"}, {"/etc"}, {main}, {filepath.Join(main, "MV")}, {filepath.Dir(main)}, {mv + "/none"}, {mv, filepath.Join(mv, "歌手甲")}} {
-		if err := l.SetMVFolders(ctx, bad); err == nil {
+	set := func(want []string, raw ...string) {
+		t.Helper()
+		covered, err := l.SetMVFolders(ctx, raw)
+		if err != nil || !slices.Equal(covered, want) {
+			t.Fatalf("%q：%q %v", raw, covered, err)
+		}
+	}
+	for _, bad := range [][]string{{""}, {"MV"}, {"/etc"}, {mv + "/none"}} {
+		if _, err := l.SetMVFolders(ctx, bad); err == nil {
 			t.Fatalf("%q 应该拒绝", bad)
 		}
 	}
-	if err := l.SetMVFolders(ctx, []string{mv + "/"}); err != nil {
-		t.Fatal(err)
+	// 已经会自动找的、和名单里别的重叠的，不单独存，也不耽误其余的。
+	inner := filepath.Join(mv, "歌手甲")
+	for _, c := range []struct{ raw, covered []string }{
+		{[]string{main, mv}, []string{main}},
+		{[]string{filepath.Join(main, "MV"), mv, filepath.Dir(main)}, []string{filepath.Join(main, "MV"), filepath.Dir(main)}},
+		{[]string{mv, inner, mv}, []string{inner}},
+		{[]string{inner, mv + "/"}, []string{inner}},
+	} {
+		set(c.covered, c.raw...)
+		if dirs, _ := l.mvFolders(ctx); !slices.Equal(dirs, []string{mv}) {
+			t.Fatalf("%q 存成了 %q", c.raw, dirs)
+		}
 	}
 	scan(t, l, 1)
 	wantMV(t, l, song, "远山")
-	fs, err := l.MVFolders(ctx)
-	if err != nil || len(fs) != 1 || fs[0] != (MVFolder{Dir: mv, Videos: 1}) {
-		t.Fatalf("%+v %v", fs, err)
+	added, auto, err := l.MVFolders(ctx)
+	if err != nil || !slices.Equal(added, []MVFolder{{Dir: mv, Videos: 1}}) || !slices.Equal(auto, []MVFolder{{Dir: main, Videos: 1}}) {
+		t.Fatalf("%+v %+v %v", added, auto, err)
 	}
 	track, _ := at(l, song)
 	f, _, err := l.OpenMV(ctx, track.ID, 0)
@@ -422,38 +440,191 @@ func TestMVFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Rename(away, filepath.Join(mv, "歌手甲"))
-	if err := l.SetMVFolders(ctx, []string{}); err != nil {
-		t.Fatal(err)
-	}
+	set([]string{})
 	wantMV(t, l, song)
 	scan(t, l, 1)
 	if vs, _ := l.st.Videos(ctx); len(vs) != 1 {
 		t.Fatalf("%+v", vs)
 	}
-	if err := l.SetMVFolders(ctx, []string{mv}); err != nil {
-		t.Fatal(err)
-	}
+	set([]string{}, mv)
 	scan(t, l, 1)
 	wantMV(t, l, song, "*远山")
 }
 
-// 音乐文件夹没有当曲库时，MV 文件夹照样读，配服务器上的歌；音乐文件夹里的视频不算。
-func TestMVFolderWithServerLibrary(t *testing.T) {
-	ctx := t.Context()
-	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
-	l, main := newLib(t, map[string][]byte{"乙 - 远山.mp4": clip})
-	mv := filepath.Join(main, "MV")
-	put(t, mv, "乙 - 远山 4K.mp4", clip)
-	l.Servers = []Server{&fakeServer{linked: true, titles: []string{"远山"}}}
-	l.FolderBlock = func() string { return FolderNotDocker }
-	if err := l.Linked(ctx, KindNavidrome); err != nil {
+// serverLib 是用音乐服务器当曲库的，歌手都是「乙」；音乐文件夹没有打开。
+func serverLib(t *testing.T, files map[string][]byte, titles ...string) (*Library, string) {
+	t.Helper()
+	l, dir := newLib(t, files)
+	l.Servers = []Server{&fakeServer{linked: true, titles: titles}}
+	if err := l.Linked(t.Context(), KindNavidrome); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.SetMVFolders(ctx, []string{mv}); err != nil {
+	if err := l.SetFolder(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	return l, dir
+}
+
+// 用音乐服务器当曲库时，音乐文件夹和另加的文件夹里的视频也自动找；里面的歌不进曲库，同步结果不变。
+func TestMusicFolderVideosWithServerLibrary(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, main := serverLib(t, map[string][]byte{"乙/专辑/01 本地才有.flac": flac("本地才有", "乙", 200), "歌单.m3u": []byte("乙/专辑/01 本地才有.flac")}, "远山", "夜路", "海风")
+	scan(t, l, 3)
+	before, version := *l.Status().Last, l.IndexVersion()
+	put(t, main, "乙 - 远山.mp4", clip)
+	put(t, main, "乙/夜路.mp4", clip)
+	put(t, main, "@eaDir/乙 - 海风.mp4", clip)
+	extra := t.TempDir()
+	put(t, extra, "现场/乙 - 海风 (Live).mp4", clip)
+	put(t, extra, "MV/乙 - 海风 4K.mp4", clip)
+	put(t, extra, "a.flac", flac("另加的歌", "乙", 200))
+	if _, err := l.AddFolder(ctx, extra); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 3)
+	wantMV(t, l, "nd:a", "乙 - 远山")
+	wantMV(t, l, "nd:b", "夜路")
+	wantMV(t, l, "nd:c", "乙 - 海风 4K")
+	after := *l.Status().Last
+	before.StartedMS, before.FinishedMS, before.Added, after.StartedMS, after.FinishedMS = 0, 0, 0, 0, 0
+	if !reflect.DeepEqual(before, after) || l.IndexVersion() != version || len(l.FilePlaylists()) != 0 || l.Status().EmptySince != 0 {
+		t.Fatalf("找视频影响了曲库：\n%+v\n%+v", before, after)
+	}
+	rows, _, err := l.st.TrackSnapshot(ctx)
+	if err != nil || len(rows) != 3 {
+		t.Fatal("音乐文件夹里的歌进了数据库", len(rows), err)
+	}
+	if _, auto, err := l.MVFolders(ctx); err != nil || !slices.Equal(auto, []MVFolder{{Dir: main, Videos: 2}, {Dir: extra, Videos: 2}}) {
+		t.Fatalf("%+v %v", auto, err)
+	}
+
+	os.Remove(filepath.Join(main, "乙 - 远山.mp4"))
+	os.RemoveAll(filepath.Join(main, "乙"))
+	scan(t, l, 3)
+	wantMV(t, l, "nd:a")
+	wantMV(t, l, "nd:b")
+}
+
+// 音乐文件夹当不当曲库来回切换：同一个视频还是同一个编号，手选的不丢。
+func TestSwitchingTheFolderSourceKeepsVideos(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, main := serverLib(t, map[string][]byte{"歌/a.flac": flac("别的", "丙", 200), "散放.mp4": clip, "MV/乙 - 远山.mp4": clip}, "远山")
+	extra := t.TempDir()
+	put(t, extra, "手选.mp4", clip)
+	if _, err := l.AddFolder(ctx, extra); err != nil {
 		t.Fatal(err)
 	}
 	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "乙 - 远山")
+	before, _ := l.st.Videos(ctx)
+	pool, _, _ := l.MVPool(ctx, "手选", 50)
+	track, _ := at(l, "nd:a")
+	if len(before) != 3 || len(pool) != 1 {
+		t.Fatalf("%+v %+v", before, pool)
+	}
+	if err := l.SetMV(ctx, track.ID, &pool[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{true, false, true, false} {
+		if err := l.SetFolder(ctx, on); err != nil {
+			t.Fatal(err)
+		}
+		songs := 1
+		if on {
+			songs = 2
+		}
+		scan(t, l, songs)
+		wantMV(t, l, "nd:a", "*手选")
+		vs, _ := l.st.Videos(ctx)
+		if len(vs) != len(before) {
+			t.Fatalf("%+v", vs)
+		}
+		for i := range vs {
+			if vs[i].ID != before[i].ID || vs[i].Path != before[i].Path || vs[i].Root != before[i].Root {
+				t.Fatalf("%+v\n%+v", vs[i], before[i])
+			}
+		}
+	}
+
+	// 共享掉线、整个空了：先留着，回来照旧；读不到时也不删。
+	away := filepath.Join(t.TempDir(), "main")
+	if err := os.Rename(main, away); err != nil {
+		t.Fatal(err)
+	}
+	for _, empty := range []bool{false, true} {
+		if empty {
+			os.Mkdir(main, 0o755)
+		}
+		scan(t, l, 1)
+		if vs, _ := l.st.Videos(ctx); len(vs) != len(before) {
+			t.Fatalf("空=%v 误删了 %+v", empty, vs)
+		}
+	}
+	if l.Status().EmptySince != 0 {
+		t.Fatal("歌曲没有掉线")
+	}
+	// 一直空着，满了时间才清掉。
+	long := fmt.Sprint(time.Now().Add(-EmptyGrace - time.Hour).UnixMilli())
+	if err := l.st.SetSetting(ctx, settingEmptySince+"."+main, long); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	if vs, _ := l.st.Videos(ctx); len(vs) != 1 {
+		t.Fatalf("%+v", vs)
+	}
+	os.Remove(main)
+	os.Rename(away, main)
+	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "*手选")
+}
+
+// 只找配置过或挂载进来的音乐文件夹。
+func TestWhichMusicFoldersAreSearched(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, main := serverLib(t, map[string][]byte{"乙 - 远山.mp4": clip}, "远山")
+	sub := filepath.Join(main, "MV")
+	put(t, sub, "乙 - 远山 4K.mp4", clip)
+	why := FolderNotDocker // 直接安装，在配置里写了音乐文件夹
+	l.FolderBlock = func() string { return why }
+	auto := func(want ...MVFolder) {
+		t.Helper()
+		if _, got, err := l.MVFolders(ctx); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("%s：%+v，应是 %+v %v", why, got, want, err)
+		}
+	}
+	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "乙 - 远山", "乙 - 远山 4K")
+	auto(MVFolder{Dir: main, Videos: 2})
+
+	// 没有挂载：不扫，设置页提示挂载；这时单独加一个 MV 文件夹照样有用。
+	why = FolderMissing
+	if covered, err := l.SetMVFolders(ctx, []string{sub}); err != nil || len(covered) != 0 {
+		t.Fatal(covered, err)
+	}
+	scan(t, l, 1)
 	wantMV(t, l, "nd:a", "乙 - 远山 4K")
+	auto(MVFolder{Dir: main, Error: "missing"})
+	why = FolderUnconfigured
+	l.videosChanged()
+	wantMV(t, l, "nd:a", "乙 - 远山 4K")
+	auto()
+
+	for _, c := range []struct{ dir, want string }{{"/", ""}, {"/etc", ""}, {"", ""}, {main, main}} {
+		l.dir, why = c.dir, FolderNotDocker
+		if got := l.musicFolder(false); got != c.want {
+			t.Fatalf("%q 会扫 %q", c.dir, got)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "音乐")
+	if err := os.Symlink("/usr", link); err != nil {
+		t.Skip(err)
+	}
+	if l.dir = link; l.musicFolder(false) != "" {
+		t.Fatal("链接指向系统目录")
+	}
 }
 
 // 视频和另加的文件夹、换主文件夹。
