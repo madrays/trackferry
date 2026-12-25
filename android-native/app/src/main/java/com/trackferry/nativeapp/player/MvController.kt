@@ -135,6 +135,7 @@ class MvController(
     private var watcher: Job? = null
     private var farHeld = false
     private var until = 0L
+    private var slept = false // 睡眠定时到了，用户再动手之前不出声
     private var pendingAt = 0L
 
     // ---- 哪些歌有 MV
@@ -196,6 +197,7 @@ class MvController(
     /** 问清楚有哪些视频、放哪一个，再停歌、开始放。 */
     private fun start(atMs: Long) {
         val s = _show.value ?: return
+        slept = false
         drop()
         patch { it.copy(phase = MvPhase.OPENING, why = "", seen = false, playing = false, waiting = false) }
         job = scope.launch {
@@ -231,7 +233,7 @@ class MvController(
             patch { it.copy(phase = MvPhase.ASKING) }
             return
         }
-        val lv = leave?.takeIf { !it.over } ?: MvLeave(s.id, host.deck, host.farOf(s.id), scope, host::tell).also {
+        val lv = leave?.takeIf { !it.over } ?: MvLeave(s.id, host.deck, host.farOf(s.id), scope, { host.farOf(s.id) }, host::tell).also {
             leave = it
             farHeld = false
         }
@@ -248,11 +250,12 @@ class MvController(
                 return
             }
         }
+        doze() // 等它停下的时候定时可能到了
         val p = host.player(s.track, ears) { visible }
         player = p
         surface?.let(p::attach)
         patch { it.copy(phase = MvPhase.ON) }
-        p.load(host.stream(s.id, item.id), atMs, visible)
+        p.load(host.stream(s.id, item.id), atMs, visible && !slept)
     }
 
     /** 同意用流量看，以后不再问。 */
@@ -376,21 +379,27 @@ class MvController(
     private fun check() {
         val s = _show.value ?: return
         val lv = leave
-        val was = until
-        until = host.sleepUntil()
-        if (was > 0 && until == 0L && host.now() >= was) {
-            player?.pause()
-            lv?.drop()
-        }
+        doze()
         player?.let { _clock.value = it.clock }
         if (lv == null || s.phase == MvPhase.BLOCKED) return
         if (host.deck.song()?.on == true) return end(How.AWAY)
         val far = lv.far?.takeIf { !lv.over } ?: return
         when (far.state()) {
             MvFar.State.HELD -> farHeld = true
-            MvFar.State.GONE -> Unit
-            else -> if (farHeld && s.phase == MvPhase.ON) end(How.AWAY)
+            MvFar.State.OTHER -> if (s.phase == MvPhase.ON) end(How.AWAY) // 直接换了歌，不会先报停
+            MvFar.State.PLAYING -> if (farHeld && s.phase == MvPhase.ON) end(How.AWAY)
+            MvFar.State.GONE, MvFar.State.BUSY -> Unit
         }
+    }
+
+    /** 睡眠定时到了：MV 和歌一起停，谁也不再自己响。 */
+    private fun doze() {
+        val was = until
+        until = host.sleepUntil()
+        if (was <= 0 || until != 0L || host.now() < was) return
+        slept = true
+        player?.pause()
+        leave?.drop()
     }
 
     private inline fun patch(change: (MvShow) -> MvShow) {
@@ -428,12 +437,11 @@ class MvController(
 
         /** 关掉 MV，放下一首。 */
         override fun onSkip() {
-            val lv = leave ?: return
-            val song = host.deck.song()
-            if (lv.far != null || song?.track == _show.value?.id) return end(How.END)
-            if (song == null) return end(How.BACK)
+            val s = _show.value ?: return
+            if (leave?.far != null) return end(How.END)
             end(How.AWAY)
-            host.deck.next()
+            val song = host.deck.song() ?: return
+            if (song.track != s.id || song.count > 1) host.deck.next()
         }
     }
 

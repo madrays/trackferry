@@ -967,7 +967,10 @@ class NetworkRepository(
                 .callTimeout(timeout + 5, java.util.concurrent.TimeUnit.SECONDS).build() else client
             transport.newCall(builder.build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty().trim()
-                if (!resp.isSuccessful) error(ClientApiService.extractErrorMessage(text, "HTTP ${resp.code}"))
+                if (!resp.isSuccessful) throw com.trackferry.nativeapp.network.AdminApiException(
+                    resp.code, com.trackferry.nativeapp.network.parseAdminApiException(resp.code, text).errorCode,
+                    ClientApiService.extractErrorMessage(text, "HTTP ${resp.code}"),
+                )
                 if (text.isBlank()) JSONObject() else JSONObject(text)
             }
         }

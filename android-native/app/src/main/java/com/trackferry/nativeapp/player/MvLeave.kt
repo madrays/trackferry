@@ -11,13 +11,14 @@ import kotlinx.coroutines.launch
 
 /** 正在别的设备上放着的同一首歌。 */
 interface MvFar {
-    enum class State { /** 还停在这首 */ HELD, /** 又响了 */ PLAYING, /** 已经不在了 */ GONE, /** 换了别的歌 */ OTHER }
+    enum class State { /** 真停在这首 */ HELD, /** 在响 */ PLAYING, /** 小爱在说话、正要接着放，说不准 */ BUSY, /** 已经不在了 */ GONE, /** 换了别的歌 */ OTHER }
 
     val name: String
     /** 停下来，确认停了才算成；没停下来就抛出原因。 */
     suspend fun stop()
     fun state(): State
     suspend fun resume()
+    /** 放下一首；后面没有歌了就停在这里，不算出错。 */
     suspend fun next()
 }
 
@@ -38,14 +39,19 @@ interface MvDeck {
 class MvLeave(
     track: Long,
     private val deck: MvDeck,
-    val far: MvFar?,
+    far: MvFar?,
     private val scope: CoroutineScope,
+    /** 再试时那边已经换了：重新看看它是不是又在放这首。 */
+    private val again: () -> MvFar? = { null },
     private val tell: (String) -> Unit
 ) {
+    var far: MvFar? = far
+        private set
     private val song = deck.song()
     private val was = song?.on == true
     private val mine = song != null && song.track == track
     private var quiet: Deferred<Result<Unit>>? = null // 没请它停过，就不用管它
+    private var refused = false // 上次没请停
     var over = false
         private set
 
@@ -53,12 +59,14 @@ class MvLeave(
         if (was) deck.toggle()
     }
 
-    /** 请别处的歌停下，确认停稳了才返回；失败了可以再叫一次。本机的歌当场就停了，不用等。 */
+    /** 请别处的歌停下，确认停稳了才返回；失败了可以再叫一次，已经停了的不再去请。本机的歌当场就停了，不用等。 */
     suspend fun hush() {
+        if (quiet == null && refused && far?.state().let { it == MvFar.State.GONE || it == MvFar.State.OTHER }) far = again()
         val f = far ?: return
+        val stopped = refused && f.state() == MvFar.State.HELD
         val asked = quiet ?: scope.async {
             try {
-                Result.success(f.stop())
+                Result.success(if (stopped) Unit else f.stop())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -67,6 +75,7 @@ class MvLeave(
         }.also { quiet = it }
         asked.await().onFailure {
             if (quiet === asked) quiet = null
+            refused = true
             throw it
         }
     }
@@ -77,14 +86,14 @@ class MvLeave(
         farGoes { it.resume() }
     }
 
-    /** 完整看完：眼前就是这首的放下一首，从别处点进来的回到原来的歌。 */
+    /** 完整看完：原来放着这首的放下一首，原来就停着的还停着，从别处点进来的回到原来的歌。 */
     fun done() = once {
         if (far != null && quiet != null) {
             farGoes { it.next() }
             if (!mine) resume()
         } else if (!mine) {
             resume()
-        } else if (same() && song!!.count > 1) {
+        } else if (was && same() && deck.song()!!.count > 1) {
             deck.next() // 只有这一首时没有下一首，就停在这里
         }
     }

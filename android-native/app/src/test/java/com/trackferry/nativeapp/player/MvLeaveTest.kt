@@ -30,7 +30,7 @@ class MvLeaveTest {
     }
 
     private class Speaker(
-        private val at: MvFar.State = MvFar.State.HELD,
+        var at: MvFar.State = MvFar.State.HELD,
         private val halt: suspend () -> Unit = {}
     ) : MvFar {
         val calls = mutableListOf<String>()
@@ -41,7 +41,8 @@ class MvLeaveTest {
         override suspend fun next() { calls += "下一首" }
     }
 
-    private fun TestScope.leave(deck: MvDeck, far: MvFar? = null) = MvLeave(1, deck, far, backgroundScope) { said += it }
+    private fun TestScope.leave(deck: MvDeck, far: MvFar? = null, again: () -> MvFar? = { null }) =
+        MvLeave(1, deck, far, backgroundScope, again) { said += it }
 
     @Test
     fun closingResumesAndFinishingGoesOnOnlyOnce() = runTest {
@@ -68,6 +69,59 @@ class MvLeaveTest {
         val b = Deck(1, count = 1)
         leave(b).done()
         assertEquals(listOf("停"), b.calls)
+    }
+
+    @Test
+    fun songThatWasAlreadyPausedStaysPausedWhenFinished() = runTest {
+        val a = Deck(1, on = false)
+        leave(a).done()
+        assertEquals(emptyList<String>(), a.calls)
+    }
+
+    @Test
+    fun whetherThereIsANextSongIsDecidedAtTheEnd() = runTest {
+        val a = Deck(1, count = 1)
+        val x = leave(a)
+        a.now = a.now!!.copy(count = 31)
+        x.done()
+        assertEquals(listOf("停", "下一首"), a.calls)
+        val b = Deck(1, count = 3)
+        val y = leave(b)
+        b.now = b.now!!.copy(count = 1)
+        y.done()
+        assertEquals(listOf("停"), b.calls)
+    }
+
+    @Test
+    fun retryLooksAtTheSpeakerAgainFirst() = runTest {
+        val held = Speaker(MvFar.State.PLAYING) { error("没有回应") }
+        val x = leave(Deck(null), held)
+        assertTrue(runCatching { x.hush() }.isFailure)
+        held.at = MvFar.State.HELD // 有人在音箱那边停了它
+        x.hush()
+        x.back()
+        runCurrent()
+        assertEquals(listOf("停", "接着放"), held.calls)
+
+        for (now in listOf(MvFar.State.GONE, MvFar.State.OTHER)) {
+            val a = Speaker(MvFar.State.PLAYING) { error("没有回应") }
+            val y = leave(Deck(null), a)
+            assertTrue(runCatching { y.hush() }.isFailure)
+            a.at = now
+            y.hush()
+            y.done()
+            runCurrent()
+            assertEquals(listOf("停"), a.calls)
+        }
+        assertEquals(emptyList<String>(), said)
+
+        val old = Speaker(MvFar.State.PLAYING) { error("没有回应") }
+        val new = Speaker(MvFar.State.PLAYING)
+        val z = leave(Deck(null), old) { new }
+        assertTrue(runCatching { z.hush() }.isFailure)
+        old.at = MvFar.State.OTHER
+        z.hush()
+        assertEquals("重新点了同一首，还得请它停", listOf("停"), new.calls)
     }
 
     @Test
@@ -102,7 +156,7 @@ class MvLeaveTest {
     @Test
     fun speakerThatDidNotStopCanBeAskedAgainAndIsNotResumed() = runTest {
         var bad = true
-        val a = Speaker { if (bad) error("没有回应") }
+        val a = Speaker(MvFar.State.PLAYING) { if (bad) error("没有回应") }
         val x = leave(Deck(null), a)
         assertEquals("没有回应", runCatching { x.hush() }.exceptionOrNull()?.message)
         x.back()

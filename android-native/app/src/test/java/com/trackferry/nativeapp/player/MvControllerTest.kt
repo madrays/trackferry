@@ -183,6 +183,80 @@ class MvControllerTest {
     }
 
     @Test
+    fun speakerThatChangesSongWithoutPausingFirstWins() = runTest {
+        val far = Far().apply { at = MvFar.State.PLAYING }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        tick()
+        far.at = MvFar.State.BUSY
+        tick()
+        assertEquals("小爱说话时说不准，不关", MvPhase.ON, mv.show.value?.phase)
+        far.at = MvFar.State.OTHER
+        tick()
+        runCurrent()
+        assertNull(mv.show.value)
+        assertEquals(listOf("停"), far.calls)
+    }
+
+    @Test
+    fun retryAfterSpeakerWasStoppedByHandPlaysAtOnce() = runTest {
+        val far = Far { error("没有回应") }.apply { at = MvFar.State.PLAYING }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        assertEquals(MvPhase.HELD, mv.show.value?.phase)
+        far.at = MvFar.State.HELD
+        mv.retry()
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertTrue(host.player.playing)
+        assertEquals(listOf("停"), far.calls)
+    }
+
+    @Test
+    fun keysStayWithTheSongUnlessMvCanReallyPlay() = runTest {
+        host.song = null
+        host.far = Far { error("没有回应") }
+        val mv = opened()
+        assertEquals(MvPhase.HELD, mv.show.value?.phase)
+        assertFalse(mv.takeKey(KeyEvent.KEYCODE_MEDIA_PLAY, true))
+        assertTrue(host.players.isEmpty())
+        mv.close()
+        host.far = null
+        host.song = MvDeck.Song("7", 7, true, 3)
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        host.player.listener.onUnplayable(MvVerdict(MvFit.NO, MvPart.SOUND, "DTS"))
+        assertEquals(MvPhase.BLOCKED, mv.show.value?.phase)
+        assertFalse(mv.takeKey(KeyEvent.KEYCODE_MEDIA_PLAY, true))
+        assertTrue("媒体会话也一起放开", host.player.gone)
+    }
+
+    @Test
+    fun sleepTimerEndingWhileTheSpeakerStopsKeepsMvSilent() = runTest {
+        for (ticked in listOf(true, false)) {
+            val stopped = CompletableDeferred<Unit>()
+            val far = Far { stopped.await() }
+            host.song = null
+            host.far = far
+            host.until = 5_000
+            host.clockNow = 1_000
+            val mv = opened()
+            host.until = 0
+            host.clockNow = 5_001
+            if (ticked) tick()
+            stopped.complete(Unit)
+            runCurrent()
+            assertEquals(MvPhase.ON, mv.show.value?.phase)
+            assertFalse(host.player.playing)
+            mv.close()
+            runCurrent()
+            assertEquals("音箱也不再响", listOf("停"), far.calls)
+        }
+    }
+
+    @Test
     fun cancelledSleepTimerChangesNothing() = runTest {
         host.until = 5_000
         opened()
@@ -210,6 +284,11 @@ class MvControllerTest {
         opened()
         host.player.listener.onSkip()
         assertEquals(listOf("停", "MV", "放开", "下一首"), host.log)
+        host.log.clear()
+        host.song = MvDeck.Song("7", 7, true, 1) // 只有这一首
+        opened()
+        host.player.listener.onSkip()
+        assertEquals(listOf("停", "MV", "放开"), host.log)
         host.log.clear()
         host.song = MvDeck.Song("9", 9, true, 3) // 从别处点进来的
         opened()

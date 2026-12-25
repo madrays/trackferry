@@ -6,6 +6,8 @@ import com.trackferry.nativeapp.data.libraryNumber
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.AdminApiException
+import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.MvList
 
 /** 把 MV 接到这个应用的播放器、服务端和设置上。 */
@@ -53,11 +55,11 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         return when (target.kind) {
             OutputKind.XiaoAi -> {
                 val flow = net.liveState.value.onDeck(id) ?: return null
-                if (flow.runId <= 0 || flow.trackId != track || flow.phase == "paused") null else SpeakerFar(net, target, flow.runId)
+                if (!plays(flow, track)) null else SpeakerFar(net, target, flow.runId)
             }
             OutputKind.Tv, OutputKind.Cast -> {
                 val now = app.playbackController.tvNow?.takeIf { it.device == id } ?: return null
-                if (now.tracks.getOrNull(now.index)?.libraryNumber() != track || !busy(now.phase)) null
+                if (!plays(now, track)) null
                 else TvFar(net, target, now.entry) { app.playbackController.tvNow?.takeIf { it.device == id } }
             }
             OutputKind.Local -> null
@@ -68,11 +70,10 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         override val name = target.name
         override suspend fun stop() { net.pauseSpeakerHandoff(target.id, run).getOrThrow() }
         override suspend fun resume() { net.sendRemoteControl(target, "play").getOrThrow() }
-        override suspend fun next() { net.sendRemoteControl(target, "next").getOrThrow() }
-        override fun state(): MvFar.State {
-            val flow = net.liveState.value.onDeck(target.id) ?: return MvFar.State.GONE
-            return if (flow.runId != run) MvFar.State.OTHER else if (flow.phase == "playing") MvFar.State.PLAYING else MvFar.State.HELD
+        override suspend fun next() {
+            net.sendRemoteControl(target, "next").onFailure { if (!nothingNext(it)) throw it }
         }
+        override fun state() = stateOf(net.liveState.value.onDeck(target.id), run)
     }
 
     private class TvFar(
@@ -84,26 +85,44 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         override val name = target.name
         override suspend fun stop() = send("pause")
         override suspend fun resume() = send("play")
-        override suspend fun next() = send("next")
-        override fun state(): MvFar.State {
-            val now = latest()
-            return when {
-                now == null || now.phase in setOf("idle", "ended", "error") -> MvFar.State.GONE
-                now.entry != entry -> MvFar.State.OTHER
-                busy(now.phase) -> MvFar.State.PLAYING
-                else -> MvFar.State.HELD
-            }
-        }
+        override suspend fun next() = send("next", ::hasNext)
+        override fun state() = stateOf(latest(), entry)
 
         /** 先取最新的队列版本再发，免得队列改过以后电视不认。 */
-        private suspend fun send(action: String) {
+        private suspend fun send(action: String, wanted: (NetworkRepository.TvSnapshot) -> Boolean = { true }) {
             val now = net.tvSnapshot(target.id).getOrThrow()
             check(now.entry == entry) { "已经换了别的歌" }
-            net.tvQueueCommand(now, action, now.index).getOrThrow()
+            if (wanted(now)) net.tvQueueCommand(now, action, now.index).getOrThrow()
         }
     }
 
-    private companion object {
-        fun busy(phase: String) = phase == "playing" || phase == "buffering"
+    internal companion object {
+        private fun busy(phase: String) = phase == "playing" || phase == "buffering"
+
+        /** 那台设备正在放的就是这首，才轮得到请它停；放着别的歌不去动它。 */
+        fun plays(flow: LiveFlow, track: Long) = flow.runId > 0 && flow.trackId == track && flow.phase != "paused"
+        fun plays(now: NetworkRepository.TvSnapshot, track: Long) =
+            now.tracks.getOrNull(now.index)?.libraryNumber() == track && busy(now.phase)
+
+        fun stateOf(flow: LiveFlow?, run: Long) = when {
+            flow == null -> MvFar.State.GONE
+            flow.runId != run -> MvFar.State.OTHER
+            flow.phase == "playing" -> MvFar.State.PLAYING
+            flow.phase == "paused" -> MvFar.State.HELD
+            else -> MvFar.State.BUSY
+        }
+
+        fun stateOf(now: NetworkRepository.TvSnapshot?, entry: String) = when {
+            now == null || now.phase in setOf("idle", "ended", "error") -> MvFar.State.GONE
+            now.entry != entry -> MvFar.State.OTHER
+            busy(now.phase) -> MvFar.State.PLAYING
+            else -> MvFar.State.HELD
+        }
+
+        /** 电视、投屏只有一首时不发「下一首」，停在这里。 */
+        fun hasNext(now: NetworkRepository.TvSnapshot) = now.tracks.size > 1
+
+        /** 音箱后面没有歌了，停在这里就好。 */
+        fun nothingNext(e: Throwable) = (e as? AdminApiException)?.errorCode == "no_song"
     }
 }
