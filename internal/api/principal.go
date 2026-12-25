@@ -166,6 +166,19 @@ func experienceNegotiated(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get(experienceHeader)) == "1"
 }
 
+// stillAllowed 报告发起这个请求的登录现在还有没有效，给一次要传很久的请求中途核对用。
+// 服务端的读超时到了会取消请求的 context，查询不能跟着它。
+func (s *Server) stillAllowed(r *http.Request) bool {
+	r = r.WithContext(context.WithoutCancel(r.Context()))
+	if r.Context().Value(tvDeviceKey{}) != nil {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		id, err := s.TV.Device(r.Context(), token)
+		return err == nil && id != ""
+	}
+	_, _, ok := s.resolvePrincipal(r)
+	return ok
+}
+
 // requireRole 按声明的角色拦截请求；未登录返回 401，权限不足统一返回 403 forbidden。
 func (s *Server) requireRole(role RouteRole, next http.Handler) http.Handler {
 	next = s.guardExperience(next)

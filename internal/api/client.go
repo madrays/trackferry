@@ -107,6 +107,9 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("GET "+clientAPI+"/stream/{ref}", s.clientStream(false))
 	dev("GET "+clientAPI+"/download/{ref}", s.clientStream(true))
 	dev("GET "+clientAPI+"/cover/{id...}", s.clientCover)
+	dev("GET "+clientAPI+"/mv", s.mvList)
+	dev("GET "+clientAPI+"/mv/{track}", s.mvOf)
+	dev("GET "+clientAPI+"/mv/{track}/stream", s.mvStream)
 
 	// 复用现有业务层：搜索、歌词、收藏、歌单与进度记忆、榜单、热评、输出设备与播放接力
 	dev("GET "+clientAPI+"/search", s.clientSearch)
@@ -186,6 +189,7 @@ func (s *Server) clientPing(w http.ResponseWriter, r *http.Request) {
 		"users":         true,
 		"update":        s.Update != nil,
 		"announce":      s.Engine != nil && s.Stream != nil,
+		"mv":            s.Library != nil,
 		"play_sessions": s.Sessions != nil && s.Library != nil,
 	}
 	multiUser := false

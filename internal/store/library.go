@@ -208,9 +208,9 @@ func (s *Store) DropUnseen(ctx context.Context, scanID int64, root string) (int6
 	return res.RowsAffected()
 }
 
-// DropRootsExcept removes the tracks of roots that no longer exist in the music directory.
+// DropRootsExcept removes the tracks and videos of roots that no longer exist in the music directory.
 func (s *Store) DropRootsExcept(ctx context.Context, roots []string) error {
-	rows, err := s.rd.QueryContext(ctx, `SELECT DISTINCT root FROM tracks WHERE guid = ''`)
+	rows, err := s.rd.QueryContext(ctx, `SELECT root FROM tracks WHERE guid = '' UNION SELECT root FROM videos WHERE substr(root, 1, 1) <> '/'`)
 	if err != nil {
 		return err
 	}
@@ -252,6 +252,10 @@ func (s *Store) DropRootsExcept(ctx context.Context, roots []string) error {
 		}
 		rows.Close()
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE root = ? AND guid = ''`, r); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM videos WHERE root = ?`, r); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -372,6 +376,9 @@ func (s *Store) SwitchMusicRoot(ctx context.Context, settings map[string]string,
 			return 0, err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM folder_playlists`); err != nil {
+			return 0, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM videos WHERE substr(root, 1, 1) <> '/'`); err != nil {
 			return 0, err
 		}
 	}

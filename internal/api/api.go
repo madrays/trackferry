@@ -455,6 +455,15 @@ func (s *Server) Handler() http.Handler {
 		admin("PUT /api/lists/{id}/managers", s.listManagersSet)
 	}
 	admin("PUT /api/library/cast", s.castUpdate)
+	if s.Library != nil {
+		member("GET /api/mv", s.mvList)
+		member("GET /api/mv/{track}", s.mvOf)
+		member("GET /api/mv/{track}/stream", s.mvStream)
+		admin("PUT /api/mv/{track}", s.mvSave)
+		admin("GET /api/mv/pool", s.mvPool)
+		admin("GET /api/mv/folders", s.mvFolders)
+		admin("PUT /api/mv/folders", s.mvFoldersSave)
+	}
 	if s.Library != nil && s.Router != nil {
 		member("GET /api/library", s.libraryStatus)
 		admin("PUT /api/library/sources", s.librarySources)

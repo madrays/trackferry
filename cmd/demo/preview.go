@@ -101,6 +101,7 @@ func runPreview() error {
 	// 加载虚构本地曲库与歌单
 	lib := library.New(musicDir, st, log)
 	_ = lib.Scan(ctx)
+	_ = lib.ReadVideoHeads(ctx)
 	shelf := &lists.Service{St: st, Lib: lib, Log: log, DefaultCover: webui.DefaultPlaylistCover()}
 	_ = shelf.Start(ctx)
 	if pl, err := shelf.CreateLocal(ctx, "晨间轻音乐"); err == nil {

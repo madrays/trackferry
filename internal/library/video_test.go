@@ -1,0 +1,493 @@
+package library
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"trackferry/internal/store"
+)
+
+func box(name string, parts ...[]byte) []byte {
+	body := bytes.Join(parts, nil)
+	return append(append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), name...), body...)
+}
+
+// mp4 只有文件头，没有真的画面。
+func mp4(secs int, video, audio string, w, h int) []byte {
+	mvhd := make([]byte, 100)
+	binary.BigEndian.PutUint32(mvhd[12:], 1000)
+	binary.BigEndian.PutUint32(mvhd[16:], uint32(secs*1000))
+	track := func(kind, codec string, w, h int) []byte {
+		if codec == "" {
+			return nil
+		}
+		entry := make([]byte, 78)
+		binary.BigEndian.PutUint16(entry[24:], uint16(w))
+		binary.BigEndian.PutUint16(entry[26:], uint16(h))
+		return box("trak", box("mdia", box("hdlr", make([]byte, 8), []byte(kind), make([]byte, 12)),
+			box("minf", box("stbl", box("stsd", []byte{0, 0, 0, 0, 0, 0, 0, 1}, box(codec, entry))))))
+	}
+	return slices.Concat(box("ftyp", []byte("isom0000")), box("free", make([]byte, 50)), box("mdat", make([]byte, 300)),
+		box("moov", box("mvhd", mvhd), track("soun", audio, 0, 0), track("vide", video, w, h)))
+}
+
+func ebml(id uint32, parts ...[]byte) []byte {
+	head := bytes.TrimLeft(binary.BigEndian.AppendUint32(nil, id), "\x00")
+	body := bytes.Join(parts, nil)
+	return slices.Concat(head, binary.BigEndian.AppendUint32(nil, 0x10000000|uint32(len(body))), body)
+}
+
+func mkv(secs int) []byte {
+	return slices.Concat(ebml(ebmlHead, ebml(mkvDocType, []byte("matroska"))),
+		// Segment 的长度写成不知道，边录边存的文件就是这样。
+		[]byte{0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		ebml(mkvInfo, ebml(mkvScale, []byte{0x0f, 0x42, 0x40}), ebml(mkvDuration, binary.BigEndian.AppendUint64(nil, math.Float64bits(float64(secs*1000))))),
+		ebml(mkvTracks, ebml(mkvEntry, ebml(mkvCodec, []byte("V_MPEGH/ISO/HEVC")), ebml(mkvPicture, ebml(mkvWidth, []byte{0x0f, 0}), ebml(mkvHeight, []byte{0x08, 0x70}))),
+			ebml(mkvEntry, ebml(mkvCodec, []byte("A_AC3")))),
+		ebml(mkvCluster, make([]byte, 100)))
+}
+
+func TestVideoHead(t *testing.T) {
+	dir := t.TempDir()
+	read := func(name string, data []byte) (store.VideoRow, error) {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		v := store.VideoRow{Container: videoExts[filepath.Ext(name)]}
+		err := readVideoHead(p, &v)
+		return v, err
+	}
+	if v, err := read("a.mp4", mp4(269, "avc1", "mp4a", 1920, 1080)); err != nil || v != (store.VideoRow{Container: "mp4", Video: "h264", Audio: "aac", Width: 1920, Height: 1080, DurationMS: 269000}) {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if v, err := read("a.mov", mp4(10, "hvc1", "ec-3", 3840, 2160)); err != nil || v.Container != "mov" || v.Video != "hevc" || v.Audio != "eac3" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	want := store.VideoRow{Container: "mkv", Video: "hevc", Audio: "ac3", Width: 3840, Height: 2160, DurationMS: 200000}
+	if v, err := read("a.mkv", mkv(200)); err != nil || v != want {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if v, err := read("wrong.mp4", mkv(200)); err != nil || v != want { // 后缀写错的按内容认
+		t.Fatalf("%+v %v", v, err)
+	}
+	// 截断、乱写和套娃的都要很快说读不出来，不能崩。
+	good := [][]byte{mp4(269, "avc1", "mp4a", 1920, 1080), mkv(200)}
+	for n, data := range good {
+		name := []string{"cut.mp4", "cut.mkv"}[n]
+		for i := range data {
+			_, _ = read(name, data[:i])
+			bad := bytes.Clone(data)
+			bad[i] ^= 0xff
+			_, _ = read(name, bad)
+		}
+	}
+	deep := []byte{}
+	for range 2000 {
+		deep = box("trak", deep)
+	}
+	for name, data := range map[string][]byte{"empty.mp4": nil, "text.mp4": []byte(strings.Repeat("hello ", 500)), "deep.mp4": deep, "a.avi": []byte("RIFF0000AVI LIST")} {
+		if v, err := read(name, data); err == nil {
+			t.Fatalf("%s: %+v", name, v)
+		}
+	}
+}
+
+// 几十 GB 的文件只读开头几块；每个 box 都小、数量极多的，读到上限为止。
+func TestVideoHeadIsBounded(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "huge.mp4")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	head := []byte{0, 0, 0, 1, 'm', 'd', 'a', 't', 0, 0, 0, 8, 0, 0, 0, 0} // 32 GB
+	if _, err := f.Write(head); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(mp4(269, "avc1", "mp4a", 1920, 1080), 32<<30); err != nil {
+		t.Skip("这个磁盘不支持稀疏文件", err)
+	}
+	v := store.VideoRow{Container: "mp4"}
+	if err := readVideoHead(p, &v); err != nil || v.DurationMS != 269000 {
+		t.Fatalf("%+v %v", v, err)
+	}
+	count := &countingReader{r: bytes.NewReader(bytes.Repeat([]byte{0, 0, 0, 8, 'f', 'r', 'e', 'e'}, 4<<20))}
+	h := &headFile{r: count, size: 32 << 20, left: headBlocks}
+	if err := (&mp4Reader{h: h, v: &v}).walk(0, h.size, 0); err == nil || count.n > headBlocks*headBlock {
+		t.Fatal(err, count.n)
+	}
+}
+
+type countingReader struct {
+	r io.ReaderAt
+	n int64
+}
+
+func (c *countingReader) ReadAt(p []byte, at int64) (int, error) {
+	n, err := c.r.ReadAt(p, at)
+	c.n += int64(n)
+	return n, err
+}
+
+// mvNames 是一首歌现在的 MV，文件名不带后缀；手动指定的前面加 *。
+func mvNames(t *testing.T, l *Library, song string) []string {
+	t.Helper()
+	if err := l.ReadVideoHeads(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	track, ok := at(l, song)
+	if !ok {
+		t.Fatal("没有这首歌", song)
+	}
+	mvs, err := l.MVOf(t.Context(), track.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ids, err := l.MVTracks(t.Context())
+	if err != nil || slices.Contains(ids, track.ID) != (len(mvs) > 0) {
+		t.Fatal("清单和单首的不一致", ids, mvs, err)
+	}
+	out := []string{}
+	for _, v := range mvs {
+		name := v.Name()
+		if !v.Auto {
+			name = "*" + name
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+func wantMV(t *testing.T, l *Library, song string, want ...string) {
+	t.Helper()
+	if got := mvNames(t, l, song); !slices.Equal(got, append([]string{}, want...)) {
+		t.Fatalf("%s 的 MV 是 %q，应是 %q", song, got, want)
+	}
+}
+
+func TestVideosFollowTheFiles(t *testing.T) {
+	const song = "歌手甲/专辑/01 远山.flac"
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, dir := newLib(t, map[string][]byte{song: flac("远山", "歌手甲", 200), "歌手甲/专辑/01 远山.mp4": clip, "歌手乙 - 夜路.mp4": clip})
+	scan(t, l, 1)
+	wantMV(t, l, song, "01 远山")
+	track, _ := at(l, song)
+	first, _ := l.MVOf(t.Context(), track.ID)
+	if v := first[0]; v.Video != "h264" || v.Height != 1080 || v.DurationMS != 200000 {
+		t.Fatalf("%+v", v)
+	}
+	scan(t, l, 1) // 没变的不再动
+	if again, _ := l.MVOf(t.Context(), track.ID); !reflect.DeepEqual(again, first) {
+		t.Fatalf("%+v", again)
+	}
+
+	// 改名、换目录、删除。
+	mv := filepath.Join(dir, "MV")
+	os.Mkdir(mv, 0o755)
+	os.Rename(filepath.Join(dir, "歌手甲/专辑/01 远山.mp4"), filepath.Join(mv, "歌手甲 - 远山 1080p.mp4"))
+	scan(t, l, 1)
+	wantMV(t, l, song, "歌手甲 - 远山 1080p")
+	if f, _, err := l.OpenMV(t.Context(), track.ID, first[0].ID); err == nil {
+		f.Close()
+		t.Fatal("旧编号还能用")
+	}
+	os.Rename(filepath.Join(mv, "歌手甲 - 远山 1080p.mp4"), filepath.Join(mv, "歌手甲 - 别的.mp4"))
+	scan(t, l, 1)
+	wantMV(t, l, song)
+	os.Rename(filepath.Join(mv, "歌手甲 - 别的.mp4"), filepath.Join(mv, "歌手甲 - 远山.mp4"))
+	scan(t, l, 1)
+	wantMV(t, l, song, "歌手甲 - 远山")
+	os.RemoveAll(mv)
+	scan(t, l, 1)
+	wantMV(t, l, song)
+
+	// 顶层只有散放的视频、没有散放的歌，也要看到；歌的数量不受影响。
+	put(t, dir, "歌手甲 - 远山.mp4", clip)
+	scan(t, l, 1)
+	wantMV(t, l, song, "歌手甲 - 远山")
+	if _, total, _ := l.MVPool(t.Context(), "", 50); total != 2 {
+		t.Fatal(total)
+	}
+	// 换了内容要重新读：两小时的是整场，不配。
+	put(t, dir, "歌手甲 - 远山.mp4", append(mp4(7800, "avc1", "mp4a", 1920, 1080), 0, 0, 0, 0))
+	scan(t, l, 1)
+	wantMV(t, l, song)
+	// 只有声音的 mp4 不是 MV。
+	put(t, dir, "歌手甲 - 远山.mp4", mp4(200, "", "mp4a", 0, 0))
+	scan(t, l, 1)
+	wantMV(t, l, song)
+}
+
+// 还没读过文件头时不知道多长，先不给，免得把整场演唱会当成 MV。
+func TestVideoWaitsForItsHead(t *testing.T) {
+	l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200), "歌手甲 - 远山.mp4": mp4(200, "avc1", "mp4a", 1280, 720)})
+	scan(t, l, 1)
+	if _, ids, _ := l.MVTracks(t.Context()); len(ids) != 0 {
+		t.Fatal(ids)
+	}
+	wantMV(t, l, "a.flac", "歌手甲 - 远山")
+}
+
+func TestBrokenAndRemoteVideos(t *testing.T) {
+	l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200), "歌手甲 - 远山.mp4": []byte("坏的")})
+	scan(t, l, 1)
+	wantMV(t, l, "a.flac", "歌手甲 - 远山") // 读不出时长，名字对得上就给
+
+	was := isRemoteFS
+	isRemoteFS = func(string) bool { return true }
+	defer func() { isRemoteFS = was }()
+	// 内容是整场的长度，读了就不会配；还在，说明没有打开过。
+	l, _ = newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200), "歌手甲 - 远山.mp4": mp4(7800, "avc1", "mp4a", 1280, 720)})
+	scan(t, l, 1)
+	wantMV(t, l, "a.flac", "歌手甲 - 远山")
+	vs, _ := l.st.Videos(t.Context())
+	if len(vs) != 1 || vs[0].Head != store.HeadSkipped || vs[0].DurationMS != 0 {
+		t.Fatalf("%+v", vs)
+	}
+}
+
+func TestChooseMV(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, dir := newLib(t, map[string][]byte{"歌/a.flac": flac("远山", "歌手甲", 200), "MV/歌手甲 - 远山.mp4": clip, "MV/现场片段.mp4": clip})
+	scan(t, l, 1)
+	const song = "歌/a.flac"
+	wantMV(t, l, song, "歌手甲 - 远山")
+	id := func() int64 { track, _ := at(l, song); return track.ID }
+	pool, _, err := l.MVPool(ctx, "片段", 50)
+	if err != nil || len(pool) != 1 {
+		t.Fatal(pool, err)
+	}
+	set := func(v int64) {
+		t.Helper()
+		if err := l.SetMV(ctx, id(), &v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(pool[0].ID)
+	wantMV(t, l, song, "*现场片段")
+	unknown := int64(999)
+	if err := l.SetMV(ctx, id(), &unknown); !errors.Is(err, ErrNoMV) {
+		t.Fatal(err)
+	}
+
+	// 重扫、重启、文件丢了又回来，选择都在；丢了的时候没有按钮，也不退回自动的。
+	scan(t, l, 1)
+	wantMV(t, l, song, "*现场片段")
+	l = New(dir, l.st, l.log)
+	scan(t, l, 1)
+	wantMV(t, l, song, "*现场片段")
+	away := filepath.Join(t.TempDir(), "x.mp4")
+	os.Rename(filepath.Join(dir, "MV/现场片段.mp4"), away)
+	scan(t, l, 1)
+	wantMV(t, l, song)
+	os.Rename(away, filepath.Join(dir, "MV/现场片段.mp4"))
+	scan(t, l, 1)
+	wantMV(t, l, song, "*现场片段")
+	// 歌的编号换了也认得。
+	if err := l.st.DropTracks(ctx, []int64{id()}); err != nil {
+		t.Fatal(err)
+	}
+	old := id()
+	l = New(dir, l.st, l.log)
+	scan(t, l, 1)
+	if id() == old {
+		t.Fatal("编号没有换")
+	}
+	wantMV(t, l, song, "*现场片段")
+
+	set(0)
+	wantMV(t, l, song)
+	scan(t, l, 1)
+	wantMV(t, l, song)
+	if err := l.SetMV(ctx, id(), nil); err != nil {
+		t.Fatal(err)
+	}
+	wantMV(t, l, song, "歌手甲 - 远山")
+}
+
+func TestMVFolders(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, main := newLib(t, map[string][]byte{"歌/a.flac": flac("远山", "歌手甲", 200), "MV/b.mp4": clip})
+	scan(t, l, 1)
+	const song = "歌/a.flac"
+	mv := t.TempDir()
+	put(t, mv, "歌手甲/远山.mp4", clip)
+	put(t, mv, "歌手甲/远山.flac", flac("远山", "歌手甲", 200)) // 里面的歌不收
+	for _, bad := range [][]string{{""}, {"MV"}, {"/etc"}, {main}, {filepath.Join(main, "MV")}, {filepath.Dir(main)}, {mv + "/none"}, {mv, filepath.Join(mv, "歌手甲")}} {
+		if err := l.SetMVFolders(ctx, bad); err == nil {
+			t.Fatalf("%q 应该拒绝", bad)
+		}
+	}
+	if err := l.SetMVFolders(ctx, []string{mv + "/"}); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, song, "远山")
+	fs, err := l.MVFolders(ctx)
+	if err != nil || len(fs) != 1 || fs[0] != (MVFolder{Dir: mv, Videos: 1}) {
+		t.Fatalf("%+v %v", fs, err)
+	}
+	track, _ := at(l, song)
+	f, _, err := l.OpenMV(ctx, track.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	// 整个空了先留着；移除文件夹就没有了；选择按完整路径记，加回来还在。
+	pool, _, _ := l.MVPool(ctx, "远山", 50)
+	if err := l.SetMV(ctx, track.ID, &pool[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	away := filepath.Join(t.TempDir(), "歌手甲")
+	os.Rename(filepath.Join(mv, "歌手甲"), away)
+	scan(t, l, 1)
+	wantMV(t, l, song, "*远山")
+	if f, _, err := l.OpenMV(ctx, track.ID, 0); !errors.Is(err, ErrNoMV) {
+		f.Close()
+		t.Fatal(err)
+	}
+	os.Rename(away, filepath.Join(mv, "歌手甲"))
+	if err := l.SetMVFolders(ctx, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	wantMV(t, l, song)
+	scan(t, l, 1)
+	if vs, _ := l.st.Videos(ctx); len(vs) != 1 {
+		t.Fatalf("%+v", vs)
+	}
+	if err := l.SetMVFolders(ctx, []string{mv}); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, song, "*远山")
+}
+
+// 音乐文件夹没有当曲库时，MV 文件夹照样读，配服务器上的歌；音乐文件夹里的视频不算。
+func TestMVFolderWithServerLibrary(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, main := newLib(t, map[string][]byte{"乙 - 远山.mp4": clip})
+	mv := filepath.Join(main, "MV")
+	put(t, mv, "乙 - 远山 4K.mp4", clip)
+	l.Servers = []Server{&fakeServer{linked: true, titles: []string{"远山"}}}
+	l.FolderBlock = func() string { return FolderNotDocker }
+	if err := l.Linked(ctx, KindNavidrome); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetMVFolders(ctx, []string{mv}); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "乙 - 远山 4K")
+}
+
+// 视频和另加的文件夹、换主文件夹。
+func TestVideosOfExtraAndSwitchedFolders(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
+	l, main := newLib(t, map[string][]byte{"歌/a.flac": flac("远山", "歌手甲", 200), "MV/歌手甲 - 远山.mp4": clip})
+	other := filepath.Join(t.TempDir(), "另一处")
+	put(t, other, "MV/歌手甲 - 远山 4K.mkv", mkv(200))
+	added, err := l.AddFolder(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	const song = "歌/a.flac"
+	wantMV(t, l, song, "歌手甲 - 远山", "歌手甲 - 远山 4K") // 各端都能放的在前
+	if err := l.RemoveFolder(ctx, added.Name); err != nil {
+		t.Fatal(err)
+	}
+	wantMV(t, l, song, "歌手甲 - 远山")
+
+	next := t.TempDir()
+	put(t, next, "歌/a.flac", flac("远山", "歌手甲", 200))
+	if err := l.SwitchDir(ctx, next, next, nil); err != nil {
+		t.Fatal(err)
+	}
+	if vs, _ := l.st.Videos(ctx); len(vs) != 0 {
+		t.Fatalf("换了文件夹还留着旧的视频 %+v", vs)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, song)
+	if err := l.SwitchDir(ctx, main, main, nil); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, song, "歌手甲 - 远山")
+	// 整个空了先留着，和歌一样；一个目录没了就删。
+	os.RemoveAll(filepath.Join(main, "MV"))
+	scan(t, l, 1)
+	wantMV(t, l, song)
+}
+
+func TestOpenMVStaysInside(t *testing.T) {
+	ctx := t.Context()
+	l, dir := newLib(t, map[string][]byte{"歌/a.flac": flac("远山", "歌手甲", 200), "MV/歌手甲 - 远山.mp4": mp4(200, "avc1", "mp4a", 1920, 1080)})
+	scan(t, l, 1)
+	wantMV(t, l, "歌/a.flac", "歌手甲 - 远山")
+	track, _ := at(l, "歌/a.flac")
+	p := filepath.Join(dir, "MV/歌手甲 - 远山.mp4")
+	secret := filepath.Join(t.TempDir(), "secret.txt")
+	os.WriteFile(secret, []byte("x"), 0o600)
+	os.Remove(p)
+	if err := os.Symlink(secret, p); err != nil {
+		t.Skip(err)
+	}
+	if _, _, err := l.OpenMV(ctx, track.ID, 0); !errors.Is(err, ErrNoMV) {
+		t.Fatal("视频换成了指向别的文件的链接", err)
+	}
+	for _, bad := range []store.VideoRow{{Path: "../x.mp4", Root: "MV"}, {Path: "MV/x.txt", Root: "MV"}, {Path: "/vol1/MV/../../etc/x.mp4", Root: "/vol1/MV"}, {Path: "/etc/x.mp4", Root: "/vol1/MV"}} {
+		if p, ok := l.videoFile(bad); ok {
+			t.Fatal(p)
+		}
+	}
+}
+
+// 没有视频时，曲库、同步记录和扫描报告与只有歌时逐项一致，也不往新表里写。
+func TestNoVideosChangeNothing(t *testing.T) {
+	files := map[string][]byte{"歌手甲/a.flac": flac("远山", "歌手甲", 200), "歌手甲/b.mp3": id3("夜路", "歌手乙"), "歌手甲/c.ape": []byte("x"), "歌手甲/readme.txt": []byte("x")}
+	// 加这个功能之前的程序，对同样的文件给出的报告。
+	const wantReport = `{"started_ms":0,"added":2,"removed":0,"source":"files","skipped":1,"skipped_by":{"format":1},"skipped_some":{"format":["c.ape"]},"roots":[{"name":"歌手甲","tracks":2,"by_name":0,"unreadable":0,"damaged":0,"samples":[]}]}`
+	run := func(extra map[string][]byte) (Report, []store.TrackRow, int64) {
+		all := map[string][]byte{}
+		for _, m := range []map[string][]byte{files, extra} {
+			for k, v := range m {
+				all[k] = v
+			}
+		}
+		l, dir := newLib(t, all)
+		when := time.UnixMilli(1700000000000)
+		for name := range all {
+			os.Chtimes(filepath.Join(dir, name), when, when)
+		}
+		scan(t, l, 2)
+		rep := *l.Status().Last
+		rep.StartedMS, rep.FinishedMS = 0, 0
+		return rep, l.index().rows, l.IndexVersion()
+	}
+	rep, rows, version := run(nil)
+	raw, _ := json.Marshal(rep)
+	if string(raw) != wantReport {
+		t.Fatal(string(raw))
+	}
+	rep2, rows2, version2 := run(map[string][]byte{"歌手甲/a.mp4": mp4(200, "avc1", "mp4a", 1920, 1080)})
+	if !reflect.DeepEqual(rep, rep2) || !reflect.DeepEqual(rows, rows2) || version != version2 {
+		t.Fatalf("视频影响了歌曲：\n%+v\n%+v", rep, rep2)
+	}
+}

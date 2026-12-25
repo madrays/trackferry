@@ -623,14 +623,7 @@ var trackNo = regexp.MustCompile(`^(?:CD\s*\d+\s*)?\d{1,3}(?:\s*[-._、]\s*|\s+)
 func FromName(rel string) (title, artist string) {
 	base := path.Base(rel)
 	base = StripMediaExt(base)
-	if loc := trackNo.FindStringIndex(base); loc != nil && loc[1] < len(base) {
-		// "1874.mp3" or "7 Years.mp3" are titles, not numbers: only strip when a
-		// separator other than a space follows, or the number has a leading zero.
-		num := base[:loc[1]]
-		if strings.ContainsAny(num, "-._、") || strings.HasPrefix(num, "0") {
-			base = strings.TrimSpace(base[loc[1]:])
-		}
-	}
+	base = StripTrackNo(base)
 	for _, sep := range []string{" - ", " – ", " — ", "－", "-", "_"} {
 		if a, b, ok := strings.Cut(base, sep); ok {
 			a, b = strings.TrimSpace(a), strings.TrimSpace(b)
@@ -643,6 +636,19 @@ func FromName(rel string) (title, artist string) {
 		}
 	}
 	return strings.TrimSpace(base), ""
+}
+
+// StripTrackNo drops the track number a file name starts with ("01. 歌名" → "歌名").
+func StripTrackNo(base string) string {
+	if loc := trackNo.FindStringIndex(base); loc != nil && loc[1] < len(base) {
+		// "1874.mp3" or "7 Years.mp3" are titles, not numbers: only strip when a
+		// separator other than a space follows, or the number has a leading zero.
+		num := base[:loc[1]]
+		if strings.ContainsAny(num, "-._、") || strings.HasPrefix(num, "0") {
+			return strings.TrimSpace(base[loc[1]:])
+		}
+	}
+	return base
 }
 
 func parseSlashInt(s string) int {

@@ -87,6 +87,9 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	read("/comments", s.songComments) // 歌曲热评，与网页同一份开关和缓存
 	read("/network", s.tvNetwork)     // 下发在家/在外地址，电视自动保存第二个地址，无需重新配对
 	read("/audio", s.tvAudio)
+	read("/mv", s.mvList) // 歌曲的 MV，与网页同一份
+	read("/mv/{track}", s.mvOf)
+	read("/mv/{track}/stream", s.mvStream)
 	// 榜单，与网页「榜单」页同一份；电视只拿到歌的信息，不带文件路径
 	read("/charts", s.charts)
 	read("/charts/{platform}", s.chartsOf)

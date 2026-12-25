@@ -145,6 +145,8 @@ type Library struct {
 	empty   time.Time          // the folder read empty from then on, tracks still indexed
 	forget  bool               // the next scan drops the tracks of an empty folder at once
 
+	mvs mvState // which songs have videos, see video.go
+
 	thumbs      string // where small covers are kept
 	thumbsGrew  func()
 	thumbWrites atomic.Int64
@@ -152,7 +154,8 @@ type Library struct {
 
 // New returns a Library over dir. Call Run to load the index and keep it fresh.
 func New(dir string, st *store.Store, log *slog.Logger) *Library {
-	return &Library{dir: dir, st: st, log: log, idx: newIndex(nil), trigger: make(chan struct{}, 1), retimed: make(chan struct{}, 1)}
+	return &Library{dir: dir, st: st, log: log, idx: newIndex(nil), trigger: make(chan struct{}, 1), retimed: make(chan struct{}, 1),
+		mvs: mvState{wake: make(chan struct{}, 1)}}
 }
 
 // Dir 返回当前生效的音乐文件夹路径。
@@ -528,6 +531,7 @@ func (l *Library) Run(ctx context.Context) {
 	if err := l.Load(ctx); err != nil {
 		l.log.Warn("曲库　索引读不出来", "原因", err)
 	}
+	go l.runVideoHeads(ctx)
 	failed := 0
 	for {
 		sctx, cancel := context.WithCancel(ctx)
@@ -634,10 +638,22 @@ func every[T any](s []T, f func(T) bool) bool {
 
 const batch = 200
 
-// Scan walks the music directory once. Unchanged files (same size and time) are not reopened.
-func (l *Library) Scan(ctx context.Context) (err error) {
+// Scan reads the library, then the MV folders, which never hold up or fail the songs.
+func (l *Library) Scan(ctx context.Context) error {
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
+	err := l.scan(ctx)
+	if ctx.Err() == nil {
+		if verr := l.scanMVFolders(ctx); verr != nil && ctx.Err() == nil {
+			l.log.Warn("MV　文件夹没有读完，下次再读", "原因", verr)
+		}
+	}
+	l.videosChanged()
+	return err
+}
+
+// scan walks the music directory once. Unchanged files (same size and time) are not reopened.
+func (l *Library) scan(ctx context.Context) (err error) {
 	started := time.Now()
 	id, err := l.st.StartScan(ctx, started)
 	if err != nil {
@@ -774,6 +790,10 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 	}
 	format, _ := l.st.Setting(ctx, settingFilesFormat)
 	reread := format != filesFormat
+	videos, err := l.newVideoScan(ctx)
+	if err != nil {
+		return err
+	}
 	roots := []string{}
 	var clash []string // made in the music folder after an extra folder took the name
 	loose := false
@@ -796,7 +816,7 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 				continue
 			}
 			roots = append(roots, e.Name())
-		} else if isRegular && isScannableExt(strings.ToLower(filepath.Ext(e.Name()))) {
+		} else if ext := strings.ToLower(filepath.Ext(e.Name())); isRegular && (isScannableExt(ext) || videoExts[ext] != "") {
 			loose = true
 		}
 	}
@@ -810,7 +830,7 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 	held := map[string]bool{}
 	for _, f := range extras {
 		roots = append(roots, f.Name)
-		if held[f.Name], err = l.keepEmptyExtra(ctx, f, known, forget, started); err != nil {
+		if held[f.Name], err = l.keepEmptyExtra(ctx, f, holdsFolder(known, f.Name) || videos.holds(f.Name), forget, started); err != nil {
 			return err
 		}
 	}
@@ -838,7 +858,7 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 			l.mu.Unlock()
 			continue
 		}
-		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, reread); err != nil {
+		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, videos, reread); err != nil {
 			return err
 		}
 	}
@@ -852,13 +872,16 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 			if err := l.st.DropUnseenFolderPlaylists(ctx, id, rr.Name); err != nil {
 				return err
 			}
+			if err := videos.dropUnseen(ctx, rr.Name); err != nil {
+				return err
+			}
 			l.mu.Lock()
 			rep.Removed += int64(n)
 			l.mu.Unlock()
 		}
 	}
 	if mainErr == nil {
-		if err := l.dropGone(ctx, rep, roots, len(entries) == 0, known, started); err != nil {
+		if err := l.dropGone(ctx, rep, roots, len(entries) == 0, known, videos, started); err != nil {
 			return err
 		}
 	}
@@ -881,14 +904,14 @@ func (l *Library) Scan(ctx context.Context) (err error) {
 // dropGone drops the tracks of folders no longer there. A folder read empty while tracks are
 // indexed may be a share that dropped: its tracks stay until it has read empty for EmptyGrace,
 // or until ForgetEmpty asks.
-func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, empty bool, known map[string]store.TrackRow, now time.Time) error {
+func (l *Library) dropGone(ctx context.Context, rep *Report, roots []string, empty bool, known map[string]store.TrackRow, videos *videoScan, now time.Time) error {
 	n := 0 // songs of the music folder itself
 	for p, t := range known {
 		if t.GUID == "" && !l.inExtra(p) {
 			n++
 		}
 	}
-	indexed := n > 0
+	indexed := n > 0 || videos.inMusicFolder(l)
 	l.mu.Lock()
 	forget := l.forget
 	l.forget = false
@@ -962,7 +985,7 @@ func skip(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@") || strings.HasPrefix(name, "#")
 }
 
-func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, reread bool) error {
+func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, videos *videoScan, reread bool) error {
 	dir := l.Dir()
 	covers := &folderCovers{file: l.File, known: map[string]string{}}
 	fsCache := &remoteFSCache{}
@@ -1049,6 +1072,10 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			fi = statInfo
 		}
 		if format == "" && !m3uFile {
+			if videoExts[ext] != "" {
+				videos.see(rr.Name, rel, d, fi)
+				return nil
+			}
 			if why := localSkipReason(ext); why != "" {
 				l.mu.Lock()
 				rep.Skipped++
@@ -1294,6 +1321,9 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		return err
 	}
 	if err := flush(); err != nil {
+		return err
+	}
+	if err := videos.save(ctx); err != nil {
 		return err
 	}
 	l.mu.Lock()

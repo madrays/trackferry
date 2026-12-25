@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"trackferry/internal/names"
 	"trackferry/internal/store"
@@ -13,6 +14,7 @@ import (
 
 // index is immutable once built.
 type index struct {
+	born                 int64 // tells one built index from another; a copy with other marks keeps it
 	listRoot             string
 	extraScopes          map[string]string // name of each extra folder -> ListRoot of its songs
 	version              int64             // published together with rows, in ascending ID order
@@ -42,8 +44,10 @@ type index struct {
 	filePlaylistByID     map[string]int
 }
 
+var indexes atomic.Int64
+
 func newIndex(rows []store.TrackRow) *index {
-	x := &index{rows: rows, byTitle: map[string][]int{}, byArtist: map[string][]int{},
+	x := &index{born: indexes.Add(1), rows: rows, byTitle: map[string][]int{}, byArtist: map[string][]int{},
 		byArtistHan: map[string][]int{}, byArtistLatin: map[string][]int{},
 		byPath: make(map[string]int, len(rows)), byID: make(map[int64]int, len(rows)), hay: make([]string, len(rows)), covers: map[string]bool{}}
 	// Singers are what tags credit; a file name's guess does not count.

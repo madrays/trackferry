@@ -33,6 +33,12 @@ components:
       description: 已登录的网页用户会话。
 
   parameters:
+    MVTrack:
+      name: track
+      in: path
+      required: true
+      description: 曲库里的歌曲编号
+      schema: { type: integer, format: int64 }
     UpdatePlatform:
       name: platform
       in: query
@@ -93,6 +99,20 @@ components:
             playable: { type: boolean }
             why: { type: string, description: 放不了的原因 }
             album_id: { type: string, description: 曲库里的专辑编号，没有就省略 }
+    MV:
+      type: object
+      required: [id, name, container, video, audio, width, height, duration_ms, size, auto]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, description: 文件名，不含目录和后缀 }
+        container: { type: string, enum: [mp4, mov, mkv, webm, avi, ts, mpeg, wmv, flv] }
+        video: { type: string, description: 画面编码，如 h264、hevc、vp9、av1。空表示不知道，要试了才知道能不能放 }
+        audio: { type: string, description: 声音编码，如 aac、ac3、eac3、dts。空表示没有声音或不知道 }
+        width: { type: integer, description: 0 表示不知道 }
+        height: { type: integer }
+        duration_ms: { type: integer, format: int64, description: 0 表示不知道 }
+        size: { type: integer, format: int64, description: 字节 }
+        auto: { type: boolean, description: 自动配上的；管理员指定的为 false }
     PlaySession:
       type: object
       required: [id, rev, total, mode, at, index, round, position_ms, seq, saved, used_at]
@@ -1440,6 +1460,90 @@ paths:
           description: ETag 未变更
         '404':
           description: 封面不存在
+
+  /api/client/v1/mv:
+    get:
+      summary: 有 MV 的歌曲编号清单
+      description: capabilities 里有 mv 才有。没有时把它当作空清单。界面按编号在不在清单里决定显示按钮，不必逐首查询。带 If-None-Match，没变时返回 304。
+      tags: [Library]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          description: 没有 MV 时 tracks 是空数组
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rev, tracks]
+                properties:
+                  rev: { type: string, description: 清单的版本，也是 ETag }
+                  tracks:
+                    type: array
+                    items: { type: integer, format: int64 }
+        '304':
+          description: 清单没有变
+
+  /api/client/v1/mv/{track}:
+    get:
+      summary: 一首歌的 MV，第一个是默认的
+      tags: [Library]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - $ref: '#/components/parameters/MVTrack'
+      responses:
+        '200':
+          description: 没有 MV 时 items 是空数组
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/MV' }
+        '404':
+          description: 曲库里没有这首歌
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/client/v1/mv/{track}/stream:
+    get:
+      summary: 视频原文件，边读边发，不转码
+      description: 支持 Range、If-Range、HEAD 和 ETag。只给配给这首歌的视频。传输中途登录失效，十几秒内断开。
+      tags: [Media]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - $ref: '#/components/parameters/MVTrack'
+        - name: v
+          in: query
+          description: 视频编号，省略时给默认那个
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: Range
+          in: header
+          schema: { type: string, example: bytes=0-65535 }
+      responses:
+        '200':
+          description: 整个文件
+        '206':
+          description: 一段
+        '304':
+          description: ETag 未变更
+        '404':
+          description: 没有这首歌（no_track）；没有这个 MV 或文件已不在（no_mv）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '416':
+          description: 分段超出文件
 
   /api/client/v1/live:
     get:

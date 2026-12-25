@@ -84,21 +84,24 @@ func (l *Library) ExtraFolders() []ExtraFolder {
 func (l *Library) ExtraStates() []ExtraState {
 	out := []ExtraState{}
 	for _, f := range l.ExtraFolders() {
-		s := ExtraState{ExtraFolder: f}
-		switch some, err := peek(f.Dir); {
-		case errors.Is(err, os.ErrNotExist):
-			s.Error = "missing"
-		case err != nil:
-			s.Error = "denied"
-		default:
-			s.Readable = true
-			if !some {
-				s.Error = "empty"
-			}
-		}
+		s := ExtraState{ExtraFolder: f, Error: folderTrouble(f.Dir)}
+		s.Readable = s.Error == "" || s.Error == "empty"
 		out = append(out, s)
 	}
 	return out
+}
+
+// folderTrouble says why a folder gives nothing: "missing", "denied", "empty"; "" when it is fine.
+func folderTrouble(dir string) string {
+	switch some, err := peek(dir); {
+	case errors.Is(err, os.ErrNotExist):
+		return "missing"
+	case err != nil:
+		return "denied"
+	case !some:
+		return "empty"
+	}
+	return ""
 }
 
 // ExtraDirs maps the name of each extra folder to where it is.
@@ -199,24 +202,33 @@ func overlap(a, b string) bool {
 	return in(a, b) || in(b, a)
 }
 
-// AddFolder adds a folder to the library and starts a scan.
-func (l *Library) AddFolder(ctx context.Context, raw string) (ExtraFolder, error) {
-	var none ExtraFolder
+// readableDir checks a folder picked in the page: a full path, not of the system, readable.
+func readableDir(raw string) (string, error) {
 	dir, err := ValidateFolderDir(raw)
 	if err != nil {
-		return none, err
+		return "", err
 	}
 	if dir == "" {
-		return none, ErrSourceRule("请填写要添加的文件夹。")
+		return "", ErrSourceRule("请填写要添加的文件夹。")
 	}
 	if _, err := ValidateFolderDir(realDir(dir)); err != nil { // a link must not lead to a system folder
-		return none, err
+		return "", err
 	}
 	switch _, err := peek(dir); {
 	case errors.Is(err, os.ErrNotExist):
-		return none, ErrSourceRule("没有这个文件夹，请核对路径。")
+		return "", ErrSourceRule("没有这个文件夹，请核对路径。")
 	case err != nil:
-		return none, ErrSourceRule("没有读取权限，请先给 TrackFerry 授权这个文件夹。")
+		return "", ErrSourceRule("没有读取权限，请先给 TrackFerry 授权这个文件夹。")
+	}
+	return dir, nil
+}
+
+// AddFolder adds a folder to the library and starts a scan.
+func (l *Library) AddFolder(ctx context.Context, raw string) (ExtraFolder, error) {
+	var none ExtraFolder
+	dir, err := readableDir(raw)
+	if err != nil {
+		return none, err
 	}
 	unlock := l.pauseScan()
 	defer unlock()
@@ -276,6 +288,9 @@ func (l *Library) RemoveFolder(ctx context.Context, name string) error {
 		return err
 	}
 	if err := l.st.DropUnseenFolderPlaylists(ctx, -1, name); err != nil {
+		return err
+	}
+	if err := l.st.DropVideoRoot(ctx, name); err != nil {
 		return err
 	}
 	return l.Load(ctx)
@@ -354,7 +369,8 @@ func (l *Library) folderName(dir string, given map[string]string) string {
 
 // keepEmptyExtra reports whether the songs of an extra folder that reads empty must stay for
 // now: a share that dropped reads the same as a folder that was emptied (see EmptyGrace).
-func (l *Library) keepEmptyExtra(ctx context.Context, f ExtraFolder, known map[string]store.TrackRow, forget bool, now time.Time) (bool, error) {
+// indexed: songs or videos of it are known.
+func (l *Library) keepEmptyExtra(ctx context.Context, f ExtraFolder, indexed, forget bool, now time.Time) (bool, error) {
 	key := settingEmptySince + "." + f.Name
 	v, err := l.st.Setting(ctx, key)
 	if err != nil {
@@ -363,13 +379,6 @@ func (l *Library) keepEmptyExtra(ctx context.Context, f ExtraFolder, known map[s
 	some, perr := peek(f.Dir)
 	if perr != nil {
 		return false, nil // the scan says why, and drops nothing
-	}
-	indexed := false
-	for p, t := range known {
-		if t.GUID == "" && strings.HasPrefix(p, f.Name+"/") {
-			indexed = true
-			break
-		}
 	}
 	if some || !indexed || forget {
 		if v != "" {
@@ -386,6 +395,16 @@ func (l *Library) keepEmptyExtra(ctx context.Context, f ExtraFolder, known map[s
 		return true, nil
 	}
 	return false, l.st.SetSetting(ctx, key, "")
+}
+
+// holdsFolder reports whether songs of an extra folder are known.
+func holdsFolder(known map[string]store.TrackRow, name string) bool {
+	for p, t := range known {
+		if t.GUID == "" && strings.HasPrefix(p, name+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Browse lists the folders inside dir, for picking one in the page. Only folder names are

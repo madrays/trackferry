@@ -48,7 +48,7 @@ var albums = []demoAlbum{
 	}},
 }
 
-// writeMusic writes the folder: Artist/Album/NN. Artist - Title.wav, cover.jpg, .lrc beside.
+// writeMusic writes the folder: Artist/Album/NN. Artist - Title.wav, cover.jpg, .lrc beside; Artist/MV holds videos.
 func writeMusic(root string) error {
 	for _, a := range albums {
 		dir := filepath.Join(root, a.artist, a.album)
@@ -75,6 +75,9 @@ func writeMusic(root string) error {
 	}
 	// A loose song, named only by its file.
 	if err := writeWAV(filepath.Join(root, "夜行者 - 午夜便利店.wav"), "午夜便利店", 75); err != nil {
+		return err
+	}
+	if err := writeVideos(root); err != nil {
 		return err
 	}
 	fmt.Println("曲库写好了：", root)

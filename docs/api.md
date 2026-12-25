@@ -5,7 +5,7 @@
 这里是管理页使用的 JSON 接口，脚本也能调用。接口可能随版本调整。
 
 - **接客户端**　[鉴权与角色](#鉴权与角色) · [安卓和 Windows 契约](openapi-client-v1.yaml) · [电视](#android-tv) · [连接地址](#在家和在外的地址)
-- **控制播放**　[点歌与音箱](#点歌与音箱) · [曲库与音源](#曲库与音源) · [播放会话](#播放会话) · [列表与榜单](#列表与榜单) · [电视遥控与投放](#电视遥控与投放)
+- **控制播放**　[点歌与音箱](#点歌与音箱) · [曲库与音源](#曲库与音源) · [MV](#mv) · [播放会话](#播放会话) · [列表与榜单](#列表与榜单) · [电视遥控与投放](#电视遥控与投放)
 - **做自动化**　[事件推送](#事件推送) · [推送音频](#推送音频) · [Home Assistant](homeassistant.md#接口) · [音乐闹钟](#音乐闹钟)
 
 ## 播放体验
@@ -176,6 +176,24 @@
 | `PUT /api/sources/netease/prefer` `{"prefer_vip":true}` | 会员优先，默认开启：网易云搜到可播版本时，最多多等 1 秒再用其他免费音源。返回同上 |
 | `POST / GET / DELETE /api/sources/netease/qr` | 取二维码内容 / 查扫码进度（waiting、scanned、expired、done）/ 取消 |
 | `GET·POST·DELETE /api/feiniu` · `GET /api/feiniu/discover` | 飞牛音乐登录与查找 |
+
+## MV
+
+曲库文件夹和「MV 文件夹」里的视频，按文件名配到歌上。歌曲数据里没有「有没有 MV」的字段：先取一次编号清单，界面只查编号在不在里面。清单带 ETag，没变时返回 304。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/mv` | 有 MV 的歌 `{"rev":"…","tracks":[12,98]}`，没有就是空数组 |
+| `GET /api/mv/{track}` | 这首歌的视频 `{"items":[…]}`，第一个是默认的。字段见[契约](openapi-client-v1.yaml)里的 `MV`，不含目录 |
+| `GET /api/mv/{track}/stream?v=视频编号` | 原文件，不转码，支持 Range、If-Range、HEAD 和 ETag；省略 `v` 给默认那个。没配给这首歌的返回 404 `no_mv` |
+| `PUT /api/mv/{track}` `{"video":7}` | 指定这首歌的 MV，只剩这一个；`0` 是不要，`null` 恢复自动。返回同 `GET`（管理员） |
+| `GET /api/mv/pool?q=` | 按文件名找扫到的视频，最多 50 个，`total` 是一共扫到多少（管理员） |
+| `GET·PUT /api/mv/folders` `{"folders":["/vol1/MV"]}` | 「MV 文件夹」，只找视频不收歌。`PUT` 要写整份名单，保存后自动扫描。返回每个文件夹的 `dir`、`videos` 和 `error`（`missing`、`denied`、`empty`，`covered` 是已经在音乐文件夹里）（管理员） |
+
+- 三个读取接口在原生端是 `/api/client/v1/mv…`，在电视是 `/api/tv/v1/mv…`。纯听模式也能看。`GET /api/client/v1/ping` 的 `capabilities` 里有 `mv` 才有。
+- 每个分段请求都核对登录，传到一半退出或被踢下线，十几秒内断开。地址里不带令牌，不能直接交给投屏设备。
+- `video`、`audio` 为空或 `duration_ms` 为 0 表示不知道：网盘上的文件不去读，AVI、TS 这类封装读不懂。
+- 新扫到的视频要先在后台读过文件头才出现在清单里，第一次扫描后视频多时会分批出现。
 
 ## 播放会话
 
