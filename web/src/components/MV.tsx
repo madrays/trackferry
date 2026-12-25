@@ -15,6 +15,7 @@ import { Bubbles, Drift, TalkButton, TalkSheet, useBubbles, useTalk } from './Co
 import { Cover } from './Cover';
 import { icons } from './Deck';
 import { Progress } from './Lyrics';
+import { Brand } from './Mark';
 import { lockScroll, Sheet } from './Sheet';
 import { useToast } from './Toast';
 import './mv.css';
@@ -319,7 +320,7 @@ function Picker({ song, onDone }: { song: MVSong; onDone: (items?: MVItem[], tex
 // ---- 播放页
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-/** 竖着拿的手机和平板：画面贴顶，信息和按钮在下面。其余都是画面铺满、按钮浮在上面。 */
+/** 竖着拿的手机和平板：画面在品牌栏下面，信息和按钮再往下。其余都是画面铺满、按钮浮在上面。 */
 const upright = matchMedia('(orientation: portrait) and (max-width: 1100px)');
 const useUpright = () => useSyncExternalStore((f) => { upright.addEventListener('change', f); return () => upright.removeEventListener('change', f); }, () => upright.matches);
 const finger = matchMedia('(pointer: coarse)');
@@ -349,8 +350,8 @@ function popTurn() {
   history.back();
 }
 
-/** 画面四周和下面的颜色，取自正在放的画面。back 是铺在底下的一片，水面是画面的倒影，和播放页封面的倒影一个意思。 */
-function Glow({ video, water = false }: { video: HTMLVideoElement; water?: boolean }) {
+/** 画面四周和下面的颜色，取自正在放的画面。back 是铺在底下的一片，水面是画面的倒影，和播放页封面的倒影一个意思；sky 是画面往上翻，铺在品牌栏后面。 */
+function Glow({ video, water = false, sky = false }: { video: HTMLVideoElement; water?: boolean; sky?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = canvas.current!, g = c.getContext('2d', { alpha: water }), small = document.createElement('canvas'), k = small.getContext('2d');
@@ -362,7 +363,7 @@ function Glow({ video, water = false }: { video: HTMLVideoElement; water?: boole
       if (video.readyState < 2 || document.hidden) return;
       try {
         if (!water) { // 慢慢跟上，镜头切换时不闪
-          g.globalAlpha = first ? 1 : .14;
+          g.globalAlpha = first || sky ? 1 : .14;
           g.drawImage(video, 0, 0, w, h);
         } else {
           k.drawImage(video, 0, 0, w, h);
@@ -381,8 +382,8 @@ function Glow({ video, water = false }: { video: HTMLVideoElement; water?: boole
     const jump = () => { first = true; draw(); };
     for (const e of ['loadeddata', 'seeked']) video.addEventListener(e, jump);
     return () => { clearInterval(timer); for (const e of ['loadeddata', 'seeked']) video.removeEventListener(e, jump); };
-  }, [video, water]);
-  return <canvas ref={canvas} className={water ? 'mv-water' : 'mv-glow'} aria-hidden="true" />;
+  }, [video, water, sky]);
+  return <canvas ref={canvas} className={water ? 'mv-water' : sky ? 'mv-sky' : 'mv-glow'} aria-hidden="true" />;
 }
 
 const setKey = (a: MediaSessionAction, f: MediaSessionActionHandler | null) => { try { navigator.mediaSession?.setActionHandler(a, f); } catch { /* 这个浏览器没有 */ } };
@@ -711,7 +712,7 @@ function Screen({ s }: { s: Showing }) {
   const ten = (label: string, d: string, by: number) => <button type="button" className="ctl mv-ten" aria-label={label} title={label} onClick={() => jump(by)}>{draw(d)}<small aria-hidden="true">10</small></button>;
   const grow = lain && big ? '退出横屏' : big ? '退出全屏' : portrait && finger.matches && shown > 1 ? '横屏' : '全屏';
   const note = { opening: '', on: '', hushing: `正在请${s.leave?.far?.name ?? '音箱'}停下…`, held: s.why, blocked: s.why, failed: s.why }[phase];
-  const excuse = !on && <div className={`mv-said${wide ? ' glass' : ''}`} role="alert">
+  const excuse = !on && <div className="mv-said" role="alert">
     <b>{phase === 'blocked' ? '这里放不了这个 MV' : phase === 'held' ? 'MV 还没开始放' : 'MV 停下了'}</b>
     <p>{note}{back && (h.on ? '歌接着放，不受影响。' : '')}</p>
     <div>{phase !== 'blocked' && <button ref={first} type="button" className="btn btn-primary" onClick={retry}>重试</button>}
@@ -728,7 +729,7 @@ function Screen({ s }: { s: Showing }) {
           <div className="mv-stage" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={(e) => { if (!(e.target as Element).closest('button, .mv-said')) tap(e); }}
             onDoubleClick={(e) => { if (!touch.current && !letGo.current && fillable && on && !(e.target as Element).closest('button')) fill(); }}>
             <div className="mv-frame">
-              {!wide && <Glow video={video} water />}
+              {!wide && <><Glow video={video} sky /><Glow video={video} water /></>}
               <div ref={cover} className="mv-cover"><Cover cover={song.cover} title={song.title} artist={song.artist} size={600} eager /></div>
               <div ref={slot} className="mv-video" />
             </div>
@@ -740,8 +741,8 @@ function Screen({ s }: { s: Showing }) {
             {wide && excuse}
           </div>
           {wide && floats && <Drift page={talk} paused={stopped} onOpen={(id) => setReading({ at: id })} />}
-          <header className="mv-top"><button type="button" className="mv-x glass" aria-label="关闭 MV" title="关闭 MV" onClick={() => close()}>{draw('M6.5 6.5l11 11M17.5 6.5l-11 11', 20)}</button></header>
-          <footer className={`mv-deck${wide ? ' glass' : ''}`} onPointerDownCapture={hold}>
+          <header className={wide ? 'mv-top' : 'mv-top topbar'}>{!wide && <span className="brand" aria-hidden="true"><Brand /></span>}<button type="button" className="mv-x" aria-label="关闭 MV" title="关闭 MV" onClick={() => close()}>{draw('M6.5 6.5l11 11M17.5 6.5l-11 11', 20)}</button></header>
+          <footer className="mv-deck" onPointerDownCapture={hold}>
             <div className="mv-name"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /><span><h2>{song.title}</h2><p>{[singer(song.artist), ['MV', item && sharpness(item.width, item.height)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p></span></div>
             <div className="mv-talk">{!wide && floats && <Bubbles page={talk} apart paused={stopped} onOpen={(id) => setReading({ at: id })} />}</div>
             {!wide && excuse}
