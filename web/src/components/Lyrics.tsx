@@ -640,7 +640,7 @@ export function useSeek(key: string | number | undefined, to: ((ms: number, sign
 }
 
 /** How far the song is; it can be dragged. The fish swims at its head. */
-export function Progress({ now, total, seek, aim, buffered = [], estimated = false, waiting = false, unseekableReason }: { now: Sounding; total?: number; seek?: (ms: number) => void; aim?: number | null; buffered?: MediaRange[]; estimated?: boolean; waiting?: boolean; unseekableReason?: string }) {
+export function Progress({ now, total, seek, aim, buffered = [], estimated = false, waiting = false, unseekableReason, label = estimated ? '音箱估算播放进度' : '播放进度', turned = false }: { now: Sounding; total?: number; seek?: (ms: number) => void; aim?: number | null; buffered?: MediaRange[]; estimated?: boolean; waiting?: boolean; unseekableReason?: string; label?: string; /** 整个页面顺时针转了 90 度：屏幕上的竖着拖才是沿着条拖 */ turned?: boolean }) {
   const [at, setAt] = useState(() => position(now));
   const [drag, setDrag] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -664,7 +664,7 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   }, [can]);
   useEffect(() => () => clearTimeout(hintTimer.current), []);
   const preview = (can ? drag : null) ?? aim ?? (can ? hover : null);
-  const under = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width))) * total!; };
+  const under = (e: React.PointerEvent) => { const r = bar.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, turned ? (e.clientY - r.top) / Math.max(1, r.height) : (e.clientX - r.left) / Math.max(1, r.width))) * total!; };
   const noticeReason = locked ? (unseekableReason || '当前音频暂不支持拖动进度') : loading ? (unseekableReason || '正在缓冲，稍候即可拖动') : '';
   const down = (e: React.PointerEvent) => {
     if (e.button) return;
@@ -680,18 +680,18 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
     e.stopPropagation();
     grip.current = e.pointerId;
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported capture */ }
-    setDrag(under(e.clientX));
+    setDrag(under(e));
   };
   const move = (e: React.PointerEvent) => {
-    if (grip.current === e.pointerId) setDrag(under(e.clientX));
-    else if (can && e.pointerType === 'mouse') setHover(under(e.clientX));
+    if (grip.current === e.pointerId) setDrag(under(e));
+    else if (can && e.pointerType === 'mouse') setHover(under(e));
   };
   const up = (e: React.PointerEvent) => {
     if (grip.current !== e.pointerId) return;
     grip.current = null;
     setDrag(null);
     setHover(null);
-    if (e.type === 'pointerup') seek?.(under(e.clientX));
+    if (e.type === 'pointerup') seek?.(under(e));
   };
   const key = (e: React.KeyboardEvent) => {
     if (!can) return;
@@ -709,7 +709,7 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
       <div ref={bar} style={{ '--f': total ? here / total : 0 } as React.CSSProperties} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onPointerLeave={() => setHover(null)} onDragStart={(e) => e.preventDefault()} onKeyDown={key}
         title={locked ? noticeReason : undefined}
         {...(can
-          ? { role: 'slider', tabIndex: 0, 'aria-label': estimated ? '音箱估算播放进度' : '播放进度', 'aria-valuemin': 0, 'aria-valuemax': Math.round(total! / 1000), 'aria-valuenow': Math.round(here / 1000), 'aria-valuetext': `${length(here) || '0:00'}，共 ${length(total)}` }
+          ? { role: 'slider', tabIndex: 0, 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': Math.round(total! / 1000), 'aria-valuenow': Math.round(here / 1000), 'aria-valuetext': `${length(here) || '0:00'}，共 ${length(total)}` }
           : locked ? { role: 'progressbar', 'aria-label': noticeReason, 'aria-disabled': true, 'aria-valuemin': 0, 'aria-valuemax': Math.round(total! / 1000), 'aria-valuenow': Math.round(here / 1000), 'aria-valuetext': `${length(here) || '0:00'}，共 ${length(total)}，不可拖动` } : {})}>
         {total ? <>{buffered.filter((range) => range.from < total).map((range) => <span key={range.from} className="swim-buffer" style={{ left: `${range.from / total * 100}%`, width: `${(Math.min(total, range.to) - range.from) / total * 100}%` }} aria-hidden="true" />)}{loading && <span className="swim-shimmer" aria-hidden="true" />}<i /><b><Fish mood={loading ? 'searching' : now.phase === 'playing' ? 'idle' : 'waiting'} /></b>{preview != null ? <span className="swim-preview" style={{ left: `${Math.max(0, Math.min(total, preview)) / total * 100}%` }}><em className="num">{aim != null && drag === null ? '跳到 ' : ''}{length(preview) || '0:00'}</em></span> : hint != null ? <span className="swim-preview swim-hint" style={{ left: '50%' }}><em role="status">{hint}</em></span> : null}</> : null}
       </div>

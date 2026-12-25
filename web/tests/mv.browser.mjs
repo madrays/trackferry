@@ -1,4 +1,5 @@
-// 看 MV 的真实浏览器测试：小标、打开、拖动、全屏、关掉、看完，音箱先停再放，放不了和文件没了怎么说，改配和 MV 文件夹。
+// 看 MV 的真实浏览器测试：小标、打开、拖动、全屏、关掉、看完，音箱先停再放，放不了和文件没了怎么说，改配和 MV 文件夹，
+// 热评的气泡和弹幕、手机横过来、手指手势。
 // 只连本机假服务；视频由 cmd/demo 现做，都是虚构内容。先 npm run build，再 node tests/mv.browser.mjs。
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,6 +20,7 @@ fs.rmSync(tmp, { recursive: true });
 
 const mv = (id, x = {}) => ({ id, name: `视频${id}`, container: 'mp4', video: 'h264', audio: '', width: 320, height: 192, duration_ms: 90000, size: clip.length, auto: true, ...x });
 const songs = [1, 2, 3].map((id) => ({ id, title: `虚构歌曲${id}`, artist: '虚构歌手', album: '', format: 'wav', duration_ms: 62000 }));
+const talk = { on: true, matched: 'original', total: 4321, more: false, items: ['第一条虚构热评', '这一条特别长，'.repeat(24), '第三条', '第四条虚构热评', '第五条'].map((text, i) => ({ id: i + 1, user: `听众${i + 1}`, text, likes: 100 * i, at: Date.UTC(2020, 1, 1) })) };
 const fresh = () => ({
   mvs: { 1: [mv(11)], 2: [mv(21, { video: 'hevc', audio: 'ac3', container: 'mkv' })] },
   old: false, gone: false, stopFails: false, stopDelay: 0, playDelay: 0, infoDelay: 0, noNext: false, runs: [], tv: null, session, folders: { folders: [], auto: [] }, calls: [], asked: [],
@@ -64,6 +66,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') state.calls.push([req.method, p, body]);
   else state.asked.push(p);
   if (p === '/api/here/audio') return bytes(req, res, wav, 'audio/wav');
+  if (p === '/api/comments' && state.talk) return json(state.talk);
   if (p.startsWith('/api/mv')) {
     if (state.old) return json({ error: 'not_found', message: '没有这个接口' }, 404);
     const [, track, stream] = /^\/api\/mv\/(\d+)(\/stream)?$/.exec(p) ?? [], items = state.mvs[track] ?? [];
@@ -100,12 +103,18 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 
-async function open(hash, { output = 'here', at = 20000, phone = false, motion = 'reduce', phase = '', side = false, clock = false } = {}) {
+async function open(hash, { output = 'here', at = 20000, phone = false, motion = 'reduce', phase = '', side = false, clock = false, iphone = false, lock = false } = {}) {
   const context = await browser.newContext({ viewport: side ? { width: 667, height: 375 } : phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, isMobile: phone, hasTouch: phone, reducedMotion: motion, serviceWorkers: 'block' });
   const page = await context.newPage(), errors = [];
   if (clock) await page.clock.install();
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errors.push(e.stack));
+  if (iphone) await page.addInitScript(() => { // iPhone 的网页没有全屏，也锁不了方向
+    delete Element.prototype.requestFullscreen;
+    delete Element.prototype.webkitRequestFullscreen;
+    for (const k of ['fullscreenEnabled', 'webkitFullscreenEnabled']) Object.defineProperty(document, k, { value: false });
+  });
+  await page.addInitScript((ok) => { window.locked = []; ScreenOrientation.prototype.lock = async (to) => { window.locked.push(to); if (!ok) throw new DOMException('不能锁', 'NotSupportedError'); }; }, lock);
   await page.addInitScript(({ output, at, songs, phase }) => {
     localStorage.setItem('trackferry.play-output', output);
     localStorage.setItem('trackferry.speaker', output);
@@ -147,6 +156,25 @@ const press = (page, key) => page.evaluate((k) => window.keys[k]?.(), key);
 const sent = (end) => state.calls.filter(([, p]) => p.endsWith(end)).map(([, , b]) => b.action);
 const focused = (page) => page.evaluate(() => document.activeElement.textContent.trim() || document.activeElement.getAttribute('aria-label'));
 const tag = (page, n) => page.getByRole('button', { name: `看《虚构歌曲${n}》的 MV` });
+
+const now = (page) => page.evaluate(() => document.querySelector('.mv-video video').currentTime);
+const phoneOn = { phone: true, motion: 'no-preference' };
+/** 手指：点几下、划一下，坐标都是屏幕上的。 */
+async function finger(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+  return {
+    async tap(x, y, times = 1) { for (let i = 0; i < times; i++) { await send('touchStart', [x, y]); await send('touchEnd'); if (i < times - 1) await page.waitForTimeout(80); } },
+    async drag([x, y], [tx, ty], during) { await send('touchStart', [x, y]); for (let i = 1; i <= 8; i++) await send('touchMove', [x + (tx - x) * i / 8, y + (ty - y) * i / 8]); await during?.(); await send('touchEnd'); },
+  };
+}
+/** 每条弹幕在画面里的位置，页面转没转都按画面自己的左右上下算。 */
+const flies = (page) => page.evaluate(() => {
+  const turned = !!document.querySelector('.mv-turned'), all = document.querySelector('.mv-in').getBoundingClientRect();
+  return [...document.querySelectorAll('.fly')].map((el) => { const b = el.getBoundingClientRect(); return turned ? { x: b.top - all.top, end: b.bottom - all.top, y: all.right - b.right, w: all.height, h: all.width } : { x: b.left, end: b.right, y: b.top, w: all.width, h: all.height }; });
+});
+const still = async (page, what) => { await page.waitForTimeout(120); const a = await flies(page); await page.waitForTimeout(500); assert.deepEqual(await flies(page), a, what); };
+const moves = async (page, what) => { const a = await flies(page); await page.waitForTimeout(400); const b = await flies(page); assert.ok(b[0].x < a[0].x - 10, what); };
 
 const checks = {
   async 有才显示() {
@@ -887,6 +915,280 @@ const checks = {
     const afterClose = state.asked.filter((p) => p === '/api/mv/folders').length;
     await wait(2200);
     assert.equal(state.asked.filter((p) => p === '/api/mv/folders').length, afterClose, '关闭页面后必须停止再取');
+  },
+  async 热评竖着是气泡横着是弹幕() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', phoneOn);
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    const bub = page.locator('.mv .bub').first();
+    await bub.waitFor();
+    assert.equal(await page.locator('.fly').count(), 0);
+    await page.waitForTimeout(2500);
+    const at = await page.evaluate(() => { const b = (q) => document.querySelector(q).getBoundingClientRect(); return { pic: b('.mv-video').bottom, bub: b('.mv .bub'), bar: b('.mv-seek').top }; });
+    assert.ok(at.bub.top >= at.pic && at.bub.bottom <= at.bar, '气泡不挡画面和按钮：' + JSON.stringify(at));
+    await page.setViewportSize({ width: 740, height: 360 }); // 手机自己横过来
+    await page.locator('.mv-wide .fly').first().waitFor();
+    assert.equal(await page.locator('.mv .bub').count(), 0);
+    const lanes = new Set();
+    for (let i = 0; i < 24; i++) { // 不叠在一起，只在画面上部
+      const all = await flies(page);
+      for (const f of all) { lanes.add(Math.round(f.y)); assert.ok(f.y + 31 < f.h * .4, `太低了：${f.y}`); }
+      for (const a of all) for (const b of all) if (a !== b && Math.abs(a.y - b.y) < 20) assert.ok(a.end <= b.x || b.end <= a.x, '叠在一起了');
+      await page.waitForTimeout(400);
+    }
+    assert.ok(lanes.size >= 2);
+    const long = page.locator('.fly-in', { hasText: '特别长' });
+    await long.waitFor({ timeout: 25000 });
+    assert.ok((await long.boundingBox()).width < 740 * .65, '长的截短');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await bub.waitFor();
+    assert.equal(await page.locator('.fly').count(), 0);
+    await close();
+  },
+  async 点一条停住看全文再看全部() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.fullscreenElement);
+    const fly = page.locator('.fly-in').first(), card = page.locator('.fly-open');
+    await fly.waitFor();
+    await page.waitForTimeout(1500);
+    const pick = async () => { await fly.click({ force: true }); await card.waitFor(); };
+    await pick();
+    assert.match(await card.innerText(), /第一条虚构热评[^]*听众1[^]*全部热评\s4,321/);
+    await page.mouse.move(640, 500);
+    await still(page, '点开时都停住');
+    await page.mouse.click(640, 500); // 点别处只是收起，不暂停
+    await card.waitFor({ state: 'detached' });
+    await page.waitForTimeout(100);
+    await video('!v.paused');
+    await page.mouse.move(640, 520);
+    await moves(page, '收起后接着飘');
+    await pick();
+    await page.getByRole('button', { name: /全部热评/ }).click();
+    const sheet = page.locator('.talk-sheet');
+    await sheet.getByText('第五条', { exact: true }).waitFor();
+    await page.waitForTimeout(700);
+    assert.ok(await page.evaluate(() => { const b = document.querySelector('.talk-sheet').getBoundingClientRect(); return document.fullscreenElement && document.elementFromPoint(b.x + b.width / 2, b.y + 200)?.closest('.talk-sheet'); }), '全屏时抽屉也在最上面');
+    await still(page, '打开抽屉时停');
+    await sheet.getByRole('button', { name: '关闭' }).click();
+    await sheet.waitFor({ state: 'detached' });
+    await page.mouse.move(640, 500);
+    await moves(page, '关掉抽屉接着飘');
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await fly.waitFor();
+    await page.waitForTimeout(1500);
+    await pick();
+    await page.keyboard.press('Escape');
+    await card.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.mv-box').count(), 1, 'Esc 先收起热评，不关 MV');
+    await close();
+  },
+  async 暂停和退到后台时弹幕停() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { motion: 'no-preference' });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.locator('.fly').first().waitFor();
+    await page.mouse.move(640, 500);
+    await moves(page, '在飘');
+    await page.keyboard.press('Space');
+    await video('v.paused');
+    await still(page, '暂停时停');
+    await page.keyboard.press('Space');
+    await video('!v.paused');
+    await moves(page, '接着放就接着飘');
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await still(page, '在后台时停');
+    await close();
+  },
+  async 热评开关两处共用() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/home');
+    const home = page.locator('.home .foot-talk');
+    await home.waitFor();
+    assert.equal(await home.getAttribute('aria-pressed'), 'true');
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.locator('.fly').first().waitFor();
+    await page.locator('.mv .foot-talk').click();
+    await page.locator('.drift').waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: '关闭 MV' }).click();
+    await closed(page);
+    assert.equal(await home.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('.bubbles').count(), 0);
+    await home.click();
+    await tag(page, 1).click();
+    await page.locator('.fly').first().waitFor();
+    await close();
+  },
+  async 没有热评什么都不显示() {
+    for (const none of [null, { on: false, total: 0, items: [], more: false }, { on: true, total: 0, items: [], more: false }]) {
+      state = { ...fresh(), talk: none };
+      const { page, video, close } = await open('#/library/tracks', phoneOn);
+      await tag(page, 1).tap();
+      await video('!v.paused && v.currentTime > .1');
+      await page.waitForTimeout(1200);
+      assert.equal(await page.locator('.mv .foot-talk, .mv .bubbles, .drift').count(), 0);
+      const gap = await page.evaluate(() => document.querySelector('.mv-seek').getBoundingClientRect().top - document.querySelector('.mv-name').getBoundingClientRect().bottom);
+      assert.ok(gap < 24, `歌名挨着进度条，不空一块：${gap}`);
+      await page.setViewportSize({ width: 740, height: 360 });
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.mv .foot-talk, .mv .bubbles, .drift').count(), 0);
+      await close();
+    }
+  },
+  async 减少动态效果时弹幕不飘() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks');
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    const fly = page.locator('.fly').first();
+    await fly.waitFor();
+    await page.waitForTimeout(1200);
+    const at = (await flies(page))[0];
+    assert.ok(at.x >= 0 && at.end < at.w, '整条都在画面里');
+    await page.waitForTimeout(600);
+    assert.deepEqual((await flies(page))[0], at);
+    assert.equal(await fly.evaluate((el) => getComputedStyle(el).opacity), '1');
+    await page.waitForFunction(() => !document.querySelector('[data-fly="0"]'), null, { timeout: 9000 });
+    await close();
+  },
+  async 手机一点就横过来() {
+    // 能锁方向：全屏后锁成横的，页面不用自己转
+    let t = await open('#/library/tracks', { ...phoneOn, lock: true });
+    await tag(t.page, 1).tap();
+    await t.video('!v.paused && v.currentTime > .1');
+    await t.page.getByRole('button', { name: '横屏' }).tap();
+    await t.page.waitForFunction(() => document.fullscreenElement?.classList.contains('mv') && window.locked.length);
+    assert.deepEqual(await t.page.evaluate(() => window.locked), ['landscape']);
+    assert.equal(await t.page.locator('.mv-wide').count(), 1);
+    assert.equal(await t.page.locator('.mv-turned').count(), 0);
+    await t.page.getByRole('button', { name: '退出横屏' }).tap();
+    await t.page.waitForFunction(() => !document.fullscreenElement && document.querySelector('.mv-tall'));
+    await t.close();
+    // 全屏了却锁不了方向：在全屏里自己转
+    t = await open('#/library/tracks', phoneOn);
+    await tag(t.page, 1).tap();
+    await t.video('!v.paused && v.currentTime > .1');
+    await t.page.getByRole('button', { name: '横屏' }).tap();
+    await t.page.waitForFunction(() => document.fullscreenElement && document.querySelector('.mv-turned'));
+    await t.page.evaluate(() => document.exitFullscreen());
+    await t.page.locator('.mv-tall').waitFor();
+    await t.close();
+  },
+  async 页面内横过来方向都对() {
+    state.talk = talk;
+    const { page, video, close } = await open('#/library/tracks', { ...phoneOn, iphone: true });
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    const src = await page.evaluate(() => location.href), lie = page.getByRole('button', { name: '横屏', exact: true });
+    await lie.tap();
+    await page.locator('.mv-turned').waitFor();
+    const box = await page.locator('.mv-in').boundingBox();
+    assert.deepEqual([box.x, box.y, box.width, box.height].map(Math.round), [0, 0, 390, 844], '转过来正好铺满');
+    await page.waitForTimeout(400);
+    const hand = await finger(page);
+    // 进度条的左端在屏幕上方：竖着拖才是沿着条拖
+    const bar = await page.getByRole('slider', { name: 'MV 进度' }).boundingBox();
+    assert.ok(bar.height > 500 && bar.width < 12);
+    await hand.drag([bar.x + 1, bar.y + 8], [bar.x + 1, bar.y + bar.height / 2]);
+    await video('!v.seeking && Math.abs(v.currentTime - 45) < 3');
+    // 在画面上往屏幕下方划，是往后
+    let from = await now(page);
+    await hand.drag([200, 300], [200, 500], async () => assert.match(await page.locator('.mv-to').innerText(), /\d:\d\d \/ 1:30/));
+    await video('Math.abs(v.currentTime - arg) < 3', from + 200 / 844 * 90);
+    // 屏幕上半是画面的左边
+    from = await now(page);
+    await hand.tap(200, 150, 2);
+    await page.locator('.mv-hop').getByText('后退 10 秒').waitFor();
+    await video('Math.abs(v.currentTime - arg) < 2', from - 10);
+    await page.waitForTimeout(900);
+    from = await now(page);
+    await hand.tap(200, 700, 2);
+    await page.locator('.mv-hop').getByText('前进 10 秒').waitFor();
+    await video('Math.abs(v.currentTime - arg) < 2', from + 10);
+    // 弹幕从画面右边（屏幕下方）往左飘；点开的抽屉也跟着转
+    await page.locator('.fly').first().waitFor();
+    await moves(page, '往画面左边飘');
+    await page.waitForTimeout(3000);
+    const fly = await page.locator('.fly-in').first().boundingBox();
+    await hand.tap(fly.x + fly.width / 2, fly.y + 20);
+    await page.getByRole('button', { name: /全部热评/ }).tap();
+    await page.waitForTimeout(400);
+    const sheet = await page.locator('.talk-sheet').boundingBox();
+    assert.ok(sheet.y > 844 * .4 && sheet.y + sheet.height <= 844 && sheet.x >= 0 && sheet.x + sheet.width <= 390, JSON.stringify(sheet));
+    const head = await page.locator('.talk-sheet .sheet-head').boundingBox();
+    await hand.drag([head.x + 20, head.y + 60], [head.x - 120, head.y + 60]); // 往画面下方拉，收起
+    await page.locator('.talk-sheet').waitFor({ state: 'detached' });
+    // 按返回先竖回来，不离开页面
+    await page.evaluate(() => history.back());
+    await page.locator('.mv-tall').waitFor();
+    assert.equal(await page.evaluate(() => 'turned' in document.documentElement.dataset), false);
+    await lie.tap();
+    await page.locator('.mv-turned').waitFor();
+    await page.getByRole('button', { name: '退出横屏' }).tap();
+    await page.locator('.mv-tall').waitFor();
+    // 真的把手机横过来，就不用页面自己转
+    await lie.tap();
+    await page.locator('.mv-turned').waitFor();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.locator('.mv-wide:not(.mv-turned)').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.mv-tall').waitFor();
+    assert.equal(await page.evaluate(() => location.href), src);
+    await video('!v.paused');
+    await page.waitForTimeout(300);
+    await page.getByRole('button', { name: '关闭 MV' }).click();
+    await closed(page);
+    await close();
+  },
+  async 手指单击双击() {
+    const { page, video, close } = await open('#/library/tracks', phoneOn);
+    await tag(page, 1).tap();
+    await video('!v.paused && v.currentTime > .1');
+    await page.locator('.mv[data-seen]').waitFor();
+    const hand = await finger(page), idle = page.locator('.mv-idle');
+    await page.waitForTimeout(300);
+    if (await idle.count()) await hand.tap(100, 120);
+    await page.waitForFunction(() => !document.querySelector('.mv-idle'));
+    await page.waitForTimeout(350);
+    await hand.tap(100, 120);
+    await idle.waitFor({ timeout: 1500 });
+    await hand.tap(100, 120);
+    await idle.waitFor({ state: 'detached', timeout: 1500 });
+    await video('!v.paused'); // 单击不暂停
+    await page.waitForTimeout(400);
+    let from = await now(page);
+    await hand.tap(300, 120, 3); // 连着点接着加
+    await page.getByText('前进 20 秒').waitFor();
+    await video('Math.abs(v.currentTime - arg) < 2', from + 20);
+    await page.waitForTimeout(900);
+    from = await now(page);
+    await hand.tap(90, 120, 2);
+    await page.getByText('后退 10 秒').waitFor();
+    await video('Math.abs(v.currentTime - arg) < 2', from - 10);
+    // 停着时点画面中间的播放
+    await page.getByRole('button', { name: '暂停', exact: true }).tap();
+    await video('v.paused');
+    await hand.tap(195, 117);
+    await video('!v.paused');
+    await close();
+  },
+  async 只有一个小窗按钮() {
+    const { page, video, close } = await open('#/library/tracks');
+    await page.evaluate(() => { HTMLVideoElement.prototype.requestPictureInPicture = async function () { window.asked = this.disablePictureInPicture; throw new Error('测试里不真开'); }; });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    assert.equal(await page.evaluate(() => document.querySelector('.mv-video video').disablePictureInPicture), true, '浏览器不叠自己的');
+    await page.getByRole('button', { name: '小窗播放' }).click();
+    assert.equal(await page.evaluate(() => window.asked), false, '我们的还能用');
+    await video('v.disablePictureInPicture');
+    await close();
   },
 };
 try {

@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { api, ApiError, type Device, type MVFolders, type MVItem } from '../api';
 import { deviceTitle, length, singer } from '../copy';
 import { connected, HERE } from '../ear';
 import { here, hereNow, hereSong, useHere, useSleepUntil } from '../here';
-import { onDeck, songOf, useLive, type Flow } from '../live';
+import { onDeck, songOf, useLive, type Flow, type Sounding } from '../live';
+import { mediaRanges, type MediaRange } from '../media-clock';
 import { choose, leave, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
 import { useTarget } from '../outputs';
 import { useSession } from '../session';
 import { coverURL } from '../stage/art';
 import { activeTV, commandTV, tvID } from '../tv';
+import { Bubbles, Drift, TalkButton, TalkSheet, useBubbles, useTalk } from './Comments';
 import { Cover } from './Cover';
 import { icons } from './Deck';
+import { Progress } from './Lyrics';
 import { lockScroll, Sheet } from './Sheet';
 import { useToast } from './Toast';
 import './mv.css';
@@ -21,6 +24,9 @@ export interface MVSong { id: number; title: string; artist: string; album?: str
 const draw = (d: string, size = 22) => <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 const film = 'M4 6.5h16v11H4zM10.4 9.6v4.8l4-2.4z';
 const swapSign = 'M4 8h13M14 5l3 3-3 3M20 16H7M10 13l-3 3 3 3';
+const fillSign = 'M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5', shrinkSign = 'M9 4v5H4M15 20v-5h5M20 9h-5V4M4 15h5v5';
+// 横着和竖着的手机，各带一个转过去的箭头
+const turnSign = 'M3.5 11.5h17v8.5h-17zM6.5 8A7 7 0 0 1 17 5.2M17.6 2.4v3h-3', standSign = 'M4.5 3.5H13v17H4.5zM16.5 6.5A7 7 0 0 1 18.8 17M21.4 17.3h-3v-3';
 
 // ---- 哪些歌有 MV
 
@@ -313,8 +319,10 @@ function Picker({ song, onDone }: { song: MVSong; onDone: (items?: MVItem[], tex
 // ---- 播放页
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const side = matchMedia('(orientation: landscape) and (max-height: 560px)');
-const useSide = () => useSyncExternalStore((f) => { side.addEventListener('change', f); return () => side.removeEventListener('change', f); }, () => side.matches);
+/** 竖着拿的手机和平板：画面贴顶，信息和按钮在下面。其余都是画面铺满、按钮浮在上面。 */
+const upright = matchMedia('(orientation: portrait) and (max-width: 1100px)');
+const useUpright = () => useSyncExternalStore((f) => { upright.addEventListener('change', f); return () => upright.removeEventListener('change', f); }, () => upright.matches);
+const finger = matchMedia('(pointer: coarse)');
 /** 封面从哪里飞出来，也飞回哪里；看不见了就不飞。 */
 function sourceOf(track: number): DOMRect | null {
   const tag = document.querySelector(`[data-mv="${track}"]`);
@@ -322,12 +330,60 @@ function sourceOf(track: number): DOMRect | null {
   const b = el?.getBoundingClientRect();
   return b && b.width > 0 && b.bottom > 0 && b.top < innerHeight ? b : null;
 }
-type OldVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitSupportsPresentationMode?: (m: string) => boolean; webkitSetPresentationMode?: (m: string) => void; webkitPresentationMode?: string };
+type OldVideo = HTMLVideoElement & { webkitSupportsPresentationMode?: (m: string) => boolean; webkitSetPresentationMode?: (m: string) => void; webkitPresentationMode?: string };
 type OldBox = HTMLElement & { webkitRequestFullscreen?: () => void };
-type OldDocument = Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
+type OldDocument = Document & { webkitFullscreenElement?: Element; webkitFullscreenEnabled?: boolean; webkitExitFullscreen?: () => void };
 const filling = () => !!(document.fullscreenElement ?? (document as OldDocument).webkitFullscreenElement);
 const unfill = () => { if (document.exitFullscreen) void document.exitFullscreen().catch(() => {}); else (document as OldDocument).webkitExitFullscreen?.(); };
 const floating = (v: OldVideo) => document.pictureInPictureElement === v || v.webkitPresentationMode === 'picture-in-picture';
+
+// 页面内横过来时多压一条历史记录，按返回先竖回来，不离开页面。
+let pushed = false, popping = false;
+const pushTurn = () => { if (!pushed) { pushed = true; history.pushState(history.state, ''); } };
+/** 不是按返回竖回来的：把那条记录退掉，不让别处当成换了页面。 */
+function popTurn() {
+  if (!pushed) return;
+  pushed = false;
+  popping = true;
+  addEventListener('popstate', (e) => { popping = false; e.stopImmediatePropagation(); }, { capture: true, once: true });
+  history.back();
+}
+
+/** 画面四周和下面的颜色，取自正在放的画面。back 是铺在底下的一片，水面是画面的倒影，和播放页封面的倒影一个意思。 */
+function Glow({ video, water = false }: { video: HTMLVideoElement; water?: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = canvas.current!, g = c.getContext('2d', { alpha: water }), small = document.createElement('canvas'), k = small.getContext('2d');
+    if (!g || !k) return;
+    const [w, h] = water ? [160, 90] : [32, 18];
+    [c.width, c.height, small.width, small.height] = [w, h, w, h];
+    let first = true;
+    const draw = () => {
+      if (video.readyState < 2 || document.hidden) return;
+      try {
+        if (!water) { // 慢慢跟上，镜头切换时不闪
+          g.globalAlpha = first ? 1 : .14;
+          g.drawImage(video, 0, 0, w, h);
+        } else {
+          k.drawImage(video, 0, 0, w, h);
+          const t = calm() ? 0 : performance.now() / 1000;
+          g.clearRect(0, 0, w, h);
+          for (let y = 0; y < h; y++) {
+            const far = y / h, x = (Math.sin(t * 1.5 + y * .62) + Math.sin(t * .9 + y * .23)) * (.15 + far * 2);
+            g.drawImage(small, 0, h - 1 - y, w, 1, x - 4, y, w + 8, 1);
+          }
+        }
+        first = false;
+      } catch { /* 刚换了一个，还没有画面 */ }
+    };
+    draw();
+    const timer = setInterval(() => { if (!video.paused) draw(); }, calm() ? 500 : water ? 66 : 120);
+    const jump = () => { first = true; draw(); };
+    for (const e of ['loadeddata', 'seeked']) video.addEventListener(e, jump);
+    return () => { clearInterval(timer); for (const e of ['loadeddata', 'seeked']) video.removeEventListener(e, jump); };
+  }, [video, water]);
+  return <canvas ref={canvas} className={water ? 'mv-water' : 'mv-glow'} aria-hidden="true" />;
+}
 
 const setKey = (a: MediaSessionAction, f: MediaSessionActionHandler | null) => { try { navigator.mediaSession?.setActionHandler(a, f); } catch { /* 这个浏览器没有 */ } };
 /** 播放、暂停键归歌。MV 还开着时也记下按的是哪个，关掉后照着办；还没开始放的 MV 跟着停。 */
@@ -373,7 +429,7 @@ function Screen({ s }: { s: Showing }) {
   const { canSettings } = useSession();
   const h = useHere();
   const box = useRef<HTMLDialogElement>(null), root = useRef<HTMLDivElement>(null), slot = useRef<HTMLDivElement>(null), cover = useRef<HTMLDivElement>(null), main = useRef<HTMLButtonElement>(null), first = useRef<HTMLButtonElement>(null);
-  const [t, setT] = useState({ at: 0, total: 0, loaded: 0 });
+  const [t, setT] = useState<{ at: number; total: number; loaded: MediaRange[] }>({ at: 0, total: 0, loaded: [] });
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [seen, setSeen] = useState(false); // 已经有画面了
@@ -383,8 +439,11 @@ function Screen({ s }: { s: Showing }) {
   const [idle, setIdle] = useState(false);
   const [full, setFull] = useState(false);
   const [more, setMore] = useState(false);
-  const wide = useSide() || full;
-  const held = useRef(false), touch = useRef(false), out = useRef(0);
+  // 页面自己铺满：turn 是转 90 度横过来，锁不了方向的手机用；spread 不转，竖拍的 MV 用。lain 是从「横屏」进来的。
+  const [lay, setLay] = useState<'' | 'turn' | 'spread'>('');
+  const [lain, setLain] = useState(false);
+  const portrait = useUpright(), wide = !portrait || full || !!lay, turned = lay === 'turn' && portrait;
+  const held = useRef(false), touch = useRef(finger.matches), out = useRef(0);
   const on = phase === 'on' || phase === 'opening' || phase === 'hushing';
   const total = t.total || (item?.duration_ms ?? 0) / 1000;
 
@@ -418,7 +477,7 @@ function Screen({ s }: { s: Showing }) {
     if (!closing) return;
     if (filling()) unfill();
     if (calm()) { gone(); return; }
-    const c = cover.current!, to = full ? null : sourceOf(song.id), from = c.getBoundingClientRect();
+    const c = cover.current!, to = full || lay ? null : sourceOf(song.id), from = c.getBoundingClientRect();
     if (to) c.animate([{ transform: 'none' }, { transform: `translate(${to.left + to.width / 2 - from.left - from.width / 2}px, ${to.top + to.height / 2 - from.top - from.height / 2}px) scale(${to.width / from.width})` }], { duration: 380, easing: 'cubic-bezier(.3, 0, .1, 1)', fill: 'forwards' });
     const timer = setTimeout(gone, to ? 380 : 240);
     return () => clearTimeout(timer);
@@ -426,10 +485,7 @@ function Screen({ s }: { s: Showing }) {
 
   useEffect(() => {
     const tick = () => {
-      const b = video.buffered;
-      let loaded = 0;
-      for (let i = 0; i < b.length; i++) if (b.start(i) <= video.currentTime + .5) loaded = Math.max(loaded, b.end(i));
-      setT({ at: video.currentTime, total: Number.isFinite(video.duration) ? video.duration : 0, loaded });
+      setT({ at: video.currentTime, total: Number.isFinite(video.duration) ? video.duration : 0, loaded: mediaRanges(video.buffered) });
     };
     const size = () => { tick(); if (video.videoWidth) setRatio(video.videoWidth / video.videoHeight); };
     const state = () => setPlaying(!video.paused && !video.ended);
@@ -474,15 +530,29 @@ function Screen({ s }: { s: Showing }) {
     if ((on || settled) && farNow === 'other' || settled && farHeld.current && farNow === 'playing') close('away'); // 还在等的时候换了歌也让开
   }, [farNow, phase]);
   useEffect(() => {
-    const f = () => close();
-    addEventListener('popstate', f);
-    return () => removeEventListener('popstate', f);
+    const f = (e: PopStateEvent) => {
+      if (popping) return;
+      if (!pushed) { close(); return; }
+      pushed = false; // 按了返回：先竖回来
+      e.stopImmediatePropagation();
+      setLay('');
+    };
+    addEventListener('popstate', f, true);
+    return () => { removeEventListener('popstate', f, true); popTurn(); };
   }, []);
   useEffect(() => {
-    const f = () => { setFull(filling()); out.current = performance.now(); };
+    const f = () => { setFull(filling()); if (!filling()) { setLay(''); setLain(false); } out.current = performance.now(); };
     for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, f);
     return () => { for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.removeEventListener(e, f); };
   }, []);
+
+  // 手机真的横过来了，就不用页面自己转了。
+  useEffect(() => { if (!portrait && lay && !full) { setLay(''); popTurn(); } }, [portrait, lay, full]);
+  useLayoutEffect(() => {
+    if (!turned) return;
+    document.documentElement.dataset.turned = '';
+    return () => { delete document.documentElement.dataset.turned; };
+  }, [turned]);
 
   // 三秒不动，按钮淡出；手指、鼠标或键盘一动就回来。
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -491,90 +561,209 @@ function Screen({ s }: { s: Showing }) {
     clearTimeout(rest.current);
     rest.current = setTimeout(() => { if (!held.current) setIdle(true); }, 3000);
   }, []);
-  useEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, more]);
-  const hidden = idle && playing && seen && !more && !picking && !closing;
+  useEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, more, wide]);
+  const [reading, setReading] = useState<{ at?: number } | null>(null);
+  const covered = more || !!reading || !!picking;
+  const hidden = idle && playing && seen && !covered && !closing;
+  const talkSong = useMemo(() => ({ title: song.title, artist: singer(song.artist) ?? '' }), [song.title, song.artist]);
+  const talk = useTalk(talkSong), bubbles = useBubbles();
 
   const toggle = () => { if (phase !== 'on') return; s.leave?.want(video.paused); if (video.paused) void video.play().catch(() => {}); else video.pause(); };
   const jump = (by: number) => { if (on && total) { video.currentTime = Math.max(0, Math.min(total, video.currentTime + by)); setT((x) => ({ ...x, at: video.currentTime })); } };
   const seek = (to: number) => { video.currentTime = to; setT((x) => ({ ...x, at: to })); setAim(null); };
-  const fillable = document.fullscreenEnabled || 'webkitFullscreenEnabled' in document || !!(video as OldVideo).webkitEnterFullscreen;
+  const shown = ratio || (item?.width && item.height ? item.width / item.height : 16 / 9);
+  const fillable = document.fullscreenEnabled || !!(document as OldDocument).webkitFullscreenEnabled;
+  const landscape = async () => { try { await (screen.orientation as unknown as { lock: (o: string) => Promise<void> }).lock('landscape'); return true; } catch { return false; } };
+  const enter = async () => { const el = root.current as OldBox; if (el.requestFullscreen) await el.requestFullscreen(); else el.webkitRequestFullscreen?.(); };
   const fill = () => {
     if (filling()) { unfill(); return; }
-    const el = root.current as OldBox, turn = () => { if (touch.current && ratio > 1) void (screen.orientation as unknown as { lock?: (o: string) => Promise<void> })?.lock?.('landscape').catch(() => {}); };
-    if (el.requestFullscreen) void el.requestFullscreen().then(turn, () => {});
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-    else (video as OldVideo).webkitEnterFullscreen?.(); // iPhone 只有视频自己能全屏
+    enter().then(() => { if (touch.current && shown > 1) void landscape(); }, () => {});
   };
-  const canFloat = document.pictureInPictureEnabled || !!(video as OldVideo).webkitSupportsPresentationMode?.('picture-in-picture');
+  /** 竖着拿手机时一点就横过来：能锁方向的锁方向，锁不了就把页面转 90 度；竖拍的 MV 不转，只铺满。 */
+  const lie = async () => {
+    const how = shown > 1 ? 'turn' : 'spread';
+    setLain(shown > 1);
+    if (fillable) {
+      try {
+        await enter();
+        if (how === 'turn' && !await landscape() && filling()) setLay('turn');
+        return;
+      } catch { /* 不许全屏，就在页面里铺满 */ }
+    }
+    pushTurn();
+    setLay(how);
+  };
+  const stand = () => { if (filling()) unfill(); else { setLay(''); popTurn(); } };
+  const big = full || !!lay;
+  // 浏览器会在视频上叠自己的小窗按钮；我们有自己的，就不让它再出来，真要进小窗时才放开。
+  const canFloat = useRef(false);
+  canFloat.current ||= document.pictureInPictureEnabled || !!(video as OldVideo).webkitSupportsPresentationMode?.('picture-in-picture');
+  const ours = canFloat.current;
+  useEffect(() => {
+    if (!ours) return;
+    const guard = () => { if (!floating(video)) video.disablePictureInPicture = true; };
+    guard();
+    for (const e of ['leavepictureinpicture', 'webkitpresentationmodechanged']) video.addEventListener(e, guard);
+    return () => { for (const e of ['leavepictureinpicture', 'webkitpresentationmodechanged']) video.removeEventListener(e, guard); };
+  }, [video, ours]);
   const float = () => {
-    const v = video as OldVideo;
-    if (document.pictureInPictureEnabled) void (floating(v) ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => {});
-    else v.webkitSetPresentationMode?.(floating(v) ? 'inline' : 'picture-in-picture');
+    const v = video as OldVideo, on = floating(v);
+    if (!on) v.disablePictureInPicture = false;
+    if (document.pictureInPictureEnabled) void (on ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => { if (!floating(v)) v.disablePictureInPicture = true; });
+    else v.webkitSetPresentationMode?.(on ? 'inline' : 'picture-in-picture');
   };
-  const key = (e: React.KeyboardEvent) => {
+  const key = (e: React.KeyboardEvent | KeyboardEvent) => {
     wake();
-    if (e.target instanceof Node && !box.current!.contains(e.target) || e.ctrlKey || e.metaKey || e.altKey) return; // 上面盖着的对话框自己管
+    if (e.defaultPrevented || e.target instanceof Node && e.target !== document.body && !box.current!.contains(e.target) || e.ctrlKey || e.metaKey || e.altKey) return; // 进度条已经办了，或是上面盖着的对话框自己管
     const el = e.target as HTMLElement;
     if (e.key === ' ' && !(el instanceof HTMLButtonElement && el !== main.current)) { e.preventDefault(); if (!e.repeat) toggle(); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !el.closest('.mv-vol')) { e.preventDefault(); jump(e.key === 'ArrowLeft' ? -5 : 5); }
     else if (e.key.toLowerCase() === 'f' && fillable && on) { e.preventDefault(); fill(); }
   };
-  const tap = () => {
-    if (touch.current && wide) { if (idle) wake(); else { clearTimeout(rest.current); setIdle(true); } } else toggle();
+  // 点开的热评先收起来：点别处、按 Esc 都只管这一件事。飘走的那条带走了焦点时，按键还归播放键。
+  const letGo = useRef(false), keyNow = useRef(key);
+  keyNow.current = key;
+  useEffect(() => {
+    const lit = () => root.current?.querySelector('.bub.lit');
+    const down = (e: PointerEvent) => { const b = lit(); letGo.current = !!b && !b.contains(e.target as Node); };
+    const press = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && lit()) { e.preventDefault(); return; }
+      if (e.target === document.body && !document.querySelector('dialog.sheet[open]')) { main.current?.focus({ preventScroll: true }); keyNow.current(e); }
+    };
+    addEventListener('pointerdown', down, true);
+    addEventListener('keydown', press, true);
+    return () => { removeEventListener('pointerdown', down, true); removeEventListener('keydown', press, true); };
+  }, []);
+
+  // 手指在画面上：单击显示或收起按钮，双击左右半边退进 10 秒，横划调进度。
+  const inner = useRef<HTMLDivElement>(null);
+  /** 手指在画面里的位置；页面转过来以后，屏幕的竖就是画面的横。 */
+  const spot = (e: { clientX: number; clientY: number }) => {
+    const b = inner.current!.getBoundingClientRect();
+    return turned ? { x: e.clientY - b.top, y: b.right - e.clientX, w: b.height } : { x: e.clientX - b.left, y: e.clientY - b.top, w: b.width };
+  };
+  const swipe = useRef<{ id: number; x: number; y: number; from: number; on: boolean } | null>(null), swiped = useRef(false);
+  const single = useRef<ReturnType<typeof setTimeout>>(undefined), lastTap = useRef({ at: 0, dir: 0 });
+  const [hop, setHop] = useState<{ dir: number; n: number; key: number } | null>(null);
+  useEffect(() => () => clearTimeout(single.current), []);
+  useEffect(() => { if (!hop) return; const t = setTimeout(() => setHop(null), 750); return () => clearTimeout(t); }, [hop]);
+  const down = (e: React.PointerEvent) => {
+    swiped.current = false;
+    if (e.pointerType === 'mouse' || !e.isPrimary || !on || !total || (e.target as Element).closest('button')) { swipe.current = null; return; }
+    const p = spot(e);
+    swipe.current = { id: e.pointerId, x: p.x, y: p.y, from: video.currentTime, on: false };
+  };
+  /** 从左划到右是两分钟，短的 MV 就是整首。 */
+  const to = (e: React.PointerEvent, g: { x: number; from: number }) => { const p = spot(e); return Math.max(0, Math.min(total, g.from + (p.x - g.x) / p.w * Math.min(total, 120))); };
+  const move = (e: React.PointerEvent) => {
+    const g = swipe.current;
+    if (g?.id !== e.pointerId) return;
+    if (!g.on) {
+      const p = spot(e), dx = Math.abs(p.x - g.x), dy = Math.abs(p.y - g.y);
+      if (dy > 14 && dy > dx) { swipe.current = null; return; }
+      if (dx < 14) return;
+      g.on = swiped.current = held.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      wake();
+    }
+    setAim(to(e, g));
+  };
+  const up = (e: React.PointerEvent) => {
+    const g = swipe.current;
+    if (g?.id !== e.pointerId) return;
+    swipe.current = null;
+    if (!g.on) return;
+    held.current = false;
+    if (e.type === 'pointerup') seek(to(e, g)); else setAim(null);
+    wake();
+  };
+  const tap = (e: React.MouseEvent) => {
+    if (letGo.current || swiped.current) return;
+    if (!touch.current) { toggle(); return; }
+    const p = spot(e), dir = p.x < p.w / 2 ? -1 : 1, was = lastTap.current, at = performance.now();
+    lastTap.current = { at, dir };
+    if (on && total && at - was.at < 300 && was.dir === dir) {
+      clearTimeout(single.current);
+      jump(dir * 10);
+      setHop((h) => ({ dir, n: h?.dir === dir ? h.n + 10 : 10, key: at }));
+      return;
+    }
+    single.current = setTimeout(() => { if (idle) wake(); else { clearTimeout(rest.current); setIdle(true); } }, 260);
   };
   // Esc 先退全屏。有的浏览器退全屏的同时也会把这一下告诉页面，紧跟着的不算。
-  const escape = () => { if (filling()) unfill(); else if (performance.now() - out.current > 400) close(); };
+  const escape = () => { if (big) stand(); else if (performance.now() - out.current > 400) close(); };
+  // 按住进度条或音量时不淡出。
+  const hold = () => {
+    held.current = true;
+    wake();
+    const free = () => { held.current = false; wake(); for (const e of ['pointerup', 'pointercancel']) removeEventListener(e, free); };
+    for (const e of ['pointerup', 'pointercancel']) addEventListener(e, free);
+  };
+  const muted = useRef(60);
+  const hush = () => { if (h.volume) { muted.current = h.volume; here.volume(0); } else here.volume(muted.current); };
 
-  const at = aim ?? t.at, shown = ratio || (item?.width && item.height ? item.width / item.height : 16 / 9);
+  const read = useCallback(() => video.currentTime * 1000, [video]);
+  const loading = on && (waiting && !video.paused || phase === 'hushing');
+  const now: Sounding = { phase: playing ? 'playing' : 'paused', at: t.at * 1000, since: 0, read };
   const change = s.items.length > 1 ? () => setMore(true) : canSettings ? () => openPicker(song) : null;
-  const b = (label: string, icon: ReactNode, f: () => void, cls = '') => <button type="button" className={`mv-btn ${cls}`.trim()} aria-label={label} title={label} onClick={f}>{icon}</button>;
+  const swap = s.items.length > 1 ? '换一个' : '更换 MV';
+  const act = (label: string, icon: ReactNode, f: () => void, cls = '', text = label) => <button type="button" className={`foot-btn ${cls}`.trim()} aria-label={label} title={label} onClick={f}>{icon}<span className="mv-lab" aria-hidden="true">{text}</span></button>;
+  const ten = (label: string, d: string, by: number) => <button type="button" className="ctl mv-ten" aria-label={label} title={label} onClick={() => jump(by)}>{draw(d)}<small aria-hidden="true">10</small></button>;
+  const grow = lain && big ? '退出横屏' : big ? '退出全屏' : portrait && finger.matches && shown > 1 ? '横屏' : '全屏';
   const note = { opening: '', on: '', hushing: `正在请${s.leave?.far?.name ?? '音箱'}停下…`, held: s.why, blocked: s.why, failed: s.why }[phase];
+  const excuse = !on && <div className={`mv-said${wide ? ' glass' : ''}`} role="alert">
+    <b>{phase === 'blocked' ? '这里放不了这个 MV' : phase === 'held' ? 'MV 还没开始放' : 'MV 停下了'}</b>
+    <p>{note}{back && (h.on ? '歌接着放，不受影响。' : '')}</p>
+    <div>{phase !== 'blocked' && <button ref={first} type="button" className="btn btn-primary" onClick={retry}>重试</button>}
+      <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
+  </div>;
+  const floats = !!talk && bubbles && on && seen && !closing, stopped = !playing || covered;
+  const cls = ['mv', wide ? 'mv-wide' : 'mv-tall', full && 'mv-full', turned && 'mv-turned', hidden && 'mv-idle', closing && 'mv-closing', aim !== null && 'mv-aim', talk && bubbles && on && 'mv-talks'].filter(Boolean).join(' ');
   return createPortal(
     <dialog ref={box} className="mv-box" aria-label={`《${song.title}》的 MV`} onCancel={(e) => { if (e.target !== box.current) return; e.preventDefault(); escape(); }} onClose={(e) => { if (e.target === box.current) close(); }} onKeyDown={key}>
-      <div ref={root} className={`mv${wide ? ' mv-wide' : ''}${hidden ? ' mv-idle' : ''}${closing ? ' mv-closing' : ''}`} style={{ '--ratio': shown } as CSSProperties} data-phase={phase} data-seen={seen && landed && on || undefined}
-        onPointerMove={(e) => { if (e.pointerType === 'mouse') wake(); }} onPointerDown={(e) => { touch.current = e.pointerType !== 'mouse'; if (!touch.current || (e.target as Element).closest('.mv-top, .mv-deck')) wake(); }}>
-        <div className="mv-back" aria-hidden="true"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /></div>
-        <header className="mv-top">
-          {b('关闭 MV', draw('M6 6l12 12M18 6 6 18'), () => close())}
-          {change && <button type="button" className="mv-swap" onClick={change}>{draw(swapSign, 18)}{s.items.length > 1 ? '换一个' : '更换 MV'}</button>}
-        </header>
-        <div className="mv-stage" onClick={(e) => { if (!(e.target as Element).closest('button')) tap(); }} onDoubleClick={(e) => { if (!touch.current && fillable && on && !(e.target as Element).closest('button')) fill(); }}>
-          <div className="mv-frame">
-            <div ref={cover} className="mv-cover"><Cover cover={song.cover} title={song.title} artist={song.artist} size={600} eager /></div>
-            <div ref={slot} className="mv-video" />
-            {on && (waiting && !video.paused || !seen && playing || phase === 'hushing') && <span className="mv-wait" role="status" aria-label={note || '正在加载 MV'}><span className="spinner" />{note}</span>}
-            {phase === 'on' && !playing && !waiting && !closing && <span className="mv-play" aria-hidden="true">{icons.play}</span>}
-            {!on && <div className="mv-said" role="alert">
-              <b>{phase === 'blocked' ? '这里放不了这个 MV' : phase === 'held' ? 'MV 还没开始放' : 'MV 停下了'}</b>
-              <p>{note}{back && (h.on ? '歌接着放，不受影响。' : '')}</p>
-              <div>{phase !== 'blocked' && <button ref={first} type="button" className="btn btn-primary" onClick={retry}>重试</button>}
-                <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
-            </div>}
-          </div>
-        </div>
-        <footer className="mv-deck">
-          <div className="mv-name"><h2>{song.title}</h2><p>{[singer(song.artist), ['MV', item && sharpness(item.width, item.height)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p></div>
-          {on && <>
-            <input className="mv-seek" type="range" min={0} max={total || 1} step="any" value={Math.min(at, total || 1)} disabled={!total} aria-label="MV 进度" aria-valuetext={`${length(at * 1000) || '0:00'}，共 ${length(total * 1000)}`}
-              style={{ '--v': `${total ? at / total * 100 : 0}%`, '--b': `${total ? t.loaded / total * 100 : 0}%` } as CSSProperties}
-              onPointerDown={() => { held.current = true; }} onChange={(e) => { const v = Number(e.target.value); if (held.current) setAim(v); else seek(v); }}
-              onPointerUp={() => { held.current = false; if (aim !== null) seek(aim); wake(); }} onPointerCancel={() => { held.current = false; setAim(null); wake(); }} />
-            <div className="mv-hands">
-              <span className="mv-time num">{length(at * 1000) || '0:00'} / {length(total * 1000) || '–:––'}</span>
-              <span className="mv-main">
-                {b('后退 10 秒', <>{draw('M4.4 4.8v3.9h3.9M4.8 8.7A8.3 8.3 0 1 1 3.7 13')}<small>10</small></>, () => jump(-10), 'mv-ten')}
-                <button ref={main} type="button" className="mv-btn mv-go" aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停' : '播放'} onClick={toggle}>{playing ? icons.pause : icons.play}</button>
-                {b('前进 10 秒', <>{draw('M19.6 4.8v3.9h-3.9M19.2 8.7A8.3 8.3 0 1 0 20.3 13')}<small>10</small></>, () => jump(10), 'mv-ten')}
-              </span>
-              <span className="mv-side">
-                {h.canVolume && <label className="mv-vol">{h.volume ? icons.volume : icons.mute}<input type="range" min={0} max={100} value={h.volume} style={{ '--v': `${h.volume}%` } as CSSProperties} aria-label="音量" onChange={(e) => here.volume(Number(e.target.value))} /></label>}
-                {canFloat && b('小窗播放', draw('M4 5.5h16v13H4zM12 12h5.5v4H12z'), float)}
-                {fillable && b(full ? '退出全屏' : '全屏', draw(full ? 'M9 4v5H4M15 20v-5h5M20 9h-5V4M4 15h5v5' : 'M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5'), fill)}
-              </span>
+      <div ref={root} className={cls} style={{ '--ratio': shown } as CSSProperties} data-phase={phase} data-seen={seen && landed && on || undefined}
+        onPointerMove={(e) => { if (e.pointerType === 'mouse') wake(); }} onPointerDownCapture={(e) => { touch.current = e.pointerType !== 'mouse'; if (!touch.current || (e.target as Element).closest('.mv-top, .mv-deck, .mv-lie')) wake(); }}>
+        <div ref={inner} className="mv-in">
+          <div className="mv-back" aria-hidden="true"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /><Glow video={video} /></div>
+          <div className="mv-stage" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={(e) => { if (!(e.target as Element).closest('button, .mv-said')) tap(e); }}
+            onDoubleClick={(e) => { if (!touch.current && !letGo.current && fillable && on && !(e.target as Element).closest('button')) fill(); }}>
+            <div className="mv-frame">
+              {!wide && <Glow video={video} water />}
+              <div ref={cover} className="mv-cover"><Cover cover={song.cover} title={song.title} artist={song.artist} size={600} eager /></div>
+              <div ref={slot} className="mv-video" />
             </div>
-          </>}
-        </footer>
+            {on && (loading || !seen && playing) && <span className="mv-wait" role="status" aria-label={note || '正在加载 MV'}><span className="spinner" />{note}</span>}
+            {phase === 'on' && !playing && !waiting && !closing && aim === null && <button type="button" className="mv-play glass" tabIndex={-1} aria-hidden="true" onClick={toggle}>{icons.play}</button>}
+            {hop && <span key={hop.key} className={`mv-hop ${hop.dir < 0 ? 'mv-hop-back' : ''}`} role="status"><i aria-hidden="true" /><b className="num">{hop.dir < 0 ? '后退' : '前进'} {hop.n} 秒</b></span>}
+            {aim !== null && <span className="mv-to num" aria-hidden="true"><b>{length(aim * 1000) || '0:00'}</b> / {length(total * 1000)}</span>}
+            {!wide && on && (fillable || portrait) && <button type="button" className="mv-lie" aria-label={grow} title={grow} onClick={() => void (finger.matches ? lie() : fill())}>{draw(grow === '横屏' ? turnSign : fillSign)}{grow === '横屏' && <span aria-hidden="true">横屏</span>}</button>}
+            {wide && excuse}
+          </div>
+          {wide && floats && <Drift page={talk} paused={stopped} onOpen={(id) => setReading({ at: id })} />}
+          <header className="mv-top"><button type="button" className="mv-x glass" aria-label="关闭 MV" title="关闭 MV" onClick={() => close()}>{draw('M6.5 6.5l11 11M17.5 6.5l-11 11', 20)}</button></header>
+          <footer className={`mv-deck${wide ? ' glass' : ''}`} onPointerDownCapture={hold}>
+            <div className="mv-name"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /><span><h2>{song.title}</h2><p>{[singer(song.artist), ['MV', item && sharpness(item.width, item.height)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p></span></div>
+            <div className="mv-talk">{!wide && floats && <Bubbles page={talk} apart paused={stopped} onOpen={(id) => setReading({ at: id })} />}</div>
+            {!wide && excuse}
+            {on && <>
+              <div className="mv-seek"><Progress label="MV 进度" now={now} total={total * 1000} seek={(ms) => seek(ms / 1000)} aim={aim === null ? null : aim * 1000} buffered={t.loaded} waiting={loading} turned={turned} /></div>
+              <div className="ctl-play mv-main" role="group" aria-label="播放控制">
+                {ten('后退 10 秒', 'M4.4 4.8v3.9h3.9M4.8 8.7A8.3 8.3 0 1 1 3.7 13', -10)}
+                <button ref={main} type="button" className="ctl ctl-main" aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停' : '播放'} onClick={toggle}>{playing ? icons.pause : icons.play}</button>
+                {ten('前进 10 秒', 'M19.6 4.8v3.9h-3.9M19.2 8.7A8.3 8.3 0 1 0 20.3 13', 10)}
+              </div>
+            </>}
+            <div className={`mv-acts${wide ? '' : ' glass'}`}>
+              {on && wide && h.canVolume && <div className="ctl-vol mv-vol"><button type="button" className="foot-btn" aria-label={h.volume ? '静音' : '打开声音'} title={h.volume ? '静音' : '打开声音'} onClick={hush}>{h.volume ? icons.volume : icons.mute}</button><input type="range" min={0} max={100} value={h.volume} style={{ '--v': `${h.volume}%` } as CSSProperties} aria-label="音量" onChange={(e) => here.volume(Number(e.target.value))} /></div>}
+              {on && talk && <TalkButton><span className="mv-lab" aria-hidden="true">热评</span></TalkButton>}
+              {change && act(swap, draw(swapSign), change)}
+              {on && ours && act('小窗播放', draw('M4 5.5h16v13H4zM12 12h5.5v4H12z'), float, '', '小窗')}
+              {on && wide && (fillable || big) && act(grow, draw(lain && big ? standSign : big ? shrinkSign : fillSign), big ? stand : fill)}
+            </div>
+          </footer>
+        </div>
       </div>
+      {reading && talk && <TalkSheet song={talkSong} page={talk} start={reading.at} onClose={() => setReading(null)} />}
       {more && <Sheet title="换一个 MV" className="mv-pick" onClose={() => setMore(false)}>
         <div className="picks">{s.items.map((v) => {
           const bad = verdict(v, canOf(video)).fit === 'no';

@@ -16,7 +16,7 @@ import { activeTV, commandTV, tvPosition, tvTarget } from '../tv';
 import { Heart } from '../components/Heart';
 import { MVTag } from '../components/MV';
 import { FindLyricsButton, LyricSheet, Progress, useSeek, useWords } from '../components/Lyrics';
-import { Bubbles, BUBBLES, bubblesOn, TalkSheet, useTalk } from '../components/Comments';
+import { Bubbles, TalkButton, TalkSheet, useBubbles, useTalk } from '../components/Comments';
 import { Notice } from '../components/Notice';
 import { Play, PlaybackTarget } from '../components/Play';
 import { useToast } from '../components/Toast';
@@ -290,8 +290,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const sung = native ? null : scene?.route;
   const talkSong = useMemo(() => (sung?.title ? { title: sung.title, artist: singer(sung.artist) ?? '', online: onlineKey || undefined } : null), [sung?.title, sung?.artist, onlineKey]);
   const talk = useTalk(talkSong);
-  const [bubbles, setBubbles_] = useState(bubblesOn);
-  const setBubbles = (on: boolean) => { setBubbles_(on); try { localStorage.setItem(BUBBLES, on ? '1' : '0'); } catch { /* for this visit only */ } };
+  const bubbles = useBubbles();
   // The sheet of comments: closed, open, or open at one of them.
   const [reading, setReading] = useState<{ at?: number } | null>(null);
   useEffect(() => { setReading(null); }, [talkSong?.title, talkSong?.artist]);
@@ -443,7 +442,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const tail = <>
     {listen ? <TimerButton /> : tv ? <SwitchOutput key={ear} source={tvTarget(tv.id)} devices={devices} /> : isHere ? <SwitchOutput key={ear} source={HERE} devices={devices} /> : deck ? <SwitchOutput key={ear} source={deck.device_id} devices={devices} /> : null}
     {scene && !tv && !isHere && <button type="button" className="foot-btn foot-flow" onClick={() => navigate(flowOf)} aria-label="看它怎么走" title="流转">{sign('M4 7h7c3 0 3 10 6 10h3M4 17h5M16 7h4M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5')}</button>}
-    {talk && <button type="button" className={`foot-btn foot-talk ${bubbles ? 'on' : ''}`} aria-pressed={bubbles} onClick={() => setBubbles(!bubbles)} aria-label={bubbles ? '收起热评气泡' : '飘出热评气泡'} title={bubbles ? '收起热评' : '热评'}>{sign('M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5ZM8 10h8M8 13h5')}</button>}
+    {talk && <TalkButton />}
     {listen ? <HistoryButton /> : phone && !tv && <button type="button" className="foot-btn" onClick={() => { setPage(0); setHistory(true); }} aria-haspopup="dialog" aria-label="点歌记录" title="点歌记录">{sign('M12 7.5V12l3 2M4.6 9.5A8 8 0 1 1 4 12M4 5.5v4.2h4.2')}</button>}
   </>;
   const chip = listen ? <SourceChip navigate={navigate} /> : <>
