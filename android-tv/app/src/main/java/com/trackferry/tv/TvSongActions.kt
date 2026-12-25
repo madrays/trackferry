@@ -43,10 +43,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 长按一首歌弹出的操作，和网页歌曲菜单对应：收藏、加入歌单、转存到曲库、去搜一下。
+ * 长按一首歌弹出的操作，和网页歌曲菜单对应：收藏、加入歌单、看 MV、转存到曲库、去搜一下。
  */
 @Composable
 internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> Unit, look: ((String) -> Unit)? = null, changed: () -> Unit = {}) {
+    val mv = LocalMvHost.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val track = song
         val online = track.id <= 0
@@ -135,6 +136,10 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                         }
                     }
                     ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !busy) { said = ""; picking = true }
+                    if (mv != null && hasMv(track.id)) ActionRow("看 MV", TvGlyph.Film, mod()) {
+                        onDismiss()
+                        mv.open(MvSong(track.id, track.title, track.artist, track.album, track.cover))
+                    }
                     val t = task
                     val canGet = acquire?.let { it.on && it.ready } == true
                     if (online && (canGet || t != null)) ActionRow(when {

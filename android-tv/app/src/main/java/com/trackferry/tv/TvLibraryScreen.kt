@@ -1813,6 +1813,7 @@ internal fun TvTrackRow(nas: NasConnection, track: NasTrack, modifier: Modifier 
                     val subtitle = listOf(creditBesides(track.artist, besides), track.album).filter { it.isNotBlank() }.joinToString(" · ")
                     if (subtitle.isNotEmpty()) FitText(subtitle, color = Muted, fontSize = 12.5.sp)
                 }
+                MvTag(track.id)
                 // 在线歌标出自哪家；混着放的列表里曲库歌也标一下
                 TrackOrigin(track, Modifier.widthIn(max = 160.dp), mixed = mixed)
                 if (track.duration > 0) Text(clock(track.duration), color = Muted, fontSize = 13.sp)

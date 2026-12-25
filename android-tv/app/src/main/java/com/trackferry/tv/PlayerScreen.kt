@@ -206,6 +206,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val talkFocus = remember { FocusRequester() }
     val dismiss = remember { FocusRequester() }
     val adjustFocus = remember { FocusRequester() }
+    val mvFocus = remember { FocusRequester() }
+    var onMv by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
@@ -263,6 +265,17 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val nasKey = mediaRef(playback.mediaId)
     val nasTrack = nasKey?.toLongOrNull()
     val onlineKey = nasKey?.takeIf { nasTrack == null }
+    val mv = LocalMvHost.current
+    val mvShown = mv?.show != null
+    val mvHere = mv != null && nasTrack != null && hasMv(nasTrack)
+    val lost = onMv && !mvHere // 按钮拿着焦点时没了；要在它移走之前看，移走后焦点会跳到返回键
+    // 看完 MV 焦点回到那个「MV」；放到下一首、它没有 MV 时，按钮没了就落到播放键
+    LaunchedEffect(mvShown, mvHere) {
+        if (mvShown || mv == null) return@LaunchedEffect
+        withFrameNanos {}
+        if (mv.fromPlayer) { mv.fromPlayer = false; focusFirst(mvFocus, playFocus) }
+        else if (lost && panel == PlayerPanel.Main) playFocus.take()
+    }
     LaunchedEffect(panel, nas, nasKey) {
         if (panel == PlayerPanel.LyricsSource && (nas == null || nasKey == null)) {
             from = PlayerPanel.LyricsSource
@@ -500,6 +513,9 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         if (nas != null && nasKey != null) PlayerTopAction("歌单", TvGlyph.Add, Modifier.focusRequester(playlistFocus)) {
                             playlistSong = PlaylistSong(if (nasTrack != null) SongRef(nasTrack) else SongRef(0, nasKey, playback.title, playback.artist, playback.album), playback.title)
                             panel = PlayerPanel.Playlists
+                        }
+                        if (mvHere) PlayerTopAction("MV", TvGlyph.Film, Modifier.focusRequester(mvFocus).onFocusChanged { onMv = it.hasFocus }) {
+                            mv?.open(MvSong(nasTrack!!, playback.title, playback.artist, playback.album, playback.cover), player = true)
                         }
                         // 在线歌能下到曲库时才出现；下着的时候字换成到了哪一步
                         val task = acquireTask

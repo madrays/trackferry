@@ -47,7 +47,7 @@ internal enum class TvGlyph {
     Back, Play, Pause, Previous, Next, Shuffle, Repeat, RepeatOne, Order, Volume,
     Queue, Favorite, Home, Discover, Search, Profile, Add, Lyrics, Lock, Settings,
     About, Close, Talk, Speaker, Screen, Download,
-    Folder, FolderTree, Chart, Library, Globe, Filter, Sort, SaveList, ChevronLeft, ChevronRight, ChevronUp, More,
+    Folder, FolderTree, Chart, Library, Globe, Filter, Sort, SaveList, ChevronLeft, ChevronRight, ChevronUp, More, Film,
 }
 
 @Composable
@@ -428,6 +428,11 @@ internal fun StageIcon(glyph: TvGlyph, modifier: Modifier = Modifier, color: Col
                 circle(5.5f, 12f, 1.55f, fill = true)
                 circle(12f, 12f, 1.55f, fill = true)
                 circle(18.5f, 12f, 1.55f, fill = true)
+            }
+
+            TvGlyph.Film -> {
+                roundRect(3.4f, 5.4f, 17.2f, 13.2f, 2.6f)
+                path(10.2f, 9.2f, 14.8f, 12f, 10.2f, 14.8f, close = true)
             }
 
             TvGlyph.Talk -> {

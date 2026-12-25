@@ -797,6 +797,7 @@ internal fun TvFoldersScreen(
                                             Text(sub, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
+                                    MvTag(track.id)
                                     if (track.duration > 0) {
                                         val secs = track.duration / 1000
                                         Text(

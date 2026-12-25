@@ -556,6 +556,7 @@ private fun SearchHit(nas: NasConnection, track: NasTrack, modifier: Modifier, h
                         FitText(listOf(track.artist.ifBlank { "没有歌手信息" }, track.album, if (track.dead.isNotEmpty()) "放不了" else if (track.restricted) "要会员" else track.note)
                             .filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 12.sp)
                     }
+                    MvTag(track.id)
                     // 曲库和在线分开搜：曲库结果不用再标，在线歌写出自哪家
                     TrackOrigin(track, Modifier.widthIn(max = 150.dp), mixed = false)
                     if (track.duration > 0) Text(clock(track.duration), color = Muted, fontSize = 12.sp)
