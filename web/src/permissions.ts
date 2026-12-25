@@ -3,7 +3,7 @@ import type { Session, SessionCan, SessionUser } from './api.ts';
 export type SettingNavGroup = readonly [string, readonly (readonly [string, string])[]];
 
 export const ADMIN_SETTING_GROUPS: SettingNavGroup[] = [
-  ['曲库', [['feiniu', '飞牛音乐'], ['navidrome', 'Navidrome'], ['jellyfin', 'Jellyfin'], ['emby', 'Emby'], ['folder', '音乐文件夹'], ['order', '来源顺序'], ['lists', '收藏和歌单'], ['folders-view', '文件夹视图']]],
+  ['曲库', [['feiniu', '飞牛音乐'], ['navidrome', 'Navidrome'], ['jellyfin', 'Jellyfin'], ['emby', 'Emby'], ['folder', '音乐文件夹'], ['order', '来源顺序'], ['lists', '收藏和歌单'], ['folders-view', '文件夹视图'], ['mv', 'MV 文件夹']]],
   ['播放', [['experience', '使用模式'], ['quality', '音质'], ['connection', '连接']]],
   ['小爱音箱', [['xiaomi', '小米账号'], ['address', '取歌地址'], ['listen', '听歌识别'], ['playing', '连续播放'], ['voice-format', '点歌格式']]],
   ['找歌', [['sources', '在线音源'], ['servers', 'Subsonic 服务器'], ['acquire', '转存'], ['comments', '歌曲热评']]],

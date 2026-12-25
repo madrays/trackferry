@@ -6,6 +6,7 @@ import { Notice } from '../components/Notice';
 import { FeiniuCard } from '../components/Feiniu';
 import { FolderCard } from '../components/Folder';
 import { FoldersSettingCard } from '../components/FoldersSettingCard';
+import { MVFoldersCard } from '../components/MVFoldersCard';
 import { LibraryOrderCard } from '../components/LibraryOrder';
 import { ListsSettings } from '../components/ListsSettings';
 import { LibraryServerCard } from '../components/LibraryServer';
@@ -323,6 +324,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
         />
         <ListsSettings />
         <FoldersSettingCard />
+        <MVFoldersCard />
       </SettingGroup>
       )}
 

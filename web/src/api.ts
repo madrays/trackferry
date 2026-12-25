@@ -660,6 +660,11 @@ export const songsIn = (r: ScanReport | null | undefined) => (r?.roots ?? []).re
 
 /** A folder read besides the music folder; name is its top-level folder in the library. */
 export interface ExtraFolder { name: string; dir: string; readable: boolean; error?: string }
+/** 配给一首歌的视频。video、audio 是编码，空的是不知道。 */
+export interface MVItem { id: number; name: string; container: string; video: string; audio: string; width: number; height: number; duration_ms: number; size: number; auto: boolean }
+export interface MVFolder { dir: string; videos: number; error?: string }
+/** folders：另外指定的；auto：自动找的音乐文件夹；covered：刚才要加、其实已经会自动找的 */
+export interface MVFolders { folders: MVFolder[]; auto?: MVFolder[]; covered?: string[] }
 export interface FolderChange { folder_extra: ExtraFolder[]; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }
 export interface FolderBrowse { dir: string; parent: string; dirs: { name: string; path: string }[]; authorized: { name: string; path: string }[] }
 
@@ -1258,6 +1263,13 @@ export const api = {
   setFoldersEnabled: (enabled: boolean) => request<{ folders_enabled: boolean; folders_available: boolean }>('PUT', '/api/library/folders/setting', { enabled }),
   addFolder: (dir: string) => request<FolderChange>('POST', '/api/library/folder/extra', { dir }),
   removeFolder: (name: string) => request<FolderChange>('DELETE', `/api/library/folder/extra/${encodeURIComponent(name)}`),
+  mvList: () => request<{ rev: string; tracks: number[] }>('GET', '/api/mv'),
+  mvOf: (track: number, signal?: AbortSignal) => request<{ items: MVItem[] }>('GET', `/api/mv/${track}`, undefined, signal),
+  /** video：指定的视频；0 不要；null 恢复自动 */
+  setMV: (track: number, video: number | null) => request<{ items: MVItem[] }>('PUT', `/api/mv/${track}`, { video }),
+  mvPool: (q: string, signal?: AbortSignal) => request<{ items: MVItem[]; total: number }>('GET', `/api/mv/pool?q=${encodeURIComponent(q)}`, undefined, signal),
+  mvFolders: () => request<MVFolders>('GET', '/api/mv/folders'),
+  setMVFolders: (folders: string[]) => request<MVFolders>('PUT', '/api/mv/folders', { folders }),
   browseFolders: (dir: string) => request<FolderBrowse>('GET', `/api/library/folder/browse?dir=${encodeURIComponent(dir)}`),
   setFolderDir: (dir: string, move = false) => request<{ dir: string; folder_configured_dir: string; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }>('PUT', '/api/library/folder/dir', { dir, move }),
   foldersTree: (signal?: AbortSignal) => request<FolderTreeResponse>('GET', '/api/library/folders/tree', undefined, signal),

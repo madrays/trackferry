@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type ExtraFolder, type FolderBrowse, type FolderChange, type RootReport } from '../api';
 import { Sheet } from './Sheet';
 
-const troubles: Record<string, string> = { missing: '现在找不到，歌先留着', denied: '没有读取权限', empty: '是空的' };
+export const troubles: Record<string, string> = { missing: '现在找不到，歌先留着', denied: '没有读取权限', empty: '是空的' };
 
 /** 曲库读的全部文件夹：主文件夹和另外添加的，可以随时加、随时移除。 */
 export function FolderList({ main, mainNote, extras, roots, packaged, changed, onError }: {
@@ -34,12 +34,13 @@ export function FolderList({ main, mainNote, extras, roots, packaged, changed, o
         </ul>
       )}
       <button type="button" className="btn fold-add" onClick={() => setAdding(true)}>添加文件夹</button>
-      {adding && <FolderPick packaged={packaged} onClose={() => setAdding(false)} added={(res) => { setAdding(false); changed(res); }} />}
+      {adding && <FolderPick packaged={packaged} onClose={() => setAdding(false)} add={async (dir) => { const res = await api.addFolder(dir); setAdding(false); changed(res); }} />}
     </div>
   );
 }
 
-function FolderPick({ packaged, onClose, added }: { packaged: boolean; onClose: () => void; added: (res: FolderChange) => void }) {
+/** 挑一个文件夹。add 失败时把原因留在这里，可以改了再试。 */
+export function FolderPick({ packaged, onClose, add: put, title = '添加文件夹' }: { packaged: boolean; onClose: () => void; add: (dir: string) => Promise<void>; title?: string }) {
   const [at, setAt] = useState<FolderBrowse | null>(null);
   const [path, setPath] = useState('');
   const [error, setError] = useState('');
@@ -64,7 +65,7 @@ function FolderPick({ packaged, onClose, added }: { packaged: boolean; onClose: 
     if (!path.trim() || busy) return;
     setBusy(true);
     setError('');
-    try { added(await api.addFolder(path.trim())); } catch (err) { setError((err as ApiError).message); setBusy(false); }
+    try { await put(path.trim()); } catch (err) { setError((err as ApiError).message); setBusy(false); }
   };
   const row = (f: { name: string; path: string }) => (
     <li key={f.path}><button type="button" disabled={busy} onClick={() => void open(f.path)}>
@@ -72,7 +73,7 @@ function FolderPick({ packaged, onClose, added }: { packaged: boolean; onClose: 
       <span>{f.name}</span></button></li>
   );
   return (
-    <Sheet title="添加文件夹" className="fold-sheet" onClose={onClose}>
+    <Sheet title={title} className="fold-sheet" onClose={onClose}>
       <form onSubmit={add}>
         <label className="field"><span>文件夹路径</span>
           <input type="text" value={path} onChange={(e) => { setPath(e.target.value); setError(''); }} placeholder={packaged ? '/vol2/1000/Live' : '/music-live'} autoComplete="off" spellCheck={false} autoCapitalize="none" />

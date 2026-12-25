@@ -6,6 +6,7 @@ import { Cover } from '../components/Cover';
 import { Heart } from '../components/Heart';
 import { useOnline, useShelves } from '../components/Online';
 import { Segments } from '../components/Segments';
+import { MVMenu, MVTag } from '../components/MV';
 import { Sheet } from '../components/Sheet';
 import { SourceIcon } from '../components/SourceIcon';
 import { SpeakerChip } from '../components/SpeakerChip';
@@ -269,6 +270,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             </small>
           </span>
         </button>
+        {s.track && <MVTag song={s.track} />}
         {!locked && <button type="button" className="hit-more" onClick={() => setMore(s)} aria-haspopup="dialog" aria-label={`${s.title}，更多操作`}>{dots()}</button>}
       </li>
     );
@@ -365,6 +367,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           <div className="picks plain">
             {more.track && <button type="button" onClick={() => { play(more, 'last'); setMore(null); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h6M17 14v7M13.5 17.5h7" /></svg></i><span><b>放到队尾</b></span></button>}
             {(more.track || more.online && !more.online.restricted && !more.online.dead) && <button type="button" onClick={() => { setAdding(more); setMore(null); }}><i><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4.5h13M2 10h9M2 15.5h7M15.5 10.5v8M11.5 14.5h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></i><span><b>加入歌单</b></span></button>}
+            {more.track && <MVMenu song={more.track} close={() => setMore(null)} />}
             {!listen && acq?.status.ready && more.online && !more.online.restricted && !more.online.dead && <button type="button" onClick={() => void downloadToLibrary(more)}><i>{downloadIcon}</i><span><b>转存到曲库</b><small>经{said}转存进曲库</small></span></button>}
             {more.track?.album_id && <button type="button" onClick={() => { setMore(null); navigate({ page: 'library', kind: 'album', id: more.track!.album_id! }); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.4" /></svg></i><span><b>看专辑</b><small>{more.track.album}</small></span></button>}
             {people(more.artist).map((a) => <button key={a} type="button" onClick={() => { const s = more; setMore(null); if (s.track) navigate({ page: 'library', kind: 'artist', id: a }); else look(a); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1-4.4 4-6 7.5-6s6.5 1.6 7.5 6" /></svg></i><span><b>{more.track ? '看歌手' : '搜这位歌手'}</b><small>{a}</small></span></button>)}

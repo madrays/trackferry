@@ -53,6 +53,12 @@ func runPreview() error {
 	if err := writeMusic(musicDir); err != nil {
 		return fmt.Errorf("生成虚构曲库失败：%w", err)
 	}
+	// TRACKFERRY_PREVIEW_NO_MV=1 时不放视频：设计比对用它守住「没有 MV 时界面和以前一样」
+	if os.Getenv("TRACKFERRY_PREVIEW_NO_MV") != "1" {
+		if err := writeVideos(musicDir); err != nil {
+			return fmt.Errorf("生成虚构 MV 失败：%w", err)
+		}
+	}
 
 	ring := logx.NewRing(1000, filepath.Join(tmp, "events.jsonl"))
 	log := logx.NewWithRing(os.Stdout, "", true, ring)

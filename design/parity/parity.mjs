@@ -142,7 +142,7 @@ async function withServer(fn) {
   console.log(`▸ 启动演示服 ${base}`);
   const child = spawn('go', ['run', './cmd/demo', 'preview'], {
     cwd: ROOT, detached: true, stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, TRACKFERRY_PREVIEW_PORT: port, TRACKFERRY_PREVIEW_PASSWORD: '123456', TRACKFERRY_PREVIEW_OFFLINE: '1' },
+    env: { ...process.env, TRACKFERRY_PREVIEW_PORT: port, TRACKFERRY_PREVIEW_PASSWORD: '123456', TRACKFERRY_PREVIEW_OFFLINE: '1', TRACKFERRY_PREVIEW_NO_MV: '1' },
   });
   let err = '';
   child.stderr.on('data', (d) => { err += d; });

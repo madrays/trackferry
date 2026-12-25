@@ -22,7 +22,9 @@ func main() {
 		if len(os.Args) < 3 {
 			err = fmt.Errorf("缺文件夹")
 		} else {
-			err = writeMusic(os.Args[2])
+			if err = writeMusic(os.Args[2]); err == nil {
+				err = writeVideos(os.Args[2])
+			}
 		}
 	case "cast":
 		err = runCast()

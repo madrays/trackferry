@@ -16,6 +16,7 @@ import { Notice } from '../components/Notice';
 import { ListAbout } from '../components/ListAbout';
 import { Play, PlaybackTarget, usePlayOn } from '../components/Play';
 import { EntryMenu, entryHere } from '../components/EntryMenu';
+import { MVTag } from '../components/MV';
 import { TrackMenu } from '../components/TrackMenu';
 import { Sheet } from '../components/Sheet';
 import { Pick } from '../components/Pick';
@@ -160,6 +161,7 @@ export function Tracks({ tracks, from, devices, numbered = false, showAlbum = fa
             <span className="track-name">
               <b>{on.get(t.id) && <em className="eq" aria-hidden="true"><u /><u /><u /></em>}{t.title}</b>
               <small>
+                {!selecting && <MVTag song={t} />}
                 <Singers name={t.artist} besides={by} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => { if (!selecting) navigate({ page: 'library', kind: 'artist', id: a }); }} />
                 {showAlbum && t.album && (t.album_id ? <a href={`#/library/album/${t.album_id}`} onClick={(e) => { e.preventDefault(); if (!selecting) navigate({ page: 'library', kind: 'album', id: t.album_id }); }}>{t.album}</a> : <span>{t.album}</span>)}
               </small>
@@ -1335,7 +1337,7 @@ function EntryRow({ e, i, from, devices, ranked, navigate, onPlay, busy, failed,
       <i className="entry-cover"><Cover cover={t?.cover ?? e.cover} title={e.title} artist={e.artist} /></i>
       <span className="entry-name">
         <button type="button" className="entry-play" onClick={() => (e.state === 'missing' ? look() : onPlay())} aria-label={`从《${e.title}》开始放`}><b>{current && <em className="eq" aria-hidden="true"><u /><u /><u /></em>}{e.title}</b></button>
-        <small><Singers name={e.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => { if (!t) { look(); return; } navigate({ page: 'library', kind: 'artist', id: a }); }} />{e.locations?.length ? ` · ${e.locations.map((place) => place.name).join('、')}` : ''}{e.why && <em className="why"> · {e.why}，放的时候跳过</em>}</small>
+        <small>{t && <MVTag song={t} />}<Singers name={e.artist} to={(a) => `#/library/artist/${encodeURIComponent(a)}`} go={(a) => { if (!t) { look(); return; } navigate({ page: 'library', kind: 'artist', id: a }); }} />{e.locations?.length ? ` · ${e.locations.map((place) => place.name).join('、')}` : ''}{e.why && <em className="why"> · {e.why}，放的时候跳过</em>}</small>
       </span>
       <span className={`entry-state st-${state}`} title={e.why || (src ? sourceTooltip(src.source, src.origin, src.key) : undefined)}>
         {!failed && !e.why && src ? (

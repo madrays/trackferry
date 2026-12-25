@@ -12,6 +12,7 @@ import { ThemeButton } from './components/ThemeButton';
 import { FerryBar } from './components/FerryBar';
 import { Fish } from './components/Fish';
 import { HereSaid } from './components/HereSaid';
+import { MVHost } from './components/MV';
 import { Signature } from './components/Signature';
 import { LegacyNativeAppNotice } from './components/AppsDownload';
 import { lookAt } from './ear';
@@ -379,6 +380,7 @@ function Inner() {
         )}
       </main>
       <HereSaid />
+      <MVHost devices={data.devices} />
       <FerryBar />
       <BackToTop disabled={place.page === 'welcome' || place.page === 'home'} />
       {place.page !== 'welcome' && <Dock page={place.page} devices={data.devices} navigate={navigate} dot={needsAttention} />}

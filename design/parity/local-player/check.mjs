@@ -292,7 +292,7 @@ try {
   assert.ok(!await fetch(base).catch(() => null), '演示端口已被占用');
   child = spawn('go', ['run', './cmd/demo', 'preview'], {
     cwd: root, detached: true, stdio: ['ignore','ignore','inherit'],
-    env: { ...process.env, TRACKFERRY_PREVIEW_OFFLINE:'1', TRACKFERRY_PREVIEW_PASSWORD:password, TRACKFERRY_PREVIEW_PORT:port },
+    env: { ...process.env, TRACKFERRY_PREVIEW_OFFLINE:'1', TRACKFERRY_PREVIEW_NO_MV:'1', TRACKFERRY_PREVIEW_PASSWORD:password, TRACKFERRY_PREVIEW_PORT:port },
   });
   for (let count = 0; ; count++) {
     if (await fetch(base + '/api/session').then((response) => response.ok).catch(() => false)) break;
