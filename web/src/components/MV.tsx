@@ -604,7 +604,8 @@ function Screen({ s }: { s: Showing }) {
   canFloat.current ||= document.pictureInPictureEnabled || !!(video as OldVideo).webkitSupportsPresentationMode?.('picture-in-picture');
   const floatCapable = canFloat.current;
   // iPhone、iPad 从主屏幕打开时标志说能小窗，真去请求却放不出来：不显示按钮，浏览器自带的小窗按钮照旧挡住。
-  const [ours, setOurs] = useState(floatCapable && (navigator as Navigator & { standalone?: boolean }).standalone !== true);
+  const [refused, setRefused] = useState(false);
+  const ours = floatCapable && (navigator as Navigator & { standalone?: boolean }).standalone !== true && !refused;
   useEffect(() => {
     if (!floatCapable) return;
     const guard = () => { if (!floating(video)) video.disablePictureInPicture = true; };
@@ -617,7 +618,7 @@ function Screen({ s }: { s: Showing }) {
     if (!on) v.disablePictureInPicture = false;
     const failed = (e: unknown) => {
       if (!floating(v)) v.disablePictureInPicture = true;
-      if (!on && (e as DOMException | undefined)?.name === 'NotSupportedError') setOurs(false);
+      if (!on && (e as DOMException | undefined)?.name === 'NotSupportedError') setRefused(true);
     };
     if (document.pictureInPictureEnabled) void (on ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(failed);
     else try { v.webkitSetPresentationMode?.(on ? 'inline' : 'picture-in-picture'); } catch (e) { failed(e); }

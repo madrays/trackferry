@@ -1348,6 +1348,23 @@ const checks = {
     assert.equal(await page.locator('.mv-acts').isVisible(), true, '还有别的按钮时胶囊留着');
     await close();
   },
+  async 视频信息出来后才支持小窗也显示按钮() {
+    const { page, video, close } = await open('#/library/tracks');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'pictureInPictureEnabled', { configurable: true, get: () => false });
+      window.floatReady = false;
+      HTMLVideoElement.prototype.webkitSupportsPresentationMode = () => window.floatReady;
+    });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    assert.equal(await page.getByRole('button', { name: '小窗播放' }).count(), 0, '一开始不支持就没有按钮');
+    await page.evaluate(() => {
+      window.floatReady = true;
+      document.querySelector('.mv-video video').dispatchEvent(new Event('loadedmetadata'));
+    });
+    await page.getByRole('button', { name: '小窗播放' }).waitFor();
+    await close();
+  },
   async 竖屏少按钮或没有按钮不剩空胶囊() {
     for (const [standalone, count] of [[false, 1], [true, 0]]) {
       state = { ...fresh(), session: { ...session, can: { ...session.can, settings: false } } };
