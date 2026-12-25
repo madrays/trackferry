@@ -5,7 +5,7 @@
     xmlns:controls="using:TrackFerry.Desktop.Controls"
     Background="Transparent">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
         <StackPanel HorizontalAlignment="Stretch" Spacing="20" Padding="32,8,32,116">
             <!-- 1. 音箱筛选条（对应 Web FlowPage Ears） -->
             <Grid>
@@ -74,7 +74,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="TryRouteInput" PlaceholderText="试一句，看它怎么走（例如：播放陈奕迅的富士山下）" KeyDown="OnTryKeyDown" CornerRadius="12" />
+                    <TextBox x:Name="TryRouteInput" PlaceholderText="试一句，看它怎么走（例如：播放陈奕迅的富士山下）" PlaceholderForeground="{ThemeResource TfInk2Brush}" KeyDown="OnTryKeyDown" CornerRadius="12" />
                     <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="TryRouteBtn" Grid.Column="1" Content="试走一遍" Click="OnTryRouteClick" />
                 </Grid>
             </Border>

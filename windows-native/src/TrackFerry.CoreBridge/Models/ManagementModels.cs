@@ -332,16 +332,82 @@ public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected =
         }
         return rows;
     }
+
+    /// <summary>把 rows 按 next 的 Key 增、删、移动成一样的顺序。本来就按顺序的不动，移走的还是原来那个对象。</summary>
+    public static void Arrange<T>(IList<T> rows, IReadOnlyList<FlowRow> next, Func<T, string> key, Func<FlowRow, T> add)
+    {
+        var place = new Dictionary<string, int>();
+        for (var i = 0; i < next.Count; i++) place.TryAdd(next[i].Key, i);
+        int PlaceOf(int row) => place.GetValueOrDefault(key(rows[row]), -1);
+
+        // 找出最长的一串已经按顺序的，其他的才移动
+        var ends = new List<int>();
+        var before = new int[rows.Count];
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (PlaceOf(i) is < 0) continue;
+            int low = 0, high = ends.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (PlaceOf(ends[middle]) < PlaceOf(i)) low = middle + 1;
+                else high = middle;
+            }
+            before[i] = low > 0 ? ends[low - 1] : -1;
+            if (low == ends.Count) ends.Add(i);
+            else ends[low] = i;
+        }
+        var stay = new HashSet<int>();
+        for (var i = ends.Count > 0 ? ends[^1] : -1; i >= 0; i = before[i]) stay.Add(i);
+
+        var moving = new Dictionary<string, T>();
+        for (var i = rows.Count - 1; i >= 0; i--)
+        {
+            if (stay.Contains(i)) continue;
+            moving[key(rows[i])] = rows[i];
+            rows.RemoveAt(i);
+        }
+        for (var i = 0; i < next.Count; i++)
+        {
+            if (i < rows.Count && key(rows[i]) == next[i].Key) continue;
+            rows.Insert(i, moving.Remove(next[i].Key, out var row) ? row : add(next[i]));
+        }
+    }
 }
 
 public sealed class FlowHistory
 {
     private readonly List<CommandFlowRecord> _items = new();
+    private readonly HashSet<string> _stale = new(); // 断线前还没走完的，等重连后补上结果
     public IReadOnlyList<CommandFlowRecord> Items => _items;
+
+    /// <summary>实时连接断过：没走完的那些不再可信，先记下来。</summary>
+    public void Interrupt() => _stale.UnionWith(_items.Where(item => item.Progress is { Open: true }).Select(item => item.Id));
+
+    /// <summary>并入重新读到的历史。断线前没走完的换成历史里的结果，历史里已经找不到的去掉。</summary>
+    public void Reload(IReadOnlyList<CommandFlowRecord> records)
+    {
+        foreach (var record in records) Merge(record, historical: true);
+        // 口令和接管记录分两次读，各自读到了才能说找不到
+        bool Run(CommandFlowRecord item) => item.Cut || item.Progress is { Pushed: true } || item.Id.StartsWith("live-", StringComparison.Ordinal);
+        bool runs = records.Any(Run), said = records.Any(item => !Run(item));
+        _items.RemoveAll(item => _stale.Contains(item.Id) && (Run(item) ? runs : said) && _stale.Remove(item.Id));
+    }
+
+    /// <summary>实时来的这条是不是新的一次，要不要提示“有新的”。先问再 Merge。device 是正在看的音箱，空的表示全部。</summary>
+    public bool IsNews(CommandFlowRecord record, string device = "")
+    {
+        if (record.Cut || device.Length > 0 && record.DeviceId.Length > 0 && record.DeviceId != device) return false;
+        if (_items.Any(item => item.Id == record.Id || item.Id == record.Replaces)) return false;
+        // 几台音箱的时间略有先后，不要求排在最上面；早就放完的不算
+        return _items.Count == 0 || record.Timestamp > _items[0].Timestamp.AddSeconds(-30);
+    }
 
     public bool Merge(CommandFlowRecord record, bool historical = false)
     {
         if (record.Replaces.Length > 0) _items.RemoveAll(item => item.Id == record.Replaces);
+        _stale.Remove(record.Replaces);
+        if (_stale.Remove(record.Id) && historical) _items.RemoveAll(item => item.Id == record.Id);
         var index = _items.FindIndex(item => item.Id == record.Id);
         if (index >= 0)
         {

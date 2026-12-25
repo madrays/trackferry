@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Text.Json;
 using TrackFerry.CoreBridge.Models;
@@ -74,6 +75,84 @@ public sealed class FlowRiverTests
         rows = FlowRow.Gather(history.Items, "run-300", "run-150");
         Assert.Equal((104, 100), (rows.Count, rows.Count(row => row.InChain)));
         Assert.Equal("run-150", Assert.Single(rows, row => row.Selected).Key);
+    }
+
+    private static CommandFlowRecord At(string id, string device, int seconds, bool open = false, bool auto = false) =>
+        Heard(id, device, auto) with { Timestamp = DateTimeOffset.UnixEpoch.AddSeconds(seconds), Progress = new FlowProgress(Open: open, Pushed: !char.IsDigit(id[0])), Outcome = open ? "正在接管" : "已确认播放" };
+
+    [Fact]
+    public void History_AfterReconnectingFillsTheGapAndFinishesWhatWasUnderWay()
+    {
+        var history = new FlowHistory();
+        foreach (var flow in new[] { At("run-1", "d1", 10, open: true), At("2", "d1", 20, open: true), At("live-3", "d2", 30, open: true), At("run-4", "d2", 40, open: true) }) history.Merge(flow);
+        history.Interrupt();
+        history.Merge(At("run-4", "d2", 40, open: true)); // 重连带来的，还在放
+        IReadOnlyList<CommandFlowRecord> read = [At("run-5", "d1", 50), At("run-4", "d2", 40), At("run-3", "d2", 30), At("run-1", "d1", 10)];
+        history.Reload(read);
+        Assert.Equal(["run-5", "run-4", "run-3", "2", "run-1"], history.Items.Select(flow => flow.Id));
+        Assert.Equal(["run-4", "2"], history.Items.Where(flow => flow.Progress!.Open).Select(flow => flow.Id)); // 口令这次没读到，先留着
+        history.Reload([.. read, At("2", "d1", 20)]);
+        Assert.Equal("run-4", Assert.Single(history.Items, flow => flow.Progress!.Open).Id);
+    }
+
+    [Fact]
+    public void History_FailedReadAfterReconnectingLosesNothing()
+    {
+        var history = new FlowHistory();
+        history.Merge(At("live-3", "d2", 30, open: true));
+        history.Interrupt();
+        history.Reload([]);
+        Assert.Single(history.Items);
+    }
+
+    [Fact]
+    public void History_NewsDoesNotDependOnBeingFirstInTheList()
+    {
+        var history = new FlowHistory();
+        history.Merge(At("live-1", "d1", 100, open: true));
+        Assert.True(history.IsNews(At("run-2", "d2", 98)));
+        Assert.True(history.IsNews(At("run-2", "d2", 98), "d2"));
+        Assert.False(history.IsNews(At("run-2", "d2", 98), "d1"));
+        Assert.False(history.IsNews(At("live-1", "d1", 100)));
+        Assert.False(history.IsNews(At("run-1", "d1", 101) with { Replaces = "live-1" }));
+        Assert.False(history.IsNews(At("run-3", "d1", 102) with { Cut = true }));
+        Assert.False(history.IsNews(At("live-0", "d1", 5)));
+    }
+
+    private sealed class Slot(string key) { public readonly string Key = key; }
+
+    [Theory]
+    [InlineData("a b c", "n a b c", "a b c")]
+    [InlineData("a b c", "b c", "b c")]
+    [InlineData("+d1 +d2 x", "+d2 +d1 x", "+d2 x")] // 另一台音箱换了歌，只动一行
+    [InlineData("+d1 +d2 s1 s2 s3", "+d2 s0 s1 s2 s3 +d1", "+d2 s1 s2 s3")]
+    [InlineData("+a a1 a2 a3 +b x", "+a +b b1 b2 x", "+a +b x")] // 收起一段，展开另一段
+    [InlineData("a b c d e", "e x c a y", "")]
+    [InlineData("", "a b", "")]
+    [InlineData("a b", "", "")]
+    public void Rows_KeepTheirObjectsWhenTheListChanges(string before, string after, string untouched)
+    {
+        var rows = new ObservableCollection<Slot>(before.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(key => new Slot(key)));
+        var old = rows.ToDictionary(row => row.Key);
+        var removed = new List<string>();
+        rows.CollectionChanged += (_, e) => removed.AddRange(e.OldItems?.Cast<Slot>().Select(row => row.Key) ?? []);
+        var next = after.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(key => new FlowRow(key, Flow("library"))).ToList();
+        FlowRow.Arrange(rows, next, row => row.Key, row => new Slot(row.Key));
+        Assert.Equal(next.Select(row => row.Key), rows.Select(row => row.Key));
+        Assert.All(rows, row => Assert.True(!old.TryGetValue(row.Key, out var was) || ReferenceEquals(was, row)));
+        Assert.DoesNotContain(removed, key => untouched.Split(' ').Contains(key));
+    }
+
+    [Fact]
+    public void Rows_OpeningAnOldChainKeepsItWhenTheSpeakerHasAFullHistory()
+    {
+        var history = new FlowHistory();
+        for (var n = 0; n < 500; n++) history.Merge(At($"run-{n}", "d1", n, auto: true) with { ListName = n < 5 ? "歌单“夜航”" : "歌单“潮声”" });
+        var older = Enumerable.Range(1, 500).Select(n => At($"run-{500 - n}", "d1", 500 - n, auto: true) with { ListName = 500 - n < 5 ? "歌单“夜航”" : "歌单“潮声”" }).ToList();
+        for (var n = 1; n < 40; n++) older.Add(At($"run-0{n}", "d1", -n, auto: true) with { ListName = "歌单“夜航”" });
+        var rows = FlowRow.Gather(history.Items, "run-4", "run-4", older);
+        Assert.Equal((500, 44), (history.Items.Count, rows.Count(row => row.InChain)));
+        Assert.Equal("连播歌单“夜航”", Assert.Single(rows, row => row.Open).Chain);
     }
 
     [Theory]

@@ -54,6 +54,7 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
     public string BaseUrl => "sandbox://trackferry-local";
 
     public event EventHandler<CommandFlowRecord>? LiveFlowReceived;
+    public event EventHandler? LiveConnected { add { } remove { } } // 没有真的连接，不会断
 
     public SandboxTrackFerryApiClient()
     {

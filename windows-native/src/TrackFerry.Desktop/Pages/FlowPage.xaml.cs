@@ -7,9 +7,11 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Design;
 using TrackFerry.Desktop.Services;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 
@@ -18,34 +20,86 @@ namespace TrackFerry.Desktop.Pages;
 public sealed partial class FlowPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
-    private readonly FlowHistory _flows = new();
+    private FlowHistory _flows = new();
+    private ITrackFerryApiClient? _api; // 正在订阅的那个，换了服务器要从它身上退掉
+    private CancellationTokenSource? _life; // 页面关了或换了服务器就取消
+    private int _loads;
     private string _filterDeviceId = string.Empty;
     private readonly ObservableCollection<RowSlot> _rows = new();
     private CommandFlowRecord? _picked; // 点开正在看的；空的表示跟着最新的走
     private string? _opened; // 展开的那段连播里的一首
     private readonly Dictionary<string, IReadOnlyList<CommandFlowRecord>> _older = new(); // 点开连播时读到的，按音箱放，只给点开的那段用
+    private readonly HashSet<string> _reading = new(); // 正在读哪几台音箱，连点不重复读
 
     public FlowPage()
     {
         InitializeComponent();
         HistoryList.ItemTemplate = new RowFactory(this);
         HistoryList.ItemsSource = _rows;
+        Scroller.VerticalAnchorRatio = double.NaN; // 位置由 Restore 保持，不让系统再挪一次
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        _services.ApiClient.LiveFlowReceived += OnLiveFlowReceived;
         _services.ThemeManager.ThemeChanged += OnThemeChanged;
-        await ReloadAsync();
+        _services.RepositoryModeChanged += OnServerChanged;
+        Attach();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        _services.ApiClient.LiveFlowReceived -= OnLiveFlowReceived;
         _services.ThemeManager.ThemeChanged -= OnThemeChanged;
+        _services.RepositoryModeChanged -= OnServerChanged;
+        Detach();
     }
+
+    private void OnServerChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (_life is not null && !ReferenceEquals(_api, _services.ApiClient)) Attach();
+    });
+
+    /// <summary>订阅现在的服务器并读一遍。换了服务器，原来的记录不留。</summary>
+    private void Attach()
+    {
+        Detach();
+        if (_api is not null && !ReferenceEquals(_api, _services.ApiClient))
+        {
+            _flows = new FlowHistory();
+            _older.Clear();
+            _opened = null;
+            _filterDeviceId = string.Empty;
+            Follow();
+            RenderAll();
+        }
+        _api = _services.ApiClient;
+        _life = new CancellationTokenSource();
+        _flows.Interrupt(); // 离开页面这段时间没在听
+        _api.LiveFlowReceived += OnLiveFlowReceived;
+        _api.LiveConnected += OnLiveConnected;
+        _ = ReloadAsync(_api, _life.Token);
+    }
+
+    private void Detach()
+    {
+        if (_api is not null)
+        {
+            _api.LiveFlowReceived -= OnLiveFlowReceived;
+            _api.LiveConnected -= OnLiveConnected;
+        }
+        _life?.Cancel();
+        _life = null;
+        _reading.Clear();
+    }
+
+    /// <summary>重连上了：断线期间的从历史里补。</summary>
+    private void OnLiveConnected(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (_life is null || !ReferenceEquals(sender, _api)) return;
+        _flows.Interrupt();
+        _ = LoadHistoryAsync(_api!, _life.Token);
+    });
 
     private void OnThemeChanged(object? sender, ThemePreset preset) => DispatcherQueue.TryEnqueue(() =>
     {
@@ -57,33 +111,47 @@ public sealed partial class FlowPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!IsLoaded) return;
-            var newest = Filtered().FirstOrDefault()?.Id;
+            if (_life is null || !ReferenceEquals(sender, _api)) return;
+            var news = _flows.IsNews(record, _filterDeviceId);
             if (record.Replaces.Length > 0)
             {
                 if (_picked?.Id == record.Replaces) _picked = record;
                 if (_opened == record.Replaces) _opened = record.Id;
-                if (newest == record.Replaces) newest = record.Id;
+                foreach (var slot in _rows) // 同一行换了编号，不当成另一行
+                {
+                    if (slot.Row.Key == record.Replaces) slot.Row = slot.Row with { Key = record.Id };
+                    else if (slot.Row.Key == $"+{record.Replaces}") slot.Row = slot.Row with { Key = $"+{record.Id}" };
+                }
             }
             if (!_flows.Merge(record)) return;
-            if (_picked is not null && record.Id != newest && Filtered().FirstOrDefault()?.Id == record.Id) ShowNewer(true);
+            if (_picked is not null && news) ShowNewer(true);
             RenderAll();
         });
     }
 
-    private async Task ReloadAsync()
+    private async Task ReloadAsync(ITrackFerryApiClient api, CancellationToken ct)
     {
-        var speakers = await _services.ApiClient.GetSpeakersAsync();
+        var speakers = await api.GetSpeakersAsync(ct);
+        if (ct.IsCancellationRequested) return;
         var onlineCount = speakers.Count(s => string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase));
         LivePulseSummaryText.Text = onlineCount > 0 ? $"{onlineCount} 台音箱实时监听中" : "当前没有音箱在听";
 
         BuildEarsFilter(speakers);
         River.Listening = speakers.Where(s => s.InAccount && string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase))
             .Select(s => string.IsNullOrWhiteSpace(s.Alias) ? s.Name : s.Alias).ToArray();
-        River.EnabledSources = await _services.ApiClient.GetEnabledSourcesAsync();
+        var sources = await api.GetEnabledSourcesAsync(ct);
+        if (ct.IsCancellationRequested) return;
+        River.EnabledSources = sources;
+        await LoadHistoryAsync(api, ct);
+    }
 
-        foreach (var record in await _services.ApiClient.GetRecentFlowsAsync())
-            _flows.Merge(record, historical: true);
+    private async Task LoadHistoryAsync(ITrackFerryApiClient api, CancellationToken ct)
+    {
+        var load = ++_loads;
+        var records = await api.GetRecentFlowsAsync(ct);
+        if (ct.IsCancellationRequested || load != _loads) return; // 又重连过，用后读的那份
+        _flows.Reload(records);
+        if (_picked is { Progress.Open: true } && _flows.Items.All(flow => flow.Id != _picked.Id)) Follow();
         RenderAll();
     }
 
@@ -146,11 +214,11 @@ public sealed partial class FlowPage : Page
         RenderAll();
     }
 
-    private void Pick(CommandFlowRecord flow)
+    private void Pick(CommandFlowRecord flow, string? row = null)
     {
         _picked = flow;
         if (flow.Id == Filtered().FirstOrDefault()?.Id) ShowNewer(false);
-        RenderAll();
+        RenderAll(row);
         River.Replay();
     }
 
@@ -167,16 +235,28 @@ public sealed partial class FlowPage : Page
         {
             // 看的就是这一段，收起后照旧跟着最新的走
             if (_rows.Any(slot => slot.Row.InChain && slot.Row.Key == _picked?.Id)) Follow();
-            RenderAll();
+            RenderAll(row.Key);
             return;
         }
-        Pick(row.Flow);
-        _older[row.Flow.DeviceId] = await _services.ApiClient.GetSpeakerSongsAsync(row.Flow.DeviceId);
-        if (IsLoaded) RenderAll();
+        Pick(row.Flow, row.Key);
+        var device = row.Flow.DeviceId;
+        if (_api is not { } api || _life is not { } life || !_reading.Add(device)) return;
+        var songs = await api.GetSpeakerSongsAsync(device, life.Token);
+        if (life.IsCancellationRequested) return;
+        _reading.Remove(device);
+        if (songs is null)
+        {
+            _services.MainWindow?.ShowToast("没读到这段连播更早的歌，收起后再点开重试", MainWindow.ToastKind.Error);
+            return;
+        }
+        _older[device] = songs;
+        RenderAll();
     }
 
-    private void RenderAll()
+    /// <summary>row 是刚点开或收起的那一行，画完要看得到它。</summary>
+    private void RenderAll(string? row = null)
     {
+        var held = Hold(row);
         var filtered = Filtered();
         if (_picked is not null) _picked = _flows.Items.FirstOrDefault(f => f.Id == _picked.Id) ?? _picked;
         var focus = _picked ?? filtered.FirstOrDefault();
@@ -185,6 +265,55 @@ public sealed partial class FlowPage : Page
         if (focus is not null) RenderFocus(focus);
         var opened = filtered.FirstOrDefault(flow => flow.Id == _opened)?.DeviceId ?? "";
         RenderHistory(FlowRow.Gather(Filtered(cuts: true), _opened, focus?.Id, _older.GetValueOrDefault(opened)));
+        Restore(held);
+    }
+
+    private sealed record Held(string? Focused, FocusState Focus, string? Row, double Top, bool Clicked);
+
+    private double TopOf(UIElement row) => row.TransformToVisual(Scroller).TransformPoint(new Point(0, 0)).Y;
+
+    private int RowAt(string? key)
+    {
+        for (var i = 0; i < _rows.Count; i++)
+            if (_rows[i].Row.Key == key) return i;
+        return -1;
+    }
+
+    private RowButton? FocusedRow() =>
+        XamlRoot is { } root && FocusManager.GetFocusedElement(root) is RowButton button && HistoryList.GetElementIndex(button) is var at && at >= 0 && at < _rows.Count ? button : null;
+
+    /// <summary>重画前记下键盘焦点在哪行，以及哪一行要留在原处：点的那行，看得见的焦点行，或列表已经滚上去时最上面那行。</summary>
+    private Held Hold(string? clicked)
+    {
+        var button = FocusedRow();
+        var focused = button is null ? null : _rows[HistoryList.GetElementIndex(button)].Row.Key;
+        var focus = button?.FocusState is { } state && state != FocusState.Unfocused ? state : FocusState.Programmatic;
+        if (RowAt(clicked) is >= 0 and var at && HistoryList.TryGetElement(at) is { } row) return new(focused, focus, clicked, TopOf(row), true);
+        if (button is not null && TopOf(button) is var top && top > -button.ActualHeight && top < Scroller.ViewportHeight) return new(focused, focus, focused, top, false);
+        if (_rows.Count > 0 && XamlRoot is not null && TopOf(HistoryList) < 0)
+            for (var i = 0; i < _rows.Count; i++)
+                if (HistoryList.TryGetElement(i) is RowButton first && TopOf(first) is var y && y > -first.ActualHeight)
+                    return new(focused, focus, _rows[i].Row.Key, y, false);
+        return new(focused, focus, null, 0, false);
+    }
+
+    private void Restore(Held held)
+    {
+        if (held.Focused is null && held.Row is null) return;
+        Scroller.UpdateLayout();
+        int focused = RowAt(held.Focused), index = RowAt(held.Row);
+        // 焦点那行被移动过，会丢焦点，还给它
+        if (focused >= 0 && (FocusedRow() is not { } now || HistoryList.GetElementIndex(now) != focused) && HistoryList.GetOrCreateElement(focused) is RowButton lost)
+        {
+            Scroller.UpdateLayout();
+            lost.Focus(held.Focus);
+        }
+        if (index < 0 || HistoryList.GetOrCreateElement(index) is not RowButton row) return;
+        Scroller.UpdateLayout();
+        // 刚展开的，下面留出几行，能看到这段的开头
+        var top = held.Clicked && _rows[index].Row.Open ? Math.Clamp(held.Top, 0, Math.Max(0, Scroller.ViewportHeight - row.ActualHeight * 4)) : held.Top;
+        var moved = TopOf(row) - top;
+        if (Math.Abs(moved) >= 1) Scroller.ChangeView(null, Scroller.VerticalOffset + moved, null, true);
     }
 
     private static string SourceName(string? source, string? origin = null) =>
@@ -277,15 +406,10 @@ public sealed partial class FlowPage : Page
 
     private static string Duration(int ms) => ms > 0 ? $"{ms:N0} ms" : "";
 
-    /// <summary>只重画变了的行，按钮原地换内容：滚动位置和键盘焦点都不动。</summary>
+    /// <summary>行按 Key 增、删、移动，只重画变了的。</summary>
     private void RenderHistory(IReadOnlyList<FlowRow> rows)
     {
-        int head = 0, tail = 0;
-        while (head < Math.Min(_rows.Count, rows.Count) && _rows[head].Row.Key == rows[head].Key) head++;
-        while (tail < Math.Min(_rows.Count, rows.Count) - head && _rows[^(tail + 1)].Row.Key == rows[^(tail + 1)].Key) tail++;
-        while (_rows.Count > rows.Count) _rows.RemoveAt(_rows.Count - tail - 1);
-        for (var added = rows.Count - _rows.Count; added > 0; added--)
-            _rows.Insert(_rows.Count - tail, new RowSlot(rows[rows.Count - tail - added]));
+        FlowRow.Arrange(_rows, rows, slot => slot.Row.Key, row => new RowSlot(row));
         for (var i = 0; i < rows.Count; i++)
         {
             if (_rows[i].Row == rows[i]) continue;
@@ -461,16 +585,22 @@ public sealed partial class FlowPage : Page
     private async Task RunTryAsync()
     {
         var text = TryRouteInput.Text.Trim();
-        if (string.IsNullOrEmpty(text)) return;
+        if (string.IsNullOrEmpty(text) || _api is not { } api || _life is not { } life) return;
         TryRouteBtn.IsEnabled = false;
+        Follow(); // 自己试的，出来就看，之后照旧跟着最新的走
+        RenderAll();
         try
         {
-            var speakers = await _services.ApiClient.GetSpeakersAsync();
+            var speakers = await api.GetSpeakersAsync(life.Token);
             var devId = speakers.FirstOrDefault(s => s.InAccount)?.DeviceId ?? "";
-            var flow = await _services.ApiClient.SimulateVoiceCommandAsync(devId, text);
+            var flow = await api.SimulateVoiceCommandAsync(devId, text, life.Token);
+            if (life.IsCancellationRequested) return;
+            var news = _flows.IsNews(flow);
             _flows.Merge(flow);
             TryRouteInput.Text = string.Empty;
-            Pick(flow);
+            if (_picked is not null && news) ShowNewer(true); // 等结果时又点开了别的
+            RenderAll();
+            if (_picked is null) River.Replay();
         }
         finally
         {

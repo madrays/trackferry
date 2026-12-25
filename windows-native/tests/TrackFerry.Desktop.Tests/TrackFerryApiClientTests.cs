@@ -165,7 +165,7 @@ public sealed class TrackFerryApiClientTests
         Assert.Equal("online", flows["run-9"].MatchedSource);
         Assert.Equal(("推送到音箱", "歌单“夜航”", true), (flows["run-8"].From, flows["run-9"].ListName, flows["run-9"].Auto));
         Assert.Equal(2000, flows["5"].Timestamp.ToUnixTimeMilliseconds());
-        Assert.Equal([("run-7", true), ("run-8", false), ("run-9", false)], (await api.GetSpeakerSongsAsync("d1")).Select(f => (f.Id, f.Cut)));
+        Assert.Equal([("run-7", true), ("run-8", false), ("run-9", false)], (await api.GetSpeakerSongsAsync("d1"))!.Select(f => (f.Id, f.Cut)));
         Assert.Equal(["run-7"], flows.Values.Where(f => f.Cut).Select(f => f.Id));
         Assert.Equal("?limit=120&keep_requests=1", asked);
         Assert.Equal("外部音频", SourceNames.DisplayName("link"));
@@ -177,6 +177,54 @@ public sealed class TrackFerryApiClientTests
         Assert.Equal("按歌名找", named.SourceTag);
         Assert.Equal("", named.EffectiveSourceKey);
         Assert.Equal("Night Ferry（夜航船）", (named with { Title = "Night Ferry", Also = "夜航船" }).DisplayTitle);
+        listener.Stop();
+    }
+
+    [Fact]
+    public async Task LiveStream_TellsEveryConnectionAndSetsTheClock()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var url = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
+        probe.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(url + "/");
+        listener.Start();
+        var ahead = TimeSpan.FromMinutes(10);
+        var connections = 0;
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                var path = ctx.Request.Url!.AbsolutePath;
+                if (path == "/api/client/v1/live")
+                {
+                    var now = (DateTimeOffset.UtcNow + ahead).ToUnixTimeMilliseconds();
+                    var hello = "event: hello\ndata: {\"now_ms\":" + now + ",\"flows\":[{\"id\":3,\"kind\":\"push\",\"device_id\":\"d1\",\"said\":\"夜航船\",\"seen_ms\":" + now + "}]}\n\n";
+                    await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(hello));
+                    await ctx.Response.OutputStream.FlushAsync();
+                    if (++connections == 1) ctx.Response.Close(); // 第一次断开，第二次留着
+                    continue;
+                }
+                if (path != "/api/route/try") ctx.Response.StatusCode = 500;
+                ctx.Response.Close(Encoding.UTF8.GetBytes("""{"route":{"decision":"native"}}"""), false);
+            }
+        });
+        using var api = new HttpTrackFerryApiClient(url) { HomeControlAllowed = true };
+        var heard = new List<string>();
+        var twice = new TaskCompletionSource();
+        api.LiveConnected += (_, _) => { lock (heard) heard.Add("connected"); };
+        api.LiveFlowReceived += (_, flow) => { lock (heard) { heard.Add(flow.Id); if (heard.Count(id => id == "live-3") == 2) twice.TrySetResult(); } };
+        await api.StartLiveStreamAsync();
+        await twice.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        lock (heard) Assert.Equal(["connected", "live-3", "connected", "live-3"], heard);
+        var tried = await api.SimulateVoiceCommandAsync("", "播放夜航船");
+        Assert.InRange((tried.Timestamp - DateTimeOffset.Now - ahead).TotalSeconds, -20, 20);
+        Assert.Null(await api.GetSpeakerSongsAsync("d1")); // 没读到，不是没有
+        api.StopLiveStream();
         listener.Stop();
     }
 

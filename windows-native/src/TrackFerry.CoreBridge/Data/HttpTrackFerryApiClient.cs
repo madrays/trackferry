@@ -28,6 +28,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public string BaseUrl { get; private set; }
 
     public event EventHandler<CommandFlowRecord>? LiveFlowReceived;
+    public event EventHandler? LiveConnected;
+    private long _skewMs; // 服务端的时间比本机快多少，每次接通时校准
+    private DateTimeOffset ServerNow => DateTimeOffset.Now.AddMilliseconds(Volatile.Read(ref _skewMs));
     public event EventHandler<string>? TokenRevoked;
     public event EventHandler? ExperienceChanged;
     public event EventHandler<ServerAddresses>? NetworkChanged;
@@ -1593,10 +1596,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    public async Task<IReadOnlyList<CommandFlowRecord>> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default)
+    /// <summary>没读到时返回空值，和“没有记录”分开。</summary>
+    public async Task<IReadOnlyList<CommandFlowRecord>?> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default)
     {
         using var doc = await GetJsonAsync($"/api/takeover/runs?limit={FlowRow.Older}&device_id={Uri.EscapeDataString(deviceId)}", ct);
-        return RunsOf(doc).Select(RunFlow).ToList();
+        return doc is null ? null : RunsOf(doc).Select(RunFlow).ToList();
     }
 
     /// <summary>口令和试音的接管记录只用来断开前后两段连播：口令本身可能已经排到读取范围之外。</summary>
@@ -1795,7 +1799,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     artist,
                     decision == "native" ? "交回小爱" : "命中可接管",
                     ms,
-                    DateTimeOffset.Now,
+                    ServerNow,
                     asked,
                     MatchedOrigin: origin,
                     Progress: ProgressOf(0, 0, hasRoute ? rt : null, null, pushed: false, open: false));
@@ -1813,7 +1817,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             "",
             err,
             0,
-            DateTimeOffset.Now,
+            ServerNow,
             Array.Empty<FlowStageNode>());
     }
 
@@ -1919,6 +1923,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             if (string.Equals(eventName, "hello", StringComparison.OrdinalIgnoreCase) ||
                 (root.TryGetProperty("flows", out var flowsArr) && flowsArr.ValueKind == JsonValueKind.Array))
             {
+                if (GetLong(root, "now_ms") is > 0 and var now) Volatile.Write(ref _skewMs, now - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                LiveConnected?.Invoke(this, EventArgs.Empty);
                 if (root.TryGetProperty("flows", out var arr) && arr.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var flowEl in arr.EnumerateArray())
