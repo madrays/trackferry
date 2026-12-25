@@ -62,9 +62,18 @@ public sealed partial class TrackTableView : UserControl
 
     private void MarkMv(DependencyObject root, TrackItem track)
     {
-        if (FindDescendant<Border>(root, "RowMvMark") is { } mark)
-            mark.Visibility = !_picking && _services.MvTracks.Has(track.Id) ? Visibility.Visible : Visibility.Collapsed;
+        if (FindDescendant<Button>(root, "RowMvMark") is { } mark)
+            MvMark.Apply(mark, track, !_picking && _services.MvTracks.Has(track.Id));
     }
+
+    private void OnRowMvClick(object sender, RoutedEventArgs e)
+    {
+        if (!_picking && sender is FrameworkElement { DataContext: TrackItem track } && _services.MvTracks.Has(track.Id))
+            _services.MainWindow?.OpenMv(track);
+    }
+
+    private void OnRowMvTapped(object sender, TappedRoutedEventArgs e) => e.Handled = true;
+    private void OnRowMvDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => e.Handled = true;
 
     public void BindTracks(IReadOnlyList<TrackItem> tracks, string? playlistId = null, bool ordered = false)
     {
@@ -274,6 +283,7 @@ public sealed partial class TrackTableView : UserControl
 
     private async void OnListDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        if (MvMark.FromButton(e.OriginalSource, TracksListView)) return;
         // 禁用行不会改变旧选区，必须以实际双击的行决定播哪一首。
         if (e.OriginalSource is FrameworkElement { DataContext: TrackItem { CanPlay: true } selected })
         {

@@ -7,6 +7,7 @@ using global::Windows.Foundation;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Services;
 
 namespace TrackFerry.Desktop.Pages;
@@ -964,10 +965,20 @@ public sealed partial class LibraryPage
 
     private void MarkFolderMv(DependencyObject root, TrackItem track)
     {
-        if (FindDescendant<Border>(root, "FolderMvMark") is { } mark)
-            mark.Visibility = FolderTracksList.SelectionMode == ListViewSelectionMode.None && _services.MvTracks.Has(track.Id)
-                ? Visibility.Visible : Visibility.Collapsed;
+        if (FindDescendant<Button>(root, "FolderMvMark") is { } mark)
+            MvMark.Apply(mark, track, FolderTracksList.SelectionMode == ListViewSelectionMode.None && _services.MvTracks.Has(track.Id));
     }
+
+    private void OnFolderMvClick(object sender, RoutedEventArgs args)
+    {
+        if (FolderTracksList.SelectionMode == ListViewSelectionMode.None &&
+            sender is FrameworkElement { DataContext: TrackItem track } &&
+            _services.MvTracks.Has(track.Id))
+            _services.MainWindow?.OpenMv(track);
+    }
+
+    private void OnFolderMvTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs args) => args.Handled = true;
+    private void OnFolderMvDoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs args) => args.Handled = true;
 
     private void OnFolderTrackRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs args)
     {

@@ -518,10 +518,10 @@
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Border x:Name="FolderMvMark" Visibility="Collapsed" Margin="0,0,6,0" Padding="4,0" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" AutomationProperties.Name="有 MV">
+                                                    <Button x:Name="FolderMvMark" Style="{StaticResource TfIconButtonStyle}" Visibility="Collapsed" Margin="0,0,6,0" Padding="4,0" MinWidth="0" MinHeight="0" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Click="OnFolderMvClick" Tapped="OnFolderMvTapped" DoubleTapped="OnFolderMvDoubleTapped" ToolTipService.ToolTip="看 MV" AutomationProperties.Name="看 MV">
                                                         <TextBlock Text="MV" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
-                                                    </Border>
-                                                    <TextBlock Grid.Column="1" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis">
+                                                    </Button>
+                                                    <TextBlock Grid.Column="1" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                                         <Run Text="{x:Bind ArtistName}" /><Run Text=" · " /><Run Text="{x:Bind AlbumTitle}" />
                                                     </TextBlock>
                                                 </Grid>

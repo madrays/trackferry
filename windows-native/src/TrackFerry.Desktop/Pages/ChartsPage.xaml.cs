@@ -47,6 +47,8 @@ public sealed partial class ChartsPage : Page
         {
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.ThemeManager.ThemeChanged += OnThemeChanged;
+            _services.MvTracks.Changed -= MarkMvs;
+            _services.MvTracks.Changed += MarkMvs;
             using (_services.MainWindow?.BeginLoading("正在读取榜单…"))
             {
                 await LoadAsync();
@@ -55,9 +57,12 @@ public sealed partial class ChartsPage : Page
         Unloaded += (_, _) =>
         {
             ++_boardRequest;
+            _services.MvTracks.Changed -= MarkMvs;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
         };
     }
+
+    private void MarkMvs() => Controls.MvMark.SyncIn(ChartRowsStack, _services.MvTracks);
 
     private void OnThemeChanged(object? sender, Design.ThemePreset preset)
         => DispatcherQueue.TryEnqueue(RebuildHeadersAndBoard);
@@ -393,13 +398,17 @@ public sealed partial class ChartsPage : Page
                 Foreground = new SolidColorBrush(p.Ink),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
-            info.Children.Add(new TextBlock
+            var artist = new TextBlock
             {
                 Text = entry.Track.ArtistName,
                 FontSize = 12,
                 Foreground = new SolidColorBrush(p.Ink2),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            info.Children.Add(entry.State == "library"
+                ? Controls.MvMark.SubLine(entry.Track, artist, p, _services)
+                : artist);
             Grid.SetColumn(info, 2);
             grid.Children.Add(info);
 
@@ -458,6 +467,13 @@ public sealed partial class ChartsPage : Page
                 playItem.Click += async (_, _) => await PlayFromEntryAsync(entry);
                 flyout.Items.Add(playItem);
 
+                if (entry.State == "library" && _services.MvTracks.Has(entry.Track.Id))
+                {
+                    var watchItem = new MenuFlyoutItem { Text = "看 MV" };
+                    watchItem.Click += (_, _) => _services.MainWindow?.OpenMv(entry.Track);
+                    flyout.Items.Add(watchItem);
+                }
+
                 var addItem = new MenuFlyoutItem { Text = "加入歌单…" };
                 addItem.Click += async (_, _) =>
                 {
@@ -498,6 +514,7 @@ public sealed partial class ChartsPage : Page
                 UpdateFocusCard(entryIdx);
                 await PlayFromEntryAsync(entry);
             };
+            if (entry.State == "library") Controls.MvMark.AttachContextMenu(rowBtn, entry.Track, _services);
 
             ChartRowsStack.Children.Add(rowBtn);
         }

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Services;
 
 namespace TrackFerry.Desktop.Pages;
@@ -40,17 +41,27 @@ public sealed partial class LibraryPage : Page
             _services.ThemeManager.ThemeChanged += OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
             _services.CoreRepository.LibraryChanged += OnLibraryChanged;
-            _services.MvTracks.Changed -= MarkFolderMvs;
-            _services.MvTracks.Changed += MarkFolderMvs;
-            MarkFolderMvs();
+            _services.MvTracks.Changed -= MarkMvs;
+            _services.MvTracks.Changed += MarkMvs;
+            MarkMvs();
         };
         Unloaded += (_, _) =>
         {
             CancelFolderRequests();
-            _services.MvTracks.Changed -= MarkFolderMvs;
+            _services.MvTracks.Changed -= MarkMvs;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
         };
+    }
+
+    private void MarkMvs()
+    {
+        MarkFolderMvs();
+        MvMark.SyncIn(WallFavPreviewLeft, _services.MvTracks);
+        MvMark.SyncIn(WallFavPreviewRight, _services.MvTracks);
+        MvMark.SyncIn(WallRandomPicksLeft, _services.MvTracks);
+        MvMark.SyncIn(WallRandomPicksRight, _services.MvTracks);
+        MvMark.SyncIn(AllSongsList, _services.MvTracks);
     }
 
     /// <summary>后台同步拿到新东西：原地换数据，不再盖加载层，不打断正在看的人。</summary>
@@ -394,7 +405,9 @@ public sealed partial class LibraryPage : Page
 
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         info.Children.Add(new TextBlock { Text = t.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-        info.Children.Add(new TextBlock { Text = $"{t.ArtistName} · {t.AlbumTitle}", FontSize = 12, Foreground = new SolidColorBrush(p.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
+        info.Children.Add(MvMark.SubLine(t,
+            new TextBlock { Text = $"{t.ArtistName} · {t.AlbumTitle}", FontSize = 12, Foreground = new SolidColorBrush(p.Ink2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center },
+            p, _services));
         Grid.SetColumn(info, 1);
         grid.Children.Add(info);
 
@@ -414,8 +427,9 @@ public sealed partial class LibraryPage : Page
         };
         card.PointerEntered += (_, _) => grid.Background = hover;
         card.PointerExited += (_, _) => grid.Background = null;
-        card.Tapped += async (_, _) =>
+        card.Tapped += async (_, args) =>
         {
+            if (MvMark.FromButton(args.OriginalSource, card)) return;
             if (!favorites) await _services.PlaybackStore.PlayQueueAsync(list, idx);
             else
             {
@@ -425,6 +439,7 @@ public sealed partial class LibraryPage : Page
                 else _services.MainWindow?.ShowToast("收藏已变化，请刷新");
             }
         };
+        MvMark.AttachContextMenu(card, t, _services);
         return card;
     }
 
@@ -543,7 +558,9 @@ public sealed partial class LibraryPage : Page
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
             info.Children.Add(new TextBlock { Text = t.Title, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-            info.Children.Add(new TextBlock { Text = t.ArtistName, FontSize = 12, Foreground = new SolidColorBrush(p.Ink2), TextTrimming = TextTrimming.CharacterEllipsis });
+            info.Children.Add(MvMark.SubLine(t,
+                new TextBlock { Text = t.ArtistName, FontSize = 12, Foreground = new SolidColorBrush(p.Ink2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center },
+                p, _services));
             Grid.SetColumn(info, 2);
             row.Children.Add(info);
 
@@ -557,7 +574,12 @@ public sealed partial class LibraryPage : Page
 
             row.PointerEntered += (_, _) => row.Background = hover;
             row.PointerExited += (_, _) => row.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            row.Tapped += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(list, idx);
+            row.Tapped += async (_, args) =>
+            {
+                if (MvMark.FromButton(args.OriginalSource, row)) return;
+                await _services.PlaybackStore.PlayQueueAsync(list, idx);
+            };
+            MvMark.AttachContextMenu(row, t, _services);
             AllSongsList.Children.Add(row);
         }
     }
