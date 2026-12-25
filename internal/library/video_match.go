@@ -577,6 +577,13 @@ func (m *mvMatcher) sung(who singer, title string) []int {
 			hits = append(hits, i)
 		}
 	}
+	if len(who.parts) > 1 { // 靠专辑名认出的，别的专辑里的同一首也算
+		for _, i := range slices.Clone(hits) {
+			hits = append(hits, m.copies(i)...)
+		}
+		slices.Sort(hits)
+		hits = slices.Compact(hits)
+	}
 	hits = m.sameLanguage(hits, want.lang)
 	if !m.oneSong(hits) { // 「小鱼」可能是 DJ小鱼，也可能是 MC小鱼：只要名字一字不差的
 		hits = slices.DeleteFunc(hits, func(i int) bool { return !names.ArtistMatchExact(m.x.rows[i].Artist, strings.Join(who.parts, " - ")) })
