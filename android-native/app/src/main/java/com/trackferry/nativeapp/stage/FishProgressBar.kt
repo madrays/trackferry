@@ -27,10 +27,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -69,6 +76,10 @@ fun FishProgressBar(
     overridePositionMs: Long? = null,
     estimated: Boolean = false,
     isWaiting: Boolean = false,
+    bufferedMs: Long = 0L,
+    progressLabel: String? = null,
+    compactHeight: Boolean = false,
+    textShadow: Shadow? = null,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -84,9 +95,9 @@ fun FishProgressBar(
     var shimmerFrac by remember { mutableFloatStateOf(0f) }
     var trackWidthPx by remember { mutableIntStateOf(1) }
 
-    // 仅在前台可见且正在播放/拖动/取流缓冲时驱动 60/120fps 绘制阶段插值；暂停/后台 Tab 立即停帧
-    LaunchedEffect(tabActive, isPlaying, isScrubbing, isWaiting, clockAnchor) {
-        if (!tabActive || (!isPlaying && !isScrubbing && !isWaiting)) return@LaunchedEffect
+    // 仅在前台可见、开启动效且正在播放/拖动/取流缓冲时驱动 60/120fps 绘制阶段插值；暂停/后台/关动效立即停帧
+    LaunchedEffect(running, isScrubbing, isWaiting, clockAnchor) {
+        if (!running) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
             withFrameNanos { now ->
@@ -104,9 +115,29 @@ fun FishProgressBar(
     }
 
     val safeDuration = durationMs.coerceAtLeast(1L)
+    val trackHeight = if (compactHeight) DesignTokens.Layout.folderRowIconDp else DesignTokens.Layout.folderGlyphLargeDp
+    val semanticsModifier = if (progressLabel != null) {
+        val currentMs = overridePositionMs ?: clockAnchor?.positionAt(System.currentTimeMillis()) ?: positionMs
+        val currentFrac = if (durationMs > 0L) (currentMs.toFloat() / safeDuration).coerceIn(0f, 1f) else 0f
+        Modifier.clearAndSetSemantics {
+            contentDescription = progressLabel
+            stateDescription = if (durationMs > 0L) {
+                "${formatDuration(currentMs)}，共 ${formatDuration(durationMs)}"
+            } else {
+                formatDuration(currentMs)
+            }
+            progressBarRangeInfo = ProgressBarRangeInfo(currentFrac, 0f..1f)
+            setProgress {
+                if (durationMs > 0L) {
+                    onCommitScrub((it.coerceIn(0f, 1f) * durationMs).toLong())
+                    true
+                } else false
+            }
+        }
+    } else Modifier
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(semanticsModifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FishElapsedTimeText(
@@ -116,51 +147,57 @@ fun FishProgressBar(
             tabActive = tabActive,
             isPlaying = isPlaying,
             estimated = estimated,
+            textShadow = textShadow,
         )
 
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(36.dp)
+                .height(trackHeight)
                 .onSizeChanged { trackWidthPx = it.width.coerceAtLeast(1) }
-                .pointerInput(safeDuration) {
+                .pointerInput(durationMs) {
                     detectTapGestures { offset ->
+                        if (durationMs <= 0L) return@detectTapGestures
                         val ratio = (offset.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
-                        onCommitScrub((ratio * safeDuration).toLong())
+                        onCommitScrub((ratio * durationMs).toLong())
                     }
                 }
-                .pointerInput(safeDuration) {
+                .pointerInput(durationMs) {
                     var dragX = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            if (durationMs <= 0L) return@detectHorizontalDragGestures
                             dragX = offset.x
                             val ratio = (dragX / trackWidthPx.toFloat()).coerceIn(0f, 1f)
-                            onBeginScrub((ratio * safeDuration).toLong())
+                            onBeginScrub((ratio * durationMs).toLong())
                         },
                         onHorizontalDrag = { change, dragAmount ->
+                            if (durationMs <= 0L) return@detectHorizontalDragGestures
                             change.consume()
                             dragX = (dragX + dragAmount).coerceIn(0f, trackWidthPx.toFloat())
                             val ratio = (dragX / trackWidthPx.toFloat()).coerceIn(0f, 1f)
-                            onUpdateScrub((ratio * safeDuration).toLong())
+                            onUpdateScrub((ratio * durationMs).toLong())
                         },
                         onDragEnd = {
+                            if (durationMs <= 0L) return@detectHorizontalDragGestures
                             val ratio = (dragX / trackWidthPx.toFloat()).coerceIn(0f, 1f)
-                            onCommitScrub((ratio * safeDuration).toLong())
+                            onCommitScrub((ratio * durationMs).toLong())
                         },
                         onDragCancel = {
+                            if (durationMs <= 0L) return@detectHorizontalDragGestures
                             val ratio = (dragX / trackWidthPx.toFloat()).coerceIn(0f, 1f)
-                            onCommitScrub((ratio * safeDuration).toLong())
+                            onCommitScrub((ratio * durationMs).toLong())
                         },
                     )
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxWidth().height(36.dp)) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(trackHeight)) {
                 val curPhase = if (motion) phase else 0f
                 val livePosMs = overridePositionMs
                     ?: clockAnchor?.positionAt(System.currentTimeMillis())
                     ?: positionMs
-                val fraction = (livePosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                val fraction = if (durationMs > 0L) (livePosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f) else 0f
                 val trackH = 3.dp.toPx()
                 val cy = size.height / 2f
                 val corner = CornerRadius(trackH / 2f, trackH / 2f)
@@ -172,6 +209,20 @@ fun FishProgressBar(
                     size = Size(size.width, trackH),
                     cornerRadius = corner,
                 )
+
+                // 已缓冲条
+                if (bufferedMs > 0L && durationMs > 0L) {
+                    val bufW = (size.width * (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f))
+                        .coerceIn(0f, size.width)
+                    if (bufW > 1f) {
+                        drawRoundRect(
+                            color = palette.teal.copy(alpha = if (palette.isDark) 0.28f else 0.24f),
+                            topLeft = Offset(0f, cy - trackH / 2f),
+                            size = Size(bufW, trackH),
+                            cornerRadius = corner,
+                        )
+                    }
+                }
 
                 // 已播渐变条（青 → 蜜桃）
                 val activeW = (size.width * fraction).coerceIn(0f, size.width)
@@ -265,12 +316,13 @@ fun FishProgressBar(
         }
 
         Text(
-            text = formatDuration(safeDuration),
+            text = if (durationMs > 0L) formatDuration(safeDuration) else "–:––",
             color = palette.ink2,
             style = TextStyle(
                 fontSize = DesignTokens.TypeSize.caption,
                 lineHeight = DesignTokens.TypeSize.captionLineHeight,
                 fontFeatureSettings = "tnum",
+                shadow = textShadow,
             ),
             textAlign = TextAlign.End,
             modifier = Modifier.width(38.dp),
@@ -296,6 +348,7 @@ private fun FishElapsedTimeText(
     tabActive: Boolean,
     isPlaying: Boolean,
     estimated: Boolean = false,
+    textShadow: Shadow? = null,
 ) {
     val palette = LocalPalette.current
     var displayedSec by remember {
@@ -320,6 +373,7 @@ private fun FishElapsedTimeText(
             fontSize = DesignTokens.TypeSize.caption,
             lineHeight = DesignTokens.TypeSize.captionLineHeight,
             fontFeatureSettings = "tnum",
+            shadow = textShadow,
         ),
         textAlign = TextAlign.Start,
         modifier = Modifier.width(if (estimated) DesignTokens.Layout.trackCoverSizeDp else DesignTokens.Layout.sheetHandleWidthDp),

@@ -1130,7 +1130,9 @@ class ClientApiService(
         onlineKey: String? = null,
         tab: String = "hot",
         offset: Int = 0,
-    ): Result<List<CommentItem>> = getCommentsPage(baseUrl, token, title, artist, onlineKey, tab, offset).map { it.items }
+    ): Result<List<CommentItem>> = getCommentsPage(baseUrl, token, title, artist, onlineKey, tab, offset).map {
+        if (it.on) it.items else emptyList()
+    }
 
     suspend fun getOutputs(baseUrl: String, token: String): Result<List<OutputTarget>> = withContext(Dispatchers.IO) {
         runCatching {

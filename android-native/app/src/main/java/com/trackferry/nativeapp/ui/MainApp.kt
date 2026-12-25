@@ -1305,7 +1305,20 @@ fun TrackFerryRoot(
 
             }
             Box(Modifier.fillMaxSize()) {
-                MvHostLayer(app.mv)
+                MvHostLayer(
+                    mv = app.mv,
+                    showComments = playback.showCommentBubbles,
+                    onToggleComments = {
+                        app.haptics.lightTick()
+                        app.playbackStore.toggleCommentBubbles()
+                    },
+                    commentsFor = { mvTrack ->
+                        remember(mvTrack.id, mvTrack.title, mvTrack.artist, dataRevision) {
+                            if (app.switchingRepository.isSandboxMode()) app.repository.getComments(mvTrack.id)
+                            else app.networkRepository.getCommentsForTrack(mvTrack)
+                        }
+                    },
+                )
 
                 // 播放或接力错误轻提示条（自动 3.5s 消失或点击关闭）
                 val playbackErr = playback.errorMessage
