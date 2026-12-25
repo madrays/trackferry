@@ -121,7 +121,7 @@ internal class TvMvDeck(private val player: () -> Player?) : MvDeck {
         if (freed && p.playbackState == Player.STATE_IDLE) p.prepare()
         freed = false
     }
-    override fun resume() { player()?.let(::go) }
+    override fun resume() { player()?.let { if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(); go(it) } }
     override fun next() { player()?.let { TvOrder.next(it); go(it) } }
     private fun go(p: Player) {
         freed = false

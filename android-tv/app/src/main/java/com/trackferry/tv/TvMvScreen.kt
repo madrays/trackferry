@@ -41,6 +41,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -82,24 +83,19 @@ internal fun MvTag(track: Long) {
 internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
     var picking by remember { mutableStateOf(false) }
     var buttons by remember { mutableStateOf(false) }
-    val mode = when {
-        picking -> MvMode.Pick
-        show.phase == MvPhase.Blocked || show.phase == MvPhase.Failed -> MvMode.Notice
-        buttons -> MvMode.Buttons
-        else -> MvMode.Stage
-    }
+    val mode = mvMode(show.phase, show.seen, buttons, picking)
     val stage = remember { FocusRequester() }
     val firstButton = remember { FocusRequester() }
     val picked = remember { FocusRequester() }
     val swap = remember { FocusRequester() }
     var chose by remember { mutableStateOf(false) } // 刚从「换一个」回来，焦点还给它
     fun go(to: MvMode) {
-        if (to == MvMode.Stage) stage.take() // 按钮马上就没了，先把焦点接过来
         chose = picking && to == MvMode.Buttons
         picking = to == MvMode.Pick
         buttons = to == MvMode.Buttons
+        if (to == MvMode.Stage) stage.take() // 按钮马上就没了，先把焦点接过来
     }
-    fun back() { mvBack(mode)?.let(::go) ?: show.close() }
+    fun back() { mvBack(mode, show.seen)?.let(::go) ?: show.close() }
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // 画面后面不要系统再压一层灰
         (LocalView.current.parent as? DialogWindowProvider)?.window?.let { window -> LaunchedEffect(window) { window.setDimAmount(0f) } }
@@ -123,7 +119,8 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
         fun land() { aim?.let { show.seek(it); position.longValue = it }; aim = null }
         // 按住时只动进度，松手才真的跳；有的遥控器不报松手，停一会儿也算
         LaunchedEffect(aim) { if (aim != null) { delay(700); land() } }
-        LaunchedEffect(mode, show.items.size) {
+        // 说原因时「放不了」和「断了」的主按钮不是同一个，换了要重新落焦点；别的时候不抢用户挪过的
+        LaunchedEffect(mode, if (mode == MvMode.Notice) show.phase else null) {
             withFrameNanos {}
             when (mode) {
                 MvMode.Stage -> stage.take()
@@ -141,8 +138,8 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { e ->
                 val key = e.nativeKeyEvent
                 val down = key.action == android.view.KeyEvent.ACTION_DOWN
-                val act = mvKey(key.keyCode, mode, down, key.repeatCount)
-                if (down) touched++
+                val act = mvKey(key.keyCode, if (show.over) MvMode.Notice else mode, down, key.repeatCount)
+                touched++
                 if (!down && act == MvDo.None) land()
                 when (act) {
                     MvDo.Pass -> return@onPreviewKeyEvent false
@@ -157,6 +154,9 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
                     MvDo.Hide -> go(MvMode.Stage)
                     MvDo.Next -> show.next()
                     MvDo.Close -> show.close()
+                    MvDo.SongToggle -> show.songHold(null)
+                    MvDo.SongPlay -> show.songHold(true)
+                    MvDo.SongPause -> show.songHold(false)
                 }
                 true
             }) {
@@ -165,7 +165,9 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
                 val art = rememberSongArt(nas, show.song.cover, show.song.title, show.song.artist, show.song.album, large = true, quick = false)
                     ?: nas?.peekSongArt(show.song.cover, show.song.title, show.song.artist, show.song.album, large = false, quick = true)
                 val seed = show.song.album.ifBlank { show.song.title }
-                Box(Modifier.matchParentSize().focusRequester(stage).focusable())
+                // 铺满全屏又看不见：有按钮时不许它拿焦点，否则按左键会跑到它上面
+                Box(Modifier.matchParentSize().focusRequester(stage)
+                    .focusProperties { canFocus = mvMode(show.phase, show.seen, buttons, picking) == MvMode.Stage }.focusable())
                 if (video != null) key(video) {
                     val item = show.item
                     val ratio = if (show.ratio > 0) show.ratio else if (item != null && item.width > 0 && item.height > 0) item.width.toFloat() / item.height else 16f / 9

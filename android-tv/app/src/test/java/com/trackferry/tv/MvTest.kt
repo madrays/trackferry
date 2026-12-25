@@ -62,7 +62,7 @@ class MvTest {
 
     // ---- 歌怎么停、怎么接
 
-    private class Deck(var track: Long?, var on: Boolean = true, val count: Int = 3) : MvDeck {
+    private class Deck(var track: Long?, var on: Boolean = true, var count: Int = 3) : MvDeck {
         val did = mutableListOf<String>()
         var key = "a"
         var free = false
@@ -103,6 +103,25 @@ class MvTest {
         val c = Deck(null)
         MvLeave(1, c).done()
         assertEquals(emptyList<String>(), c.did)
+    }
+
+    @Test fun theEndOnlyGoesOnWhenTheSongWasPlaying() {
+        val a = Deck(1, on = false)
+        MvLeave(1, a).done()
+        assertEquals("本来停着的，看完也停着", emptyList<String>(), a.did)
+        assertFalse(a.free)
+        val b = Deck(2, on = false)
+        MvLeave(1, b).done()
+        assertEquals(emptyList<String>(), b.did)
+    }
+
+    @Test fun whetherItIsTheOnlySongIsAskedAtTheEnd() {
+        val a = Deck(1, count = 1)
+        MvLeave(1, a).run { a.count = 2; done() }
+        assertEquals("看的时候加了歌，就有下一首", listOf("停", "下一首"), a.did)
+        val b = Deck(1, count = 3)
+        MvLeave(1, b).run { b.count = 1; done() }
+        assertEquals(listOf("停"), b.did)
     }
 
     @Test fun aSongChangedOrStartedElsewhereIsLeftAlone() {
@@ -257,6 +276,61 @@ class MvTest {
         assertEquals(emptyList<String>(), s.deck.did)
     }
 
+    @Test fun closingWhileItOpensNeverStartsTheVideo() {
+        for (stop in listOf<(MvShow) -> Unit>({ it.close() }, { it.close(MvEnd.Away) }, { it.next() }, { it.pause(); it.resumed() })) {
+            // 不理会取消的回答，晚到了也不算
+            val late = mutableListOf<kotlin.coroutines.Continuation<List<MvItem>>>()
+            val s = Stage(Deck(1), emptyList(), ask = { kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn { late += it; kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED } })
+            s.show.start()
+            stop(s.show)
+            late.single().resumeWith(Result.success(listOf(item())))
+            assertTrue(s.closed && s.opened.isEmpty())
+        }
+    }
+
+    @Test fun pausedWhileOpeningStaysPaused() {
+        var reply = CompletableDeferred<List<MvItem>>()
+        val s = Stage(Deck(1), emptyList(), ask = { reply.await() })
+        s.show.start()
+        s.show.toggle()
+        reply.complete(listOf(item()))
+        assertTrue("打开途中按了暂停", !s.now.on && !s.show.on)
+        s.show.broke(s.now, MvFault.Broken)
+        reply = CompletableDeferred()
+        s.show.retry()
+        s.show.pause()
+        s.show.resumed()
+        reply.complete(listOf(item()))
+        assertFalse("重试途中离开过，回来等人按", s.now.on)
+        s.show.toggle()
+        assertTrue(s.now.on)
+    }
+
+    @Test fun playKeysBelongToTheSongOnceTheMvIsOut() {
+        val a = Stage(Deck(1), listOf(item(audio = "ac3")))
+        a.show.start()
+        a.show.songHold(null)
+        a.show.songHold(null)
+        assertEquals("放不了时管的是歌，说明还留着", listOf("停", "放"), a.deck.did)
+        assertFalse(a.closed)
+
+        val b = Stage(Deck(1), listOf(item()))
+        b.show.start()
+        b.show.broke(b.now, MvFault.Broken)
+        b.show.hold(true)
+        assertFalse("断了以后视频不能再动", b.show.songOn || b.now.on && !b.now.released)
+        b.show.songHold(true)
+        assertTrue("按播放就回到歌", b.closed && b.deck.on && !b.deck.free)
+        assertEquals(listOf("停", "放"), b.deck.did)
+
+        val c = Stage(Deck(1), listOf(item()))
+        c.show.start()
+        c.show.close()
+        c.show.toggle()
+        c.show.songHold(false)
+        assertEquals("关掉后马上归歌", listOf("停", "放", "停"), c.deck.did)
+    }
+
     @Test fun seekingNeverFallsOffTheEnd() {
         val s = Stage(Deck(1), listOf(item()))
         s.show.start()
@@ -296,7 +370,18 @@ class MvTest {
                 assertEquals(act, mvKey(key, mode, false))
             }
         }
-        assertEquals("说原因时 MV 不占声音，播放键照常归歌", MvDo.Pass, press(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, MvMode.Notice))
+        for ((key, act) in listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to MvDo.SongToggle, KeyEvent.KEYCODE_MEDIA_PLAY to MvDo.SongPlay, KeyEvent.KEYCODE_MEDIA_PAUSE to MvDo.SongPause)) {
+            assertEquals("说原因时 MV 不占声音，播放键归歌", act, press(key, MvMode.Notice))
+            assertEquals(MvDo.None, press(key, MvMode.Notice, 1))
+        }
+    }
+
+    @Test fun thereIsAlwaysAButtonToHoldFocusUntilThePictureIsOut() {
+        for (phase in listOf(MvPhase.Opening, MvPhase.On)) assertEquals(MvMode.Buttons, mvMode(phase, seen = false, buttons = false, picking = false))
+        assertEquals(MvMode.Stage, mvMode(MvPhase.On, seen = true, buttons = false, picking = false))
+        for (phase in listOf(MvPhase.Blocked, MvPhase.Failed)) for (seen in listOf(true, false))
+            assertEquals(MvMode.Notice, mvMode(phase, seen, buttons = true, picking = false))
+        assertNull("还没出画面时返回就是不看了", mvBack(MvMode.Buttons, seen = false))
     }
 
     @Test fun backPutsThingsAwayBeforeLeaving() {
