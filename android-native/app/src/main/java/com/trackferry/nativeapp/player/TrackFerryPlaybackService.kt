@@ -166,10 +166,12 @@ class TrackFerryPlaybackService : MediaLibraryService() {
         }
 
         override fun pause() {
+            app.mv.onPress(false)
             app.playbackController.pauseFromSession()
         }
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
+            app.mv.onPress(playWhenReady)
             if (playWhenReady) {
                 app.playbackController.playFromSession()
             } else {

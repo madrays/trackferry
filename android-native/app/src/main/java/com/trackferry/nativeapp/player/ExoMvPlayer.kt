@@ -178,8 +178,9 @@ class ExoMvPlayer(
 
         override fun getAvailableCommands() = allowed
         override fun isCommandAvailable(command: Int) = allowed.contains(command)
-        override fun play() { if (mayPlay()) super.play() }
-        override fun setPlayWhenReady(playWhenReady: Boolean) { if (!playWhenReady || mayPlay()) super.setPlayWhenReady(playWhenReady) }
+        override fun pause() { listener.onPress(false); super.pause() }
+        override fun play() { if (mayPlay()) { listener.onPress(true); super.play() } }
+        override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
         override fun stop() = pause()
         override fun seekToNext() = listener.onSkip()
         override fun seekToNextMediaItem() = listener.onSkip()

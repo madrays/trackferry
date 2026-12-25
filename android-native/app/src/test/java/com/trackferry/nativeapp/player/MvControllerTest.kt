@@ -147,7 +147,7 @@ class MvControllerTest {
     @Test
     fun mvYieldsWhenTheSongStartsElsewhere() = runTest {
         val mv = opened()
-        host.song = host.song!!.copy(on = true)
+        host.song = host.song!!.with(on = true)
         tick()
         assertNull(mv.show.value)
         assertEquals(listOf("停", "MV", "放开"), host.log)
@@ -253,6 +253,157 @@ class MvControllerTest {
             mv.close()
             runCurrent()
             assertEquals("音箱也不再响", listOf("停"), far.calls)
+        }
+    }
+
+    @Test
+    fun songSentFromElsewhereWhileOpeningIsNotStopped() = runTest {
+        for (was in listOf(MvDeck.Song("7", 7, true, 3, "旧"), MvDeck.Song("7", 7, false, 3, "旧"), null)) {
+            for (ticked in listOf(true, false)) {
+                host.log.clear()
+                host.song = was
+                val wait = CompletableDeferred<Unit>().also { host.wait = it }
+                val mv = opened()
+                host.song = MvDeck.Song("20", 20, true, 9, "新")
+                if (ticked) tick()
+                wait.complete(Unit)
+                runCurrent()
+                assertNull(mv.show.value)
+                assertEquals(emptyList<String>(), host.log)
+                assertTrue(host.song!!.on)
+            }
+        }
+    }
+
+    @Test
+    fun sameListMovingOnWhileOpeningIsNotSomeoneElse() = runTest {
+        host.song = MvDeck.Song("7", 7, true, 3, "旧")
+        val wait = CompletableDeferred<Unit>().also { host.wait = it }
+        val mv = opened()
+        host.song = MvDeck.Song("8", 8, true, 3, "旧")
+        tick()
+        wait.complete(Unit)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertEquals(listOf("停", "MV"), host.log)
+    }
+
+    @Test
+    fun songSentHereWhileTheSpeakerStopsIsNotStopped() = runTest {
+        val stopped = CompletableDeferred<Unit>()
+        host.song = null
+        host.far = Far { stopped.await() }
+        val mv = opened()
+        host.song = MvDeck.Song("20", 20, true, 9, "新")
+        stopped.complete(Unit)
+        runCurrent()
+        assertNull(mv.show.value)
+        assertTrue(host.players.isEmpty())
+        assertTrue(host.song!!.on)
+
+        host.song = null
+        val moved = Far { error("已经换了别的歌") }.apply { at = MvFar.State.OTHER }
+        host.far = moved
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertNull("音箱换了歌也让开", mv.show.value)
+    }
+
+    @Test
+    fun pausingLastMeansNothingPlaysAfterwards() = runTest {
+        fun MvController.key(code: Int) = takeKey(code, true)
+        val pauses = listOf<(MvController) -> Unit>(
+            { it.toggle() }, { it.key(KeyEvent.KEYCODE_HEADSETHOOK) }, { it.key(KeyEvent.KEYCODE_MEDIA_PAUSE) },
+            { host.player.listener.onPress(false) },
+        )
+        for (pause in pauses) for (finish in listOf(true, false)) {
+            host.log.clear()
+            host.song = MvDeck.Song("7", 7, true, 3)
+            val mv = opened()
+            pause(mv)
+            if (finish) host.player.listener.onEnded() else mv.close()
+            assertEquals(listOf("停", "MV", "放开"), host.log)
+        }
+        host.log.clear()
+        host.song = MvDeck.Song("7", 7, true, 3)
+        val mv = opened()
+        mv.toggle()
+        mv.toggle()
+        mv.close()
+        assertEquals("后来又按了播放", listOf("停", "MV", "放开", "放"), host.log)
+    }
+
+    @Test
+    fun pausingAfterTheStreamBrokeAlsoCounts() = runTest {
+        val far = Far()
+        host.far = far
+        host.song = null
+        val mv = opened()
+        host.player.listener.onTrouble(MvTrouble.CUT)
+        mv.onPress(false) // 这时按键归歌，歌那边转告一声
+        mv.close()
+        runCurrent()
+        assertEquals(listOf("停"), far.calls)
+    }
+
+    @Test
+    fun pausingBeforeItStartsKeepsItSilent() = runTest {
+        val wait = CompletableDeferred<Unit>().also { host.wait = it }
+        val mv = opened()
+        mv.onPress(false)
+        host.song = host.song!!.with(on = false)
+        wait.complete(Unit)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertFalse(host.player.playing)
+    }
+
+    @Test
+    fun songCanBePlayedByKeysAfterTheStreamBroke() = runTest {
+        val mv = opened()
+        host.player.listener.onTrouble(MvTrouble.CUT)
+        assertFalse(mv.takeKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, true))
+        host.deck.toggle()
+        tick()
+        assertNull("歌响了，说明页让开", mv.show.value)
+        assertTrue(host.song!!.on)
+
+        val far = Far()
+        host.far = far
+        host.song = null
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        tick()
+        host.player.listener.onTrouble(MvTrouble.CUT)
+        far.at = MvFar.State.PLAYING
+        tick()
+        assertNull(mv.show.value)
+    }
+
+    @Test
+    fun lateRetryDoesNotReplaceTheVideoPickedByHand() = runTest {
+        host.videos = listOf(FakeMvHost.video(1), FakeMvHost.video(2, width = 640, height = 360))
+        for (late in listOf(null, IllegalStateException("连不上"))) {
+            host.wait = null
+            host.itemsError = null
+            host.song = MvDeck.Song("7", 7, true, 3)
+            val mv = opened()
+            host.player.listener.onTrouble(MvTrouble.CUT)
+            val first = CompletableDeferred<Unit>().also { host.wait = it }
+            mv.retry()
+            runCurrent()
+            host.wait = null
+            mv.swap(host.videos[1])
+            runCurrent()
+            assertEquals("http://demo.invalid/7/2", host.player.url)
+            val count = host.players.size
+            host.itemsError = late
+            first.complete(Unit)
+            runCurrent()
+            assertEquals(count, host.players.size)
+            assertEquals(2L, mv.show.value?.item?.id)
+            assertEquals(MvPhase.ON, mv.show.value?.phase)
+            mv.close()
         }
     }
 

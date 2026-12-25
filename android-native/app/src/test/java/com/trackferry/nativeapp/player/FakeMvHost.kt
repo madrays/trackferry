@@ -5,6 +5,12 @@ import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.model.ArtworkPalette
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.MvList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+fun MvDeck.Song.with(key: String = this.key, track: Long? = this.track, on: Boolean = this.on, count: Int = this.count, list: Any? = this.list) =
+    MvDeck.Song(key, track, on, count, list)
 
 /** 不连服务端、不解码的一套假东西，歌名和文件都是虚构的。 */
 class FakeMvHost : MvHost {
@@ -50,11 +56,11 @@ class FakeMvHost : MvHost {
     override val deck = object : MvDeck {
         override fun song() = song
         override fun toggle() {
-            song = song!!.copy(on = !song!!.on)
+            song = song!!.with(on = !song!!.on)
             log += if (song!!.on) "放" else "停"
         }
         override fun next() {
-            song = song!!.copy(key = "8", track = 8, on = true)
+            song = song!!.with(key = "8", track = 8, on = true)
             log += "下一首"
         }
     }
@@ -66,8 +72,11 @@ class FakeMvHost : MvHost {
         etags += etag
         return (lists.removeFirstOrNull() ?: Result.success(null)).getOrThrow()
     }
+    /** 服务端回得慢；关了页面也照样回来，看迟到的会不会添乱。 */
+    var wait: CompletableDeferred<Unit>? = null
     override suspend fun items(track: Long): List<MvItem> {
         asks++
+        wait?.let { w -> withContext(NonCancellable) { w.await() } }
         itemsError?.let { throw it }
         return videos
     }

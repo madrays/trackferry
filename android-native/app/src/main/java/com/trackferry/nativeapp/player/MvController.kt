@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +67,8 @@ interface MvPlayer {
         fun onUnplayable(verdict: MvVerdict)
         fun onEnded()
         fun onTrouble(trouble: MvTrouble)
+        /** 耳机、蓝牙或锁屏上按了播放或暂停 */
+        fun onPress(play: Boolean)
         /** 耳机或蓝牙上的「下一首」 */
         fun onSkip()
     }
@@ -136,6 +139,8 @@ class MvController(
     private var farHeld = false
     private var until = 0L
     private var slept = false // 睡眠定时到了，用户再动手之前不出声
+    private var held = false // 用户最后按的是暂停：退出和看完都不接着响
+    private var before: MvDeck.Song? = null // 用户点的那一刻，本机是哪首
     private var pendingAt = 0L
 
     // ---- 哪些歌有 MV
@@ -198,6 +203,8 @@ class MvController(
     private fun start(atMs: Long) {
         val s = _show.value ?: return
         slept = false
+        held = false
+        before = host.deck.song()
         drop()
         patch { it.copy(phase = MvPhase.OPENING, why = "", seen = false, playing = false, waiting = false) }
         job = scope.launch {
@@ -206,8 +213,10 @@ class MvController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 return@launch fail(e.message?.takeIf { it.isNotBlank() } ?: OFFLINE)
             }
+            ensureActive() // 等的时候用户可能已经换了一个，迟到的不算
             if (items.isEmpty()) {
                 infos.remove(s.id)
                 refresh()
@@ -228,12 +237,14 @@ class MvController(
 
     private suspend fun begin(item: MvItem, atMs: Long) {
         val s = _show.value ?: return
+        val kept = leave?.takeIf { !it.over }
+        if (kept == null && newcomer()) return end(How.AWAY)
         if (host.mustAsk()) {
             pendingAt = atMs
             patch { it.copy(phase = MvPhase.ASKING) }
             return
         }
-        val lv = leave?.takeIf { !it.over } ?: MvLeave(s.id, host.deck, host.farOf(s.id), scope, { host.farOf(s.id) }, host::tell).also {
+        val lv = kept ?: MvLeave(s.id, host.deck, host.farOf(s.id), scope, { host.farOf(s.id) }, host::tell).also {
             leave = it
             farHeld = false
         }
@@ -245,17 +256,19 @@ class MvController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (far.state() == MvFar.State.OTHER) return end(How.AWAY)
                 val reason = (e.message ?: "没有回应").removeSuffix("。")
                 patch { it.copy(phase = MvPhase.HELD, why = "${far.name}没有停下来：$reason。两边一起响会很乱，所以 MV 先不放。") }
                 return
             }
         }
+        if (host.deck.song()?.on == true) return end(How.AWAY) // 等的时候本机又放起了别的
         doze() // 等它停下的时候定时可能到了
         val p = host.player(s.track, ears) { visible }
         player = p
         surface?.let(p::attach)
         patch { it.copy(phase = MvPhase.ON) }
-        p.load(host.stream(s.id, item.id), atMs, visible && !slept)
+        p.load(host.stream(s.id, item.id), atMs, visible && !slept && !held)
     }
 
     /** 同意用流量看，以后不再问。 */
@@ -285,7 +298,9 @@ class MvController(
 
     fun toggle() {
         val p = player ?: return
-        if (p.playing) p.pause() else if (visible) p.play()
+        if (!p.playing && !visible) return
+        held = p.playing
+        if (held) p.pause() else p.play()
     }
 
     fun seekTo(ms: Long) {
@@ -309,13 +324,18 @@ class MvController(
         if (!visible) return false
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> if (down) toggle()
-            KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) p.play()
-            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (down) p.pause()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) { held = false; p.play() }
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (down) { held = true; p.pause() }
             KeyEvent.KEYCODE_MEDIA_NEXT -> if (down) ears.onSkip()
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) seekTo(0)
             else -> return false
         }
         return true
+    }
+
+    /** 用户在 MV 或歌的媒体控制上按了播放、暂停；以最后一次为准。 */
+    fun onPress(play: Boolean) {
+        if (_show.value != null) held = !play
     }
 
     /** 中途关掉。 */
@@ -349,8 +369,8 @@ class MvController(
         leave = null
         _show.value = null
         when (how) {
-            How.BACK -> lv?.back()
-            How.END -> lv?.done()
+            How.BACK -> if (held) lv?.drop() else lv?.back()
+            How.END -> if (held) lv?.drop() else lv?.done()
             How.AWAY -> lv?.drop()
         }
     }
@@ -373,7 +393,14 @@ class MvController(
         player?.release()
         player = null
         patch { it.copy(phase = MvPhase.BLOCKED, why = why, playing = false, waiting = false, seen = false) }
-        leave?.back()
+        if (held) leave?.drop() else leave?.back()
+    }
+
+    /** 点了 MV 以后，别处送来新列表并放了起来。原来那份列表自己放到下一首不算。 */
+    private fun newcomer(): Boolean {
+        val now = host.deck.song()?.takeIf { it.on } ?: return false
+        val was = before ?: return true
+        return !was.on || now.key != was.key && now.list !== was.list
     }
 
     private fun check() {
@@ -381,13 +408,15 @@ class MvController(
         val lv = leave
         doze()
         player?.let { _clock.value = it.clock }
-        if (lv == null || s.phase == MvPhase.BLOCKED) return
+        if (s.phase == MvPhase.OPENING && (lv == null || lv.over) && newcomer()) return end(How.AWAY)
+        if (lv == null || s.phase == MvPhase.BLOCKED || s.phase == MvPhase.OPENING && lv.over) return
         if (host.deck.song()?.on == true) return end(How.AWAY)
         val far = lv.far?.takeIf { !lv.over } ?: return
+        val settled = s.phase == MvPhase.ON || s.phase == MvPhase.FAILED // 断流以后用户也可能让音箱接着放
         when (far.state()) {
             MvFar.State.HELD -> farHeld = true
-            MvFar.State.OTHER -> if (s.phase == MvPhase.ON) end(How.AWAY) // 直接换了歌，不会先报停
-            MvFar.State.PLAYING -> if (farHeld && s.phase == MvPhase.ON) end(How.AWAY)
+            MvFar.State.OTHER -> if (settled) end(How.AWAY) // 直接换了歌，不会先报停
+            MvFar.State.PLAYING -> if (farHeld && settled) end(How.AWAY)
             MvFar.State.GONE, MvFar.State.BUSY -> Unit
         }
     }
@@ -412,6 +441,8 @@ class MvController(
             _clock.value = p.clock
             patch { it.copy(playing = p.playing, waiting = p.waiting, ratio = if (p.ratio > 0) p.ratio else it.ratio) }
         }
+
+        override fun onPress(play: Boolean) = this@MvController.onPress(play)
 
         override fun onFrame() = patch { it.copy(seen = true) }
 
@@ -438,6 +469,7 @@ class MvController(
         /** 关掉 MV，放下一首。 */
         override fun onSkip() {
             val s = _show.value ?: return
+            held = false
             if (leave?.far != null) return end(How.END)
             end(How.AWAY)
             val song = host.deck.song() ?: return

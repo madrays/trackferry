@@ -32,6 +32,7 @@ import com.trackferry.nativeapp.design.TrackFerryTheme
 import com.trackferry.nativeapp.player.FakeMvHost
 import com.trackferry.nativeapp.player.MvController
 import com.trackferry.nativeapp.player.MvPhase
+import com.trackferry.nativeapp.player.MvTrouble
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -152,6 +153,21 @@ class MvUiTest {
         rule.onNodeWithText("灯塔 2").performClick()
         rule.waitForIdle()
         assertEquals("http://demo.invalid/7/2", host.player.url)
+    }
+
+    @Test
+    fun keysControlTheSongWhenItBreaksWithTheChoicesOpen() {
+        host.videos = listOf(FakeMvHost.video(1), FakeMvHost.video(2))
+        page()
+        rule.onNodeWithText("换一个").performClick()
+        rule.onNodeWithText("换一个 MV").assertIsDisplayed()
+        rule.runOnIdle { host.player.listener.onTrouble(MvTrouble.CUT) }
+        rule.waitForIdle()
+        rule.runOnIdle { assertEquals(false, mv.takeKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, true)) }
+        rule.onNodeWithText("灯塔 2").performClick()
+        rule.waitForIdle()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertEquals(2L, mv.show.value?.item?.id)
     }
 
     @Test

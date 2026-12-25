@@ -22,7 +22,7 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
             val s = app.playbackStore.state.value
             if (s.outputTargetId != "local") return null
             val track = s.currentTrack ?: return null
-            return MvDeck.Song(track.id, track.libraryNumber(), s.isPlaying, s.queue.size)
+            return MvDeck.Song(track.id, track.libraryNumber(), s.isPlaying, s.queue.size, s.queue)
         }
         override fun toggle() = app.playbackController.togglePlayPause()
         override fun next() = app.playbackController.nextTrack()

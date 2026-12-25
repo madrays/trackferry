@@ -20,11 +20,11 @@ class MvLeaveTest {
         var now = track?.let { MvDeck.Song("a", it, on, count) }
         override fun song() = now
         override fun toggle() {
-            now = now!!.copy(on = !now!!.on)
+            now = now!!.with(on = !now!!.on)
             calls += if (now!!.on) "放" else "停"
         }
         override fun next() {
-            now = now!!.copy(key = "b", on = true)
+            now = now!!.with(key = "b", on = true)
             calls += "下一首"
         }
     }
@@ -82,12 +82,12 @@ class MvLeaveTest {
     fun whetherThereIsANextSongIsDecidedAtTheEnd() = runTest {
         val a = Deck(1, count = 1)
         val x = leave(a)
-        a.now = a.now!!.copy(count = 31)
+        a.now = a.now!!.with(count = 31)
         x.done()
         assertEquals(listOf("停", "下一首"), a.calls)
         val b = Deck(1, count = 3)
         val y = leave(b)
-        b.now = b.now!!.copy(count = 1)
+        b.now = b.now!!.with(count = 1)
         y.done()
         assertEquals(listOf("停"), b.calls)
     }
@@ -128,12 +128,12 @@ class MvLeaveTest {
     fun changedOrAlreadyPlayingSongIsLeftAlone() = runTest {
         val a = Deck(1)
         val x = leave(a)
-        a.now = a.now!!.copy(key = "z")
+        a.now = a.now!!.with(key = "z")
         x.back()
         assertEquals(listOf("停"), a.calls)
         val b = Deck(1)
         val y = leave(b)
-        b.now = b.now!!.copy(on = true)
+        b.now = b.now!!.with(on = true)
         y.back()
         assertEquals(listOf("停"), b.calls)
         val c = Deck(1)
