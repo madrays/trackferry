@@ -9,7 +9,7 @@ import { art as drawnArt, coverURL, findCoverURL } from './stage/art';
 import { serverNow, type Sounding } from './live';
 import { songID, type Entry, type Turn } from './playlist';
 import { PlaySession, wire, type Known, type Make, type Saved } from './playSession';
-import { hasSeekableRange, mediaRanges, sameRanges, seekPoint, type MediaRange } from './media-clock';
+import { hasSeekableRange, mediaRanges, sameRanges, seekPoint, withinReach, type MediaRange } from './media-clock';
 import { EQ_BANDS, eqPreamp, eqPreset, eqWidth, type EQName } from './eq';
 
 // Songs played by the browser itself, on the phone or computer that shows this page.
@@ -246,7 +246,7 @@ let lastReport = 0;
 let finishedLoad = -1;
 function savePlaylistPosition(finished = false, force = false) {
   const song = hereSong(s), now = Date.now();
-  if (!s.playlist_id || !s.session_ms || !song || (!song.track_id && !song.online) || song.automatic || loaded !== song.key || s.seeking !== null || wanted !== null || s.waiting) return;
+  if (!s.playlist_id || !s.session_ms || !song || (!song.track_id && !song.online) || song.automatic || loaded !== song.key || s.seeking !== null || audio?.seeking || wanted !== null || s.waiting) return;
   if (!force && now - lastServerSave < 5000) return;
   if (!finished && finishedLoad === loadID) return;
   if (finished) finishedLoad = loadID;
@@ -282,8 +282,8 @@ function keep() {
 }
 /** 这个标签页在放歌了：新开的页面从它这里接着。 */
 function claim() {
-  try { localStorage.setItem(TAB_KEY, tab); } catch { /* 同上 */ }
-  if (!mine) written = undefined;
+  // 别的页面放过歌，存着的就是它的列表：自己的要整份重写，不能只写位置
+  try { if (localStorage.getItem(TAB_KEY) !== tab) { written = undefined; localStorage.setItem(TAB_KEY, tab); } } catch { /* 同上 */ }
   mine = true;
 }
 
@@ -392,25 +392,23 @@ function syncRanges(a: HTMLAudioElement) {
   if (!sameRanges(s.seekable, seekable) || !sameRanges(s.buffered, buffered) || (canSeek && s.unseekable)) {
     set({ seekable, buffered, ...(canSeek ? { unseekable: false } : {}) });
   }
-  if (wanted !== null && canSeek) {
-    const to = wanted;
-    wanted = null;
-    beginSeek(a, to.ms, seekable);
-  }
+  if (wanted !== null && canSeek && reaches(a, wanted.ms, seekable)) beginSeek(a, wanted.ms, seekable);
 }
+/** 标的时长可能比实际长，超出的部分按实际的结尾算。 */
+const reaches = (a: HTMLAudioElement, ms: number, ranges: MediaRange[]) => withinReach(ranges, Number.isFinite(a.duration) ? Math.min(ms, a.duration * 1000) : ms);
 
 function beginSeek(a: HTMLAudioElement, ms: number, ranges = mediaRanges(a.seekable)) {
-  const point = seekPoint(ranges, ms);
+  const point = seekPoint(ranges, ms), at = where(); // 等着跳的时候，where() 是原来的位置
+  wanted = null;
   if (point === null) { set({ seeking: null }); say('这首歌暂时不能定位'); return; }
   clearTimeout(seekTimer);
-  const at = where();
   const nowAt = nativePosition(a);
   if (!a.seeking && Math.abs(point - nowAt) < 1) { lastMediaTime = nowAt; mark({ at: nowAt, seeking: null }); return; }
   set({ at, seeking: point });
   try {
     a.currentTime = point / 1000;
   } catch {
-    mark({ at, seeking: null });
+    mark({ at: nowAt, seeking: null });
     say('没能跳到那里，稍后再试');
     return;
   }
@@ -476,13 +474,14 @@ function element() {
     missed = 0;
     syncRanges(a);
     const canSeek = hasSeekableRange(mediaRanges(a.seekable));
-    if (wanted !== null) {
-      const missedSeek = wanted;
+    const missedSeek = wanted;
+    if (missedSeek !== null) {
       wanted = null;
+      clearTimeout(seekTimer);
       if (missedSeek.reason === 'resume') say('这首歌不能从上次的位置接着放，已从头播放');
       else if (missedSeek.ms > 0) say('这首歌暂时不能定位');
     }
-    mark({ on: true, waiting: false, unseekable: !canSeek, ...(!canSeek ? { seeking: null } : {}) });
+    mark({ on: true, waiting: false, unseekable: !canSeek, ...(missedSeek ? { at: nativePosition(a) } : {}), ...(missedSeek || !canSeek ? { seeking: null } : {}) });
     if (!document.hidden) revived = 0;
   });
   a.addEventListener('seeking', () => { if (loaded && a.seeking && s.seeking === null) set({ at: lastMediaTime, seeking: nativePosition(a) }); });
@@ -498,10 +497,10 @@ function element() {
     if (!loaded) return;
     syncRanges(a);
     if (a.paused && !s.on && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !hasSeekableRange(mediaRanges(a.seekable))) {
-      if (wanted !== null) {
-        const missedSeek = wanted;
-        wanted = null;
-        if (missedSeek.reason === 'seek' && missedSeek.ms > 0) say('这首歌暂时不能定位');
+      // 原来的位置留到开播再说：现在丢掉就会存成 0
+      if (wanted?.reason === 'seek') {
+        if (wanted.ms > 0) say('这首歌暂时不能定位');
+        wanted = s.at > 0 ? { ms: s.at, reason: 'resume' } : null;
       }
       set({ seeking: null, unseekable: true });
     }
@@ -710,9 +709,12 @@ export const here = {
     if (s.on) {
       savePlaylistPosition(false, true);
       clearTimeout(seekTimer);
-      if (wanted?.reason === 'seek') wanted = null;
+      // 还没跳到就暂停：停在要去的地方，再播从那里起
+      const to = s.seeking ?? wanted?.ms;
+      if (wanted) wanted = { ms: wanted.ms, reason: 'resume' };
+      if (to !== undefined) lastMediaTime = to;
       pause(a);
-      mark({ on: false, waiting: false, seeking: null });
+      mark({ on: false, waiting: false, seeking: null, ...(to !== undefined ? { at: to } : {}) });
     } else if (loaded !== x.key) start(s.i, s.at);
     else { finishedLoad = -1; set({ on: true, waiting: true }); sing(a); }
     report();
@@ -737,9 +739,8 @@ export const here = {
       return;
     }
     const ranges = mediaRanges(audio.seekable);
-    if (hasSeekableRange(ranges)) {
+    if (hasSeekableRange(ranges) && (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || reaches(audio, target, ranges))) {
       newIntent();
-      wanted = null;
       beginSeek(audio, target, ranges);
       return;
     }
@@ -747,7 +748,7 @@ export const here = {
       say('这首歌暂时不能定位');
       return;
     }
-    // 正在加载首包或转码：先记住目标位置，等可定位区间到达后立刻跳过去；不发 newIntent，免得打断正在取的下一段。
+    // 正在加载首包或转码：先记住目标位置，等可定位区间够得着了立刻跳过去；不发 newIntent，免得打断正在取的下一段。
     cancelReceive?.();
     wanted = { ms: target, reason: 'seek' };
     set({ seeking: target });

@@ -16,6 +16,11 @@ export function hasSeekableRange(ranges: readonly MediaRange[]): boolean {
   return ranges.some((range) => Number.isFinite(range.from) && range.to > range.from);
 }
 
+/** 现在的区间够不够得着 wanted。边下边放时区间会变长，差一点点（舍入）也算够。 */
+export function withinReach(ranges: readonly MediaRange[], wanted: number): boolean {
+  return ranges.some((range) => range.to > range.from && range.to >= wanted - 250);
+}
+
 export function seekPoint(ranges: readonly MediaRange[], wanted: number): number | null {
   if (!Number.isFinite(wanted)) return null;
   let closest: number | null = null;

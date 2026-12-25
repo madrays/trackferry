@@ -768,7 +768,7 @@ try {
     assert.equal(listBadge, '10', `加载中拖动不应打断接上随机歌，列表数实得 ${JSON.stringify(listBadge || '1')}`);
     await ctxDrift.close();
 
-    // 9b. 加载中拖动后点暂停，旧拖动目标必须作废
+    // 9b. 加载中拖动后点暂停：不出声，停在拖到的地方，再播从那里起
     state.sessionDelayMs = 0;
     const ctxPause = await browser.newContext({ viewport: { width: 1564, height: 846 }, serviceWorkers: 'block' });
     const pPause = await ctxPause.newPage();
@@ -784,7 +784,11 @@ try {
     await dragBar(pPause, 0.2, 0.65);
     await pPause.waitForSelector('.swim-preview em', { timeout: 2000 });
     await pPause.locator('.ctl-main').click();
-    await pPause.waitForTimeout(1200);
+    await pPause.waitForFunction(() => {
+      const a = document.querySelector('audio');
+      return a && a.readyState >= 3 && !a.seeking && a.currentTime > 0;
+    }, null, { timeout: 6000 });
+    await pPause.waitForTimeout(200);
     const pauseSt = await pPause.evaluate(() => ({
       cls: document.querySelector('.swim')?.className ?? '',
       preview: !!document.querySelector('.swim-preview'),
@@ -793,7 +797,13 @@ try {
     }));
     assert.equal(pauseSt.preview, false, `暂停后应清掉旧拖动预览: ${JSON.stringify(pauseSt)}`);
     assert.match(pauseSt.cls, /\bpaused\b/, `暂停后应为 paused: ${JSON.stringify(pauseSt)}`);
-    assert.ok(pauseSt.ct < 2, `暂停后旧拖动目标不应生效，ct=${pauseSt.ct}`);
+    assert.equal(pauseSt.paused, true, `暂停后不应自己出声: ${JSON.stringify(pauseSt)}`);
+    assert.ok(Math.abs(pauseSt.ct - 19.5) < 1, `暂停后应停在拖到的地方，ct=${pauseSt.ct}`);
+    await pPause.locator('.ctl-main').click();
+    await pPause.waitForFunction((from) => {
+      const a = document.querySelector('audio');
+      return a && !a.paused && a.currentTime > from + 0.2 && a.currentTime < from + 3;
+    }, pauseSt.ct, { timeout: 5000 });
     await ctxPause.close();
 
     // 9c. 加载中拖动后切到下一首，新歌从头播放不沿用上一首拖动目标

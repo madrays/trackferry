@@ -39,7 +39,8 @@ export class NAS {
       const ids = this.expand(body.source), start = body.start ?? (body.track_id ? ids.indexOf(body.track_id) : 0);
       if (start < 0) this.fail(409, 'track_moved');
       this.keys.add(body.key);
-      const s = { id: `s${++this.n}`, key: body.key, rows: ids.map((x, slot) => ({ slot, id: x, kind: 'listed' })), order: ids.map((_, slot) => slot), at: start, round: 0, mode: body.mode, rev: 1, seq: 0, position: body.position_ms ?? 0, done: new Map(), list: body.list ?? '列表', slots: ids.length };
+      const s = { id: `s${++this.n}`, key: body.key, rows: ids.map((x, slot) => ({ slot, id: x, kind: 'listed' })), order: ids.map((_, slot) => slot), at: start, round: 0, mode: body.mode, rev: 1, seq: 0, position: body.position_ms ?? 0, done: new Map(), list: body.list ?? '列表', slots: ids.length,
+        playlist: body.source.type === 'playlist' ? body.source.id : undefined };
       if (body.mode === 'shuffle' && !body.source.dealt) this.mix(s);
       if (body.follow) for (let x = 1; x <= this.library; x++) if (!ids.includes(x)) { s.rows.push({ slot: s.slots, id: x, kind: 'auto' }); s.order.push(s.slots++); }
       this.all.set(s.id, s);
@@ -74,7 +75,7 @@ export class NAS {
   }
   view(s, window = false, at = s.at, before = 50, after = 200) {
     const i = Math.max(0, s.order.indexOf(at)), from = Math.max(0, i - before);
-    return { id: s.id, rev: s.rev, total: s.order.length, mode: s.mode, at: s.at, index: s.order.indexOf(s.at), round: s.round, position_ms: s.position, seq: s.seq, list: s.list, ...(window ? { check: this.check(), window: this.page(s, from, i - from + 1 + after) } : {}) };
+    return { id: s.id, rev: s.rev, total: s.order.length, mode: s.mode, at: s.at, index: s.order.indexOf(s.at), round: s.round, position_ms: s.position, seq: s.seq, list: s.list, playlist_id: s.playlist, ...(window ? { check: this.check(), window: this.page(s, from, i - from + 1 + after) } : {}) };
   }
   ops(s, body) {
     for (const op of body.ops) if (op.op === 'insert') this.expand(op.source); // 有一个不对，一个都不做

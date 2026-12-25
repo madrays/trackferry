@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { art } from '../src/stage/art.ts';
 import { singer } from '../src/copy.ts';
 import { lineAt, parseLRC, plainLyrics, restAt, spanOf } from '../src/lyrics.ts';
-import { hasSeekableRange, seekPoint } from '../src/media-clock.ts';
+import { hasSeekableRange, seekPoint, withinReach } from '../src/media-clock.ts';
 
 test('没有封面的歌：同一首永远同一张，不同的歌不一样，歌名不会进到图里', () => {
   assert.equal(art('知我', 'download'), art('知我', 'download'));
@@ -36,6 +36,8 @@ test('定位只落在实际可定位范围内，包括中间断开的音频，�
   assert.equal(hasSeekableRange([{ from: 0, to: 0 }]), false);
   assert.equal(hasSeekableRange([{ from: 5000, to: 5000 }, { from: NaN, to: 10000 }]), false);
   assert.equal(seekPoint([], 5000), null);
+  assert.deepEqual([0, 3000, 12100, 13000].map((time) => withinReach(ranges, time)), [true, true, true, false]);
+  assert.equal(withinReach([{ from: 0, to: 0 }], 0), false);
   assert.equal(seekPoint([{ from: 0, to: 0 }], 15000), null);
   assert.equal(seekPoint(ranges, NaN), null);
   // 分块流在无 Content-Length 时浏览器可能给出 [0, Infinity]，仍应按可定位处理
