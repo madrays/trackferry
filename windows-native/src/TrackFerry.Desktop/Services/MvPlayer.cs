@@ -264,9 +264,13 @@ internal sealed partial class MvStream(MvFile file, Action failed) : IRandomAcce
 
     public IAsyncOperationWithProgress<IBuffer, uint> ReadAsync(IBuffer buffer, uint count, InputStreamOptions options)
     {
-        var from = Interlocked.Read(ref _at);
-        var want = (int)Math.Max(0, Math.Min(Math.Min(count, buffer.Capacity), file.Size - from));
-        Interlocked.Add(ref _at, want);
+        long from;
+        int want;
+        do // 取位置和往前推是一步，同时来两次读也各读各的
+        {
+            from = Interlocked.Read(ref _at);
+            want = (int)Math.Max(0, Math.Min(Math.Min(count, buffer.Capacity), file.Size - from));
+        } while (Interlocked.CompareExchange(ref _at, from + want, from) != from);
         return AsyncInfo.Run<IBuffer, uint>(async (ct, progress) =>
         {
             var bytes = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, want));
