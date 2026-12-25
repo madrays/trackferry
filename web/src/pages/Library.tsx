@@ -520,7 +520,10 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
             <p className="fixed-kind">{list.local ? 'TrackFerry 本地歌单' : list.from || '曲库歌单'}</p>
             <div className="list-head"><h1>{list.name}</h1><span className="num">{list.total.toLocaleString('zh-CN')} 首</span>{list.total > 0 && <Play what={from} title={`歌单${list.name}`} devices={devices} label={list.resume ? '继续播放' : '播放歌单'} />}</div>
             <ListAbout about={list.about} />
-            {list.resume && <div className="fixed-acts"><small className="muted">上次听到第 {list.resume.index + 1} 首 · {list.resume.title} · {length(list.resume.position_ms)}</small><Play what={{ ...from, ref: list.entries.find((e) => e.state !== 'missing')?.ref }} title={`从头播放${list.name}`} devices={devices} label="从头播放" /></div>}
+            {list.resume && (() => {
+              const first = list.entries.find((e) => e.state !== 'missing');
+              return <div className="fixed-acts"><small className="muted">上次听到第 {list.resume.index + 1} 首 · {list.resume.title} · {length(list.resume.position_ms)}</small><Play what={{ ...from, ref: first?.ref, song: first && entryHere(first) }} title={`从头播放${list.name}`} devices={devices} label="从头播放" /></div>;
+            })()}
             <div className="fixed-acts">
               {list.total > 0 && <PlaylistExportButton id={guid} name={list.name} />}
               {list.local && canManage && (

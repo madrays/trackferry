@@ -112,6 +112,7 @@ const set = (x: Partial<Here>) => { s = { ...s, ...x }; subs.forEach((f) => f())
 const say = (text: string, back?: string) => set({ said: { text, n: (s.said?.n ?? 0) + 1, back } });
 let listen = ''; // 纯听模式下是谁在听
 let source: Source | undefined;
+let sourceFallback = false; // 来源名暂为兜底文案，待会话返回真名后补齐
 let recent: HistoryItem[] = [];
 let sleepUntil = 0;
 let sleepTimeout = 0;
@@ -124,9 +125,10 @@ const watchPlayer = (notify: () => void) => { playerUpdates.add(notify); return 
 export const useRecent = () => useSyncExternalStore(watchPlayer, () => recent);
 export const useSleepUntil = () => useSyncExternalStore(watchPlayer, () => sleepUntil);
 export const useSource = () => useSyncExternalStore(watchPlayer, () => source);
-export function playbackSource(next?: Source) {
+export function playbackSource(next?: Source, fallback = false) {
   if (!listen) return;
   source = next;
+  sourceFallback = !!next && fallback;
   changed();
   keep();
 }
@@ -213,6 +215,11 @@ function newLine(): PlaySession {
 /** 页面照正在用的列表显示。 */
 function show() {
   if (!line) return;
+  if (listen && source && sourceFallback && line.list) {
+    source = { ...source, name: line.list };
+    sourceFallback = false;
+    changed();
+  }
   set({ songs: line.songs, i: line.i, count: line.count, more: line.hasMore, mode: line.mode, list: line.list, playlist_id: line.playlist_id });
   keep();
 }
@@ -235,6 +242,7 @@ export async function bindPlayer(session: Session | null) {
   sleepAfter(0);
   recent = [];
   source = undefined;
+  sourceFallback = false;
   previousVersion = undefined;
   if (reset || ownerChanged || (next && !preserve)) {
     newIntent();
@@ -469,7 +477,8 @@ function syncRanges(a: HTMLAudioElement) {
 const reaches = (a: HTMLAudioElement, ms: number, ranges: MediaRange[]) => withinReach(ranges, Number.isFinite(a.duration) ? Math.min(ms, a.duration * 1000) : ms);
 
 function beginSeek(a: HTMLAudioElement, ms: number, ranges = mediaRanges(a.seekable)) {
-  const point = seekPoint(ranges, ms), at = where(); // 等着跳的时候，where() 是原来的位置
+  const end = Number.isFinite(a.duration) && a.duration > 0 ? Math.max(0, a.duration * 1000 - 50) : ms;
+  const point = seekPoint(ranges, Math.min(ms, end)), at = where(); // 等着跳的时候，where() 是原来的位置
   wanted = null;
   if (point === null) { set({ seeking: null }); say('这首歌暂时不能定位'); return; }
   clearTimeout(seekTimer);
@@ -630,6 +639,7 @@ function element() {
 async function broken() {
   const x = hereSong(s);
   if (!x || loaded !== x.key) return;
+  const code = audio?.error?.code;
   const load = loadID;
   const action = intent;
   failingLoad = load;
@@ -639,10 +649,28 @@ async function broken() {
   clearTimeout(seekTimer);
   set({ at, seeking: null, seekable: [], unseekable: false, buffered: [] });
   let why = '放不了';
+  let stop = false;
   try {
     const r = await fetch(url(x), { headers: { Range: 'bytes=0-1' }, credentials: 'same-origin' });
-    if (!r.ok) why = (await r.json()).message ?? why; else r.body?.cancel();
-  } catch { why = '连不上 TrackFerry'; } finally {
+    if (!r.ok) {
+      let body: { message?: string } | null = null;
+      try { body = await r.json(); } catch { /* 非 JSON 多为反代或网关异常 */ }
+      if (r.status === 401) { why = body?.message || '登录已过期，请重新登录'; stop = true; }
+      else if (r.status === 429 || r.status === 503 || r.status === 504 || (r.status >= 500 && !body?.message)) {
+        why = body?.message || '连不上 TrackFerry';
+        stop = true;
+      } else {
+        why = body?.message ?? why;
+      }
+    } else {
+      r.body?.cancel();
+      // 诊断正常不代表文件没坏：解码错误或格式不支持仍跳过，网络中断或非解码错误停下说明
+      if (code !== 3 && code !== 4) { // 3=MEDIA_ERR_DECODE, 4=MEDIA_ERR_SRC_NOT_SUPPORTED
+        why = '网络中断，点一下继续';
+        stop = true;
+      }
+    }
+  } catch { why = '连不上 TrackFerry'; stop = true; } finally {
     if (failingLoad === load) failingLoad = 0;
   }
   if (load !== loadID || action !== intent || hereSong(s)?.key !== x.key) return;
@@ -654,9 +682,16 @@ async function broken() {
     say('这个版本暂时放不了，已回到原来的版本');
     return;
   }
+  if (stop) {
+    missed = 0;
+    say(`《${x.title}》${why}`);
+    mark({ on: false, waiting: false });
+    report();
+    return;
+  }
   missed++;
   say(`《${x.title}》${why}`);
-  const last = missed >= Math.min(5, s.count) || why.startsWith('连不上');
+  const last = missed >= Math.min(5, s.count);
   if (!last && s.on && (!listen || autoAdvance && s.mode !== 'one')) {
     const was = x.key;
     const t = await line?.seek(1, true).catch(() => 'end' as const);
@@ -772,7 +807,9 @@ export async function sendOn(): Promise<string> {
 }
 export const here = {
   toggle() {
+    const receiving = !!cancelReceive;
     newIntent();
+    if (receiving) return;
     claim();
     failingLoad = 0;
     const a = element(), x = hereSong(s);
@@ -796,6 +833,7 @@ export const here = {
     const x = hereSong(s);
     if (!x || !Number.isFinite(ms)) return;
     if (failingLoad === loadID && loadID > 0) return;
+    if (cancelReceive) { cancelReceive(); return; }
     const end = s.total > 0 ? Math.max(0, s.total - 50) : ms;
     const target = Math.max(0, Math.min(ms, end));
     if (!audio || loaded !== x.key) {
@@ -810,7 +848,7 @@ export const here = {
       return;
     }
     const ranges = mediaRanges(audio.seekable);
-    if (hasSeekableRange(ranges) && (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || reaches(audio, target, ranges))) {
+    if (hasSeekableRange(ranges) && reaches(audio, target, ranges)) {
       newIntent();
       beginSeek(audio, target, ranges);
       return;
@@ -819,12 +857,20 @@ export const here = {
       say('这首歌暂时不能定位');
       return;
     }
+    // 暂停且暂时够不到区间：同步记下新停靠位置并落盘，等区间到了再跳过去
+    if (!s.on) {
+      claim();
+      lastMediaTime = target;
+      wanted = { ms: target, reason: 'seek' };
+      mark({ at: target, seeking: null });
+      report();
+      return;
+    }
     // 正在加载首包或转码：先记住目标位置，等可定位区间够得着了立刻跳过去；不发 newIntent，免得打断正在取的下一段。
-    cancelReceive?.();
     wanted = { ms: target, reason: 'seek' };
     set({ seeking: target });
   },
-  mode(m: PlayMode) { if (line) line.setMode(m); else set({ mode: m }); },
+  mode(m: PlayMode) { if (line) { if (line.mode !== m) { claim(); line.setMode(m); } } else set({ mode: m }); },
   clearUpcoming() { newIntent(); claim(); line?.clear(); },
   moveUpcoming(key: string, by: -1 | 1) {
     const x = s.songs.find((item) => item.key === key);
@@ -910,7 +956,7 @@ export const here = {
     if (then === 'play') start(line.i, 0, on); else if (then === 'stop') park();
   },
   stop() {
-    if (listen) { sleepAfter(0); source = undefined; changed(); }
+    if (listen) { sleepAfter(0); source = undefined; sourceFallback = false; changed(); }
     newIntent();
     claim();
     line?.leave();
@@ -939,7 +985,7 @@ export const here = {
     loaded = '';
     clearTimeout(seekTimer);
     if (audio) { pause(audio); audio.removeAttribute('src'); audio.load(); }
-    if (listen) { source = undefined; changed(); }
+    if (listen) { source = undefined; sourceFallback = false; changed(); }
     claim();
     rest(x, at);
     report();
@@ -995,7 +1041,7 @@ export function playSongsHere(list: string, all: New[], from = 0) {
 }
 
 /** 从哪首开始、页面上已经有哪些歌。 */
-export interface From { start?: number; ref?: string; at?: number; /** 点的那首，页面上有它的资料 */ song?: New; /** 来源里的歌；part：只有其中一页 */ songs?: HereListed[]; part?: boolean; ordered?: boolean; /** 会接着上次放：从哪首开始只有服务端知道 */ remember?: boolean }
+export interface From { start?: number; ref?: string; at?: number; /** 列表名，页面上已有就带上 */ list?: string; /** 点的那首，页面上有它的资料 */ song?: New; /** 来源里的歌；part：只有其中一页 */ songs?: HereListed[]; part?: boolean; ordered?: boolean; /** 会接着上次放：从哪首开始只有服务端知道 */ remember?: boolean }
 function sourceOf(x: Collection): Make['source'] {
   switch (x.source) {
     case 'library_random': return { type: 'random' };
@@ -1013,7 +1059,7 @@ export async function listHere(what: Collection, from: From = {}) {
   const restart = what.source === 'folder' && what.from_start;
   const mode: PlayMode = what.source === 'library_random' ? 'shuffle' : restart || from.ordered ? 'order' : s.mode;
   const picked = from.start !== undefined || from.ref !== undefined;
-  const make: Make = { source: sourceOf(what), mode, position_ms: from.at, from_start: restart || undefined, track_id: from.start, ref: from.ref };
+  const make: Make = { source: sourceOf(what), mode, position_ms: from.at, from_start: restart || undefined, track_id: from.start, ref: from.ref, list: from.list };
   const songs = (from.songs ?? []).map(listedHere);
   let i = -1;
   if (picked) i = (from.songs ?? []).findIndex((x) => (from.ref !== undefined && x.ref === from.ref) || (from.start !== undefined && x.id === from.start));
@@ -1139,8 +1185,9 @@ export function hereTransfer() {
   const song = hereSong(s), x = line;
   if (!song || !x || s.waiting || s.seeking !== null) return null;
   const stamp = intent, load = loadID, mode = s.mode, touched = x.touched;
-  const round = s.songs.filter((item) => item.round === song.round), whole = !x.id || round.length >= s.count;
-  const queue = whole ? round : [song];
+  const round = s.songs.filter((item) => item.round === song.round);
+  const whole = x.off || (!x.partial && round.length >= s.count);
+  const queue = whole ? round.filter((item) => item === song || (!item.why && !!(item.track_id || item.online))) : [song];
   return {
     items: queue.map((item) => ({ id: item.track_id, online: item.online, title: item.title, artist: item.artist })),
     relay: whole ? undefined : async (): Promise<RelayFrom> => { await x.sent(); return { session: x.id }; },
@@ -1194,8 +1241,8 @@ export function receiveHere(items: import('./api').TVTrack[], index: number, at:
     };
     const undo = () => {
       cleanup();
-      if (line === x) { // 没接上：原来的列表和进度放回来
-        x.close();
+      if (line === x) { // 没接上：原来的列表和进度放回来，已建的接力会话顺手删掉
+        x.leave(true);
         loadID++;
         loaded = '';
         wanted = null;
@@ -1210,7 +1257,7 @@ export function receiveHere(items: import('./api').TVTrack[], index: number, at:
     };
     const failed = () => { undo(); reject(new Error('本机没接上，电视继续放')); };
     const taken = () => { before.line?.leave(false, { ms: before.at, paused: true }); void x.open().catch(() => {}); };
-    const superseded = () => { cleanup(); taken(); reject(new Error('本机播放已变化，电视继续播放')); };
+    const superseded = () => { undo(); reject(new Error('本机播放已变化，电视继续播放')); };
     const playing = () => {
       if (load !== loadID) { superseded(); return; }
       if (current.paused || current.seeking || s.waiting || wanted !== null || s.seeking !== null || current.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {

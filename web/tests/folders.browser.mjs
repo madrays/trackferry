@@ -17,6 +17,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   let fail = true;
+  let holdSession = null;
   let rules = { ordered: false, remember: false, by_title: false };
   const saved = { index: 1, ref: 'lib:chapter2', track_id: 2, position_ms: 49000, title: '章节2' };
   const nas = new NAS();
@@ -41,10 +42,22 @@ try {
       rules = route.request().postDataJSON();
       json = rules;
     } else if (pathname.startsWith('/api/client/v1/play-sessions')) {
+      if (holdSession) await holdSession;
       const { search } = new URL(route.request().url()), r = nas.http(route.request().method(), pathname + search, route.request().postDataJSON());
       return route.fulfill({ status: r.status, json: r.json });
     } else if (pathname === '/api/here/audio') {
       return route.abort();
+    } else if (decodeURIComponent(pathname) === '/api/library/playlists/local:p1') {
+      json = {
+        guid: 'local:p1', name: '有声书单', local: true, total: 2, can_manage: false, random_excluded: false,
+        listening: { ordered: true, remember: true, by_title: false },
+        resume: { index: 1, ref: 'lib:c2', track_id: 2, position_ms: 30000, title: '第二集' },
+        tracks: [],
+        entries: [
+          { ref: 'lib:c1', state: 'library', title: '第一集', artist: '示例', duration_ms: 60000, track: { id: 1, title: '第一集', artist: '示例', duration_ms: 60000, format: 'mp3' } },
+          { ref: 'lib:c2', state: 'library', title: '第二集', artist: '示例', duration_ms: 60000, track: { id: 2, title: '第二集', artist: '示例', duration_ms: 60000, format: 'mp3' } },
+        ],
+      };
     } else if (pathname.startsWith('/api/library/folders/')) {
       const id = pathname.split('/').pop();
       if (id === '1' && fail) return route.fulfill({ status: 503, json: { error: 'offline', message: '模拟目录故障' } });
@@ -95,11 +108,33 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
-  const firstAudio = page.waitForRequest((req) => req.url().includes('/api/here/audio?'));
+  const isPlayAudio = (req) => req.url().includes('/api/here/audio?') && req.headers().range !== 'bytes=0-1';
+  const firstAudio = page.waitForRequest(isPlayAudio);
   await page.getByRole('button', { name: '按顺序从头放', exact: true }).click();
   assert.equal(new URL((await firstAudio).url()).searchParams.get('track'), '1');
+
+  // 文件夹「继续播放」已知曲目：建会话挂起期间就应立即取流播放，不等网络
+  let releaseFolder;
+  holdSession = new Promise((r) => { releaseFolder = r; });
+  const resumeAudio = page.waitForRequest(isPlayAudio, { timeout: 3000 });
+  await page.locator('.folder-resume').getByRole('button', { name: /继续播放/ }).click();
+  assert.equal(new URL((await resumeAudio).url()).searchParams.get('track'), '2', '文件夹继续播放已知首曲应不等建会话当场出声');
+  holdSession = null;
+  releaseFolder();
+
+  // 歌单「从头播放」已知第一首：建会话挂起期间同样当场出声
+  await page.goto('http://localhost/#/library/playlist/local:p1');
+  await page.getByRole('button', { name: /从头播放/ }).waitFor();
+  let releasePlaylist;
+  holdSession = new Promise((r) => { releasePlaylist = r; });
+  const playlistAudio = page.waitForRequest(isPlayAudio, { timeout: 3000 });
+  await page.getByRole('button', { name: /从头播放/ }).click();
+  assert.equal(new URL((await playlistAudio).url()).searchParams.get('track'), '1', '歌单从头播放已知第一首应不等建会话当场出声');
+  holdSession = null;
+  releasePlaylist();
+
   assert.deepEqual(errors, []);
-  console.log('目录浏览、虚拟滚动、故障重试与移动布局通过', counts);
+  console.log('目录浏览、虚拟滚动、故障重试、移动布局与当场出声通过', counts);
 } finally {
   await browser.close();
 }

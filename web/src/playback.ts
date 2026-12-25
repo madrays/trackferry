@@ -50,8 +50,8 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
     if ('rows' in what) { playSongsHere(what.rows.list, what.rows.songs.map(listedHere), what.start); return 'started'; }
     if ('single' in what) return playHere(what.song, how) ? 'queued' : 'started';
     if (!await ('picks' in what
-      ? listHere(what.picks.all ? { source: 'library', order: what.picks.all } : { source: 'shelf', seed: what.picks.seed! }, { start: what.start, songs: what.picks.tracks, part: true })
-      : listHere(what.collection, { start: what.start, ref: what.ref, at: what.at, song: what.song, songs: what.snapshot?.tracks, ordered: what.snapshot?.ordered, remember: !!what.snapshot?.playlistID }))) return;
+      ? listHere(what.picks.all ? { source: 'library', order: what.picks.all } : { source: 'shelf', seed: what.picks.seed! }, { start: what.start, songs: what.picks.tracks, part: true, list: what.picks.list })
+      : listHere(what.collection, { start: what.start, ref: what.ref, at: what.at, song: what.song, songs: what.snapshot?.tracks, list: what.snapshot?.list, ordered: what.snapshot?.ordered, remember: !!what.snapshot?.playlistID }))) return;
     if (localPlayer()) {
       const origin = readPlace();
       let place: Place | undefined = origin ?? undefined;
@@ -62,7 +62,8 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
         if (selection?.source === 'favorites') place = { page: 'library', kind: 'favorites' };
       }
       if (selection?.source !== 'library_random' && place && (place.page === 'library' || place.page === 'charts')) {
-        playbackSource({ place, name: hereNow().list || (place.page === 'charts' ? '榜单' : '曲库'), scroll: scrollY });
+        const name = hereNow().list;
+        playbackSource({ place, name: name || (place.page === 'charts' ? '榜单' : '曲库'), scroll: scrollY }, !name);
       }
     }
     return 'started';

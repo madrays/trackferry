@@ -128,6 +128,8 @@ export class PlaySession implements Hand<HereSong> {
   get on(): HereSong | undefined { return this.songs[this.i]; }
   /** 单独点的一首，后面的随机歌还没接上 */
   get alone() { return !this.id && !!this.make?.follow; }
+  /** 建好会话前手里还不是整份列表 */
+  get partial() { return !this.id && !this.off && this.part; }
   get source() { return this.make && !this.edited ? JSON.stringify(this.make.source) : ''; }
   get migrating() { return this.key.startsWith('migrate:'); }
   /** 这页正独占着指定会话（非借用、未离开）。 */
@@ -373,12 +375,13 @@ export class PlaySession implements Hand<HereSong> {
             const id = this.id;
             const keep = (await this.host.claimSession?.(id)) === true;
             if (this.left || this.id !== id) continue;
-            this.shared = false;
             if (!keep) {
+              this.shared = false;
               this.remake();
               this.emit();
             } else {
-              await this.readAround(); // 接管原会话前先同步最新的 seq 和窗口
+              await this.readAround(); // 接管原会话前先同步最新的 seq 和窗口；断网重试时也先同步
+              this.shared = false;
               this.emit();
             }
             continue;

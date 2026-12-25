@@ -322,6 +322,211 @@ await check('双标签页独立会话：空闲页不建会话、操作才分叉�
   assert.equal(w.nas.all.has(keptID), true, '同页刷新不能挤掉原来的列表');
 });
 
+await check('接力：小列表略过已删/放不了的歌且保持当前歌与顺序，未建好长列表走 relay', async (w) => {
+  // 7a: 第 2 首已从曲库删除（id=0, playable=false），当前放第 3 首，接力应略过第 2 首且保持 [1, 3, 4] 与 index=1
+  w.setSessionHook(async (route, q, p) => {
+    const r = w.nas.http(q.method(), p, q.postDataJSON());
+    if (r.json?.window) {
+      r.json.window = r.json.window.map((e) => (e.id === 2 ? { slot: e.slot, index: e.index, round: e.round, kind: e.kind, playable: false, why: '曲库里没有这首歌了' } : e));
+    }
+    await route.fulfill({ status: r.status, json: r.json });
+    return true;
+  });
+  const t = await w.openTab({ listen: false });
+  const r7a = await t.evaluate(async () => {
+    playSongsHere('小单', [1, 2, 3, 4].map((id) => ({ key: `t${id}`, track_id: id, title: `歌${id}`, artist: '甲', duration_ms: 90000 })), 2);
+    ready();
+    await new Promise((r) => setTimeout(r, 150));
+    const tr = hereTransfer();
+    const taken = await window.take('here');
+    await window.give(taken, 'spk1', new AbortController().signal);
+    return { ids: tr?.items?.map((x) => x.id), index: tr?.index, relay: !!tr?.relay };
+  });
+  assert.deepEqual(r7a, { ids: [1, 3, 4], index: 1, relay: false });
+
+  // 7b: 1000 首长列表建会话未返回前接力，应走 relay 等建好并带走完整会话
+  const w2 = await world({ library: 1000 });
+  try {
+    let release;
+    w2.nas.hold = new Promise((r) => { release = r; });
+    const t2 = await w2.openTab({ listen: false });
+    const pending = t2.evaluate(async () => {
+      const page50 = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: `歌${i + 1}`, artist: '甲', duration_ms: 90000 }));
+      await listHere({ source: 'library', order: 'added' }, { start: 1, songs: page50, part: true });
+      ready();
+      const tr = hereTransfer();
+      if (!tr?.relay) return { hasRelay: false, itemsLen: tr?.items?.length };
+      const from = await tr.relay();
+      return { hasRelay: true, from };
+    });
+    await wait(120);
+    w2.nas.hold = undefined;
+    release();
+    const r7b = await pending;
+    assert.equal(r7b.hasRelay, true, '长列表未建好会话时接力必须走 relay');
+    assert.deepEqual(r7b.from, { session: w2.nas.now.id });
+  } finally {
+    await w2.close();
+  }
+});
+
+await check('接回本机：中途拖动停播并还原原列表不双播，relay 确认失败清理幽灵会话', async (w) => {
+  const t = await w.openTab({ listen: false });
+  const res8a = await t.evaluate(async () => {
+    playSongsHere('原列表', [1, 2].map((id) => ({ key: `t${id}`, track_id: id, title: `原歌${id}`, artist: '甲', duration_ms: 90000 })), 0);
+    ready();
+    await new Promise((r) => setTimeout(r, 120));
+    const tvSongs = [8, 9].map((id) => ({ id, title: `电视歌${id}`, artist: '乙', duration_ms: 90000 }));
+    let released = false;
+    const p = receiveHere(tvSongs, 0, 7000, { mode: 'loop', list: '电视列表' }, new AbortController().signal, async () => { released = true; })
+      .then(() => 'ok', (e) => e.message);
+    here.seek(36000);
+    ready(); done(); tick(36); tick(36.2);
+    const msg = await p;
+    return { msg, released, localPlaying: hereNow().on, localList: hereNow().list, localSong: hereNow().songs[hereNow().i]?.track_id, seeking: hereNow().seeking };
+  });
+  assert.deepEqual(res8a, { msg: '本机播放已变化，电视继续播放', released: false, localPlaying: false, localList: '原列表', localSong: 1, seeking: null });
+
+  const w2 = await world({ library: 500 });
+  try {
+    const t2 = await w2.openTab({ listen: false });
+    const res8b = await t2.evaluate(async () => {
+      playSongsHere('原列表', [{ key: 't1', track_id: 1, title: '原歌1', artist: '甲', duration_ms: 90000 }], 0);
+      ready();
+      await new Promise((r) => setTimeout(r, 120));
+      const tvOne = [{ id: 8, title: '长列表歌8', artist: '乙', duration_ms: 90000 }];
+      const p = receiveHere(tvOne, 0, 7000, { mode: 'loop', list: '超长电视' }, new AbortController().signal,
+        async () => { throw new Error('音箱没确认暂停'); },
+        { output: 'd1', run_id: 42 }).then(() => 'ok', (e) => e.message);
+      ready(); done(); tick(7); tick(7.2);
+      const err = await p;
+      await new Promise((r) => setTimeout(r, 150));
+      return { err, restoredList: hereNow().list, restoredSong: hereNow().songs[hereNow().i]?.track_id };
+    });
+    assert.deepEqual(res8b, { err: '音箱没确认暂停', restoredList: '原列表', restoredSong: 1 });
+    assert.equal(w2.nas.all.size, 1, '失败的 relay 接力会话必须从服务端删掉，不能留幽灵会话');
+  } finally {
+    await w2.close();
+  }
+});
+
+await check('纯听模式来源胶囊：专辑立即显示名字，歌单无 snapshot 回包后补齐真名', async (w) => {
+  w.setSessionHook(async (route, q, p) => {
+    const body = q.postDataJSON();
+    const r = w.nas.http(q.method(), p, body);
+    if (body?.source?.type === 'playlist' && r.json) r.json.list = '深夜歌单';
+    await route.fulfill({ status: r.status, json: r.json });
+    return true;
+  });
+  const t = await w.openTab({ listen: true, hash: '#/library/album/a1' });
+  const r9a = await t.evaluate(async () => {
+    const tracks = [1, 2, 3].map((id) => ({ id, title: `歌${id}`, artist: '甲', duration_ms: 90000 }));
+    await window.playOn('here', {
+      collection: { source: 'album', id: 'a1' },
+      start: 1,
+      song: { key: 't1', track_id: 1, title: '歌1', artist: '甲', duration_ms: 90000 },
+      snapshot: { list: '专辑“夜航船”', tracks },
+    });
+    const immediate = JSON.parse(sessionStorage.getItem('trackferry.play') ?? 'null')?.source?.name;
+    await new Promise((r) => setTimeout(r, 150));
+    const after = JSON.parse(sessionStorage.getItem('trackferry.play') ?? 'null')?.source?.name;
+    return { immediate, after };
+  });
+  assert.deepEqual(r9a, { immediate: '专辑“夜航船”', after: '专辑“夜航船”' });
+
+  const r9b = await t.evaluate(async () => {
+    await window.playOn('here', {
+      collection: { source: 'playlist', id: 'p1' },
+      ref: 'r1',
+      song: { key: 't1', track_id: 1, title: '歌1', artist: '甲', duration_ms: 90000 },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    return JSON.parse(sessionStorage.getItem('trackferry.play') ?? 'null')?.source?.name;
+  });
+  assert.equal(r9b, '深夜歌单', '服务端回包后纯听来源名应补齐歌单真名');
+});
+
+await check('播放错误区分：网络抖动和登录过期停下说明，解不开的坏文件仍跳过且连坏 5 首停', async (w) => {
+  // 10a: 网络错误（MEDIA_ERR_NETWORK=2）且诊断恢复 206 OK -> 停下说明，不跳过
+  w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/mpeg', body: Buffer.alloc(16) }));
+  const t10a = await w.openTab({ listen: false });
+  const r10a = await t10a.evaluate(async () => {
+    playSongsHere('五首', [1, 2, 3, 4, 5].map((id) => ({ key: `t${id}`, track_id: id, title: `歌${id}`, artist: '甲', duration_ms: 90000 })), 0);
+    a.error = { code: 2 };
+    emit('error');
+    await new Promise((r) => setTimeout(r, 120));
+    return { on: hereNow().songs[hereNow().i]?.track_id, playing: hereNow().on, said: hereNow().said?.text };
+  });
+  assert.equal(r10a.on, 1, '网络抖动不应跳过当前歌');
+  assert.equal(r10a.playing, false);
+  assert.match(r10a.said, /网络/);
+
+  // 10b: 诊断返回 JSON 401 -> 停在第 1 首并说明，不再连跳
+  w.setAudioHandler((route) => route.fulfill({ status: 401, json: { error: 'unauthorized', message: '请先登录' } }));
+  const t10b = await w.openTab({ listen: false });
+  const r10b = await t10b.evaluate(async () => {
+    playSongsHere('五首', [1, 2, 3, 4, 5].map((id) => ({ key: `t${id}`, track_id: id, title: `歌${id}`, artist: '甲', duration_ms: 90000 })), 0);
+    a.error = { code: 4 };
+    emit('error');
+    await new Promise((r) => setTimeout(r, 120));
+    return { on: hereNow().songs[hereNow().i]?.track_id, playing: hereNow().on, said: hereNow().said?.text };
+  });
+  assert.deepEqual(r10b, { on: 1, playing: false, said: '《歌1》请先登录' });
+
+  // 10c: 确实解不开的文件（MEDIA_ERR_DECODE=3），即使诊断 206 OK 也要跳过，连着 5 首解不开就停
+  w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/mpeg', body: Buffer.alloc(16) }));
+  const t10c = await w.openTab({ listen: false });
+  const r10c = await t10c.evaluate(async () => {
+    playSongsHere('六首', [1, 2, 3, 4, 5, 6].map((id) => ({ key: `t${id}`, track_id: id, title: `歌${id}`, artist: '甲', duration_ms: 90000 })), 0);
+    const seen = [];
+    for (let k = 0; k < 6; k++) {
+      seen.push(hereNow().songs[hereNow().i]?.track_id);
+      if (!hereNow().on) break;
+      a.error = { code: k === 0 ? 3 : 4 };
+      emit('error');
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return { seen, finalOn: hereNow().songs[hereNow().i]?.track_id, playing: hereNow().on };
+  });
+  assert.deepEqual(r10c, { seen: [1, 2, 3, 4, 5, 5], finalOn: 5, playing: false });
+});
+
+await check('未播放直接切模式：写入 localStorage，新开页保留新模式', async (w) => {
+  const t1 = await w.openTab({ listen: false });
+  await t1.evaluate(async () => {
+    playSongsHere('三首', [1, 2, 3].map((id) => ({ key: `t${id}`, track_id: id, title: `歌${id}`, artist: '甲', duration_ms: 90000 })), 0);
+    ready();
+    here.toggle();
+    await new Promise((r) => setTimeout(r, 150));
+  });
+  const t2 = await w.openTab({ listen: false });
+  await t2.evaluate(async () => {
+    here.mode('shuffle');
+    await new Promise((r) => setTimeout(r, 180));
+  });
+  const t3 = await w.openTab({ listen: false });
+  assert.equal(await t3.evaluate(() => hereNow().mode), 'shuffle', '新开页应保持切后的模式');
+});
+
+await check('已知首曲当场出声：传 song 时不等待建会话即调用 audio.play()，无 song 时保持原样', async (w) => {
+  let release;
+  w.nas.hold = new Promise((r) => { release = r; });
+  const t = await w.openTab({ listen: false });
+  const res = await t.evaluate(async () => {
+    const p1 = listHere({ source: 'folder', id: 'f1', only: 'direct', order: 'source' }, { start: 2, ref: 'lib:c2', at: 49000 });
+    p1.catch(() => {});
+    const noSong = { playCalls: window.__audio.playCalls, loadCalls: window.__audio.loadCalls };
+    const p2 = listHere({ source: 'folder', id: 'f1', only: 'direct', order: 'source' }, { start: 2, ref: 'lib:c2', at: 49000, song: { key: 't2', track_id: 2, title: '歌2', artist: '甲', duration_ms: 90000 } });
+    const withSong = { playCalls: window.__audio.playCalls };
+    await p2;
+    return { noSong, withSong };
+  });
+  w.nas.hold = undefined;
+  release();
+  assert.equal(res.noSong.playCalls, 0);
+  assert.equal(res.withSong.playCalls, 1);
+});
+
 await browser.close();
 if (failed.length) { console.error(`${failed.length} 项没过`); process.exit(1); }
 console.log('本机播放会话、迁移、双标签页、接力与诊断测试通过');

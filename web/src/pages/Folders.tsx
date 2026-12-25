@@ -10,6 +10,7 @@ import { Sheet } from '../components/Sheet';
 import { SourceIcon } from '../components/SourceIcon';
 import { length } from '../copy';
 import { localPlayer } from '../experience';
+import { listedHere, trackHere } from '../here';
 import { QueueButton } from '../local-player/PlayerTools';
 import { href, type Place } from '../nav';
 import { coverURL } from '../stage/art';
@@ -1115,7 +1116,13 @@ export function FoldersPage({ folderId, devices, navigate }: { folderId?: string
                   </div>
                   <span className="folder-play-primary">
                     <Play
-                      what={{ ...resumePlay, start: detail.resume.track_id, ref: detail.resume.ref, at: detail.resume.position_ms }}
+                      what={{
+                        ...resumePlay,
+                        start: detail.resume.track_id,
+                        ref: detail.resume.ref,
+                        at: detail.resume.position_ms,
+                        song: resumeTrack ? trackHere(resumeTrack) : detail.resume.track_id ? listedHere({ id: detail.resume.track_id, title: detail.resume.title, artist: '', duration_ms: 0 }) : undefined,
+                      }}
                       title={`继续播放 ${detail.resume.title}`}
                       devices={devices}
                       label="继续播放"

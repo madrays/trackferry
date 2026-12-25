@@ -175,9 +175,42 @@ await check('开播了仍到不了：说一声，从头放，不停在半路；�
   assert.deepEqual(await p.evaluate(() => { begin(24000); ready([[0, 8]]); return [writes, view().at, hereNow().said.text]; }), [[], 0, '这首歌不能从上次的位置接着放，已从头播放']);
 });
 
-await check('标的比实际长：拖到底停在实际的结尾', async ({ tab }) => {
+await check('标的比实际长：拖到底停在实际的结尾且预按与就绪后上限一致', async ({ tab }) => {
   const p = await tab();
-  assert.deepEqual(await p.evaluate(() => { begin(); here.seek(90000); ready([[0, 84]], 84); done(); return [writes, hereNow().said]; }), [[84], null]);
+  assert.deepEqual(await p.evaluate(() => {
+    begin(); here.seek(90000); ready([[0, 84]], 84); done();
+    const early = writes[0];
+    here.seek(10000); done();
+    writes.length = 0;
+    here.seek(90000); done();
+    return [early, writes[0], hereNow().said];
+  }), [83.95, 83.95, null]);
+});
+
+await check('已就绪但可定位区间局部：拖到区间外不静默跳回，范围够了再跳', async ({ tab }) => {
+  const p = await tab();
+  assert.deepEqual(await p.evaluate(() => {
+    begin(); ready([[0, 8]], 90); writes.length = 0;
+    here.seek(60000);
+    const during = { writes: [...writes], seeking: view().seeking };
+    range([[0, 90]]); done();
+    return [during, writes, view().at];
+  }), [{ writes: [], seeking: 60000 }, [60], 60000]);
+});
+
+await check('加载中拖动后暂停，再在无区间暂停态拖动离页：存新位置不存旧位置', async ({ tab, puts }) => {
+  const p = await tab();
+  assert.deepEqual(await p.evaluate(async () => {
+    begin(24000); await built();
+    here.seek(58000);
+    await pause();
+    here.seek(20000);
+    flush();
+    return [view(), disk().at];
+  }), [{ on: 1, at: 20000, seeking: null, can: true }, 20000]);
+  await beat();
+  assert.deepEqual(puts, [], '未真正定位前不上报歌单进度');
+  assert.deepEqual(await p.evaluate(() => { ready(); done(); return [writes, view().at]; }), [[20], 20000]);
 });
 
 await check('连拖只跳最后一次；切歌从头；停止清空', async ({ tab }) => {
@@ -228,18 +261,18 @@ await check('纯听：旧页离开不盖掉新页的位置；没确认的不报�
   assert.deepEqual(puts, []);
 });
 
-await check('接力到本机时拖动：不算接上，来源不停；没拖的确认出声后才停', async ({ tab }) => {
+await check('接力到本机时拖动：不算接上，来源不停且本机不双播；没拖的确认出声后才停', async ({ tab }) => {
   const p = await tab();
   assert.deepEqual(await p.evaluate(async () => {
     let released = false;
     const get = () => receiveHere(songs, 0, 7000, { mode: 'loop' }, new AbortController().signal, async () => { released = true; }).then(() => '接上了', (e) => e.message);
     const first = get();
     here.seek(36000); ready(); done(); tick(36); tick(36.2);
-    const one = [await first, released];
+    const one = [await first, released, hereNow().on];
     const second = get();
     ready(); done(); tick(7); const before = released; tick(7.2);
     return [...one, before, await second, released];
-  }), ['本机播放已变化，电视继续播放', false, false, '接上了', true]);
+  }), ['本机播放已变化，电视继续播放', false, false, false, '接上了', true]);
 });
 
 await check('零宽只读，范围恢复后能拖；远端照给的条件', async ({ tab }) => {
