@@ -31,7 +31,7 @@ interface View {
 export interface Kept { id: string; list: string; title: string; artist: string; cover?: string; index: number; total: number }
 
 /** 一个还没做完的操作。条目号在发的时候才换：点下去时服务端可能还没答复过。on 是当时正在放的，插播、重排都以它为准。 */
-interface Op { on?: Ref & { round?: number }; op: 'insert' | 'remove' | 'move' | 'swap' | 'mode' | 'clear_upcoming'; key: string; entry?: Ref; after?: Ref; song?: unknown; source?: unknown; where?: 'next' | 'end'; mode?: PlayMode }
+interface Op { on?: Ref & { round?: number }; op: 'insert' | 'remove' | 'move' | 'swap' | 'mode' | 'clear_upcoming'; key: string; entry?: Ref; after?: Ref; song?: Wire; source?: { type: 'songs'; songs: Wire[] }; where?: 'next' | 'end'; mode?: PlayMode }
 interface Ref { slot?: number; id: string }
 
 export interface Host {
@@ -77,6 +77,9 @@ function songOf(x: Seen): HereSong {
   };
 }
 
+type Wire = ReturnType<typeof wire>;
+const wireID = (x: Wire) => songID({ track_id: x.id, online: x.online });
+
 export class PlaySession implements Hand<HereSong> {
   id = '';
   songs: HereSong[] = [];
@@ -121,6 +124,7 @@ export class PlaySession implements Hand<HereSong> {
   private part = false; // 建好之前：手里的不是全部
   private parting?: { ms: number; paused: boolean }; // 离开时放到哪
   private shared = false; // 从别的标签页记录恢复：未播放或改列表前不写也不新建
+  private borrowed = new Set<Op>(); // 原页没收到答复的操作，只有接管同一份时才补发
   private syncedMode?: PlayMode; // 上次从服务端同步下来的模式
 
   constructor(host: Host) { this.host = host; }
@@ -165,8 +169,7 @@ export class PlaySession implements Hand<HereSong> {
 
   save(): Saved {
     const from = this.songs.length > 1000 ? Math.max(0, this.i - BEFORE) : 0;
-    const make = this.make && this.id && (this.make.source.songs as unknown[] | undefined)?.length! > 200 ? undefined : this.make;
-    return { id: this.id, key: this.key, make, edited: this.edited, rev: this.rev, check: this.check, seq: this.seq, round: this.round, ops: this.ops,
+    return { id: this.id, key: this.key, make: this.make, edited: this.edited, rev: this.rev, check: this.check, seq: this.seq, round: this.round, ops: this.ops,
       songs: from || this.songs.length > 1000 ? this.songs.slice(from, this.i + AFTER) : this.songs, i: this.i - from, count: this.count, mode: this.mode, list: this.list, playlist_id: this.playlist_id,
       ...(this.shared ? { shared: true } : {}) };
   }
@@ -176,7 +179,7 @@ export class PlaySession implements Hand<HereSong> {
     this.syncedMode = mode;
     this.shared = !!id && (shared || !!wasShared);
     if (this.shared) {
-      this.ops = []; // 借用时不替原标签页发它没发完的操作
+      this.borrowed = new Set(ops);
       this.around = false;
     } else {
       if (shared && !id && !this.key.startsWith('migrate:')) this.key = newKey();
@@ -191,6 +194,7 @@ export class PlaySession implements Hand<HereSong> {
   async restore(id: string): Promise<number> {
     const v = await this.host.ask<View>('POST', `${BASE}/${id}/restore`);
     this.id = v.id;
+    this.shared = true;
     this.adopt(v);
     return v.position_ms;
   }
@@ -249,7 +253,7 @@ export class PlaySession implements Hand<HereSong> {
   private spot() { const x = this.songs[this.songs.length - 1]; return `${this.rev}/${x?.round}/${x?.index}`; }
   /** 面板翻到底了，多取一段。 */
   more = () => this.ask('more').catch(() => {});
-  get hasMore() { return !!this.id && this.dry !== this.spot() && list.hasMore(this); }
+  get hasMore() { return !!this.id && !this.borrowed.size && this.dry !== this.spot() && list.hasMore(this); }
   get coming() { return list.coming(this); }
 
   /** 换到手里的第几首。 */
@@ -366,30 +370,34 @@ export class PlaySession implements Hand<HereSong> {
   private pump() { if (!this.busy && this.timer === undefined) void this.run(); }
   private async run() {
     this.busy = true;
+    let refreshed = false;
     try {
       for (;;) {
         if (this.off || this.gone) { this.settleAll(new Error(this.off ? '服务端还没有这个功能' : '列表已经不在了')); break; }
         if (this.shared) {
           if (this.left) break;
-          if (this.ops.length || this.told !== this.moved) {
+          if (this.told !== this.moved || this.ops.some((op) => !this.borrowed.has(op))) {
             const id = this.id;
             const keep = (await this.host.claimSession?.(id)) === true;
             if (this.left || this.id !== id) continue;
             if (!keep) {
-              this.shared = false;
+              this.ops = this.ops.filter((op) => !this.borrowed.has(op));
               this.remake();
-              this.emit();
             } else {
               await this.readAround(); // 接管原会话前先同步最新的 seq 和窗口；断网重试时也先同步
-              this.shared = false;
-              this.emit();
             }
+            this.borrowed.clear();
+            this.shared = false;
+            this.emit();
             continue;
           }
           this.settle('sent', 'made');
-          if (this.waiting.some((x) => x.want === 'last')) await this.readLast();
-          else if (this.waiting.length) await this.readMore();
-          else break;
+          if (!this.waiting.length) break;
+          // 未补发的编辑不能拼旧窗口。翻页对不上时只重新对齐一次，原页一直改也能结束。
+          if (this.ops.length || this.around && refreshed) { this.lastPage = undefined; this.settle('more', 'last'); break; }
+          if (this.around) { refreshed = true; await this.readAround(); }
+          else if (this.waiting.some((x) => x.want === 'last')) await this.readLast();
+          else await this.readMore();
           this.fails = 0;
           continue;
         }
@@ -466,7 +474,40 @@ export class PlaySession implements Hand<HereSong> {
     this.settle('made');
   }
 
-  /** 会话没了，用新的 key 重建：没动过的按原来的来源，动过的用手里的。 */
+  private get suppliedSongs() {
+    const songs = this.make?.source.type === 'songs' ? this.make.source.songs as Wire[] : undefined;
+    return this.make?.follow && songs?.length === 1 ? undefined : songs; // 单点一首后面接的是服务端的随机歌
+  }
+
+  /** 手选和旧版迁移的歌没有别的来源。把已确认的编辑记回整份，没发完的只在重建时算进去。 */
+  private rememberSongs(ops: Op[]) {
+    const make = this.make, original = this.suppliedSongs;
+    if (!make || !original || !ops.some((x) => x.op !== 'mode')) return;
+    const songs = original.slice();
+    const index = (id?: string) => songs.findIndex((x) => wireID(x) === id);
+    for (const x of ops) {
+      if (x.op === 'clear_upcoming') {
+        const on = songs[index(x.on?.id)];
+        if (on) songs.splice(0, songs.length, on);
+      } else if (x.op === 'insert') {
+        const song = x.source!.songs[0], old = index(wireID(song));
+        if (old >= 0) songs.splice(old, 1);
+        songs.splice(x.where === 'end' ? songs.length : index(x.on?.id) + 1, 0, song);
+      } else if (x.entry) {
+        const at = index(x.entry.id);
+        if (at < 0) continue;
+        if (x.op === 'remove') songs.splice(at, 1);
+        if (x.op === 'swap') songs[at] = x.song!;
+        if (x.op === 'move') {
+          const [song] = songs.splice(at, 1);
+          songs.splice(index(x.after?.id) + 1, 0, song);
+        }
+      }
+    }
+    this.make = { ...make, source: { ...make.source, songs } };
+  }
+
+  /** 会话没了，用新的 key 重建。 */
   private remake(hand = false) {
     this.id = '';
     this.key = newKey();
@@ -478,7 +519,13 @@ export class PlaySession implements Hand<HereSong> {
     const at = this.host.position(), mine = this.songs.filter((x) => x.round === on.round);
     const whole = mine.length >= this.count;
     const base = { mode: this.mode, position_ms: Math.max(0, Math.round(at.ms)), list: this.list };
-    if (!hand && this.make && this.make.source.type !== 'songs' && (!this.edited || !whole)) {
+    if (!whole) this.rememberSongs(this.ops);
+    const start = whole ? -1 : this.suppliedSongs?.findIndex((x) => wireID(x) === songID(on)) ?? -1;
+    if (start >= 0 && this.make) {
+      this.make = { ...base, source: this.make.source, start, follow: this.make.follow };
+      this.ops = [];
+      this.edited = false;
+    } else if (!hand && this.make && this.make.source.type !== 'songs' && (!this.edited || !whole)) {
       this.make = { ...base, source: this.make.source, follow: this.make.follow, ...(on.track_id ? { track_id: on.track_id } : { online: on.online }) };
       const strip = (r?: Ref) => r && { id: r.id };
       // 按原来源重建：保留待发编辑操作（清掉旧会话的条目号与轮次，模式已写入 base）
@@ -541,6 +588,7 @@ export class PlaySession implements Hand<HereSong> {
       if (sending.length) this.host.said(p.message || '列表没能改好');
       return;
     } finally { this.flying = ''; }
+    this.rememberSongs(sending);
     done();
     if (!this.ops.length) this.one = false;
     this.told = told;
@@ -579,6 +627,7 @@ export class PlaySession implements Hand<HereSong> {
     try { return await this.host.ask<View>('GET', `${BASE}/${this.id}/window?${query}`); } catch (e) {
       if ((e as Problem).code !== 'no_session') throw e;
       this.around = false;
+      if (this.shared && this.told === this.moved) { this.settleAll(e); return null; }
       this.lost();
       return null;
     }
@@ -592,7 +641,10 @@ export class PlaySession implements Hand<HereSong> {
     if (this.ops.length) { this.around = true; return; }
     if (this.on && slot !== undefined && v.round !== (this.on.round ?? v.round)) this.songs = this.songs.map((x, k) => (k === this.i ? { ...x, round: v.round } : x));
     this.adopt(v, v.gone?.[0]);
-    this.settle('more');
+    if (!this.shared) this.settle('more');
+  }
+  private matches(v: View) {
+    return v.rev === this.rev && v.check === this.check && (!this.shared || v.round === this.round);
   }
   private async readMore() {
     const tail = this.songs.filter((x) => x.slot !== undefined).pop(), spot = this.spot();
@@ -601,7 +653,7 @@ export class PlaySession implements Hand<HereSong> {
     const v = await this.read(`from=${(tail.round! - this.round) * this.count + tail.index + 1}&limit=${AFTER}`);
     if (!v) return;
     if (this.ops.length || this.spot() !== spot) return;
-    if (v.rev !== this.rev || v.check !== this.check) { this.around = true; return; }
+    if (!this.matches(v)) { this.around = true; return; }
     const seen = new Set(this.songs.map((x) => x.key));
     const add = (v.window ?? []).map((x) => this.keyed(songOf(x), seen));
     if (!add.length) this.dry = this.spot();
@@ -614,6 +666,7 @@ export class PlaySession implements Hand<HereSong> {
   private async readLast() {
     const from = Math.max(0, this.count - BEFORE), v = await this.read(`from=${from}&limit=${this.count - from}`);
     if (!v) return;
+    if (this.shared && !this.matches(v)) { this.around = true; return; }
     const seen = new Set<string>();
     this.lastPage = { ...this, songs: (v.window ?? []).map((x) => this.keyed(songOf(x), seen)), i: 0 };
     this.settle('last');
@@ -630,7 +683,7 @@ export class PlaySession implements Hand<HereSong> {
   /** 换成服务端给的一段，正在放的不变。gone 是已经不在列表里的条目。 */
   private adopt(v: View, gone?: number) {
     if (!v.window) return;
-    const was = this.songs, on = this.on, same = v.check === this.check;
+    const was = this.songs, on = this.on, same = this.shared ? this.matches(v) : v.check === this.check;
     const round = on?.round ?? v.round;
     const slot = !on || on.stray ? undefined : this.slotOf(this.refOf(on)) ?? v.window.find((x) => x.round === round && songID({ track_id: x.id, online: x.online }) === songID(on))?.slot;
     let i = on ? v.window.findIndex((x) => x.slot === slot && x.round === round) : v.window.findIndex((x) => x.slot === v.at && x.round === v.round);

@@ -440,6 +440,144 @@ test('双标签页借用恢复：未操作不写不建，操作时按原页是�
   assert.equal(nas.all.size, beforeCount, '复用原会话不应多建副本');
 });
 
+test('借用翻页：窗口变过先对齐再接着取，持续变化也不会反复请求或接管', async () => {
+  for (const change of ['rev', 'check', 'round', '已翻过的顺序', '不停变']) {
+    const nas = new NAS(), a = page(nas), b = page(nas);
+    nas.library = 700;
+    await a.start({ track_id: 1 });
+    if (change === '已翻过的顺序') {
+      a.line.remove(a.line.songs[1]);
+      await a.line.sent();
+      await a.line.more();
+    }
+    b.line.load(structuredClone(a.line.save()), true);
+    if (change === 'rev') { a.line.remove(a.line.songs[1]); await a.line.sent(); }
+    if (change === '已翻过的顺序') { a.line.move(a.line.songs[300], 1); await a.line.sent(); }
+    if (change === 'check') nas.dead.add(3);
+    if (change === 'round') nas.now.round++;
+    let requests = 0, claims = 0;
+    b.host.claimSession = async () => { claims++; return false; };
+    b.host.ask = async (method, path) => {
+      // 旧代码会无限重取，截住它让测试能报错退出。
+      if (++requests > 4) throw new DOMException('重复翻页', 'AbortError');
+      if (change === '不停变') nas.boot++;
+      return nas.ask(method, path);
+    };
+    await b.line.more();
+    assert.ok(requests <= 4, change + ' 请求没有收敛');
+    assert.deepEqual([claims, b.line.owns(a.line.id), nas.all.size], [0, false, 1]);
+    if (change === '不停变') continue;
+    assert.ok(b.next.includes(350), change + ' 没接上下一页');
+    assert.deepEqual(b.next, nas.ids().slice(1, b.next.length + 1));
+    assert.equal(b.line.on?.round, nas.now.round);
+    assert.equal(!!b.line.songs.find((x) => x.track_id === 3)?.why, change === 'check');
+  }
+});
+
+test('借用时从第一首找上一首，按变更后的总数取末页', async () => {
+  const nas = new NAS(), a = page(nas), b = page(nas);
+  nas.library = 600;
+  await a.start({ track_id: 1 });
+  b.line.load(structuredClone(a.line.save()), true);
+  a.line.insert(song(701), true);
+  await a.line.sent();
+  const t = await b.line.seek(-1, true);
+  assert.equal(typeof t === 'object' && b.line.songs[t.to].track_id, 701);
+  assert.equal(b.line.owns(a.line.id), false);
+});
+
+test('放回原列表先借用，单页首次编辑才接管，保留歌和进度且不出声', async () => {
+  const nas = new NAS(), a = page(nas), b = page(nas);
+  await a.start({ source: songs(1, 2, 3), start: 1, position_ms: 700 });
+  let claims = 0;
+  b.host.claimSession = async () => { claims++; return true; };
+  b.at = { ms: await b.line.restore(a.line.id), paused: true };
+  assert.deepEqual([claims, b.line.owns(a.line.id), b.on, b.at.ms], [0, false, 2, 700]);
+  b.line.remove(b.line.songs[2]);
+  await b.line.sent();
+  assert.deepEqual([claims, b.line.id, nas.ids(), nas.now.position, b.played], [1, a.line.id, [1, 2], 700, []]);
+});
+
+test('借用离线编辑：接管前保留显示且不补发，接管后用原键补发，丢过回包也只做一次', async () => {
+  for (const lost of [false, true]) {
+    const nas = new NAS(), a = page(nas), b = page(nas);
+    await a.start({ source: songs(1, 2, 3), mode: 'order' });
+    nas.offline = !lost;
+    nas.loseReply = lost;
+    a.line.insert(song(9), false);
+    await settle();
+    const key = nas.sent.at(-1).body.ops.find((x) => x.op === 'insert').key;
+    const saved = JSON.parse(JSON.stringify(a.line.save()));
+    a.line.close();
+    nas.offline = false;
+    const before = nas.sent.length;
+    let claims = 0;
+    b.host.claimSession = async () => { claims++; return true; };
+    b.line.load(saved, true);
+    b.line.resume(); b.line.wake(); b.line.flush();
+    await settle();
+    assert.deepEqual([claims, nas.sent.length, b.next], [0, before, [9, 2, 3]]);
+    const shown: number[] = [];
+    b.host.changed = () => shown.push(b.next[0]);
+    b.line.tell();
+    await b.line.sent();
+    assert.deepEqual([claims, b.line.id, nas.ids(), nas.now.rev], [1, a.line.id, [1, 9, 2, 3], 2]);
+    assert.ok(shown.length && shown.every((id) => id === 9), '不能先换回旧窗口');
+    const sent = nas.sent.slice(before).flatMap((x) => x.body?.ops ?? []);
+    assert.deepEqual(sent.filter((x) => x.op === 'insert').map((x) => x.key), [key]);
+  }
+});
+
+test('借用离线编辑：原页仍在，另建长列表只发新页自己的操作', async () => {
+  const nas = new NAS(), a = page(nas), b = page(nas);
+  nas.library = 600;
+  await a.start({ track_id: 1 });
+  nas.offline = true;
+  a.line.insert(song(710), false);
+  await settle();
+  b.line.load(JSON.parse(JSON.stringify(a.line.save())), true);
+  b.host.claimSession = async () => false;
+  nas.offline = false;
+  const before = nas.sent.length;
+  b.line.insert(song(711), false);
+  await b.line.sent();
+  a.line.close();
+  assert.notEqual(b.line.id, a.line.id);
+  assert.deepEqual(nas.ids(nas.all.get(a.line.id)).slice(0, 3), [1, 2, 3]);
+  assert.deepEqual(nas.ids().slice(0, 3), [1, 711, 2]);
+  assert.ok(!nas.sent.slice(before).some((x) => x.path.endsWith('/' + a.line.id + '/ops')));
+});
+
+test('整份交来的长列表：改过、滚出窗口、离线再改，重登按现有顺序整份重建', async () => {
+  const nas = new NAS(), a = page(nas), b = page(nas);
+  const ids = Array.from({ length: 1200 }, (_, i) => i + 1);
+  await a.start({ source: songs(...ids), mode: 'order', start: 0 }, ids);
+  a.line.remove(a.line.songs[1]);
+  a.line.move(a.line.songs[2], -1);
+  a.line.insert(song(1500), true);
+  await a.line.sent();
+  await a.line.more();
+  a.line.to(350);
+  await a.line.sent();
+  await a.line.more();
+  assert.ok(!a.line.songs.some((x) => x.track_id === 1));
+  const expected = nas.ids(), on = a.on;
+  nas.offline = true;
+  a.line.insert(song(1600), false);
+  expected.splice(expected.indexOf(on!) + 1, 0, 1600);
+  await settle();
+  const saved = JSON.parse(JSON.stringify(a.line.save()));
+  a.line.close();
+  nas.all.clear();
+  nas.offline = false;
+  b.host.claimSession = async () => true;
+  b.line.load(saved, true);
+  b.line.tell();
+  await b.line.sent();
+  assert.deepEqual([nas.playing(), nas.ids().length, nas.ids().includes(2)], [on, expected.length, false]);
+  assert.deepEqual(nas.ids(), expected);
+});
+
 test('长列表会话被删后编辑触发 remake：保留待发插播与移出，不丢失编辑', async () => {
   const nas = new NAS(), p = page(nas);
   nas.library = 500;

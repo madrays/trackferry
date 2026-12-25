@@ -38,7 +38,7 @@ function readKeptFrom(box: Storage): (Omit<Kept, 'line'> & { line: Saved }) | nu
   try {
     const k = JSON.parse(box.getItem(KEY) ?? 'null') as Kept | null;
     const list = k?.owner === owner && JSON.parse(box.getItem(LIST_KEY) ?? 'null');
-    if (k && list?.revision === k.revision && list.songs?.[k.line.i]) return { ...k, line: { ...k.line, songs: list.songs } };
+    if (k && list?.revision === k.revision && list.songs?.[k.line.i]) return { ...k, line: { ...k.line, make: list.make ?? k.line.make, songs: list.songs } };
   } catch { /* 读不了就当没有 */ }
   return null;
 }
@@ -201,7 +201,8 @@ function newLine(): PlaySession {
       // 旧列表只有在新会话确实建好、且新页能从 localStorage 读到它之后才删
       claim();
       keep();
-      if (readKeptFrom(localStorage)?.line.id !== id) return;
+      const stored = readKeptFrom(localStorage)?.line;
+      if (stored?.id !== id || !stored.make) return;
       if (!listen) {
         try { localStorage.removeItem(OLD_KEY); localStorage.removeItem(`${OLD_KEY}.queue`); } catch { /* 下次再删 */ }
       } else {
@@ -309,7 +310,7 @@ function bringOver(old: OldList & { session_ms?: number }, scope: 'h' | 'l') {
 }
 /** 停在一张列表的某处，不出声。 */
 function rest(x: PlaySession, at: number, more: Partial<Here> = {}) {
-  set({ songs: x.songs, i: x.i, count: x.count, list: x.list, mode: x.mode, playlist_id: x.playlist_id, at: Math.max(0, at), total: x.on?.duration_ms ?? 0,
+  set({ songs: x.songs, i: x.i, count: x.count, more: x.hasMore, list: x.list, mode: x.mode, playlist_id: x.playlist_id, at: Math.max(0, at), total: x.on?.duration_ms ?? 0,
     on: false, waiting: false, seeking: null, seekable: [], buffered: [], unseekable: false, ...more });
   tell(hereSong(s));
 }
@@ -336,9 +337,10 @@ function savePlaylistPosition(finished = false, force = false) {
 }
 
 let mine = false; // 最近放歌的是不是这个标签页
-let written: HereSong[] | undefined;
+let written: { songs: HereSong[]; make?: Make; from: number } | undefined;
+const storedIn = new Set<Storage>(); // 只往成功存下这一段的地方更新进度
 let revision = '';
-/** 存下这一段和放到哪，刷新后先照它显示。整份在服务端，不在这里。 */
+/** 窗口和重建来源放在一起，进度变化只写小记录。 */
 function keep() {
   if (!owner) return;
   try { if (localStorage.getItem(TAB_KEY) !== tab) mine = false; } catch { /* 只在这次有效 */ }
@@ -348,15 +350,24 @@ function keep() {
     try { for (const box of boxes()) { box.removeItem(KEY); box.removeItem(LIST_KEY); } } catch { /* 同上 */ }
     return;
   }
-  const { songs, ...rest } = line.save();
-  const fresh = written !== songs;
-  if (fresh) { revision = `${Date.now()}-${Math.random()}`; written = songs; }
+  const { songs, make, ...rest } = line.save();
+  const from = line.i - rest.i; // 翻了很多页时 save 会切片，进度变化时仍是同一段
+  const fresh = written?.songs !== line.songs || written.make !== make || written.from !== from;
+  if (fresh) { revision = `${Date.now()}-${Math.random()}`; written = { songs: line.songs, make, from }; storedIn.clear(); }
   const state = JSON.stringify({ owner, revision, at: Math.round(where()), volume: s.volume, session_ms: s.session_ms, source, line: rest } satisfies Kept);
+  let list: string | undefined;
   for (const box of boxes()) {
     try {
-      if (fresh) box.setItem(LIST_KEY, JSON.stringify({ revision, songs }));
-      box.setItem(KEY, state);
-    } catch { written = undefined; /* 存不下：只在这次有效 */ }
+      if (fresh) {
+        try { box.setItem(LIST_KEY, list ??= JSON.stringify({ revision, songs, make })); }
+        catch (e) {
+          if (!rest.id || make?.source.type !== 'songs') throw e;
+          box.setItem(LIST_KEY, JSON.stringify({ revision, songs })); // 整份存不下，至少保住窗口和会话编号
+        }
+        storedIn.add(box);
+      }
+      if (storedIn.has(box)) box.setItem(KEY, state);
+    } catch { /* 存不下：列表变化时再试 */ }
   }
 }
 /** 这个标签页在放歌了：新开的页面从它这里接着。 */
@@ -988,7 +999,7 @@ export const here = {
     if (listen) { source = undefined; sourceFallback = false; changed(); }
     claim();
     rest(x, at);
-    report();
+    keep(); // 先借用，播放或编辑时才问原页是否还在用
   },
 };
 /** 留着的几张列表，不算正在用的。 */

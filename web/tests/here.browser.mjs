@@ -241,6 +241,119 @@ await check('旧列表迁移：写不进 localStorage 时不删旧列表', async
   assert.equal(await t1.evaluate(() => !!localStorage.getItem('trackferry.here')), true, '新页找不到时绝不能删旧列表');
 });
 
+await check('会话恢复：新页可继续翻长列表，窗口变化只读不接管', async (w) => {
+  const a = await w.openTab();
+  await a.evaluate(() => listHere({ source: 'library' }, { start: 1 }));
+  await a.waitForFunction(() => JSON.parse(localStorage.getItem('trackferry.play'))?.line.id);
+  const b = await w.openTab();
+  assert.equal(await b.evaluate(() => hereNow().more), true);
+  w.nas.boot++;
+  const before = w.nas.sent.length;
+  w.setSessionHook(async (route) => {
+    if (w.nas.sent.length - before < 5) return false;
+    await route.abort(); return true;
+  });
+  await b.evaluate(() => here.more());
+  await b.waitForFunction(() => hereNow().songs.some((x) => x.track_id === 350));
+  const reads = w.nas.sent.slice(before);
+  assert.ok(reads.length <= 4 && reads.every((x) => x.method === 'GET'));
+  assert.equal(w.nas.all.size, 1);
+}, { library: 700 });
+
+await check('会话恢复：放回别页的列表不抢占，清空只清自己的', async (w) => {
+  const a = await w.openTab();
+  await a.evaluate(() => {
+    playSongsHere('甲', [1, 2, 3].map((id) => ({ key: 't' + id, track_id: id, title: '歌' + id, artist: '甲', duration_ms: 90000 })), 1);
+    ready();
+  });
+  await a.waitForFunction(() => JSON.parse(sessionStorage.getItem('trackferry.play'))?.line.id);
+  await a.evaluate(() => { tick(12); here.toggle(); });
+  await wait();
+  const original = w.nas.now;
+  assert.equal(original.position, 12000);
+  const b = await w.openTab();
+  await b.evaluate(() => playSongsHere('乙', [{ key: 't5', track_id: 5, title: '歌5', artist: '甲', duration_ms: 90000 }]));
+  await b.waitForFunction(() => JSON.parse(sessionStorage.getItem('trackferry.play'))?.line.id);
+  const before = original.seq;
+  const calls = await b.evaluate(() => __audio.playCalls);
+  await b.evaluate((id) => here.back(id), original.id);
+  await wait();
+  const idle = original.seq;
+  assert.deepEqual(await b.evaluate(() => [hereSong(hereNow()).track_id, hereNow().at, hereNow().on, __audio.playCalls]), [2, 12000, false, calls]);
+  await b.evaluate(() => here.clearUpcoming());
+  await wait();
+  assert.deepEqual(w.nas.ids(original), [1, 2, 3]);
+  assert.deepEqual(w.nas.ids(), [2]);
+  assert.equal(idle, before, '放回本身不报位置');
+});
+
+await check('会话恢复：离线插播后关页，新页播放才补发，补发前也看得到插入的歌', async (w) => {
+  const a = await w.openTab();
+  await a.evaluate(() => playSongsHere('甲', [1, 2, 3].map((id) => ({ key: 't' + id, track_id: id, title: '歌' + id, artist: '甲', duration_ms: 90000 }))));
+  await a.waitForFunction(() => JSON.parse(localStorage.getItem('trackferry.play'))?.line.id);
+  w.nas.offline = true;
+  await a.evaluate(() => playHere({ key: 't7', track_id: 7, title: '歌7', artist: '甲', duration_ms: 90000 }, 'next'));
+  await a.close();
+  w.nas.offline = false;
+  const b = await w.openTab();
+  assert.deepEqual(await b.evaluate(() => [hereNow().songs[1].track_id, __audio.playCalls]), [7, 0]);
+  assert.deepEqual(w.nas.ids(), [1, 2, 3]);
+  await b.evaluate(() => here.toggle());
+  await b.waitForFunction(() => {
+    const line = JSON.parse(sessionStorage.getItem('trackferry.play'))?.line;
+    return line?.id && !line.shared && !line.ops.length;
+  });
+  assert.deepEqual(w.nas.ids(), [1, 7, 2, 3]);
+  assert.equal(w.nas.all.size, 1);
+});
+
+await check('会话恢复：旧版五百首迁移后重登，保住整份和进度，进度存盘不反复写大列表', async (w) => {
+  const a = await w.openTab({ init: () => {
+    const songs = Array.from({ length: 500 }, (_, n) => ({ key: 't' + (n + 1), track_id: n + 1, title: '旧歌' + n, artist: '甲', duration_ms: 90000 }));
+    localStorage.setItem('trackferry.here', JSON.stringify({ owner: 's:1', songs, i: 0, at: 12000, mode: 'order', drift: false }));
+  } });
+  await a.waitForFunction(() => !localStorage.getItem('trackferry.here'));
+  const writes = await a.evaluate(() => {
+    const put = Storage.prototype.setItem, sizes = [];
+    Storage.prototype.setItem = function (key, value) { sizes.push(value.length); put.call(this, key, value); };
+    for (const ms of [13000, 14000, 15000]) here.seek(ms);
+    return sizes;
+  });
+  assert.ok(writes.length >= 3 && Math.max(...writes) < 4000, '仅进度变化时应只写小记录');
+  await a.close();
+  w.nas.all.clear(); // 退出登录时服务端删掉全部会话
+  const b = await w.openTab();
+  assert.deepEqual(await b.evaluate(() => [hereNow().count, hereNow().at, __audio.playCalls]), [500, 15000, 0]);
+  await b.evaluate(() => here.toggle());
+  await b.waitForFunction(() => JSON.parse(sessionStorage.getItem('trackferry.play'))?.line.id && !JSON.parse(sessionStorage.getItem('trackferry.play')).line.shared);
+  assert.equal(w.nas.ids().length, 500);
+  assert.deepEqual(w.nas.ids(), Array.from({ length: 500 }, (_, i) => i + 1));
+  assert.equal(w.nas.now.position, 15000);
+});
+
+await check('会话恢复：手选列表超过存储配额仍能播放、切歌', async (w) => {
+  const a = await w.openTab({ init: () => {
+    const put = Storage.prototype.setItem;
+    window.tooBig = 0;
+    Storage.prototype.setItem = function (key, value) {
+      if (value.length > 10000) { window.tooBig++; throw new DOMException('full', 'QuotaExceededError'); }
+      put.call(this, key, value);
+    };
+  } });
+  await a.evaluate(() => {
+    playSongsHere('手选', Array.from({ length: 700 }, (_, i) => ({ key: 't' + (i + 1), track_id: i + 1, title: '歌' + i, artist: '甲', duration_ms: 90000 })));
+    ready(); here.next();
+  });
+  await a.waitForFunction(() => hereNow().songs[hereNow().i]?.slot !== undefined);
+  assert.deepEqual(await a.evaluate(() => [hereSong(hereNow()).track_id, hereNow().count, __audio.playCalls]), [2, 700, 2]);
+  assert.equal(w.nas.ids().length, 700);
+  assert.deepEqual(await a.evaluate(() => {
+    const before = tooBig;
+    for (const v of [80, 90, 100]) here.volume(v);
+    return [before > 0, tooBig - before];
+  }), [true, 0], '存不下也不能每次存进度都重试大列表');
+});
+
 await check('双标签页独立会话：空闲页不建会话、操作才分叉、关页重开复用不挤掉原列表', async (w) => {
   // 先建一份「原来的列表」s1，再换成当前列表 s2
   const a = await w.openTab({ listen: false });
