@@ -1724,6 +1724,21 @@ func (s *Service) candidate(key string) (Candidate, bool) {
 // ErrGone is a song that was not shown, or too long ago.
 var ErrGone = errors.New("找不到这首在线歌了，请重新搜索")
 
+// SourceUnavailable distinguishes a failed connection from a bad song after TakeOr.
+func SourceUnavailable(key string, err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, _, byName := ByName(key); byName {
+		// 按歌名找时，只有各家都答复了仍没找到，TakeOr 才会给 ErrUnplayable。
+		return !errors.Is(err, ErrUnplayable)
+	}
+	var ne net.Error
+	var status httpError
+	return errors.As(err, &ne) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &status) && (status == 408 || status == 502 || status == 503 || status == 504)
+}
+
 // Take gets a song ready that Search has shown. The error is for people.
 func (s *Service) Take(ctx context.Context, key string) (*Found, error) {
 	f, _, err := s.take(ctx, key)
