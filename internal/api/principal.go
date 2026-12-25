@@ -175,8 +175,10 @@ func (s *Server) stillAllowed(r *http.Request) bool {
 		id, err := s.TV.Device(r.Context(), token)
 		return err == nil && id != ""
 	}
-	_, _, ok := s.resolvePrincipal(r)
-	return ok
+	// 请求里可能还带着别的登录：原来那个失效了，不能换成另一个人接着放。
+	was, known := principalFromContext(r.Context())
+	now, _, ok := s.resolvePrincipal(r)
+	return ok && known && now.Kind == was.Kind && now.UserID == was.UserID && now.DeviceID == was.DeviceID && now.SessionToken == was.SessionToken
 }
 
 // requireRole 按声明的角色拦截请求；未登录返回 401，权限不足统一返回 403 forbidden。

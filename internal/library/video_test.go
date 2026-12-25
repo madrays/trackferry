@@ -2,6 +2,7 @@ package library
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -91,6 +93,23 @@ func TestVideoHead(t *testing.T) {
 			bad := bytes.Clone(data)
 			bad[i] ^= 0xff
 			_, _ = read(name, bad)
+		}
+	}
+	// 箱子比该有的短：后面那个箱子里的字节不能当成时长和宽高。
+	junk := box("free", bytes.Repeat([]byte{1}, 60))
+	short := slices.Concat(box("ftyp", []byte("isom0000")), box("moov", box("mvhd", make([]byte, 8)), junk, box("trak", box("mdia",
+		box("hdlr", make([]byte, 8), []byte("vide"), make([]byte, 12)), box("minf", box("stbl", box("stsd", []byte{0, 0, 0, 0, 0, 0, 0, 1}, box("avc1")), junk))))))
+	if v, err := read("short.mp4", short); err != nil || v != (store.VideoRow{Container: "mp4", Video: "h264"}) {
+		t.Fatalf("%+v %v", v, err)
+	}
+	webm := slices.Concat(ebml(ebmlHead, ebml(mkvDocType, []byte("webm\x00\x00"))), ebml(mkvSegment, ebml(mkvTracks, ebml(mkvEntry, ebml(mkvCodec, []byte("V_VP9"))))))
+	if v, err := read("a.mkv", webm); err != nil || v.Container != "webm" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	pipe := filepath.Join(dir, "pipe.mp4")
+	if err := syscall.Mkfifo(pipe, 0o600); err == nil {
+		if err := readVideoHead(pipe, &store.VideoRow{Container: "mp4"}); err == nil { // 打开了就会一直等
+			t.Fatal("管道不是视频")
 		}
 	}
 	deep := []byte{}
@@ -258,6 +277,47 @@ func TestBrokenAndRemoteVideos(t *testing.T) {
 	}
 }
 
+// 本地的链接指向网盘上的文件，也算网盘。
+func TestLinkToRemoteVideo(t *testing.T) {
+	cloud := realDir(t.TempDir())
+	put(t, cloud, "x.mp4", mp4(7800, "avc1", "mp4a", 1280, 720))
+	was := isRemoteFS
+	isRemoteFS = func(p string) bool { return strings.HasPrefix(p, cloud) }
+	defer func() { isRemoteFS = was }()
+	l, dir := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200)})
+	if err := os.Symlink(filepath.Join(cloud, "x.mp4"), filepath.Join(dir, "歌手甲 - 远山.mp4")); err != nil {
+		t.Skip(err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, "a.flac", "歌手甲 - 远山")
+	if vs, _ := l.st.Videos(t.Context()); len(vs) != 1 || vs[0].Head != store.HeadSkipped {
+		t.Fatalf("%+v", vs)
+	}
+}
+
+// 正在重配时，读清单的先拿上一份，不等。
+func TestReadersDoNotWaitForMatching(t *testing.T) {
+	l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200), "歌手甲 - 远山.mp4": mp4(200, "avc1", "mp4a", 1280, 720)})
+	scan(t, l, 1)
+	wantMV(t, l, "a.flac", "歌手甲 - 远山")
+	l.mvs.work.Lock()
+	defer l.mvs.work.Unlock()
+	l.videosChanged()
+	done := make(chan int, 1)
+	go func() {
+		_, ids, _ := l.MVTracks(context.Background())
+		done <- len(ids)
+	}()
+	select {
+	case n := <-done:
+		if n != 1 {
+			t.Fatal(n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("被挡住了")
+	}
+}
+
 func TestChooseMV(t *testing.T) {
 	ctx := t.Context()
 	clip := mp4(200, "avc1", "mp4a", 1920, 1080)
@@ -283,7 +343,7 @@ func TestChooseMV(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 重扫、重启、文件丢了又回来，选择都在；丢了的时候没有按钮，也不退回自动的。
+	// 重扫、重启、文件丢了又回来，选择都在；丢了的时候先用自动配的。
 	scan(t, l, 1)
 	wantMV(t, l, song, "*现场片段")
 	l = New(dir, l.st, l.log)
@@ -292,7 +352,7 @@ func TestChooseMV(t *testing.T) {
 	away := filepath.Join(t.TempDir(), "x.mp4")
 	os.Rename(filepath.Join(dir, "MV/现场片段.mp4"), away)
 	scan(t, l, 1)
-	wantMV(t, l, song)
+	wantMV(t, l, song, "歌手甲 - 远山")
 	os.Rename(away, filepath.Join(dir, "MV/现场片段.mp4"))
 	scan(t, l, 1)
 	wantMV(t, l, song, "*现场片段")

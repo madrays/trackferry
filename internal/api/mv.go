@@ -76,7 +76,9 @@ func (s *Server) mvList(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rev": rev, "tracks": ids})
+	// writeJSON 会改成 no-store，浏览器就不留 ETag 了。
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"rev": rev, "tracks": ids})
 }
 
 func (s *Server) mvOf(w http.ResponseWriter, r *http.Request) {

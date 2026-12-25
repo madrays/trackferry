@@ -44,14 +44,15 @@ func (v MV) Name() string { return videoStem(v.Path) }
 
 // mvState 是配好的结果，曲库、视频或选择变了，下次用到时重算。
 type mvState struct {
-	mu      sync.Mutex
-	table   *mvTable
+	work    sync.Mutex // 同时只配一份
+	table   atomic.Pointer[mvTable]
 	changed atomic.Int64
 	wake    chan struct{} // 有文件头要读
 }
 
 type mvTable struct {
 	born, changed int64
+	root          string // 当时的主文件夹
 	videos        map[int64]store.VideoRow
 	tracks        map[int64][]MV
 	ids           []int64
@@ -67,19 +68,37 @@ func (l *Library) videosChanged() {
 	}
 }
 
+// mvTable 是配好的结果。别人正在重配时先用上一份，不等。
 func (l *Library) mvTable(ctx context.Context) (*mvTable, error) {
-	l.mvs.mu.Lock()
-	defer l.mvs.mu.Unlock()
+	if !l.mvs.work.TryLock() {
+		if t := l.mvs.table.Load(); t != nil && t.root == l.ListRoot() {
+			return t, nil
+		}
+		l.mvs.work.Lock()
+	}
+	defer l.mvs.work.Unlock()
+	return l.rematch(ctx)
+}
+
+// mvTableNow 一定给最新的。
+func (l *Library) mvTableNow(ctx context.Context) (*mvTable, error) {
+	l.mvs.work.Lock()
+	defer l.mvs.work.Unlock()
+	return l.rematch(ctx)
+}
+
+// rematch 要在拿着 work 时调用。
+func (l *Library) rematch(ctx context.Context) (*mvTable, error) {
 	changed, x := l.mvs.changed.Load(), l.index()
-	if t := l.mvs.table; t != nil && t.changed == changed && t.born == x.born {
+	if t := l.mvs.table.Load(); t != nil && t.changed == changed && t.born == x.born {
 		return t, nil
 	}
 	t, err := l.matchVideos(ctx, x)
 	if err != nil {
 		return nil, err
 	}
-	t.born, t.changed = x.born, changed
-	l.mvs.table = t
+	t.born, t.changed, t.root = x.born, changed, x.listRoot
+	l.mvs.table.Store(t)
 	return t, nil
 }
 
@@ -106,6 +125,9 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	}
 	chosen := map[int]string{}
 	for song, video := range choices {
+		if _, here := byRef[video]; video != "" && !here {
+			continue // 指定的视频现在找不到，先按自动的配；记录留着，文件回来接着用
+		}
 		if i, ok := x.listIndex(song); ok {
 			if _, own := choices[x.rows[i].ListPath()]; !own || song == x.rows[i].ListPath() {
 				chosen[i] = video
@@ -246,7 +268,7 @@ func (l *Library) SetMV(ctx context.Context, track int64, video *int64) error {
 	if video != nil {
 		ref = new(string)
 		if *video != 0 {
-			t, err := l.mvTable(ctx)
+			t, err := l.mvTableNow(ctx)
 			if err != nil {
 				return err
 			}
@@ -261,7 +283,8 @@ func (l *Library) SetMV(ctx context.Context, track int64, video *int64) error {
 		return err
 	}
 	l.videosChanged()
-	return nil
+	_, err := l.mvTableNow(ctx) // 接着查这首歌的，要看到刚才的选择
+	return err
 }
 
 // OpenMV 打开配给这首歌的视频，id 为 0 时是默认那个。只认编号，不接受路径。
@@ -562,7 +585,7 @@ func (l *Library) ReadVideoHeads(ctx context.Context) error {
 	remote := &remoteFSCache{}
 	shown := time.Now()
 	for {
-		t, err := l.mvTable(ctx)
+		t, err := l.mvTableNow(ctx)
 		if err != nil || len(t.unread) == 0 {
 			return err
 		}
@@ -573,6 +596,11 @@ func (l *Library) ReadVideoHeads(ctx context.Context) error {
 				}
 				v := &part[i]
 				p, ok := l.videoFile(*v)
+				if ok { // 链接指向网盘的也不打开，先看清指到哪里
+					var err error
+					p, err = filepath.EvalSymlinks(p)
+					ok = err == nil
+				}
 				switch {
 				case !ok:
 					v.Head = store.HeadBroken

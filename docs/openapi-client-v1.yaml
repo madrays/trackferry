@@ -1537,6 +1537,11 @@ paths:
           description: 一段
         '304':
           description: ETag 未变更
+        '400':
+          description: v 不是有效的视频编号（bad_video）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: 没有这首歌（no_track）；没有这个 MV 或文件已不在（no_mv）
           content:

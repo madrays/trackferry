@@ -50,6 +50,12 @@ func (h *headFile) bytes(at int64, n int) ([]byte, error) {
 
 // readVideoHead 把文件头里的信息填进 v。
 func readVideoHead(p string, v *store.VideoRow) error {
+	// 打开管道会一直等，先看清是普通文件。
+	if fi, err := os.Stat(p); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return errVideoHead
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return err
@@ -124,7 +130,7 @@ func (m *mp4Reader) walk(at, end int64, depth int) error {
 		if size < head || size > end-at {
 			return errVideoHead
 		}
-		body := at + head
+		body, room := at+head, size-head // 截断的箱子只读到它自己的结尾
 		switch name {
 		case "moov":
 			return m.walk(body, at+size, depth+1) // 后面不用看了
@@ -136,6 +142,9 @@ func (m *mp4Reader) walk(at, end int64, depth int) error {
 				return err
 			}
 		case "hdlr": // MOV 在 minf 里还有一个，写的不是这两种
+			if room < 12 {
+				break
+			}
 			if b, err = h.bytes(body, 12); err != nil {
 				return err
 			}
@@ -143,6 +152,9 @@ func (m *mp4Reader) walk(at, end int64, depth int) error {
 				m.kind = k
 			}
 		case "mvhd":
+			if room < 32 {
+				break
+			}
 			if b, err = h.bytes(body, 32); err != nil {
 				return err
 			}
@@ -154,7 +166,7 @@ func (m *mp4Reader) walk(at, end int64, depth int) error {
 				v.DurationMS = millis(float64(length) * 1000 / float64(scale))
 			}
 		case "stsd":
-			if m.kind == "" {
+			if m.kind == "" || room < 16 {
 				break
 			}
 			if b, err = h.bytes(body, 16); err != nil {
@@ -166,10 +178,13 @@ func (m *mp4Reader) walk(at, end int64, depth int) error {
 					v.Audio = codec
 				}
 			} else if v.Video == "" && codec != "jpeg" && codec != "png" { // 这两种是封面图
+				if v.Video = codec; room < 44 {
+					break
+				}
 				if b, err = h.bytes(body+40, 4); err != nil {
 					return err
 				}
-				v.Video, v.Width, v.Height = codec, int(binary.BigEndian.Uint16(b)), int(binary.BigEndian.Uint16(b[2:]))
+				v.Width, v.Height = int(binary.BigEndian.Uint16(b)), int(binary.BigEndian.Uint16(b[2:]))
 			}
 		}
 		at += size
@@ -332,7 +347,7 @@ func (m *mkvInfoOf) walk(h *headFile, at, end int64, depth int, v *store.VideoRo
 			switch id {
 			case mkvDocType:
 				v.Container = "mkv"
-				if string(b) == "webm" {
+				if strings.TrimRight(string(b), "\x00") == "webm" {
 					v.Container = "webm"
 				}
 			case mkvCodec:

@@ -151,6 +151,9 @@ func TestMVReading(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list.Tracks) != 1 || list.Tracks[0] != f.song || list.Rev == "" {
 			t.Fatal(d.name, w.Body)
 		}
+		if got := w.Header().Get("Cache-Control"); got != "private, no-cache" {
+			t.Fatal(d.name, "浏览器不会留着清单再来核对", got)
+		}
 		get("", 304, "If-None-Match", w.Header().Get("ETag"))
 		w = get(fmt.Sprintf("/%d", f.song), 200)
 		var one struct {
@@ -353,6 +356,30 @@ func TestMVStopsAfterLogout(t *testing.T) {
 		if w := mvCall(f.Handler(), "GET", fmt.Sprintf("%s/%d/stream", d.base, f.song), d.auth, "", "Range", "bytes=0-1"); w.Code != 401 {
 			t.Fatal(d.name, w.Code)
 		}
+	}
+}
+
+// 手机令牌失效了，请求里另带的网页登录再有效也不能接着放。
+func TestMVKeepsToOneLogin(t *testing.T) {
+	f := newMV(t)
+	srv := httptest.NewServer(f.Handler())
+	defer srv.Close()
+	defer func(d time.Duration) { mvRecheck = d }(mvRecheck)
+	mvRecheck = 20 * time.Millisecond
+	d := f.doors()[1]
+	d.auth = d.auth.Clone()
+	d.auth.Set("Cookie", sessionCookie+"="+f.member)
+	resp := openMV(t, srv.URL, d, f.song)
+	defer resp.Body.Close()
+	if _, err := io.ReadFull(resp.Body, make([]byte, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.RevokeClientDevice(t.Context(), "phone", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n, err := io.Copy(io.Discard, resp.Body); err == nil {
+		t.Fatal("换成另一个登录传完了", n)
 	}
 }
 

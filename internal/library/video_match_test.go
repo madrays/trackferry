@@ -1,10 +1,12 @@
 package library
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"trackferry/internal/store"
 )
@@ -44,6 +46,14 @@ func matchIndex() *index {
 		{"互换/a.flac", "南风", "北岸", "", 200},
 		{"互换/b.flac", "北岸", "南风", "", 200},
 		{"影视/远山.flac", "远山 (电视剧《虚构》主题曲)", "歌手甲", "", 200},
+		// 数字歌手和歌名、写在括号外的版本和 feat.
+		{"911/痴情玫瑰花.flac", "痴情玫瑰花", "911", "", 230},
+		{"周杰伦/365.flac", "365", "周杰伦", "", 210},
+		{"歌手丙/海风.flac", "海风", "歌手丙", "", 240},
+		{"歌手丙/海风 伴奏.flac", "海风 伴奏", "歌手丙", "", 240},
+		{"歌手丙/潮汐.flac", "潮汐 (Instrumental)", "歌手丙", "", 240},
+		{"The Chainsmokers/Closer.flac", "Closer feat. Halsey", "The Chainsmokers", "Collage", 244},
+		{"组合/某夜.flac", "某夜", "小鬼-王琳凯", "", 200},
 	} {
 		rows = append(rows, store.TrackRow{ID: int64(len(rows) + 1), Path: s.path, Root: path.Dir(s.path), Title: s.title, Artist: s.artist, Album: s.album, DurationMS: s.secs * 1000, Tagged: true})
 	}
@@ -95,6 +105,51 @@ func TestMatchVideos(t *testing.T) {
 		{"MV/南风 - 北岸.mp4", 0, nil},
 		{"MV/歌手甲 - 远山.mp4", 0, []string{"影视/远山.flac"}},
 		{"/vol1/我的视频/周杰伦/晴天.mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
+		// 版本写在歌手那一段、中间一段或上级文件夹里
+		{"MV/Live - 周杰伦 - 晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
+		{"MV/周杰伦 - 现场 - 晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
+		{"MV/周杰伦 (Live) - 晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
+		{"MV/周杰伦 (伴奏) - 晴天.mp4", 0, nil},
+		{"MV/翻唱 - 周杰伦 - 晴天.mp4", 0, nil},
+		{"MV/预告 - 周杰伦 - 晴天.mp4", 0, nil},
+		{"MV/周杰伦 (片段) - 晴天.mp4", 0, nil},
+		{"MV/周杰伦 (幕后花絮) - 晴天.mp4", 0, nil},
+		{"MV/周杰伦 - 2024演唱会 - 晴天.mp4", 0, nil},
+		{"周杰伦 (演唱会)/晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
+		{"周杰伦 - 翻唱/晴天.mp4", 0, nil},
+		{"演唱会/周杰伦 - 晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
+		{"翻唱/MV/周杰伦 - 晴天.mp4", 0, nil},
+		{"翻唱/刘瑞琦 - 晴天.mp4", 0, []string{"刘瑞琦/晴天.mp3"}}, // 专辑本来就叫翻唱集
+		{"抖音热歌/周杰伦 - 晴天.mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
+		{"MV/DJ小鱼 - 夜路.mp4", 0, []string{"DJ小鱼/夜路.flac"}},
+		{"DJ小鱼/MV/DJ小鱼 - 夜路 1080p.mp4", 0, []string{"DJ小鱼/夜路.flac"}},
+		// 多出来的一段：专辑可以，认不得的不行
+		{"MV/晴天 - 七里香 - 周杰伦.mp4", 0, nil},
+		{"MV/晴天-七里香-周杰伦.mp4", 0, nil},
+		{"MV/刘瑞琦 - 周杰伦 - 晴天.mp4", 0, nil},
+		{"MV/周杰伦 - 叶惠美 - 七里香.mp4", 0, []string{"周杰伦/叶惠美/05 七里香.flac"}},
+		{"MV/周杰伦-费玉清-千里之外.mp4", 0, []string{"周杰伦/依然范特西/千里之外.flac"}},
+		{"MV/A-Lin - 给我一个理由忘记 - 国语.mp4", 0, []string{"A-Lin/给我一个理由忘记.flac"}},
+		{"MV/小鬼-王琳凯 - 某夜.mp4", 0, []string{"组合/某夜.flac"}},
+		{"MV/小鬼-王琳凯-某夜.mp4", 0, []string{"组合/某夜.flac"}},
+		{"MV/邓紫棋 (G.E.M.) - 泡沫.mp4", 0, []string{"邓紫棋/泡沫.flac"}},
+		{"周杰伦 - 精选/七里香.mp4", 0, []string{"周杰伦/叶惠美/05 七里香.flac"}},
+		{"群星 - 精选/祝福.mp4", 0, nil},
+		// 歌手/专辑/歌名：专辑要对得上
+		{"影音/周杰伦/叶惠美/七里香.mp4", 0, []string{"周杰伦/叶惠美/05 七里香.flac"}},
+		{"影音/周杰伦/别的/七里香.mp4", 0, nil},
+		// 数字不一定是曲号
+		{"MV/911 - 痴情玫瑰花.mp4", 0, []string{"911/痴情玫瑰花.flac"}},
+		{"MV/365 - 周杰伦.mp4", 0, []string{"周杰伦/365.flac"}},
+		{"MV/05 - 周杰伦 - 七里香.mp4", 0, []string{"周杰伦/叶惠美/05 七里香.flac"}},
+		{"周杰伦/05 - 七里香.mp4", 0, []string{"周杰伦/叶惠美/05 七里香.flac"}},
+		{"甲/09 同名 1080p.mp4", 0, []string{"甲/09 同名.flac"}},
+		// 曲库里的版本和 feat. 写在括号里外都认
+		{"MV/歌手丙 - 海风 (Instrumental).mp4", 0, []string{"歌手丙/海风 伴奏.flac"}},
+		{"MV/歌手丙 - 海风.mp4", 0, []string{"歌手丙/海风.flac"}},
+		{"MV/歌手丙 - 潮汐 伴奏.mp4", 0, []string{"歌手丙/潮汐.flac"}},
+		{"MV/歌手丙 - 潮汐.mp4", 0, nil},
+		{"MV/The Chainsmokers - Closer.mp4", 0, []string{"The Chainsmokers/Closer.flac"}},
 		{"MV/.mp4", 0, nil},
 		{"MV/ - .mp4", 0, nil},
 	} {
@@ -106,5 +161,42 @@ func TestMatchVideos(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s（%d 秒）\n  配到 %s\n  应是 %s", c.video, c.length/1000, strings.Join(got, "、"), strings.Join(c.want, "、"))
 		}
+	}
+}
+
+// 跳过正则的判断不能漏掉任何一种字样。
+func TestNoiseHints(t *testing.T) {
+	for _, s := range []string{"a Official Video", "a Official HD MV", "a Lyric Video", "a official", "a mv", "a 官方版", "a 完整版", "a 高清", "a 超清", "a 蓝光", "a 字幕版", "a 中字",
+		"a 1920x1080", "a 1080P", "a 576i", "a 4K", "a 60 FPS", "a UHD", "a HDR10", "a x.265", "a H264", "a HEVC", "a AVC", "a AV1", "a VP9", "a AAC", "a E-AC3", "a eac3", "a DTS", "a FLAC", "a 10bit", "a WEB-DL", "a webrip", "a Blu-Ray"} {
+		if videoNoise.ReplaceAllString(s, "") == s || !maybeNoisy(s) {
+			t.Errorf("%q", s)
+		}
+	}
+	if maybeNoisy("歌手甲 - 远山") || maybeNoisy("05 Somebody - Hello") {
+		t.Error("普通名字不用跑正则")
+	}
+}
+
+// 两万首歌平铺在一个文件夹、两百个视频：以前要两分多钟，现在不到一秒。上限放得很宽，只拦住退回去。
+func TestMatchFlatFolder(t *testing.T) {
+	rows := make([]store.TrackRow, 20000)
+	for i := range rows {
+		rows[i] = store.TrackRow{ID: int64(i + 1), Path: fmt.Sprintf("华语/%05d 歌手%04d - 曲目%05d.flac", i, i/10, i), Root: "华语",
+			Title: fmt.Sprintf("曲目%05d", i), Artist: fmt.Sprintf("歌手%04d", i/10), DurationMS: 220000, Tagged: true}
+	}
+	x := newIndex(rows)
+	vs := make([]store.VideoRow, 200)
+	for i := range vs {
+		vs[i] = store.VideoRow{Path: fmt.Sprintf("华语/MV/对不上的视频_%04d_1080p.mp4", i)}
+	}
+	vs[0].Path = "华语/MV/歌手0007 - 曲目00070 1080p.mp4"
+	start, m := time.Now(), newMVMatcher(x, vs)
+	for i, v := range vs {
+		if got := m.match(v); len(got) != 0 && i > 0 || i == 0 && !slices.Equal(got, []int{70}) {
+			t.Fatal(v.Path, got)
+		}
+	}
+	if d := time.Since(start); d > 20*time.Second {
+		t.Fatal(d)
 	}
 }
