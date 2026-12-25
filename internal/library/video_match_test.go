@@ -41,6 +41,7 @@ func matchIndex() *index {
 		{"甲/09 同名.flac", "同名", "歌手乙", "合辑", 200},
 		{"现场/倔强.flac", "倔强", "五月天", "诺亚方舟演唱会", 262},
 		{"DJ小鱼/夜路.flac", "夜路", "DJ小鱼", "", 200},
+		{"DJ小鱼/夜路 (DJ).flac", "夜路 (DJ)", "DJ小鱼", "", 200},
 		{"MC小鱼/夜路.flac", "夜路", "MC小鱼", "", 200},
 		{"群星/祝福.flac", "祝福", "群星", "", 200},
 		{"互换/a.flac", "南风", "北岸", "", 200},
@@ -105,6 +106,20 @@ func TestMatchVideos(t *testing.T) {
 		{"MV/南风 - 北岸.mp4", 0, nil},
 		{"MV/歌手甲 - 远山.mp4", 0, []string{"影视/远山.flac"}},
 		{"/vol1/我的视频/周杰伦/晴天.mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
+		{"翻唱/周杰伦/晴天.mp4", 0, nil},
+		{"伴奏/周杰伦/晴天.mp4", 0, nil},
+		{"演唱会/周杰伦/晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
+		{"翻唱/精选/周杰伦 - 晴天.mp4", 0, nil},
+		{"伴奏/刘若英/后来.mp4", 0, []string{"刘若英/后来 (伴奏).flac"}},
+		{"MV/DJ小鱼 - 夜路 (DJ).mp4", 0, []string{"DJ小鱼/夜路 (DJ).flac"}},
+		{"DJ/精选/DJ小鱼 - 夜路.mp4", 0, []string{"DJ小鱼/夜路 (DJ).flac"}},
+		{"MV/DJ小鱼 - DJ - 夜路.mp4", 0, []string{"DJ小鱼/夜路 (DJ).flac"}},
+		{"MV/DJ小鱼 (DJ) - 夜路.mp4", 0, []string{"DJ小鱼/夜路 (DJ).flac"}},
+		{"MV/[MV] 01 - 周杰伦 - 晴天 [1080P].mp4", 0, []string{"周杰伦/叶惠美/03 晴天.flac", "合集/晴天.mp3"}},
+		{"MV/[MV] 01 - 别人 - 周杰伦 - 晴天.mp4", 0, nil},
+		{"MV/A-Lin(黄丽玲)-给我一个理由忘记.mp4", 0, []string{"A-Lin/给我一个理由忘记.flac"}},
+		{"MV/A-Lin(黄丽玲)-其他-给我一个理由忘记.mp4", 0, nil},
+		{"MV/A-Lin(黄丽玲)-给我一个理由忘记 (未知).mp4", 0, nil},
 		// 版本写在歌手那一段、中间一段或上级文件夹里
 		{"MV/Live - 周杰伦 - 晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
 		{"MV/周杰伦 - 现场 - 晴天.mp4", 0, []string{"周杰伦/现场/晴天 (Live).flac"}},
@@ -198,7 +213,9 @@ func TestMatchFlatFolder(t *testing.T) {
 			t.Fatal(v.Path, got)
 		}
 	}
-	if d := time.Since(start); d > 20*time.Second {
+	d := time.Since(start)
+	t.Logf("两万首歌配两百个视频耗时 %v", d)
+	if d > 20*time.Second {
 		t.Fatal(d)
 	}
 }

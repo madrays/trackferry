@@ -144,6 +144,7 @@ func (s *Server) mvFoldersReply(w http.ResponseWriter, r *http.Request, covered 
 	out := map[string]any{"folders": folders, "auto": auto}
 	if covered != nil {
 		out["covered"] = covered
+		s.Log.Info("MV　改了文件夹", "个数", len(folders))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -164,7 +165,6 @@ func (s *Server) mvFoldersSave(w http.ResponseWriter, r *http.Request) {
 		s.mvError(w, err)
 		return
 	}
-	s.Log.Info("MV　改了文件夹", "个数", len(req.Folders)-len(covered))
 	s.mvFoldersReply(w, r, covered)
 }
 

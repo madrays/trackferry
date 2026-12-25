@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,9 +127,13 @@ func mvCall(h http.Handler, method, path string, auth http.Header, body string, 
 	return w
 }
 
-// squeeze 去掉回复里的空白，方便比对。
+// squeeze 只去掉 JSON 字符串外的空白。
 func squeeze(w *httptest.ResponseRecorder) string {
-	return strings.Join(strings.Fields(w.Body.String()), "")
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, w.Body.Bytes()); err != nil {
+		return w.Body.String()
+	}
+	return buf.String()
 }
 
 func TestMVReading(t *testing.T) {
@@ -206,12 +211,48 @@ func TestMVReading(t *testing.T) {
 	}
 }
 
+func TestMVFolderLogCount(t *testing.T) {
+	f := newMV(t)
+	var buf bytes.Buffer
+	f.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	dir := t.TempDir()
+	body, _ := json.Marshal(map[string][]string{"folders": {dir, dir, f.root}})
+	admin := http.Header{"Authorization": {"Bearer " + f.admin}}
+	w := mvCall(f.Handler(), "PUT", "/api/mv/folders", admin, string(body))
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	var reply struct{ Folders []library.MVFolder }
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.Folders) != 1 {
+		t.Fatal(err, w.Body)
+	}
+	dec := json.NewDecoder(&buf)
+	for dec.More() {
+		var entry struct {
+			Count *int `json:"个数"`
+		}
+		if err := dec.Decode(&entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Count != nil {
+			if *entry.Count != len(reply.Folders) {
+				t.Fatalf("日志记了 %d 个，保存了 %d 个", *entry.Count, len(reply.Folders))
+			}
+			return
+		}
+	}
+	t.Fatal("没有记录保存个数")
+}
+
 func TestMVChanges(t *testing.T) {
 	f := newMV(t)
 	h := f.Handler()
 	admin := http.Header{"Authorization": {"Bearer " + f.admin}}
 	one := fmt.Sprintf("/api/mv/%d", f.song)
-	folder := t.TempDir()
+	folder := filepath.Join(t.TempDir(), "MV folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	body, _ := json.Marshal(map[string][]string{"folders": {folder}})
 
 	// 纯听成员能看不能改；全功能成员也不能改。

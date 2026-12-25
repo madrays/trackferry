@@ -48,12 +48,13 @@ type mvState struct {
 	work    sync.Mutex // 同时只配一份
 	table   atomic.Pointer[mvTable]
 	changed atomic.Int64
+	scope   atomic.Int64  // 音源或文件夹变过，不能再借用此前的清单
 	wake    chan struct{} // 有文件头要读
 }
 
 type mvTable struct {
 	born, changed int64
-	root          string // 当时的主文件夹
+	scope         int64
 	videos        map[int64]store.VideoRow
 	tracks        map[int64][]MV
 	ids           []int64
@@ -69,10 +70,13 @@ func (l *Library) videosChanged() {
 	}
 }
 
-// mvTable 是配好的结果。别人正在重配时先用上一份，不等。
+// 别人正在重配时先用上一份。音源或目录变过的旧清单不能再给，先返回空清单。
 func (l *Library) mvTable(ctx context.Context) (*mvTable, error) {
 	if !l.mvs.work.TryLock() {
-		if t := l.mvs.table.Load(); t != nil && t.root == l.ListRoot() {
+		if t := l.mvs.table.Load(); t != nil {
+			if t.scope != l.mvs.scope.Load() {
+				return &mvTable{ids: []int64{}, rev: "0"}, nil
+			}
 			return t, nil
 		}
 		l.mvs.work.Lock()
@@ -90,17 +94,22 @@ func (l *Library) mvTableNow(ctx context.Context) (*mvTable, error) {
 
 // rematch 要在拿着 work 时调用。
 func (l *Library) rematch(ctx context.Context) (*mvTable, error) {
-	changed, x := l.mvs.changed.Load(), l.index()
-	if t := l.mvs.table.Load(); t != nil && t.changed == changed && t.born == x.born {
+	for {
+		scope, changed, x := l.mvs.scope.Load(), l.mvs.changed.Load(), l.index()
+		if t := l.mvs.table.Load(); t != nil && t.scope == scope && t.changed == changed && t.born == x.born {
+			return t, nil
+		}
+		t, err := l.matchVideos(ctx, x)
+		if err != nil {
+			return nil, err
+		}
+		if scope != l.mvs.scope.Load() {
+			continue // 重配过程中换过音源或目录，重新核对
+		}
+		t.born, t.changed, t.scope = x.born, changed, scope
+		l.mvs.table.Store(t)
 		return t, nil
 	}
-	t, err := l.matchVideos(ctx, x)
-	if err != nil {
-		return nil, err
-	}
-	t.born, t.changed, t.root = x.born, changed, x.listRoot
-	l.mvs.table.Store(t)
-	return t, nil
 }
 
 func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
@@ -109,7 +118,8 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	if err != nil || len(vs) == 0 {
 		return t, err
 	}
-	music, active := l.musicFolder(l.Sources(ctx).Folder), l.activeMVFolders(ctx)
+	src := l.Sources(ctx)
+	music, active := l.musicFolder(src.Folder), l.activeMVFolders(ctx)
 	vs = slices.DeleteFunc(vs, func(v store.VideoRow) bool {
 		if strings.HasPrefix(v.Root, "/") {
 			return !slices.Contains(active, v.Root)
@@ -162,13 +172,19 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	for id := range waiting {
 		t.unread = append(t.unread, t.videos[id])
 	}
+	add := func(song store.TrackRow, mvs []MV) {
+		// 开关已经保存，曲库索引可能还没来得及重新加载。
+		if k := l.sourceOf(song); k != "" && !slices.Contains(src.Order, k) {
+			return
+		}
+		t.tracks[song.ID] = mvs
+		t.ids = append(t.ids, song.ID)
+	}
 	for i, mvs := range found {
 		slices.SortStableFunc(mvs, compareMV)
-		t.tracks[x.rows[i].ID] = mvs
-		t.ids = append(t.ids, x.rows[i].ID)
+		add(x.rows[i], mvs)
 		for _, twin := range x.twins[x.rows[i].ID] { // 播放列表里可能记着另一份的编号
-			t.tracks[twin.ID] = mvs
-			t.ids = append(t.ids, twin.ID)
+			add(twin, mvs)
 		}
 	}
 	slices.Sort(t.ids)
@@ -334,6 +350,8 @@ type videoScan struct {
 	seen    map[string]bool
 	partial map[string]bool // 有视频没看清的文件夹，这次不删它的
 	fresh   []store.VideoRow
+	music   []string        // 单独扫 MV 文件夹时跳过的音乐目录，已解析链接
+	files   map[string]bool // 通过不同链接看到同一个视频，只记一份
 }
 
 func (l *Library) newVideoScan(ctx context.Context) (*videoScan, error) {
@@ -433,10 +451,17 @@ func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, fl
 				return nil
 			}
 		}
+		if s.files != nil {
+			real := realDir(p)
+			if insideAny(real, s.music) || s.files[real] {
+				return nil
+			}
+			s.files[real] = true
+		}
 		rel, _ := filepath.Rel(top, p)
 		s.see(root, path.Join(as, filepath.ToSlash(rel)), d, fi)
 		return nil
-	})
+	}, s.music...)
 	if err != nil && !errors.Is(err, fs.SkipDir) {
 		return err
 	}
@@ -478,7 +503,8 @@ func (l *Library) scanMVFolders(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	switch src := l.Sources(ctx); {
+	src := l.Sources(ctx)
+	switch {
 	case src.Folder: // 视频跟着歌曲一起扫过了
 		err = l.clearEmptyVideos(ctx)
 	case len(src.Order) > 0: // 音源全关着时没有歌可配
@@ -490,6 +516,32 @@ func (l *Library) scanMVFolders(ctx context.Context) error {
 	active := l.activeMVFolders(ctx)
 	if err := s.drop(ctx, func(v store.VideoRow) bool { return strings.HasPrefix(v.Root, "/") && !slices.Contains(active, v.Root) }); err != nil {
 		return err
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	main := l.musicFolder(src.Folder)
+	if main != "" {
+		s.music = append(s.music, realDir(main))
+	}
+	for _, f := range l.ExtraFolders() {
+		s.music = append(s.music, realDir(f.Dir))
+	}
+	s.files = map[string]bool{}
+	// 音乐文件夹里也可能有指向外面视频的链接。
+	for p := range s.known {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !s.seen[p] && !strings.HasPrefix(p, "/") && (main != "" || l.inExtra(p)) {
+			s.files[realDir(l.File(p))] = true
+		}
+	}
+	for p := range s.seen {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.files[realDir(l.File(p))] = true
 	}
 	for _, dir := range active {
 		if held, err := l.emptyVideos(ctx, dir, s.holds(dir)); err != nil {
@@ -578,9 +630,10 @@ func (l *Library) mvFolders(ctx context.Context) ([]string, error) {
 	return dirs, nil
 }
 
-// inLibrary 报告一个文件夹是不是和自动找的音乐文件夹重叠，再单独读一遍会重复。
+// inLibrary 只认音乐文件夹本身和它的子目录，上级目录里还可能有别的视频。
 func (l *Library) inLibrary(ctx context.Context, dir string) bool {
-	return overlap(dir, l.musicFolder(l.Sources(ctx).Folder)) || slices.ContainsFunc(l.ExtraFolders(), func(f ExtraFolder) bool { return overlap(dir, f.Dir) })
+	main := l.musicFolder(l.Sources(ctx).Folder)
+	return main != "" && within(dir, main) || slices.ContainsFunc(l.ExtraFolders(), func(f ExtraFolder) bool { return within(dir, f.Dir) })
 }
 
 func (l *Library) activeMVFolders(ctx context.Context) []string {
@@ -595,7 +648,7 @@ func (l *Library) activeMVFolders(ctx context.Context) []string {
 type MVFolder struct {
 	Dir    string `json:"dir"`
 	Videos int    `json:"videos"`
-	Error  string `json:"error,omitempty"` // missing、denied、empty，covered：和自动找的音乐文件夹重叠
+	Error  string `json:"error,omitempty"` // missing、denied、empty，covered：在自动找的音乐文件夹内
 }
 
 // MVFolders 列出「MV 文件夹」，和不用添加、自动会找的音乐文件夹。
@@ -649,7 +702,7 @@ func (l *Library) MVFolders(ctx context.Context) (added, auto []MVFolder, err er
 }
 
 // SetMVFolders 换掉「MV 文件夹」的整份名单，然后重新扫描。原来就有的不再检查，网盘临时掉线也能改别的。
-// covered 是不用单独保存的：和自动找的音乐文件夹重叠，或者在名单里另一个的里面。
+// covered 是不用单独保存的：在自动找的音乐文件夹内，或者在名单里另一个的里面。
 func (l *Library) SetMVFolders(ctx context.Context, raw []string) (covered []string, err error) {
 	had, err := l.mvFolders(ctx)
 	if err != nil {
@@ -686,6 +739,7 @@ func (l *Library) SetMVFolders(ctx context.Context, raw []string) (covered []str
 	if err := l.saveJSON(ctx, settingMVFolders, dirs); err != nil {
 		return nil, err
 	}
+	l.mvs.scope.Add(1)
 	l.videosChanged()
 	return covered, nil
 }
@@ -723,7 +777,8 @@ func (l *Library) ReadVideoHeads(ctx context.Context) error {
 		if err != nil || len(t.unread) == 0 {
 			return err
 		}
-		for part := range slices.Chunk(t.unread, 50) {
+		for batch := range slices.Chunk(t.unread, 50) {
+			part := slices.Clone(batch)
 			for i := range part {
 				if ctx.Err() != nil {
 					return ctx.Err()

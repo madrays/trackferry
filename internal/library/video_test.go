@@ -260,6 +260,20 @@ func TestVideoWaitsForItsHead(t *testing.T) {
 	wantMV(t, l, "a.flac", "歌手甲 - 远山")
 }
 
+func TestReadVideoHeadsKeepsSnapshot(t *testing.T) {
+	l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200), "a.mp4": mp4(200, "avc1", "mp4a", 1280, 720)})
+	scan(t, l, 1)
+	table, err := l.mvTableNow(t.Context())
+	if err != nil || len(table.unread) != 1 {
+		t.Fatal(table, err)
+	}
+	before := slices.Clone(table.unread)
+	wantMV(t, l, "a.flac", "a")
+	if !slices.Equal(table.unread, before) {
+		t.Fatal("读文件头改写了其他读者持有的清单", table.unread)
+	}
+}
+
 func TestBrokenAndRemoteVideos(t *testing.T) {
 	l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200), "歌手甲 - 远山.mp4": []byte("坏的")})
 	scan(t, l, 1)
@@ -316,6 +330,55 @@ func TestReadersDoNotWaitForMatching(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("被挡住了")
+	}
+}
+
+func TestMVAccessDuringRematch(t *testing.T) {
+	for _, change := range []string{"关闭音源", "移除目录", "更换目录"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200)})
+			dir := t.TempDir()
+			put(t, dir, "歌手甲 - 远山.mp4", mp4(200, "avc1", "mp4a", 1280, 720))
+			if _, err := l.SetMVFolders(ctx, []string{dir}); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			wantMV(t, l, "a.flac", "歌手甲 - 远山")
+			track, _ := at(l, "a.flac")
+			if change == "关闭音源" {
+				if err := l.SetFolder(ctx, false); err != nil {
+					t.Fatal(err)
+				}
+				if err := l.Load(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var dirs []string
+				if change == "更换目录" {
+					dirs = []string{t.TempDir()}
+				}
+				if _, err := l.SetMVFolders(ctx, dirs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l.mvs.work.Lock()
+			defer l.mvs.work.Unlock()
+			if _, ids, err := l.MVTracks(ctx); err != nil || len(ids) != 0 {
+				t.Error("旧清单", ids, err)
+			}
+			if f, _, err := l.OpenMV(ctx, track.ID, 0); !errors.Is(err, ErrNoMV) {
+				if f != nil {
+					f.Close()
+				}
+				t.Error("仍能打开旧视频", err)
+			}
+			if change != "关闭音源" {
+				if _, total, err := l.MVPool(ctx, "", 10); err != nil || total != 0 {
+					t.Error("还能搜到已移除的视频", total, err)
+				}
+			}
+		})
 	}
 }
 
@@ -404,7 +467,7 @@ func TestMVFolders(t *testing.T) {
 	inner := filepath.Join(mv, "歌手甲")
 	for _, c := range []struct{ raw, covered []string }{
 		{[]string{main, mv}, []string{main}},
-		{[]string{filepath.Join(main, "MV"), mv, filepath.Dir(main)}, []string{filepath.Join(main, "MV"), filepath.Dir(main)}},
+		{[]string{filepath.Join(main, "MV"), mv}, []string{filepath.Join(main, "MV")}},
 		{[]string{mv, inner, mv}, []string{inner}},
 		{[]string{inner, mv + "/"}, []string{inner}},
 	} {
@@ -720,5 +783,87 @@ func TestNoVideosChangeNothing(t *testing.T) {
 	rep2, rows2, version2 := run(map[string][]byte{"歌手甲/a.mp4": mp4(200, "avc1", "mp4a", 1920, 1080)})
 	if !reflect.DeepEqual(rep, rep2) || !reflect.DeepEqual(rows, rows2) || version != version2 {
 		t.Fatalf("视频影响了歌曲：\n%+v\n%+v", rep, rep2)
+	}
+}
+
+func TestServerMVChoiceFollowsExtra(t *testing.T) {
+	ctx := t.Context()
+	l, main := serverLib(t, nil, "远山")
+	scan(t, l, 1)
+	extra := filepath.Join(t.TempDir(), "合集")
+	put(t, extra, "手选.mp4", mp4(200, "avc1", "mp4a", 1280, 720))
+	first, err := l.AddFolder(ctx, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	track, _ := at(l, "nd:a")
+	pool, _, err := l.MVPool(ctx, "手选", 1)
+	if err != nil || len(pool) != 1 {
+		t.Fatal(pool, err)
+	}
+	if err := l.SetMV(ctx, track.ID, &pool[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantMV(t, l, "nd:a", "*手选")
+	if err := l.RemoveFolder(ctx, first.Name); err != nil {
+		t.Fatal(err)
+	}
+	wantMV(t, l, "nd:a")
+	if err := os.Mkdir(filepath.Join(main, first.Name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	second, err := l.AddFolder(ctx, extra)
+	if err != nil || second.Name == first.Name {
+		t.Fatal(second, err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "*手选")
+}
+
+func TestMVParentSkipsMusic(t *testing.T) {
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1280, 720)
+	l, main := serverLib(t, map[string][]byte{"MV/主.mp4": clip}, "远山")
+	parent := filepath.Dir(main)
+	extra := filepath.Join(parent, "另加")
+	put(t, extra, "内层/另.mp4", clip)
+	put(t, parent, "其他/乙 - 远山.mp4", clip)
+	link := func(path, target string) string {
+		t.Helper()
+		name := filepath.Join(parent, path)
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	if _, err := l.AddFolder(ctx, link("音乐链接", extra)); err != nil {
+		t.Fatal(err)
+	}
+	link("主目录链接", main)
+	link("内层链接", filepath.Join(extra, "内层"))
+	link("视频链接.mp4", filepath.Join(main, "MV/主.mp4"))
+	link("乙 - 远山.mp4", filepath.Join(parent, "其他/乙 - 远山.mp4"))
+	other := filepath.Join(parent, "其他")
+	covered, err := l.SetMVFolders(ctx, []string{other, parent, main, extra})
+	if err != nil || !slices.Equal(covered, []string{other, main, extra}) {
+		t.Fatal(covered, err)
+	}
+	for _, on := range []bool{false, true} {
+		if err := l.SetFolder(ctx, on); err != nil {
+			t.Fatal(err)
+		}
+		scan(t, l, 1)
+		wantMV(t, l, "nd:a", "乙 - 远山")
+		added, auto, err := l.MVFolders(ctx)
+		if err != nil || !slices.Equal(added, []MVFolder{{Dir: parent, Videos: 1}}) || len(auto) != 2 || auto[0].Videos != 1 || auto[1].Videos != 1 {
+			t.Fatal(added, auto, err)
+		}
+		if vs, err := l.st.Videos(ctx); err != nil || len(vs) != 3 {
+			t.Fatal(vs, err)
+		}
 	}
 }

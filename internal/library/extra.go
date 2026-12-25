@@ -67,9 +67,7 @@ func (l *Library) LoadExtraFolders(ctx context.Context) error {
 		}
 		use = append(use, f)
 	}
-	l.mu.Lock()
-	l.extras = use
-	l.mu.Unlock()
+	l.setExtraFolders(use)
 	return nil
 }
 
@@ -202,8 +200,14 @@ func overlap(a, b string) bool {
 
 // within reports whether a folder is dir, or inside it.
 func within(p, dir string) bool {
-	p, dir = realDir(p), realDir(dir)
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+	return insideAny(realDir(p), []string{realDir(dir)})
+}
+
+// insideAny 只比较已经解析过链接的路径，遍历时不用反复解析每个根目录。
+func insideAny(p string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(dir string) bool {
+		return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+	})
 }
 
 // readableDir checks a folder picked in the page: a full path, not of the system, readable.
@@ -262,10 +266,30 @@ func (l *Library) AddFolder(ctx context.Context, raw string) (ExtraFolder, error
 	if err := l.saveJSON(ctx, settingExtraFolders, extras); err != nil {
 		return none, err
 	}
-	l.mu.Lock()
-	l.extras = extras
-	l.mu.Unlock()
+	l.setExtraFolders(extras)
 	return add, nil
+}
+
+// 服务器曲库没有歌曲变化时，扫描不会重建索引。同步换掉文件夹映射，
+// 让刚加进来或换了显示名的文件夹立刻按自己的身份记录手选 MV。
+func (l *Library) setExtraFolders(extras []ExtraFolder) {
+	l.loadMu.Lock()
+	defer l.loadMu.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.extras = extras
+	x := *l.idx
+	x.extraScopes = extraScopes(extras)
+	l.idx = &x
+	l.mvs.scope.Add(1)
+}
+
+func extraScopes(extras []ExtraFolder) map[string]string {
+	out := make(map[string]string, len(extras))
+	for _, f := range extras {
+		out[f.Name] = f.scope()
+	}
+	return out
 }
 
 // RemoveFolder takes a folder out of the library. Its files stay as they are.
@@ -281,9 +305,7 @@ func (l *Library) RemoveFolder(ctx context.Context, name string) error {
 	if err := l.saveJSON(ctx, settingExtraFolders, extras); err != nil {
 		return err
 	}
-	l.mu.Lock()
-	l.extras = extras
-	l.mu.Unlock()
+	l.setExtraFolders(extras)
 	if err := l.st.SetSetting(ctx, settingEmptySince+"."+name, ""); err != nil {
 		return err
 	}

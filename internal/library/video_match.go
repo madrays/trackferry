@@ -65,7 +65,7 @@ func tidyStems(stem string) []string {
 		return s
 	}
 	out := []string{tidy(stem)}
-	if cut := audio.StripTrackNo(stem); cut != stem {
+	if cut := audio.StripTrackNo(out[0]); cut != out[0] {
 		out = append(out, tidy(cut))
 	}
 	return out
@@ -313,19 +313,24 @@ func (m *mvMatcher) match(v store.VideoRow) []int {
 	}
 	stem := videoStem(v.Path)
 	dir := path.Dir(v.Path)
-	hits := m.sameName(dir, stem)
+	parent := dir
 	if mvDirs[names.Norm(path.Base(dir))] {
-		dir = path.Dir(dir)
-		if len(hits) == 0 {
-			hits = m.sameName(dir, stem)
-		}
+		parent = path.Dir(dir)
 	}
-	tidy, folder, above := tidyStems(stem), tidyName(path.Base(dir)), tidyName(path.Base(path.Dir(dir)))
+	folder, above := tidyName(path.Base(parent)), tidyName(path.Base(path.Dir(parent)))
+	folders := above + " " + folder
+	hits := m.sameName(dir, stem, folders)
+	if len(hits) == 0 && parent != dir {
+		hits = m.sameName(parent, stem, folders)
+	}
+	tidy := tidyStems(stem)
 	if len(hits) == 0 {
-		hits = m.credited(tidy, slices.DeleteFunc(versionList(folder), func(w string) bool { return folderKinds[w] }))
+		hits = m.credited(tidy, folders)
 	}
 	if len(hits) == 0 {
-		hits = m.sungAny(albumFolder(folder), tidy)
+		who := albumFolder(folder)
+		who.folders = above
+		hits = m.sungAny(who, tidy)
 	}
 	if len(hits) == 0 { // 歌手/专辑/歌名
 		hits = m.sungAny(readSinger(above+" - "+folder, " - "), tidy)
@@ -342,7 +347,7 @@ func lengthFits(video, song int64) bool {
 }
 
 // sameName 找目录里和视频同名的歌，再带上这首歌的其他几份。
-func (m *mvMatcher) sameName(dir, stem string) []int {
+func (m *mvMatcher) sameName(dir, stem, folders string) []int {
 	songs := m.beside[dir]
 	if songs == nil {
 		return nil
@@ -350,7 +355,8 @@ func (m *mvMatcher) sameName(dir, stem string) []int {
 	version := versionsOf(stem)
 	fit := func(files []songFile) (hits []int) {
 		for _, f := range files {
-			if versionsOf(m.x.rows[f.i].Title+" "+f.stem) == version {
+			if versionsOf(m.x.rows[f.i].Title+" "+f.stem) == version &&
+				(len(versionList(folders)) == 0 || m.sameVersion(f.i, version, "", folders)) {
 				hits = append(hits, f.i)
 			}
 		}
@@ -429,15 +435,15 @@ func (m *mvMatcher) oneSong(hits []int) bool {
 
 // singer 是文件名或文件夹名里写歌手的那一段，拆开看里面还说了什么。
 type singer struct {
-	whole    string
-	parts    []string // 横线隔开的几段，去掉了只写版本或语言的
-	versions []string // 这一段里的版本词
-	lang     string
-	folder   bool // 文件夹名，除了歌手还可以写别的
+	whole   string
+	parts   []string // 横线隔开的几段，去掉了只写版本或语言的
+	folders string   // 还要核对版本的上级目录
+	lang    string
+	folder  bool // 文件夹名，除了歌手还可以写别的
 }
 
 func readSinger(s, sep string) singer {
-	who, said := singer{whole: s, versions: versionList(s)}, songTitle{}
+	who, said := singer{whole: s}, songTitle{}
 	for _, p := range strings.Split(s, sep) {
 		if p = strings.Trim(p, " -"); p != "" && !said.known(p) {
 			who.parts = append(who.parts, p)
@@ -486,7 +492,11 @@ func (s singer) sings(t store.TrackRow) bool {
 	for p := range names.ArtistCredits(strings.Join(s.parts, "-")) {
 		if strings.Contains(p, "-") {
 			if !names.ArtistMatchExact(t.Artist, p) {
-				return false
+				// A-Lin(黄丽玲)：只去末尾的一对括号，横线两边仍须完整对上。
+				plain, alias, ok := strings.Cut(p, "(")
+				if !ok || !strings.HasSuffix(alias, ")") || strings.ContainsAny(strings.TrimSuffix(alias, ")"), "()") || !names.ArtistMatchExact(t.Artist, plain) {
+					return false
+				}
 			}
 			found = true
 		}
@@ -498,8 +508,7 @@ func (s singer) sings(t store.TrackRow) bool {
 var folderKinds = map[string]bool{"抖音": true, "女声": true, "男声": true, "原唱": true, "3d": true}
 
 // credited 按「歌手 - 歌名」和「歌名 - 歌手」读文件名。名字里可能带横线，每个位置都试。
-// versions 是上级文件夹写明的版本。
-func (m *mvMatcher) credited(stems, versions []string) []int {
+func (m *mvMatcher) credited(stems []string, folders string) []int {
 	var hits []int
 	for _, stem := range stems {
 		sep := "-"
@@ -511,7 +520,7 @@ func (m *mvMatcher) credited(stems, versions []string) []int {
 				a, b := strings.TrimSpace(stem[:i]), strings.TrimSpace(stem[i+1:])
 				for _, c := range [][2]string{{a, b}, {b, a}} {
 					who := readSinger(c[0], sep)
-					who.versions = append(who.versions, versions...)
+					who.folders = folders
 					hits = append(hits, m.sung(who, c[1])...)
 				}
 			}
@@ -537,16 +546,31 @@ func (m *mvMatcher) settle(hits []int) []int {
 	return hits
 }
 
-// sameVersion 报告视频的版本和这首歌一致。said 是歌名以外写明的版本，歌手名、专辑名里本来就有的字不算。
-func (m *mvMatcher) sameVersion(i int, title string, said []string) bool {
+// sameVersion 核对歌名、署名和上两级文件夹里的版本。
+// 先去掉歌手名本身，再找版本词，免得 DJ小鱼 和 DJ小鱼 (DJ) 看起来一样。
+func (m *mvMatcher) sameVersion(i int, title, credit, folders string) bool {
+	song := m.x.rows[i]
+	for name := range names.ArtistCredits(song.Artist) {
+		if len(versionWords(name)) != 0 {
+			name = strings.ToLower(width.Narrow.String(name))
+			credit = strings.ReplaceAll(strings.ToLower(credit), name, " ")
+			folders = strings.ReplaceAll(strings.ToLower(folders), name, " ")
+		}
+	}
+	said := versionList(credit)
+	for _, w := range versionList(folders) {
+		if !folderKinds[w] {
+			said = append(said, w)
+		}
+	}
 	got := m.title(i).versions
 	if len(said) == 0 {
 		return title == got
 	}
 	has := func(list, w string) bool { return slices.Contains(strings.Split(list, ","), w) }
-	own := versionsOf(m.x.rows[i].Artist + " " + m.x.rows[i].Album)
+	album := versionsOf(song.Album)
 	for _, w := range said {
-		if !has(title, w) && (has(got, w) || !has(own, w)) {
+		if !has(title, w) && (has(got, w) || !has(album, w)) {
 			title += "," + w
 		}
 	}
@@ -572,7 +596,7 @@ func (m *mvMatcher) sung(who singer, title string) []int {
 	var hits []int
 	for _, i := range slices.Compact(rows) {
 		got := m.title(i)
-		if got.core == want.core && got.rest == want.rest && m.sameVersion(i, want.versions, who.versions) &&
+		if got.core == want.core && got.rest == want.rest && m.sameVersion(i, want.versions, who.whole, who.folders) &&
 			(got.lang == "" || want.lang == "" || got.lang == want.lang) && who.sings(m.x.rows[i]) {
 			hits = append(hits, i)
 		}

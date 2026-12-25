@@ -342,6 +342,7 @@ func (l *Library) ChangeMusicDir(ctx context.Context, override, dir string, move
 		}
 		l.randomCache.index = nil
 		l.idx, l.empty, l.forget, l.last, l.seen = next, time.Time{}, false, nil, 0
+		l.mvs.scope.Add(1)
 		l.reachFavorites()
 	}
 	l.dir, l.loaded = dir, false
@@ -417,10 +418,7 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 		_, on := rank[k]
 		return k != "" && !on
 	})
-	extras := map[string]string{}
-	for _, f := range l.ExtraFolders() {
-		extras[f.Name] = f.scope()
-	}
+	extras := extraScopes(l.ExtraFolders())
 	scope, err := l.listRoot(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -596,6 +594,7 @@ func (l *Library) Restart() {
 	l.mu.Lock()
 	cancel := l.cancel
 	l.loaded = false // the next scan reads the index again under the new switches
+	l.mvs.scope.Add(1)
 	l.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -1368,7 +1367,7 @@ type namedDirEntry struct {
 func (n namedDirEntry) Name() string { return n.name }
 
 // walkDirFollowSymlinks 遍历目录并跟随指向真实目录的符号链接（兼容 CD2/rclone 挂载软链），内置 realpath 防循环。
-func walkDirFollowSymlinks(root, skipReal string, fn fs.WalkDirFunc) error {
+func walkDirFollowSymlinks(root, skipReal string, fn fs.WalkDirFunc, exclude ...string) error {
 	visited := map[string]bool{}
 	if skipReal != "" {
 		visited[skipReal] = true
@@ -1376,11 +1375,8 @@ func walkDirFollowSymlinks(root, skipReal string, fn fs.WalkDirFunc) error {
 	var walk func(p string, d fs.DirEntry) error
 	walk = func(p string, d fs.DirEntry) error {
 		if d.IsDir() {
-			real, err := filepath.EvalSymlinks(p)
-			if err != nil {
-				real = filepath.Clean(p)
-			}
-			if visited[real] {
+			real := realDir(p)
+			if visited[real] || insideAny(real, exclude) {
 				return nil
 			}
 			visited[real] = true
