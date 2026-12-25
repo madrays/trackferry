@@ -79,7 +79,7 @@
 | `POST /api/stereo/test` `{"device_id":"","peer_device_id":"","play_api":"url","source":"stereo_tone\|library"}` | 用指定的推流方式试听，会出声 |
 | `GET /api/takeover/runs?limit=&device_id=&keep_requests=1` | 最近 `limit` 条接管经过，新的在前。`song.auto` 为 `true` 的是音箱自己接着放的，插播的歌不算；升级前的记录没有这个字段。带 `keep_requests=1` 时，自己接着放的最多占一半，其他的不够时才多给，口令和手动点歌不会被挤出去。带 `device_id` 时只给这台音箱最近的，`keep_requests` 不起作用 |
 | `GET /api/observer` | 监听状态 |
-| `GET /api/live` | 实时事件（SSE）：`hello` 全量，`flow` 一条点歌的变化（从网页送来的带 `by`，点歌设备的名字；音箱自己接着放的带 `auto`），`pulse` 一次监听 |
+| `GET /api/live` | 实时事件（SSE）：`hello` 初始快照，`flow` 一条点歌的变化（从网页送来的带 `by`，点歌设备的名字；音箱自己接着放的带 `auto`），`pulse` 一次监听。与 `/api/client/v1/live` 一样，只有管理员收到口令和查找经过，普通成员从 `run.song` 和 `player` 读取歌曲和进度 |
 
 ### 传声
 

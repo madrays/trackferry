@@ -1554,7 +1554,7 @@ paths:
     get:
       summary: 订阅实时事件流（SSE）
       tags: [Live]
-      description: 带平台和架构参数时还会推送 update 事件，数据结构与 GET /api/client/v1/update 一致。
+      description: hello 和 flow 只向管理员提供口令和查找经过。普通成员从 run.song 和 player 读取歌曲和进度。带平台和架构参数时还会推送 update 事件，数据结构与 GET /api/client/v1/update 一致。
       parameters:
         - { name: platform, in: query, schema: { type: string, enum: [android, windows] } }
         - { name: arch, in: query, schema: { type: string, enum: [universal, x64] } }
