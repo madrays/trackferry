@@ -466,6 +466,87 @@ const checks = {
       await close();
     }
   },
+  async 同路人星座头像不盖住顶栏() {
+    const desk = { width: 1280, height: 900, bar: 0, inset: 0 };
+    const withFunding = async (p) => { await p.route('**/api/about/funding*', (r) => r.fulfill({ json: funding })); };
+    const checkOverlap = async (page, topSelector, label) => {
+      await page.locator('.pt-star').first().waitFor();
+      await page.waitForTimeout(300);
+      const picked = await page.evaluate((topSelector) => {
+        const tops = [...document.querySelectorAll(topSelector)].filter((e) => e.checkVisibility());
+        const stars = [...document.querySelectorAll('.pt-star')].filter((e) => {
+          const sat = e.closest('.pt-sat');
+          return sat && Number(getComputedStyle(sat).zIndex) > 30;
+        });
+        for (const [si, s] of stars.entries()) {
+          const sr = s.getBoundingClientRect();
+          for (const [ti, t] of tops.entries()) {
+            const tr = t.getBoundingClientRect();
+            const lx = Math.max(sr.left + 2, tr.left + 2), rx = Math.min(sr.right - 2, tr.right - 2);
+            const dy = (sr.top + sr.height / 2) - (tr.top + tr.height / 2);
+            if (rx - lx >= 4 && dy > 30) {
+              s.dataset.tfTestStar = String(si);
+              t.dataset.tfTestTop = String(ti);
+              scrollBy(0, dy);
+              return { found: true, cx: (lx + rx) / 2, si: String(si), ti: String(ti) };
+            }
+          }
+        }
+        return { found: false };
+      }, topSelector);
+      assert.equal(picked.found, true, `${label}：应找到高 z-index 头像可滚到顶栏下`);
+      await page.waitForTimeout(200);
+      const hit = await page.evaluate(({ cx, si, ti }) => {
+        const s = document.querySelector(`[data-tf-test-star="${si}"]`);
+        const t = document.querySelector(`[data-tf-test-top="${ti}"]`);
+        const sr = s.getBoundingClientRect(), tr = t.getBoundingClientRect();
+        const cy = (Math.max(sr.top, tr.top) + Math.min(sr.bottom, tr.bottom)) / 2;
+        const el = document.elementFromPoint(cx, cy);
+        const ptIso = getComputedStyle(document.querySelector('.pt')).isolation;
+        const orbitIso = getComputedStyle(document.querySelector('.pt-orbit')).isolation;
+        return {
+          scrollY,
+          onTop: !!(el && t.contains(el)),
+          hitClass: el ? `${el.tagName}.${el.getAttribute('class') ?? ''}` : 'null',
+          topClass: `${t.tagName}.${t.getAttribute('class') ?? ''}`,
+          ptIso,
+          orbitIso,
+        };
+      }, picked);
+      assert.equal(hit.onTop, true, `${label}：顶栏应盖住头像，实际命中 ${hit.hitClass} 而非 ${hit.topClass}`);
+      return hit;
+    };
+
+    // 1. 普通电脑（1280×900，深浅主题）：头像不能盖住顶部导航，.pt 保持 isolation: isolate
+    for (const theme of ['dark', 'light']) {
+      const { page, close } = await open(desk, '#/partners', { theme, routes: withFunding });
+      const res = await checkOverlap(page, '.topbar .tabs a', `普通电脑 ${theme}`);
+      assert.equal(res.ptIso, 'isolate', `普通电脑 ${theme}：.pt 应恢复 isolation: isolate`);
+      await close();
+    }
+    // 2. 普通手机（390×844）：头像不能盖住返回/标题，.pt 保持 isolation: isolate
+    {
+      const { page, close } = await open(plain, '#/partners', { routes: withFunding });
+      const res = await checkOverlap(page, '.topbar .crumb, .topbar .topbar-sub-title', '普通手机');
+      assert.equal(res.ptIso, 'isolate', '普通手机：.pt 应恢复 isolation: isolate');
+      await close();
+    }
+    // 3. 飞牛竖屏纯听（402×874）：头像不能盖住返回和标题，.pt-orbit 单独隔离以防压住模糊层/返回/标题
+    {
+      const { page, close } = await open(iphone, '#/partners', { session: listen, routes: withFunding });
+      const res = await checkOverlap(page, '.pt-back, .pt .row-title', '飞牛竖屏纯听');
+      assert.equal(res.ptIso, 'auto', '飞牛竖屏纯听：.pt 不隔离以便返回和标题浮在模糊层上');
+      assert.equal(res.orbitIso, 'isolate', '飞牛竖屏纯听：.pt-orbit 应单独隔离');
+      await close();
+    }
+    // 4. 飞牛竖屏管理员（402×874）：头像不能盖住返回和标题，.pt 保持 isolation: isolate
+    {
+      const { page, close } = await open(iphone, '#/partners', { routes: withFunding });
+      const res = await checkOverlap(page, '.topbar .crumb, .topbar .topbar-sub-title', '飞牛竖屏管理员');
+      assert.equal(res.ptIso, 'isolate', '飞牛竖屏管理员：.pt 应保持 isolation: isolate');
+      await close();
+    }
+  },
 };
 const MARKS = { '#/home': ['.topbar .brand-fish', '.scene-alert', '.raft'], '#/search': ['.search-top h1', '.search-top .chip', '.search-box'], '#/library': ['.library-output .chip', '.lib-head h1', '.lib-search'], '#/charts': ['.bd-plats', '.bd-plats button:nth-child(2)', '.bd-charts'], '#/more': ['.more-head h1', '.theme-pill', '.more-page ul'], '#/account': ['.crumb', '.content h1', '.st-group-bar-wrap'], '#/speakers': ['.crumb', '.content h1', '.spk-tabs'], '#/flow': ['.crumb', '.content h1'], '#/say': ['.crumb', '.raft'], '#/tv': ['.crumb', '.content h1'], '#/partners': ['.crumb', '.pt-hero'], '#/library/tracks': ['.back', '.catalog-top .chip', '.catalog-head h1', '.catalog-switch'], '#/library/playlists': ['.library-output .chip', '.back', '.content h1'], '#/library/favorites': ['.library-output .chip', '.back', '.fixed-head'], '#/library/missing': ['.back', '.content h1'] };
 const PLAIN = {

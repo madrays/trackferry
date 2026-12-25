@@ -67,6 +67,7 @@
 :root.fnos-row .catalog { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; } :root.fnos-row .catalog > * { flex: 0 0 100%; min-width: 0; }
 :root.fnos-row .catalog > .catalog-top { flex: 0 1 auto; } :root.fnos-row .catalog > .catalog-head { flex: 0 1 auto; margin: 0;  align-items: center; gap: 4px 12px; } :root.fnos-row .catalog-top:has(> :nth-child(3)) + .catalog-head { margin-left: auto; } :root.fnos-row .catalog > .catalog-bar { margin-top: 8px; }
 :root.fnos-row .folders-topbar { justify-content: flex-start; } :root.fnos-row .folders-topbar-left { display: contents; } :root.fnos-row .folders-topbar-right { flex-direction: row-reverse; } :root.fnos-row .folders-mobile-tree-btn { width: auto; height: 44px; padding: 0 14px; border-radius: 22px; } :root.fnos-row .folders-mobile-tree-btn span { display: inline; }
+:root.fnos-row .listen .pt { isolation: auto; } :root.fnos-row .listen :is(.pt-orbit, .pt-halo, .pt-ticket) { isolation: isolate; }
 :root.fnos-row .listen .pt-top { padding: 0; } :root.fnos-row .listen-about .page-head { margin: 0; }
 
 /* ---- 弹出的内容 ---- */
