@@ -948,6 +948,14 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 			}
 		}
 	}
+	// 416 的正文是给人看的网页或文字，不是音频：只交出状态和总长。
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		if v := resp.Header.Get("Content-Range"); v != "" {
+			w.Header().Set("Content-Range", v)
+		}
+		w.WriteHeader(resp.StatusCode)
+		return
+	}
 	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
 		if v := resp.Header.Get(k); v != "" {
 			w.Header().Set(k, v)

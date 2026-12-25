@@ -323,6 +323,7 @@ func TestServersTellWhereTheSongEnds(t *testing.T) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.Header().Set("Content-Range", "bytes */980")
 		w.WriteHeader(code)
+		io.WriteString(w, "not satisfiable")
 	}))
 	defer srv.Close()
 	a := &Account{URL: srv.URL, User: "me", Token: "fake"}
@@ -347,8 +348,8 @@ func TestServersTellWhereTheSongEnds(t *testing.T) {
 		if err := s.SongHere(w, r, "srv/a.mp3", "x", false); err != nil {
 			t.Fatal(name, err)
 		}
-		if w.Code != code || w.Header().Get("Content-Range") != "bytes */980" {
-			t.Errorf("%s: the player got %d %q", name, w.Code, w.Header().Get("Content-Range"))
+		if w.Code != code || w.Header().Get("Content-Range") != "bytes */980" || w.Body.Len() != 0 {
+			t.Errorf("%s: the player got %d %q %q", name, w.Code, w.Header().Get("Content-Range"), w.Body)
 		}
 		for _, rng := range []string{"", "bytes=0-"} {
 			if _, err := open(t.Context(), rng); err != ErrRefused {

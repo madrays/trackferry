@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -291,15 +293,19 @@ func TestSTRMTellsThePlayerWhereTheSongEnds(t *testing.T) {
 	quick(t)
 	code := http.StatusRequestedRangeNotSatisfiable
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("Content-Range", "bytes */980")
 		w.WriteHeader(code)
+		fmt.Fprint(w, "<html>416</html>")
 	}))
 	defer up.Close()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.mp3.strm"), []byte(up.URL+"/a.mp3"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := New("", dir)
+	s := New("http://127.0.0.1:1", dir)
+	var log bytes.Buffer
+	s.Log = slog.New(slog.NewTextHandler(&log, nil))
 	ask := func(rng string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "/", nil)
@@ -309,8 +315,24 @@ func TestSTRMTellsThePlayerWhereTheSongEnds(t *testing.T) {
 		}
 		return w
 	}
-	if w := ask("bytes=980-"); w.Code != code || w.Header().Get("Content-Range") != "bytes */980" {
-		t.Fatalf("%d %q", w.Code, w.Header().Get("Content-Range"))
+	if w := ask("bytes=980-"); w.Code != code || w.Header().Get("Content-Range") != "bytes */980" || w.Body.Len() != 0 {
+		t.Fatalf("%d %q %q", w.Code, w.Header().Get("Content-Range"), w.Body)
+	}
+	// 音箱从播放链接来取，也只得到状态，日志不说传完
+	it, _, err := s.song("a.mp3.strm", "x", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hd, err := s.register(it, ".mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", hd.Path, nil)
+	r.Header.Set("Range", "bytes=980-")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != code || w.Body.Len() != 0 || strings.Contains(log.String(), "传完") {
+		t.Fatalf("%d %q\n%s", w.Code, w.Body, &log)
 	}
 	if w := ask(""); w.Code != http.StatusBadGateway {
 		t.Fatal("416 to a whole song is a failure:", w.Code)

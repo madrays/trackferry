@@ -1242,6 +1242,10 @@ func (s *Server) deviceDelete(w http.ResponseWriter, r *http.Request) {
 	case xiaomi.SyncEmpty:
 		emptyAt = info.At
 	case xiaomi.SyncRelinkRequired:
+		// Nobody can be asked, now or later: the last list Xiaomi gave stands.
+		if !d.InAccount {
+			break
+		}
 		writeError(w, http.StatusConflict, "not_checked", "没有删除：要先向小米核对这台音箱是否还在账号里，但小米账号没有登录或登录已失效。重新登录后再删")
 		return
 	default:

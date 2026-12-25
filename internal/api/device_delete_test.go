@@ -20,7 +20,7 @@ import (
 	"trackferry/internal/xiaomi"
 )
 
-// account 是一个假的小米账号：list 是设备列表接口返回的 data，空串表示接口出错。
+// account 是一个假的小米账号：list 是设备列表接口返回的 data，空串表示接口出错，expired 表示登录已失效。
 type account struct {
 	list  atomic.Value
 	calls atomic.Int32
@@ -30,11 +30,18 @@ func linkAccount(t *testing.T, s *Server, list string) *account {
 	t.Helper()
 	a := &account{}
 	a.list.Store(list)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.calls.Add(1)
 		v := a.list.Load().(string)
-		if v == "" {
+		switch {
+		case v == "":
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case v == expired && r.URL.Path == "/pass/serviceLogin":
+			fmt.Fprint(w, `{"code":70016,"desc":"模拟"}`)
+			return
+		case v == expired:
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		fmt.Fprintf(w, `{"code":0,"data":%s}`, v)
@@ -74,6 +81,8 @@ func removeSpeaker(h http.Handler, tok, id string) (int, string) {
 }
 
 const onlyD2, bothSpeakers = `[{"deviceID":"d2"}]`, `[{"deviceID":"d1"},{"deviceID":"d2"}]`
+
+const expired = "expired"
 
 // 小米漏报一次不算离开：删除前再问一次，还在就不删；问不到也不删。没删成时什么都不变。
 func TestDeleteAsksXiaomiAgain(t *testing.T) {
@@ -144,6 +153,44 @@ func TestDeleteAsksXiaomiAgain(t *testing.T) {
 	}
 	if s.AI.View().Config.Enabled || len(s.Alarms.Active()) != 0 || stops.Load() != 1 {
 		t.Fatalf("删除后还有残留：%+v %+v", s.AI.View().Config, s.Alarms.Active())
+	}
+}
+
+// 没有登录或登录已失效时没法核对：早已不在账号里的可以删，仍标为在账号里的不行。
+func TestDeleteWithoutALogin(t *testing.T) {
+	for name, lose := range map[string]func(*Server, *account) error{
+		"没有登录":  func(s *Server, _ *account) error { return s.Xiaomi.Unlink() },
+		"登录已失效": func(_ *Server, a *account) error { a.list.Store(expired); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, tok := newServer(t)
+			acct := linkAccount(t, s, onlyD2)
+			h := s.Handler()
+			s.Xiaomi.Sync(t.Context())
+			if err := lose(s, acct); err != nil {
+				t.Fatal(err)
+			}
+			if code, e := removeSpeaker(h, tok, "d2"); code != http.StatusConflict || e != "in_account" {
+				t.Fatal("还在账号里的：", code, e)
+			}
+			if _, err := s.Store.Device(t.Context(), "d2"); err != nil {
+				t.Fatal(err)
+			}
+			if code, e := removeSpeaker(h, tok, "d1"); code != http.StatusNoContent {
+				t.Fatal("旧音箱：", code, e)
+			}
+		})
+	}
+	// 小米刚返回过空列表时，在账号里的也能点删除；这时登录失效就仍然不删。
+	s, tok := newServer(t)
+	acct := linkAccount(t, s, `[]`)
+	s.Xiaomi.Sync(t.Context())
+	acct.list.Store(expired)
+	if code, e := removeSpeaker(s.Handler(), tok, "d1"); code != http.StatusConflict || e != "not_checked" {
+		t.Fatal(code, e)
+	}
+	if _, err := s.Store.Device(t.Context(), "d1"); err != nil {
+		t.Fatal(err)
 	}
 }
 

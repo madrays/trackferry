@@ -315,12 +315,17 @@ fn download(
     loop {
         let mut state = shared.state.lock().unwrap();
         let wanted = loop {
-            if state
-                .representation
-                .as_ref()
-                .and_then(|rep| rep.length)
-                .is_some_and(|length| state.covered_to(0) == length)
-            {
+            let covered = state.covered_to(0);
+            let length = state.representation.as_ref().and_then(|rep| rep.length);
+            // 重发时没说长度，发的比先前声明的还多：能播，但对不上，不存成缓存。
+            if length.is_some_and(|length| covered > length) {
+                return Ok(());
+            }
+            if length == Some(covered) {
+                // 没说长度的应答还没结束，再读一次才知道后面有没有多的。
+                if active.as_ref().is_some_and(|stream| stream.end.is_none()) {
+                    break covered;
+                }
                 drop(state);
                 if let Some(path) = destination {
                     let _ = temporary.persist_noclobber(path);
@@ -391,6 +396,7 @@ fn download(
                     rep.length = Some(stream.offset);
                 }
                 shared.ready.notify_all();
+                active = None;
             }
             Ok(count) if count > 0 => {
                 let start = stream.offset;
@@ -847,11 +853,52 @@ mod tests {
                 true,
                 Some(1000),
             ),
+            ("多出来", vec![whole(980), unsized_(1020)], 1020, true, None),
             ("一直没说长度", vec![unsized_(980)], 980, true, Some(980)),
         ] {
             let (got, ended, kept, _) = play_without_ranges(answers);
             assert_eq!((got, ended, kept), (read, complete, cached), "{name}");
         }
+    }
+
+    /// 正好收到声明的长度时，还不知道后面有没有多的，不能先存成缓存。
+    #[test]
+    fn a_longer_answer_is_not_cached_even_when_the_rest_comes_late() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            request_headers(&first);
+            first
+                .write_all(&answer("200 OK", "Content-Length: 1000\r\n", 980))
+                .unwrap();
+            drop(first);
+            let (mut again, _) = listener.accept().unwrap();
+            request_headers(&again);
+            again.write_all(&answer("200 OK", "", 1000)).unwrap();
+            thread::sleep(Duration::from_millis(200));
+            let _ = again.write_all(&[1; 20]);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("track");
+        let mut source = HttpRangeSource::open(
+            audio_http_agent(),
+            format!("http://{address}/fake"),
+            None,
+            Some(&destination),
+            Arc::default(),
+        )
+        .unwrap();
+        source.read_to_end(&mut Vec::new()).unwrap();
+        worker.join().unwrap();
+        for _ in 0..400 {
+            if Arc::strong_count(&source.shared) == 1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(Arc::strong_count(&source.shared), 1);
+        assert!(!destination.exists());
     }
 
     #[test]
