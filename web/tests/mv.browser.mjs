@@ -70,6 +70,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/mv') { const tracks = Object.keys(state.mvs).filter((k) => state.mvs[k].length).map(Number); return json({ rev: tracks.length || state.unmatched ? JSON.stringify(tracks) : '0', tracks }); }
     if (p === '/api/mv/pool') { const all = [mv(11), mv(31, { name: '另一个现场' })].filter((v) => v.name.includes(q.get('q'))); return json({ items: all, total: 2 }); }
     if (p === '/api/mv/folders') {
+      if (state.foldersHandler) return await state.foldersHandler(req.method, body, json);
       if (req.method === 'PUT') state.folders = { ...state.folders, ...keep(body.folders) };
       return json(state.folders);
     }
@@ -718,6 +719,174 @@ const checks = {
     await page.getByRole('button', { name: '播放', exact: true }).click(); // 自己再点，照样能放
     await page.waitForFunction(() => !document.querySelector('.mv-video video').paused);
     await close();
+  },
+  async MV文件夹扫描完成后自己更新() {
+    const addFolder = async (page, dir) => {
+      const card = page.locator('#set-mv');
+      const listed = page.waitForResponse(/folder\/browse/);
+      await card.getByRole('button', { name: '添加文件夹' }).click();
+      await listed;
+      await page.waitForTimeout(100);
+      await page.getByLabel('文件夹路径').fill(dir);
+      await page.getByRole('button', { name: /^添加/ }).last().click();
+      await page.getByLabel('文件夹路径').waitFor({ state: 'detached' });
+    };
+
+    // 1. 添加文件夹：扫描中先不写 0 个视频，延迟扫完后自动变成 1 个视频并更新曲库 MV 标与菜单；移除后同样及时更新。
+    state.mvs = {};
+    let getCount = 0;
+    let mode = 'idle'; // idle -> pending -> done -> removed
+    state.foldersHandler = async (method, body, json) => {
+      if (method === 'PUT') {
+        if (body.folders.length === 0) {
+          mode = 'removed';
+          state.mvs = {};
+          return json({ folders: [], auto: [] });
+        }
+        mode = 'pending';
+        getCount = 0;
+        return json({ folders: body.folders.map((dir) => ({ dir, videos: 0 })), auto: [], scanning: true });
+      }
+      if (mode === 'pending') {
+        getCount++;
+        await wait(80);
+        if (getCount < 2) return json({ folders: [{ dir: '/clips', videos: 0 }], auto: [], scanning: true });
+        mode = 'done';
+        state.mvs = { 1: [mv(11)] };
+        return json({ folders: [{ dir: '/clips', videos: 1 }], auto: [] });
+      }
+      if (mode === 'done') return json({ folders: [{ dir: '/clips', videos: 1 }], auto: [] });
+      return json({ folders: [], auto: [] });
+    };
+    let t = await open('#/account');
+    await t.page.evaluate(() => { window.__stay = 1; });
+    const goTracks = () => t.page.evaluate(() => { location.hash = '#/library/tracks'; });
+    const goAccount = () => t.page.evaluate(() => { location.hash = '#/account'; });
+    let card = t.page.locator('#set-mv');
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await addFolder(t.page, '/clips');
+    await card.getByText('正在找视频…').waitFor();
+    assert.doesNotMatch(await card.innerText(), /0 个视频/, '没扫完不能把 0 个视频当结论');
+    await card.getByText('1 个视频').waitFor({ timeout: 6000 });
+    const askedAfterDone = state.asked.filter((p) => p === '/api/mv/folders').length;
+    await t.page.waitForTimeout(2200);
+    assert.equal(state.asked.filter((p) => p === '/api/mv/folders').length, askedAfterDone, '扫完就停，不再继续取');
+    // 不刷新，直接切到曲库歌曲页：MV 标和歌曲菜单里的「看 MV / 更换 MV」都已出现。
+    await goTracks();
+    assert.equal(await t.page.evaluate(() => window.__stay), 1, '不能刷新页面');
+    await tag(t.page, 1).waitFor();
+    await t.page.locator('li', { hasText: '虚构歌曲1' }).getByRole('button', { name: /更多|操作/ }).last().click();
+    await t.page.getByRole('button', { name: '看 MV' }).waitFor();
+    await t.page.getByRole('button', { name: '更换 MV' }).waitFor();
+    await t.page.keyboard.press('Escape');
+    // 回到设置移除文件夹，再切回曲库：MV 标和菜单立刻消失。
+    await goAccount();
+    card = t.page.locator('#set-mv');
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await card.getByRole('button', { name: '移除 clips' }).click();
+    await card.getByText('1 个视频').waitFor({ state: 'detached' });
+    await goTracks();
+    assert.equal(await t.page.evaluate(() => window.__stay), 1, '不能刷新页面');
+    await t.page.getByText('虚构歌曲1').first().waitFor();
+    await t.page.waitForTimeout(300);
+    assert.equal(await t.page.locator('.mv-tag').count(), 0, '移除后 MV 标要及时消失');
+    await t.page.locator('li', { hasText: '虚构歌曲1' }).getByRole('button', { name: /更多|操作/ }).last().click();
+    assert.equal(await t.page.getByRole('button', { name: /看 MV|指定 MV|更换 MV/ }).count(), 0, '移除后菜单不再有 MV 项');
+    await t.close();
+
+    // 2. 扫完确实为空才显示 0 个视频；扫描中切到曲库页也能等到 MV 标自动出现。
+    state = fresh();
+    state.mvs = {};
+    let polls = 0;
+    let emptyStarted = false;
+    state.foldersHandler = async (method, body, json) => {
+      if (method === 'PUT') { emptyStarted = true; polls = 0; return json({ folders: body.folders.map((dir) => ({ dir, videos: 0 })), auto: [], scanning: true }); }
+      if (!emptyStarted) return json({ folders: [], auto: [] });
+      polls++;
+      await wait(60);
+      if (polls === 1) return json({ folders: [{ dir: '/empty-like', videos: 0 }], auto: [], scanning: true });
+      return json({ folders: [{ dir: '/empty-like', videos: 0 }], auto: [] });
+    };
+    t = await open('#/account');
+    await t.page.evaluate(() => { window.__stay = 2; });
+    card = t.page.locator('#set-mv');
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await addFolder(t.page, '/empty-like');
+    await card.getByText('正在找视频…').waitFor();
+    await card.getByText('0 个视频').waitFor({ timeout: 6000 });
+    // 添加后马上切到曲库页，等后台扫完后 MV 标自己出现。
+    let leavePolls = 0;
+    state.foldersHandler = async (method, body, json) => {
+      if (method === 'PUT') { leavePolls = 0; return json({ folders: body.folders.map((dir) => ({ dir, videos: 0 })), auto: [], scanning: true }); }
+      leavePolls++;
+      if (leavePolls < 2) return json({ folders: [{ dir: '/clips', videos: 0 }], auto: [], scanning: true });
+      state.mvs = { 1: [mv(11)] };
+      return json({ folders: [{ dir: '/clips', videos: 1 }], auto: [] });
+    };
+    await addFolder(t.page, '/clips');
+    await t.page.evaluate(() => { location.hash = '#/library/tracks'; });
+    assert.equal(await t.page.evaluate(() => window.__stay), 2, '不能刷新页面');
+    await tag(t.page, 1).waitFor({ timeout: 6000 });
+    await t.close();
+
+    // 3. 扫描出错要停下来不再显示正在找；旧服务端不带 scanning 保持原样且不轮询。
+    state = fresh();
+    state.mvs = {};
+    let errStage = 0;
+    state.foldersHandler = async (method, body, json) => {
+      if (method === 'PUT') { errStage = 1; return json({ folders: body.folders.map((dir) => ({ dir, videos: 0 })), auto: [], scanning: true }); }
+      if (errStage === 1) { errStage = 2; return json({ error: 'internal', message: '暂时读不到' }, 500); }
+      return json({ folders: [], auto: [] });
+    };
+    t = await open('#/account');
+    card = t.page.locator('#set-mv');
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await addFolder(t.page, '/broken');
+    await card.getByText('正在找视频…').waitFor();
+    await card.getByRole('alert').getByText('暂时读不到').waitFor({ timeout: 5000 });
+    await card.getByText('正在找视频…').waitFor({ state: 'detached' });
+    const askedAfterErr = state.asked.filter((p) => p === '/api/mv/folders').length;
+    await t.page.waitForTimeout(1600);
+    assert.equal(state.asked.filter((p) => p === '/api/mv/folders').length, askedAfterErr, '出错后不再继续取');
+    await t.close();
+
+    state = fresh();
+    state.mvs = {};
+    state.foldersHandler = async (method, body, json) => {
+      if (method === 'PUT') return json({ folders: body.folders.map((dir) => ({ dir, videos: 0 })), auto: [] });
+      return json({ folders: [], auto: [] });
+    };
+    t = await open('#/account');
+    card = t.page.locator('#set-mv');
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await addFolder(t.page, '/old-srv');
+    await card.getByText('0 个视频').waitFor();
+    const askedOld = state.asked.filter((p) => p === '/api/mv/folders').length;
+    await t.page.waitForTimeout(1600);
+    assert.equal(state.asked.filter((p) => p === '/api/mv/folders').length, askedOld, '旧服务端没有 scanning 字段时不轮询');
+    await t.close();
+
+    // 4. 扫描中关闭页面后停止再取。
+    state = fresh();
+    state.mvs = {};
+    let staying = false;
+    state.foldersHandler = async (method, body, json) => {
+      if (method === 'PUT') { staying = true; return json({ folders: body.folders.map((dir) => ({ dir, videos: 0 })), auto: [], scanning: true }); }
+      if (staying) return json({ folders: [{ dir: '/big', videos: 0 }], auto: [], scanning: true });
+      return json({ folders: [], auto: [] });
+    };
+    t = await open('#/account');
+    card = t.page.locator('#set-mv');
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await addFolder(t.page, '/big');
+    await card.getByText('正在找视频…').waitFor();
+    // 等到已经发出至少一次轮询请求。
+    for (const end = Date.now() + 4000; state.asked.filter((p) => p === '/api/mv/folders').length < 2 && Date.now() < end;) await t.page.waitForTimeout(50);
+    assert.ok(state.asked.filter((p) => p === '/api/mv/folders').length >= 2, '扫描中应已开始再取');
+    await t.close();
+    const afterClose = state.asked.filter((p) => p === '/api/mv/folders').length;
+    await wait(2200);
+    assert.equal(state.asked.filter((p) => p === '/api/mv/folders').length, afterClose, '关闭页面后必须停止再取');
   },
 };
 try {

@@ -535,6 +535,16 @@ func (l *Library) Run(ctx context.Context) {
 	if err := l.Load(ctx); err != nil {
 		l.log.Warn("曲库　索引读不出来", "原因", err)
 	}
+	l.mvs.mu.Lock()
+	l.mvs.runner = true
+	l.mvs.mu.Unlock()
+	defer func() {
+		l.mvs.mu.Lock()
+		l.mvs.runner = false
+		l.mvs.scanDone = l.mvs.scanSeq
+		l.mvs.headsDone = l.mvs.headsSeq
+		l.mvs.mu.Unlock()
+	}()
 	go l.runVideoHeads(ctx)
 	failed := 0
 	for {
@@ -580,6 +590,18 @@ func (l *Library) guarded(ctx context.Context) (err error) {
 	return l.Scan(ctx)
 }
 
+func (l *Library) queueScan() {
+	l.mvs.mu.Lock()
+	if l.mvs.runner {
+		l.mvs.scanSeq++
+	}
+	l.mvs.mu.Unlock()
+	select {
+	case l.trigger <- struct{}{}:
+	default:
+	}
+}
+
 // Rescan asks Run to scan now. It reports false when a scan is already running.
 func (l *Library) Rescan() bool {
 	l.mu.RLock()
@@ -588,10 +610,7 @@ func (l *Library) Rescan() bool {
 	if running {
 		return false
 	}
-	select {
-	case l.trigger <- struct{}{}:
-	default:
-	}
+	l.queueScan()
 	return true
 }
 
@@ -605,10 +624,7 @@ func (l *Library) Restart() {
 	if cancel != nil {
 		cancel()
 	}
-	select {
-	case l.trigger <- struct{}{}:
-	default:
-	}
+	l.queueScan()
 }
 
 // Status reports counts and the last or running scan.
@@ -647,6 +663,18 @@ const batch = 200
 func (l *Library) Scan(ctx context.Context) error {
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
+	l.mvs.mu.Lock()
+	seq := l.mvs.scanSeq
+	l.mvs.scanning = true
+	l.mvs.mu.Unlock()
+	defer func() {
+		l.mvs.mu.Lock()
+		l.mvs.scanning = false
+		if ctx.Err() == nil && seq > l.mvs.scanDone {
+			l.mvs.scanDone = seq
+		}
+		l.mvs.mu.Unlock()
+	}()
 	err := l.scan(ctx)
 	if ctx.Err() == nil {
 		if verr := l.scanMVFolders(ctx); verr != nil && ctx.Err() == nil {

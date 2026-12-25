@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -464,5 +466,164 @@ func TestMVDoesNotHoldUpSpeakers(t *testing.T) {
 	defer resp.Body.Close()
 	if b, err := io.ReadAll(resp.Body); err != nil || string(b) != "demo" {
 		t.Fatal(string(b), err)
+	}
+}
+
+type blockingMVServer struct {
+	library.Server
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (*blockingMVServer) Kind() string   { return library.KindNavidrome }
+func (*blockingMVServer) Name() string   { return "Navidrome" }
+func (*blockingMVServer) Prefix() string { return "nd:" }
+func (*blockingMVServer) Linked() bool   { return true }
+func (b *blockingMVServer) hold() (entered <-chan struct{}, release func()) {
+	b.mu.Lock()
+	b.entered = make(chan struct{})
+	b.release = make(chan struct{})
+	ent, rel := b.entered, b.release
+	b.mu.Unlock()
+	var once sync.Once
+	return ent, func() { once.Do(func() { close(rel) }) }
+}
+func (b *blockingMVServer) Rows(ctx context.Context, page, _ int) ([]library.Row, int, error) {
+	if page > 1 {
+		return nil, -1, nil
+	}
+	b.mu.Lock()
+	ent, rel := b.entered, b.release
+	b.mu.Unlock()
+	if ent != nil {
+		select {
+		case <-ent:
+		default:
+			close(ent)
+		}
+		select {
+		case <-rel:
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+	}
+	return []library.Row{{Track: store.TrackRow{Path: "nd:a", GUID: "a", Title: "云海", Artist: "歌手丙", Format: "flac", Tagged: true, DurationMS: 200000}}}, -1, nil
+}
+
+// /api/mv/folders 的 scanning 字段：扫描中为 true，扫完（有视频、无视频）或中止后不再为 true。
+func TestMVFoldersScanning(t *testing.T) {
+	f := newMV(t)
+	srv := &blockingMVServer{}
+	f.Library.Servers = []library.Server{srv}
+	if err := f.Library.Linked(t.Context(), library.KindNavidrome); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		f.Library.Run(runCtx)
+	}()
+	defer func() {
+		cancelRun()
+		<-runDone
+	}()
+
+	h := f.Handler()
+	admin := http.Header{"Authorization": {"Bearer " + f.admin}}
+	type foldersReply struct {
+		Folders  []library.MVFolder `json:"folders"`
+		Auto     []library.MVFolder `json:"auto"`
+		Scanning bool               `json:"scanning"`
+	}
+	call := func(method string, body string) foldersReply {
+		t.Helper()
+		w := mvCall(h, method, "/api/mv/folders", admin, body)
+		if w.Code != 200 {
+			t.Fatalf("%s /api/mv/folders = %d：%s", method, w.Code, w.Body)
+		}
+		var out foldersReply
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err, w.Body)
+		}
+		return out
+	}
+	waitDone := func() foldersReply {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			r := call("GET", "")
+			if !r.Scanning {
+				return r
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("等待扫描结束超时")
+		return foldersReply{}
+	}
+	// 等启动后的首次扫描结束。
+	waitDone()
+
+	// 1. 添加带视频的文件夹：扫描中 scanning=true，扫完后 scanning=false 且个数和配歌已更新。
+	mvDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mvDir, "歌手丙 - 云海.mp4"), []byte("bad-head"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := srv.hold()
+	body, _ := json.Marshal(map[string][]string{"folders": {mvDir}})
+	putRes := call("PUT", string(body))
+	if !putRes.Scanning {
+		release()
+		t.Fatalf("保存后应处于扫描中：%+v", putRes)
+	}
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		release()
+		t.Fatal("后台扫描未启动")
+	}
+	if mid := call("GET", ""); !mid.Scanning {
+		release()
+		t.Fatalf("扫描中 GET 应带 scanning=true：%+v", mid)
+	}
+	release()
+	done := waitDone()
+	if len(done.Folders) != 1 || done.Folders[0].Dir != mvDir || done.Folders[0].Videos != 1 {
+		t.Fatalf("扫完后视频数不对：%+v", done)
+	}
+	song := f.Library.Song("云海", "", "").Matches[0].ID
+	if w := mvCall(h, "GET", "/api/mv", admin, ""); w.Code != 200 || !strings.Contains(squeeze(w), fmt.Sprint(song)) {
+		t.Fatalf("扫完后 /api/mv 应已包含新配上的歌：%d %s", w.Code, w.Body)
+	}
+
+	// 2. 换成没有视频的普通目录：扫描中 scanning=true，扫完后 scanning=false 且视频数为 0。
+	noVideoDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(noVideoDir, "readme.txt"), []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entered, release = srv.hold()
+	body, _ = json.Marshal(map[string][]string{"folders": {noVideoDir}})
+	if r := call("PUT", string(body)); !r.Scanning {
+		release()
+		t.Fatalf("更换目录后应处于扫描中：%+v", r)
+	}
+	<-entered
+	release()
+	emptyDone := waitDone()
+	if len(emptyDone.Folders) != 1 || emptyDone.Folders[0].Videos != 0 || emptyDone.Folders[0].Error != "" {
+		t.Fatalf("扫完为空结果不对：%+v", emptyDone)
+	}
+
+	// 3. 扫描中途被取消/中止时，不能一直显示 scanning=true。
+	entered, release = srv.hold()
+	body, _ = json.Marshal(map[string][]string{"folders": {mvDir}})
+	_ = call("PUT", string(body))
+	<-entered
+	cancelRun()
+	release()
+	<-runDone
+	if after := call("GET", ""); after.Scanning {
+		t.Fatalf("中止后不应一直 scanning=true：%+v", after)
 	}
 }

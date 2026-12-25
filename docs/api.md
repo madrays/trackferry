@@ -188,7 +188,7 @@
 | `GET /api/mv/{track}/stream?v=视频编号` | 原文件，不转码，支持 Range、If-Range、HEAD 和 ETag；省略 `v` 给默认那个。没配给这首歌的返回 404 `no_mv` |
 | `PUT /api/mv/{track}` `{"video":7}` | 指定这首歌的 MV，只剩这一个；`0` 是不要，`null` 恢复自动。指定的文件不在了先用自动配的，回来后照旧。返回同 `GET`（管理员） |
 | `GET /api/mv/pool?q=` | 按文件名找扫到的视频，最多 50 个，`total` 是一共扫到多少（管理员） |
-| `GET·PUT /api/mv/folders` `{"folders":["/vol1/MV"]}` | 「MV 文件夹」，只找视频不收歌。`PUT` 要写整份名单，保存后自动扫描。返回 `folders` 和 `auto`，每项是 `dir`、`videos` 和 `error`（`missing`、`denied`、`empty`，`covered` 是音乐文件夹本身或其子目录）。`auto` 是不用添加、自动会找的音乐文件夹，没配置过时是空数组；Docker 没挂载时写 `missing`。`PUT` 的 `covered` 列出不单独保存的目录，包括音乐文件夹本身、其子目录和其他 MV 文件夹已包含的目录。音乐文件夹的上级目录可以保存，扫描时跳过其中的音乐文件夹（管理员） |
+| `GET·PUT /api/mv/folders` `{"folders":["/vol1/MV"]}` | 「MV 文件夹」，只找视频不收歌。`PUT` 要写整份名单，保存后自动扫描。返回 `folders` 和 `auto`，每项是 `dir`、`videos` 和 `error`（`missing`、`denied`、`empty`，`covered` 是音乐文件夹本身或其子目录）；后台正在扫描文件夹或读取视频信息时另带 `scanning: true`。`auto` 是不用添加、自动会找的音乐文件夹，没配置过时是空数组；Docker 没挂载时写 `missing`。`PUT` 的 `covered` 列出不单独保存的目录，包括音乐文件夹本身、其子目录和其他 MV 文件夹已包含的目录。音乐文件夹的上级目录可以保存，扫描时跳过其中的音乐文件夹（管理员） |
 
 - 三个读取接口在原生端是 `/api/client/v1/mv…`，在电视是 `/api/tv/v1/mv…`。纯听模式也能看。`GET /api/client/v1/ping` 的 `capabilities` 里有 `mv` 才有。
 - 每个分段请求都核对登录，传到一半退出或被踢下线，十几秒内断开。地址里不带令牌，不能直接交给投屏设备。

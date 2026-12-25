@@ -134,14 +134,18 @@ func (s *Server) mvPool(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) mvFolders(w http.ResponseWriter, r *http.Request) { s.mvFoldersReply(w, r, nil) }
 
-// mvFoldersReply 的 covered 只在保存后有：没有单独存下的那些。
+// mvFoldersReply 的 covered 只在保存后有：没有单独存下的那些；scanning 只在后台仍在扫描或读视频信息时带出。
 func (s *Server) mvFoldersReply(w http.ResponseWriter, r *http.Request, covered []string) {
+	scanning := s.Library.MVScanning()
 	folders, auto, err := s.Library.MVFolders(r.Context())
 	if err != nil {
 		s.mvError(w, err)
 		return
 	}
 	out := map[string]any{"folders": folders, "auto": auto}
+	if scanning || s.Library.MVScanning() {
+		out["scanning"] = true
+	}
 	if covered != nil {
 		out["covered"] = covered
 		s.Log.Info("MV　改了文件夹", "个数", len(folders))

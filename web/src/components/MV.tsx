@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { api, ApiError, type Device, type MVItem } from '../api';
+import { api, ApiError, type Device, type MVFolders, type MVItem } from '../api';
 import { deviceTitle, length, singer } from '../copy';
 import { connected, HERE } from '../ear';
 import { here, hereNow, hereSong, useHere, useSleepUntil } from '../here';
 import { onDeck, songOf, useLive, type Flow } from '../live';
-import { choose, leave, sharpness, verdict, whyNot, type Can, type Far, type Leave } from '../mv';
+import { choose, leave, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
 import { useTarget } from '../outputs';
 import { useSession } from '../session';
 import { coverURL } from '../stage/art';
@@ -30,10 +30,30 @@ const watch = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }
 let owned: ReadonlySet<number> = new Set();
 let rev = '';
 let anyVideo = false; // 扫到过视频，管理员才看得到「指定 MV」
+let isAdmin = false;
 let listAsk = 0;
 const infos = new Map<number, MVItem[]>();
 
+type FolderListener = (res: MVFolders | null, error?: string) => void;
+const folderSubs = new Set<FolderListener>();
+const folderWatch = watchMVScan({
+  fetch: () => api.mvFolders(),
+  onData: (res) => folderSubs.forEach((f) => f(res)),
+  onRefresh: () => { void refreshMVs(isAdmin); },
+  onError: (e) => folderSubs.forEach((f) => f(null, e.message)),
+});
+
+/** 设置页打开或保存 MV 文件夹后交给这里跟踪扫描，扫完或移除后及时刷新全页 MV 清单。 */
+export function trackMVFolders(res: MVFolders, opts?: { saved?: boolean }) {
+  folderWatch.feed(res, opts);
+}
+export function onMVFolders(f: FolderListener) {
+  folderSubs.add(f);
+  return () => { folderSubs.delete(f); };
+}
+
 async function refreshMVs(admin: boolean) {
+  isAdmin = admin;
   const ask = ++listAsk;
   try {
     const r = await api.mvList();
@@ -46,6 +66,7 @@ async function refreshMVs(admin: boolean) {
   } catch { /* 旧服务端没有这个接口，或暂时连不上：保持原样 */ }
 }
 function forgetMVs() {
+  folderWatch.stop();
   listAsk++;
   owned = new Set();
   rev = '';
@@ -600,12 +621,15 @@ export function MVHost({ devices }: { devices: Device[] }) {
     return () => { show?.leave?.drop(); leaving?.recall(); leaving = null; gone(); picking = null; farOf = () => null; tell = () => {}; forgetMVs(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    isAdmin = canSettings;
     let last = 0;
     const ask = () => { if (document.hidden || Date.now() - last < 30_000) return; last = Date.now(); void refreshMVs(canSettings); };
+    const onVis = () => { folderWatch.visible(!document.hidden); ask(); };
     ask();
     const timer = setInterval(ask, 5 * 60_000);
-    for (const e of ['visibilitychange', 'online']) (e === 'online' ? window : document).addEventListener(e, ask);
-    return () => { clearInterval(timer); for (const e of ['visibilitychange', 'online']) (e === 'online' ? window : document).removeEventListener(e, ask); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('online', ask);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', ask); };
   }, [canSettings]);
   return <>
     {s && <Screen key={`screen-${s.song.id}`} s={s} />}

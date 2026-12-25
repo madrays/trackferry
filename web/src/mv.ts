@@ -1,4 +1,4 @@
-import type { MVItem } from './api.ts';
+import type { MVFolders, MVItem } from './api.ts';
 
 // 歌曲的 MV：这个浏览器放不放得了、选哪一个，以及看的时候原来的歌怎么停、看完怎么接。
 // 这里不碰页面和播放器，真正的暂停、继续由调用的人给进来，方便测试。
@@ -183,4 +183,96 @@ export function coveredWhy(dir: string, auto: string[], before: string[], after:
 export function inside(dir: string, parent: string): boolean {
   const [a, b] = [dir, parent].map((d) => d.replace(/\/+$/, '') + '/');
   return a.startsWith(b);
+}
+
+/** 扫 MV 文件夹时的再取间隔：前几次快一些，大文件夹放慢到 5 秒继续等，不自己放弃。 */
+export const mvScanWaits = [1000, 1000, 1500, 2000, 3000, 5000] as const;
+
+export interface MVScanWatch {
+  /** 拿到新结果（打开页面或保存后）；还在扫就继续等，扫完或旧服务端没带 scanning 就停。 */
+  feed(res: MVFolders, opts?: { saved?: boolean }): void;
+  /** 页面切到后台先不问，回到前台立刻核对一次。 */
+  visible(shown: boolean): void;
+  /** 立刻停止等待，不再发请求。 */
+  stop(): void;
+}
+
+/** 在扫描 MV 文件夹期间按退避间隔再取，扫完、出错或关掉页面立刻停下。 */
+export function watchMVScan(opts: {
+  fetch: () => Promise<MVFolders>;
+  onData: (res: MVFolders) => void;
+  onRefresh: () => void;
+  onError: (err: Error) => void;
+  waits?: readonly number[];
+  hidden?: () => boolean;
+}): MVScanWatch {
+  const waits = opts.waits ?? mvScanWaits;
+  const hidden = opts.hidden ?? (() => typeof document !== 'undefined' && document.hidden);
+  const countOf = (r: MVFolders) => r.folders.reduce((n, f) => n + f.videos, 0) + (r.auto ?? []).reduce((n, f) => n + f.videos, 0);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let gen = 0, step = 0, waiting = false, inFlight = false;
+  let prevCount: number | null = null;
+  const clear = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  const schedule = () => {
+    clear();
+    if (!waiting || inFlight || hidden()) return;
+    const ms = waits[Math.min(step, waits.length - 1)];
+    const myGen = gen;
+    timer = setTimeout(() => { timer = null; poll(myGen); }, ms);
+  };
+  const poll = (myGen: number) => {
+    if (!waiting || myGen !== gen || inFlight || hidden()) return;
+    inFlight = true;
+    step++;
+    void opts.fetch().then((res) => {
+      if (myGen === gen) inFlight = false;
+      if (!waiting || myGen !== gen) return;
+      const count = countOf(res), grew = prevCount !== null && count !== prevCount;
+      prevCount = count;
+      opts.onData(res);
+      if (res.scanning) {
+        if (grew) opts.onRefresh();
+        schedule();
+      } else {
+        waiting = false;
+        clear();
+        opts.onRefresh();
+      }
+    }, (e: unknown) => {
+      if (myGen === gen) inFlight = false;
+      if (!waiting || myGen !== gen) return;
+      waiting = false;
+      clear();
+      opts.onError(e instanceof Error ? e : new Error(String(e)));
+    });
+  };
+  return {
+    feed(res, { saved = false } = {}) {
+      const wasWaiting = waiting;
+      gen++;
+      inFlight = false;
+      clear();
+      prevCount = countOf(res);
+      if (res.scanning) {
+        waiting = true;
+        step = 0;
+        if (saved) opts.onRefresh();
+        schedule();
+      } else {
+        waiting = false;
+        if (saved || wasWaiting) opts.onRefresh();
+      }
+    },
+    visible(shown) {
+      if (!waiting) return;
+      if (!shown) { clear(); return; }
+      if (timer === null && !inFlight) poll(gen);
+    },
+    stop() {
+      gen++;
+      waiting = false;
+      inFlight = false;
+      clear();
+    },
+  };
 }

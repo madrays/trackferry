@@ -663,8 +663,8 @@ export interface ExtraFolder { name: string; dir: string; readable: boolean; err
 /** 配给一首歌的视频。video、audio 是编码，空的是不知道。 */
 export interface MVItem { id: number; name: string; container: string; video: string; audio: string; width: number; height: number; duration_ms: number; size: number; auto: boolean }
 export interface MVFolder { dir: string; videos: number; error?: string }
-/** folders：另外指定的；auto：自动找的音乐文件夹；covered：刚才要加、其实已经会自动找的 */
-export interface MVFolders { folders: MVFolder[]; auto?: MVFolder[]; covered?: string[] }
+/** folders：另外指定的；auto：自动找的音乐文件夹；covered：刚才要加、其实已经会自动找的；scanning：后台还在扫文件夹或读视频信息 */
+export interface MVFolders { folders: MVFolder[]; auto?: MVFolder[]; covered?: string[]; scanning?: boolean }
 export interface FolderChange { folder_extra: ExtraFolder[]; folder: MusicFolder; use: LibrarySources; library: LibraryStatus }
 export interface FolderBrowse { dir: string; parent: string; dirs: { name: string; path: string }[]; authorized: { name: string; path: string }[] }
 

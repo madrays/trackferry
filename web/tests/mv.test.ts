@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { MVItem } from '../src/api.ts';
-import { choose, coveredWhy, leave, sharpness, verdict, whyNot, type Far } from '../src/mv.ts';
+import type { MVFolders, MVItem } from '../src/api.ts';
+import { choose, coveredWhy, leave, sharpness, verdict, watchMVScan, whyNot, type Far } from '../src/mv.ts';
 
 // 一个认得 MP4、H.264、AAC 的普通浏览器；不认的一律空字符串。
 const plain = (type: string) => (/^(video\/(mp4|webm)|audio\/mpeg)$|avc1|vp9|mp4a|opus/.test(type) ? 'probably' : '');
@@ -262,4 +262,91 @@ test('MV 文件夹没有单独保存时，按各自的原因说', () => {
   assert.match(why('/clips/live', ['/clips'], ['/clips']), /「live」已经包含在「clips」里，不用加/);
   assert.match(why('/clips/', ['/clips'], ['/clips']), /「clips」已经添加过了/);
   assert.match(why('/clips/live', ['/clips/live'], ['/clips']), /原来的「live」已包含在「clips」里/);
+});
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('MV 文件夹扫描等待：先 0 后 1、扫完即停、旧服务端不轮询', async () => {
+  const seen: MVFolders[] = [];
+  let refreshes = 0, asks = 0;
+  const replies: MVFolders[] = [
+    { folders: [{ dir: '/clips', videos: 0 }], scanning: true },
+    { folders: [{ dir: '/clips', videos: 1 }] },
+  ];
+  const w = watchMVScan({
+    waits: [15, 25],
+    hidden: () => false,
+    fetch: async () => { asks++; await delay(10); return replies.shift() ?? { folders: [{ dir: '/clips', videos: 1 }] }; },
+    onData: (r) => seen.push(r),
+    onRefresh: () => { refreshes++; },
+    onError: (e) => { throw e; },
+  });
+  // 旧服务端没有 scanning 字段：打开时不额外请求，也不触发刷新。
+  w.feed({ folders: [{ dir: '/clips', videos: 0 }] });
+  await delay(50);
+  assert.deepEqual([asks, refreshes, seen.length], [0, 0, 0]);
+
+  // 新服务端保存后返回 scanning=true：短间隔再取直到扫完，扫完后刷新并停止。
+  w.feed({ folders: [{ dir: '/clips', videos: 0 }], scanning: true }, { saved: true });
+  assert.equal(refreshes, 1, '保存时先刷一次，移除能立刻生效');
+  await delay(120);
+  assert.equal(asks, 2);
+  assert.deepEqual(seen.map((r) => [r.folders[0].videos, !!r.scanning]), [[0, true], [1, false]]);
+  assert.equal(refreshes, 2, '扫完后再刷新一次');
+  await delay(80);
+  assert.equal(asks, 2, '扫完就停');
+  w.stop();
+});
+
+test('MV 文件夹扫描等待：大文件夹持续等待不放弃、出错与关闭页面立刻停止', async () => {
+  let asks = 0, errors = 0, refreshes = 0;
+  const w = watchMVScan({
+    waits: [10, 15],
+    hidden: () => false,
+    fetch: async () => {
+      asks++;
+      if (asks < 5) return { folders: [{ dir: '/big', videos: 0 }], scanning: true };
+      return { folders: [{ dir: '/big', videos: 0 }] }; // 扫完确实为空
+    },
+    onData: () => {},
+    onRefresh: () => { refreshes++; },
+    onError: () => { errors++; },
+  });
+  w.feed({ folders: [{ dir: '/big', videos: 0 }], scanning: true });
+  await delay(140);
+  assert.deepEqual([asks, refreshes, errors], [5, 1, 0], '超过退避档位仍继续等直到扫完');
+
+  // 扫描期间出错：停下来，不再继续取。
+  let failAsks = 0;
+  const errMsgs: string[] = [];
+  const wErr = watchMVScan({
+    waits: [10],
+    hidden: () => false,
+    fetch: async () => { failAsks++; throw new Error('服务端出错'); },
+    onData: () => {},
+    onRefresh: () => {},
+    onError: (e) => errMsgs.push(e.message),
+  });
+  wErr.feed({ folders: [{ dir: '/big', videos: 0 }], scanning: true });
+  await delay(60);
+  assert.deepEqual([failAsks, errMsgs], [1, ['服务端出错']]);
+
+  // 扫描中关闭页面（stop）：立刻停止，迟到的回复也丢弃。
+  let finishInFlight = (_: MVFolders) => {};
+  let stopAsks = 0, gotData = 0, stopRefreshes = 0;
+  const wStop = watchMVScan({
+    waits: [10],
+    hidden: () => false,
+    fetch: () => { stopAsks++; return new Promise<MVFolders>((r) => { finishInFlight = r; }); },
+    onData: () => { gotData++; },
+    onRefresh: () => { stopRefreshes++; },
+    onError: () => {},
+  });
+  wStop.feed({ folders: [{ dir: '/big', videos: 0 }], scanning: true });
+  await delay(30);
+  assert.equal(stopAsks, 1);
+  wStop.stop();
+  finishInFlight({ folders: [{ dir: '/big', videos: 1 }] });
+  await delay(50);
+  assert.deepEqual([stopAsks, gotData, stopRefreshes], [1, 0, 0]);
 });

@@ -867,3 +867,44 @@ func TestMVParentSkipsMusic(t *testing.T) {
 		}
 	}
 }
+
+type failingServer struct {
+	fakeServer
+	err error
+}
+
+func (f *failingServer) Rows(ctx context.Context, page, size int) ([]Row, int, error) {
+	if f.err != nil {
+		return nil, 0, f.err
+	}
+	return f.fakeServer.Rows(ctx, page, size)
+}
+
+func TestMVScanningStopsOnErrorAndEmpty(t *testing.T) {
+	ctx := t.Context()
+	l, _ := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 200)})
+	srv := &failingServer{fakeServer: fakeServer{linked: true, titles: []string{"云海"}}, err: errors.New("boom")}
+	l.Servers = []Server{srv}
+	if err := l.Linked(ctx, KindNavidrome); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetFolder(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if l.MVScanning() {
+		t.Fatal("初始不应在扫描")
+	}
+	if err := l.Scan(ctx); err == nil {
+		t.Fatal("应返回服务器同步错误")
+	}
+	if l.MVScanning() {
+		t.Fatal("扫描出错后不应一直处于 scanning")
+	}
+	srv.err = nil
+	if err := l.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l.MVScanning() {
+		t.Fatal("扫完为空后不应处于 scanning")
+	}
+}

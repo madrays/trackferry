@@ -50,6 +50,29 @@ type mvState struct {
 	changed atomic.Int64
 	scope   atomic.Int64  // 音源或文件夹变过，不能再借用此前的清单
 	wake    chan struct{} // 有文件头要读
+
+	// 后台扫描或读文件头的进度，供设置页判断是否继续等结果。
+	mu          sync.Mutex
+	runner      bool   // Run 正在后台跑，已排队的扫描和读头才会被领走
+	scanSeq     uint64 // 已安排的扫描序号
+	scanDone    uint64 // 已结束的扫描序号
+	scanning    bool   // Scan 正在执行（含 scanMVFolders）
+	headsSeq    uint64 // 已安排的读头序号
+	headsDone   uint64 // 已结束的读头序号
+	headsActive int    // 正在执行的 ReadVideoHeads 次数
+}
+
+// MVScanning 报告后台是否正在扫描文件夹或读取视频信息。
+func (l *Library) MVScanning() bool {
+	l.mvs.mu.Lock()
+	defer l.mvs.mu.Unlock()
+	if l.mvs.scanning || l.mvs.headsActive > 0 {
+		return true
+	}
+	if !l.mvs.runner {
+		return false
+	}
+	return l.mvs.scanSeq != l.mvs.scanDone || l.mvs.headsSeq != l.mvs.headsDone
 }
 
 type mvTable struct {
@@ -64,6 +87,11 @@ type mvTable struct {
 
 func (l *Library) videosChanged() {
 	l.mvs.changed.Add(1)
+	l.mvs.mu.Lock()
+	if l.mvs.runner {
+		l.mvs.headsSeq++
+	}
+	l.mvs.mu.Unlock()
 	select {
 	case l.mvs.wake <- struct{}{}:
 	default:
@@ -751,7 +779,18 @@ func (l *Library) runVideoHeads(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-l.mvs.wake:
-			if err := l.guardedHeads(ctx); err != nil && ctx.Err() == nil {
+			l.mvs.mu.Lock()
+			seq := l.mvs.headsSeq
+			l.mvs.headsActive++
+			l.mvs.mu.Unlock()
+			err := l.guardedHeads(ctx)
+			l.mvs.mu.Lock()
+			l.mvs.headsActive--
+			if seq > l.mvs.headsDone {
+				l.mvs.headsDone = seq
+			}
+			l.mvs.mu.Unlock()
+			if err != nil && ctx.Err() == nil {
 				l.log.Warn("MV　视频信息没有读完，下次扫描再读", "原因", err)
 			}
 		}
@@ -770,6 +809,14 @@ func (l *Library) guardedHeads(ctx context.Context) (err error) {
 
 // ReadVideoHeads 读配上了歌的视频，每个只读一次。网盘上的不打开，免得触发限流。
 func (l *Library) ReadVideoHeads(ctx context.Context) error {
+	l.mvs.mu.Lock()
+	l.mvs.headsActive++
+	l.mvs.mu.Unlock()
+	defer func() {
+		l.mvs.mu.Lock()
+		l.mvs.headsActive--
+		l.mvs.mu.Unlock()
+	}()
 	remote := &remoteFSCache{}
 	shown := time.Now()
 	for {

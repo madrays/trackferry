@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type MVFolders } from '../api';
 import { coveredWhy, inside } from '../mv';
 import { FolderPick, troubles } from './FolderPick';
+import { onMVFolders, trackMVFolders } from './MV';
 import { Setting } from './Setting';
 
 const icon = <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6.5h16v11H4zM10.4 9.6v4.8l4-2.4z" /></svg>;
@@ -16,8 +17,19 @@ export function MVFoldersCard() {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   useEffect(() => {
-    api.mvFolders().then(setData, (e: Error) => setError(e.message));
-    api.library().then((l) => setPackaged(!!l.packaged), () => {});
+    let alive = true;
+    const off = onMVFolders((res, err) => {
+      if (!alive) return;
+      if (res) { setData(res); setError(''); }
+      else if (err) { setData((d) => d ? { ...d, scanning: false } : d); setError(err); }
+    });
+    api.mvFolders().then((res) => {
+      if (!alive) return;
+      setData(res);
+      trackMVFolders(res);
+    }, (e: Error) => { if (alive) setError(e.message); });
+    api.library().then((l) => { if (alive) setPackaged(!!l.packaged); }, () => {});
+    return () => { alive = false; off(); };
   }, []);
   const folders = data?.folders ?? [];
   const auto = data?.auto ?? [];
@@ -32,6 +44,7 @@ export function MVFoldersCard() {
     const res = await api.setMVFolders(dirs);
     setData(res);
     setError('');
+    trackMVFolders(res, { saved: true });
     const covered = res.covered ?? [], twice = before.some((d) => inside(d, added) && inside(added, d)); // 加了一样的，服务端不另说
     const after = res.folders.map((f) => f.dir), found = (res.auto ?? []).map((f) => f.dir);
     setNote((covered.length || !twice ? covered : [added]).map((d) => coveredWhy(d, found, before, after)).join(''));
@@ -49,7 +62,7 @@ export function MVFoldersCard() {
         {folders.length > 0 && <ul role="list">{folders.map((f) => (
           <li key={f.dir}>
             <div><b>{last(f.dir)}</b><small className="mono">{f.dir}</small>
-              {f.error === 'covered' ? <small>{auto.some((a) => inside(f.dir, a.dir)) ? '这里已经会自动找，可以移除' : '没有单独扫描，可以移除'}</small> : f.error ? <small className="fold-bad">{f.error === 'missing' ? '现在找不到' : troubles[f.error] ?? f.error}</small> : <small className="num">{f.videos.toLocaleString('zh-CN')} 个视频</small>}</div>
+              {f.error === 'covered' ? <small>{auto.some((a) => inside(f.dir, a.dir)) ? '这里已经会自动找，可以移除' : '没有单独扫描，可以移除'}</small> : f.error ? <small className="fold-bad">{f.error === 'missing' ? '现在找不到' : troubles[f.error] ?? f.error}</small> : data?.scanning && f.videos === 0 ? <small>正在找视频…</small> : <small className="num">{f.videos.toLocaleString('zh-CN')} 个视频</small>}</div>
             <button type="button" className="btn btn-small btn-quiet" disabled={!!busy} aria-label={`移除 ${last(f.dir)}`} onClick={() => void remove(f.dir)}>{busy === f.dir ? '正在移除…' : '移除'}</button>
           </li>
         ))}</ul>}
