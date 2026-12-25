@@ -8,7 +8,7 @@ export interface HistoryItem { song: HereSong; time: number }
 /** 1.31 以前整份存在浏览器里的列表，只读一次，用来搬到服务端 */
 export interface OldList {
   songs: HereSong[]; i: number; at: number; list: string; drift: boolean; mode: PlayMode; volume: number;
-  source?: Source; playlist_id?: string;
+  source?: Source; playlist_id?: string; revision?: string;
 }
 type Position = Omit<OldList, 'songs'> & { revision: string; schema: 1; current?: string };
 let opened: Promise<IDBDatabase> | undefined;

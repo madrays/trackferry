@@ -34,15 +34,31 @@ let s: Here = { songs: [], i: 0, count: 0, more: false, list: '', mode: 'loop', 
 
 /** 存下的样子：每个标签页各用各的，另留最近放过的那份给新开的页面。 */
 interface Kept { owner: string; revision: string; at: number; volume: number; session_ms?: number; source?: Source; line: Omit<Saved, 'songs'> }
-function readKept(): (Omit<Kept, 'line'> & { line: Saved }) | null {
-  for (const box of [sessionStorage, localStorage]) {
-    try {
-      const k = JSON.parse(box.getItem(KEY) ?? 'null') as Kept | null;
-      const list = k?.owner === owner && JSON.parse(box.getItem(LIST_KEY) ?? 'null');
-      if (k && list?.revision === k.revision && list.songs?.[k.line.i]) return { ...k, line: { ...k.line, songs: list.songs } };
-    } catch { /* 读不了就当没有 */ }
-  }
+function readKeptFrom(box: Storage): (Omit<Kept, 'line'> & { line: Saved }) | null {
+  try {
+    const k = JSON.parse(box.getItem(KEY) ?? 'null') as Kept | null;
+    const list = k?.owner === owner && JSON.parse(box.getItem(LIST_KEY) ?? 'null');
+    if (k && list?.revision === k.revision && list.songs?.[k.line.i]) return { ...k, line: { ...k.line, songs: list.songs } };
+  } catch { /* 读不了就当没有 */ }
   return null;
+}
+function readKept(): { kept: Omit<Kept, 'line'> & { line: Saved }; shared: boolean } | null {
+  const own = readKeptFrom(sessionStorage);
+  if (own) return { kept: own, shared: false };
+  const other = readKeptFrom(localStorage);
+  if (other) return { kept: other, shared: true };
+  return null;
+}
+/** 同一份旧列表永远算出同一个创建键，避免断网或丢回包重复迁移时在服务端建两份。 */
+function migrateKey(scope: 'h' | 'l', old: OldList): string {
+  const text = `${scope}|${owner}|${old.revision ?? ''}|${old.mode}|${old.i}|${old.list}|${old.songs.map(songID).join(',')}`;
+  let a = 0x811c9dc5, b = 0x9e3779b1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x85ebca6b);
+  }
+  return `migrate:${scope}:${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
 }
 /** 1.31 以前存在浏览器里的列表。 */
 function readOldList(): (OldList & { session_ms?: number }) | null {
@@ -133,6 +149,42 @@ function checkSleep() {
   return true;
 }
 
+let claiming = '';
+const tab = `${Date.now()}-${Math.random()}`;
+const bc = typeof BroadcastChannel === 'function' ? (() => { try { return new BroadcastChannel(KEY); } catch { return null; } })() : null;
+bc?.addEventListener('message', (e) => {
+  const m = e.data as { type?: string; id?: string; from?: string } | null;
+  if (!m || m.from === tab || !m.id) return;
+  if (m.type === 'who' && (line?.owns(m.id) || claiming === m.id && tab < (m.from ?? ''))) {
+    bc.postMessage({ type: 'mine', id: m.id, from: tab });
+  } else if (m.type === 'mine' && line?.id === m.id) {
+    line.markShared();
+  }
+});
+function claimSession(id: string): Promise<boolean> {
+  if (!bc) return Promise.resolve(false);
+  claiming = id;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      bc.removeEventListener('message', onMsg);
+      if (claiming === id) claiming = '';
+      if (ok) bc.postMessage({ type: 'mine', id, from: tab });
+      resolve(ok);
+    };
+    const onMsg = (e: MessageEvent) => {
+      const m = e.data as { type?: string; id?: string; from?: string } | null;
+      if (m && m.from !== tab && m.id === id && m.type === 'mine') finish(false);
+    };
+    bc.addEventListener('message', onMsg);
+    bc.postMessage({ type: 'who', id, from: tab });
+    const timer = setTimeout(() => finish(true), 40);
+  });
+}
+
 const asked = <T,>(method: string, path: string, body?: unknown, last?: boolean) => api.playSession<T>(method, path, body, last);
 function newLine(): PlaySession {
   const x: PlaySession = new PlaySession({
@@ -142,6 +194,19 @@ function newLine(): PlaySession {
     play: () => { if (x === line) { newIntent(); start(x.i, 0, s.on); } },
     stop: () => { if (x === line) { newIntent(); if (x.songs.length) park(); else here.stop(); } },
     said: (text) => { if (x === line) say(text); },
+    made: (id) => {
+      if (x !== line || !x.migrating) return;
+      // 旧列表只有在新会话确实建好、且新页能从 localStorage 读到它之后才删
+      claim();
+      keep();
+      if (readKeptFrom(localStorage)?.line.id !== id) return;
+      if (!listen) {
+        try { localStorage.removeItem(OLD_KEY); localStorage.removeItem(`${OLD_KEY}.queue`); } catch { /* 下次再删 */ }
+      } else {
+        void forgetOldList(listen).catch(() => {});
+      }
+    },
+    claimSession,
   });
   return x;
 }
@@ -193,18 +258,20 @@ export async function bindPlayer(session: Session | null) {
   if (preserve) keep();
   else {
     // 只恢复明确属于当前账号的，绝不自动恢复无归属或其他账号的旧数据
-    const kept = readKept();
-    if (kept) {
-      line = newLine().load(kept.line);
+    const found = readKept();
+    if (found) {
+      const { kept, shared } = found;
+      line = newLine().load(kept.line, shared);
       if (next) source = kept.source;
       rest(line, kept.at, { volume: kept.volume, session_ms: next ? Date.now() : kept.session_ms });
+      if (!shared && line.id) bc?.postMessage({ type: 'who', id: line.id, from: tab });
       line.resume();
     }
   }
   const initial = intent;
   if (!next) {
     const old = !line && readOldList();
-    if (old) bringOver(old, () => { localStorage.removeItem(OLD_KEY); localStorage.removeItem(`${OLD_KEY}.queue`); });
+    if (old) bringOver(old, 'h');
     return;
   }
   try {
@@ -213,19 +280,24 @@ export async function bindPlayer(session: Session | null) {
     recent = restored.history;
     if (restored.old && !line && intent === initial) {
       source = restored.old.source;
-      bringOver(restored.old, () => void forgetOldList(next).catch(() => {}));
+      bringOver(restored.old, 'l');
     }
     changed();
   } catch { if (listen === next) say('本次听歌记录可能无法保存'); }
 }
-/** 旧版存在浏览器里的列表：照样停在原来的地方，在服务端建好了才删旧的。 */
-function bringOver(old: OldList & { session_ms?: number }, forget: () => void) {
-  const x = newLine().prepare({ source: { type: 'songs', songs: old.songs.map(wire), dealt: old.mode === 'shuffle' || undefined }, start: old.i, mode: old.mode, list: old.list, position_ms: Math.max(0, Math.round(old.at)), follow: old.drift || undefined }, { songs: old.songs, i: old.i });
+/** 旧版存在浏览器里的列表：照样停在原来的地方，用固定键在服务端建好并写入 localStorage 后才删旧的。 */
+function bringOver(old: OldList & { session_ms?: number }, scope: 'h' | 'l') {
+  const x = newLine().prepare(
+    { source: { type: 'songs', songs: old.songs.map(wire), dealt: old.mode === 'shuffle' || undefined }, start: old.i, mode: old.mode, list: old.list, position_ms: Math.max(0, Math.round(old.at)), follow: old.drift || undefined },
+    { songs: old.songs, i: old.i },
+    false,
+    migrateKey(scope, old),
+  );
   x.playlist_id = old.playlist_id;
   line = x;
   rest(x, old.at, { volume: old.volume, session_ms: old.playlist_id ? old.session_ms ?? Date.now() : undefined });
-  const migrated = x.open();
-  migrated.then(() => { try { forget(); } catch { /* 下次再删 */ } }, () => {});
+  keep();
+  void x.open();
 }
 /** 停在一张列表的某处，不出声。 */
 function rest(x: PlaySession, at: number, more: Partial<Here> = {}) {
@@ -255,7 +327,6 @@ function savePlaylistPosition(finished = false, force = false) {
   void fetch(`/api/lists/${encodeURIComponent(s.playlist_id)}/progress`, {method:'PUT', headers:{'Content-Type':'application/json','X-Requested-With':'trackferry'}, keepalive:true, body:JSON.stringify(data)}).catch(() => {});
 }
 
-const tab = `${Date.now()}-${Math.random()}`;
 let mine = false; // 最近放歌的是不是这个标签页
 let written: HereSong[] | undefined;
 let revision = '';
