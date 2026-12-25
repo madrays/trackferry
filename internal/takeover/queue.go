@@ -1,7 +1,6 @@
 package takeover
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,6 +197,11 @@ func (d *Dispatcher) PlayMode(ctx context.Context, dev string) string {
 		return mode
 	}
 	d.mu.Unlock()
+	return d.savedMode(ctx, dev)
+}
+
+// 建新列表时旧队列可能还在放，只读音箱保存的模式。
+func (d *Dispatcher) savedMode(ctx context.Context, dev string) string {
 	if m, _ := d.Store.Setting(ctx, settingMode+dev); m == ModeShuffle || m == ModeOne || m == ModeOrder {
 		return m
 	}
@@ -747,7 +751,7 @@ func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string
 			return store.TakeoverRun{}, ErrMoved
 		}
 	}
-	if d.PlayMode(ctx, dev.DeviceID) == ModeShuffle {
+	if d.savedMode(ctx, dev.DeviceID) == ModeShuffle {
 		if start != 0 {
 			ids[0], ids[at] = ids[at], ids[0]
 			rest := ids[1:]
@@ -1343,7 +1347,11 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 	q.order = slices.Clone(q.ids)
 	picked := index >= 0
 	at := max(index, 0)
-	if scope.Mode == "" && d.PlayMode(ctx, dev.DeviceID) == ModeShuffle {
+	mode := scope.Mode
+	if mode == "" {
+		mode = d.savedMode(ctx, dev.DeviceID)
+	}
+	if scope.Mode == "" && mode == ModeShuffle {
 		if picked {
 			q.ids[0], q.ids[at] = q.ids[at], q.ids[0]
 			rest := q.ids[1:]
@@ -1358,7 +1366,7 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 		tries = min(10, len(q.ids))
 	}
 	// 按顺序放一次的到尾就停，不绕回第一首：听到最后一集的人不该又从头听起。
-	if mode := cmp.Or(scope.Mode, d.PlayMode(ctx, dev.DeviceID)); mode == ModeOrder {
+	if mode == ModeOrder {
 		tries = min(tries, len(q.ids)-at)
 	}
 	var last error

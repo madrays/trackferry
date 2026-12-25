@@ -104,7 +104,6 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 	}
 	rt.List, rt.order = "文件夹“"+node.Name+"”", rows
 	rt.queue = append(append([]int64{}, rows[first:]...), rows[:first]...)
-	rt.mix = !rt.Ordered && !in.InOrder
 	l.State, l.Detail = online.StateHit, fmt.Sprintf("%s，%d 首连着放", rt.List, len(rows))
 	l.Candidates = show([]library.Match{m})
 	rt.Because("选它", "%s", l.Detail)

@@ -598,6 +598,10 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		d.Log.Info("点歌　处理", "记录", c.ID, "模式", mode, "阶段", s, "说明", why)
 	}
 	in := intent.Intent{Kind: c.IntentKind, Title: c.IntentTitle, Artist: c.IntentArtist, Control: c.IntentControl}
+	if in.Kind == intent.KindList && in.Control == intent.ListFolder {
+		// 命令表保留了原话，读回旧口令也能补上未单独保存的顺序要求。
+		in.InOrder = intent.Spoken(c.Query).InOrder
+	}
 	tr := d.Live.Begin(live.Flow{Kind: "command", DeviceID: c.DeviceID, Device: d.name(c.DeviceID), CommandID: c.ID, Said: c.Query,
 		UpstreamMS: c.UpstreamMS, SeenMS: c.SeenMS, Intent: in})
 	ctx = live.With(ctx, tr)
@@ -808,7 +812,7 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	// 和网页送歌一样记下是哪首：切换输出、电视跟随、接着放都要从这里读，语音点的歌缺了它就当成不是我们的。
 	req := Request{DeviceID: c.DeviceID, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, StartAt: offset, Trace: tr, Answer: utf8.RuneCountInString(c.Answer), Song: songOf(rt, t), PlaybackEvent: d.playbackEvents(c.DeviceID, rt, rt.List)}
 	since := time.Now().UnixMilli()
-	d.goesOn(&req, rt, false)
+	d.goesOn(&req, rt, in, false)
 	d.heard(c.DeviceID, c.Query, since)
 	if _, err := d.Engine.Start(ctx, req); err != nil {
 		d.Drop(c.DeviceID)

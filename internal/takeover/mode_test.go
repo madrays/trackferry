@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"trackferry/internal/intent"
 	"trackferry/internal/routing"
 )
 
@@ -131,7 +132,7 @@ func TestRandomPlayOverridesSingleRepeat(t *testing.T) {
 	rt := &routing.Route{List: "随机播放", Shuffled: true}
 	rt.SetQueueForTest([]int64{4, 2, 1})
 	*asked = nil
-	d.goesOn(&req, rt, false)
+	d.goesOn(&req, rt, intent.Spoken("随机播放"), false)
 	if got := d.PlayMode(ctx, "d1"); got != ModeShuffle {
 		t.Fatalf("voice random PlayMode = %q, want shuffle", got)
 	}
