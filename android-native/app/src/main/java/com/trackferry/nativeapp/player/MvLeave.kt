@@ -57,6 +57,8 @@ class MvLeave(
     private val farMine = carry == null || carry.track == track
     private var quiet: Deferred<Result<Unit>>? = carry?.quiet // 没请它停过，就不用管它
     private var pending: Job? = null // 还在等停稳，还没发出「接着放」或「下一首」
+    private var sent: Job? = null // 「接着放」已经发出去，还没办完
+    private val before: Job? = carry?.sent // 上一次的「接着放」办完了再请它停
     private var refused = false // 上次没请停
     var over = false
         private set
@@ -72,6 +74,7 @@ class MvLeave(
         val stopped = refused && f.state() == MvFar.State.HELD
         val asked = quiet ?: scope.async {
             try {
+                before?.join()
                 Result.success(if (stopped) Unit else f.stop())
             } catch (e: CancellationException) {
                 throw e
@@ -89,13 +92,13 @@ class MvLeave(
     /** 中途关掉：回到原来的歌和秒数。 */
     fun back() = once {
         resume()
-        farGoes { it.resume() }
+        farGoes(resumes = true) { it.resume() }
     }
 
     /** 完整看完：原来放着这首的放下一首，原来就停着的还停着，从别处点进来的回到原来的歌。 */
     fun done() = once {
         if (far != null && quiet != null) {
-            farGoes { if (farMine) it.next() else it.resume() }
+            farGoes(resumes = !farMine) { if (farMine) it.next() else it.resume() }
             if (!mine) resume()
         } else if (!mine) {
             resume()
@@ -107,11 +110,15 @@ class MvLeave(
     /** 什么都不接：歌已经在别处响了，或睡眠定时到了。 */
     fun drop() = once {}
 
-    /** 取消尚未发出的远端恢复，返回是否拦住了。 */
+    /** 关掉后又重开：远端恢复还没发出就取消，已经发出还没办完就等它办完再请停。返回是否要接过那台设备。 */
     internal fun cancelResume(): Boolean {
-        val job = pending?.takeIf { it.isActive } ?: return false
-        job.cancel()
-        pending = null
+        if (sent != null) {
+            quiet = null // 它正要响起来，得重新请停
+        } else {
+            val job = pending?.takeIf { it.isActive } ?: return false
+            job.cancel()
+            pending = null
+        }
         over = false
         return true
     }
@@ -132,7 +139,7 @@ class MvLeave(
         if (was && same()) deck.toggle()
     }
 
-    private fun farGoes(go: suspend (MvFar) -> Unit) {
+    private fun farGoes(resumes: Boolean, go: suspend (MvFar) -> Unit) {
         val f = far ?: return
         val asked = quiet ?: return
         pending = scope.launch {
@@ -146,12 +153,15 @@ class MvLeave(
                 MvFar.State.OTHER -> return@launch
                 else -> Unit
             }
+            if (resumes) sent = coroutineContext[Job]
             try {
                 go(f)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 tell("${f.name}没能接着放：${e.message ?: "没有回应"}")
+            } finally {
+                sent = null
             }
         }
     }

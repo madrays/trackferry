@@ -35,6 +35,36 @@ class MvControllerTest {
     }
 
     @Test
+    fun reopeningWhileTheSpeakerIsAlreadyComingBackStopsItAgain() = runTest {
+        val resumed = CompletableDeferred<Unit>()
+        val far = object : MvFar {
+            val calls = mutableListOf<String>()
+            override val name = "客厅小爱"
+            override suspend fun stop() { calls += "停" }
+            override fun state() = MvFar.State.HELD
+            override suspend fun resume() { calls += "接着放"; resumed.await() }
+            override suspend fun next() = Unit
+        }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        mv.close()
+        runCurrent()
+        host.far = null // 音箱还显示暂停，问不出它正要响
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertEquals(MvPhase.HUSHING, mv.show.value?.phase)
+        assertEquals(listOf("停", "接着放"), far.calls)
+        resumed.complete(Unit)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertEquals("等它办完再停一次", listOf("停", "接着放", "停"), far.calls)
+        mv.close()
+        runCurrent()
+        assertEquals("接着放", far.calls.last())
+    }
+
+    @Test
     fun songStopsFirstAndComesBackAfterMvIsReleased() = runTest {
         val mv = opened()
         assertEquals(MvPhase.ON, mv.show.value?.phase)
