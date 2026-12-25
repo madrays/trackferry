@@ -103,7 +103,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 
-async function open(hash, { output = 'here', at = 20000, phone = false, motion = 'reduce', phase = '', side = false, clock = false, iphone = false, lock = false, fnos = false, size } = {}) {
+async function open(hash, { output = 'here', at = 20000, phone = false, motion = 'reduce', phase = '', side = false, clock = false, iphone = false, lock = false, fnos = false, standalone = false, size } = {}) {
   const context = await browser.newContext({ ...(fnos && { userAgent: 'Mozilla/5.0 (Linux; Android 14; Demo; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36' }), viewport: size ?? (side ? { width: 667, height: 375 } : phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }), isMobile: phone, hasTouch: phone, reducedMotion: motion, serviceWorkers: 'block' });
   const page = await context.newPage(), errors = [];
   if (clock) await page.clock.install();
@@ -114,6 +114,7 @@ async function open(hash, { output = 'here', at = 20000, phone = false, motion =
     delete Element.prototype.webkitRequestFullscreen;
     for (const k of ['fullscreenEnabled', 'webkitFullscreenEnabled']) Object.defineProperty(document, k, { value: false });
   });
+  if (standalone) await page.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { configurable: true, value: true }); });
   await page.addInitScript((ok) => { window.locked = []; ScreenOrientation.prototype.lock = async (to) => { window.locked.push(to); if (!ok) throw new DOMException('不能锁', 'NotSupportedError'); }; }, lock);
   await page.addInitScript(({ output, at, songs, phase }) => {
     localStorage.setItem('trackferry.play-output', output);
@@ -1322,7 +1323,54 @@ const checks = {
     await page.getByRole('button', { name: '小窗播放' }).click();
     assert.equal(await page.evaluate(() => window.asked), false, '我们的还能用');
     await video('v.disablePictureInPicture');
+    assert.equal(await page.getByRole('button', { name: '小窗播放' }).count(), 1, '别的错误按钮还在');
     await close();
+  },
+  async 主屏幕打开不显示小窗() {
+    for (const [standalone, count] of [[true, 0], [false, 1]]) {
+      const { page, video, close } = await open('#/library/tracks', { ...phoneOn, standalone });
+      await tag(page, 1).tap();
+      await video('!v.paused && v.currentTime > .1');
+      assert.equal(await page.evaluate(() => navigator.standalone), standalone ? true : undefined);
+      assert.equal(await page.getByRole('button', { name: '小窗播放' }).count(), count, standalone ? '主屏幕打开没有小窗按钮' : '普通打开有小窗按钮');
+      assert.equal(await page.evaluate(() => document.querySelector('.mv-video video').disablePictureInPicture), true, standalone ? '不显示按钮也挡住浏览器自带的' : '挡住浏览器自带的');
+      await close();
+    }
+  },
+  async 小窗用不了就收起按钮() {
+    const { page, video, close } = await open('#/library/tracks');
+    await page.evaluate(() => { HTMLVideoElement.prototype.requestPictureInPicture = async () => { throw new DOMException('这里不能小窗', 'NotSupportedError'); }; });
+    await tag(page, 1).click();
+    await video('!v.paused && v.currentTime > .1');
+    await page.getByRole('button', { name: '小窗播放' }).click();
+    await page.getByRole('button', { name: '小窗播放' }).waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => document.querySelector('.mv-video video').disablePictureInPicture), true, '收起按钮后仍挡住浏览器自带的');
+    assert.equal(await page.locator('.mv-acts').isVisible(), true, '还有别的按钮时胶囊留着');
+    await close();
+  },
+  async 竖屏少按钮或没有按钮不剩空胶囊() {
+    for (const [standalone, count] of [[false, 1], [true, 0]]) {
+      state = { ...fresh(), session: { ...session, can: { ...session.can, settings: false } } };
+      const { page, video, close } = await open('#/library/tracks', { ...phoneOn, standalone });
+      await tag(page, 1).tap();
+      await video('!v.paused && v.currentTime > .1');
+      assert.equal(await page.locator('.mv-acts button').count(), count);
+      if (count) {
+        const box = await page.locator('.mv-acts').evaluate((el) => {
+          const a = el.getBoundingClientRect(), b = el.querySelector('button').getBoundingClientRect();
+          return { display: getComputedStyle(el).display, w: b.width, centered: Math.abs((b.left + b.right) / 2 - (a.left + a.right) / 2) };
+        });
+        assert.notEqual(box.display, 'none', '剩一个按钮时胶囊还在');
+        assert.ok(box.w > 80 && box.w <= 140.5, `唯一按钮宽度正常：${box.w}`);
+        assert.ok(box.centered < 1, `唯一按钮居中：${box.centered}`);
+      } else {
+        assert.equal(await page.evaluate(() => {
+          const el = document.querySelector('.mv-acts');
+          return !el || getComputedStyle(el).display === 'none' || el.getBoundingClientRect().height === 0;
+        }), true, '按钮全收起时不剩空胶囊');
+      }
+      await close();
+    }
   },
   async 减少动态效果时气泡暂停真的停住() {
     state.talk = talk;

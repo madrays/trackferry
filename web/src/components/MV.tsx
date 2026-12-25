@@ -602,19 +602,25 @@ function Screen({ s }: { s: Showing }) {
   // 浏览器会在视频上叠自己的小窗按钮；我们有自己的，就不让它再出来，真要进小窗时才放开。
   const canFloat = useRef(false);
   canFloat.current ||= document.pictureInPictureEnabled || !!(video as OldVideo).webkitSupportsPresentationMode?.('picture-in-picture');
-  const ours = canFloat.current;
+  const floatCapable = canFloat.current;
+  // iPhone、iPad 从主屏幕打开时标志说能小窗，真去请求却放不出来：不显示按钮，浏览器自带的小窗按钮照旧挡住。
+  const [ours, setOurs] = useState(floatCapable && (navigator as Navigator & { standalone?: boolean }).standalone !== true);
   useEffect(() => {
-    if (!ours) return;
+    if (!floatCapable) return;
     const guard = () => { if (!floating(video)) video.disablePictureInPicture = true; };
     guard();
     for (const e of ['leavepictureinpicture', 'webkitpresentationmodechanged']) video.addEventListener(e, guard);
     return () => { for (const e of ['leavepictureinpicture', 'webkitpresentationmodechanged']) video.removeEventListener(e, guard); };
-  }, [video, ours]);
+  }, [video, floatCapable]);
   const float = () => {
     const v = video as OldVideo, on = floating(v);
     if (!on) v.disablePictureInPicture = false;
-    if (document.pictureInPictureEnabled) void (on ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => { if (!floating(v)) v.disablePictureInPicture = true; });
-    else v.webkitSetPresentationMode?.(on ? 'inline' : 'picture-in-picture');
+    const failed = (e: unknown) => {
+      if (!floating(v)) v.disablePictureInPicture = true;
+      if (!on && (e as DOMException | undefined)?.name === 'NotSupportedError') setOurs(false);
+    };
+    if (document.pictureInPictureEnabled) void (on ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(failed);
+    else try { v.webkitSetPresentationMode?.(on ? 'inline' : 'picture-in-picture'); } catch (e) { failed(e); }
   };
   const key = (e: React.KeyboardEvent | KeyboardEvent) => {
     wake();
@@ -722,6 +728,7 @@ function Screen({ s }: { s: Showing }) {
       <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
   </div>;
   const floats = !!talk && bubbles && on && seen && !closing, stopped = !playing || covered;
+  const hasActs = !!(on && wide && h.canVolume || on && talk || change || on && ours || on && wide && (fillable || big));
   const cls = ['mv', wide ? 'mv-wide' : 'mv-tall', full && 'mv-full', turned && 'mv-turned', hidden && 'mv-idle', closing && 'mv-closing', aim !== null && 'mv-aim', talk && bubbles && on && 'mv-talks'].filter(Boolean).join(' ');
   return createPortal(
     <dialog ref={box} className="mv-box" aria-label={`《${song.title}》的 MV`} onCancel={(e) => { if (e.target !== box.current) return; e.preventDefault(); escape(); }} onClose={(e) => { if (e.target === box.current) close(); }} onKeyDown={key}>
@@ -757,13 +764,13 @@ function Screen({ s }: { s: Showing }) {
                 {ten('前进 10 秒', 'M19.6 4.8v3.9h-3.9M19.2 8.7A8.3 8.3 0 1 0 20.3 13', 10)}
               </div>
             </>}
-            <div className={`mv-acts${wide ? '' : ' glass'}`}>
+            {hasActs && <div className={`mv-acts${wide ? '' : ' glass'}`}>
               {on && wide && h.canVolume && <div className="ctl-vol mv-vol"><button type="button" className="foot-btn" aria-label={h.volume ? '静音' : '打开声音'} title={h.volume ? '静音' : '打开声音'} onClick={hush}>{h.volume ? icons.volume : icons.mute}</button><input type="range" min={0} max={100} value={h.volume} style={{ '--v': `${h.volume}%` } as CSSProperties} aria-label="音量" onChange={(e) => here.volume(Number(e.target.value))} /></div>}
               {on && talk && <TalkButton what={wide ? '热评弹幕' : undefined}><span className="mv-lab" aria-hidden="true">热评</span></TalkButton>}
               {change && act(swap, draw(swapSign), change)}
               {on && ours && act('小窗播放', draw('M4 5.5h16v13H4zM12 12h5.5v4H12z'), float, '', '小窗')}
               {on && wide && (fillable || big) && act(grow, draw(lain && big ? standSign : big ? shrinkSign : fillSign), big ? stand : fill)}
-            </div>
+            </div>}
           </footer>
         </div>
       </div>
