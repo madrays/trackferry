@@ -29,7 +29,7 @@
   .tv-arrival.glass { margin-inline: auto 0; }
   /* 顶上没有返回按钮的页面，给提示慢慢让出一行，文件夹页本来就空着。用一块占位而不是内边距：已经往下翻时，浏览器会稳住正在看的地方 */
   .shell:is(.at-library, .at-more, .at-charts)::before { content: ''; display: block; height: 0; transition: height .35s var(--out); }
-  .shell:is(.at-library, .at-more, .at-charts):has(.tv-arrival):not(:has(.folders-shell))::before { height: 40px; }
+  .shell:is(.at-library, .at-more, .at-charts):has(.tv-arrival):not(:has(.folders-page))::before { height: 40px; }
   /* 搜索框吸在顶上，让它自己长高 */
   .at-search .search-top { transition: padding-top .35s var(--out); }
   .at-search:has(.tv-arrival) .search-top { padding-top: calc(var(--safe-top) + 62px); }

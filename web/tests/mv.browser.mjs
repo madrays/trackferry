@@ -1287,6 +1287,19 @@ const checks = {
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.topbar-sub-title')).opacity === '0');
       await close();
     }
+    // 文件夹页本来就空着一行：还在读、读不到的时候也不让位
+    for (const slow of [true, false]) {
+      state = fresh();
+      state.tv = tv;
+      const { page, close } = await open('#/home', { ...phoneOn, size: { width: 390, height: 844 } });
+      await page.route('**/api/library/folders/tree', (r) => slow ? undefined : r.fulfill({ json: { enabled: true, available: false, nodes: [] } }));
+      await page.evaluate(() => { location.hash = '#/library/folders'; });
+      await page.locator(slow ? '.folders-page' : '.folders-page .notice').first().waitFor();
+      await page.locator('.tv-arrival').waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.shell'), '::before').height), '0px', slow ? '文件夹还在读' : '文件夹读不到');
+      await close();
+    }
     // 正在看 MV：播放页盖在提示上面
     state = fresh();
     const { page, video, close } = await open('#/library/tracks', phoneOn);

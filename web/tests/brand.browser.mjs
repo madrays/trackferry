@@ -140,6 +140,42 @@ try {
     assert.equal(await first.inputValue(), 'demo', what);
     await phone.close();
   }
+  // 飞牛 App 里弹出键盘：形象不高过它那一格；页面能滚以后，水线跟着形象走；没有形象的出错页，卡片在中间。
+  {
+    config = { preset: 'koi' };
+    session = { authenticated: false, multi_user: true };
+    const ua = 'Mozilla/5.0 (Linux; Android 14; Demo; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 FNAppVer/1.36.0';
+    const phone = await browser.newContext({ viewport: { width: 360, height: 780 }, userAgent: ua, isMobile: true, hasTouch: true, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    const p = await phone.newPage();
+    p.on('pageerror', e => errors.push(e.message));
+    await p.addInitScript(() => { // 记下画水面时用的水线
+      const names = new Map(), gl = WebGL2RenderingContext.prototype, find = gl.getUniformLocation, set = gl.uniform1f;
+      gl.getUniformLocation = function (program, name) { const at = find.call(this, program, name); if (at) names.set(at, name); return at; };
+      gl.uniform1f = function (at, v) { if (names.get(at) === 'uH') window.waterline = v; return set.call(this, at, v); };
+    });
+    await p.route('**/*', serve);
+    await p.goto('http://localhost/?fnos=1');
+    await p.locator('.auth-raft canvas').waitFor();
+    await p.setViewportSize({ width: 360, height: 352 });
+    await p.waitForTimeout(300);
+    const at = () => p.evaluate(() => { const fish = document.querySelector('.auth-raft canvas'), q = fish.getBoundingClientRect(); return { top: q.top, cell: document.querySelector('.auth-raft').getBoundingClientRect().top, line: q.top + fish.offsetWidth - 2, water: window.waterline }; });
+    let q = await at();
+    assert.ok(q.top >= q.cell - .5, `键盘弹出时形象没有高过它那一格：${JSON.stringify(q)}`);
+    for (const y of [0, 60, 120]) {
+      await p.evaluate(y => scrollTo(0, y), y);
+      await p.waitForTimeout(300);
+      q = await at();
+      assert.ok(Math.abs(q.water - q.line) < 1.5, `滚动 ${y} 后水线跟着形象：${JSON.stringify(q)}`);
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.unroute('**/*');
+    await p.route('**/*', route => route.request().url().endsWith('/api/session') ? route.fulfill({ status: 500, json: { error: 'internal', message: '服务端正忙' } }) : serve(route));
+    await p.goto('http://localhost/');
+    await p.getByText('打不开管理页').waitFor();
+    const card = await p.locator('.auth-card').boundingBox();
+    assert.ok(Math.abs(card.y + card.height / 2 - 422) < 40, `出错页的卡片在中间：${JSON.stringify(card)}`);
+    await phone.close();
+  }
   assert.deepEqual(errors, []);
   console.log('登录和首次设置：手机、平板和键盘弹出时，形象都不挡表单');
   console.log('四帧动画、减少动态效果、自定义整图和图集缺失时的静态回退均正常');

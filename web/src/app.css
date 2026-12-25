@@ -646,9 +646,10 @@ small { font-size: 13px; }
   .words { left: var(--gut); right: var(--gut); top: calc(var(--shore) + 66px); bottom: auto; text-align: center; } .words h1 { --w: calc((100vw - 2 * var(--gut)) / var(--n)); font-size: clamp(27px, calc(var(--w) * .96), 62px); -webkit-line-clamp: 2; } .said { font-size: 15px; margin-bottom: 4px; } .said span { display: block; margin: 0; } .by { font-size: 16px; margin-top: 2px; }
   .below { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 70px); flex-direction: column; gap: 12px; align-items: stretch; padding: 0; } .verdict { justify-content: center; gap: 16px; } .ask { flex: none; }
   /* 上面一格放形象，下面一格放表单，跟着页面一起滚。形象按格子的高度缩；图画到水线下面 .16 个身子，也要留在格子里 */
-  .auth { --top: max(24px, var(--safe-top)); grid-template-rows: minmax(112px, 1fr) auto; align-items: end; justify-items: stretch; padding-top: var(--top); padding-bottom: 40px; }
+  .auth { --top: max(24px, var(--safe-top)); justify-items: stretch; padding-top: var(--top); padding-bottom: 40px; }
+  .auth:has(.auth-raft) { grid-template-rows: minmax(112px, 1fr) auto; align-items: end; }
   .auth-raft { position: relative; left: auto; top: auto; width: auto; height: 100%; container-type: size; }
-  .auth-raft .fish { --s: min(52vw, 30svh, 100cqh / 1.16); position: absolute; width: var(--s); left: calc(50% - var(--s) / 2); top: calc(min(38svh - var(--top), 100cqh - .16 * var(--s)) - var(--s)); }
+  .auth-raft .fish { --s: min(52vw, 30svh, 100cqh / 1.16); position: absolute; width: var(--s); left: calc(50% - var(--s) / 2); top: max(0px, min(38svh - var(--top), 100cqh - .16 * var(--s)) - var(--s)); }
   .auth h1 { font-size: 52px; } .auth-card { width: 100%; }
   .log { padding-bottom: 130px; } .log-day li > button { grid-template-columns: 50px minmax(0, 1fr) auto; gap: 14px; } .log-day .cover { width: 50px; } .log-time { display: none; } .log-end { flex-direction: column; align-items: flex-end; gap: 0; }
   .lib-head { grid-template-columns: 1fr; margin-bottom: 26px; } .lib-search { grid-column: 1; grid-row: auto; margin-top: 18px; } .wall { gap: 10px; } .wall-row { gap: 14px; }
