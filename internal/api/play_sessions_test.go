@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -179,6 +180,42 @@ func TestPlaySessionFlow(t *testing.T) {
 		t.Fatal(l)
 	}
 	web.do("GET", "", nil, 200)
+}
+
+// 放回时带上能重建整份的来源；会话重建后不知道条目号，按歌指认也能改。
+func TestPlaySessionRebuilds(t *testing.T) {
+	_, web, _ := sessionServer(t)
+	t.Parallel()
+	made := web.do("POST", "", obj{"key": "k", "source": obj{"type": "library"}, "track_id": 1, "mode": "order"}, 201)
+	at := "/" + made.ID
+	source := func() string { b, _ := json.Marshal(web.do("POST", at+"/restore", nil, 200).Source); return string(b) }
+	if got := source(); got != `{"type":"library"}` || made.Source != nil {
+		t.Fatal(got, made.Source)
+	}
+	on := obj{"online": "kuwo:1", "title": "在线示例"}
+	r := web.do("POST", at+"/ops", obj{"rev": 0, "ops": []obj{
+		{"op": "at", "entry": obj{"id": 2}, "round": 0, "position_ms": 0, "seq": 1},
+		{"op": "insert", "key": "1", "where": "next", "source": obj{"type": "songs", "songs": []obj{on}}},
+		{"op": "remove", "key": "2", "entry": obj{"id": 5}},
+		{"op": "move", "key": "3", "entry": obj{"id": 6}, "after_entry": obj{"online": "kuwo:1"}},
+		{"op": "move", "key": "4", "entry": obj{"id": 1}, "after_entry": obj{"id": 5}}, // 不在了，不能当成挪到最前
+	}}, 200)
+	var got []string
+	for _, e := range r.Window {
+		got = append(got, songKey(e.ID, e.Online))
+	}
+	want := map[string]bool{}
+	for _, k := range got {
+		want[k] = true
+	}
+	i := slices.Index(got, "kuwo:1")
+	if len(got) != 6 || want[songKey(5, "")] || got[i-1] != songKey(2, "") || got[i+1] != songKey(6, "") || len(r.Gone) != 1 {
+		t.Fatal(got, r.Gone)
+	}
+	if s := source(); !strings.Contains(s, `"songs"`) || !strings.Contains(s, "kuwo:1") || strings.Contains(s, `"id":5}`) || strings.Count(s, "{") != 7 {
+		t.Fatal(s)
+	}
+	web.do("POST", at+"/ops", obj{"rev": 0, "ops": []obj{{"op": "remove", "key": "x", "entry": obj{}}}}, 400)
 }
 
 func TestPlaySessionRefusals(t *testing.T) {

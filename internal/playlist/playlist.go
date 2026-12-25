@@ -413,6 +413,16 @@ func (l *List) find(codes []int32) map[int32]int32 {
 	return have
 }
 
+// Find 找这首歌现在的条目号，不在列表里返回 false。
+func (l *List) Find(song Song) (int, bool) {
+	c := int32(song.ID)
+	if song.Online != nil {
+		c = l.keys[song.Online.Key]
+	}
+	slot, ok := l.find([]int32{c})[c]
+	return int(slot), ok && c != 0
+}
+
 // Dealt 用在歌已经打乱好的时候：改成随机，但这一轮就按现在的顺序放，下一轮起才重新打乱。
 func (l *List) Dealt() {
 	l.mode = Shuffle

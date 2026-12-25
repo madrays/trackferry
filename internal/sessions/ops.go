@@ -31,7 +31,9 @@ type Op struct {
 	Last        bool // Insert：加到队尾，否则是下一首
 	Songs       []playlist.Song
 	After       int // Move：挪到哪条后面，-1 是最前
-	Mode        playlist.Mode
+	// 不知道条目号时说是哪首歌，执行到这一步时再找，给了就不看 Slot、After
+	Song, AfterSong *playlist.Song
+	Mode            playlist.Mode
 }
 
 // Result 是一批操作之后的样子。
@@ -64,6 +66,7 @@ func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64,
 		was := e.state()
 		asked := map[uint64]bool{} // 这一批里已经算过的键
 		for _, op := range ops {
+			op.Slot, op.After = e.slotOf(op.Song, op.Slot), e.slotOf(op.AfterSong, op.After)
 			if op.Do == At {
 				e.moveTo(s, op, &out)
 				continue
@@ -118,6 +121,17 @@ func (r *Result) then(step playlist.Step) {
 	if step != playlist.Keep && r.Step != playlist.Stop {
 		r.Step = step
 	}
+}
+
+// slotOf 是这首歌现在的条目号，没说是哪首就用给的 slot。找不到是 -2，-1 已经用来表示最前。
+func (e *session) slotOf(song *playlist.Song, slot int) int {
+	if song == nil {
+		return slot
+	}
+	if at, ok := e.list.Find(*song); ok {
+		return at
+	}
+	return -2
 }
 
 func (e *session) moveTo(s *Service, op Op, out *Result) {

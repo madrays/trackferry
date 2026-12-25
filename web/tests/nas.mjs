@@ -40,6 +40,7 @@ export class NAS {
       if (start < 0) this.fail(409, 'track_moved');
       this.keys.add(body.key);
       const s = { id: `s${++this.n}`, key: body.key, rows: ids.map((x, slot) => ({ slot, id: x, kind: 'listed' })), order: ids.map((_, slot) => slot), at: start, round: 0, mode: body.mode, rev: 1, seq: 0, position: body.position_ms ?? 0, done: new Map(), list: body.list ?? '列表', slots: ids.length,
+        source: body.source, follow: body.follow,
         playlist: body.source.type === 'playlist' ? body.source.id : undefined };
       if (body.mode === 'shuffle' && !body.source.dealt) this.mix(s);
       if (body.follow) for (let x = 1; x <= this.library; x++) if (!ids.includes(x)) { s.rows.push({ slot: s.slots, id: x, kind: 'auto' }); s.order.push(s.slots++); }
@@ -50,7 +51,7 @@ export class NAS {
     if (method === 'DELETE') { if (id) this.all.delete(id); else this.all.clear(); return undefined; }
     const s = this.all.get(id);
     if (!s) this.fail(404, 'no_session');
-    if (what === 'restore') return this.view(s, true);
+    if (what === 'restore') return { ...this.view(s, true), ...this.origin(s) };
     if (what === 'window') {
       const q = new URL(path, 'http://nas').searchParams;
       if (q.has('from')) return { ...this.view(s), check: this.check(), window: this.page(s, Number(q.get('from')), Number(q.get('limit'))) };
@@ -59,6 +60,14 @@ export class NAS {
     }
     return this.ops(s, body);
   }
+  /** 手选的和改过的，按现在的顺序给出全部歌 */
+  origin(s) {
+    if (s.source && s.source.type !== 'songs') return { source: s.source, follow: s.follow };
+    const rows = s.order.map((x) => s.rows[x]).filter((x) => !s.follow || x.kind !== 'auto');
+    return { source: { type: 'songs', songs: rows.map((x) => (typeof x.id === 'number' ? { id: x.id } : { online: x.id })), dealt: s.mode === 'shuffle' }, follow: s.follow };
+  }
+  /** 没给条目号时按歌找，找不到是 -2 */
+  slot(s, slot, entry) { return entry ? s.rows.find((x) => x.id === (entry.id ?? entry.online) && s.order.includes(x.slot))?.slot ?? -2 : slot; }
   check() { return `${this.boot}.${[...this.dead].join()}`; }
   mix(s) { const rest = s.order.filter((x) => x !== s.at).reverse(); s.order = s.at >= 0 ? [s.at, ...rest] : rest; }
   entry(s, slot, index, round) {
@@ -81,7 +90,8 @@ export class NAS {
     for (const op of body.ops) if (op.op === 'insert') this.expand(op.source); // 有一个不对，一个都不做
     const was = { rev: s.rev, round: s.round }, gone = [];
     let step = 'keep';
-    for (const op of body.ops) {
+    for (const raw of body.ops) {
+      const op = { ...raw, slot: this.slot(s, raw.slot, raw.entry), after: this.slot(s, raw.after, raw.after_entry) };
       if (op.op === 'at') {
         if (op.seq <= s.seq) continue;
         s.seq = op.seq;
@@ -124,6 +134,7 @@ export class NAS {
         s.mode = op.mode;
         s.rev++;
       } else if (op.op === 'swap') { s.rows[op.slot].id = op.song.id; s.rev++; } else { s.order = [s.at]; s.rev++; }
+      if (op.op !== 'mode') s.source = s.follow = undefined;
       s.done.set(op.key, mine);
       if (mine !== 'keep') step = mine;
     }

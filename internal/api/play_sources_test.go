@@ -799,6 +799,12 @@ func TestPlaySessionBatchSharesSources(t *testing.T) {
 			t.Fatal(second, refused.Error)
 		}
 	}
+	// 接别的输出那一份也是整份，同样算数。
+	from := obj{"type": "output", "session": made.ID}
+	if refused := x.web.do("POST", "/"+made.ID+"/ops", obj{"rev": 0, "ops": []obj{{"op": "insert", "key": "j", "where": "end", "source": from},
+		{"op": "insert", "key": "k", "where": "end", "source": from}}}, 400); refused.Error != "too_many_songs" {
+		t.Fatal(refused.Error)
+	}
 	// 同一个 key 只做一次，第二条不占数。
 	same := obj{"op": "insert", "key": "i", "where": "end", "source": obj{"type": "library"}}
 	x.ops(made.ID, nil, same, same)

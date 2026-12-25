@@ -26,6 +26,7 @@ interface Seen { slot: number; index: number; round: number; kind: 'listed' | 'q
 interface View {
   id: string; rev: number; total: number; mode: PlayMode; at: number; index: number; round: number; position_ms: number; seq: number;
   step?: 'keep' | 'play' | 'stop'; window?: Seen[]; check?: string; current?: Seen; gone?: number[]; skipped?: number; list?: string; playlist_id?: string; resumed?: boolean;
+  source?: Make['source']; follow?: boolean; // 只在放回的答复里
 }
 /** 留着的一张列表，给「放回」看的。 */
 export interface Kept { id: string; list: string; title: string; artist: string; cover?: string; index: number; total: number }
@@ -51,7 +52,7 @@ export interface Host {
   claimSession?(id: string): Promise<boolean>;
 }
 export interface Saved {
-  id: string; key: string; make?: Make; edited: boolean; rev: number; check: string; seq: number; round: number; ops: Op[];
+  id: string; key: string; make?: Make; edited: boolean; rev: number; check: string; seq: number; round: number; ops: Op[]; past?: Op[];
   songs: HereSong[]; i: number; count: number; mode: PlayMode; list: string; playlist_id?: string; shared?: boolean;
 }
 /** 点播放时页面上已经有的歌。part：来源里还有别的。 */
@@ -78,6 +79,13 @@ function songOf(x: Seen): HereSong {
 }
 
 type Wire = ReturnType<typeof wire>;
+/** 条目号不知道时，告诉服务端是哪首歌。 */
+const named = (id: string) => (/^t\d+$/.test(id) ? { id: Number(id.slice(1)) } : { online: id });
+/** 会话重建后条目号和轮次都换了，只有歌还认得。 */
+const stripped = (ops: Op[]) => {
+  const bare = (r?: Ref) => r && { id: r.id };
+  return ops.map((x) => ({ ...x, on: bare(x.on), entry: bare(x.entry), after: bare(x.after) }));
+};
 const wireID = (x: Wire) => songID({ track_id: x.id, online: x.online });
 
 export class PlaySession implements Hand<HereSong> {
@@ -104,6 +112,7 @@ export class PlaySession implements Hand<HereSong> {
   private seq = 0;
   private round = 0;
   private ops: Op[] = [];
+  private past: Op[] = []; // 服务端做过的改动，按原来的来源重建时照着再做一遍
   private slots = new Map<string, number>(); // 建好前就在手里的歌 → 条目号
   private moved = 0;    // 位置变过几次
   private told = 0;     // 报到第几次
@@ -169,13 +178,13 @@ export class PlaySession implements Hand<HereSong> {
 
   save(): Saved {
     const from = this.songs.length > 1000 ? Math.max(0, this.i - BEFORE) : 0;
-    return { id: this.id, key: this.key, make: this.make, edited: this.edited, rev: this.rev, check: this.check, seq: this.seq, round: this.round, ops: this.ops,
+    return { id: this.id, key: this.key, make: this.make, edited: this.edited, rev: this.rev, check: this.check, seq: this.seq, round: this.round, ops: this.ops, past: this.past,
       songs: from || this.songs.length > 1000 ? this.songs.slice(from, this.i + AFTER) : this.songs, i: this.i - from, count: this.count, mode: this.mode, list: this.list, playlist_id: this.playlist_id,
       ...(this.shared ? { shared: true } : {}) };
   }
   load(x: Saved, shared = false) {
-    const { id, key, make, edited, rev, check, seq, round, ops, songs, i, count, mode, list, playlist_id, shared: wasShared } = x;
-    Object.assign(this, { id, key, make, edited, rev, check, seq, round, ops, songs, i, count, mode, list, playlist_id });
+    const { id, key, make, edited, rev, check, seq, round, ops, past = [], songs, i, count, mode, list, playlist_id, shared: wasShared } = x;
+    Object.assign(this, { id, key, make, edited, rev, check, seq, round, ops, past, songs, i, count, mode, list, playlist_id });
     this.syncedMode = mode;
     this.shared = !!id && (shared || !!wasShared);
     if (this.shared) {
@@ -195,6 +204,7 @@ export class PlaySession implements Hand<HereSong> {
     const v = await this.host.ask<View>('POST', `${BASE}/${id}/restore`);
     this.id = v.id;
     this.shared = true;
+    if (v.source) this.make = { source: v.source, mode: v.mode, list: v.list, follow: v.follow };
     this.adopt(v);
     return v.position_ms;
   }
@@ -479,10 +489,11 @@ export class PlaySession implements Hand<HereSong> {
     return this.make?.follow && songs?.length === 1 ? undefined : songs; // 单点一首后面接的是服务端的随机歌
   }
 
-  /** 手选和旧版迁移的歌没有别的来源。把已确认的编辑记回整份，没发完的只在重建时算进去。 */
+  /** 记下已确认的编辑，没发完的只在重建时算进去。手选和旧版迁移的歌没有别的来源，直接改在整份里。 */
   private rememberSongs(ops: Op[]) {
     const make = this.make, original = this.suppliedSongs;
-    if (!make || !original || !ops.some((x) => x.op !== 'mode')) return;
+    if (!make || !ops.some((x) => x.op !== 'mode')) return;
+    if (!original) { this.past = [...this.past, ...stripped(ops.filter((x) => x.op !== 'mode'))]; return; }
     const songs = original.slice();
     const index = (id?: string) => songs.findIndex((x) => wireID(x) === id);
     for (const x of ops) {
@@ -519,7 +530,7 @@ export class PlaySession implements Hand<HereSong> {
     const at = this.host.position(), mine = this.songs.filter((x) => x.round === on.round);
     const whole = mine.length >= this.count;
     const base = { mode: this.mode, position_ms: Math.max(0, Math.round(at.ms)), list: this.list };
-    if (!whole) this.rememberSongs(this.ops);
+    if (!whole && this.suppliedSongs) this.rememberSongs(this.ops);
     const start = whole ? -1 : this.suppliedSongs?.findIndex((x) => wireID(x) === songID(on)) ?? -1;
     if (start >= 0 && this.make) {
       this.make = { ...base, source: this.make.source, start, follow: this.make.follow };
@@ -527,9 +538,8 @@ export class PlaySession implements Hand<HereSong> {
       this.edited = false;
     } else if (!hand && this.make && this.make.source.type !== 'songs' && (!this.edited || !whole)) {
       this.make = { ...base, source: this.make.source, follow: this.make.follow, ...(on.track_id ? { track_id: on.track_id } : { online: on.online }) };
-      const strip = (r?: Ref) => r && { id: r.id };
-      // 按原来源重建：保留待发编辑操作（清掉旧会话的条目号与轮次，模式已写入 base）
-      this.ops = this.ops.filter((x) => x.op !== 'mode').map((x) => ({ ...x, on: strip(x.on), entry: strip(x.entry), after: strip(x.after) }));
+      // 按原来源重建：做过的和待发的编辑都再做一遍（模式已写入 base）
+      this.ops = [...this.past, ...stripped(this.ops.filter((x) => x.op !== 'mode'))];
       this.edited = this.ops.length > 0;
     } else {
       const songs = mine.filter((x) => !x.why || x === on);
@@ -537,6 +547,7 @@ export class PlaySession implements Hand<HereSong> {
       this.ops = []; // 手里的已经改过了
       this.edited = false;
     }
+    this.past = [];
     this.first = songID(on);
     this.songs = this.songs.map((x) => ({ ...x, slot: undefined }));
   }
@@ -553,19 +564,15 @@ export class PlaySession implements Hand<HereSong> {
   }
 
   private async post() {
-    let sending = this.ops.slice(0, this.one ? 1 : 80), said = '';
+    const sending = this.ops.slice(0, this.one ? 1 : 80);
+    let said = '';
     const told = this.moved, ops: Record<string, unknown>[] = [];
     for (const { on, entry, after, ...x } of sending) {
-      const there = on && this.slotOf(on), spot = `${there}/${on?.round}`;
+      // 条目号还不知道（前面刚插的，或重建后在窗口外）就说是哪首，服务端做到这一步时再找
+      const there = on && this.slotOf(on), spot = `${there ?? on?.id}/${on?.round}`;
       const slot = entry && this.slotOf(entry), to = after && this.slotOf(after);
-      // 这一步用到的条目号还不知道（多半是前面刚插的）：先把前面的发出去，答复里会有
-      if (ops.length && (on && there === undefined || entry && slot === undefined || after && to === undefined)) {
-        sending = sending.slice(0, sending.findIndex((y) => y.key === x.key));
-        break;
-      }
-      if (there !== undefined && spot !== said) { said = spot; ops.push({ op: 'at', slot: there, round: on!.round ?? this.round, position_ms: 0, seq: ++this.seq }); }
-      if (entry && slot === undefined || after && to === undefined) continue; // 那首已经不在了
-      ops.push({ ...x, slot, after: to });
+      if (on && spot !== said) { said = spot; ops.push({ op: 'at', slot: there, entry: there === undefined ? named(on.id) : undefined, round: on.round ?? this.round, position_ms: 0, seq: ++this.seq }); }
+      ops.push({ ...x, slot, entry: entry && slot === undefined ? named(entry.id) : undefined, after: to, after_entry: after && to === undefined ? named(after.id) : undefined });
     }
     const at = sending.length === this.ops.length || this.one ? this.where() : null;
     if (at) ops.push(at);

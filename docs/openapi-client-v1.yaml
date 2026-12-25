@@ -136,7 +136,7 @@ components:
         current: { $ref: '#/components/schemas/PlayEntry' }
         gone:
           type: array
-          description: 已经不在、或不是这一轮的条目号
+          description: 已经不在、或不是这一轮的条目号；按 entry 找不到的记 -2
           items: { type: integer }
         playing:
           type: array
@@ -146,6 +146,10 @@ components:
         list: { type: string, description: 列表叫什么 }
         playlist_id: { type: string, description: 有它就按它上报歌单进度 }
         resumed: { type: boolean, description: 创建时接上了上次放到的地方 }
+        source:
+          description: 只在放回的返回里，照它能重建整份。手选的和改过的是 songs，按现在的顺序给出全部歌
+          allOf: [{ $ref: '#/components/schemas/PlaySource' }]
+        follow: { type: boolean, description: 只在放回的返回里，重建时原样带上 }
     PlayOp:
       type: object
       required: [op]
@@ -153,7 +157,10 @@ components:
       properties:
         op: { type: string, enum: [at, insert, remove, move, swap, mode, clear_upcoming] }
         key: { type: string, maxLength: 64 }
-        slot: { type: integer, description: at、remove、move、swap 必填 }
+        slot: { type: integer, description: at、remove、move、swap 必填，或改给 entry }
+        entry:
+          description: 不知道 slot 时说是哪首，只给 id 或 online
+          allOf: [{ $ref: '#/components/schemas/PlaySong' }]
         round: { type: integer, description: at 必填 }
         position_ms: { type: integer, format: int64 }
         seq: { type: integer, format: int64, minimum: 1, description: at 必填，不大于已收到的就丢掉 }
@@ -161,7 +168,10 @@ components:
         where: { type: string, enum: [next, end] }
         source: { $ref: '#/components/schemas/PlaySource' }
         song: { $ref: '#/components/schemas/PlaySong' }
-        after: { type: integer, description: move 必填，-1 是最前 }
+        after: { type: integer, description: move 必填，-1 是最前，或改给 after_entry }
+        after_entry:
+          description: 不知道 after 时说是哪首，写法同 entry
+          allOf: [{ $ref: '#/components/schemas/PlaySong' }]
         mode: { type: string, enum: [order, loop, shuffle, one] }
     ListAbout:
       type: object
@@ -2433,7 +2443,7 @@ paths:
         '200':
           description: |
             电视播放状态和当前队列。投屏的列表超过 20000 首、又没有传 from 或 relay 时，只给正在放的那首附近 200 首，
-            count 和 index 按这一段算。发 jump、remove 时把 revision、entry 原样带回，index 用这一段里的位置。
+            count 和 index 按这一段算，并带 whole=false，表示不能当整份接到别处。发 jump、remove 时把 revision、entry 原样带回，index 用这一段里的位置。
         '403':
           description: 纯听模式禁止读取快照，错误码 local_only
         '409':

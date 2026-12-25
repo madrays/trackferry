@@ -599,6 +599,40 @@ test('长列表会话被删后编辑触发 remake：保留待发插播与移出�
   assert.equal(p.next.includes(victim.track_id!), false, '重建后本地移出操作不应丢失');
 });
 
+test('会话没了再重建：滚出窗口的移出、移动照样生效，做过的改动也不丢', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 1000;
+  await p.start({ track_id: 1, mode: 'order' }, [1], 0, true);
+  await settle();
+  const find = (id: number) => p.line.songs.find((x) => x.track_id === id)!;
+  p.line.remove(find(150));
+  await settle();
+  await p.line.more();
+  nas.all.clear();
+  p.line.move(find(320), -1);
+  p.line.remove(find(300));
+  await settle();
+  const order = nas.ids();
+  assert.deepEqual([order.length, order.includes(150), order.includes(300), order.indexOf(320) < order.indexOf(319)], [998, false, false, true]);
+  assert.deepEqual([p.on, nas.playing()], [1, 1]);
+});
+
+test('放回原来的列表：别的标签页在用或会话没了，都按整份另建，改过的也是', async () => {
+  for (const edited of [false, true]) for (const gone of [false, true]) {
+    const nas = new NAS(), a = page(nas), b = page(nas);
+    nas.library = 1000;
+    await a.start({ track_id: 3, mode: 'order' }, [3], 0, true);
+    if (edited) { a.line.remove(a.line.songs.find((x) => x.track_id === 5)!); await a.line.sent(); }
+    b.host.claimSession = async () => gone;
+    await b.line.restore(a.line.id);
+    if (gone) nas.all.clear();
+    b.line.tell();
+    await settle();
+    assert.notEqual(b.line.id, a.line.id);
+    assert.deepEqual([b.line.count, nas.ids().includes(5), nas.playing()], [edited ? 999 : 1000, !edited, 3]);
+  }
+});
+
 test('断网插歌后马上移出或排序：联网分批补报不丢失后续操作', async () => {
   const nas = new NAS(), p = page(nas);
   await p.start({ source: songs(1, 2, 3), start: 0 }, [1, 2, 3]);
