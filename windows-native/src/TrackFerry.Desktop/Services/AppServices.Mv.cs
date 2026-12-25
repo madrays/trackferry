@@ -48,6 +48,7 @@ public sealed partial class AppServices
     {
         Mv.Abandon();
         MvTracks.Reset();
+        HotComments.ClearCache();
     });
 
     private void DisposeMv()

@@ -30,12 +30,22 @@ public sealed partial class CommentsDrawerControl : UserControl
 
     public bool IsOpen => Visibility == Visibility.Visible;
 
+    /// <summary>抽屉打开或收起时通知外面（例如 MV 页用来停/续弹幕和取消淡出）。</summary>
+    public event EventHandler<bool>? IsOpenChanged;
+
     public CommentsDrawerControl()
     {
         InitializeComponent();
         var shadow = new ThemeShadow();
         DrawerCard.Shadow = shadow;
         DrawerCard.Translation = new Vector3(0, 0, 16);
+        SizeChanged += (_, _) => UpdateDrawerWidth();
+    }
+
+    private void UpdateDrawerWidth()
+    {
+        if (ActualWidth <= 0) return;
+        DrawerCard.Width = Math.Min(440, Math.Max(260, ActualWidth - 30));
     }
 
     public async Task OpenForTrackAsync(TrackItem track, string? highlightCommentId = null)
@@ -46,8 +56,11 @@ public sealed partial class CommentsDrawerControl : UserControl
 
         SongTitleText.Text = track.Title;
         SongArtistText.Text = track.ArtistName;
+        var wasOpen = IsOpen;
         Visibility = Visibility.Visible;
+        UpdateDrawerWidth();
         UpdateTabVisual();
+        if (!wasOpen) IsOpenChanged?.Invoke(this, true);
         await LoadCommentsPageAsync(reset: true, locateId: highlightCommentId);
     }
 
@@ -105,7 +118,9 @@ public sealed partial class CommentsDrawerControl : UserControl
 
     public void Close()
     {
+        if (!IsOpen) return;
         Visibility = Visibility.Collapsed;
+        IsOpenChanged?.Invoke(this, false);
     }
 
     public void RefreshTheme()

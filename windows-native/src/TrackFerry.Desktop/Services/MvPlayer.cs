@@ -55,6 +55,7 @@ internal sealed class MvPlayer : IMvPlayer
         Media.MediaFailed += OnFailed;
         Media.PlaybackSession.PlaybackStateChanged += OnMoved;
         Media.PlaybackSession.PositionChanged += OnMoved;
+        Media.PlaybackSession.NaturalVideoSizeChanged += OnMoved;
         Media.PlaybackSession.SeekCompleted += OnSeeked;
         Media.Source = _item;
     }
@@ -231,6 +232,7 @@ internal sealed class MvPlayer : IMvPlayer
         Media.MediaFailed -= OnFailed;
         Media.PlaybackSession.PlaybackStateChanged -= OnMoved;
         Media.PlaybackSession.PositionChanged -= OnMoved;
+        Media.PlaybackSession.NaturalVideoSizeChanged -= OnMoved;
         Media.PlaybackSession.SeekCompleted -= OnSeeked;
         Media.Pause();
         Closing?.Invoke();

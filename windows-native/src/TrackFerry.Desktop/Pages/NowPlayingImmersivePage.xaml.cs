@@ -61,7 +61,6 @@ public sealed partial class NowPlayingImmersivePage : Page
     private readonly SolidColorBrush _lyricInk2Brush = new();
     private readonly StageSpectrum _spectrum = new();
     private readonly Func<float[], bool> _readSpectrum; // 每帧都用，建一次
-    private bool _bubblesEnabled = true;
     private bool _bubblesHovered;
     private double _bubbleSpawnCooldown;
     private int _bubbleNextIdx;
@@ -121,9 +120,11 @@ public sealed partial class NowPlayingImmersivePage : Page
             _services.WaterStageEnabledChanged += OnWaterStageChanged;
             _services.ThemeManager.BackdropChanged += OnBackdropChanged;
             _services.StageChanged += OnStageChanged;
+            _services.HotComments.EnabledChanged += OnHotCommentsEnabledChanged;
             _services.Mv.Changed += OnMvChanged;
             _services.MvTracks.Changed += UpdateMvButton;
             MvLayer.CoverOpened += TintFromCover;
+            MvLayer.SetCommentsDrawerOpen(_services.MainWindow?.IsCommentsDrawerOpen == true);
             ApplyScrimForBackdrop();
             SetRenderPaused(_hostPaused);
             SyncTrackAndProgress(force: true);
@@ -148,6 +149,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             _services.ThemeManager.BackdropChanged -= OnBackdropChanged;
             _syncTimer.Stop();
             _services.StageChanged -= OnStageChanged;
+            _services.HotComments.EnabledChanged -= OnHotCommentsEnabledChanged;
             _services.Mv.Changed -= OnMvChanged;
             _services.MvTracks.Changed -= UpdateMvButton;
             MvLayer.CoverOpened -= TintFromCover;
@@ -367,15 +369,27 @@ public sealed partial class NowPlayingImmersivePage : Page
         MvLayer.Restyle();
 
         var enabled = _animate;
-        var bubbleBrush = new SolidColorBrush(enabled && _bubblesEnabled ? p.Stone : p.Ink3);
-        BubbleToggleIcon.SetActive(enabled && _bubblesEnabled);
+        var bubblesOn = _services.HotComments.Enabled;
+        var bubbleBrush = new SolidColorBrush(enabled && bubblesOn ? p.Stone : p.Ink3);
+        BubbleToggleIcon.SetActive(enabled && bubblesOn);
         BubbleToggleIcon.Foreground = bubbleBrush;
         BubbleToggleText.Foreground = bubbleBrush;
         var bubbleAction = !enabled ? "系统动画已关闭，点击查看热评" :
-            _bubblesEnabled ? "关闭热评气泡" : "开启热评气泡";
+            bubblesOn ? "关闭热评气泡" : "开启热评气泡";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BubbleToggleBtn, bubbleAction);
         ToolTipService.SetToolTip(BubbleToggleBtn, bubbleAction);
     }
+
+    private void OnHotCommentsEnabledChanged(bool enabled) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!IsLoaded) return;
+        if (!enabled) ClearAllBubbles();
+        UpdateModeTabsVisual();
+    });
+
+    internal bool DismissMvPopup() => _mvOpen && MvLayer.DismissPopup();
+
+    internal void SetCommentsDrawerOpen(bool open) => MvLayer.SetCommentsDrawerOpen(open);
 
     private void OnModeMvClick(object sender, RoutedEventArgs args)
     {
@@ -659,11 +673,10 @@ public sealed partial class NowPlayingImmersivePage : Page
         _comments.Clear();
         CommentsBadgeText.Visibility = Visibility.Collapsed;
 
-        CommentPage page;
+        TrackFerry.CoreBridge.Mv.HotCommentsSnapshot snapshot;
         try
         {
-            page = await _services.ActiveRepository.GetCommentsAsync(
-                track.Id, track.Title, track.ArtistName, "hot", 0, cts.Token);
+            snapshot = await _services.HotComments.LoadAsync(_services.ActiveRepository, track, cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -679,11 +692,10 @@ public sealed partial class NowPlayingImmersivePage : Page
             return;
         }
 
-        // 对齐 Web Comments.tsx：短热评优先浮起，长热评靠后
-        var shorts = page.Items.Where(c => c.Content.Length <= 100);
-        var longs = page.Items.Where(c => c.Content.Length > 100);
-        _comments.AddRange(shorts);
-        _comments.AddRange(longs);
+        if (snapshot.HasComments)
+        {
+            _comments.AddRange(snapshot.Items);
+        }
 
         _bubbleNextIdx = 0;
         _bubbleMadeCount = 0;
@@ -715,7 +727,7 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private void TickFloatingBubbles(double dt)
     {
-        if (!_bubblesEnabled || _comments.Count == 0 || BubblesCanvas.ActualWidth < 120 || BubblesCanvas.ActualHeight < 120)
+        if (!_services.HotComments.Enabled || _comments.Count == 0 || BubblesCanvas.ActualWidth < 120 || BubblesCanvas.ActualHeight < 120)
         {
             return;
         }
@@ -939,10 +951,10 @@ public sealed partial class NowPlayingImmersivePage : Page
             OpenCommentsDrawer();
             return;
         }
-        _bubblesEnabled = !_bubblesEnabled;
-        if (!_bubblesEnabled) ClearAllBubbles();
+        var on = _services.HotComments.Toggle();
+        if (!on) ClearAllBubbles();
         UpdateModeTabsVisual();
-        _services.MainWindow?.ShowToast(_bubblesEnabled ? "水面热评气泡已开启" : "水面热评气泡已关闭");
+        _services.MainWindow?.ShowToast(on ? "水面热评气泡已开启" : "水面热评气泡已关闭");
     }
 
     private void OnToggleLyricTranslationClick(object sender, RoutedEventArgs e)

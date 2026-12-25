@@ -2,6 +2,7 @@ using System.Text.Json;
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Mv;
 using TrackFerry.CoreBridge.Native;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.SystemIntegration;
@@ -43,6 +44,7 @@ public sealed partial class AppServices : IDisposable
         public string? StageWaveStyle { get; set; }
         public string? LyricsStyle { get; set; }
         public string? StageScene { get; set; }
+        public bool HotCommentsEnabled { get; set; } = true;
     }
 
     private sealed class SavedConnectionDto
@@ -79,6 +81,7 @@ public sealed partial class AppServices : IDisposable
     public AudioSpectrumReader SpectrumReader { get; }
     public PlaybackStore PlaybackStore { get; }
     public ListeningHistory Recent { get; }
+    public HotCommentsStore HotComments { get; }
     public ThemeManager ThemeManager { get; }
     internal NativeAppUpdater NativeUpdates { get; } = new();
 
@@ -221,6 +224,7 @@ public sealed partial class AppServices : IDisposable
     }
 
     private bool _waterStageEnabled = true;
+    private bool _hotCommentsEnabled = true;
     private string[]? _libraryKinds;
     private string? _libraryServer;
     public string[]? LastLibraryKinds => _libraryServer == CoreRepository.StreamCacheNamespace ? _libraryKinds : null;
@@ -349,6 +353,13 @@ public sealed partial class AppServices : IDisposable
         };
         PlaybackStore.SetHomeControlAllowed(false);
         ThemeManager = new ThemeManager();
+        HotComments = new HotCommentsStore(_hotCommentsEnabled);
+        HotComments.EnabledChanged += enabled =>
+        {
+            _hotCommentsEnabled = enabled;
+            SaveLocalPrefs();
+        };
+        RepositoryModeChanged += (_, _) => HotComments.ClearCache();
         (MvTracks, Mv) = BuildMv();
         RegisterSystemNetworkAndPowerHooks();
     }
@@ -1033,6 +1044,7 @@ public sealed partial class AppServices : IDisposable
             _stageWaveStyle = StageStyles.Resolve(StageStyles.Waves, dto.StageWaveStyle);
             _lyricsStyle = StageStyles.Resolve(StageStyles.Lyrics, dto.LyricsStyle);
             _stageScene = StageStyles.Resolve(StageStyles.Scenes, dto.StageScene);
+            _hotCommentsEnabled = dto.HotCommentsEnabled;
         }
         catch { }
     }
@@ -1062,7 +1074,8 @@ public sealed partial class AppServices : IDisposable
                 StageCoverStyle = _stageCoverStyle,
                 StageWaveStyle = _stageWaveStyle,
                 LyricsStyle = _lyricsStyle,
-                StageScene = _stageScene
+                StageScene = _stageScene,
+                HotCommentsEnabled = _hotCommentsEnabled
             }));
         }
         catch { }

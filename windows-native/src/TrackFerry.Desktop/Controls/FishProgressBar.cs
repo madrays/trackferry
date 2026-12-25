@@ -50,6 +50,8 @@ public sealed class FishProgressBar : UserControl
     private bool _isHovered;
     private double _dragPreviewSeconds;
     private ThemePreset _themePreset = ThemePreset.Night;
+    private bool _isolatedSurface;
+    private bool _highContrast;
     private double _swimPhase;
     private bool _isWaiting;
     private double _shimmerPhase;
@@ -290,6 +292,30 @@ public sealed class FishProgressBar : UserControl
         }
     }
 
+    /// <summary>在强制深色浮层（如 MV）里不跟着外面的浅色面板底走，悬停时间气泡也保持深底浅字。</summary>
+    public bool IsolatedSurface
+    {
+        get => _isolatedSurface;
+        set
+        {
+            if (_isolatedSurface == value) return;
+            _isolatedSurface = value;
+            ApplyThemeColors();
+        }
+    }
+
+    /// <summary>高对比度模式下改用系统高亮色与边框色，确保轨道清晰可见。</summary>
+    public bool HighContrast
+    {
+        get => _highContrast;
+        set
+        {
+            if (_highContrast == value) return;
+            _highContrast = value;
+            ApplyThemeColors();
+        }
+    }
+
     /// <summary>正在换歌或缓冲：轨道上扫光，鱼摆得快一点（对齐 Web 的 searching）。</summary>
     public bool IsWaiting
     {
@@ -351,6 +377,23 @@ public sealed class FishProgressBar : UserControl
 
     private void ApplyThemeColors()
     {
+        if (_highContrast)
+        {
+            var win = _ui.UIElementColor(global::Windows.UI.ViewManagement.UIElementType.Window);
+            var text = _ui.UIElementColor(global::Windows.UI.ViewManagement.UIElementType.WindowText);
+            var gray = _ui.UIElementColor(global::Windows.UI.ViewManagement.UIElementType.GrayText);
+            var hi = _ui.UIElementColor(global::Windows.UI.ViewManagement.UIElementType.Highlight);
+            _bgTrack.Fill = new SolidColorBrush(gray);
+            _bufferedTrack.Fill = new SolidColorBrush(text);
+            _playedTrack.Fill = new SolidColorBrush(hi);
+            _shimmer.Fill = new SolidColorBrush(hi);
+            _hoverTooltip.Background = new SolidColorBrush(win);
+            _hoverTooltip.BorderBrush = new SolidColorBrush(text);
+            _hoverTooltip.BorderThickness = new Thickness(1);
+            _hoverTimeText.Foreground = new SolidColorBrush(text);
+            return;
+        }
+
         var p = DesignTokens.ForPreset(_themePreset);
         UpdateTrackTone(p);
 
@@ -373,14 +416,17 @@ public sealed class FishProgressBar : UserControl
         shine.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, 255, 255, 255), Offset = 1.0 });
         _shimmer.Fill = shine;
 
-        _hoverTooltip.Background = Application.Current?.Resources["TfSheetBrush"] as Brush ?? new SolidColorBrush(p.Elevated);
-        _hoverTooltip.BorderBrush = new SolidColorBrush(Color.FromArgb(p.IsDark ? (byte)20 : (byte)12, p.Ink.R, p.Ink.G, p.Ink.B));
+        _hoverTooltip.Background = _isolatedSurface
+            ? new SolidColorBrush(Color.FromArgb(236, p.SheetSolid.R, p.SheetSolid.G, p.SheetSolid.B))
+            : Application.Current?.Resources["TfSheetBrush"] as Brush ?? new SolidColorBrush(p.Elevated);
+        _hoverTooltip.BorderBrush = new SolidColorBrush(Color.FromArgb(p.IsDark ? (byte)28 : (byte)12, p.Ink.R, p.Ink.G, p.Ink.B));
         _hoverTooltip.BorderThickness = new Thickness(1);
         _hoverTimeText.Foreground = new SolidColorBrush(p.Ink);
     }
 
     private void UpdateTrackTone(TrackFerryPalette p)
     {
+        if (_highContrast) return;
         var active = _isHovered || _isDragging;
         byte bgAlpha = _isDock
             ? (active ? (p.IsDark ? (byte)42 : (byte)36) : (p.IsDark ? (byte)20 : (byte)14))

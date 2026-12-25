@@ -32,6 +32,9 @@ public sealed partial class MainWindow : Window
     private NowPlayingImmersivePage? _immersiveOverlayPage;
     private readonly List<Window> _lyricDisplays = new();
     internal bool IsStageFullScreen => _vm.IsImmersiveFullScreen;
+    internal bool IsCommentsDrawerOpen => GlobalCommentsDrawer.IsOpen;
+    private bool _mvChromeActive;
+    private bool _mvChromeHighContrast;
     private bool _isSyncingVolume;
     private bool _isUserSeekingBar;
     private double _barScrubSeconds;
@@ -104,6 +107,7 @@ public sealed partial class MainWindow : Window
         FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
         _services.Mv.Changed += OnMvChanged;
         Closed += (_, _) => _services.Mv.Changed -= OnMvChanged;
+        GlobalCommentsDrawer.IsOpenChanged += (_, open) => _immersiveOverlayPage?.SetCommentsDrawerOpen(open);
         Activated += async (_, args) =>
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated) return;
@@ -208,6 +212,41 @@ public sealed partial class MainWindow : Window
         _appWindow.Resize(new SizeInt32(Math.Min(work.Width, (int)Math.Round(1320 * scale)),
             Math.Min(work.Height, (int)Math.Round(840 * scale))));
         BrandAssets.ApplyWindowIcon(_appWindow, _hwnd);
+    }
+
+    internal double TitleBarRightInset =>
+        _appWindow.TitleBar.RightInset > 0 && WindowHeader.XamlRoot is { } root
+            ? _appWindow.TitleBar.RightInset / root.RasterizationScale
+            : 138;
+
+    internal double TitleBarHeight =>
+        _appWindow.TitleBar.Height > 0 && WindowHeader.XamlRoot is { } root
+            ? Math.Max(38, _appWindow.TitleBar.Height / root.RasterizationScale)
+            : 38;
+
+    /// <summary>
+    /// 看 MV 时让画面和顶栏融为一体：非全屏把窗口拖拽区换到 MV 顶栏，并保持浅色系统按钮以免浅色主题看不清；
+    /// 关掉 MV 后切回原标题栏与当前主题配色。
+    /// </summary>
+    internal void SyncMvChrome(bool mvActive, UIElement? dragRegion, bool highContrast)
+    {
+        _mvChromeActive = mvActive;
+        _mvChromeHighContrast = highContrast;
+        try
+        {
+            if (mvActive && !IsStageFullScreen && dragRegion is not null) SetTitleBar(dragRegion);
+            else if (!mvActive) SetTitleBar(TitleBarDragRegion);
+        }
+        catch { }
+
+        if (mvActive && !highContrast)
+        {
+            ThemeManager.ApplyTitleBarButtonColors(_appWindow, DesignTokens.Night);
+        }
+        else
+        {
+            ThemeManager.ApplyTitleBarButtonColors(_appWindow, _services.ThemeManager.CurrentPalette);
+        }
     }
 
     private void AlignCaptionButtons()
@@ -316,6 +355,10 @@ public sealed partial class MainWindow : Window
             GlobalPlaylistSheet.RefreshTheme();
             GlobalAnnouncePanel.RefreshTheme();
             UpdateNavSelectionVisual();
+            if (_mvChromeActive && !_mvChromeHighContrast)
+            {
+                ThemeManager.ApplyTitleBarButtonColors(_appWindow, DesignTokens.Night);
+            }
             _ = LoadSidebarPlaylistsAsync();
         }
         finally
@@ -517,6 +560,7 @@ public sealed partial class MainWindow : Window
     public void CloseImmersiveOverlay()
     {
         _services.Mv.Close(); // 播放页收起，MV 也一起关
+        SyncMvChrome(mvActive: false, dragRegion: null, highContrast: false);
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
         ImmersiveOverlayHost.Visibility = Visibility.Collapsed;
         if (_immersiveOverlayPage is not null)
@@ -1930,6 +1974,10 @@ public sealed partial class MainWindow : Window
         else if (RightDrawerBorder.Visibility == Visibility.Visible)
         {
             RightDrawerBorder.Visibility = Visibility.Collapsed;
+            args.Handled = true;
+        }
+        else if (_immersiveOverlayPage?.DismissMvPopup() == true)
+        {
             args.Handled = true;
         }
         else if (_vm.IsImmersiveFullScreen)

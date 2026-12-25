@@ -113,6 +113,7 @@ public sealed class MvController(IMvHost host)
     public event Action? Changed;
 
     public MvShow? Show => _show;
+    public bool Visible => _visible;
     public bool Playing => _player?.Playing ?? (_show?.Phase == MvPhase.Hushing && _wants);
     public bool Waiting => _player?.Waiting ?? _show?.Phase is MvPhase.Opening or MvPhase.Hushing;
     public double Position => _player?.Position ?? _at;
@@ -363,6 +364,7 @@ public sealed class MvController(IMvHost host)
         if (_visible == visible) return;
         _visible = visible;
         if (!visible) Halt();
+        else if (_show is not null) Changed?.Invoke();
     }
 
     /// <summary>歌在本机响了，MV 就让开。常叫，很便宜。</summary>
