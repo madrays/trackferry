@@ -392,15 +392,6 @@ fun TrackFerryRoot(
         EndTypingWithKeyboard(activeTab, sheetStack.isNotEmpty())
         var backAt by remember(activeTab, currentSheetRoute, isForeground) { mutableStateOf<Long?>(null) }
 
-        // 实时同步系统状态栏与导航栏图标颜色（浅色主题立刻变深色图标，深色主题恢复浅色图标）
-        SideEffect {
-            val window = view.context.findActivity()?.window ?: return@SideEffect
-            WindowInsetsControllerCompat(window, view).apply {
-                isAppearanceLightStatusBars = !palette.isDark
-                isAppearanceLightNavigationBars = !palette.isDark
-            }
-        }
-
         val actions = remember(currentTrack?.id, app.repository) {
             TrackFerryActions(
                 openTrackMenu = { t -> openRootSheet(SheetRoute.TrackMenu(t)) },
@@ -439,6 +430,16 @@ fun TrackFerryRoot(
         val mvOwned by app.mv.owned.collectAsState()
         val mvEntry = remember(mvOwned) { MvEntry(mvOwned, app.mv::open) }
         val mvOpen by remember { app.mv.show.map { it != null }.distinctUntilChanged() }.collectAsState(false)
+
+        // 实时同步系统状态栏与导航栏图标颜色（看 MV 时由 MV 页接管，免得浅色主界面把深色全屏状态栏刷黑）
+        SideEffect {
+            if (mvOpen) return@SideEffect
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            WindowInsetsControllerCompat(window, view).apply {
+                isAppearanceLightStatusBars = !palette.isDark
+                isAppearanceLightNavigationBars = !palette.isDark
+            }
+        }
 
         CompositionLocalProvider(
             LocalTrackFerryActions provides actions,

@@ -162,6 +162,7 @@ class TrackFerryPlaybackService : MediaLibraryService() {
         }
 
         override fun play() {
+            app.mv.onPress(true)
             app.playbackController.playFromSession()
         }
 

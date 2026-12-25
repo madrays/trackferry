@@ -394,7 +394,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         checkRoute(syncAfter = true)
     }
 
-    /** 哪些歌有 MV：登录确认、线路恢复和曲库变化时各问一次，回到前台由界面来叫。 */
+    /** 哪些歌有 MV：登录确认、线路恢复和曲库变化时各问一次，回到前台由界面来叫；看 MV 期间监听歌和远端变化。 */
     private fun watchMvList() {
         appScope.launch(Dispatchers.Main.immediate) {
             combine(_currentMe, _routeStatus, networkRepository.library) { me, route, library ->
@@ -403,6 +403,19 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 if (user <= 0 || !online) return@collectLatest
                 delay(MV_SETTLE_MS) // 同步时曲库会连着变几次，等它停下来
                 mv.refresh()
+            }
+        }
+        appScope.launch(Dispatchers.Main.immediate) {
+            mv.show.map { it != null }.distinctUntilChanged().collectLatest { open ->
+                if (!open) return@collectLatest
+                launch {
+                    playbackStore.state
+                        .map { listOf(it.outputTargetId, it.currentTrack?.id, it.currentIndex, it.isPlaying, it.remotePhase, it.queue.size) }
+                        .distinctUntilChanged()
+                        .collect { mv.check() }
+                }
+                launch { networkRepository.liveState.collect { mv.check() } }
+                launch { playbackController.listening.until.collect { mv.check() } }
             }
         }
     }

@@ -83,6 +83,8 @@ interface MvPlayer {
     fun seekTo(ms: Long)
     fun attach(view: SurfaceView)
     fun detach(view: SurfaceView)
+    /** 切后台时放开媒体会话，按键交给歌；回前台再拿回。 */
+    fun setSession(active: Boolean) = Unit
     fun release()
 }
 
@@ -131,6 +133,8 @@ class MvController(
 
     private var visible = true
     private var leave: MvLeave? = null
+    private var leaving: MvLeave? = null
+    private var carried: MvLeave? = null
     private var player: MvPlayer? = null
     private val ears = Ears()
     private var surface: SurfaceView? = null
@@ -180,6 +184,8 @@ class MvController(
         etag = ""
         infos.clear()
         _owned.value = emptySet()
+        leaving?.cancelResume()
+        leaving = null
         end(How.AWAY)
     }
 
@@ -187,16 +193,26 @@ class MvController(
 
     fun open(track: Track, id: Long) {
         if (_show.value != null) return
-        _show.value = MvShow(id, track)
-        _clock.value = MvClock()
+        carried = leaving?.takeIf { it.cancelResume() }
+        leaving = null
+        slept = false
+        held = false
+        before = host.deck.song()
         until = host.sleepUntil()
-        watcher = scope.launch {
+        _clock.value = MvClock()
+        _show.value = MvShow(id, track)
+        watch()
+        start(0)
+    }
+
+    private fun watch() {
+        watcher?.cancel()
+        watcher = if (!visible || _show.value == null) null else scope.launch {
             while (true) {
                 delay(TICK_MS)
-                if (visible) check()
+                check()
             }
         }
-        start(0)
     }
 
     /** 问清楚有哪些视频、放哪一个，再停歌、开始放。 */
@@ -244,7 +260,10 @@ class MvController(
             patch { it.copy(phase = MvPhase.ASKING) }
             return
         }
-        val lv = kept ?: MvLeave(s.id, host.deck, host.farOf(s.id), scope, { host.farOf(s.id) }, host::tell).also {
+        val carry = carried.also { carried = null }
+        val lv = kept ?: MvLeave(
+            s.id, host.deck, carry?.far ?: host.farOf(s.id), scope, { host.farOf(s.id) }, carry, host::tell
+        ).also {
             leave = it
             farHeld = false
         }
@@ -256,9 +275,11 @@ class MvController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (far.state() == MvFar.State.OTHER) return end(How.AWAY)
+                val now = lv.far
+                if (now?.state() == MvFar.State.OTHER) return end(How.AWAY)
+                val name = now?.name ?: far.name
                 val reason = (e.message ?: "没有回应").removeSuffix("。")
-                patch { it.copy(phase = MvPhase.HELD, why = "${far.name}没有停下来：$reason。两边一起响会很乱，所以 MV 先不放。") }
+                patch { it.copy(phase = MvPhase.HELD, far = name, why = "${name}没有停下来：$reason。两边一起响会很乱，所以 MV 先不放。") }
                 return
             }
         }
@@ -344,10 +365,17 @@ class MvController(
     /** 界面没了（退出应用、登录失效、连不上而换了整页）：停下，歌也不自己响。 */
     fun abandon() = end(How.AWAY)
 
-    /** 退到后台或锁屏就停下，不转成只放声音；回来以后由用户自己接着放。 */
+    /** 退到后台或锁屏就停下，不转成只放声音，按键交给歌；回来以后由用户自己接着放。 */
     fun setVisible(value: Boolean) {
         visible = value
-        if (value) check() else player?.pause()
+        watch()
+        if (value) {
+            player?.setSession(true)
+            check()
+        } else {
+            player?.pause()
+            player?.setSession(false)
+        }
     }
 
     fun attach(view: SurfaceView) {
@@ -362,16 +390,18 @@ class MvController(
 
     private fun end(how: How) {
         if (_show.value == null) return
-        val lv = leave
+        val lv = leave ?: carried
         job?.cancel()
         watcher?.cancel()
+        watcher = null
         drop() // 先放开声音，再让歌接着放
         leave = null
+        carried = null
         _show.value = null
-        when (how) {
-            How.BACK -> if (held) lv?.drop() else lv?.back()
-            How.END -> if (held) lv?.drop() else lv?.done()
-            How.AWAY -> lv?.drop()
+        leaving = when (how) {
+            How.BACK -> if (held) { lv?.drop(); null } else lv?.also { it.back() }
+            How.END -> if (held) { lv?.drop(); null } else lv?.also { it.done() }
+            How.AWAY -> { lv?.drop(); null }
         }
     }
 
@@ -393,7 +423,8 @@ class MvController(
         player?.release()
         player = null
         patch { it.copy(phase = MvPhase.BLOCKED, why = why, playing = false, waiting = false, seen = false) }
-        if (held) leave?.drop() else leave?.back()
+        val lv = leave ?: carried.also { carried = null }
+        leaving = if (held) { lv?.drop(); null } else lv?.also { it.back() }
     }
 
     /** 点了 MV 以后，别处送来新列表并放了起来。原来那份列表自己放到下一首不算。 */
@@ -403,11 +434,11 @@ class MvController(
         return !was.on || now.key != was.key && now.list !== was.list
     }
 
-    private fun check() {
+    fun check() {
         val s = _show.value ?: return
         val lv = leave
         doze()
-        player?.let { _clock.value = it.clock }
+        if (visible) player?.let { _clock.value = it.clock }
         if (s.phase == MvPhase.OPENING && (lv == null || lv.over) && newcomer()) return end(How.AWAY)
         if (lv == null || s.phase == MvPhase.BLOCKED || s.phase == MvPhase.OPENING && lv.over) return
         if (host.deck.song()?.on == true) return end(How.AWAY)

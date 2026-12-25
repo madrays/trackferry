@@ -34,6 +34,8 @@ class FakeMvHost : MvHost {
     inner class Player(val listener: MvPlayer.Listener, private val mayPlay: () -> Boolean) : MvPlayer {
         var url = ""
         var gone = false
+        var session = mayPlay()
+            private set
         override var playing = false
         override var waiting = false
         override var ratio = 0f
@@ -50,7 +52,8 @@ class FakeMvHost : MvHost {
         override fun seekTo(ms: Long) { clock = clock.copy(atMs = ms) }
         override fun attach(view: SurfaceView) = Unit
         override fun detach(view: SurfaceView) = Unit
-        override fun release() { if (!gone) log += "放开"; gone = true }
+        override fun setSession(active: Boolean) { session = active }
+        override fun release() { if (!gone) log += "放开"; gone = true; session = false }
     }
 
     override val deck = object : MvDeck {

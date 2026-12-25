@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -137,7 +138,10 @@ private fun animated() = ValueAnimator.areAnimatorsEnabled()
 @Composable
 internal fun MvHostLayer(mv: MvController) {
     val show by mv.show.collectAsState()
-    DisposableEffect(mv) { onDispose { mv.abandon() } }
+    val context = LocalContext.current
+    DisposableEffect(mv) {
+        onDispose { if (context.findActivity()?.isChangingConfigurations != true) mv.abandon() }
+    }
     var last by remember { mutableStateOf<MvShow?>(null) }
     show?.let { last = it }
     val move = remember(show == null) { animated() }
@@ -182,14 +186,19 @@ private fun MvScreen(mv: MvController, s: MvShow, leaving: Boolean) {
         view.keepScreenOn = s.playing
         onDispose { view.keepScreenOn = false }
     }
-    DisposableEffect(wide) {
-        val bars = context.findActivity()?.window?.let { WindowInsetsControllerCompat(it, view) }
-        fun light(value: Boolean) {
-            bars?.isAppearanceLightStatusBars = value
-            bars?.isAppearanceLightNavigationBars = value
+    val pageDark by rememberUpdatedState(pagePalette.isDark)
+    val barsLight = if (leaving) !pagePalette.isDark else !palette.isDark
+    SideEffect {
+        val bars = context.findActivity()?.window?.let { WindowInsetsControllerCompat(it, view) } ?: return@SideEffect
+        bars.isAppearanceLightStatusBars = barsLight
+        bars.isAppearanceLightNavigationBars = barsLight
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val bars = context.findActivity()?.window?.let { WindowInsetsControllerCompat(it, view) } ?: return@onDispose
+            bars.isAppearanceLightStatusBars = !pageDark
+            bars.isAppearanceLightNavigationBars = !pageDark
         }
-        light(!palette.isDark)
-        onDispose { light(!pagePalette.isDark) }
     }
     val tall = ratio < 1f
     DisposableEffect(full, tall) {
@@ -202,8 +211,10 @@ private fun MvScreen(mv: MvController, s: MvShow, leaving: Boolean) {
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
-            activity.requestedOrientation = was
-            bars.show(WindowInsetsCompat.Type.systemBars())
+            if (!activity.isChangingConfigurations) {
+                activity.requestedOrientation = was
+                bars.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -231,9 +242,10 @@ private fun MvScreen(mv: MvController, s: MvShow, leaving: Boolean) {
         detectTapGestures(onTap = { tap() }, onDoubleTap = { twice(it.x < size.width / 2f) })
     }
 
-    // 下滑关闭
+    // 下滑关闭（仅竖屏非全屏；横屏和全屏不响应，免得拉系统栏误关）
     val pulled = remember { Animatable(0f) }
     val enough = with(LocalDensity.current) { DesignTokens.Layout.auroraPanelDp.toPx() }
+    LaunchedEffect(wide) { if (wide) pulled.snapTo(0f) }
     fun settle() {
         scope.launch { if (animated()) pulled.animateTo(0f) else pulled.snapTo(0f) }
     }
@@ -244,16 +256,18 @@ private fun MvScreen(mv: MvController, s: MvShow, leaving: Boolean) {
                 .fillMaxSize()
                 .semantics { paneTitle = "《${s.track.title}》的 MV" }
                 .pointerInput(Unit) { detectTapGestures { } } // 底下的页面不接手指
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragEnd = { if (pulled.value > enough) mv.close() else settle() },
-                        onDragCancel = { settle() },
-                        onVerticalDrag = { change, by ->
-                            change.consume()
-                            scope.launch { pulled.snapTo((pulled.value + by).coerceAtLeast(0f)) }
-                        },
-                    )
-                }
+                .then(
+                    if (wide) Modifier else Modifier.pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { if (pulled.value > enough) mv.close() else settle() },
+                            onDragCancel = { settle() },
+                            onVerticalDrag = { change, by ->
+                                change.consume()
+                                scope.launch { pulled.snapTo((pulled.value + by).coerceAtLeast(0f)) }
+                            },
+                        )
+                    }
+                )
                 .offset { IntOffset(0, pulled.value.roundToInt()) },
         ) {
             MvBack(s.track, wide)

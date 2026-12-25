@@ -3,6 +3,7 @@ package com.trackferry.nativeapp.player
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
@@ -38,20 +39,24 @@ interface MvDeck {
  * [scope] 要比播放页活得久：关掉以后可能还在等音箱停稳。
  */
 class MvLeave(
-    track: Long,
+    val track: Long,
     private val deck: MvDeck,
     far: MvFar?,
     private val scope: CoroutineScope,
     /** 再试时那边已经换了：重新看看它是不是又在放这首。 */
     private val again: () -> MvFar? = { null },
+    /** 上一次关掉后还在等停稳再恢复；重开时接过原停歌记录。 */
+    carry: MvLeave? = null,
     private val tell: (String) -> Unit
 ) {
-    var far: MvFar? = far
+    var far: MvFar? = carry?.far ?: far
         private set
     private val song = deck.song()
     private val was = song?.on == true
     private val mine = song != null && song.track == track
-    private var quiet: Deferred<Result<Unit>>? = null // 没请它停过，就不用管它
+    private val farMine = carry == null || carry.track == track
+    private var quiet: Deferred<Result<Unit>>? = carry?.quiet // 没请它停过，就不用管它
+    private var pending: Job? = null // 还在等停稳，还没发出「接着放」或「下一首」
     private var refused = false // 上次没请停
     var over = false
         private set
@@ -90,7 +95,7 @@ class MvLeave(
     /** 完整看完：原来放着这首的放下一首，原来就停着的还停着，从别处点进来的回到原来的歌。 */
     fun done() = once {
         if (far != null && quiet != null) {
-            farGoes { it.next() }
+            farGoes { if (farMine) it.next() else it.resume() }
             if (!mine) resume()
         } else if (!mine) {
             resume()
@@ -101,6 +106,15 @@ class MvLeave(
 
     /** 什么都不接：歌已经在别处响了，或睡眠定时到了。 */
     fun drop() = once {}
+
+    /** 取消尚未发出的远端恢复，返回是否拦住了。 */
+    internal fun cancelResume(): Boolean {
+        val job = pending?.takeIf { it.isActive } ?: return false
+        job.cancel()
+        pending = null
+        over = false
+        return true
+    }
 
     private inline fun once(act: () -> Unit) {
         if (over) return
@@ -121,8 +135,12 @@ class MvLeave(
     private fun farGoes(go: suspend (MvFar) -> Unit) {
         val f = far ?: return
         val asked = quiet ?: return
-        scope.launch {
-            if (asked.await().isFailure) return@launch
+        pending = scope.launch {
+            try {
+                if (asked.await().isFailure) return@launch
+            } finally {
+                pending = null
+            }
             when (f.state()) {
                 MvFar.State.GONE -> return@launch tell("${f.name}上的歌已经停了，要听就重新点一次")
                 MvFar.State.OTHER -> return@launch

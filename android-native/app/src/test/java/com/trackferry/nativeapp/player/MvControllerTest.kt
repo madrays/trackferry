@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import com.trackferry.nativeapp.network.MvList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -420,11 +421,15 @@ class MvControllerTest {
     @Test
     fun backgroundPausesAndKeysCannotStartItThere() = runTest {
         val mv = opened()
+        assertTrue(host.player.session)
         mv.setVisible(false)
         assertFalse(host.player.playing)
+        assertFalse("退到后台释放 MV 媒体会话，按键交给歌", host.player.session)
+        assertFalse(mv.takeKey(KeyEvent.KEYCODE_MEDIA_PLAY, true))
         host.player.play()
         assertFalse(host.player.playing)
         mv.setVisible(true)
+        assertTrue("回到前台拿回 MV 媒体会话", host.player.session)
         assertFalse("回来以后由用户自己接着放", host.player.playing)
         mv.toggle()
         assertTrue(host.player.playing)
@@ -494,5 +499,112 @@ class MvControllerTest {
         mv.refresh()
         runCurrent()
         assertEquals("", host.etags.last())
+    }
+
+    @Test
+    fun reopeningWhileSpeakerIsStillStoppingCancelsTheOldResume() = runTest {
+        val stopped = CompletableDeferred<Unit>()
+        val far = Far { stopped.await() }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        assertEquals(MvPhase.HUSHING, mv.show.value?.phase)
+        mv.close()
+        assertNull(mv.show.value)
+        // 停稳前马上重开；即使音箱随后已停、farOf 不再返回它，也要作废旧恢复并在最后关掉时接着放
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        host.far = null
+        stopped.complete(Unit)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertTrue(host.player.playing)
+        assertEquals("旧的接着放必须作废，不能把音箱点响", listOf("停"), far.calls)
+        mv.close()
+        runCurrent()
+        assertEquals("最后关掉时原来在放的歌仍要接着放", listOf("停", "接着放"), far.calls)
+    }
+
+    @Test
+    fun closingReopenedMvBeforeBeginStillResumesTheSpeaker() = runTest {
+        val stopped = CompletableDeferred<Unit>()
+        val far = Far { stopped.await() }
+        host.song = null
+        host.far = far
+        val mv = opened()
+        mv.close()
+        host.away = true // 重开后停在流量询问页，还没走到 begin 建新 MvLeave
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertEquals(MvPhase.ASKING, mv.show.value?.phase)
+        mv.close()
+        stopped.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("停", "接着放"), far.calls)
+    }
+
+    @Test
+    fun backgroundSongPlayedThenPausedDoesNotResumeOnClose() = runTest {
+        val mv = opened()
+        mv.setVisible(false)
+        // 后台不再靠 250ms 轮询空转：推进时间不会自己跑 check
+        host.song = host.song!!.with(on = true)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("后台不应靠定时轮询空转", MvPhase.ON, mv.show.value?.phase)
+        // 状态流事件到达时才触发 check，歌响起来 MV 立刻让开
+        mv.check()
+        assertNull("后台歌响起时 MV 应立刻让开", mv.show.value)
+        host.song = host.song!!.with(on = false)
+        mv.setVisible(true)
+        mv.close()
+        assertEquals("后台放起来过就不能按打开前续播", listOf("停", "MV", "放开"), host.log)
+
+        // 音箱在后台被放起来又暂停，回前台也不能误续播
+        val far = Far().apply { at = MvFar.State.HELD }
+        host.song = null
+        host.far = far
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        tick()
+        mv.setVisible(false)
+        far.at = MvFar.State.PLAYING
+        mv.check()
+        assertNull("后台音箱响起时 MV 应立刻让开", mv.show.value)
+        far.at = MvFar.State.HELD
+        mv.setVisible(true)
+        mv.close()
+        runCurrent()
+        assertEquals(listOf("停"), far.calls)
+    }
+
+    @Test
+    fun retryFailureChecksTheNewSpeakerInsteadOfTheOldOne() = runTest {
+        val old = Far { error("没有回应") }.apply { at = MvFar.State.PLAYING }
+        val fresh = Far { error("还是没回应") }.apply { at = MvFar.State.PLAYING }
+        host.song = null
+        host.far = old
+        val mv = opened()
+        assertEquals(MvPhase.HELD, mv.show.value?.phase)
+        old.at = MvFar.State.OTHER
+        host.far = fresh
+        mv.retry()
+        runCurrent()
+        assertEquals("应按新对象状态留在说明页而不是误关 MV", MvPhase.HELD, mv.show.value?.phase)
+        assertTrue("还是没回应" in mv.show.value!!.why)
+    }
+
+    @Test
+    fun immediateCheckOnShowEmissionDoesNotMisreadOpeningAsNewcomer() = runTest {
+        val mv = controller()
+        // 模拟 TrackFerryApp 在 Dispatchers.Main.immediate 上订阅 show，一变非空立刻回调 check()
+        val collector = backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            mv.show.collect { if (it != null) mv.check() }
+        }
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertTrue(host.player.playing)
+        collector.cancel()
     }
 }

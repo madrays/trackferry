@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                         app.mv.setVisible(true)
                         app.mv.refresh()
                     }
-                    Lifecycle.Event.ON_STOP -> app.mv.setVisible(false)
+                    Lifecycle.Event.ON_STOP -> if (!isChangingConfigurations) app.mv.setVisible(false)
                     else -> Unit
                 }
             }

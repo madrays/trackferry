@@ -60,7 +60,13 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
             OutputKind.Tv, OutputKind.Cast -> {
                 val now = app.playbackController.tvNow?.takeIf { it.device == id } ?: return null
                 if (!plays(now, track)) null
-                else TvFar(net, target, now.entry) { app.playbackController.tvNow?.takeIf { it.device == id } }
+                else TvFar(
+                    name = target.name,
+                    entry = now.entry,
+                    latest = { app.playbackController.tvNow?.takeIf { it.device == id } },
+                    fetch = { net.tvSnapshot(target.id).getOrThrow() },
+                    command = { snap, action, idx -> net.tvQueueCommand(snap, action, idx).getOrThrow() },
+                )
             }
             OutputKind.Local -> null
         }
@@ -76,23 +82,31 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         override fun state() = stateOf(net.liveState.value.onDeck(target.id), run)
     }
 
-    private class TvFar(
-        private val net: NetworkRepository,
-        private val target: OutputTarget,
+    internal class TvFar(
+        override val name: String,
         private val entry: String,
-        private val latest: () -> NetworkRepository.TvSnapshot?
+        private val latest: () -> NetworkRepository.TvSnapshot?,
+        private val fetch: suspend () -> NetworkRepository.TvSnapshot,
+        private val command: suspend (NetworkRepository.TvSnapshot, String, Int) -> Unit,
     ) : MvFar {
-        override val name = target.name
+        private var seen: NetworkRepository.TvSnapshot? = null
+        private var base: NetworkRepository.TvSnapshot? = null
+
         override suspend fun stop() = send("pause")
         override suspend fun resume() = send("play")
         override suspend fun next() = send("next", ::hasNext)
-        override fun state() = stateOf(latest(), entry)
+        override fun state(): MvFar.State {
+            val cur = latest()
+            return stateOf(if (seen != null && cur === base) seen else cur, entry)
+        }
 
         /** 先取最新的队列版本再发，免得队列改过以后电视不认。 */
         private suspend fun send(action: String, wanted: (NetworkRepository.TvSnapshot) -> Boolean = { true }) {
-            val now = net.tvSnapshot(target.id).getOrThrow()
+            val now = fetch()
+            base = latest()
+            seen = now
             check(now.entry == entry) { "已经换了别的歌" }
-            if (wanted(now)) net.tvQueueCommand(now, action, now.index).getOrThrow()
+            if (wanted(now)) command(now, action, now.index)
         }
     }
 

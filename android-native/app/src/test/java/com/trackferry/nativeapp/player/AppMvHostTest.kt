@@ -3,8 +3,13 @@ package com.trackferry.nativeapp.player
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.LiveFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +53,28 @@ class AppMvHostTest {
         assertTrue(AppMvHost.nothingNext(AdminApiException(409, "no_song", "后面没有歌了")))
         assertFalse(AppMvHost.nothingNext(AdminApiException(409, "device_off", "没有接入")))
         assertFalse(AppMvHost.nothingNext(IllegalStateException("no_song")))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun tvChangingSongWhileStoppingYieldsMvInsteadOfHolding() = runTest {
+        val stale = tv("playing", entry = "a", id = "7")
+        val moved = tv("playing", entry = "b", id = "8")
+        var cached = stale
+        val host = FakeMvHost().apply {
+            song = null
+            far = AppMvHost.TvFar(
+                name = "客厅电视",
+                entry = "a",
+                latest = { cached },
+                fetch = { moved },
+                command = { _, _, _ -> error("换了歌不该发暂停") },
+            )
+        }
+        val mv = MvController(host, backgroundScope, StandardTestDispatcher(testScheduler))
+        mv.open(FakeMvHost.track(), 7)
+        runCurrent()
+        assertNull("电视已换别的歌，MV 应当让开而不是停在说明页", mv.show.value)
+        assertTrue(host.players.isEmpty())
     }
 }

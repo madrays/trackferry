@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -18,14 +20,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
@@ -39,7 +44,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -194,5 +202,41 @@ class MvUiTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
         assertNull(mv.show.value)
+    }
+
+    @Test
+    fun configurationChangeKeepsMvAlive() {
+        page()
+        assertEquals(MvPhase.ON, mv.show.value?.phase)
+        assertTrue(host.player.playing)
+        rule.activityRule.scenario.recreate()
+        assertEquals("配置变更重建不应把 MV 关掉", MvPhase.ON, mv.show.value?.phase)
+        assertFalse("配置变更重建不应释放播放器", host.player.gone)
+        assertTrue(host.player.playing)
+    }
+
+    @Test
+    fun swipeDownClosesInPortraitButNotInFullScreenOrLandscape() {
+        page()
+        rule.onNodeWithContentDescription("全屏").performClick()
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { swipeDown(startY = 20f, endY = 600f) }
+        rule.waitForIdle()
+        assertNotNull("全屏时下滑不应误关 MV", mv.show.value)
+
+        rule.onNodeWithContentDescription("退出全屏").performClick()
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { swipeDown(startY = 100f, endY = 700f) }
+        rule.waitForIdle()
+        assertNull("竖屏下滑关闭保持不变", mv.show.value)
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-xxhdpi", sdk = [34], application = android.app.Application::class)
+    fun swipeDownDoesNotCloseInLandscape() {
+        page()
+        rule.onRoot().performTouchInput { swipeDown(startY = 20f, endY = 900f) }
+        rule.waitForIdle()
+        assertNotNull("横屏全屏下滑不应误关 MV", mv.show.value)
     }
 }

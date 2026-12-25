@@ -64,7 +64,7 @@ object SystemMvAbility : MvAbility {
 /** 用 media3 放一个视频。不写缓存，不碰放歌的播放器、列表和音效。 */
 @OptIn(UnstableApi::class)
 class ExoMvPlayer(
-    context: Context,
+    private val context: Context,
     http: OkHttpClient,
     token: () -> String,
     track: Track,
@@ -103,12 +103,15 @@ class ExoMvPlayer(
 
     private val about = MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).setAlbumTitle("MV").build()
 
-    /** 耳机和蓝牙上的键，看 MV 时归 MV，免得把停着的歌点响；关掉就还回去。 */
-    private val session = MediaSession.Builder(context, Keys(exo)).setId("mv").build()
+    /** 耳机和蓝牙上的键，前台看 MV 时归 MV，切后台或关掉就还给歌。 */
+    private var session: MediaSession? = null
+
+    init {
+        if (mayPlay()) setSession(true)
+    }
 
     override val playing: Boolean
-        get() = !released && exo.playWhenReady && exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
-            exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE
+        get() = !released && isPlaying(exo)
     override val waiting: Boolean
         get() = !released && exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING
     override val clock: MvClock
@@ -132,11 +135,22 @@ class ExoMvPlayer(
         if (!released) exo.clearVideoSurfaceView(view)
     }
 
+    override fun setSession(active: Boolean) {
+        if (released) return
+        if (active) {
+            if (session == null) session = MediaSession.Builder(context, Keys(exo)).setId("mv").build()
+        } else {
+            session?.release()
+            session = null
+        }
+    }
+
     override fun release() {
         if (released) return
         released = true
         exo.removeListener(this)
-        session.release()
+        session?.release()
+        session = null
         exo.release()
     }
 
@@ -190,6 +204,9 @@ class ExoMvPlayer(
 
     companion object {
         private const val BUFFER_BYTES = 48 * 1024 * 1024
+
+        internal fun isPlaying(player: Player): Boolean =
+            player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE
 
         internal fun troubleOf(error: PlaybackException): MvTrouble {
             val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
