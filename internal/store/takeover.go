@@ -109,10 +109,14 @@ func (s *Store) RunsKeepingRequests(ctx context.Context, limit int) ([]TakeoverR
 	if limit <= 0 || limit > 500 {
 		limit = 20
 	}
-	const auto = `COALESCE(json_extract(NULLIF(song, ''), '$.auto'), 0)`
-	return s.runs(ctx, `WITH asked AS MATERIALIZED (SELECT id FROM takeover_runs WHERE NOT `+auto+` ORDER BY id DESC LIMIT ?1),
-			follows AS MATERIALIZED (SELECT id FROM takeover_runs WHERE `+auto+` ORDER BY id DESC LIMIT MAX((?1 + 1) / 2, ?1 - (SELECT COUNT(*) FROM asked)))
-		SELECT `+runCols+` WHERE r.id IN (SELECT id FROM asked UNION ALL SELECT id FROM follows) ORDER BY r.id DESC LIMIT ?1`, limit)
+	// 先给人点的留一半，余下的按新旧补齐。这样找连播不必再扫一遍历史，
+	// 即使一首连播也没有，补位也只需看最近的 limit 条。
+	return s.runs(ctx, `WITH asked AS MATERIALIZED (
+			SELECT id FROM takeover_runs WHERE NOT COALESCE(json_extract(NULLIF(song, ''), '$.auto'), 0)
+			ORDER BY id DESC LIMIT ?1 / 2),
+		rest AS (SELECT id FROM takeover_runs WHERE id NOT IN (SELECT id FROM asked)
+			ORDER BY id DESC LIMIT ?1 - (SELECT COUNT(*) FROM asked))
+		SELECT `+runCols+` WHERE r.id IN (SELECT id FROM asked UNION ALL SELECT id FROM rest) ORDER BY r.id DESC`, limit)
 }
 
 // DeviceRuns lists one speaker's recent takeover runs of every kind, newest first.

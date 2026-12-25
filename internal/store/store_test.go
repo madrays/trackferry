@@ -264,6 +264,11 @@ func TestRunsKeepRequestsInReachOfLongLists(t *testing.T) {
 	if auto != 40 {
 		t.Fatal(auto)
 	}
+	// 奇数条时多出的一个名额可给连播，手动记录仍按新旧挑。
+	if runs, err = s.RunsKeepingRequests(ctx, 5); err != nil || len(runs) != 5 ||
+		runs[2].ID != runs[0].ID-2 || runs[3].ID != runs[0].ID-100 || runs[4].ID != runs[0].ID-101 {
+		t.Fatal(runs, err)
+	}
 	// Requests alone fill it too, and an explicit false is not a yes.
 	for range 150 {
 		add("d1", "push", &Song{Title: "手动"})
