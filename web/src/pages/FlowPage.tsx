@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Command, type Device, type LayerName, type Route, type TakeoverRun } from '../api';
 import { AcquireButton } from '../components/Acquire';
-import { gather, isStory } from '../chain';
+import { gather, isStory, OLDER, openedChain } from '../chain';
 import { AddTo } from '../components/AddTo';
 import { SourceIcon } from '../components/SourceIcon';
 import { Cover } from '../components/Cover';
@@ -20,7 +20,7 @@ import { useEar } from '../outputs';
 import { serverNow, useLive } from '../live';
 import { isServer, laneOf, learnSources, resolveOrigin, sourceDisplayName, sourceTooltip, stepLabel, stopLabel } from '../route';
 import { useBrandPicture, playingPicture, useBackdrop } from '../stage/Stage';
-import { after, fromCommand, fromFlow, fromPush, phase, type Story } from '../story';
+import { after, fromCommand, fromFlow, fromPush, fromRun, phase, type Story } from '../story';
 
 function routePlayback(r?: Route | null): Playback | null {
   if (!r || r.decision === 'native') return null;
@@ -120,6 +120,8 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
   const [picked, setPicked] = useState<string | null>(id ? (id[0] === 'r' ? id : `c${id}`) : null);
   const [fresh, setFresh] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
+  // 点开连播时读到的，按音箱放，只给点开的那段用。
+  const [older, setOlder] = useState<Record<string, Story[]>>({});
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [trying, setTrying] = useState(false);
@@ -135,7 +137,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
     try {
       const [c, r, srcs] = await Promise.all([
         api.commands(0, 50),
-        api.takeoverRuns(120),
+        api.takeoverRuns(120, { keep_requests: '1' }),
         api.sources().catch(() => null),
       ]);
       if (srcs?.sources) {
@@ -171,19 +173,31 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
     return [...flows, ...old, ...sent].sort((a, b) => b.seen - a.seen);
   }, [live.flows, cmds, runs]);
   const stories = useMemo(() => all.filter((s) => !ear || s.kind === 'try' || s.deviceId === ear), [all, ear]);
-  const rows = useMemo(() => gather(stories).slice(0, 24), [stories]);
+  const cuts = useMemo(() => runs.filter((r) => r.kind !== 'push').map(fromRun), [runs]);
+  const rows = useMemo(() => gather([...stories, ...cuts].sort((a, b) => b.seen - a.seen)).slice(0, 24), [stories, cuts]);
+  const openRow = rows.find((r) => r.chain && r.songs.some((s) => isStory(s, opened)));
+  const openDev = openRow?.songs[0].deviceId ?? '';
+  const whole = useMemo(() => (opened ? openedChain([...all, ...cuts], older[openDev] ?? [], opened) : null), [all, cuts, older, openDev, opened]);
   // 点开的那条可能已经排到读取范围之外，留着继续看。
   const held = useRef<Story | null>(null);
-  const found = picked ? all.find((s) => isStory(s, picked)) : undefined;
+  const found = picked ? all.find((s) => isStory(s, picked)) ?? whole?.songs.find((s) => isStory(s, picked)) : undefined;
   if (found) held.current = found;
   const story = (picked ? found ?? (held.current && isStory(held.current, picked) ? held.current : null) : stories.find((s) => ear && s.open && s.player?.phase) ?? stories[0]) ?? null;
   useEffect(() => { if (found && found.key !== picked) setPicked(found.key); }, [found, picked]);
   const pick = (s: Story) => { started.current = ''; setPicked(s.key); if (s === stories[0]) setFresh(false); };
   const openChain = async (songs: Story[], isOpen: boolean) => {
-    if (isOpen) { setOpened(null); return; }
+    if (isOpen) {
+      setOpened(null);
+      if (songs.some((s) => isStory(s, picked))) follow(); // 看的就是这一段，收起后照旧跟着最新的走
+      return;
+    }
     setOpened(songs[0].key);
     pick(songs[0]);
-    try { addRuns((await api.takeoverRuns(500, songs[0].deviceId)).runs ?? []); } catch (e) { setError((e as ApiError).message); }
+    const dev = songs[0].deviceId ?? '';
+    try {
+      const got = (await api.takeoverRuns(OLDER, { device_id: dev })).runs ?? [];
+      setOlder((cur) => ({ ...cur, [dev]: got.map(fromRun) }));
+    } catch (e) { setError((e as ApiError).message); }
   };
   const isLive = !!story && !head && (story.open || serverNow() < story.end);
 
@@ -263,13 +277,16 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
             onToggle={() => setHead(moving ? { at: t, since: null } : { at: t >= story.end - 5 ? story.start : t, since: performance.now() })} />}
           <div className="flow-bar">
             <ul className="flow-list">
-              {rows.map(({ key, chain, songs }) => {
-                if (!chain) return <Item key={key} story={songs[0]} current={songs[0].key === story?.key} onClick={() => pick(songs[0])} />;
-                const isOpen = songs.some((s) => isStory(s, opened));
+              {rows.map((row) => {
+                const { key, chain } = row;
+                if (!chain) return <Item key={key} story={row.songs[0]} current={row.songs[0].key === story?.key} onClick={() => pick(row.songs[0])} />;
+                const isOpen = row === openRow;
+                const songs = isOpen && whole ? whole.songs : row.songs;
                 return (
                   <Fragment key={key}>
                     <Item story={songs[0]} chain={`连播${songs.find((s) => s.route?.list)?.route?.list ?? ''}`} isOpen={isOpen} current={!isOpen && songs.some((s) => s.key === story?.key)} onClick={() => openChain(songs, isOpen)} />
                     {isOpen && songs.map((s) => <Item key={s.key} story={s} inChain current={s.key === story?.key} onClick={() => pick(s)} />)}
+                    {isOpen && whole?.more && <li className="muted">只显示最近 {OLDER} 条</li>}
                   </Fragment>
                 );
               })}

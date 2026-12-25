@@ -1248,7 +1248,7 @@ export const api = {
   observer: () => request<ObserverStatus>('GET', '/api/observer'),
   commands: (before = 0, limit = 50) => request<{ commands: Command[] }>('GET', `/api/commands?limit=${limit}${before ? `&before=${before}` : ''}`),
   setNativeNote: (id: number, native_note: NativeNote) => request<Command>('PATCH', `/api/commands/${id}`, { native_note }),
-  takeoverRuns: (limit = 10, device = '') => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?limit=${limit}${device && `&device_id=${encodeURIComponent(device)}`}`),
+  takeoverRuns: (limit = 10, extra: { device_id?: string; keep_requests?: '1' } = {}) => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?${new URLSearchParams({ limit: `${limit}`, ...extra })}`),
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
   library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),

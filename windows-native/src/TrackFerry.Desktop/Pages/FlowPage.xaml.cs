@@ -23,6 +23,7 @@ public sealed partial class FlowPage : Page
     private readonly ObservableCollection<RowSlot> _rows = new();
     private CommandFlowRecord? _picked; // 点开正在看的；空的表示跟着最新的走
     private string? _opened; // 展开的那段连播里的一首
+    private readonly Dictionary<string, IReadOnlyList<CommandFlowRecord>> _older = new(); // 点开连播时读到的，按音箱放，只给点开的那段用
 
     public FlowPage()
     {
@@ -122,9 +123,8 @@ public sealed partial class FlowPage : Page
         }
     }
 
-    private IReadOnlyList<CommandFlowRecord> Filtered() => string.IsNullOrEmpty(_filterDeviceId)
-        ? _flows.Items
-        : _flows.Items.Where(flow => flow.DeviceId.Length == 0 || flow.DeviceId == _filterDeviceId).ToList();
+    private IReadOnlyList<CommandFlowRecord> Filtered(bool cuts = false) => _flows.Items
+        .Where(flow => (cuts || !flow.Cut) && (_filterDeviceId.Length == 0 || flow.DeviceId.Length == 0 || flow.DeviceId == _filterDeviceId)).ToList();
 
     private void Follow()
     {
@@ -165,12 +165,13 @@ public sealed partial class FlowPage : Page
         _opened = row.Open ? null : row.Flow.Id;
         if (row.Open)
         {
+            // 看的就是这一段，收起后照旧跟着最新的走
+            if (_rows.Any(slot => slot.Row.InChain && slot.Row.Key == _picked?.Id)) Follow();
             RenderAll();
             return;
         }
         Pick(row.Flow);
-        foreach (var song in await _services.ApiClient.GetSpeakerSongsAsync(row.Flow.DeviceId))
-            _flows.Merge(song, historical: true);
+        _older[row.Flow.DeviceId] = await _services.ApiClient.GetSpeakerSongsAsync(row.Flow.DeviceId);
         if (IsLoaded) RenderAll();
     }
 
@@ -182,7 +183,8 @@ public sealed partial class FlowPage : Page
         FocusPanel.Visibility = focus is null ? Visibility.Collapsed : Visibility.Visible;
         River.Show(focus);
         if (focus is not null) RenderFocus(focus);
-        RenderHistory(FlowRow.Gather(filtered, _opened, focus?.Id));
+        var opened = filtered.FirstOrDefault(flow => flow.Id == _opened)?.DeviceId ?? "";
+        RenderHistory(FlowRow.Gather(Filtered(cuts: true), _opened, focus?.Id, _older.GetValueOrDefault(opened)));
     }
 
     private static string SourceName(string? source, string? origin = null) =>
@@ -406,6 +408,7 @@ public sealed partial class FlowPage : Page
             }
             left.Children.Add(noteBar);
         }
+        if (row.More) left.Children.Add(new TextBlock { Text = $"只显示最近 {FlowRow.Older} 条", FontSize = 12, Margin = new Thickness(0, 6, 0, 0), Foreground = new SolidColorBrush(palette.Ink3) });
         Grid.SetColumn(left, 0);
         grid.Children.Add(left);
 
@@ -440,7 +443,7 @@ public sealed partial class FlowPage : Page
         button.Margin = new Thickness(row.InChain ? 24 : 0, 0, 0, 0);
         button.Background = new SolidColorBrush(palette.Elevated);
         button.BorderBrush = new SolidColorBrush(row.Selected ? palette.Stone : palette.Line);
-        AutomationProperties.SetName(button, chain ? $"{row.Chain}，{item.DeviceName}，{time}" : $"{item.SpokenText}，{subText.Text}，{time}");
+        AutomationProperties.SetName(button, chain ? $"{row.Chain}，{item.DeviceName}，{time}" : $"{item.SpokenText}，{subText.Text}，{time}{(row.More ? $"，只显示最近 {FlowRow.Older} 条" : "")}");
         AutomationProperties.SetItemStatus(button, row.Selected ? "正在看" : "");
         if (turned) FrameworkElementAutomationPeer.FromElement(button)?.RaisePropertyChangedEvent(
             ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty,

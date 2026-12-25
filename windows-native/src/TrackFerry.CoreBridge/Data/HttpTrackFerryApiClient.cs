@@ -1570,20 +1570,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     {
         try
         {
-            var runsTask = GetJsonAsync("/api/takeover/runs?limit=120", ct);
+            var runsTask = GetJsonAsync("/api/takeover/runs?limit=120&keep_requests=1", ct);
             using var doc = await GetJsonAsync("/api/commands?limit=50", ct);
             using var runsDoc = await runsTask;
             var runOf = new Dictionary<long, JsonElement>();
             var list = new List<CommandFlowRecord>();
+            var cuts = new List<CommandFlowRecord>();
             foreach (var run in RunsOf(runsDoc))
             {
-                if (GetString(run, "kind") == "push") list.Add(PushedFlow(run));
-                else if (GetLong(run, "command_id") is > 0 and var command) runOf.TryAdd(command, run);
+                if (GetString(run, "kind") == "push") { list.Add(PushedFlow(run)); continue; }
+                cuts.Add(RunFlow(run));
+                if (GetLong(run, "command_id") is > 0 and var command) runOf.TryAdd(command, run);
             }
-            if (doc is null || !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+            if (doc is null || !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array) return [.. list, .. cuts];
             foreach (var c in arr.EnumerateArray())
                 list.Add(SpokenFlow(c, runOf.TryGetValue(GetLong(c, "id"), out var run) ? run : null));
-            return list;
+            return [.. list, .. cuts];
         }
         catch
         {
@@ -1593,9 +1595,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public async Task<IReadOnlyList<CommandFlowRecord>> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default)
     {
-        using var doc = await GetJsonAsync($"/api/takeover/runs?limit=500&device_id={Uri.EscapeDataString(deviceId)}", ct);
-        return RunsOf(doc).Where(run => GetString(run, "kind") == "push").Select(PushedFlow).ToList();
+        using var doc = await GetJsonAsync($"/api/takeover/runs?limit={FlowRow.Older}&device_id={Uri.EscapeDataString(deviceId)}", ct);
+        return RunsOf(doc).Select(RunFlow).ToList();
     }
+
+    /// <summary>口令和试音的接管记录只用来断开前后两段连播：口令本身可能已经排到读取范围之外。</summary>
+    private CommandFlowRecord RunFlow(JsonElement run) =>
+        GetString(run, "kind") == "push" ? PushedFlow(run) : PushedFlow(run) with { Auto = false, Cut = true };
 
     private static IEnumerable<JsonElement> RunsOf(JsonDocument? doc) =>
         doc is not null && doc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array ? runs.EnumerateArray() : [];

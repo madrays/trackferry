@@ -31,7 +31,9 @@ import com.trackferry.nativeapp.ui.flowOfLive
 import com.trackferry.nativeapp.ui.flowOfPush
 import com.trackferry.nativeapp.ui.flowPhase
 import com.trackferry.nativeapp.ui.flowProbes
+import com.trackferry.nativeapp.ui.flowOfRun
 import com.trackferry.nativeapp.ui.flowRows
+import com.trackferry.nativeapp.ui.flowShown
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,8 +93,40 @@ class FlowRiverTest {
         // 中间一句口令把连播分成两段，展开的那段每首都在
         val split = flowRows(listOf(auto(6, "d1"), said(5, "d1"), auto(4, "d1"), auto(3, "d1"), said(1, "d1")), opened = "r3")
         assertEquals(listOf("+c5", "c5", "+c1", "r4", "r3", "c1"), split.map { it.key })
-        // 旧记录没有标记，一首一条
-        assertEquals(2, flowRows(listOf(auto(2, "d1").copy(auto = false), auto(1, "d1").copy(auto = false))).size)
+        // 读满 500 条还没到这段的开头才提示
+        val older = (500 downTo 1).map { auto(it, "d1") }
+        assertTrue(flowRows(older.take(3), "r500", older).last().more)
+        assertEquals(500, flowRows(older.take(3), "r500", older).count { it.inChain })
+        assertFalse(flowRows(older.take(3), "r500", older.drop(1)).any { it.more })
+    }
+
+    @Test
+    fun rowsFollowTheCasesSharedWithTheWeb() {
+        fun flows(a: org.json.JSONArray) = (0 until a.length()).map { i ->
+            val f = a.getJSONObject(i)
+            val id = f.getString("id")
+            val command = JSONObject("""{"id":0,"kind":"command","command_id":${id.drop(1)}}""")
+            (if (f.optBoolean("cut")) flowOfRun(command, { null }, { "" }) else push(library)).copy(
+                id = id, deviceId = f.getString("device"), auto = f.optBoolean("auto"), listName = f.optString("list"), isTry = f.getString("device").isEmpty(), seenMs = id.drop(1).toLong())
+        }
+        fun words(a: org.json.JSONArray) = (0 until a.length()).map(a::getString)
+        val cases = JSONObject(File(System.getProperty("trackferry.flow.fixtures")!!).readText()).getJSONArray("cases")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val name = c.getString("name")
+            val records = flows(c.getJSONArray("flows"))
+            val want = (0 until c.getJSONArray("rows").length()).map(c.getJSONArray("rows")::getJSONObject)
+            assertEquals(name, want.map { Triple(it.getString("key"), it.getBoolean("chain"), words(it.getJSONArray("flows"))) },
+                flowRows(records).map { r -> Triple(r.key, r.chain != null, r.songs.map { it.id }) })
+            if (c.has("whole")) assertEquals(name, words(c.getJSONArray("whole")),
+                flowRows(records, c.getString("opened"), flows(c.getJSONArray("older"))).filter { it.inChain }.map { it.key })
+        }
+    }
+
+    @Test
+    fun onlyTheChosenSpeakerCounts() {
+        val heard = push(library)
+        assertEquals(listOf(true, true, false, true), listOf(flowShown(heard, ""), flowShown(heard, "d1"), flowShown(heard, "d2"), flowShown(heard.copy(isTry = true), "d2")))
     }
 
     @Test

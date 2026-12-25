@@ -31,14 +31,32 @@ public sealed class FlowRiverTests
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "native-core", "testdata", "flow_chains.json")));
         foreach (var one in doc.RootElement.GetProperty("cases").EnumerateArray())
         {
-            var flows = one.GetProperty("flows").EnumerateArray().Select(flow =>
-                Heard(flow.GetProperty("id").GetString()!, flow.GetProperty("device").GetString()!, flow.TryGetProperty("auto", out _))).ToList();
+            List<CommandFlowRecord> Flows(string name) => one.GetProperty(name).EnumerateArray().Select(flow =>
+                Heard(flow.GetProperty("id").GetString()!, flow.GetProperty("device").GetString()!, flow.TryGetProperty("auto", out _)) with
+                {
+                    ListName = flow.TryGetProperty("list", out var list) ? list.GetString()! : "", Cut = flow.TryGetProperty("cut", out _),
+                    Timestamp = DateTimeOffset.FromUnixTimeSeconds(int.Parse(flow.GetProperty("id").GetString()![1..])),
+                }).ToList();
+            var flows = Flows("flows");
             var want = one.GetProperty("rows").EnumerateArray().Select(row => (Key: row.GetProperty("key").GetString()!, Chain: row.GetProperty("chain").GetBoolean(),
                 Songs: row.GetProperty("flows").EnumerateArray().Select(id => id.GetString()!).ToArray())).ToList();
             Assert.Equal(want.Select(row => (row.Key, row.Chain)), FlowRow.Gather(flows).Select(row => (row.Key, row.Chain.Length > 0)));
             foreach (var row in want.Where(row => row.Chain))
                 Assert.Equal(row.Songs, FlowRow.Gather(flows, row.Songs[^1]).Where(song => song.InChain).Select(song => song.Key));
+            if (one.TryGetProperty("whole", out var whole))
+                Assert.Equal(whole.EnumerateArray().Select(id => id.GetString()!), FlowRow.Gather(flows, one.GetProperty("opened").GetString(), older: Flows("older")).Where(song => song.InChain).Select(song => song.Key));
         }
+    }
+
+    [Fact]
+    public void Rows_SayWhenAnOpenedChainGoesBackFurtherThanWasRead()
+    {
+        var older = Enumerable.Range(0, FlowRow.Older).Select(n => Heard($"run-{n}", "d1", true) with { Timestamp = DateTimeOffset.UnixEpoch.AddMinutes(-n) }).ToList();
+        var rows = FlowRow.Gather(older.Take(3).ToList(), "run-0", older: older);
+        Assert.Equal((FlowRow.Older + 1, true, 1), (rows.Count, rows[^1].More, rows.Count(row => row.More)));
+        Assert.DoesNotContain(FlowRow.Gather(older.Take(3).ToList(), "run-0", older: older.SkipLast(1).ToList()), row => row.More);
+        older[^1] = older[^1] with { Auto = false, Cut = true };
+        Assert.DoesNotContain(FlowRow.Gather(older.Take(3).ToList(), "run-0", older: older), row => row.More);
     }
 
     [Fact]

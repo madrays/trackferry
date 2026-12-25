@@ -51,6 +51,8 @@ internal data class FlowRecord(
     val by: String = "",
     /** 音箱自己接着放的，没有人点。 */
     val auto: Boolean = false,
+    /** 只用来断开连播，不显示。 */
+    val cut: Boolean = false,
     val seenMs: Long = 0L,
     val startMs: Long = seenMs,
     val heardMs: Int,
@@ -84,30 +86,62 @@ internal data class FlowRecord(
     val pending: Boolean get() = open && !landed && !failed && outcome != "cancelled" && !isNative
 }
 
-/** 流转列表里的一格。chain 是收起来的一段连播的名字，inChain 是展开后的每一首。 */
-internal data class FlowRow(val key: String, val record: FlowRecord, val chain: String? = null, val open: Boolean = false, val inChain: Boolean = false, val songs: List<FlowRecord> = listOf(record))
+/** 流转列表里的一格。chain 是收起来的一段连播的名字，inChain 是展开后的每一首，more 是末尾那句“只显示最近 500 条”。 */
+internal data class FlowRow(val key: String, val record: FlowRecord, val chain: String? = null, val open: Boolean = false, val inChain: Boolean = false, val more: Boolean = false, val songs: List<FlowRecord> = listOf(record))
 
-/** 同一台音箱接连自动放的歌收成一格，中间有口令或手动点歌就断开，最多 24 格，展开的不算（对应网页 chain.ts）。records 从新到旧，opened 是展开的那段里的一首。 */
-internal fun flowRows(records: List<FlowRecord>, opened: String? = null): List<FlowRow> {
-    class Group(var key: String, val songs: MutableList<FlowRecord>)
-    val groups = mutableListOf<Group>()
-    val chains = mutableMapOf<String, Group>()
+/** 点开一段连播时读这台音箱多少条。 */
+internal const val FLOW_OLDER = 500
+
+private class FlowGroup(var key: String, var list: String, val songs: MutableList<FlowRecord>)
+
+/** 同一台音箱接连自动放的歌收成一组，中间有口令、手动点歌或换了来源就断开（对应网页 chain.ts）。records 从新到旧。 */
+private fun flowGroups(records: List<FlowRecord>): List<FlowGroup> {
+    val groups = mutableListOf<FlowGroup>()
+    val chains = mutableMapOf<String, FlowGroup>()
     for (r in records) {
-        if (r.auto) {
-            chains.getOrPut(r.deviceId) { Group("+${r.deviceId}", mutableListOf()).also(groups::add) }.songs += r
-        } else {
-            if (!r.isTry) chains.remove(r.deviceId)?.key = "+${r.id}"
-            groups += Group(r.id, mutableListOf(r))
+        val chain = if (r.isTry) null else chains[r.deviceId]
+        // 刚开始的歌还没有来源，跟着相邻的走
+        if (r.auto && chain != null && (r.listName.isBlank() || chain.list.isBlank() || r.listName == chain.list)) {
+            chain.songs += r
+            if (chain.list.isBlank()) chain.list = r.listName
+            continue
         }
+        if (chain != null) {
+            chain.key = "+${r.id}"
+            chains.remove(r.deviceId)
+        }
+        if (r.cut) continue
+        val group = FlowGroup(if (r.auto) "+${r.deviceId}" else r.id, r.listName, mutableListOf(r))
+        if (r.auto) chains[r.deviceId] = group
+        groups += group
     }
-    return groups.take(24).flatMap { g ->
+    return groups
+}
+
+/**
+ * 流转列表，最多 24 格，展开的不算。opened 是展开的那段里的一首。
+ * older 是点开后读到的这台音箱更早的记录，只补进展开的那段。
+ */
+internal fun flowRows(records: List<FlowRecord>, opened: String? = null, older: List<FlowRecord> = emptyList()): List<FlowRow> =
+    flowGroups(records).take(24).flatMap { g ->
         val newest = g.songs.first()
         if (!newest.auto) return@flatMap listOf(FlowRow(g.key, newest))
         val open = g.songs.any { it.id == opened }
-        val name = "连播" + g.songs.firstOrNull { it.listName.isNotBlank() }?.listName.orEmpty()
-        listOf(FlowRow(g.key, newest, name, open, songs = g.songs)) + if (open) g.songs.map { FlowRow(it.id, it, inChain = true) } else emptyList()
+        val whole = if (!open) g else {
+            val have = records.mapTo(mutableSetOf()) { it.id }
+            flowGroups((records + older.filter { it.id !in have }).sortedByDescending { it.seenMs }).firstOrNull { w -> w.songs.any { it.id == opened } } ?: g
+        }
+        buildList {
+            add(FlowRow(g.key, newest, "连播${whole.list}", open, songs = whole.songs))
+            if (!open) return@buildList
+            whole.songs.mapTo(this) { FlowRow(it.id, it, inChain = true) }
+            // 读满了还没到这段的开头
+            if (older.size >= FLOW_OLDER && whole.key == "+${newest.deviceId}") add(FlowRow("more", whole.songs.last(), more = true))
+        }
     }
-}
+
+/** 选定了一台音箱时，只看它的和试一句。 */
+internal fun flowShown(r: FlowRecord, ear: String) = ear.isEmpty() || r.isTry || r.deviceId == ear
 
 /** 每段线亮了多少，0 到 1。 */
 internal data class FlowLight(val hear: Float, val into: Float, val out: Float, val trunk: Float)
@@ -325,6 +359,14 @@ internal fun flowOfPush(run: JSONObject, cover: (String) -> String?, clock: (Lon
         run.text("device_id"), run.text("device_name"), started, started, null, run, emptyList(), cover, clock, auto = run.optJSONObject("song")?.optBoolean("auto") == true,
         open = run.text("outcome") == "running" && run.optLong("finished_ms", 0L) == 0L, nowMs = started,
     )
+}
+
+/** 口令和试音的接管记录。口令本身可能已经排到读取范围之外，留着断开前后两段连播。 */
+internal fun flowOfRun(run: JSONObject, cover: (String) -> String?, clock: (Long) -> String): FlowRecord {
+    val r = flowOfPush(run, cover, clock)
+    if (run.text("kind") == "push") return r
+    val command = run.optLong("command_id", 0L)
+    return r.copy(id = if (command > 0L) "c$command" else r.id, auto = false, cut = true)
 }
 
 internal fun flowOfCommand(c: JSONObject, run: JSONObject?, cover: (String) -> String?, clock: (Long) -> String): FlowRecord {

@@ -111,7 +111,7 @@ public sealed class TrackFerryApiClientTests
         listener.Prefixes.Add(url + "/");
         listener.Start();
         var ready = "false";
-        string? prefer = null;
+        string? prefer = null, asked = null;
         _ = Task.Run(async () =>
         {
             while (listener.IsListening)
@@ -127,7 +127,7 @@ public sealed class TrackFerryApiClientTests
                         {"id":5,"device_id":"d1","query":"播放夜航船","upstream_ms":1000,"seen_ms":2000,"stage":"taken_over","route":{"decision":"online","source":"netease","title":"Night Ferry","artist":"灯塔","ms":300,"layers":[{"name":"netease","state":"hit","ms":90,"candidates":[{"title":"Night Ferry (Live)","artist":"灯塔","detail":"版本不对"},{"title":"Night Ferry","also":"夜航船","artist":"灯塔"}]}]}},
                         {"id":6,"device_id":"d1","query":"播放别的歌","upstream_ms":900,"seen_ms":950,"stage":"observed","route":{"decision":"online","title":"别的歌","ms":10}}]}
                         """,
-                    "/api/takeover/runs" => """
+                    "/api/takeover/runs" when (asked ??= ctx.Request.Url!.Query) is not null => """
                         {"runs":[
                         {"id":7,"kind":"command","command_id":5,"started_ms":2100,"finished_ms":3000,"outcome":"failed"},
                         {"id":8,"kind":"push","device_id":"d1","started_ms":500,"finished_ms":900,"outcome":"dispatched","song":{"track_id":0,"title":"外部节目"}},
@@ -165,7 +165,9 @@ public sealed class TrackFerryApiClientTests
         Assert.Equal("online", flows["run-9"].MatchedSource);
         Assert.Equal(("推送到音箱", "歌单“夜航”", true), (flows["run-8"].From, flows["run-9"].ListName, flows["run-9"].Auto));
         Assert.Equal(2000, flows["5"].Timestamp.ToUnixTimeMilliseconds());
-        Assert.Equal(["run-8", "run-9"], (await api.GetSpeakerSongsAsync("d1")).Select(f => f.Id));
+        Assert.Equal([("run-7", true), ("run-8", false), ("run-9", false)], (await api.GetSpeakerSongsAsync("d1")).Select(f => (f.Id, f.Cut)));
+        Assert.Equal(["run-7"], flows.Values.Where(f => f.Cut).Select(f => f.Id));
+        Assert.Equal("?limit=120&keep_requests=1", asked);
         Assert.Equal("外部音频", SourceNames.DisplayName("link"));
         Assert.Equal("在线音源", SourceNames.DisplayName("online"));
 

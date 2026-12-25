@@ -95,18 +95,24 @@ const runCols = `r.id, r.device_id, COALESCE(NULLIF(d.alias, ''), d.name, x.name
 	r.started_ms, r.upstream_ms, r.finished_ms, r.outcome, r.detail, r.steps, r.song
 	FROM takeover_runs r LEFT JOIN devices d ON d.device_id = r.device_id LEFT JOIN removed_devices x ON x.device_id = r.device_id`
 
-// Runs lists recent takeover runs, newest first. Songs a list went on to by itself take at most
-// half of them, so that what somebody asked for stays in reach; it looks back 5,000 runs.
+// Runs lists recent takeover runs, newest first.
 func (s *Store) Runs(ctx context.Context, limit int) ([]TakeoverRun, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 20
 	}
-	return s.runs(ctx, `WITH recent AS (
-			SELECT id, json_extract(NULLIF(song, ''), '$.auto') IS NOT NULL AS auto FROM takeover_runs
-			WHERE id > (SELECT MAX(id) FROM takeover_runs) - 5000)
-		SELECT `+runCols+` WHERE r.id IN (SELECT id FROM recent WHERE NOT auto ORDER BY id DESC LIMIT ?)
-			OR r.id IN (SELECT id FROM recent WHERE auto ORDER BY id DESC LIMIT ?)
-		ORDER BY r.id DESC LIMIT ?`, limit, (limit+1)/2, limit)
+	return s.runs(ctx, `SELECT `+runCols+` ORDER BY r.id DESC LIMIT ?`, limit)
+}
+
+// RunsKeepingRequests is Runs with what somebody asked for kept in reach: songs a list went on to
+// by itself take at most half, or whatever the others leave.
+func (s *Store) RunsKeepingRequests(ctx context.Context, limit int) ([]TakeoverRun, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 20
+	}
+	const auto = `COALESCE(json_extract(NULLIF(song, ''), '$.auto'), 0)`
+	return s.runs(ctx, `WITH asked AS MATERIALIZED (SELECT id FROM takeover_runs WHERE NOT `+auto+` ORDER BY id DESC LIMIT ?1),
+			follows AS MATERIALIZED (SELECT id FROM takeover_runs WHERE `+auto+` ORDER BY id DESC LIMIT MAX((?1 + 1) / 2, ?1 - (SELECT COUNT(*) FROM asked)))
+		SELECT `+runCols+` WHERE r.id IN (SELECT id FROM asked UNION ALL SELECT id FROM follows) ORDER BY r.id DESC LIMIT ?1`, limit)
 }
 
 // DeviceRuns lists one speaker's recent takeover runs of every kind, newest first.

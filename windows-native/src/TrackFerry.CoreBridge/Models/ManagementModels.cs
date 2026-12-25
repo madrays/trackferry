@@ -265,43 +265,70 @@ public sealed record CommandFlowRecord(
     string Replaces = "", // 同一次点播先前用的编号，合并时换掉那条
     FlowProgress? Progress = null,
     bool Auto = false, // 音箱自己接着放的，没有人点
-    string ListName = "") // 从哪个列表放的，如 歌单“夜航”
+    string ListName = "", // 从哪个列表放的，如 歌单“夜航”
+    bool Cut = false) // 只用来断开连播，不显示
 {
     /// <summary>列表里写在来源前面的那一句，和网页一致。</summary>
     public string From => Progress is not { Pushed: true } || Auto ? DeviceName
         : ListName.Length > 0 ? $"连播{ListName} {DeviceName}" : $"推送到{DeviceName}";
 }
 
-/// <summary>流转列表里的一行。Chain 是收起来的一段连播的名字，InChain 是展开后的每一首。</summary>
-public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected = false, string Chain = "", bool Open = false, bool InChain = false)
+/// <summary>流转列表里的一行。Chain 是收起来的一段连播的名字，InChain 是展开后的每一首，More 表示这段读满了还没到开头。</summary>
+public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected = false, string Chain = "", bool Open = false, bool InChain = false, bool More = false)
 {
     private const int Most = 100;
 
-    /// <summary>同一台音箱接连自动放的歌收成一行，中间有口令或手动点歌就断开（对应网页 chain.ts）。flows 从新到旧，opened 是展开的那段里的一首。</summary>
-    public static IReadOnlyList<FlowRow> Gather(IEnumerable<CommandFlowRecord> flows, string? opened = null, string? selected = null)
+    /// <summary>点开一段连播时读这台音箱多少条。</summary>
+    public const int Older = 500;
+
+    private sealed class Group(string key, CommandFlowRecord first)
     {
-        var groups = new List<(string Key, List<CommandFlowRecord> Songs)>();
-        var chains = new Dictionary<string, int>();
+        public string Key = key, List = first.ListName;
+        public readonly List<CommandFlowRecord> Songs = [first];
+        public bool Has(string? id) => Songs.Any(song => song.Id == id);
+    }
+
+    /// <summary>同一台音箱接连自动放的歌收成一组，中间有口令、手动点歌或换了来源就断开（对应网页 chain.ts）。</summary>
+    private static List<Group> Groups(IEnumerable<CommandFlowRecord> flows)
+    {
+        var groups = new List<Group>();
+        var chains = new Dictionary<string, Group>();
         foreach (var flow in flows)
         {
-            var going = chains.TryGetValue(flow.DeviceId, out var at);
-            if (flow.Auto && going)
+            // 刚开始的歌还没有来源，跟着相邻的走
+            if (chains.TryGetValue(flow.DeviceId, out var chain) && flow.Auto && (flow.ListName.Length == 0 || chain.List.Length == 0 || flow.ListName == chain.List))
             {
-                groups[at].Songs.Add(flow);
+                chain.Songs.Add(flow);
+                if (chain.List.Length == 0) chain.List = flow.ListName;
                 continue;
             }
-            if (flow.Auto) chains[flow.DeviceId] = groups.Count;
-            else if (chains.Remove(flow.DeviceId)) groups[at] = ($"+{flow.Id}", groups[at].Songs); // 用这段之前的那条当名字，连播再往下走也不变
-            groups.Add((flow.Auto ? $"+{flow.DeviceId}" : flow.Id, [flow]));
+            if (chains.Remove(flow.DeviceId)) chain!.Key = $"+{flow.Id}"; // 用这段之前的那条当名字，连播再往下走也不变
+            if (flow.Cut) continue;
+            var group = new Group(flow.Auto ? $"+{flow.DeviceId}" : flow.Id, flow);
+            if (flow.Auto) chains[flow.DeviceId] = group;
+            groups.Add(group);
         }
+        return groups;
+    }
+
+    /// <summary>flows 从新到旧，opened 是展开的那段里的一首，older 是点开后读到的这台音箱更早的记录，只补进展开的那段。</summary>
+    public static IReadOnlyList<FlowRow> Gather(IReadOnlyList<CommandFlowRecord> flows, string? opened = null, string? selected = null, IReadOnlyList<CommandFlowRecord>? older = null)
+    {
         var rows = new List<FlowRow>();
-        foreach (var (key, songs) in groups.Take(Most))
+        foreach (var group in Groups(flows).Take(Most))
         {
-            var chain = songs[0].Auto;
-            var open = chain && songs.Any(song => song.Id == opened);
-            var name = chain ? "连播" + songs.FirstOrDefault(song => song.ListName.Length > 0)?.ListName : "";
-            rows.Add(new FlowRow(key, songs[0], !open && songs.Any(song => song.Id == selected), name, open));
-            if (open) rows.AddRange(songs.Select(song => new FlowRow(song.Id, song, song.Id == selected, InChain: true)));
+            var newest = group.Songs[0];
+            var open = newest.Auto && group.Has(opened);
+            var whole = group;
+            if (open && older is { Count: > 0 })
+            {
+                var have = flows.Select(flow => flow.Id).ToHashSet();
+                whole = Groups(flows.Concat(older.Where(flow => !have.Contains(flow.Id))).OrderByDescending(flow => flow.Timestamp)).FirstOrDefault(one => one.Has(opened)) ?? group;
+            }
+            rows.Add(new FlowRow(group.Key, newest, !open && group.Has(selected), newest.Auto ? "连播" + whole.List : "", open));
+            if (!open) continue;
+            rows.AddRange(whole.Songs.Select(song => new FlowRow(song.Id, song, song.Id == selected, InChain: true)));
+            if (older?.Count >= Older && whole.Key == $"+{newest.DeviceId}") rows[^1] = rows[^1] with { More = true };
         }
         return rows;
     }

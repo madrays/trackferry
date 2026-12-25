@@ -168,6 +168,11 @@ try {
     const run = (id, at) => ({ id, device_id: `d${id % 3}`, device_name: names[id % 3], kind: 'push', source: 'x', started_ms: at, finished_ms: at + 9000, outcome: 'confirmed', steps: played, song: { ...song, title: `潮声第${id}首`, track_id: id, list: '歌单“夜航”', auto: true } });
     const commands = [say(2, 0, '播放中间插的歌', start + 150.5 * 60000), say(1, 0, '播放歌单夜航', start)];
     const runs = Array.from({ length: 300 }, (_, i) => run(300 - i, start + (300 - i) * 60000));
+    // 只有按音箱取才读得到的更早记录：客厅是手动点的，卧室一直在连播。
+    const older = [
+      ...Array.from({ length: 30 }, (_, i) => { const r = run(-3 * i, start - (i + 1) * 60000); return { ...r, song: { ...r.song, title: '更早手动点的', auto: undefined } }; }),
+      ...Array.from({ length: 600 }, (_, i) => ({ ...run(-3 * i - 1, start - (i + 1) * 60000), device_id: 'd1', device_name: names[1] })),
+    ];
     const flowOf = (r) => ({ id: r.id, kind: 'push', auto: true, device_id: r.device_id, device: r.device_name, said: `林渡舟 - ${r.song.title}`, seen_ms: r.started_ms, layers: {}, run: r, done: true, updated_ms: now });
     await page.addInitScript((hello) => {
       window.EventSource = class extends EventTarget {
@@ -186,8 +191,8 @@ try {
         '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'admin' }, server_id: 'demo', experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: true, alarm_devices: '*', manage_lists: 'all' }, build: { version: 'test', commit: 'test' } },
         '/api/sources': { sources: [{ source: A, label: '河口电台', enabled: true }] },
         '/api/xiaomi': { account: { linked: true, relink_required: false } }, '/api/devices': { devices, takeover_supported: true }, '/api/commands': { commands },
-        // 和服务端一样：全部音箱时连播最多占一半，按音箱取时都给。
-        '/api/takeover/runs': { runs: dev ? runs.filter((r) => r.device_id === dev) : runs.slice(0, 60), stream_ready: true },
+        // 和服务端一样：流转页要求留住口令，按音箱取时最近 500 条都给。
+        '/api/takeover/runs': { runs: dev ? [...runs, ...older].filter((r) => r.device_id === dev).slice(0, 500) : searchParams.get('keep_requests') === '1' ? runs.slice(0, 60) : [], stream_ready: true },
       }[pathname] ?? (/^\/api\/tv/.test(pathname) ? { devices: [] } : {});
       return route.fulfill({ json });
     });
@@ -202,11 +207,11 @@ try {
     };
     await check();
     if (shots) await page.screenshot({ path: `${shots}/连播收起-${w}-${theme}.png` });
-    // 客厅的连播展开后，中间那句口令把它分成两段，每首都能看到。
+    // 客厅的连播展开后，到中间那句口令为止每首都能看到。
     await list.locator('[aria-expanded]').filter({ hasText: names[0] }).first().click();
     await list.getByText('潮声第153首').waitFor({ state: 'attached', timeout: 8000 });
     assert.equal(await list.locator('.in-chain').count(), 50);
-    assert.equal(await list.locator('[aria-expanded]').filter({ hasText: names[0] }).count(), 2);
+    assert.equal(await list.locator('li:not(.in-chain)').count(), 5, '读到的更早记录只给展开的那段用');
     await list.getByText('潮声第297首').click();
     assert.match(await title.innerText(), /潮声第297首/);
     const next = run(301, now);
@@ -220,7 +225,24 @@ try {
     await hint.click();
     assert.match(await title.innerText(), /潮声第301首/);
     assert.equal(await hint.count(), 0);
-    runs.shift();
+    // 点开最新的那段再收起，照旧跟着最新的走。
+    const newest = list.locator('[aria-expanded]').first();
+    if (await newest.getAttribute('aria-expanded') === 'true') await newest.click();
+    await newest.click();
+    await newest.click();
+    const after = run(302, now + 1000);
+    runs.unshift(after);
+    await page.evaluate((f) => window.say('flow', f), flowOf(after));
+    await list.getByText('播放歌单夜航').waitFor({ state: 'attached' });
+    await title.filter({ hasText: '潮声第302首' }).waitFor({ timeout: 5000 });
+    assert.equal(await hint.count(), 0, '收起后不再停在旧歌');
+    // 一直连播下去的那段只读最近 500 条，末尾写明。
+    await list.locator('[aria-expanded]').filter({ hasText: names[1] }).first().click();
+    const end = list.getByText('只显示最近 500 条');
+    await end.waitFor({ state: 'attached', timeout: 8000 });
+    await end.scrollIntoViewIfNeeded();
+    if (shots) await page.screenshot({ path: `${shots}/连播末尾-${w}-${theme}.png` });
+    runs.splice(0, 2);
     await page.reload();
     await check();
     assert.deepEqual(errors, []);

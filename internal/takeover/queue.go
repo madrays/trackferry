@@ -56,6 +56,19 @@ type queue struct {
 	aside     bool           // what plays is one of these; pos is where the list stands
 	keepOrder bool           // a removed first song wraps to the next one without a shuffle
 	outside   map[int64]Item // online songs handed over, under negative ids
+	inserted  map[int64]bool // put in by hand to come next, until they play
+}
+
+// byHand says whether somebody asked for the song that is about to play. A song put into the list
+// counts once: when the list comes round again it is there by itself. d.mu is held.
+func (q *queue) byHand() bool {
+	if q.aside {
+		return true
+	}
+	id := q.ids[q.pos]
+	is := q.inserted[id]
+	delete(q.inserted, id)
+	return is
 }
 
 // Wish is a song to play after the one that is on.
@@ -110,6 +123,10 @@ func (d *Dispatcher) QueueTrack(dev string, id int64, next bool) bool {
 		at := slices.Index(q.order, q.ids[q.pos])
 		q.ids = slices.Insert(q.ids, q.pos+1, id)
 		q.order = slices.Insert(q.order, at+1, id)
+		if q.inserted == nil {
+			q.inserted = map[int64]bool{}
+		}
+		q.inserted[id] = true
 	} else {
 		q.ids = append(q.ids, id)
 		q.order = append(q.order, id)
@@ -449,6 +466,7 @@ func (d *Dispatcher) Remove(dev string, p Pick) error {
 func (q *queue) removeSlot(at int) {
 	id := q.ids[at]
 	q.ids = slices.Delete(slices.Clone(q.ids), at, at+1)
+	delete(q.inserted, id)
 	if at < q.pos {
 		q.pos--
 	} else if at == q.pos && q.aside {
@@ -983,9 +1001,10 @@ func (d *Dispatcher) finished(q *queue, n int) {
 // play starts a song of a queue. over: the one before it has ended, so nothing needs silencing.
 func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over bool) error {
 	d.mu.Lock()
-	by := q.by
+	by, asked := q.by, q.byHand()
 	d.mu.Unlock()
-	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: over})
+	auto := over && !asked
+	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: auto})
 	t, _, err := d.TrackOf(q.dev, rt, tr)
 	if err != nil {
 		tr.Done("准备音频失败")
@@ -1005,7 +1024,7 @@ func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over
 	}
 	d.mu.Unlock()
 	d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
-	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: over, MP3: t.MP3}
+	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: auto, MP3: t.MP3}
 	_, err = d.Engine.Start(ctx, Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Song: song, Trace: tr, Follows: over, Ended: ended, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)})
 	if err == nil {
 		d.started(q.dev, rt, list)
@@ -1050,6 +1069,7 @@ func (d *Dispatcher) skip(q *queue, c store.Command, hardware string, tr *live.T
 	rt.MS = time.Since(start).Milliseconds()
 	list := q.list
 	d.mu.Lock()
+	q.byHand() // it has had its turn
 	if q.aside {
 		list = ""
 	}

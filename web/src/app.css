@@ -713,7 +713,7 @@ small { font-size: 13px; }
 .flow-from > .src-icon { width: 17px; height: 17px; margin: 0 2px 0 0; border-radius: 4.5px; }
 .flow-from > em { font-style: normal; color: var(--ink3); font-size: 12.5px; margin-left: 2px; }
 /* 连播收成一条，展开后每首小一号 */
-.flow-list button > svg { flex: none; color: var(--ink3); transition: transform .25s; } .flow-list [aria-expanded=true] > svg { transform: rotate(180deg); } .flow-list .in-chain .cover { width: 32px; } .flow-bar > .link { flex: none; color: var(--ink); }
+.flow-list button > svg { flex: none; color: var(--ink3); transition: transform .25s; } .flow-list [aria-expanded=true] > svg { transform: rotate(180deg); } .flow-list .in-chain .cover { width: 32px; } .flow-list > .muted { flex: none; align-self: center; white-space: nowrap; font-size: 13px; padding-inline: 8px; } .flow-bar > .link { flex: none; color: var(--ink); }
 .flow-item-meta { display: inline-flex !important; align-items: center; gap: 6px; }
 .flow-item-meta > .src-icon { width: 13px; height: 13px; margin: 0; border-radius: 3.5px; flex: none; }
 .layer-origins { display: block; margin-top: 2px; color: var(--ink3); font-size: 12.5px; }

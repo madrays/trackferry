@@ -10,6 +10,8 @@ export interface Story {
   by?: string;
   /** 音箱自己接着放的，没有人点。 */
   auto?: boolean;
+  /** 只用来断开连播，不显示。 */
+  cut?: boolean;
   /** 实时编号，见 isStory。 */
   flow?: string;
   /** Times are epoch ms on the server's clock. */
@@ -86,6 +88,9 @@ export function fromCommand(c: Command, run?: TakeoverRun): Story {
 export function fromPush(r: TakeoverRun): Story {
   return make({ key: `r${r.id}`, kind: 'push', said: r.song?.title ?? r.source, auto: r.song?.auto, device: r.device_name, deviceId: r.device_id, start: r.started_ms, seen: r.started_ms, layers: {}, route: pushed(r), decidedAt: r.started_ms, run: r, open: false });
 }
+
+/** 口令和试音的接管记录。口令本身可能已经排到读取范围之外，留着断开前后两段连播。 */
+export const fromRun = (r: TakeoverRun): Story => r.kind === 'push' ? fromPush(r) : { ...fromPush(r), key: r.command_id ? `c${r.command_id}` : `r${r.id}`, auto: false, cut: true };
 
 /** In one phrase, what is going on at t. */
 export function phase(s: Story, t: number): string {

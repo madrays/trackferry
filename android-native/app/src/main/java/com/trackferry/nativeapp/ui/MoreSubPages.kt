@@ -2387,6 +2387,10 @@ fun FlowSubPage(onBack: () -> Unit) {
     // 正在看点开的那条时来了新的，只提示
     var hasNewer by remember { mutableStateOf(false) }
     var openedChain by remember { mutableStateOf<String?>(null) }
+    // 只用来断开连播的接管记录
+    val cuts = remember { mutableStateListOf<FlowRecord>() }
+    // 点开连播时读到的，按音箱放，只给点开的那段用
+    val older = remember { mutableStateMapOf<String, List<FlowRecord>>() }
     val liveRecords = remember { mutableStateMapOf<String, FlowRecord>() }
     var clockSkewMs by remember { mutableStateOf(0L) }
     val serverNow = { System.currentTimeMillis() + clockSkewMs }
@@ -2426,7 +2430,7 @@ fun FlowSubPage(onBack: () -> Unit) {
         // 2) 历史：语音口令配上它的接管记录，加上手动点播
         suspend fun loadHistory() {
             val runs = mutableListOf<JSONObject>()
-            AdminApiHelper.requestJson(app, "GET", "/api/takeover/runs?limit=120").onSuccess { root ->
+            AdminApiHelper.requestJson(app, "GET", "/api/takeover/runs?limit=120&keep_requests=1").onSuccess { root ->
                 val arr = root.optJSONArray("runs") ?: return@onSuccess
                 for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(runs::add)
             }
@@ -2439,6 +2443,8 @@ fun FlowSubPage(onBack: () -> Unit) {
                 val sent = runs.filter { it.optString("kind") == "push" }.map { flowOfPush(it, cover, ::formatClock) }
                 // 试过的和点开的那条留着，不被重新读取换掉
                 val kept = (records + liveRecords.values).filter { it.isTry || it.id == selectedRecordId }
+                cuts.clear()
+                cuts.addAll(runs.filter { it.optString("kind") != "push" }.map { flowOfRun(it, cover, ::formatClock) })
                 records.clear()
                 records.addAll((said + sent + kept).distinctBy { it.id })
             }
@@ -2460,7 +2466,7 @@ fun FlowSubPage(onBack: () -> Unit) {
             val id = f.optLong("id")
             if (id > newest) {
                 newest = id
-                if (!first && selectedRecordId != null) hasNewer = true
+                if (!first && selectedRecordId != null && flowShown(r, selectedEarId)) hasNewer = true
             }
         }
         AdminApiHelper.streamSse(app, "/api/live") { event, data ->
@@ -2484,12 +2490,18 @@ fun FlowSubPage(onBack: () -> Unit) {
     val filteredRecords by remember {
         derivedStateOf {
             (liveRecords.values + records.filter { it.id !in liveRecords })
-                .filter { selectedEarId.isEmpty() || it.isTry || it.deviceId == selectedEarId }
+                .filter { flowShown(it, selectedEarId) }
                 .sortedByDescending { it.seenMs }
         }
     }
-    val rows by remember { derivedStateOf { flowRows(filteredRecords, openedChain) } }
+    val rows by remember {
+        derivedStateOf {
+            val device = filteredRecords.firstOrNull { it.id == openedChain }?.deviceId
+            flowRows((filteredRecords + cuts).sortedByDescending { it.seenMs }, openedChain, older[device].orEmpty())
+        }
+    }
     val activeRecord = filteredRecords.firstOrNull { it.id == selectedRecordId }
+        ?: selectedRecordId?.let { id -> older.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == id && !it.cut } } }
         ?: filteredRecords.firstOrNull { selectedEarId.isNotEmpty() && it.open && it.phase.isNotEmpty() }
         ?: filteredRecords.firstOrNull()
     val latestRecord by rememberUpdatedState(activeRecord)
@@ -2539,17 +2551,19 @@ fun FlowSubPage(onBack: () -> Unit) {
     /** 展开一段连播，把这台音箱更早的也读进来。 */
     fun openChain(row: FlowRow) {
         openedChain = if (row.open) null else row.record.id
-        if (row.open) return
+        if (row.open) {
+            // 看的就是这一段，收起后照旧跟着最新的走
+            if (row.songs.any { it.id == selectedRecordId }) followNewest()
+            return
+        }
         selectedRecordId = row.record.id
+        if (row.record.id == filteredRecords.firstOrNull()?.id) hasNewer = false
         val api = app ?: return
         if (!flowIsLive) return
         flowScope.launch {
-            AdminApiHelper.requestJson(api, "GET", "/api/takeover/runs?limit=500&device_id=${java.net.URLEncoder.encode(row.record.deviceId, "UTF-8")}").onSuccess { root ->
+            AdminApiHelper.requestJson(api, "GET", "/api/takeover/runs?limit=$FLOW_OLDER&device_id=${java.net.URLEncoder.encode(row.record.deviceId, "UTF-8")}").onSuccess { root ->
                 val arr = root.optJSONArray("runs") ?: return@onSuccess
-                val known = records.mapTo(mutableSetOf()) { it.id }
-                records.addAll((0 until arr.length()).mapNotNull(arr::optJSONObject)
-                    .filter { it.optString("kind") == "push" && "r${it.optLong("id")}" !in known }
-                    .map { flowOfPush(it, cover, ::formatClock) })
+                older[row.record.deviceId] = (0 until arr.length()).mapNotNull(arr::optJSONObject).map { flowOfRun(it, cover, ::formatClock) }
             }
         }
     }
@@ -2831,6 +2845,12 @@ fun FlowSubPage(onBack: () -> Unit) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp)) {
                     keyedItems(rows, key = { it.key }) { row ->
                         val rec = row.record
+                        if (row.more) {
+                            Box(Modifier.height(DesignTokens.Layout.nowBarHeightDp), contentAlignment = Alignment.Center) {
+                                Text("只显示最近 $FLOW_OLDER 条", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
+                            }
+                            return@keyedItems
+                        }
                         val selected = !row.open && row.songs.any { it.id == activeRecord?.id }
                         LiquidGlassSurface(
                             shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
