@@ -80,6 +80,8 @@ public interface ITrackFerryApiClient : IDisposable
 
     // 5. 实时流转与点歌记录
     Task<IReadOnlyList<CommandFlowRecord>> GetRecentFlowsAsync(CancellationToken ct = default);
+    /// <summary>一台音箱更早放过的歌，展开连播时读。</summary>
+    Task<IReadOnlyList<CommandFlowRecord>> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<CommandFlowRecord>>([]);
 
     /// <summary>读一首歌的真实音质；曲库歌传数字编号，在线歌传在线键。读不到返回 null。</summary>
     Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default);

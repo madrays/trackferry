@@ -264,7 +264,48 @@ public sealed record CommandFlowRecord(
     string MatchedOrigin = "",
     string Replaces = "", // 同一次点播先前用的编号，合并时换掉那条
     FlowProgress? Progress = null,
-    bool Auto = false); // 音箱自己接着放的，没有人点
+    bool Auto = false, // 音箱自己接着放的，没有人点
+    string ListName = "") // 从哪个列表放的，如 歌单“夜航”
+{
+    /// <summary>列表里写在来源前面的那一句，和网页一致。</summary>
+    public string From => Progress is not { Pushed: true } || Auto ? DeviceName
+        : ListName.Length > 0 ? $"连播{ListName} {DeviceName}" : $"推送到{DeviceName}";
+}
+
+/// <summary>流转列表里的一行。Chain 是收起来的一段连播的名字，InChain 是展开后的每一首。</summary>
+public sealed record FlowRow(string Key, CommandFlowRecord Flow, bool Selected = false, string Chain = "", bool Open = false, bool InChain = false)
+{
+    private const int Most = 100;
+
+    /// <summary>同一台音箱接连自动放的歌收成一行，中间有口令或手动点歌就断开（对应网页 chain.ts）。flows 从新到旧，opened 是展开的那段里的一首。</summary>
+    public static IReadOnlyList<FlowRow> Gather(IEnumerable<CommandFlowRecord> flows, string? opened = null, string? selected = null)
+    {
+        var groups = new List<(string Key, List<CommandFlowRecord> Songs)>();
+        var chains = new Dictionary<string, int>();
+        foreach (var flow in flows)
+        {
+            var going = chains.TryGetValue(flow.DeviceId, out var at);
+            if (flow.Auto && going)
+            {
+                groups[at].Songs.Add(flow);
+                continue;
+            }
+            if (flow.Auto) chains[flow.DeviceId] = groups.Count;
+            else if (chains.Remove(flow.DeviceId)) groups[at] = ($"+{flow.Id}", groups[at].Songs); // 用这段之前的那条当名字，连播再往下走也不变
+            groups.Add((flow.Auto ? $"+{flow.DeviceId}" : flow.Id, [flow]));
+        }
+        var rows = new List<FlowRow>();
+        foreach (var (key, songs) in groups.Take(Most))
+        {
+            var chain = songs[0].Auto;
+            var open = chain && songs.Any(song => song.Id == opened);
+            var name = chain ? "连播" + songs.FirstOrDefault(song => song.ListName.Length > 0)?.ListName : "";
+            rows.Add(new FlowRow(key, songs[0], !open && songs.Any(song => song.Id == selected), name, open));
+            if (open) rows.AddRange(songs.Select(song => new FlowRow(song.Id, song, song.Id == selected, InChain: true)));
+        }
+        return rows;
+    }
+}
 
 public sealed class FlowHistory
 {
@@ -285,8 +326,9 @@ public sealed class FlowHistory
         }
         var before = _items.FindIndex(item => item.Timestamp <= record.Timestamp);
         _items.Insert(before < 0 ? _items.Count : before, record);
-        // 连播另算 100 条，不把口令和手动点播挤出去
-        if (_items.Count(item => item.Auto == record.Auto) > 100) _items.RemoveAt(_items.FindLastIndex(item => item.Auto == record.Auto));
+        // 每台音箱的连播和其他各留 500 条，和展开时读取的一样多，互不挤掉
+        bool Alike(CommandFlowRecord item) => item.Auto == record.Auto && item.DeviceId == record.DeviceId;
+        if (_items.Count(Alike) > 500) _items.RemoveAt(_items.FindLastIndex(Alike));
         return true;
     }
 }

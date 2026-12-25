@@ -1,0 +1,26 @@
+{
+  "about": "流转页怎么把连播收成一条。flows 从新到旧，auto 是音箱自己接着放的；rows 是收拢后的每一行，chain 的行名用这段之前的那条起，还没断开的用音箱起",
+  "cases": [
+    {
+      "name": "中间插一句口令，前后是两段，别的音箱不受影响",
+      "flows": [
+        { "id": "r6", "device": "d1", "auto": true }, { "id": "c5", "device": "d1" }, { "id": "r4", "device": "d2", "auto": true },
+        { "id": "r3", "device": "d1", "auto": true }, { "id": "r2", "device": "d2", "auto": true }, { "id": "c1", "device": "d1" }
+      ],
+      "rows": [
+        { "key": "+c5", "chain": true, "flows": ["r6"] }, { "key": "c5", "chain": false, "flows": ["c5"] }, { "key": "+d2", "chain": true, "flows": ["r4", "r2"] },
+        { "key": "+c1", "chain": true, "flows": ["r3"] }, { "key": "c1", "chain": false, "flows": ["c1"] }
+      ]
+    },
+    {
+      "name": "试一句没有音箱，自己占一条，不断开连播",
+      "flows": [{ "id": "r3", "device": "d1", "auto": true }, { "id": "f2", "device": "" }, { "id": "r1", "device": "d1", "auto": true }],
+      "rows": [{ "key": "+d1", "chain": true, "flows": ["r3", "r1"] }, { "key": "f2", "chain": false, "flows": ["f2"] }]
+    },
+    {
+      "name": "旧记录没有标记，一首一条",
+      "flows": [{ "id": "r2", "device": "d1" }, { "id": "r1", "device": "d1" }],
+      "rows": [{ "key": "r2", "chain": false, "flows": ["r2"] }, { "key": "r1", "chain": false, "flows": ["r1"] }]
+    }
+  ]
+}

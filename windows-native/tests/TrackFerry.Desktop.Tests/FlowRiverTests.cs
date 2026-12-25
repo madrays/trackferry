@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using TrackFerry.CoreBridge.Models;
 using Xunit;
 
@@ -18,6 +19,43 @@ public sealed class FlowRiverTests
         Assert.Equal(new[] { "library", "subsonic-a", "kugou", "xiaomi" }, FlowLanes.For(["subsonic-a"], Flow("kugou", null, "online", Asked("library"), Asked("kugou"))));
         Assert.Equal(new[] { "library", "kuwo", "link", "xiaomi" }, FlowLanes.For(["kuwo"], Flow("link")));
         Assert.Equal(new[] { "library", "kuwo", "xiaomi" }, FlowLanes.For(["kuwo"], Flow("", null, "native")));
+    }
+
+    private static CommandFlowRecord Heard(string id, string device, bool auto) => Flow("library") with { Id = id, DeviceId = device, Auto = auto };
+
+    [Fact]
+    public void Rows_FollowTheCasesSharedWithTheWeb()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(root.FullName, "native-core"))) root = root.Parent!;
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "native-core", "testdata", "flow_chains.json")));
+        foreach (var one in doc.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            var flows = one.GetProperty("flows").EnumerateArray().Select(flow =>
+                Heard(flow.GetProperty("id").GetString()!, flow.GetProperty("device").GetString()!, flow.TryGetProperty("auto", out _))).ToList();
+            var want = one.GetProperty("rows").EnumerateArray().Select(row => (Key: row.GetProperty("key").GetString()!, Chain: row.GetProperty("chain").GetBoolean(),
+                Songs: row.GetProperty("flows").EnumerateArray().Select(id => id.GetString()!).ToArray())).ToList();
+            Assert.Equal(want.Select(row => (row.Key, row.Chain)), FlowRow.Gather(flows).Select(row => (row.Key, row.Chain.Length > 0)));
+            foreach (var row in want.Where(row => row.Chain))
+                Assert.Equal(row.Songs, FlowRow.Gather(flows, row.Songs[^1]).Where(song => song.InChain).Select(song => song.Key));
+        }
+    }
+
+    [Fact]
+    public void Rows_ThreeSpeakersPlayingOnKeepTheRequestInReach()
+    {
+        var history = new FlowHistory();
+        history.Merge(Heard("5", "d0", false));
+        for (var n = 1; n <= 300; n++)
+            history.Merge(Heard($"run-{n}", $"d{n % 3}", true) with { Timestamp = DateTimeOffset.UnixEpoch.AddMinutes(n), ListName = n < 200 ? "歌单“夜航”" : "" });
+        var rows = FlowRow.Gather(history.Items, selected: "run-150");
+        Assert.Equal(["连播歌单“夜航”", "连播歌单“夜航”", "连播歌单“夜航”", ""], rows.Select(row => row.Chain));
+        Assert.Equal("5", rows[^1].Flow.Id);
+        Assert.Equal("d0", Assert.Single(rows, row => row.Selected).Flow.DeviceId);
+        // 展开后每首都在，标记落到正在看的那首
+        rows = FlowRow.Gather(history.Items, "run-300", "run-150");
+        Assert.Equal((104, 100), (rows.Count, rows.Count(row => row.InChain)));
+        Assert.Equal("run-150", Assert.Single(rows, row => row.Selected).Key);
     }
 
     [Theory]

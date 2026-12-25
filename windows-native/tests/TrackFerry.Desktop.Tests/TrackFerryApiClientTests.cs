@@ -131,7 +131,7 @@ public sealed class TrackFerryApiClientTests
                         {"runs":[
                         {"id":7,"kind":"command","command_id":5,"started_ms":2100,"finished_ms":3000,"outcome":"failed"},
                         {"id":8,"kind":"push","device_id":"d1","started_ms":500,"finished_ms":900,"outcome":"dispatched","song":{"track_id":0,"title":"外部节目"}},
-                        {"id":9,"kind":"push","device_id":"d1","started_ms":400,"finished_ms":600,"outcome":"confirmed","song":{"track_id":0,"title":"夜航船","online":"name:夜航船"}}]}
+                        {"id":9,"kind":"push","device_id":"d1","started_ms":400,"finished_ms":600,"outcome":"confirmed","song":{"track_id":0,"title":"夜航船","online":"name:夜航船","list":"歌单“夜航”","auto":true}}]}
                         """,
                     "/api/lists/chart:qq:hot" => """{"entries":[{"ref":"on:qq:1","state":"online","by_name":true,"key":"name:夜航船","source":"qq","title":"夜航船","artist":"灯塔"}]}""",
                     _ => "{}",
@@ -163,6 +163,9 @@ public sealed class TrackFerryApiClientTests
         Assert.Equal("link", flows["run-8"].MatchedSource);
         Assert.Equal("已下发，待确认", flows["run-8"].Outcome);
         Assert.Equal("online", flows["run-9"].MatchedSource);
+        Assert.Equal(("推送到音箱", "歌单“夜航”", true), (flows["run-8"].From, flows["run-9"].ListName, flows["run-9"].Auto));
+        Assert.Equal(2000, flows["5"].Timestamp.ToUnixTimeMilliseconds());
+        Assert.Equal(["run-8", "run-9"], (await api.GetSpeakerSongsAsync("d1")).Select(f => f.Id));
         Assert.Equal("外部音频", SourceNames.DisplayName("link"));
         Assert.Equal("在线音源", SourceNames.DisplayName("online"));
 
@@ -193,10 +196,10 @@ public sealed class TrackFerryApiClientTests
         var asked = new CommandFlowRecord("5", "demo", "示例音箱", "播放夜渡潮声", "", "takeover", "library", "夜渡潮声", "", "已确认播放", 0,
             DateTimeOffset.UnixEpoch, [new FlowStageNode("live", "播放", "arrived", 0, "")]);
         history.Merge(asked);
-        for (var n = 1; n <= 300; n++)
+        for (var n = 1; n <= 600; n++)
             history.Merge(asked with { Id = $"run-{n}", Auto = true, Timestamp = asked.Timestamp.AddMinutes(n) });
-        Assert.Equal(101, history.Items.Count);
-        Assert.Equal("run-300", history.Items[0].Id);
+        Assert.Equal(501, history.Items.Count);
+        Assert.Equal("run-600", history.Items[0].Id);
         Assert.Equal("5", history.Items[^1].Id);
     }
 

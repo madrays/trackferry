@@ -1568,18 +1568,15 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     {
         try
         {
-            var runsTask = GetJsonAsync("/api/takeover/runs?limit=100", ct);
-            using var doc = await GetJsonAsync("/api/commands?limit=30", ct);
+            var runsTask = GetJsonAsync("/api/takeover/runs?limit=120", ct);
+            using var doc = await GetJsonAsync("/api/commands?limit=50", ct);
             using var runsDoc = await runsTask;
             var runOf = new Dictionary<long, JsonElement>();
             var list = new List<CommandFlowRecord>();
-            if (runsDoc is not null && runsDoc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array)
+            foreach (var run in RunsOf(runsDoc))
             {
-                foreach (var run in runs.EnumerateArray())
-                {
-                    if (GetString(run, "kind") == "push") list.Add(PushedFlow(run));
-                    else if (GetLong(run, "command_id") is > 0 and var command) runOf.TryAdd(command, run);
-                }
+                if (GetString(run, "kind") == "push") list.Add(PushedFlow(run));
+                else if (GetLong(run, "command_id") is > 0 and var command) runOf.TryAdd(command, run);
             }
             if (doc is null || !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
             foreach (var c in arr.EnumerateArray())
@@ -1591,6 +1588,15 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             return Array.Empty<CommandFlowRecord>();
         }
     }
+
+    public async Task<IReadOnlyList<CommandFlowRecord>> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default)
+    {
+        using var doc = await GetJsonAsync($"/api/takeover/runs?limit=500&device_id={Uri.EscapeDataString(deviceId)}", ct);
+        return RunsOf(doc).Where(run => GetString(run, "kind") == "push").Select(PushedFlow).ToList();
+    }
+
+    private static IEnumerable<JsonElement> RunsOf(JsonDocument? doc) =>
+        doc is not null && doc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array ? runs.EnumerateArray() : [];
 
     private static bool Asked(string state, int ms) => ms > 0 || state is not ("skipped" or "disabled" or "open" or "");
     private static bool Troubled(string state) => state is "restricted" or "timeout" or "error";
@@ -1631,7 +1637,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         var query = GetString(c, "query") ?? "";
         var title = hasRoute ? GetString(rt, "title") ?? query : query;
         var artist = hasRoute ? GetString(rt, "artist") ?? "" : "";
-        var ts = GetLong(c, "upstream_ms");
+        long ts = GetLong(c, "upstream_ms"), seen = GetLong(c, "seen_ms", ts); // 和网页一样按听到的时间排，连播才断在对的地方
         var ms = hasRoute ? GetInt(rt, "ms") : 0;
         var stages = new List<FlowStageNode> { new("hear", "听到口令", "done", 0, query) };
         if (hasRoute && rt.TryGetProperty("layers", out var layers) && layers.ValueKind == JsonValueKind.Array && layers.GetArrayLength() > 0)
@@ -1659,7 +1665,6 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         {
             var finished = GetLong(r, "finished_ms");
             outcome = SourceNames.Outcome(GetString(r, "outcome"), finished > 0);
-            var seen = GetLong(c, "seen_ms");
             if (seen > 0 && finished > seen) ms = (int)Math.Min(int.MaxValue, finished - seen);
         }
         return new CommandFlowRecord(
@@ -1674,10 +1679,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             artist,
             outcome,
             ms,
-            ts > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ts) : DateTimeOffset.Now,
+            seen > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : DateTimeOffset.Now,
             stages,
             MatchedOrigin: origin,
-            Progress: ProgressOf(ts, GetLong(c, "seen_ms"), hasRoute ? rt : null, run, pushed: false, open: false));
+            Progress: ProgressOf(ts, seen, hasRoute ? rt : null, run, pushed: false, open: false));
     }
 
     private CommandFlowRecord PushedFlow(JsonElement run)
@@ -1712,7 +1717,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             ],
             MatchedOrigin: origin,
             Progress: ProgressOf(0, started, null, run, pushed: true, open: finished == 0 && GetString(run, "outcome") == "running"),
-            Auto: auto);
+            Auto: auto,
+            ListName: song is { } from ? GetString(from, "list") ?? "" : "");
     }
 
     /// <summary>决定停在哪里。没写来源的在线歌不猜成曲库。</summary>
@@ -1771,8 +1777,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 asked.Add(new FlowStageNode("route", "试走结果", "arrived", ms, $"{SourceNames.DisplayName(source, origin)} · {title} {artist}".Trim()));
                 return new CommandFlowRecord(
                     $"try-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
-                    deviceId,
-                    "口令试跑",
+                    "", // 不属于哪台音箱，不断开连播
+                    "试一句",
                     spokenText,
                     decision == "native" ? "交给小爱" : $"命中{SourceNames.DisplayName(source, origin)}",
                     decision,
@@ -1789,8 +1795,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
         return new CommandFlowRecord(
             $"try-err-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
-            deviceId,
-            "口令试跑",
+            "",
+            "试一句",
             spokenText,
             "请求失败",
             "native",
@@ -1924,6 +1930,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     private void DispatchSingleFlow(JsonElement root)
     {
+        if (GetString(root, "kind") == "try") return; // 试一句由流转页的输入框自己记，免得出现两条
         var devName = GetString(root, "device") ?? GetString(root, "device_name") ?? "音箱";
         var devId = GetString(root, "device_id") ?? "";
         var said = GetString(root, "said") ?? GetString(root, "query") ?? "";
@@ -1939,13 +1946,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         var runId = GetString(root, "kind") == "push" && root.TryGetProperty("run", out var pushed) && pushed.ValueKind == JsonValueKind.Object ? GetLong(pushed, "id") : 0;
         var idVal = commandId > 0 ? commandId.ToString() : runId > 0 ? $"run-{runId}" : $"live-{liveId}";
         var seen = GetLong(root, "seen_ms");
-        var started = GetLong(root, "upstream_ms", seen);
         var totalMs = 0;
 
         var decision = "takeover";
         var source = "";
         var title = "";
         var artist = "";
+        var list = "";
         if (root.TryGetProperty("route", out var rt) && rt.ValueKind == JsonValueKind.Object)
         {
             decision = GetString(rt, "decision") ?? decision;
@@ -1970,6 +1977,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 title = GetString(sEl, "title") ?? title;
                 artist = GetString(sEl, "artist") ?? artist;
                 source = SongSource(sEl);
+                list = GetString(sEl, "list") ?? "";
                 if (GetLong(sEl, "track_id") <= 0 && !string.IsNullOrWhiteSpace(GetString(sEl, "origin")))
                     origin = GetString(sEl, "origin") ?? origin;
             }
@@ -2009,7 +2017,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             nodes.Add(new FlowStageNode("live", "实时流转", "arrived", totalMs, stage));
         }
 
-        var ts = started > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(started) : DateTimeOffset.Now;
+        var ts = seen > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : DateTimeOffset.Now;
 
         var rec = new CommandFlowRecord(
             idVal,
@@ -2031,7 +2039,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 root.TryGetProperty("run", out var taking) && taking.ValueKind == JsonValueKind.Object ? taking : null,
                 pushed: GetString(root, "kind") == "push", open: !done),
             Replaces: runId > 0 ? $"live-{liveId}" : "",
-            Auto: GetBool(root, "auto"));
+            Auto: GetBool(root, "auto"),
+            ListName: list);
         LiveFlowReceived?.Invoke(this, rec);
     }
 
