@@ -299,7 +299,7 @@ export function blocks() {
   const say = ([line, ...ids]) => center(line) + '\n\n' + btn(ids)
   return {
     'README.md': {
-      notice: center(link(notice.to, pic('notice', notice.alt))),
+      notice: center(link(notice.to, pic('notice', notice.alt)) + `<br><sub>${link(notice.to, '苹果端内测下载')}　·　${link('#参与', '看实时进度')}</sub>`),
       hero: hero(),
       ...Object.fromEntries(Object.entries(captions).map(([k, v]) => ['cap-' + k, say(v)])),
       ...Object.fromEntries(features.map(g => [g.id, center(g.cards.map(card).join(''))])),

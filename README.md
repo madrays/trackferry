@@ -1,5 +1,5 @@
 <!-- readme:notice -->
-<p align="center"><a href="#参与"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/notice-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/notice-dark.svg"><img src="docs/images/readme/notice-light.svg" align="top" alt="船靠岸啦，喇叭照响。iOS 赞助凑齐之前，本项目停止更新。功能早就远超我自己家的需要，满足得很。现有版本照常下载、照常用，攒满 ¥3000 就起锚，下一站 iOS + Mac。点这里看实时进度"></picture></a></p>
+<p align="center"><a href="https://github.com/madrays/trackferry/releases/tag/apple-beta"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/notice-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/notice-dark.svg"><img src="docs/images/readme/notice-light.svg" align="top" alt="船靠岸啦，喇叭照响。谢谢一百多位同路人一笔一笔撑到今天，苹果端才能先做出来。服务端、安卓、Windows 现有版本照常下载、照常用，暂不加新功能。苹果端（iPhone / iPad / Mac）内测已开放，暂无开发者账号只能发自签包。只为控制分发，首次打开需联网激活一次：赞赏过满 ¥20 的同路人，用那笔微信交易单号，每个单号可激活 iPhone、iPad、Mac 各一台。赞赏记录是手动登记的，刚赞赏完查不到正常，登记好用同一单号再激活。攒满 ¥3000 办好账号，改走 TestFlight 或上架后激活就取消。点这里前往苹果端内测下载页"></picture></a><br><sub><a href="https://github.com/madrays/trackferry/releases/tag/apple-beta">苹果端内测下载</a>　·　<a href="#参与">看实时进度</a></sub></p>
 <!-- /readme:notice -->
 
 <!-- readme:hero -->
@@ -284,7 +284,7 @@ docker compose logs trackferry
 
 <img src="https://tfapi.iuio.de/add55890/card.svg" alt="下一程 · 原生客户端：第一档 ¥500 已攒满，安卓 + Windows 原生端已经可以用了；下一档 iOS + Mac 原生端从 ¥1000 改成了 ¥3000；底下一栏是已经上船的同路人" width="100%">
 
-第一档 ¥500 攒满了，谢谢每一位同路人：安卓和 Windows 原生端已经做出来，可以用了。下一档是 iOS + Mac，原定 ~~¥1000~~，现在是 **¥3000**——¥1000 是做安卓前拍脑袋定的，真做起来才知道：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅。已经攒下的每一分都算数。进度是实时的，收到赞赏那一刻就变，设置页“关于”里看到的是同一份数字。
+第一档 ¥500 攒满了，谢谢每一位同路人：安卓和 Windows 原生端已经做出来，可以用了。下一档是 iOS + Mac，原定 ~~¥1000~~，现在是 **¥3000**——¥1000 是做安卓前拍脑袋定的，真做起来才知道：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅。已经攒下的每一分都算数。谢谢一百多位同路人一笔一笔撑到今天，[苹果端（iPhone / iPad / Mac）内测已经开放](https://github.com/madrays/trackferry/releases/tag/apple-beta)，暂以自签包分发、首次打开联网激活一次（赞赏过满 ¥20 的同路人凭微信交易单号激活，每个单号可激活 iPhone、iPad、Mac 各一台；赞赏记录是手动登记的，会有延迟，刚赞赏完查不到是正常的，登记好后用同一个单号再激活就行），攒满 ¥3000 办好开发者账号后改走 TestFlight 或上架并取消激活。进度是实时的，收到赞赏那一刻就变，设置页“关于”里看到的是同一份数字。
 
 问题和建议请提 [Issue](https://github.com/madrays/trackferry/issues)，改代码前看一下[贡献说明](CONTRIBUTING.md)。
 
