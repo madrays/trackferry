@@ -92,6 +92,16 @@ open class CommentsSheetTest {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             executor = pool
             createContext("/") { it.sendResponseHeaders(404, -1); it.close() }
+            createContext("/api/client/v1/ping") { ex ->
+                val body = """{"server_id":"fake"}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/api/client/v1/me") { ex ->
+                val body = """{"server_id":"fake","user":{"id":1,"name":"成员","role":"member"},"can":{"settings":false}}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
             createContext("/api/client/v1/comments") { ex ->
                 val q = ex.requestURI.query.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }
                 val tab = q.getValue("tab")
@@ -104,9 +114,11 @@ open class CommentsSheetTest {
             }
             start()
         }
-        ApplicationProvider.getApplicationContext<TrackFerryApp>().updateServerConfig(
+        val app = ApplicationProvider.getApplicationContext<TrackFerryApp>()
+        app.updateServerConfig(
             ServerConfig(lanUrl = "http://127.0.0.1:${server.address.port}", serverId = "fake", deviceToken = "fake-token"),
         )
+        rule.waitUntil(10_000) { rule.waitForIdle(); app.currentMe.value.userId == 1L }
     }
 
     @After

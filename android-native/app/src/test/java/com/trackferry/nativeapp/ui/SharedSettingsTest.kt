@@ -56,7 +56,7 @@ class SharedSettingsTest {
     @Volatile private var readStatus = 200
     @Volatile private var folders = """{"folders":[{"dir":"/old"},{"dir":"/new"}]}"""
     @Volatile private var identify = true
-    @Volatile private var online = false
+    @Volatile private var online = true
 
     private fun login(admin: Boolean) {
         val role = if (admin) "admin" else "member"
@@ -241,6 +241,9 @@ class SharedSettingsTest {
 
     @Test fun routeRecoveryRestartsExhaustedFolderScan() {
         login(true)
+        online = false
+        kotlinx.coroutines.runBlocking { app.probeRoute(true) }
+        assertEquals(RouteKind.Offline, app.routeStatus.value.kind)
         var polls = 0
         app.mv.trackFolderScan(MvFolderSnapshot(true, 0, "start"), waitsMs = longArrayOf(1)) {
             if (++polls <= 3) error("offline")

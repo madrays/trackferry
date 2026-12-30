@@ -67,6 +67,7 @@ class ListWritesUiTest {
                 release.await(20, TimeUnit.SECONDS)
             }
             val body = when {
+                path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" -> """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
                 path == "/api/client/v1/favorites" && failing -> { code = 500; """{"message":"曲库没有响应"}""" }
                 path == "/api/client/v1/favorites" -> """{"favorite":true,"targets":[{"id":"local","status":"changed"}]}"""

@@ -59,6 +59,7 @@ class SettingsOfflineRecoveryTest {
             val path = ex.requestURI.path
             var code = 200
             val body = when {
+                path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" ->
                     """{"user":{"id":$user,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
                 path in watched && path != "/api/listening" -> {

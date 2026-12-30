@@ -53,6 +53,7 @@ class LyricsAndHistoryRefreshTest {
             var code = 200
             fun fail(text: String) = """{"message":"$text"}""".also { code = 503 }
             val body = when {
+                path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" ->
                     """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
                 path.endsWith("/lyrics/candidates") -> if ("q=" in query) fail("搜不到") else

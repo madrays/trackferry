@@ -45,6 +45,7 @@ import com.trackferry.nativeapp.network.HandoffRefItem
 import com.trackferry.nativeapp.network.LiveEventClient
 import com.trackferry.nativeapp.network.LiveSnapshot
 import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.network.baseUrlFor
 import com.trackferry.nativeapp.network.SongTech
 import com.trackferry.nativeapp.network.SpeakerControlState
 import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
@@ -87,7 +88,7 @@ class NetworkRepository(
     private val routeSelector: RouteSelector,
     private val serverConfigProvider: () -> ServerConfig,
     private val routeStatusProvider: () -> RouteStatus = { RouteStatus() },
-    private val onUpdateServerConfig: (ServerConfig) -> Unit = {},
+    private val onAuthenticated: (ServerConfig, RouteStatus) -> Unit = { _, _ -> },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val isOnWifiProvider: () -> Boolean = { true },
     private val audioCacheManagerProvider: () -> AudioCacheManager? = { null },
@@ -101,7 +102,7 @@ class NetworkRepository(
         routeSelector: RouteSelector,
         serverConfigProvider: () -> ServerConfig,
         routeStatusProvider: () -> RouteStatus = { RouteStatus() },
-        onUpdateServerConfig: (ServerConfig) -> Unit = {},
+        onAuthenticated: (ServerConfig, RouteStatus) -> Unit = { _, _ -> },
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         isOnWifiProvider: () -> Boolean = { true },
         audioCacheManagerProvider: () -> AudioCacheManager? = { null },
@@ -113,7 +114,7 @@ class NetworkRepository(
         routeSelector = routeSelector,
         serverConfigProvider = serverConfigProvider,
         routeStatusProvider = routeStatusProvider,
-        onUpdateServerConfig = onUpdateServerConfig,
+        onAuthenticated = onAuthenticated,
         scope = scope,
         isOnWifiProvider = isOnWifiProvider,
         audioCacheManagerProvider = audioCacheManagerProvider,
@@ -1837,8 +1838,9 @@ class NetworkRepository(
         deviceName: String,
         username: String?,
     ): AuthResult {
+        val generation = syncGeneration.get()
         val result = apiService.loginWithPassword(baseUrl, password, deviceName, username = username)
-        if (result.ok && result.token.isNotBlank()) {
+        if (result.ok && result.token.isNotBlank() && generation == syncGeneration.get()) {
             applyAuthCredentials(
                 baseUrl = baseUrl,
                 token = result.token,
@@ -1855,8 +1857,9 @@ class NetworkRepository(
     }
 
     override suspend fun pollPairing(baseUrl: String, pairId: String): PairingSession {
+        val generation = syncGeneration.get()
         val session = apiService.pollPairing(baseUrl, pairId)
-        if (session.status == "approved" && session.token.isNotBlank()) {
+        if (session.status == "approved" && session.token.isNotBlank() && generation == syncGeneration.get()) {
             applyAuthCredentials(
                 baseUrl = baseUrl,
                 token = session.token,
@@ -2210,40 +2213,27 @@ class NetworkRepository(
             serverName = serverName.ifBlank { current.serverName },
             isSandboxMode = false,
         )
-        onUpdateServerConfig(updated)
+        // 两个地址可能都没变，不能从新旧配置的差异推断这次登录用了哪一个。
+        onAuthenticated(updated, RouteStatus(
+            kind = if (isHttpsWan) RouteKind.Wan else RouteKind.Lan,
+            activeUrl = cleanUrl,
+            serverId = serverId,
+        ))
     }
 
     private suspend fun resolveActiveBaseUrl(cfg: ServerConfig): String? {
-        val route = routeStatusProvider()
-        if (route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) {
-            if (route.activeUrl.startsWith("http://") || route.activeUrl.startsWith("https://")) {
-                return route.activeUrl.trimEnd('/')
-            }
-        }
-        val (selected, _) = routeSelector.selectRoute(cfg.copy(isSandboxMode = false), isOnWifi = isOnWifiProvider())
-        if (selected.activeUrl.startsWith("http://") || selected.activeUrl.startsWith("https://")) {
-            return selected.activeUrl.trimEnd('/')
-        }
-        val preferred = if (isOnWifiProvider()) {
-            cfg.lanUrl.takeIf { it.isNotBlank() } ?: cfg.wanUrl.takeIf { it.isNotBlank() }
-        } else {
-            cfg.wanUrl.takeIf { it.isNotBlank() } ?: cfg.lanUrl.takeIf { it.isNotBlank() }
-        }
-        return preferred?.trimEnd('/')
+        routeStatusProvider().baseUrlFor(cfg)?.let { return it }
+        val (selected, _) = routeSelector.selectRoute(cfg, isOnWifi = isOnWifiProvider())
+        val now = serverConfigProvider()
+        if (cfg.deviceToken != now.deviceToken || cfg.serverId != now.serverId) return null
+        return selected.baseUrlFor(now)
     }
 
     private fun resolveConnection(): Pair<String, String>? {
         val cfg = serverConfigProvider()
         val token = cfg.deviceToken
         if (token.isBlank()) return null
-        val routeUrl = routeStatusProvider().activeUrl
-        val baseUrl = when {
-            routeUrl.startsWith("http://") || routeUrl.startsWith("https://") -> routeUrl.trimEnd('/')
-            !isOnWifiProvider() && cfg.wanUrl.isNotBlank() -> cfg.wanUrl.trimEnd('/')
-            cfg.lanUrl.isNotBlank() -> cfg.lanUrl.trimEnd('/')
-            cfg.wanUrl.isNotBlank() -> cfg.wanUrl.trimEnd('/')
-            else -> return null
-        }
+        val baseUrl = routeStatusProvider().baseUrlFor(cfg) ?: return null
         return baseUrl to token
     }
 

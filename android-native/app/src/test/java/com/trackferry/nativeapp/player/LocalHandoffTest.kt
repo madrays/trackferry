@@ -26,6 +26,8 @@ import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PlayMode
+import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
@@ -111,7 +113,8 @@ class LocalHandoffTest {
     }.build())
     // 不启动后台实时流，电视快照和命令全部在本地应答。
     private val repository = NetworkRepository(context, api, RouteSelector(api),
-        { ServerConfig(lanUrl = base, deviceToken = "demo") }, scope = CoroutineScope(Job().apply { cancel() }))
+        { ServerConfig(lanUrl = base, deviceToken = "demo", serverId = "demo") },
+        { RouteStatus(RouteKind.Lan, base, serverId = "demo") }, scope = CoroutineScope(Job().apply { cancel() }))
 
     private fun controller() = PlaybackController(context, PlaybackStore(), AudioDspController(), repository,
         SandboxAudioGenerator(context.cacheDir))

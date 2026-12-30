@@ -110,6 +110,29 @@ class ServerGateTest {
     }
 
     @Test
+    fun anOfflineMediaAddressDoesNotConfirmOrRejectAnAccount() {
+        val old = fake { Triple(401, mapOf("WWW-Authenticate" to "Bearer realm=\"trackferry-client\""), "{}") }
+        val config = ServerConfig(lanUrl = old.base, serverId = "mine", deviceToken = "fictional")
+        val c = client(config, active = "")
+        val result = runCatching { get(c, "${old.base}/api/client/v1/cover/7", config.deviceToken) }
+        assertTrue(result.exceptionOrNull() is java.io.IOException)
+        assertTrue(old.seen.isEmpty())
+        assertTrue(rejected.isEmpty())
+    }
+
+    @Test
+    fun aConfirmedPermissionChangeStillRequestsNewPermissions() {
+        val own = fake { Triple(403, emptyMap(), """{"error":"local_only"}""") }
+        val cfg = ServerConfig(lanUrl = own.base, deviceToken = "fictional")
+        val changed = mutableListOf<String>()
+        val c = OkHttpClient.Builder().addInterceptor(ServerGate({ cfg }, { own.base }, { rejected += it },
+            onExperienceChanged = { changed += it })).build()
+        assertEquals(403, get(c, "${own.base}/api/devices", cfg.deviceToken))
+        assertEquals(listOf(cfg.deviceToken), changed)
+        assertTrue(rejected.isEmpty())
+    }
+
+    @Test
     fun onlyATokenRejectionSignsOut() {
         val server = fake { path ->
             if (path == "/api/password") Triple(401, emptyMap(), "{}")

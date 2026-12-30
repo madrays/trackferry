@@ -65,6 +65,7 @@ class SettingsFreshnessTest {
             calls += "${ex.requestMethod} ${ex.requestURI}"
             var code = 200
             val body = when {
+                path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" -> """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
                 path == "/api/playing" -> """{"single":true,"pool":"library","hours":3}"""
                 path == "/api/config/import" -> """{"applied_settings":3}"""

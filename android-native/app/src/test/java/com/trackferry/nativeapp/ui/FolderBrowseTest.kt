@@ -52,6 +52,11 @@ class FolderBrowseTest {
     private val movie = FakeMvHost()
     private val videoScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mv = MvController(movie, videoScope, Dispatchers.Main.immediate)
+    private val config = ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo", serverId = "fake")
+    private val route = RouteStatus(RouteKind.Lan, config.lanUrl, serverId = config.serverId)
+
+    private fun repository(api: ClientApiService) =
+        NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), { config }, { route })
 
     private fun browse(pages: Map<String, String>) {
         val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
@@ -61,9 +66,7 @@ class FolderBrowseTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
                 .message("OK").body(body.toResponseBody()).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
                 CompositionLocalProvider(LocalMv provides MvEntry(setOf(7L), mv::open)) {
@@ -154,9 +157,7 @@ class FolderBrowseTest {
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         var played: Pair<List<Track>, Int>? = null
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
@@ -205,9 +206,7 @@ class FolderBrowseTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body.toResponseBody()).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
                 FolderBrowseScreen(repo, "child", "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
@@ -267,9 +266,7 @@ class FolderBrowseTest {
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         val content: @androidx.compose.runtime.Composable () -> Unit = {
             val actual = androidx.compose.ui.platform.LocalWindowInfo.current
             val window = object : androidx.compose.ui.platform.WindowInfo by actual {
@@ -290,8 +287,8 @@ class FolderBrowseTest {
                 @Suppress("UNCHECKED_CAST")
                 (field.get(app) as MutableStateFlow<T>).value = value
             }
-            setFlow("_serverConfig", ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo"))
-            setFlow("_routeStatus", RouteStatus(RouteKind.Lan, "http://127.0.0.1"))
+            setFlow("_serverConfig", config)
+            setFlow("_routeStatus", route)
             val context = object : android.content.ContextWrapper(rule.activity) {
                 override fun getApplicationContext() = app
             }
