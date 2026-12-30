@@ -14,6 +14,17 @@ const storage = () => {
   return { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => values.set(k, v),
     removeItem: (k: string) => values.delete(k), clear: () => values.clear() };
 };
+// 纯听模式在 playing 时写历史。相邻的同一首会合并，需核对实际写入次数。
+function idbResult(result: unknown) {
+  const request = { result, onsuccess: () => {} };
+  queueMicrotask(() => request.onsuccess());
+  return request;
+}
+const records = new Map<string, unknown>();
+const playerStore = {
+  get: (key: string) => idbResult(records.get(key)),
+  put: (value: unknown, key: string) => records.set(key, value),
+};
 let audio: FakeAudio;
 const wmaType = 'audio/x-ms-wma';
 let wmaSupport = '';
@@ -46,6 +57,7 @@ Object.defineProperties(globalThis, {
 });
 Object.assign(globalThis, {
   window: Object.assign(page, { GestureEvent: class {} }), BroadcastChannel: undefined,
+  indexedDB: { open: () => idbResult({ transaction: () => ({ objectStore: () => playerStore }) }) },
   addEventListener: page.addEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
   document: Object.assign(new EventTarget(), { body: { appendChild(a: FakeAudio) { audio = a; } } }),
   matchMedia: () => ({ matches: false }), Audio: FakeAudio, HTMLMediaElement: { HAVE_FUTURE_DATA: 3 },
@@ -64,6 +76,7 @@ const { give, take } = await import('../src/handoff.ts');
 resolver.deregister();
 
 const session = { authenticated: true, server_id: 'demo', user: { id: 1 } } as Session;
+const listenSession: Session = { ...session, experience: { policy: 'local_only', mode: 'local_player', can_change_mode: false } };
 const requests: { path: string; headers: Headers; signal?: AbortSignal | null }[] = [];
 const settle = () => new Promise<void>((done) => setImmediate(done));
 const complete = (type = 'audio/mpeg') => new Response(new Uint8Array([1, 2, 3]), { headers: {
@@ -89,7 +102,7 @@ beforeEach(async (t) => {
     throw new Error('离线');
   });
   network.onLine = true;
-  localStorage.clear(); sessionStorage.clear();
+  localStorage.clear(); sessionStorage.clear(); records.clear();
   await bindPlayer(session);
   here.setRouteContext('home', false); here.quality(0); here.codec('mp3');
   setPreload({ network: 'all', mb: 64, profile: 'normal' });
@@ -129,7 +142,9 @@ test('会话只给编号时，按实际能力和当前线路选 WMA，保留索�
   assert.equal(requests.length, 0);
 });
 
-test('原件解码失败按尚未完成的拖动位置换一次 MP3，保留条目和来源，不改下次播放', async (t) => {
+test('原件解码失败按尚未完成的拖动位置换一次 MP3，保留条目和来源，不重复记历史或改变下次播放', async (t) => {
+  await bindPlayer(listenSession);
+  const saved = t.mock.method(playerStore, 'put');
   wmaSupport = 'probably';
   respond = wmaFile;
   nas.names[1] = { album_id: 'album', cover: 'cover', duration_ms: 90000 };
@@ -137,6 +152,7 @@ test('原件解码失败按尚未完成的拖动位置换一次 MP3，保留条�
   await play();
   here.mode('one');
   await settle();
+  assert.equal(saved.mock.callCount(), 1);
   const song = hereSong(hereNow());
   audio.tick(17);
   here.seek(43000);
@@ -154,6 +170,8 @@ test('原件解码失败按尚未完成的拖动位置换一次 MP3，保留条�
   assert.equal(hereNow().at, 43000);
   audio.ready();
   audio.emit('seeked');
+  await settle();
+  assert.equal(saved.mock.callCount(), 1);
   assert.equal(audio.currentTime, 43);
   assert.deepEqual(hereSong(hereNow()), song);
   assert.equal(nas.all.size, 1);
@@ -167,6 +185,104 @@ test('原件解码失败按尚未完成的拖动位置换一次 MP3，保留条�
   assert.equal(hereNow().on, false);
   here.jump(song!.key);
   assert.equal(playingWMA(1), 'original');
+});
+
+async function swapLibraryVersion(paused: boolean) {
+  wmaSupport = 'probably';
+  respond = wmaFile;
+  setPreload({ network: 'off' });
+  nas.names[1] = nas.names[4] = { duration_ms: 90000 };
+  await play();
+  const before = hereSong(hereNow());
+  audio.tick(17);
+  if (paused) here.toggle();
+  here.swap({ key: 't4', track_id: 4, title: '另一版', artist: '甲', duration_ms: 90000 });
+  await settle();
+  assert.equal(nas.playing(), 4);
+  assert.equal(audio.src, '/api/here/audio?track=4&index=1&wma=original');
+  return before;
+}
+
+for (const [action, paused, code, seconds] of [
+  ['先暂停再换版', true, 3, 17],
+  ['换版后暂停并拖动', false, 4, 42],
+] as const) {
+  test(`${action}，原文件加载失败直接停回原版，不探测、不起播`, async (t) => {
+    await bindPlayer(listenSession);
+    const saved = t.mock.method(playerStore, 'put');
+    const tech = t.mock.method(api, 'tech', async () => folderWMA);
+    const before = await swapLibraryVersion(paused);
+    if (!paused) { here.toggle(); here.seek(seconds * 1000); }
+    audio.fail(code);
+    await settle();
+    assert.deepEqual(hereSong(hereNow()), before);
+    assert.deepEqual(nas.ids(), [1, 2, 3]);
+    assert.equal(nas.playing(), 1);
+    assert.equal(audio.src, '/api/here/audio?track=1&index=1&wma=original');
+    audio.emit('loadedmetadata');
+    audio.emit('canplay');
+    audio.emit('seeked');
+    await settle();
+    assert.deepEqual([audio.currentTime, hereNow().at, nas.now.position], [seconds, seconds * 1000, seconds * 1000]);
+    assert.deepEqual([audio.paused, hereNow().on, hereNow().waiting], [true, false, false]);
+    assert.equal(audio.plays, paused ? 1 : 2);
+    assert.equal(requests.length, 0);
+    assert.equal(tech.mock.callCount(), 0);
+    assert.equal(saved.mock.callCount(), 1);
+  });
+}
+
+test('暂停换版已收到 canplay，后续解码失败不再回原版', async (t) => {
+  const tech = t.mock.method(api, 'tech', async () => folderWMA);
+  await swapLibraryVersion(true);
+  audio.emit('canplay');
+  audio.emit('seeked');
+  audio.fail(4);
+  await settle();
+  assert.equal(hereSong(hereNow())?.track_id, 4);
+  assert.equal(nas.playing(), 4);
+  assert.deepEqual([hereNow().on, audio.paused, audio.plays], [false, true, 1]);
+  assert.equal(requests.length, 0);
+  assert.equal(tech.mock.callCount(), 0);
+});
+
+test('播放中换版先在同一项试一次 MP3，仍失败才按原进度播放原版', async (t) => {
+  const tech = t.mock.method(api, 'tech', async () => folderWMA);
+  const before = await swapLibraryVersion(false);
+  const swapped = hereSong(hereNow());
+  audio.fail(3);
+  audio.emit('error');
+  await settle();
+  assert.deepEqual(hereSong(hereNow()), swapped);
+  assert.equal(audio.src, '/api/here/audio?track=4&index=1&wma=mp3');
+  assert.equal(audio.plays, 3);
+  audio.fail(4);
+  await settle();
+  assert.deepEqual(hereSong(hereNow()), before);
+  assert.deepEqual(nas.ids(), [1, 2, 3]);
+  assert.equal(audio.src, '/api/here/audio?track=1&index=1&wma=original');
+  audio.ready();
+  audio.emit('seeked');
+  assert.deepEqual([audio.currentTime, hereNow().on, audio.plays], [17, true, 4]);
+  assert.deepEqual(requests.map((r) => r.path), ['/api/here/audio?track=4&index=1&wma=original']);
+  assert.equal(tech.mock.callCount(), 1);
+});
+
+test('换版报错后才主动暂停，迟到的 WMA 确认不能再切版本或起播', async (t) => {
+  const info = Promise.withResolvers<typeof folderWMA>();
+  const tech = t.mock.method(api, 'tech', () => info.promise);
+  await swapLibraryVersion(false);
+  audio.fail(4);
+  await settle();
+  assert.equal(tech.mock.callCount(), 1);
+  here.toggle();
+  info.resolve(folderWMA);
+  await settle();
+  assert.equal(nas.playing(), 4);
+  assert.equal(hereSong(hereNow())?.track_id, 4);
+  assert.equal(audio.src, '/api/here/audio?track=4&index=1&wma=original');
+  assert.deepEqual([hereNow().on, audio.paused, audio.plays], [false, true, 2]);
+  assert.equal(requests.length, 1);
 });
 
 test('预取命中 WMA 后格式错误，直接按原进度换 MP3 并释放 Blob，不重复拉原件', async (t) => {

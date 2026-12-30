@@ -890,9 +890,9 @@ async function broken(a: HTMLAudioElement, code?: number) {
     return;
   }
   discardNext();
-  // 换版时也先给普通 WMA 一次兼容机会，其他版本沿用原来的回退。
+  // 暂停时探测会被取消，换版失败要先回原版。播放中仍给普通 WMA 一次兼容机会。
   const check = original && decode;
-  if (!check && restoreVersion()) return;
+  if ((!check || !s.on) && restoreVersion()) return;
   const load = loadID;
   const action = intent;
   const probe = check ? new AbortController() : undefined;
