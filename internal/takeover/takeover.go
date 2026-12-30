@@ -1110,7 +1110,7 @@ guard:
 	r.mu.Lock()
 	r.req.Track, r.route = playingTrack(req.Track, altTrack, curURL, r.route)
 	r.mu.Unlock()
-	how = r.watch(fetchedAt, heard, seeks)
+	how = r.watch(fetchedAt, confirmed, heard, seeks)
 	if how == EndPlayed {
 		report(PlaybackFinished)
 		if r.req.Progress != nil {

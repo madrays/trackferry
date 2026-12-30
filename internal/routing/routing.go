@@ -113,7 +113,8 @@ type Router struct {
 	Lists *lists.Service
 	Log   *slog.Logger
 	// Openable reports whether a local file can be read right now (nil: assume so).
-	Openable func(rel string) bool
+	Openable  func(rel string) bool
+	readyCopy func(store.TrackRow) bool
 	// Missing hears of the songs of a list that cannot play, as the list is played; optional.
 	Missing func(title, artist, list string)
 }
@@ -676,8 +677,15 @@ func (r *Router) knows(artist string) bool {
 	return n > 0
 }
 
+// WithReadyCopy lets one output use an already available copy without
+// probing the original. Other requests keep the shared router's checks.
+func (r Router) WithReadyCopy(ready func(store.TrackRow) bool) *Router {
+	r.readyCopy = ready
+	return &r
+}
+
 func (r *Router) openable(m library.Match) bool {
-	return r.Openable == nil || r.Openable(m.Path)
+	return r.Openable == nil || r.readyCopy != nil && r.readyCopy(m.TrackRow) || r.Openable(m.Path)
 }
 
 func (rt *Route) take(m library.Match) {

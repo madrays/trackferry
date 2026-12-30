@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"trackferry/internal/intent"
@@ -239,6 +242,102 @@ func TestWMAJumpAndHandoffReadLatestPreference(t *testing.T) {
 	}
 }
 
+// Playback order is A, B, C (the WMA), D.
+func wmaJumpQueue(t *testing.T) (*Dispatcher, *queueStarter, *wmaStreams, store.Device) {
+	t.Helper()
+	d, sp, streams, dev, _ := wmaSetup(t)
+	ctx := t.Context()
+	if err := d.Store.SaveTracks(ctx, 2, []store.TrackRow{
+		{Path: "fn:shore", GUID: "shore", Title: "岸边", Format: "mp3"},
+		{Path: "fn:peak", GUID: "peak", Title: "山顶", Format: "mp3"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Router.(*routing.Router).Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.MP3 = nil
+	if err := d.Store.SetDeviceWMAMP3(ctx, dev.DeviceID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PlayList(ctx, dev, "顺序", []int64{2, 3, 1, 4}, 2); err != nil {
+		t.Fatal(err)
+	}
+	return d, sp, streams, dev
+}
+
+func TestFailedWMAJumpKeepsPlayingAndFollowsInOrder(t *testing.T) {
+	d, sp, streams, dev := wmaJumpQueue(t)
+	streams.fail = stream.ErrNoConverter
+	err := d.Jump(t.Context(), dev.DeviceID, Pick{Slot: Slot{At: 2, ID: 1}})
+	if q := d.Queue(dev.DeviceID); !errors.Is(err, errWMAMP3) || len(sp.started) != 1 || sp.last().Song.TrackID != 2 || q == nil || q.At != 1 {
+		t.Fatal(err, len(sp.started), q)
+	}
+	sp.last().Ended(EndPlayed)
+	if q := d.Queue(dev.DeviceID); len(sp.started) != 2 || sp.last().Song.TrackID != 3 || q == nil || q.At != 2 ||
+		!slices.Equal(streams.opened, []string{"song fn:lake", "mp3 fn:river", "song fn:shore"}) {
+		t.Fatal(sp.last().Song, q, streams.opened)
+	}
+}
+
+type waitingWMA struct {
+	Streams
+	entered, release chan struct{}
+}
+
+func (s waitingWMA) SongMP3(ctx context.Context, rel, label string, length time.Duration) (*stream.Handle, error) {
+	close(s.entered)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.release:
+		return s.Streams.SongMP3(ctx, rel, label, length)
+	}
+}
+
+func TestPendingWMAJumpYieldsToNewPlayback(t *testing.T) {
+	for _, action := range []string{"jump", "advance", "replace"} {
+		t.Run(action, func(t *testing.T) {
+			d, sp, streams, dev := wmaJumpQueue(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			wait := waitingWMA{streams, make(chan struct{}), make(chan struct{})}
+			d.Streams = wait
+			done := make(chan error, 1)
+			go func() { done <- d.Jump(ctx, dev.DeviceID, Pick{Slot: Slot{At: 2, ID: 1}}) }()
+			select {
+			case <-wait.entered:
+			case <-ctx.Done():
+				t.Fatal("conversion did not start")
+			}
+			if q := d.Queue(dev.DeviceID); q == nil || q.At != 1 {
+				t.Fatal("moved before conversion finished", q)
+			}
+			want, at, failure := int64(4), 4, ErrMoved
+			switch action {
+			case "jump":
+				if err := d.Jump(ctx, dev.DeviceID, Pick{Slot: Slot{At: 3, ID: 4}}); err != nil {
+					t.Fatal(err)
+				}
+			case "advance":
+				sp.last().Ended(EndPlayed)
+				want, at = 3, 2
+			case "replace":
+				streams.fail = stream.ErrNoConverter
+				if _, err := d.PlayList(ctx, dev, "新列表", []int64{4, 3}, 4); err != nil {
+					t.Fatal(err)
+				}
+				at, failure = 1, errWMAMP3
+			}
+			close(wait.release)
+			err := <-done
+			if q := d.Queue(dev.DeviceID); !errors.Is(err, failure) || len(sp.started) != 2 || sp.last().Song.TrackID != want || q == nil || q.At != at {
+				t.Fatal(err, len(sp.started), sp.last().Song, q)
+			}
+		})
+	}
+}
+
 func TestWMAConversionFailureNeverSendsOriginal(t *testing.T) {
 	d, sp, s, a, _ := wmaSetup(t)
 	ctx := t.Context()
@@ -317,6 +416,103 @@ func (sp wmaSpeaker) PlayURLWithAPI(_ context.Context, _, _, url, _ string) erro
 	defer sp.mu.Unlock()
 	sp.pushed = append(sp.pushed, url)
 	return sp.playErr
+}
+
+type wmaStatusSpeaker struct {
+	*fakeSpeaker
+	reportsPlaying func() bool
+}
+
+func (sp wmaStatusSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	if sp.reportsPlaying != nil && sp.reportsPlaying() {
+		return xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: xiaomi.OurAudioID, Volume: 40, Position: -1}, nil
+	}
+	return xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Volume: 40, Position: -1}, nil
+}
+
+func (sp wmaStatusSpeaker) PlayerOp(context.Context, string, string) error {
+	return errors.New("no reply")
+}
+
+func TestShortWMAHeadDoesNotRepeat(t *testing.T) {
+	ctx := t.Context()
+	d, starts, _, dev, _ := wmaSetup(t)
+	if err := d.SetPlayMode(ctx, dev.DeviceID, ModeOne); err != nil {
+		t.Fatal(err)
+	}
+	srv := stream.New("http://music.example.com", t.TempDir())
+	srv.RemotePrefixes = []string{"fn:"}
+	srv.Remote = func(string) (stream.Opener, string) {
+		return func(context.Context, string) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, ContentLength: 32, Body: io.NopCloser(strings.NewReader(strings.Repeat("\x00", 32)))}, nil
+		}, ".wma"
+	}
+	d.Streams = srv
+	rt, _ := d.Next(1, "")
+	rt.DurationMS = 5000
+	if _, err := d.Push(ctx, dev, rt); err != nil {
+		t.Fatal(err)
+	}
+	// Run the first request on the fake speaker. Keep subsequent starts in
+	// the recorder so even a broken single-song loop ends deterministically.
+	req := starts.last()
+	sp := wmaStatusSpeaker{fakeSpeaker: newSpeaker()}
+	sp.playHook = func() {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodHead, req.Track.URL, nil))
+		if w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "audio/x-ms-wma" {
+			t.Error(w.Code, w.Header(), w.Body.Len())
+		}
+	}
+	timing := fast
+	timing.Guard, timing.MaxWatch = 60*time.Millisecond, 120*time.Millisecond
+	timing.Look, timing.LookClose = 5*time.Millisecond, 5*time.Millisecond
+	engine := New(sp, d.Store, d.Log, timing)
+	ended, done := req.Ended, make(chan End, 1)
+	req.Ended = func(how End) {
+		ended(how)
+		done <- how
+	}
+	req.PlaybackEvent = func(event PlaybackEvent) { t.Error("unconfirmed playback", event) }
+	req.Progress = func(int64, bool) { t.Error("unconfirmed position") }
+	run, err := engine.Start(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case how := <-done:
+		if how != EndOther || len(starts.started) != 1 || len(sp.urls()) != 1 {
+			t.Fatal(how, len(starts.started), len(sp.urls()))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch did not finish")
+	}
+	saved, err := d.Store.Run(ctx, run.ID)
+	if err != nil || saved.Outcome != store.OutcomeFetched || strings.Contains(steps(saved), StepEnded) {
+		t.Fatal(err, saved.Outcome, steps(saved))
+	}
+}
+
+func TestWMAWatchAcceptsLatePlaybackButNotFailedStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, stuck := range []bool{false, true} {
+			start := time.Now()
+			sp := wmaStatusSpeaker{fakeSpeaker: newSpeaker(), reportsPlaying: func() bool {
+				elapsed := time.Since(start)
+				return elapsed >= 3*time.Second && (stuck || elapsed < 8*time.Second)
+			}}
+			e := New(sp, nil, nil, Timing{Look: time.Second, LookClose: time.Second, MaxWatch: time.Minute})
+			r := runner{e: e, ctx: t.Context(), start: start, run: &store.TakeoverRun{}, closed: true,
+				req: Request{DeviceID: "d1", Track: Track{WMA: true, Length: 5 * time.Second}}}
+			want := EndPlayed
+			if stuck {
+				want = EndOther
+			}
+			if how := r.watch(start, false, nil, nil); how != want || time.Since(start) < 8*time.Second {
+				t.Fatal(stuck, how, time.Since(start))
+			}
+		}
+	})
 }
 
 func TestWMADoesNotResendOrLearnFromPlayerSignals(t *testing.T) {

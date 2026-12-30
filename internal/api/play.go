@@ -106,7 +106,7 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 		return
 	}
 	if req.Source == "track" {
-		rt, ok := s.Router.Next(req.Track, "")
+		rt, ok := s.Dispatcher.SpeakerRouter(r.Context(), d.DeviceID, s.Router).Next(req.Track, "")
 		if !ok {
 			writeError(w, http.StatusNotFound, "no_track", "这首歌暂时读不到")
 			return
