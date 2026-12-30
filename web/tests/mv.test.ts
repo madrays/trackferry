@@ -233,7 +233,7 @@ async function pendingSpeakerResume() {
   old.back();
   await settle();
   assert.deepEqual(calls, ['停', '接着放']);
-  return { old, calls, resumed(state: 'playing' | 'other' = 'playing') {
+  return { old, far, calls, resumed(state: 'playing' | 'other' = 'playing') {
     setState(state);
     pending.resolve();
   } };
@@ -267,6 +267,53 @@ test('旧 MV 恢复已发出且同一首仍在响时，快速重开仍暂停该�
   await hushed;
   assert.deepEqual(calls, ['停', '接着放', '停']);
   next.back();
+  await settle();
+  assert.deepEqual(calls, ['停', '接着放', '停', '接着放']);
+});
+
+test('重开歌曲 MV 等旧恢复时普通关闭，没再暂停就不重复恢复', async () => {
+  const { old, calls, resumed } = await pendingSpeakerResume();
+  const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
+  const hushed = next.hush();
+  next.back();
+  resumed();
+  await hushed;
+  await settle();
+  assert.deepEqual(calls, ['停', '接着放']);
+  assert.equal(next.recall(), null);
+});
+
+test('重开歌曲 MV 已再次请停才关闭，等停稳再恢复', async () => {
+  const { old, far, calls, resumed } = await pendingSpeakerResume();
+  const stopped = Promise.withResolvers<void>();
+  const stop = far.stop;
+  far.stop = async () => { await stop(); await stopped.promise; };
+  const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
+  const hushed = next.hush();
+  resumed();
+  await settle();
+  next.back();
+  await settle();
+  assert.deepEqual(calls, ['停', '接着放', '停']);
+  stopped.resolve();
+  await hushed;
+  await settle();
+  assert.deepEqual(calls, ['停', '接着放', '停', '接着放']);
+});
+
+test('等旧恢复时关闭又第三次打开，只有最后一次接手暂停和恢复', async () => {
+  const { old, calls, resumed } = await pendingSpeakerResume();
+  const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
+  const hushed = next.hush();
+  next.back();
+  const last = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, next));
+  const ready = last.hush();
+  assert.deepEqual(calls, ['停', '接着放']);
+  resumed();
+  await hushed;
+  await ready;
+  assert.deepEqual(calls, ['停', '接着放', '停']);
+  last.back();
   await settle();
   assert.deepEqual(calls, ['停', '接着放', '停', '接着放']);
 });

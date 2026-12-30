@@ -140,6 +140,7 @@ export function leave(track: number, player: Player, far: Far | null, tell: (tex
   let refused = false; // 上次没请停
   const asked = (p: Promise<void>) => p.catch((e) => { quiet = null; refused = true; throw e; });
   let quiet: Promise<void> | null = null; // 没请它停过，就不用管它
+  let resuming: Promise<void> | null = null; // 重开后还在等上一次恢复，尚未再次请停
   let farTrack = track, sent: Promise<void> | null = null, waiting = false; // waiting：等它停稳，还没请它接着放
   if (carry) {
     ({ far, track: farTrack } = carry);
@@ -167,10 +168,14 @@ export function leave(track: number, player: Player, far: Far | null, tell: (tex
       if (quiet) return quiet;
       const state = refused ? far?.state() : undefined; // 再试时可能已经有人把它停了，或换了别的歌
       if (state === 'gone' || state === 'other') { far = again(); farTrack = track; }
-      const f = far, before = carry?.sent;
+      const f = far;
       const stop = async () => {
         if (!f || over || !wants) return;
-        if (before) await before;
+        if (carry?.sent) {
+          resuming = carry.sent;
+          await resuming;
+          resuming = sent = null;
+        }
         if (over || !wants) return;
         const current = f.state();
         if (current === 'gone' || current === 'other') { far = null; return; }
@@ -178,7 +183,12 @@ export function leave(track: number, player: Player, far: Far | null, tell: (tex
       };
       return quiet = asked(!f || state === 'held' ? Promise.resolve() : stop());
     },
-    back: once(() => { resume(); if (far && wants) farGoes(far, 'resume'); }),
+    back: once(() => {
+      resume();
+      if (!far || !wants) return;
+      if (resuming) sent = resuming; // 不重复恢复，再重开时仍交给下一次等
+      else farGoes(far, 'resume');
+    }),
     done: once(() => {
       if (!wants) return;
       if (far && quiet) { farGoes(far, farTrack === track ? 'next' : 'resume'); if (!mine) resume(); return; }
