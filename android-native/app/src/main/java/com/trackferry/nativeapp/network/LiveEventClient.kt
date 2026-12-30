@@ -96,7 +96,7 @@ class LiveEventClient(
 ) {
     private val sseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // SSE 长连接无读超时
+        .readTimeout(65, TimeUnit.SECONDS) // 每 20 秒有一次心跳，网络半断开时别一直等
         .retryOnConnectionFailure(true)
         .build()
 
@@ -123,7 +123,7 @@ class LiveEventClient(
                     continue
                 }
                 val (baseUrl, token) = conn
-                runCatching {
+                val stream = runCatching {
                     val reqBuilder = Request.Builder()
                         .url("${baseUrl.trimEnd('/')}/api/client/v1/live?${NativeUpdates.TARGET}")
                         .header("Accept", "text/event-stream")
@@ -167,12 +167,6 @@ class LiveEventClient(
                             }
                         }
                     }
-                }.onFailure {
-                    if (isActive && onExperienceChanged != null) {
-                        delay(3_000L)
-                        if (isActive) onExperienceChanged?.invoke(token)
-                        return@launch
-                    }
                 }
                 synchronized(this@LiveEventClient) {
                     if (generation != epoch || !isActive) return@launch
@@ -180,6 +174,10 @@ class LiveEventClient(
                     _state.value = _state.value.copy(connected = false)
                 }
                 delay(3_000L)
+                if (stream.isFailure && isActive && onExperienceChanged != null) {
+                    onExperienceChanged?.invoke(token)
+                    return@launch
+                }
             }
         }
     }

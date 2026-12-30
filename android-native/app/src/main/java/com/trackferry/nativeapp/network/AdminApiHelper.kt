@@ -5,7 +5,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.model.RouteKind
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -59,7 +63,8 @@ internal object AdminApiHelper {
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
-        streamClient = jsonClient.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+        // 流转和日志分别每 20、25 秒发心跳。连续错过两次后仍没收到字节就重新连接。
+        streamClient = jsonClient.newBuilder().readTimeout(65, TimeUnit.SECONDS).build()
         owner = app
     }
 
@@ -85,7 +90,7 @@ internal object AdminApiHelper {
     ) = withContext(Dispatchers.IO) {
         var backoffMs = 1_500L
         val normalizedPath = if (path.startsWith("/")) path else "/$path"
-        while (kotlinx.coroutines.currentCoroutineContext().let { kotlinx.coroutines.Job::class.java; true }) {
+        while (isActive) {
             val cfg = app?.serverConfig?.value
             val base = activeBaseUrl(app)
             if (cfg == null || cfg.isSandboxMode || base.isBlank() || cfg.deviceToken.isBlank()) return@withContext
@@ -98,18 +103,17 @@ internal object AdminApiHelper {
                 .get()
                 .build()
             val call = sseClient(app).newCall(req)
+            // readUtf8Line 阻塞期间不会检查协程状态，离开页面时从另一个协程关闭连接。
+            val cancelReader = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { awaitCancellation() } finally { call.cancel() }
+            }
             try {
                 call.execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        kotlinx.coroutines.delay(backoffMs)
-                        backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
-                        return@use
-                    }
-                    backoffMs = 1_500L
+                    if (!resp.isSuccessful) return@use
                     val source = resp.body?.source() ?: return@use
                     var curEvent = "message"
                     val dataBuf = StringBuilder()
-                    while (!source.exhausted()) {
+                    while (isActive) {
                         val line = source.readUtf8Line() ?: break
                         when {
                             line.isEmpty() -> {
@@ -118,6 +122,7 @@ internal object AdminApiHelper {
                                     val evName = curEvent
                                     dataBuf.setLength(0)
                                     curEvent = "message"
+                                    backoffMs = 1_500L
                                     onEvent(evName, payload)
                                 } else {
                                     curEvent = "message"
@@ -132,13 +137,14 @@ internal object AdminApiHelper {
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
-                call.cancel()
                 throw ce
-            } catch (_: Throwable) {
-                call.cancel()
-                kotlinx.coroutines.delay(backoffMs)
-                backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
+            } catch (_: Exception) {
+                // 与正常读到流末尾共用退避，避免服务端反复返回空流时空转。
+            } finally {
+                cancelReader.cancel()
             }
+            kotlinx.coroutines.delay(backoffMs)
+            backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
         }
     }
 

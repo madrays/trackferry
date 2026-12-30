@@ -181,6 +181,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -2550,10 +2551,21 @@ private data class FlowSpeakerEar(
 
 @Composable
 fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
+    androidx.compose.runtime.key(LocalListSession.current) {
+        FlowContent(onBack, pick, pickKey)
+    }
+}
+
+@Composable
+private fun FlowContent(onBack: () -> Unit, pick: String?, pickKey: Int) {
     val palette = LocalPalette.current
     val app = LocalContext.current.applicationContext as? TrackFerryApp
     val flowScope = rememberCoroutineScope()
     val flowIsLive = AdminApiHelper.rememberIsLive(app)
+    val flowTabActive = LocalTabActive.current
+    var observerTick by remember { mutableIntStateOf(0) }
+    var historyRetry by remember { mutableIntStateOf(0) }
+    var historyError by remember { mutableStateOf<String?>(null) }
 
     val ears = remember {
         demoSeed(app) { listOf(
@@ -2572,8 +2584,8 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
         if (i >= 0 && ears[i].pulse != pulse) ears[i] = ears[i].copy(pulse = pulse)
     }
 
-    LaunchedEffect(app, flowIsLive) {
-        if (!flowIsLive) return@LaunchedEffect
+    LaunchedEffect(app, flowIsLive, flowTabActive) {
+        if (!flowIsLive || !flowTabActive) return@LaunchedEffect
         suspend fun refreshObserver() {
             AdminApiHelper.requestJson(app, "GET", "/api/observer").onSuccess { root ->
                 val intervalMs = root.optLong("interval_ms", 1500L).coerceAtLeast(500L)
@@ -2610,17 +2622,7 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
                 ears.addAll(parsed)
             }
         }
-        refreshObserver()
-        var lastRefreshMs = 0L
-        AdminApiHelper.streamSse(app, "/api/live") { ev, _ ->
-            if (ev == "observer" || ev == "command" || ev == "takeover" || ev == "message") {
-                val now = System.currentTimeMillis()
-                if (now - lastRefreshMs >= 1_200L) {
-                    lastRefreshMs = now
-                    refreshObserver()
-                }
-            }
-        }
+        androidx.compose.runtime.snapshotFlow { observerTick }.collect { refreshObserver() }
     }
 
     val records = remember {
@@ -2764,8 +2766,8 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
         if (app == null || baseUrl.isBlank()) null else app.apiService.coverUrl(baseUrl, id).ifBlank { null }
     }
 
-    LaunchedEffect(app, flowIsLive) {
-        if (!flowIsLive || app == null) return@LaunchedEffect
+    LaunchedEffect(app, flowIsLive, flowTabActive, historyRetry) {
+        if (!flowIsLive || !flowTabActive || app == null) return@LaunchedEffect
 
         // 1) 先学习启用的在线音源与 Subsonic 名称/角标（对齐 FlowPage.tsx:109-114）
         AdminApiHelper.requestJson(app, "GET", "/api/sources").onSuccess { srcRoot ->
@@ -2782,11 +2784,15 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
         // 2) 历史：语音口令配上它的接管记录，加上手动点播
         suspend fun loadHistory() {
             val runs = mutableListOf<JSONObject>()
-            AdminApiHelper.requestJson(app, "GET", "/api/takeover/runs?limit=120&keep_requests=1").onSuccess { root ->
+            val attempts = AdminApiHelper.requestJson(app, "GET", "/api/takeover/runs?limit=120&keep_requests=1")
+            attempts.onSuccess { root ->
                 val arr = root.optJSONArray("runs") ?: return@onSuccess
                 for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(runs::add)
             }
-            AdminApiHelper.requestJson(app, "GET", "/api/commands?limit=50").onSuccess { root ->
+            val commands = AdminApiHelper.requestJson(app, "GET", "/api/commands?limit=50")
+            historyError = if (attempts.isFailure || commands.isFailure) "流转记录没取全" else null
+            if (historyError != null && records.any { !it.isTry }) return
+            commands.onSuccess { root ->
                 val byCommand = runs.filter { it.optString("kind") == "command" }.associateBy { it.optLong("command_id", 0L) }
                 val arr = root.optJSONArray("commands") ?: JSONArray()
                 val said = (0 until arr.length()).mapNotNull { i ->
@@ -2822,7 +2828,17 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
                 if (!first && selectedRecordId != null && flowShown(r, selectedEarId)) hasNewer = true
             }
         }
+        // 观察数据与时间轴共用一次订阅。单独刷新音箱列表，避免阻塞后面的进度事件。
+        var lastRefreshMs = 0L
         AdminApiHelper.streamSse(app, "/api/live") { event, data ->
+            if (event == "observer" || event == "command" || event == "takeover" || event == "message") {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (lastRefreshMs == 0L || now - lastRefreshMs >= 1_200L) {
+                    lastRefreshMs = now
+                    withContext(Dispatchers.Main) { observerTick++ }
+                }
+                return@streamSse
+            }
             if (event != "hello" && event != "flow" && event != "pulse") return@streamSse
             val body = runCatching { JSONObject(data) }.getOrNull() ?: return@streamSse
             withContext(Dispatchers.Main) {
@@ -2832,7 +2848,10 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
                     body.optJSONObject("pulses")?.let { all -> all.keys().forEach { id -> all.optJSONObject(id)?.let { takePulse(id, it) } } }
                     clockSkewMs = body.optLong("now_ms", System.currentTimeMillis()) - System.currentTimeMillis()
                     // 断线期间放完的，改从历史里看；第一次连上时上面刚读过
-                    if (connected) loadHistory()
+                    if (connected) {
+                        observerTick++
+                        loadHistory()
+                    }
                     connected = true
                     liveRecords.clear()
                     val flows = body.optJSONArray("flows") ?: JSONArray()
@@ -2869,7 +2888,6 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
     var following by remember(activeRecord?.id) {
         mutableStateOf(activeRecord?.let { it.pending || (it.open && serverNow() - it.startMs < 6_000L) } == true)
     }
-    val flowTabActive = LocalTabActive.current
     LaunchedEffect(activeRecord?.id, playing, following, flowTabActive) {
         if (!playing || !flowTabActive) return@LaunchedEffect
         var last = 0L
@@ -3124,6 +3142,12 @@ fun FlowSubPage(onBack: () -> Unit, pick: String? = null, pickKey: Int = 0) {
         }
 
         // flow-head 大标题 + 副标题
+        if (historyError != null && flowIsLive) item {
+            SettingUnread(historyError) {
+                historyError = null
+                historyRetry++
+            }
+        }
         item { FlowHead(activeRecord, phaseLabel, listeningEars.map { it.name }) }
 
         // 竖屏河流 Canvas 舞台（动态河道，支持 Subsonic 与真实封面，1:1 对齐新版 River.tsx）
