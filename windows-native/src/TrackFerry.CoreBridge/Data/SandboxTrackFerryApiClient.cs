@@ -80,9 +80,9 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
 
         _speakers = new List<SpeakerDevice>
         {
-            new("spk-living", "客厅 Sound Pro", "客厅主音箱", "oh2p", "OH2P", "online", "takeover", true, true, true, true, "normal", false, true, "夜渡青溪", "林渡", true, 52, true, "", true, new[] { "该型号支持连续唤醒与完整接管" }, "listening", 18),
-            new("spk-study", "书房小爱 Play", "书房音箱", "l05c", "L05C", "online", "observe", true, true, true, false, "wait", true, true, "晚风起时", "江寒", false, 38, true, "", false, new[] { "该固件不支持加强压制，已默认采用等待小爱说完" }, "listening", 6),
-            new("spk-bedroom", "卧室触屏音箱 8", "卧室小屏", "lx04", "LX04", "online", "off", true, true, true, true, "strong", false, true, null, null, false, 30, true, "", true, new[] { "支持带屏默认封面（audio_id）" }, "paused", 0)
+            new("spk-living", "客厅 Sound Pro", "客厅主音箱", "oh2p", "OH2P", "online", "takeover", true, true, true, true, "normal", false, true, "夜渡青溪", "林渡", true, 52, true, "", true, new[] { "该型号支持连续唤醒与完整接管" }, "listening", 18, WmaToMp3: false),
+            new("spk-study", "书房小爱 Play", "书房音箱", "l05c", "L05C", "online", "observe", true, true, true, false, "wait", true, true, "晚风起时", "江寒", false, 38, true, "", false, new[] { "该固件不支持加强压制，已默认采用等待小爱说完" }, "listening", 6, WmaToMp3: false),
+            new("spk-bedroom", "卧室触屏音箱 8", "卧室小屏", "lx04", "LX04", "online", "off", true, true, true, true, "strong", false, true, null, null, false, 30, true, "", true, new[] { "支持带屏默认封面（audio_id）" }, "paused", 0, WmaToMp3: false)
         };
 
         _alarms = new List<SpeakerAlarm>
@@ -226,6 +226,14 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
         if (idx < 0) return Task.FromResult(new ApiActionResult(false, "未找到该音箱。"));
         _speakers[idx] = _speakers[idx] with { LosslessToMp3 = losslessToMp3 };
         return Task.FromResult(new ApiActionResult(true, $"已更新「{_speakers[idx].Name}」转码选项。"));
+    }
+
+    public Task<ApiActionResult> UpdateSpeakerWmaMp3Async(string deviceId, bool enabled, CancellationToken ct = default)
+    {
+        var index = _speakers.FindIndex(s => s.DeviceId == deviceId && s.InAccount && s.WmaToMp3.HasValue);
+        if (index < 0) return Task.FromResult(new ApiActionResult(false, "未找到该音箱。"));
+        _speakers[index] = _speakers[index] with { WmaToMp3 = enabled };
+        return Task.FromResult(new ApiActionResult(true, "已更新这台音箱的 WMA 设置（演示模式）。"));
     }
 
     public Task<ApiActionResult> UpdateSpeakerCoverAudioIdAsync(string deviceId, string coverAudioId, CancellationToken ct = default)

@@ -22,6 +22,7 @@ public sealed partial class SettingsPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
     private readonly SettingsViewModel _vm = new();
+    private readonly SpeakerWmaOptions _wmaOptions = new();
     private readonly List<LibrarySourceItem> _orderedLibSources = new();
     private readonly List<AcquirePlaceItem> _acquirePlaces = new();
     private readonly List<LogEntryItem> _logEntries = new();
@@ -1159,7 +1160,7 @@ public sealed partial class SettingsPage : Page
 
     private async Task RenderSpeakerMp3SummaryAsync(TrackFerryPalette palette)
     {
-        var speakers = await _services.ApiClient.GetSpeakersAsync();
+        var speakers = await _wmaOptions.ReadAsync(_services);
         SpeakerMp3SummaryStack.Children.Clear();
         // 5.6：过滤 mode != "off" 的已接入音箱，并对不支持无损型号给提示
         var inAcc = speakers.Where(s => s.InAccount && !string.Equals(s.Mode, "off", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1178,15 +1179,18 @@ public sealed partial class SettingsPage : Page
             });
             if (!spk.CanMp3 && !spk.ServerMp3)
             {
-                info.Children.Add(new TextBlock { Text = "当前服务端缺少转码条件", FontSize = 11, Foreground = new SolidColorBrush(palette.Ink3) });
+                info.Children.Add(new TextBlock { Text = "当前服务端缺少无损转 MP3 的条件", FontSize = 11, Foreground = new SolidColorBrush(palette.Ink3) });
             }
             else if (spk.LosslessToMp3)
             {
                 info.Children.Add(new TextBlock { Text = "已开启无损转 MP3（老型号放不了 FLAC 时推荐保持开启）", FontSize = 11, Foreground = new SolidColorBrush(palette.Ink3) });
             }
+            if (_wmaOptions.Create(_services, spk, result => Saved(result)) is { } wma)
+                info.Children.Add(wma);
             row.Children.Add(info);
             var sw = new ToggleSwitch
             {
+                Header = "无损转 MP3",
                 IsOn = spk.LosslessToMp3,
                 IsEnabled = spk.CanMp3 || spk.ServerMp3,
                 OnContent = "MP3",

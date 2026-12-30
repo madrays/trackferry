@@ -74,7 +74,8 @@ public sealed record SpeakerDevice(
     IReadOnlyList<string>? Notes = null,
     string? WatchState = null,
     int WatchRecorded = 0,
-    bool Deletable = false);
+    bool Deletable = false,
+    bool? WmaToMp3 = null);
 
 /// <summary>
 /// 立体声组合模型（对应 GET /api/stereo）。

@@ -17,12 +17,14 @@ namespace TrackFerry.Desktop.Services;
 /// - 沙盒虚拟流（sandbox://）自动回退至 SynthFallbackAudioEngine，零报错；
 /// - 额外提供 PlayOneShotBytesAsync 供 AI 语音本机试听直接出声。
 /// </summary>
-public sealed class WindowsMediaAudioEngine : IAudioEngine
+public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
 {
     private readonly Func<string, string, string?, CancellationToken, Task<string?>> _streamDownloader;
     private readonly PlaybackCache _cache;
     private readonly SynthFallbackAudioEngine _sandboxFallback = new();
     private readonly MediaPlayer _player;
+    private MediaPlayer? _wmaPlayer;
+    private MediaPlayer ActivePlayer => _wmaPlayer ?? _player;
     private readonly MediaPlayer _previewPlayer;
     private readonly Func<string> _cacheDirectory;
     private string CacheDirectory => _cacheDirectory();
@@ -108,10 +110,91 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     private void OnMediaEnded(MediaPlayer sender, object args)
     {
-        if (!_usingSandbox)
+        if (!_usingSandbox && _wmaPlayer is null)
         {
             TrackEnded?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    public async Task<bool> CanPlayWmaAsync(CancellationToken ct)
+    {
+        if (_disposed) return false;
+        try
+        {
+            // MFAudioFormat_WMAudioV8。系统组件可能被裁掉，查询失败时保留 MP3 路径。
+            var decoders = await new CodecQuery().FindAllAsync(CodecKind.Audio, CodecCategory.Decoder,
+                "{00000161-0000-0010-8000-00AA00389B71}").AsTask(ct).ConfigureAwait(false);
+            return decoders.Count > 0;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    public async Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_disposed || !File.Exists(path)) throw new FileNotFoundException();
+        var original = path.EndsWith(".wma", StringComparison.OrdinalIgnoreCase);
+        var previous = Interlocked.Exchange(ref _loadCts, null);
+        previous?.Cancel();
+        previous?.Dispose();
+        _usingSandbox = false;
+        _completeSource = false;
+        _durationSeconds = track.Duration.TotalSeconds;
+        _sampleRateHz = (uint)Math.Max(track.SampleRateHz, 0);
+        _bitDepth = (uint)Math.Max(track.BitDepth, 0);
+        // 每次打开单独绑定回调，旧文件晚到的解码错误不能让新歌换流。
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var broken = 0;
+        var player = new MediaPlayer
+        {
+            AutoPlay = false, AudioCategory = MediaPlayerAudioCategory.Media,
+            AudioDevice = _player.AudioDevice, Volume = _userVolume
+        };
+        CloseWmaPlayer();
+        _wmaPlayer = player;
+        player.MediaEnded += (_, _) =>
+        {
+            if (_wmaPlayer == player && !ct.IsCancellationRequested && Volatile.Read(ref broken) == 0)
+                TrackEnded?.Invoke(this, EventArgs.Empty);
+        };
+        player.MediaOpened += (_, _) => opened.TrySetResult();
+        player.MediaFailed += (_, args) =>
+        {
+            if (_wmaPlayer != player || _disposed || ct.IsCancellationRequested || Interlocked.Exchange(ref broken, 1) != 0) return;
+            var decode = original && args.Error is MediaPlayerError.DecodingError or MediaPlayerError.SourceNotSupported;
+            if (opened.TrySetException(decode ? new WmaDecodeException() : new IOException("播放器无法打开这首歌。"))) return;
+            var position = TimeSpan.Zero;
+            try { position = player.PlaybackSession.Position; } catch { }
+            failed(new(decode, position));
+        };
+        try
+        {
+            player.Source = MediaSource.CreateFromUri(new Uri(path, UriKind.Absolute));
+            await opened.Task.WaitAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (_wmaPlayer != player) throw new OperationCanceledException();
+            _completeSource = true;
+        }
+        catch
+        {
+            CloseWmaPlayer(player);
+            throw;
+        }
+    }
+
+    private void CloseWmaPlayer(MediaPlayer? expected = null)
+    {
+        var player = expected ?? _wmaPlayer;
+        if (player is null || Interlocked.CompareExchange(ref _wmaPlayer, null, player) != player) return;
+        _completeSource = false;
+        try
+        {
+            var source = player.Source as MediaSource;
+            player.Source = null;
+            source?.Dispose();
+        }
+        catch (Exception) { }
+        player.Dispose();
     }
 
     /// <summary>
@@ -134,6 +217,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     {
         // 额外预取由播放队列统一管理，不能在这里另开无取消、无上限的下载。
         if (gaplessPreload) return;
+        CloseWmaPlayer();
         _completeSource = false;
         if (NativeAudioEngine.IsSandboxUri(streamUri))
         {
@@ -336,18 +420,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     private void TrimStreamCache()
     {
-        try
-        {
-            CleanupOldPreviewFiles();
-            var files = new DirectoryInfo(CacheDirectory)
-                .GetFiles()
-                .Where(file => CoreMusicRepository.IsStreamCacheFile(file.Name))
-                .OrderByDescending(f => f.LastWriteTimeUtc)
-                .Skip(24)
-                .ToList();
-            foreach (var f in files) _cache.Evict(f);
-        }
-        catch { }
+        CleanupOldPreviewFiles();
+        _cache.TrimStreams();
     }
 
     /// <summary>
@@ -379,6 +453,11 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     public Task PlayAsync(CancellationToken ct = default)
     {
         if (_usingSandbox) return _sandboxFallback.PlayAsync(ct);
+        if (_wmaPlayer is { } player)
+        {
+            player.Play();
+            return Task.CompletedTask;
+        }
         try { _player.Play(); } catch { }
         return Task.CompletedTask;
     }
@@ -392,6 +471,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public Task StopAsync(CancellationToken ct = default)
     {
+        CloseWmaPlayer();
         if (_usingSandbox) return _sandboxFallback.StopAsync(ct);
         try
         {
@@ -419,7 +499,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             var clamped = position < TimeSpan.Zero ? TimeSpan.Zero : position;
-            _player.PlaybackSession.Position = clamped;
+            ActivePlayer.PlaybackSession.Position = clamped;
         }
         catch { }
         return Task.FromResult(gen);
@@ -437,6 +517,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             _player.Volume = Math.Clamp(_userVolume, 0.0, 1.0);
+            if (_wmaPlayer is { } player) player.Volume = _player.Volume;
         }
         catch { }
     }
@@ -458,6 +539,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             }
             if (_disposed || ct.IsCancellationRequested) return false;
             _player.AudioDevice = device;
+            if (_wmaPlayer is { } player) player.AudioDevice = device;
         }
         catch (Exception) { return false; }
 
@@ -533,7 +615,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
         try
         {
-            var session = _player.PlaybackSession;
+            var session = ActivePlayer.PlaybackSession;
             var pos = session.Position.TotalSeconds;
             var dur = session.NaturalDuration.TotalSeconds;
             if (double.IsNaN(dur) || double.IsInfinity(dur) || dur <= 0.1) dur = _durationSeconds;
@@ -598,13 +680,14 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     private void SafePauseMediaPlayer()
     {
-        try { _player.Pause(); } catch { }
+        try { ActivePlayer.Pause(); } catch { }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        CloseWmaPlayer();
         var loading = Interlocked.Exchange(ref _loadCts, null);
         loading?.Cancel();
         loading?.Dispose();

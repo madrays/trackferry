@@ -57,6 +57,7 @@ public sealed partial class SpeakersPage : Page
 
     private readonly AppServices _services = AppServices.Instance;
     private IReadOnlyList<SpeakerDevice> _speakers = Array.Empty<SpeakerDevice>();
+    private readonly SpeakerWmaOptions _wmaOptions = new();
     private IReadOnlyList<SpeakerDevice> _alarmSpeakers = Array.Empty<SpeakerDevice>();
     private IReadOnlyList<StereoPairModel> _stereoPairs = Array.Empty<StereoPairModel>();
     private bool _stereoStreamReady = true;
@@ -126,7 +127,7 @@ public sealed partial class SpeakersPage : Page
 
     private async Task RefreshAllAsync()
     {
-        _speakers = await _services.ApiClient.GetSpeakersAsync();
+        _speakers = await _wmaOptions.ReadAsync(_services);
         var previousDevice = _alarmSpeakers.ElementAtOrDefault(AlarmDeviceCombo.SelectedIndex)?.DeviceId;
         _alarmSpeakers = _speakers.Where(s => s.InAccount && _services.CanManageSpeakerAlarm(s.DeviceId)).ToList();
         AlarmDeviceCombo.ItemsSource = _alarmSpeakers.Select(s => s.Name).ToList();
@@ -542,6 +543,23 @@ public sealed partial class SpeakersPage : Page
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = controlsRow
         });
+
+        if (_wmaOptions.Create(_services, spk, result => SpeakerFeedbackText.Text = result.Message) is { } option)
+        {
+            var wmaRow = new Grid { ColumnSpacing = 12 };
+            wmaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            wmaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            wmaRow.Children.Add(option);
+            var hint = new TextBlock
+            {
+                Text = "默认直接播放原件。这台音箱放不了 WMA 时再开启。",
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(palette.Ink2)
+            };
+            Grid.SetColumn(hint, 1);
+            wmaRow.Children.Add(hint);
+            stack.Children.Add(wmaRow);
+        }
 
         // 带屏音箱默认封面 audio_id（UsesMusicApi 时显示）
         if (spk.UsesMusicApi)

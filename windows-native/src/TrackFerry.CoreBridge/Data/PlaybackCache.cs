@@ -19,6 +19,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private long _routeVersion;
     private long _playingRouteVersion;
     private string? _playingKey;
+    internal string? WmaMp3TrackId { get; private set; }
     private string? _openingKey;
     private long _load;
     private Entry? _ready;
@@ -26,6 +27,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     // 连点同一首可能有几次打开尚未返回，每次都要等引擎用完文件。
     private readonly List<Entry> _opening = [];
     private CancellationTokenSource? _request;
+    private CancellationTokenSource? _openingWma;
+    internal bool OpeningWma => Volatile.Read(ref _openingWma) is not null;
     private string? _writing;
     private long _received;
     private ITimer? _orphanSweep;
@@ -60,7 +63,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     {
         lock (_gate)
         {
-            if (owner == _owner) return;
+            if (owner == _owner && owner.Length != 0) return;
+            CancelWma();
             Reset();
             _owner = owner;
             if (owner.Length == 0) _unbound = Guid.NewGuid().ToString("N");
@@ -71,6 +75,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     {
         lock (_gate)
         {
+            CancelWma();
             _sourceVersion = Guid.NewGuid().ToString("N");
             Reset();
         }
@@ -120,9 +125,20 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
 
     internal async Task StopAsync(IAudioEngine engine, CancellationToken ct)
     {
-        var load = Volatile.Read(ref _load);
+        long load;
+        lock (_gate)
+        {
+            load = _load;
+            CancelWma();
+        }
         await engine.StopAsync(ct).ConfigureAwait(false);
         ReleasePlaying(load);
+    }
+
+    private void CancelWma()
+    {
+        if (_openingWma is { } pending) _ = pending.CancelAsync();
+        _openingWma = null;
     }
 
     private void DeleteIfUnused(Entry entry)
@@ -138,6 +154,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             if (expectedLoad is not null && _load != expectedLoad) return;
             _load++;
             _openingKey = _playingKey = null;
+            WmaMp3TrackId = null;
             if (_playing is null) return;
             var previous = _playing;
             _playing = null;
@@ -156,6 +173,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private static string MediaOptions(string streamUri) =>
         string.Join('&', new Uri(streamUri).Query.TrimStart('?').Split('&')
             .Where(option => option.StartsWith("quality=", StringComparison.OrdinalIgnoreCase) ||
+                             option.StartsWith("wma=", StringComparison.OrdinalIgnoreCase) ||
                              option.StartsWith("codec=", StringComparison.OrdinalIgnoreCase))
             .Select(option => option.ToLowerInvariant())
             .OrderBy(option => option, StringComparer.Ordinal));
@@ -163,8 +181,27 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     public string StreamKey(TrackItem track, string streamUri)
     {
         lock (_gate)
-            return Key(_owner.Length == 0 ? _unbound : _owner,
-                _sourceVersion, track, MediaOptions(streamUri));
+            return Key(OwnerFor(track), _sourceVersion, track, MediaOptions(streamUri));
+    }
+
+    private string OwnerFor(TrackItem track) => track.IsLibraryWma() ? WmaScope : _owner.Length == 0 ? _unbound : _owner;
+
+    internal string WmaScope
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var identity = repository.StreamCacheNamespace + "\n" + (_owner.Length == 0 ? _unbound : _owner);
+                return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..24];
+            }
+        }
+    }
+
+    internal string WmaDownloadKey(TrackItem track, AudioQuality quality)
+    {
+        var scope = WmaScope;
+        return scope + "/" + Key(scope, "", track, quality.ToString());
     }
 
     public void Evict(FileInfo file)
@@ -178,10 +215,27 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         }
     }
 
+    public void TrimStreams()
+    {
+        try
+        {
+            foreach (var file in new DirectoryInfo(repository.StreamCacheDirectory).GetFiles()
+                .Where(f => CoreMusicRepository.IsStreamCacheFile(f.Name)).OrderByDescending(f => f.LastWriteTimeUtc).Skip(24))
+                Evict(file);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     private bool IsCached(TrackItem track, string uri)
     {
         var key = StreamKey(track, uri);
         var dir = repository.StreamCacheDirectory;
+        if (track.IsLibraryWma())
+        {
+            var original = WmaAudio.Original(uri);
+            return CoreMusicRepository.MatchesWmaFile(Path.Combine(dir, key + (original ? ".wma" : ".mp3")), original);
+        }
         return Directory.Exists(dir) && Directory.EnumerateFiles(dir, key + ".*")
             .Any(path => CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(path)) && new FileInfo(path).Length > 1024);
     }
@@ -195,11 +249,15 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
 
     // 只有正式切歌才调引擎。原生引擎和系统回退都认本地文件，沿用同一套曲终、歌词与历史事件。
     internal async Task LoadAsync(IAudioEngine engine, TrackItem track, string uri,
-        bool disconnected, DateTimeOffset now, Func<bool> current, CancellationToken ct)
+        bool disconnected, DateTimeOffset now, Func<bool> current, CancellationToken ct,
+        Action<WmaFailure>? wmaFailure = null)
     {
         Entry? opening;
         long load;
         long routeVersion;
+        string? streamKey;
+        var wma = track.IsLibraryWma();
+        CancellationTokenSource? openingWma = null;
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
@@ -207,14 +265,14 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             load = ++_load;
             routeVersion = _routeVersion;
             var http = ServerAuthGuard.TryParseOrigin(uri) is not null;
-            _openingKey = http ? StreamKey(track, uri) : null;
+            streamKey = _openingKey = http ? StreamKey(track, uri) : null;
             // 断线时沿用已取完那一份的音质。期间若换过线路或改过音质，必须重新按实际地址核对。
             bool Matches(Entry entry)
             {
                 var key = _openingKey;
                 if (disconnected && NativeAudioEngine.IsSandboxUri(uri) &&
                     (entry == _ready || _playingRouteVersion == routeVersion))
-                    key = Key(_owner, _sourceVersion, track, entry.MediaOptions);
+                    key = Key(OwnerFor(track), _sourceVersion, track, entry.MediaOptions);
                 return track.CanPlay && entry.Key == key && Intact(entry);
             }
 
@@ -228,29 +286,65 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             if (opening is not null) _opening.Add(opening);
             Reset();
             _cleared = false;
+            CancelWma();
+            if (wma)
+            {
+                openingWma = _openingWma = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                ct = openingWma.Token;
+            }
         }
 
         var hit = opening;
+        async Task OpenAsync(string address)
+        {
+            if (!wma)
+            {
+                await engine.LoadTrackAsync(track, address, false, ct).ConfigureAwait(false);
+                return;
+            }
+            if (engine is not IWmaAudioEngine decoder || wmaFailure is null || NativeAudioEngine.IsSandboxUri(address))
+                throw new IOException("当前没有可用的音频。");
+            var original = WmaAudio.Original(address);
+            var path = streamKey is not null && address == uri
+                ? await repository.PrepareWmaFileAsync(uri, streamKey, ct).ConfigureAwait(false)
+                : address;
+            if (!CoreMusicRepository.MatchesWmaFile(path, original)) throw new InvalidDataException();
+            if (disconnected && original && !await decoder.CanPlayWmaAsync(ct).ConfigureAwait(false))
+                throw new IOException("当前无法播放 WMA 原件。");
+            ct.ThrowIfCancellationRequested();
+            if (!current() || load != Volatile.Read(ref _load)) return;
+            await decoder.LoadWmaFileAsync(track, path, failure =>
+            {
+                if (load == Volatile.Read(ref _load)) wmaFailure(failure);
+            }, ct).ConfigureAwait(false);
+        }
+
         try
         {
             ct.ThrowIfCancellationRequested();
             if (!current()) return;
+            if (wma)
+            {
+                await engine.StopAsync(ct).ConfigureAwait(false);
+                if (!current() || load != Volatile.Read(ref _load)) return;
+            }
             if (hit is not null)
             {
-                try { await engine.LoadTrackAsync(track, hit.Path, false, ct).ConfigureAwait(false); }
-                catch (Exception) when (!ct.IsCancellationRequested)
+                try { await OpenAsync(hit.Path).ConfigureAwait(false); }
+                catch (Exception error) when (!ct.IsCancellationRequested && (!wma || error is InvalidDataException or FileNotFoundException))
                 {
                     hit = null;
                 }
             }
             if (hit is null && current() && load == Volatile.Read(ref _load))
-                await engine.LoadTrackAsync(track, uri, false, ct).ConfigureAwait(false);
+                await OpenAsync(uri).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             lock (_gate)
             {
                 if (_load != load || !current() || ct.IsCancellationRequested) return;
                 _playingKey = _openingKey;
+                WmaMp3TrackId = wma && !WmaAudio.Original(hit?.Path ?? uri) ? track.Id : null;
                 _playingRouteVersion = routeVersion;
                 var previous = _playing;
                 _playing = hit;
@@ -258,11 +352,18 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                 Changed?.Invoke();
             }
         }
+        catch
+        {
+            if (wma) ReleasePlaying(load);
+            throw;
+        }
         finally
         {
             lock (_gate)
             {
                 if (_load == load) _openingKey = null;
+                if (_openingWma == openingWma) _openingWma = null;
+                openingWma?.Dispose();
                 if (opening is not null)
                 {
                     _opening.Remove(opening);
@@ -278,7 +379,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         if (name.EndsWith(".tmp", StringComparison.Ordinal)) name = name[..^4];
         var stem = Path.GetFileNameWithoutExtension(name);
         return stem.StartsWith("next-", StringComparison.Ordinal) && Guid.TryParseExact(stem[5..], "N", out _) &&
-            Path.GetExtension(name) is ".mp3" or ".flac" or ".m4a" or ".aac" or ".ogg" or ".wav";
+            Path.GetExtension(name) is ".mp3" or ".flac" or ".m4a" or ".aac" or ".ogg" or ".wav" or ".wma";
     }
 
     private bool InUse(string name) =>

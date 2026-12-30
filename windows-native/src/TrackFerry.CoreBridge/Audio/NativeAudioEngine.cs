@@ -7,7 +7,7 @@ namespace TrackFerry.CoreBridge.Audio;
 /// 原生 Rust `tf-audio-desktop` 音频引擎封装。
 /// 当原生 DLL 不可用时自动无缝委托至 <see cref="SynthFallbackAudioEngine"/>，确保零崩溃运行。
 /// </summary>
-public sealed class NativeAudioEngine : IAudioEngine
+public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
 {
     private readonly SafeTfAudioHandle? _nativeHandle;
     private readonly IAudioEngine _fallback;
@@ -100,9 +100,26 @@ public sealed class NativeAudioEngine : IAudioEngine
         return "ambient_teal";
     }
 
-    public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
+    // 原生解码器不能打开 WMA。系统播放器只在共享输出、能沿用所选声卡时接手原件。
+    private IWmaAudioEngine? SystemAudio => !_disposed && OutputMode == WasapiOutputMode.Shared &&
+        (SelectedDeviceId ?? "default") == (_fallback.SelectedDeviceId ?? "default")
+            ? _fallback as IWmaAudioEngine : null;
+
+    public Task<bool> CanPlayWmaAsync(CancellationToken ct) =>
+        SystemAudio?.CanPlayWmaAsync(ct) ?? Task.FromResult(false);
+
+    public Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct) =>
+        LoadCoreAsync(track, path, false, ct, failed);
+
+    public Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default) =>
+        LoadCoreAsync(track, streamUri, gaplessPreload, ct, null);
+
+    private async Task LoadCoreAsync(TrackItem track, string streamUri, bool gaplessPreload, CancellationToken ct,
+        Action<WmaFailure>? failed)
     {
         var isSandbox = IsSandboxUri(streamUri);
+        var originalWma = failed is not null && WmaAudio.Original(streamUri);
+        if (failed is not null && (isSandbox || !File.Exists(streamUri))) throw new FileNotFoundException();
 
         long myGen = 0;
         CancellationToken effectiveCt = ct;
@@ -122,7 +139,7 @@ public sealed class NativeAudioEngine : IAudioEngine
             }
         }
 
-        if (IsNativeBackend)
+        if (IsNativeBackend && !originalWma)
         {
             if (isSandbox)
             {
@@ -224,6 +241,13 @@ public sealed class NativeAudioEngine : IAudioEngine
             }
         }
 
+        if (failed is not null)
+        {
+            if (SystemAudio is not { } system)
+                throw new IOException("无法在当前输出设备播放这首歌。");
+            await system.LoadWmaFileAsync(track, streamUri, failed, effectiveCt).ConfigureAwait(false);
+            return;
+        }
         await _fallback.LoadTrackAsync(track, streamUri, gaplessPreload, effectiveCt).ConfigureAwait(false);
     }
 
