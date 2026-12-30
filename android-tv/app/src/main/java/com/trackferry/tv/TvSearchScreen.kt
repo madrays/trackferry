@@ -584,9 +584,9 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                     val canGet = track.id <= 0 && acquire?.let { it.on && it.ready } == true
                     val task = if (track.id <= 0) taskOf(track) else null
                     val key = when {
-                        missed[track.online] == true -> "重试"
-                        task != null -> task.label
-                        canGet -> ""
+                        missed[track.online] == true -> AcquireHint.Retry
+                        task != null -> task.hint
+                        canGet -> AcquireHint.Available
                         else -> null
                     }
                     val focus = when {
@@ -719,7 +719,7 @@ private fun ResultArtwork(nas: NasConnection, track: NasTrack, modifier: Modifie
 
 @Composable
 private fun SearchHit(nas: NasConnection, track: NasTrack, modifier: Modifier, hold: () -> Unit,
-                      download: String? = null, onDownload: () -> Unit = {}, open: () -> Unit) {
+                      download: AcquireHint? = null, onDownload: () -> Unit = {}, open: () -> Unit) {
     val narrow = LocalCarFrame.current?.narrow == true
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -739,15 +739,7 @@ private fun SearchHit(nas: NasConnection, track: NasTrack, modifier: Modifier, h
                 }
             }
             // 转存到曲库 + 更多操作（遥控器往右一按直达，或直接按菜单键）
-            if (download != null) {
-                RowActionIcon(
-                    label = if (download.isEmpty()) "转存到曲库" else download,
-                    glyph = TvGlyph.Download,
-                    tint = if (download == "没下成" || download == "重试") Accent else Teal,
-                    text = download,
-                    onClick = onDownload,
-                )
-            }
+            if (download != null) AcquireRowAction(download, onDownload)
             RowActionIcon(
                 label = "更多操作",
                 glyph = TvGlyph.More,

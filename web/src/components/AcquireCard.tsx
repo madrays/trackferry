@@ -88,7 +88,7 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
     try {
       const r = await api.scanAcquire();
       setOverview(r.overview);
-      setNote('已通知曲库服务器扫描，新歌一般几十秒内出现在曲库里');
+      setNote('已通知曲库服务器扫描，完成后可在曲库中查看结果');
     } catch (e) {
       setErr((e as ApiError).message);
     } finally {
@@ -116,10 +116,11 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
   const state = status.ready ? (active ? `${active} 首处理中` : '可用') : !status.place ? '没选位置' : !status.mounted ? '没挂载' : !status.writable ? '写不进去' : '没有可用服务器';
   const sample = (layouts.find((l) => l.value === settings.layout)?.sample ?? '').replace(/\.flac$/, settings.prefer_quality === 'high' ? '.mp3' : '.flac');
   const shownDir = subdir ?? settings.subdir;
+  const destination = status.effective_dir || status.dir;
 
   return (
     <Setting id="acquire" icon={downloadIcon} title="转存" light={light} state={state}
-      says={status.ready ? `存到 ${status.effective_dir || status.dir}` : '把音乐服务器上的歌存进自己的曲库'}
+      says={status.ready && destination ? `存到 ${destination}` : '把音乐服务器上的歌存进自己的曲库'}
       actions={status.ready ? <button className="btn" disabled={!!acting} onClick={() => void scan()}>{acting === 'scan' ? <><span className="spinner spinner-tiny" />通知中</> : '扫描曲库'}</button> : undefined}>
 
       <section className="acq-group" aria-labelledby="acq-g0">
@@ -139,7 +140,7 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
             );
           })}
         </div>
-        <p className="acq-hint-quiet">只列出已经有的目录。换位置后，之前转存的歌留在原处，曲库照样认得。</p>
+        <p className="acq-hint-quiet">只列出已经有的目录。换位置后，之前转存的歌留在原处。要加到飞牛等曲库的歌单，请确认转存目录已加入相应媒体库。</p>
       </section>
 
       <div className="acq-status">
@@ -155,8 +156,8 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
           <span className="muted num">{size(status.downloaded_bytes)}</span>
         </div>
         <div className="acq-stat">
-          <small>入库后扫描</small>
-          {status.targets.length ? (
+          <small>已启用的曲库</small>
+          {status.targets?.length ? (
             <span className="acq-targets">{status.targets.map((t) => <span key={t.kind} className="acq-target" title={t.name}><SourceIcon name={t.kind === 'files' ? 'library' : t.kind} />{t.name}</span>)}</span>
           ) : <span className="muted">没有开着的曲库</span>}
         </div>
@@ -167,11 +168,11 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
       <section className="acq-group" aria-labelledby="acq-g1">
         <h3 id="acq-g1">什么时候转存</h3>
         <Toggle on={settings.auto_favorite} busy={busy} onChange={(v) => void update({ auto_favorite: v })}
-          title="收藏在线歌时转存" says="点红心或对音箱说“收藏这首歌”时一并转存，扫描完点亮曲库服务器上的红心" />
+          title="收藏在线歌时转存" says="点红心或对音箱说“收藏这首歌”时一并转存，自动扫描找到后同步收藏" />
         <Toggle on={settings.auto_playlist} busy={busy} onChange={(v) => void update({ auto_playlist: v })}
-          title="加入曲库歌单时转存" says="在线歌加进曲库服务器的歌单时，先转存再写进去" />
+          title="加入曲库歌单时转存" says="在线歌先转存，等目标曲库自动扫描找到后再写入歌单" />
         <Toggle on={settings.auto_scan} busy={busy} onChange={(v) => void update({ auto_scan: v })}
-          title="存好后通知曲库扫描" says="关掉后要等曲库服务器自己定时扫描，或在这里手动点“扫描曲库”" />
+          title="存好后通知曲库扫描" says="关掉后新转存的歌只保存文件。可等曲库定时扫描或手动点“扫描曲库”，入库后再手动同步收藏和歌单" />
       </section>
 
       <section className="acq-group" aria-labelledby="acq-g2">
@@ -216,7 +217,7 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
       {note && <p className="acq-note" role="status">{note}</p>}
       {failed > 0 && (
         <div className="acq-retry">
-          <span>{failed} 首没下成</span>
+          <span>{failed} 首待处理</span>
           <button className="btn btn-small" disabled={!!acting} onClick={() => void retry()}>{acting === 'retry' ? <><span className="spinner spinner-tiny" />重试中</> : '全部重试'}</button>
         </div>
       )}

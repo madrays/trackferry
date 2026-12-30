@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { api, ApiError, type ListInfo, type PlaylistSource, type SongRef, type WriteTarget } from '../api';
 import { summarizeBatchTargets } from '../batchSelection';
 import { acquireChanged } from './Acquire';
+import { manualPlaylistMessage } from './acquireResult';
 import { listsChanged } from './Heart';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
@@ -74,6 +75,7 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
   const [making, setMaking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [canRemoteAcquire, setCanRemoteAcquire] = useState(false);
+  const [scanOff, setScanOff] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [report, setReport] = useState<{ name: string; targets: WriteTarget[] } | null>(null);
   const batch = songs && songs.length > 0 ? songs : null;
@@ -89,8 +91,9 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
       api.playlists('all').catch(() => api.playlists('local')),
     ]).then(([acq, pl]) => {
       if (!live) return;
-      const remoteOK = !!(acq?.status.ready && acq.settings.auto_playlist);
+      const remoteOK = !!(acq?.status?.ready && acq.settings?.auto_playlist);
       setCanRemoteAcquire(remoteOK);
+      setScanOff(acq?.settings?.auto_scan === false);
       if (remoteOK) {
         setData(pl);
       } else {
@@ -119,7 +122,8 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
       const targets = [...(previous ?? []).filter((target) => !ids.includes(target.id)), ...r.targets];
       const changed = targets.filter((target) => target.status === 'changed').length;
       const queued = targets.filter((target) => target.status === 'queued').length;
-      if (queued > 0 || targets.some((target) => target.queued)) acquireChanged();
+      const hasQueued = queued > 0 || targets.some((target) => target.queued);
+      if (hasQueued) acquireChanged();
       if (targets.some((target) => target.status === 'failed' || target.status === 'skipped')) {
         setMaking(false);
         if (targets.some((t) => t.status === 'changed' || t.added)) listsChanged();
@@ -129,12 +133,14 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
       onDone?.();
       onClose();
       if (changed) listsChanged();
-      if (batch) {
+      if (hasQueued && scanOff) {
+        say({ tone: 'ok', text: manualPlaylistMessage(name, targets) });
+      } else if (batch) {
         say({ tone: 'ok', text: summarizeBatchTargets(name, targets, batch.length) });
       } else if (queued > 0 && changed > 0) {
-        say({ tone: 'ok', text: `已加入本地歌单，正在转存，入库后同步到「${name}」` });
+        say({ tone: 'ok', text: `已加入本地歌单，等目标曲库扫到后同步到「${name}」` });
       } else if (queued > 0) {
-        say({ tone: 'ok', text: `正在转存《${title}》到曲库，入库后自动加入「${name}」` });
+        say({ tone: 'ok', text: `《${title}》已排队转存，写入「${name}」要等目标曲库扫到这首歌` });
       } else {
         say({ tone: 'ok', text: changed ? `已加入${targets.length > 1 ? `${targets.length} 张` : ''}「${name}」歌单` : `「${name}」里已经有这首歌` });
       }
@@ -175,10 +181,13 @@ export function AddToSheet({ song, songs, title, onClose, onDone, say }: { song?
     )}>
       {error && <p className="field-error" role="alert">{error}</p>}
       {report ? <>
-        <WriteResults targets={report.targets} />
+        <WriteResults targets={report.targets.map((t) => scanOff && (t.status === 'queued' || (t.status === 'changed' && t.queued))
+          ? { ...t, message: manualPlaylistMessage(report.name, [t]) } : t)} />
         {failed.length > 0 && <div className="card-actions"><button type="button" className="btn btn-small" disabled={busy} onClick={() => put(report.name, failed, report.targets)}>重试失败的位置</button></div>}
       </> : <>
-        {online && <p className="sheet-note">{canRemoteAcquire ? `选曲库服务器的歌单时，先经${said}转存再加入。` : '在线歌曲可加入 TrackFerry 本地歌单。'}</p>}
+        {online && <p className="sheet-note">{!canRemoteAcquire ? '在线歌曲可加入 TrackFerry 本地歌单。' : scanOff
+          ? '自动扫描已关闭。需要转存的歌只保存文件，曲库扫到后请手动加入歌单。'
+          : `选曲库服务器的歌单时，先经${said}转存，等目标曲库扫到后再加入。`}</p>}
         {(!online || canRemoteAcquire) && locations.length > 1 && !making && <ListSourcePicker sources={[{ id: 'all', name: '全部歌单' }, ...locations]} value={source} onChange={setSource} disabled={busy} />}
         {(data?.unavailable?.length ?? 0) > 0 && <p className="sheet-note">{data!.unavailable!.map((entry) => entry.name).join('、')}的歌单暂时读不到。</p>}
         {!data && !error && <p className="center"><span className="spinner" /></p>}

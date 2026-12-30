@@ -1145,35 +1145,67 @@ internal data class AcquireBatchResult(
     val uncertain: Int = 0, val remaining: Int = 0, val problem: Exception? = null,
 ) {
     val message: String get() = buildList {
-        val existing = tasks.count { it.status == "existed" || it.status == "done" }
-        val failed = tasks.count { it.status == "failed" }
-        val queued = tasks.size - existing - failed
+        val queued = tasks.count { it.active }
         if (queued > 0) add("队列中 $queued 首")
-        if (existing > 0) add("曲库已有 $existing 首")
-        if (failed > 0) add("失败 $failed 首")
+        tasks.filterNot { it.active }.groupingBy { it.hint }.eachCount().forEach { (hint, n) -> add("${hint.text} $n 首") }
         if (uncertain > 0) add("未确认 $uncertain 首")
         if (remaining > 0) add("未提交 $remaining 首")
         if (problem != null) add(problem.tvMessage("请核对队列后重试"))
     }.joinToString("，").ifBlank { "没有需要转存的歌曲" }
 }
 
-/** 一首转存任务。 */
+/** 行尾只放简短结果，歌曲菜单里再显示原因和下一步。 */
+internal enum class AcquireHint(val text: String, val warning: Boolean = false) {
+    Available(""), Retry("重试", true),
+    Queued("排队中"), Downloading("转存中"), Tagging("整理信息"), Scanning("等待入库"),
+    Saved("已保存"), Imported("已入库"), Existed("曲库已有"),
+    Unindexed("已存未入库", true), Unsynced("已入库未同步", true),
+    DownloadFailed("下载失败", true), Incomplete("未完成", true), Unknown("状态未知"),
+}
+
+/** 电视不接收保存路径。重试会沿用任务编号，先看本次结果，再用曲目编号补足旧消息。 */
 internal data class TvAcquireTask(val id: String, val key: String, val title: String, val artist: String, val status: String, val message: String, val trackId: Long) {
     val active get() = status in setOf("queued", "downloading", "tagging", "scanning")
-    val label get() = when (status) {
-        "queued" -> "排队中"; "downloading" -> "转存中"; "tagging" -> "整理信息"; "scanning" -> "同步曲库"
-        "done" -> "已入库"; "existed" -> "曲库已有"; "failed" -> "没下成"; else -> status
+    val hint = when (status) {
+        "queued" -> AcquireHint.Queued
+        "downloading" -> AcquireHint.Downloading
+        "tagging" -> AcquireHint.Tagging
+        "scanning" -> AcquireHint.Scanning
+        "existed" -> AcquireHint.Existed
+        "done", "failed" -> {
+            val failed = status == "failed"
+            val reason = message.trim()
+            when {
+                failed && reason.startsWith("下载失败") -> AcquireHint.DownloadFailed
+                reason.startsWith("已存好") || reason.startsWith("已存进文件夹") ->
+                    if (failed || "还没扫到" in reason) AcquireHint.Unindexed else AcquireHint.Saved
+                trackId > 0 || reason.startsWith("已入库") || reason.startsWith("曲库里已经有了") ->
+                    if (failed) AcquireHint.Unsynced else AcquireHint.Imported
+                !failed -> AcquireHint.Saved
+                reason.isEmpty() -> AcquireHint.Incomplete
+                else -> AcquireHint.DownloadFailed
+            }
+        }
+        else -> AcquireHint.Unknown
+    }
+    val label get() = hint.text
+    val detail: String get() {
+        val result = hint
+        if ("扫描范围" in message || (result != AcquireHint.Unindexed && result != AcquireHint.Unsynced)) return message
+        val reason = message.trim().removeSuffix("；点重试再同步").ifBlank { result.text }
+        val check = if (result == AcquireHint.Unindexed) "确认转存目录在目标曲库的扫描范围内" else "核对目标曲库的扫描范围和写入权限"
+        return "$reason。请先$check" + if (status == "failed") "，再重试" else ""
     }
     companion object {
         fun of(o: JSONObject) = TvAcquireTask(o.optString("id"), o.optString("key"), o.optString("title"), o.optString("artist"),
-            o.optString("status"), o.optString("message"), o.optLong("track_id"))
+            o.optString("status"), o.opt("message") as? String ?: "", o.optLong("track_id"))
     }
 }
 /** 转存的概况。ready 是能下；autoPlaylist 是在线歌可以加进曲库服务器的歌单。 */
-internal data class TvAcquire(val on: Boolean, val ready: Boolean, val autoPlaylist: Boolean, val error: String, val tasks: List<TvAcquireTask>, val via: String = "") {
+internal data class TvAcquire(val on: Boolean, val ready: Boolean, val autoPlaylist: Boolean, val error: String, val tasks: List<TvAcquireTask>, val via: String = "", val autoScan: Boolean? = null) {
     companion object {
         fun of(o: JSONObject) = TvAcquire(o.optBoolean("on"), o.optBoolean("ready"), o.optBoolean("auto_playlist"), o.optString("error"),
-            o.optJSONArray("tasks").objects().map(TvAcquireTask::of), o.optString("via"))
+            o.optJSONArray("tasks").objects().map(TvAcquireTask::of), o.optString("via"), o.opt("auto_scan") as? Boolean)
     }
 }
 
