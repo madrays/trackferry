@@ -1,6 +1,6 @@
 // Thin client for the TrackFerry management API. Every mutating request carries the
 // CSRF header the server requires for cookie sessions.
-import { learnSources } from './route.ts';
+import { isServer, learnSources } from './route.ts';
 import { experienceVersion, notifyExperience, remoteEnabled, type Mode as ExperienceMode, type Experience } from './experience.ts';
 import { resolveURLList, resolveURLParts, type URLParts } from './publicurl-rules.ts';
 
@@ -1103,6 +1103,43 @@ export function setUnauthorizedHandler(f: () => void) {
 }
 
 export const audioSourcesChanged = 'trackferry:audio-sources-changed';
+export interface AudioChange { online: boolean; source?: string }
+function audioChanged(online: boolean, source?: string) {
+  window.dispatchEvent(new CustomEvent<AudioChange>(audioSourcesChanged, { detail: { online, source } }));
+}
+
+// 只比较已有答复中明确给出的播放设置。首次读到的音质、显示名和健康统计都不是换源。
+interface AudioSettings {
+  quality?: Quality;
+  order?: string[];
+  list?: { source: string; enabled?: boolean }[];
+  serversOnly?: boolean;
+}
+let observed: { version: number; quality?: Quality; order?: string; sources?: Map<string, boolean> } = { version: -1 };
+function observeAudio(version: number, { quality, order, list, serversOnly }: AudioSettings) {
+  if (observed.version !== version) observed = { version };
+  if (quality === 'standard' || quality === 'high') {
+    if (observed.quality && quality !== observed.quality) audioChanged(true);
+    observed.quality = quality;
+  }
+  if (Array.isArray(order) && order.every((s) => typeof s === 'string')) {
+    const next = JSON.stringify(order);
+    if (observed.order && next !== observed.order) audioChanged(false);
+    observed.order = next;
+  }
+  if (Array.isArray(list) && list.every((s) => typeof s?.source === 'string' && typeof s.enabled === 'boolean')) {
+    const next = new Map<string, boolean>();
+    for (const { source, enabled } of list) {
+      if (!enabled && observed.sources?.get(source) !== false) audioChanged(true, source);
+      next.set(source, !!enabled);
+    }
+    for (const [source, enabled] of observed.sources ?? []) {
+      if (serversOnly && !isServer(source)) next.set(source, enabled);
+      else if (enabled && !next.has(source)) audioChanged(true, source);
+    }
+    observed.sources = next;
+  }
+}
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'trackferry' };
@@ -1129,8 +1166,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   }
   if (version !== experienceVersion()) throw new DOMException('登录状态已变化', 'AbortError');
   if (typeof window !== 'undefined' && res.ok && method !== 'GET' && /^\/api\/(?:sources|feiniu|library\/(?:sources|servers|folder))(?:[/?]|$)/.test(path) &&
-      !/\/(?:try|badge|qr)$/.test(path))
-    window.dispatchEvent(new Event(audioSourcesChanged));
+      !/\/(?:try|badge|qr|keep)$/.test(path))
+    audioChanged(path.startsWith('/api/sources/'), method === 'PATCH' ? path.split('/').at(-1) : undefined);
   if (res.status === 204) return undefined as T;
   let data: any = null;
   try {
@@ -1144,15 +1181,22 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password') && !path.startsWith('/api/me/password') && !path.startsWith('/api/xiaomi/password') && !(path === '/api/feiniu' && method === 'POST')) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? (res.status >= 502 && res.status <= 504 ? 'TrackFerry 这会儿没回话，可能正在重启，稍后再试' : res.status >= 500 ? 'TrackFerry 出了点问题，稍后再试' : `没办成（${res.status}）`), data?.detail);
   }
-  if (typeof window !== 'undefined' && path === '/api/sources/netease/qr' && data?.state === 'done')
-    window.dispatchEvent(new Event(audioSourcesChanged));
+  if (typeof window !== 'undefined') {
+    if (path === '/api/sources/netease/qr' && data?.state === 'done') audioChanged(true, 'netease');
+    if (path === '/api/library') observeAudio(version, { quality: data?.quality, order: data?.use?.order, list: data?.sources });
+    else if (path === '/api/sources' || method === 'PATCH' && path.startsWith('/api/sources/')) observeAudio(version, { list: data?.sources });
+    else if (path === '/api/sources/quality') observeAudio(version, { quality: data?.quality });
+    else if (path === '/api/library/sources' || path.startsWith('/api/library/servers')) observeAudio(version, { order: data?.sources?.order });
+  }
   // 只认平台状态表和服务器列表：搜歌结果里的 sources 不带角标，拿它当「没角标」会把角标清掉。
   if (Array.isArray(data?.sources) && data.sources.every((x: { source?: unknown; ok?: unknown }) => typeof x?.source === 'string' && typeof x?.ok === 'number')) {
     learnSources(data.sources.map((x: { source: string; label?: string; brand?: string; badge?: string; enabled?: boolean }) => ({ ...x, badge: x.badge ?? '' })));
   }
   if (Array.isArray(data?.servers) && typeof data?.max === 'number' && data.servers.every((x: { source?: unknown }) => typeof x?.source === 'string')) {
     const list = data.servers as { source: string; name?: string; type?: string; badge?: string; health?: { enabled?: boolean } }[];
-    learnSources(list.map((x) => ({ source: x.source, label: x.name, brand: x.type, badge: x.badge ?? '', enabled: x.health?.enabled })), true);
+    const servers = list.map((x) => ({ source: x.source, label: x.name, brand: x.type, badge: x.badge ?? '', enabled: x.health?.enabled }));
+    if (typeof window !== 'undefined') observeAudio(version, { list: servers, serversOnly: true });
+    learnSources(servers, true);
   }
   return data as T;
 }

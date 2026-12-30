@@ -292,14 +292,17 @@ await check('零宽只读，范围恢复后能拖；远端照给的条件', asyn
   }
 });
 
-await check('90 秒的歌拖到 88.5 秒只预取下一首；按到底停在 89.95，放完才切一次', async ({ tab, asked, puts }) => {
+await check('拖到 88.5 秒不抢网，按到底停在 89.95，放完才切一次', async ({ tab, asked, puts }) => {
   const p = await tab();
-  await p.evaluate(async () => { here.setRouteContext('away', true); begin(); await built(); });
+  await p.evaluate(async () => {
+    setPreload({ network: 'all' });
+    here.setRouteContext('away', true); begin(); await built();
+    a.buffered = { length: 1, start: () => 0, end: () => 90 };
+  });
   asked.length = 0;
   assert.deepEqual(await p.evaluate(() => { here.seek(88500); ready(); done(); tick(89); tick(89.2); return view().on; }), 1);
   await beat();
-  assert.equal(asked.length, 1);
-  assert.match(asked[0], /track=2/);
+  assert.deepEqual(asked, [], '定位后播放还不足四秒，不应提前请求转码');
   assert.deepEqual(await p.evaluate(() => { here.seek(90000); done(); return [writes, view().on]; }), [[88.5, 89.95], 1]);
   assert.deepEqual(await p.evaluate(() => { tick(90); a.ended = true; a.paused = true; emit('ended'); ready(); return view(); }), { on: 2, at: 0, seeking: null, can: true });
   await beat();

@@ -107,14 +107,22 @@ export class NextAudio {
   }
 
   /** 让出网络。已经取全的、仍然是下一首的音频，断网也能用。 */
-  interrupt() {
+  interrupt(reason?: 'transfer') {
     const job = this.fetching;
     if (!job) return;
+    // 用户主动交接不消耗卡顿重试次数，已结束或过期的请求也不会被重新启用。
+    if (reason === 'transfer') this.attempts--;
     this.fetching = undefined;
     clearTimeout(this.timer);
     job.abort();
     this.bytes = 0;
     this.notify();
+  }
+
+  /** 调低上限时，旧请求的范围可能过大。已取全的按实际大小算，当前文件留到换歌。 */
+  trim(limit: number) {
+    this.interrupt();
+    if (this.ready && this.ready.blob.size + (this.active?.size ?? 0) > limit) this.expire();
   }
 
   /** 窗口平移时，只要下一条没变就不重取。 */

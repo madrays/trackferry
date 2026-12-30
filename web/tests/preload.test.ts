@@ -156,3 +156,34 @@ test('读到一半就让出网络，及时取消响应体。过期的完整文�
   cache.replace(player, next.path, next.key);
   assert.equal(player.src, next.path);
 });
+
+test('缩小上限按本首和下一首合计，刚好够用就留，超限只撤待播且不再反复尝试', async (t) => {
+  const cache = new NextAudio(() => {}), player = { src: '' };
+  t.after(() => { cache.reconcile(); cache.release(); });
+  const request = t.mock.method(globalThis, 'fetch', complete);
+  await cache.prepare(next, 10, playable);
+  cache.replace(player, next.path, next.key);
+  const following = { ...next, key: '第三首' };
+  await cache.prepare(following, 10, playable);
+  cache.trim(6);
+  assert.deepEqual(cache.usage, { current: 3, bytes: 3, ready: true, pending: false });
+  cache.trim(5);
+  await cache.prepare(following, 5, playable);
+  assert.deepEqual(cache.usage, { current: 3, bytes: 0, ready: false, pending: false });
+  assert.equal(cache.playing, player.src);
+  assert.equal(request.mock.callCount(), 2);
+});
+
+test('待播过期后即使网络恢复、容量增加，同一候选也不自动重下', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const cache = new NextAudio(() => {});
+  t.after(() => cache.reconcile());
+  const request = t.mock.method(globalThis, 'fetch', complete);
+  await cache.prepare(next, 5, playable);
+  assert.equal(cache.usage.ready, true);
+  t.mock.timers.tick(180_000);
+  assert.equal(cache.usage.ready, false);
+  cache.interrupt();
+  await cache.prepare(next, 10, playable);
+  assert.equal(request.mock.callCount(), 1);
+});

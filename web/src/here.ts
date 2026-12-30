@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api, audioSourcesChanged, sources, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type RelayFrom, type Track } from './api';
+import { api, audioSourcesChanged, type AudioChange, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type RelayFrom, type Track } from './api';
 import { singer } from './copy';
 import { currentPick, HERE, lookAt, watchPick } from './ear';
 import { bindIdentityScope } from './experience';
@@ -12,7 +12,7 @@ import { PlaySession, wire, type Known, type Make, type Saved } from './playSess
 import { hasSeekableRange, mediaRanges, sameRanges, seekPoint, withinReach, type MediaRange } from './media-clock';
 import { EQ_BANDS, eqPreamp, eqPreset, eqWidth, type EQName } from './eq';
 import { hasRoom, MB, networkState, NextAudio, preloadKey, readPrefs, type Connection, type PreloadPrefs } from './preload';
-import { SERVERS_NAMED } from './route';
+import { onlineFrom } from './route';
 
 // Songs played by the browser itself, on the phone or computer that shows this page.
 
@@ -158,9 +158,9 @@ let claiming = '';
 const tab = `${Date.now()}-${Math.random()}`;
 const bc = typeof BroadcastChannel === 'function' ? (() => { try { return new BroadcastChannel(KEY); } catch { return null; } })() : null;
 bc?.addEventListener('message', (e) => {
-  const m = e.data as { type?: string; id?: string; from?: string } | null;
+  const m = e.data as { type?: string; id?: string; from?: string; change?: AudioChange } | null;
   if (!m || m.from === tab) return;
-  if (m.type === 'sources') { discardNext(); return; }
+  if (m.type === 'sources') { changedAudio(m.change); return; }
   if (!m.id) return;
   if (m.type === 'who' && (line?.owns(m.id) || claiming === m.id && tab < (m.from ?? ''))) {
     bc.postMessage({ type: 'mine', id: m.id, from: tab });
@@ -242,6 +242,7 @@ function use(x: PlaySession) {
 }
 
 export async function bindPlayer(session: Session | null) {
+  checkingOwner = false;
   const { previous, next, sameUser, reset } = bindIdentityScope(session);
   const currentOwner = session?.authenticated && session.user ? `${session.server_id ?? 'legacy'}:${session.user.id}` : '';
   const ownerChanged = owner !== currentOwner;
@@ -483,6 +484,12 @@ function savedPrefs() {
 }
 let prefs = savedPrefs();
 const cache = new NextAudio(notifyPreload);
+/** 仅本机实际在用的在线缓存能确认是原版本。回退到普通取流后仍可能换源。 */
+export function cachedOriginal(online?: string, tech?: { source?: string } | null) {
+  const song = hereSong(s);
+  if (!online || !cache.playing || !song || song.online !== online || song.key !== loaded) return;
+  return { source: onlineFrom(online) ?? song.source, origin: song.origin, stale: !!tech?.source };
+}
 const preloadSubs = new Set<() => void>();
 const snapshot = () => ({ ...cache.usage, prefs, network: network() });
 let status = snapshot();
@@ -491,6 +498,7 @@ export const preloadNow = () => status;
 export const usePreload = () => useSyncExternalStore((f) => { preloadSubs.add(f); return () => { preloadSubs.delete(f); }; }, preloadNow);
 let stableAt: number | undefined;
 let clearedLoad = -1;
+let checkingOwner = false;
 let choosingList = false;
 let pageLeft = false;
 function yieldNetwork() {
@@ -501,15 +509,38 @@ function discardNext() {
   stableAt = undefined;
   cache.reconcile();
 }
+/** 账号可能已换，等现有的会话刷新确认归属。 */
+export function invalidatePreloadOwner() {
+  checkingOwner = true;
+  discardNext();
+}
+/** 发送和接力可能重叠。只让出网络，已取全的仍可供本机切歌。 */
+const transfers = new Set<() => void>();
+export function holdPreload(signal?: AbortSignal) {
+  const release = () => {
+    transfers.delete(release);
+    signal?.removeEventListener('abort', release);
+  };
+  if (!signal?.aborted) {
+    transfers.add(release);
+    signal?.addEventListener('abort', release, { once: true });
+    cache.interrupt('transfer');
+  }
+  return release;
+}
 /** 清理后这首放完之前不再自动填回。正在用的地址随 audio 一起释放。 */
 export function clearPreload() {
   clearedLoad = loadID;
   discardNext();
 }
 function applyPrefs(next: PreloadPrefs) {
+  const previous = prefs;
   prefs = next;
-  discardNext();
-  clearedLoad = -1;
+  // 只约束后续传输。已取全且放得下的下一首，断网也能切过去。
+  if (next.network === 'off' && (status.ready || status.pending)) discardNext();
+  else if (next.mb < previous.mb) cache.trim(next.mb * MB);
+  if (status.pending && (network() !== 'allowed' ||
+      !hasRoom(next.profile, where(), s.total, s.buffered, connection))) yieldNetwork();
   notifyPreload();
 }
 export function setPreload(patch: Partial<PreloadPrefs>) {
@@ -528,8 +559,17 @@ connection?.addEventListener?.('change', networkChanged);
 addEventListener('offline', networkChanged);
 addEventListener('online', networkChanged);
 addEventListener('storage', (e) => { if (!e.key || e.key === preloadKey) applyPrefs(savedPrefs()); });
-addEventListener(audioSourcesChanged, () => { discardNext(); bc?.postMessage({ type: 'sources', from: tab }); });
-addEventListener(SERVERS_NAMED, () => { if ((status.ready || status.pending) && prediction()?.song.online) discardNext(); });
+function changedAudio(change?: AudioChange) {
+  if (!status.ready && !status.pending) return;
+  const song = prediction()?.song;
+  if (change && song && (change.online !== !!song.online || change.source && change.source !== (onlineFrom(song.online) ?? song.source))) return;
+  discardNext();
+}
+addEventListener(audioSourcesChanged, (event) => {
+  const change = (event as CustomEvent<AudioChange>).detail;
+  changedAudio(change);
+  bc?.postMessage({ type: 'sources', from: tab, change });
+});
 watchPick(() => { if (currentPick() !== HERE) discardNext(); });
 
 type Picker = HTMLAudioElement & {
@@ -545,7 +585,7 @@ function wireless(a: Picker) {
 function prediction() {
   const version = line?.preloadVersion, current = line?.on;
   if (!line || !version || !current || !owner || owner.startsWith('legacy:') || !audio || !loaded || loaded !== current.key ||
-      pageLeft || clearedLoad === loadID || choosingList || cancelReceive || mvHasKeys || currentPick() !== HERE || wireless(audio) ||
+      pageLeft || checkingOwner || clearedLoad === loadID || choosingList || cancelReceive || mvHasKeys || currentPick() !== HERE || wireless(audio) ||
       prefs.network === 'off' || !s.total || (sleepUntil && sleepUntil <= Date.now() + s.total - where())) return;
   const turn = line.next(false);
   if (typeof turn !== 'object' || (line.mode === 'shuffle' && turn.to < line.i)) return;
@@ -553,7 +593,7 @@ function prediction() {
   if (!song || song.why || !songID(song) || songID(song) === songID(current)) return;
   const path = song.online ? `/api/here/audio?${new URLSearchParams({ preload_online: song.online })}` : url(song);
   const key = JSON.stringify([owner, loadID, version, line.mode, song.slot, song.round, song.key, song.source, song.origin,
-    song.online && sources.turn, s.route, s.kbps, s.codec, path]);
+    s.route, s.kbps, s.codec, path]);
   return { key, owner, path, song };
 }
 function reconcileNext() {
@@ -566,6 +606,7 @@ function ahead(a: HTMLAudioElement) {
       a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) { yieldNetwork(); return; }
   const at = nativePosition(a);
   if (stableAt === undefined || at < stableAt) stableAt = at;
+  if (transfers.size) return;
   if (at - stableAt < 4_000 || !hasRoom(prefs.profile, at, s.total, s.buffered, connection)) { cache.interrupt(); return; }
   const next = prediction();
   if (!next) { cache.reconcile(); return; }
@@ -1058,7 +1099,7 @@ export const here = {
     const route = opened === 'away' ? 'away' : 'home';
     const targetKbps = route === 'away' ? s.awayKbps : s.homeKbps;
     if (s.route === route && s.hasBothRoutes === hasBothRoutes && s.kbps === targetKbps) return;
-    discardNext();
+    if (s.route !== route || s.kbps !== targetKbps) discardNext();
     set({ route, hasBothRoutes, kbps: targetKbps });
   },
   /** 设置指定线路（在家/在外）的网页播放码率，若恰为当前线路则同步生效；不回写旧通用键避免串味。 */
@@ -1366,7 +1407,7 @@ function position() {
 export function hereTransfer() {
   const song = hereSong(s), x = line;
   if (!song || !x || s.waiting || s.seeking !== null) return null;
-  yieldNetwork();
+  cache.interrupt('transfer');
   const stamp = intent, load = loadID, mode = s.mode, touched = x.touched;
   const round = s.songs.filter((item) => item.round === song.round);
   const whole = x.off || (!x.partial && round.length >= s.count);
