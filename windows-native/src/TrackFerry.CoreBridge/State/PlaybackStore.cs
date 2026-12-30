@@ -1586,19 +1586,30 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             return false;
         }
         var releaseFailed = false;
-        if (fromLocal)
-        {
-            // 远端确认接手后，本机仍保留同一首歌。先撤销 MV 的续播资格，再等本机停稳。
-            Interlocked.Increment(ref _mvHandoff);
-            await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
-        }
-        else if (previous.Id != target.Id && _apiClient is not null)
-        {
-            var stopped = await _apiClient.PauseSourceAsync(previous, sourceSnapshot!, ct).ConfigureAwait(false);
-            releaseFailed = !stopped.Ok;
-        }
         var applied = false;
-        await RunOnUiAsync(() =>
+        try
+        {
+            if (fromLocal)
+            {
+                // 远端确认接手后，本机仍保留同一首歌。先撤销 MV 的续播资格，再等本机停稳。
+                Volatile.Write(ref _mvReleasing, generation);
+                Interlocked.Increment(ref _mvHandoff);
+                await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
+            }
+            else if (previous.Id != target.Id && _apiClient is not null)
+            {
+                var stopped = await _apiClient.PauseSourceAsync(previous, sourceSnapshot!, ct).ConfigureAwait(false);
+                releaseFailed = !stopped.Ok;
+            }
+            await RunOnUiAsync(Apply).ConfigureAwait(false);
+            return applied;
+        }
+        finally
+        {
+            if (fromLocal) Interlocked.CompareExchange(ref _mvReleasing, -1, generation);
+        }
+
+        void Apply()
         {
             if (ct.IsCancellationRequested || view != _view || generation != Volatile.Read(ref _playRequestGeneration) ||
                 (!fromLocal && CurrentTrack?.Id != selected.Id)) return;
@@ -1611,8 +1622,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             AfterRemotePush(target, true, title, from);
             if (releaseFailed) StatusBanner = "目标已接力，原设备暂停失败";
             applied = true;
-        }).ConfigureAwait(false);
-        return applied;
+        }
     }
 
     /// <summary>

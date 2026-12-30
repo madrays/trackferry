@@ -43,7 +43,12 @@ public sealed class MvOutputTests
         public Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
             => _audio.LoadTrackAsync(track, streamUri, gaplessPreload, ct);
         public Task PlayAsync(CancellationToken ct = default) => _audio.PlayAsync(ct);
-        public Task PauseAsync(CancellationToken ct = default) => _audio.PauseAsync(ct);
+        public Task? PauseConfirmation { get; set; }
+        public async Task PauseAsync(CancellationToken ct = default)
+        {
+            await _audio.PauseAsync(ct);
+            if (PauseConfirmation is { } confirmation) await confirmation;
+        }
         public Task StopAsync(CancellationToken ct = default) => _audio.StopAsync(ct);
         public Task<ulong> SeekAsync(TimeSpan position, CancellationToken ct = default) => _audio.SeekAsync(position, ct);
         public void SetVolume(float linearVolume) => _audio.SetVolume(linearVolume);
@@ -154,6 +159,32 @@ public sealed class MvOutputTests
         Assert.Equal(tracks[0].Id, store.CurrentTrack?.Id);
         Assert.Equal(action != "confirmed", store.IsPlaying);
         Assert.Equal(action != "confirmed", audio.ReadClockSnapshot().IsPlaying != 0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpeningWhileTheConfirmedHandoffIsPausingDoesNotReclaimTheSong(bool closeBeforePauseReturns)
+    {
+        using var audio = new DelayedAudio();
+        var repo = DispatchProxy.Create<IMusicRepository, PlaybackStoreTests.PlaybackStub>();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager());
+        var tracks = await new SandboxMusicRepository().GetLibraryTracksAsync();
+        await store.PlayQueueAsync(tracks.Take(2).ToArray());
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        audio.PauseConfirmation = paused.Task;
+        ((PlaybackStoreTests.PlaybackStub)repo).Push.SetResult(true);
+        var handoff = store.HandoffCurrentToTargetAsync(new("speaker", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false));
+        Assert.False(handoff.IsCompleted);
+        Assert.True(store.IsPlaying);
+        Assert.Equal(0, audio.ReadClockSnapshot().IsPlaying);
+        var leave = new MvLeave(null, store.Mv, null, _ => { });
+        if (closeBeforePauseReturns) leave.Back();
+        paused.SetResult();
+        Assert.True(await handoff);
+        if (!closeBeforePauseReturns) leave.Back();
+        Assert.False(store.Mv.Song()!.On);
+        Assert.Equal(0, audio.ReadClockSnapshot().IsPlaying);
     }
 
     [Theory]

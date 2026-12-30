@@ -9,6 +9,7 @@ public sealed partial class PlaybackStore
 {
     private MvDeck? _mvDeck;
     private int _mvHandoff;
+    private long _mvReleasing = -1;
     private volatile bool _mvHolds;  // 歌还在加载就打开了 MV：加载好以后也不出声
     private (string? Device, bool AutoRate)? _mvBorrowed; // 独占输出先让给 MV，记着原来怎么设的
     private bool _mvNeedsOutput;
@@ -100,8 +101,11 @@ public sealed partial class PlaybackStore
             if (track is null) return null;
             var count = local ? store.QueueTotalCount
                 : store._savedLibraryQueue is not null ? store._savedLibraryCount : store._savedLocalQueue?.Count ?? 0;
-            var key = $"{Volatile.Read(ref store._playRequestGeneration)}:{Volatile.Read(ref store._mvHandoff)}:{track.Id}";
-            var on = Volatile.Read(ref _resuming)?.Key == key || (local ? store.IsPlaying : store._savedLocalPlaying);
+            var generation = Volatile.Read(ref store._playRequestGeneration);
+            var key = $"{generation}:{Volatile.Read(ref store._mvHandoff)}:{track.Id}";
+            // 对方已接手、界面还没切过去时，旧视角的播放标志已经不能用来决定续播。
+            var on = generation != Volatile.Read(ref store._mvReleasing) &&
+                (Volatile.Read(ref _resuming)?.Key == key || (local ? store.IsPlaying : store._savedLocalPlaying));
             return new(key, track.Id, on, count);
         }
 
