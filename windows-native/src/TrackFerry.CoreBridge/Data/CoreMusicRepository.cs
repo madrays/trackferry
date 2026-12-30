@@ -1491,8 +1491,9 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 break;
             }
         }
-        var page = GetInt(root, "page", requested);
-        int? next = GetBool(root, "more") && page >= requested && page < int.MaxValue ? page + 1 : null;
+        var page = root.TryGetProperty("page", out _) ? GetInt(root, "page") : requested;
+        int? next = GetBool(root, "more") && requested > 0 && page >= requested && page < OnlineSearchResults.MaxPage
+            ? page + 1 : null;
         return new OnlineSearchPage(ParseOnlineSongs(songs, normalizeCover), next, reason);
     }
 

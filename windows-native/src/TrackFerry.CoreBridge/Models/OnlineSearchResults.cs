@@ -15,6 +15,7 @@ public sealed record OnlineSearchPage(IReadOnlyList<TrackItem> Tracks, int? Next
 /// <summary>每次搜索独立保留平台顺序和原始键。隐藏会员歌曲只改变展示，不改变翻页和去重。</summary>
 public sealed class OnlineSearchResults
 {
+    internal const int MaxPage = 10;
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private readonly HashSet<TrackItem> _withoutKey = [];
     private readonly List<TrackItem> _all = [];
@@ -32,8 +33,10 @@ public sealed class OnlineSearchResults
     {
         First = first;
         Append(first.OnlineTracks);
-        NextPage = first.NextOnlinePage;
+        NextPage = NextAfter(1, first.NextOnlinePage);
     }
+
+    private static int? NextAfter(int page, int? next) => next > page && next <= MaxPage ? next : null;
 
     private void Append(IReadOnlyList<TrackItem> tracks)
     {
@@ -62,9 +65,9 @@ public sealed class OnlineSearchResults
             PageError = next.Error;
             var before = _all.Count;
             Append(next.Tracks);
-            // 没有平台给出新歌且有报错时允许重试原页。旧服务重复返回同一页时停止。
+            // 报错且没有新歌时允许重试原页。成功时即使整页重复，也按服务端页码翻页。
             Retry = before == _all.Count && PageError is not null;
-            if (!Retry) NextPage = _all.Count > before && next.NextPage > page ? next.NextPage : null;
+            if (!Retry) NextPage = NextAfter(page, next.NextPage);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (InvalidOperationException error)

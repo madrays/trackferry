@@ -63,7 +63,44 @@ public sealed class OnlineSearchTests
     }
 
     [Fact]
-    public async Task HiddenPagesAdvanceByRawKeysAndRestoreInPlatformOrder()
+    public async Task DuplicateRestrictedPageStillLeadsToAnOrdinarySong()
+    {
+        var results = Results(Parse("""{"page":1,"more":true,"songs":[{"key":"a:1","restricted":true}]}"""));
+        await results.LoadMoreAsync((_, page, _) =>
+        {
+            Assert.Equal(2, page);
+            return Task.FromResult(Parse("""{"page":2,"more":true,"songs":[{"key":"a:1","restricted":true}]}""", page));
+        }, default);
+        Assert.Empty(results.Visible(false));
+        Assert.Equal(1, results.HiddenCount(false));
+        Assert.Equal(3, results.NextPage);
+        await results.LoadMoreAsync((_, page, _) =>
+        {
+            Assert.Equal(3, page);
+            return Task.FromResult(Parse("""{"page":3,"more":false,"songs":[{"key":"b:1"}]}""", page));
+        }, default);
+        Assert.Equal("b:1", Assert.Single(results.Visible(false)).Id);
+        Assert.Equal(new[] { "a:1", "b:1" }, results.Visible(true).Select(t => t.Id));
+        Assert.NotNull(Assert.Single(AlarmSearchHit.ForResults([], results.Visible(false))).Song);
+        Assert.Null(results.NextPage);
+    }
+
+    [Fact]
+    public async Task RepeatedServerPageStopsEvenWithNewSongsAndMore()
+    {
+        var results = Results(Parse("""{"page":1,"more":true,"songs":[{"key":"a:1"}]}"""));
+        await results.LoadMoreAsync((_, page, _) =>
+        {
+            Assert.Equal(2, page);
+            return Task.FromResult(Parse("""{"page":1,"more":true,"songs":[{"key":"b:1"}]}""", page));
+        }, default);
+        Assert.Equal(2, results.RawCount);
+        Assert.Null(results.NextPage);
+        await results.LoadMoreAsync((_, _, _) => throw new Exception("页码没有前进"), default);
+    }
+
+    [Fact]
+    public async Task HiddenPagesRestoreInPlatformOrder()
     {
         var results = Results(Parse("""
             {"page":1,"more":true,"songs":[{"key":"a:1","restricted":true},{"key":"a:1"}]}
@@ -89,18 +126,23 @@ public sealed class OnlineSearchTests
         Assert.Equal(new[] { "a:1", "b:1", "a:2", "b:2" }, results.Visible(true).Select(t => t.Id));
         Assert.Equal(4, results.NextPage);
         await results.LoadMoreAsync((_, _, _) => Task.FromResult(new OnlineSearchPage(results.First.OnlineTracks, 5)), default);
+        Assert.Equal(5, results.NextPage);
+        await results.LoadMoreAsync((_, _, _) => Task.FromResult(new OnlineSearchPage(results.First.OnlineTracks, 5)), default);
         Assert.Null(results.NextPage);
         Assert.Equal(4, results.RawCount);
         Assert.Equal(2, results.Visible(false).Count);
     }
 
     [Fact]
-    public async Task MissingKeysKeepDistinctRowsButNeverRepeatAPage()
+    public async Task MissingKeysKeepDistinctRowsAcrossDuplicatePages()
     {
         var page = Parse("""{"songs":[{"title":"甲"},{"title":"乙","restricted":true}],"more":true}""");
         var results = Results(page);
         Assert.Single(results.Visible(false));
         Assert.Equal(2, results.Visible(true).Count);
+        await results.LoadMoreAsync((_, _, _) => Task.FromResult(page with { NextPage = 3 }), default);
+        Assert.Equal(3, results.NextPage);
+        Assert.Equal(2, results.RawCount);
         await results.LoadMoreAsync((_, _, _) => Task.FromResult(page with { NextPage = 3 }), default);
         Assert.Null(results.NextPage);
         Assert.Equal(2, results.RawCount);
@@ -117,6 +159,31 @@ public sealed class OnlineSearchTests
         Assert.Equal(4, Parse("""{"songs":[],"more":true}""", 3).NextPage);
         Assert.Null(Parse("""{"songs":[],"page":2,"more":true}""", 3).NextPage);
         Assert.Null(Parse("""{"songs":[],"page":3,"more":false}""", 3).NextPage);
+        Assert.Equal(10, Parse("""{"songs":[],"page":9,"more":true}""", 9).NextPage);
+        Assert.Null(Parse("""{"songs":[],"page":10,"more":true}""", 10).NextPage);
+        Assert.Null(Parse("""{"songs":[],"page":11,"more":true}""", 2).NextPage);
+        Assert.Null(Parse("""{"songs":[],"page":2147483648,"more":true}""", 2).NextPage);
+        Assert.Null(Parse("""{"songs":[],"more":true}""", 10).NextPage);
+    }
+
+    [Fact]
+    public async Task DuplicatePageWithSourceFailureCanRetryTheSamePage()
+    {
+        var results = Results(Parse("""{"songs":[{"key":"a:1"}],"more":true}"""));
+        await results.LoadMoreAsync((_, page, _) => Task.FromResult(Parse("""
+            {"page":2,"more":true,"songs":[{"key":"a:1"}],"sources":[{"state":"timeout"}]}
+            """, page)), default);
+        Assert.True(results.Retry);
+        Assert.Equal(2, results.NextPage);
+        await results.LoadMoreAsync((_, page, _) =>
+        {
+            Assert.Equal(2, page);
+            return Task.FromResult(Parse("""{"page":2,"more":true,"songs":[{"key":"a:1"}]}""", page));
+        }, default);
+        Assert.False(results.Retry);
+        Assert.Null(results.PageError);
+        Assert.Equal(3, results.NextPage);
+        Assert.Single(results.Visible(false));
     }
 
     [Fact]
