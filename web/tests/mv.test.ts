@@ -127,7 +127,7 @@ function speaker(over: Partial<Far> = {}) {
   const calls: string[] = [];
   let state: ReturnType<Far['state']> = 'playing';
   const far: Far = { name: '客厅小爱', stop: async () => { calls.push('停'); state = 'held'; }, state: () => state, resume: async () => { calls.push('接着放'); state = 'playing'; }, next: async () => { calls.push('下一首'); }, ...over };
-  return { far, calls };
+  return { far, calls, setState: (next: ReturnType<Far['state']>) => { state = next; } };
 }
 
 test('音箱：先停，关掉接着放，看完放下一首', async () => {
@@ -216,14 +216,31 @@ test('接着放已经发出去才重开：等它办完再停一次', async () =>
   assert.deepEqual(calls, ['停', '接着放', '停']);
 });
 
-test('目录 MV 不收回旧歌曲控制，已发出的合理恢复照常完成', async () => {
-  let resumed = () => {};
-  let state: ReturnType<Far['state']> = 'held';
-  const { far, calls } = speaker({ state: () => state, resume: () => { calls.push('接着放'); return new Promise<void>((r) => { resumed = () => { state = 'playing'; r(); }; }); } });
+// 打开歌曲 MV 时音箱在播放，确认停稳后才关掉。只延迟第一次恢复的回执。
+async function pendingSpeakerResume() {
+  const { far, calls, setState } = speaker();
   const old = leave(1, deck(null).player, far, say);
   await old.hush();
+  assert.deepEqual(calls, ['停']);
+  assert.equal(far.state(), 'held');
+  const pending = Promise.withResolvers<void>();
+  const resume = far.resume;
+  far.resume = () => {
+    calls.push('接着放');
+    far.resume = resume;
+    return pending.promise;
+  };
   old.back();
   await settle();
+  assert.deepEqual(calls, ['停', '接着放']);
+  return { old, calls, resumed(state: 'playing' | 'other' = 'playing') {
+    setState(state);
+    pending.resolve();
+  } };
+}
+
+test('目录 MV 不收回旧歌曲控制，已发出的合理恢复照常完成', async () => {
+  const { old, calls, resumed } = await pendingSpeakerResume();
   assert.equal(recallForSongMV(false, old), null);
   resumed();
   await settle();
@@ -231,30 +248,19 @@ test('目录 MV 不收回旧歌曲控制，已发出的合理恢复照常完成'
 });
 
 test('歌曲 MV 重开等待旧恢复时，远端换歌后不再发停歌命令', async () => {
-  let resumed = () => {};
-  let state: ReturnType<Far['state']> = 'held';
-  const { far, calls } = speaker({ state: () => state, resume: () => { calls.push('接着放'); return new Promise<void>((r) => { resumed = () => { state = 'other'; r(); }; }); } });
-  const old = leave(1, deck(null).player, far, say);
-  await old.hush();
-  old.back();
-  await settle();
+  const { old, calls, resumed } = await pendingSpeakerResume();
   const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
   const hushed = next.hush();
-  resumed();
+  resumed('other');
   await hushed;
+  assert.equal(next.far, null);
   next.back();
   await settle();
   assert.deepEqual(calls, ['停', '接着放'], '新曲目没有被旧 MV 的延迟暂停碰到');
 });
 
 test('旧 MV 恢复已发出且同一首仍在响时，快速重开仍暂停该首', async () => {
-  let resumed = () => {};
-  let state: ReturnType<Far['state']> = 'held';
-  const { far, calls } = speaker({ state: () => state, stop: async () => { calls.push('停'); state = 'held'; }, resume: () => { calls.push('接着放'); return new Promise<void>((r) => { resumed = () => { state = 'playing'; r(); }; }); } });
-  const old = leave(1, deck(null).player, far, say);
-  await old.hush();
-  old.back();
-  await settle();
+  const { old, calls, resumed } = await pendingSpeakerResume();
   const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
   const hushed = next.hush();
   resumed();
@@ -265,18 +271,12 @@ test('旧 MV 恢复已发出且同一首仍在响时，快速重开仍暂停该�
   assert.deepEqual(calls, ['停', '接着放', '停', '接着放']);
 });
 
-test('等旧恢复时用户关闭或暂停，过期暂停操作不再执行', async () => {
-  for (const cancel of ['close', 'pause'] as const) {
-    let resumed = () => {};
-    let state: ReturnType<Far['state']> = 'held';
-    const { far, calls } = speaker({ state: () => state, resume: () => { calls.push('接着放'); return new Promise<void>((r) => { resumed = () => { state = 'playing'; r(); }; }); } });
-    const old = leave(1, deck(null).player, far, say);
-    await old.hush();
-    old.back();
-    await settle();
+test('等旧恢复时离开或暂停，过期暂停操作不再执行', async () => {
+  for (const cancel of ['away', 'pause'] as const) {
+    const { old, calls, resumed } = await pendingSpeakerResume();
     const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
     const hushed = next.hush();
-    if (cancel === 'close') next.drop(); else next.want(false);
+    if (cancel === 'away') next.drop(); else next.want(false);
     resumed();
     await hushed;
     assert.deepEqual(calls, ['停', '接着放'], `${cancel} 后不再停音箱`);
@@ -326,16 +326,44 @@ test('还没停稳就关掉，等停稳了再接着放', async () => {
   assert.deepEqual(calls, ['接着放']);
 });
 
-test('音箱上的歌已经没了就说一声，换了别的歌就不打扰', async () => {
-  said.length = 0;
-  const a = speaker({ state: () => 'gone' }), x = leave(1, deck(null).player, a.far, say);
+test('请停前音箱已暂停，不重复请停，用户暂停后退出也不恢复', async () => {
+  const remote = speaker();
+  const x = leave(1, deck(null).player, remote.far, say);
+  remote.setState('held');
   await x.hush();
+  x.want(false);
+  x.back();
+  await settle();
+  assert.deepEqual(remote.calls, []);
+});
+
+test('请停前音箱上的歌已消失或换成别的歌，不发停歌或恢复命令', async () => {
+  for (const state of ['gone', 'other'] as const) {
+    const remote = speaker();
+    const x = leave(1, deck(null).player, remote.far, say);
+    remote.setState(state);
+    await x.hush();
+    assert.equal(x.far, null);
+    x.back();
+    await settle();
+    assert.deepEqual(remote.calls, []);
+  }
+});
+
+test('音箱停稳后歌已经没了就说一声，换了别的歌就不打扰', async () => {
+  said.length = 0;
+  const a = speaker(), x = leave(1, deck(null).player, a.far, say);
+  await x.hush();
+  assert.equal(a.far.state(), 'held');
+  a.setState('gone');
   x.back();
   await settle();
   assert.deepEqual(a.calls, ['停']);
   assert.match(said[0], /客厅小爱.*重新点/);
-  const b = speaker({ state: () => 'other' }), y = leave(1, deck(null).player, b.far, say);
+  const b = speaker(), y = leave(1, deck(null).player, b.far, say);
   await y.hush();
+  assert.equal(b.far.state(), 'held');
+  b.setState('other');
   y.done();
   await settle();
   assert.deepEqual([b.calls, said.length], [['停'], 1]);
