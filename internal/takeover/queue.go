@@ -539,7 +539,7 @@ func (d *Dispatcher) song(q *queue, id int64) (*routing.Route, bool) {
 		return d.outsider(q, id)
 	}
 	if id != 0 {
-		return d.Next(id, q.list)
+		return d.nextTrack(context.Background(), q.dev, id, q.list)
 	}
 	if q.first == nil {
 		return nil, false
@@ -783,7 +783,7 @@ func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string
 		tries = 1
 	}
 	for i, id := range ids[at : at+tries] {
-		rt, ok := d.Next(id, list)
+		rt, ok := d.nextTrack(ctx, dev.DeviceID, id, list)
 		if !ok {
 			continue
 		}
@@ -1444,7 +1444,7 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 // itemRoute finds one song of a queue to start with.
 func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list string) (*routing.Route, error) {
 	if id > 0 {
-		rt, ok := d.Next(id, list)
+		rt, ok := d.nextTrack(ctx, q.dev, id, list)
 		if !ok {
 			return nil, ErrNoSong
 		}
@@ -1507,7 +1507,7 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 	var rt *routing.Route
 	if id := q.ids[index]; id > 0 {
 		var ok bool
-		if rt, ok = d.Next(id, list); !ok {
+		if rt, ok = d.nextTrack(ctx, dev.DeviceID, id, list); !ok {
 			return store.TakeoverRun{}, ErrNoSong
 		}
 	} else {

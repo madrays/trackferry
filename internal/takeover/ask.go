@@ -31,7 +31,7 @@ func (d *Dispatcher) Ask(ctx context.Context, dev store.Device, text string) (st
 	if d.MP3 != nil && d.MP3(dev.DeviceID) {
 		ctx = routing.PreferMP3(ctx)
 	}
-	rt := d.Router.Decide(ctx, in, text)
+	rt := d.decider(ctx, dev.DeviceID).Decide(ctx, in, text)
 	tr.Route(*rt)
 	if rt.Decision == routing.Native {
 		tr.Done(rt.Reason)

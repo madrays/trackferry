@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/names"
@@ -375,6 +377,48 @@ func (d *Dispatcher) wmaMP3(ctx context.Context, dev string) (bool, error) {
 		return false, fmt.Errorf("读取音箱 WMA 设置失败：%w", err)
 	}
 	return dv.WMAMP3, nil
+}
+
+// SpeakerRouter checks the exact copy SongMP3 would use for this speaker.
+// A miss leaves the normal readability check in place, including for songs
+// only being queued. trackOf still prepares the audio when its turn comes.
+func (d *Dispatcher) SpeakerRouter(ctx context.Context, dev string, r *routing.Router) *routing.Router {
+	cache, ok := d.Streams.(interface{ HasAt(string, int, bool) bool })
+	if !ok || r.Openable == nil {
+		return r
+	}
+	return r.WithReadyCopy(func(t store.TrackRow) bool {
+		if !PlainWMA(t) || t.StreamGUID != "" {
+			return false
+		}
+		// A pointer can also have format=wma. It has no WMA file cache.
+		if t.GUID != "" {
+			if t.Path != library.RemotePrefix+t.GUID {
+				return false
+			}
+		} else if strings.HasPrefix(t.Path, library.RemotePrefix) || !filepath.IsLocal(filepath.FromSlash(t.Path)) ||
+			!strings.EqualFold(filepath.Ext(t.Path), ".wma") {
+			return false
+		}
+		on, err := d.wmaMP3(ctx, dev)
+		return err == nil && on && cache.HasAt(t.Path, stream.Rates[0], false)
+	})
+}
+
+func (d *Dispatcher) decider(ctx context.Context, dev string) Decider {
+	if r, ok := d.Router.(*routing.Router); ok {
+		return d.SpeakerRouter(ctx, dev, r)
+	}
+	return d.Router
+}
+
+func (d *Dispatcher) nextTrack(ctx context.Context, dev string, id int64, list string) (*routing.Route, bool) {
+	if r, ok := d.Router.(*routing.Router); ok && r.Library != nil && r.Openable != nil {
+		if t, found := r.Library.Track(id); found && PlainWMA(t) {
+			return d.SpeakerRouter(ctx, dev, r).Next(id, list)
+		}
+	}
+	return d.Next(id, list)
 }
 
 // TrackOf prepares a route's audio. ok is false when Xiao AI keeps the request.
@@ -815,7 +859,7 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	if d.MP3 != nil && d.MP3(c.DeviceID) {
 		ctx = routing.PreferMP3(ctx)
 	}
-	rt := d.Router.Decide(ctx, in, c.Query)
+	rt := d.decider(ctx, c.DeviceID).Decide(ctx, in, c.Query)
 	rt.Preview = !take
 	if rt.Decision != routing.Native {
 		if stereoRelayed {

@@ -1,15 +1,19 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"trackferry/internal/intent"
 	"trackferry/internal/library"
 	"trackferry/internal/listrules"
 	"trackferry/internal/routing"
@@ -17,6 +21,98 @@ import (
 	"trackferry/internal/stream"
 	"trackferry/internal/takeover"
 )
+
+type wmaQueueSpeaker struct {
+	queueSpeaker
+	sent []takeover.Request
+}
+
+func (sp *wmaQueueSpeaker) Start(_ context.Context, req takeover.Request) (store.TakeoverRun, error) {
+	sp.sent = append(sp.sent, req)
+	return store.TakeoverRun{Song: req.Song}, nil
+}
+
+func TestSpeakerWMAReadyCopyWithUnreadableOriginal(t *testing.T) {
+	ctx := t.Context()
+	s, _, song, _ := wmaTestServer(t)
+	s.Stream.SetBase("http://music.example.com")
+	s.Router.Openable = s.Stream.Openable
+	sp := &wmaQueueSpeaker{}
+	d := &takeover.Dispatcher{Router: s.Router, Next: s.Router.Next, Streams: s.Stream, Engine: sp,
+		Store: s.Store, Log: s.Log, Allowed: func(string) bool { return true }}
+	s.Dispatcher = d
+	dev, err := s.Store.SetDeviceMode(ctx, "d1", store.ModeTakeover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := "one"
+	s.Stream.WMAFile = func(string) stream.WMAFile {
+		return stream.WMAFile{Version: version, Duration: time.Duration(song.DurationMS) * time.Millisecond}
+	}
+	if _, err := s.Stream.SongMP3(ctx, song.Path, song.Title, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.Stream.Transcode = nil
+	probes := 0
+	s.Stream.Remote = func(string) (stream.Opener, string) {
+		return func(context.Context, string) (*http.Response, error) {
+			probes++
+			return nil, io.ErrUnexpectedEOF
+		}, ".wma"
+	}
+	play := func(next bool, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.playOn(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil), dev,
+			playRequest{Source: "track", Track: song.ID, Next: next})
+		if w.Code != want {
+			t.Fatal(next, w.Code, w.Body)
+		}
+	}
+	play(false, http.StatusNotFound) // the speaker still wants the original
+	if err := s.Store.SetDeviceWMAMP3(ctx, dev.DeviceID, true); err != nil {
+		t.Fatal(err)
+	}
+	dev.WMAMP3 = true
+	probes = 0
+	play(false, http.StatusAccepted)
+	ended := d.After(dev.DeviceID, dev.Hardware, 1, nil, true)
+	play(true, http.StatusOK)
+	ended(takeover.EndPlayed)
+	if _, err := d.PlayItems(ctx, dev, "测试", []takeover.Item{{ID: song.ID}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Receive(ctx, dev, []takeover.Item{{ID: song.ID}}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Ask(ctx, dev, "播放"+song.Title); err != nil {
+		t.Fatal(err)
+	}
+	d.OnCommand(ctx, store.Command{DeviceID: dev.DeviceID, IntentKind: intent.KindSong, IntentTitle: song.Title,
+		Query: "播放" + song.Title}, dev.Hardware, dev.Mode)
+	if len(sp.sent) != 6 || probes != 0 {
+		t.Fatal("starts and original probes", len(sp.sent), probes)
+	}
+	for _, req := range sp.sent {
+		if !req.Track.WMA || !req.Track.MP3 || req.Song.TrackID != song.ID {
+			t.Fatal(req.Song)
+		}
+		w := httptest.NewRecorder()
+		s.Stream.ServeHTTP(w, httptest.NewRequest(http.MethodGet, req.Track.URL, nil))
+		if w.Code != 200 || w.Header().Get("Content-Type") != "audio/mpeg" || !bytes.Equal(w.Body.Bytes(), wmaTestMP3(320)) {
+			t.Fatal(w.Code, w.Header(), w.Body.Len())
+		}
+	}
+	if _, ok := s.Router.Next(song.ID, ""); ok {
+		t.Fatal("speaker setting leaked to shared router")
+	}
+	version = "two"
+	play(false, http.StatusNotFound)
+	play(true, http.StatusNotFound)
+	if _, err := d.PlayList(ctx, dev, "测试", []int64{song.ID}, song.ID); err == nil || len(sp.sent) != 6 {
+		t.Fatal("missing current copy", err, len(sp.sent))
+	}
+}
 
 func TestBrowserCollectionIsIndependentOfTheDisplayPage(t *testing.T) {
 	t.Parallel()
