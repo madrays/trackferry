@@ -29,9 +29,9 @@ class AmbientContrastTest {
     @Test fun settingsOnLowRamTvEvenWithFullMotion() = checkSettings(lowRam = true)
     @Test fun settingsWithSimpleMotion() = checkSettings(simple = true)
     @Test @Config(sdk = [30]) fun settingsOnAndroid11() = checkSettings()
-    @Test fun settingsOnModernTv() = checkSettings(plain = false)
+    @Test fun settingsOnModernTv() = checkSettings()
 
-    private fun checkSettings(is64Bit: Boolean = true, lowRam: Boolean = false, simple: Boolean = false, plain: Boolean = true) {
+    private fun checkSettings(is64Bit: Boolean = true, lowRam: Boolean = false, simple: Boolean = false) {
         ShadowVMRuntime.setIs64Bit(is64Bit)
         val host = StageHost()
         val memory = shadowOf(host.activity.getSystemService(ActivityManager::class.java))
@@ -73,18 +73,16 @@ class AmbientContrastTest {
                     main = minOf(main, contrast(Ink.copy(alpha = ButtonLook.Plain.rest), at(.46f, y)))
                     for (x in 10..18) main = minOf(main, contrast(Ink, at(x / 20f, y)))
                 }
-                if (plain) assertEquals(at(.1f, .9f), at(.84f, .05f))
+                assertTrue("封面 $raw 应保留双色光晕", at(.1f, .9f) != at(.84f, .05f))
                 assertTrue("封面 $raw 正文 $main，次要文字 $note", main >= 4.5f && note >= 3f)
             }
-            println("设置页最小对比度：正文 $main，次要文字 $note")
-            if (!plain) {
-                // 深色封面在完整和降频时与曲库逐像素相同。简化再恢复也不能沿用实心底。
-                val full = image.copy(Bitmap.Config.ARGB_8888, false)
-                assertTrue(at(.1f, .9f) != at(.84f, .05f))
-                settings.value = false
-                host.advance()
-                draw()
-                assertTrue(full.sameAs(image))
+            // 深色封面与曲库逐像素相同，降频或停掉动效也不应丢失光晕。
+            val full = image.copy(Bitmap.Config.ARGB_8888, false)
+            settings.value = false
+            host.advance()
+            draw()
+            assertTrue(full.sameAs(image))
+            if (!simple && !lowRam) {
                 settings.value = true
                 repeat(400) { host.motion.frame(40_000_000L) }
                 host.advance()
@@ -94,7 +92,7 @@ class AmbientContrastTest {
                 ScreenSettings.choose(host.activity, MotionMode.Simple)
                 host.advance()
                 draw()
-                assertEquals(at(.1f, .9f), at(.84f, .05f))
+                assertTrue(full.sameAs(image))
                 ScreenSettings.choose(host.activity, MotionMode.Full)
                 host.advance(32)
                 draw()

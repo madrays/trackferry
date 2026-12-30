@@ -26,16 +26,27 @@ internal object ScreenSettings {
     private val mode = MutableStateFlow(MotionMode.Auto)
     val motion: StateFlow<MotionMode> = mode
 
+    private val glowMode = MutableStateFlow(GlowMode.Auto)
+    val glow: StateFlow<GlowMode> = glowMode
+
     fun load(context: Context) {
         val disk = context.getSharedPreferences("screen", Context.MODE_PRIVATE)
         on.value = disk.getBoolean("awake", true)
         val saved = disk.getString("motion", null)
         mode.value = MotionMode.entries.firstOrNull { it.name == saved } ?: MotionMode.Auto
+        val savedGlow = disk.getString("glow", null)
+        glowMode.value = GlowMode.entries.firstOrNull { it.name == savedGlow && it.available } ?: GlowMode.Auto
     }
 
     fun choose(context: Context, motion: MotionMode) {
         mode.value = motion
         context.getSharedPreferences("screen", Context.MODE_PRIVATE).edit { putString("motion", motion.name) }
+    }
+
+    fun choose(context: Context, glow: GlowMode) {
+        if (!glow.available) return
+        glowMode.value = glow
+        context.getSharedPreferences("screen", Context.MODE_PRIVATE).edit { putString("glow", glow.name) }
     }
 
     fun choose(context: Context, awake: Boolean) {

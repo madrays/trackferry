@@ -1,16 +1,13 @@
 package com.trackferry.tv
 
-import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.ComposeShader
 import android.graphics.PorterDuff
 import android.os.Build
 import android.os.Process
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,11 +28,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -116,7 +114,22 @@ internal fun rememberSoftened(cover: Bitmap?): ImageBitmap? {
     return soft
 }
 
-private class CachedStageBrushes {
+internal enum class GlowMode(val label: String) {
+    Auto("自动"), Compatible("兼容"), Full("完整");
+
+    // API 28 以前硬件加速不支持在 ComposeShader 里使用两个同类渐变，手动也不能开启。
+    val available get() = this != Full || Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+    // 发白反馈来自 32 位包，自动档让 32 位进程沿用 1.32 的两次绘制，避开可能的驱动问题。
+    // 按进程而非设备支持的 ABI 判断。内存和动效档位不能说明着色器是否兼容。
+    val combineGlows get() = Full.available && when (this) {
+        Auto -> Process.is64Bit()
+        Compatible -> false
+        Full -> true
+    }
+}
+
+private class CachedStageBrushes(private val combineGlows: Boolean) {
     var size: Size = Size.Zero
     var color: Color = Color.Unspecified
     var primaryGlow: Brush? = null
@@ -141,8 +154,7 @@ private class CachedStageBrushes {
             center = Offset(size.width * .16f, size.height * .96f),
             radius = size.width * .84f,
         )
-        // 旧版硬件加速不支持合并两个同类着色器，保留原来的两次绘制。
-        if (Build.VERSION.SDK_INT >= 28) {
+        if (combineGlows) {
             primaryGlow = ShaderBrush(ComposeShader((primaryBrush as ShaderBrush).createShader(size),
                 (secondaryBrush as ShaderBrush).createShader(size), PorterDuff.Mode.SRC_OVER))
             secondaryGlow = null
@@ -181,18 +193,6 @@ internal fun AmbientStage(cover: Bitmap?, tone: Color, playing: Boolean, modifie
     val washState = animateColorAsState(rich, if (calm) androidx.compose.animation.core.snap() else tween(520), label = "stage tone")
     DisposableEffect(washState) { PageLight.wash = washState; onDispose { } }
 
-    // 旧电视即使开着完整动效也可能走到合并光晕的路径。设置页直接用不透明的深色，
-    // 避开双渐变着色器，也不再为静态底图做封面模糊和逐帧采样。
-    if (settings) {
-        val context = LocalContext.current
-        val plain = remember(context) {
-            Build.VERSION.SDK_INT < 31 || !Process.is64Bit() || context.getSystemService(ActivityManager::class.java).isLowRamDevice
-        }
-        if (calm || plain) {
-            Box(modifier.fillMaxSize().background(remember(rich) { glassTint(rich, TINT_BRIGHT) }))
-            return
-        }
-    }
     val soft = rememberSoftened(cover)
     val driftState = remember { mutableFloatStateOf(0f) }
     val pulseState = remember { mutableFloatStateOf(0f) }
@@ -226,7 +226,8 @@ internal fun AmbientStage(cover: Bitmap?, tone: Color, playing: Boolean, modifie
         pulseState.floatValue = p + (low - p) * if (motion.tier == MotionTier.Reduced) 1f - (1f - blend).pow(dt / .04f) else blend
     }
 
-    val glowCache = remember(focus) { CachedStageBrushes() }
+    val glowMode by ScreenSettings.glow.collectAsState()
+    val glowCache = remember(focus, glowMode) { CachedStageBrushes(glowMode.combineGlows) }
     Box(
         modifier.fillMaxSize().drawWithCache {
             val leftScrim = Brush.horizontalGradient(

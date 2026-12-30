@@ -615,6 +615,20 @@ internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, o
             OptionRow(option.label, option.description, mode == option, short) { ScreenSettings.choose(context, option) }
         }
     }
+    val glow by ScreenSettings.glow.collectAsState()
+    val currentGlow = remember { FocusRequester() }
+    PaneTitle("背景光影", short, if (GlowMode.Full.available) "画面发白或看不清时选兼容" else "系统版本较旧，仅支持兼容光影")
+    Row(Modifier.fillMaxWidth().focusProperties {
+        onEnter = { currentGlow.requestFocus() }
+    }.focusGroup()) {
+        GlowMode.entries.forEach { option ->
+            val selected = glow == option
+            TvButton(option.label, (if (selected) Modifier.focusRequester(currentGlow) else Modifier).weight(1f),
+                enabled = option.available, selected = selected, look = ButtonLook.Large) {
+                ScreenSettings.choose(context, option)
+            }
+        }
+    }
 }
 
 /* ==================== 车机模式 ==================== */
