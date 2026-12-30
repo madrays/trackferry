@@ -39,6 +39,7 @@ type tvAcquireView struct {
 	On           bool            `json:"on"`            // 服务开着
 	Ready        bool            `json:"ready"`         // 存放位置和 Subsonic 服务器都就绪，能下
 	AutoPlaylist bool            `json:"auto_playlist"` // 在线歌可以加进曲库服务器的歌单（先转存再加）
+	AutoScan     bool            `json:"auto_scan"`     // 只用于说明排队后是否会通知曲库扫描
 	Error        string          `json:"error,omitempty"`
 	Via          string          `json:"via,omitempty"` // 经哪台下：「名字」，几台时「名字」等 N 台
 	Tasks        []tvAcquireTask `json:"tasks"`
@@ -48,7 +49,8 @@ type tvAcquireView struct {
 const tvAcquireTasks = 200
 
 func tvAcquireOf(o acquire.Overview, on bool) tvAcquireView {
-	v := tvAcquireView{On: on, Ready: o.Status.Ready, AutoPlaylist: o.Settings.AutoPlaylist, Error: o.Status.Error, Tasks: []tvAcquireTask{}}
+	v := tvAcquireView{On: on, Ready: o.Status.Ready, AutoPlaylist: o.Settings.AutoPlaylist, AutoScan: o.Settings.AutoScan,
+		Error: o.Status.Error, Tasks: []tvAcquireTask{}}
 	switch from := o.Status.From; len(from) {
 	case 0:
 	case 1:

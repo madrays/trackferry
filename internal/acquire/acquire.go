@@ -784,7 +784,7 @@ func (s *Service) RetryFailed(ctx context.Context, taskID string) ([]Task, error
 	s.mu.Unlock()
 
 	if taskID != "" && len(retried) == 0 {
-		return nil, errors.New("没有没下成的歌可以重试")
+		return nil, errors.New("这条转存任务当前不能重试")
 	}
 	s.wake(toWake)
 	return retried, nil
@@ -837,14 +837,10 @@ func (s *Service) Enqueue(ctx context.Context, songs []SongReq, favTargets, play
 				if !wantUpgrade {
 					err := s.runPostActions(ctx, existingTrack.ID, nil, favTargets, playlistIDs)
 					now := time.Now().UnixMilli()
-					msg := "曲库里已经有了"
-					if len(favTargets)+len(playlistIDs) > 0 {
-						msg = "曲库里已经有了，收藏和歌单已同步"
-					}
+					msg := importedMessage("曲库里已经有了", favTargets, playlistIDs, err)
 					status := StatusExisted
 					if err != nil {
 						status = StatusFailed
-						msg = "曲库里已经有了，但收藏和歌单没同步上"
 					}
 					rec := &Task{
 						ID:            newTaskID(),
@@ -1338,6 +1334,35 @@ func (s *Service) resumeSaved(parentCtx context.Context, id string) bool {
 	return true
 }
 
+func syncTargetNames(favorites, playlists []string) string {
+	switch {
+	case len(favorites) > 0 && len(playlists) > 0:
+		return "收藏和歌单"
+	case len(favorites) > 0:
+		return "收藏"
+	case len(playlists) > 0:
+		return "歌单"
+	default:
+		return ""
+	}
+}
+
+func importedMessage(result string, favorites, playlists []string, err error) string {
+	targets := syncTargetNames(favorites, playlists)
+	if err != nil {
+		// 一首歌可能已在一个曲库入库，另一个目标曲库还没扫到。
+		failed := "未同步"
+		if len(favorites)+len(playlists) > 1 {
+			failed = "未全部同步"
+		}
+		return result + "，" + targets + failed + "。请先核对目标曲库的扫描范围和写入权限，再重试"
+	}
+	if targets != "" {
+		return result + "，" + targets + "已同步"
+	}
+	return result
+}
+
 // afterSaved 是文件存好之后的几步：等曲库扫到，再把收藏和歌单同步过去。
 // 扫不到或同步没成时任务记成没成，文件留着；重试时直接从这一步接着来，不再重新下载。
 func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title, artist, relPath string, written int64) {
@@ -1347,13 +1372,21 @@ func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title
 			t.Bytes = written
 		}
 		t.SavedPath = relPath
-		t.Message = "已存好，等曲库扫出来"
+		t.Message = "已存好，等待曲库扫描"
 	})
 
 	if s.Library == nil || !cfg.AutoScan {
 		s.updateTask(id, func(t *Task) {
 			t.Status = StatusDone
-			t.Message = "已存进文件夹"
+			t.Message = "已存好，未连接曲库"
+			if !cfg.AutoScan {
+				t.Message = "已存好，自动扫描已关闭"
+			}
+			if targets := syncTargetNames(t.WantFavorites, t.WantPlaylists); targets != "" {
+				t.Message += "，" + targets + "未同步。请在曲库扫到后手动同步"
+			} else if !cfg.AutoScan {
+				t.Message += "。如需入库，可手动扫描曲库"
+			}
 		})
 		return
 	}
@@ -1371,13 +1404,15 @@ func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title
 
 	if !indexed {
 		s.updateTask(id, func(t *Task) {
+			t.Message = "已存好，曲库还没扫到"
+			const check = "。请先确认转存目录在目标曲库的扫描范围内"
 			if len(finalFavs)+len(finalPlaylists) > 0 {
 				t.Status = StatusFailed
-				t.Message = "已存好，曲库还没扫到，收藏和歌单没同步；点重试再同步"
+				t.Message += "，" + syncTargetNames(finalFavs, finalPlaylists) + "未同步" + check + "，再重试"
 				return
 			}
 			t.Status = StatusDone
-			t.Message = "已存好，曲库还没扫到"
+			t.Message += check
 		})
 		return
 	}
@@ -1385,17 +1420,12 @@ func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title
 	postErr := s.runPostActions(ctx, track.ID, perServer, finalFavs, finalPlaylists)
 	s.updateTask(id, func(t *Task) {
 		t.TrackID = track.ID
+		t.Message = importedMessage("已入库", finalFavs, finalPlaylists, postErr)
 		if postErr != nil {
 			t.Status = StatusFailed
-			t.Message = "已入库，收藏和歌单有的没同步上；点重试再同步"
 			return
 		}
 		t.Status = StatusDone
-		if len(finalFavs)+len(finalPlaylists) > 0 {
-			t.Message = "已入库，收藏和歌单已同步"
-		} else {
-			t.Message = "已入库"
-		}
 	})
 }
 
@@ -1437,7 +1467,7 @@ func (s *Service) serversSaid() string {
 func (s *Service) failTask(id, msg string) {
 	snap, ok := s.updateTask(id, func(t *Task) {
 		t.Status = StatusFailed
-		t.Message = msg
+		t.Message = "下载失败。" + msg
 	})
 	if ok && s.Log != nil {
 		s.Log.Warn("转存　没成", "歌", snap.Title, "歌手", snap.Artist, "原因", msg)

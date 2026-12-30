@@ -11,6 +11,28 @@ import (
 	"trackferry/internal/acquire"
 )
 
+func TestTVAcquireShowsScanSettingAndResultWithoutPaths(t *testing.T) {
+	t.Parallel()
+	const message = "已存好，示例曲库还没扫到"
+	for _, scan := range []bool{true, false} {
+		v := tvAcquireOf(acquire.Overview{
+			Settings: acquire.Settings{AutoScan: scan, AutoPlaylist: true},
+			Status:   acquire.DirInfo{Dir: "demo-dir", Ready: true},
+			Tasks: []acquire.Task{
+				{Status: acquire.StatusFailed, Message: message, SavedPath: "demo.flac"},
+				{Status: acquire.StatusFailed, TrackID: 9, Message: "已入库，歌单未同步"},
+			},
+		}, true)
+		if !v.Ready || !v.AutoPlaylist || len(v.Tasks) != 2 || v.Tasks[0].Message != message || v.Tasks[1].TrackID != 9 {
+			t.Fatalf("扫描设置不影响转存权限和任务结果：%+v", v)
+		}
+		b, err := json.Marshal(v)
+		if err != nil || !bytes.Contains(b, fmt.Appendf(nil, `"auto_scan":%t`, scan)) || bytes.Contains(b, []byte("demo")) || bytes.Contains(b, []byte("saved_path")) {
+			t.Fatalf("电视需要区分关闭和缺字段，不应收到路径：%s, %v", b, err)
+		}
+	}
+}
+
 func TestTVAcquireAcceptsLongMetadata(t *testing.T) {
 	t.Parallel()
 	var data struct {

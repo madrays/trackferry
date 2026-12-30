@@ -176,7 +176,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
         val listOnline = rows.mapNotNull { it.playable?.takeIf { _ -> it.state == "online" } }
             .filter { taskOf(it)?.status.let { st -> st == null || st == "failed" } }
         if (listOnline.isEmpty() || batchAcquiring) {
-            if (listOnline.isEmpty()) said = "榜上可转存的在线歌都已在队列或曲库中"
+            if (listOnline.isEmpty()) said = "榜上可转存的在线歌都已排队或保存"
             return
         }
         batchAcquiring = true
@@ -329,9 +329,9 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                             val missKey = onlineTrack?.let { it.online.ifBlank { "${it.title}\u0000${it.artist}" } }.orEmpty()
                             val dl = when {
                                 onlineTrack == null -> null
-                                missed[missKey] == true -> "重试"
-                                task != null -> task.label
-                                canGet -> ""
+                                missed[missKey] == true -> AcquireHint.Retry
+                                task != null -> task.hint
+                                canGet -> AcquireHint.Available
                                 else -> null
                             }
                             val moreAction: () -> Unit = {
@@ -368,7 +368,7 @@ private fun ago(ms: Long): String {
 
 @Composable
 private fun ChartRow(nas: NasConnection, e: ChartEntry, short: Boolean, current: Boolean, playing: Boolean, modifier: Modifier,
-                     download: String? = null, onDownload: () -> Unit = {}, onMore: () -> Unit, open: () -> Unit) {
+                     download: AcquireHint? = null, onDownload: () -> Unit = {}, onMore: () -> Unit, open: () -> Unit) {
     val bitmap = rememberSongArt(nas, e.track?.cover?.ifBlank { null } ?: e.cover, e.title, e.artist, e.album)
     val top = e.rank <= 3
     val narrow = LocalCarFrame.current?.narrow == true
@@ -408,15 +408,7 @@ private fun ChartRow(nas: NasConnection, e: ChartEntry, short: Boolean, current:
                 StageIcon(if (e.playable == null) TvGlyph.Search else TvGlyph.Play, Modifier.size(14.dp), if (e.playable == null) Muted else Teal)
             }
         }
-        if (download != null) {
-            RowActionIcon(
-                label = if (download.isEmpty()) "转存到曲库" else download,
-                glyph = TvGlyph.Download,
-                tint = if (download == "没下成" || download == "重试") Accent else Teal,
-                text = download,
-                onClick = onDownload,
-            )
-        }
+        if (download != null) AcquireRowAction(download, onDownload)
         RowActionIcon(
             label = if (e.playable == null) "去在线搜" else "更多操作",
             glyph = if (e.playable == null) TvGlyph.Search else TvGlyph.More,
