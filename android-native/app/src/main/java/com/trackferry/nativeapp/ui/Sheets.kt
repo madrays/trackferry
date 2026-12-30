@@ -76,7 +76,7 @@ import com.trackferry.nativeapp.core.dayText
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.design.GlassLayer
-import com.trackferry.nativeapp.design.LiquidGlassSurface
+import com.trackferry.nativeapp.design.glassEdge
 import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.glassColors
 import com.trackferry.nativeapp.design.glassTextFieldColors
@@ -225,7 +225,16 @@ internal fun formatTrackDurationText(ms: Long): String {
     val totalSec = (ms / 1000L).toInt()
     val min = totalSec / 60
     val sec = totalSec % 60
-    return String.format(Locale.US, "%d:%02d", min, sec)
+    return "$min:" + (if (sec < 10) "0" else "") + sec
+}
+
+private fun queueSongNote(track: Track): String {
+    val time = formatTrackDurationText(track.durationMs)
+    return when {
+        track.artist.isBlank() -> time
+        time.isEmpty() -> track.artist
+        else -> "${track.artist}　$time"
+    }
 }
 
 internal fun formatHistoryMoment(playedAtMs: Long): String = "${dayText(playedAtMs)} ${clockText(playedAtMs)}"
@@ -332,9 +341,9 @@ private fun Track.prepSong() = PrepSong(prepKey(), title, artist)
 
 @Composable
 private fun rememberQueuePrep(app: TrackFerryApp?, asked: List<PrepSong>): Map<String, QueuePrep?> {
+    if (app == null || asked.isEmpty()) return emptyMap()
     var prep by remember(asked) { mutableStateOf<Map<String, QueuePrep?>>(emptyMap()) }
     LaunchedEffect(app, asked) {
-        if (app == null || asked.isEmpty()) return@LaunchedEffect
         val songs = JSONArray()
         for (song in asked) songs.put(JSONObject().put("key", song.key).put("title", song.title).put("artist", song.artist))
         val body = JSONObject().put("songs", songs)
@@ -413,7 +422,7 @@ internal fun QueueSheetContent(
         if (editingOrder) reorderableQueueIndices(playback.queue.size, playback.currentIndex)
         else ListRules.upcoming(playback.queue.size, playback.currentIndex, playback.playMode.wire)
     }
-    val tvEdit = app?.playbackController?.tvQueueEdit?.collectAsState()?.value
+    val tvEdit = if (playback.outputTargetId == "local") null else app?.playbackController?.tvQueueEdit?.collectAsState()?.value
         ?.takeIf { it.first == playback.outputTargetId }?.second
     val upcomingEntries = remember(order, shown) { order.subList(0, minOf(shown, order.size)) }
     val asked = remember(isLive, playback.queue, currentTrack, upcomingEntries) {
@@ -510,7 +519,7 @@ internal fun QueueSheetContent(
                         note = currentTrack.artist,
                         source = currentTrack.sourceKey.trim().takeUnless { it == "library" || it == "missing" }.orEmpty(),
                         origin = currentTrack.origin,
-                        prep = prepared[currentTrack.prepKey()],
+                        prep = if (prepared.isEmpty()) null else prepared[currentTrack.prepKey()],
                         busy = tvEdit == playback.currentIndex,
                         enabled = tvEdit == null,
                         current = true,
@@ -528,10 +537,10 @@ internal fun QueueSheetContent(
                         artwork = track.artwork,
                         coverUrl = track.coverUrl,
                         title = track.title,
-                        note = listOf(track.artist, formatTrackDurationText(track.durationMs)).filter { it.isNotBlank() }.joinToString("　"),
+                        note = queueSongNote(track),
                         source = track.sourceKey.trim().takeUnless { it == "library" || it == "missing" }.orEmpty(),
                         origin = track.origin,
-                        prep = prepared[track.prepKey()],
+                        prep = if (prepared.isEmpty()) null else prepared[track.prepKey()],
                         busy = tvEdit == origIdx,
                         enabled = tvEdit == null,
                         onPlay = { onSelectIndex(origIdx) },
@@ -633,19 +642,18 @@ internal fun QueueSongRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = DesignTokens.Layout.space2xsDp)
-            .clip(shape)
-            .glass(palette, if (current || checked == true) GlassLayer.Selected else GlassLayer.Quiet),
+            // 只给选中行画圆角底，避免每行多建一层覆盖整行的裁切图层。
+            .glass(palette, if (current || checked == true) GlassLayer.Selected else GlassLayer.Quiet, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = DesignTokens.Layout.announceRowDp)
-                .clip(shape)
                 .then(when {
                     onPlay == null -> Modifier
-                    checked != null -> Modifier.toggleable(checked, enabled, Role.Checkbox) { onPlay() }
-                    else -> Modifier.clickable(enabled = enabled, onClickLabel = playLabel, role = Role.Button, onClick = onPlay)
+                    checked != null -> Modifier.clip(shape).toggleable(checked, enabled, Role.Checkbox) { onPlay() }
+                    else -> Modifier.clip(shape).clickable(enabled = enabled, onClickLabel = playLabel, role = Role.Button, onClick = onPlay)
                 })
                 .padding(start = DesignTokens.Layout.spaceXlDp, top = DesignTokens.Layout.spaceSmDp, bottom = DesignTokens.Layout.spaceSmDp),
             verticalAlignment = Alignment.CenterVertically,
@@ -740,11 +748,10 @@ internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean 
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = layout.spaceXsDp),
     ) {
-        LiquidGlassSurface(shape = CircleShape, elevation = layout.hairlineDp * 0, layer = layer) {
-            Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
-                fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = layout.spaceLgDp, vertical = layout.spaceSmDp))
-        }
+        Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
+            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            modifier = Modifier.clip(CircleShape).glass(palette, layer).glassEdge(CircleShape, palette, layer)
+                .padding(horizontal = layout.spaceLgDp, vertical = layout.spaceSmDp))
     }
 }
 

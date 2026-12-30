@@ -76,6 +76,20 @@ class GlassMaterialTest {
         }
     }
 
+    @Test fun sheetWithoutBlurKeepsTheGradientButObscuresUnderlyingText() {
+        for (p in themes) {
+            val fallback = p.glassColors(GlassLayer.Sheet)
+            assertTrue(fallback.top.copy(alpha = 1f) != fallback.bottom.copy(alpha = 1f))
+            for (tint in listOf(fallback.top, fallback.bottom)) {
+                val light = tint.compositeOver(Color.White)
+                val dark = tint.compositeOver(Color.Black)
+                assertTrue(maxOf(light.red - dark.red, light.green - dark.green, light.blue - dark.blue) < 0.03f)
+                readable(p.ink2, light)
+                readable(p.ink2, dark)
+            }
+        }
+    }
+
     @Test fun windowSheetAndPageNeverSampleEachOther() {
         assertFalse(canSampleGlass(30, true, true, false))
         assertFalse(canSampleGlass(35, false, true, false))

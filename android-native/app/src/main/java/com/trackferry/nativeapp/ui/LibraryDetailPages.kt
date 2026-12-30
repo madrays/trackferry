@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassEdge
 import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.spec
 import androidx.compose.ui.semantics.semantics
@@ -161,7 +162,7 @@ internal fun PwaButton(
     minHeight: Dp? = null,
 ) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(DesignTokens.Layout.space2xlDp)
+    val shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
     val layer = when (kind) {
         PwaBtnKind.Primary -> GlassLayer.Primary
         PwaBtnKind.Danger -> GlassLayer.Warning
@@ -184,6 +185,8 @@ internal fun PwaButton(
             .padding(vertical = DesignTokens.Layout.spaceXsDp)
             .clip(shape)
             .glass(palette, layer)
+            .then(if (kind == PwaBtnKind.Primary || kind == PwaBtnKind.Default)
+                Modifier.glassEdge(shape, palette, layer) else Modifier)
             .padding(horizontal = hPad, vertical = DesignTokens.Layout.spaceXsDp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -193,6 +196,8 @@ internal fun PwaButton(
         }
         Text(
             text = text,
+            // 折行容器会先给整行宽度，按文字本身定宽后再居中，避免末字贴到裁切边。
+            modifier = if (kind == PwaBtnKind.Quiet) Modifier else Modifier.width(IntrinsicSize.Max),
             color = fg,
             fontSize = if (small) DesignTokens.TypeSize.caption else DesignTokens.TypeSize.body,
             lineHeight = if (small) DesignTokens.TypeSize.captionLineHeight else DesignTokens.TypeSize.bodyMediumLineHeight,
@@ -1213,7 +1218,7 @@ internal fun NeteasePlaylistDetailScreen(
                         if (playCount > 0 && playableTracks.isNotEmpty()) {
                             PwaButton(
                                 text = if (onlyLibrary) "播放这 $playCount 首" else "播放全部 $playCount 首",
-                                kind = PwaBtnKind.Default,
+                                kind = PwaBtnKind.Primary,
                                 icon = TfIcon.Play,
                                 onClick = {
                                     app?.playbackController?.playQueue(playableTracks, 0, playlistId = playlist.id, ordered = orderedOnce)
@@ -2320,7 +2325,7 @@ internal fun PlaylistDetailScreen(
                         if (playableSorted.isNotEmpty()) {
                             PwaButton(
                                 text = if (hasResume) "继续播放" else "播放歌单",
-                                kind = PwaBtnKind.Default,
+                                kind = PwaBtnKind.Primary,
                                 icon = TfIcon.Play,
                                 onClick = {
                                     if (hasResume) {
@@ -2601,7 +2606,7 @@ internal fun FavoritesDetailScreen(
                     if (page.total > 0) {
                         PwaButton(
                             text = "播放收藏",
-                            kind = PwaBtnKind.Default,
+                            kind = PwaBtnKind.Primary,
                             icon = TfIcon.Play,
                             onClick = { onPlay(null) },
                         )
@@ -2916,7 +2921,7 @@ internal fun AlbumDetailScreen(
                 if (orderedTracks.isNotEmpty()) {
                     PwaButton(
                         text = if (hasResume) "继续播放" else "播放专辑",
-                        kind = PwaBtnKind.Default,
+                        kind = PwaBtnKind.Primary,
                         icon = TfIcon.Play,
                         onClick = {
                             app?.haptics?.mediumClick()
@@ -3179,7 +3184,7 @@ internal fun ArtistDetailScreen(
                         if (tracks.isNotEmpty()) {
                             PwaButton(
                                 text = "播放这位歌手",
-                                kind = PwaBtnKind.Default,
+                                kind = PwaBtnKind.Primary,
                                 icon = TfIcon.Play,
                                 onClick = { onPlayFromIndex(tracks, 0) },
                             )

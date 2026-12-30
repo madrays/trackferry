@@ -234,7 +234,7 @@ internal fun LiquidGlassSurface(
 }
 
 /** 只给外侧轮廓一道随光线变化的边，内层沿用父面的柔光。 */
-private fun Modifier.glassEdge(shape: Shape, p: TrackFerryPalette, layer: GlassLayer): Modifier = drawWithCache {
+internal fun Modifier.glassEdge(shape: Shape, p: TrackFerryPalette, layer: GlassLayer): Modifier = drawWithCache {
     val outer = layer == GlassLayer.Sheet || layer == GlassLayer.Floating ||
         layer == GlassLayer.Notice || layer == GlassLayer.Error
     val strength = if (!outer) 0.52f else if (p.isDark) 1f else 0.62f

@@ -62,10 +62,20 @@ internal fun TrackFerryPalette.glassColors(layer: GlassLayer, blurred: Boolean =
         GlassLayer.Sheet, GlassLayer.Notice, GlassLayer.Error -> {
             // 无采样的菜单可能直接浮在长列表上，提示条还可能跨越视频。遮字由这一层负责。
             val dense = layer != GlassLayer.Sheet
-            val a = if (blurred) (if (isDark) 0.70f else if (dense) 0.76f else 0.72f) else if (dense) 0.91f else 0.86f
-            val b = if (blurred) a + 0.065f else if (dense) 0.94f else 0.92f
             val top = lerp(elevated, waterTop, if (isDark || dense) 0.31f else 0.68f)
             val bottom = lerp(sheetSolid, if (isDark || dense) waterBot else waterTop, 0.34f)
+            if (!blurred && !dense) {
+                // 无法采样时，直接透出下层文字会与菜单重叠。用主题色保留深浅变化。
+                val tint = if (isDark) waterBot else stoneDeep
+                return stops(lerp(top, tint, 0.035f), lerp(bottom, tint, 0.065f), 0.98f, 0.975f)
+            }
+            val a = when {
+                !blurred -> 0.91f
+                isDark -> 0.70f
+                dense -> 0.76f
+                else -> 0.72f
+            }
+            val b = if (blurred) a + 0.065f else 0.94f
             if (layer == GlassLayer.Error) stops(lerp(top, danger, 0.12f), lerp(bottom, bad, 0.075f), a, b)
             else stops(top, bottom, a, b)
         }

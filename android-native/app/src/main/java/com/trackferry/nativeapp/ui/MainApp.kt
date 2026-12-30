@@ -222,6 +222,24 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/** 播放列表始终从根打开，查找和管理在列表内部切换。进出动效和高度过渡由抽屉负责。 */
+@Composable
+private fun SheetStackContent(route: SheetRoute, direction: Int, body: @Composable (SheetRoute) -> Unit) {
+    if (route == SheetRoute.Queue) {
+        body(route)
+        return
+    }
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = {
+            val enter = fadeIn(tween(165, delayMillis = 55)) + slideInHorizontally(tween(190)) { direction * it / 10 }
+            val exit = fadeOut(tween(90)) + slideOutHorizontally(tween(120)) { -direction * it / 12 }
+            (enter togetherWith exit).using(null)
+        },
+        label = "SheetStackContent",
+    ) { body(it) }
+}
+
 @Composable
 fun TrackFerryRoot(
     app: TrackFerryApp,
@@ -1166,19 +1184,7 @@ fun TrackFerryRoot(
                         onDispose { if (sheetStack.isEmpty()) lastRenderedRoute = null }
                     }
                     if (displayRoute != null) {
-                        AnimatedContent(
-                            targetState = displayRoute,
-                            transitionSpec = {
-                                val direction = stackTransitionDirection
-                                val enter = fadeIn(tween(165, delayMillis = 55)) +
-                                    slideInHorizontally(tween(190)) { direction * it / 10 }
-                                val exit = fadeOut(tween(90)) +
-                                    slideOutHorizontally(tween(120)) { -direction * it / 12 }
-                                // 高度由抽屉外壳统一过渡。
-                                (enter togetherWith exit).using(null)
-                            },
-                            label = "SheetStackContent",
-                        ) { route ->
+                        SheetStackContent(displayRoute, stackTransitionDirection) { route ->
                             when (route) {
                                 is SheetRoute.Experience -> ExperienceSheetContent(
                                     app = app,

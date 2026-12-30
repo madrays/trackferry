@@ -3,6 +3,7 @@ package com.trackferry.nativeapp.ui
 import android.view.View
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
@@ -212,6 +220,28 @@ internal fun PlayerLightView() {
     )
 }
 
+/** 遮罩只作用在详情视口。到边后放开该侧，滚动只更新绘制，不重排文字。 */
+internal fun Modifier.detailEdges(scroll: ScrollState): Modifier = graphicsLayer {
+    compositingStrategy = if (scroll.canScrollBackward || scroll.canScrollForward)
+        CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}.drawWithCache {
+    val band = minOf(DesignTokens.Layout.controlSecondaryIconDp.toPx(), size.height / 4f)
+    if (band <= 0f) return@drawWithCache onDrawWithContent { drawContent() }
+    val extent = Size(size.width, band)
+    val start = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), endY = band)
+    val end = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = size.height - band, endY = size.height)
+    onDrawWithContent {
+        drawContent()
+        if (scroll.canScrollBackward) {
+            drawRect(start, size = extent, alpha = (scroll.value / band).coerceIn(0f, 1f), blendMode = BlendMode.DstOut)
+        }
+        if (scroll.canScrollForward) {
+            drawRect(end, topLeft = Offset(0f, size.height - band), size = extent,
+                alpha = ((scroll.maxValue - scroll.value) / band).coerceIn(0f, 1f), blendMode = BlendMode.DstOut)
+        }
+    }
+}
+
 @Composable
 internal fun PlayerDetails(
     app: TrackFerryApp?, track: Track, tech: SongTech?, qualityText: String, output: String, talk: TalkUiState,
@@ -224,8 +254,9 @@ internal fun PlayerDetails(
     val sleep = app?.playbackController?.listening?.sleepPlan?.collectAsState()?.value
     val layout = DesignTokens.Layout
     androidx.compose.runtime.key(track.id) {
+        val scroll = rememberScrollState()
         Column(
-            Modifier.fillMaxSize().spec("home.songDetails").verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().spec("home.songDetails").detailEdges(scroll).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(layout.spaceSmDp),
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(layout.spaceSmDp)) {

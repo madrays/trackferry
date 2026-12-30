@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -551,6 +553,68 @@ class PhoneLayoutFixesTest {
         rule.runOnIdle { assertEquals("n30", picked); assertEquals(0, dock) }
         rule.runOnIdle { (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
         rule.runOnIdle { assertTrue(!open.value) }
+    }
+
+    @Test fun chartActionsKeepTheirTouchAreaAndPlayTheCurrentBoardAcrossThemes() {
+        val repo = SandboxRepository()
+        val preset = mutableStateOf(ThemePreset.Mist)
+        val played = mutableListOf<String>()
+        rule.setContent {
+            TrackFerryTheme(preset.value) {
+                ChartsScreen(null, repo::getCharts, { played += it.id }, {})
+            }
+        }
+        val expected = repo.getCharts("netease").first().items.first().track.id
+        for (theme in listOf(ThemePreset.Mist, ThemePreset.Night)) {
+            rule.runOnIdle { preset.value = theme }
+            val play = rule.onNodeWithText("播放全榜", substring = true)
+            val save = rule.onNodeWithText("存成歌单")
+            for (button in listOf(play, save)) {
+                button.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(DesignTokens.Layout.chipHeightDp)
+            }
+            val layout = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText("播放全榜", substring = true, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+            val text = layout.single()
+            assertTrue("$theme ${text.size}, paragraph=${text.multiParagraph.width}×${text.multiParagraph.height}, " +
+                "line=${text.getLineRight(0) - text.getLineLeft(0)}, lines=${text.lineCount}, " +
+                "overflow=${text.didOverflowWidth}/${text.didOverflowHeight}", !text.hasVisualOverflow)
+            assertEquals(DesignTokens.paletteFor(theme).inkOnStone, text.layoutInput.style.color)
+            play.performTouchInput { down(center); cancel() }
+            play.performTouchInput { click() }
+        }
+        rule.runOnIdle { assertEquals(listOf(expected, expected), played) }
+    }
+
+    @Test fun detailsFadeOnlyTowardsMoreContentAndReleaseTheLastRow() {
+        lateinit var view: android.view.View
+        lateinit var state: androidx.compose.foundation.ScrollState
+        val side = DesignTokens.Layout.raftDp
+        val px = with(rule.density) { side.roundToPx() }
+        rule.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            state = rememberScrollState()
+            Box(Modifier.size(side).background(Color.Blue)) {
+                Column(Modifier.fillMaxSize().detailEdges(state).verticalScroll(state)) {
+                    repeat(2) { Box(Modifier.size(side).background(Color.White)) }
+                }
+            }
+        }
+        fun pixels(): Pair<Int, Int> {
+            rule.waitForIdle()
+            val image = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { view.draw(android.graphics.Canvas(image)) }
+            fun red(y: Int) = android.graphics.Color.red(image.getPixel(px / 2, y))
+            assertEquals(255, red(px / 2))
+            return (red(1) to red(px - 2)).also { image.recycle() }
+        }
+        val start = pixels()
+        assertEquals(255, start.first)
+        assertTrue(start.second < 32)
+        rule.runOnIdle { state.dispatchRawDelta(state.maxValue.toFloat()) }
+        val end = pixels()
+        assertTrue(end.first < 32)
+        assertEquals(255, end.second)
     }
 
     @Test fun scrolledContentLeavesTheTopBarClear() {

@@ -34,6 +34,33 @@ import org.robolectric.annotation.GraphicsMode
 class QueueAndDownloadUiTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun openingQueueIncludesTheManagerAndUpcomingSongOnTheFirstFrame() {
+        val app = ApplicationProvider.getApplicationContext<TrackFerryApp>()
+        rule.runOnUiThread {
+            app.updateServerConfig(ServerConfig(isSandboxMode = true))
+            app.setThemePreset(ThemePreset.Mist)
+        }
+        val next = app.playbackStore.state.value.queue[1]
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        rule.setContent {
+            back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            TrackFerryRoot(app, isForeground = true)
+        }
+        repeat(3) {
+            val launch = rule.onNodeWithContentDescription("播放列表，", substring = true)
+            launch.assertIsDisplayed()
+            rule.mainClock.autoAdvance = false
+            launch.performClick()
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithText("查找、管理与存档", useUnmergedTree = true).assertExists()
+            rule.onNodeWithText(next.title, useUnmergedTree = true).assertExists()
+            rule.mainClock.autoAdvance = true
+            rule.onNodeWithText(next.title).assertIsDisplayed().assertHasClickAction()
+            rule.runOnIdle { back.onBackPressed() }
+            rule.onNodeWithText(next.title).assertDoesNotExist()
+        }
+    }
+
     @Test fun playbackSettingsKeepThreeIndependentSwitchesAndEqualFontSizeTargets() {
         val app = ApplicationProvider.getApplicationContext<TrackFerryApp>()
         val before = app.playbackStore.state.value
