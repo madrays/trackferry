@@ -41,6 +41,7 @@ import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.player.HeardTrack
+import com.trackferry.nativeapp.player.SleepTarget
 import com.trackferry.nativeapp.stage.CoverArtwork
 import androidx.compose.ui.text.font.FontWeight
 import com.trackferry.nativeapp.TrackFerryApp
@@ -263,6 +264,10 @@ internal fun RecentSongs(recent: List<HeardTrack>, current: String?, playing: Bo
     }
 }
 
+internal fun SleepTarget.description(): String = if (afterSong) "$name · 播完这首暂停"
+    else "$name · ${java.time.Instant.ofEpochMilli(deadline).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))} 暂停"
+
 @Composable
 internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRoute) -> Unit, pop: () -> Unit) {
     val listening = app.playbackController.listening
@@ -277,48 +282,54 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
         when (route) {
             SheetRoute.Sleep -> {
+                fun setTimer(minutes: Int) {
+                    if (!listening.sleep(minutes)) return
+                    val plan = listening.sleepPlan.value
+                    app.playbackStore.showSuccess(plan?.description() ?: "已取消定时")
+                    pop()
+                }
                 var now by remember { mutableStateOf(System.currentTimeMillis()) }
                 LaunchedEffect(until) { while (until > now) { delay(1_000); now = System.currentTimeMillis() } }
                 val target = app.playbackController.sleepOutput()?.name ?: "本机"
                 sleep?.let { plan ->
                     val remaining = if (plan.afterSong) "播完这首暂停" else "还剩 ${((until - now + 59_999) / 60_000).coerceAtLeast(1)} 分钟"
-                    ListenOption("取消定时", "${plan.name} · $remaining") {
-                        listening.sleep(0)
-                        pop()
-                    }
+                    ListenOption("取消定时", "${plan.name} · $remaining", tag = "player.sleep.cancel") { setTimer(0) }
                 }
                 ListenOption("播完这首暂停", target, enabled = playback.currentTrack != null, tag = "player.sleep.song") {
-                    listening.sleep(-1)
-                    pop()
+                    setTimer(-1)
                 }
                 if (playback.outputTargetId != "local") QueueNote("手机需保持连接。设备按回报的进度暂停，已换歌或无法确认时会取消本首定时。")
                 listOf(15, 30, 45, 60).forEach { minutes ->
-                    ListenOption("$minutes 分钟后暂停", target) { listening.sleep(minutes); pop() }
+                    ListenOption("$minutes 分钟后暂停", target, tag = "player.sleep.$minutes") { setTimer(minutes) }
                 }
             }
             SheetRoute.PlayerSettings -> {
                 val me by app.currentMe.collectAsState()
                 if (me.canChangeMode) ModeRow(listening = me.isLocalPlayer) { push(SheetRoute.Experience) }
-                ListenOption("睡眠定时", sleep?.let { it.name + " · 已开启" }.orEmpty()) { push(SheetRoute.Sleep) }
+                ListenOption("睡眠定时", sleep?.description().orEmpty(), forward = true) { push(SheetRoute.Sleep) }
                 var showPreload by remember { mutableStateOf(false) }
                 PreloadSettingsCard(app, showPreload) { showPreload = !showPreload }
                 var size by remember { mutableStateOf(app.preferences.loadLyricFontSize()) }
-                listOf("Small" to "小", "Medium" to "中", "Large" to "大").forEach { (key, text) ->
-                    ListenOption("歌词大小 · $text", chosen = size == key) {
-                        size = key
-                        app.preferences.saveLyricFontSize(key)
+                val sizes = remember { mapOf("小" to "Small", "中" to "Medium", "大" to "Large") }
+                Column(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Layout.space2xlDp),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+                    Text("歌词大小", color = LocalPalette.current.ink, fontSize = DesignTokens.TypeSize.body)
+                    val selected = sizes.entries.firstOrNull { it.value == size }?.key ?: "中"
+                    SegmentedRow(sizes.keys.toList(), selected, minTouchHeight = DesignTokens.Layout.chipHeightDp) {
+                        size = sizes.getValue(it)
+                        app.preferences.saveLyricFontSize(size)
                     }
                 }
                 PlayerLightSetting(app)
-                ListenOption("热评气泡", chosen = playback.showCommentBubbles) { app.playbackStore.toggleCommentBubbles() }
-                ListenOption("显示译文", chosen = playback.showTranslation) { app.playbackStore.toggleTranslation() }
+                ListenSwitch("热评气泡", playback.showCommentBubbles) { app.playbackStore.toggleCommentBubbles() }
+                ListenSwitch("显示译文", playback.showTranslation) { app.playbackStore.toggleTranslation() }
             }
             SheetRoute.Sound -> {
                 QualityTier.entries.forEach { tier ->
                     ListenOption(if (tier == QualityTier.Original) tier.label else "${tier.bitrateKbps} kbps",
                         chosen = playback.qualityTier == tier) { app.setCurrentRouteQuality(tier, applyImmediately = true) }
                 }
-                ListenOption("均衡器") { push(SheetRoute.Eq) }
+                ListenOption("均衡器", forward = true) { push(SheetRoute.Eq) }
             }
             SheetRoute.Account -> ListeningAccount(app)
             else -> Unit

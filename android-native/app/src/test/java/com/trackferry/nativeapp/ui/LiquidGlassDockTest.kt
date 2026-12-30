@@ -71,7 +71,9 @@ class LiquidGlassDockTest {
             val lines = mutableListOf<TextLayoutResult>()
             rule.onNodeWithText(tab.label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
-            assertTrue(!lines.single().hasVisualOverflow)
+            val text = lines.single()
+            assertTrue("$tab ${text.size} paragraph=${text.multiParagraph.width}×${text.multiParagraph.height} " +
+                "line=${text.getLineRight(0) - text.getLineLeft(0)}", !text.hasVisualOverflow)
         }
         val home = lens.fetchSemanticsNode().boundsInRoot.center.x
         assertTrue(home > capsule.fetchSemanticsNode().boundsInRoot.center.x)

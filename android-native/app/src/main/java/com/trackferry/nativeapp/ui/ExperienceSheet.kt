@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -29,6 +32,9 @@ import androidx.compose.ui.text.TextStyle
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
+import com.trackferry.nativeapp.design.TfIcon
+import com.trackferry.nativeapp.design.TfSwitch
+import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.network.AdminApiHelper
@@ -51,7 +57,7 @@ internal fun IdentityGate(app: TrackFerryApp) {
 
 @Composable
 internal fun ListenOption(label: String, hint: String = "", chosen: Boolean? = null, enabled: Boolean = true,
-    tag: String? = null, action: () -> Unit) {
+    tag: String? = null, forward: Boolean = false, action: () -> Unit) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val font = TextStyle(fontSize = DesignTokens.TypeSize.body)
@@ -64,6 +70,25 @@ internal fun ListenOption(label: String, hint: String = "", chosen: Boolean? = n
             Text(label, style = font, color = if (enabled) palette.ink else palette.ink2)
             if (hint.isNotBlank()) Text(hint, fontSize = DesignTokens.TypeSize.caption, color = palette.ink2)
         }
+        if (forward) {
+            Spacer(Modifier.width(layout.spaceXlDp))
+            TfVectorIcon(TfIcon.ChevronRight, palette.ink2, size = layout.gutterDp)
+        }
+    }
+}
+
+@Composable
+internal fun ListenSwitch(label: String, checked: Boolean, hint: String = "", tag: String? = null, change: (Boolean) -> Unit) {
+    val palette = LocalPalette.current
+    val layout = DesignTokens.Layout
+    val marked = if (tag != null) Modifier.spec(tag, layout.chipRadiusDp) else Modifier
+    SheetOptionRow(modifier = marked.toggleable(checked, role = Role.Switch, onValueChange = change)) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = palette.ink, fontSize = DesignTokens.TypeSize.body)
+            if (hint.isNotBlank()) Text(hint, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+        }
+        Spacer(Modifier.width(layout.spaceXlDp))
+        TfSwitch(checked, onCheckedChange = null)
     }
 }
 

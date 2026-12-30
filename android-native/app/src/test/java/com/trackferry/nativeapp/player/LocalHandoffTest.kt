@@ -794,6 +794,30 @@ class LocalHandoffTest {
         } finally { phone.release() }
     }
 
+    @Test fun offlineTimerRequiresTheBoundAccountAndCannotControlOtherOutputsInListenMode() = runBlocking {
+        val phone = controller()
+        try {
+            route = RouteStatus(RouteKind.Offline)
+            phone.store.setQueue(listOf(FakeMvHost.track("11")), autoPlay = false)
+            assertFalse(phone.listening.sleep(15))
+            assertTrue(phone.store.state.value.notice?.failed == true)
+            assertEquals(null, phone.listening.sleepPlan.value)
+            phone.listening.bind(me.copy(experienceMode = "local_player"), base) { true }
+            assertTrue(phone.listening.sleep(15))
+            val deadline = phone.listening.until.value
+            assertTrue(deadline > System.currentTimeMillis())
+            phone.store.setOutputTarget("speaker")
+            assertFalse(phone.listening.sleep(-1))
+            assertEquals(deadline, phone.listening.until.value)
+            assertTrue(writes.isEmpty())
+            phone.store.setOutputTarget("local")
+            assertTrue(phone.listening.sleep(-1))
+            assertEquals(0L, phone.listening.until.value)
+            assertTrue(phone.listening.takeEnd())
+            assertFalse(phone.listening.takeEnd())
+        } finally { phone.release() }
+    }
+
     @Test fun sleepAtEndSurvivesPauseAndStopsBeforeRepeatOne() = runBlocking {
         val phone = controller()
         val exo = player()

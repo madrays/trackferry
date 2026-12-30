@@ -176,22 +176,57 @@ class PlaybackInteractionsTest {
     }
 
     @Test fun verticalAndCancelledDragsDoNotChangeSongPage() {
-        val page = mutableStateOf(PlayerPage.Lyrics)
+        lateinit var pager: PlayerPagerState
         val active = mutableStateOf(true)
         rule.setContent {
-            Box(Modifier.fillMaxWidth().height(DesignTokens.Layout.raftDp).testTag("pages")
-                .playerSwipe(page.value, active.value) { page.value = it })
+            pager = rememberPlayerPager()
+            PlayerPager(pager, active.value, Modifier.fillMaxWidth().height(DesignTokens.Layout.raftDp).testTag("pages")) {}
         }
         val stage = rule.onNodeWithTag("pages")
         stage.performTouchInput { swipeUp() }
         stage.performTouchInput { down(center); moveTo(centerLeft); cancel() }
-        rule.runOnIdle { assertEquals(PlayerPage.Lyrics, page.value) }
+        rule.runOnIdle { assertEquals(PlayerPage.Lyrics, pager.page); assertEquals(1f, pager.position) }
         stage.performTouchInput { swipeLeft() }
-        rule.runOnIdle { assertEquals(PlayerPage.Details, page.value); active.value = false }
+        rule.runOnIdle { assertEquals(PlayerPage.Details, pager.page); active.value = false }
         stage.performTouchInput { swipeRight() }
-        rule.runOnIdle { assertEquals(PlayerPage.Details, page.value) }
+        rule.runOnIdle { assertEquals(PlayerPage.Details, pager.page) }
     }
 
+    @Test fun heldDragMovesTheStageBeforeReleaseAndReversesWithoutRecomposingThePage() {
+        lateinit var pager: PlayerPagerState
+        var pages = 0
+        rule.setContent {
+            pager = rememberPlayerPager()
+            SideEffect { pages++ }
+            PlayerPager(pager, true, Modifier.fillMaxWidth().height(DesignTokens.Layout.raftDp).testTag("pages")) { page ->
+                Box(Modifier.fillMaxWidth().height(DesignTokens.Layout.raftDp).testTag(page.name))
+            }
+        }
+        val stage = rule.onNodeWithTag("pages")
+        val lyrics = rule.onNodeWithTag(PlayerPage.Lyrics.name, useUnmergedTree = true)
+        val width = stage.fetchSemanticsNode().boundsInRoot.width
+        val initial = pages
+        stage.performTouchInput { down(center); moveBy(Offset(-width * 0.30f, 0f)) }
+        val first = lyrics.fetchSemanticsNode().boundsInRoot.width
+        assertTrue(first < width * 0.85f)
+        stage.performTouchInput { moveBy(Offset(-width * 0.12f, 0f)) }
+        assertTrue(lyrics.fetchSemanticsNode().boundsInRoot.width < first)
+        stage.performTouchInput { moveBy(Offset(width * 0.75f, 0f)) }
+        assertTrue(lyrics.fetchSemanticsNode().boundsInRoot.left > width * 0.2f)
+        rule.runOnIdle { assertEquals(initial, pages); assertEquals(PlayerPage.Lyrics, pager.page) }
+        stage.performTouchInput { up() }
+        rule.runOnIdle { assertEquals(PlayerPage.Cover, pager.page); assertEquals(0f, pager.position) }
+        stage.performTouchInput { swipeRight() }
+        rule.runOnIdle { assertEquals(0f, pager.position); pager.select(PlayerPage.Details) }
+        rule.runOnIdle { assertEquals(2f, pager.position) }
+        lyrics.assertDoesNotExist()
+        stage.performTouchInput { swipeLeft() }
+        rule.runOnIdle { assertEquals(2f, pager.position) }
+        stage.performTouchInput { down(center); moveBy(Offset(width * 0.25f, -width * 0.32f)); up() }
+        rule.runOnIdle { assertEquals(PlayerPage.Details, pager.page); assertEquals(2f, pager.position) }
+        stage.performTouchInput { down(center); moveBy(Offset(width * 0.4f, 0f)); cancel() }
+        rule.runOnIdle { assertEquals(2f, pager.position) }
+    }
     @Test fun miniBarSkipsOnceAndKeepsSingleSongReplay() {
         val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
         val output = OutputTarget("local", "本机", "", OutputKind.Local)

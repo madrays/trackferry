@@ -12140,17 +12140,20 @@ internal fun SegmentedRow(
     selected: String,
     enabled: Boolean = true,
     disabledOption: String? = null,
+    minTouchHeight: Dp = DesignTokens.Layout.nowBarCoverSizeDp - DesignTokens.Layout.dockCapsulePaddingDp * 2,
     onSelect: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val trackShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
     val pillShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
+    val textHeight = with(LocalDensity.current) { DesignTokens.TypeSize.microLineHeight.toDp() }
+    val cellHeight = maxOf(minTouchHeight, textHeight + DesignTokens.Layout.spaceXsDp * 2)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.55f)
-            .height(DesignTokens.Layout.nowBarCoverSizeDp)
+            .height(cellHeight + DesignTokens.Layout.dockCapsulePaddingDp * 2)
             .clip(trackShape)
             .glass(palette, GlassLayer.Track)
             .padding(DesignTokens.Layout.dockCapsulePaddingDp),

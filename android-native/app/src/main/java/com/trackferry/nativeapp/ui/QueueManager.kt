@@ -3,7 +3,6 @@ package com.trackferry.nativeapp.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -93,12 +92,21 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
             }
         }
     }
+    LaunchedEffect(playback.currentIndex) {
+        selection?.takeIf { playback.currentIndex in it }?.let { selection = it - playback.currentIndex }
+    }
     val chosen = selection
     val filter = query
     // 只有空查询才代表整份队列。防抖和检索期间还没有可全选的结果。
     val searching = filter.isNotBlank() && matches == null
     val rows = if (filter.isBlank()) null else matches.orEmpty()
     val count = rows?.size ?: queue.size
+    val hidden = remember(chosen, rows, searching) {
+        if (chosen.isNullOrEmpty() || rows == null || searching) 0
+        else if (chosen.size < rows.size) chosen.count { rows.binarySearch(it) < 0 }
+        else chosen.size - rows.count(chosen::contains)
+    }
+    var confirmHidden by remember(chosen, filter, hidden) { mutableStateOf(false) }
     fun edit(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -110,7 +118,8 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
     }
     LazyColumn(Modifier.fillMaxWidth().spec("queue.manage"), verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
+            FlowRow(modifier = Modifier.padding(bottom = DesignTokens.Layout.spaceMdDp),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
                 QueueTool("返回") { back() }
                 if (local && chosen == null) {
@@ -137,13 +146,21 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
                             if (selection != null && query == filter) selection = selected
                         }
                     }
-                    QueueTool("移除所选（${chosen.size}）", chosen.isNotEmpty(), enabled = !busy && chosen.isNotEmpty()) {
-                        if (chosen.isNotEmpty()) edit { phone.removeSelected(queue, chosen); selection = null }
+                    val confirmed = confirmHidden
+                    val removeLabel = if (confirmed) "确认移除 ${chosen.size} 首" else "移除所选（${chosen.size}）"
+                    QueueTool(removeLabel, chosen.isNotEmpty(), enabled = !busy && !searching && chosen.isNotEmpty()) {
+                        if (query != filter || selection !== chosen || chosen.isEmpty() || searching) return@QueueTool
+                        if (hidden > 0 && !confirmed) confirmHidden = true
+                        else edit { phone.removeSelected(queue, chosen); selection = null }
                     }
                 }
             }
             if (queue.isNotEmpty()) QueueQuery(query) { query = it }
-            if (chosen != null) QueueNote("批量移除会保留当前曲目")
+            if (chosen != null) QueueNote(
+                if (hidden > 0) "已选 ${chosen.size} 首，含当前筛选未显示的 $hidden 首。移除会包括这些歌。"
+                else "批量移除会保留当前曲目",
+                failed = hidden > 0,
+            )
             if (!local && phone.tvNow?.whole == false) {
                 QueueNote("先查当前附近的歌曲，整份列表需要分段读取。")
                 if (query.isNotBlank()) QueueTool("查找完整列表") { castQuery = query.trim() }
@@ -152,7 +169,8 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
             if (error.isNotBlank()) QueueNote(error, true)
             if (count == 0) QueueNote(if (queue.isEmpty()) "没有在放的歌" else if (searching) "正在查找…" else "没找到这首歌")
         }
-        items(count, key = { rows?.get(it) ?: it }) { n ->
+        // 按位置惰性取行。重复的歌曲不共用标识，也不为整库生成一份键表。
+        items(count) { n ->
             val index = rows?.get(n) ?: n
             val track = queue[index]
             val current = index == playback.currentIndex
@@ -206,7 +224,7 @@ private fun QueueArchives(
     LazyColumn(Modifier.fillMaxWidth().spec("queue.archives")) {
         item { QueueTool("返回") { back() } }
         if (local.isNotEmpty()) item { QueueNote("本机保留的列表") }
-        items(local, key = { "local-" + it.id }) { entry ->
+        keyedItems(local, key = { "local-" + it.id }) { entry ->
             ListenOption(entry.list.ifBlank { entry.track.title }, "本机 · 第 ${entry.index + 1} 首，共 ${entry.total} 首", enabled = !busy) {
                 controller.putBack(entry.id)
                 done()
@@ -230,7 +248,7 @@ private fun QueueArchives(
             if (error.isNotBlank()) { QueueNote(error, true); QueueTool("重新读取") { refresh() } }
             else if (!busy && saved.isEmpty()) QueueNote("还没有服务端存档")
         }
-        items(saved, key = { "server-" + it.id }) { entry ->
+        keyedItems(saved, key = { "server-" + it.id }) { entry ->
             ListenOption(entry.title.ifBlank { entry.current },
                 "第 ${entry.index + 1} 首，共 ${entry.total} 首　${entry.current}　${formatTrackDurationText(entry.position)}",
                 enabled = !busy && entry.total > 0) {
@@ -317,7 +335,7 @@ private fun CastSearch(app: TrackFerryApp, id: String, query: String, back: () -
             QueueNote("查找「$query」　已查 $read / ${state?.total ?: 0} 首，匹配 ${matches.size} 首")
             if (error.isNotBlank()) QueueNote(error, true)
         }
-        items(matches, key = { it.first }) { (index, track) ->
+        keyedItemsIndexed(matches, "cast", { it.first.toString() }) { _, (index, track) ->
             QueueSongRow(track.artwork, track.coverUrl, track.title, "第 ${index + 1} 首　${track.artist}",
                 enabled = !busy && track.canStart(), onPlay = {
                     val snapshot = state ?: return@QueueSongRow

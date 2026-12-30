@@ -1,14 +1,30 @@
 package com.trackferry.nativeapp.ui
 
 import android.view.View
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -18,7 +34,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.isLibraryWma
 import com.trackferry.nativeapp.design.DesignTokens
+import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.LocalPalette
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.SandboxSimulationState
@@ -27,6 +45,11 @@ import com.trackferry.nativeapp.model.TalkUiState
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.SongTech
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
 
 internal enum class PlayerPage(val label: String) { Cover("封面"), Lyrics("歌词"), Details("歌曲详情") }
 
@@ -57,35 +80,114 @@ internal fun Track.playbackQuality(
     return if (simulation.offlineCacheHit || isOfflineCached) "$text · 离线" else text
 }
 
-/** 只在舞台内抢横向手势。竖向滚动、点歌词、拖进度和弹窗沿用各自的处理。 */
-internal fun Modifier.playerSwipe(page: PlayerPage, enabled: Boolean, change: (PlayerPage) -> Unit): Modifier {
-    if (!enabled) return this
-    return semantics {
-        customActions = PlayerPage.entries.filterNot { it == page }.map { target ->
-            CustomAccessibilityAction("显示" + target.label) { change(target); true }
+/** 以页宽为单位，拖动和吸附共用一个位置。切换方向时直接接住当前画面。 */
+internal class PlayerPagerState(private val scope: CoroutineScope) {
+    var page by mutableStateOf(PlayerPage.Lyrics)
+        private set
+    var position by mutableFloatStateOf(page.ordinal.toFloat())
+        private set
+    private var settling: Job? = null
+    private var dragging by mutableStateOf(false)
+    val moving by derivedStateOf { dragging || position != page.ordinal.toFloat() }
+
+    fun drag(delta: Float) {
+        settling?.cancel()
+        dragging = true
+        position = (position + delta).coerceIn(0f, PlayerPage.entries.lastIndex.toFloat())
+    }
+
+    fun release(commit: Boolean) {
+        val delta = position - page.ordinal
+        val next = if (commit && abs(delta) >= 0.14f) page.ordinal + delta.sign.toInt() else page.ordinal
+        select(PlayerPage.entries[next])
+    }
+
+    fun select(next: PlayerPage) {
+        settling?.cancel()
+        page = next
+        dragging = false
+        val end = next.ordinal.toFloat()
+        if (position == end) return
+        settling = scope.launch {
+            animate(position, end, animationSpec = spring(
+                dampingRatio = 1f, stiffness = DesignTokens.Motion.springSnapStiffness, visibilityThreshold = 0.0005f,
+            )) { value, _ -> position = value }
+            position = end
         }
-    }.pointerInput(page) {
-        var distance = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { distance = 0f },
-            onDragCancel = { distance = 0f },
-            onHorizontalDrag = { _, delta -> distance += delta },
-            onDragEnd = {
-                if (kotlin.math.abs(distance) >= size.width * 0.14f) {
-                    val index = page.ordinal + if (distance < 0f) 1 else -1
-                    PlayerPage.entries.getOrNull(index)?.let(change)
+    }
+}
+
+@Composable
+internal fun rememberPlayerPager(): PlayerPagerState {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { PlayerPagerState(scope) }
+}
+
+@Composable
+internal fun PlayerPager(
+    state: PlayerPagerState, enabled: Boolean, modifier: Modifier = Modifier, content: @Composable (PlayerPage) -> Unit,
+) {
+    val active = LocalTabActive.current
+    val gestures = if (!enabled) Modifier else Modifier.semantics {
+        customActions = PlayerPage.entries.filterNot { it == state.page }.map { target ->
+            CustomAccessibilityAction("显示" + target.label) { state.select(target); true }
+        }
+    }.pointerInput(state) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var horizontal = false
+            var commit = false
+            try {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                    if (change.id != down.id || change.isConsumed) break
+                    if (change.changedToUp()) {
+                        if (horizontal) {
+                            commit = true
+                            change.consume()
+                        }
+                        break
+                    }
+                    if (!change.pressed) break
+                    val dx = if (horizontal) change.position.x - change.previousPosition.x else {
+                        val delta = change.position - down.position
+                        val slop = viewConfiguration.touchSlop
+                        if (maxOf(abs(delta.x), abs(delta.y)) <= slop) continue
+                        // 先判方向再消费。竖滑交给歌词或详情，轻点交给行内操作。
+                        if (abs(delta.y) >= abs(delta.x)) break
+                        horizontal = true
+                        delta.x - delta.x.sign * slop
+                    }
+                    change.consume()
+                    state.drag(-dx / size.width.coerceAtLeast(1))
                 }
-            },
-        )
+            } finally {
+                if (horizontal) state.release(commit)
+            }
+        }
+    }
+    Box(modifier.clipToBounds().then(gestures)) {
+        for (stage in PlayerPage.entries) {
+            val visible by remember(state, stage) {
+                derivedStateOf { state.page == stage || abs(state.position - stage.ordinal) < 1f }
+            }
+            if (!visible) continue
+            val current = state.page == stage
+            androidx.compose.runtime.key(stage) {
+                Box(Modifier.matchParentSize().graphicsLayer {
+                    translationX = (stage.ordinal - state.position) * size.width
+                }.then(if (current) Modifier else Modifier.clearAndSetSemantics { })) {
+                    CompositionLocalProvider(LocalTabActive provides (active && current)) { content(stage) }
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun PlayerLightSetting(app: TrackFerryApp) {
     val enabled by app.preferences.keepPlayerAwake.collectAsState()
-    ListenOption("播放页常亮", "仅在前台播放时保持亮屏", chosen = enabled, tag = "player.awake") {
-        app.preferences.saveKeepPlayerAwake(!enabled)
-    }
+    ListenSwitch("播放页常亮", enabled, "仅在前台播放时保持亮屏", "player.awake", app.preferences::saveKeepPlayerAwake)
 }
 
 /** 用独立的子视图持有常亮请求，退出舞台时不覆盖 MV 或别的视图的请求。 */
@@ -119,34 +221,37 @@ internal fun PlayerDetails(
 ) {
     val palette = LocalPalette.current
     val actions = LocalTrackFerryActions.current
+    val sleep = app?.playbackController?.listening?.sleepPlan?.collectAsState()?.value
+    val layout = DesignTokens.Layout
     androidx.compose.runtime.key(track.id) {
         Column(
             Modifier.fillMaxSize().spec("home.songDetails").verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
+            verticalArrangement = Arrangement.spacedBy(layout.spaceSmDp),
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
-                verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(layout.spaceSmDp)) {
                 QueueTool("歌词", onClick = showLyrics)
                 QueueTool("封面", onClick = showCover)
                 QueueTool(if (immersive) "退出沉浸" else "沉浸播放", immersive, onClick = toggleImmersive)
-                if (actions != null) QueueTool("睡眠定时") { actions.openPlayerPanel(SheetRoute.Sleep) }
+                if (actions != null) QueueTool("睡眠定时", sleep != null) { actions.openPlayerPanel(SheetRoute.Sleep) }
             }
-            Text(track.title, color = palette.inkBright, fontSize = DesignTokens.TypeSize.titleHero)
             val source = tech?.originName?.takeIf { it.isNotBlank() } ?: track.sourcePlatform
             QueueNote(listOf(output, source, formatTrackDurationText(track.durationMs)).filter { it.isNotBlank() }.joinToString(" · "))
-            if (track.artist.isNotBlank()) ListenOption("歌手", track.artist) { search(track.artist) }
-            if (track.album.isNotBlank()) ListenOption("专辑", track.album) { search(track.album) }
-            ListenOption("音质与版本", qualityText, action = quality)
+            sleep?.let { QueueNote(it.description()) }
+            Column(Modifier.fillMaxWidth().glass(palette, GlassLayer.Inset, RoundedCornerShape(layout.chipRadiusDp))) {
+                if (track.artist.isNotBlank()) ListenOption("歌手", track.artist, forward = true) { search(track.artist) }
+                if (track.album.isNotBlank()) ListenOption("专辑", track.album, forward = true) { search(track.album) }
+                ListenOption("音质与版本", qualityText, forward = true, action = quality)
+            }
             if (app != null) PlayerLightSetting(app)
             when (talk.status) {
                 TalkLoadStatus.Loading -> QueueNote("热评加载中")
-                TalkLoadStatus.Failed -> ListenOption("热评没取到，点一下再试", action = retry)
+                TalkLoadStatus.Failed -> ListenOption("热评没取到，点一下再试", forward = true, action = retry)
                 TalkLoadStatus.Empty -> QueueNote(if (talk.off) "热评已在设置中关闭" else "这首歌暂无热评")
                 TalkLoadStatus.Ready -> {
-                    ListenOption("查看全部热评", tag = "player.comments") { openComments(null) }
-                    ListenOption("热评气泡", chosen = bubbles, action = toggleBubbles)
+                    ListenOption("查看全部热评", tag = "player.comments", forward = true) { openComments(null) }
+                    ListenSwitch("热评气泡", bubbles) { toggleBubbles() }
                     talk.items.take(3).forEach { item ->
-                        ListenOption(item.author, item.content) { openComments(item.id) }
+                        ListenOption(item.author, item.content, forward = true) { openComments(item.id) }
                     }
                 }
             }

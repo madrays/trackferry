@@ -1982,6 +1982,8 @@ internal fun FloatingLiquidDock(
                                     ) {
                                         Text(
                                             text = tab.label,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             color = tint,
                                             style = tabLabelStyle,
                                             maxLines = 1,

@@ -9,8 +9,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
 class CatalogPlaybackTest {
     @Test fun mediaPagesIncludeTheLastSongAndRejectOverflow() {
         assertEquals(5000..5029, mediaRange(100, 50, 5030))

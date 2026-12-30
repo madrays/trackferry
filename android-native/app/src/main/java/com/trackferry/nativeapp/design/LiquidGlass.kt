@@ -180,7 +180,7 @@ internal fun LiquidGlassSurface(
     var measure: Modifier = Modifier
     val optics = if (lens && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val cornerPx = with(LocalDensity.current) { refractionRadius.toPx() }
-        val surfaceColor = p.glassFill.copy(alpha = 1f)
+        val surfaceColor = (if (!p.isDark && dock == null) p.waterTop else p.glassFill).copy(alpha = 1f)
         val resolvedTintAlpha = refractionTintAlpha ?: if (p.isDark) 0.14f else 0.20f
         if (dock != null) {
             val filter = remember(cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
@@ -237,7 +237,7 @@ internal fun LiquidGlassSurface(
 private fun Modifier.glassEdge(shape: Shape, p: TrackFerryPalette, layer: GlassLayer): Modifier = drawWithCache {
     val outer = layer == GlassLayer.Sheet || layer == GlassLayer.Floating ||
         layer == GlassLayer.Notice || layer == GlassLayer.Error
-    val strength = if (outer) 1f else 0.52f
+    val strength = if (!outer) 0.52f else if (p.isDark) 1f else 0.62f
     val sheenHeight = minOf(size.height * 0.42f, DesignTokens.Layout.playerCoverDp.toPx()).coerceAtLeast(1f)
     val sheen = Brush.verticalGradient(
         0f to p.glassTopHighlight.copy(alpha = p.glassTopHighlight.alpha * 0.38f * strength),

@@ -932,7 +932,7 @@ class PlaybackController(
         pushWidgetState(force = true)
     }
 
-    private fun isSandboxMode(): Boolean = when (repository) {
+    internal fun isSandboxMode(): Boolean = when (repository) {
         is SwitchingRepository -> repository.isSandboxMode()
         is NetworkRepository -> false
         else -> true

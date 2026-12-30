@@ -88,14 +88,15 @@ internal object LiquidGlassRefraction {
             float glare = isDark > 0.5 ? lum : 1.0 - lum;
             float transmission = (1.0 - tintAlpha) / (1.0 + 2.9 * max(0.0, glare - 0.17));
             rgb = mix(float3(surfaceColor.rgb), rgb, transmission);
-            rgb = mix(rgb, float3(1.0), topGlow * ((isDark > 0.5) ? 0.06 : 0.12));
+            rgb = mix(rgb, float3(1.0), topGlow * ((isDark > 0.5) ? 0.06 : 0.05));
 
             // 费涅尔柔和内折射高光（左上/右下对角自然渐变，无锯齿无死白边）
-            float edgeGlow = pow(e, 3.2);
+            float edgeGlow = pow(e, (isDark > 0.5) ? 3.2 : 6.0);
             float diag = clamp(dot(normalize(n + float2(0.0001)), normalize(float2(-0.68, -0.73))), -1.0, 1.0);
             float spec = 0.28 + 0.72 * max(diag, -diag * 0.65);
-            float rimStrength = (isDark > 0.5) ? 0.28 : 0.62;
-            rgb = clamp(rgb + float3(1.0) * (edgeGlow * spec * rimStrength), 0.0, 1.0);
+            // 浅底已经接近白色，只按剩余亮度提亮，避免封面旁出现一圈饱和白带。
+            float3 rim = (isDark > 0.5) ? float3(0.28) : (float3(1.0) - rgb) * 0.36;
+            rgb = clamp(rgb + rim * (edgeGlow * spec), 0.0, 1.0);
 
             return half4(half3(rgb), 1.0);
         }

@@ -120,7 +120,7 @@ internal fun visibleMoreRows(
 
 private val listeningRows = listOf(
     MoreRowSpec(label = "最近播放", note = "在这台设备上听过的歌", iconPath = "M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5", listen = SheetRoute.History),
-    MoreRowSpec(label = "播放设置", note = "睡眠定时、歌词大小", iconPath = "M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0", listen = SheetRoute.PlayerSettings),
+    MoreRowSpec(label = "播放设置", note = "睡眠定时、歌词大小", iconPath = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM10 8.5l5.5 3.5-5.5 3.5z", listen = SheetRoute.PlayerSettings),
     MoreRowSpec(label = "音质与音效", note = "播放音质、均衡器", iconPath = "M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4", listen = SheetRoute.Sound),
     MoreRowSpec(label = "我的下载", note = "已下载的歌曲", iconPath = "M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4", listen = SheetRoute.Downloads),
     MoreRowSpec(label = "我的账号", note = "个人资料、登录设备", iconPath = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0", listen = SheetRoute.Account),

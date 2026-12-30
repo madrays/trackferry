@@ -28,7 +28,7 @@ private val SwitchOutEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 @Composable
 fun TfSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -49,18 +49,15 @@ fun TfSwitch(
     val width = DesignTokens.Layout.searchBoxHeightDp // 52dp
     val height = DesignTokens.Layout.controlSecondaryIconDp + DesignTokens.Layout.dockCapsulePaddingDp // 30dp
 
+    // 整行已可切换时只绘制，避免读屏和触摸各出现两个操作入口。
+    val input = if (onCheckedChange == null) Modifier else Modifier
+        .semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off }
+        .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
     Canvas(
         modifier = modifier
             .size(width = width, height = height)
             .alpha(if (enabled) 1f else 0.55f)
-            .semantics {
-                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-            }
-            .clickable(
-                enabled = enabled,
-                role = Role.Switch,
-                onClick = { onCheckedChange(!checked) },
-            ),
+            .then(input),
     ) {
         val radius = size.height / 2f
         drawRoundRect(

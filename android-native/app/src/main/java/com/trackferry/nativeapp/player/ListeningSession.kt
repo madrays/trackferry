@@ -441,22 +441,40 @@ internal class ListeningSession(private val root: File, private val controller: 
         save()
     }
 
-    fun sleep(minutes: Int) {
+    private fun cancelSleep() {
         timer?.cancel()
         timer = null
         _until.value = 0L
         _sleepPlan.value = null
-        if (minutes !in listOf(-1, 15, 30, 45, 60) || archive == null) return
+    }
+
+    fun sleep(minutes: Int): Boolean {
+        if (minutes == 0) {
+            cancelSleep()
+            return true
+        }
+        if (minutes !in listOf(-1, 15, 30, 45, 60)) return false
         val state = store.state.value
+        // 虚构曲库没有账号存档，只在内存里为本机计时。真实账号离线后仍沿用原来的绑定。
+        if (controller.isSandboxMode()) {
+            if (state.outputTargetId != "local") {
+                store.setErrorMessage("演示模式只能给本机设置定时")
+                return false
+            }
+        } else if (archive == null) {
+            store.setErrorMessage("正在确认播放账号，请稍后重试")
+            return false
+        }
         val remote = controller.sleepOutput()
         if (state.outputTargetId != "local" && (remote == null || localOnly)) {
             store.setErrorMessage("设备不可用，请重新选择")
-            return
+            return false
         }
         if (minutes == -1 && state.currentTrack == null) {
             store.setErrorMessage("请先选择要播放的歌曲")
-            return
+            return false
         }
+        cancelSleep()
         val end = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
         val plan = SleepTarget(state.outputTargetId, remote?.name ?: "本机", end, controller.occurrence, state.currentTrack?.id)
         _sleepPlan.value = plan
@@ -477,6 +495,7 @@ internal class ListeningSession(private val root: File, private val controller: 
                 if (_sleepPlan.value === plan) _sleepPlan.value = null
             }
         }
+        return _sleepPlan.value === plan
     }
 
     fun songChanged(replaced: Boolean = false) {

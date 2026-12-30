@@ -76,6 +76,7 @@ import com.trackferry.nativeapp.core.dayText
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.glassColors
 import com.trackferry.nativeapp.design.glassTextFieldColors
@@ -428,7 +429,9 @@ internal fun QueueSheetContent(
     fun QueueInfo() {
         QueueHead(outputName, playlistName, playback.playMode.label, playback.queue.size)
         if (app != null && (playback.outputTargetId == "local" || playback.queue.isNotEmpty())) {
-            QueueTool(if (playback.outputTargetId == "local") "查找、管理与存档" else "查找歌曲") { manager = true }
+            Box(Modifier.padding(horizontal = DesignTokens.Layout.space3xlDp)) {
+                QueueTool(if (playback.outputTargetId == "local") "查找、管理与存档" else "查找歌曲") { manager = true }
+            }
         }
         if (playback.outputTargetId == "local" && playback.queue.isNotEmpty()) {
             ListAboutBlock(
@@ -724,6 +727,7 @@ internal fun QueueSongRow(
 @Composable
 internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val layout = DesignTokens.Layout
     val layer = when {
         !enabled -> GlassLayer.Disabled
         pressed -> GlassLayer.Selected
@@ -732,13 +736,15 @@ internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .sizeIn(minWidth = DesignTokens.Layout.folderTouchDp, minHeight = DesignTokens.Layout.folderTouchDp)
-            .clip(RoundedCornerShape(DesignTokens.Layout.folderTagRadiusDp))
+            .sizeIn(minWidth = layout.folderTouchDp, minHeight = layout.folderTouchDp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .glass(palette, layer)
-            .padding(horizontal = DesignTokens.Layout.folderIndentDp, vertical = DesignTokens.Layout.spaceSmDp),
+            .padding(vertical = layout.spaceXsDp),
     ) {
-        Text(text = text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+        LiquidGlassSurface(shape = CircleShape, elevation = layout.hairlineDp * 0, layer = layer) {
+            Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
+                fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = layout.spaceLgDp, vertical = layout.spaceSmDp))
+        }
     }
 }
 

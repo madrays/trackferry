@@ -2,8 +2,6 @@ package com.trackferry.nativeapp.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -151,7 +149,7 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
                 QueueTool("重试失败的 ${status.failed.size} 首") { app.saveOffline(status.failed.map { it.track }, owner) }
             }
         }
-        items(status.failed, key = { "failed-" + it.track.id }) { failed ->
+        keyedItems(status.failed, key = { "failed-" + it.track.id }) { failed ->
             ListenOption("重试 · " + failed.track.title, failed.reason) { app.saveOffline(listOf(failed.track), owner) }
         }
         item {
@@ -162,7 +160,7 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
                 else -> "还没有可播放的下载"
             })
         }
-        itemsIndexed(songs, key = { _, song -> song.id }) { index, track ->
+        keyedItemsIndexed(songs, "download", Track::id) { index, track ->
             QueueSongRow(track.artwork, track.coverUrl, track.title, track.artist, onPlay = {
                 app.playbackController.playDownloads(songs, index)
                 close()
@@ -172,7 +170,7 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
                 }
             }
         }
-        if (query.isBlank()) items(missing, key = { "missing-$it" }) { id ->
+        if (query.isBlank()) keyedItems(missing, key = { "missing-$it" }) { id ->
             ListenOption("曲库中已找不到的下载", if (removing == id) "再次点击移除" else "移除下载") {
                 if (removing == id) { repo.removeDownload(id); removing = "" } else removing = id
             }

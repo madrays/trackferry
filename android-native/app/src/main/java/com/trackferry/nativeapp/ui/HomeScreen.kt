@@ -41,8 +41,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -340,14 +338,13 @@ fun HomeScreen(
             delay(3_000L)
         }
     }
-    var page by remember(track == null) { mutableStateOf(PlayerPage.Lyrics) }
+    val pager = androidx.compose.runtime.key(track == null) { rememberPlayerPager() }
+    val page = pager.page
     var immersive by remember(track == null) { mutableStateOf(false) }
     val largeCoverMode = page == PlayerPage.Cover
     var showLyricTools by remember { mutableStateOf(false) }
-    fun changePage(next: PlayerPage) {
-        if (next != PlayerPage.Lyrics) showLyricTools = false
-        page = next
-    }
+    fun changePage(next: PlayerPage) = pager.select(next)
+    LaunchedEffect(page) { if (page != PlayerPage.Lyrics) showLyricTools = false }
     var lyricFontSize by remember(tabActive) {
         mutableStateOf(
             runCatching { LyricFontSize.valueOf(app?.preferences?.loadLyricFontSize() ?: "Medium") }
@@ -356,7 +353,7 @@ fun HomeScreen(
     }
     val showTranslation = playback.showTranslation
 
-    val focus = rememberLyricFocus(track?.id, lyrics, playback.lyricOffsetMs, position, tabActive)
+    val focus = rememberLyricFocus(track?.id, lyrics, playback.lyricOffsetMs, position, tabActive && page != PlayerPage.Details)
 
     // 播放器按钮的读屏名称和网页同一套说法
     val eq = app?.audioDsp?.eqState?.collectAsState()?.value
@@ -1116,7 +1113,7 @@ fun HomeScreen(
                     lyrics = lyrics,
                     focus = focus,
                     position = position,
-                    advancing = advancing,
+                    advancing = advancing && page == PlayerPage.Lyrics,
                     offsetMs = playback.lyricOffsetMs,
                     showTranslation = showTranslation,
                     fontSize = lyricFontSize,
@@ -1130,16 +1127,9 @@ fun HomeScreen(
             @Composable
             fun SongPages(forceStartAlign: Boolean = false) {
                 PlayerLight(app, advancing && !showLyricPicker && !playback.isBuffering)
-                AnimatedContent(
-                    targetState = page,
-                    modifier = Modifier.fillMaxSize().spec("home.pages")
-                        .playerSwipe(page, tabActive && !showLyricPicker && !playback.isScrubbing, ::changePage),
-                    transitionSpec = {
-                        val sign = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                        (slideInHorizontally(tween(220)) { sign * it / 3 } + fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(200)) { -sign * it / 3 } + fadeOut(tween(150)))
-                    },
-                    label = "StageMode",
+                PlayerPager(
+                    state = pager, enabled = tabActive && !showLyricPicker && !playback.isScrubbing,
+                    modifier = Modifier.fillMaxSize().spec("home.pages"),
                 ) { stage ->
                     when (stage) {
                         PlayerPage.Lyrics -> SongLyrics(forceStartAlign)
@@ -1200,7 +1190,7 @@ fun HomeScreen(
             // 公共歌词右下角微调工具条
             @Composable
             fun LyricToolsAnchor(modifier: Modifier) {
-                if (lyrics.isEmpty() || page != PlayerPage.Lyrics) return
+                if (lyrics.isEmpty() || page != PlayerPage.Lyrics || pager.moving) return
                 Box(modifier = modifier.zIndex(5f)) {
                     AnimatedContent(
                         targetState = showLyricTools,
@@ -1325,7 +1315,7 @@ fun HomeScreen(
                                     .raftBottom(onRaftBottom, idealCover),
                             )
                         }
-                        if (!immersive && page == PlayerPage.Lyrics && playback.showCommentBubbles && comments.isNotEmpty()) {
+                        if (!immersive && page == PlayerPage.Lyrics && !pager.moving && playback.showCommentBubbles && comments.isNotEmpty()) {
                             CommentBubblesOverlay(
                                 trackKey = track.id,
                                 comments = comments,
@@ -1440,7 +1430,7 @@ fun HomeScreen(
                                 .testTag("home.lyricStage"),
                         ) {
                             SongPages(forceStartAlign = true)
-                            if (!immersive && page == PlayerPage.Lyrics && playback.showCommentBubbles && comments.isNotEmpty()) {
+                            if (!immersive && page == PlayerPage.Lyrics && !pager.moving && playback.showCommentBubbles && comments.isNotEmpty()) {
                                 CommentBubblesOverlay(
                                     trackKey = track.id,
                                     comments = comments,
@@ -1530,7 +1520,7 @@ fun HomeScreen(
                 ) {
                     SongPages()
                     // 热评飘浮气泡叠层（严格对齐 Comments.tsx:78-135 + comments.css:41-50）
-                    if (!immersive && page == PlayerPage.Lyrics && playback.showCommentBubbles && comments.isNotEmpty()) {
+                    if (!immersive && page == PlayerPage.Lyrics && !pager.moving && playback.showCommentBubbles && comments.isNotEmpty()) {
                         CommentBubblesOverlay(
                             trackKey = track.id,
                             comments = comments,

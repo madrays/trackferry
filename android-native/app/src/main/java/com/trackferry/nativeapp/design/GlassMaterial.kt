@@ -57,15 +57,15 @@ internal fun TrackFerryPalette.glassColors(layer: GlassLayer, blurred: Boolean =
         GlassLayer.Warning -> stops(bad, danger, 0.135f, 0.072f)
         GlassLayer.Disabled -> stops(ink, ink, 0.055f, 0.032f)
         GlassLayer.Quiet -> GlassColors(Color.Transparent, Color.Transparent)
-        GlassLayer.Floating -> if (blurred) stops(glassFill, sheetSolid, 0.67f, 0.60f)
-            else stops(elevated2, sheetSolid, 0.80f, 0.70f)
+        GlassLayer.Floating -> if (blurred) stops(if (isDark) glassFill else waterTop, sheetSolid, 0.67f, 0.60f)
+            else stops(if (isDark) elevated2 else waterTop, sheetSolid, 0.80f, 0.70f)
         GlassLayer.Sheet, GlassLayer.Notice, GlassLayer.Error -> {
             // 无采样的菜单可能直接浮在长列表上，提示条还可能跨越视频。遮字由这一层负责。
             val dense = layer != GlassLayer.Sheet
-            val a = if (blurred) (if (isDark) 0.70f else 0.76f) else if (dense) 0.91f else 0.86f
+            val a = if (blurred) (if (isDark) 0.70f else if (dense) 0.76f else 0.72f) else if (dense) 0.91f else 0.86f
             val b = if (blurred) a + 0.065f else if (dense) 0.94f else 0.92f
-            val top = lerp(elevated, waterTop, 0.31f)
-            val bottom = lerp(sheetSolid, waterBot, 0.34f)
+            val top = lerp(elevated, waterTop, if (isDark || dense) 0.31f else 0.68f)
+            val bottom = lerp(sheetSolid, if (isDark || dense) waterBot else waterTop, 0.34f)
             if (layer == GlassLayer.Error) stops(lerp(top, danger, 0.12f), lerp(bottom, bad, 0.075f), a, b)
             else stops(top, bottom, a, b)
         }
