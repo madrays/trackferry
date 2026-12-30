@@ -29,7 +29,7 @@ import org.junit.rules.TemporaryFolder
 class AudioPreloadCacheTest {
     @get:Rule val folder = TemporaryFolder()
     private val request = Request.Builder().url("http://127.0.0.1:1/api/client/v1/download/7?quality=320").build()
-    private val key = PreloadKey("demo:1", 1, 1, "7", "library", "folder", 1, "flac", "320", "", "mp3")
+    private val key = PreloadKey("demo:1", 1, 1, "7", "library", "folder", 1, "flac", LibraryAudio("320"), "mp3")
     private var time = 1_000L
     private val calls = AtomicInteger()
     private var response: (Int) -> ResponseBody = { audio() }
@@ -115,7 +115,8 @@ class AudioPreloadCacheTest {
     @Test fun wrongOwnerVersionSourceCodecQualityOrExpiredFileIsAMiss() = runBlocking {
         for (other in listOf(key.copy(owner = "demo:2"), key.copy(owner = "other:1"), key.copy(generation = 2),
             key.copy(libraryVersion = 2), key.copy(source = "folder"), key.copy(origin = "other"),
-            key.copy(codec = "aac"), key.copy(codecPreference = "aac"), key.copy(quality = "128"))) {
+            key.copy(audio = LibraryAudio("320", "aac")), key.copy(codecPreference = "aac"),
+            key.copy(audio = LibraryAudio("128")), key.copy(audio = LibraryAudio.WmaMp3))) {
             cache.preload(key, request, 8) { true }
             assertNull(cache.preloads.startPlayback(other))
         }
@@ -146,11 +147,40 @@ class AudioPreloadCacheTest {
         assertFalse(cleared.exists())
 
         for (other in listOf(key.copy(owner = "demo:2"), key.copy(owner = "other:1"), key.copy(generation = 2),
-            key.copy(libraryVersion = 2), key.copy(quality = "192"), key.copy(codec = "aac"))) {
+            key.copy(libraryVersion = 2), key.copy(audio = LibraryAudio("192")), key.copy(audio = LibraryAudio("320", "aac")))) {
             val playing = start()
             assertNull(cache.preloads.startPlayback(other))
             assertFalse(playing.exists())
         }
+    }
+
+    @Test fun wmaPlaybackCopiesRejectWrongMimeBeforeReadingAndNeverResumeAnOriginal() = runBlocking {
+        val wma = key.copy(format = "WMA", audio = LibraryAudio.WmaMp3)
+        val mp3 = request.newBuilder().url(wma.audio.url(request.url.toString())).build()
+        val original = request.url.newBuilder().setQueryParameter("quality", "original").build().toString()
+        val part = cache.partFileFor("7", "original").apply { writeText("raw") }
+        var reads = 0
+        for (type in listOf("audio/x-ms-wma", "audio/x-ms-asf", "audio/aac", "audio/flac", "text/html")) {
+            response = { audio(type = type) { reads++ } }
+            cache.preload(wma, mp3, 8) { true }
+            assertNull(cache.preloads.startPlayback(wma))
+            assertTrue(cache.downloadTrack("7", mp3.url.toString(), "320").isFailure)
+            assertTrue(cache.getPinnedTrackIds().isEmpty())
+        }
+        assertEquals(0, reads)
+        assertEquals("raw", part.readText())
+        response = { audio(type = "audio/mpeg") }
+        val cached = cache.downloadTrack("7", mp3.url.toString(), "320").getOrThrow()
+        assertEquals("abcdef", cached.readText())
+        assertEquals(cached, cache.getCompleteFileByUri(mp3.url.toString()))
+        assertNull(cache.getCompleteFileByUri(original))
+        assertNull(cache.getCompleteFileByUri(request.url.toString()))
+        assertNull(cache.getCompleteFileByUri(request.url.toString() + "&wma=original"))
+        assertNull(cache.playbackEntry("7", "original", offline = true))
+        assertEquals("raw", part.readText())
+        val before = calls.get()
+        cache.preload(wma, mp3, 8) { true }
+        assertEquals(before, calls.get())
     }
 
     @Test fun cancelledReaderCannotReplaceExplicitDownloadOrLeaveAPartFile() = runBlocking {

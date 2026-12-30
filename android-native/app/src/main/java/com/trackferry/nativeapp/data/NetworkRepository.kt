@@ -1406,15 +1406,15 @@ class NetworkRepository(
         val conn = resolveConnection()
         if (cacheMgr != null && track != null && conn != null) {
             val (baseUrl, token) = conn
-            val qualityKey = activeQualityKey()
+            val audio = if (track.isLibraryWma) LibraryAudio.WmaMp3 else LibraryAudio(activeQualityKey())
             val streamRef = if (track.id.toLongOrNull() != null) track.id else "online:${track.id.removePrefix("online:")}"
-            val url = apiService.downloadUrl(baseUrl, streamRef, qualityKey, track.title, track.artist)
+            val url = apiService.downloadUrl(baseUrl, streamRef, audio.quality, track.title, track.artist)
             val cfg = serverConfigProvider()
             scope.launch {
                 val res = cacheMgr.downloadTrack(
                     trackId = trackId,
-                    url = url,
-                    quality = qualityKey,
+                    url = if (audio.wmaMp3) audio.url(url).toString() else url,
+                    quality = audio.quality,
                     isPinned = true,
                     authToken = token,
                     wifiOnlyLossless = cfg.wifiOnlyLosslessDownload,
@@ -1936,26 +1936,30 @@ class NetworkRepository(
         return apiService.coverUrl(baseUrl, rawCover)
     }
 
-    /** 正式播放与预取共用。非标准曲库地址返回 null，空串沿用服务端默认编码。 */
-    internal fun libraryStreamCodec(
-        track: Track, quality: String, codecPreference: String, raw: String? = track.streamUrl,
-    ): String? {
+    /** 正式播放与预取共用。非标准曲库地址返回 null，空编码沿用服务端默认值。 */
+    internal fun libraryAudio(track: Track, quality: String, codecPreference: String): LibraryAudio? {
         val id = track.libraryNumber()?.toString() ?: return null
+        // 接力和播放记录有时只给编号，优先沿用本地曲库里的格式。
+        val wma = track.isLibraryWma || track.qualityLabel.isBlank() && getTrack(id)?.isLibraryWma == true
+        val raw = track.streamUrl
         if (!raw.isNullOrBlank()) {
             val cfg = serverConfigProvider()
             val url = raw.toHttpUrlOrNull() ?: return null
-            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" } ||
+            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" && !(wma && it == "wma") } ||
                 url.queryParameterValues("quality").size > 1 || url.queryParameterValues("codec").size > 1) return null
             val path = url.newBuilder().query(null).build()
             if (listOf(cfg.lanUrl, cfg.wanUrl).none { base ->
                     base.isNotBlank() && apiService.streamUrl(base, id, quality).substringBefore('?').toHttpUrlOrNull() == path
                 }) return null
-            if ("codec" in url.queryParameterNames) {
-                return url.queryParameter("codec").orEmpty().takeIf { it in listOf("", "aac", "mp3") }
+            if (!wma && "codec" in url.queryParameterNames) {
+                val codec = url.queryParameter("codec").orEmpty().takeIf { it in listOf("", "aac", "mp3") } ?: return null
+                return LibraryAudio(quality, codec)
             }
         }
+        if (wma) return LibraryAudio.WmaMp3
         // 只在转小的档位请求 AAC。无法转 AAC 时由服务端按原有规则回退。
-        return if (quality != "original" && quality.isNotBlank() && codecPreference == "aac") "aac" else ""
+        val codec = if (quality != "original" && quality.isNotBlank() && codecPreference == "aac") "aac" else ""
+        return LibraryAudio(quality, codec)
     }
 
     /** 在线取流会换源和记录不可播，只预取确定的曲库版本。自定义流、额外参数均走原播放路径。 */
@@ -1966,9 +1970,9 @@ class NetworkRepository(
         if (track.restricted || track.dead.isNotBlank() || cfg.isSandboxMode || cfg.deviceToken.isBlank() ||
             cfg.serverId.isBlank() || owner.substringBeforeLast(':', "") != cfg.serverId ||
             routeServer.isNotBlank() && routeServer != cfg.serverId) return null
-        val codec = libraryStreamCodec(track, quality, codecPreference) ?: return null
+        val audio = libraryAudio(track, quality, codecPreference) ?: return null
         return PreloadKey(owner, syncGeneration.get(), mirrorVersion, id, track.sourceKey, track.origin,
-            track.addedMs, track.qualityLabel, quality, codec, codecPreference)
+            track.addedMs, track.qualityLabel, audio, if (audio.wmaMp3) audio.codec else codecPreference)
     }
 
     /** 两个入口共用曲库转码。完整文件入口不读写播放器的尾部重试记录。 */
@@ -1982,10 +1986,8 @@ class NetworkRepository(
             cfg.isSandboxMode || cfg.deviceToken.isBlank() || cfg.serverId.isBlank() ||
             key.owner.substringBeforeLast(':', "") != cfg.serverId || syncGeneration.get() != key.generation ||
             key.libraryVersion != mirrorVersion) return null
-        val url = apiService.downloadUrl(base, key.trackId, key.quality).toHttpUrlOrNull() ?: return null
-        return Request.Builder().url(url.newBuilder().apply {
-            if (key.codec.isNotEmpty()) addQueryParameter("codec", key.codec)
-        }.build())
+        val url = apiService.downloadUrl(base, key.trackId, key.audio.quality)
+        return Request.Builder().url(key.audio.url(url))
             .header("Authorization", "Bearer ${cfg.deviceToken}")
             .header("Accept-Encoding", "identity")
             .header("Cache-Control", "no-store")

@@ -338,7 +338,7 @@ class AudioCacheManager(
     fun getCompleteFile(trackId: String, quality: String? = null): File? {
         if (trackId.isBlank()) return null
         val entry = if (quality.isNullOrBlank()) {
-            indexStore.get(trackId)
+            indexStore.get(trackId)?.takeUnless { it.quality == LibraryAudio.WMA_MP3_CACHE }
         } else {
             indexStore.get(trackId, quality)
         } ?: return null
@@ -348,7 +348,8 @@ class AudioCacheManager(
     /** 只在开始播放时选一次。离线缺少这档时，按原文件到省流的顺序找同一首的完整下载。 */
     internal fun playbackEntry(trackId: String, quality: String, offline: Boolean): AudioCacheEntry? {
         complete(indexStore.get(trackId, quality))?.let { return it }
-        if (!offline) return null
+        // WMA 的兼容副本在所有档位共用，缺失时不能按曲目编号捡到旧的原文件。
+        if (!offline || quality == LibraryAudio.WMA_MP3_CACHE) return null
         for (tier in QualityTier.entries) {
             if (tier.key == quality) continue
             val entry = indexStore.get(trackId, tier.key) ?: continue
@@ -358,9 +359,9 @@ class AudioCacheManager(
     }
 
     /** 查内嵌封面时只读完整文件，不把预加载算成播放或改动淘汰顺序。 */
-    internal fun artworkFiles(trackId: String): Sequence<File> = QualityTier.entries.asSequence().mapNotNull { tier ->
-        indexStore.get(trackId, tier.key)?.intactFile()
-    }
+    internal fun artworkFiles(trackId: String): Sequence<File> =
+        (QualityTier.entries.asSequence().map { it.key } + LibraryAudio.WMA_MP3_CACHE)
+            .mapNotNull { indexStore.get(trackId, it)?.intactFile() }
 
     private fun AudioCacheEntry.intactFile(): File? = File(filePath).takeIf {
         status == STATUS_COMPLETE && it.isFile && sizeBytes > 0L && it.length() == sizeBytes
@@ -446,7 +447,9 @@ class AudioCacheManager(
         stillCurrent: () -> Boolean = { true },
     ): Result<File> = withContext(Dispatchers.IO) {
         val job = coroutineContext.job
-        val normalizedQuality = quality.ifBlank { "original" }
+        val normalizedQuality = if (extractQualityFromUri(url) == LibraryAudio.WMA_MP3_CACHE) {
+            LibraryAudio.WMA_MP3_CACHE
+        } else quality.ifBlank { "original" }
         synchronized(lock) {
             if (!stillCurrent()) return@withContext Result.failure(IllegalStateException("服务端已切换"))
             if (trackId in downloads) return@withContext Result.failure(IllegalStateException("正在下载"))
@@ -497,7 +500,7 @@ class AudioCacheManager(
                     synchronized(lock) {
                         if (downloads.isNotEmpty()) return@withTimeoutOrNull onDownloadBusy()
                         // 不触碰下载的断点和 LRU，也不把残缺文件误当作命中。
-                        if (indexStore.get(key.trackId, key.quality)?.intactFile() != null) return@withTimeoutOrNull
+                        if (indexStore.get(key.trackId, key.audio.cacheQuality)?.intactFile() != null) return@withTimeoutOrNull
                         if (!preloads.begin(key, limit, job)) return@withTimeoutOrNull
                     }
                     try {
@@ -608,6 +611,9 @@ class AudioCacheManager(
 
                     val isPartial = resp.code == 206 && existingOffset > 0L
                     val body = resp.body ?: throw IOException("服务端返回空音频流")
+                    if (!body.contentType().acceptsPlaybackCopy(normalizedQuality == LibraryAudio.WMA_MP3_CACHE)) {
+                        throw IOException("服务端没有返回可播放的音频格式")
+                    }
                     val contentLength = body.contentLength()
                     val totalExpected = if (resp.code == 206) checkNotNull(parseTotalLengthFromContentRange(range)) else contentLength
                     val version = etag.ifBlank { if (isPartial) prevEtag else "" }
@@ -858,7 +864,10 @@ class AudioCacheManager(
         fun extractQualityFromUri(uriString: String): String? {
             val query = uriString.substringAfter('?', "")
             if (query.isBlank()) return null
-            return query.split('&')
+            val parts = query.split('&')
+            if ("wma=mp3" in parts) return LibraryAudio.WMA_MP3_CACHE
+            if ("wma=original" in parts) return "original"
+            return parts
                 .mapNotNull { part ->
                     val kv = part.split('=', limit = 2)
                     if (kv.size == 2 && kv[0] == "quality") {

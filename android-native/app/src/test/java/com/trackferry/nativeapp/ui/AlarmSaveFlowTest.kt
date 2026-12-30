@@ -11,6 +11,10 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -29,9 +33,11 @@ import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
 import com.trackferry.nativeapp.model.ServerConfig
 import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +59,9 @@ class AlarmSaveFlowTest {
     private val refreshGate = CountDownLatch(1)
     @Volatile private var holdingRefresh = false
     @Volatile private var refreshBody = alarmJson("服端改名")
+    @Volatile private var devices = """{"devices":[{"device_id":"spk1","alias":"客厅音箱","hardware":"LX06","presence":"online","in_account":true,"mode":"takeover"}]}"""
+    @Volatile private var confirmWma = true
+    private val patches = CopyOnWriteArrayList<Pair<String, JSONObject>>()
 
     private fun alarmJson(name: String) = """
         {"alarms":[{"id":1,"name":"$name","enabled":true,"device_id":"spk1","device_name":"客厅音箱",
@@ -71,8 +80,14 @@ class AlarmSaveFlowTest {
             val body = when {
                 path == "/api/client/v1/me" ->
                     """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true,"alarm_devices":"*"},"server_id":"fake"}"""
-                path == "/api/devices" ->
-                    """{"devices":[{"device_id":"spk1","alias":"客厅音箱","hardware":"LX06","presence":"online","in_account":true,"mode":"takeover"}]}"""
+                path == "/api/devices" -> devices
+                path.startsWith("/api/devices/") && ex.requestMethod == "PATCH" -> {
+                    val patch = JSONObject(ex.requestBody.bufferedReader().readText())
+                    patches.add(path to patch)
+                    val saved = JSONObject().put("device_id", path.substringAfterLast('/'))
+                    if (confirmWma) saved.put("wma_mp3", patch.opt("wma_mp3"))
+                    saved.toString()
+                }
                 path == "/api/alarms" && ex.requestMethod == "GET" -> {
                     if (holdingRefresh) {
                         refreshStarted.countDown()
@@ -119,7 +134,7 @@ class AlarmSaveFlowTest {
         pool.shutdownNow()
     }
 
-    private fun showAlarmEditor() {
+    private fun showSpeakers() {
         rule.setContent {
             TrackFerryTheme(preset = ThemePreset.Night) {
                 CompositionLocalProvider(LocalHazeState provides null, LocalGlassBlurEnabled provides false) {
@@ -130,6 +145,10 @@ class AlarmSaveFlowTest {
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("音乐闹钟", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun showAlarmEditor() {
+        showSpeakers()
         rule.onAllNodesWithText("音乐闹钟", substring = true)[0].performClick()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty()
@@ -138,6 +157,53 @@ class AlarmSaveFlowTest {
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("编辑音乐闹钟").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun openSpeaker(name: String) {
+        showSpeakers()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(name).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("不接入").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun onlySelectedSpeakerReceivesWmaChangesEvenWhenLosslessConversionIsUnavailable() {
+        devices = """{"devices":[
+            {"device_id":"first","alias":"第一台","mode":"observe","mp3":true,"wma_mp3":true},
+            {"device_id":"second","alias":"第二台","mode":"observe","can_mp3":false,"server_mp3":false,"mp3":false,"wma_mp3":false}
+        ]}"""
+        openSpeaker("第二台")
+        val toggle = hasTestTag("speaker.wmaMp3")
+        rule.onNode(toggle).assertIsOff().performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(toggle and isOn() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(toggle).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(toggle and isOff() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(true, false), patches.map { (path, patch) ->
+            assertEquals("/api/devices/second", path)
+            assertEquals(1, patch.length())
+            patch.get("wma_mp3")
+        })
+    }
+
+    @Test
+    fun legacyDeviceHasNoWmaControl() {
+        openSpeaker("客厅音箱")
+        rule.onNode(hasTestTag("speaker.wmaMp3")).assertDoesNotExist()
+        assertTrue(patches.isEmpty())
+    }
+
+    @Test
+    fun ignoredWmaWriteDoesNotChangeTheConfirmedPreference() {
+        devices = """{"devices":[{"device_id":"spk1","alias":"甲音箱","mode":"observe","mp3":false,"wma_mp3":true}]}"""
+        confirmWma = false
+        openSpeaker("甲音箱")
+        val toggle = hasTestTag("speaker.wmaMp3")
+        rule.onNode(toggle).assertIsOn().performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            patches.isNotEmpty() && rule.onAllNodes(toggle and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNode(toggle).assertIsOn()
+        assertEquals(false, patches.single().second.get("wma_mp3"))
     }
 
     @Test

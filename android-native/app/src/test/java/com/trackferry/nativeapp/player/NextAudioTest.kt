@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -87,6 +88,7 @@ class NextAudioTest {
             requests.add(chain.request())
             reply()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type", responseType)
                 .body("abcdef".toResponseBody(responseType.toMediaType())).build()
         }.build()
     private val api = ClientApiService(http)
@@ -196,7 +198,9 @@ class NextAudioTest {
             assertEquals(tier.key, download.queryParameter("quality"))
             assertEquals(listOfNotNull(expected), stream.queryParameterValues("codec"))
             assertEquals(listOfNotNull(expected), download.queryParameterValues("codec"))
-            assertEquals(expected.orEmpty(), key.codec)
+            assertEquals(expected.orEmpty(), key.audio.codec)
+            assertNull(stream.queryParameter("wma"))
+            assertNull(download.queryParameter("wma"))
         }
         checkCodec(track, "aac", "aac")
         checkCodec(track.copy(streamUrl = null), "aac", "aac", QualityTier.Standard192)
@@ -204,17 +208,115 @@ class NextAudioTest {
         checkCodec(track, "aac", null, QualityTier.Original)
         checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=mp3"), "aac", "mp3")
         checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=aac"), "mp3", "aac")
+        checkCodec(track.copy(qualityLabel = "MP3 320k · CUE 分轨"), "aac", null, QualityTier.Original)
+        checkCodec(track.copy(qualityLabel = "MP3 320k · WMA 转码"), "aac", null, QualityTier.Original)
+    }
+
+    private fun wmaTrack() = ClientApiService.parseTrackObject(
+        JSONObject("""{"id":12,"format":"wma","source_kind":"feiniu","bits":16,"sample_rate":44100}"""),
+        base, "", "original",
+    )
+
+    @Test fun wmaPlaysAndPreloadsTheSameMp3WithoutChangingAacOrUsingAnOldOriginal() = withPlayer { phone, player ->
+        val prefs = AppPreferences(context)
+        prefs.saveWebCodec("aac")
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val track = wmaTrack()
+        val song = track.copy(streamUrl = track.streamUrl + "&codec=aac&wma=original")
+        cache.putLocalFile(song.id, "raw".toByteArray(), "original", isPinned = true)
+        cache.putLocalFile(song.id, "old".toByteArray(), "320", isPinned = true)
+        phone.playQueue(listOf(song))
+        val local = checkNotNull(player.item.localConfiguration)
+        assertEquals("audio/mpeg", local.mimeType)
+        assertEquals("http", local.uri.scheme)
+        val source = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache).createDataSource()
+        try {
+            source.open(DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).build())
+            val bytes = ByteArray(6)
+            assertEquals(6, source.read(bytes, 0, bytes.size))
+            assertEquals("abcdef", bytes.decodeToString())
+        } finally { source.close() }
+        val stream = requests.single().url
+        val key = checkNotNull(repo.preloadKey(song, "original", phone.listening.partition, "aac"))
+        assertEquals(key, repo.preloadKey(song, "128", phone.listening.partition, "mp3"))
+        val request = checkNotNull(repo.preloadRequest(key))
+        assertEquals("/music/api/client/v1/stream/12", stream.encodedPath)
+        assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
+        for (url in listOf(stream, request.url)) {
+            assertEquals(listOf("mp3"), url.queryParameterValues("wma"))
+            assertEquals(listOf("mp3"), url.queryParameterValues("codec"))
+            assertEquals(listOf("320"), url.queryParameterValues("quality"))
+        }
+        assertNull(repo.preloadKey(song.copy(restricted = true), "original", phone.listening.partition, "aac"))
+        assertNull(repo.preloadKey(song.copy(dead = "expired"), "original", phone.listening.partition, "aac"))
+        assertNull(api.downloadUrl(base, song.id, "original").toHttpUrl().queryParameter("wma"))
+
+        phone.playQueue(listOf(queue.first(), song))
+        cache.preload(key, request, 8) { true }
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        phone.nextTrack()
+        val preloaded = checkNotNull(player.item.localConfiguration)
+        assertEquals("file", preloaded.uri.scheme)
+        assertEquals("abcdef", File(checkNotNull(preloaded.uri.path)).readText())
+        assertEquals("audio/mpeg", preloaded.mimeType)
+        assertEquals(local.customCacheKey, preloaded.customCacheKey)
+        assertEquals("aac", prefs.loadWebCodec())
+        assertEquals(QualityTier.Original, store.state.value.qualityTier)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun wmaStreamRejectsAnOriginalResponseWithoutRetryingAsOriginal() = withPlayer { phone, player ->
+        responseType = "audio/x-ms-wma"
+        phone.playQueue(listOf(wmaTrack()))
+        val local = checkNotNull(player.item.localConfiguration)
+        val source = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache).createDataSource()
+        try {
+            val spec = DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).build()
+            assertTrue(runCatching { source.open(spec) }.exceptionOrNull() is java.io.IOException)
+        } finally { source.close() }
+        assertEquals("mp3", requests.single().url.queryParameter("wma"))
+    }
+
+    @Test fun offlineDownloadAndHandoffUseTheSameWmaCopyAcrossQualityChanges() = withPlayer { phone, player ->
+        val scope = CoroutineScope(Job() + Dispatchers.IO)
+        try {
+            val downloads = NetworkRepository(context, api, RouteSelector(api), { config }, { route },
+                scope = scope, audioCacheManagerProvider = { cache })
+            downloads.awaitMirror()
+            val song = wmaTrack()
+            downloads.cachePlaylistTracks("list", listOf(song))
+            downloads.toggleDownload(song.id)
+            withTimeout(5_000) { downloads.library.first { song.id in it.downloadedTrackIds } }
+            val request = requests.single().url
+            assertEquals("/music/api/client/v1/download/12", request.encodedPath)
+            assertEquals("mp3", request.queryParameter("wma"))
+            assertEquals("mp3", request.queryParameter("codec"))
+            assertNull(cache.getCompleteFile(song.id, "original"))
+            val pinned = checkNotNull(cache.getCompleteFileByUri(request.toString()))
+            assertEquals("abcdef", pinned.readText())
+
+            repo.cachePlaylistTracks("list", listOf(song))
+            route = RouteStatus(RouteKind.Offline, serverId = "demo")
+            store.setQualityTier(QualityTier.Saver128, applyImmediately = false)
+            phone.playQueue(listOf(queue[1].copy(streamUrl = null)))
+            val local = checkNotNull(player.item.localConfiguration)
+            assertEquals(pinned.path, local.uri.path)
+            assertEquals("audio/mpeg", local.mimeType)
+            assertEquals(QualityTier.Saver128, store.state.value.qualityTier)
+            assertEquals(1, requests.size)
+        } finally { scope.cancel() }
     }
 
     @Test fun libraryCodecPreferenceDoesNotRewriteOnlineHintsOrCustomStreams() = withPlayer { phone, player ->
         AppPreferences(context).saveWebCodec("aac")
-        val online = queue[1].copy(id = "online:site:12", sourceKey = "site",
+        val online = queue[1].copy(id = "online:site:12", sourceKey = "site", qualityLabel = "WMA",
             streamUrl = api.streamUrl(base, "online:site:12", "original", "灯塔", "雾港乐队"))
         phone.playQueue(listOf(online))
         val uri = checkNotNull(player.item.localConfiguration).uri
         assertEquals("灯塔", uri.getQueryParameter("title"))
         assertEquals("雾港乐队", uri.getQueryParameter("artist"))
         assertNull(uri.getQueryParameter("codec"))
+        assertNull(uri.getQueryParameter("wma"))
         val custom = queue[1].copy(streamUrl = base + "/custom/12")
         phone.playQueue(listOf(custom))
         assertEquals(custom.streamUrl, player.item.localConfiguration?.uri.toString())
@@ -245,6 +347,27 @@ class NextAudioTest {
         val existing = parent.children.toSet()
         tick(position, 60_000L - position, 40_000L)
         withTimeout(5_000L) { parent.children.filterNot { it in existing }.toList().joinAll() }
+    }
+
+    @Test fun wmaUsesTheMp3NetworkPolicyAndStillNeedsMobileDataPermission() = runBlocking {
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Main.immediate)
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) {
+            PreloadAccess.Metered
+        }
+        try {
+            val song = wmaTrack().copy(streamUrl = null)
+            store.setQualityTier(QualityTier.Original, false)
+            store.setQueue(listOf(queue.first(), song))
+            audio.tickAndWait(parent, 0)
+            audio.tickAndWait(parent, 5_000)
+            assertTrue(requests.isEmpty())
+            audio.update(PreloadSettings(network = PreloadNetwork.All))
+            audio.tickAndWait(parent, 10_000)
+            audio.tickAndWait(parent, 15_000)
+            assertEquals("mp3", requests.single().url.queryParameter("wma"))
+            assertEquals("abcdef", audio.startPlayback(song, "original")?.readText())
+        } finally { scope.cancel() }
     }
 
     @Test fun meteredLosslessFallbackIsNotRetriedAndSuccessfulTranscodesStillPreload() = runBlocking {

@@ -8,6 +8,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,6 +78,7 @@ import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
+import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.network.AdminApiHelper
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -114,6 +117,8 @@ internal data class SpeakerDeviceState(
     val routePin: String = "",
     val learned: String = "",
     val serverMp3: Boolean = false,
+    // 只有服务端明确提供布尔偏好时才可编辑。旧版没有这个字段。
+    val wmaMp3: Boolean? = null,
 )
 
 /** 不在账号里的音箱只剩保留的设置：不在线，也没有接入。旧服务端仍会带着原来的在线和模式。 */
@@ -393,6 +398,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
     val palette = LocalPalette.current
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
+    val speakerSession = remember(app) { app?.networkRepository?.ListSession() }
     val scope = rememberCoroutineScope()
     val currentMe by (app?.currentMe?.collectAsState() ?: remember { mutableStateOf(com.trackferry.nativeapp.model.ClientMeInfo()) })
     var activeTab by remember(currentMe.canSettings) { mutableStateOf(if (currentMe.canSettings) "speakers" else "alarms") } // "speakers" | "alarms"
@@ -575,6 +581,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                         mode = obj.optString("mode", "off"),
                         hush = obj.optString("hush").ifBlank { "normal" },
                         mp3 = obj.optBoolean("mp3", false),
+                        wmaMp3 = obj.opt("wma_mp3") as? Boolean,
                         usesMusicApi = obj.optBoolean("uses_music_api", false),
                         coverAudioId = obj.optString("cover_audio_id", ""),
                         watchState = prev?.watchState ?: if (obj.optString("mode", "off") == "off") "paused" else "starting",
@@ -1195,8 +1202,11 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
         // 1:1 音箱设置抽屉（Speaker.tsx:200-218）
         val activeSpeaker = speakers.firstOrNull { it.id == editingSpeakerId }
         if (activeSpeaker != null) {
+            val canEditWma = currentMe.canSettings && currentMe.canUseHomeControl &&
+                AdminApiHelper.rememberIsLive(app) && speakerSession?.current() == true
             SpeakerSettingsDialog(
                 speaker = activeSpeaker,
+                canEditWma = canEditWma,
                 busy = speakerPatchBusy,
                 errorText = speakerDialogError,
                 onDismiss = {
@@ -1210,18 +1220,36 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                         return@SpeakerSettingsDialog
                     }
                     val prev = speakers[idx]
-                    speakers[idx] = optimistic
+                    val wma = field == "wma_mp3"
+                    val live = AdminApiHelper.isLive(app)
+                    if (wma && (!live || !canEditWma || prev.wmaMp3 == null || !prev.inAccount || prev.mode == "off")) {
+                        return@SpeakerSettingsDialog
+                    }
+                    if (!wma) speakers[idx] = optimistic
                     speakerDialogError = null
-                    if (AdminApiHelper.isLive(app)) {
+                    if (live) {
                         speakerPatchBusy = true
                         scope.launch {
                             val body = JSONObject().put(field, value)
                             try {
-                                AdminApiHelper.requestJson(app, "PATCH", "/api/devices/${activeSpeaker.id}", body)
-                                    .onSuccess { onDone(true, "") }
+                                val path = "/api/devices/${android.net.Uri.encode(activeSpeaker.id)}"
+                                AdminApiHelper.requestJson(app, "PATCH", path, body, session = if (wma) speakerSession else null)
+                                    .mapCatching { saved ->
+                                        if (wma) check(saved.opt(field) == value && saved.optString("device_id", prev.id) == prev.id) {
+                                            "服务端没有确认这台音箱的 WMA 设置"
+                                        }
+                                        saved
+                                    }
+                                    .onSuccess { saved ->
+                                        if (wma) {
+                                            val ri = speakers.indexOfFirst { it.id == prev.id }
+                                            if (ri >= 0) speakers[ri] = speakers[ri].copy(wmaMp3 = saved.getBoolean(field))
+                                        }
+                                        onDone(true, "")
+                                    }
                                     .onFailure { err ->
                                         val ri = speakers.indexOfFirst { it.id == activeSpeaker.id }
-                                        if (ri >= 0) speakers[ri] = prev
+                                        if (!wma && ri >= 0) speakers[ri] = prev
                                         val msg = err.message?.takeIf { it.isNotBlank() } ?: "保存音箱设置失败"
                                         // 抽屉已经关了，或换成了另一台
                                         if (editingSpeakerId != activeSpeaker.id) say("「${activeSpeaker.name}」没有保存：$msg", "bad")
@@ -2590,6 +2618,8 @@ private fun AlarmSwitchCard(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    switchModifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp)
@@ -2609,8 +2639,26 @@ private fun AlarmSwitchCard(
         TfSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = switchModifier,
+            enabled = enabled,
         )
     }
+}
+
+@Composable
+internal fun SpeakerWmaSwitch(checked: Boolean, busy: Boolean, onChange: (Boolean) -> Unit) {
+    val layout = DesignTokens.Layout
+    val title = "WMA 转 MP3"
+    AlarmSwitchCard(
+        title = title,
+        subtitle = if (checked) "只给这台音箱转成 MP3，转码失败时不会改放原文件"
+            else "这台音箱直接播放 WMA 原文件。放不出声时可以打开",
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = !busy,
+        switchModifier = Modifier.spec("speaker.wmaMp3", radius = (layout.controlSecondaryIconDp + layout.dockCapsulePaddingDp) / 2)
+            .semantics { contentDescription = title },
+    )
 }
 
 /**
@@ -2650,6 +2698,7 @@ private fun DeleteSpeakerPart(speakerId: String, inAccount: Boolean, busy: Boole
 @Composable
 private fun SpeakerSettingsDialog(
     speaker: SpeakerDeviceState,
+    canEditWma: Boolean,
     busy: Boolean = false,
     errorText: String? = null,
     onDismiss: () -> Unit,
@@ -2774,6 +2823,12 @@ private fun SpeakerSettingsDialog(
                             if (!busy) onPatchField("mp3", next, speaker.copy(mp3 = next)) { _, _ -> }
                         },
                     )
+                }
+
+                if (canEditWma && speaker.mode != "off" && speaker.wmaMp3 != null) {
+                    SpeakerWmaSwitch(speaker.wmaMp3, busy) { next ->
+                        onPatchField("wma_mp3", next, speaker.copy(wmaMp3 = next)) { _, _ -> }
+                    }
                 }
 
                 // 带屏默认封面（可选）（Speaker.tsx:104-145）
