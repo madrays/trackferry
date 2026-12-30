@@ -589,7 +589,8 @@ fun TrackFerryRoot(
                     // 没放歌时也有完整的水面，同网页；其他页水线退到 86% 处，不再整页压暗
                     WaterStageBackground(
                         picture = waterPicture,
-                        isActive = isForeground && activeTab == RootTab.Home && !mvOpen,
+                        isActive = playerPageVisible,
+                        playing = playback.isPlaying,
                         performanceTier = performanceTier,
                         enableRippleTap = activeTab == RootTab.Home,
                         raftBottom = raftBottom,
@@ -639,7 +640,7 @@ fun TrackFerryRoot(
                             .nestedScroll(dockScrollConnection),
                     ) {
                         if (mountedTabs[RootTab.Home] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false, contentActive = playerPageVisible) {
                                 val homeSpectrum by app.playbackStore.spectrum.collectAsState()
                                 val measuredDockClearance = if (dockHeightPx > 0) {
                                     with(densityLocal) { dockHeightPx.toDp() } + navBarBottom() + DesignTokens.Layout.dockBottomMarginDp
@@ -2056,9 +2057,9 @@ internal fun MiniNowBar(
     val palette = LocalPalette.current
     val track = playback.currentTrack ?: return
     val isWaiting = playback.isBuffering
-    val waitTransition = rememberInfiniteTransition(label = "NowBarWait")
+    val waitTransition = if (isWaiting) rememberInfiniteTransition(label = "NowBarWait") else null
     // 只在取流等待时挂上动画：迷你条常驻屏幕，平时不该每帧要帧
-    val sheenState = if (isWaiting) {
+    val sheenState = if (waitTransition != null) {
         waitTransition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
@@ -2068,7 +2069,7 @@ internal fun MiniNowBar(
     } else {
         null
     }
-    val spinState = if (isWaiting) {
+    val spinState = if (waitTransition != null) {
         waitTransition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
@@ -2084,6 +2085,7 @@ internal fun MiniNowBar(
     val latestExpand by rememberUpdatedState(onExpandToHome)
     val latestPrev by rememberUpdatedState(onPrev)
     val latestNext by rememberUpdatedState(onNext)
+    val canSkip by rememberUpdatedState(playback.canSkipFromBar())
 
     val safeFold = foldProgress.coerceIn(0f, 1f)
     val barHeight = lerp(DesignTokens.Layout.nowBarHeightDp, DesignTokens.Layout.trackCoverSizeDp, safeFold)
@@ -2123,10 +2125,11 @@ internal fun MiniNowBar(
                     },
                     onDragEnd = {
                         if (axis == 1) {
-                            val offset = dragOffsetX.value
-                            if (offset <= -52f) {
+                            // 同一帧内收到拖动和抬手时，动画还没执行，用这次手势的实际位移判断。
+                            val offset = accX * 0.72f
+                            if (canSkip && offset <= -52f) {
                                 latestNext()
-                            } else if (offset >= 52f) {
+                            } else if (canSkip && offset >= 52f) {
                                 latestPrev()
                             }
                             dragScope.launch {
@@ -2146,8 +2149,10 @@ internal fun MiniNowBar(
                         when (axis) {
                             1 -> {
                                 change.consume()
-                                val next = (dragOffsetX.value + dragAmount.x * 0.72f).coerceIn(-110f, 110f)
-                                dragScope.launch { dragOffsetX.snapTo(next) }
+                                if (canSkip) {
+                                    val next = (accX * 0.72f).coerceIn(-110f, 110f)
+                                    dragScope.launch { dragOffsetX.snapTo(next) }
+                                }
                             }
                             2 -> {
                                 if (!expandedTriggered && accY < -24f) {
@@ -2304,6 +2309,7 @@ internal fun KeepAliveTabSlot(
     active: Boolean,
     constrainWidth: Boolean = false,
     animateInitialMount: Boolean = true,
+    contentActive: Boolean = active,
     content: @Composable () -> Unit,
 ) {
     val enterProgress = remember {
@@ -2323,7 +2329,7 @@ internal fun KeepAliveTabSlot(
         }
     }
 
-    CompositionLocalProvider(LocalTabActive provides active) {
+    CompositionLocalProvider(LocalTabActive provides (active && contentActive)) {
         Box(
             contentAlignment = if (constrainWidth) Alignment.TopCenter else Alignment.TopStart,
             modifier = Modifier

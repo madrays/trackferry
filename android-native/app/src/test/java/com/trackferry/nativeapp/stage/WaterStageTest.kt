@@ -6,6 +6,14 @@ import org.junit.Test
 
 class WaterStageTest {
     @Test
+    fun pausedWaterOnlyMovesForVisibleRipples() {
+        assertTrue(waterNeedsFrames(active = true, playing = true, rippling = false))
+        assertTrue(waterNeedsFrames(active = true, playing = false, rippling = true))
+        assertTrue(!waterNeedsFrames(active = true, playing = false, rippling = false))
+        assertTrue(!waterNeedsFrames(active = false, playing = true, rippling = true))
+    }
+
+    @Test
     fun waterIsThereWithoutASong() {
         // 没放歌时照主题形象上色，透明的四周垫网页那层底色：上面偏蓝，下面偏暖，不能整片偏绿
         val calm = WaterField.of(IntArray(32 * 32), 32, cutout = true)

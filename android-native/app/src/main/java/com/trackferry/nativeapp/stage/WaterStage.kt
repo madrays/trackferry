@@ -43,6 +43,9 @@ import kotlin.math.pow
 
 private data class RipplePoint(val x: Float, val y: Float, val bornTime: Float)
 
+internal fun waterNeedsFrames(active: Boolean, playing: Boolean, rippling: Boolean) =
+    active && (playing || rippling)
+
 /** 第一张图还没算好时的颜色：主题形象后面垫的那层上蓝下暖。 */
 private val PlainWater = WaterField.of(IntArray(16 * 16), 16, cutout = true)
 
@@ -361,6 +364,7 @@ fun WaterStageBackground(
     away: Boolean = false,
     /** 有歌在放或停着：画月影和封面的光。 */
     hasSong: Boolean = true,
+    playing: Boolean = true,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -421,8 +425,10 @@ fun WaterStageBackground(
     var elapsedSec by remember { mutableFloatStateOf(0f) }
     val ripples = remember(moving) { mutableStateListOf<RipplePoint>() }
 
-    LaunchedEffect(isActive, performanceTier, moving) {
-        if (!isActive || !moving || performanceTier.waterFps <= 0) return@LaunchedEffect
+    // 暂停后保留静帧。点水面仍有反馈，最后一道涟漪消失后再停。
+    val ticking = waterNeedsFrames(isActive, playing, ripples.isNotEmpty())
+    LaunchedEffect(ticking, performanceTier, moving) {
+        if (!ticking || !moving || performanceTier.waterFps <= 0) return@LaunchedEffect
         val minFrameNanos = 1_000_000_000L / performanceTier.waterFps.coerceAtLeast(15)
         var lastNanos = 0L
         while (true) {
@@ -432,13 +438,16 @@ fun WaterStageBackground(
                 } else if (frameNanos - lastNanos >= minFrameNanos) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     elapsedSec += dt
+                    while (ripples.isNotEmpty() && elapsedSec - ripples.first().bornTime > 4.8f) {
+                        ripples.removeAt(0)
+                    }
                     lastNanos = frameNanos
                 }
             }
         }
     }
 
-    val tapModifier = if (enableRippleTap && moving) {
+    val tapModifier = if (enableRippleTap && moving && isActive) {
         Modifier.pointerInput(Unit) {
             detectTapGestures { offset ->
                 if (ripples.size >= 3) ripples.removeAt(0)

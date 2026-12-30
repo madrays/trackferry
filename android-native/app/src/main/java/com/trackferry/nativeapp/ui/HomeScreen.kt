@@ -265,7 +265,8 @@ fun HomeScreen(
     val currentMe = app?.currentMe?.collectAsState()?.value ?: com.trackferry.nativeapp.model.ClientMeInfo()
     val canOpenFlow = canAccessMoreSubPage(MoreSubPage.Flow, currentMe.canSettings, currentMe.canManageAnyAlarm)
     val clockFlow = LocalPlaybackClock.current
-    val clockAnchor = clockFlow?.collectAsState()?.value
+    val clockAnchor = if (tabActive) clockFlow?.collectAsState()?.value else clockFlow?.value
+    val advancing = playback.isPlaying && clockAnchor?.isPlaying != false
     val overridePosMs: Long? = when {
         playback.isScrubbing -> playback.scrubPreviewMs
         playback.pendingSeekTargetMs != null -> playback.pendingSeekTargetMs
@@ -614,7 +615,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (listen) SvgPathIcon(listenContext?.iconPath ?: LISTEN_ICON_SHUFFLE, palette.ink2, size = DesignTokens.Layout.gutterDp)
-                            else if (playback.isPlaying) MiniWaveBars(isPlaying = true, tint = palette.ink2)
+                            else if (advancing) MiniWaveBars(isPlaying = true, tint = palette.ink2)
                             else OutputDeviceGlyph(kind = activeOutput.kind, tint = palette.ink2, iconSize = DesignTokens.Layout.deviceIconDp)
                             Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
                             Text(
@@ -1206,7 +1207,7 @@ fun HomeScreen(
                             contentAlignment = Alignment.TopCenter,
                         ) {
                             ReflectedPlayerCover(
-                                animateReflection = performanceTier != PerformanceTier.Low,
+                                animateReflection = advancing && performanceTier != PerformanceTier.Low,
                                 artwork = track.artwork,
                                 coverSize = idealCover,
                                 cornerRadius = DesignTokens.Layout.space2xlDp,
@@ -1221,7 +1222,7 @@ fun HomeScreen(
                             CommentBubblesOverlay(
                                 trackKey = track.id,
                                 comments = comments,
-                                paused = !playback.isPlaying,
+                                paused = !advancing,
                                 onOpenAllComments = onOpenCommentsSheet,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1306,7 +1307,7 @@ fun HomeScreen(
                         FishProgressBar(
                             positionMs = playback.displayPositionMs,
                             durationMs = playback.durationMs,
-                            isPlaying = playback.isPlaying,
+                            isPlaying = advancing,
                             isScrubbing = playback.isScrubbing,
                             isWaiting = playback.isBuffering,
                             blockedReason = seekReason,
@@ -1377,7 +1378,7 @@ fun HomeScreen(
                                 CommentBubblesOverlay(
                                     trackKey = track.id,
                                     comments = comments,
-                                    paused = !playback.isPlaying,
+                                    paused = !advancing,
                                     onOpenAllComments = onOpenCommentsSheet,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -1390,7 +1391,7 @@ fun HomeScreen(
                         FishProgressBar(
                             positionMs = playback.displayPositionMs,
                             durationMs = playback.durationMs,
-                            isPlaying = playback.isPlaying,
+                            isPlaying = advancing,
                             isScrubbing = playback.isScrubbing,
                             isWaiting = playback.isBuffering,
                             blockedReason = seekReason,
@@ -1417,7 +1418,7 @@ fun HomeScreen(
                         .padding(start = DesignTokens.Layout.gutterDp, end = DesignTokens.Layout.gutterDp - actionInset),
                 ) {
                     ReflectedPlayerCover(
-                        animateReflection = performanceTier != PerformanceTier.Low,
+                        animateReflection = advancing && performanceTier != PerformanceTier.Low,
                         artwork = track.artwork,
                         coverSize = DesignTokens.Layout.playerCoverDp,
                         cornerRadius = DesignTokens.Layout.playerCoverRadiusDp,
@@ -1527,7 +1528,7 @@ fun HomeScreen(
                         CommentBubblesOverlay(
                             trackKey = track.id,
                             comments = comments,
-                            paused = !playback.isPlaying,
+                            paused = !advancing,
                             onOpenAllComments = onOpenCommentsSheet,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1546,7 +1547,7 @@ fun HomeScreen(
                     FishProgressBar(
                         positionMs = playback.displayPositionMs,
                         durationMs = playback.durationMs,
-                        isPlaying = playback.isPlaying,
+                        isPlaying = advancing,
                         isScrubbing = playback.isScrubbing,
                         isWaiting = playback.isBuffering,
                         blockedReason = seekReason,
@@ -1709,12 +1710,12 @@ private fun LyricsStageArea(
     forceStartAlign: Boolean = false,
 ) {
     val palette = LocalPalette.current
-    val listState = rememberLazyListState()
+    val listState = androidx.compose.runtime.key(trackKey) { rememberLazyListState() }
     val fling = rememberIosFlingBehavior()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     var freeScroll by remember(trackKey) { mutableStateOf(false) }
 
-    LaunchedEffect(isDragged) {
+    LaunchedEffect(trackKey, isDragged) {
         if (isDragged) {
             freeScroll = true
         } else if (freeScroll) {
@@ -1723,6 +1724,7 @@ private fun LyricsStageArea(
         }
     }
 
+    val animateDots = clockAnchor?.isPlaying == true && LocalTabActive.current
     if (lyrics.isEmpty()) {
         Column(
             modifier = Modifier
@@ -1735,7 +1737,7 @@ private fun LyricsStageArea(
                     modifier = Modifier.clickable(role = Role.Button, onClick = retry).padding(DesignTokens.Layout.spaceMdDp))
                 return@Column
             }
-            BreathingInterludeDots()
+            BreathingInterludeDots(animateDots)
             Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
             Text(
                 text = if (LocalListening.current) "暂无歌词" else "纯音乐，请欣赏",
@@ -1754,11 +1756,13 @@ private fun LyricsStageArea(
     val align = if (wide) TextAlign.Center else TextAlign.Start
     val active = LocalTabActive.current
     LaunchedEffect(activeIndex, freeScroll, trackKey, lyrics, maxHeight, maxWidth, fontSize, showTranslation, inInterlude, active) {
-        if (!active || isPlainText || freeScroll || activeIndex !in lyrics.indices || constraints.maxHeight <= 0) return@LaunchedEffect
+        // 回到前奏时，第一句仍高亮，列表也要跟着回到第一句。
+        val target = activeIndex.coerceAtLeast(0)
+        if (!active || isPlainText || freeScroll || target !in lyrics.indices || constraints.maxHeight <= 0) return@LaunchedEffect
         withFrameNanos { }
-        fun currentLine() = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+        fun currentLine() = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
         if (currentLine() == null) {
-            listState.scrollToItem(activeIndex)
+            listState.scrollToItem(target)
             withFrameNanos { }
         }
         val row = currentLine() ?: return@LaunchedEffect
@@ -1774,7 +1778,7 @@ private fun LyricsStageArea(
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        keyedItemsIndexed(lyrics, key = { idx, item -> "${item.startMs}_$idx" }) { idx, line ->
+        keyedItemsIndexed(lyrics, prefix = "lyric", id = { it.startMs.toString() }) { idx, line ->
             val resolvedActive = activeIndex.coerceAtLeast(0)
             val distance = abs(idx - resolvedActive)
             val isActive = !isPlainText && (idx == activeIndex || (activeIndex == -1 && idx == 0))
@@ -1854,7 +1858,7 @@ private fun LyricsStageArea(
                 // 曲中长间奏呼吸点紧贴当前行正下方渲染，不随列表滚动出屏
                 if (isActive && (inInterlude || activeIndex < 0)) {
                     Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
-                    BreathingInterludeDots(alpha = 1f)
+                    BreathingInterludeDots(animateDots)
                 }
             }
         }
@@ -1917,25 +1921,17 @@ private fun KaraokeActiveLineText(
         modifier = Modifier.drawWithContent {
             val (layout, rows) = sweep ?: return@drawWithContent
             val soft = size.width * 0.045f
-            val total = rows.last().total.coerceAtLeast(1f)
-            // 没开唱时整句是暗的，唱完时整句是亮的，过渡色不留在两头
-            val p = when (val at = progress.floatValue) {
-                in 0f..0.001f -> -soft / total
-                in 0.999f..1f -> 1f + soft / total
-                else -> at
-            }
+            val p = progress.floatValue
             drawSweep(layout, rows, p, palette.inkBright, glowColor, palette.ink2, behind = soft, ahead = soft)
         },
     )
 }
 
 @Composable
-private fun BreathingInterludeDots(alpha: Float = 1f) {
-    if (!LocalTabActive.current) return
+private fun BreathingInterludeDots(animate: Boolean) {
     val palette = LocalPalette.current
-    val transition = rememberInfiniteTransition(label = "Interlude")
     // 只拿 State，点的明暗在绘制阶段算，呼吸时不重组
-    val pulse = transition.animateFloat(
+    val pulse = if (animate) rememberInfiniteTransition(label = "Interlude").animateFloat(
         initialValue = 0f,
         targetValue = 3f,
         animationSpec = infiniteRepeatable(
@@ -1943,17 +1939,16 @@ private fun BreathingInterludeDots(alpha: Float = 1f) {
             repeatMode = RepeatMode.Restart,
         ),
         label = "DotsPulse",
-    )
+    ) else null
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.alpha(alpha),
     ) {
         for (i in 0..2) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
                     .drawBehind {
-                        val d = abs(pulse.value - i)
+                        val d = abs((pulse?.value ?: 1f) - i)
                         val a = (1f - d.coerceAtMost(1f)) * 0.55f + 0.30f
                         drawCircle(color = palette.ink2.copy(alpha = a))
                     },
