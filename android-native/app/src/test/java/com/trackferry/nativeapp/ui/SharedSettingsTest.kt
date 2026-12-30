@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.After
 import org.junit.Rule
@@ -42,7 +43,8 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w400dp-h900dp-xxhdpi")
 class SharedSettingsTest {
-    @get:Rule val rule = createComposeRule()
+    // 假服务在后台应答，回到测试主时钟再更新界面。
+    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
     private val app get() = ApplicationProvider.getApplicationContext<TrackFerryApp>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
