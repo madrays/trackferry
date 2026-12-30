@@ -17,6 +17,7 @@ type Saved struct {
 	ListedMS   int64  `json:"listed_ms"`   // as the platform lists it
 	Kbps       int    `json:"kbps,omitempty"`
 	SampleRate int    `json:"sample_rate,omitempty"`
+	Restricted bool   `json:"restricted,omitempty"` // 搜索时已知受限，预取跳过。正式播放仍由来源判断。
 	Album      string `json:"album,omitempty"`
 	Cover      string `json:"cover,omitempty"`
 	Lyric      string `json:"lyric,omitempty"`
@@ -29,7 +30,7 @@ func Save(f *Found) Saved {
 	c := f.Candidate
 	saved := Saved{Source: c.Source, Origin: c.Origin, ID: c.ID, Ref: c.ref, Title: c.Title, Artist: c.Artist,
 		DurationMS: f.Stream.Duration.Milliseconds(), ListedMS: c.Duration.Milliseconds(), Kbps: f.Stream.Kbps, SampleRate: f.Stream.SampleRate,
-		Album: c.Album, Cover: c.Cover, Lyric: c.lyric, Format: c.Format}
+		Restricted: c.Restricted, Album: c.Album, Cover: c.Cover, Lyric: c.lyric, Format: c.Format}
 	if c.File != (Tech{}) {
 		file := c.File
 		saved.File = &file
@@ -44,7 +45,8 @@ func (s Saved) Found() *Found {
 		file = *s.File
 	}
 	return &Found{Candidate: Candidate{Source: s.Source, Origin: s.Origin, ID: s.ID, Key: s.Source + ":" + s.ID, ref: s.Ref, Title: s.Title, Artist: s.Artist,
-		Duration: time.Duration(s.ListedMS) * time.Millisecond, DurationMS: s.ListedMS, Album: s.Album, Cover: s.Cover, Format: s.Format, File: file, lyric: s.Lyric},
+		Duration: time.Duration(s.ListedMS) * time.Millisecond, DurationMS: s.ListedMS, Restricted: s.Restricted,
+		Album: s.Album, Cover: s.Cover, Format: s.Format, File: file, lyric: s.Lyric},
 		Stream: Stream{Duration: time.Duration(s.DurationMS) * time.Millisecond, Type: "audio/mpeg", Kbps: s.Kbps, SampleRate: s.SampleRate}}
 }
 
