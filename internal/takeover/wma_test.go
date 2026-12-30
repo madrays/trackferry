@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"trackferry/internal/intent"
@@ -266,6 +269,103 @@ func (sp wmaSpeaker) PlayURLWithAPI(_ context.Context, _, _, url, _ string) erro
 	defer sp.mu.Unlock()
 	sp.pushed = append(sp.pushed, url)
 	return sp.playErr
+}
+
+type wmaStatusSpeaker struct {
+	*fakeSpeaker
+	reportsPlaying func() bool
+}
+
+func (sp wmaStatusSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	if sp.reportsPlaying != nil && sp.reportsPlaying() {
+		return xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: xiaomi.OurAudioID, Volume: 40, Position: -1}, nil
+	}
+	return xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Volume: 40, Position: -1}, nil
+}
+
+func (sp wmaStatusSpeaker) PlayerOp(context.Context, string, string) error {
+	return errors.New("no reply")
+}
+
+func TestShortWMAHeadDoesNotRepeat(t *testing.T) {
+	ctx := t.Context()
+	d, starts, _, dev, _ := wmaSetup(t)
+	if err := d.SetPlayMode(ctx, dev.DeviceID, ModeOne); err != nil {
+		t.Fatal(err)
+	}
+	srv := stream.New("http://music.example.com", t.TempDir())
+	srv.RemotePrefixes = []string{"fn:"}
+	srv.Remote = func(string) (stream.Opener, string) {
+		return func(context.Context, string) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, ContentLength: 32, Body: io.NopCloser(strings.NewReader(strings.Repeat("\x00", 32)))}, nil
+		}, ".wma"
+	}
+	d.Streams = srv
+	rt, _ := d.Next(1, "")
+	rt.DurationMS = 5000
+	if _, err := d.Push(ctx, dev, rt); err != nil {
+		t.Fatal(err)
+	}
+	// Run the first request on the fake speaker. Keep subsequent starts in
+	// the recorder so even a broken single-song loop ends deterministically.
+	req := starts.last()
+	sp := wmaStatusSpeaker{fakeSpeaker: newSpeaker()}
+	sp.playHook = func() {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodHead, req.Track.URL, nil))
+		if w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "audio/x-ms-wma" {
+			t.Error(w.Code, w.Header(), w.Body.Len())
+		}
+	}
+	timing := fast
+	timing.Guard, timing.MaxWatch = 60*time.Millisecond, 120*time.Millisecond
+	timing.Look, timing.LookClose = 5*time.Millisecond, 5*time.Millisecond
+	engine := New(sp, d.Store, d.Log, timing)
+	ended, done := req.Ended, make(chan End, 1)
+	req.Ended = func(how End) {
+		ended(how)
+		done <- how
+	}
+	req.PlaybackEvent = func(event PlaybackEvent) { t.Error("unconfirmed playback", event) }
+	req.Progress = func(int64, bool) { t.Error("unconfirmed position") }
+	run, err := engine.Start(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case how := <-done:
+		if how != EndOther || len(starts.started) != 1 || len(sp.urls()) != 1 {
+			t.Fatal(how, len(starts.started), len(sp.urls()))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch did not finish")
+	}
+	saved, err := d.Store.Run(ctx, run.ID)
+	if err != nil || saved.Outcome != store.OutcomeFetched || strings.Contains(steps(saved), StepEnded) {
+		t.Fatal(err, saved.Outcome, steps(saved))
+	}
+}
+
+func TestWMAWatchAcceptsLatePlaybackButNotFailedStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, stuck := range []bool{false, true} {
+			start := time.Now()
+			sp := wmaStatusSpeaker{fakeSpeaker: newSpeaker(), reportsPlaying: func() bool {
+				elapsed := time.Since(start)
+				return elapsed >= 3*time.Second && (stuck || elapsed < 8*time.Second)
+			}}
+			e := New(sp, nil, nil, Timing{Look: time.Second, LookClose: time.Second, MaxWatch: time.Minute})
+			r := runner{e: e, ctx: t.Context(), start: start, run: &store.TakeoverRun{}, closed: true,
+				req: Request{DeviceID: "d1", Track: Track{WMA: true, Length: 5 * time.Second}}}
+			want := EndPlayed
+			if stuck {
+				want = EndOther
+			}
+			if how := r.watch(start, false, nil, nil); how != want || time.Since(start) < 8*time.Second {
+				t.Fatal(stuck, how, time.Since(start))
+			}
+		}
+	})
 }
 
 func TestWMADoesNotResendOrLearnFromPlayerSignals(t *testing.T) {
