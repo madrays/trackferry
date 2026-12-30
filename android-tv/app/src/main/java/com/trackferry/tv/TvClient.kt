@@ -1163,6 +1163,10 @@ internal enum class AcquireHint(val text: String, val warning: Boolean = false) 
     DownloadFailed("下载失败", true), Incomplete("未完成", true), Unknown("状态未知"),
 }
 
+// 电视重新转存只提交歌曲。补同步要按原任务编号重试，才能带上原来的目标。
+internal const val RETRY_ACQUIRE_ON_WEB = "请管理员在网页「设置 → 转存与热评 → 下载转存」打开原任务，点「重试这首」"
+private val legacySyncFailure = Regex("(?:但)?收藏和歌单(?:有的)?没同步上?$")
+
 /** 电视不接收保存路径。重试会沿用任务编号，先看本次结果，再用曲目编号补足旧消息。 */
 internal data class TvAcquireTask(val id: String, val key: String, val title: String, val artist: String, val status: String, val message: String, val trackId: Long) {
     val active get() = status in setOf("queued", "downloading", "tagging", "scanning")
@@ -1189,12 +1193,26 @@ internal data class TvAcquireTask(val id: String, val key: String, val title: St
         else -> AcquireHint.Unknown
     }
     val label get() = hint.text
+    private val afterSave get() = hint == AcquireHint.Unindexed || hint == AcquireHint.Unsynced
+    val shortActionLabel get() = if (status == "failed" && !afterSave) "重试转存" else label
+    val actionLabel get() = when {
+        afterSave -> "$label · 无需重复转存"
+        status == "failed" -> "$label · 重试"
+        else -> "转存到曲库 · $label"
+    }
     val detail: String get() {
-        val result = hint
-        if ("扫描范围" in message || (result != AcquireHint.Unindexed && result != AcquireHint.Unsynced)) return message
-        val reason = message.trim().removeSuffix("；点重试再同步").ifBlank { result.text }
-        val check = if (result == AcquireHint.Unindexed) "确认转存目录在目标曲库的扫描范围内" else "核对目标曲库的扫描范围和写入权限"
-        return "$reason。请先$check" + if (status == "failed") "，再重试" else ""
+        if (!afterSave) return message
+        // 旧消息笼统地说两项都没同步，电视概览没有具体的回写目标。
+        val reason = message.trim().substringBefore("。请先").removeSuffix("；点重试再同步")
+            .replace(legacySyncFailure, "同步未完成").ifBlank { label }
+        val indexed = hint == AcquireHint.Unsynced
+        val check = if (indexed) "确认目标曲库有这首歌，并检查写入权限" else "确认转存目录在目标曲库的扫描范围内"
+        val next = when {
+            status != "failed" -> ""
+            indexed -> "。$RETRY_ACQUIRE_ON_WEB"
+            else -> "。入库后，$RETRY_ACQUIRE_ON_WEB"
+        }
+        return "$reason。请先$check$next"
     }
     companion object {
         fun of(o: JSONObject) = TvAcquireTask(o.optString("id"), o.optString("key"), o.optString("title"), o.optString("artist"),
