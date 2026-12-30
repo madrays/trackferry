@@ -115,6 +115,8 @@ data class FolderNodePayload(
     val addedMs: Long = 0L,
     val randomExcluded: Boolean = false,
     val inheritedExcluded: Boolean = false,
+    val directMvs: Int = 0,
+    val totalMvs: Int = 0,
 )
 
 data class FolderBreadcrumbPayload(
@@ -159,6 +161,7 @@ data class FolderDetailPayload(
     val playbackId: String = "",
     val about: ListAbout? = null,
     val preview: Boolean = false,
+    val videos: List<MvItem> = emptyList(),
 ) {
     val durationMs = tracks.sumOf { it.durationMs }
 
@@ -554,6 +557,9 @@ class ClientApiService(
     /** 视频地址。登录放在请求头里，不写进地址。 */
     fun mvStreamUrl(baseUrl: String, track: Long, video: Long): String =
         "${baseUrl.trimEnd('/')}/api/client/v1/mv/$track/stream?v=$video"
+
+    fun folderVideoStreamUrl(baseUrl: String, video: Long): String =
+        "${baseUrl.trimEnd('/')}/api/client/v1/mv/video/$video/stream"
 
     /** 查询当前设备所属用户与权限能力（`GET /api/client/v1/me`）。 */
     suspend fun fetchMe(baseUrl: String, token: String, known: Boolean = false, expectedServer: String = ""): Result<com.trackferry.nativeapp.model.ClientMeInfo> = withContext(Dispatchers.IO) {
@@ -1086,6 +1092,8 @@ class ClientApiService(
             previewCoverUrls = previews,
             directTracks = obj.optInt("direct_tracks", 0),
             totalTracks = obj.optInt("total_tracks", 0),
+            directMvs = obj.optInt("direct_mvs", 0),
+            totalMvs = obj.optInt("total_mvs", 0),
             childCount = obj.optInt("child_count", 0),
             addedMs = obj.optLong("added_ms", 0L),
             randomExcluded = obj.optBoolean("random_excluded", false),
@@ -1128,11 +1136,22 @@ class ClientApiService(
     ): FolderDetailPayload {
         val tracks = ArrayList<Track>()
         val children = ArrayList<FolderNodePayload>()
+        var videos: List<MvItem> = emptyList()
         val obj = input.fields { key, header ->
             when (key) {
                 "children" -> {
                     children.clear()
                     input.rows { children.add(parseFolderNodeJson(it, baseUrl)) }
+                }
+                "videos" -> {
+                    if (recursive != null) input.skipValue() else videos = buildList {
+                        input.rows { row ->
+                            val cover = (row.opt("cover") as? String)?.trim()
+                                ?.takeIf { it.isNotEmpty() && baseUrl.isNotBlank() }
+                            val item = parseMvItem(row, cover?.let { coverUrl(baseUrl, it) })
+                            if (item.id > 0) add(item)
+                        }
+                    }
                 }
                 "tracks" -> {
                     tracks.clear()
@@ -1140,9 +1159,9 @@ class ClientApiService(
                     val count = folder?.optInt("direct_tracks") ?: 0
                     input.rows {
                         tracks.add(parseTrackObject(it, baseUrl, token, qualityKey))
-                        // 服务端按键名排序，tracks 在最后。其他字段顺序也能读完，只不提前展示。
+                        // 大目录先发头部（含本层视频），再分批发歌曲。首屏和完整详情共用已读完的视频。
                         if (tracks.size == 64 && count > 512 && folder?.isNull("id") == false && recursive == null && onPreview != null) {
-                            onPreview(folderDetail(header, baseUrl, children.toList(), tracks.toList()).copy(preview = true))
+                            onPreview(folderDetail(header, baseUrl, children.toList(), tracks.toList(), videos).copy(preview = true))
                         }
                     }
                 }
@@ -1155,11 +1174,11 @@ class ClientApiService(
         // 递归播放去重后可能少于各子目录之和。
         check(node != null && !node.isNull("id") && node.optString("id").isNotBlank() &&
             (recursive == true || expected < 0 || expected == tracks.size)) { "文件夹数据不完整" }
-        return folderDetail(obj, baseUrl, children, tracks)
+        return folderDetail(obj, baseUrl, children, tracks, videos)
     }
 
     private fun folderDetail(
-        obj: JSONObject, baseUrl: String, children: List<FolderNodePayload>, tracks: List<Track>,
+        obj: JSONObject, baseUrl: String, children: List<FolderNodePayload>, tracks: List<Track>, videos: List<MvItem>,
     ): FolderDetailPayload {
         val folder = parseFolderNodeJson(obj.getJSONObject("folder"), baseUrl)
         val bcArr = obj.optJSONArray("breadcrumbs")
@@ -1197,6 +1216,7 @@ class ClientApiService(
             breadcrumbs = breadcrumbs,
             children = children,
             tracks = tracks,
+            videos = videos,
             listId = obj.optString("list_id").ifBlank { "libfolder:${folder.id}" },
             playbackId = obj.optString("playback_id"),
             listening = listening,
@@ -1597,21 +1617,23 @@ class ClientApiService(
 
         internal fun parseMvItemsJson(body: String): List<MvItem> {
             val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
-            return (0 until items.length()).mapNotNull { items.optJSONObject(it) }.map { v ->
-                MvItem(
-                    id = v.optLong("id"),
-                    name = v.optString("name"),
-                    container = v.optString("container"),
-                    video = v.optString("video"),
-                    audio = v.optString("audio"),
-                    width = v.optInt("width"),
-                    height = v.optInt("height"),
-                    durationMs = v.optLong("duration_ms"),
-                    size = v.optLong("size"),
-                    auto = v.optBoolean("auto", false),
-                )
-            }
+            return (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let { v -> parseMvItem(v) } }
         }
+
+        private fun parseMvItem(v: JSONObject, coverUrl: String? = null) = MvItem(
+            id = v.optLong("id"),
+            name = v.optString("name"),
+            container = v.optString("container"),
+            video = v.opt("video") as? String ?: "",
+            audio = v.opt("audio") as? String ?: "",
+            width = v.optInt("width"),
+            height = v.optInt("height"),
+            durationMs = v.optLong("duration_ms"),
+            size = v.optLong("size"),
+            auto = v.optBoolean("auto", false),
+            trackId = v.optLong("track_id").takeIf { it > 0 },
+            coverUrl = coverUrl,
+        )
 
         private val fallbackPalettes = listOf(
             ArtworkPalette(Color(0xFF1F4D53), Color(0xFF0E252B), Color(0xFF9AD9D8), styleId = 0),
