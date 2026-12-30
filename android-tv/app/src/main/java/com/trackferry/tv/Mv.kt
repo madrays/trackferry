@@ -16,6 +16,7 @@ internal data class MvSong(val id: Long, val title: String, val artist: String, 
 internal data class MvItem(
     val id: Long, val name: String, val container: String, val video: String, val audio: String,
     val width: Int, val height: Int, val duration: Long,
+    val size: Long = 0, val trackId: Long? = null, val cover: String = "",
 )
 
 /** 这台电视的解码和出声能力。 */
@@ -96,6 +97,8 @@ internal interface MvDeck {
     fun holds(entry: String): Boolean
     /** 歌的播放器还没接上或列表还没读回来，等有歌了再做。 */
     fun later(then: () -> Unit)
+    /** 切换播放来源，作废还没执行的恢复。 */
+    fun forget() {}
     fun pause()
     /** 停着的时候把解码器让出来，列表和秒数不动。 */
     fun free()
@@ -108,10 +111,10 @@ internal interface MvDeck {
 }
 
 /** 让正在放的歌停下，给 MV 让出声音，并记住怎么回去。三种走法只生效一次。 */
-internal class MvLeave(track: Long, private val deck: MvDeck) {
+internal class MvLeave(private val track: Long?, private val deck: MvDeck) {
     private val song = deck.song()
     private val was = song?.on == true
-    private val mine = song != null && song.track == track
+    private val mine = track != null && song?.track == track
     var over = false
         private set
 
@@ -123,11 +126,17 @@ internal class MvLeave(track: Long, private val deck: MvDeck) {
     private fun once(end: () -> Unit) {
         if (over) return
         over = true
-        if (was && deck.song() == null) deck.later(end) else end()
+        if (was && deck.song() == null) deck.later {
+            if (deck.song()?.entry == song?.entry) end()
+        } else end()
     }
 
     /** 停的时候是哪首，现在还是哪首、还停着，才动它。 */
-    private fun same(): Boolean { val now = deck.song(); return now != null && now.key == song?.key && !now.on }
+    private fun same(): Boolean {
+        val now = deck.song() ?: return false
+        // 歌曲入口沿用同曲判断。文件夹只归还自己暂停的那一项，重复的同曲也不碰。
+        return song != null && now.key == song.key && (track != null || now.entry == song.entry) && !now.on
+    }
     private fun resume() { if (was && same()) deck.resume() else deck.ready() }
 
     /** 中途关掉：回到原来的歌和秒数。 */
@@ -169,14 +178,20 @@ internal enum class MvFault { Gone, Lost, Broken, Undecodable }
 
 /** 从点「MV」到关掉。先问清楚放不放得了，再让歌停；放不了时歌一直没停过，除非用户等的时候按了暂停。 */
 internal class MvShow(
-    val song: MvSong,
+    val song: MvSong?,
     private val deck: MvDeck,
     private val can: MvCan,
     private val scope: CoroutineScope,
     private val ask: suspend () -> List<MvItem>,
     private val open: (MvShow, MvItem, Long) -> MvVideo,
     private val closed: () -> Unit,
+    private val firstVideo: MvItem? = null,
 ) {
+    // 目录里的每一项都是独立视频。配对的 track_id 不决定地址，也不参与歌曲续播判断。
+    val fromFolder get() = song == null
+    val selected get() = item ?: firstVideo
+    val title get() = song?.title ?: selected?.name.orEmpty()
+    fun stream(v: MvItem) = mvUrl(song?.id, v.id)
     var phase by mutableStateOf(MvPhase.Opening)
         private set
     var why by mutableStateOf("")
@@ -235,10 +250,10 @@ internal class MvShow(
     /** MV 已经不占声音，播放、暂停键归歌；正在挑另一个时也一样。 */
     val out get() = over || phase == MvPhase.Blocked || phase == MvPhase.Failed
     fun playable(v: MvItem) = v.id !in bad && mvVerdict(v, can).fit != MvFit.No
-    /** 眼前这个不行时，还有别的能放 */
-    val another get() = items.any { it.id != item?.id && playable(it) }
+    /** 同曲只给能放的备选。大目录在选集里按可见行查解码能力。 */
+    val another get() = if (fromFolder) items.size > 1 else items.any { it.id != item?.id && playable(it) }
 
-    fun start() = load(null, 0)
+    fun start() = load(firstVideo?.id, 0)
 
     private fun load(prefer: Long?, from: Long) {
         phase = MvPhase.Opening
@@ -260,6 +275,13 @@ internal class MvShow(
             if (!started && newcomer()) { close(MvEnd.Away); return@launch }
             items = found
             if (found.isEmpty()) { fail(GONE); return@launch }
+            if (fromFolder) {
+                val pick = found.firstOrNull { it.id == prefer }
+                if (pick == null) { fail(GONE); return@launch }
+                val verdict = mvVerdict(pick, can)
+                if (verdict.fit == MvFit.No) block(mvWhyNot(verdict)) else play(pick, from)
+                return@launch
+            }
             val same = found.firstOrNull { it.id == prefer && playable(it) }
             val pick = same ?: mvChoose(found, can)
             if (pick == null) block(mvWhyNot(mvVerdict(found[0], can))) else play(pick, if (same != null) from else 0)
@@ -267,7 +289,7 @@ internal class MvShow(
     }
 
     private fun play(v: MvItem, from: Long) {
-        if (leave?.over != false) leave = MvLeave(song.id, deck)
+        if (leave?.over != false) leave = MvLeave(song?.id, deck)
         video?.release()
         item = v
         at = from
@@ -284,13 +306,13 @@ internal class MvShow(
 
     /** 换成另一个，从头放。 */
     fun swap(v: MvItem) { if (!over && (v.id != item?.id || phase != MvPhase.On)) { job?.cancel(); wants = true; quiet = false; play(v, 0) } }
-    fun retry() { if (phase == MvPhase.Failed) { bad.clear(); load(item?.id, at) } }
+    fun retry() { if (!over && phase == MvPhase.Failed) { bad.clear(); load(selected?.id, at) } }
 
     fun hold(play: Boolean) {
         if (over || phase != MvPhase.Opening && phase != MvPhase.On || play && !front) return
         quiet = !play
         // 还没打开时响着的是歌，先替它停下；断网停着的也不能等连上再响；刚接力过来的新歌不动
-        if (!play && phase == MvPhase.Opening && !newcomer()) { if (leave == null && songOn) leave = MvLeave(song.id, deck) else deck.pause() }
+        if (!play && phase == MvPhase.Opening && !newcomer()) { if (leave == null && songOn) leave = MvLeave(song?.id, deck) else deck.pause() }
         halt(play)
     }
     private fun halt(play: Boolean) {
@@ -334,7 +356,7 @@ internal class MvShow(
         if (from !== video) return
         val v = item ?: return
         bad += v.id
-        val other = if (seen) null else mvChoose(items.filter { it.id !in bad }, can)
+        val other = if (seen || fromFolder) null else mvChoose(items.filter { it.id !in bad }, can)
         if (other != null) play(other, 0) else block(mvWhyNot(verdict))
     }
 
@@ -403,7 +425,7 @@ internal class MvShow(
     fun next() {
         if (over) return
         val now = deck.song()
-        if (now == null || now.count < 2) { close(if (now?.track == song.id) MvEnd.Over else MvEnd.Back); return }
+        if (now == null || now.count < 2) { close(if (song != null && now?.track == song.id) MvEnd.Over else MvEnd.Back); return }
         close(MvEnd.Away)
         deck.next()
     }

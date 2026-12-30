@@ -158,12 +158,65 @@ class MvTest {
         override fun wake() { asleep = false }
         override fun release() { released = true }
     }
-    private inner class Stage(val deck: Deck, var found: List<MvItem>, can: MvCan = plain, ask: (suspend () -> List<MvItem>)? = null) {
+    private inner class Stage(val deck: Deck, var found: List<MvItem>, can: MvCan = plain,
+                              ask: (suspend () -> List<MvItem>)? = null, first: MvItem? = null) {
         val opened = mutableListOf<Video>()
         var closed = false
-        val show = MvShow(MvSong(1, "夜航船", "雾港乐队"), deck, can, CoroutineScope(Dispatchers.Unconfined), ask ?: { found },
-            { _, item, at -> Video(item, at).also { opened += it } }, { closed = true })
+        val show = MvShow(if (first == null) MvSong(1, "夜航船", "雾港乐队") else null, deck, can,
+            CoroutineScope(Dispatchers.Unconfined), ask ?: { found },
+            { _, item, at -> Video(item, at).also { opened += it } }, { closed = true }, first)
         val now get() = opened.last()
+    }
+
+    @Test fun folderPicksTheClickedVideoAndRetriesTheCurrentOne() {
+        val paired = item(23).copy(trackId = 1, cover = "c")
+        val single = item(1, width = 640, height = 360)
+        val s = Stage(Deck(1), listOf(paired, single), first = single)
+        s.show.start()
+        assertEquals(single, s.now.item)
+        assertEquals(null to 1L, mvOf(s.show.stream(s.now.item).toHttpUrl()))
+        s.show.swap(paired)
+        assertEquals(paired.name, s.show.title)
+        assertEquals(null to 23L, mvOf(s.show.stream(s.now.item).toHttpUrl()))
+        s.now.position = 42_000
+        s.show.broke(s.now, MvFault.Broken)
+        s.show.retry()
+        assertEquals(23L to 42_000L, s.now.item.id to s.now.from)
+        s.show.ended(s.now)
+        assertEquals("即使配到原歌也不能切到下一首", listOf("停", "放"), s.deck.did)
+    }
+
+    @Test fun folderNeverFallsBackToAnotherFileOrSeeksThePairedSong() {
+        val paired = item(2).copy(trackId = 1)
+        val unsupported = item(3, video = "hevc")
+        val s = Stage(Deck(1), listOf(paired, unsupported), first = unsupported)
+        s.show.start()
+        assertTrue(s.opened.isEmpty() && s.deck.on && s.show.another)
+        assertEquals(unsupported, s.show.selected)
+        s.show.swap(paired)
+        s.show.drawn(s.now)
+        s.now.position = 50_000
+        s.show.cut()
+        assertEquals(listOf("停", "放"), s.deck.did)
+
+        val other = Stage(Deck(1), listOf(item(4), paired), first = paired)
+        other.show.start()
+        other.show.refused(other.now, MvVerdict(MvFit.No, MvPart.Picture, "HEVC"))
+        assertEquals(listOf(paired), other.opened.map { it.item })
+        assertTrue(other.show.phase == MvPhase.Blocked && other.deck.on)
+    }
+
+    @Test fun returningFromAFolderLeavesANewEntryOfTheSameSongAlone() {
+        for (late in listOf(false, true)) {
+            val s = Stage(Deck(1), listOf(item()), first = item())
+            s.show.start()
+            if (late) s.deck.track = null else s.deck.at = 1
+            s.show.close()
+            s.deck.track = 1
+            s.deck.at = 1
+            s.deck.late?.invoke()
+            assertEquals(listOf("停"), s.deck.did)
+        }
     }
 
     @Test fun playsFromTheStartWithTheSongStopped() {
@@ -173,6 +226,7 @@ class MvTest {
         assertEquals(listOf("停"), s.deck.did)
         assertTrue(s.now.on)
         assertEquals(0L, s.now.from)
+        assertEquals(1L to 1L, mvOf(s.show.stream(s.now.item).toHttpUrl()))
         s.show.close()
         assertTrue(s.now.released && s.closed)
         assertEquals(listOf("停", "放"), s.deck.did)
@@ -680,8 +734,11 @@ class MvTest {
 
     @Test fun onlyTheMvAddressIsLetThrough() {
         assertEquals(12L to 7L, mvOf(mvUrl(12, 7).toHttpUrl()))
+        assertEquals(null to Long.MAX_VALUE, mvOf(mvUrl(null, Long.MAX_VALUE).toHttpUrl()))
         val at = "https://trackferry.invalid/api/tv/v1"
         for (bad in listOf("$at/mv", "$at/mv/12", "$at/mv/12/stream", "$at/mv/12/stream?v=x", "$at/mv/12/stream?v=7&token=1", "$at/mv/../audio?v=7",
+            "$at/mv/video/0/stream", "$at/mv/video/9223372036854775808/stream", "$at/mv/video/7/stream?v=1",
+            "https://music.example.com/api/tv/v1/mv/video/7/stream", "$at/mv/video/7%2F..%2Fa/stream",
             "$at/mv/12%2F..%2F..%2Fapp/stream?v=7", "$at/audio?track=12", "$at/sync?v=7", "https://music.example.com/api/tv/v1/mv/12/stream?v=7"))
             assertNull(bad, mvOf(bad.toHttpUrl()))
     }

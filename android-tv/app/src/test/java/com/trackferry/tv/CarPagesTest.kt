@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -621,11 +622,73 @@ class CarPagesTest {
         }
     }
 
+    @Test fun videoOnlyFolderStartsOnFirstVideoAndConfirmOpensTheFilteredSelection() {
+        CarMode.choose(app, false)
+        val folders = TvFoldersState()
+        // 电视已知不支持的封装，只验证确认键、选集和地址，不能让测试真的取视频。
+        val body = """{"folder":{"id":"r","name":"演出","source":"mv","direct_mvs":3,"total_mvs":3},
+            "videos":[{"id":7,"name":"夏夜","container":"wmv"},
+            {"id":8,"name":"晨曦","container":"wmv"},
+            {"id":9,"name":"夏日","track_id":7,"container":"wmv"}]}"""
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            check(chain.request().url.encodedPath.endsWith("/folders/root"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(CarPageKit.link(), http)
+        val movies = MvHost(app, CoroutineScope(Dispatchers.Unconfined), SilentDeck()) { nas }
+        try {
+            open(false) {
+                CompositionLocalProvider(LocalMvHost provides movies) {
+                    TvFoldersScreen(nas, folders, 24.dp, false, {}, { _, _, _ -> error("视频进了歌曲队列") }, {}, {})
+                    movies.show?.let { TvMvScreen(it, nas) }
+                }
+            }
+            input.requestInputMode(InputMode.Keyboard)
+            land()
+            assertTrue(focused(), focused().contains("夏夜"))
+            folders.filter("r", "夏")
+            land()
+            assertTrue(focused(), focused().contains("夏夜"))
+            focus.moveFocus(FocusDirection.Down)
+            host.advance()
+            assertTrue(focused(), focused().contains("夏日"))
+            val view = CarPageKit.nodes(host.activity.window).first().view
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+            host.advance()
+            val show = checkNotNull(movies.show)
+            assertEquals(listOf(7L, 9L), show.items.map { it.id })
+            assertEquals(9L, show.selected?.id)
+            assertEquals(MvPhase.Blocked, show.phase)
+            assertEquals(mvUrl(null, 9), show.stream(checkNotNull(show.selected)))
+            show.close()
+            settle()
+            assertTrue(focused(), focused().contains("夏日"))
+        } finally { movies.show?.close() }
+    }
+
+    @Test fun returningToAVideoBeyondTheFirstScreenAccountsForChildRows() {
+        CarMode.choose(app, false)
+        val folders = TvFoldersState().apply { video["r"] = 75L }
+        val videos = (1..100).joinToString(",") { """{"id":$it,"name":"演出第${it}场"}""" }
+        val body = """{"folder":{"id":"r","name":"巡演","child_count":1,"direct_mvs":100,"total_mvs":101},
+            "children":[{"id":"c","name":"返场","total_mvs":1}],"videos":[$videos]}"""
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(CarPageKit.link(), http)
+        open(false) { TvFoldersScreen(nas, folders, 24.dp, false, {}, { _, _, _ -> }, {}, {}) }
+        land()
+        assertTrue(focused(), focused().contains("演出第75场"))
+    }
+
     @Test fun rootFolderReturnsToSongBeyondPreview() {
         CarMode.choose(app, false)
         val folders = TvFoldersState().apply { track["r"] = 500L }
         val songs = (1..600).map { """{"id":$it,"title":"星光第${it}首"}""" }
-        val start = """{"folder":{"id":"r","name":"星河","direct_tracks":600,"total_tracks":600},"tracks":[""" +
+        val videos = (1..80).joinToString(",") { """{"id":$it,"name":"星光第${it}场"}""" }
+        val start = """{"folder":{"id":"r","name":"星河","direct_tracks":600,"total_tracks":600,
+            "direct_mvs":80,"total_mvs":80},"videos":[$videos],"tracks":[""" +
             songs.take(200).joinToString(",") + ","
         val rest = java.util.concurrent.CountDownLatch(1)
         val suffix = object : java.io.ByteArrayInputStream((songs.drop(200).joinToString(",") + "]}").toByteArray()) {

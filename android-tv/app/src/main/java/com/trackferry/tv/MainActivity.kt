@@ -216,6 +216,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         mv.show?.close(MvEnd.Away)
+        deck.forget()
         super.onDestroy()
     }
 
@@ -308,6 +309,10 @@ class MainActivity : ComponentActivity() {
         val current = NasConnection(link)
         nas = current
         val same = NasPlayback.connection?.pairing == current.pairing
+        if (!same) {
+            mv.show?.close(MvEnd.Away)
+            deck.forget()
+        }
         NasPlayback.connection = current
         if (!same) CarPicks.reset()
         page = Page.Library
@@ -354,6 +359,7 @@ class MainActivity : ComponentActivity() {
     internal fun forget(deleteKept: Boolean) {
         val previous = saved
         mv.show?.close(MvEnd.Away)
+        deck.forget()
         MvIndex.clear()
         controller?.let { it.stop(); it.clearMediaItems() }
         credentials.clear()

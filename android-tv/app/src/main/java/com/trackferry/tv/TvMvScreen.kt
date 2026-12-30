@@ -116,7 +116,7 @@ private enum class MvAside { Swap, Talk }
 /** 全屏看 MV。单独一层窗口：底下那页的焦点原样留着，关掉就回到原处。 */
 @Composable
 internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
-    RetryMotion(show.item?.id ?: show.song.id)
+    RetryMotion(show.selected?.id ?: show.song?.id)
     if (LocalCarFrame.current != null) CarMvWatch(show)
     var aside by remember { mutableStateOf<MvAside?>(null) }
     var buttons by remember { mutableStateOf(false) }
@@ -237,12 +237,14 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
                 val short = maxHeight < 450.dp
                 val smooth = LocalGlassEffects.current
                 val context = LocalContext.current
-                val art = rememberSongArt(nas, show.song.cover, show.song.title, show.song.artist, show.song.album, large = true, quick = false)
-                    ?: nas?.peekSongArt(show.song.cover, show.song.title, show.song.artist, show.song.album, large = false, quick = true)
-                val seed = show.song.album.ifBlank { show.song.title }
+                val song = show.song
+                val art = if (song == null) rememberArtwork(nas, show.selected?.cover.orEmpty(), large = true)
+                    else rememberSongArt(nas, song.cover, song.title, song.artist, song.album, large = true, quick = false)
+                        ?: nas?.peekSongArt(song.cover, song.title, song.artist, song.album, large = false, quick = true)
+                val seed = song?.album.orEmpty().ifBlank { show.title }
                 val tone = remember(art, seed) { coverTone(art, seed) }
                 val soft = rememberSoftened(art)
-                val talk = rememberComments(nas, show.song.title, show.song.artist, null)
+                val talk = if (song == null) TvComments.None else rememberComments(nas, song.title, song.artist, null)
                 val afloat by CommentSettings.afloat.collectAsState()
                 // 铺满全屏又看不见：有按钮时不许它拿焦点，否则按左键会跑到它上面
                 Box(Modifier.matchParentSize().focusRequester(stage)
@@ -298,7 +300,7 @@ internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
                 }
                 when (aside) {
                     MvAside.Swap -> MvSide(short, { go(MvMode.Buttons) }) { MvPick(show, picked) { show.swap(it); go(MvMode.Stage) } }
-                    MvAside.Talk -> if (nas != null) MvSide(short, { go(MvMode.Buttons) }) { CommentsPanel(nas, show.song.title, show.song.artist, null, talk, Modifier, top = picked) }
+                    MvAside.Talk -> if (nas != null && song != null) MvSide(short, { go(MvMode.Buttons) }) { CommentsPanel(nas, song.title, song.artist, null, talk, Modifier, top = picked) }
                     null -> Unit
                 }
             }
@@ -370,7 +372,7 @@ private fun BoxScope.MvControls(show: MvShow, mode: MvMode, position: LongState,
     val rewind = remember { FocusRequester() }
     if (mode == MvMode.Buttons) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if (short) 96.dp else 124.dp).graphicsLayer { alpha = shown.value }.background(Brush.verticalGradient(*TopFade))) {
         // 上键是收起按钮，所以从最左边再按左键到这里
-        TvButton("回到歌曲", Modifier.padding(start = Side, top = if (short) 10.dp else 22.dp).hang().focusRequester(close).focusProperties { right = rewind }, glyph = TvGlyph.Back) { show.close() }
+        TvButton(if (show.fromFolder) "回到文件夹" else "回到歌曲", Modifier.padding(start = Side, top = if (short) 10.dp else 22.dp).hang().focusRequester(close).focusProperties { right = rewind }, glyph = TvGlyph.Back) { show.close() }
     }
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (short) 180.dp else 236.dp).graphicsLayer { alpha = shown.value }.background(Brush.verticalGradient(*DeckFade)), contentAlignment = Alignment.BottomCenter) {
         Column(Modifier.graphicsLayer { translationY = (1f - shown.value) * 14.dp.toPx() }.padding(start = Side, end = Side, bottom = if (short) 8.dp else 18.dp)) {
@@ -404,9 +406,9 @@ private fun MvClock(align: TextAlign, at: () -> Long) =
 private fun MvName(show: MvShow, seed: String, art: Bitmap?) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
     FerryCover(seed, art, Modifier.size(46.dp), 10)
     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        FitText(show.song.title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        val size = show.item?.let { mvSharpness(it.width, it.height) }.orEmpty()
-        FitText(listOf(show.song.artist, "MV $size".trim()).filter { it.isNotBlank() }.joinToString(" · "), color = Ink.copy(alpha = .72f), fontSize = 14.sp)
+        FitText(show.title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        val size = show.selected?.let { mvSharpness(it.width, it.height) }.orEmpty()
+        FitText(listOf(show.song?.artist.orEmpty(), "MV $size".trim()).filter { it.isNotBlank() }.joinToString(" · "), color = Ink.copy(alpha = .72f), fontSize = 14.sp)
     }
 }
 
@@ -421,7 +423,7 @@ private fun BoxScope.MvNotice(show: MvShow, first: FocusRequester, swap: FocusRe
             lineHeight = 28.sp, textAlign = TextAlign.Center, style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading)) // 两行差不多长，不剩一两个字
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!blocked) TvButton("重试", Modifier.focusRequester(first), primary = true, look = ButtonLook.Large) { show.retry() }
-            TvButton("回到歌曲", if (blocked) Modifier.focusRequester(first) else Modifier, primary = blocked, look = ButtonLook.Large) { show.close() }
+            TvButton(if (show.fromFolder) "回到文件夹" else "回到歌曲", if (blocked) Modifier.focusRequester(first) else Modifier, primary = blocked, look = ButtonLook.Large) { show.close() }
             if (show.another) TvButton("换一个", Modifier.focusRequester(swap), glyph = TvGlyph.Swap, look = ButtonLook.Large, onClick = pick)
         }
     }
@@ -439,11 +441,11 @@ private fun BoxScope.MvSide(short: Boolean, back: () -> Unit, content: @Composab
 
 @Composable
 private fun MvPick(show: MvShow, first: FocusRequester, choose: (MvItem) -> Unit) {
-    val now = show.items.indexOfFirst { it.id == show.item?.id }.coerceAtLeast(0)
+    val now = remember(show.items, show.selected) { show.items.indexOfFirst { it.id == show.selected?.id }.coerceAtLeast(0) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("换一个 MV", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         LazyColumn(state = rememberLazyListState(now), contentPadding = PaddingValues(vertical = 8.dp)) {
-            keyedItemsIndexed(show.items, key = { _, v -> v.id }) { i, v ->
+            keyedItemsIndexed(show.items, "mv_pick", { it.id.toString() }) { i, v ->
                 val can = show.playable(v)
                 FerryTile(Modifier.fillMaxWidth().then(if (i == now) Modifier.focusRequester(first) else Modifier), onClick = { if (can) choose(v) }, selected = i == now) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -83,13 +83,23 @@ internal class MvHost(
     /** 从「此刻」点开的，关掉后焦点回到那个「MV」。 */
     var fromPlayer = false
 
-    fun open(song: MvSong, player: Boolean = false) {
+    fun open(song: MvSong, player: Boolean = false) = start(song, player, null) {
+        val current = nas() ?: throw java.io.IOException("not connected")
+        withContext(Dispatchers.IO) { current.mvs(song.id) }
+    }
+
+    fun openFolder(video: MvItem, choices: List<MvItem>) = start(null, false, video) { choices }
+
+    private fun start(song: MvSong?, player: Boolean, first: MvItem?, ask: suspend () -> List<MvItem>) {
         if (show != null) return
+        deck.forget()
         fromPlayer = player
-        show = MvShow(song, deck, TvMvCan(context), scope,
-            ask = { (nas() ?: throw java.io.IOException("not connected")).let { withContext(Dispatchers.IO) { it.mvs(song.id) } } },
+        val current = MvShow(song, deck, TvMvCan(context), scope, ask,
             open = { of, item, at -> ExoVideo(context, of, item, at, deck.volume) },
-            closed = { show = null; NasPlayback.pauseMv = null }).also { NasPlayback.pauseMv = it::songPaused; it.start() }
+            closed = { show = null; NasPlayback.pauseMv = null }, firstVideo = first)
+        show = current
+        NasPlayback.pauseMv = current::songPaused
+        current.start()
     }
 }
 internal val LocalMvHost = compositionLocalOf<MvHost?> { null }
@@ -111,7 +121,7 @@ internal class TvMvCan(private val context: Context) : MvCan {
 
 /** 放歌的播放器借给 MV 用的那几样。停着的时候解码器一并让出来，列表和秒数留在播放器里。 */
 internal class TvMvDeck(private val player: () -> Player?) : MvDeck {
-    private var freed = false
+    private var freedEntry: String? = null
     private var late: (() -> Unit)? = null
 
     override fun song(): MvOn? {
@@ -125,20 +135,20 @@ internal class TvMvDeck(private val player: () -> Player?) : MvDeck {
     /** 歌的播放器有动静；列表回来了就做刚才欠着的事。 */
     fun settle() { if (late != null && song() != null) late.also { late = null }?.invoke() }
     /** 又离开了，欠着的不再做。 */
-    fun forget() { late = null }
+    override fun forget() { late = null }
     override val volume get() = player()?.volume ?: 1f
     override fun pause() { player()?.pause() }
     override fun free() {
         val p = player() ?: return
         // 不能定位的流停掉以后回不到原来那一秒，只暂停
         if (p.playbackState == Player.STATE_IDLE || !p.isCurrentMediaItemSeekable) return
-        freed = true
+        freedEntry = p.currentMediaItem?.mediaId
         p.stop()
     }
     override fun ready() {
         val p = player() ?: return
-        if (freed && p.playbackState == Player.STATE_IDLE) p.prepare()
-        freed = false
+        if (freedEntry != null && freedEntry == p.currentMediaItem?.mediaId && p.playbackState == Player.STATE_IDLE) p.prepare()
+        freedEntry = null
     }
     override fun resume() { player()?.let { if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(); go(it) } }
     override fun seek(ms: Long) {
@@ -148,7 +158,7 @@ internal class TvMvDeck(private val player: () -> Player?) : MvDeck {
     }
     override fun next() { player()?.let { TvOrder.next(it); go(it) } }
     private fun go(p: Player) {
-        freed = false
+        freedEntry = null
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
         p.play()
     }
@@ -192,8 +202,8 @@ internal class ExoVideo(context: Context, private val show: MvShow, item: MvItem
         player.volume = volume
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         player.addListener(Heard())
-        player.setMediaItem(MediaItem.Builder().setUri(mvUrl(show.song.id, item.id))
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(show.song.title).setArtist(show.song.artist).build()).build(), at)
+        player.setMediaItem(MediaItem.Builder().setUri(show.stream(item))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(show.title).setArtist(show.song?.artist).build()).build(), at)
         session = MediaSession.Builder(context, Keys()).setId("mv").setCallback(Guard()).build()
         player.prepare()
     }
