@@ -86,7 +86,9 @@ internal data class NasTrack(val id: Long, val title: String, val artist: String
                              val cover: String = "", val online: String = "", val source: String = "", val restricted: Boolean = false, val note: String = "", val dead: String = "",
                              val origin: String = "", val byName: Boolean = false,
                              /** 外文歌的中文译名，只在搜索结果里显示。 */
-                             val also: String = "")
+                             val also: String = "",
+                             /** 在线结果里服务端 restricted=true 的原始会员或付费标记；放不了的原因另看 [dead]。 */
+                             val memberOnly: Boolean = false)
 internal data class ListeningQueue(val tracks: List<NasTrack>, val playlist: String = "", val title: String = "", val ordered: Boolean = false,
                                    val resumeIndex: Int = -1, val resumePosition: Long = 0, val shuffled: Boolean = false,
                                    val about: ListAbout? = null)
@@ -103,7 +105,31 @@ internal data class ListAbout(val summary: String, val points: List<String>) {
 }
 /** 全部歌曲的一页，与网页同一份服务端分页。 */
 internal data class TrackCatalog(val items: List<NasTrack>, val page: Int, val pages: Int, val total: Int)
-internal data class SearchResults(val tracks: List<NasTrack>, val unavailable: List<String> = emptyList())
+internal data class SearchResults(
+    val tracks: List<NasTrack>,
+    val unavailable: List<String> = emptyList(),
+    /** 服务端给出的原始分页游标，和隐藏会员后的可见行无关。 */
+    val page: Int = 1,
+    val more: Boolean = false,
+)
+internal fun searchSongKey(track: NasTrack): String =
+    track.online.ifBlank { "${track.id}\u0000${track.title}\u0000${track.artist}" }
+/** 同一首在线结果只留先到的一份，保持平台返回顺序和原始字段。 */
+internal fun dedupeSearchTracks(tracks: List<NasTrack>): List<NasTrack> {
+    val seen = HashSet<String>()
+    return tracks.filter { seen.add(searchSongKey(it)) }
+}
+/** 翻页按原始歌曲去重合并，游标用服务端返回的 page/more；没有新增或页码没前进就停止加载更多。 */
+internal fun mergeOnlineSearch(old: SearchResults, next: SearchResults): SearchResults {
+    val seen = old.tracks.mapTo(HashSet(), ::searchSongKey)
+    val added = next.tracks.filter { seen.add(searchSongKey(it)) }
+    return SearchResults(
+        tracks = old.tracks + added,
+        unavailable = (old.unavailable + next.unavailable).distinct(),
+        page = next.page,
+        more = next.more && added.isNotEmpty() && next.page > old.page,
+    )
+}
 internal data class Collection(val title: String, val source: String, val id: String = "", val name: String = "", val artist: String = "", val cover: String = "", val count: Int = 0,
                                  val local: Boolean = false, val readOnly: Boolean = false)
 internal data class Shelf(
@@ -562,19 +588,15 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             resumeTrackId = resume?.optLong("track_id") ?: 0L,
         )
     }
-    fun search(q: String, online: Boolean = false): SearchResults {
+    fun search(q: String, online: Boolean = false, page: Int = 1): SearchResults {
         if (!online) return SearchResults(get("search", "q" to q).optJSONArray("tracks").tracks())
-        val result = get("online", "q" to q)
+        val result = get("online", "q" to q, "page" to page.toString())
         sourceLabels()
-        val tracks = result.optJSONArray("songs").objects().map {
-            NasTrack(0, it.getString("title"), it.optString("artist"), it.optString("album"), "", it.optLong("duration_ms"),
-                cover = it.optString("cover"), online = it.getString("key"), source = it.optString("source"), restricted = it.optBoolean("restricted") || it.optString("dead").isNotEmpty(), note = it.optString("note"), dead = it.optString("dead"),
-                origin = it.optString("origin"), also = it.optString("also"))
-        }
+        val tracks = dedupeSearchTracks(result.optJSONArray("songs").objects().map(::onlineSearchTrack))
         val unavailable = result.optJSONArray("sources").objects()
             .filter { it.optString("state") in setOf("error", "timeout", "open") }
             .map { it.getString("source") }.distinct()
-        return SearchResults(tracks, unavailable)
+        return SearchResults(tracks, unavailable, page = result.optInt("page", page), more = result.optBoolean("more"))
     }
     /** 在线的专辑（kind = "album"）或歌手（"artist"），一页 20 个，与网页搜索页同一份。 */
     fun onlineShelves(kind: String, q: String, page: Int = 1): OnlinePage {
@@ -1070,6 +1092,15 @@ private fun JsonReader.readRow(): JSONObject {
 }
 
 private fun JSONArray?.tracks() = objects().map(::song)
+/** 只有原始布尔 restricted=true 才算会员或付费；缺省、null 和不认识的值都保留。dead 另算，不能当会员标记。 */
+internal fun onlineSearchTrack(it: JSONObject): NasTrack {
+    val dead = it.optString("dead")
+    val memberOnly = it.opt("restricted") == true
+    return NasTrack(0, it.getString("title"), it.optString("artist"), it.optString("album"), "", it.optLong("duration_ms"),
+        cover = it.optString("cover"), online = it.getString("key"), source = it.optString("source"),
+        restricted = memberOnly || dead.isNotEmpty(), note = it.optString("note"), dead = dead,
+        origin = it.optString("origin"), also = it.optString("also"), memberOnly = memberOnly)
+}
 private fun song(it: JSONObject) =
     NasTrack(it.getLong("id"), it.getString("title"), it.optString("artist"), it.optString("album"), it.optString("album_id"), it.optLong("duration_ms"), it.optString("cover"), it.optString("online"),
         source = it.optString("source"), origin = it.optString("origin"), byName = it.optBoolean("by_name"))
