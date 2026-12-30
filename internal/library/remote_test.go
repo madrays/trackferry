@@ -931,10 +931,13 @@ func TestRestartResetsMissing(t *testing.T) {
 			f.songs = nil
 			if when == "during scan" {
 				f.beforePage = func(bool, int, int) error { l.Restart(); return nil }
-			}
-			scan(t, l, 1)
-			f.beforePage = nil
-			if when == "between scans" {
+				// Restart invalidates the in-flight listing even for a manual scan.
+				if err := l.Scan(t.Context()); !errors.Is(err, context.Canceled) || l.Size() != 1 || l.Status().Last.Removed != 0 {
+					t.Fatal(err, l.Size(), l.Status().Last)
+				}
+				f.beforePage = nil
+			} else {
+				scan(t, l, 1)
 				l.Restart()
 			}
 			scan(t, l, 1) // first empty result under the new account
