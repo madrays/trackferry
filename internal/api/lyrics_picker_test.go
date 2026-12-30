@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/fill"
 	"trackferry/internal/library"
 	"trackferry/internal/online"
@@ -252,6 +253,67 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 	}
 	if got.Origin != "builtin" || got.Choice != "auto" {
 		t.Fatalf("reset did not restore builtin: %+v", got)
+	}
+}
+
+func TestEmbeddedWordLyricsPreviewAndChoice(t *testing.T) {
+	t.Parallel()
+	// 后一句本身有逐字时间，即使首句整理错了，整份歌词也能被标为逐字。
+	const raw = "[offset:+100]\n[00:08]甲[00:10.48]乙[00:10.88]丙[00:14.42]\n" +
+		"[00:08]译甲\n[00:08]译乙\n[00:13.28]<00:13.28>丁<00:13.50>戊"
+	const want = "[00:07.900]<00:07.900>甲<00:10.380>乙<00:10.780>丙<00:13.180>\n" +
+		"[00:07.900]译甲\n[00:07.900]译乙\n[00:13.180]<00:13.180>丁<00:13.400>戊"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "demo.mp3")
+	if err := os.WriteFile(path, []byte("demo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := audio.WriteTags(path, ".mp3", audio.TagData{Lyrics: raw}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, admin := newServer(t)
+	s.Library = library.New(dir, s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library}
+	if err := s.Store.SaveTracks(t.Context(), 1, []store.TrackRow{{Path: "demo.mp3", Title: "示例"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	const base = "/api/library/tracks/1/lyrics"
+	rec, _ := do(t, h, base+"/candidates", admin)
+	var list struct{ Candidates []LyricCandidate }
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK || len(list.Candidates) == 0 {
+		t.Fatalf("读取候选失败 %d %s", rec.Code, rec.Body)
+	}
+	c := list.Candidates[0]
+	if c.Origin != "builtin" || c.Format != "yrc" || !c.HasTranslation || c.Preview != "甲乙丙\n译甲" || c.Lyrics != want {
+		t.Fatalf("内置候选预览或正文有误 %+v", c)
+	}
+	choice, err := json.Marshal(map[string]string{"mode": "builtin", "lyrics": c.Lyrics})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []struct {
+		method, path, choice string
+		body                 []byte
+	}{
+		{"GET", base, "auto", nil},
+		{"PUT", base + "/choice", "builtin", choice},
+		{"GET", base, "builtin", nil},
+	} {
+		code, v := ask(t, h, req.method, req.path, admin, req.body)
+		if code != http.StatusOK || v["lyrics"] != want || v["origin"] != "builtin" || v["choice"] != req.choice || v["offset_ms"] != float64(0) {
+			t.Fatalf("%s %s %d %+v", req.method, req.path, code, v)
+		}
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("读取或选用内置歌词改动了原文件 %v", err)
 	}
 }
 
