@@ -12,7 +12,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
@@ -171,7 +170,11 @@ internal fun carLoadControl(context: Context): DefaultLoadControl {
 
 /** 构造播放器时就会读回退缓冲。每次 prepare 重新选定整套参数，直到 stop，分配和归还必须配对。 */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class ModeLoadControl(private val car: LoadControl, private val tv: LoadControl = DefaultLoadControl()) : LoadControl {
+internal class ModeLoadControl(
+    private val car: LoadControl,
+    private val tv: LoadControl = DefaultLoadControl(),
+    private val weakLimit: Int = 8 shl 20,
+) : LoadControl {
     // Kotlin 的 by 不转发 Java 默认方法。仅废弃重载和 DefaultLoadControl 一样沿用接口实现。
     private fun selected() = if (CarMode.on.value) car else tv
     private var active = selected()
@@ -184,21 +187,18 @@ internal class ModeLoadControl(private val car: LoadControl, private val tv: Loa
     override fun getAllocator(playerId: PlayerId) = active.getAllocator(playerId)
     override fun getBackBufferDurationUs(playerId: PlayerId) = active.getBackBufferDurationUs(playerId)
     override fun retainBackBufferFromKeyframe(playerId: PlayerId) = active.retainBackBufferFromKeyframe(playerId)
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters) = active.shouldContinueLoading(parameters)
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        if (active.shouldContinueLoading(parameters)) return true
+        // 只为当前曲目加余量。后续 period 的相对播放位置为负，照常交给播放器衔接。
+        if (!PreloadSettings.options.value.weak || !parameters.playWhenReady || parameters.playbackPositionUs < 0) return false
+        val targetUs = if (active === car) 210_000_000L else 85_000_000L
+        return parameters.bufferedDurationUs < targetUs && active.getAllocator(parameters.playerId).totalBytesAllocated < weakLimit
+    }
     override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long) =
         active.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
     override fun shouldStartPlayback(parameters: LoadControl.Parameters) = active.shouldStartPlayback(parameters)
     override fun onStopped(playerId: PlayerId) = active.onStopped(playerId)
     override fun onReleased(playerId: PlayerId) = active.onReleased(playerId)
-}
-
-private const val AHEAD = 3
-
-/** 提前存后面哪几首。 */
-internal fun aheadOf(count: Int, on: Int, repeat: Int): List<Int> = when (repeat) {
-    Player.REPEAT_MODE_ONE -> emptyList()
-    Player.REPEAT_MODE_ALL -> (1..minOf(AHEAD, count - 1)).map { (on + it) % count }
-    else -> (on + 1..minOf(on + AHEAD, count - 1)).toList()
 }
 
 private val MediaItem.libraryTrack: Long? get() = identity?.toLongOrNull()
@@ -267,9 +267,7 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
     private var fixes = 0
     private var last = ""
     private var link: TvLink? = null
-    private var writer: CacheWriter? = null
     private var job: Job? = null
-    private var busy = 0
     private var playing = player.currentMediaItem?.address
     private var cleared = ""
     private val rested = HashMap<Pair<Long, Int>, Pair<Int, Long>>() // 没存成的：第几次、什么时候再试
@@ -287,7 +285,7 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
         restartedAt = 0L
         stalledAt = 0L
         CarNet.stuck(false)
-        if (writer != null || mediaItem == null) rest()
+        if (mediaItem == null) rest()
         if (waitingForNetwork && mediaItem != null && player.playWhenReady) player.prepare()
         waitingForNetwork = false
         CarStore.ended(playing)
@@ -303,7 +301,6 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
         val before = ready
         ready = state == Player.STATE_READY
         if (state != Player.STATE_BUFFERING) return
-        if (writer != null) rest() // 正在放的先要带宽
         if (before && player.playWhenReady && player.currentPosition > 1_000 && now() - soughtAt > 3_000) CarNet.stalled()
     }
     override fun onPlayerError(error: PlaybackException) {
@@ -411,9 +408,7 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
     }
 
-    private fun near() = listOf(player.currentMediaItemIndex) + aheadOf(player.mediaItemCount, player.currentMediaItemIndex, player.repeatMode)
-
-    /** 当前歌只由播放器写，切歌后也不追着补。提前存的歌写完再查，播放器可能占着同一段。 */
+    /** 音频由播放器和 NextAudio 共用同一份。这里仅核对当前已存好的歌、补封面和歌词。 */
     private fun store(nas: NasConnection) {
         if (CarKeeper.downloading) {
             CarStore.keep = setOfNotNull(track)
@@ -421,55 +416,49 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
             return
         }
         if (CarMode.keep.value == CarKeep.Off || last == cleared) { rest(); return }
-        val items = near().map(player::getMediaItemAt).filter { it.libraryTrack != null }.distinctBy { it.libraryTrack }
-        CarStore.keep = items.mapNotNullTo(HashSet()) { it.libraryTrack }
-        busy = if (player.isLoading) busy + 1 else 0
-        if (job?.isActive == true) {
-            if (CarNet.offline.value || writer != null && (busy >= 3 || !player.playWhenReady)) rest()
-            return
-        }
-        if (CarNet.offline.value) return
-        for (item in items) {
-            val id = item.libraryTrack ?: continue
-            if (CarStore.leaving(id) || CarStore.unplayable(id)) continue
-            val want = item.address?.getQueryParameter("kbps")?.toIntOrNull() ?: 0
-            val have = CarStore.stored(id)
-            val copy = pickCopy(want, have, offline = id == track || CarStore.kept(id))
-            val key = id to copy
-            // Media3 自己也会把后面的歌存完。它还在加载时只补封面和歌词，不抢着下音频。
-            if (copy !in have && (id == track || busy > 0 || !player.isPlaying)) continue
-            if (copy in have && key in dressed || (rested[key]?.second ?: 0) > now()) continue
-            val fetch = if (copy in have) null else CarStore.writer(id, copy) ?: return
-            writer = fetch
-            job = scope.launch(Dispatchers.IO) {
-                val failed = try {
-                    item.song()?.let { CarStore.describe(it, CarLibrary.owner(nas.link)) }
-                    if (fetch != null) fetch.cache() else if (!CarStore.kept(id)) CarStore.check(id)
-                    if (copy !in CarStore.stored(id)) throw IOException("这首还没存完")
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    CarStore.dress(nas, id)
-                    null
-                } catch (e: Exception) { e }
-                withContext(Dispatchers.Main) {
-                    if (id != track && CarStore.leaving(id)) tidy()
-                    if (failed == null) {
-                        rested.remove(key)
-                        if (dressed.size > 500) dressed.clear()
-                        dressed += key
-                    } else {
-                        val times = (rested[key]?.first ?: 0) + 1
-                        val full = generateSequence<Throwable>(failed) { it.cause }.any { it is NoRoom }
-                        rested[key] = times to now() + if (full) 600_000L else retryDelay(times) * 2
-                    }
+        CarStore.keep = setOfNotNull(track) + player.carAhead().mapNotNull { it.libraryTrack }
+        if (CarNet.offline.value) { rest(); return }
+        if (job?.isActive == true) return
+        val item = player.currentMediaItem ?: return
+        val id = item.libraryTrack ?: return
+        if (CarStore.leaving(id) || CarStore.unplayable(id)) return
+        val want = item.address?.getQueryParameter("kbps")?.toIntOrNull() ?: 0
+        val have = CarStore.stored(id)
+        val copy = pickCopy(want, have, offline = true)
+        val key = id to copy
+        if (copy !in have || key in dressed || (rested[key]?.second ?: 0) > now()) return
+        job = scope.launch(Dispatchers.IO) {
+            val failed = try {
+                item.song()?.let { CarStore.describe(it, CarLibrary.owner(nas.link)) }
+                if (!CarStore.kept(id)) CarStore.check(id)
+                if (copy !in CarStore.stored(id)) throw IOException("这首还没存完")
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                CarStore.dress(nas, id)
+                false
+            } catch (_: Exception) { true }
+            withContext(Dispatchers.Main) {
+                if (id != track && CarStore.leaving(id)) tidy()
+                if (!failed) {
+                    rested.remove(key)
+                    if (dressed.size > 500) dressed.clear()
+                    dressed += key
+                } else {
+                    val times = (rested[key]?.first ?: 0) + 1
+                    rested[key] = times to now() + retryDelay(times) * 2
                 }
             }
-            return
         }
     }
     private val dressed = HashSet<Pair<Long, Int>>()
 
-    fun clearing() { rest(); cleared = player.currentMediaItem?.mediaId.orEmpty(); dressed.clear(); rested.clear() }
+    fun clearing() {
+        PlaybackService.clearPreload?.invoke()
+        rest()
+        cleared = player.currentMediaItem?.mediaId.orEmpty()
+        dressed.clear()
+        rested.clear()
+    }
     fun allowAhead() { cleared = "" }
-    private fun rest() { writer?.cancel(); writer = null; job?.cancel(); job = null }
+    private fun rest() { job?.cancel(); job = null }
     fun stop(current: Boolean = true) { rest(); if (current) CarStore.ended(playing) }
 }

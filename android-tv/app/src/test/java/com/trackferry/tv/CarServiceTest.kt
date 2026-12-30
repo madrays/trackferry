@@ -207,4 +207,34 @@ class CarServiceTest {
         }
         control.onReleased(id)
     }
+
+    @Test fun extraHeadroomIsLiveAndDoesNotShortenCarBufferOrForceTheNextPeriod() {
+        val app = RuntimeEnvironment.getApplication()
+        val control = ModeLoadControl(carLoadControl(app))
+        val id = PlayerId.UNSET
+        val timeline = SinglePeriodTimeline(300_000_000, true, false, false, null, MediaItem.fromUri(MEDIA_ORIGIN))
+        fun loading(seconds: Long, position: Long = 0) = control.shouldContinueLoading(
+            LoadControl.Parameters(id, timeline, MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0)),
+                position, seconds * 1_000_000, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET))
+        val normal = PreloadOptions(network = PreloadNetwork.Off)
+        try {
+            for (car in listOf(false, true)) {
+                CarMode.choose(app, car)
+                PreloadSettings.choose(app, normal)
+                control.onPrepared(id)
+                val beyond = if (car) 190L else 60L
+                assertEquals(car, loading(55))
+                assertFalse(loading(beyond))
+                PreloadSettings.choose(app, normal.copy(weak = true))
+                assertTrue(loading(beyond))
+                assertFalse(loading(beyond, position = -1))
+                assertFalse(loading(if (car) 210 else 85))
+                control.onStopped(id)
+            }
+        } finally {
+            control.onReleased(id)
+            PreloadSettings.choose(app, PreloadOptions())
+            CarMode.choose(app, false)
+        }
+    }
 }

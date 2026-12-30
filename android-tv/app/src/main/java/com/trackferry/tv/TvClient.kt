@@ -394,7 +394,8 @@ internal object TvClient {
         return req.build()
     }
 
-    internal fun json(http: OkHttpClient, request: Request): JSONObject = http.newCall(request).execute().use(::readJson)
+    internal fun json(http: OkHttpClient, request: Request, preload: NextRequest? = null): JSONObject =
+        http.newCall(request).also { preload?.track(it) }.execute().use(::readJson)
 
     internal fun body(response: Response): okhttp3.ResponseBody {
         val body = response.body ?: throw IOException("服务器没有返回数据")
@@ -814,8 +815,12 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
                 it.optString("cover"), it.optString("online"), it.optString("source"), origin = it.optString("origin")), it.optJSONObject("tech")?.tech() ?: TvTech("", "", false), it.optString("error"))
         }
     }
-    fun lyrics(id: Long): TrackLyrics {
-        val response = if (CarMode.on.value) CarStore.lyrics(id) { get("lyrics/$id") } else get("lyrics/$id")
+    fun lyrics(id: Long, preload: NextRequest? = null): TrackLyrics {
+        preload?.check()
+        val response = if (CarMode.on.value) CarStore.lyrics(id) {
+            TvClient.json(http, TvClient.request(link.server.address, "lyrics/$id", link.token, emptyList()), preload)
+                .also { preload?.check() }
+        } else get("lyrics/$id")
         return TrackLyrics(readLyrics(response.optString("lyrics")), response.optLong("offset_ms"))
     }
     /** 读取当前曲目的多条内置与在线歌词候选（支持自定义关键词重搜）。 */
@@ -923,8 +928,9 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         return try { image(url, key, size) } catch (e: IOException) { kept() ?: throw e }
     }
     /** 存歌时一起存的封面原图：先用它自己的，没有就按歌名找，和 rememberSongArt 同一个顺序。 */
-    fun carArt(song: NasTrack): ByteArray? {
-        fun bytes(url: HttpUrl) = http.newCall(Request.Builder().url(url).header("Authorization", "Bearer ${link.token}").build()).execute().use { r ->
+    fun carArt(song: NasTrack, preload: NextRequest? = null): ByteArray? {
+        fun bytes(url: HttpUrl) = http.newCall(Request.Builder().url(url).header("Authorization", "Bearer ${link.token}").build())
+            .also { preload?.track(it) }.execute().use { r ->
             if (r.code == 401 || temporaryStatus(r.code)) throw TvHttpError(r.code, "封面暂不可用")
             r.takeIf { it.isSuccessful }?.peekBody(2L * 1024 * 1024 + 1)?.bytes()?.takeIf { it.size in 1..2 * 1024 * 1024 }
         }
@@ -1054,7 +1060,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
     }
 
     /** 在线音源取流可能需等待上游解析，给音频专用客户端更宽裕的读超时且独立于普通接口。 */
-    fun audio(request: Request, keeping: Boolean = false): Call {
+    fun audio(request: Request, keeping: Boolean = false, preload: NextRequest? = null): Call {
         val url = link.server.address.newBuilder().addPathSegments("$API/audio")
         for (key in listOf("track","online","title","artist")) request.url.queryParameter(key)?.let { url.addQueryParameter(key,it) }
         val lockedParam = request.url.queryParameter("kbps")?.toIntOrNull()
@@ -1062,7 +1068,12 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         if (kbps > 0 && request.url.queryParameter("track") != null && request.url.queryParameter("online") == null) {
             url.addQueryParameter("kbps", kbps.toString())
         }
-        return (if (keeping) keepHttp else clients.audioHttp).newCall(request.newBuilder().url(url.build()).header("Authorization", "Bearer ${link.token}").build())
+        val client = when {
+            preload != null -> clients.audioHttp.newBuilder().apply { interceptors().add(0, preload) }.build()
+            keeping -> keepHttp
+            else -> clients.audioHttp
+        }
+        return client.newCall(request.newBuilder().url(url.build()).header("Authorization", "Bearer ${link.token}").build())
     }
 }
 
@@ -1167,8 +1178,12 @@ internal data class TvAcquire(val on: Boolean, val ready: Boolean, val autoPlayl
 }
 
 internal object NasPlayback {
-    @Volatile var connection: NasConnection? = null
+    val connections = MutableStateFlow<NasConnection?>(null)
+    var connection: NasConnection?
+        get() = connections.value
+        set(value) { connections.value = value }
     @Volatile var visible = false
+    val dragging = MutableStateFlow(false)
     val revoked = MutableStateFlow(false)
     val remoteSelection = MutableStateFlow<String?>(null)
     val relocated = MutableStateFlow<NasConnection?>(null)

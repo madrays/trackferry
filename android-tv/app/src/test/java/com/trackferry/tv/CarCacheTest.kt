@@ -2,6 +2,7 @@ package com.trackferry.tv
 
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -96,10 +97,11 @@ class CarCacheTest {
         val start = request.header("Range")?.substringAfter('=')?.substringBefore('-')?.toInt() ?: 0
         if (rejectRange && start > 0) return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .message("Range").code(416).header("Content-Range", "bytes */5").body(ByteArray(0).toResponseBody()).build()
-        val bytes = ByteArray(100 - start) { rate.toByte() }
+        val end = minOf(100, total)
+        val bytes = ByteArray(end - start) { rate.toByte() }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(206)
             .header("Content-Type", type).header("Content-Length", bytes.size.toString())
-            .header("Content-Range", "bytes " + (if (wrongRange) 0 else start) + "-99/$total")
+            .header("Content-Range", "bytes " + (if (wrongRange) 0 else start) + "-${end - 1}/$total")
             .body(bytes.toResponseBody(type.toMediaType())).build()
     }.build()
 
@@ -119,6 +121,11 @@ class CarCacheTest {
     }
 
     private fun source() = CarStore.Source(ByteArrayDataSource(byteArrayOf(1)))
+    private fun preload(): NextRequest {
+        val network = checkNotNull(app.getSystemService(ConnectivityManager::class.java).activeNetwork)
+        return NextRequest(checkNotNull(NasPlayback.connection), mediaUri("1", "", ""), true, network,
+            PreloadSettings.options.value, 1024L) { true }
+    }
     private fun read(spec: DataSpec): Byte {
         val from = source()
         val buffer = ByteArray(100)
@@ -192,7 +199,17 @@ class CarCacheTest {
             val songs = listOf(NasTrack(1, "当前", "", "", "", 0), NasTrack(2, "接下来", "", "", "", 0, "album"))
             player.setMediaItems(songs.map { it.mediaItem(true) })
             CarStore.writer(2, 320)!!.cache()
-            coroutineScope { CarDriver(player, this).step() }
+            CarKeeper.allowMetered(app, true)
+            PreloadSettings.choose(app, PreloadOptions(PreloadNetwork.All))
+            var time = 0L
+            val ahead = coroutineScope {
+                NextAudio(app, this) { time }.also {
+                    it.attach(BufferedQueue(player))
+                    time = 4_000
+                    it.step()
+                }
+            }
+            ahead.close()
             assertEquals(2, extras.size)
             assertEquals(listOf(320), rates)
             assertTrue(CarStore.used.value > 100L)
@@ -206,6 +223,8 @@ class CarCacheTest {
             assertTrue(offline.lyrics(1).lines.isEmpty())
             assertEquals(2, extras.size)
         } finally {
+            PreloadSettings.choose(app, PreloadOptions())
+            CarKeeper.allowMetered(app, false)
             player.release()
             Dispatchers.resetMain()
         }
@@ -393,6 +412,41 @@ class CarCacheTest {
         assertEquals(0L, CarStore.used.value)
     }
 
+    @Test fun preloadCheckReplacesTheOnlyCopyAtTheRequestedRateBeforePlayback() {
+        CarStore.writer(1, 320)!!.cache()
+        total = 83
+        CarStore.check(1, Long.MAX_VALUE, preload())
+        assertTrue(CarStore.stored(1).isEmpty())
+        assertEquals(0L, CarStore.used.value)
+        CarStore.tidy(1)
+        assertEquals(320.toByte(), read(DataSpec(mediaUri("1", "", ""))))
+        assertEquals(listOf(320, 320, 320), rates)
+        assertEquals(83L, CarStore.used.value)
+        assertEquals(setOf(320), CarStore.stored(1))
+    }
+
+    @Test fun preloadCheckRetiresAnOpenCopyOnlyForNewEntries() {
+        CarStore.writer(1, 320)!!.cache()
+        val uri = mediaUri("1", "", "")
+        val playing = source()
+        try {
+            playing.open(DataSpec(uri))
+            total = 83
+            CarStore.check(1, Long.MAX_VALUE, preload())
+            CarStore.tidy(null)
+            assertTrue(CarStore.leaving(1))
+            assertEquals(100L, CarStore.used.value)
+            // 新条目走普通取流，原来的读者和它的后续 Range 仍用旧文件。
+            assertEquals(1.toByte(), read(DataSpec(mediaUri("1", "", ""))))
+            val sample = ByteArray(1)
+            assertEquals(1, playing.read(sample, 0, 1))
+            assertEquals(320.toByte(), sample[0])
+            assertEquals(320.toByte(), read(DataSpec(uri).subrange(50)))
+        } finally { playing.close(); CarStore.ended(uri) }
+        CarStore.tidy(null)
+        assertEquals(0L, CarStore.used.value)
+    }
+
     @Test fun lateVersionCheckCannotInvalidateAReplacementAfterClear() {
         CarStore.writer(1, 320)!!.cache()
         onAudio = {
@@ -513,6 +567,30 @@ class CarCacheTest {
         assertEquals(0L, CarStore.used.value)
         CarStore.writer(1, 320)!!.cache()
         assertEquals(setOf(320), CarStore.stored(1))
+    }
+
+    @Test fun preload416DropsTheOldPrefixAndTheNextAttemptStartsAtZero() {
+        part(320)
+        total = 5
+        rejectRange = true
+        val error = assertThrows(IOException::class.java) { CarStore.writer(1, 320, preload = preload())!!.cache() }
+        assertTrue(generateSequence<Throwable>(error) { it.cause }.any { it is SongChanged })
+        assertEquals(listOf(320, 320), rates)
+        assertEquals(0L, CarStore.used.value)
+        CarStore.writer(1, 320, preload = preload())!!.cache()
+        assertEquals(5L, CarStore.used.value)
+        assertEquals(setOf(320), CarStore.stored(1))
+    }
+
+    @Test fun latePreload416LeavesANewlySelectedDownloadAlone() {
+        part(320)
+        rejectRange = true
+        onAudio = { runBlocking { CarKeeper.select(app, NasTrack(1, "小路", "", "", "", 0)) } }
+        assertThrows(IOException::class.java) { CarStore.writer(1, 320, preload = preload())!!.cache() }
+        CarStore.clear(null)
+        assertTrue(CarStore.kept(1))
+        assertEquals(10L, CarStore.used.value)
+        assertFalse(CarStore.leaving(1))
     }
 
     @Test fun truncatedUnfinishedFragmentIsDiscardedBeforeResume() = runBlocking(Dispatchers.IO) {

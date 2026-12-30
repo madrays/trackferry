@@ -150,6 +150,7 @@ internal enum class CarSpot { Keep, Space }
 /** [spot] 是 [CarSpot.Space] 时滚到「占用和清理」并放上焦点，落好了回 [landed]。 */
 @Composable
 internal fun CarKeepSettings(nas: NasConnection, scroll: ScrollState, short: Boolean, spot: CarSpot?, landed: () -> Unit,
+                             automaticOnly: Boolean = false,
                              option: @Composable (label: String, desc: String, chosen: Boolean, onClick: () -> Unit) -> Unit) {
     val context = LocalContext.current
     val size = rememberSize()
@@ -188,11 +189,11 @@ internal fun CarKeepSettings(nas: NasConnection, scroll: ScrollState, short: Boo
         }
     }
 
-    Column {
+    if (!automaticOnly) Column {
         GroupTitle("存歌音质", "改了只管以后勾的歌", short)
         keepRates.forEach { (rate, label, note) -> option(label, note, rate == kbps) { choose(rate) } }
     }
-    Column {
+    if (!automaticOnly) Column {
         GroupTitle("用热点或在外网络存歌", "会用掉流量", short)
         option("每次问", "先问你一声，答应了才存", !metered) { CarKeeper.allowMetered(context, false) }
         option("一直允许", "不再问，直接存", metered) { KeepAlerts.answer(); CarKeeper.allowMetered(context, true) }
@@ -208,7 +209,7 @@ internal fun CarKeepSettings(nas: NasConnection, scroll: ScrollState, short: Boo
                 else CarMode.choose(context, k)
             }
         }
-        Text("放过的和接下来的几首会顺手存下，没网也能放。空间不够时先清它们，特意存的不动。在线歌不存。",
+        Text("边听边存和预加载共用这份空间，最多提前存三首，存齐后没网也能放。清空时正在听的歌等换歌再删，特意存的不动。在线歌不存。",
             Modifier.padding(start = 16.dp, top = 8.dp), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
     }
 
@@ -237,6 +238,7 @@ internal fun CarKeepSettings(nas: NasConnection, scroll: ScrollState, short: Boo
                 ask = SpaceAsk.Kept(usage, mine, goneWords(usage, named.map { it.name }, alone.size, mine, size))
             }
         }
+        if (automaticOnly) return@Column
         val mine = now?.mine
         SpaceRow("特意存的歌", if (now == null) "" else usageNote(mine, size), "删掉".takeIf { mine != null && !chore }, short) { mine?.let { remove(it, true) } }
         if (!now?.others.isNullOrEmpty()) {
