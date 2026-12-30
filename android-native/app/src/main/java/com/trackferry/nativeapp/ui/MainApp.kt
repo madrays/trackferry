@@ -1011,6 +1011,7 @@ fun TrackFerryRoot(
                             MiniNowBar(
                                 playback = playback,
                                 activeOutput = activeOutput,
+                                visible = isForeground && !mvOpen,
                                 folded = dockFolded,
                                 foldProgress = safeFold,
                                 modifier = Modifier.padding(
@@ -2053,10 +2054,11 @@ internal fun MiniNowBar(
     folded: Boolean = false,
     foldProgress: Float = 0f,
     modifier: Modifier = Modifier,
+    visible: Boolean = true,
 ) {
     val palette = LocalPalette.current
     val track = playback.currentTrack ?: return
-    val isWaiting = playback.isBuffering
+    val isWaiting = visible && playback.isBuffering
     val waitTransition = if (isWaiting) rememberInfiniteTransition(label = "NowBarWait") else null
     // 只在取流等待时挂上动画：迷你条常驻屏幕，平时不该每帧要帧
     val sheenState = if (waitTransition != null) {
@@ -2129,7 +2131,8 @@ internal fun MiniNowBar(
                             val offset = accX * 0.72f
                             if (canSkip && offset <= -52f) {
                                 latestNext()
-                            } else if (canSkip && offset >= 52f) {
+                            } else if (offset >= 52f) {
+                                // 单曲也能右滑回到开头，只有左滑要跟随下一首按钮的可用状态。
                                 latestPrev()
                             }
                             dragScope.launch {
@@ -2149,10 +2152,8 @@ internal fun MiniNowBar(
                         when (axis) {
                             1 -> {
                                 change.consume()
-                                if (canSkip) {
-                                    val next = (accX * 0.72f).coerceIn(-110f, 110f)
-                                    dragScope.launch { dragOffsetX.snapTo(next) }
-                                }
+                                val next = (accX * 0.72f).coerceIn(if (canSkip) -110f else 0f, 110f)
+                                dragScope.launch { dragOffsetX.snapTo(next) }
                             }
                             2 -> {
                                 if (!expandedTriggered && accY < -24f) {

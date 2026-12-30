@@ -1316,6 +1316,7 @@ class PlaybackController(
             clampedMs
         }
         exo.seekTo(mappedMs)
+        if (!exo.isPlaying && store.state.value.isPlaying) store.holdClock(clampedMs)
     }
 
     fun setVolume(volume: Float) {
@@ -1637,6 +1638,7 @@ class PlaybackController(
             if (autoPlay && (takingOverFrom != null || state.isPlaying && state.outputTargetId == "local")) {
                 applyEffectiveVolume()
                 exo.play()
+                if (takingOverFrom == null && !exo.isPlaying) store.holdClock(start)
                 // 网络流等待 ExoPlayer 真实进入 STATE_READY / onIsPlayingChanged(true) 再关闭取流光弧；本地合成音或已就绪缓存直接结束等待
                 if (synthMode || (cachedLocal != null && exo.playbackState == Player.STATE_READY)) {
                     store.setBuffering(false)
