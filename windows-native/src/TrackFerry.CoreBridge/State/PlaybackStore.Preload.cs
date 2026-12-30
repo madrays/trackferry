@@ -58,6 +58,9 @@ public sealed partial class PlaybackStore
             _utcNowProvider(), current, ct);
     }
 
+    private Task StopLocalAudioAsync(CancellationToken ct) =>
+        LocalCache is { } cache ? cache.StopAsync(_audioEngine, ct) : _audioEngine.StopAsync(ct);
+
     private void ConsiderPreload(in TfAudioClockSnapshot snap)
     {
         if (LocalCache is not { } cache) return;

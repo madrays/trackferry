@@ -100,9 +100,9 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         : this(dataDirectory, deviceName, routeManager, fallback, null) { }
 
     internal CoreMusicRepository(string dataDirectory, string deviceName, NetworkRouteManager routeManager,
-        SandboxMusicRepository? fallback, HttpMessageHandler? handler)
+        SandboxMusicRepository? fallback, HttpMessageHandler? handler, TimeProvider? timeProvider = null)
     {
-        PlaybackCache = new(this);
+        PlaybackCache = new(this, timeProvider);
         _dataDirectory = string.IsNullOrWhiteSpace(dataDirectory) ? AppContext.BaseDirectory : dataDirectory;
         _mediaRoot = _dataDirectory;
         try
@@ -145,7 +145,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var prevServerKey = CurrentServerKey();
         if (_serverConfig?.ServerId != config.ServerId || _serverConfig?.DeviceToken != config.DeviceToken)
             PlaybackCache.Bind("");
-        else if (_serverConfig != config) PlaybackCache.Reset();
+        else if (_serverConfig != config) PlaybackCache.Reset(routeChanged: true);
         _serverConfig = config;
         _deviceToken = string.IsNullOrWhiteSpace(config.DeviceToken) ? null : config.DeviceToken.Trim();
         Interlocked.Exchange(ref _revocationNotified, 0);
@@ -1919,6 +1919,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         File.Move(LocationFile + ".tmp", LocationFile, overwrite: true);
         PlaybackCache.Reset();
         _mediaRoot = root;
+        PlaybackCache.RemoveOrphans();
     }
     private string DownloadsManifestPath => Path.Combine(_dataDirectory, "downloads-manifest.json");
 
@@ -2479,8 +2480,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         CloseMirrors();
         _coreHandle?.Dispose();
         _http.Dispose();
-        PlaybackCache.Bind("");
-        PlaybackCache.ReleasePlaying();
+        PlaybackCache.Close();
         _preloadHttp.Dispose();
         _mediaHttp.Dispose();
         _syncGate.Dispose();

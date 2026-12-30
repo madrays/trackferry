@@ -8,7 +8,7 @@ public sealed partial class CoreMusicRepository
     private void OnPlaybackRouteChanged(object? sender, NetworkRouteKind route)
     {
         if (route == NetworkRouteKind.Disconnected) PlaybackCache.Interrupt();
-        else PlaybackCache.Reset();
+        else PlaybackCache.Reset(routeChanged: true);
     }
 
     // 原文件和在线歌都可能返回无损文件。没有把握时优先遵守下载页已有的限制。
@@ -16,7 +16,7 @@ public sealed partial class CoreMusicRepository
         _wifiOnlyLossless && (quality == AudioQuality.Original || !long.TryParse(track.Id, out _)) &&
         track.Format?.ToLowerInvariant() is not ("mp3" or "aac");
 
-    internal Task<string?> PreloadAudioAsync(TrackItem track, string uri, string owner, long limit,
+    internal Task<string?> PreloadAudioAsync(TrackItem track, string uri, string owner, string name, long limit,
         bool metered, Action<long> progress, CancellationToken ct)
     {
         var root = ActiveBaseUrl;
@@ -42,7 +42,7 @@ public sealed partial class CoreMusicRepository
             if (string.IsNullOrWhiteSpace(key) || key.StartsWith("name:", StringComparison.Ordinal)) return Task.FromResult<string?>(null);
             query = "preload_online=" + Uri.EscapeDataString(key);
         }
-        var destination = Path.Combine(StreamCacheDirectory, "next-" + Guid.NewGuid().ToString("N"));
+        var destination = Path.Combine(StreamCacheDirectory, name);
         return SaveAudioAsync($"{root}/api/here/audio?{query}", destination, null, new(owner, limit, metered && _wifiOnlyLossless, progress), ct);
     }
 

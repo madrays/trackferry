@@ -6,21 +6,31 @@ using TrackFerry.CoreBridge.Models;
 namespace TrackFerry.CoreBridge.Data;
 
 /// <summary>和普通播放共用文件索引。预取的文件单独持有，只在正式选中时移交，绝不加入离线清单。</summary>
-public sealed class PlaybackCache(CoreMusicRepository repository)
+public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? timeProvider = null)
 {
     private const int Mb = 1024 * 1024;
+    private static readonly TimeSpan OrphanGrace = TimeSpan.FromMinutes(5);
     private sealed record Entry(string Key, string Path, long Bytes, string MediaOptions, DateTimeOffset Expires);
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly object _gate = new();
     private string _owner = "";
     private string _unbound = Guid.NewGuid().ToString("N");
     private string _sourceVersion = "";
+    private long _routeVersion;
+    private long _playingRouteVersion;
     private string? _playingKey;
     private string? _openingKey;
     private long _load;
     private Entry? _ready;
     private Entry? _playing;
+    // 连点同一首可能有几次打开尚未返回，每次都要等引擎用完文件。
+    private readonly List<Entry> _opening = [];
     private CancellationTokenSource? _request;
+    private string? _writing;
     private long _received;
+    private ITimer? _orphanSweep;
+    private long _orphanBytes;
+    private bool _closed;
     private int _tries;
     private long _version;
     private bool _cleared;
@@ -32,7 +42,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
 
     public (long PendingBytes, long PlayingBytes) Usage
     {
-        get { lock (_gate) return (_ready?.Bytes ?? _received, _playing?.Bytes ?? 0); }
+        get { lock (_gate) return (_orphanBytes + (_ready?.Bytes ?? _received), _playing?.Bytes ?? 0); }
     }
 
     public void Configure(PreloadOptions options, Func<PreloadConnection> connection)
@@ -73,6 +83,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
             Reset();
             // 清理之后等下一次正式加载，不能下一帧又自动填回。
             _cleared = true;
+            RemoveOrphans(manual: true);
         }
     }
 
@@ -84,36 +95,53 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
         }
     }
 
-    internal void Reset()
+    internal void Reset(bool routeChanged = false)
     {
         lock (_gate)
         {
             _version++;
+            if (routeChanged) _routeVersion++;
             _tries = 0;
             Interrupt();
-            if (_ready is null) return;
-            Delete(_ready.Path);
+            if (_ready is not { } ready) return;
             _ready = null;
+            DeleteIfUnused(ready);
             Changed?.Invoke();
         }
     }
 
-    private static void Delete(string path)
+    private static bool Delete(string path)
     {
-        try { File.Delete(path); }
+        try { File.Delete(path); return true; }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        return false;
     }
 
-    internal void ReleasePlaying()
+    internal async Task StopAsync(IAudioEngine engine, CancellationToken ct)
+    {
+        var load = Volatile.Read(ref _load);
+        await engine.StopAsync(ct).ConfigureAwait(false);
+        ReleasePlaying(load);
+    }
+
+    private void DeleteIfUnused(Entry entry)
+    {
+        if (entry == _playing || _opening.Contains(entry)) return;
+        if (!Delete(entry.Path)) RemoveOrphans();
+    }
+
+    internal void ReleasePlaying(long? expectedLoad = null)
     {
         lock (_gate)
         {
+            if (expectedLoad is not null && _load != expectedLoad) return;
             _load++;
             _openingKey = _playingKey = null;
             if (_playing is null) return;
-            Delete(_playing.Path);
+            var previous = _playing;
             _playing = null;
+            DeleteIfUnused(previous);
             Changed?.Invoke();
         }
     }
@@ -169,28 +197,40 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
     internal async Task LoadAsync(IAudioEngine engine, TrackItem track, string uri,
         bool disconnected, DateTimeOffset now, Func<bool> current, CancellationToken ct)
     {
-        Entry? hit;
+        Entry? opening;
         long load;
+        long routeVersion;
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
             if (!current()) return;
             load = ++_load;
+            routeVersion = _routeVersion;
             var http = ServerAuthGuard.TryParseOrigin(uri) is not null;
             _openingKey = http ? StreamKey(track, uri) : null;
-            hit = _ready;
-            // 断线时沿用已取完那一份的音质。换线路、来源或主动改音质都会先作废。
-            if (hit is not null && track.CanPlay && hit.Expires > now && Intact(hit) &&
-                (hit.Key == _openingKey || disconnected && NativeAudioEngine.IsSandboxUri(uri) &&
-                    hit.Key == Key(_owner, _sourceVersion, track, hit.MediaOptions)))
+            // 断线时沿用已取完那一份的音质。期间若换过线路或改过音质，必须重新按实际地址核对。
+            bool Matches(Entry entry)
             {
+                var key = _openingKey;
+                if (disconnected && NativeAudioEngine.IsSandboxUri(uri) &&
+                    (entry == _ready || _playingRouteVersion == routeVersion))
+                    key = Key(_owner, _sourceVersion, track, entry.MediaOptions);
+                return track.CanPlay && entry.Key == key && Intact(entry);
+            }
+
+            // 过期时间只限制待播预测。连续同曲可能早已播过这段时间。
+            if (_ready is { } ready && ready.Expires > now && Matches(ready))
+            {
+                opening = ready;
                 _ready = null;
             }
-            else hit = null;
+            else opening = _playing is { } playing && Matches(playing) ? playing : null;
+            if (opening is not null) _opening.Add(opening);
             Reset();
             _cleared = false;
         }
 
+        var hit = opening;
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -200,7 +240,6 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
                 try { await engine.LoadTrackAsync(track, hit.Path, false, ct).ConfigureAwait(false); }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
-                    Delete(hit.Path);
                     hit = null;
                 }
             }
@@ -212,9 +251,10 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
             {
                 if (_load != load || !current() || ct.IsCancellationRequested) return;
                 _playingKey = _openingKey;
-                if (_playing is not null) Delete(_playing.Path);
+                _playingRouteVersion = routeVersion;
+                var previous = _playing;
                 _playing = hit;
-                hit = null;
+                if (previous is not null) DeleteIfUnused(previous);
                 Changed?.Invoke();
             }
         }
@@ -223,7 +263,11 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
             lock (_gate)
             {
                 if (_load == load) _openingKey = null;
-                if (hit is not null) Delete(hit.Path);
+                if (opening is not null)
+                {
+                    _opening.Remove(opening);
+                    DeleteIfUnused(opening);
+                }
             }
         }
     }
@@ -237,17 +281,57 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
             Path.GetExtension(name) is ".mp3" or ".flac" or ".m4a" or ".aac" or ".ogg" or ".wav";
     }
 
-    internal void RemoveOrphans()
+    private bool InUse(string name) =>
+        _writing is not null && name.StartsWith(_writing, StringComparison.Ordinal) ||
+        name == Path.GetFileName(_ready?.Path) || name == Path.GetFileName(_playing?.Path) ||
+        _opening.Any(entry => name == Path.GetFileName(entry.Path));
+
+    internal void RemoveOrphans(bool manual = false)
     {
-        try
+        lock (_gate)
         {
-            var dir = repository.StreamCacheDirectory;
-            if (!Directory.Exists(dir)) return;
-            foreach (var file in Directory.EnumerateFiles(dir, "next-*"))
-                if (IsTemporary(file) && File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddMinutes(-5)) Delete(file);
+            if (_closed) return;
+            var dir = new DirectoryInfo(repository.StreamCacheDirectory);
+            var cutoff = _time.GetUtcNow().UtcDateTime - OrphanGrace;
+            var deferred = false;
+            long remaining = 0;
+            try
+            {
+                if (dir.Exists)
+                {
+                    foreach (var file in dir.EnumerateFiles("next-*"))
+                    {
+                        if (!IsTemporary(file.Name) || InUse(file.Name)) continue;
+                        if ((manual || file.LastWriteTimeUtc <= cutoff) && Delete(file.FullName)) continue;
+                        deferred = true;
+                        remaining += file.Length;
+                    }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
+            // 快速重启时仍在宽限期内的文件也占空间。补扫时再次检查归属，不能误删新打开的歌。
+            _orphanSweep?.Dispose();
+            _orphanSweep = deferred
+                ? _time.CreateTimer(_ => RemoveOrphans(), null, OrphanGrace, Timeout.InfiniteTimeSpan)
+                : null;
+            if (_orphanBytes == remaining) return;
+            _orphanBytes = remaining;
+            Changed?.Invoke();
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+    }
+
+    internal void Close()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            Bind("");
+            ReleasePlaying();
+            _orphanSweep?.Dispose();
+            _orphanSweep = null;
+        }
     }
 
     internal void Expire(DateTimeOffset now)
@@ -262,9 +346,9 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
     {
         lock (_gate)
         {
-            if (_owner.Length == 0 || _cleared || _request is not null || _ready is not null || _tries >= 2 ||
+            if (_owner.Length == 0 || _cleared || _request is not null || _ready is not null || _opening.Count > 0 || _tries >= 2 ||
                 _options.Network == PreloadNetwork.Off) return;
-            var limit = _options.LimitMb * (long)Mb - (_playing?.Bytes ?? 0);
+            var limit = _options.LimitMb * (long)Mb - (_playing?.Bytes ?? 0) - _orphanBytes;
             if (limit <= 1024) return;
             var owner = _owner;
             var version = _version;
@@ -296,13 +380,15 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
                         return;
                     }
 
+                    var name = "next-" + Guid.NewGuid().ToString("N");
                     lock (_gate)
                     {
                         if (_version != version || ct.IsCancellationRequested) return;
+                        _writing = name;
                         _tries++;
                         attempted = true;
                     }
-                    path = await repository.PreloadAudioAsync(track, uri, owner, limit,
+                    path = await repository.PreloadAudioAsync(track, uri, owner, name, limit,
                         network != PreloadConnection.Unmetered, Progress, ct).ConfigureAwait(false);
                     if (path is null || !options.Allows(connection(), repository.RestrictLossless(track, quality))) return;
                     lock (_gate)
@@ -320,6 +406,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository)
                     {
                         if (attempted && version == _version && !ct.IsCancellationRequested) _tries = 2;
                         _request = null;
+                        _writing = null;
                         _received = 0;
                         request.Dispose();
                         if (attempted) Changed?.Invoke();

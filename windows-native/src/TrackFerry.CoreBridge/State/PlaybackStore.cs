@@ -106,7 +106,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         Interlocked.Increment(ref _queueRequest);
         Interlocked.Increment(ref _playRequestGeneration);
         Interlocked.Increment(ref _lyricsLoadGeneration);
-        var stop = _audioEngine.StopAsync();
+        var stop = StopLocalAudioAsync(CancellationToken.None);
         await RunOnUiAsync(() =>
         {
             _engineStopped = true;
@@ -136,7 +136,6 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             NotifyQueueChanged();
         });
         await stop;
-        LocalCache?.ReleasePlaying();
     }
 
     public void SetHomeControlAllowed(bool allowed)
@@ -308,7 +307,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var safeIndex = tracks.Take(requested).Count(track => track.CanPlay);
         if (safeIndex == copy.Count) safeIndex = 0;
         if (!tracks[requested].CanPlay) startPosition = null;
-        DiscardPrediction();
+        // 从原列表点下一首也会重建队列。已取完的文件留给正式加载核对。
+        YieldPreload();
         var request = Interlocked.Increment(ref _queueRequest);
         var view = _view;
         await RunOnUiAsync(() =>
@@ -324,7 +324,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             else if (shuffled) PlaybackMode = PlaybackMode.Shuffle;
             // 随机模式下开一张列表：点的这首先放，其余真打乱
             if (!shuffled && PlaybackMode == PlaybackMode.Shuffle && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) ArrangeLocal(shuffle: true);
-            NotifyQueueChanged();
+            NotifyQueueChanged(keepPrediction: ViewingLocal);
         }).ConfigureAwait(false);
 
         if (_disposed || view != _view || request != Volatile.Read(ref _queueRequest)) return;
@@ -769,8 +769,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
             {
-                await _audioEngine.StopAsync(ct).ConfigureAwait(false);
-                LocalCache?.ReleasePlaying();
+                await StopLocalAudioAsync(ct).ConfigureAwait(false);
             }
             else if (_apiClient is not null)
             {
@@ -1017,7 +1016,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _queue.Clear();
         foreach (var track in moved) _queue.Add(track);
         CurrentQueueIndex = change.Current;
-        NotifyQueueChanged();
+        // 换模式时已作废预测。点歌和切歌时重排仍需保留待核对的文件。
+        NotifyQueueChanged(keepPrediction: true);
     }
 
     /// <summary>
@@ -2026,20 +2026,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     private async Task AdvanceBackgroundAsync(bool isManual, CancellationToken ct)
     {
+        var generation = Volatile.Read(ref _playRequestGeneration);
         var localQueue = _savedLocalQueue;
         var library = _savedLibraryQueue;
         var count = library is null ? localQueue?.Count ?? 0 : _savedLibraryCount;
         var current = library is null ? _savedLocalQueueIndex : _savedLibraryIndex;
         var nextIdx = QueueRules.Next(count, current, _savedMode, isManual, _savedShuffleSeed); // 随机的列表已真打乱，按列表往下
-        if (nextIdx < 0)
-        {
-            await _audioEngine.StopAsync(ct).ConfigureAwait(false);
-            _savedLocalPlaying = false;
-            return;
-        }
 
         TrackItem? nextTrack = null;
-        if (library is not null)
+        if (nextIdx >= 0 && library is not null)
         {
             var mode = _savedMode;
             var selection = await Task.Run(() => library.Select(nextIdx, QueuePageSize, 1,
@@ -2054,15 +2049,19 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 _savedLocalQueueIndex = selection.Index - selection.Page.Offset;
             }
         }
-        else if (localQueue is not null)
+        else if (nextIdx >= 0 && localQueue is not null)
         {
             nextTrack = localQueue[nextIdx];
             _savedLocalQueueIndex = nextIdx;
         }
         if (nextTrack is null)
         {
-            await _audioEngine.StopAsync(ct).ConfigureAwait(false);
-            _savedLocalPlaying = false;
+            // 顺序播完或整库剩余的歌都已移出。等待停播期间可能已经切回本机点了别的歌。
+            if (_disposed || generation != Volatile.Read(ref _playRequestGeneration) ||
+                !ReferenceEquals(localQueue, _savedLocalQueue)) return;
+            await StopLocalAudioAsync(ct).ConfigureAwait(false);
+            if (generation == Volatile.Read(ref _playRequestGeneration) && ReferenceEquals(localQueue, _savedLocalQueue))
+                _savedLocalPlaying = false;
             return;
         }
 

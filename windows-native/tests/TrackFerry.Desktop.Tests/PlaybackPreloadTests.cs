@@ -67,6 +67,8 @@ public sealed class PlaybackPreloadTests
     {
         public bool HasCompleteSource { get; set; } = true;
         public bool RejectNextFile;
+        public Func<Task>? OpeningFile;
+        public Task? Stopping;
         public List<string> Opened { get; } = [];
         public int Starts;
         public double At;
@@ -84,7 +86,11 @@ public sealed class PlaybackPreloadTests
         {
             Opened.Add(streamUri);
             if (gaplessPreload) throw new InvalidOperationException();
-            if (PlaybackCache.IsTemporary(streamUri) && RejectNextFile) throw new InvalidDataException();
+            if (PlaybackCache.IsTemporary(streamUri))
+            {
+                if (OpeningFile is { } opening) await opening();
+                if (RejectNextFile || !File.Exists(streamUri)) throw new InvalidDataException();
+            }
             if (streamUri.StartsWith(Root))
             {
                 var dest = Path.Combine(repo.StreamCacheDirectory, repo.PlaybackCache.StreamKey(track, streamUri));
@@ -95,7 +101,7 @@ public sealed class PlaybackPreloadTests
 
         public Task PlayAsync(CancellationToken ct = default) { Running = true; Starts++; return Task.CompletedTask; }
         public Task PauseAsync(CancellationToken ct = default) { Running = false; return Task.CompletedTask; }
-        public Task StopAsync(CancellationToken ct = default) => PauseAsync(ct);
+        public Task StopAsync(CancellationToken ct = default) { Running = false; return Stopping ?? Task.CompletedTask; }
         public Task<ulong> SeekAsync(TimeSpan position, CancellationToken ct = default)
         {
             At = position.TotalSeconds;
@@ -132,9 +138,10 @@ public sealed class PlaybackPreloadTests
         public PreloadConnection Network = PreloadConnection.Unmetered;
         public readonly List<string> History = [];
 
-        public Scene()
+        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null)
         {
-            Repo = new(_dir.FullName, "demo", Routes, null, Http);
+            beforeStart?.Invoke(_dir.CreateSubdirectory("stream-cache").FullName);
+            Repo = new(_dir.FullName, "demo", Routes, null, Http, time);
             Repo.ConfigureServer(Config, new(NetworkRouteKind.LanDirect, Root, 0, 1, ""));
             Cache.Bind("demo:7");
             Configure(new());
@@ -172,6 +179,286 @@ public sealed class PlaybackPreloadTests
             Http.Dispose();
             _dir.Delete(true);
         }
+    }
+
+    // 补扫使用独立的文件时钟，推进时间时同步触发到期的回调。
+    private sealed class CleanupClock : TimeProvider, ITimer
+    {
+        private DateTimeOffset _now = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset _due;
+        private Action? _tick;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _tick = () => callback(state);
+            Change(dueTime, period);
+            return this;
+        }
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            _due = _now + dueTime;
+            return true;
+        }
+        public void Advance(int minutes)
+        {
+            _now = _now.AddMinutes(minutes);
+            if (_now >= _due) _tick?.Invoke();
+        }
+        public void Dispose() => _tick = null;
+        public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+    }
+
+    private static string Leftover(string directory, DateTimeOffset written, string extension)
+    {
+        var path = Path.Combine(directory, $"next-{Guid.NewGuid():N}{extension}");
+        File.WriteAllBytes(path, Bytes());
+        File.SetLastWriteTimeUtc(path, written.UtcDateTime);
+        return path;
+    }
+
+    [Fact]
+    public async Task QuickRestartBudgetsRecentFilesUntilTheDelayedSweepAndKeepsTheNewPrediction()
+    {
+        var clock = new CleanupClock();
+        var now = clock.GetUtcNow();
+        string old = "", recent = "", partial = "", empty = "";
+        using var s = new Scene(clock, directory =>
+        {
+            old = Leftover(directory, now.AddMinutes(-6), ".flac");
+            recent = Leftover(directory, now, ".flac");
+            partial = Leftover(directory, now, ".mp3.tmp");
+            empty = Leftover(directory, now, ".aac.tmp");
+            File.WriteAllBytes(empty, []);
+            File.SetLastWriteTimeUtc(empty, now.UtcDateTime);
+        });
+        Assert.False(File.Exists(old));
+        Assert.Equal((8192L, 0L), s.Cache.Usage);
+        await s.Store.PlayQueueAsync([First, Next]);
+        s.Stable();
+        await s.Cache.Pending;
+        Assert.Equal(64L * 1024 * 1024 - 8192 - 1, Assert.Single(s.Http.Requests).Last);
+        var ready = Assert.Single(Directory.GetFiles(s.Repo.StreamCacheDirectory, "next-*.flac"), path => path != recent);
+        File.SetLastWriteTimeUtc(ready, now.AddMinutes(-10).UtcDateTime);
+        clock.Advance(4);
+        Assert.True(File.Exists(recent));
+        Assert.True(File.Exists(partial));
+        clock.Advance(1);
+        Assert.False(File.Exists(recent));
+        Assert.False(File.Exists(partial));
+        Assert.False(File.Exists(empty));
+        Assert.Equal((4096L, 0L), s.Cache.Usage);
+        await s.Store.NextAsync();
+        Assert.Equal(ready, s.Audio.Opened.Last());
+        Assert.Equal(Bytes(), File.ReadAllBytes(ready));
+    }
+
+    [Fact]
+    public async Task ManualCleanupWhileOpeningRemovesOnlyUnclaimedTemporaryFiles()
+    {
+        using var s = new Scene();
+        await s.Ready();
+        var directory = s.Repo.StreamCacheDirectory;
+        var path = Assert.Single(Directory.GetFiles(directory, "next-*"));
+        var orphan = Leftover(directory, DateTimeOffset.UtcNow, ".flac.tmp");
+        var unrelated = Path.Combine(directory, "next-demo.flac");
+        File.WriteAllBytes(unrelated, Bytes());
+        s.Audio.OpeningFile = () => s.Repo.ClearCachePoolAsync();
+        await s.Store.NextAsync();
+        Assert.Equal(path, s.Audio.Opened.Last());
+        Assert.False(File.Exists(orphan));
+        Assert.Equal(Bytes(), File.ReadAllBytes(unrelated));
+        var other = Leftover(directory, DateTimeOffset.UtcNow, ".ogg");
+        s.Cache.Clear();
+        Assert.False(File.Exists(other));
+        Assert.Equal(Bytes(), File.ReadAllBytes(path));
+        Assert.Equal((0L, 4096L), s.Cache.Usage);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PickingThePreparedSongFromTheOriginalListUsesTheFile(bool disconnect)
+    {
+        using var s = new Scene();
+        TrackItem[] list = [First, Next, Third];
+        await s.Store.PlayQueueAsync(list);
+        s.Stable();
+        await s.Cache.Pending;
+        var path = Assert.Single(Directory.GetFiles(s.Repo.StreamCacheDirectory, "next-*"));
+        if (disconnect) await s.Routes.EvaluateRouteAsync();
+
+        await s.Store.PlayQueueAsync(list, 1);
+        Assert.Equal(1, s.Store.CurrentQueueIndex);
+        Assert.Equal(Next, s.Store.CurrentTrack);
+        Assert.Equal(path, s.Audio.Opened[1]);
+        Assert.Equal(Bytes(), File.ReadAllBytes(path));
+        Assert.Equal(1, s.Http.Streams);
+        Assert.Single(s.History);
+        s.Tick(1);
+        Assert.Equal(new[] { First.Id, Next.Id }, s.History);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConsecutiveEntriesReplayTheSameCompleteFileAfterThePredictionWouldExpire(bool disconnect)
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        s.Store.EnqueueNext(Next);
+        s.Stable();
+        await s.Cache.Pending;
+        await s.Store.NextAsync();
+        var path = s.Audio.Opened[1];
+        s.Stable();
+        await s.Cache.Pending;
+        Assert.Single(s.Http.Requests);
+
+        s.Now = s.Now.AddMinutes(3);
+        s.Network = PreloadConnection.Metered;
+        if (disconnect) await s.Routes.EvaluateRouteAsync();
+        await s.Store.NextAsync(isManual: false);
+        s.Tick(1);
+        Assert.Equal(2, s.Store.CurrentQueueIndex);
+        Assert.Equal(new[] { First.Id, Next.Id, Next.Id }, s.History);
+        Assert.Equal(path, s.Audio.Opened[2]);
+        Assert.Equal(Bytes(), File.ReadAllBytes(path));
+        Assert.Equal(1, s.Http.Streams);
+        Assert.Equal((0L, 4096L), s.Cache.Usage);
+        await s.Store.StopAsync();
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData("ready-source")]
+    [InlineData("ready-expired")]
+    [InlineData("owner")]
+    [InlineData("source")]
+    [InlineData("origin")]
+    [InlineData("sources-changed")]
+    [InlineData("revision")]
+    [InlineData("quality")]
+    [InlineData("quality-before-disconnect")]
+    [InlineData("codec")]
+    [InlineData("truncated")]
+    [InlineData("decoder")]
+    public async Task SelectingTheSameTitleRechecksTheFileAndFallsBackToTheRequestedStream(string reason)
+    {
+        using var s = new Scene();
+        await s.Ready();
+        var path = Assert.Single(Directory.GetFiles(s.Repo.StreamCacheDirectory, "next-*"));
+        if (!reason.StartsWith("ready-")) await s.Store.NextAsync();
+        var selected = Next;
+        switch (reason)
+        {
+            case "ready-source":
+            case "source": selected = Next with { SourceKey = "other" }; break;
+            case "origin": selected = Next with { Origin = "other" }; break;
+            case "ready-expired": s.Now = s.Now.AddMinutes(3); break;
+            case "owner": s.Cache.Bind("demo:8"); break;
+            case "sources-changed": s.Cache.SourcesChanged(); break;
+            case "revision": selected = Next with { MediaRevision = "v2" }; break;
+            case "quality":
+            case "quality-before-disconnect":
+                s.Repo.ConfigureServer(s.Config with { LanQuality = AudioQuality.Low128 });
+                if (reason == "quality-before-disconnect") await s.Routes.EvaluateRouteAsync();
+                break;
+            case "truncated": File.WriteAllBytes(path, [0]); break;
+            case "decoder": s.Audio.RejectNextFile = true; break;
+        }
+        var uri = await s.Repo.ResolveStreamUriAsync(selected, s.Routes.ResolveEffectiveQuality());
+        if (reason == "codec")
+        {
+            uri += "&codec=aac";
+            await s.Cache.LoadAsync(s.Audio, selected, uri, false, s.Now, () => true, CancellationToken.None);
+        }
+        else await s.Store.PlayQueueAsync([First, selected, Third], 1);
+        Assert.Equal(uri, s.Audio.Opened.Last());
+        Assert.Equal(reason == "quality-before-disconnect" ? 1 : 2, s.Http.Streams);
+        Assert.Equal((0L, 0L), s.Cache.Usage);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task CompletedDownloadTakesPriorityWhenReplayingAndSurvivesCleanup()
+    {
+        using var s = new Scene();
+        await s.Ready();
+        await s.Store.NextAsync();
+        var path = s.Audio.Opened[1];
+        await s.Repo.EnqueueDownloadAsync(Next, AudioQuality.Original);
+        var offline = await s.Repo.ResolveStreamUriAsync(Next, AudioQuality.Original);
+        await s.Store.PlayQueueIndexAsync(1);
+        Assert.Equal(offline, s.Audio.Opened.Last());
+        Assert.False(File.Exists(path));
+        await s.Store.StopAsync();
+        await s.Repo.ClearCachePoolAsync();
+        Assert.Equal(Bytes(), File.ReadAllBytes(offline));
+    }
+
+    [Fact]
+    public async Task SwitchingAwayDuringARepeatWaitsForTheLastOpenToReturnBeforeDeleting()
+    {
+        using var s = new Scene();
+        await s.Ready();
+        await s.Store.NextAsync();
+        var path = s.Audio.Opened[1];
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Audio.OpeningFile = () => { entered.SetResult(); return finish.Task; };
+        var replay = s.Store.PlayQueueIndexAsync(1);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await s.Store.PlayQueueIndexAsync(2);
+            s.Cache.Clear();
+            Assert.True(File.Exists(path));
+        }
+        finally { finish.SetResult(); }
+        await replay;
+        Assert.False(File.Exists(path));
+        Assert.Equal(Third, s.Store.CurrentTrack);
+    }
+
+    [Fact]
+    public async Task BackgroundEndStopsOnlyLocalPlaybackAndReleasesItsLastFile()
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        s.Stable();
+        await s.Cache.Pending;
+        await s.Store.NextAsync();
+        var path = s.Audio.Opened[1];
+        var remote = new OutputTarget("target", "远端", OutputTargetKind.AndroidTv, "", true, false);
+        await s.Store.SelectOutputTargetAsync(remote);
+        Assert.True(File.Exists(path));
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Cache.Changed += () => { if (s.Cache.Usage.PlayingBytes == 0) released.TrySetResult(); };
+        s.Audio.End();
+        await released.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(remote, s.Store.ActiveOutputTarget);
+        Assert.False(s.Audio.Running);
+        Assert.False(File.Exists(path));
+        Assert.Equal((0L, 0L), s.Cache.Usage);
+    }
+
+    [Fact]
+    public async Task LateStopCannotReleaseAReopenedFile()
+    {
+        using var s = new Scene();
+        await s.Ready();
+        await s.Store.NextAsync();
+        var path = s.Audio.Opened[1];
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Audio.Stopping = finish.Task;
+        var stopping = s.Store.StopAsync();
+        await s.Store.PlayQueueIndexAsync(1);
+        finish.SetResult();
+        await stopping;
+        Assert.Equal(path, s.Audio.Opened[2]);
+        Assert.True(s.Audio.Running);
+        Assert.Equal(Bytes(), File.ReadAllBytes(path));
+        Assert.Equal((0L, 4096L), s.Cache.Usage);
     }
 
     [Theory]
@@ -244,6 +531,7 @@ public sealed class PlaybackPreloadTests
     [InlineData("account")]
     [InlineData("server")]
     [InlineData("queue")]
+    [InlineData("rebuild")]
     [InlineData("shuffle")]
     [InlineData("repeat")]
     [InlineData("select")]
@@ -276,6 +564,7 @@ public sealed class PlaybackPreloadTests
             case "account": await s.Store.ResetAccountAsync(); break;
             case "server": s.Repo.ConfigureServer(s.Config with { ServerId = "other" }); break;
             case "queue": s.Store.MoveUpcoming(1, 2); break;
+            case "rebuild": await s.Store.PlayQueueAsync([First, Next, Third], 1); break;
             case "shuffle": s.Store.PlaybackMode = PlaybackMode.Shuffle; break;
             case "repeat": s.Store.PlaybackMode = PlaybackMode.RepeatOne; break;
             case "select": await s.Store.PlayQueueIndexAsync(2); break;
