@@ -519,6 +519,53 @@
                     </StackPanel>
                 </Expander>
 
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="12" Padding="0,6">
+                            <controls:MorphIcon Kind="Next" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="预加载与缓存" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock x:Name="PreloadSummary" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="12" Padding="4,4">
+                        <ComboBox x:Name="PreloadNetworkCombo" Header="提前准备下一首" HorizontalAlignment="Stretch" SelectionChanged="OnPreloadChanged">
+                            <ComboBoxItem Content="关闭" />
+                            <ComboBoxItem Content="仅非计费网络" />
+                            <ComboBoxItem Content="允许移动数据" />
+                        </ComboBox>
+                        <TextBlock Text="仅这台电脑生效。无法判断是否计费时默认不预加载。选择「允许移动数据」可用所有网络，仍遵守系统省流量和无损下载限制。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="PreloadProfileCombo" Header="网络状况" HorizontalAlignment="Stretch" SelectionChanged="OnPreloadChanged">
+                                <ComboBoxItem Content="常规" />
+                                <ComboBoxItem Content="弱网" />
+                            </ComboBox>
+                            <ComboBox x:Name="PreloadLimitCombo" Grid.Column="1" Header="临时预缓存上限" HorizontalAlignment="Stretch" SelectionChanged="OnPreloadChanged">
+                                <ComboBoxItem Content="32 MB" />
+                                <ComboBoxItem Content="64 MB" />
+                                <ComboBoxItem Content="128 MB" />
+                            </ComboBox>
+                        </Grid>
+                        <TextBlock Text="本首缓冲完整、播放稳定后，常规在剩余 60 秒内准备下一首，弱网提前到 120 秒。关闭不影响正常缓冲和离线播放。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Spacing="3">
+                                <TextBlock x:Name="PreloadUsage" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock Text="清理会停止本次预加载，保留正在播放的文件和永久下载。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="清理预缓存" Click="OnClearPreload" VerticalAlignment="Center" CornerRadius="10" />
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+
                 <!-- 均衡器：这里只显示状态，调整在均衡器面板里 -->
                 <Border CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="16,12">
                     <Grid ColumnSpacing="16">

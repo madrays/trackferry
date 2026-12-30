@@ -100,6 +100,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task ResetAccountAsync()
     {
+        LocalCache?.Bind("");
         SourceNames.Clear(); // 换了账号或服务器：上一家的服务器名称和角标不能留着
         SetHomeControlAllowed(false);
         Interlocked.Increment(ref _queueRequest);
@@ -135,6 +136,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             NotifyQueueChanged();
         });
         await stop;
+        LocalCache?.ReleasePlaying();
     }
 
     public void SetHomeControlAllowed(bool allowed)
@@ -241,6 +243,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public void SwitchRepository(IMusicRepository repository, NetworkRouteManager routeManager, ITrackFerryApiClient? apiClient = null)
     {
+        DiscardPrediction();
         if (!ReferenceEquals(_repository, repository))
         {
             Interlocked.Increment(ref _queueRequest);
@@ -305,6 +308,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var safeIndex = tracks.Take(requested).Count(track => track.CanPlay);
         if (safeIndex == copy.Count) safeIndex = 0;
         if (!tracks[requested].CanPlay) startPosition = null;
+        DiscardPrediction();
         var request = Interlocked.Increment(ref _queueRequest);
         var view = _view;
         await RunOnUiAsync(() =>
@@ -369,6 +373,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var safeIndex = tracks.Take(requested).Count(track => track.CanPlay);
         if (safeIndex == copy.Count) safeIndex = 0;
         var track = copy[safeIndex];
+        DiscardPrediction();
         var myGen = Interlocked.Increment(ref _playRequestGeneration);
         var lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
         Interlocked.Increment(ref _queueRequest);
@@ -544,6 +549,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default)
     {
+        YieldPreload();
         if (_libraryQueue is not null)
         {
             if (index >= 0 && index < _queue.Count)
@@ -592,7 +598,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             track = _queue[selected];
             if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop) queueSnapshot = _queue.ToList();
             CurrentQueueIndex = selected;
-            NotifyQueueChanged();
+            NotifyQueueChanged(keepPrediction: true);
         }).ConfigureAwait(false);
         if (track is not null && view == _view && request == Volatile.Read(ref _queueRequest))
             await PlayResolvedTrackAsync(track, queueSnapshot, index, startPosition, ct).ConfigureAwait(false);
@@ -653,7 +659,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             {
                 var streamUri = await _repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
                 if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
-                await _audioEngine.LoadTrackAsync(track, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
+                await LoadLocalAudioAsync(track, streamUri,
+                    () => !_disposed && myGen == Volatile.Read(ref _playRequestGeneration), ct).ConfigureAwait(false);
                 if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
                 if (_mvHolds || !(ViewingLocal ? IsPlaying : _savedLocalPlaying)) await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
                 if (startPosition is { TotalSeconds: > 0.1 } pos)
@@ -743,6 +750,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task StopAsync(CancellationToken ct = default)
     {
+        DiscardPrediction();
         _ = ReportProgressAsync(force: true);
         Interlocked.Increment(ref _queueRequest);
         Interlocked.Increment(ref _playRequestGeneration);
@@ -762,6 +770,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
             {
                 await _audioEngine.StopAsync(ct).ConfigureAwait(false);
+                LocalCache?.ReleasePlaying();
             }
             else if (_apiClient is not null)
             {
@@ -789,6 +798,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         var view = _view;
         var targetState = !IsPlaying;
+        if (!targetState) YieldPreload();
         if (targetState) _mvHolds = false;
         var resumeAfterLoad = targetState && ViewingLocal && PendingBackgroundLoad is not null;
         var resumePos = PositionSeconds;
@@ -1015,6 +1025,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public void BeginScrub(double previewSeconds)
     {
+        YieldPreload();
         _isUserScrubbing = true;
         _scrubPreviewSeconds = Math.Clamp(previewSeconds, 0, Math.Max(0, DurationSeconds));
         OnPropertyChanged(nameof(DisplayedPositionSeconds));
@@ -1052,6 +1063,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     public async Task CommitSeekAsync(TimeSpan target, CancellationToken ct = default)
     {
         if (_disposed || ct.IsCancellationRequested) { CancelScrub(); return; }
+        YieldPreload();
         CancelSeek();
         var clampedSec = Math.Clamp(target.TotalSeconds, 0, Math.Max(0, DurationSeconds));
         if (ViewingLocal && PendingBackgroundLoad is { } loading)
@@ -1523,8 +1535,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (!_homeAllowed) return false;
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _remoteOperations.Token);
         ct = operation.Token;
+        Interlocked.Increment(ref _handingOff);
+        DiscardPrediction();
         try { return await HandoffIfCurrentAsync(target, ct).ConfigureAwait(false); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        finally { Interlocked.Decrement(ref _handingOff); }
     }
 
     /// <summary>正在看的音箱列表太长、接不过去时的说明；能接时为 null。</summary>
@@ -1647,15 +1662,22 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             return true;
         }
         if (!_homeAllowed) return false;
+        DiscardPrediction();
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _remoteOperations.Token);
         ct = operation.Token;
         var view = _view;
         if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind)
             ExpectRemoteTitle(tracks[Math.Clamp(startIndex, 0, tracks.Count - 1)].Title);
         var pos = startPosition is { TotalMilliseconds: > 0 } p ? p : TimeSpan.Zero;
-        var ok = await _repository.HandoffToRemoteAsync(
-            target.Kind, target.Id, tracks, Math.Clamp(startIndex, 0, tracks.Count - 1),
-            pos, MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, ct).ConfigureAwait(false);
+        bool ok;
+        Interlocked.Increment(ref _handingOff);
+        try
+        {
+            ok = await _repository.HandoffToRemoteAsync(
+                target.Kind, target.Id, tracks, Math.Clamp(startIndex, 0, tracks.Count - 1),
+                pos, MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, ct).ConfigureAwait(false);
+        }
+        finally { Interlocked.Decrement(ref _handingOff); }
         if (ct.IsCancellationRequested) return false;
         await RunOnUiAsync(() =>
         {
@@ -1691,9 +1713,10 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var at = TimeSpan.FromSeconds(Math.Max(0, from));
         try
         {
-            var uri = await _repository.ResolveStreamUriAsync(track, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
+            var quality = _routeManager.ResolveEffectiveQuality();
+            var uri = await _repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
             if (!Current()) return false;
-            await _audioEngine.LoadTrackAsync(track, uri, false, ct).ConfigureAwait(false);
+            await LoadLocalAudioAsync(track, uri, Current, ct).ConfigureAwait(false);
             if (!Current()) return false;
             if (at.TotalSeconds > 0.1) await _audioEngine.SeekAsync(at, ct).ConfigureAwait(false);
             if (!Current()) return false;
@@ -1912,6 +1935,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
             Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
             LocalPlaybackStarted?.Invoke(heard);
+        ConsiderPreload(snap);
         BufferedSeconds = snap.BufferedSeconds;
         if (snap.DurationSeconds > 0.5)
         {
@@ -2053,9 +2077,10 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         bool Current() => PendingBackgroundLoad == load && _savedLocalTrack == nextTrack;
         try
         {
-            var streamUri = await _repository.ResolveStreamUriAsync(nextTrack, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
+            var quality = _routeManager.ResolveEffectiveQuality();
+            var streamUri = await _repository.ResolveStreamUriAsync(nextTrack, quality, ct).ConfigureAwait(false);
             if (!Current()) return;
-            await _audioEngine.LoadTrackAsync(nextTrack, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
+            await LoadLocalAudioAsync(nextTrack, streamUri, Current, ct).ConfigureAwait(false);
             // 和切回本机、暂停、拖动在同一线程交接。定位期间又拖过就先用新位置。
             while (Current())
             {
@@ -2085,6 +2110,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (_disposed) return;
         if (!_engineStopped) _ = ReportProgressAsync(force: true);
         _disposed = true;
+        DiscardPrediction();
         CancelSeek();
         Interlocked.Increment(ref _playRequestGeneration);
         Interlocked.Increment(ref _lyricsLoadGeneration);

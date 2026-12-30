@@ -82,6 +82,9 @@ public sealed partial class SettingsPage : Page
         }
         Loaded += async (_, _) =>
         {
+            _services.CoreRepository.PlaybackCache.Changed -= OnPreloadUsageChanged;
+            _services.CoreRepository.PlaybackCache.Changed += OnPreloadUsageChanged;
+            BindPreload();
             _services.ThemeManager.ThemeChanged -= OnExternalThemeChanged;
             _services.ThemeManager.ThemeChanged += OnExternalThemeChanged;
             _services.ThemeManager.BackdropChanged -= OnExternalBackdropChanged;
@@ -101,6 +104,7 @@ public sealed partial class SettingsPage : Page
         };
         Unloaded += (_, _) =>
         {
+            _services.CoreRepository.PlaybackCache.Changed -= OnPreloadUsageChanged;
             _services.ThemeManager.ThemeChanged -= OnExternalThemeChanged;
             _services.ThemeManager.BackdropChanged -= OnExternalBackdropChanged;
             _services.EqualizerChanged -= OnExternalEqChanged;
@@ -112,6 +116,60 @@ public sealed partial class SettingsPage : Page
             StopUpdatePoll();
             StopMvFoldersWatch();
         };
+    }
+
+    private bool _preloadBound;
+
+    private void BindPreload()
+    {
+        _preloadBound = false;
+        var options = _services.CoreRepository.PlaybackCache.Options;
+        PreloadNetworkCombo.SelectedIndex = (int)options.Network;
+        PreloadProfileCombo.SelectedIndex = options.Weak ? 1 : 0;
+        PreloadLimitCombo.SelectedIndex = options.LimitMb switch { 32 => 0, 128 => 2, _ => 1 };
+        _preloadBound = true;
+        RenderPreload();
+    }
+
+    private void OnPreloadChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_preloadBound || PreloadNetworkCombo.SelectedIndex < 0 ||
+            PreloadProfileCombo.SelectedIndex < 0 || PreloadLimitCombo.SelectedIndex < 0) return;
+        _services.SetPreload(new((PreloadNetwork)PreloadNetworkCombo.SelectedIndex,
+            PreloadProfileCombo.SelectedIndex == 1, PreloadLimitCombo.SelectedIndex switch { 0 => 32, 2 => 128, _ => 64 }));
+        RenderPreload();
+    }
+
+    private void OnPreloadUsageChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (IsLoaded) RenderPreload();
+    });
+
+    private void RenderPreload()
+    {
+        var cache = _services.CoreRepository.PlaybackCache;
+        var options = cache.Options;
+        var network = options.Network switch
+        {
+            PreloadNetwork.Off => "关闭",
+            PreloadNetwork.All => "允许移动数据",
+            _ => "仅非计费网络"
+        };
+        PreloadSummary.Text = $"{network} · {(options.Weak ? "弱网" : "常规")} · {options.LimitMb} MB";
+        var (pending, playing) = cache.Usage;
+        static string Size(long bytes) => bytes switch
+        {
+            0 => "0 MB",
+            < 1024 * 1024 => $"{Math.Ceiling(bytes / 1024d)} KB",
+            _ => $"{bytes / 1048576d:0.##} MB"
+        };
+        PreloadUsage.Text = $"已用 {Size(pending + playing)}" + (playing > 0 ? $"，其中正在播放 {Size(playing)}" : "");
+    }
+
+    private void OnClearPreload(object sender, RoutedEventArgs args)
+    {
+        _services.CoreRepository.PlaybackCache.Clear();
+        RenderPreload();
     }
 
     private int _outputChange;

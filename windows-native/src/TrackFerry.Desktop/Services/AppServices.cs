@@ -7,6 +7,7 @@ using TrackFerry.CoreBridge.Native;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.SystemIntegration;
 using TrackFerry.Desktop.Windows;
+using Windows.Networking.Connectivity;
 
 namespace TrackFerry.Desktop.Services;
 
@@ -27,6 +28,7 @@ public sealed partial class AppServices : IDisposable
         public string[]? LibraryKinds { get; set; }
         public string? LibraryServer { get; set; }
         public OnlineSearchPreferences? OnlineSearch { get; set; }
+        public PreloadOptions? Preload { get; set; }
         // 以下四项是旧版 5 段配置，只在 Eq 为空时用来迁移
         public bool EqEnabled { get; set; } = true;
         public string? EqPresetId { get; set; }
@@ -227,6 +229,16 @@ public sealed partial class AppServices : IDisposable
     private bool _waterStageEnabled = true;
     private bool _hotCommentsEnabled = true;
     private OnlineSearchPreferences _onlineSearch = new();
+    private PreloadOptions _preload = new();
+
+    internal void SetPreload(PreloadOptions options)
+    {
+        options = options.Sanitized();
+        if (options == _preload) return;
+        _preload = options;
+        CoreRepository.PlaybackCache.Configure(options, CurrentPreloadConnection);
+        SaveLocalPrefs();
+    }
     internal string SearchScope => CurrentPlaybackScopeId;
     internal bool ShowRestrictedSearchSongs
     {
@@ -334,7 +346,9 @@ public sealed partial class AppServices : IDisposable
         // 启动默认以真实仓储起步，不静默切进演示假数据；演示模式仅由用户主动触发
         ActiveRepository = CoreRepository;
 
-        MediaAudioEngine = new WindowsMediaAudioEngine(DownloadAuthenticatedAudioToFileAsync, () => CoreRepository.StreamCacheNamespace, () => CoreRepository.StreamCacheDirectory);
+        CoreRepository.PlaybackCache.Configure(_preload, CurrentPreloadConnection);
+        MediaAudioEngine = new WindowsMediaAudioEngine(DownloadAuthenticatedAudioToFileAsync,
+            CoreRepository.PlaybackCache, () => CoreRepository.StreamCacheDirectory);
         AudioEngine = new NativeAudioEngine(
             MediaAudioEngine,
             MediaAudioEngine.PrepareLocalPlayableFileAsync,
@@ -378,8 +392,34 @@ public sealed partial class AppServices : IDisposable
 
     private CancellationTokenSource? _routeRecheckCts;
 
+    internal static PreloadConnection CurrentPreloadConnection()
+    {
+        try
+        {
+            var profile = NetworkInformation.GetInternetConnectionProfile();
+            if (profile is null)
+                return System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()
+                    ? PreloadConnection.Unknown : PreloadConnection.Offline;
+            if (profile.GetNetworkConnectivityLevel() == NetworkConnectivityLevel.None) return PreloadConnection.Offline;
+            var cost = profile.GetConnectionCost();
+            if (cost.BackgroundDataUsageRestricted || cost.ApproachingDataLimit || cost.OverDataLimit || cost.Roaming)
+                return PreloadConnection.Restricted;
+            if (profile.IsWwanConnectionProfile) return PreloadConnection.Metered;
+            return cost.NetworkCostType switch
+            {
+                NetworkCostType.Unrestricted => PreloadConnection.Unmetered,
+                NetworkCostType.Fixed or NetworkCostType.Variable => PreloadConnection.Metered,
+                _ => PreloadConnection.Unknown
+            };
+        }
+        catch { return PreloadConnection.Unknown; }
+    }
+
+    private void OnNetworkCostChanged(object sender) => CoreRepository.PlaybackCache.Interrupt();
+
     private void RegisterSystemNetworkAndPowerHooks()
     {
+        try { NetworkInformation.NetworkStatusChanged += OnNetworkCostChanged; } catch { }
         try
         {
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnSystemNetworkOrPowerChanged;
@@ -400,11 +440,13 @@ public sealed partial class AppServices : IDisposable
 
     private void OnSystemNetworkOrPowerChanged(object? sender, EventArgs e)
     {
+        CoreRepository.PlaybackCache.Interrupt();
         ScheduleRouteRecheck(delayMs: 1000);
     }
 
     private void OnSystemPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
+        CoreRepository.PlaybackCache.Interrupt();
         if (e.Mode == Microsoft.Win32.PowerModes.Resume)
         {
             ScheduleRouteRecheck(delayMs: 1200);
@@ -493,6 +535,7 @@ public sealed partial class AppServices : IDisposable
         LiveApiClient = null;
         CoreRepository.AttachApiClient(null);
         ApiClient = SandboxApiClient;
+        CoreRepository.PlaybackCache.Bind("");
         ActiveRepository = SandboxRepository;
         CurrentMe = ClientMeInfo.DefaultAdmin;
         Recent.Bind(CurrentMe);
@@ -594,6 +637,11 @@ public sealed partial class AppServices : IDisposable
         LiveApiClient.TokenRevoked += (sender, reason) => { if (ReferenceEquals(sender, ApiClient)) HandleTokenRevoked(reason); };
         LiveApiClient.ExperienceChanged += OnExperienceChanged;
         LiveApiClient.NetworkChanged += OnNetworkChanged;
+        LiveApiClient.PlaybackSourcesChanged += (sender, _) =>
+        {
+            if (ReferenceEquals(sender, LiveApiClient)) CoreRepository.PlaybackCache.SourcesChanged();
+        };
+        CoreRepository.PlaybackCache.Bind("");
 
         Interlocked.Exchange(ref _handlingTokenRevoked, 0);
         CoreRepository.ConfigureServer(finalCfg, probe);
@@ -669,6 +717,7 @@ public sealed partial class AppServices : IDisposable
         var resume = !client.HomeControlAllowed;
         if (previous.User.Id != identity.User.Id || previous.IsLocalPlayer != identity.IsLocalPlayer) Mv.Abandon();
         CurrentMe = identity;
+        CoreRepository.PlaybackCache.Bind(identity.ExperienceMode == "unconfirmed" ? "" : CurrentPlaybackScopeId);
         Recent.Bind(identity);
         if (identity.User.Id > 0) SyncServerNetworkUrls(client, AddressesOf(identity));
         if (!identity.CanUseHomeControl)
@@ -1067,6 +1116,7 @@ public sealed partial class AppServices : IDisposable
                     .ToDictionary(pair => pair.Key, pair => pair.Value);
             _libraryKinds = dto.LibraryKinds;
             _libraryServer = dto.LibraryServer;
+            _preload = dto.Preload?.Sanitized() ?? new();
             _onlineSearch = dto.OnlineSearch is { ShowRestrictedFor: not null } search ? search : new();
             _waterStageEnabled = dto.WaterStageEnabled;
             Eq = dto.Eq is { } saved
@@ -1103,6 +1153,7 @@ public sealed partial class AppServices : IDisposable
                 LibraryKinds = _libraryKinds,
                 LibraryServer = _libraryServer,
                 OnlineSearch = _onlineSearch,
+                Preload = _preload,
                 WaterStageEnabled = _waterStageEnabled,
                 Eq = Eq with { Bypassed = false },
                 LyricsColorPresetId = LyricsColorPresetId,
@@ -1234,6 +1285,7 @@ public sealed partial class AppServices : IDisposable
     public void Dispose()
     {
         Interlocked.Increment(ref _connectionEpoch);
+        try { NetworkInformation.NetworkStatusChanged -= OnNetworkCostChanged; } catch { }
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnSystemNetworkOrPowerChanged;
         System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkOrPowerChanged;
         try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged; } catch { }
