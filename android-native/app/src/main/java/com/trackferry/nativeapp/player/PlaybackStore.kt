@@ -53,6 +53,7 @@ class PlaybackStore(
     initialIndex: Int = 0,
     initialPositionMs: Long = 0L,
     initialPlayMode: PlayMode = PlayMode.Sequential,
+    initialCommentBubbles: Boolean = true,
 ) {
     private val queueLock = Any()
     private var queueHandle = TfCoreBridge.openClientQueue()
@@ -69,6 +70,7 @@ class PlaybackStore(
             playMode = initialPlayMode,
             lyricOffsetMs = initialLyricOffsetMs,
             showTranslation = initialShowTranslation,
+            showCommentBubbles = initialCommentBubbles,
         )
     )
     val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
@@ -94,6 +96,8 @@ class PlaybackStore(
 
     internal fun closeQueue() = synchronized(queueLock) {
         TfCoreBridge.closeClientQueue(queueHandle)
+        TfCoreBridge.closeClientQueue(savedHandle)
+        savedHandle = 0L
         queueHandle = 0
     }
 
@@ -137,6 +141,28 @@ class PlaybackStore(
     ) = synchronized(queueLock) {
         if (tracks.isEmpty()) return@synchronized
         val safeIdx = resetNativeQueue(tracks, startIndex.coerceAtLeast(0), originalRanks).coerceAtMost(tracks.lastIndex)
+        publishQueue(tracks, safeIdx, autoPlay, originalRanks)
+    }
+
+    /** 大列表在后台单独构造，成功且点播仍有效时才交换句柄，不让半份列表进入播放器。 */
+    internal fun adopt(prepared: PlaybackStore, autoPlay: Boolean) = synchronized(queueLock) {
+        val state = prepared.state.value
+        require(state.currentTrack != null)
+        val previous = queueHandle
+        queueHandle = prepared.queueHandle
+        prepared.queueHandle = previous
+        publishQueue(state.queue, state.currentIndex, autoPlay, state.originalRanks)
+    }
+
+    internal fun adoptEdit(prepared: PlaybackStore) = synchronized(queueLock) {
+        val next = prepared.state.value
+        val previous = queueHandle
+        queueHandle = prepared.queueHandle
+        prepared.queueHandle = previous
+        _state.update { it.copy(queue = next.queue, currentIndex = next.currentIndex, originalRanks = next.originalRanks) }
+    }
+
+    private fun publishQueue(tracks: List<Track>, safeIdx: Int, autoPlay: Boolean, originalRanks: List<Int>) {
         playOrigin = Any()
         _state.update { s ->
             s.copy(
@@ -156,6 +182,7 @@ class PlaybackStore(
 
     /** 换服务端或退出登录：队列里的歌已经不属于当前曲库，连同进度一起清空。 */
     fun clearQueue() = synchronized(queueLock) {
+        playOrigin = Any()
         resetNativeQueue(emptyList(), -1)
         _state.update { s ->
             s.copy(
@@ -177,12 +204,17 @@ class PlaybackStore(
 
     internal data class LocalSession(val state: PlaybackSnapshot, val playlist: String?, val sessionMs: Long)
     private var savedLocal: LocalSession? = null
+    private var savedHandle = 0L
 
     /** 低频界面快照的位置可能早已过时，保存播放时钟，忽略拖动中的预览点。 */
     internal fun saveLocalSession(playlist: String? = null, sessionMs: Long = 0L) = synchronized(queueLock) {
         val s = _state.value
         val position = s.pendingSeekTargetMs ?: _clock.value.positionAt(clockMs())
         savedLocal = LocalSession(s.copy(positionMs = position), playlist, sessionMs)
+        // 保存排好的原生队列。切回本机时直接交换，避免在页面线程重新灌入整库。
+        TfCoreBridge.closeClientQueue(savedHandle)
+        savedHandle = queueHandle
+        queueHandle = TfCoreBridge.openClientQueue()
     }
 
     /** 切回本机查看。保留当前音质等全局设置，只还原切走前暂停的播放会话。 */
@@ -190,7 +222,9 @@ class PlaybackStore(
         val saved = savedLocal ?: return@synchronized null
         savedLocal = null
         val s = saved.state
-        resetNativeQueue(s.queue, if (s.queue.isEmpty()) -1 else s.currentIndex, s.originalRanks)
+        TfCoreBridge.closeClientQueue(queueHandle)
+        queueHandle = savedHandle
+        savedHandle = 0L
         syncClockAnchor(s.positionMs, s.durationMs, false)
         _state.update {
             it.copy(queue = s.queue, originalRanks = s.originalRanks, currentIndex = s.currentIndex,
@@ -201,11 +235,19 @@ class PlaybackStore(
     }
 
     /** 已经从远端接回本机在放：不再放回旧的本机列表。 */
-    internal fun dropLocalSession(): LocalSession? = synchronized(queueLock) { savedLocal.also { savedLocal = null } }
+    internal fun dropLocalSession(): LocalSession? = synchronized(queueLock) {
+        TfCoreBridge.closeClientQueue(savedHandle)
+        savedHandle = 0L
+        savedLocal.also { savedLocal = null }
+    }
 
     /** 和本机清空列表一样，仍沿用本机的播放方式。 */
     internal fun clearSavedLocalQueue() = synchronized(queueLock) {
-        savedLocal = savedLocal?.let { LocalSession(PlaybackSnapshot(playMode = it.state.playMode), null, 0L) }
+        if (savedLocal != null) {
+            TfCoreBridge.closeClientQueue(savedHandle)
+            savedHandle = TfCoreBridge.openClientQueue()
+            savedLocal = LocalSession(PlaybackSnapshot(playMode = savedLocal!!.state.playMode), null, 0L)
+        }
     }
 
     /** 查看的音箱/电视没在放：歌、进度、列表都清掉，显示「没在放」，不留上一台的残影。 */
@@ -628,10 +670,14 @@ class PlaybackStore(
         }
     }
 
+    internal fun refreshMetadata(old: List<Track>, updated: List<Track>) = synchronized(queueLock) {
+        _state.update { if (it.queue === old) it.copy(queue = updated) else it }
+    }
+
     fun syncTrackMetadata(updatedTracks: List<Track>) = synchronized(queueLock) {
         val byId = updatedTracks.associateBy { it.id }
         _state.update { s ->
-            s.copy(queue = s.queue.map { q -> byId[q.id] ?: q })
+            s.copy(queue = s.queue.map { q -> if (q.canStart()) byId[q.id] ?: q else q })
         }
     }
 
@@ -649,7 +695,7 @@ internal fun PlaybackSnapshot.nextForPreload(): Track? {
         playMode == PlayMode.Loop || playMode == PlayMode.Shuffle && queue.size == 2 -> 0
         else -> return null
     }
-    return queue[index].takeUnless { it.id == currentTrack?.id }
+    return queue.getOrNull(playableIndex(index))?.takeUnless { it.id == currentTrack?.id }
 }
 
 private val PlayMode.coreValue: Int
@@ -669,4 +715,28 @@ internal fun nextPlayMode(mode: PlayMode): PlayMode = when (mode) {
     PlayMode.Loop -> PlayMode.RepeatOne
     PlayMode.RepeatOne -> PlayMode.Shuffle
     PlayMode.Shuffle -> PlayMode.Sequential
+}
+
+/** 跳过已明确失效的条目。顺序模式不穿过末尾，循环最多找一轮。 */
+internal fun PlaybackSnapshot.playableIndex(start: Int, backwards: Boolean = false): Int {
+    if (start !in queue.indices) return -1
+    var index = start
+    repeat(queue.size) {
+        if (queue[index].canStart()) return index
+        if (backwards) index = if (index == 0) queue.lastIndex else index - 1
+        else if (index < queue.lastIndex) index++
+        else if (playMode == PlayMode.Loop || playMode == PlayMode.RepeatOne) index = 0
+        else return -1
+        if (index == currentIndex) return -1
+    }
+    return -1
+}
+
+internal fun withoutSelected(state: PlaybackSnapshot, selected: Set<Int>): PlaybackSnapshot {
+    require(selected.isNotEmpty() && state.currentIndex !in selected && selected.all { it in state.queue.indices }) {
+        "请保留当前播放的歌曲"
+    }
+    val keep = state.queue.indices.filterNot(selected::contains)
+    return state.copy(queue = keep.map(state.queue::get), currentIndex = keep.indexOf(state.currentIndex),
+        originalRanks = if (state.originalRanks.isEmpty()) emptyList() else keep.map(state.originalRanks::get))
 }

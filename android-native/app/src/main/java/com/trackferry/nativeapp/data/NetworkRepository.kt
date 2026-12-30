@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.core.DiagLog
 import com.trackferry.nativeapp.core.LyricsParser
+import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.PinyinSearch
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.core.TfCoreBridge
@@ -860,6 +861,15 @@ class NetworkRepository(
             response.getOrThrow()
         }
 
+        fun catalogBase(): String = connection().first
+
+        /** 会话里的曲库歌缺少文件格式。按批补齐对应镜像的字段，后续播放仍取当前线路。 */
+        suspend fun trackMetadata(ids: List<String>): Map<String, Track> {
+            checkCurrent()
+            if (ids.isEmpty() || sqliteMirror == 0L) return emptyMap()
+            return tracksForPlaylist(ids).associateBy(Track::id).also { checkCurrent() }
+        }
+
         suspend fun downloadPlaylistZip(file: java.io.File) = withContext(Dispatchers.IO) {
             val (base, token) = connection()
             val request = okhttp3.Request.Builder().url("$base/api/client/v1/playlists/export.zip")
@@ -980,9 +990,7 @@ class NetworkRepository(
                 }
             })
         } else {
-            val numbers = tracks.map { it.id.toLongOrNull()?.takeIf { id -> id > 0 } ?: error("请选择曲库歌曲") }.distinct()
-            require(numbers.size in 1..2000) { "一次请选择 1 到 2,000 首" }
-            val songs = JSONArray().apply { numbers.forEach { put(JSONObject().put("track_id", it)) } }
+            val songs = withContext(Dispatchers.Default) { playlistSongs(tracks) }
             WriteResults.parse(session.request("POST", "/api/lists/playlist-writes/batch", body.put("songs", songs)), ids)
         }
         session.checkCurrent()
@@ -1293,7 +1301,7 @@ class NetworkRepository(
             val client = apiService.okHttpClient()
             val timeout = when {
                 path == "/api/lists/playlist-writes/batch" -> 105L
-                body?.optBoolean("wait_for_confirmation") == true -> 30L
+                body?.optBoolean("wait_for_confirmation") == true || path.endsWith("/handoff") -> 30L
                 path.endsWith("/sync") || path == "/api/lists/netease" -> 65L
                 else -> 0L
             }
@@ -1335,6 +1343,7 @@ class NetworkRepository(
     fun clearLocalMirrorAndCaches() {
         syncGeneration.incrementAndGet()
         audioCacheManagerProvider()?.preloads?.clear()
+        offlineDownloads.cancel(reset = true)
         audioCacheManagerProvider()?.cancelDownloads()
         mirrorVersion = 0L
         catalogTag = ""
@@ -1384,58 +1393,86 @@ class NetworkRepository(
         runCatching { if (libraryStateFile.exists()) libraryStateFile.delete() }
     }
 
-    override fun toggleDownload(trackId: String) {
-        val generation = syncGeneration.get()
-        val cacheMgr = audioCacheManagerProvider()
-        val exists = trackId in _library.value.downloadedTrackIds
-        if (exists) {
-            cacheMgr?.removeTrack(trackId)
-            _library.update { snap ->
-                val nextSet = snap.downloadedTrackIds - trackId
-                snap.copy(
-                    downloadedTrackIds = nextSet,
-                    tracks = snap.tracks.map { t ->
-                        if (t.id == trackId) t.copy(isOfflineCached = false) else t
-                    },
-                    cacheUsedMb = cacheMgr?.cacheStats?.value?.usedMb ?: snap.cacheUsedMb,
-                )
-            }
-            persistMirrorAsync()
-            return
+    internal var downloadCodec: () -> String = { "" }
+    internal val offlineDownloads = OfflineDownloads(scope, ::downloadOne)
+
+    internal suspend fun queueDownloads(tracks: List<Track>, session: ListSession): Int = withContext(Dispatchers.IO) {
+        val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
+        check(resolveConnection() != null) { "当前离线，连接后可下载" }
+        val pinned = cache.getPinnedTrackIds()
+        val allowed = tracks.filter(Track::downloadable)
+        check(allowed.isNotEmpty()) { "只能下载可播放的曲库歌曲" }
+        synchronized(this@NetworkRepository) {
+            session.checkCurrent()
+            check(!serverConfigProvider().isSandboxMode) { "演示模式不能下载" }
+            offlineDownloads.enqueue(allowed, pinned)
         }
-        val track = getTrack(trackId)
-        val conn = resolveConnection()
-        if (cacheMgr != null && track != null && conn != null) {
-            val (baseUrl, token) = conn
-            val audio = if (track.isLibraryWma) LibraryAudio.WmaMp3 else LibraryAudio(activeQualityKey())
-            val streamRef = if (track.id.toLongOrNull() != null) track.id else "online:${track.id.removePrefix("online:")}"
-            val url = apiService.downloadUrl(baseUrl, streamRef, audio.quality, track.title, track.artist)
-            val cfg = serverConfigProvider()
-            scope.launch {
-                val res = cacheMgr.downloadTrack(
-                    trackId = trackId,
-                    url = if (audio.wmaMp3) audio.url(url).toString() else url,
-                    quality = audio.quality,
-                    isPinned = true,
-                    authToken = token,
-                    wifiOnlyLossless = cfg.wifiOnlyLosslessDownload,
-                    stillCurrent = { generation == syncGeneration.get() },
-                )
-                if (res.isSuccess && generation == syncGeneration.get()) {
-                    _library.update { snap ->
-                        if (generation != syncGeneration.get()) return@update snap
-                        val nextSet = snap.downloadedTrackIds + trackId
-                        snap.copy(
-                            downloadedTrackIds = nextSet,
-                            tracks = snap.tracks.map { t ->
-                                if (t.id == trackId) t.copy(isOfflineCached = true) else t
-                            },
-                            cacheUsedMb = cacheMgr.cacheStats.value.usedMb,
-                        )
-                    }
-                    persistMirrorAsync()
-                }
+    }
+
+    internal fun refreshDownloads() {
+        val generation = syncGeneration.get()
+        val cache = audioCacheManagerProvider() ?: return
+        val pinned = cache.getPinnedTrackIds()
+        _library.update { snapshot ->
+            if (generation != syncGeneration.get()) return@update snapshot
+            snapshot.copy(downloadedTrackIds = pinned, cacheUsedMb = cache.cacheStats.value.usedMb,
+                tracks = snapshot.tracks.map { it.copy(isOfflineCached = it.id in pinned) })
+        }
+    }
+
+    private suspend fun downloadOne(track: Track) {
+        val owner = ListSession()
+        val generation = syncGeneration.get()
+        val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
+        val id = track.id
+        val song = getTrack(id) ?: track
+        check(song.downloadable && track.downloadable && song.id == id) { "只能下载可播放的曲库歌曲" }
+        val (base, auth) = resolveConnection() ?: error("网络不可用，连接后重试")
+        val audio = checkNotNull(libraryAudio(song, activeQualityKey(), downloadCodec())) { "歌曲来源不支持离线保存" }
+        val url = apiService.downloadUrl(base, id, audio.quality, song.title, song.artist)
+        owner.checkCurrent()
+        cache.downloadTrack(id, audio.url(url).toString(), audio.quality, isPinned = true, authToken = auth,
+            wifiOnlyLossless = unmeteredLosslessOnly, stillCurrent = { owner.current() && generation == syncGeneration.get() })
+            .getOrThrow()
+        owner.checkCurrent()
+        updateDownload(id, true, generation)
+    }
+
+    private fun updateDownload(id: String, pinned: Boolean, generation: Long) {
+        val cache = audioCacheManagerProvider() ?: return
+        _library.update { snap ->
+            if (generation != syncGeneration.get()) return@update snap
+            snap.copy(
+                downloadedTrackIds = if (pinned) snap.downloadedTrackIds + id else snap.downloadedTrackIds - id,
+                tracks = snap.tracks.map { if (it.id == id) it.copy(isOfflineCached = pinned) else it },
+                cacheUsedMb = cache.cacheStats.value.usedMb,
+            )
+        }
+        if (generation == syncGeneration.get() && offlineDownloads.state.value.waiting == 0) persistMirrorAsync()
+    }
+
+    internal fun removeDownload(id: String) {
+        val session = ListSession()
+        val generation = syncGeneration.get()
+        scope.launch(Dispatchers.IO) {
+            synchronized(this@NetworkRepository) {
+                if (!session.current() || generation != syncGeneration.get()) return@launch
+                offlineDownloads.cancel(id)
+                audioCacheManagerProvider()?.removeTrack(id)
+                updateDownload(id, false, generation)
             }
+        }
+    }
+
+    override fun toggleDownload(trackId: String) {
+        if (trackId in _library.value.downloadedTrackIds) return removeDownload(trackId)
+        val session = ListSession()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val track = checkNotNull(getTrack(trackId)) { "这首歌已不在曲库里" }
+                queueDownloads(listOf(track), session)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { if (session.current()) onWriteError(e.message ?: "下载失败") }
         }
     }
 
@@ -1939,10 +1976,10 @@ class NetworkRepository(
         return apiService.getSpeakerHandoffSnapshot(baseUrl, token, deviceId, qualityKey)
     }
 
-    suspend fun fetchHereRandomList(qualityKey: String = "original"): Result<Pair<String, List<Track>>> {
+    suspend fun fetchHereRandomList(qualityKey: String = "original", libraryRandom: Boolean = false): Result<Pair<String, List<Track>>> {
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
-        return apiService.getHereRandomList(baseUrl, token, qualityKey)
+        return apiService.getHereRandomList(baseUrl, token, qualityKey, libraryRandom)
     }
 
     suspend fun fetchSpeakerControlState(deviceId: String): Result<SpeakerControlState> {
@@ -2067,8 +2104,34 @@ class NetworkRepository(
         drift: Boolean? = null,
         sessionMs: Long = 0L,
         explicitItems: List<HandoffRefItem>? = null,
+        from: JSONObject? = null,
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
+        if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
+            return Result.failure(IllegalArgumentException("队列已变化，请重新选择"))
+        }
+        if (from != null || queue.size > ListRules.MAX_QUEUE) {
+            val owner = ListSession()
+            return runCatching {
+                check(target.kind == OutputKind.XiaoAi || target.kind == OutputKind.Cast) {
+                    "电视最多接收 20,000 首，无法完整接力，原设备继续播放"
+                }
+                val source = from ?: JSONObject().put("session", PlaySessions(owner).save(
+                    queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
+                ))
+                owner.checkCurrent()
+                check(homeAllowed) { "当前使用纯听模式" }
+                val body = JSONObject().put("from", source).put("mode", mode).put("position_ms", positionMs.coerceAtLeast(0))
+                    .put("playlist_id", playlistId).put("list", listName).put("drift", drift).put("session_ms", sessionMs)
+                val id = encodePathSegment(target.id)
+                val path = if (target.kind == OutputKind.XiaoAi) "/api/devices/$id/handoff" else {
+                    body.put("action", "load").put("wait_for_confirmation", true)
+                    "/api/client/v1/outputs/$id/commands"
+                }
+                check(owner.request("POST", path, body).optBoolean("confirmed")) { "设备未确认完整接力，原设备继续播放" }
+                true
+            }
+        }
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         val targetType = when (target.kind) {
@@ -2077,14 +2140,14 @@ class NetworkRepository(
             OutputKind.Local -> return Result.success(true)
         }
         // 使用 items 同时承载曲库曲目与在线曲目，严格区分曲库数字 ID 与在线键，彻底避免 404/400
-        val refItems = explicitItems ?: queue.map { track ->
+        val refItems = explicitItems ?: withContext(Dispatchers.Default) { queue.map { track ->
             val numId = track.id.toLongOrNull()
             if (numId != null && numId > 0L && isLibraryTrack(track)) {
                 HandoffRefItem(id = numId, title = track.title, artist = track.artist)
             } else {
                 HandoffRefItem(online = resolveOnlineKeyForTrack(track), title = track.title, artist = track.artist)
             }
-        }
+        } }
         if (refItems.isEmpty()) {
             return Result.failure(IllegalStateException("当前没有可接力的曲目"))
         }
@@ -2116,37 +2179,56 @@ class NetworkRepository(
         /** false：列表太长，[tracks] 只是正在放的那首附近的一段 */
         val whole: Boolean = true,
         val seekable: Boolean? = null,
+        val total: Int = tracks.size,
     )
 
-    /** 接力前取整份；给不了整份就说清楚，不能只接过来一段。 */
-    suspend fun takeTvSnapshot(id: String): Result<TvSnapshot> = tvSnapshot(id).mapCatching {
-        check(it.whole) { "列表超过 20,000 首，不能从这里接力，原设备继续播放" }
-        it
-    }
+    suspend fun takeTvSnapshot(id: String): Result<TvSnapshot> = tvSnapshot(id, relay = true)
 
-    suspend fun tvSnapshot(id: String): Result<TvSnapshot> = withContext(Dispatchers.IO) {
+    suspend fun tvSnapshot(id: String, relay: Boolean = false): Result<TvSnapshot> = withContext(Dispatchers.IO) {
         if (!homeAllowed) return@withContext Result.failure(IllegalStateException("当前使用纯听模式"))
         val (base, token) = resolveConnection()
             ?: return@withContext Result.failure(IllegalStateException("未连接服务器"))
-        postAdminJson(base, token, "GET", "/api/client/v1/outputs/${encodePathSegment(id)}/snapshot", null).mapCatching { response ->
+        val suffix = if (relay) "?relay=1" else ""
+        postAdminJson(base, token, "GET", "/api/client/v1/outputs/${encodePathSegment(id)}/snapshot$suffix", null).mapCatching { response ->
             val state = response.getJSONObject("playback")
             val items = response.getJSONArray("items")
             val quality = activeQualityKey()
             val tracks = List(items.length()) { index ->
                 ClientApiService.parseTrackObject(items.getJSONObject(index), base, token, quality)
             }
-            check(state.optInt("count") == tracks.size) { "正在等待电视同步队列" }
-            TvSnapshot(id, state.optString("revision"), state.optString("entry"), tracks, state.optInt("index"),
+            val total = state.optInt("count")
+            val partial = relay && !response.optBoolean("whole", true)
+            if (partial) check(total > ListRules.MAX_QUEUE && tracks.size == 1 && state.optInt("index", -1) in 0 until total &&
+                state.optString("revision").isNotBlank() && state.optString("entry").isNotBlank()) {
+                "列表超过 20,000 首，缺少完整接力信息，原设备继续播放"
+            } else check(total == tracks.size) { "正在等待电视同步队列" }
+            TvSnapshot(id, state.optString("revision"), state.optString("entry"), tracks, if (partial) 0 else state.optInt("index"),
                 state.optLong("position_ms"), state.optString("phase"), state.optString("mode"),
                 state.optInt("volume", -1).takeIf { it in 0..100 }, state.optString("list"),
                 state.optString("playlist_id").ifBlank { null }, state.optBoolean("drift"),
-                response.optBoolean("whole", true), state.takeIf { it.has("seekable") }?.optBoolean("seekable"))
+                response.optBoolean("whole", true), state.takeIf { it.has("seekable") }?.optBoolean("seekable"), total)
         }
+    }
+
+    /** 投屏长列表按原始位置取页。不能拿给旧客户端的相对下标与带偏移的版本号拼接。 */
+    internal suspend fun tvWindow(owner: ListSession, snapshot: TvSnapshot, from: Int): List<Track> = withContext(Dispatchers.IO) {
+        check(homeAllowed && !snapshot.whole && from in 0 until snapshot.total) { "设备队列不可用" }
+        val path = "/api/client/v1/outputs/${encodePathSegment(snapshot.device)}/snapshot?from=$from"
+        val reply = owner.request("GET", path)
+        val now = reply.getJSONObject("playback")
+        val items = reply.getJSONArray("items")
+        check(now.getString("revision") == snapshot.revision && now.getString("entry") == snapshot.entry &&
+            now.getInt("count") == snapshot.total && reply.getInt("from") == from &&
+            items.length() == minOf(ListRules.PAGE, snapshot.total - from)) { "设备队列已更新，请返回重试" }
+        val base = owner.catalogBase()
+        List(items.length()) { ClientApiService.parseTrackObject(items.getJSONObject(it), base, "", activeQualityKey()) }
     }
 
     suspend fun tvQueueCommand(snapshot: TvSnapshot, action: String, index: Int): Result<Unit> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
-        if (snapshot.revision.isBlank() || index !in snapshot.tracks.indices)
+        val count = if (action == "jump" && !snapshot.whole && snapshot.total > ListRules.MAX_QUEUE)
+            snapshot.total else snapshot.tracks.size
+        if (snapshot.revision.isBlank() || index !in 0 until count)
             return Result.failure(IllegalStateException("队列已更新，请刷新"))
         val body = JSONObject().put("action", action).put("index", index).put("revision", snapshot.revision)
             .put("entry", snapshot.entry).put("wait_for_confirmation", true)
@@ -2672,3 +2754,21 @@ internal fun Track.inLibrary(): Boolean {
 
 /** 曲库里的编号；在线的歌没有。 */
 internal fun Track.libraryNumber(): Long? = if (inLibrary()) id.toLongOrNull()?.takeIf { it > 0 } else null
+
+/** 歌单按歌曲身份去重；播放队列仍然保留每次出现的位置。 */
+internal fun playlistSongs(tracks: List<Track>): JSONArray {
+    val songs = JSONArray()
+    val seen = hashSetOf<String>()
+    tracks.forEach { track ->
+        val number = track.libraryNumber()
+        val song = if (number != null) JSONObject().put("track_id", number)
+        else {
+            val ref = track.songRef()
+            JSONObject().put("key", ref.getString("online")).put("title", track.title)
+                .put("artist", track.artist).put("album", track.album).put("duration_ms", track.durationMs)
+        }
+        if (seen.add(track.id.removePrefix("online:"))) songs.put(song)
+    }
+    require(songs.length() in 1..2000) { "一次请选择 1 到 2,000 首" }
+    return songs
+}

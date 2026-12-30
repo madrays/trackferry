@@ -156,7 +156,9 @@ internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository
                     session.request("POST", "/api/acquire/tasks", JSONObject().put("songs", JSONArray().put(item)))
                         .getJSONArray("tasks").getJSONObject(0)
                 }.onSuccess {
-                    app.playbackStore.showSuccess(if (it.optString("status") == "existed") "《${track.title}》曲库里已经有了" else "《${track.title}》已加入转存队列")
+                    if (!session.current()) return@onSuccess
+                    val (ok, message) = acquireSubmission(track.title, it)
+                    if (ok) app.playbackStore.showSuccess(message) else app.playbackStore.setErrorMessage(message)
                 }.onFailure { if (session.current()) app.playbackStore.setErrorMessage(it.message ?: "转存提交失败") }
             } finally { sending.remove(song) }
         }

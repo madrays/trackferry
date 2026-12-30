@@ -165,7 +165,13 @@ internal fun BatchCheck(row: BatchRow, slot: Dp) {
 internal fun BatchActionBar(selection: TrackSelection) {
     val context = LocalContext.current
     var pending by remember(selection, LocalListSession.current) { mutableStateOf<List<Track>?>(null) }
-    BatchBar(selection.count, selection.full, selection.paged, onAll = {
+    val app = context.applicationContext as? TrackFerryApp
+    val owner = LocalListSession.current
+    val download: (() -> Unit)? = if (app == null || owner == null || !AdminApiHelper.rememberIsLive(app)) null else ({
+        app.saveOffline(selection.ordered(), owner)
+        selection.exit()
+    })
+    BatchBar(selection.count, selection.full, selection.paged, download, onAll = {
         if (!selection.toggleAll()) Toast.makeText(context, "一次最多选 2,000 首，先加入这些，再选剩下的", Toast.LENGTH_LONG).show()
     }, onCancel = selection::exit, onAdd = {
         val songs = selection.ordered()
@@ -177,13 +183,13 @@ internal fun BatchActionBar(selection: TrackSelection) {
 }
 
 @Composable
-private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Unit, onCancel: () -> Unit, onAdd: () -> Unit) {
+private fun BatchBar(count: Int, full: Boolean, paged: Boolean, download: (() -> Unit)?, onAll: () -> Unit, onCancel: () -> Unit, onAdd: () -> Unit) {
     val palette = LocalPalette.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // 按最长状态留空间，选中数变化时按钮不跳。十个按钮汉字，计数含四位数约六个字宽。
         val density = LocalDensity.current
         val normal = DesignTokens.TypeSize.folderNote
-        val letters = 16
+        val letters = if (download == null) 16 else 18
         val rounding = L.hairlineDp * 3
         val normalPadding = L.space3xlDp + L.spaceSmDp + L.spaceMdDp * 4 + L.space3xlDp * 2
         val compact = with(density) { normal.toDp() * letters + normalPadding + rounding > maxWidth }
@@ -191,7 +197,8 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Uni
         val left = if (compact) L.spaceLgDp else L.space3xlDp
         val right = if (compact) L.spaceXsDp else L.spaceSmDp
         val allPad = if (compact) L.spaceXsDp else L.spaceMdDp
-        val fixed = left + right + (allPad + L.spaceMdDp + left) * 2 + rounding
+        val fixed = left + right + (allPad + L.spaceMdDp + left) * 2 + rounding +
+            if (download == null) L.hairlineDp * 0 else allPad * 2
         val font = with(density) {
             val limit = ((maxWidth - fixed) / letters).coerceAtLeast(L.hairlineDp)
             if (normal.toDp() <= limit) normal else limit.toSp()
@@ -207,6 +214,7 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Uni
                     modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                 BatchAction(if (full) "取消全选" else if (paged) "全选本页" else "全选", onAll, font, allPad)
                 BatchAction("取消", onCancel, font, L.spaceMdDp)
+                if (download != null) BatchAction("下载", download, font, allPad, enabled = count > 0)
                 BatchAction("加入歌单", onAdd, font, left, primary = true, enabled = count > 0)
             }
         }
@@ -233,7 +241,7 @@ private fun BatchAction(label: String, onClick: () -> Unit, font: TextUnit, pad:
 }
 
 @Composable
-private fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
+internal fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val write = remember { PlaylistWriteState() }
     var minimized by remember { mutableStateOf(false) }

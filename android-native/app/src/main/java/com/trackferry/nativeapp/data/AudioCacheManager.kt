@@ -106,8 +106,8 @@ class InMemoryCacheIndexStore : CacheIndexStore {
     }
 }
 
-class SqliteCacheIndexStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION),
+class SqliteCacheIndexStore(context: Context, partition: String = "") :
+    SQLiteOpenHelper(context.applicationContext, if (partition.isBlank()) DB_NAME else "audio_$partition.db", null, DB_VERSION),
     CacheIndexStore {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -294,8 +294,8 @@ class SqliteCacheIndexStore(context: Context) :
  * - 仅 Wi-Fi 下载无损守卫（检测 `NET_CAPABILITY_NOT_METERED`）。
  */
 class AudioCacheManager(
-    private val cacheDir: File,
-    private val indexStore: CacheIndexStore,
+    @Volatile private var cacheDir: File,
+    @Volatile private var indexStore: CacheIndexStore,
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -323,6 +323,36 @@ class AudioCacheManager(
             cacheDir.mkdirs()
         }
         refreshStats()
+    }
+
+    private val cacheRoot = cacheDir
+    private var owner = ""
+
+    /** 旧版只有一份下载索引。首次确认原服务器的用户后沿用，其他账号分别建索引，不删除原文件。 */
+    internal suspend fun bindDownloads(context: Context, server: String, user: Long, valid: () -> Boolean) {
+        if (server.isBlank() || user <= 0L) return
+        val key = downloadPartition("$server:$user")
+        if (key == owner || !valid()) return
+        val writers = synchronized(lock) { downloads.values.toList() }
+        writers.forEach { it.cancel() }
+        writers.forEach { it.join() }
+        synchronized(lock) {
+            if (!valid()) return
+            val prefs = context.getSharedPreferences("download_owner", Context.MODE_PRIVATE)
+            val original = prefs.getString("server", null)
+            if (original == null) prefs.edit().putString("server", downloadPartition(server)).apply()
+            if (!prefs.contains("account") && (original == null || original == downloadPartition(server))) {
+                prefs.edit().putString("account", key).apply()
+            }
+            val partition = if (prefs.getString("account", null) == key) "" else key
+            preloads.clear()
+            (indexStore as? SqliteCacheIndexStore)?.close()
+            indexStore = SqliteCacheIndexStore(context, partition)
+            cacheDir = if (partition.isEmpty()) cacheRoot else File(cacheRoot, partition)
+            cacheDir.mkdirs()
+            owner = key
+            refreshStats()
+        }
     }
 
     fun setLimitBytes(newLimitBytes: Long) {
@@ -458,7 +488,7 @@ class AudioCacheManager(
     fun getPinnedTrackIds(): Set<String> {
         return indexStore.getAll()
             .asSequence()
-            .filter { it.isPinned && it.status == STATUS_COMPLETE && File(it.filePath).isFile }
+            .filter { it.isPinned && it.status == STATUS_COMPLETE && it.intactFile() != null }
             .map { it.trackId }
             .toSet()
     }
@@ -819,7 +849,7 @@ class AudioCacheManager(
         }
     }
 
-    /** 换了另一台服务端：曲目编号会重号，旧文件留着会放错歌，包括已下载的。 */
+    /** 仅用于明确要求清空当前分区全部数据的操作。 */
     fun clearAll() {
         synchronized(lock) {
             preloads.clear()
@@ -887,8 +917,13 @@ class AudioCacheManager(
             context: Context,
             okHttpClient: OkHttpClient,
             initialLimitMb: Int = 2048,
+            originalServer: String = "",
         ): AudioCacheManager {
             val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences("download_owner", Context.MODE_PRIVATE)
+            if (originalServer.isNotBlank() && !prefs.contains("server")) {
+                prefs.edit().putString("server", downloadPartition(originalServer)).apply()
+            }
             val dir = File(appCtx.filesDir, "audio_cache")
             return AudioCacheManager(
                 cacheDir = dir,
@@ -963,3 +998,6 @@ class AudioCacheManager(
         }
     }
 }
+
+private fun downloadPartition(owner: String): String = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(owner.toByteArray()).joinToString("") { "%02x".format(it) }

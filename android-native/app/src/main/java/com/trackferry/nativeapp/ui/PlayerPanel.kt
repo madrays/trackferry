@@ -51,10 +51,8 @@ import com.trackferry.nativeapp.model.Playlist
 import com.trackferry.nativeapp.model.QualityTier
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.AdminApiHelper
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -143,17 +141,7 @@ internal suspend fun playRandomLibraryTracks(app: TrackFerryApp) {
         else app.playbackStore.setErrorMessage("曲库里还没有歌")
         return
     }
-    val result = app.apiService.getHereRandomList(
-        app.activeBaseUrl(),
-        config.deviceToken,
-        app.playbackStore.state.value.qualityTier.key,
-        libraryRandom = true,
-    )
-    if (config == app.serverConfig.value && app.currentMe.value.isLocalPlayer) {
-        val tracks = result.getOrNull()?.second.orEmpty()
-        if (tracks.isNotEmpty()) app.playbackController.playQueue(tracks, shuffled = true)
-        else app.playbackStore.setErrorMessage(if (result.isFailure) "暂时连不上服务器" else "曲库里还没有歌")
-    }
+    if (app.currentMe.value.isLocalPlayer) app.playbackController.randomLibrary()
 }
 
 @Composable
@@ -220,7 +208,7 @@ internal fun RecentSongRow(entry: HeardTrack, current: Boolean, playing: Boolean
 internal fun ListeningHistory(app: TrackFerryApp, close: () -> Unit, library: () -> Unit) {
     val listening = app.playbackController.listening
     val recent by listening.recent.collectAsState()
-    val playback by app.playbackStore.state.collectAsState()
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
     RecentSongs(recent, playback.currentTrack?.id, playback.isPlaying, library, listening::clearHistory) { track ->
         app.playbackController.playTrack(track)
         close()
@@ -274,30 +262,11 @@ internal fun RecentSongs(recent: List<HeardTrack>, current: String?, playing: Bo
 @Composable
 internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRoute) -> Unit, pop: () -> Unit) {
     val listening = app.playbackController.listening
-    val playback by app.playbackStore.state.collectAsState()
-    val until by listening.until.collectAsState()
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
+    val sleep by listening.sleepPlan.collectAsState()
+    val until = sleep?.deadline ?: 0L
     if (route == SheetRoute.Downloads) {
-        val library by app.repository.library.collectAsState()
-        var downloaded by remember { mutableStateOf<List<Track>?>(null) }
-        LaunchedEffect(library.downloadedTrackIds, library.catalogRevision) {
-            downloaded = withContext(Dispatchers.IO) {
-                app.audioCacheManager.getPinnedTrackIds().mapNotNull { id ->
-                    app.repository.getTrack(id) ?: listening.recent.value.firstOrNull { it.track.id == id }?.track
-                }
-            }
-        }
-        LazyColumn(Modifier.fillMaxWidth()) {
-            if (downloaded.isNullOrEmpty()) item {
-                Text(if (downloaded == null) "正在读取下载…" else "还没有下载的歌曲", color = LocalPalette.current.ink2,
-                    fontSize = DesignTokens.TypeSize.body)
-            }
-            itemsIndexed(downloaded.orEmpty()) { index, track ->
-                ListenOption(track.title, track.artist) {
-                    app.playbackController.playQueue(downloaded.orEmpty(), index)
-                    pop()
-                }
-            }
-        }
+        OfflinePanel(app, pop)
         return
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -306,18 +275,27 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
             SheetRoute.Sleep -> {
                 var now by remember { mutableStateOf(System.currentTimeMillis()) }
                 LaunchedEffect(until) { while (until > now) { delay(1_000); now = System.currentTimeMillis() } }
-                if (until > 0L) ListenOption("取消定时", "还剩 ${((until - now + 59_999) / 60_000).coerceAtLeast(1)} 分钟") {
-                    listening.sleep(0)
+                val target = app.playbackController.sleepOutput()?.name ?: "本机"
+                sleep?.let { plan ->
+                    val remaining = if (plan.afterSong) "播完这首暂停" else "还剩 ${((until - now + 59_999) / 60_000).coerceAtLeast(1)} 分钟"
+                    ListenOption("取消定时", "${plan.name} · $remaining") {
+                        listening.sleep(0)
+                        pop()
+                    }
+                }
+                ListenOption("播完这首暂停", target, enabled = playback.currentTrack != null, tag = "player.sleep.song") {
+                    listening.sleep(-1)
                     pop()
                 }
+                if (playback.outputTargetId != "local") QueueNote("手机需保持连接。设备按回报的进度暂停，已换歌或无法确认时会取消本首定时。")
                 listOf(15, 30, 45, 60).forEach { minutes ->
-                    ListenOption("$minutes 分钟后暂停") { listening.sleep(minutes); pop() }
+                    ListenOption("$minutes 分钟后暂停", target) { listening.sleep(minutes); pop() }
                 }
             }
             SheetRoute.PlayerSettings -> {
                 val me by app.currentMe.collectAsState()
-                if (me.canChangeMode) ModeRow(listening = true) { push(SheetRoute.Experience) }
-                ListenOption("睡眠定时", if (until > 0) "已开启" else "") { push(SheetRoute.Sleep) }
+                if (me.canChangeMode) ModeRow(listening = me.isLocalPlayer) { push(SheetRoute.Experience) }
+                ListenOption("睡眠定时", sleep?.let { it.name + " · 已开启" }.orEmpty()) { push(SheetRoute.Sleep) }
                 var showPreload by remember { mutableStateOf(false) }
                 PreloadSettingsCard(app, showPreload) { showPreload = !showPreload }
                 var size by remember { mutableStateOf(app.preferences.loadLyricFontSize()) }
@@ -327,6 +305,8 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
                         app.preferences.saveLyricFontSize(key)
                     }
                 }
+                PlayerLightSetting(app)
+                ListenOption("热评气泡", chosen = playback.showCommentBubbles) { app.playbackStore.toggleCommentBubbles() }
                 ListenOption("显示译文", chosen = playback.showTranslation) { app.playbackStore.toggleTranslation() }
             }
             SheetRoute.Sound -> {

@@ -28,6 +28,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.data.SandboxRepository
@@ -54,6 +57,7 @@ import com.trackferry.nativeapp.ui.MoreHomeContent
 import com.trackferry.nativeapp.ui.LocalListening
 import com.trackferry.nativeapp.ui.LocalFoldersEntry
 import com.trackferry.nativeapp.ui.SheetRoute
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import com.trackferry.nativeapp.ui.RootTab
@@ -102,6 +106,18 @@ class SpecParityTest {
         "padLeft" to 1f,
         "padRight" to 1f,
     )
+
+    @Test fun queueSearchAcceptsSongAndArtist() {
+        var query = ""
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.QueueQuery(query) { query = it }
+            }
+        }
+        rule.onNodeWithTag("queue.find").assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("虚构歌手")
+        rule.runOnIdle { assertTrue(query == "虚构歌手") }
+    }
 
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
@@ -347,6 +363,22 @@ class SpecParityTest {
     }
 
 
+    @Test fun swipeBetweenArtworkLyricsAndDetailsKeepsControlsReachable() {
+        val song = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        rule.setContent {
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(song)), emptyList())
+        }
+        val stage = rule.onNodeWithTag("home.pages", useUnmergedTree = true)
+        stage.performTouchInput { swipeRight() }
+        rule.onNodeWithTag("home.largeCover", useUnmergedTree = true).assertIsDisplayed().performClick()
+        stage.performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("沉浸播放").performClick()
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("退出沉浸").performClick()
+        rule.onNodeWithTag("topbar.fish", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     @Test
     fun activeLyricCentersAndControlsClearNavigation() {
         val lines = List(15) { index -> LyricLine(index * 3000L, (index + 1) * 3000L, "示例歌词 $index", "译文") }
@@ -402,6 +434,73 @@ class SpecParityTest {
             .assertHasClickAction()
     }
 
+    @Test
+    @Config(application = android.app.Application::class)
+    fun lyricToolsKeepCloseVisibleWhileScrollingAndRespondToBack() {
+        val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        val lines = listOf(LyricLine(0, 20_000, "示例", "译文"))
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        rule.setContent {
+            back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(track), durationMs = track.durationMs), lines)
+        }
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("调整歌词").performClick()
+        rule.onNodeWithText("源").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("收起歌词调整").assertWidthIsAtLeast(DesignTokens.Layout.chipHeightDp)
+        rule.runOnIdle { back.onBackPressed() }
+        rule.onNodeWithContentDescription("调整歌词").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(application = android.app.Application::class)
+    fun trackActionsAreAlignedAndDispatchOnce() {
+        val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        val calls = mutableListOf<String>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.TrackMenuSheetContent(
+                    track, emptyList(), PlaybackSnapshot(), onDismiss = { calls.add("close") },
+                    onSelectTarget = {}, onPlayNow = { calls.add("play") }, onPlayNext = { calls.add("next") },
+                    onAddToTail = {}, onAddToPlaylist = {}, onViewAlbum = {}, onViewArtist = {},
+                )
+            }
+        }
+        val now = rule.onNodeWithTag("track.play")
+        val next = rule.onNodeWithTag("track.next")
+        val first = now.fetchSemanticsNode()
+        val second = next.fetchSemanticsNode()
+        assertTrue(first.boundsInRoot.height == second.boundsInRoot.height)
+        assertTrue(first.boundsInRoot.height >= with(rule.density) { DesignTokens.Layout.chipHeightDp.toPx() })
+        assertTrue(first.config.getOrNull(SpecRadius) == DesignTokens.Layout.space2xlDp.value)
+        now.performClick()
+        next.performClick()
+        assertTrue(calls == listOf("play", "close", "next", "close"))
+    }
+
+    @Test
+    @Config(application = android.app.Application::class)
+    fun albumArtworkStaysSquareAndLongBackLabelLeavesTheOutputReachable() {
+        val library = SandboxRepository().library.value
+        val album = library.albums.first().copy(coverUrl = null)
+        val output = OutputTarget("local", "本机", "", OutputKind.Local)
+        var opened = false
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Paper) {
+                CompositionLocalProvider(com.trackferry.nativeapp.ui.LocalLibraryBackLabel provides "示例歌手".repeat(20)) {
+                    com.trackferry.nativeapp.ui.AlbumDetailScreen(album, emptyList(), null, output,
+                        onOpenOutputSheet = { opened = true }, onBack = {}, onPlayFromIndex = { _, _ -> },
+                        onToggleFavorite = {}, onOpenTrackMenu = {})
+                }
+            }
+        }
+        val cover = rule.onNodeWithTag("album.cover").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(cover.boundsInRoot.width == cover.boundsInRoot.height)
+        assertTrue(cover.config.getOrNull(SpecRadius) == DesignTokens.Layout.folderPanelRadiusDp.value)
+        rule.onNodeWithContentDescription("播放到：${output.name}").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertTrue(opened) }
+    }
+
     private fun renderHome(listen: Boolean) {
         // 基准截图里网页顶上有一条“还没有关联小米账号”，这里也摆上
         val notices = com.trackferry.nativeapp.ui.homeNotices(com.trackferry.nativeapp.ui.VoiceStatus(paused = "unlinked"), hidden = false)
@@ -429,7 +528,6 @@ class SpecParityTest {
                             playback = playback,
                             lyrics = lyrics,
                             comments = emptyList(),
-                            spectrum = FloatArray(32),
                             activeOutput = output,
                             simulation = SandboxSimulationState(),
                             performanceTier = PerformanceTier.High,

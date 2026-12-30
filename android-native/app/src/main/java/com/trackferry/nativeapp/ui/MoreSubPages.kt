@@ -2,6 +2,8 @@ package com.trackferry.nativeapp.ui
 
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -14,7 +16,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -4726,7 +4727,7 @@ fun SettingsSubPage(
         }
     }
 
-    val acquireActiveCount = acquireTasks.count { it.isActive }
+    val acquireActiveCount by remember { derivedStateOf { acquireTasks.count { it.isActive } } }
     val acquireWatching = showAcquireQueueDialog || isExpanded("acquire")
     LaunchedEffect(acquireWatching, acquireActiveCount, liveMode, libraryScope) {
         if (!liveMode || !acquireWatching) return@LaunchedEffect
@@ -8143,7 +8144,8 @@ FolderSettingCard(
                     SettingUnread(extraUi.acquireReadError) { scope.launch { readAcquire() } }
                     return@SettingAccordionCard
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                     if (acquireReady) {
                         if (extraUi.acquireScanning) PlaybackSpinner()
                         SubActionPill(if (extraUi.acquireScanning) "通知中" else "扫描曲库", enabled = !extraUi.acquireScanning) {
@@ -10392,9 +10394,9 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
 // 设置页私有辅助组件（严格对齐 settings.css 与 Setting.tsx）
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** 设置页卡片底色：接近「更多」页卡片（palette.panel）的深色/浅色半透明底，避免在浅透水面背景上显得偏浅。 */
+/** 分组卡保留水面色，面板内的设置项共用这一层底。 */
 private fun settingCardFill(palette: com.trackferry.nativeapp.design.TrackFerryPalette): Color =
-    palette.panel.copy(alpha = if (palette.isDark) 0.78f else 0.72f)
+    palette.panel.copy(alpha = if (palette.isDark) 0.66f else 0.62f)
 
 @Composable
 private fun SettingGroupHeader(title: String) {
@@ -10454,7 +10456,6 @@ private fun SettingsGroupFilterBar(
 ) {
     val palette = LocalPalette.current
     val scrollState = rememberScrollState()
-    val density = LocalDensity.current
     val tabBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
     var viewportWidthPx by remember { mutableFloatStateOf(0f) }
 
@@ -10487,7 +10488,7 @@ private fun SettingsGroupFilterBar(
     val fill by animateColorAsState(if (overContent) floatingFill() else palette.glassFill, tween(200), label = "GroupBarFill")
     LiquidGlassSurface(
         shape = dockShape,
-        elevation = DesignTokens.Layout.spaceXsDp,
+        elevation = DesignTokens.Layout.hairlineDp * 0,
         fillOverride = fill,
         blurRadius = DesignTokens.Layout.spaceXlDp,
         modifier = Modifier
@@ -10502,17 +10503,19 @@ private fun SettingsGroupFilterBar(
                 .horizontalScroll(scrollState),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Box(contentAlignment = Alignment.CenterStart) {
-                if (indicatorWidthPx > 1f) {
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(indicatorLeftPx.toInt(), 0) }
-                            .width(with(density) { indicatorWidthPx.toDp() })
-                            .height(DesignTokens.Layout.folderGlyphLargeDp)
-                            .clip(pillShape)
-                            .background(palette.lensRest),
+            // 指示条只重绘，横向滑动和切换分组时不反复量整排文字。
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier.drawBehind {
+                    val width = indicatorWidthPx.coerceAtLeast(0f)
+                    if (width > 1f) drawRoundRect(
+                        color = palette.lensRest,
+                        topLeft = Offset(indicatorLeftPx, 0f),
+                        size = Size(width, size.height),
+                        cornerRadius = CornerRadius(size.height / 2f),
                     )
-                }
+                },
+            ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xsDp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -10536,7 +10539,8 @@ private fun SettingsGroupFilterBar(
                                 }
                                 .height(DesignTokens.Layout.folderGlyphLargeDp)
                                 .clip(pillShape)
-                                .clickable { onSelect(tab.key) }
+                                .semantics { this.selected = selected }
+                                .clickable(role = Role.Tab) { onSelect(tab.key) }
                                 .padding(horizontal = DesignTokens.Layout.space3xlDp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
@@ -10636,7 +10640,8 @@ private fun SettingDeckCard(
                                     Modifier
                                 },
                             )
-                            .clickable { onSelectTab(tab.id) }
+                            .semantics { selected = on }
+                            .clickable(role = Role.Tab) { onSelectTab(tab.id) }
                             .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
@@ -10892,7 +10897,7 @@ internal fun SettingAccordionCard(
                     icon = TfIcon.ChevronDown,
                     tint = palette.ink3,
                     size = DesignTokens.Layout.folderGlyphSmallDp,
-                    modifier = Modifier.rotate(chevronAngle),
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronAngle },
                 )
             }
 
@@ -11108,7 +11113,7 @@ internal fun SettingSwitchedCard(
                         icon = TfIcon.ChevronDown,
                         tint = palette.ink3,
                         size = DesignTokens.Layout.folderGlyphSmallDp,
-                        modifier = Modifier.rotate(chevronAngle),
+                        modifier = Modifier.graphicsLayer { rotationZ = chevronAngle },
                     )
                 }
             }
@@ -11728,7 +11733,7 @@ private fun SettingPickCore(
                 icon = TfIcon.ChevronDown,
                 tint = if (!enabled) palette.ink3 else if (expanded) palette.stone else palette.ink2,
                 size = DesignTokens.Layout.dockBottomMarginDp,
-                modifier = Modifier.rotate(chevronAngle),
+                modifier = Modifier.graphicsLayer { rotationZ = chevronAngle },
             )
         }
 
@@ -12170,12 +12175,7 @@ internal fun SegmentedRow(
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val trackShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
     val pillShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
-    val trackBg = if (palette.isDark) Color.Black.copy(alpha = 0.24f) else palette.ink.copy(alpha = 0.065f)
-    val thumbBrush = if (palette.isDark) {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.11f)))
-    } else {
-        Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = 0.94f)))
-    }
+    val trackBg = palette.ink.copy(alpha = if (palette.isDark) 0.09f else 0.065f)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -12202,19 +12202,9 @@ internal fun SegmentedRow(
                 .offset { IntOffset(indicatorOffsetState.value.roundToPx(), 0) }
                 .width(itemWidth)
                 .fillMaxHeight()
-                .shadow(
-                    elevation = if (palette.isDark) 4.dp else 3.dp,
-                    shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.09f),
-                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.34f else 0.12f),
-                )
                 .clip(pillShape)
-                .background(thumbBrush)
-                .border(
-                    DesignTokens.Glass.borderWidth * 0.7f,
-                    if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White,
-                    pillShape,
-                ),
+                .background(if (palette.isDark) palette.lensRest else palette.elevated)
+                .border(DesignTokens.Glass.borderWidth, palette.lineSoft, pillShape),
         )
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEach { opt ->
@@ -12229,7 +12219,8 @@ internal fun SegmentedRow(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                        .clickable(enabled = enabled && disabledOption != opt) { onSelect(opt) },
+                        .semantics { this.selected = isSel }
+                        .clickable(enabled = enabled && disabledOption != opt, role = Role.Tab) { onSelect(opt) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -12412,24 +12403,16 @@ internal fun SubActionPill(
 ) {
     val palette = LocalPalette.current
     Box(
-        modifier = modifier
-            .heightIn(min = DesignTokens.Layout.chipHeightDp)
-            .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-            .background(if (accent) palette.stone else palette.elevated2)
-            .then(
-                if (accent) Modifier
-                else Modifier.border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)),
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
+        modifier = modifier.actionSurface(accent, enabled, onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (!enabled) palette.ink3 else if (accent) palette.inkOnStone else palette.ink,
             fontSize = DesignTokens.TypeSize.body,
+            lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
             fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
         )
     }
 }

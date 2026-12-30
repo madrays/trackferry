@@ -7,16 +7,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 
 /**
@@ -33,44 +36,57 @@ fun TfSlider(
     trackColor: Color? = null,
     thumbColor: Color? = null,
     onValueChangeFinished: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    label: String? = null,
 ) {
     val p = LocalPalette.current
     val resolvedActive = activeColor ?: p.ink.copy(alpha = 0.85f)
     val resolvedTrack = trackColor ?: p.ink.copy(alpha = 0.20f)
     val resolvedThumb = thumbColor ?: p.inkBright
-    var widthPx by remember { mutableFloatStateOf(1f) }
+    val changeValue by rememberUpdatedState(onValueChange)
+    val finished by rememberUpdatedState(onValueChangeFinished)
+    val thumb = DesignTokens.Layout.trackCoverRadiusDp
 
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
-    fun dispatchAt(xPx: Float) {
-        val ratio = (xPx / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        onValueChange(valueRange.start + ratio * span)
+    fun dispatchAt(x: Float, width: Int, radius: Float) {
+        val fraction = ((x - radius) / (width - 2f * radius).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        changeValue(valueRange.start + fraction * span)
     }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(valueRange) {
-                detectTapGestures { offset ->
-                    dispatchAt(offset.x)
-                    onValueChangeFinished?.invoke()
+            .height(DesignTokens.Layout.folderRowIconDp)
+            .semantics {
+                if (label != null) contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(valueRange), valueRange)
+                if (!enabled) disabled() else setProgress {
+                    changeValue(it.coerceIn(valueRange))
+                    finished?.invoke()
+                    true
                 }
             }
-            .pointerInput(valueRange) {
+            .pointerInput(valueRange, enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    dispatchAt(offset.x, size.width, thumb.toPx())
+                    finished?.invoke()
+                }
+            }
+            .pointerInput(valueRange, enabled) {
+                if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
-                    onDragEnd = { onValueChangeFinished?.invoke() },
-                    onDragCancel = { onValueChangeFinished?.invoke() },
+                    onDragEnd = { finished?.invoke() },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        dispatchAt(change.position.x)
+                        dispatchAt(change.position.x, size.width, thumb.toPx())
                     },
                 )
             },
     ) {
-        val thumbRadius = 8.dp.toPx()
+        val thumbRadius = thumb.toPx()
         val trackHeight = 4.dp.toPx()
         val trackY = size.height / 2f - trackHeight / 2f
         val startX = thumbRadius

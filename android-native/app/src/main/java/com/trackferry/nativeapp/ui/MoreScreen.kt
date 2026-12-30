@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -204,8 +206,8 @@ fun MoreScreen(
     val currentMe by (app?.currentMe ?: remember { MutableStateFlow(ClientMeInfo()) }).collectAsState()
     val canSettings = currentMe.canSettings
     val canManageAnyAlarm = currentMe.canManageAnyAlarm
-    var activeSubPage by remember { mutableStateOf<MoreSubPage?>(null) }
-    var settingsGroup by remember { mutableStateOf<String?>(null) }
+    var activeSubPage by rememberSaveable { mutableStateOf<MoreSubPage?>(null) }
+    var settingsGroup by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(activeSubPage == null) {
         if (activeSubPage == null) settingsGroup = null
         if (activeSubPage == null && pendingSubPage == null) {
@@ -278,6 +280,7 @@ fun MoreScreen(
                         },
                         needsAttention = needsAttention,
                         onListen = if (localPlayerMode) actions?.openPlayerPanel else null,
+                        onPlayerPanel = actions?.openPlayerPanel,
                     )
 
                 MoreSubPage.Speakers -> SpeakersAlarmsPage(
@@ -345,8 +348,11 @@ internal fun MoreHomeContent(
     onOpenSubPage: (MoreSubPage) -> Unit,
     needsAttention: Boolean = false,
     onListen: ((SheetRoute) -> Unit)? = null,
+    onPlayerPanel: ((SheetRoute) -> Unit)? = null,
 ) {
-    val rows = if (onListen == null) visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) else listeningRows
+    val rows = if (onListen != null) listeningRows else
+        visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) +
+            listeningRows.filter { onPlayerPanel != null && it.listen in listOf(SheetRoute.Downloads, SheetRoute.PlayerSettings) }
     val palette = LocalPalette.current
     val fling = rememberIosFlingBehavior()
     val bottomClearance = contentBottomClearance(hasNowBar = true)
@@ -399,16 +405,14 @@ internal fun MoreHomeContent(
             }
         }
 
-        // 极简圆角列表卡片：仅 5 项（与 More.tsx 一字不差）
         item {
             val groupRadius = DesignTokens.Layout.chipRadiusDp
-            // 网页这里是一块深底 `--panel`，不是玻璃
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .spec(id = "more.group", radius = groupRadius)
                     .clip(RoundedCornerShape(groupRadius))
-                    .background(palette.panel),
+                    .background(palette.panel.copy(alpha = if (palette.isDark) 0.68f else 0.64f)),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     rows.forEachIndexed { idx, row ->
@@ -419,13 +423,13 @@ internal fun MoreHomeContent(
                                 .heightIn(min = rowHeight)
                                 .then(if (row.listen == SheetRoute.PlayerSettings) Modifier.spec("listen.more.settings",
                                     padLeft = DesignTokens.Layout.gutterDp, padRight = DesignTokens.Layout.gutterDp) else Modifier)
-                                .clickable { row.page?.let(onOpenSubPage) ?: row.listen?.let { onListen?.invoke(it) } }
+                                .clickable(role = Role.Button) { row.page?.let(onOpenSubPage) ?: row.listen?.let { (onListen ?: onPlayerPanel)?.invoke(it) } }
                                 .padding(horizontal = DesignTokens.Layout.deviceIconDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             SvgPathIcon(
                                 pathData = row.iconPath,
-                                tint = palette.ink,
+                                tint = palette.stone,
                                 size = DesignTokens.Layout.space5xlDp,
                                 strokeWidthDp = 1.65.dp,
                             )
@@ -445,7 +449,7 @@ internal fun MoreHomeContent(
                                 }
                                 Text(
                                     text = row.note,
-                                    color = palette.ink3,
+                                    color = palette.ink2,
                                     fontSize = DesignTokens.TypeSize.caption,
                                     lineHeight = DesignTokens.TypeSize.captionLineHeight,
                                 )
@@ -462,7 +466,8 @@ internal fun MoreHomeContent(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(0.5.dp)
+                                    .padding(start = DesignTokens.Layout.deviceIconDp + DesignTokens.Layout.space5xlDp + DesignTokens.Layout.space3xlDp)
+                                    .height(DesignTokens.Layout.folderDividerDp)
                                     .background(palette.lineSoft),
                             )
                         }
