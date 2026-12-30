@@ -213,11 +213,16 @@ func (d *Dispatcher) SetPlayMode(ctx context.Context, dev, mode string) error {
 	if err := d.Store.SetSetting(ctx, settingMode+dev, mode); err != nil {
 		return err
 	}
+	prefs := LoadPrefs(context.Background(), d.Store)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
 	if q == nil {
 		return nil
+	}
+	// 按顺序播放一次可以播完列表。退出时只补缺失的时限，来回切换不续期。
+	if q.mode == ModeOrder && q.until.IsZero() {
+		q.until = prefs.followUntil(mode)
 	}
 	q.mode = mode
 	if mode == ModeOne {
@@ -563,15 +568,18 @@ func (d *Dispatcher) more(q *queue, asked bool) {
 	}
 }
 
+func (p Prefs) followUntil(mode string) time.Time {
+	if p.Hours > 0 && mode != ModeOrder {
+		return time.Now().Add(time.Duration(p.Hours) * time.Hour)
+	}
+	return time.Time{}
+}
+
 // lasts says until when songs follow on their own.
 func (d *Dispatcher) lasts(q *queue) {
-	hours := LoadPrefs(context.Background(), d.Store).Hours
-	t := time.Time{}
+	prefs := LoadPrefs(context.Background(), d.Store)
 	d.mu.Lock()
-	if hours > 0 && q.mode != ModeOrder {
-		t = time.Now().Add(time.Duration(hours) * time.Hour)
-	}
-	q.until = t
+	q.until = prefs.followUntil(q.mode)
 	d.mu.Unlock()
 }
 

@@ -113,23 +113,31 @@ func TestVoiceFolderFollowsThePlayMode(t *testing.T) {
 		}
 	}
 
+	speak := func(t *testing.T, say string) {
+		t.Helper()
+		in := intent.Spoken(say)
+		now := time.Now().UnixMilli()
+		c := store.Command{DeviceID: dev.DeviceID, RequestKey: t.Name() + say, Query: say, UpstreamMS: now, SeenMS: now,
+			IntentKind: in.Kind, IntentTitle: in.Title, IntentArtist: in.Artist, IntentControl: in.Control, Stage: store.StageObserved}
+		if ok, err := d.Store.AddCommand(ctx, &c); err != nil || !ok {
+			t.Fatal("保存口令失败", err)
+		}
+		rows, err := d.Store.Commands(ctx, dev.DeviceID, 0, 1)
+		if err != nil || len(rows) != 1 || rows[0].ID != c.ID {
+			t.Fatal("读回口令失败", err)
+		}
+		before := len(sp.started)
+		d.OnCommand(ctx, rows[0], dev.Hardware, store.ModeTakeover)
+		if len(sp.started) != before+1 {
+			t.Fatal("口令没有正常开播", say)
+		}
+	}
 	t.Run("音箱口令存取后仍按文件夹顺序", func(t *testing.T) {
 		if err := d.Store.SetSetting(ctx, settingMode+"d1", ModeShuffle); err != nil {
 			t.Fatal(err)
 		}
 		for _, say := range []string{"顺序播放华语文件夹", "循环播放华语文件夹", "播放华语文件夹"} {
-			in := intent.Spoken(say)
-			now := time.Now().UnixMilli()
-			c := store.Command{DeviceID: dev.DeviceID, RequestKey: say, Query: say, UpstreamMS: now, SeenMS: now,
-				IntentKind: in.Kind, IntentTitle: in.Title, IntentArtist: in.Artist, IntentControl: in.Control, Stage: store.StageObserved}
-			if ok, err := d.Store.AddCommand(ctx, &c); err != nil || !ok {
-				t.Fatal("保存口令失败", err)
-			}
-			rows, err := d.Store.Commands(ctx, dev.DeviceID, 0, 1)
-			if err != nil || len(rows) != 1 || rows[0].ID != c.ID {
-				t.Fatal("读回口令失败", err)
-			}
-			d.OnCommand(ctx, rows[0], dev.Hardware, store.ModeTakeover)
+			speak(t, say)
 			got := played(t)
 			if say == "播放华语文件夹" {
 				mixed(t, got, 0)
@@ -217,20 +225,66 @@ func TestVoiceFolderFollowsThePlayMode(t *testing.T) {
 		}
 	})
 	// Remembered: the song it was left at comes first.
+	const resumeAt = 40
 	remember := func(ordered bool) {
 		t.Helper()
 		if err := shelf.SetPlaylistListening(ctx, lists.FolderKey(node.ID), lists.Listening{Remember: true, Ordered: ordered}); err != nil {
 			t.Fatal(err)
 		}
-		if err := shelf.RecordPlaylistProgress(ctx, lists.FolderPlaybackKey(node.ID, true), store.PlaylistProgress{TrackID: order[40], Position: 42000, SessionMS: 1, SampleMS: 1}); err != nil {
+		if err := shelf.RecordPlaylistProgress(ctx, lists.FolderPlaybackKey(node.ID, true), store.PlaylistProgress{TrackID: order[resumeAt], Position: 42000, SessionMS: 1, SampleMS: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Run("续播", func(t *testing.T) {
 		remember(false)
-		mixed(t, round(t, ModeShuffle, "播放华语文件夹"), 40)
-		if got := round(t, ModeLoop, "播放华语文件夹"); !slices.Equal(got, from(40)) {
+		mixed(t, round(t, ModeShuffle, "播放华语文件夹"), resumeAt)
+		if got := round(t, ModeLoop, "播放华语文件夹"); !slices.Equal(got, from(resumeAt)) {
 			t.Fatal(got)
+		}
+	})
+	t.Run("音箱保存顺序播放时从断点放到末曲就停", func(t *testing.T) {
+		remember(false)
+		if err := d.Store.SetSetting(ctx, settingMode+"d1", ModeOrder); err != nil {
+			t.Fatal(err)
+		}
+		speak(t, "播放华语文件夹")
+		if q := d.Queue("d1"); q == nil || q.At != resumeAt+1 || q.Total != len(order) || sp.last().Song.TrackID != order[resumeAt] {
+			t.Fatal("续播没有保留原来的位置", q)
+		}
+		if err := d.Skip(ctx, "d1", -1); err != nil || sp.last().Song.TrackID != order[resumeAt-1] {
+			t.Fatal("回不到上一首", err)
+		}
+		for _, id := range order[resumeAt:] {
+			sp.last().Ended(EndPlayed)
+			if sp.last().Song.TrackID != id {
+				t.Fatal("续播顺序不对", sp.last().Song.TrackID, id)
+			}
+		}
+		sp.last().Ended(EndPlayed)
+		if d.Queue("d1") != nil || sp.last().Song.TrackID != order[len(order)-1] {
+			t.Fatal("末曲之后又绕回了开头")
+		}
+	})
+	t.Run("指定循环只覆盖音箱保存的顺序播放", func(t *testing.T) {
+		remember(false)
+		if got := round(t, ModeOrder, "循环播放华语文件夹"); !slices.Equal(got, from(resumeAt)) {
+			t.Fatal(got)
+		}
+		remember(true)
+		if got := round(t, ModeLoop, "循环播放华语文件夹"); !slices.Equal(got, order[resumeAt:]) {
+			t.Fatal("文件夹的顺序一次规则失效", got)
+		}
+	})
+	t.Run("单曲循环仍重复断点那首", func(t *testing.T) {
+		remember(false)
+		if err := d.Store.SetSetting(ctx, settingMode+"d1", ModeOne); err != nil {
+			t.Fatal(err)
+		}
+		speak(t, "播放华语文件夹")
+		n := len(sp.started)
+		sp.last().Ended(EndPlayed)
+		if len(sp.started) != n+1 || sp.last().Song.TrackID != order[resumeAt] {
+			t.Fatal("没有重复上次听到的歌")
 		}
 	})
 	t.Run("顺序续播能回上一首", func(t *testing.T) {
@@ -241,16 +295,16 @@ func TestVoiceFolderFollowsThePlayMode(t *testing.T) {
 		if _, err := d.Ask(ctx, dev, "顺序播放华语文件夹"); err != nil {
 			t.Fatal(err)
 		}
-		if sp.last().Song.TrackID != order[40] {
+		if sp.last().Song.TrackID != order[resumeAt] {
 			t.Fatal("没有接着上次那首放")
 		}
-		if err := d.Skip(ctx, "d1", -1); err != nil || sp.last().Song.TrackID != order[39] {
+		if err := d.Skip(ctx, "d1", -1); err != nil || sp.last().Song.TrackID != order[resumeAt-1] {
 			t.Fatal("回不到上一首", err)
 		}
 	})
 	t.Run("文件夹设了按顺序放", func(t *testing.T) {
 		remember(true)
-		if got := round(t, ModeShuffle, "播放华语文件夹"); !slices.Equal(got, order[40:]) {
+		if got := round(t, ModeShuffle, "播放华语文件夹"); !slices.Equal(got, order[resumeAt:]) {
 			t.Fatal(got)
 		}
 	})
