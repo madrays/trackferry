@@ -6,7 +6,7 @@ import { connected, HERE } from '../ear';
 import { here, hereNow, hereSong, setMVMediaKeys, useHere, useSleepUntil } from '../here';
 import { onDeck, songOf, useLive, type Flow, type Sounding } from '../live';
 import { mediaRanges, type MediaRange } from '../media-clock';
-import { autoCropMV, choose, folderVideoURL, leave, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
+import { autoCropMV, choose, folderVideoURL, leave, recallForSongMV, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
 import { useTarget } from '../outputs';
 import { useSession } from '../session';
 import { coverURL } from '../stage/art';
@@ -156,7 +156,7 @@ function run(of: Showing, item: FolderVideo | null, at = 0) {
   const nth = ++turn, current = () => nth === turn ? now(of) : null;
   const { video, song } = of;
   if (!show!.leave || show!.leave.over) {
-    const look = () => song ? farOf(song.id) : null, carry = leaving?.recall() ?? null;
+    const look = () => song ? farOf(song.id) : null, carry = recallForSongMV(!!song, leaving);
     leaving = null;
     show = { ...show!, leave: leave(song?.id ?? 0, player, look(), (text) => tell(text), look, carry) };
   }
@@ -894,19 +894,21 @@ function farFrom(track: number, target: string, devices: Device[], flows: () => 
   if (tv) {
     const p = tv.playback, busy = (x: string) => x === 'playing' || x === 'buffering';
     if (p.current.id !== track || !busy(p.phase)) return null;
-    const send = (action: 'play' | 'pause' | 'next') => { const q = activeTV(target)?.playback ?? p; return commandTV(tv.id, { action, revision: q.revision, entry: q.entry }); };
-    return { name: tv.name, stop: () => send('pause'), resume: () => send('play'), next: async () => { if ((activeTV(target)?.playback ?? p).count > 1) await send('next'); }, state: () => {
+    const state = () => {
       const q = activeTV(target)?.playback;
-      return !q || q.phase === 'idle' || q.phase === 'ended' || q.phase === 'error' ? 'gone' : q.entry !== p.entry ? 'other' : busy(q.phase) ? 'playing' : 'held';
-    } };
+      return !q || q.phase === 'idle' || q.phase === 'ended' || q.phase === 'error' ? 'gone' : q.entry !== p.entry || q.revision !== p.revision || q.current.id !== track ? 'other' : busy(q.phase) ? 'playing' : 'held';
+    };
+    const send = (action: 'play' | 'pause' | 'next') => commandTV(tv.id, { action, revision: p.revision, entry: p.entry });
+    return { name: tv.name, stop: () => state() === 'playing' ? send('pause') : Promise.resolve(), resume: () => state() !== 'gone' && state() !== 'other' ? send('play') : Promise.resolve(), next: async () => { if (state() === 'held' && p.count > 1) await send('next'); }, state };
   }
   const d = tvID(target) || target === HERE ? undefined : connected(devices).find((x) => x.device_id === target);
   const f = d && onDeck(flows(), target), run = f?.run?.id;
   if (!d || !f || !run || songOf(f)?.track_id !== track || f.player?.phase === 'paused') return null;
-  return { name: deviceTitle(d), stop: () => api.speakerHandoffPause(target, run), resume: () => api.press(target, 'play'), next: () => api.press(target, 'next').catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }), state: () => {
+  const state = () => {
     const x = onDeck(flows(), target);
-    return !x ? 'gone' : x.run?.id !== run ? 'other' : x.player?.phase === 'playing' ? 'playing' : x.player?.phase === 'paused' ? 'held' : 'busy';
-  } };
+    return !x ? 'gone' : x.run?.id !== run || songOf(x)?.track_id !== track ? 'other' : x.player?.phase === 'playing' ? 'playing' : x.player?.phase === 'paused' ? 'held' : 'busy';
+  };
+  return { name: deviceTitle(d), stop: () => state() === 'playing' ? api.speakerHandoffPause(target, run) : Promise.resolve(), resume: () => state() !== 'gone' && state() !== 'other' ? api.press(target, 'play') : Promise.resolve(), next: () => (state() === 'held' || state() === 'playing') ? api.press(target, 'next').catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }) : Promise.resolve(), state };
 }
 
 /** 整个页面只放一个：清单、播放页、改配对话框和它们要说的话都在这里。 */
