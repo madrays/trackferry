@@ -50,6 +50,7 @@ type mvState struct {
 	changed atomic.Int64
 	scope   atomic.Int64  // 音源或文件夹变过，不能再借用此前的清单
 	wake    chan struct{} // 有文件头要读
+	targets videoTargets  // 扫描和目录快照共用的链接解析结果，由 Library.loadMu 保护
 
 	// 后台扫描或读文件头的进度，供设置页判断是否继续等结果。
 	mu          sync.Mutex
@@ -88,8 +89,8 @@ type mvTable struct {
 }
 
 func (l *Library) videosChanged() {
-	l.mvs.changed.Add(1)
 	l.refreshFolderVideos()
+	l.mvs.changed.Add(1) // 重配要用刚刷新的原件编号
 	l.mvs.mu.Lock()
 	if l.mvs.runner {
 		l.mvs.headsSeq++
@@ -233,7 +234,24 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 		t.tracks[song.ID] = mvs
 		t.ids = append(t.ids, song.ID)
 	}
+	// 同一首歌既能从别名配上，又能从新增的原件配上时，沿用较早的编号。
+	// 手选仍然按原路径查找，目录里的原件也能显示配对歌曲。
+	original := func(id int64) int64 {
+		if file := x.folderVideos.aliases[id]; file != 0 {
+			return file
+		}
+		return id
+	}
 	for i, mvs := range found {
+		if len(mvs) > 1 && len(x.folderVideos.aliases) > 0 {
+			seen := map[int64]bool{}
+			mvs = slices.DeleteFunc(mvs, func(v MV) bool {
+				id := original(v.ID)
+				duplicate := seen[id]
+				seen[id] = true
+				return duplicate
+			})
+		}
 		slices.SortStableFunc(mvs, compareMV)
 		add(x.rows[i], mvs)
 		for _, twin := range x.twins[x.rows[i].ID] { // 播放列表里可能记着另一份的编号
@@ -245,8 +263,8 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	for _, id := range t.ids {
 		fmt.Fprint(h, id)
 		for _, v := range t.tracks[id] {
-			if t.firstTrack[v.ID] == 0 {
-				t.firstTrack[v.ID] = id
+			if file := original(v.ID); t.firstTrack[file] == 0 {
+				t.firstTrack[file] = id
 			}
 			fmt.Fprint(h, ":", v.ID, ".", v.Size, ".", v.MTimeMS, ".", v.Head)
 		}
@@ -313,7 +331,11 @@ func (l *Library) FolderVideos(ctx context.Context, ids []int64) ([]FolderVideo,
 		return nil, err
 	}
 	out := make([]FolderVideo, 0, len(ids))
+	aliases := l.index().folderVideos.aliases
 	for _, id := range ids {
+		if _, link := aliases[id]; link {
+			continue
+		}
 		if v, ok := t.videos[id]; ok && folderVideoValid(v) {
 			out = append(out, FolderVideo{MV{VideoRow: v}, t.firstTrack[id]})
 		}
@@ -469,6 +491,19 @@ func (l *Library) videoFile(v store.VideoRow) (string, bool) {
 	return p, ok && filepath.IsLocal(filepath.FromSlash(inside)) && videoExts[strings.ToLower(filepath.Ext(p))] != ""
 }
 
+// videoTargets 只供扫描去重和目录展示，不能用来打开文件。重启后建索引时补齐，
+// 同一轮扫描内重载歌曲、读文件头或改手选不必逐个重新访问挂载盘。
+type videoTargets map[string]string
+
+func (t videoTargets) resolve(file string) string {
+	if real, ok := t[file]; ok {
+		return real
+	}
+	real, _ := filepath.EvalSymlinks(file)
+	t[file] = real
+	return real
+}
+
 // videoScan 收一次扫描里见到的视频。没变的不写数据库；一个视频都没有时什么也不做。
 type videoScan struct {
 	st      *store.Store
@@ -476,8 +511,10 @@ type videoScan struct {
 	seen    map[string]bool
 	partial map[string]bool // 有视频没看清的文件夹，这次不删它的
 	fresh   []store.VideoRow
-	music   []string        // 单独扫 MV 文件夹时跳过的音乐目录，已解析链接
-	files   map[string]bool // 通过不同链接看到同一个视频，只记一份
+	music   []string // 单独扫 MV 文件夹时跳过的音乐目录，已解析链接
+	targets videoTargets
+	files   map[string]bool // 独立 MV 根内可用的文件
+	links   map[string]bool // 指向根外的链接仍可配歌，但不能占掉原件
 }
 
 func (l *Library) newVideoScan(ctx context.Context) (*videoScan, error) {
@@ -554,6 +591,10 @@ func (s *videoScan) inMusicFolder(l *Library) bool {
 // walk 走一个文件夹，把里面的视频记到 root 名下，路径以 as 开头；整个读完了才删没见到的。
 // flat：只看这一层，下面的另外走。
 func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, flat bool) error {
+	var own string
+	if s.files != nil {
+		own = realDir(top)
+	}
 	err := walkDirFollowSymlinks(top, skipReal, func(p string, d fs.DirEntry, werr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -578,11 +619,19 @@ func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, fl
 			}
 		}
 		if s.files != nil {
-			real := realDir(p)
-			if insideAny(real, s.music) || s.files[real] {
+			real := s.targets.resolve(p)
+			if real == "" {
+				s.partial[root] = true
 				return nil
 			}
-			s.files[real] = true
+			seen := s.files
+			if !insideAny(real, []string{own}) {
+				seen = s.links
+			}
+			if insideAny(real, s.music) || seen[real] {
+				return nil
+			}
+			seen[real] = true
 		}
 		rel, _ := filepath.Rel(top, p)
 		s.see(root, path.Join(as, filepath.ToSlash(rel)), d, fi)
@@ -643,6 +692,12 @@ func (l *Library) scanMVFolders(ctx context.Context) error {
 	if err := s.drop(ctx, func(v store.VideoRow) bool { return strings.HasPrefix(v.Root, "/") && !slices.Contains(active, v.Root) }); err != nil {
 		return err
 	}
+	s.targets = videoTargets{}
+	defer func() {
+		l.loadMu.Lock()
+		l.mvs.targets = s.targets
+		l.loadMu.Unlock()
+	}()
 	if len(active) == 0 {
 		return nil
 	}
@@ -654,20 +709,21 @@ func (l *Library) scanMVFolders(ctx context.Context) error {
 		s.music = append(s.music, realDir(f.Dir))
 	}
 	s.files = map[string]bool{}
+	s.links = map[string]bool{}
 	// 音乐文件夹里也可能有指向外面视频的链接。
 	for p := range s.known {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if !s.seen[p] && !strings.HasPrefix(p, "/") && (main != "" || l.inExtra(p)) {
-			s.files[realDir(l.File(p))] = true
+			s.links[s.targets.resolve(l.File(p))] = true
 		}
 	}
 	for p := range s.seen {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.files[realDir(l.File(p))] = true
+		s.links[s.targets.resolve(l.File(p))] = true
 	}
 	for _, dir := range active {
 		if held, err := l.emptyVideos(ctx, dir, s.holds(dir)); err != nil {

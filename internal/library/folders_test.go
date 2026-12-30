@@ -487,3 +487,166 @@ func TestOpenVideoChecksRoot(t *testing.T) {
 		t.Fatal("链接跑到配置根外", err)
 	}
 }
+
+// 从目录的编号取详情并打开，不借用配歌取流。
+func onlyFolderVideo(t *testing.T, l *Library, source, folder string) FolderVideo {
+	t.Helper()
+	if total, _ := l.FolderMVCounts(); total != 1 {
+		t.Fatal("目录中的视频数", total)
+	}
+	d, ok := l.Folder(FolderID(source, folder), "", "")
+	if !ok || d.Folder.DirectMVs != 1 || len(d.VideoIDs) != 1 {
+		t.Fatal(folder, d)
+	}
+	vs, err := l.FolderVideos(t.Context(), d.VideoIDs)
+	if err != nil || len(vs) != 1 || vs[0].ID != d.VideoIDs[0] {
+		t.Fatal(vs, err)
+	}
+	f, v, err := l.OpenVideo(t.Context(), d.VideoIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if v.ID != vs[0].ID || v.Path != vs[0].Path {
+		t.Fatal(v, vs)
+	}
+	return vs[0]
+}
+
+func TestFolderVideoAcrossMVRoots(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"别名", "原件"} {
+		t.Run(first, func(t *testing.T) {
+			ctx := t.Context()
+			l, main := newLib(t, map[string][]byte{"a.flac": flac("远山", "歌手甲", 120)})
+			alias, original := t.TempDir(), filepath.Join(t.TempDir(), "影片")
+			put(t, original, "合集/歌手甲 - 远山.mp4", mp4(120, "avc1", "mp4a", 1280, 720))
+			if err := os.Symlink(filepath.Join(original, "合集"), filepath.Join(alias, "映射")); err != nil {
+				t.Fatal(err)
+			}
+			dirs := []string{alias, original}
+			if first == "原件" {
+				slices.Reverse(dirs)
+			}
+			var id, choice int64
+			for range 2 {
+				if _, err := l.SetMVFolders(ctx, dirs); err != nil {
+					t.Fatal(err)
+				}
+				scan(t, l, 1)
+				track, _ := at(l, "a.flac")
+				if choice == 0 {
+					wantMV(t, l, "a.flac", "歌手甲 - 远山")
+					mvs, _ := l.MVOf(ctx, track.ID)
+					choice = mvs[0].ID
+					if err := l.SetMV(ctx, track.ID, &choice); err != nil {
+						t.Fatal(err)
+					}
+				}
+				wantMV(t, l, "a.flac", "*歌手甲 - 远山")
+				if mvs, _ := l.MVOf(ctx, track.ID); mvs[0].ID != choice {
+					t.Fatal(choice, mvs)
+				}
+				v := onlyFolderVideo(t, l, KindMV, "影片/合集")
+				if v.Root != original || v.TrackID != track.ID || id != 0 && v.ID != id {
+					t.Fatal(id, v)
+				}
+				id = v.ID
+				slices.Reverse(dirs)
+			}
+			reloaded := New(main, l.st, l.log)
+			if err := reloaded.Load(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if v := onlyFolderVideo(t, reloaded, KindMV, "影片/合集"); v.ID != id {
+				t.Fatal(id, v)
+			}
+		})
+	}
+}
+
+func TestFolderVideoKeepsMusicLinkChoice(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{KindMV, SourceFiles} {
+		t.Run(source, func(t *testing.T) {
+			ctx := t.Context()
+			const song = "专辑/远山.flac"
+			l, main := newLib(t, map[string][]byte{song: flac("远山", "歌手甲", 200)})
+			original := filepath.Join(t.TempDir(), "影片")
+			put(t, original, "合集/歌手甲 - 远山.mp4", mp4(200, "avc1", "mp4a", 1280, 720))
+			if err := os.Symlink(filepath.Join(original, "合集/歌手甲 - 远山.mp4"), filepath.Join(main, "专辑/远山.mp4")); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			wantMV(t, l, song, "远山")
+			track, _ := at(l, song)
+			mvs, _ := l.MVOf(ctx, track.ID)
+			alias := mvs[0].ID
+			if err := l.SetMV(ctx, track.ID, &alias); err != nil {
+				t.Fatal(err)
+			}
+			folder := "合集"
+			if source == SourceFiles {
+				added, err := l.AddFolder(ctx, original)
+				if err != nil {
+					t.Fatal(err)
+				}
+				folder = added.Name + "/" + folder
+			} else if _, err := l.SetMVFolders(ctx, []string{original}); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			wantMV(t, l, song, "*远山")
+			v := onlyFolderVideo(t, l, source, folder)
+			if v.TrackID != track.ID || v.ID == alias || v.Name() != "歌手甲 - 远山" {
+				t.Fatal(v, alias)
+			}
+			if f, _, err := l.OpenMV(ctx, track.ID, alias); err != nil {
+				t.Fatal(err)
+			} else {
+				f.Close()
+			}
+			if _, _, err := l.OpenVideo(ctx, alias); !errors.Is(err, ErrNoMV) {
+				t.Fatal("跨根链接不能用来按编号播放", err)
+			}
+			if err := l.SetMV(ctx, track.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			wantMV(t, l, song, "远山")
+			if again := onlyFolderVideo(t, l, source, folder); again.ID != v.ID || again.TrackID != track.ID {
+				t.Fatal(v, again)
+			}
+		})
+	}
+}
+
+func TestFolderVideoWithinRootAndOffline(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	l, _ := newLib(t, nil)
+	dir := t.TempDir()
+	put(t, dir, ".原件/片段.mp4", mp4(120, "avc1", "mp4a", 1280, 720))
+	if err := os.Symlink(".原件/片段.mp4", filepath.Join(dir, "别名.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.SetMVFolders(ctx, []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 0)
+	v := onlyFolderVideo(t, l, KindMV, "")
+	away := filepath.Join(t.TempDir(), "暂离")
+	if err := os.Rename(dir, away); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 0)
+	if d, ok := l.Folder("", "", ""); !ok || !slices.Equal(d.VideoIDs, []int64{v.ID}) {
+		t.Fatal(d)
+	}
+	if err := os.Rename(away, dir); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 0)
+	if again := onlyFolderVideo(t, l, KindMV, ""); again.ID != v.ID || again.Name() != "别名" {
+		t.Fatal(again)
+	}
+}

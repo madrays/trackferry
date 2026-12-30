@@ -10,6 +10,7 @@ import (
 	"iter"
 	"maps"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -89,8 +90,9 @@ type folderEntry struct {
 }
 
 type folderVideos struct {
-	paths []folderVideoPath
-	music map[string]int // 按歌曲扫描报告的顶层目录名计数，不改扫描报告
+	paths   []folderVideoPath
+	music   map[string]int  // 按歌曲扫描报告的顶层目录名计数，不改扫描报告
+	aliases map[int64]int64 // 跨根链接的配歌编号 → 目录里原件的编号
 }
 
 type folderVideoPath struct {
@@ -202,10 +204,33 @@ func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
 			names[root] = name
 		}
 	}
+	if l.mvs.targets == nil {
+		l.mvs.targets = videoTargets{}
+	}
+	roots := map[string]string{}
+	files := map[string]int64{}
+	links := map[int64]string{}
 	out := folderVideos{paths: make([]folderVideoPath, 0, len(vs)), music: map[string]int{}}
 	for _, v := range vs {
 		if !folderVideoValid(v) {
 			continue
+		}
+		root, file := v.Root, v.Path
+		if !strings.HasPrefix(root, "/") {
+			dir, inside := l.Place(v.Path)
+			root, file = dir, filepath.Join(dir, filepath.FromSlash(inside))
+		}
+		if roots[root] == "" {
+			roots[root] = realDir(root)
+		}
+		// 离线时沿用保留的记录。已知越界的链接只供歌曲使用，文件夹按
+		// OpenVideo 的要求只列目标仍在本根内、且后缀是视频的那一份。
+		if real := l.mvs.targets.resolve(file); real != "" {
+			if !insideAny(real, []string{roots[root]}) || videoExts[strings.ToLower(filepath.Ext(real))] == "" {
+				links[v.ID] = real
+				continue
+			}
+			files[real] = v.ID
 		}
 		src, rel := SourceFiles, v.Path
 		if strings.HasPrefix(v.Root, "/") {
@@ -215,6 +240,12 @@ func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
 			out.music[v.Root]++
 		}
 		out.paths = append(out.paths, folderVideoPath{v.ID, src, rel})
+	}
+	if len(links) > 0 {
+		out.aliases = make(map[int64]int64, len(links))
+		for id, real := range links {
+			out.aliases[id] = files[real]
+		}
 	}
 	return out
 }
@@ -227,7 +258,7 @@ func (l *Library) refreshFolderVideos() {
 	videos := l.folderVideoPaths(context.Background())
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if slices.Equal(l.idx.folderVideos.paths, videos.paths) {
+	if slices.Equal(l.idx.folderVideos.paths, videos.paths) && maps.Equal(l.idx.folderVideos.aliases, videos.aliases) {
 		return
 	}
 	x := *l.idx
