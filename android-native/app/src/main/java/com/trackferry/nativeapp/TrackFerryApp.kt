@@ -52,6 +52,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -177,7 +179,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             val previous = _currentMe.value
             val me = response.getOrNull() ?: ClientMeInfo.Unconfirmed
             if (me.userId > 0 && previous.userId > 0 && previous.userId != me.userId) {
-                onTokenRejected(config.deviceToken)
+                onTokenRejected(config.deviceToken, base.toHttpUrl())
                 return@withContext false
             }
             if (me.isLocalPlayer || me.experienceMode == "home_control") preferences.rememberExperience(me.serverId)
@@ -228,6 +230,8 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     val signInNotice: StateFlow<String?> = _signInNotice.asStateFlow()
 
     private var routeJob: Job? = null
+    // 首次确认身份后，前台恢复或切网仍可能取消正在探测的任务。由接手的任务补同步。
+    private var syncPending = false
 
     @Volatile
     private var foreground = false
@@ -495,14 +499,16 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     @Synchronized
     private fun checkRoute(delayMs: Long = 0L, syncAfter: Boolean = false, loginRoute: RouteStatus? = null) {
         routeJob?.cancel()
-        if (!signedIn()) return
+        if (!signedIn()) {
+            syncPending = false
+            return
+        }
+        if (syncAfter || _currentMe.value.userId == 0L || activeBaseUrl().isBlank()) syncPending = true
         routeJob = appScope.launch {
             delay(delayMs)
-            var needsSync = syncAfter || _currentMe.value.userId == 0L
             // 登录地址只优先一次。即使确认失败，也先按原来的内外网规则重新选路再试。
             var confirmedAt = if (loginRoute != null && confirmIdentity(retry = false)) loginRoute.activeUrl else null
             while (signedIn()) {
-                if (activeBaseUrl().isBlank()) needsSync = true
                 probeRoute()
                 val base = activeBaseUrl()
                 val alreadyConfirmed = base == confirmedAt && _currentMe.value.userId > 0L
@@ -513,8 +519,15 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                         delay(RETRY_MS)
                         continue
                     }
-                    // 同步不跟着选路任务一起取消，否则网络一抖动曲库就同步不完
-                    if (needsSync) appScope.launch { networkRepository.syncLibrary() }
+                    // 只有仍在负责选路的任务能领走同步。同步本身不跟着下一次选路取消。
+                    val context = currentCoroutineContext()
+                    synchronized(this@TrackFerryApp) {
+                        context.ensureActive()
+                        if (syncPending && activeBaseUrl() == base && _currentMe.value.userId > 0L) {
+                            syncPending = false
+                            networkRepository.syncAfterRoute()
+                        }
+                    }
                     return@launch
                 }
                 if (_currentMe.value.userId == 0L) _identityError.value = true
@@ -524,11 +537,13 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         }
     }
 
-    private fun onTokenRejected(token: String) {
+    private fun onTokenRejected(token: String, base: HttpUrl) {
         // 多个请求会同时收到拒绝，只处理第一个；期间已经重新登录的也不能误退
         synchronized(this) {
             val cfg = _serverConfig.value
             if (cfg.isSandboxMode || cfg.deviceToken != token) return
+            // 和选路结果的写入共用锁，避免收到拒绝到清除登录之间又切了线路。
+            if (!ServerGate.isCurrentBase(base, cfg, activeBaseUrl())) return
             _signInNotice.value = "这台设备已被移除，请重新登录"
             updateServerConfig(cfg.copy(deviceToken = "", deviceId = ""))
         }
@@ -664,6 +679,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             if (now.deviceToken != before.deviceToken || now.serverId != before.serverId || now.lanUrl != before.lanUrl ||
                 now.wanUrl != before.wanUrl || now.isSandboxMode != before.isSandboxMode) return
             _routeStatus.value = status
+            if (status.kind == RouteKind.Offline && signedIn()) syncPending = true
         }
         if (status.kind == RouteKind.Lan || status.kind == RouteKind.Wan) {
             nativeUpdates.checkProtocol(status.minClientProtocol)

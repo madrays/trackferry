@@ -33,12 +33,17 @@ class IdentityRouteTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val pool = Executors.newCachedThreadPool()
     private val mine = "http://127.0.0.1:${server.address.port}/music"
+    private val home = "http://127.0.0.1:${server.address.port}/home"
     private val other = "http://127.0.0.1:${server.address.port}/other"
     private val saved = ServerConfig(lanUrl = other, wanUrl = mine, serverId = "mine", deviceToken = "fictional")
     private val calls = CopyOnWriteArrayList<String>()
+    private val pages = CopyOnWriteArrayList<String>()
     private val held = CountDownLatch(1)
     private val release = CountDownLatch(1)
     @Volatile private var online = true
+    @Volatile private var homeMatches = false
+    @Volatile private var rejectPageAt = ""
+    @Volatile private var newTrack = false
     @Volatile private var meStatus = 200
     @Volatile private var user = 7
     @Volatile private var holdNext = ""
@@ -63,9 +68,26 @@ class IdentityRouteTest {
                     "{}"
                 }
                 "/other/api/client/v1/ping" -> """{"server_id":"other"}"""
+                "/home/api/client/v1/ping" -> if (homeMatches) """{"server_id":"mine"}""" else """{"server_id":"other"}"""
                 "/music/api/client/v1/me" -> {
                     status = reply
                     """{"server_id":"mine","user":{"id":$id,"name":"成员","role":"member"},"can":{"settings":false}}"""
+                }
+                "/music/api/client/v1/library/sync", "/home/api/client/v1/library/sync" -> {
+                    val route = path.split('/')[1]
+                    val query = ex.requestURI.rawQuery.orEmpty()
+                    val cursor = query.substringAfter("cursor=").substringBefore('&')
+                    pages += "$route:$cursor"
+                    if (route == rejectPageAt) {
+                        status = 401
+                        "{}"
+                    } else if (newTrack && query.substringAfter("since=").substringBefore('&') == "9") {
+                        """{"version":10,"full_sync":false,"tracks":[{"id":3,"title":"丙"}]}"""
+                    } else if (cursor == "0") {
+                        """{"version":9,"full_sync":true,"has_more":true,"next_cursor":1,"tracks":[{"id":1,"title":"甲"}]}"""
+                    } else {
+                        """{"version":9,"full_sync":true,"tracks":[{"id":2,"title":"乙"}]}"""
+                    }
                 }
                 else -> {
                     status = if (path.startsWith("/other/")) 401 else 404
@@ -93,6 +115,25 @@ class IdentityRouteTest {
             Thread.sleep(10)
         }
         assertTrue(done())
+    }
+
+    private fun awaitLibrary(ids: Set<String> = setOf("1", "2")) = await {
+        val library = app.networkRepository.library.value
+        !library.isSyncing && library.tracks.map { it.id }.toSet() == ids
+    }
+
+    @Test fun aForegroundProbeAfterLoginConfirmationStillStartsOneSync() {
+        holdNext = "/music/api/client/v1/ping"
+        val auth = runBlocking { app.networkRepository.loginWithPassword(mine, "fictional", "phone") }
+        assertTrue(auth.ok)
+        await { held.count == 0L }
+        assertEquals(7L, app.currentMe.value.userId)
+        assertTrue(pages.isEmpty())
+        app.setForeground(true)
+        release.countDown()
+        awaitLibrary()
+        assertEquals(listOf("music:0", "music:1"), pages.toList())
+        assertNull(app.signInNotice.value)
     }
 
     @Test fun loginConfirmsTheChosenMemberBeforeProbingAndKeepsThemWhenProbesFail() {
@@ -136,10 +177,80 @@ class IdentityRouteTest {
         online = true
         app.refreshCurrentMe()
         await { app.currentMe.value.userId == 7L }
+        awaitLibrary()
+        assertEquals(listOf("music:0", "music:1"), pages.toList())
         assertEquals(mine, app.activeBaseUrl())
         assertEquals(RouteKind.Wan, app.routeStatus.value.kind)
         assertFalse(app.identityError.value)
         assertTrue(calls.none { it.startsWith("/other/") && !it.endsWith("/ping") })
+    }
+
+    @Test fun theNextPageKeepsItsCursorWhenLanBecomesAnotherServer() = switchDuringSync(reject = false)
+
+    @Test fun aLateLanRejectionRetriesTheSamePageOnWanWithoutSigningOut() = switchDuringSync(reject = true)
+
+    private fun switchDuringSync(reject: Boolean) = runBlocking {
+        app.updateServerConfig(saved.copy(lanUrl = home))
+        awaitLibrary()
+        pages.clear()
+        homeMatches = true
+        app.probeRoute(isOnWifi = true)
+        assertEquals(home, app.activeBaseUrl())
+        holdNext = "/home/api/client/v1/library/sync"
+        if (reject) rejectPageAt = "home"
+        val sync = async(Dispatchers.IO) { app.networkRepository.syncLibrary() }
+        await { held.count == 0L }
+        homeMatches = false
+        app.probeRoute(isOnWifi = true)
+        assertEquals(mine, app.activeBaseUrl())
+        release.countDown()
+        assertEquals(2, sync.await().getOrThrow())
+        val expected = if (reject) listOf("home:0", "music:0", "music:1") else listOf("home:0", "music:1")
+        assertEquals(expected, pages.toList())
+        assertEquals(saved.deviceToken, app.serverConfig.value.deviceToken)
+        assertEquals(7L, app.currentMe.value.userId)
+        assertNull(app.signInNotice.value)
+    }
+
+    @Test fun aCurrentPageRejectionStillSignsOutAfterReprobingTheSameAddress() {
+        holdNext = "/music/api/client/v1/library/sync"
+        rejectPageAt = "music"
+        app.updateServerConfig(saved)
+        await { held.count == 0L }
+        runBlocking { app.probeRoute(isOnWifi = false) }
+        assertEquals(mine, app.activeBaseUrl())
+        release.countDown()
+        await { app.serverConfig.value.deviceToken.isEmpty() }
+        assertTrue(app.signInNotice.value != null)
+        assertEquals(listOf("music:0"), pages.toList())
+        assertFalse(app.networkRepository.canUseHomeControl)
+    }
+
+    @Test fun manualSyncRejectionOnItsOwnConfirmedRouteStillSignsOut() {
+        online = false
+        app.updateServerConfig(saved)
+        await { app.identityError.value }
+        online = true
+        rejectPageAt = "music"
+        runBlocking { app.networkRepository.syncLibrary() }
+        assertTrue(app.serverConfig.value.deviceToken.isEmpty())
+        assertTrue(app.signInNotice.value != null)
+        assertEquals(listOf("music:0"), pages.toList())
+    }
+
+    @Test fun recoveryKeepsTheMirrorAndRequestsOnlyChanges() {
+        app.updateServerConfig(saved)
+        awaitLibrary()
+        online = false
+        runBlocking { app.probeRoute(isOnWifi = true) }
+        assertEquals(RouteKind.Offline, app.routeStatus.value.kind)
+        awaitLibrary()
+        newTrack = true
+        online = true
+        app.refreshCurrentMe()
+        awaitLibrary(setOf("1", "2", "3"))
+        assertEquals(listOf("music:0", "music:1", "music:0"), pages.toList())
+        assertEquals(saved.deviceToken, app.serverConfig.value.deviceToken)
     }
 
     @Test fun aTemporaryIdentityErrorCanBeRetriedButAConfirmedRejectionSignsOut() {

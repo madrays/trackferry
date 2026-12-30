@@ -18,6 +18,7 @@ import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PairingSession
 import com.trackferry.nativeapp.model.Playlist
 import com.trackferry.nativeapp.model.PlaylistSource
+import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.model.SyncedPlaylistSummary
 import com.trackferry.nativeapp.model.Track
 import kotlinx.coroutines.CancellationException
@@ -354,8 +355,16 @@ class ClientApiService(
      * 登录前先确认对面是什么：能不能连、是不是 TrackFerry、有没有设过管理密码。
      * 依次尝试 [ServerAddress.candidates]，都不行时返回第一个有内容的原因。
      */
-    suspend fun checkServer(input: String, timeoutMs: Long = 4_000L): ServerCheck = withContext(Dispatchers.IO) {
-        val candidates = ServerAddress.candidates(input)
+    suspend fun checkServer(input: String, timeoutMs: Long = 4_000L): ServerCheck =
+        checkServers(ServerAddress.candidates(input), "", timeoutMs)
+
+    /** 自动重登只找上次那台。手填地址和点选发现的服务端仍可换到新实例。 */
+    internal suspend fun checkSavedServer(config: ServerConfig): ServerCheck {
+        val candidates = listOf(config.lanUrl, config.wanUrl).flatMap(ServerAddress::candidates).distinct()
+        return checkServers(candidates, config.serverId, 4_000L)
+    }
+
+    private suspend fun checkServers(candidates: List<String>, expectedServerId: String, timeoutMs: Long): ServerCheck = withContext(Dispatchers.IO) {
         if (candidates.isEmpty()) return@withContext ServerCheck.Failed("地址格式不对，例如 192.168.1.10:18561")
         val client = baseClient.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         var answered: String? = null
@@ -376,10 +385,15 @@ class ClientApiService(
                     answered = "服务端版本太旧，不支持手机客户端，请先更新服务端"
                     return@runCatching null
                 }
+                val serverId = ping.optString("server_id")
+                if (expectedServerId.isNotBlank() && serverId != expectedServerId) {
+                    answered = "这个地址指向另一台服务端，请确认地址"
+                    return@runCatching null
+                }
                 val caps = ping.optJSONObject("capabilities")
                 ServerCheck.Ready(
                     baseUrl = base,
-                    serverId = ping.optString("server_id"),
+                    serverId = serverId,
                     name = ping.optString("name").ifBlank { "TrackFerry" },
                     version = ping.optString("version"),
                     setupRequired = session.optBoolean("setup_required"),
