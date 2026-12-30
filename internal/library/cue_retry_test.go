@@ -85,6 +85,7 @@ func TestCueLengthRetryAfterReopen(t *testing.T) {
 			songs[i].Duration, songs[i].Audio.SampleRate = 3960, 48000
 		}
 		songs[0].Cue, songs[1].Audio.Codec, songs[3].Cue = true, "dts", true
+		songs[2].Cue, songs[4].Cue = true, true // WMA cuts still require verification
 		cache := &retryCueCache{scope: "one"}
 		cache.failures = map[string]error{
 			"g1": feiniu.ErrCueLength, "g2": feiniu.ErrCueLength, "g3": feiniu.ErrCueLength, "g4": feiniu.ErrCueStart,
@@ -96,7 +97,7 @@ func TestCueLengthRetryAfterReopen(t *testing.T) {
 		}
 		first := finishCueScan(t, l, 4)
 		if first.Added != 1 || first.Skipped != 5 || l.Size() != 1 || len(first.Parts) != 1 ||
-			!maps.Equal(first.SkippedBy, map[string]int{cueBadLength: 1, dtsBadLength: 1, wmaBadLength: 1, cueBadStart: 1, wmaNoDuration: 1}) {
+			!maps.Equal(first.SkippedBy, map[string]int{cueBadLength: 2, dtsBadLength: 1, cueBadStart: 1, cueNoDuration: 1}) {
 			t.Fatal(first)
 		}
 		if _, ok := l.ByPath("fn:g1"); ok {
@@ -122,7 +123,7 @@ func TestCueLengthRetryAfterReopen(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		songs[0].Title, songs[0].Favorite = "归航", true
 		r := finishCueScan(t, l, 3)
-		if r.Added != 3 || r.Skipped != 2 || r.SkippedBy[cueBadStart] != 1 || r.SkippedBy[wmaNoDuration] != 1 ||
+		if r.Added != 3 || r.Skipped != 2 || r.SkippedBy[cueBadStart] != 1 || r.SkippedBy[cueNoDuration] != 1 ||
 			l.Size() != 4 || len(cache.calls) != 7 || first.Skipped != 5 || first.Parts[0].Added != 1 {
 			t.Fatal(r, cache.calls, first)
 		}
@@ -139,7 +140,7 @@ func TestCueLengthRetryAfterReopen(t *testing.T) {
 		}
 		for i, s := range songs[:3] {
 			row, ok := l.ByPath("fn:" + s.GUID)
-			if !ok || row.GUID != s.GUID || row.Cue == nil || row.Cue.Source.DTS != (i == 1) || row.Cue.Source.WMA != (i == 2) ||
+			if !ok || row.GUID != s.GUID || row.Cue == nil || row.Cue.Source.DTS != (i == 1) || (row.Cue.Source.Format == "wma") != (i == 2) ||
 				row.Title != s.Title || row.Favorite != s.Favorite || row.DurationMS != 3000 || row.Format != "mp3" || !l.IsCue(s.GUID) {
 				t.Fatal(row)
 			}
@@ -266,11 +267,11 @@ func TestCueRetryUncertainListingAndTransientFailure(t *testing.T) {
 	for i := range songs {
 		songs[i].Cue, songs[i].Duration, songs[i].Audio.SampleRate = i >= 2, 3960, 48000
 	}
-	songs[0].Audio.Codec, songs[1].Audio.Codec = "dts", "wmav2"
+	songs[0].Audio.Codec, songs[1].Audio.Codec = "dts", "dts"
 	cache := &retryCueCache{scope: "one"}
 	key := func(i int) string { return listedCueKey(songs[i], cache.scope) }
 	old := map[string]store.CueRejection{
-		key(0): {Reason: dtsBadLength}, key(1): {Reason: wmaBadLength},
+		key(0): {Reason: dtsBadLength}, key(1): {Reason: dtsBadLength},
 		key(2): {Reason: "CUE 分轨起点无效，请核对整轨文件"}, key(3): {Reason: cueBadLength},
 	}
 	if err := l.st.SaveCueChecks(ctx, 0, store.CueChecks{Reject: old}); err != nil {
@@ -278,7 +279,7 @@ func TestCueRetryUncertainListingAndTransientFailure(t *testing.T) {
 	}
 	f := &fakeRemote{linked: true, songs: []feiniu.Song{songs[0], songs[1], songs[0]}, total: 3}
 	l.Servers, l.CueCache = []Server{Feiniu{f}}, cache
-	if r := finishCueScan(t, l, 0); r.SkippedBy[dtsBadLength] != 1 || r.SkippedBy[wmaBadLength] != 1 {
+	if r := finishCueScan(t, l, 0); r.SkippedBy[dtsBadLength] != 2 {
 		t.Fatal(r)
 	}
 	f.songs, f.total = songs, len(songs)+1

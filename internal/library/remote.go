@@ -298,6 +298,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	var seenSkipped map[string]bool
 	var boundaryAdded int64
 	var cueRows []Row
+	protected, mixed := map[string]bool{}, map[string]bool{}
 	var fresh [][2]string // path and file of what this scan saved
 
 	abort := func(syncErr error) error {
@@ -374,6 +375,9 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				continue
 			}
 			if duplicate(seen, t.Path, desc) {
+				if prefix == RemotePrefix && protected[t.Path] != (t.Cue != nil) {
+					mixed[t.Path] = true
+				}
 				continue
 			}
 			got++
@@ -401,6 +405,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				continue
 			}
 			if t.Cue != nil {
+				protected[t.Path] = true
 				t.Cue.Source.Scope = scope
 				s.Track = t
 				cueRows = append(cueRows, s)
@@ -608,12 +613,23 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	// second absence if the two passes never met, even with a stable total.
 	uncertain := totalChanged || got == 0 || (!unknown && got != total) ||
 		(!hitLimit && got != raw) || (hitLimit && !passesMet)
+	// One GUID cannot be both an original and a protected track. Keep a
+	// verified copy until a clear listing, regardless of which row came first.
+	var conflicts []store.TrackRow
+	if len(mixed) > 0 {
+		uncertain = true
+		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return mixed[r.Track.Path] })
+		conflicts, err = l.st.TracksAt(ctx, slices.Collect(maps.Keys(mixed)))
+		if err != nil {
+			return abort(err)
+		}
+	}
 	var changes store.FeiniuCueChanges
 	if uncertain && scope != "" {
 		// A duplicate page can hide a single cut or the entire file, even twice.
 		// Do not change the selected GUID or the eligibility of the remaining cuts.
-		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return r.Track.Cue == nil || !r.Track.Cue.Source.Standalone() })
-		// Standalone songs still observe their cooldown. This listing can
+		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return r.Track.Cue == nil || !r.Track.Cue.Source.DTS })
+		// DTS songs still observe their cooldown. This listing can
 		// neither schedule rechecks nor retire missing rejection records.
 		hearts = nil
 	} else if scope != "" {
@@ -638,7 +654,29 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	now := time.Now().UnixMilli()
 	var due []cueRetry
+	var provisional int64
 	l.mu.Lock()
+	for _, t := range conflicts {
+		if t.Cue != nil || files[t.FilePath].SongPath == t.Path {
+			continue
+		}
+		old := known[t.Path]
+		// An ordinary first row was already counted and saved with its page.
+		if !protected[t.Path] {
+			rep.Roots[roots[t.Root]].Tracks--
+			if old != t {
+				rep.Added--
+			}
+		}
+		if old.Cue != nil {
+			changed = append(changed, old)
+		} else {
+			discarded = append(discarded, t.ID)
+			if old.ID == 0 {
+				provisional++ // never published, so do not count it as removed
+			}
+		}
+	}
 	for i, row := range cueRows {
 		t := row.Track
 		if raw := RemotePrefix + row.GUID; raw != t.Path {
@@ -654,12 +692,9 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		old := known[t.Path]
 		t.ID = old.ID
 		if t.Cue != nil && t.DurationMS <= 0 {
-			switch {
-			case t.Cue.Source.DTS:
+			if t.Cue.Source.DTS {
 				rep.skip(dtsNoDuration, t.Title)
-			case t.Cue.Source.WMA:
-				rep.skip(wmaNoDuration, t.Title)
-			default:
+			} else {
 				rep.skip(cueNoDuration, t.Title)
 			}
 			discard(t.Path)
@@ -733,7 +768,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		if _, ok := seen[p]; ok {
 			continue
 		}
-		if uncertain && scope != "" && (t.Cue != nil && !t.Cue.Source.Standalone() || files[t.FilePath].SongPath == p) {
+		if uncertain && scope != "" && (t.Cue != nil && !t.Cue.Source.DTS || files[t.FilePath].SongPath == p) {
 			continue
 		}
 		if uncertain && !previous[t.ID] {
@@ -758,8 +793,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	pending[prefix] = missing
 	l.mu.Lock()
-	rep.Removed = n
-	same := rep.Added == 0 && n == 0 && len(changes.Files) == 0
+	rep.Removed = n - provisional
+	same := rep.Added == 0 && n == 0 && len(changes.Files) == 0 && len(conflicts) == 0
 	l.mu.Unlock()
 	if same {
 		return nil // the index in memory is this one
@@ -824,17 +859,17 @@ func remoteRow(s feiniu.Song) (store.TrackRow, string) {
 		Artist: strings.Join(as, "/"), Cover: s.CoverID, DurationMS: int64(s.Duration), Format: format,
 		SampleRate: s.Audio.SampleRate, Bits: s.Audio.Bits, Tagged: strings.TrimSpace(s.Title) != "", Favorite: s.Favorite, AddedMS: s.Created * 1000,
 		TrackNo: max(s.TrackNo, 0), DiscNo: max(s.DiscNo, 0), FilePath: strings.TrimSpace(s.Audio.Path)}
-	if strings.EqualFold(s.Audio.Codec, "alac") {
+	if wma {
+		t.Format = "wma"
+	} else if strings.EqualFold(s.Audio.Codec, "alac") {
 		t.Format = "alac"
 	}
-	if s.Cue || dts || wma {
-		if wma {
-			t.Format = "wma"
-		} else if t.Format == "" {
+	if s.Cue || dts {
+		if t.Format == "" {
 			t.Format = strings.ToLower(s.Audio.Format)
 		}
 		t.Cue = &media.Cue{Source: media.CueSource{
-			DTS: dts && !s.Cue, WMA: wma && !s.Cue,
+			DTS:    dts && !s.Cue,
 			Format: t.Format, Rate: t.SampleRate, Bits: t.Bits, Size: t.Size, DeclaredMS: t.DurationMS,
 		}}
 		t.Format, t.Size, t.Bits, t.SampleRate = "mp3", 0, 0, 0

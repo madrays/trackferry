@@ -8,12 +8,8 @@ type CueSource struct {
 	Size       int64
 	Rate, Bits int
 	DeclaredMS int64
-	DTS        bool `json:",omitempty"`
-	WMA        bool `json:",omitempty"`
+	DTS        bool `json:",omitempty"` // standalone DTS uses the same verified MP3 path
 }
-
-// Standalone songs use the verified MP3 path without belonging to a CUE sheet.
-func (s CueSource) Standalone() bool { return s.DTS || s.WMA }
 
 // Cue is kept only for verified songs. A new scan generation gets its own
 // cache key. Version identifies the actual audio, even across evictions.
