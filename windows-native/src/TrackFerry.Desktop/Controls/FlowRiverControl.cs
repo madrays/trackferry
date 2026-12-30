@@ -75,13 +75,29 @@ public sealed class FlowRiverControl : UserControl
         if (ReferenceEquals(flow, _flow) && _map is not null) return;
         var same = flow is not null && _flow is not null && (flow.Id == _flow.Id || flow.Replaces.Length > 0 && flow.Replaces == _flow.Id);
         _flow = flow;
-        if (!same) _motion.Reset();
+        if (!same) { _scrub = null; _motion.Reset(); }
+        else if (_scrub is { } position) _motion.Seek(flow!, position);
         _settled = false;
         Arrange();
     }
 
+    private double? _scrub;
+
+    public void Seek(double fraction)
+    {
+        if (_flow == null) return;
+        _scrub = fraction;
+        _motion.Seek(_flow, fraction);
+        _settled = true;
+        if (_map == null) return;
+        RenderLabels();
+        PlaceFish(0);
+        _canvas.Invalidate();
+    }
+
     public void Replay()
     {
+        _scrub = null;
         _motion.Reset();
         _settled = false;
         Arrange();
@@ -155,7 +171,7 @@ public sealed class FlowRiverControl : UserControl
         _map = new FlowMap(width, height, _lanes.Count);
         _reaches = [.. _map.Into, .. _map.Out, _map.Hear, _map.Trunk];
         DropBeds();
-        if (_flow is not null && !_animate) while (!_motion.Step(_flow, 1)) { }
+        if (_flow is not null && !_animate && _scrub == null) while (!_motion.Step(_flow, 1)) { }
         RenderLabels();
         PlaceFish(0);
         _canvas.Invalidate();
@@ -290,7 +306,7 @@ public sealed class FlowRiverControl : UserControl
         var now = Stopwatch.GetTimestamp();
         var due = _pacer.Step(Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds, out var step, _settled ? FramePacer.CalmStep : FramePacer.MinStep);
         _lastTick = now;
-        if (!due || _map is null || XamlRoot?.IsHostVisible == false) return;
+        if (_scrub != null || !due || _map is null || XamlRoot?.IsHostVisible == false) return;
         var dt = (float)step;
         _seconds = (_seconds + dt) % 3600;
         if (_flow is not null)

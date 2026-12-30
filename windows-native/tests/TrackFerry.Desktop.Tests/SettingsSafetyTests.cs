@@ -616,6 +616,28 @@ public sealed class SettingsSafetyTests
     }
 
     [Fact]
+    public async Task AlarmPreviewUsesScheduleOnlyAndReportsCalendarWarning()
+    {
+        using var api = new LocalApi(path => path == "/api/alarms/preview" ? (200, """
+            {"items":[{"date":"2030-01-07","time":"07:40","weekday":"周一","note":"调休"}],"warning":"日历待更新"}
+            """) : (503, "{}"));
+        Assert.False((await api.Client.PreviewAlarmAsync(7, 40, "weekdays", 0)).Ok);
+        Assert.Empty(api.Requests);
+        var preview = await api.Client.PreviewAlarmAsync(7, 40, "weekdays", 2);
+        Assert.True(preview.Ok);
+        Assert.Contains("2030-01-07", preview.Message);
+        Assert.Contains("日历待更新", preview.Message);
+        var request = Assert.Single(api.Requests);
+        Assert.Equal("POST", request.Method);
+        Assert.Equal(2, request.Body.GetProperty("weekdays_mask").GetInt32());
+        Assert.Equal(4, request.Body.EnumerateObject().Count());
+        Assert.Null(await api.Client.ReadAlarmsAsync());
+        api.Client.HomeControlAllowed = false;
+        Assert.False((await api.Client.PreviewAlarmAsync(7, 40, "weekdays", 2)).Ok);
+        Assert.Equal(2, api.Requests.Count);
+    }
+
+    [Fact]
     public async Task RingingAndSnoozedAlarmsHaveDistinctStates()
     {
         using var api = new LocalApi(_ => (200, """
@@ -624,6 +646,8 @@ public sealed class SettingsSafetyTests
         var alarms = await api.Client.GetAlarmsAsync();
         Assert.Equal(3, Assert.Single(alarms, alarm => alarm.IsRinging).Id);
         Assert.Equal(2, Assert.Single(alarms, alarm => alarm.IsSnoozed).Id);
+        Assert.Equal(3, Assert.Single(alarms, alarm => alarm.CanSnooze).Id);
+        Assert.Equal(new long[] { 2, 3 }, alarms.Where(a => a.CanStop).Select(a => a.Id));
     }
 
     [Fact]

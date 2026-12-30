@@ -156,6 +156,8 @@ public sealed record SpeakerAlarm(
 {
     public bool IsRinging => ActiveStatus == "ringing";
     public bool IsSnoozed => ActiveStatus == "snoozed";
+    public bool CanSnooze => Id > 0 && IsRinging;
+    public bool CanStop => Id > 0 && (IsRinging || IsSnoozed);
 }
 
 /// <summary>

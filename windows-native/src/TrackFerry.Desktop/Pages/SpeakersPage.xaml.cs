@@ -83,6 +83,7 @@ public sealed partial class SpeakersPage : Page
     {
         InitializeComponent();
         AlarmOnlineOptions.ResultsChanged += BindAlarmHits;
+        ConfigureAlarmRefresh();
         AlarmQueryBox.TextChanging += (_, _) => ResetAlarmSearch();
         foreach (var field in new[] { AiBaseUrlBox, AiModelBox, AiTriggerBox, AiOpenersBox, AiIdentityBox, AiPromptBox,
                                       AiVoiceUrlBox, AiVoiceModelBox, AiVoiceNameBox, AiVoiceStyleBox })
@@ -161,6 +162,7 @@ public sealed partial class SpeakersPage : Page
 
         SpeakersPanel.Visibility = tab == "speakers" ? Visibility.Visible : Visibility.Collapsed;
         AlarmsPanel.Visibility = tab == "alarms" ? Visibility.Visible : Visibility.Collapsed;
+        SetAlarmRefresh(tab == "alarms");
         AiPanel.Visibility = tab == "ai" ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -655,7 +657,25 @@ public sealed partial class SpeakersPage : Page
 
     private async Task RenderAlarmsAsync()
     {
-        var alarms = await _services.ApiClient.GetAlarmsAsync();
+        if (!IsLoaded || !_services.CanUseHomeControl) return;
+        var api = _services.ApiClient;
+        int request = ++_alarmRead;
+        var ct = _alarmLife?.Token ?? CancellationToken.None;
+        var alarms = api is TrackFerry.CoreBridge.Data.HttpTrackFerryApiClient client
+            ? await client.ReadAlarmsAsync(ct) : await api.GetAlarmsAsync(ct);
+        if (!IsLoaded || ct.IsCancellationRequested || request != _alarmRead || api != _services.ApiClient ||
+            !_services.CanUseHomeControl) return;
+        AlarmRefreshHint.Visibility = alarms == null ? Visibility.Visible : Visibility.Collapsed;
+        if (alarms == null)
+        {
+            AlarmRefreshHint.Text = "未能刷新闹钟，正在重试。";
+            AlarmsListStack.Children.Clear();
+            _displayedAlarms = null;
+            return;
+        }
+        if (_displayedAlarms != null && _displayedAlarms.SequenceEqual(alarms) && _alarmOwner == api) return;
+        _displayedAlarms = alarms;
+        _alarmOwner = api;
         TabAlarmsBtn.Content = alarms.Count > 0 ? $"音乐闹钟 {alarms.Count}" : "音乐闹钟";
         AlarmsListStack.Children.Clear();
         var palette = _services.ThemeManager.CurrentPalette;
@@ -714,10 +734,21 @@ public sealed partial class SpeakersPage : Page
             var stopBtn = new Button { Content = "停止", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
             async Task ActAsync(bool stop)
             {
+                if (api != _services.ApiClient || !_services.CanUseHomeControl || _alarmActing ||
+                    !(stop ? alarm.CanStop : alarm.CanSnooze)) return;
+                _alarmActing = true;
                 snoozeBtn.IsEnabled = stopBtn.IsEnabled = false;
-                var result = stop ? await _services.ApiClient.StopAlarmAsync(alarm.Id) : await _services.ApiClient.SnoozeAlarmAsync(alarm.Id);
-                SpeakerFeedbackText.Text = result.Message;
-                await RenderAlarmsAsync();
+                try
+                {
+                    var result = stop ? await api.StopAlarmAsync(alarm.Id, ct) : await api.SnoozeAlarmAsync(alarm.Id, ct);
+                    if (api == _services.ApiClient && !ct.IsCancellationRequested) SpeakerFeedbackText.Text = result.Message;
+                }
+                finally
+                {
+                    _alarmActing = false;
+                    snoozeBtn.IsEnabled = stopBtn.IsEnabled = true;
+                    if (api == _services.ApiClient && !ct.IsCancellationRequested) await RenderAlarmsAsync();
+                }
             }
             snoozeBtn.Click += async (_, _) => await ActAsync(false);
             stopBtn.Click += async (_, _) => await ActAsync(true);
@@ -754,15 +785,15 @@ public sealed partial class SpeakersPage : Page
 
                 right.Children.Add(editBtn);
                 right.Children.Add(testBtn);
-                right.Children.Add(snoozeBtn);
-                right.Children.Add(stopBtn);
+                if (alarm.CanSnooze) right.Children.Add(snoozeBtn);
+                if (alarm.CanStop) right.Children.Add(stopBtn);
                 right.Children.Add(toggle);
                 right.Children.Add(delBtn);
             }
             else
             {
-                right.Children.Add(snoozeBtn);
-                right.Children.Add(stopBtn);
+                if (alarm.CanSnooze) right.Children.Add(snoozeBtn);
+                if (alarm.CanStop) right.Children.Add(stopBtn);
                 right.Children.Add(new TextBlock
                 {
                     Text = alarm.Enabled ? "已开启 · 只读" : "已关闭 · 只读",
@@ -1003,7 +1034,7 @@ public sealed partial class SpeakersPage : Page
         if (DayThuCheck.IsChecked == true) mask |= 1 << 4;
         if (DayFriCheck.IsChecked == true) mask |= 1 << 5;
         if (DaySatCheck.IsChecked == true) mask |= 1 << 6;
-        return mask == 0 ? 0b0111110 : mask;
+        return mask;
     }
 
     private void OnAlarmRepeatChanged(object sender, SelectionChangedEventArgs e)
@@ -1209,9 +1240,11 @@ public sealed partial class SpeakersPage : Page
             return;
         }
         var deviceId = _alarmSpeakers[idx].DeviceId;
-        var hour = int.TryParse(AlarmHourBox.Text, out var h) ? Math.Clamp(h, 0, 23) : 7;
-        var min = int.TryParse(AlarmMinBox.Text, out var m) ? Math.Clamp(m, 0, 59) : 30;
-        var repeat = (AlarmRepeatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "cn_workday";
+        if (!ReadSchedule(out var hour, out var min, out var serverRepeat, out var mask))
+        {
+            AlarmPreviewText.Text = "请填写有效的时间并选择重复日";
+            return;
+        }
         var sourceKind = (AlarmSourceKindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "favorites";
         // T1：严格按 Go internal/alarm/service.go SourceRef JSON 序列化生成 source_ref
         var sourceRef = "{}";
@@ -1245,8 +1278,6 @@ public sealed partial class SpeakersPage : Page
         var endMode = endParts[0];
         var conflict = (AlarmConflictCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "interrupt";
         var vol = (int)Math.Round(AlarmVolumeSlider.Value);
-        var mask = repeat == "daily" ? 0b1111111 : ComputeWeekdaysMask();
-        var serverRepeat = repeat == "daily" ? "weekdays" : repeat;
 
         _savingAlarm = true;
         UpdateAlarmSaveButton();

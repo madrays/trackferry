@@ -154,6 +154,14 @@
                             <CheckBox x:Name="DaySunCheck" Content="日" IsChecked="False" MinWidth="46" />
                         </StackPanel>
 
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="AlarmPreviewText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button Grid.Column="1" Content="预览时间" Click="OnPreviewAlarm" />
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="24">
                             <CheckBox x:Name="AlarmShuffleCheck" Content="随机顺序播放" IsChecked="True" />
                             <CheckBox x:Name="AlarmRestoreVolCheck" Content="播完恢复音箱原音量" IsChecked="True" />
@@ -162,6 +170,7 @@
                     </StackPanel>
                 </Border>
 
+                <TextBlock x:Name="AlarmRefreshHint" Visibility="Collapsed" TextWrapping="Wrap" />
                 <StackPanel x:Name="AlarmsListStack" Spacing="10" />
             </StackPanel>
         </ScrollViewer>

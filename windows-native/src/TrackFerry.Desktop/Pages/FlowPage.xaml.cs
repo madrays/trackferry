@@ -24,6 +24,59 @@ public sealed partial class FlowPage : Page
     private ITrackFerryApiClient? _api; // 正在订阅的那个，换了服务器要从它身上退掉
     private CancellationTokenSource? _life; // 页面关了或换了服务器就取消
     private int _loads;
+    private IReadOnlyDictionary<string, string>? _members;
+    private ListeningPulses? _pulses;
+    private CommandFlowRecord? _reviewFlow;
+    private bool _settingReview;
+    private bool _reviewing;
+
+    private void OnPulse() => DispatcherQueue.TryEnqueue(RenderListening);
+
+    private void RenderListening()
+    {
+        if (_life == null || !_services.CanUseHomeControl) return;
+        var names = _pulses?.Listening(_filterDeviceId, _members);
+        LivePulseSummaryText.Text = names == null ? "暂未取得监听状态" :
+            names.Length > 0 ? $"{names.Length} 台音箱实时监听中" : "当前没有音箱在听";
+        River.Listening = names ?? [];
+    }
+
+    private void OnReviewPosition(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs args)
+    {
+        if (_settingReview || _reviewFlow is not { } flow) return;
+        _picked = flow;
+        _reviewing = true;
+        ShowReview(flow, args.NewValue / 1000);
+    }
+
+    private void ShowReview(CommandFlowRecord flow, double fraction)
+    {
+        River.Seek(fraction);
+        var weight = flow.Stages.Sum(s => Math.Max(40, s.DurationMs));
+        var remaining = weight * fraction;
+        for (var i = 0; i < flow.Stages.Count; i++)
+        {
+            var stage = flow.Stages[i];
+            remaining -= Math.Max(40, stage.DurationMs);
+            bool active = remaining <= 0 || i == flow.Stages.Count - 1;
+            if (active)
+            {
+                ReviewLabel.Text = $"{i + 1}. {stage.Label} · {Duration(stage.DurationMs)}  {stage.Detail}";
+                ReviewLabel.Visibility = Visibility.Visible;
+                for (int j = 0; j < StageNodesGrid.Children.Count; j++)
+                    StageNodesGrid.Children[j].Opacity = j <= i ? 1 : .45;
+                break;
+            }
+        }
+    }
+
+    private void OnResumeFlow(object sender, RoutedEventArgs args)
+    {
+        Follow();
+        RenderAll();
+        River.Replay();
+    }
+
     private string _filterDeviceId = string.Empty;
     private readonly ObservableCollection<RowSlot> _rows = new();
     private CommandFlowRecord? _picked; // 点开正在看的；空的表示跟着最新的走
@@ -84,6 +137,10 @@ public sealed partial class FlowPage : Page
         _flows.Interrupt(); // 离开页面这段时间没在听
         _api.LiveFlowReceived += OnLiveFlowReceived;
         _api.LiveConnected += OnLiveConnected;
+        _members = null;
+        _pulses = (_api as HttpTrackFerryApiClient)?.Pulses;
+        if (_pulses != null) _pulses.Changed += OnPulse;
+        RenderListening();
         _ = ReloadAsync(_api, _life.Token);
     }
 
@@ -94,6 +151,8 @@ public sealed partial class FlowPage : Page
             _api.LiveFlowReceived -= OnLiveFlowReceived;
             _api.LiveConnected -= OnLiveConnected;
         }
+        if (_pulses != null) _pulses.Changed -= OnPulse;
+        _pulses = null;
         _life?.Cancel();
         _life?.Dispose();
         _life = null;
@@ -156,11 +215,10 @@ public sealed partial class FlowPage : Page
         {
             var speakers = await api.GetSpeakersAsync(ct);
             if (ct.IsCancellationRequested || load != _loads) return;
-            var listening = speakers.Where(s => s.InAccount && string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase))
-                .Select(s => string.IsNullOrWhiteSpace(s.Alias) ? s.Name : s.Alias).ToArray();
-            LivePulseSummaryText.Text = listening.Length > 0 ? $"{listening.Length} 台音箱实时监听中" : "当前没有音箱在听";
+            _members = speakers.Where(s => s.InAccount).DistinctBy(s => s.DeviceId)
+                .ToDictionary(s => s.DeviceId, s => string.IsNullOrWhiteSpace(s.Alias) ? s.Name : s.Alias);
             BuildEarsFilter(speakers);
-            River.Listening = listening;
+            RenderListening();
             var sources = await api.GetEnabledSourcesAsync(ct);
             if (ct.IsCancellationRequested || load != _loads) return;
             River.EnabledSources = sources;
@@ -207,6 +265,7 @@ public sealed partial class FlowPage : Page
             btn.Click += (_, _) =>
             {
                 _filterDeviceId = id;
+                RenderListening();
                 Follow();
                 BuildEarsFilter(speakers);
                 RenderAll();
@@ -226,6 +285,8 @@ public sealed partial class FlowPage : Page
 
     private void Follow()
     {
+        if (_reviewing) River.Replay();
+        _reviewing = false;
         _picked = null;
         ShowNewer(false);
     }
@@ -246,6 +307,7 @@ public sealed partial class FlowPage : Page
 
     private void Pick(CommandFlowRecord flow, string? row = null)
     {
+        _reviewing = false;
         _picked = flow;
         if (flow.Id == Filtered().FirstOrDefault()?.Id) ShowNewer(false);
         RenderAll(row);
@@ -293,7 +355,19 @@ public sealed partial class FlowPage : Page
         var focus = _picked ?? filtered.FirstOrDefault();
         FocusPanel.Visibility = focus is null ? Visibility.Collapsed : Visibility.Visible;
         River.Show(focus);
-        if (focus is not null) RenderFocus(focus);
+        _reviewFlow = focus;
+        if (focus is not null)
+        {
+            RenderFocus(focus);
+            if (_reviewing) ShowReview(focus, ReviewSlider.Value / 1000);
+            else
+            {
+                _settingReview = true;
+                ReviewSlider.Value = 1000;
+                _settingReview = false;
+                ReviewLabel.Visibility = Visibility.Collapsed;
+            }
+        }
         var opened = filtered.FirstOrDefault(flow => flow.Id == _opened)?.DeviceId ?? "";
         RenderHistory(FlowRow.Gather(Filtered(cuts: true), _opened, focus?.Id, _older.GetValueOrDefault(opened)));
         HistoryHint.Visibility = _rows.Count == 0 || HistoryRetry.Visibility == Visibility.Visible
