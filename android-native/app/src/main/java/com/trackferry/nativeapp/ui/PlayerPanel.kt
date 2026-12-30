@@ -315,6 +315,8 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
                         app.preferences.saveLyricFontSize(key)
                     }
                 }
+                PlayerLightSetting(app)
+                ListenOption("热评气泡", chosen = playback.showCommentBubbles) { app.playbackStore.toggleCommentBubbles() }
                 ListenOption("显示译文", chosen = playback.showTranslation) { app.playbackStore.toggleTranslation() }
             }
             SheetRoute.Sound -> {

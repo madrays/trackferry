@@ -28,6 +28,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.data.SandboxRepository
@@ -359,6 +362,22 @@ class SpecParityTest {
         rule.runOnIdle { assertTrue(opened && dismissed) }
     }
 
+
+    @Test fun swipeBetweenArtworkLyricsAndDetailsKeepsControlsReachable() {
+        val song = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        rule.setContent {
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(song)), emptyList())
+        }
+        val stage = rule.onNodeWithTag("home.pages", useUnmergedTree = true)
+        stage.performTouchInput { swipeRight() }
+        rule.onNodeWithTag("home.largeCover", useUnmergedTree = true).assertIsDisplayed().performClick()
+        stage.performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("沉浸播放").performClick()
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("退出沉浸").performClick()
+        rule.onNodeWithTag("topbar.fish", useUnmergedTree = true).assertIsDisplayed()
+    }
 
     @Test
     fun activeLyricCentersAndControlsClearNavigation() {

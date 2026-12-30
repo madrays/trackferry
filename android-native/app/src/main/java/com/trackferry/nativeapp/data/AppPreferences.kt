@@ -218,6 +218,19 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putLong("lyric_offset_ms", offsetMs.coerceIn(-60_000L, 60_000L)).apply()
     }
 
+    val keepPlayerAwake = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("player_keep_awake", false))
+
+    fun saveKeepPlayerAwake(enabled: Boolean) {
+        prefs.edit().putBoolean("player_keep_awake", enabled).apply()
+        keepPlayerAwake.value = enabled
+    }
+
+    fun loadCommentBubbles() = prefs.getBoolean("comment_bubbles", true)
+
+    fun saveCommentBubbles(enabled: Boolean) {
+        prefs.edit().putBoolean("comment_bubbles", enabled).apply()
+    }
+
     fun loadShowTranslation(): Boolean = prefs.getBoolean("show_translation", true)
 
     fun saveShowTranslation(show: Boolean) {

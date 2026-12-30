@@ -360,6 +360,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             initialQueue = initialTracks,
             initialLyricOffsetMs = preferences.loadLyricOffsetMs(),
             initialShowTranslation = preferences.loadShowTranslation(),
+            initialCommentBubbles = preferences.loadCommentBubbles(),
             initialPlayMode = com.trackferry.nativeapp.model.PlayMode.Loop, // 同网页：没选过时是顺序循环
         )
         networkRepository.downloadCodec = preferences::loadWebCodec
@@ -381,6 +382,12 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         watchMvList()
         appScope.launch {
             playbackStore.state.map { it.currentTrack?.id }.distinctUntilChanged().collect { tryHomeOnTrackChange() }
+        }
+
+        appScope.launch {
+            playbackStore.state.map { it.showCommentBubbles }.distinctUntilChanged().collect {
+                preferences.saveCommentBubbles(it)
+            }
         }
 
         // 自动持久化歌词偏移与译文开关变更

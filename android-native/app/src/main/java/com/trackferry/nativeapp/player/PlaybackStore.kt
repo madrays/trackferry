@@ -53,6 +53,7 @@ class PlaybackStore(
     initialIndex: Int = 0,
     initialPositionMs: Long = 0L,
     initialPlayMode: PlayMode = PlayMode.Sequential,
+    initialCommentBubbles: Boolean = true,
 ) {
     private val queueLock = Any()
     private var queueHandle = TfCoreBridge.openClientQueue()
@@ -69,6 +70,7 @@ class PlaybackStore(
             playMode = initialPlayMode,
             lyricOffsetMs = initialLyricOffsetMs,
             showTranslation = initialShowTranslation,
+            showCommentBubbles = initialCommentBubbles,
         )
     )
     val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()

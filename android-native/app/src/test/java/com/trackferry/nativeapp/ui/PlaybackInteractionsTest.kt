@@ -155,6 +155,39 @@ class PlaybackInteractionsTest {
         rule.runOnIdle { assertEquals(2, commits.size) }
     }
 
+    @Test fun screenLightIsOptInAndCommentPreferenceSurvivesRecreation() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        val preferences = com.trackferry.nativeapp.data.AppPreferences(context)
+        assertEquals(false, preferences.keepPlayerAwake.value)
+        preferences.saveKeepPlayerAwake(true)
+        preferences.saveCommentBubbles(false)
+        val reopened = com.trackferry.nativeapp.data.AppPreferences(context)
+        assertEquals(true, reopened.keepPlayerAwake.value)
+        assertEquals(false, reopened.loadCommentBubbles())
+        val active = mutableStateOf(true)
+        rule.setContent { if (active.value && reopened.keepPlayerAwake.value) PlayerLightView() }
+        rule.onNodeWithTag("player.awake.attached", useUnmergedTree = true).assertExists()
+        rule.runOnIdle { active.value = false }
+        rule.onNodeWithTag("player.awake.attached", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun verticalAndCancelledDragsDoNotChangeSongPage() {
+        val page = mutableStateOf(PlayerPage.Lyrics)
+        val active = mutableStateOf(true)
+        rule.setContent {
+            Box(Modifier.fillMaxWidth().height(DesignTokens.Layout.raftDp).testTag("pages")
+                .playerSwipe(page.value, active.value) { page.value = it })
+        }
+        val stage = rule.onNodeWithTag("pages")
+        stage.performTouchInput { swipeUp() }
+        stage.performTouchInput { down(center); moveTo(centerLeft); cancel() }
+        rule.runOnIdle { assertEquals(PlayerPage.Lyrics, page.value) }
+        stage.performTouchInput { swipeLeft() }
+        rule.runOnIdle { assertEquals(PlayerPage.Details, page.value); active.value = false }
+        stage.performTouchInput { swipeRight() }
+        rule.runOnIdle { assertEquals(PlayerPage.Details, page.value) }
+    }
+
     @Test fun miniBarSkipsOnceAndKeepsSingleSongReplay() {
         val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
         val output = OutputTarget("local", "本机", "", OutputKind.Local)

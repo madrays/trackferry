@@ -41,6 +41,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -279,7 +281,7 @@ fun HomeScreen(
     val track = playback.currentTrack
     val listen = LocalListening.current
     val library = if (listen) app?.repository?.library?.collectAsState()?.value else null
-    val timer = if (listen) app?.playbackController?.listening?.until?.collectAsState()?.value ?: 0L else 0L
+    val timer = listen && app?.playbackController?.listening?.sleepPlan?.collectAsState()?.value != null
     val playlist = if (listen) app?.playbackController?.playlist else null
     val listenContext = if (listen) resolveListenContext(track, playlist, library?.playlists.orEmpty()) else null
     var randomContextBusy by remember { mutableStateOf(false) }
@@ -333,9 +335,15 @@ fun HomeScreen(
             delay(3_000L)
         }
     }
-    var largeCoverMode by remember { mutableStateOf(false) }
+    var page by remember(track == null) { mutableStateOf(PlayerPage.Lyrics) }
+    var immersive by remember(track == null) { mutableStateOf(false) }
+    val largeCoverMode = page == PlayerPage.Cover
     var showLyricTools by remember { mutableStateOf(false) }
-    var lyricFontSize by remember(if (listen) tabActive else true) {
+    fun changePage(next: PlayerPage) {
+        if (next != PlayerPage.Lyrics) showLyricTools = false
+        page = next
+    }
+    var lyricFontSize by remember(tabActive) {
         mutableStateOf(
             runCatching { LyricFontSize.valueOf(app?.preferences?.loadLyricFontSize() ?: "Medium") }
                 .getOrDefault(LyricFontSize.Medium)
@@ -356,13 +364,13 @@ fun HomeScreen(
     val isShortWide = cfg.screenWidthDp >= 600 && cfg.screenHeightDp < 600
     val isTabletWide = !isShortWide && cfg.screenWidthDp >= 700 && (cfg.screenWidthDp > cfg.screenHeightDp || cfg.screenWidthDp >= 840)
 
-    val coverVisible = largeCoverMode && !isShortWide && !isTabletWide && track != null
-    val toolsVisible = showLyricTools && track != null && lyrics.isNotEmpty()
-    BackHandler(enabled = tabActive && (inlineVolumeOpen || coverVisible || toolsVisible)) {
+    val toolsVisible = showLyricTools && page == PlayerPage.Lyrics && track != null && lyrics.isNotEmpty()
+    BackHandler(enabled = tabActive && (inlineVolumeOpen || page != PlayerPage.Lyrics || toolsVisible || immersive)) {
         when {
             inlineVolumeOpen -> inlineVolumeOpen = false
-            coverVisible -> largeCoverMode = false
-            else -> showLyricTools = false
+            toolsVisible -> showLyricTools = false
+            page != PlayerPage.Lyrics -> changePage(PlayerPage.Lyrics)
+            else -> immersive = false
         }
     }
 
@@ -374,15 +382,23 @@ fun HomeScreen(
                 + DesignTokens.Layout.spaceXlDp),
     ) {
         // 手机横屏高度很紧，品牌栏让位给歌词和播控
-        if (!isShortWide || cfg.screenHeightDp >= 480) {
+        if (immersive && track != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Layout.gutterDp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(track.title, color = palette.inkBright, fontSize = DesignTokens.TypeSize.bodyLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).clickable(onClickLabel = "歌曲详情") { changePage(PlayerPage.Details) })
+                QueueTool("退出沉浸") { immersive = false }
+            }
+        } else if (!isShortWide || cfg.screenHeightDp >= 480) {
             // 1. 顶栏 .topbar（严格对齐 spec.json：topbar.fish x=16 y=8 40×40，topbar.wordmark x=62 y=14.5 100×27）
             BrandTopBar(withSpec = true, end = topBarEnd)
         }
 
-        notices()
+        if (!immersive) notices()
 
         // 内外网切网提示条（仅模拟或真实切网时轻巧浮现）
-        AnimatedVisibility(visible = !simulation.routeNotice.isNullOrBlank()) {
+        AnimatedVisibility(visible = !immersive && !simulation.routeNotice.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -669,10 +685,10 @@ fun HomeScreen(
                         }
                         if (listen) {
                             Box(Modifier.size(DesignTokens.Layout.chipHeightDp).spec("listen.home.timer")
-                                .semantics { contentDescription = if (timer > 0) "睡眠定时，已开启" else "睡眠定时" }
+                                .semantics { contentDescription = if (timer) "睡眠定时，已开启" else "睡眠定时" }
                                 .clip(CircleShape).clickable(onClick = onOpenSwitchOutputSheet), contentAlignment = Alignment.Center) {
                                 SvgPathIcon("M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5",
-                                    if (timer > 0) palette.stone else palette.ink2, size = DesignTokens.Layout.chipRadiusDp)
+                                    if (timer) palette.stone else palette.ink2, size = DesignTokens.Layout.chipRadiusDp)
                             }
                         }
                         if (track != null) {
@@ -1127,10 +1143,80 @@ fun HomeScreen(
                 )
             }
 
+            @Composable
+            fun SongPages(forceStartAlign: Boolean = false) {
+                PlayerLight(app, advancing && !showLyricPicker && !playback.isBuffering)
+                AnimatedContent(
+                    targetState = page,
+                    modifier = Modifier.fillMaxSize().spec("home.pages")
+                        .playerSwipe(page, tabActive && !showLyricPicker && !playback.isScrubbing, ::changePage),
+                    transitionSpec = {
+                        val sign = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        (slideInHorizontally(tween(220)) { sign * it / 3 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(200)) { -sign * it / 3 } + fadeOut(tween(150)))
+                    },
+                    label = "StageMode",
+                ) { stage ->
+                    when (stage) {
+                        PlayerPage.Lyrics -> SongLyrics(forceStartAlign)
+                        PlayerPage.Details -> PlayerDetails(
+                            app, track, songTech, activeOutput.name, talk, playback.showCommentBubbles, immersive,
+                            toggleImmersive = {
+                                immersive = !immersive
+                                changePage(PlayerPage.Lyrics)
+                            },
+                            showLyrics = { changePage(PlayerPage.Lyrics) }, showCover = { changePage(PlayerPage.Cover) },
+                            quality = onOpenQualitySheet, search = onOpenSearchQuery, openComments = onOpenCommentsSheet,
+                            retry = onRetryComments, toggleBubbles = onToggleCommentBubbles,
+                        )
+                        PlayerPage.Cover -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .spec("home.largeCover")
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClickLabel = "显示歌词",
+                                        onClick = { changePage(PlayerPage.Lyrics) },
+                                    ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                CoverArtwork(
+                                    artwork = track.artwork,
+                                    size = DesignTokens.Layout.raftDp,
+                                    cornerRadius = DesignTokens.Layout.chipRadiusDp,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                        .widthIn(max = DesignTokens.Layout.raftDp)
+                                        .aspectRatio(1f),
+                                    hideArtwork = simulation.hideCover,
+                                    coverUrl = track.coverUrl,
+                                )
+                                Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
+                                val curLine = lyrics.getOrNull(focus.value.index)?.text
+                                    ?: if (lyrics.isEmpty()) "纯音乐 · 静心聆听" else track.title
+                                Text(
+                                    text = curLine,
+                                    color = palette.ink,
+                                    fontSize = DesignTokens.TypeSize.bodyLarge,
+                                    lineHeight = DesignTokens.TypeSize.bodyLargeLineHeight,
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 公共歌词右下角微调工具条
             @Composable
             fun LyricToolsAnchor(modifier: Modifier) {
-                if (lyrics.isEmpty()) return
+                if (lyrics.isEmpty() || page != PlayerPage.Lyrics) return
                 Box(modifier = modifier.zIndex(5f)) {
                     AnimatedContent(
                         targetState = showLyricTools,
@@ -1252,7 +1338,7 @@ fun HomeScreen(
                                     .raftBottom(onRaftBottom, idealCover),
                             )
                         }
-                        if (playback.showCommentBubbles && comments.isNotEmpty()) {
+                        if (!immersive && page == PlayerPage.Lyrics && playback.showCommentBubbles && comments.isNotEmpty()) {
                             CommentBubblesOverlay(
                                 trackKey = track.id,
                                 comments = comments,
@@ -1288,6 +1374,7 @@ fun HomeScreen(
                         Spacer(Modifier.height(DesignTokens.Layout.spaceXsDp))
                         Text(
                             text = track.title,
+                            modifier = Modifier.clickable(onClickLabel = "歌曲详情") { changePage(PlayerPage.Details) },
                             color = palette.inkBright,
                             fontSize = DesignTokens.TypeSize.displayLarge,
                             lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
@@ -1317,7 +1404,7 @@ fun HomeScreen(
                                 .weight(1f)
                                 .testTag("home.lyricStage"),
                         ) {
-                            SongLyrics(forceStartAlign = true)
+                            SongPages(forceStartAlign = true)
                             LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
                         }
 
@@ -1341,6 +1428,7 @@ fun HomeScreen(
                     Column(modifier = Modifier.weight(1f).fillMaxHeight().padding(top = DesignTokens.Layout.spaceMdDp)) {
                         Text(
                             text = track.title,
+                            modifier = Modifier.clickable(onClickLabel = "歌曲详情") { changePage(PlayerPage.Details) },
                             color = palette.inkBright,
                             fontSize = DesignTokens.TypeSize.titleHero,
                             lineHeight = DesignTokens.TypeSize.titleHeroLineHeight,
@@ -1364,8 +1452,8 @@ fun HomeScreen(
                                 .weight(1f)
                                 .testTag("home.lyricStage"),
                         ) {
-                            SongLyrics(forceStartAlign = true)
-                            if (playback.showCommentBubbles && comments.isNotEmpty()) {
+                            SongPages(forceStartAlign = true)
+                            if (!immersive && page == PlayerPage.Lyrics && playback.showCommentBubbles && comments.isNotEmpty()) {
                                 CommentBubblesOverlay(
                                     trackKey = track.id,
                                     comments = comments,
@@ -1385,61 +1473,64 @@ fun HomeScreen(
                 }
             } else {
                 // 手机竖屏：像素级保持原样
-                Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+                if (!immersive) {
+                    Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
 
-                // 2. 左上角 76dp 封面（带真实水面倒影）+ 右侧歌名/歌手/音质/收藏/加歌单
-                // 操作行向右借用外边距，歌名和歌手仍保留原来的右边距。
-                val actionInset = DesignTokens.Layout.spaceXlDp
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = DesignTokens.Layout.gutterDp, end = DesignTokens.Layout.gutterDp - actionInset),
-                ) {
-                    ReflectedPlayerCover(
-                        animateReflection = advancing && performanceTier != PerformanceTier.Low,
-                        artwork = track.artwork,
-                        coverSize = DesignTokens.Layout.playerCoverDp,
-                        cornerRadius = DesignTokens.Layout.playerCoverRadiusDp,
-                        hideArtwork = simulation.hideCover,
-                        coverUrl = track.coverUrl,
-                        modifier = Modifier.raftBottom(onRaftBottom, DesignTokens.Layout.playerCoverDp)
-                            .semantics { contentDescription = "${track.title}封面" }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Button,
-                                onClickLabel = if (largeCoverMode) "显示歌词" else "放大封面",
-                                onClick = { largeCoverMode = !largeCoverMode },
-                            ),
-                    )
-
-                    Column(
+                    // 2. 左上角 76dp 封面（带真实水面倒影）+ 右侧歌名/歌手/音质/收藏/加歌单
+                    // 操作行向右借用外边距，歌名和歌手仍保留原来的右边距。
+                    val actionInset = DesignTokens.Layout.spaceXlDp
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = DesignTokens.Layout.playerTitleStartPaddingDp, top = DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                            .padding(start = DesignTokens.Layout.gutterDp, end = DesignTokens.Layout.gutterDp - actionInset),
                     ) {
-                        Text(
-                            text = track.title,
-                            color = palette.inkBright,
-                            fontSize = DesignTokens.TypeSize.titleHero,
-                            lineHeight = DesignTokens.TypeSize.titleHeroLineHeight,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(end = actionInset),
+                        ReflectedPlayerCover(
+                            animateReflection = advancing && performanceTier != PerformanceTier.Low,
+                            artwork = track.artwork,
+                            coverSize = DesignTokens.Layout.playerCoverDp,
+                            cornerRadius = DesignTokens.Layout.playerCoverRadiusDp,
+                            hideArtwork = simulation.hideCover,
+                            coverUrl = track.coverUrl,
+                            modifier = Modifier.raftBottom(onRaftBottom, DesignTokens.Layout.playerCoverDp)
+                                .semantics { contentDescription = "${track.title}封面" }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = if (largeCoverMode) "显示歌词" else "放大封面",
+                                    onClick = { changePage(if (largeCoverMode) PlayerPage.Lyrics else PlayerPage.Cover) },
+                                ),
                         )
-                        Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
-                        Text(
-                            text = artistAlbumText,
-                            color = palette.ink2,
-                            fontSize = DesignTokens.TypeSize.body,
-                            lineHeight = DesignTokens.TypeSize.bodyLineHeight,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(end = actionInset),
-                        )
-                        Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                        TrackMetaActionsRow(tight = false)
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = DesignTokens.Layout.playerTitleStartPaddingDp, top = DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                        ) {
+                            Text(
+                                text = track.title,
+                                color = palette.inkBright,
+                                fontSize = DesignTokens.TypeSize.titleHero,
+                                lineHeight = DesignTokens.TypeSize.titleHeroLineHeight,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(end = actionInset)
+                                    .clickable(role = Role.Button, onClickLabel = "歌曲详情") { changePage(PlayerPage.Details) },
+                            )
+                            Spacer(Modifier.height(DesignTokens.Layout.dockCapsulePaddingDp))
+                            Text(
+                                text = artistAlbumText,
+                                color = palette.ink2,
+                                fontSize = DesignTokens.TypeSize.body,
+                                lineHeight = DesignTokens.TypeSize.bodyLineHeight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(end = actionInset),
+                            )
+                            Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
+                            TrackMetaActionsRow(tight = false)
+                        }
                     }
                 }
 
@@ -1450,56 +1541,9 @@ fun HomeScreen(
                         .padding(horizontal = DesignTokens.Layout.gutterDp)
                         .weight(1f),
                 ) {
-                    AnimatedContent(
-                        targetState = largeCoverMode,
-                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
-                        label = "StageMode",
-                    ) { isLargeCover ->
-                        if (isLargeCover) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        role = Role.Button,
-                                        onClickLabel = "显示歌词",
-                                        onClick = { largeCoverMode = false },
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                CoverArtwork(
-                                    artwork = track.artwork,
-                                    size = DesignTokens.Layout.raftDp,
-                                    cornerRadius = DesignTokens.Layout.chipRadiusDp,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                        .widthIn(max = DesignTokens.Layout.raftDp)
-                                        .aspectRatio(1f),
-                                    hideArtwork = simulation.hideCover,
-                                    coverUrl = track.coverUrl,
-                                )
-                                Spacer(Modifier.height(DesignTokens.Layout.gutterDp))
-                                val curLine = lyrics.getOrNull(focus.value.index)?.text
-                                    ?: if (lyrics.isEmpty()) "纯音乐 · 静心聆听" else track.title
-                                Text(
-                                    text = curLine,
-                                    color = palette.ink,
-                                    fontSize = DesignTokens.TypeSize.bodyLarge,
-                                    lineHeight = DesignTokens.TypeSize.bodyLargeLineHeight,
-                                    textAlign = TextAlign.Center,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        } else {
-                            SongLyrics()
-                        }
-                    }
-
+                    SongPages()
                     // 热评飘浮气泡叠层（严格对齐 Comments.tsx:78-135 + comments.css:41-50）
-                    if (!largeCoverMode && playback.showCommentBubbles && comments.isNotEmpty()) {
+                    if (!immersive && page == PlayerPage.Lyrics && playback.showCommentBubbles && comments.isNotEmpty()) {
                         CommentBubblesOverlay(
                             trackKey = track.id,
                             comments = comments,
@@ -1511,10 +1555,7 @@ fun HomeScreen(
                         )
                     }
 
-                    // 右下角 44dp「调整歌词」按钮 ↔ 原地悬浮微工具条（严格对齐 Lyrics.tsx:169-173）
-                    if (!largeCoverMode) {
-                        LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
-                    }
+                    LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
                 }
 
                 // 4. 小鱼进度条（Canvas 绘制阶段直读时钟插值，零外层重组）
