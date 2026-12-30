@@ -288,7 +288,7 @@ class PlaybackController(
             // 2. 定期拉取 /api/devices/{id}/control，同步音箱真实音量、播放方式与服务器队列总数（如 501 首）
             while (true) {
                 if (store.state.value.outputTargetId != targetId) break
-                if (!remoteSwitchPending() && (remoteLeavingTitle != null || remoteExpectTitle != null)) {
+                if (!remoteSwitchPending() && (remoteSkipRequest != null || remoteExpectTitle != null)) {
                     endRemoteSwitch() // 等太久没换过来：撤掉过场，按实际状态显示
                     store.setBuffering(false)
                 }
@@ -479,18 +479,22 @@ class PlaybackController(
 
     // 让远端切上一首/下一首后，等它真换过来前的那首歌名与期限
     @Volatile private var remoteLeavingTitle: String? = null
+    private var remoteSkipRequest: Long? = null
     @Volatile private var remoteExpectTitle: String? = null
     @Volatile private var remoteSwitchUntilMs = 0L
 
     private fun remoteSwitchPending(): Boolean = System.currentTimeMillis() < remoteSwitchUntilMs
 
     private fun beginRemoteSkip() {
+        remoteSkipRequest = playRequest
+        remoteExpectTitle = null
         remoteLeavingTitle = store.state.value.currentTrack?.title
         remoteSwitchUntilMs = System.currentTimeMillis() + REMOTE_SWITCH_WAIT_MS
         store.setBuffering(true)
     }
 
     private fun endRemoteSwitch() {
+        remoteSkipRequest = null
         remoteExpectTitle = null
         remoteLeavingTitle = null
         remoteSwitchUntilMs = 0L
@@ -873,15 +877,17 @@ class PlaybackController(
                     "$action → ${target.name} 成功 ${android.os.SystemClock.elapsedRealtime() - started}ms（按下时界面显示${if (shown.isPlaying) "在放" else "停着"} · ${shown.currentTrack?.title ?: "无歌"}）",
                 )
             }.onFailure { err ->
+                // 后来的暂停只接管播放状态。换歌失败仍要撤掉自己的过场，不能撤掉下一次换歌或推送。
+                if (action == "next" || action == "previous") {
+                    if (remoteSkipRequest != request || !homeAllowed() || store.state.value.outputTargetId != target.id) return@onFailure
+                    endRemoteSwitch()
+                    store.setBuffering(false)
+                }
                 if (!currentControl(target, request)) return@onFailure
                 if (action == "play" || action == "pause") {
                     if (store.state.value.isPlaying == shown.isPlaying) store.setOptimisticPlaying(action == "pause")
                 }
                 com.trackferry.nativeapp.core.DiagLog.e("控制", "$action → ${target.name}（按下时界面显示${if (shown.isPlaying) "在放" else "停着"}）", err)
-                if (action == "next" || action == "previous") {
-                    endRemoteSwitch()
-                    store.setBuffering(false)
-                }
                 store.setErrorMessage(err.message ?: "控制 ${target.name} 失败")
             }
         }
@@ -1444,6 +1450,7 @@ class PlaybackController(
             PlayMode.entries.find { it.wire == (sourceSnap?.mode ?: sourceTv?.mode) }?.let(store::setPlayMode)
             store.reconcileClock(currentScaledPositionMs(), isPlaying = true)
             store.setVolume(1f)
+            endRemoteSwitch()
             store.setBuffering(false)
             store.setOutputTarget("local")
             if (newTrack && !listening.active) repository.recordPlayHistory(track, "本机")
@@ -1466,6 +1473,7 @@ class PlaybackController(
         onStage("正在等它接上…")
         // 请求发出后，即使抽屉被销毁也要等到确认，完成输出切换和原设备暂停。
         return scope.async {
+            if (remoteSkipRequest != null) endRemoteSwitch()
             store.setBuffering(true)
             try {
                 val res = netRepo.handoffToRemote(
@@ -1514,6 +1522,7 @@ class PlaybackController(
         val epoch = handoffEpoch
         val request = playRequest
         // 推过去的这首真响起来之前，实时流里还是原来那首：不往界面上放
+        remoteSkipRequest = null
         remoteExpectTitle = store.state.value.currentTrack?.title
         remoteLeavingTitle = null
         remoteSwitchUntilMs = System.currentTimeMillis() + REMOTE_PUSH_WAIT_MS

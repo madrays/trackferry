@@ -71,13 +71,17 @@ class LocalHandoffTest {
     /** 关着时 POST handoff 暂停等待，模拟目标音箱/电视确认过程。 */
     @Volatile private var handoffGate = CountDownLatch(0)
     @Volatile private var handoffSent = CountDownLatch(0)
+    @Volatile private var controlStatus: (JSONObject) -> Int = { 200 }
     private val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
+        var status = 200
         val body = when (chain.request().url.pathSegments.last()) {
             "outputs" -> """{"tvs":[{"id":"tv","online":true}],"speakers":[{"id":"speaker","online":true}]}"""
             "commands", "progress", "control" -> {
                 if (chain.request().method == "GET") """{"state":"playing"}""" else {
                     val buffer = Buffer().also { chain.request().body!!.writeTo(it) }
-                    writes.add(JSONObject(buffer.readUtf8()))
+                    val command = JSONObject(buffer.readUtf8())
+                    writes.add(command)
+                    status = controlStatus(command)
                     """{"confirmed":true}"""
                 }
             }
@@ -97,7 +101,7 @@ class LocalHandoffTest {
             }
             else -> """{"confirmed":true}"""
         }
-        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("OK")
             .body(body.toResponseBody()).build()
     }.build())
     // 不启动后台实时流，电视快照和命令全部在本地应答。
@@ -376,6 +380,52 @@ class LocalHandoffTest {
             assertFalse(exo.playWhenReady)
             assertFalse(phone.store.state.value.isBuffering)
         } finally { phone.release() }
+    }
+
+    @Test fun failedNextAfterSessionPauseReleasesTheOldTitle() = failedSkip("next")
+    @Test fun failedPreviousAfterButtonPauseReleasesTheOldTitle() = failedSkip("previous")
+    @Test fun lateSkipFailureLeavesTheNewSkipBuffering() = failedSkip("next", repeat = true)
+
+    private fun failedSkip(action: String, repeat: Boolean = false) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val gate = CountDownLatch(1)
+        controlStatus = { command ->
+            if (command.optString("action") == action) {
+                gate.await()
+                409
+            } else 200
+        }
+        try {
+            phone.selectOutputForControl("speaker")
+            waitForPlayer { phone.store.state.value.isPlaying }
+            val track = FakeMvHost.track()
+            phone.store.setQueue(listOf(track))
+            // 等到旧回调确实处理完再断言，避免仅等到假网络返回。
+            val scope = PlaybackController::class.java.getDeclaredField("scope").apply { isAccessible = true }
+                .get(phone) as CoroutineScope
+            val parent = checkNotNull(scope.coroutineContext[Job])
+            val before = parent.children.toSet()
+            if (action == "next") phone.nextTrack() else phone.prevTrack()
+            val skip = parent.children.filterNot { it in before }.toList()
+            assertTrue(skip.isNotEmpty())
+            waitForPlayer { writes.any { it.optString("action") == action } }
+            if (repeat) phone.prevTrack()
+            if (action == "next") phone.pauseFromSession() else phone.togglePlayPause()
+            waitForPlayer { writes.any { it.optString("action") == "pause" } }
+            gate.countDown()
+            waitForPlayer { skip.all { it.isCompleted } }
+            assertEquals(repeat, phone.store.state.value.isBuffering)
+            assertFalse(phone.store.state.value.isPlaying)
+            assertEquals(null, phone.store.state.value.notice)
+            repository.liveClient.handleEvent("flow", """{"id":1,"device_id":"speaker",
+                "run":{"song":{"title":"${track.title}"}},"player":{"phase":"paused","elapsed":12000}}""")
+            if (!repeat) waitForPlayer { phone.store.currentPositionMs() == 12_000L }
+            else assertTrue(phone.store.state.value.isBuffering)
+        } finally {
+            gate.countDown()
+            phone.release()
+        }
     }
 
     @Test fun localChangeDuringRemoteHandoffCancelsTakeoverAndPausesTarget() = runBlocking {
