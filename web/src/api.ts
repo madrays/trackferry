@@ -200,6 +200,8 @@ export interface Device {
   hush: Hush;
   /** Lossless songs reach it as MP3. */
   mp3: boolean;
+  /** Ordinary WMA reaches this speaker as MP3 only when explicitly enabled. */
+  wma_mp3?: boolean;
   /** ffmpeg is there, so mp3 can be turned on. */
   can_mp3: boolean;
   /** A library server (飞牛音乐, Navidrome, Jellyfin, Emby) is linked: it converts its own songs, ffmpeg or not. */
@@ -1494,6 +1496,7 @@ export const api = {
   homeToken: () => request<{ token: string }>('POST', '/api/home/token'),
   setHush: (id: string, hush: Hush) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { hush }),
   setMP3: (id: string, mp3: boolean) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mp3 }),
+  setWMAMP3: (id: string, wma_mp3: boolean) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { wma_mp3 }),
   setRoutePin: (id: string, route_pin: RoutePin) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { route_pin }),
   play: (id: string, what: Sendable, signal?: AbortSignal) => request<TakeoverRun & { took?: string }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, what, signal),
   queueSong: (id: string, what: Single, where: 'next' | 'last', signal?: AbortSignal) => request<{ queued?: boolean }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, { ...what, [where]: true }, signal),

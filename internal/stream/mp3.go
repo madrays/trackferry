@@ -520,7 +520,8 @@ func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration
 	return s.register(&item{h: &Handle{Label: label, Duration: d}, path: out, ctype: "audio/mpeg", name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ".mp3"}, ".mp3")
 }
 
-// WarmMP3 converts a song ahead of its turn, so that it starts at once; errors are dropped.
+// WarmMP3 prepares the same copy as SongMP3. The dispatcher checks this
+// speaker's WMA preference before requesting a WMA song.
 func (s *Server) WarmMP3(rel string) {
 	if s.MP3 == nil {
 		return
@@ -534,7 +535,7 @@ func (s *Server) WarmMP3(rel string) {
 			}
 			return
 		}
-		if _, err := s.mp3Of(ctx, rel); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
+		if _, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
 			s.Log.Warn("转码　提前转下一首失败", "原因", err)
 		}
 	}()

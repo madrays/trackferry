@@ -28,7 +28,7 @@ const (
 	PlayAPIURL   = "url"
 )
 
-const deviceCols = `device_id, name, alias, model, hardware, miot_did, presence, mode, first_seen_at, last_seen_at, in_account, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak, account`
+const deviceCols = `device_id, name, alias, model, hardware, miot_did, presence, mode, first_seen_at, last_seen_at, in_account, hush, mp3, wma_mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak, account`
 
 // Device is a speaker known to TrackFerry.
 type Device struct {
@@ -43,6 +43,7 @@ type Device struct {
 	Hush           string    `json:"hush"`                       // "" (up to the model) | normal | strong | wait
 	MP3            bool      `json:"mp3"`                        // lossless songs reach it as MP3: switched on
 	MP3Off         bool      `json:"-"`                          // switched off; with neither, the model decides (xiaomi.WantsMP3)
+	WMAMP3         bool      `json:"wma_mp3"`                    // convert ordinary WMA for this speaker only
 	CoverAudioID   string    `json:"cover_audio_id"`             // 带屏音箱自定义静态默认封面 audio_id，空则用默认 OurAudioID
 	RoutePin       string    `json:"route_pin,omitempty"`        // "" (auto) | home | away
 	RouteLearned   string    `json:"route_learned,omitempty"`    // "" | home | away
@@ -200,6 +201,18 @@ func (s *Store) SetDeviceMP3(ctx context.Context, id string, on bool) error {
 	return err
 }
 
+// SetDeviceWMAMP3 changes only this speaker's WMA preference.
+func (s *Store) SetDeviceWMAMP3(ctx context.Context, id string, on bool) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE devices SET wma_mp3 = ? WHERE device_id = ?", b2i(on), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetDeviceCoverAudioID 设置带屏音箱的自定义静态默认封面 audio_id（空字符串表示恢复默认）。
 func (s *Store) SetDeviceCoverAudioID(ctx context.Context, id, audioID string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE devices SET cover_audio_id = ? WHERE device_id = ?", audioID, id)
@@ -230,7 +243,7 @@ func scanDevice(r scanner) (Device, error) {
 	var d Device
 	var first, last string
 	var in, mp3 int
-	if err := r.Scan(&d.DeviceID, &d.Name, &d.Alias, &d.Model, &d.Hardware, &d.MiotDID, &d.Presence, &d.Mode, &first, &last, &in, &d.Hush, &mp3, &d.CoverAudioID, &d.RoutePin, &d.RouteLearned, &d.RouteStreak, &d.PlayAPILearned, &d.PlayAPIStreak, &d.Account); err != nil {
+	if err := r.Scan(&d.DeviceID, &d.Name, &d.Alias, &d.Model, &d.Hardware, &d.MiotDID, &d.Presence, &d.Mode, &first, &last, &in, &d.Hush, &mp3, &d.WMAMP3, &d.CoverAudioID, &d.RoutePin, &d.RouteLearned, &d.RouteStreak, &d.PlayAPILearned, &d.PlayAPIStreak, &d.Account); err != nil {
 		return d, err
 	}
 	d.InAccount, d.MP3, d.MP3Off = in == 1, mp3 == 1, mp3 == 2

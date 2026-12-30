@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,39 @@ import (
 	"trackferry/internal/takeover"
 	"trackferry/internal/xiaomi"
 )
+
+// Both speaker tests use the same per-device choice as a song sent from the library.
+func (s *Server) speakerTestSong(ctx context.Context, d store.Device, t store.TrackRow) (*stream.Handle, bool, error) {
+	label := strings.Trim(t.Artist+" - "+t.Title, " -")
+	dur := time.Duration(t.DurationMS) * time.Millisecond
+	if takeover.PlainWMA(t) {
+		if d.WMAMP3 {
+			h, err := takeover.WMAAsMP3(ctx, s.Stream, t.Path, label, dur)
+			return h, err == nil, err
+		}
+	} else if (t.Cue == nil || t.Cue.Local != nil) && xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off) {
+		c, cancel := context.WithTimeout(ctx, 90*time.Second)
+		h, err := s.Stream.SongMP3(c, t.Path, label, dur)
+		cancel()
+		if err == nil {
+			return h, true, nil
+		}
+		if !errors.Is(err, stream.ErrNotLossless) && !errors.Is(err, stream.ErrNoConverter) {
+			s.Log.Warn("转码　测试音频没转成，改放原文件", "音箱", d.Name, "原因", err)
+		}
+	}
+	h, err := s.Stream.Song(t.Path, label, dur)
+	return h, false, err
+}
+
+func (s *Server) randomSpeakerTestSong() (store.TrackRow, error) {
+	if s.Library != nil && s.Library.Size() > 0 {
+		m, _ := s.Library.Random()
+		return m.TrackRow, nil
+	}
+	rel, err := s.Stream.RandomFile()
+	return store.TrackRow{Path: rel, Format: strings.TrimPrefix(strings.ToLower(filepath.Ext(rel)), ".")}, err
+}
 
 // takeoverTest interrupts Xiao AI on one speaker and plays a test sound through the same
 // loop a real takeover uses. It works while the
@@ -43,29 +77,14 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 	var song *store.Song
 	kind := "test"
 	length := time.Duration(0) // only the tone is stopped by the clock
-	wantsMP3 := xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off)
+	var t store.TrackRow
 	convertedMP3 := false
-	openSong := func(rel, label string, dur time.Duration) (*stream.Handle, bool, error) {
-		if wantsMP3 {
-			ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-			h, merr := s.Stream.SongMP3(ctx, rel, label, dur)
-			cancel()
-			if merr == nil {
-				return h, true, nil
-			}
-			if !errors.Is(merr, stream.ErrNotLossless) && !errors.Is(merr, stream.ErrNoConverter) {
-				s.Log.Warn("转码　测试音频没转成，改放原文件", "音箱", d.Name, "原因", merr)
-			}
-		}
-		h, serr := s.Stream.Song(rel, label, dur)
-		return h, false, serr
-	}
 	if req.Source == "tone" {
-		if h, err = s.Stream.ToneFor(wantsMP3); err == nil {
+		if h, err = s.Stream.ToneFor(xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off)); err == nil {
 			length = h.Duration
 		}
 	} else if req.Source == "track" {
-		t, ok := store.TrackRow{}, false
+		ok = false
 		if s.Library != nil {
 			t, ok = s.Library.Track(req.TrackID)
 		}
@@ -75,17 +94,13 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 		}
 		kind = "push"
 		song = &store.Song{TrackID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS}
-		h, convertedMP3, err = openSong(t.Path, strings.Trim(t.Artist+" - "+t.Title, " -"), time.Duration(t.DurationMS)*time.Millisecond)
+	} else {
+		t, err = s.randomSpeakerTestSong()
+	}
+	if req.Source != "tone" && err == nil {
+		h, convertedMP3, err = s.speakerTestSong(r.Context(), d, t)
 		if song != nil {
 			song.MP3 = convertedMP3
-		}
-	} else if s.Library != nil && s.Library.Size() > 0 {
-		m, _ := s.Library.Random()
-		h, convertedMP3, err = openSong(m.Path, strings.Trim(m.Artist+" - "+m.Title, " -"), time.Duration(m.DurationMS)*time.Millisecond)
-	} else {
-		var rel string
-		if rel, err = s.Stream.RandomFile(); err == nil {
-			h, convertedMP3, err = openSong(rel, "", 0)
 		}
 	}
 	if err != nil {
@@ -105,7 +120,7 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 		release = h.Release
 	}
 	track := takeover.Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: release, Duration: length,
-		Length: h.Duration, Lost: h.Lost, Resume: takeover.RoutedResumer(h, tr, s.Store, d.DeviceID, s.Stream), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: convertedMP3}
+		Length: h.Duration, Lost: h.Lost, Resume: takeover.RoutedResumer(h, tr, s.Store, d.DeviceID, s.Stream), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: convertedMP3, WMA: takeover.PlainWMA(t)}
 	takeover.ApplyTrackRoute(&track, h, d, s.Stream)
 	run, err := s.Engine.Start(r.Context(), takeover.Request{DeviceID: d.DeviceID, Hardware: d.Hardware, Kind: kind, Trace: tr, Song: song, Ended: ended,
 		Track: track})
