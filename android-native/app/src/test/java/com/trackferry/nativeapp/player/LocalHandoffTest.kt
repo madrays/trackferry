@@ -72,6 +72,7 @@ class LocalHandoffTest {
     @Volatile private var handoffGate = CountDownLatch(0)
     @Volatile private var handoffSent = CountDownLatch(0)
     @Volatile private var controlStatus: (JSONObject) -> Int = { 200 }
+    @Volatile private var sourcePauseStatus: () -> Int = { 200 }
     private val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
         var status = 200
         val body = when (chain.request().url.pathSegments.last()) {
@@ -84,6 +85,10 @@ class LocalHandoffTest {
                     status = controlStatus(command)
                     """{"confirmed":true}"""
                 }
+            }
+            "pause" -> {
+                status = sourcePauseStatus()
+                """{"confirmed":true}"""
             }
             "snapshot" -> """{"playback":{"count":2,"index":0,"position_ms":81000,"phase":"$tvPhase",
                 "mode":"loop","playlist_id":"tv-list","revision":"r"},
@@ -477,6 +482,59 @@ class LocalHandoffTest {
         } finally {
             handoffGate.countDown()
             fetching.countDown()
+            phone.release()
+        }
+    }
+
+    @Test fun localPauseKeepsSourceWarning() = sourceReply("local")
+    @Test fun tvPauseKeepsSourceWarning() = sourceReply("tv")
+    @Test fun reselectingOutputDiscardsOldWarning() = sourceReply("local", reselect = true)
+    @Test fun lateConfirmationKeepsNewError() = sourceReply("tv", confirmed = true, newerError = true)
+    @Test fun lateFailureKeepsNewError() = sourceReply("local", newerError = true)
+
+    private fun sourceReply(
+        target: String, reselect: Boolean = false, confirmed: Boolean = false, newerError: Boolean = false,
+    ) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        val gate = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        sourcePauseStatus = {
+            calls.incrementAndGet()
+            gate.await()
+            if (confirmed) 200 else 409
+        }
+        try {
+            phone.selectOutputForControl("speaker")
+            val move = async { phone.switchOutputTo(target) }
+            waitForPlayer { calls.get() == 1 && phone.store.state.value.currentTrack?.id == "99" }
+            assertEquals(target, phone.store.state.value.outputTargetId)
+            if (reselect) {
+                phone.selectOutputForControl("speaker")
+                phone.selectOutputForControl(target)
+            } else if (!newerError) {
+                phone.pauseFromSession()
+                if (target == "tv") waitForPlayer { writes.any { it.optString("action") == "pause" } }
+            }
+            if (newerError) phone.store.setErrorMessage("新操作失败")
+            val before = phone.store.state.value.notice
+            gate.countDown()
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isSuccess)
+            assertEquals(1, calls.get())
+            val state = phone.store.state.value
+            assertEquals(target, state.outputTargetId)
+            if (reselect || newerError) assertTrue(before === state.notice)
+            else {
+                assertFalse(state.isPlaying)
+                assertFalse(state.isBuffering)
+                assertFalse(exo.playWhenReady)
+                assertTrue(state.notice?.failed == true)
+            }
+        } finally {
+            gate.countDown()
             phone.release()
         }
     }
