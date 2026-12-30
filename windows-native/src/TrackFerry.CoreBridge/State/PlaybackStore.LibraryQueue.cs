@@ -21,6 +21,7 @@ public sealed partial class PlaybackStore
     private int _savedLibraryIndex;
     private long _queueRequest;
     private int _queueRevision;
+    private long _choosingLibrary = -1;
     private ulong _shuffleSeed = NewShuffleSeed();
     private ulong _savedShuffleSeed;
 
@@ -83,7 +84,9 @@ public sealed partial class PlaybackStore
 
     public async Task PlayLibraryAsync(CoreMusicRepository repository, CancellationToken ct = default)
     {
+        DiscardPrediction();
         var request = Interlocked.Increment(ref _queueRequest);
+        Volatile.Write(ref _choosingLibrary, request);
         LibraryPlaybackQueue? queue = null;
         try
         {
@@ -130,7 +133,11 @@ public sealed partial class PlaybackStore
             if (request == Volatile.Read(ref _queueRequest))
                 await RunOnUiAsync(() => StatusBanner = "读取曲库播放队列失败。").ConfigureAwait(false);
         }
-        finally { queue?.Dispose(); }
+        finally
+        {
+            Interlocked.CompareExchange(ref _choosingLibrary, -1, request);
+            queue?.Dispose();
+        }
     }
 
     public async Task BrowseQueuePageAsync(int direction, CancellationToken ct = default)
@@ -144,21 +151,21 @@ public sealed partial class PlaybackStore
             var page = await Task.Run(() => library.Read(offset, QueuePageSize), ct).ConfigureAwait(false);
             await RunOnUiAsync(() =>
             {
-                if (ReferenceEquals(library, _libraryQueue) && revision == QueueRevision) ApplyLibraryPage(page);
+                if (ReferenceEquals(library, _libraryQueue) && revision == QueueRevision) ApplyLibraryPage(page, keepPrediction: true);
             }).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
         catch (IOException) { }
     }
 
-    private void ApplyLibraryPage(LibraryPlaybackQueue.Page page)
+    private void ApplyLibraryPage(LibraryPlaybackQueue.Page page, bool keepPrediction = false)
     {
         _libraryCount = page.Count;
         _libraryOffset = page.Offset;
         _queue.Clear();
         foreach (var track in page.Rows) _queue.Add(track ?? UnavailableTrack);
         UpdateVisibleQueuePosition();
-        NotifyQueueChanged();
+        NotifyQueueChanged(keepPrediction);
     }
 
     private void UpdateVisibleQueuePosition()
@@ -176,8 +183,9 @@ public sealed partial class PlaybackStore
         CurrentQueueIndex = selected;
     }
 
-    private void NotifyQueueChanged()
+    private void NotifyQueueChanged(bool keepPrediction = false)
     {
+        if (!keepPrediction) DiscardPrediction();
         _queueRevision++;
         OnPropertyChanged(nameof(QueueRevision));
         OnPropertyChanged(nameof(QueueTotalCount));
@@ -199,9 +207,11 @@ public sealed partial class PlaybackStore
     private async Task PlayLibraryIndexAsync(
         int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null)
     {
+        YieldPreload();
         var request = Interlocked.Increment(ref _queueRequest);
         var library = _libraryQueue;
         if (library is null) return;
+        Volatile.Write(ref _choosingLibrary, request);
         try
         {
             var selection = await Task.Run(() => library.Select(index, QueuePageSize, step, wrap, shuffleSeed), ct).ConfigureAwait(false);
@@ -219,7 +229,7 @@ public sealed partial class PlaybackStore
             {
                 if (request != Volatile.Read(ref _queueRequest) || !ReferenceEquals(library, _libraryQueue)) return;
                 _libraryIndex = selection.Index;
-                ApplyLibraryPage(selection.Page);
+                ApplyLibraryPage(selection.Page, keepPrediction: true);
                 accepted = true;
             }).ConfigureAwait(false);
             if (accepted)
@@ -231,6 +241,7 @@ public sealed partial class PlaybackStore
             if (request == Volatile.Read(ref _queueRequest))
                 await RunOnUiAsync(() => StatusBanner = "读取曲库播放队列失败。").ConfigureAwait(false);
         }
+        finally { Interlocked.CompareExchange(ref _choosingLibrary, -1, request); }
     }
 
     private async Task PlayLibrarySelectionAsync(

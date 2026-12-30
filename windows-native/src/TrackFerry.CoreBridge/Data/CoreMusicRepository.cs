@@ -30,6 +30,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     private readonly string _deviceName;
     private readonly HttpClient _http;
     private readonly HttpClient _mediaHttp;
+    private readonly HttpClient _preloadHttp;
+    public PlaybackCache PlaybackCache { get; }
     private ITrackFerryApiClient? _apiClient;
     private ServerEndpointConfig? _serverConfig;
     private bool _disposed;
@@ -95,7 +97,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         string deviceName,
         NetworkRouteManager routeManager,
         SandboxMusicRepository? fallback = null)
+        : this(dataDirectory, deviceName, routeManager, fallback, null) { }
+
+    internal CoreMusicRepository(string dataDirectory, string deviceName, NetworkRouteManager routeManager,
+        SandboxMusicRepository? fallback, HttpMessageHandler? handler, TimeProvider? timeProvider = null)
     {
+        PlaybackCache = new(this, timeProvider);
         _dataDirectory = string.IsNullOrWhiteSpace(dataDirectory) ? AppContext.BaseDirectory : dataDirectory;
         _mediaRoot = _dataDirectory;
         try
@@ -110,11 +117,20 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         catch (UnauthorizedAccessException) { }
         _deviceName = string.IsNullOrWhiteSpace(deviceName) ? Environment.MachineName : deviceName;
         _routeManager = routeManager;
+        _routeManager.RouteChanged += OnPlaybackRouteChanged;
         _fallback = fallback ?? new SandboxMusicRepository();
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        _mediaHttp = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        _http = handler is null ? new HttpClient() : new HttpClient(handler, false);
+        _http.Timeout = TimeSpan.FromSeconds(15);
+        _mediaHttp = handler is null ? new HttpClient() : new HttpClient(handler, false);
+        _mediaHttp.Timeout = Timeout.InfiniteTimeSpan;
+        // 预取带成员核对头，不跟随重定向。拒收超限响应时也不继续排空响应体。
+        _preloadHttp = new HttpClient(handler ?? new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, MaxResponseDrainSize = 0
+        }, handler is null) { Timeout = Timeout.InfiniteTimeSpan };
+        PlaybackCache.RemoveOrphans();
 
-        if (TfCoreNative.IsAvailable)
+        if (handler is null && TfCoreNative.IsAvailable)
         {
             var ptr = TfCoreNative.tf_core_create(dataDirectory);
             if (ptr != IntPtr.Zero)
@@ -127,6 +143,9 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     public bool ConfigureServer(ServerEndpointConfig config, NetworkRouteManager.Probe? route = null)
     {
         var prevServerKey = CurrentServerKey();
+        if (_serverConfig?.ServerId != config.ServerId || _serverConfig?.DeviceToken != config.DeviceToken)
+            PlaybackCache.Bind("");
+        else if (_serverConfig != config) PlaybackCache.Reset(routeChanged: true);
         _serverConfig = config;
         _deviceToken = string.IsNullOrWhiteSpace(config.DeviceToken) ? null : config.DeviceToken.Trim();
         Interlocked.Exchange(ref _revocationNotified, 0);
@@ -770,6 +789,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 var ok = await EnsureLibrarySyncedInternalAsync(forceFull: false, CancellationToken.None).ConfigureAwait(false);
                 if (ok && before != (_syncVersion, _catalogTag, CachedLibraryCount))
                 {
+                    PlaybackCache.Reset();
                     LibraryChanged?.Invoke(this, EventArgs.Empty);
                 }
             }
@@ -1749,55 +1769,75 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// 按响应首块魔数与 Content-Type 自动写入真实扩展名（.flac / .mp3 / .m4a / .wav / .ogg），
     /// 彻底避免 15s 超时与大无损 FLAC 内存峰值。
     /// </summary>
-    public async Task<string?> DownloadAuthenticatedAudioToFileAsync(
-        string url,
-        string destinationWithoutExt,
-        string? fallbackExt,
-        CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            return null;
+    public Task<string?> DownloadAuthenticatedAudioToFileAsync(
+        string url, string destinationWithoutExt, string? fallbackExt, CancellationToken ct = default)
+        => SaveAudioAsync(url, destinationWithoutExt, fallbackExt, null, ct);
 
+    private async Task<string?> SaveAudioAsync(string url, string destinationWithoutExt,
+        string? fallbackExt, PreloadTransfer? preload, CancellationToken ct)
+    {
+        if (ServerAuthGuard.TryParseOrigin(url) is null) return null;
         string? tmpPath = null;
         try
         {
-            var (req, sentToken) = CreateAuthorizedRequest(HttpMethod.Get, url);
-            using (req)
-            using (var resp = await _mediaHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            ct.ThrowIfCancellationRequested();
+            var (request, sentToken) = CreateAuthorizedRequest(HttpMethod.Get, url);
+            using var req = request;
+            if (preload is not null)
             {
-                CheckTokenRejection(resp, sentToken);
-                if (!resp.IsSuccessStatusCode) return null;
+                if (sentToken is null) return null;
+                req.Headers.Add(PreloadTransfer.Header, preload.Owner);
+                req.Headers.Add("Priority", "u=7, i");
+                req.Headers.Range = new RangeHeaderValue(0, preload.Limit - 1);
+                req.Headers.AcceptEncoding.ParseAdd("identity");
+            }
+            var client = preload is null ? _mediaHttp : _preloadHttp;
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            CheckTokenRejection(resp, sentToken);
+            if (!resp.IsSuccessStatusCode || preload is not null && !preload.Accepts(resp)) return null;
 
-                var dir = Path.GetDirectoryName(destinationWithoutExt);
-                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-
-                var contentType = resp.Content.Headers.ContentType?.MediaType;
-                await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                var firstBuf = new byte[8192];
-                var firstRead = await input.ReadAsync(firstBuf.AsMemory(0, firstBuf.Length), ct).ConfigureAwait(false);
-                if (firstRead <= 0) return null;
-
-                var ext = DetectAudioExtension(firstBuf.AsSpan(0, firstRead), contentType, fallbackExt);
-                var finalPath = destinationWithoutExt + ext;
-                tmpPath = finalPath + ".tmp";
-
-                await using (var output = File.Create(tmpPath))
+            var dir = Path.GetDirectoryName(destinationWithoutExt);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024];
+            var expected = preload is null ? null : resp.Content.Headers.ContentLength;
+            var initial = (int)Math.Min((expected ?? buffer.Length) + 1, buffer.Length);
+            var count = await input.ReadAtLeastAsync(buffer.AsMemory(0, initial), 12,
+                throwOnEndOfStream: false, cancellationToken: ct).ConfigureAwait(false);
+            if (count <= 0) return null;
+            var ext = preload is null
+                ? DetectAudioExtension(buffer.AsSpan(0, count), resp.Content.Headers.ContentType?.MediaType, fallbackExt)
+                : PreloadTransfer.AudioExtension(buffer.AsSpan(0, count));
+            if (ext is null || preload is { LossyOnly: true } && ext is not (".mp3" or ".aac")) return null;
+            var finalPath = destinationWithoutExt + ext;
+            tmpPath = finalPath + ".tmp";
+            await using (var output = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                long written = 0;
+                while (count > 0)
                 {
-                    await output.WriteAsync(firstBuf.AsMemory(0, firstRead), ct).ConfigureAwait(false);
-                    await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    written += count;
+                    if (expected is long length && written > length) return null;
+                    await output.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
+                    preload?.Progress(written);
+                    var read = expected is long size ? (int)Math.Min(size - written + 1, buffer.Length) : buffer.Length;
+                    count = await input.ReadAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 }
-
-                File.Move(tmpPath, finalPath, overwrite: true);
-                return finalPath;
+                if (expected is long total && written != total) return null;
             }
+            ct.ThrowIfCancellationRequested();
+            File.Move(tmpPath, finalPath, overwrite: true);
+            tmpPath = null;
+            return finalPath;
         }
-        catch
+        catch { return null; }
+        finally
         {
-            if (!string.IsNullOrWhiteSpace(tmpPath))
-            {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-            }
-            return null;
+            if (tmpPath is not null)
+                try { File.Delete(tmpPath); } catch { }
         }
     }
 
@@ -1877,7 +1917,9 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
         File.WriteAllText(LocationFile + ".tmp", root);
         File.Move(LocationFile + ".tmp", LocationFile, overwrite: true);
+        PlaybackCache.Reset();
         _mediaRoot = root;
+        PlaybackCache.RemoveOrphans();
     }
     private string DownloadsManifestPath => Path.Combine(_dataDirectory, "downloads-manifest.json");
 
@@ -2161,6 +2203,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         EnsureDownloadsLoaded();
         _cacheLimitBytes = Math.Max(256L * 1024 * 1024, limitBytes);
         _wifiOnlyLossless = wifiOnlyLossless;
+        PlaybackCache.Interrupt();
         SaveDownloadsManifest();
     }
 
@@ -2178,14 +2221,11 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             await _fallback.ClearCachePoolAsync(ct).ConfigureAwait(false);
             return;
         }
+        PlaybackCache.Clear();
         var streamCacheDir = StreamCacheDirectory;
         if (Directory.Exists(streamCacheDir))
         {
-            foreach (var f in new DirectoryInfo(streamCacheDir).GetFiles())
-            {
-                if (!IsStreamCacheFile(f.Name)) continue;
-                try { f.Delete(); } catch { }
-            }
+            foreach (var f in new DirectoryInfo(streamCacheDir).GetFiles()) PlaybackCache.Evict(f);
         }
     }
 
@@ -2436,9 +2476,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _routeManager.RouteChanged -= OnPlaybackRouteChanged;
         CloseMirrors();
         _coreHandle?.Dispose();
         _http.Dispose();
+        PlaybackCache.Close();
+        _preloadHttp.Dispose();
         _mediaHttp.Dispose();
         _syncGate.Dispose();
     }

@@ -17,6 +17,13 @@ public sealed class NativeAudioEngine : IAudioEngine
     private readonly SemaphoreSlim _nativeLoadGate = new(1, 1);
     private readonly SemaphoreSlim _outputGate = new(1, 1);
     private volatile bool _activeOnFallback = true;
+    private volatile string? _rangeDestination;
+    private volatile bool _localSource;
+
+    // 原生时钟的 BufferedSeconds 和总长相同。Range 读取器只在整首收齐后才发布缓存文件。
+    public bool HasCompleteSource => IsNativeActiveForCurrentTrack
+        ? _localSource || File.Exists(_rangeDestination)
+        : _fallback.HasCompleteSource;
     private long _loadGeneration;
     private CancellationTokenSource? _activeLoadCts;
     private bool _nativeWasPlaying;
@@ -103,6 +110,8 @@ public sealed class NativeAudioEngine : IAudioEngine
         if (!gaplessPreload)
         {
             myGen = Interlocked.Increment(ref _loadGeneration);
+            _localSource = false;
+            _rangeDestination = null;
             linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             effectiveCt = linkedCts.Token;
             var prev = Interlocked.Exchange(ref _activeLoadCts, linkedCts);
@@ -175,7 +184,7 @@ public sealed class NativeAudioEngine : IAudioEngine
                     if (ready is { IsInvalid: false } &&
                         await LoadNativeSourceAsync(
                             () => TfAudioNative.tf_audio_desktop_load_prepared(_nativeHandle!, ready, replayGain, nativePreload),
-                            myGen, gaplessPreload, effectiveCt).ConfigureAwait(false))
+                            myGen, gaplessPreload, effectiveCt, streaming: true, cachePath: access.CachePath).ConfigureAwait(false))
                     {
                         return;
                     }
@@ -240,7 +249,8 @@ public sealed class NativeAudioEngine : IAudioEngine
         !_disposed && !ct.IsCancellationRequested && (preload || generation == Volatile.Read(ref _loadGeneration));
 
     private async Task<bool> LoadNativeSourceAsync(
-        Func<TfNativeStatus> load, long generation, bool preload, CancellationToken ct)
+        Func<TfNativeStatus> load, long generation, bool preload, CancellationToken ct,
+        bool streaming = false, string? cachePath = null)
     {
         if (!IsCurrentLoad(generation, preload, ct)) return false;
         await _nativeLoadGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -258,6 +268,8 @@ public sealed class NativeAudioEngine : IAudioEngine
         if (!IsCurrentLoad(generation, preload, ct) || status != TfNativeStatus.Ok) return false;
         if (!preload)
         {
+            _localSource = !streaming;
+            _rangeDestination = cachePath;
             _activeOnFallback = false;
             lock (_nativeStateLock)
             {

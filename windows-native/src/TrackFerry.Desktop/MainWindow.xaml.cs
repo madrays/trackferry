@@ -39,7 +39,11 @@ public sealed partial class MainWindow : Window
     private bool _isUserSeekingBar;
     private double _barScrubSeconds;
     private string? _seekTrackId;
-    private DateTimeOffset? _sleepTimerEndUtc;
+    private DateTimeOffset? _sleepTimerEndUtc
+    {
+        get => _services.PlaybackStore.SleepUntil;
+        set => _services.PlaybackStore.SleepUntil = value;
+    }
     private bool _isSidebarCollapsed;
     private readonly GridLength _sidebarWidth;
     private string? _lastTrackId;
@@ -1085,6 +1089,7 @@ public sealed partial class MainWindow : Window
     {
         var store = _services.PlaybackStore;
         if (store.CurrentTrack == null || store.DurationSeconds <= 0.1 || store.IsSwitchingTrack || _seekTrackId != store.CurrentTrack.Id) return;
+        if (!_isUserSeekingBar) store.SetBarScrubbing(true);
         _isUserSeekingBar = true;
         _barScrubSeconds = Math.Clamp(seconds, 0, store.DurationSeconds);
         BarTimeText.Text = $"{TrackItem.FormatTime(TimeSpan.FromSeconds(_barScrubSeconds))} / {TrackItem.FormatTime(TimeSpan.FromSeconds(store.DurationSeconds))}";
@@ -1102,6 +1107,7 @@ public sealed partial class MainWindow : Window
     {
         _seekTrackId = null;
         _isUserSeekingBar = false;
+        _services.PlaybackStore.SetBarScrubbing(false);
     }
 
     public async Task OpenAddToPlaylistSheetAsync(TrackItem track)

@@ -37,6 +37,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public event EventHandler<string>? TokenRevoked;
     public event EventHandler? ExperienceChanged;
     public event EventHandler<ServerAddresses>? NetworkChanged;
+    public event EventHandler? PlaybackSourcesChanged;
     public bool HomeControlAllowed { get; set; } = true;
 
     private void CheckMode(HttpResponseMessage response, string body)
@@ -291,6 +292,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                     if (resp.IsSuccessStatusCode)
                     {
+                        if (method != HttpMethod.Get && (path.StartsWith("/api/sources/", StringComparison.Ordinal) ||
+                            path.StartsWith("/api/library/servers/", StringComparison.Ordinal) ||
+                            path.StartsWith("/api/library/folder", StringComparison.Ordinal) ||
+                            path is "/api/library/sources" or "/api/feiniu"))
+                            PlaybackSourcesChanged?.Invoke(this, EventArgs.Empty);
                         return (true, doc, string.Empty);
                     }
                     onError?.Invoke(resp.StatusCode, doc is null ? null : GetString(doc.RootElement, "error"));

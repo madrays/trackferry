@@ -1,6 +1,5 @@
-using System.Security.Cryptography;
-using System.Text;
 using TrackFerry.CoreBridge.Audio;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Native;
 using Windows.Devices.Enumeration;
@@ -21,7 +20,7 @@ namespace TrackFerry.Desktop.Services;
 public sealed class WindowsMediaAudioEngine : IAudioEngine
 {
     private readonly Func<string, string, string?, CancellationToken, Task<string?>> _streamDownloader;
-    private readonly Func<string> _streamCacheNamespace;
+    private readonly PlaybackCache _cache;
     private readonly SynthFallbackAudioEngine _sandboxFallback = new();
     private readonly MediaPlayer _player;
     private readonly MediaPlayer _previewPlayer;
@@ -44,8 +43,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     private double _durationSeconds;
     private uint _sampleRateHz = 48000;
     private uint _bitDepth = 24;
-    private string? _lastPreloadedUri;
-    private string? _lastPreloadedPath;
+    private volatile bool _completeSource;
+    public bool HasCompleteSource => _completeSource && !_usingSandbox;
     private CancellationTokenSource? _loadCts;
     private readonly float[] _eqGains = new float[EqPresets.BandCount];
     private bool _eqEnabled = true;
@@ -73,11 +72,11 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public WindowsMediaAudioEngine(
         Func<string, string, string?, CancellationToken, Task<string?>> streamDownloader,
-        Func<string> streamCacheNamespace,
+        PlaybackCache cache,
         Func<string> cacheDirectory)
     {
         _streamDownloader = streamDownloader;
-        _streamCacheNamespace = streamCacheNamespace;
+        _cache = cache;
         _cacheDirectory = cacheDirectory;
         Directory.CreateDirectory(CacheDirectory);
 
@@ -124,7 +123,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public (string? CachedPath, string CachePath) GetRangeCachePaths(TrackItem track, string streamUri)
     {
-        var hash = StreamCacheKey(track, streamUri);
+        var hash = _cache.StreamKey(track, streamUri);
         var directory = CacheDirectory;
         var existing = FindCachedAudioByPrefix(directory, hash);
         if (existing is null) TrimStreamCache();
@@ -133,36 +132,14 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
     {
+        // 额外预取由播放队列统一管理，不能在这里另开无取消、无上限的下载。
+        if (gaplessPreload) return;
+        _completeSource = false;
         if (NativeAudioEngine.IsSandboxUri(streamUri))
         {
-            if (!gaplessPreload)
-            {
-                _usingSandbox = true;
-                SafePauseMediaPlayer();
-            }
-            await _sandboxFallback.LoadTrackAsync(track, streamUri, gaplessPreload, ct).ConfigureAwait(false);
-            return;
-        }
-
-        if (gaplessPreload)
-        {
-            // 后台预热下一首流文件，不打断当前播放
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    var cached = await ResolvePlayableLocalPathAsync(track, streamUri, CancellationToken.None).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(cached))
-                    {
-                        lock (_sync)
-                        {
-                            _lastPreloadedUri = streamUri;
-                            _lastPreloadedPath = cached;
-                        }
-                    }
-                }
-                catch { }
-            }, CancellationToken.None);
+            _usingSandbox = true;
+            SafePauseMediaPlayer();
+            await _sandboxFallback.LoadTrackAsync(track, streamUri, false, ct).ConfigureAwait(false);
             return;
         }
 
@@ -178,34 +155,37 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         _sampleRateHz = (uint)Math.Clamp(track.SampleRateHz > 0 ? track.SampleRateHz : 48000, 8000, 384000);
         _bitDepth = (uint)Math.Clamp(track.BitDepth > 0 ? track.BitDepth : 24, 16, 32);
 
-        string? localPath = null;
-        lock (_sync)
-        {
-            if (string.Equals(_lastPreloadedUri, streamUri, StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(_lastPreloadedPath) &&
-                File.Exists(_lastPreloadedPath))
-            {
-                localPath = _lastPreloadedPath;
-            }
-        }
-
-        localPath ??= await ResolvePlayableLocalPathAsync(track, streamUri, loadToken).ConfigureAwait(false);
+        var localPath = await ResolvePlayableLocalPathAsync(track, streamUri, loadToken).ConfigureAwait(false);
         if (loadToken.IsCancellationRequested) return;
 
         if (!string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
         {
             try
             {
-                SetPlayerSource(MediaSource.CreateFromUri(new Uri(localPath, UriKind.Absolute)));
+                var source = MediaSource.CreateFromUri(new Uri(localPath, UriKind.Absolute));
+                try
+                {
+                    if (PlaybackCache.IsTemporary(localPath))
+                    {
+                        await source.OpenAsync().AsTask(loadToken).ConfigureAwait(false);
+                        loadToken.ThrowIfCancellationRequested();
+                        if (source.State != MediaSourceState.Opened) throw new InvalidDataException();
+                    }
+                    SetPlayerSource(source);
+                    _completeSource = true;
+                }
+                catch { source.Dispose(); throw; }
                 ApplyEffectiveVolume();
                 return;
             }
             catch (Exception ex)
             {
+                if (PlaybackCache.IsTemporary(localPath)) throw;
                 TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放器", "本地缓存文件打不开", ex);
                 // 解码器异常时退回沙盒时钟避免崩溃
             }
         }
+        else if (PlaybackCache.IsTemporary(streamUri)) throw new FileNotFoundException();
         else if (Uri.TryCreate(streamUri, UriKind.Absolute, out var directUri) &&
                  !streamUri.Contains("/api/client/v1/", StringComparison.OrdinalIgnoreCase))
         {
@@ -247,7 +227,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             return null;
         }
 
-        var hash = StreamCacheKey(track, streamUri);
+        var hash = _cache.StreamKey(track, streamUri);
         // 通配匹配任意已知音频扩展名（.flac / .mp3 / .m4a / .wav / .ogg），彻底解决 FLAC 缓存未命中重复下载
         var directory = CacheDirectory;
         var existing = FindCachedAudioByPrefix(directory, hash);
@@ -268,17 +248,6 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         return savedPath;
     }
 
-    private string StreamCacheKey(TrackItem track, string streamUri)
-    {
-        var mediaOptions = new Uri(streamUri).Query.TrimStart('?').Split('&')
-            .Where(option => option.StartsWith("quality=", StringComparison.OrdinalIgnoreCase) ||
-                             option.StartsWith("codec=", StringComparison.OrdinalIgnoreCase))
-            .Select(option => option.ToLowerInvariant())
-            .OrderBy(option => option, StringComparer.Ordinal);
-        var identity = string.Join('\n', _streamCacheNamespace(), track.Id, track.MediaRevision, string.Join('&', mediaOptions));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant()[..24];
-    }
-
     private static string? FindCachedAudioByPrefix(string dir, string prefix)
     {
         try
@@ -286,11 +255,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             if (!Directory.Exists(dir)) return null;
             foreach (var f in Directory.EnumerateFiles(dir, $"{prefix}.*"))
             {
-                if (f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
-                    f.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                if (!CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(f))) continue;
                 if (new FileInfo(f).Length > 1024)
                 {
                     return EnsurePlayableFileExtension(f);
@@ -376,14 +341,11 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             CleanupOldPreviewFiles();
             var files = new DirectoryInfo(CacheDirectory)
                 .GetFiles()
-                .Where(file => TrackFerry.CoreBridge.Data.CoreMusicRepository.IsStreamCacheFile(file.Name))
+                .Where(file => CoreMusicRepository.IsStreamCacheFile(file.Name))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .Skip(24)
                 .ToList();
-            foreach (var f in files)
-            {
-                try { f.Delete(); } catch { }
-            }
+            foreach (var f in files) _cache.Evict(f);
         }
         catch { }
     }
@@ -434,7 +396,13 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             _player.Pause();
-            _player.PlaybackSession.Position = TimeSpan.Zero;
+            if (_currentMediaSource?.Uri is { IsFile: true } uri && PlaybackCache.IsTemporary(uri.LocalPath))
+            {
+                _player.Source = null;
+                Interlocked.Exchange(ref _currentMediaSource, null)?.Dispose();
+                _completeSource = false;
+            }
+            else _player.PlaybackSession.Position = TimeSpan.Zero;
         }
         catch { }
         return Task.CompletedTask;
