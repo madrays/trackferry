@@ -32,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -397,11 +398,12 @@ class NextAudioTest {
             shadowOf(cm).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(
                 android.net.NetworkInfo.DetailedState.CONNECTED, ConnectivityManager.TYPE_WIFI, 0, true, true))
             val network = checkNotNull(cm.activeNetwork)
-            val free = NetworkCapabilities.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED).build()
+            val free = ShadowNetworkCapabilities.newInstance()
+            shadowOf(free).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             shadowOf(cm).setNetworkCapabilities(network, free)
             PreloadSettings.choose(app, PreloadOptions())
             duringRequest { call ->
-                shadowOf(cm).setNetworkCapabilities(network, NetworkCapabilities.Builder().build())
+                shadowOf(cm).setNetworkCapabilities(network, ShadowNetworkCapabilities.newInstance())
                 ahead.step()
                 assertTrue(call.isCanceled())
             }
