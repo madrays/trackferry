@@ -16,7 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -299,6 +302,8 @@ class AudioCacheManager(
 ) {
     private val lock = Any()
     private val downloads = mutableMapOf<String, Job>()
+    internal val preloads = AudioPreloadCache(File(cacheDir, "next"), clockMs)
+    private val preloadTransfer = Mutex()
 
     @Volatile
     private var limitBytes: Long = initialLimitBytes.coerceAtLeast(1024L)
@@ -354,15 +359,16 @@ class AudioCacheManager(
 
     /** 查内嵌封面时只读完整文件，不把预加载算成播放或改动淘汰顺序。 */
     internal fun artworkFiles(trackId: String): Sequence<File> = QualityTier.entries.asSequence().mapNotNull { tier ->
-        val entry = indexStore.get(trackId, tier.key) ?: return@mapNotNull null
-        if (entry.status != STATUS_COMPLETE) return@mapNotNull null
-        File(entry.filePath).takeIf { it.isFile && entry.sizeBytes > 0 && it.length() == entry.sizeBytes }
+        indexStore.get(trackId, tier.key)?.intactFile()
+    }
+
+    private fun AudioCacheEntry.intactFile(): File? = File(filePath).takeIf {
+        status == STATUS_COMPLETE && it.isFile && sizeBytes > 0L && it.length() == sizeBytes
     }
 
     private fun complete(entry: AudioCacheEntry?): AudioCacheEntry? {
         if (entry?.status != STATUS_COMPLETE) return null
-        val file = File(entry.filePath)
-        if (!file.isFile || entry.sizeBytes <= 0L || file.length() != entry.sizeBytes) {
+        if (entry.intactFile() == null) {
             indexStore.delete(entry.trackId, entry.quality)
             refreshStats()
             return null
@@ -444,6 +450,7 @@ class AudioCacheManager(
         synchronized(lock) {
             if (!stillCurrent()) return@withContext Result.failure(IllegalStateException("服务端已切换"))
             if (trackId in downloads) return@withContext Result.failure(IllegalStateException("正在下载"))
+            preloads.cancelWriter()
             downloads[trackId] = job
         }
         try {
@@ -474,6 +481,30 @@ class AudioCacheManager(
             val call = okHttpClient.newCall(request)
             pending.invokeOnCancellation { call.cancel() }
             pending.resumeWith(runCatching { call.execute().use(consume) })
+        }
+
+    /** 和手动下载共用认证客户端与取消路径。先等已取消的读流退出，任何手动下载都优先。 */
+    internal suspend fun preload(key: PreloadKey, request: Request, limit: Long, current: () -> Boolean) =
+        withContext(Dispatchers.IO) {
+            preloadTransfer.withLock {
+                withTimeoutOrNull(90_000L) {
+                    val job = coroutineContext.job
+                    if (!current()) return@withTimeoutOrNull
+                    synchronized(lock) {
+                        if (downloads.isNotEmpty()) return@withTimeoutOrNull
+                        // 不触碰下载的断点和 LRU，也不把残缺文件误当作命中。
+                        if (indexStore.get(key.trackId, key.quality)?.intactFile() != null) return@withTimeoutOrNull
+                        if (!preloads.begin(key, limit, job)) return@withTimeoutOrNull
+                    }
+                    try {
+                        job.ensureActive()
+                        if (!current()) return@withTimeoutOrNull
+                        readDownload(request) { preloads.receive(key, it, job, limit, current) }
+                    } finally {
+                        preloads.end(job)
+                    }
+                }
+            }
         }
 
     private suspend fun transfer(
@@ -693,7 +724,7 @@ class AudioCacheManager(
     fun clearTemporaryCache(): Long {
         synchronized(lock) {
             val all = indexStore.getAll()
-            var freed = 0L
+            var freed = preloads.clear()
             for (entry in all) {
                 if (entry.isPinned || entry.trackId in downloads) continue
                 val file = File(entry.filePath)
@@ -717,6 +748,7 @@ class AudioCacheManager(
     /** 换了另一台服务端：曲目编号会重号，旧文件留着会放错歌，包括已下载的。 */
     fun clearAll() {
         synchronized(lock) {
+            preloads.clear()
             cancelDownloads()
             indexStore.getAll().forEach { entry ->
                 File(entry.filePath).delete()

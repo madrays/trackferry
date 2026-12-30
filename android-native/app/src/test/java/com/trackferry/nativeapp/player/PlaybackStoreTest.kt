@@ -19,6 +19,33 @@ class PlaybackStoreTest {
     )
 
     @Test
+    fun predictionFollowsThePublishedOrderWithoutDrawingAnotherShuffle() {
+        val tracks = sampleTracks()
+        val store = PlaybackStore(tracks)
+        store.setPlayMode(PlayMode.Shuffle)
+        store.moveQueueItem(2, 1)
+        val before = store.state.value
+        repeat(3) { assertEquals(tracks[2], store.state.value.nextForPreload()) }
+        assertTrue(before === store.state.value)
+        assertEquals(tracks[2], before.queue[store.computeNextIndex(autoAdvance = true)])
+        store.selectTrackAt(2)
+        val last = store.state.value
+        assertNull(last.nextForPreload())
+        assertTrue(last === store.state.value)
+        store.setPlayMode(PlayMode.Sequential)
+        assertNull(store.state.value.nextForPreload())
+        store.setPlayMode(PlayMode.Loop)
+        assertEquals(tracks.first(), store.state.value.nextForPreload())
+        store.setPlayMode(PlayMode.RepeatOne)
+        assertNull(store.state.value.nextForPreload())
+        store.setPlayMode(PlayMode.Shuffle)
+        store.setQueue(tracks.take(2), 1)
+        assertEquals(tracks.first(), store.state.value.nextForPreload())
+        store.keepCurrentOnly()
+        assertNull(store.state.value.nextForPreload())
+    }
+
+    @Test
     fun onlyRepeatOneRestartsALoneSongUnlessMoreSongsArrive() {
         val tracks = sampleTracks()
         val store = PlaybackStore(tracks.take(1))

@@ -641,6 +641,17 @@ class PlaybackStore(
 
 }
 
+/** 只看已经排定的顺序。随机轮末有三首以上时，真正的 navigate 才会抽下一轮。 */
+internal fun PlaybackSnapshot.nextForPreload(): Track? {
+    if (queue.size < 2 || currentIndex !in queue.indices || playMode == PlayMode.RepeatOne) return null
+    val index = when {
+        currentIndex < queue.lastIndex -> currentIndex + 1
+        playMode == PlayMode.Loop || playMode == PlayMode.Shuffle && queue.size == 2 -> 0
+        else -> return null
+    }
+    return queue[index].takeUnless { it.id == currentTrack?.id }
+}
+
 private val PlayMode.coreValue: Int
     get() = when (this) {
         PlayMode.Sequential -> 0

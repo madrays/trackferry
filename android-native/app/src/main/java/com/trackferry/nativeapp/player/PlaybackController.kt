@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.SandboxAudioGenerator
@@ -69,6 +70,12 @@ class PlaybackController(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val listening by lazy { ListeningSession(context.filesDir, this, scope) }
+    internal val nextAudio = audioCacheManager?.let {
+        NextAudio(scope, store, it, AppPreferences(context), ::activeNetworkRepository,
+            { listening.partition }, listening.until) { preloadAccess(context) }
+    }
+    @Volatile private var networkStream = false
+    private var preloadedUri: Uri? = null
     internal val playlist get() = activePlaylistId
     private var playRequest = 0L
     private var audioOutputRevision = 0L
@@ -151,6 +158,7 @@ class PlaybackController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) nextAudio?.interrupt()
             if (store.state.value.outputTargetId != "local") return
             if (listening.active && isPlaying) {
                 if (listening.checkDeadline()) return
@@ -189,6 +197,7 @@ class PlaybackController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_READY) nextAudio?.interrupt()
             if (store.state.value.outputTargetId != "local") return
             when (playbackState) {
                 Player.STATE_BUFFERING -> store.setBuffering(true)
@@ -206,6 +215,17 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            nextAudio?.interrupt()
+            val s = store.state.value
+            val current = s.currentTrack
+            // 临时文件被回收或无法解码时只重试一次，仍沿用这次播放的位置、音质和播放意图。
+            if (preloadedUri != null && preloadedUri == player?.currentMediaItem?.localConfiguration?.uri &&
+                s.outputTargetId == "local" && current != null && current.id == activeTrackId) {
+                preloadedUri = null
+                prepareAndPlay(current, currentScaledPositionMs(), autoPlay = s.isPlaying,
+                    keepQualityKey = activeQualityKey, skipPreload = true)
+                return
+            }
             com.trackferry.nativeapp.core.DiagLog.e(
                 "播放",
                 "${error.errorCodeName}（输出 ${store.state.value.outputTargetId}）：${store.state.value.currentTrack?.title.orEmpty()}",
@@ -690,6 +710,12 @@ class PlaybackController(
         pushWidgetState(force = true)
     }
 
+    private fun releasePreload() {
+        nextAudio?.startPlayback(null, activeQualityKey)
+        preloadedUri = null
+        networkStream = false
+    }
+
     fun attachExternalPlayer(exoPlayer: ExoPlayer) {
         if (player === exoPlayer) return
         val oldPlayer = player
@@ -703,6 +729,7 @@ class PlaybackController(
             }
         }
         oldPlayer?.removeAnalyticsListener(AudioDiag.analytics)
+        releasePreload()
         player = exoPlayer
         exoPlayer.addListener(playerListener)
         exoPlayer.addAnalyticsListener(AudioDiag.analytics)
@@ -725,6 +752,7 @@ class PlaybackController(
                     .build()
         }
         val builder = ExoPlayer.Builder(context, renderers)
+            .setLoadControl(AudioLoadControl { networkStream && nextAudio?.settings?.value?.weakNetwork == true })
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -1106,6 +1134,7 @@ class PlaybackController(
                 stop()
                 clearMediaItems()
             }
+            releasePreload()
             store.setQueue(queue, saved.index, autoPlay = false, originalRanks = saved.originalRanks)
             store.setPlayMode(saved.mode)
             store.reconcileClock(saved.positionMs, isPlaying = false)
@@ -1300,6 +1329,7 @@ class PlaybackController(
     private fun withinTrack(ms: Long, durationMs: Long) = ms.coerceIn(0L, durationMs.coerceAtLeast(100L) - 50L)
 
     fun seekTo(targetMs: Long) {
+        nextAudio?.interrupt()
         store.commitScrub(targetMs)
         if (store.state.value.outputTargetId != "local" && !isSandboxMode()) {
             dispatchRemoteControl("seek", positionMs = targetMs)
@@ -1454,6 +1484,7 @@ class PlaybackController(
                     loading?.cancel()
                     player?.stop()
                     player?.clearMediaItems()
+                    releasePreload()
                     activeTrackId = null
                 }
             }
@@ -1569,8 +1600,9 @@ class PlaybackController(
 
     private fun prepareAndPlay(
         track: Track, startFromMs: Long, autoPlay: Boolean = true, keepQualityKey: String? = null,
-        takingOverFrom: String? = null,
+        takingOverFrom: String? = null, skipPreload: Boolean = false,
     ) {
+        nextAudio?.interrupt()
         interrupted = null
         loadJob?.cancel()
         if (autoPlay && store.state.value.outputTargetId == "local") {
@@ -1591,13 +1623,16 @@ class PlaybackController(
                 offline = keepQualityKey == null && network?.isOffline == true)
             val qualityKey = cachedLocal?.quality ?: requested
             activeQualityKey = qualityKey
-            val resolvedStreamUrl = if (cachedLocal != null) null else track.streamUrl?.takeIf { it.isNotBlank() }
+            val preloaded = nextAudio?.startPlayback(
+                track.takeIf { cachedLocal == null && !skipPreload && takingOverFrom == null }, qualityKey)
+            val localFile = cachedLocal?.let { java.io.File(it.filePath) } ?: preloaded
+            val resolvedStreamUrl = if (localFile != null) null else track.streamUrl?.takeIf { it.isNotBlank() }
                 ?: network?.resolveStreamUrlForTrack(track, qualityKey)
             val mediaUri: Uri
             val synthMode: Boolean
             when {
-                cachedLocal != null -> {
-                    mediaUri = Uri.fromFile(java.io.File(cachedLocal.filePath))
+                localFile != null -> {
+                    mediaUri = Uri.fromFile(localFile)
                     synthMode = false
                 }
                 !resolvedStreamUrl.isNullOrBlank() -> {
@@ -1654,6 +1689,8 @@ class PlaybackController(
                 track.durationMs > 0L -> withinTrack(seek, track.durationMs)
                 else -> seek
             }
+            preloadedUri = mediaUri.takeIf { preloaded != null }
+            networkStream = mediaUri.scheme == "http" || mediaUri.scheme == "https"
             exo.setMediaItem(mediaItem)
             // 仅沙盒 12s 合成演示音频使用单曲循环填充整首歌时长；正式真实音频严格不循环，自然播完由 STATE_ENDED 驱动切歌
             exo.repeatMode = if (synthMode) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -1667,7 +1704,7 @@ class PlaybackController(
                 exo.play()
                 if (takingOverFrom == null && !exo.isPlaying) store.holdClock(start)
                 // 网络流等待 ExoPlayer 真实进入 STATE_READY / onIsPlayingChanged(true) 再关闭取流光弧；本地合成音或已就绪缓存直接结束等待
-                if (synthMode || (cachedLocal != null && exo.playbackState == Player.STATE_READY)) {
+                if (synthMode || (localFile != null && exo.playbackState == Player.STATE_READY)) {
                     store.setBuffering(false)
                 }
             } else {
@@ -1739,6 +1776,7 @@ class PlaybackController(
                     val exo = player
                     // 读取旧媒体或在缓冲、焦点中断期间外推时间都会让歌词来回跳。
                     if (exo == null || !exo.isPlaying || exo.currentMediaItem?.mediaId != track.id || loadJob?.isActive == true) {
+                        nextAudio?.interrupt()
                         delay(500L)
                         continue
                     }
@@ -1748,6 +1786,7 @@ class PlaybackController(
                         actualDur = exo.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: track.durationMs
                         nextPos = exo.currentPosition.coerceAtLeast(0L)
                         store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
+                        nextAudio?.tick(nextPos, actualDur - nextPos, exo.totalBufferedDuration, exo.isLoading)
                     } else {
                         actualDur = track.durationMs
                         nextPos = (store.currentPositionMs() + dt)
@@ -1817,6 +1856,7 @@ class PlaybackController(
                     stop()
                     clearMediaItems()
                 }
+                releasePreload()
                 pushWidgetState(force = true)
             }
         }
@@ -1843,6 +1883,7 @@ class PlaybackController(
                 stop()
                 clearMediaItems()
             }
+            releasePreload()
             pushWidgetState(force = true)
         }
     }
@@ -1857,6 +1898,7 @@ class PlaybackController(
         player?.removeListener(playerListener)
         player?.release()
         player = null
+        releasePreload()
     }
 }
 

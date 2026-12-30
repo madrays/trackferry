@@ -1,0 +1,277 @@
+package com.trackferry.nativeapp.player
+
+import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkInfo
+import android.os.Looper
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.test.core.app.ApplicationProvider
+import com.trackferry.nativeapp.data.AppPreferences
+import com.trackferry.nativeapp.data.AudioCacheManager
+import com.trackferry.nativeapp.data.InMemoryCacheIndexStore
+import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.PreloadNetwork
+import com.trackferry.nativeapp.data.PreloadSettings
+import com.trackferry.nativeapp.data.PreloadUsage
+import com.trackferry.nativeapp.data.SandboxAudioGenerator
+import com.trackferry.nativeapp.model.ClientMeInfo
+import com.trackferry.nativeapp.model.PlayMode
+import com.trackferry.nativeapp.model.QualityTier
+import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.RouteStatus
+import com.trackferry.nativeapp.model.ServerConfig
+import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.ClientApiService
+import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.network.ServerGate
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkInfo
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class NextAudioTest {
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val base = "http://127.0.0.1:1/music"
+    private val config = ServerConfig(lanUrl = base, serverId = "demo", deviceToken = "demo")
+    @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
+    private val requests = CopyOnWriteArrayList<Request>()
+    private var reply: () -> Unit = {}
+    private val http = OkHttpClient.Builder()
+        .addInterceptor(ServerGate({ config }, { route.activeUrl }, { error("unexpected rejection") }))
+        .addInterceptor { chain ->
+            requests.add(chain.request())
+            reply()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("abcdef".toResponseBody("audio/mpeg".toMediaType())).build()
+        }.build()
+    private val api = ClientApiService(http)
+    private val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), http)
+    private val repo = NetworkRepository(context, api, RouteSelector(api), { config }, { route },
+        scope = CoroutineScope(Job().apply { cancel() }), audioCacheManagerProvider = { cache })
+    private val queue = listOf("11", "12", "13").map { FakeMvHost.track(it).copy(streamUrl = api.streamUrl(base, it, "original")) }
+    private val store = PlaybackStore().apply { setQualityTier(QualityTier.High320) }
+
+    @Test fun preferencesAndSystemRestrictionsAreIndependentOfTheBufferChoice() {
+        val prefs = AppPreferences(context)
+        val initial = prefs.loadPreloadSettings()
+        assertEquals(PreloadSettings(PreloadNetwork.Unmetered, false, 64), initial)
+        assertFalse(initial.allows(PreloadAccess.Unknown, QualityTier.Standard192, false))
+        assertFalse(initial.allows(PreloadAccess.Metered, QualityTier.Standard192, false))
+        assertTrue(initial.allows(PreloadAccess.Unmetered, QualityTier.Original, true))
+        val all = PreloadSettings(PreloadNetwork.All, true, 128)
+        prefs.savePreloadSettings(all)
+        assertEquals(all, AppPreferences(context).loadPreloadSettings())
+        assertTrue(all.allows(PreloadAccess.Unknown, QualityTier.High320, true))
+        assertFalse(all.allows(PreloadAccess.Blocked, QualityTier.High320, false))
+        assertFalse(all.allows(PreloadAccess.Metered, QualityTier.Original, true))
+        assertTrue(all.allows(PreloadAccess.Metered, QualityTier.Original, false))
+        assertFalse(all.copy(network = PreloadNetwork.Off).allows(PreloadAccess.Unmetered, QualityTier.High320, false))
+    }
+
+    @Test fun changingTheBufferProfileChangesTheCurrentPlayersLoadingDecision() {
+        var weak = false
+        val control = AudioLoadControl { weak }
+        val id = PlayerId.UNSET
+        val timeline = SinglePeriodTimeline(200_000_000, true, false, false, null, MediaItem.fromUri(base))
+        val period = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+        fun loading(bufferUs: Long) = control.shouldContinueLoading(LoadControl.Parameters(
+            id, timeline, period, 0, bufferUs, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET))
+        control.onPrepared(id)
+        try {
+            assertFalse(loading(55_000_000L))
+            weak = true
+            assertTrue(loading(55_000_000L))
+            assertFalse(loading(91_000_000L))
+            weak = false
+            assertFalse(loading(55_000_000L))
+        } finally {
+            control.onReleased(id)
+        }
+    }
+
+    @Test fun preloadRequiresAnAuthorizedLibrarySourceAndPreservesTheStreamCodec() {
+        val track = queue[1]
+        fun keyFor(song: Track) = repo.preloadKey(song, "320", "demo:1", "aac")
+        assertNull(repo.preloadKey(track, "320", "", "aac"))
+        assertNull(repo.preloadKey(track, "320", "other:1", "aac"))
+        assertNull(keyFor(track.copy(restricted = true)))
+        assertNull(keyFor(track.copy(dead = "expired")))
+        assertNull(keyFor(track.copy(sourceKey = "online")))
+        assertNull(keyFor(track.copy(id = "online:site:12")))
+        assertNull(keyFor(track.copy(streamUrl = api.streamUrl(base, "13", "320"))))
+        assertNull(keyFor(track.copy(streamUrl = api.streamUrl("http://127.0.0.1:2", "12", "320"))))
+        val key = checkNotNull(keyFor(track.copy(streamUrl = track.streamUrl + "&codec=aac")))
+        val request = checkNotNull(repo.preloadRequest(key))
+        assertEquals("aac", request.url.queryParameter("codec"))
+        assertEquals("320", request.url.queryParameter("quality"))
+        assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
+        route = route.copy(serverId = "changed")
+        assertNull(repo.preloadRequest(key))
+        assertNull(keyFor(track))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun clockPreparesOnlyNextAndRealSelectionAndSeeksUseItsBytesAfterNetworkLoss() = runBlocking {
+        val cm = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
+        shadowOf(cm).setRestrictBackgroundStatus(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
+        shadowOf(cm).setActiveNetworkInfo(ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
+            ConnectivityManager.TYPE_WIFI, 0, true, true))
+        val phone = PlaybackController(context, store, AudioDspController(), repo, SandboxAudioGenerator(context.cacheDir), cache, http)
+        val audio = checkNotNull(phone.nextAudio)
+        audio.update(PreloadSettings(network = PreloadNetwork.All))
+        var item = MediaItem.EMPTY
+        var position = 150_000L
+        var prepared = 0
+        phone.attachExternalPlayer(object : ExoPlayer by ExoPlayer.Builder(context).build() {
+            override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem }
+            override fun getCurrentMediaItem() = item
+            override fun getCurrentPosition() = position
+            override fun getDuration() = 200_000L
+            override fun getTotalBufferedDuration() = 40_000L
+            override fun isPlaying() = true
+            override fun prepare() { prepared++ }
+            override fun play() = Unit
+        })
+        try {
+            phone.listening.bind(ClientMeInfo(serverId = "demo"), base) { true }
+            phone.playQueue(queue)
+            store.setBuffering(false)
+            val main = shadowOf(Looper.getMainLooper())
+            main.idleFor(Duration.ofMillis(550))
+            assertTrue(requests.isEmpty())
+            position += 5_000L
+            main.idleFor(Duration.ofMillis(550))
+            withTimeout(5_000) { audio.usage.first { !it.loading && it.waitingBytes > 0 } }
+            assertEquals(1, prepared)
+            assertEquals(listOf("11"), repo.playHistory.value.map { it.trackId })
+            val request = requests.single()
+            assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
+            assertEquals("320", request.url.queryParameter("quality"))
+            assertNotNull(request.header("Authorization"))
+            assertTrue(cache.getPinnedTrackIds().isEmpty())
+
+            route = RouteStatus(RouteKind.Offline, serverId = "demo")
+            audio.update(PreloadSettings(PreloadNetwork.Off))
+            phone.nextTrack()
+            assertEquals("12", item.mediaId)
+            val local = checkNotNull(item.localConfiguration)
+            assertEquals("file", local.uri.scheme)
+            val sources = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache)
+            for (offset in listOf(0L, 3L)) {
+                audio.clear()
+                val source = sources.createDataSource()
+                try {
+                    source.open(DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).setPosition(offset).build())
+                    val result = ByteArray(3)
+                    assertEquals(3, source.read(result, 0, 3))
+                    assertEquals(if (offset == 0L) "abc" else "def", result.decodeToString())
+                } finally { source.close() }
+            }
+            assertEquals(1, requests.size)
+            phone.stopAndClear()
+            assertEquals(PreloadUsage(), audio.usage.value)
+        } finally { phone.release() }
+    }
+
+    @Test fun weakNetworkWaitsForTheCurrentLoadAndClearStaysEmpty() = runBlocking {
+        val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) {
+            PreloadAccess.Unmetered
+        }
+        try {
+            store.setQueue(queue)
+            audio.update(PreloadSettings(weakNetwork = true))
+            audio.tick(0, 90_000, 70_000)
+            audio.tick(5_000, 85_000, 20_000)
+            audio.tick(10_000, 80_000, 60_000)
+            audio.tick(15_000, 75_000, 60_000, loading = true)
+            assertTrue(requests.isEmpty())
+            audio.tick(20_000, 70_000, 60_000)
+            withTimeout(5_000) { audio.usage.first { !it.loading && it.waitingBytes > 0 } }
+            assertEquals(1, requests.size)
+            audio.clear()
+            audio.tick(25_000, 65_000, 60_000)
+            audio.tick(30_000, 60_000, 60_000)
+            assertEquals(PreloadUsage(), audio.usage.value)
+            assertEquals(1, requests.size)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun interruptionDuringReadCannotRepublishOrShowAPlaybackError() = runBlocking {
+        val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+        val deadline = MutableStateFlow(0L)
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, deadline) {
+            PreloadAccess.Unmetered
+        }
+        val changes: List<() -> Unit> = listOf(
+            { store.beginScrub(5_000) }, { store.setBuffering(true) }, { store.setOptimisticPlaying(false) },
+            { store.setPlayMode(PlayMode.RepeatOne) }, { store.moveQueueItem(2, 1) },
+            { store.setOutputTarget("tv") }, { store.setQualityTier(QualityTier.Saver128, false) },
+            { deadline.value = System.currentTimeMillis() + 1_000L },
+            { audio.tick(8_000, 34_000, 1_000) }, { audio.clear() },
+            { audio.update(PreloadSettings(PreloadNetwork.Off)) },
+            { route = RouteStatus(RouteKind.Offline) }, { repo.clearLocalMirrorAndCaches() },
+        )
+        try {
+            for ((index, change) in changes.withIndex()) {
+                val started = CountDownLatch(1)
+                val finish = CountDownLatch(1)
+                reply = { started.countDown(); check(finish.await(5, TimeUnit.SECONDS)) }
+                deadline.value = 0L
+                route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
+                store.setOutputTarget("local")
+                store.setQueue(queue)
+                store.setBuffering(false)
+                store.setQualityTier(QualityTier.High320, false)
+                store.setPlayMode(PlayMode.Sequential)
+                audio.startPlayback(queue.first(), "320")
+                audio.update(PreloadSettings())
+                audio.tick(0, 50_000, 40_000)
+                audio.tick(5_000, 45_000, 35_000)
+                try {
+                    assertTrue("change $index", started.await(5, TimeUnit.SECONDS))
+                    change()
+                } finally { finish.countDown() }
+                withTimeout(5_000) { audio.usage.first { !it.loading } }
+                assertEquals("change $index", PreloadUsage(), audio.usage.value)
+                assertNull(store.state.value.notice)
+            }
+        } finally { scope.cancel() }
+    }
+}

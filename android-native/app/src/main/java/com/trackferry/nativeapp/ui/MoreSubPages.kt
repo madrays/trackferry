@@ -6909,6 +6909,10 @@ FolderSettingCard(
             }
         }
 
+        if (app != null) item(key = "preload_card") {
+            PreloadSettingsCard(app, isExpanded("preload")) { toggleCard("preload") }
+        }
+
         item {
             val tierLabels = listOf(PerformanceTier.High to "高", PerformanceTier.Balanced to "中", PerformanceTier.Low to "低")
             val currentTierShort = tierLabels.firstOrNull { it.first == performanceTier }?.second ?: "高"
