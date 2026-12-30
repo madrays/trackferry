@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.player
 
 import android.app.Application
+import android.content.ComponentName
 import android.net.ConnectivityManager
 import android.net.NetworkInfo
 import android.os.Looper
@@ -65,6 +66,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -99,6 +101,11 @@ class NextAudioTest {
         scope = CoroutineScope(Job().apply { cancel() }), audioCacheManagerProvider = { cache })
     private val queue = listOf("11", "12", "13").map { FakeMvHost.track(it).copy(streamUrl = api.streamUrl(base, it, "original")) }
     private val store = PlaybackStore().apply { setQualityTier(QualityTier.High320) }
+
+    @Before fun useExternalPlayer() {
+        // 测试直接挂接播放器，避免推进主时钟时收到没有组件名的模拟服务回调。
+        shadowOf(context).declareComponentUnbindable(ComponentName(context, TrackFerryPlaybackService::class.java))
+    }
 
     private class RecordingPlayer(context: Application) : ExoPlayer by ExoPlayer.Builder(context).build() {
         lateinit var listener: Player.Listener

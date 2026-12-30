@@ -65,6 +65,7 @@ class LocalHandoffTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val me = ClientMeInfo(serverId = "demo")
     private val base = "http://127.0.0.1:1"
+    @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
     private val writes = ConcurrentLinkedQueue<JSONObject>()
     private val handoffs = ConcurrentLinkedQueue<JSONObject>()
     @Volatile private var tvPhase = "playing"
@@ -114,7 +115,7 @@ class LocalHandoffTest {
     // 不启动后台实时流，电视快照和命令全部在本地应答。
     private val repository = NetworkRepository(context, api, RouteSelector(api),
         { ServerConfig(lanUrl = base, deviceToken = "demo", serverId = "demo") },
-        { RouteStatus(RouteKind.Lan, base, serverId = "demo") }, scope = CoroutineScope(Job().apply { cancel() }))
+        { route }, scope = CoroutineScope(Job().apply { cancel() }))
 
     private fun controller() = PlaybackController(context, PlaybackStore(), AudioDspController(), repository,
         SandboxAudioGenerator(context.cacheDir))
@@ -846,6 +847,8 @@ class LocalHandoffTest {
             waitForPlayer { exo.playerError != null }
             assertEquals(Player.STATE_IDLE, exo.playbackState)
             assertEquals(23_000L, phone.store.currentPositionMs())
+            // 模拟选路确认断网，重试时才能使用同曲其他音质的完整下载。
+            route = RouteStatus(RouteKind.Offline, serverId = "demo")
             val downloaded = cache.putLocalFile("11", byteArrayOf(1), "192", isPinned = true)
             if (session) phone.playFromSession() else phone.togglePlayPause()
             assertEquals(Player.STATE_BUFFERING, exo.playbackState)
