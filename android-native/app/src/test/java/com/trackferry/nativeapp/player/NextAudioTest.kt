@@ -83,7 +83,7 @@ class NextAudioTest {
     private var reply: () -> Unit = {}
     private var responseType = "audio/mpeg"
     private val http = OkHttpClient.Builder()
-        .addInterceptor(ServerGate({ config }, { route.activeUrl }, { error("unexpected rejection") }))
+        .addInterceptor(ServerGate({ config }, { route.activeUrl }, { _, _ -> error("unexpected rejection") }))
         .addInterceptor { chain ->
             requests.add(chain.request())
             reply()

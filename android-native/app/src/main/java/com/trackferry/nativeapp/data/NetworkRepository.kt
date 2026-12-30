@@ -1471,20 +1471,28 @@ class NetworkRepository(
         _simulation.update(transform)
     }
 
-    override suspend fun syncLibrary(): Result<Int> {
+    /** 选路时就记下是哪次登录，排队期间重新登录了就交给新账号自己同步。 */
+    internal fun syncAfterRoute() {
+        val gen = syncGeneration.get()
+        scope.launch { syncLibrary(gen) }
+    }
+
+    override suspend fun syncLibrary(): Result<Int> = syncLibrary(syncGeneration.get())
+
+    private suspend fun syncLibrary(gen: Long): Result<Int> {
         // 歌单列表独立并发拉取，不阻塞在几万首曲目的同步锁里，进曲库秒显飞牛/远程/本地歌单
-        scope.launch { refreshPlaylists() }
+        scope.launch { if (gen == syncGeneration.get()) refreshPlaylists() }
         return syncMutex.withLock {
             mirrorLoad.join()
-            val gen = syncGeneration.get()
-            _library.update { it.copy(isSyncing = true) }
+            if (gen != syncGeneration.get()) return@withLock Result.success(0)
+            _library.update { if (gen == syncGeneration.get()) it.copy(isSyncing = true) else it }
             var error: String? = null
             try {
                 // 几万首的合并不能占着主线程
                 withContext(Dispatchers.Default) { syncLibraryPages(gen) }
                     .onFailure { error = it.message ?: "同步曲库失败" }
             } finally {
-                _library.update { it.copy(isSyncing = false, syncError = error) }
+                _library.update { if (gen == syncGeneration.get()) it.copy(isSyncing = false, syncError = error) else it }
             }
         }
     }
@@ -1534,19 +1542,27 @@ class NetworkRepository(
         }
     }
 
-    private suspend fun fetchSyncPage(baseUrl: String, token: String, since: Long, cursor: Long, qualityKey: String) =
-        apiService.syncLibrary(baseUrl, token, since = since, limit = 1000, cursor = cursor, qualityKey = qualityKey, catalogTag = catalogTag)
-
     private suspend fun syncLibraryPages(gen: Long): Result<Int> {
         val cfg = serverConfigProvider()
         val token = cfg.deviceToken
         if (token.isBlank()) {
             return Result.failure(IllegalStateException("尚未登录或配对，缺少设备令牌"))
         }
-        val baseUrl = resolveActiveBaseUrl(cfg)
+        // 离线手动同步只自行探测一次。应用选出线路后，每页和重试都跟随当前地址，保留原游标。
+        val initial = routeStatusProvider()
+        var probed = if (initial.baseUrlFor(cfg) == null) routeSelector.selectRoute(cfg, isOnWifiProvider()).first else null
+        val serverId = probed?.serverId ?: initial.serverId
+        fun pageBase(): String? {
+            val now = serverConfigProvider()
+            if (gen != syncGeneration.get() || now.deviceToken != token || now.serverId != cfg.serverId) return null
+            val active = routeStatusProvider()
+            if (active != initial) probed = null
+            return (probed ?: active).takeIf { it.serverId == serverId }?.baseUrlFor(now)
+        }
+        val firstBase = pageBase()
             ?: return Result.failure(IllegalStateException("服务端地址不可达，已保持本地曲库镜像"))
         val handle = ensureSqliteMirror()
-        if (handle != 0L) return syncSqlitePages(handle, gen, baseUrl, token)
+        if (handle != 0L) return syncSqlitePages(handle, gen, token, ::pageBase)
 
         val qualityKey = activeQualityKey()
         var cursor = 0L
@@ -1560,17 +1576,24 @@ class NetworkRepository(
         var newestVersion = mirrorVersion
         var completedAllPages = false
 
+        suspend fun fetchPage(): Result<LibrarySyncPayload> {
+            val base = pageBase() ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
+            return apiService.syncLibrary(base, token, since = currentSince, limit = 1000, cursor = cursor,
+                qualityKey = qualityKey, catalogTag = catalogTag)
+        }
+
         // 单页 1000 首，安全上限 200 页（支持 20 万首大型曲库），消除原 4000 首截断丢曲
         for (page in 0 until 200) {
             if (gen != syncGeneration.get()) return Result.success(0)
-            var res = fetchSyncPage(baseUrl, token, currentSince, cursor, qualityKey)
+            var res = fetchPage()
             // 大曲库要取几十页，偶尔一页失败不该让整次同步作废
             for (retry in 1..2) {
                 if (res.isSuccess || gen != syncGeneration.get()) break
                 delay(retry * 1_000L)
-                res = fetchSyncPage(baseUrl, token, currentSince, cursor, qualityKey)
+                res = fetchPage()
             }
             val payload = res.getOrElse { return Result.failure(it) }
+            if (gen != syncGeneration.get()) return Result.success(0)
             if (page > 0 && (payload.fullSync != isFull || isFull && payload.version != newestVersion)) {
                 return Result.failure(IllegalStateException("同步期间曲库已更新，请重新同步"))
             }
@@ -1614,6 +1637,7 @@ class NetworkRepository(
         }
         deletedTrackIds.forEach { mergedTrackMap.remove(it) }
 
+        val baseUrl = pageBase() ?: firstBase
         val mergedTracks = mergedTrackMap.values.map { t ->
             if (t.sourceKey == "missing") {
                 t.copy(streamUrl = null)
@@ -1655,19 +1679,23 @@ class NetworkRepository(
         )
         saveMirrorToDisk()
 
-        refreshLibrarySideData(gen, baseUrl, token)
+        pageBase()?.let { refreshLibrarySideData(gen, it, token) }
         return Result.success(mergedTracks.size)
     }
 
-    private suspend fun syncSqlitePages(handle: Long, gen: Long, baseUrl: String, token: String): Result<Int> {
+    private suspend fun syncSqlitePages(handle: Long, gen: Long, token: String, pageBase: () -> String?): Result<Int> {
         var begun = false
         return try {
             var next = mirrorResult(handle, """{"op":"begin"}""") as JSONObject
             begun = true
+            suspend fun fetchPage(): Result<String> {
+                val base = pageBase() ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
+                return apiService.syncLibraryRaw(base, token, next.optLong("since"), 1000,
+                    next.optLong("cursor"), next.optString("catalog_tag"))
+            }
             while (true) {
                 if (gen != syncGeneration.get()) return Result.success(0)
-                var response = apiService.syncLibraryRaw(baseUrl, token, next.optLong("since"), 1000,
-                    next.optLong("cursor"), next.optString("catalog_tag"))
+                var response = fetchPage()
                 var failedAttempts = 0
                 while (response.isFailure && gen == syncGeneration.get()) {
                     failedAttempts++
@@ -1677,8 +1705,7 @@ class NetworkRepository(
                     if (retryDelay < 0) break
                     delay(retryDelay)
                     if (gen != syncGeneration.get()) return Result.success(0)
-                    response = apiService.syncLibraryRaw(baseUrl, token, next.optLong("since"), 1000,
-                        next.optLong("cursor"), next.optString("catalog_tag"))
+                    response = fetchPage()
                 }
                 if (gen != syncGeneration.get()) return Result.success(0)
                 val raw = response.getOrThrow()
@@ -1690,7 +1717,7 @@ class NetworkRepository(
             if (gen != syncGeneration.get()) return Result.success(0)
             publishMirror(stats)
             saveMirrorToDisk()
-            scope.launch { refreshLibrarySideData(gen, baseUrl, token) }
+            scope.launch { pageBase()?.let { refreshLibrarySideData(gen, it, token) } }
             Result.success(stats.optInt("track_count"))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -2215,14 +2242,6 @@ class NetworkRepository(
             activeUrl = cleanUrl,
             serverId = serverId,
         ))
-    }
-
-    private suspend fun resolveActiveBaseUrl(cfg: ServerConfig): String? {
-        routeStatusProvider().baseUrlFor(cfg)?.let { return it }
-        val (selected, _) = routeSelector.selectRoute(cfg, isOnWifi = isOnWifiProvider())
-        val now = serverConfigProvider()
-        if (cfg.deviceToken != now.deviceToken || cfg.serverId != now.serverId) return null
-        return selected.baseUrlFor(now)
     }
 
     private fun resolveConnection(): Pair<String, String>? {

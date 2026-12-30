@@ -81,28 +81,23 @@ fun ConnectScreen(app: TrackFerryApp) {
         onDispose { app.serverDiscovery.stopDiscovery() }
     }
 
-    fun open(vararg targets: String) {
+    fun open(target: String? = null) {
         if (busy) return
         busy = true
         error = null
         scope.launch {
-            for (target in targets.filter { it.isNotBlank() }) {
-                when (val result = app.apiService.checkServer(target)) {
-                    is ServerCheck.Ready -> {
-                        server = result
-                        error = null
-                        break
-                    }
-                    is ServerCheck.Failed -> error = error ?: result.message
-                }
+            val result = if (target == null) app.apiService.checkSavedServer(config) else app.apiService.checkServer(target)
+            when (result) {
+                is ServerCheck.Ready -> server = result
+                is ServerCheck.Failed -> error = result.message
             }
             busy = false
         }
     }
 
-    // 以前连过就直接去输密码，内网不通再试公网
+    // 以前连过就直接去输密码，内网不通或连到别的服务端时再试公网
     LaunchedEffect(Unit) {
-        if (config.lanUrl.isNotBlank() || config.wanUrl.isNotBlank()) open(config.lanUrl, config.wanUrl)
+        if (config.lanUrl.isNotBlank() || config.wanUrl.isNotBlank()) open()
     }
 
     val current = server
