@@ -222,6 +222,11 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/** 暂停的本机已有静帧。开关队列不必拆掉再挂回歌词与进度订阅。 */
+internal fun PlaybackSnapshot.keepPausedStage(sheet: SheetRoute?, clock: PlaybackClock): Boolean =
+    sheet == SheetRoute.Queue && outputTargetId == "local" && currentTrack != null &&
+        !isPlaying && !clock.isPlaying && !isBuffering && !isScrubbing
+
 /** 播放列表始终从根打开，查找和管理在列表内部切换。进出动效和高度过渡由抽屉负责。 */
 @Composable
 private fun SheetStackContent(route: SheetRoute, direction: Int, body: @Composable (SheetRoute) -> Unit) {
@@ -551,7 +556,8 @@ fun TrackFerryRoot(
         val hazeState = remember(enableHaze) { if (enableHaze) HazeState() else null }
         val sheetHazeState = remember(enableHaze) { if (enableHaze) HazeState() else null }
         val dialogDepth = remember { mutableIntStateOf(0) }
-        val sheetPresent = currentSheetRoute != null || lastRenderedRoute != null
+        val displayRoute = currentSheetRoute ?: lastRenderedRoute
+        val sheetPresent = displayRoute != null
 
         val mvOwned by app.mv.owned.collectAsState()
         val mvAnyVideo by app.mv.anyVideo.collectAsState()
@@ -629,6 +635,9 @@ fun TrackFerryRoot(
                 }
             }
             val animateHome = playerPageVisible && !covered
+            // 水面、底栏采样、触摸遮挡和读屏隔离仍按抽屉可见性处理。
+            val keepStage = animateHome || (playerPageVisible && dialogDepth.intValue == 0 &&
+                playback.keepPausedStage(displayRoute, app.playbackStore.clock.value))
             // 看 MV 时整页盖住，读屏不该再读到底下的页面
             Box(modifier = Modifier.fillMaxSize().then(if (target == BackdropTarget.Window)
                 Modifier.blur(DesignTokens.Glass.sheetBlurRadius) else Modifier)
@@ -701,7 +710,7 @@ fun TrackFerryRoot(
                             .nestedScroll(dockScrollConnection),
                     ) {
                         if (mountedTabs[RootTab.Home] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false, contentActive = animateHome) {
+                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false, contentActive = keepStage) {
                                 val measuredDockClearance = if (dockHeightPx > 0) {
                                     with(densityLocal) { dockHeightPx.toDp() } + navBarBottom() + DesignTokens.Layout.dockBottomMarginDp
                                 } else {
@@ -1111,7 +1120,6 @@ fun TrackFerryRoot(
                 // 真多级弹窗栈：最顶层永远只渲染唯一一个 GlassBottomSheet，绝不出现双层叠糊
                 // 后登记的先收到返回键：打开时才登记，排在页面的多选前面
                 if (sheetStack.isNotEmpty()) BackHandler { popSheet() }
-                val displayRoute = currentSheetRoute ?: lastRenderedRoute
                 val sheetTitle = when (displayRoute) {
                     is SheetRoute.Experience -> "使用模式"
                     is SheetRoute.PlaybackMembers -> "成员播放权限"

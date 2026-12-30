@@ -85,6 +85,70 @@ class PlaybackInteractionsTest {
         rule.onNodeWithText("4000").assertExists()
     }
 
+    @Test fun pausedQueueKeepsTheSameTimelineButPlaybackAndOtherSheetsStillFreezeIt() {
+        val track = SandboxRepository().library.value.tracks.first()
+        val idle = PlaybackSnapshot(queue = listOf(track))
+        val source = mutableStateOf(idle)
+        val sheet = mutableStateOf<SheetRoute?>(null)
+        val clock = MutableStateFlow(PlaybackClock(anchorPosMs = 1_000L))
+        val controlClock = MutableStateFlow(PlaybackClock(anchorPosMs = 2_000L))
+        var compositions = 0
+        var previous = 0
+        lateinit var timeline: State<SongPosition>
+        // 固定两组内容回调，排除捕获可变计数器的 lambda 自身在父层刷新时被重建。
+        val stage: @Composable () -> Unit = {
+            val position = rememberSongPosition(source)
+            SideEffect { timeline = position; compositions++ }
+            TimeReadout(position)
+        }
+        val control: @Composable () -> Unit = {
+            val position = rememberSongPosition(source)
+            SideEffect { previous++ }
+            TimeReadout(position)
+        }
+        rule.setContent {
+            val route = sheet.value
+            val active = route == null || source.value.keepPausedStage(route, clock.value)
+            // 原策略只看弹层开关，不区分静止和正在播放。对照组使用独立时钟。
+            CompositionLocalProvider(LocalPlaybackClock provides controlClock) {
+                KeepAliveTabSlot(active = true, animateInitialMount = false, contentActive = route == null, content = control)
+            }
+            CompositionLocalProvider(LocalPlaybackClock provides clock) {
+                KeepAliveTabSlot(active = true, animateInitialMount = false, contentActive = active, content = stage)
+            }
+        }
+        rule.onNodeWithText("1000").assertExists()
+        val initial = timeline
+        val count = compositions
+        repeat(3) {
+            rule.runOnIdle { sheet.value = SheetRoute.Queue }
+            rule.runOnIdle {
+                assertTrue(timeline === initial)
+                assertEquals(1, clock.subscriptionCount.value)
+                assertEquals(0, controlClock.subscriptionCount.value)
+                sheet.value = null
+            }
+        }
+        rule.runOnIdle {
+            assertEquals(count, compositions)
+            assertTrue(previous >= count + 6)
+            sheet.value = SheetRoute.Queue
+            source.value = idle.copy(isPlaying = true)
+        }
+        rule.runOnIdle {
+            assertEquals(0, clock.subscriptionCount.value)
+            clock.value = PlaybackClock(anchorPosMs = 9_000L)
+        }
+        rule.onNodeWithText("1000").assertExists()
+        rule.runOnIdle { sheet.value = null }
+        rule.onNodeWithText("9000").assertExists()
+        for (case in listOf(idle.copy(isBuffering = true), idle.copy(isScrubbing = true), idle.copy(outputTargetId = "speaker"))) {
+            assertTrue(!case.keepPausedStage(SheetRoute.Queue, clock.value))
+        }
+        assertTrue(!idle.keepPausedStage(SheetRoute.Queue, clock.value.copy(isPlaying = true)))
+        assertTrue(!idle.keepPausedStage(SheetRoute.PlayerSettings, clock.value))
+    }
+
     @Test fun coveringThePlayerFreezesItsClockAndReturningUsesTheLatestAnchor() {
         val active = mutableStateOf(true)
         val clock = MutableStateFlow(PlaybackClock(anchorPosMs = 1_000L))
