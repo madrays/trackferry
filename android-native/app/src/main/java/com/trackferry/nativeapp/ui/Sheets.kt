@@ -1160,8 +1160,19 @@ internal fun TrackMenuSheetContent(
             }
             if (!missing && searchOnline != true && LocalListening.current && app != null && track.id.toLongOrNull() != null) {
                 val downloaded = app.repository.library.collectAsState().value.downloadedTrackIds.contains(track.id)
-                TrackMenuActionRow(icon = TfIcon.Download, label = if (downloaded) "移除下载" else "下载",
-                    onClick = { app.repository.toggleDownload(track.id); onDismiss() })
+                val progress = app.audioCacheManager.downloadProgress.collectAsState()
+                val downloading = remember(progress, track.id) {
+                    androidx.compose.runtime.derivedStateOf { track.id in progress.value }
+                }.value
+                TrackMenuActionRow(icon = TfIcon.Download, label = when {
+                    downloading -> "取消下载"
+                    downloaded -> "移除下载"
+                    else -> "下载"
+                }, onClick = {
+                    if (downloading) app.audioCacheManager.cancelDownload(track.id)
+                    else app.repository.toggleDownload(track.id)
+                    onDismiss()
+                })
             }
 
         }

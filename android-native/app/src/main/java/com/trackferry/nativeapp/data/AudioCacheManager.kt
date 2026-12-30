@@ -8,13 +8,18 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.trackferry.nativeapp.model.QualityTier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -293,6 +298,7 @@ class AudioCacheManager(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lock = Any()
+    private val downloads = mutableMapOf<String, Job>()
 
     @Volatile
     private var limitBytes: Long = initialLimitBytes.coerceAtLeast(1024L)
@@ -431,9 +437,51 @@ class AudioCacheManager(
         isPinned: Boolean = true,
         authToken: String = "",
         wifiOnlyLossless: Boolean = false,
+        stillCurrent: () -> Boolean = { true },
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            val normalizedQuality = quality.ifBlank { "original" }
+        val job = coroutineContext.job
+        val normalizedQuality = quality.ifBlank { "original" }
+        synchronized(lock) {
+            if (!stillCurrent()) return@withContext Result.failure(IllegalStateException("服务端已切换"))
+            if (trackId in downloads) return@withContext Result.failure(IllegalStateException("正在下载"))
+            downloads[trackId] = job
+        }
+        try {
+            transfer(trackId, url, normalizedQuality, isPinned, authToken, wifiOnlyLossless, job)
+        } finally {
+            synchronized(lock) {
+                downloads.remove(trackId)
+                clearProgress(trackId)
+                // 网络中断保留断点。主动取消只清理这次下载，不碰同曲的其他音质。
+                if (job.isCancelled && indexStore.get(trackId, normalizedQuality)?.status == STATUS_DOWNLOADING) {
+                    partFileFor(trackId, normalizedQuality).delete()
+                    indexStore.delete(trackId, normalizedQuality)
+                }
+            }
+        }
+    }
+
+    internal fun cancelDownload(trackId: String) {
+        synchronized(lock) { downloads[trackId]?.cancel() }
+    }
+
+    internal fun cancelDownloads() {
+        synchronized(lock) { downloads.values.forEach { it.cancel() } }
+    }
+
+    private suspend fun <T> readDownload(request: Request, consume: (Response) -> T): T =
+        suspendCancellableCoroutine { pending ->
+            val call = okHttpClient.newCall(request)
+            pending.invokeOnCancellation { call.cancel() }
+            pending.resumeWith(runCatching { call.execute().use(consume) })
+        }
+
+    private suspend fun transfer(
+        trackId: String, url: String, normalizedQuality: String, isPinned: Boolean,
+        authToken: String, wifiOnlyLossless: Boolean, job: Job,
+    ): Result<File> {
+        return runCatching {
+            job.ensureActive()
             val existing = getCompleteFile(trackId, normalizedQuality)
             if (existing != null) {
                 val old = indexStore.get(trackId, normalizedQuality)
@@ -451,13 +499,12 @@ class AudioCacheManager(
             if (!cacheDir.exists()) cacheDir.mkdirs()
             val partFile = partFileFor(trackId, normalizedQuality)
             val finalFile = finalFileFor(trackId, normalizedQuality)
-            val prevEntry = indexStore.get(trackId, normalizedQuality)
-            val prevEtag = prevEntry?.etag.orEmpty()
-
             var attempt = 0
             while (attempt < 2) {
+                job.ensureActive()
                 attempt++
                 val existingOffset = if (partFile.isFile) partFile.length() else 0L
+                val prevEtag = if (attempt == 1) indexStore.get(trackId, normalizedQuality)?.etag.orEmpty() else ""
                 indexStore.upsert(
                     AudioCacheEntry(
                         trackId = trackId,
@@ -486,7 +533,8 @@ class AudioCacheManager(
                 }
 
                 var shouldRetryClean = false
-                val committed = okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val committed: File? = readDownload(reqBuilder.build()) { resp ->
+                    job.ensureActive()
                     if (resp.code == 304 && finalFile.isFile) {
                         indexStore.upsert(
                             AudioCacheEntry(
@@ -502,61 +550,76 @@ class AudioCacheManager(
                         )
                         refreshStats()
                         clearProgress(trackId)
-                        return@use finalFile
+                        return@readDownload finalFile
                     }
-                    if (resp.code == 416) {
-                        // 收到 416 说明本地 .part 偏移已与服务端长度不一致，绝不把可能损坏的 .part 直接落盘，删除后整包重下
+                    val etag = resp.header("ETag").orEmpty()
+                    val range = resp.header("Content-Range")
+                    val mismatch = resp.code == 206 && (
+                        !validResumeRange(range, existingOffset, resp.body?.contentLength() ?: -1L) ||
+                            existingOffset > 0L && prevEtag.isNotBlank() && etag.isNotBlank() && etag != prevEtag
+                        )
+                    if (resp.code == 416 || mismatch) {
+                        // 起点或文件版本对不上时绝不追加，清掉断点后只整包重试一次。
                         if (partFile.exists()) partFile.delete()
                         if (attempt < 2) {
                             shouldRetryClean = true
-                            return@use null
+                            return@readDownload null
                         }
-                        throw IOException("下载范围无效（HTTP 416），已清理残留临时文件")
+                        throw IOException("下载范围无效（HTTP ${resp.code}），已清理残留临时文件")
                     }
-                    if (!resp.isSuccessful && resp.code != 206) {
+                    if (!resp.isSuccessful) {
                         throw IOException("下载失败：HTTP ${resp.code}")
                     }
 
                     val isPartial = resp.code == 206 && existingOffset > 0L
                     val body = resp.body ?: throw IOException("服务端返回空音频流")
                     val contentLength = body.contentLength()
-                    val totalExpected = parseTotalLengthFromContentRange(resp.header("Content-Range"))
-                        ?: if (contentLength > 0L) {
-                            if (isPartial) existingOffset + contentLength else contentLength
-                        } else {
-                            -1L
-                        }
+                    val totalExpected = if (resp.code == 206) checkNotNull(parseTotalLengthFromContentRange(range)) else contentLength
+                    val version = etag.ifBlank { if (isPartial) prevEtag else "" }
 
                     var written = if (isPartial) existingOffset else 0L
                     body.byteStream().use { input ->
-                        FileOutputStream(partFile, isPartial).use { output ->
+                        val file = synchronized(lock) {
+                            job.ensureActive()
+                            FileOutputStream(partFile, isPartial)
+                        }
+                        file.use { output ->
+                            // 读到一半断网时，下次请求就能带上本次响应的 If-Range。
+                            if (version != prevEtag) synchronized(lock) {
+                                job.ensureActive()
+                                indexStore.get(trackId, normalizedQuality)?.let { indexStore.upsert(it.copy(etag = version)) }
+                            }
                             val buffer = ByteArray(16 * 1024)
+                            var percent = -1
                             while (true) {
+                                job.ensureActive()
                                 val read = input.read(buffer)
                                 if (read <= 0) break
                                 output.write(buffer, 0, read)
                                 written += read
                                 if (totalExpected > 0L) {
-                                    updateProgress(trackId, (written.toFloat() / totalExpected.toFloat()).coerceIn(0f, 0.99f))
+                                    val next = (written.toDouble() * 100 / totalExpected).toInt().coerceIn(0, 99)
+                                    if (next != percent) {
+                                        percent = next
+                                        updateProgress(trackId, next / 100f)
+                                    }
                                 }
                             }
                             output.flush()
                         }
                     }
 
-                    if (totalExpected > 0L && partFile.length() != totalExpected) {
+                    if (written == 0L || totalExpected >= 0L && partFile.length() != totalExpected) {
                         throw IOException("音频下载不完整：期望 $totalExpected 字节，实际 ${partFile.length()} 字节")
                     }
 
-                    commitPartFile(trackId, partFile, finalFile, normalizedQuality, isPinned, resp.header("ETag").orEmpty())
+                    commitPartFile(trackId, partFile, finalFile, normalizedQuality, isPinned, version, job)
                     finalFile
                 }
                 if (committed != null) return@runCatching committed
                 if (!shouldRetryClean) break
             }
             throw IOException("音频下载失败")
-        }.onFailure {
-            clearProgress(trackId)
         }
     }
 
@@ -567,8 +630,10 @@ class AudioCacheManager(
         quality: String,
         isPinned: Boolean,
         etag: String,
+        job: Job,
     ) {
         synchronized(lock) {
+            job.ensureActive()
             if (finalFile.exists()) finalFile.delete()
             val renamed = partFile.renameTo(finalFile)
             if (!renamed) {
@@ -630,15 +695,16 @@ class AudioCacheManager(
             val all = indexStore.getAll()
             var freed = 0L
             for (entry in all) {
-                if (entry.isPinned) continue
+                if (entry.isPinned || entry.trackId in downloads) continue
                 val file = File(entry.filePath)
                 if (file.exists()) file.delete()
                 indexStore.delete(entry.trackId, entry.quality)
                 freed += entry.sizeBytes
             }
             // 同时清理孤立的 .part 临时文件
+            val active = all.filter { it.trackId in downloads }.mapTo(HashSet<String>()) { it.filePath }
             cacheDir.listFiles()?.forEach { f ->
-                if (f.name.endsWith(".part")) {
+                if (f.name.endsWith(".part") && f.absolutePath !in active) {
                     freed += f.length()
                     f.delete()
                 }
@@ -651,6 +717,7 @@ class AudioCacheManager(
     /** 换了另一台服务端：曲目编号会重号，旧文件留着会放错歌，包括已下载的。 */
     fun clearAll() {
         synchronized(lock) {
+            cancelDownloads()
             indexStore.getAll().forEach { entry ->
                 File(entry.filePath).delete()
                 indexStore.delete(entry.trackId, entry.quality)
@@ -664,6 +731,7 @@ class AudioCacheManager(
 
     fun removeTrack(trackId: String): Boolean {
         synchronized(lock) {
+            cancelDownload(trackId)
             val matched = indexStore.getAll().filter { it.trackId == trackId }
             if (matched.isEmpty()) return false
             matched.forEach { File(it.filePath).delete() }
@@ -762,6 +830,16 @@ class AudioCacheManager(
                     } else null
                 }
                 .firstOrNull { it.isNotBlank() }
+        }
+
+        private val byteRange = Regex("""bytes\s+(\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
+
+        internal fun validResumeRange(header: String?, offset: Long, length: Long): Boolean {
+            val parts = byteRange.matchEntire(header?.trim() ?: return false)?.groupValues ?: return false
+            val start = parts[1].toLongOrNull() ?: return false
+            val end = parts[2].toLongOrNull() ?: return false
+            val total = parts[3].toLongOrNull() ?: return false
+            return start == offset && start <= end && end < total && (length < 0 || end - start + 1 == length)
         }
 
         internal fun parseTotalLengthFromContentRange(header: String?): Long? {
