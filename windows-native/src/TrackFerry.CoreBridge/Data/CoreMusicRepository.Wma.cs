@@ -9,64 +9,130 @@ public sealed partial class CoreMusicRepository
 {
     internal IWmaAudioEngine? WmaEngine { get; set; }
 
-    // 曲库、榜单和接力都只认发布出来的格式。旧数据只有源编码，或标记为分轨时不请求整轨。
-    internal static TrackItem WithWmaMetadata(TrackItem track, JsonElement row)
+    private static string FileStamp(JsonElement row) => $"{GetLong(row, "added_ms")}:{GetLong(row, "size")}";
+
+    private static string MediaRevision(JsonElement row) =>
+        GetStr(row, "media_version") is { Length: > 0 } version ? version : FileStamp(row);
+
+    // 只有本机镜像把发布格式改名为 codec。网络条目只给源编码或标记为分轨时不请求整轨。
+    internal static TrackItem WithWmaMetadata(TrackItem track, JsonElement row, bool fromMirror = false)
     {
         if (!string.Equals(track.Format, "wma", StringComparison.OrdinalIgnoreCase)) return track;
-        var path = GetStr(row, "folder_rel") ?? GetStr(row, "path") ?? "";
+        var path = GetStr(row, "path") ?? "";
+        var relative = GetStr(row, "folder_rel") ?? path;
         var format = GetStr(row, "format");
-        // 镜像把 format 存成 codec。只凭旧数据的源编码不能认定是独立文件。
-        if (format is null && GetStr(row, "source_kind") == "files" && GetStr(row, "media_version") is { Length: > 0 } &&
-            path.EndsWith(".wma", StringComparison.OrdinalIgnoreCase))
+        // 音乐文件夹的旧镜像还要核对文件版本和后缀，不能只看源编码。
+        if (fromMirror && format is null && (GetStr(row, "source_kind") != "files" ||
+            GetStr(row, "media_version") is { Length: > 0 } && relative.EndsWith(".wma", StringComparison.OrdinalIgnoreCase)))
             format = GetStr(row, "codec");
         if (!string.Equals(format, "wma", StringComparison.OrdinalIgnoreCase) ||
-            GetBool(row, "strm") || path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) ||
+            GetBool(row, "strm") || relative.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) ||
             !row.TryGetProperty("id", out var id) || !long.TryParse(id.ToString(), out var number) || number <= 0 ||
+            GetStr(row, "online") is { Length: > 0 } || GetStr(row, "source") is not (null or "" or "library" or "feiniu") ||
             GetBool(row, "dts") || GetBool(row, "is_cue") || GetBool(row, "isCue") ||
             row.TryGetProperty("cue", out var cue) && cue.ValueKind is not (JsonValueKind.False or JsonValueKind.Null))
             return track with { Format = "" };
+
+        var origin = GetStr(row, "source_kind") is { Length: > 0 } kind ? kind : GetStr(row, "origin") ?? "";
+        if (path.StartsWith("fn:file:", StringComparison.Ordinal) ||
+            path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase))
+            return track with { Format = "" };
+        if (origin == "" && path.Length > 0)
+        {
+            if (path.StartsWith("fn:", StringComparison.Ordinal)) origin = "feiniu";
+            else if (!path.Contains(':') && path.EndsWith(".wma", StringComparison.OrdinalIgnoreCase)) origin = "files";
+            else return track with { Format = "" };
+        }
+        if (origin == "files" && relative.Length > 0 &&
+            !relative.EndsWith(".wma", StringComparison.OrdinalIgnoreCase))
+            return track with { Format = "" };
         return track with
         {
-            Origin = GetStr(row, "source_kind") ?? GetStr(row, "origin") ?? "",
-            MediaRevision = GetStr(row, "media_version") is { Length: > 0 } version
-                ? version : $"{GetLong(row, "added_ms")}:{GetLong(row, "size")}"
+            Format = "wma",
+            Origin = origin,
+            MediaRevision = MediaRevision(row),
+            WmaFileStamp = FileStamp(row),
+            Restricted = track.Restricted || GetBool(row, "restricted"),
+            Dead = GetStr(row, "dead") ?? track.Dead
         };
     }
 
-    private async Task<string> ResolveWmaAsync(TrackItem track, AudioQuality quality, CancellationToken ct)
+    private async Task<TrackItem> WmaIdentityAsync(TrackItem track, CancellationToken ct)
+    {
+        // 歌单返回的是曲库原始行，通常缺少同步接口的 media_version。仅查本机，不为点歌发起同步。
+        if (track.WmaFileStamp is not { } stamp || stamp == "0:0" || track.MediaRevision != stamp) return track;
+        TrackItem? local;
+        try { local = await GetLocalTrackAsync(track.Id, ct).ConfigureAwait(false); }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException) { return track; }
+        return local is { CanPlay: true } && local.IsLibraryWma() && local.WmaFileStamp == stamp &&
+            local.Origin == track.Origin && local.EffectiveSourceKey == track.EffectiveSourceKey
+            ? track with { MediaRevision = local.MediaRevision } : track;
+    }
+
+    // 预取和正式加载用同一份曲目版本计算缓存键。显式请求音质时仍严格使用请求档位。
+    internal async Task<(TrackItem Track, string Uri)> ResolvePlaybackSourceAsync(
+        TrackItem track, AudioQuality quality, CancellationToken ct)
+    {
+        if (track.IsLibraryWma())
+            return await ResolveWmaAsync(track, WmaPlaybackQuality(quality), ct).ConfigureAwait(false);
+        return (track, await ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false));
+    }
+
+    private async Task<(TrackItem Track, string Uri)> ResolveWmaAsync(TrackItem track, AudioQuality quality, CancellationToken ct)
     {
         if (!track.CanPlay) throw new InvalidOperationException("无法播放这首歌。");
         var scope = PlaybackCache.WmaScope;
-        // 断线时没有内外网档位，仍可打开本账号已存的原件。手动限制音质时沿用指定的档位。
-        var offline = _routeManager.CurrentRoute == NetworkRouteKind.Disconnected &&
-            _routeManager.CurrentConfig?.ManualQualityOverride is null && !_routeManager.IsWeakNetworkSimulated;
-        var original = (quality == AudioQuality.Original || offline) && WmaEngine is { } engine &&
-            await engine.CanPlayWmaAsync(ct).ConfigureAwait(false);
+        track = await WmaIdentityAsync(track, ct).ConfigureAwait(false);
+        var original = await CanUseOriginalAsync(quality, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (scope != PlaybackCache.WmaScope) throw new OperationCanceledException();
-
-        // 原件下载与兼容播放各自独立。旧清单仅按歌曲 ID 索引，无法确认账号、版本和格式。
-        if (quality != AudioQuality.Original)
-        {
-            var file = TryGetCompletedOfflineFile(PlaybackCache.WmaDownloadKey(track, quality));
-            if (file is not null && MatchesWmaFile(file, false)) return file;
-        }
         if (original)
         {
-            var file = TryGetCompletedOfflineFile(PlaybackCache.WmaDownloadKey(track, AudioQuality.Original));
-            if (file is not null && MatchesWmaFile(file, true)) return file;
+            var source = WmaSource(track, quality, true);
+            if (source.Length != 0) return (track, source);
         }
-        return WmaStream(track, quality, original && quality == AudioQuality.Original);
+        return (track, WmaSource(track, quality, false));
     }
 
-    internal string WmaCompatibilityStream(TrackItem track) =>
-        WmaStream(track, _routeManager.ResolveEffectiveQuality(), false);
+    private Task<bool> CanUseOriginalAsync(AudioQuality quality, CancellationToken ct) =>
+        quality == AudioQuality.Original && WmaEngine is { } engine
+            ? engine.CanPlayWmaAsync(ct) : Task.FromResult(false);
 
-    private string WmaStream(TrackItem track, AudioQuality quality, bool original)
+    private NetworkRouteKind _lastConnectedRoute;
+
+    // 断线时选路层返回默认档位，缓存仍须按断线前的实际档位查找。
+    private AudioQuality WmaPlaybackQuality(AudioQuality quality)
     {
+        if (_routeManager.CurrentRoute != NetworkRouteKind.Disconnected || _routeManager.IsWeakNetworkSimulated ||
+            _routeManager.CurrentConfig is not { ManualQualityOverride: null } config) return quality;
+        return _lastConnectedRoute == NetworkRouteKind.WanHttps ? config.WanQuality : config.LanQuality;
+    }
+
+    internal bool MatchesOfflineWmaOptions(string options, bool original) =>
+        options == WmaOptions(WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()), original);
+
+    internal string WmaCompatibilityStream(TrackItem track) =>
+        WmaSource(track, WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()), false);
+
+    internal static string WmaOptions(AudioQuality quality, bool original) =>
+        $"quality={QualityParameter(quality)}&wma={(original ? "original" : "mp3")}";
+
+    private string WmaSource(TrackItem track, AudioQuality quality, bool original)
+    {
+        if (FindWmaDownload(track, quality, original) is { } pinned) return pinned.Path;
+        var options = WmaOptions(quality, original);
+        if (_routeManager.CurrentRoute == NetworkRouteKind.Disconnected)
+        {
+            // 旧版兼容副本可能沿用原件键。只认同一账号、来源、版本下已固定且确为 MP3 的完整文件。
+            if (!original && quality == AudioQuality.Original &&
+                FindWmaDownload(track, quality, original: false, legacy: true) is { } legacy) return legacy.Path;
+            var key = PlaybackCache.StreamKeyForOptions(track, options);
+            var path = Path.Combine(StreamCacheDirectory, key + (original ? ".wma" : ".mp3"));
+            return MatchesWmaFile(path, original) ? path : "";
+        }
         var root = ActiveBaseUrl;
         if (string.IsNullOrWhiteSpace(root)) return "";
-        return $"{root}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={QualityParameter(quality)}&wma={(original ? "original" : "mp3")}";
+        return $"{root}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?{options}";
     }
 
     private static bool AcceptsWmaResponse(HttpResponseMessage response, string extension)
@@ -84,13 +150,13 @@ public sealed partial class CoreMusicRepository
         };
     }
 
-    internal static bool MatchesWmaFile(string path, bool original)
+    internal static bool MatchesWmaFile(string path, bool original, long? expectedBytes = null)
     {
         if (!path.EndsWith(original ? ".wma" : ".mp3", StringComparison.OrdinalIgnoreCase)) return false;
         try
         {
             using var file = File.OpenRead(path);
-            if (file.Length <= 1024) return false;
+            if (file.Length <= 1024 || expectedBytes is long expected && file.Length != expected) return false;
             Span<byte> header = stackalloc byte[16];
             file.ReadExactly(header);
             return PreloadTransfer.AudioExtension(header) == (original ? ".wma" : ".mp3");
@@ -115,18 +181,55 @@ public sealed partial class CoreMusicRepository
         return saved;
     }
 
-    private async Task<DownloadTaskItem> DownloadWmaAsync(TrackItem track, AudioQuality quality, string taskId,
-        string url, CancellationToken ct)
+    private (DownloadTaskItem Task, string Path)? FindWmaDownload(TrackItem track, AudioQuality quality,
+        bool original, bool legacy = false)
     {
-        var key = PlaybackCache.WmaDownloadKey(track, quality);
-        var original = quality == AudioQuality.Original;
-        var path = track.CanPlay ? await SaveAudioAsync(url + (original ? "&wma=original" : "&wma=mp3"),
-            GetOfflineFilePrefix(key), null, null, ct, original ? ".wma" : ".mp3").ConfigureAwait(false) : null;
-        if (path is null || key != PlaybackCache.WmaDownloadKey(track, quality))
-            return new(taskId, track.Id, track.Title, track.ArtistName, quality, 0, 0, "Failed", DateTimeOffset.UtcNow);
+        EnsureDownloadsLoaded();
+        var key = PlaybackCache.WmaDownloadKey(track, quality, original || legacy);
+        lock (_localDownloads)
+        {
+            if (!_offlinePaths.TryGetValue(key, out var path)) return null;
+            var task = _localDownloads.Find(item => item.WmaDownloadKey == key && item.TrackId == track.Id &&
+                item.Quality == quality && item.Status == "Completed" && item.DownloadedBytes == item.TotalBytes);
+            if (task is null || !MatchesWmaFile(path, original, task.DownloadedBytes)) return null;
+            return (task, path);
+        }
+    }
+
+    // 歌曲菜单、歌单和专辑保存供本机播放的文件。指定音质下载仍按用户请求保留原件。
+    public Task<string> DownloadSelectionAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+    {
+        var scope = PlaybackCache.WmaScope;
+        return IMusicRepository.SaveSelectionAsync(tracks, track => track.IsLibraryWma()
+            ? DownloadWmaAsync(track, WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()), forPlayback: true, ct)
+            : EnqueueDownloadAsync(track, AudioQuality.Original, ct), ct, () => scope == PlaybackCache.WmaScope);
+    }
+
+    private async Task<DownloadTaskItem> DownloadWmaAsync(TrackItem track, AudioQuality quality,
+        bool forPlayback, CancellationToken ct)
+    {
+        var taskId = $"dl-{Guid.NewGuid():N}"[..12];
+        DownloadTaskItem Failed() =>
+            new(taskId, track.Id, track.Title, track.ArtistName, quality, 0, 0, "Failed", DateTimeOffset.UtcNow);
+        if (!track.CanPlay) return Failed();
+        var scope = PlaybackCache.WmaScope;
+        track = await WmaIdentityAsync(track, ct).ConfigureAwait(false);
+        var original = forPlayback ? await CanUseOriginalAsync(quality, ct).ConfigureAwait(false)
+            : quality == AudioQuality.Original;
+        ct.ThrowIfCancellationRequested();
+        if (scope != PlaybackCache.WmaScope) return Failed();
+        if (FindWmaDownload(track, quality, original) is { } pinned) return pinned.Task;
+        var root = ActiveBaseUrl;
+        if (string.IsNullOrWhiteSpace(root)) return Failed();
+        var key = PlaybackCache.WmaDownloadKey(track, quality, original);
+        var url = $"{root}/api/client/v1/download/{Uri.EscapeDataString(track.Id)}?{WmaOptions(quality, original)}";
+        var path = await SaveAudioAsync(url, GetOfflineFilePrefix(key), null, null, ct,
+            original ? ".wma" : ".mp3", scope).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (path is null || scope != PlaybackCache.WmaScope) return Failed();
         var size = new FileInfo(path).Length;
         var done = new DownloadTaskItem(taskId, track.Id, track.Title, track.ArtistName, quality,
-            size, size, "Completed", DateTimeOffset.UtcNow) { WmaDownloadKey = key };
+            size, size, "Completed", DateTimeOffset.UtcNow) { WmaDownloadKey = key, WmaMp3 = !original };
         lock (_localDownloads)
         {
             _offlinePaths[key] = path;

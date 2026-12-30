@@ -8,6 +8,7 @@ public sealed partial class CoreMusicRepository
 {
     private void OnPlaybackRouteChanged(object? sender, NetworkRouteKind route)
     {
+        if (route is NetworkRouteKind.LanDirect or NetworkRouteKind.WanHttps) _lastConnectedRoute = route;
         if (route == NetworkRouteKind.Disconnected) PlaybackCache.Interrupt();
         else PlaybackCache.Reset(routeChanged: true);
     }

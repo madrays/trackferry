@@ -45,6 +45,7 @@ public sealed partial class PlaybackPreloadTests
         public Func<CancellationToken, Task<HttpResponseMessage>> Reply = _ => Task.FromResult(Audio());
         public readonly List<Uri> WmaRequests = [];
         public Func<Uri, HttpResponseMessage> WmaReply = WmaResponse;
+        public readonly Dictionary<string, string> JsonReplies = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -68,7 +69,8 @@ public sealed partial class PlaybackPreloadTests
             }
             if (uri.AbsolutePath.StartsWith("/api/client/v1/download/")) return Task.FromResult(Audio());
             if (uri.AbsolutePath.EndsWith("/lyrics")) Lyrics++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(JsonReplies.GetValueOrDefault(uri.AbsolutePath, "{}")) });
         }
     }
 

@@ -52,12 +52,21 @@ public sealed partial class PlaybackStore
         if (!value) YieldPreload();
     }
 
-    private Task LoadLocalAudioAsync(TrackItem track, string uri, Func<bool> current, CancellationToken ct)
+    private async Task LoadLocalAudioAsync(TrackItem track, AudioQuality quality, Func<bool> current, CancellationToken ct)
     {
-        if (LocalCache is not { } cache) return _audioEngine.LoadTrackAsync(track, uri, gaplessPreload: false, ct);
-        if (track.IsLibraryWma()) return LoadLocalWmaAsync(track, uri, current, ct);
-        return cache.LoadAsync(_audioEngine, track, uri, _routeManager.CurrentRoute == NetworkRouteKind.Disconnected,
-            _utcNowProvider(), current, ct);
+        if (_repository is not CoreMusicRepository core)
+        {
+            var uri = await _repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
+            if (current()) await _audioEngine.LoadTrackAsync(track, uri, gaplessPreload: false, ct).ConfigureAwait(false);
+            return;
+        }
+        var source = await core.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
+        if (!current()) return;
+        if (source.Track.IsLibraryWma())
+            await LoadLocalWmaAsync(source.Track, source.Uri, current, ct).ConfigureAwait(false);
+        else
+            await core.PlaybackCache.LoadAsync(_audioEngine, track, source.Uri,
+                _routeManager.CurrentRoute == NetworkRouteKind.Disconnected, _utcNowProvider(), current, ct).ConfigureAwait(false);
     }
 
     private Task StopLocalAudioAsync(CancellationToken ct) =>

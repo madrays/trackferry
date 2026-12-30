@@ -60,8 +60,12 @@ public sealed partial class PlaybackPreloadTests
         var item = Next with { Format = "wma" };
         var synced = CoreMusicRepository.WithWmaMetadata(item, JsonSerializer.SerializeToElement(
             new { id = 202, format = "wma", source_kind = "files", folder_rel = "晨雾.WMA", media_version = "v3" }));
-        var mirrored = CoreMusicRepository.WithWmaMetadata(item, JsonSerializer.SerializeToElement(
-            new { id = "202", codec = "wma", source_kind = "files", folder_rel = "晨雾.WMA", media_version = "v3" }));
+        var mirrorRow = JsonSerializer.SerializeToElement(
+            new { id = "202", codec = "wma", source_kind = "files", folder_rel = "晨雾.WMA", media_version = "v3" });
+        var mirrored = CoreMusicRepository.WithWmaMetadata(item, mirrorRow, fromMirror: true);
+        Assert.False(CoreMusicRepository.WithWmaMetadata(item, mirrorRow).IsLibraryWma());
+        Assert.False(CoreMusicRepository.WithWmaMetadata(item, JsonSerializer.SerializeToElement(
+            new { id = "202", codec = "wma", source_kind = "files", folder_rel = "整轨.wma" }), fromMirror: true).IsLibraryWma());
         Assert.Equal(synced, mirrored);
         Assert.EndsWith("&wma=original", await s.Repo.ResolveStreamUriAsync(synced, AudioQuality.Original));
         await s.Ready(mirrored);
