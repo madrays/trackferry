@@ -32,6 +32,7 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> DeleteSpeakerAsync(string deviceId, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerHushAsync(string deviceId, string hushMode, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerMp3Async(string deviceId, bool losslessToMp3, CancellationToken ct = default);
+    Task<ApiActionResult> UpdateSpeakerWmaMp3Async(string deviceId, bool enabled, CancellationToken ct = default);
     Task<ApiActionResult> UpdateSpeakerCoverAudioIdAsync(string deviceId, string coverAudioId, CancellationToken ct = default);
     Task<ApiActionResult> TestSpeakerTakeoverAsync(string deviceId, CancellationToken ct = default);
     Task<StereoPairsOverview> GetStereoPairsAsync(CancellationToken ct = default);

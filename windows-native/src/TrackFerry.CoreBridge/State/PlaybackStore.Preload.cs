@@ -1,3 +1,4 @@
+using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Native;
@@ -54,6 +55,7 @@ public sealed partial class PlaybackStore
     private Task LoadLocalAudioAsync(TrackItem track, string uri, Func<bool> current, CancellationToken ct)
     {
         if (LocalCache is not { } cache) return _audioEngine.LoadTrackAsync(track, uri, gaplessPreload: false, ct);
+        if (track.IsLibraryWma()) return LoadLocalWmaAsync(track, uri, current, ct);
         return cache.LoadAsync(_audioEngine, track, uri, _routeManager.CurrentRoute == NetworkRouteKind.Disconnected,
             _utcNowProvider(), current, ct);
     }

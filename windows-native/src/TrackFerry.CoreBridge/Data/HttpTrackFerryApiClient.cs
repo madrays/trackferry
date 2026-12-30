@@ -447,7 +447,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     Notes: notes,
                     WatchState: string.IsNullOrEmpty(w.State) ? null : w.State,
                     WatchRecorded: w.Recorded,
-                    Deletable: !inAccount || GetBool(d, "deletable")));
+                    Deletable: !inAccount || GetBool(d, "deletable"),
+                    WmaToMp3: SpeakerWmaOption(d)));
             }
 
             // 并发补充在线且已接入音箱的实时播放态/音量（GET /api/devices/{id}/control）
@@ -542,6 +543,26 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public Task<ApiActionResult> UpdateSpeakerMp3Async(string deviceId, bool losslessToMp3, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Patch, $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { mp3 = losslessToMp3 }, "音箱转码选项已保存。", ct);
+
+    private static bool? SpeakerWmaOption(JsonElement device) =>
+        device.TryGetProperty("wma_mp3", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean() : null;
+
+    public async Task<ApiActionResult> UpdateSpeakerWmaMp3Async(string deviceId, bool enabled, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return new(false, "未找到该音箱。");
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Patch,
+            $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { wma_mp3 = enabled }, ct);
+        using (doc)
+        {
+            if (!ok) return new(false, error);
+            if (doc?.RootElement is not { ValueKind: JsonValueKind.Object } device ||
+                device.TryGetProperty("ok", out var result) && result.ValueKind != JsonValueKind.True ||
+                GetString(device, "device_id") != deviceId || SpeakerWmaOption(device) != enabled)
+                return new(false, "未能确认这台音箱的 WMA 设置，请刷新后重试。");
+            return new(true, enabled ? "这台音箱将播放转成 MP3 的 WMA 歌曲。" : "这台音箱将直接播放 WMA 原件。");
+        }
+    }
 
     public Task<ApiActionResult> UpdateSpeakerCoverAudioIdAsync(string deviceId, string coverAudioId, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Patch, $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { cover_audio_id = coverAudioId.Trim() }, "带屏默认封面已保存。", ct);
@@ -1526,13 +1547,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var durRaw = GetLong(el, "duration");
                 durMs = durRaw > 10000 ? durRaw : (durRaw > 0 ? durRaw * 1000 : 0);
             }
-            list.Add(new TrackItem(
+            var track = new TrackItem(
                 id, title, artist, artist, album, album,
                 TimeSpan.FromMilliseconds(durMs),
                 GetString(el, "format") ?? "", GetInt(el, "sample_rate"), GetInt(el, "bits"), GetInt(el, "bitrate_kbps"),
                 ResolveAbsoluteCoverUrl(GetString(el, "cover")),
                 0x1A4E5E, 0xF4C95D, false, false, false,
-                long.TryParse(id, out _) ? "曲库" : "在线", title, idx++));
+                long.TryParse(id, out _) ? "曲库" : "在线", title, idx++);
+            list.Add(CoreMusicRepository.WithWmaMetadata(track, el));
         }
         return list;
     }
@@ -2594,10 +2616,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var artist = GetString(tr, "artist") ?? GetString(e, "artist") ?? "";
                     var album = GetString(tr, "album") ?? GetString(e, "album") ?? "";
                     var cover = ResolveAbsoluteCoverUrl(GetString(tr, "cover") ?? GetString(e, "cover"));
-                    list.Add(new TrackItem(tid, title, artist, artist, album, album,
+                    var track = new TrackItem(tid, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(tr, "duration_ms", GetLong(e, "duration_ms"))),
                         GetStrOr(tr, "format", ""), GetInt(tr, "sample_rate"), GetInt(tr, "bits"), GetInt(tr, "bitrate_kbps"),
-                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++, SourceKey: "library"));
+                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++, SourceKey: "library");
+                    list.Add(CoreMusicRepository.WithWmaMetadata(track, tr));
                 }
                 else
                 {

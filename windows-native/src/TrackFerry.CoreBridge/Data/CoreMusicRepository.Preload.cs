@@ -1,4 +1,5 @@
 using System.Net;
+using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Models;
 
 namespace TrackFerry.CoreBridge.Data;
@@ -13,7 +14,7 @@ public sealed partial class CoreMusicRepository
 
     // 原文件和在线歌都可能返回无损文件。没有把握时优先遵守下载页已有的限制。
     internal bool RestrictLossless(TrackItem track, AudioQuality quality) =>
-        _wifiOnlyLossless && (quality == AudioQuality.Original || !long.TryParse(track.Id, out _)) &&
+        _wifiOnlyLossless && !track.IsLibraryWma() && (quality == AudioQuality.Original || !long.TryParse(track.Id, out _)) &&
         track.Format?.ToLowerInvariant() is not ("mp3" or "aac");
 
     internal Task<string?> PreloadAudioAsync(TrackItem track, string uri, string owner, string name, long limit,
@@ -24,6 +25,7 @@ public sealed partial class CoreMusicRepository
             !uri.StartsWith(root + "/api/client/v1/stream/", StringComparison.Ordinal)) return Task.FromResult<string?>(null);
 
         string query;
+        string? wmaExtension = null;
         if (long.TryParse(track.Id, out var id))
         {
             if (id <= 0) return Task.FromResult<string?>(null);
@@ -32,8 +34,14 @@ public sealed partial class CoreMusicRepository
             {
                 if (part is "quality=320" or "quality=192" or "quality=128") query += "&kbps=" + part[8..];
                 else if (part is "codec=aac" or "codec=mp3") query += "&" + part;
+                else if (track.IsLibraryWma() && part is "wma=original" or "wma=mp3")
+                {
+                    wmaExtension = part == "wma=original" ? ".wma" : ".mp3";
+                    query += "&" + part;
+                }
                 else if (part != "quality=original") return Task.FromResult<string?>(null);
             }
+            if (track.IsLibraryWma() && wmaExtension is null) return Task.FromResult<string?>(null);
         }
         else
         {
@@ -43,7 +51,8 @@ public sealed partial class CoreMusicRepository
             query = "preload_online=" + Uri.EscapeDataString(key);
         }
         var destination = Path.Combine(StreamCacheDirectory, name);
-        return SaveAudioAsync($"{root}/api/here/audio?{query}", destination, null, new(owner, limit, metered && _wifiOnlyLossless, progress), ct);
+        return SaveAudioAsync($"{root}/api/here/audio?{query}", destination, null,
+            new(owner, limit, metered && _wifiOnlyLossless && wmaExtension is null, progress), ct, wmaExtension);
     }
 
     private sealed record PreloadTransfer(string Owner, long Limit, bool LossyOnly, Action<long> Progress)
@@ -73,6 +82,7 @@ public sealed partial class CoreMusicRepository
         internal static string? AudioExtension(ReadOnlySpan<byte> head)
         {
             if (head.Length < 12) return null;
+            if (WmaAudio.IsAsf(head)) return ".wma";
             if (head.StartsWith("fLaC"u8)) return ".flac";
             if (head.StartsWith("RIFF"u8) && head[8..].StartsWith("WAVE"u8)) return ".wav";
             if (head.StartsWith("OggS"u8)) return ".ogg";

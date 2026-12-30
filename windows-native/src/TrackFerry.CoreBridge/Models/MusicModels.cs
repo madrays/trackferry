@@ -361,6 +361,8 @@ public sealed record DownloadTaskItem(
     DateTimeOffset EnqueuedAt
 )
 {
+    internal string? WmaDownloadKey { get; init; }
+    internal string FileKey => WmaDownloadKey ?? TrackId;
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)DownloadedBytes / TotalBytes, 0, 1);
     public string StatusLabel => Status switch
     {

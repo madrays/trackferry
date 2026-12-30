@@ -200,6 +200,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         _audioEngine = audioEngine;
         _repository = repository;
+        if (repository is CoreMusicRepository core) core.WmaEngine = audioEngine as IWmaAudioEngine;
         _routeManager = routeManager;
         _apiClient = apiClient;
         _utcNowProvider = utcNowProvider ?? (() => DateTimeOffset.UtcNow);
@@ -254,6 +255,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             });
         }
         _repository = repository;
+        if (repository is CoreMusicRepository core) core.WmaEngine = _audioEngine as IWmaAudioEngine;
         _routeManager = routeManager;
         if (apiClient is not null && !ReferenceEquals(_apiClient, apiClient))
         {
@@ -799,7 +801,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var targetState = !IsPlaying;
         if (!targetState) YieldPreload();
         if (targetState) _mvHolds = false;
-        var resumeAfterLoad = targetState && ViewingLocal && PendingBackgroundLoad is not null;
+        var resumeAfterLoad = targetState && ViewingLocal &&
+            (PendingBackgroundLoad is not null || CurrentTrack.IsLibraryWma() && LocalCache?.OpeningWma == true);
         var resumePos = PositionSeconds;
         var needReload = targetState && !resumeAfterLoad && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop &&
                          (_engineStopped || _audioEngine.ReadClockSnapshot().DurationSeconds <= 0.1);
@@ -824,7 +827,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 {
                     await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
                     var afterSnap = _audioEngine.ReadClockSnapshot();
-                    if (afterSnap.IsPlaying == 0 && QueueTotalCount > 0)
+                    if (afterSnap.IsPlaying == 0 && QueueTotalCount > 0 && CurrentTrack?.IsLibraryWma() != true)
                     {
                         await ReloadCurrentAsync(resumePos, ct).ConfigureAwait(false);
                     }

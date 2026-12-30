@@ -9,7 +9,7 @@ using Xunit;
 
 namespace TrackFerry.Desktop.Tests;
 
-public sealed class PlaybackPreloadTests
+public sealed partial class PlaybackPreloadTests
 {
     private static readonly TrackItem First = new("101", "云", "", "林", "", "", TimeSpan.FromMinutes(3),
         "FLAC", 44100, 16, 0, null, 0, 0, false, false, false, "曲库", "");
@@ -43,10 +43,19 @@ public sealed class PlaybackPreloadTests
         public int Streams;
         public int Lyrics;
         public Func<CancellationToken, Task<HttpResponseMessage>> Reply = _ => Task.FromResult(Audio());
+        public readonly List<Uri> WmaRequests = [];
+        public Func<Uri, HttpResponseMessage> WmaReply = WmaResponse;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
+            if (uri.Query.Contains("wma=", StringComparison.Ordinal))
+            {
+                WmaRequests.Add(uri);
+                if (uri.AbsolutePath == "/api/here/audio")
+                    Requests.Add((uri.Query, request.Headers.GetValues(Check).Single(), request.Headers.Range?.Ranges.Single().To));
+                return Task.FromResult(WmaReply(uri));
+            }
             if (uri.AbsolutePath == "/api/here/audio")
             {
                 Requests.Add((uri.Query, request.Headers.GetValues(Check).Single(), request.Headers.Range?.Ranges.Single().To));
@@ -63,8 +72,21 @@ public sealed class PlaybackPreloadTests
         }
     }
 
-    private sealed class Player(CoreMusicRepository repo) : IAudioEngine
+    private sealed class Player(CoreMusicRepository repo) : IAudioEngine, IWmaAudioEngine
     {
+        public bool WmaSupported;
+        public Action<string>? OpenWma;
+        public readonly List<Action<WmaFailure>> WmaFailures = [];
+        public TaskCompletionSource? Resumed;
+        public Task<bool> CanPlayWmaAsync(CancellationToken ct) => Task.FromResult(WmaSupported);
+        public Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct)
+        {
+            Opened.Add(path);
+            WmaFailures.Add(failed);
+            OpenWma?.Invoke(path);
+            At = 0;
+            return Task.CompletedTask;
+        }
         public bool HasCompleteSource { get; set; } = true;
         public bool RejectNextFile;
         public Func<Task>? OpeningFile;
@@ -99,7 +121,7 @@ public sealed class PlaybackPreloadTests
             At = 0;
         }
 
-        public Task PlayAsync(CancellationToken ct = default) { Running = true; Starts++; return Task.CompletedTask; }
+        public Task PlayAsync(CancellationToken ct = default) { Running = true; Starts++; Resumed?.TrySetResult(); return Task.CompletedTask; }
         public Task PauseAsync(CancellationToken ct = default) { Running = false; return Task.CompletedTask; }
         public Task StopAsync(CancellationToken ct = default) { Running = false; return Stopping ?? Task.CompletedTask; }
         public Task<ulong> SeekAsync(TimeSpan position, CancellationToken ct = default)

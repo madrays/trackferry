@@ -475,10 +475,10 @@
                         </Grid>
                         <TextBlock Text="每首歌实际的格式和码率，在“此刻”页歌名下面。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
 
-                        <!-- 各台音箱独立无损转 MP3 汇总 -->
+                        <!-- 各台音箱独立的转码选项 -->
                         <StackPanel x:Name="SpeakerMp3Section" Spacing="6" Visibility="Collapsed">
                             <Border Height="1" Background="{ThemeResource TfLineBrush}" />
-                            <TextBlock Text="各台音箱无损转 MP3" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="各台音箱的转码设置" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                             <StackPanel x:Name="SpeakerMp3SummaryStack" Spacing="6" />
                         </StackPanel>
 

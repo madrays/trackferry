@@ -160,6 +160,78 @@ public sealed class SettingsSafetyTests
     }
 
     [Fact]
+    public async Task SpeakerWmaFlagRequiresAnActualBooleanAndIsIndependentOfLossless()
+    {
+        using var api = new LocalApi(path => (200, path == "/api/devices" ? """
+            {"devices":[
+                {"device_id":"one","in_account":true,"mp3":true,"wma_mp3":false},
+                {"device_id":"two","in_account":true,"mp3":false,"wma_mp3":true},
+                {"device_id":"old","in_account":true,"mp3":true},
+                {"device_id":"bad","in_account":true,"wma_mp3":"false"}
+            ]}
+            """ : "{}"));
+        var devices = await api.Client.GetSpeakersAsync();
+        Assert.False(devices[0].WmaToMp3);
+        Assert.True(devices[0].LosslessToMp3);
+        Assert.True(devices[1].WmaToMp3);
+        Assert.False(devices[1].LosslessToMp3);
+        Assert.Null(devices[2].WmaToMp3);
+        Assert.Null(devices[3].WmaToMp3);
+    }
+
+    [Theory]
+    [InlineData(true, 200, """{"device_id":"d","wma_mp3":true,"mp3":false}""", true)]
+    [InlineData(false, 200, """{"device_id":"d","wma_mp3":false,"mp3":true}""", true)]
+    [InlineData(true, 200, """{"device_id":"other","wma_mp3":true}""", false)]
+    [InlineData(true, 200, """{"device_id":"d","ok":false,"wma_mp3":true}""", false)]
+    [InlineData(true, 200, """{"device_id":"d","wma_mp3":false}""", false)]
+    [InlineData(false, 200, """{"device_id":"d","mp3":false}""", false)]
+    [InlineData(true, 403, """{"error":"forbidden"}""", false)]
+    [InlineData(true, 409, """{"error":"unavailable"}""", false)]
+    public async Task WmaChangeOnlySendsRequestedFieldAndChecksDeviceReply(bool requested, int status, string body, bool accepted)
+    {
+        using var api = new LocalApi(_ => (status, body));
+        Assert.Equal(accepted, (await api.Client.UpdateSpeakerWmaMp3Async("d", requested)).Ok);
+        var request = Assert.Single(api.Requests);
+        Assert.Equal(("PATCH", "/api/devices/d"), (request.Method, request.Path));
+        var option = Assert.Single(request.Body.EnumerateObject());
+        Assert.Equal("wma_mp3", option.Name);
+        Assert.Equal(requested, option.Value.GetBoolean());
+        api.Client.HomeControlAllowed = false;
+        Assert.False((await api.Client.UpdateSpeakerWmaMp3Async("d", !requested)).Ok);
+        Assert.Single(api.Requests);
+    }
+
+    [Fact]
+    public async Task OnlySelectedSpeakerChangesWmaPlayback()
+    {
+        using var api = new SandboxTrackFerryApiClient();
+        var before = await api.GetSpeakersAsync();
+        var first = before.First();
+        Assert.True((await api.UpdateSpeakerWmaMp3Async(first.DeviceId, true)).Ok);
+        var after = await api.GetSpeakersAsync();
+        Assert.Equal(first with { WmaToMp3 = true }, after.First());
+        Assert.Equal(before.Skip(1), after.Skip(1));
+    }
+
+    [Fact]
+    public async Task ChartWmaNeedsPublishedFormatAndCannotExposeCueOrDtsOriginals()
+    {
+        using var api = new LocalApi(_ => (200, """
+            {"entries":[
+                {"track":{"id":41,"format":"WMA","source_kind":"feiniu","media_version":"new"}},
+                {"track":{"id":42,"format":"mp3","codec":"wma"}},
+                {"track":{"id":43,"format":"wma","cue":{"index":1}}},
+                {"track":{"id":44,"format":"wma","dts":true}},
+                {"track":{"id":45,"codec":"wma"}}
+            ]}
+            """));
+        var tracks = await api.Client.GetChartTracksAsync("demo", "music");
+        var wma = Assert.Single(tracks, item => item.IsLibraryWma());
+        Assert.Equal(("41", "feiniu", "new"), (wma.Id, wma.Origin, wma.MediaRevision));
+    }
+
+    [Fact]
     public async Task SandboxDistinguishesOmittedAndEmptyTemplates()
     {
         var client = new SandboxTrackFerryApiClient();
