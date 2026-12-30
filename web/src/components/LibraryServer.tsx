@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, reportOf, songsIn, type LibrarySources, type LibraryStatus, type MediaKind, type MediaReport, type MediaStep, type MediaView } from '../api';
+import { api, ApiError, sourceScan, type LibrarySources, type LibraryStatus, type MediaKind, type MediaReport, type MediaStep, type MediaView } from '../api';
 import { clock, day, timeAgo } from '../copy';
 import { ms } from '../route';
 import { SOURCES_CHANGED, Skipped, sourcesChanged } from './Feiniu';
@@ -106,11 +106,7 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
   const n = (v: number) => v.toLocaleString('zh-CN');
   const form = editing || connecting;
   const on = flip ?? (serving || connecting);
-  const last = reportOf(lib.last, kind);
-  // 不止一个来源开着时，这张卡只数它自己读进来的歌（几处都有的歌合并前的数）。
-  const many = use.order.length > 1;
-  const own = many ? songsIn(last) : lib.tracks;
-  const seen = many ? songsIn(reportOf(lib.progress, kind)) : lib.seen;
+  const { report, count } = sourceScan(lib, kind, use.order.length > 1);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -178,7 +174,7 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
     : !serving ? '已关，账号还连着'
     : view.error ? '连不上'
     : running ? '正在同步'
-    : `${n(own)} 首`;
+    : `${n(count)} 首`;
   const says = connecting && !view.linked ? `填 ${p.name} 的地址和账号，连上就用它当曲库`
     : view.linked ? <>{view.server_name || p.name} · {view.user}{view.key && ' · API 密钥'}{!serving && '。关着时曲库不从这里读，再打开不用重新登录'}</>
     : '打开后它的歌、封面、歌词、收藏和歌单都进曲库；可以和别的曲库一起开';
@@ -197,15 +193,15 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
         <>
           {view.error && <Notice tone="warn" title={`${p.name} 刚才没有应答`}><p>{view.error}。服务器恢复后自动接上，不用重新登录。</p></Notice>}
           <dl className="tally">
-            <div><dd className="num">{n(running ? seen : own)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
-            <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>
-            {!running && last?.finished_ms ? <div><dd className="num">{clock(last.finished_ms).slice(0, 5)}</dd><dt>{day(last.finished_ms)}同步</dt></div> : null}
-            {!running && last?.skipped ? <div><dd className="num">{n(last.skipped)}</dd><dt>首音箱放不了</dt></div> : null}
+            <div><dd className="num">{n(count)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
+            {!running && <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>}
+            {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
+            {!running && report?.skipped ? <div><dd className="num">{n(report.skipped)}</dd><dt>首音箱放不了</dt></div> : null}
           </dl>
           <div className="kept"><div><b>自动同步</b><small>{p.name} 里新加的歌、收藏和歌单隔多久读一次</small></div>
             <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
-          {!running && last?.skipped_by && <Skipped by={last.skipped_by} some={last.skipped_some} who={p.name} />}
-          {last?.error && <p className="field-error">{last.error}</p>}
+          {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} who={p.name} />}
+          {report?.error && <p className="field-error">{report.error}</p>}
           <dl className="kv">
             <div><dt>地址</dt><dd className="mono">{view.url}</dd></div>
             {view.server_version && <div><dt>版本</dt><dd className="num">{view.server_version}</dd></div>}

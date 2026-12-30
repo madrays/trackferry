@@ -676,6 +676,16 @@ export function reportOf(r: ScanReport | null | undefined, source: LibraryKind |
 /** 一份报告读进曲库的歌数（合并重复之前）。 */
 export const songsIn = (r: ScanReport | null | undefined) => (r?.roots ?? []).reduce((a, x) => a + x.tracks, 0);
 
+/** 同步中即使还没读到这个来源，也不能拿上轮的目录和错误填充。 */
+export function sourceScan(lib: LibraryStatus | null, source: LibraryKind | 'files', many: boolean) {
+  const scan = lib?.running ? lib.progress : lib?.last;
+  const report = reportOf(scan, source);
+  // 多来源的 seen 是总数，卡片只数本来源合并前的歌。
+  const perSource = many || (lib?.running && scan?.source === 'many');
+  const count = perSource ? songsIn(report) : lib?.running ? lib.seen : lib?.tracks ?? 0;
+  return { report, count };
+}
+
 /** A folder read besides the music folder; name is its top-level folder in the library. */
 export interface ExtraFolder { name: string; dir: string; readable: boolean; error?: string }
 /** 配给一首歌的视频。video、audio 是编码，空的是不知道。 */
