@@ -247,9 +247,58 @@ func TestLastPieceThatDoesNotCome(t *testing.T) {
 	}
 }
 
+func TestMP3RequiresWholeLastPiece(t *testing.T) {
+	tail := box("mdat", bytes.Repeat(frame(44100, 320), 40))
+	n := len(tail)
+	whole := fmt.Sprintf("bytes 0-%d/%d", n-1, n)
+	partial := fmt.Sprintf("bytes 0-%d/%d", n-1, n+100)
+	for name, tc := range map[string]struct {
+		status int
+		ranges []string
+		wantOK bool
+	}{
+		"empty 416":          {http.StatusRequestedRangeNotSatisfiable, nil, false},
+		"206 without range":  {http.StatusPartialContent, nil, false},
+		"partial 206":        {http.StatusPartialContent, []string{partial}, false},
+		"partial 200":        {http.StatusOK, []string{partial}, false},
+		"conflicting ranges": {http.StatusOK, []string{whole, partial}, false},
+		"whole 206":          {http.StatusPartialContent, []string{whole}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &converter{rate: 44100, pieces: []int{77, 40}}
+			f.serveHLS = func(w http.ResponseWriter, name string) bool {
+				if name != "00001.m4s" {
+					return false
+				}
+				for _, r := range tc.ranges {
+					w.Header().Add("Content-Range", r)
+				}
+				w.WriteHeader(tc.status)
+				if tc.status != http.StatusRequestedRangeNotSatisfiable {
+					w.Write(tail)
+				}
+				return true
+			}
+			var out bytes.Buffer
+			short, err := f.serve(t).MP3(t.Context(), "g1", 320, 44100, &out)
+			if short != 0 || (err == nil) != tc.wantOK {
+				t.Fatalf("short %v err %v", short, err)
+			}
+			if tc.wantOK && out.Len() != 117*len(frame(44100, 320)) {
+				t.Fatalf("got %d bytes", out.Len())
+			}
+		})
+	}
+}
+
 func TestBrokenConversionsAreRefused(t *testing.T) {
+	const first = "#EXTINF:2.011,\n00000.m4s\n"
+	repeated := listedConversion("#EXTM3U\n"+first+first+"#EXT-X-ENDLIST\n", 77)
+	repeated.rate = 44100
 	for name, f := range map[string]*converter{
 		"a piece in the middle is missing": {rate: 44100, pieces: []int{77, 77, 20}, lost: map[int]bool{1: true}},
+		"same piece listed twice":          repeated,
+		"last piece cut off":               {rate: 44100, pieces: []int{77, 40}, interrupted: true},
 		"shorter than the list says":       {rate: 44100, pieces: []int{77, 77, 20}, lie: 0.2},
 		"not only MP3 frames":              {rate: 44100, pieces: []int{77, 77, 20}, junk: true},
 		"another bit rate than asked":      {rate: 44100, pieces: []int{77, 77, 20}, kbps: 320},
@@ -311,6 +360,8 @@ func TestCueIncompleteListCanRetry(t *testing.T) {
 		"missing end":        {head + first, 1920},
 		"after end":          {head + first + end + next, 3840},
 		"gap":                {head + first + "#EXT-X-GAP\n" + next + end, 3840},
+		"byte range":         {head + "#EXTINF:1.920,\n#EXT-X-BYTERANGE:1024@0\n00000.m4s\n" + end, 3840},
+		"repeated URI":       {head + first + first + end, 3840},
 		"skipped":            {head + "#EXT-X-SKIP:SKIPPED-SEGMENTS=1\n" + next + end, 3840},
 		"partial tail":       {head + first + "#EXT-X-PART:DURATION=0.120,URI=\"part.m4s\"\n" + end, 2040},
 		"scanner error":      {head + first + end + strings.Repeat("x", 1<<17), 1920},
@@ -319,6 +370,33 @@ func TestCueIncompleteListCanRetry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := listedConversion(tc.list, 80, 80)
 			checkCueRejection(t, f, 48000, tc.ms, false)
+		})
+	}
+}
+
+func TestTranscodeRejectsByteRangesBeforeFetchingPieces(t *testing.T) {
+	// Reading both 72 ms boxes twice would add 144 ms, within the total tolerance.
+	part := box("mdat", bytes.Repeat(frame(48000, 320), 3))
+	list := fmt.Sprintf("#EXTM3U\n#EXTINF:0.072,\n#EXT-X-BYTERANGE:%d@0\nshared.m4s\n"+
+		"#EXTINF:0.072,\n#EXT-X-BYTERANGE:%d\nshared.m4s\n#EXT-X-ENDLIST\n", len(part), len(part))
+	for _, mode := range []string{"ordinary", "verified"} {
+		t.Run(mode, func(t *testing.T) {
+			f := listedConversion(list)
+			f.raw = bytes.Repeat(part, 2)
+			if mode == "verified" {
+				checkCueRejection(t, f, 48000, 144, false)
+			} else {
+				var out bytes.Buffer
+				short, err := f.serve(t).MP3(t.Context(), "g1", 320, 48000, &out)
+				if err == nil || short != 0 || out.Len() != 0 {
+					t.Fatal(short, err, out.Len())
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.asked) != 1 || f.asked[0] != "preset.m3u8" {
+				t.Fatal(f.asked)
+			}
 		})
 	}
 }
@@ -404,6 +482,8 @@ func TestCueRequiresWholeHLSResponses(t *testing.T) {
 	}{
 		"partial list": {"preset.m3u8", list, http.StatusPartialContent, 100, 4800, false},
 		"range error":  {"preset.m3u8", list, http.StatusRequestedRangeNotSatisfiable, 0, 2880, false},
+		"tail 416":     {"00001.m4s", tail, http.StatusRequestedRangeNotSatisfiable, 0, 2880, false},
+		"partial 200":  {"00001.m4s", tail, http.StatusOK, 100, 2880, false},
 		"partial tail": {"00001.m4s", tail, http.StatusPartialContent, 100, 2880, false},
 		"whole list":   {"preset.m3u8", list, http.StatusPartialContent, 0, 2880, true},
 	} {

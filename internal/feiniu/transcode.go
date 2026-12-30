@@ -157,7 +157,8 @@ func (m *Manager) transcode(ctx context.Context, c *client, guid string, kbps, r
 		}
 		b, err := c.fetch(ctx, dir+p.name, wait, 16<<20)
 		if err != nil {
-			if last && ctx.Err() == nil && (cue == nil || rate == 48000 && got.rate == 48000 && p.length <= shortest && missingPiece(err)) {
+			if last && ctx.Err() == nil && missingPiece(err) &&
+				(cue == nil || rate == 48000 && got.rate == 48000 && p.length <= shortest) {
 				return finish(list[:i], p.length)
 			}
 			return 0, fmt.Errorf("转码第 %d 段读不到：%w", i+1, err)
@@ -202,8 +203,8 @@ func (c *client) fetch(ctx context.Context, path string, wait time.Duration, lim
 	}
 	// media also serves range requests. Here even a parseable slice may be
 	// missing a whole segment or a whole box.
-	if r := resp.Header.Get("Content-Range"); resp.StatusCode == http.StatusPartialContent || r != "" {
-		if !strings.EqualFold(r, fmt.Sprintf("bytes 0-%d/%d", len(b)-1, len(b))) {
+	if ranges := resp.Header.Values("Content-Range"); resp.StatusCode == http.StatusPartialContent || len(ranges) != 0 {
+		if len(ranges) != 1 || !strings.EqualFold(ranges[0], fmt.Sprintf("bytes 0-%d/%d", len(b)-1, len(b))) {
 			return nil, io.ErrUnexpectedEOF
 		}
 	}
@@ -220,6 +221,7 @@ var errIncompleteList = errors.New("转码清单不完整")
 // parseList reads a finished HLS playlist: every piece and how long it lasts.
 func parseList(text string) ([]piece, error) {
 	sc := bufio.NewScanner(strings.NewReader(text))
+	seen := make(map[string]bool)
 	var out []piece
 	var length time.Duration
 	head, end, partial := false, false, false
@@ -238,6 +240,9 @@ func parseList(text string) ([]piece, error) {
 			}
 			end = true
 		case tag == "#EXT-X-GAP" || tag == "#EXT-X-SKIP":
+			return nil, errIncompleteList
+		case tag == "#EXT-X-BYTERANGE":
+			// fetch reads whole files. Each range would repeat every mdat in the file.
 			return nil, errIncompleteList
 		case tag == "#EXT-X-PART":
 			// Parts can precede their complete segment. Never drop a partial tail.
@@ -258,6 +263,10 @@ func parseList(text string) ([]piece, error) {
 			if length == 0 || strings.ContainsAny(l, "/?\\") || strings.Contains(l, "..") {
 				return nil, errors.New("转码清单里有看不懂的分片地址")
 			}
+			if seen[l] {
+				return nil, errIncompleteList
+			}
+			seen[l] = true
 			out = append(out, piece{l, length})
 			length = 0
 			partial = false
