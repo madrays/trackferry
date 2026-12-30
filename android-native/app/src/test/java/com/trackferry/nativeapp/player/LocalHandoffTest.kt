@@ -203,6 +203,28 @@ class LocalHandoffTest {
     }
 
     @Test @Config(application = TrackFerryApp::class)
+    fun recordingOnlyResumesTheSameUninterruptedPlayback() = withSession { phone, session ->
+        phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song")))
+        waitForPlayer { session.isPlaying }
+        val resume = checkNotNull(phone.pauseForAnnouncement())
+        assertFalse(session.playWhenReady)
+        resume()
+        waitForPlayer { session.isPlaying }
+
+        val unplugged = checkNotNull(phone.pauseForAnnouncement())
+        phone.onAudioOutputRemoved()
+        unplugged()
+        assertFalse(session.playWhenReady)
+
+        session.play()
+        waitForPlayer { session.isPlaying }
+        val cancelled = checkNotNull(phone.pauseForAnnouncement())
+        session.pause()
+        cancelled()
+        assertFalse(session.playWhenReady)
+    }
+
+    @Test @Config(application = TrackFerryApp::class)
     fun indexedSessionSeekChangesTheRecoveryPosition() = withSession { phone, session ->
         phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/missing", durationMs = 180_000L)))
         waitForPlayer { session.playerError != null }

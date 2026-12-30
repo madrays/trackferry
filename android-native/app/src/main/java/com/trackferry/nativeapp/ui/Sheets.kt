@@ -4357,7 +4357,8 @@ internal fun SwitchOutputSheetContent(
                         selected = isBusyRow || isDoneRow,
                         showCheckWhenSelected = false,
                         onClick = if (isClickable) {
-                            {
+                            choose@{
+                                if (busyTargetId.isNotEmpty() || doneTargetId.isNotEmpty()) return@choose
                                 busyTargetId = target.id
                                 stageText = if (target.kind == OutputKind.Local) "正在切回本机…" else "正在读取进度…"
                                 scope.launch {

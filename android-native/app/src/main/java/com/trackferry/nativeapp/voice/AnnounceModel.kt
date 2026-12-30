@@ -172,6 +172,11 @@ internal class AnnounceModel(
     private var paused = false
     private var ticker: Job? = null
     private var watcher: Job? = null
+    private var loading = false
+    var stopping by mutableStateOf(false)
+        private set
+    var stopError by mutableStateOf<String?>(null)
+        private set
 
     val speakers get() = list?.speakers.orEmpty()
     val on get() = speakers.filter { it.id !in own.off }
@@ -247,7 +252,16 @@ internal class AnnounceModel(
     val usable get() = list?.unavailable?.isEmpty() == true
 
     fun load() {
-        scope.launch { runCatching { server.targets() }.onSuccess(::show).onFailure { say(it.message, true) } }
+        if (loading) return
+        loading = true
+        say(null)
+        scope.launch {
+            try {
+                runCatching { server.targets() }.onSuccess(::show).onFailure {
+                    say(it.message?.takeIf(String::isNotBlank) ?: "读取音箱失败", true)
+                }
+            } finally { loading = false }
+        }
     }
 
     fun opened(v: Voice) {
@@ -310,6 +324,7 @@ internal class AnnounceModel(
             return say("按住不放，说完再松手")
         }
         pressedAt = null
+        ticker?.cancel()
         phase = Phase.Sending
         tick(false)
         val to = on
@@ -324,7 +339,13 @@ internal class AnnounceModel(
                     if (v !== voice) v.close() // 面板已关：录好的声音在手里，麦克风这就放开
                     goOn()
                     runCatching { withContext(work) { server.send(wav, to, own.volume, own.chime) } }
-                        .onSuccess { if (round == rounds) { job = it; watch(it.id) } }
+                        .onSuccess {
+                            if (round != rounds) return@onSuccess
+                            job = it
+                            stopping = false
+                            stopError = null
+                            watch(it.id)
+                        }
                         .onFailure { if (round == rounds) say(it.message, true) }
                 }
             } finally {
@@ -338,12 +359,26 @@ internal class AnnounceModel(
 
     fun stop() {
         val id = job?.id ?: return
-        scope.launch { runCatching { server.stop(id) }.onSuccess { if (job?.id == id) job = it } }
+        if (!playing || stopping) return
+        stopping = true
+        stopError = null
+        scope.launch {
+            try {
+                val result = runCatching { server.stop(id) }
+                if (job?.id != id || !playing) return@launch
+                result.onSuccess { job = it }.onFailure {
+                    stopError = it.message?.takeIf(String::isNotBlank) ?: "停止失败，请重试"
+                }
+            } finally {
+                if (job?.id == id) stopping = false
+            }
+        }
     }
 
     private fun giveUp() {
         if (pressedAt == null) return
         pressedAt = null
+        ticker?.cancel()
         voice?.drop()
         phase = Phase.Idle
         away = false
@@ -359,10 +394,11 @@ internal class AnnounceModel(
         watcher?.cancel()
         watcher = scope.launch {
             var missed = 0
-            while (playing) {
+            while (playing && job?.id == id) {
                 delay(if (missed == 0) 450L else 900L)
+                if (!playing || job?.id != id) break
                 runCatching { server.state(id) }.onSuccess { missed = 0; if (playing && job?.id == id) job = it }.onFailure {
-                    if (++missed > 8) {
+                    if (playing && job?.id == id && ++missed > 8) {
                         job = null
                         say("不知道后来播得怎么样了", true)
                     }

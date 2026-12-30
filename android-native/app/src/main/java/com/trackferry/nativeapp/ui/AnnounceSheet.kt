@@ -146,13 +146,14 @@ internal fun AnnounceSheet(onClose: () -> Unit) {
     val app = context.applicationContext as? TrackFerryApp
     val scope = rememberCoroutineScope()
     val model = remember {
+        var resume: (() -> Unit)? = null
         AnnounceModel(
             scope, announceServer(app), loadAnnounceKept(context), { saveAnnounceKept(context, it) },
             pauseOwn = {
-                val s = app?.playbackStore?.state?.value
-                (s?.isPlaying == true && s.outputTargetId == "local").also { if (it) app?.playbackController?.togglePlayPause() }
+                resume = app?.playbackController?.pauseForAnnouncement()
+                resume != null
             },
-            resumeOwn = { if (app?.playbackStore?.state?.value?.isPlaying == false) app.playbackController.togglePlayPause() },
+            resumeOwn = { resume?.invoke(); resume = null },
             tick = { strong -> if (strong) app?.haptics?.mediumClick() else app?.haptics?.lightTick() },
         )
     }
@@ -219,6 +220,10 @@ internal fun AnnounceSheet(onClose: () -> Unit) {
 internal fun ColumnScope.AnnounceBody(model: AnnounceModel, retryLabel: String = "再试一次", onRetry: () -> Unit = {}) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
+    if (model.list == null && model.bad) {
+        SettingUnread(model.under, model::load)
+        return
+    }
     val away = model.list?.unavailable.orEmpty()
     if (away.isNotBlank()) {
         Text(away, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = layout.controlMainIconDp))
@@ -256,8 +261,10 @@ internal fun ColumnScope.AnnounceBody(model: AnnounceModel, retryLabel: String =
     Spacer(Modifier.height(if (low) layout.spaceMdDp else layout.controlSecondaryIconDp))
     val lineStyle = TextStyle(fontSize = DesignTokens.TypeSize.titleHero, lineHeight = DesignTokens.TypeSize.titleHeroLineHeight, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum")
     Text(model.line, color = if (model.away) palette.bad else palette.ink, style = lineStyle, modifier = Modifier.fillMaxWidth().spec("announce.line", font = lineStyle))
-    if (model.playing && model.idle) AnnounceAct("停止播放", model::stop)
-    else Text(
+    if (model.playing && model.idle) {
+        model.stopError?.let { Text(it, color = palette.bad, fontSize = DesignTokens.TypeSize.body) }
+        AnnounceAct(if (model.stopping) "正在停止…" else "停止播放", model::stop)
+    } else Text(
         model.under, color = if (model.warns) palette.bad else palette.ink2, fontSize = DesignTokens.TypeSize.body, lineHeight = DesignTokens.TypeSize.bodyLineHeight, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = layout.space2xsDp),
     )
