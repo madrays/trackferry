@@ -32,12 +32,13 @@ internal fun TrackFerryApp.hasMediaLibrary() = !serverConfig.value.isSandboxMode
 internal fun TrackFerryApp.playMediaSearch(query: String) {
     val config = serverConfig.value
     if (config.isSandboxMode || config.deviceToken.isBlank()) return
-    val origin = playbackStore.playOrigin
+    val origin = playbackStore.playOrigin.takeIf { hasMediaLibrary() }
     val words = query.trim().take(100)
     writeScope.launch {
         withTimeoutOrNull(8_000) { currentMe.first { it.userId > 0 } }
-        if (serverConfig.value !== config && serverConfig.value.deviceToken != config.deviceToken) return@launch
-        if (!hasMediaLibrary() || playbackStore.playOrigin !== origin) return@launch
+        if (serverConfig.value.deviceToken != config.deviceToken || serverConfig.value.serverId != config.serverId) return@launch
+        if (!hasMediaLibrary() || origin != null && playbackStore.playOrigin !== origin) return@launch
+        val ready = playbackStore.playOrigin
         val session = networkRepository.ListSession()
         try {
             val track = withContext(Dispatchers.IO) {
@@ -47,7 +48,7 @@ internal fun TrackFerryApp.playMediaSearch(query: String) {
                     else networkRepository.searchLocalTracks(words)
                 matches.songMatch(words)
             }
-            if (!session.current() || !hasMediaLibrary() || playbackStore.playOrigin !== origin) return@launch
+            if (!session.current() || !hasMediaLibrary() || playbackStore.playOrigin !== ready) return@launch
             if (track == null) playbackStore.setErrorMessage("本机曲库里没找到能播放的歌曲，请先同步曲库")
             else playbackController.playLibrary(track, "added", online = false, onPhone = true)
         } catch (e: CancellationException) { throw e }

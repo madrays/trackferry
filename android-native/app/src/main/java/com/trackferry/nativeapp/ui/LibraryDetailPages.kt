@@ -2038,10 +2038,34 @@ internal fun playlistResumeIndex(sorted: List<Track>, resumeIdx: Int, resumeTrac
     if (resumeTrackId.isBlank() || sorted.getOrNull(resumeIdx)?.id == resumeTrackId) resumeIdx
     else sorted.indexOfFirst { it.id == resumeTrackId }.takeIf { it >= 0 } ?: resumeIdx
 
-private class PlaylistView(
+internal class PlaylistView(
     val sorted: List<Track>, val shown: List<Track>, val playable: List<Track>,
-    val positions: Map<Track, Int>, val resume: Int,
+    val positions: List<Int?>, val resume: Int, val resumePosition: Int?,
 )
+
+/** 同一份镜像对象也可能出现多次。筛选只影响可见行，跳转仍指向原队列中的那一次。 */
+internal fun playlistView(
+    sorted: List<Track>, query: String, resume: Int, available: (Track) -> Boolean,
+): PlaylistView {
+    val key = query.trim().lowercase()
+    val shown = ArrayList<Track>()
+    val playable = ArrayList<Track>()
+    val positions = ArrayList<Int?>()
+    var resumePosition: Int? = null
+    sorted.forEachIndexed { index, track ->
+        val position = if (track.sourceKey != "missing" && !track.restricted && track.dead.isBlank() && available(track)) {
+            playable.add(track)
+            playable.lastIndex
+        } else null
+        if (index == resume) resumePosition = position
+        if (key.isEmpty() || track.title.lowercase().contains(key) || track.artist.lowercase().contains(key) ||
+            track.album.lowercase().contains(key) || PinyinSearch.matches(track.title, key)) {
+            shown.add(track)
+            positions.add(position)
+        }
+    }
+    return PlaylistView(sorted, shown, playable, positions, resume, resumePosition)
+}
 
 private fun Track.asEntryRow() = ClientApiService.FavoriteRow(
     this, when (sourceKey) { "library", "missing" -> sourceKey; else -> "online" },
@@ -2202,20 +2226,11 @@ internal fun PlaylistDetailScreen(
         value = withContext(Dispatchers.Default) {
             val sorted = if (!sortByTitle || remoteTracks != null && remoteByTitle) effectiveTracks
                 else TitleOrder.sorted(effectiveTracks) { it.title }
-            val k = query.trim().lowercase()
-            val shown = if (k.isEmpty()) sorted else sorted.filter {
-                it.title.lowercase().contains(k) || it.artist.lowercase().contains(k) ||
-                    it.album.lowercase().contains(k) || PinyinSearch.matches(it.title, k)
-            }
             val resume = playlistResumeIndex(sorted, resumeIdx, resumeTrackId)
-            val positions = java.util.IdentityHashMap<Track, Int>()
-            val playable = sorted.filter {
-                val row = rows[it]
-                (it.sourceKey != "missing" && row?.state != "missing" && row?.why.isNullOrBlank()).also { valid ->
-                    if (valid) positions[it] = positions.size
-                }
+            playlistView(sorted, query, resume) { track ->
+                val row = rows[track]
+                row?.state != "missing" && row?.why.isNullOrBlank()
             }
-            PlaylistView(sorted, shown, playable, positions, resume)
         }
     }.value
     val loadingTracks = remoteTracks == null && tracks == null || view == null
@@ -2223,7 +2238,7 @@ internal fun PlaylistDetailScreen(
     val filteredTracks = view?.shown.orEmpty()
     val resumeAt = view?.resume ?: 0
     val playableSorted = view?.playable.orEmpty()
-    val hasResume = (resumeAt > 0 || resumePosMs > 0L) && resumeAt in sortedTracks.indices
+    val hasResume = (resumeAt > 0 || resumePosMs > 0L) && resumeAt in sortedTracks.indices && view?.resumePosition != null
     val resumeTrack = if (hasResume) sortedTracks[resumeAt] else null
 
     val changeRule = rememberRuleChange(listGuid, rules) { refreshPlaylist() }
@@ -2301,7 +2316,7 @@ internal fun PlaylistDetailScreen(
                                 icon = TfIcon.Play,
                                 onClick = {
                                     if (hasResume) {
-                                        val startIdx = view?.positions?.get(resumeTrack) ?: 0
+                                        val startIdx = view?.resumePosition ?: return@PwaButton
                                         app?.playbackController?.playQueue(playableSorted, startIdx, startFromMs = resumePosMs, playlistId = listGuid, ordered = orderedOnce)
                                             ?: onPlayFromIndex(playableSorted, startIdx)
                                     } else {
@@ -2432,11 +2447,11 @@ internal fun PlaylistDetailScreen(
                     )
                 }
             } else {
-                keyedItemsIndexed(filteredTracks, "pl", Track::id) { _, track ->
+                keyedItemsIndexed(filteredTracks, "pl", Track::id) { rowIndex, track ->
                     val row = entryRows[track] ?: track.asEntryRow()
                     val shownTrack = hearts[track.id]?.let { track.copy(isFavorite = it) } ?: track
                     val start: () -> Unit = {
-                        val at = view?.positions?.get(track)
+                        val at = view?.positions?.getOrNull(rowIndex)
                         if (at == null) actions?.searchFor("${track.title} ${track.artist}".trim())
                         else app?.playbackController?.playQueue(playableSorted, at, playlistId = listGuid, ordered = orderedOnce)
                             ?: onPlayFromIndex(playableSorted, at)

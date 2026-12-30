@@ -859,7 +859,7 @@ fun TrackFerryRoot(
                                     },
                                     onEnqueueNext = {
                                         app.haptics.lightTick()
-                                        app.playbackStore.enqueueNext(it)
+                                        app.playbackController.enqueue(it, next = true)
                                     },
                                     onOpenPlaylist = { created ->
                                         pendingLibraryRoute = LibraryRoute.PlaylistDetail(created.guid.ifBlank { created.id }, created)
@@ -887,7 +887,7 @@ fun TrackFerryRoot(
                                     },
                                     onEnqueueNext = {
                                         app.haptics.lightTick()
-                                        app.playbackStore.enqueueNext(it)
+                                        app.playbackController.enqueue(it, next = true)
                                     },
                                     initialQuery = pendingSearchQuery,
                                     onConsumeInitialQuery = { pendingSearchQuery = "" },
@@ -1226,7 +1226,8 @@ fun TrackFerryRoot(
                                     },
                                     onPlayNow = { track ->
                                         app.haptics.mediumClick()
-                                        route.entryStart?.invoke() ?: app.playbackController.playTrack(track)
+                                        if (route.searchOnline != null) app.playbackController.playSearch(listOf(track), 0)
+                                        else route.entryStart?.invoke() ?: app.playbackController.playTrack(track)
                                     },
                                     onPlayNext = { enqueueFromMenu(it, next = true) },
                                     onAddToTail = { enqueueFromMenu(it, next = false) },

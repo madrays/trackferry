@@ -96,6 +96,8 @@ class PlaybackStore(
 
     internal fun closeQueue() = synchronized(queueLock) {
         TfCoreBridge.closeClientQueue(queueHandle)
+        TfCoreBridge.closeClientQueue(savedHandle)
+        savedHandle = 0L
         queueHandle = 0
     }
 
@@ -202,12 +204,17 @@ class PlaybackStore(
 
     internal data class LocalSession(val state: PlaybackSnapshot, val playlist: String?, val sessionMs: Long)
     private var savedLocal: LocalSession? = null
+    private var savedHandle = 0L
 
     /** 低频界面快照的位置可能早已过时，保存播放时钟，忽略拖动中的预览点。 */
     internal fun saveLocalSession(playlist: String? = null, sessionMs: Long = 0L) = synchronized(queueLock) {
         val s = _state.value
         val position = s.pendingSeekTargetMs ?: _clock.value.positionAt(clockMs())
         savedLocal = LocalSession(s.copy(positionMs = position), playlist, sessionMs)
+        // 保存排好的原生队列。切回本机时直接交换，避免在页面线程重新灌入整库。
+        TfCoreBridge.closeClientQueue(savedHandle)
+        savedHandle = queueHandle
+        queueHandle = TfCoreBridge.openClientQueue()
     }
 
     /** 切回本机查看。保留当前音质等全局设置，只还原切走前暂停的播放会话。 */
@@ -215,7 +222,9 @@ class PlaybackStore(
         val saved = savedLocal ?: return@synchronized null
         savedLocal = null
         val s = saved.state
-        resetNativeQueue(s.queue, if (s.queue.isEmpty()) -1 else s.currentIndex, s.originalRanks)
+        TfCoreBridge.closeClientQueue(queueHandle)
+        queueHandle = savedHandle
+        savedHandle = 0L
         syncClockAnchor(s.positionMs, s.durationMs, false)
         _state.update {
             it.copy(queue = s.queue, originalRanks = s.originalRanks, currentIndex = s.currentIndex,
@@ -226,11 +235,19 @@ class PlaybackStore(
     }
 
     /** 已经从远端接回本机在放：不再放回旧的本机列表。 */
-    internal fun dropLocalSession(): LocalSession? = synchronized(queueLock) { savedLocal.also { savedLocal = null } }
+    internal fun dropLocalSession(): LocalSession? = synchronized(queueLock) {
+        TfCoreBridge.closeClientQueue(savedHandle)
+        savedHandle = 0L
+        savedLocal.also { savedLocal = null }
+    }
 
     /** 和本机清空列表一样，仍沿用本机的播放方式。 */
     internal fun clearSavedLocalQueue() = synchronized(queueLock) {
-        savedLocal = savedLocal?.let { LocalSession(PlaybackSnapshot(playMode = it.state.playMode), null, 0L) }
+        if (savedLocal != null) {
+            TfCoreBridge.closeClientQueue(savedHandle)
+            savedHandle = TfCoreBridge.openClientQueue()
+            savedLocal = LocalSession(PlaybackSnapshot(playMode = savedLocal!!.state.playMode), null, 0L)
+        }
     }
 
     /** 查看的音箱/电视没在放：歌、进度、列表都清掉，显示「没在放」，不留上一台的残影。 */
@@ -653,10 +670,14 @@ class PlaybackStore(
         }
     }
 
+    internal fun refreshMetadata(old: List<Track>, updated: List<Track>) = synchronized(queueLock) {
+        _state.update { if (it.queue === old) it.copy(queue = updated) else it }
+    }
+
     fun syncTrackMetadata(updatedTracks: List<Track>) = synchronized(queueLock) {
         val byId = updatedTracks.associateBy { it.id }
         _state.update { s ->
-            s.copy(queue = s.queue.map { q -> byId[q.id] ?: q })
+            s.copy(queue = s.queue.map { q -> if (q.canStart()) byId[q.id] ?: q else q })
         }
     }
 

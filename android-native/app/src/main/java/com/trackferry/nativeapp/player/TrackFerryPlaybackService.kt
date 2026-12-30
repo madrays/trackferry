@@ -33,6 +33,7 @@ import com.google.common.util.concurrent.SettableFuture
 import com.trackferry.nativeapp.data.catalogSlice
 import com.trackferry.nativeapp.data.libraryNumber
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
@@ -451,12 +452,18 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             val empty = LibraryResult.ofItemList(ImmutableList.copyOf(emptyList<MediaItem>()), params)
-            if (!app.hasMediaLibrary()) return Futures.immediateFuture(empty)
-            val owner = app.networkRepository.ListSession()
+            val config = app.serverConfig.value
+            if (config.isSandboxMode || config.deviceToken.isBlank()) return Futures.immediateFuture(empty)
             val reply = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
             val job = app.writeScope.launch {
                 try {
+                    if (!app.hasMediaLibrary()) kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        app.currentMe.first { it.userId > 0 }
+                    }
                     val repo = app.networkRepository
+                    if (config.deviceToken != app.serverConfig.value.deviceToken || config.serverId != app.serverConfig.value.serverId)
+                        return@launch
+                    val owner = repo.ListSession()
                     repo.awaitMirror()
                     if (!owner.current() || !app.hasMediaLibrary()) return@launch
                     val snapshot = repo.library.value
@@ -470,7 +477,7 @@ class TrackFerryPlaybackService : MediaLibraryService() {
                     // 有的车机请求一次列完。先分目录，再按请求的页码取歌，避免超出 Binder 限额。
                     val group = parentId.removePrefix(prefix + "group/").toIntOrNull()
                     val items = when {
-                        parentId == "root" && pageSize > GROUP && count > GROUP -> {
+                        parentId == "root" && pageSize == Int.MAX_VALUE && count > GROUP -> {
                             mediaRange(page, pageSize, (count - 1) / GROUP + 1).map { n ->
                                 MediaItem.Builder().setMediaId(prefix + "group/" + n)
                                     .setMediaMetadata(MediaMetadata.Builder()
@@ -499,7 +506,8 @@ class TrackFerryPlaybackService : MediaLibraryService() {
                     }
                     reply.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                 } catch (e: Exception) {
-                    if (owner.current() && !reply.isCancelled) app.playbackStore.setErrorMessage("曲库读取失败，请重新打开")
+                    if (app.serverConfig.value.deviceToken == config.deviceToken && !reply.isCancelled)
+                        app.playbackStore.setErrorMessage("曲库读取失败，请重新打开")
                 } finally { reply.set(empty) }
             }
             reply.addListener({ if (reply.isCancelled) job.cancel() }, MoreExecutors.directExecutor())
@@ -509,7 +517,9 @@ class TrackFerryPlaybackService : MediaLibraryService() {
         private var binding: com.trackferry.nativeapp.data.NetworkRepository.ListSession? = null
         private var revision = -1L
         private var prefix = ""
-        private val shown = mutableMapOf<String, Track>()
+        private val shown = object : LinkedHashMap<String, Track>(GROUP, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Track>?) = size > GROUP * 10
+        }
 
         fun resolve(id: String?): Track? = shown[id]?.takeIf {
             binding?.current() == true && app.hasMediaLibrary() &&
@@ -521,11 +531,30 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             startIndex: Int, startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val id = mediaItems.getOrNull(startIndex.coerceAtLeast(0))?.mediaId
-            if (id == null || resolve(id) == null) {
+            if (id == null || !id.startsWith(prefix) || binding?.current() != true || !app.hasMediaLibrary()) {
                 return Futures.immediateFailedFuture(IllegalArgumentException("请重新打开曲库"))
             }
-            val item = MediaItem.Builder().setMediaId(id).build()
-            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, 0L))
+            val answer = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val owner = binding
+            val job = app.writeScope.launch {
+                try {
+                    if (resolve(id) == null) {
+                        val number = id.removePrefix(prefix).toLongOrNull()
+                        check(number != null && number > 0) { "请选择曲库歌曲" }
+                        val track = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            app.networkRepository.getTrack(number.toString())
+                        }
+                        check(owner === binding && owner?.current() == true && track != null &&
+                            track.libraryNumber() == number && track.canStart()) { "这首歌已不可用" }
+                        shown[id] = track
+                    }
+                    check(resolve(id) != null) { "曲库已更新，请重新打开" }
+                    val item = MediaItem.Builder().setMediaId(id).build()
+                    answer.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, 0L))
+                } catch (e: Exception) { answer.setException(e) }
+            }
+            answer.addListener({ if (answer.isCancelled) job.cancel() }, MoreExecutors.directExecutor())
+            return answer
         }
 
         private companion object { const val GROUP = 100 }

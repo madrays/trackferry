@@ -772,6 +772,28 @@ class LocalHandoffTest {
         } finally { phone.release() }
     }
 
+    @Test fun onlyConfirmedSearchStartsEnterRecentTracks() = runBlocking {
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        try {
+            phone.listening.bind(me, base) { true }
+            val bad = FakeMvHost.track("21").copy(streamUrl = "$base/missing")
+            val good = FakeMvHost.track("22").copy(streamUrl = "$base/song")
+            phone.playSearch(listOf(bad), 0)
+            waitForPlayer { exo.playerError != null }
+            assertEquals(0L, phone.sentRevision.value)
+            assertTrue(repository.playHistory.value.isEmpty())
+            phone.playSearch(listOf(good), 0)
+            waitForPlayer { exo.isPlaying && phone.sentRevision.value == 1L }
+            phone.pauseFromSession()
+            phone.playFromSession()
+            waitForPlayer { exo.isPlaying }
+            assertEquals(1L, phone.sentRevision.value)
+            assertEquals(listOf("22"), repository.playHistory.value.map { it.trackId })
+        } finally { phone.release() }
+    }
+
     @Test fun sleepAtEndSurvivesPauseAndStopsBeforeRepeatOne() = runBlocking {
         val phone = controller()
         val exo = player()

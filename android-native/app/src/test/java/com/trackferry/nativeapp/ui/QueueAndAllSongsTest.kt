@@ -63,6 +63,17 @@ class QueueAndAllSongsTest {
         assertEquals(2, FolderRows(refreshed).sourceIndex(2))
     }
 
+    @Test fun filteredPlaylistMapsTheSameObjectToTwoPlayableOccurrences() {
+        val song = tracks(1).single().copy(title = "甲")
+        val blocked = song.copy(id = "locked", restricted = true)
+        val source = listOf(song, blocked, song.copy(id = "second", title = "乙"), song)
+        val view = playlistView(source, "甲", 3) { true }
+        assertEquals(listOf(0, null, 2), view.positions)
+        assertEquals(listOf(song, source[2], song), view.playable)
+        assertEquals(2, view.resumePosition)
+        assertEquals(null, playlistView(source, "", 1) { true }.resumePosition)
+    }
+
     @Test fun playlistResumeUsesTheSavedOccurrenceBeforeLookingUpTheSong() {
         val songs = tracks(2)
         val queue = songs + songs.first().copy()

@@ -21,9 +21,10 @@ private fun path(value: String) = URLEncoder.encode(value, "UTF-8").replace("+",
 internal fun sessionPath(id: String) = "$SESSIONS/${path(id)}"
 
 internal fun Track.songRef(): JSONObject {
+    check(!restricted && dead.isBlank() && sourceKey != "missing") { "列表含有不能转交的歌曲" }
     libraryNumber()?.let { return JSONObject().put("id", it) }
     val key = id.removePrefix("online:")
-    check(':' in key && "://" !in key && !restricted && dead.isBlank() && sourceKey != "missing") {
+    check(':' in key && "://" !in key) {
         "列表里有不能转交的歌曲，请先移除"
     }
     return JSONObject().put("online", key).put("title", title.take(100)).put("artist", artist.take(100))
@@ -77,7 +78,7 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
     }
 
     suspend fun read(view: JSONObject): SessionQueue = withContext(Dispatchers.IO) {
-        val queue = readSession(view) { id, from, size ->
+        val queue = readSession(view, owner.catalogBase(), owner::trackMetadata) { id, from, size ->
             owner.request("GET", sessionPath(id) + "/window?from=$from&limit=$size")
         }
         owner.checkCurrent()
@@ -95,8 +96,9 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
             val items = result.getJSONArray("items")
             check(count == expected && result.getInt("page") == page &&
                 items.length() == minOf(100, count - tracks.size) && items.length() > 0) { CHANGED }
+            val base = owner.catalogBase()
             for (i in 0 until items.length()) {
-                val track = ClientApiService.parseTrackObject(items.getJSONObject(i), "", "", "original")
+                val track = ClientApiService.parseTrackObject(items.getJSONObject(i), base, "", "original").copy(streamUrl = null)
                 check(track.libraryNumber() != null && seen.add(track.id)) { CHANGED }
                 tracks.add(track)
             }
@@ -131,21 +133,57 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
         }
     }
 
-    suspend fun report(queue: SessionQueue, index: Int, position: Long, paused: Boolean) = queue.lock.withLock {
-        val at = JSONObject().put("op", "at").put("slot", queue.slots[index])
+    private fun at(queue: SessionQueue, index: Int, position: Long, paused: Boolean) =
+        JSONObject().put("op", "at").put("slot", queue.slots[index])
             .put("round", queue.round).put("position_ms", position.coerceAtLeast(0))
             .put("seq", ++queue.sequence).put("paused", paused)
-        val body = JSONObject().put("rev", queue.revision).put("check", queue.check)
-            .put("ops", JSONArray().put(at))
-        val reply = owner.request("POST", sessionPath(queue.id) + "/ops", body)
-        check(reply.getLong("rev") == queue.revision && reply.getInt("at") == queue.slots[index] &&
-            reply.getLong("seq") == queue.sequence && reply.getInt("total") == queue.tracks.size) { CHANGED }
+
+    private suspend fun apply(queue: SessionQueue, revision: Long, ops: JSONArray): JSONObject {
+        val body = JSONObject().put("rev", revision).put("check", queue.check).put("ops", ops)
+        return owner.request("POST", sessionPath(queue.id) + "/ops", body).also { reply ->
+            check(reply.getLong("seq") == queue.sequence && reply.optInt("skipped") == 0 &&
+                (reply.optJSONArray("gone")?.length() ?: 0) == 0) { CHANGED }
+        }
     }
+
+    suspend fun report(queue: SessionQueue, index: Int, position: Long, paused: Boolean) = queue.lock.withLock {
+        val reply = apply(queue, queue.revision, JSONArray().put(at(queue, index, position, paused)))
+        check(reply.getLong("rev") == queue.revision && reply.getInt("at") == queue.slots[index] &&
+            reply.getInt("total") == queue.tracks.size) { CHANGED }
+    }
+
+    /** 先报当前位置，确保移除的不是正在放的那次。每批操作最多两百条。 */
+    suspend fun removeSlots(
+        queue: SessionQueue, index: Int, position: Long, paused: Boolean, removed: Set<Int>,
+        remaining: List<Track>, current: Int,
+    ): SessionQueue = withContext(Dispatchers.IO) {
+        queue.lock.withLock {
+            check(index !in removed && remaining.size + removed.size == queue.slots.size) { CHANGED }
+            var revision = queue.revision
+            var count = queue.slots.size
+            for (part in removed.chunked(199)) {
+                currentCoroutineContext().ensureActive()
+                val ops = JSONArray().put(at(queue, index, position, paused))
+                part.forEach { slot ->
+                    ops.put(JSONObject().put("op", "remove").put("slot", queue.slots[slot]).put("key", UUID.randomUUID().toString()))
+                }
+                val reply = apply(queue, revision, ops)
+                count -= part.size
+                check(reply.getInt("at") == queue.slots[index] && reply.getInt("total") == count &&
+                    reply.getString("mode") == queue.mode.wire && reply.getInt("round") == queue.round) { CHANGED }
+                revision = reply.getLong("rev")
+            }
+            val slots = queue.slots.filterIndexed { n, _ -> n !in removed }.toIntArray()
+            SessionQueue(queue.id, revision, queue.check, queue.round, queue.sequence, remaining, slots,
+                current, position, queue.mode, queue.playlist)
+        }
+    }
+
 }
 
 internal class SessionQueue(
     val id: String, val revision: Long, val check: String, val round: Int, var sequence: Long,
-    val tracks: List<Track>, val slots: IntArray, val index: Int, val position: Long,
+    var tracks: List<Track>, val slots: IntArray, val index: Int, val position: Long,
     val mode: PlayMode, val playlist: String?,
 ) {
     val lock = Mutex()
@@ -153,14 +191,15 @@ internal class SessionQueue(
 
 /** 只取当前一轮。窗口可能绕回开头，重复曲目靠 slot 区分，不能用歌曲编号去重。 */
 internal suspend fun readSession(
-    head: JSONObject, window: suspend (String, Int, Int) -> JSONObject,
+    head: JSONObject, base: String = "", metadata: suspend (List<String>) -> Map<String, Track> = { emptyMap() },
+    window: suspend (String, Int, Int) -> JSONObject,
 ): SessionQueue {
     val id = head.getString("id")
     val total = head.getInt("total")
     val index = head.getInt("index")
     val revision = head.getLong("rev")
     val round = head.getInt("round")
-    val check = head.getString("check")
+    val stamp = head.getString("check")
     val mode = PlayMode.entries.first { it.wire == head.getString("mode") }
     check(index in 0 until total && head.optInt("skipped") == 0) { CHANGED }
     val tracks = ArrayList<Track>()
@@ -169,24 +208,37 @@ internal suspend fun readSession(
     while (tracks.size < total) {
         currentCoroutineContext().ensureActive()
         val size = minOf(500, total - tracks.size)
-        val page = window(id, tracks.size, size)
+        val initial = head.optJSONArray("window")
+        val page = if (tracks.isEmpty() && total == size && initial?.length() == size &&
+            initial.getJSONObject(0).optInt("index") == 0) head else window(id, tracks.size, size)
         check(page.getString("id") == id && page.getLong("rev") == revision && page.getInt("round") == round &&
-            page.getString("check") == check && page.getInt("total") == total && page.getInt("at") == head.getInt("at")) { CHANGED }
+            page.getString("check") == stamp && page.getInt("total") == total && page.getInt("at") == head.getInt("at")) { CHANGED }
         val rows = page.getJSONArray("window")
         check(rows.length() == size) { CHANGED }
+        val cached = metadata((0 until size).mapNotNull { n ->
+            rows.getJSONObject(n).optLong("id").takeIf { it > 0 }?.toString()
+        })
         for (n in 0 until size) {
             val row = rows.getJSONObject(n)
             val slot = row.getInt("slot")
             check(row.getInt("index") == tracks.size && row.getInt("round") == round && slot >= 0 && seen.add(slot)) { CHANGED }
-            check(row.optLong("id") > 0 || ':' in row.optString("online")) { CHANGED }
+            val playable = row.getBoolean("playable")
+            check(!playable || row.optLong("id") > 0 || ':' in row.optString("online")) { CHANGED }
             slots[tracks.size] = slot
-            val track = ClientApiService.parseTrackObject(row, "", "", "original")
-            tracks.add(if (row.getBoolean("playable")) track else track.copy(dead = row.optString("why").ifBlank { "歌曲已失效" }))
+            val parsed = ClientApiService.parseTrackObject(row, base, "", "original")
+            val local = cached[parsed.id]
+            val track = if (local == null) parsed.copy(streamUrl = null) else parsed.copy(
+                streamUrl = null, qualityLabel = local.qualityLabel, sourceKey = local.sourceKey, origin = local.origin,
+                sourcePlatform = local.sourcePlatform, isOfflineCached = local.isOfflineCached, addedMs = local.addedMs,
+                isFavorite = local.isFavorite, sampleRateHz = local.sampleRateHz, bitDepth = local.bitDepth,
+                restricted = parsed.restricted || local.restricted, dead = parsed.dead.ifBlank { local.dead },
+            )
+            tracks.add(if (playable) track else track.copy(dead = row.optString("why").ifBlank { "歌曲已失效" }))
         }
     }
     check(slots[index] == head.getInt("at") && tracks[index].dead.isBlank() && !tracks[index].restricted) {
         "这首歌已失效，保留原来的播放列表"
     }
-    return SessionQueue(id, revision, check, round, head.getLong("seq"), tracks, slots, index,
+    return SessionQueue(id, revision, stamp, round, head.getLong("seq"), tracks, slots, index,
         head.getLong("position_ms"), mode, head.optString("playlist_id").ifBlank { null })
 }

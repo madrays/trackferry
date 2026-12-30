@@ -2,6 +2,7 @@ package com.trackferry.nativeapp.ui
 
 import com.trackferry.nativeapp.stage.WaterPicture
 import com.trackferry.nativeapp.data.readCatalog
+import com.trackferry.nativeapp.data.catalogSlice
 import com.trackferry.nativeapp.data.bySongName
 import com.trackferry.nativeapp.data.TrackPageReader
 import com.trackferry.nativeapp.stage.WaterBackdrop
@@ -1347,12 +1348,19 @@ internal suspend fun playLibraryRandom(
     library: LibrarySnapshot,
     onPlayQueue: (List<Track>, Int) -> Unit,
 ) {
-    val songs = if (live && app != null) {
+    val owner = app?.networkRepository?.ListSession()
+    val songs = if (live && app != null && !app.networkRepository.isOffline) {
         app.apiService.getHereRandomList(
             app.activeBaseUrl(), app.serverConfig.value.deviceToken,
             app.playbackStore.state.value.qualityTier.key, libraryRandom = true,
         ).getOrNull()?.second.orEmpty()
-    } else library.tracks.shuffled().take(ListRules.FOLLOW)
+    } else withContext(Dispatchers.IO) {
+        val source = if (live && app != null && library.trackCount != null) {
+            playbackResult { app.networkRepository.catalogSlice() }.getOrNull().orEmpty()
+        } else library.tracks
+        source.shuffled().take(ListRules.FOLLOW)
+    }
+    if (owner?.current() == false) return
     if (songs.isEmpty()) {
         app?.playbackStore?.setErrorMessage("暂时没有可随机播放的歌曲")
     } else if (app != null) {
@@ -1383,8 +1391,10 @@ internal suspend fun <T> walkMirror(pageSize: Int, fetch: (JSONObject?, Int) -> 
         }
         if (got.rows.size != minOf(pageSize, count - (at - 1) * pageSize)) return null
         if (at == goal) return got.rows
+        val next = got.next ?: return null
+        if (next.toString() == cursors[at]?.toString()) return null
         at++
-        cursors[at] = got.next ?: return null
+        cursors[at] = next
     }
 }
 

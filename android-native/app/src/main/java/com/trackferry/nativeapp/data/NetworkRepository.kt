@@ -861,6 +861,15 @@ class NetworkRepository(
             response.getOrThrow()
         }
 
+        fun catalogBase(): String = connection().first
+
+        /** 会话里的曲库歌缺少文件格式。按批补齐对应镜像的字段，后续播放仍取当前线路。 */
+        suspend fun trackMetadata(ids: List<String>): Map<String, Track> {
+            checkCurrent()
+            if (ids.isEmpty() || sqliteMirror == 0L) return emptyMap()
+            return tracksForPlaylist(ids).associateBy(Track::id).also { checkCurrent() }
+        }
+
         suspend fun downloadPlaylistZip(file: java.io.File) = withContext(Dispatchers.IO) {
             val (base, token) = connection()
             val request = okhttp3.Request.Builder().url("$base/api/client/v1/playlists/export.zip")
@@ -2201,9 +2210,25 @@ class NetworkRepository(
         }
     }
 
+    /** 投屏长列表按原始位置取页。不能拿给旧客户端的相对下标与带偏移的版本号拼接。 */
+    internal suspend fun tvWindow(owner: ListSession, snapshot: TvSnapshot, from: Int): List<Track> = withContext(Dispatchers.IO) {
+        check(homeAllowed && !snapshot.whole && from in 0 until snapshot.total) { "设备队列不可用" }
+        val path = "/api/client/v1/outputs/${encodePathSegment(snapshot.device)}/snapshot?from=$from"
+        val reply = owner.request("GET", path)
+        val now = reply.getJSONObject("playback")
+        val items = reply.getJSONArray("items")
+        check(now.getString("revision") == snapshot.revision && now.getString("entry") == snapshot.entry &&
+            now.getInt("count") == snapshot.total && reply.getInt("from") == from &&
+            items.length() == minOf(ListRules.PAGE, snapshot.total - from)) { "设备队列已更新，请返回重试" }
+        val base = owner.catalogBase()
+        List(items.length()) { ClientApiService.parseTrackObject(items.getJSONObject(it), base, "", activeQualityKey()) }
+    }
+
     suspend fun tvQueueCommand(snapshot: TvSnapshot, action: String, index: Int): Result<Unit> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
-        if (snapshot.revision.isBlank() || index !in snapshot.tracks.indices)
+        val count = if (action == "jump" && !snapshot.whole && snapshot.total > ListRules.MAX_QUEUE)
+            snapshot.total else snapshot.tracks.size
+        if (snapshot.revision.isBlank() || index !in 0 until count)
             return Result.failure(IllegalStateException("队列已更新，请刷新"))
         val body = JSONObject().put("action", action).put("index", index).put("revision", snapshot.revision)
             .put("entry", snapshot.entry).put("wait_for_confirmation", true)

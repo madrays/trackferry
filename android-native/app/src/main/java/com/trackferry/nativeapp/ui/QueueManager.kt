@@ -11,7 +11,6 @@ import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PlaySessions
 import com.trackferry.nativeapp.data.SavedSession
-import com.trackferry.nativeapp.data.libraryNumber
 import com.trackferry.nativeapp.data.playlistSongs
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
@@ -50,10 +49,12 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
     var selection by remember(queue) { mutableStateOf<Set<Int>?>(null) }
     var pending by remember { mutableStateOf<List<Track>?>(null) }
     var archive by remember { mutableStateOf(false) }
+    var castQuery by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     fun back() {
         when {
+            castQuery != null -> castQuery = null
             pending != null -> pending = null
             archive -> archive = false
             selection != null -> selection = null
@@ -61,6 +62,10 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
         }
     }
     BackHandler { back() }
+    castQuery?.let { words ->
+        CastSearch(app, playback.outputTargetId, words, back = { castQuery = null }, done = close)
+        return
+    }
     pending?.let { all ->
         if (all.size <= selectionLimit) BatchAddSheet(all, { pending = null }, { pending = null })
         else if (owner != null) {
@@ -133,7 +138,10 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
             }
             if (queue.isNotEmpty()) QueueQuery(query) { query = it }
             if (chosen != null) QueueNote("批量移除会保留当前曲目")
-            if (!local && phone.tvNow?.whole == false) QueueNote("设备只返回了当前附近的歌曲，只能在这段里查找")
+            if (!local && phone.tvNow?.whole == false) {
+                QueueNote("先查当前附近的歌曲，整份列表需要分段读取。")
+                if (query.isNotBlank()) QueueTool("查找完整列表") { castQuery = query.trim() }
+            }
             if (busy) QueueNote("正在处理…")
             if (error.isNotBlank()) QueueNote(error, true)
             if (count == 0) QueueNote(if (queue.isEmpty()) "没有在放的歌" else if (rows == null) "正在查找…" else "没找到这首歌")
@@ -269,6 +277,55 @@ private fun SplitQueue(app: TrackFerryApp, owner: NetworkRepository.ListSession,
                 }
             }
             QueueTool(if (busy) "停止后续保存" else "返回") { close() }
+        }
+    }
+}
+
+@Composable
+private fun CastSearch(app: TrackFerryApp, id: String, query: String, back: () -> Unit, done: () -> Unit) {
+    val owner = LocalListSession.current ?: return
+    val matches = remember { mutableStateListOf<Pair<Int, Track>>() }
+    var state by remember { mutableStateOf<NetworkRepository.TvSnapshot?>(null) }
+    var read by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(id, owner, query) {
+        playbackResult {
+            val snapshot = app.networkRepository.takeTvSnapshot(id).getOrThrow()
+            check(!snapshot.whole) { "设备列表已更新，请返回重新打开" }
+            state = snapshot
+            while (read < snapshot.total) {
+                currentCoroutineContext().ensureActive()
+                val page = app.networkRepository.tvWindow(owner, snapshot, read)
+                val found = withContext(Dispatchers.Default) { queueMatches(page, query) }
+                matches.addAll(found.map { (read + it) to page[it] })
+                read += page.size
+            }
+        }.onFailure { error = it.message ?: "读取失败，请返回重试" }
+    }
+    LazyColumn(Modifier.fillMaxWidth().spec("queue.cast.find")) {
+        item {
+            QueueTool("返回") { back() }
+            QueueNote("查找「$query」　已查 $read / ${state?.total ?: 0} 首，匹配 ${matches.size} 首")
+            if (error.isNotBlank()) QueueNote(error, true)
+        }
+        items(matches, key = { it.first }) { (index, track) ->
+            QueueSongRow(track.artwork, track.coverUrl, track.title, "第 ${index + 1} 首　${track.artist}",
+                enabled = !busy && track.canStart(), onPlay = {
+                    val snapshot = state ?: return@QueueSongRow
+                    if (busy || app.playbackStore.state.value.outputTargetId != id) return@QueueSongRow
+                    busy = true
+                    scope.launch {
+                        try {
+                            owner.checkCurrent()
+                            app.networkRepository.tvQueueCommand(snapshot, "jump", index).getOrThrow()
+                            done()
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { error = e.message ?: "设备未确认切歌" }
+                        finally { busy = false }
+                    }
+                })
         }
     }
 }

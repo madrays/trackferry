@@ -56,6 +56,69 @@ class RemoteControlContractTest {
         filesDir.deleteRecursively()
     }
 
+    private fun localRepository(): NetworkRepository {
+        val base = "http://127.0.0.1:${server.address.port}"
+        val service = ClientApiService()
+        return NetworkRepository(
+            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
+            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
+            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
+        )
+    }
+
+    @Test fun sessionRestoresAPausedPositionAndEditsOnlySelectedSlots() = runBlocking {
+        val repository = localRepository()
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val replies = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        val path = "/api/client/v1/play-sessions"
+        val view = JSONObject("""{"id":"set-a","rev":4,"check":"same","index":1,"at":11,"mode":"loop",
+            "seq":6,"round":3,"total":3,"list":"虚构列表","position_ms":450}""")
+        val rows = org.json.JSONArray().apply {
+            for (n in 0 until 3) put(JSONObject().put("id", n + 1).put("title", "曲目$n")
+                .put("index", n).put("slot", n + 10).put("round", 3).put("playable", true))
+        }
+        server.createContext(path) { exchange ->
+            val route = exchange.requestURI.path.removePrefix(path)
+            calls.add(exchange.requestMethod + route)
+            val result = when (route) {
+                "" -> JSONObject().put("sessions", org.json.JSONArray().put(view))
+                "/set-a/restore" -> view
+                "/set-a/window" -> JSONObject(view.toString()).put("window", rows)
+                "/set-a/find" -> JSONObject().put("rev", 4).put("songs", org.json.JSONArray().put(rows.get(2)))
+                "/set-a/ops" -> {
+                    val body = JSONObject(exchange.requestBody.bufferedReader().use { it.readText() })
+                    replies.add(body)
+                    val ops = body.getJSONArray("ops")
+                    JSONObject(view.toString()).put("seq", ops.getJSONObject(0).getLong("seq"))
+                        .put("rev", if (ops.length() > 1) 5 else 4).put("total", 4 - ops.length())
+                }
+                else -> JSONObject()
+            }
+            val bytes = result.toString().toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val sessions = PlaySessions(repository.ListSession())
+        val entry = sessions.list().single()
+        val restored = sessions.restore(entry.id)
+        assertEquals(1, restored.index)
+        assertEquals(450L, restored.position)
+        assertEquals("2", restored.tracks[restored.index].id)
+        assertEquals(listOf(2), sessions.find(restored, "曲目2"))
+        sessions.report(restored, 1, 460, true)
+        val edited = sessions.removeSlots(restored, 1, 480, true, setOf(0, 2), listOf(restored.tracks[1]), 0)
+        assertEquals(listOf(11), edited.slots.toList())
+        assertEquals(5L, edited.revision)
+        val commands = replies.last().getJSONArray("ops")
+        assertEquals(8L, commands.getJSONObject(0).getLong("seq"))
+        assertTrue(commands.getJSONObject(0).getBoolean("paused"))
+        assertEquals(listOf(10, 12), (1..2).map { commands.getJSONObject(it).getInt("slot") })
+        assertTrue(commands.getJSONObject(1).getString("key") != commands.getJSONObject(2).getString("key"))
+        sessions.remove(entry.id)
+        assertEquals("DELETE/set-a", calls.last())
+        assertTrue(calls.contains("POST/set-a/restore") && calls.contains("GET/set-a/window"))
+    }
+
     @Test
     fun longCastListIsShownButNotMoved() = runBlocking {
         server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
@@ -64,25 +127,32 @@ class RemoteControlContractTest {
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
-        val base = "http://127.0.0.1:${server.address.port}"
-        val service = ClientApiService()
-        val repository = NetworkRepository(
-            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
-            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
-            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
-        )
+        val repository = localRepository()
         assertEquals("甲", repository.tvSnapshot("tv-1").getOrThrow().tracks.single().title)
         assertTrue(repository.takeTvSnapshot("tv-1").exceptionOrNull()?.message.orEmpty().contains("20,000"))
     }
 
+    @Test fun castLastWindowJumpsByAbsoluteIndexAndRejectsChangedRevision() = runBlocking {
+        val repository = localRepository()
+        var revision = "rev"
+        server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
+            val body = """{"from":22000,"playback":{"count":22001,"revision":"$revision","entry":"entry"},
+                "items":[{"id":177,"title":"末首"}]}""".toByteArray()
+            exchange.sendResponseHeaders(if (exchange.requestURI.query == "from=22000") 200 else 400, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val state = NetworkRepository.TvSnapshot("tv-1", "rev", "entry", emptyList(), 0, 0,
+            "playing", "order", null, "", null, false, whole = false, total = 22001)
+        val owner = repository.ListSession()
+        assertEquals("177", repository.tvWindow(owner, state, 22000).single().id)
+        repository.tvQueueCommand(state, "jump", 22000).getOrThrow()
+        assertEquals(22000, JSONObject(lastBody.get()).getInt("index"))
+        revision = "changed"
+        assertTrue(runCatching { repository.tvWindow(owner, state, 22000) }.isFailure)
+    }
+
     @Test fun relayUsesTheDeviceCommandAndNeverSendsOneSongAsTheWholeList() = runBlocking {
-        val base = "http://127.0.0.1:${server.address.port}"
-        val service = ClientApiService()
-        val repository = NetworkRepository(
-            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
-            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
-            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
-        )
+        val repository = localRepository()
         server.createContext("/api/client/v1/outputs/source/snapshot") { exchange ->
             val body = """{"playback":{"revision":"r4","entry":"e3","index":22000,"count":22001,"phase":"playing"},
                 "items":[{"id":9,"title":"虚构末首"}],"whole":false}""".toByteArray()

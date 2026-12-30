@@ -1884,6 +1884,8 @@ private fun SpeakerQueueSheetContent(
     var busyKey by remember(deviceId) { mutableStateOf("") }
     var sending by remember(deviceId) { mutableStateOf(false) }
     var keepError by remember(deviceId) { mutableStateOf(false) }
+    var searching by remember(deviceId) { mutableStateOf(false) }
+    var query by remember(deviceId) { mutableStateOf("") }
     val wishes = remember(deviceId) { mutableStateListOf<RemoteQueueRow>() }
     val songs = remember(deviceId) { mutableStateListOf<RemoteQueueRow>() }
 
@@ -1985,6 +1987,14 @@ private fun SpeakerQueueSheetContent(
     val currentTrack = playback.currentTrack
     val prepared = rememberQueuePrep(app, (listOfNotNull(currentTrack?.prepSong()).asSequence() +
         (wishes.asSequence() + songs.asSequence()).map { PrepSong(it.online, it.title, it.artist) }).firstOnline())
+    val shownSongs = remember(songs.size, query, refresh, loading, searching, playback.currentTrack?.id) {
+        if (!searching || query.isBlank()) songs else songs.filter {
+            it.title.contains(query.trim(), true) || it.artist.contains(query.trim(), true)
+        }
+    }
+    val shownWishes = if (!searching || query.isBlank()) wishes else wishes.filter {
+        it.title.contains(query.trim(), true) || it.artist.contains(query.trim(), true)
+    }
     val available = !loading && busyKey.isEmpty()
     Column(modifier = Modifier.fillMaxWidth()) {
         QueueHead(deviceName, listName, modeLabel, total)
@@ -2007,6 +2017,17 @@ private fun SpeakerQueueSheetContent(
                 .weight(1f, fill = false)
                 .heightIn(max = DesignTokens.Layout.controlPlayMaxWidthDp + DesignTokens.Layout.chipHeightDp),
         ) {
+            item(key = "speaker-search") {
+                Column {
+                    QueueTool(if (searching) "收起查找" else "查找歌曲") { searching = !searching }
+                    if (searching) {
+                        QueueQuery(query) { query = it }
+                        QueueNote(if (left > 0) "还有 $left 首未加载，滑到底继续查找" else "音箱列表支持逐首跳转和移除")
+                        if (!loading && query.isNotBlank() && left == 0 && shownSongs.isEmpty() && shownWishes.isEmpty())
+                            QueueNote("后面没有匹配的歌曲")
+                    }
+                }
+            }
             if (currentTrack != null) {
                 item(key = "remote-now") {
                     QueueSongRow(
@@ -2025,9 +2046,9 @@ private fun SpeakerQueueSheetContent(
                     )
                 }
             }
-            if (wishes.isNotEmpty()) {
+            if (shownWishes.isNotEmpty()) {
                 item(key = "remote-wishes-title") { QueueHeading("下一首放") }
-                keyedItems(wishes, key = { "w-${it.key}" }) { row ->
+                keyedItems(shownWishes, key = { "w-${it.key}" }) { row ->
                     RemoteQueueSongRow(
                         row = row,
                         busy = busyKey == row.key,
@@ -2042,9 +2063,9 @@ private fun SpeakerQueueSheetContent(
                     )
                 }
             }
-            if (songs.isNotEmpty()) {
+            if (shownSongs.isNotEmpty()) {
                 item(key = "remote-next-title") { QueueHeading("接下来") }
-                keyedItems(songs, key = { "s-${it.key}" }) { row ->
+                keyedItems(shownSongs, key = { "s-${it.key}" }) { row ->
                     RemoteQueueSongRow(
                         row = row,
                         busy = busyKey == row.key,
@@ -2068,7 +2089,8 @@ private fun SpeakerQueueSheetContent(
                             playbackResult {
                                 val root = page(from)
                                 val rows = parseRows(root.optJSONArray("songs"), app.activeBaseUrl())
-                                left = if (rows.isEmpty()) 0 else root.optInt("left")
+                                check(rows.isNotEmpty() && root.optInt("left") < left) { "队列已变化，请重新读取" }
+                                left = root.optInt("left")
                                 songs.addAll(rows)
                             }.onFailure { moreError = it.message ?: "读取播放列表失败" }
                         }
