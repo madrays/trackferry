@@ -617,7 +617,13 @@ internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, o
     }
     val glow by ScreenSettings.glow.collectAsState()
     val currentGlow = remember { FocusRequester() }
-    PaneTitle("背景光影", short, if (GlowMode.Full.available) "画面发白或看不清时选兼容" else "系统版本较旧，仅支持兼容光影")
+    val glowNote = when {
+        !GlowMode.Full.available -> "系统版本较旧，自动即为兼容画法"
+        glow == GlowMode.Auto -> if (glow.combineGlows) "自动使用完整画法，画面发白时选兼容" else "自动使用兼容画法，可手动切换"
+        glow == GlowMode.Compatible -> "已使用兼容画法"
+        else -> "画面发白或看不清时选兼容"
+    }
+    PaneTitle("背景光影", short, glowNote)
     Row(Modifier.fillMaxWidth().focusProperties {
         onEnter = { currentGlow.requestFocus() }
     }.focusGroup()) {

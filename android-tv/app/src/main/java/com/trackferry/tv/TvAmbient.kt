@@ -165,18 +165,20 @@ private class CachedStageBrushes(private val combineGlows: Boolean) {
     }
 }
 
-// 设置的两栏文字直接铺在背景上。只对过亮的封面加暗幕，按 64×64 小图最亮处算一次，
-// 不随背景漂移逐帧取色。两次叠图后，白封面最多能把底色提到约 136/255。
-private fun settingsShade(image: ImageBitmap?): Float {
+// 设置的两栏文字直接铺在背景上。换封面时取 64×64 模糊小图的亮度 P85，
+// 让大片亮色触发暗幕，避免深色封面上的白字或标志压暗整页。
+internal fun settingsShade(image: ImageBitmap?): Float {
     if (image == null) return 0f
     val pixels = IntArray(image.width * image.height)
     image.readPixels(pixels)
-    val peak = pixels.maxOf {
-        val c = Color(it)
+    val brightness = FloatArray(pixels.size) { i ->
+        val c = Color(pixels[i])
         (.2126f * c.red + .7152f * c.green + .0722f * c.blue) * c.alpha
     }
+    brightness.sort()
+    val p85 = brightness[(brightness.lastIndex * .85f).toInt()]
     // 中亮的黄绿封面也会和右上光晕叠亮。深色封面保持原样。
-    return ((peak - .40f) * .9f).coerceIn(0f, .40f)
+    return ((p85 - .40f) * .9f).coerceIn(0f, .40f)
 }
 
 /**

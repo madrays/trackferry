@@ -3,10 +3,13 @@ package com.trackferry.tv
 import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.view.View
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -31,6 +34,17 @@ class AmbientContrastTest {
     @Test @Config(sdk = [30]) fun settingsOnAndroid11() = checkSettings()
     @Test fun settingsOnModernTv() = checkSettings()
 
+    @Test fun smallWhiteLogoDoesNotDimDarkCover() {
+        // 居中的白块分别占约 5% 和 10%，按实际背景先模糊再计算暗幕。
+        for (side in listOf(14, 20)) {
+            val cover = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            cover.eraseColor(Color(0xFF174072).toArgb())
+            val start = (64 - side) / 2
+            cover.setPixels(IntArray(side * side) { Color.White.toArgb() }, 0, side, start, start, side, side)
+            assertEquals("白块 ${side}×$side", 0f, settingsShade(softened(cover).asImageBitmap()), .02f)
+        }
+    }
+
     private fun checkSettings(is64Bit: Boolean = true, lowRam: Boolean = false, simple: Boolean = false) {
         ShadowVMRuntime.setIs64Bit(is64Bit)
         val host = StageHost()
@@ -52,9 +66,17 @@ class AmbientContrastTest {
         try {
             host.advance()
             val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            var drawnCover: Int? = null
+            val canvas = object : Canvas(image) {
+                override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+                    drawnCover = bitmap.getPixel(0, 0)
+                    super.drawBitmap(bitmap, src, dst, paint)
+                }
+            }
             fun draw() {
+                drawnCover = null
                 image.eraseColor(Color.White.toArgb())
-                view.draw(Canvas(image))
+                view.draw(canvas)
             }
             fun at(x: Float, y: Float) = Color(image.getPixel((x * image.width).toInt(), (y * image.height).toInt()))
             fun contrast(ink: Color, base: Color) = (ink.compositeOver(base).luminance() + .05f) / (base.luminance() + .05f)
@@ -63,6 +85,13 @@ class AmbientContrastTest {
             val dark = Color(0xFF174072)
             for (raw in listOf(null, Color.White, Color.Yellow, Color.Cyan, Color.Green, Color(0xFF808000), Color(0xFF00BA00), dark)) {
                 cover.value = raw?.let { Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(it.toArgb()) } }
+                // 模糊在后台完成，先等这张纯色封面画出来，再推进淡入动画。
+                for (i in 1..50) {
+                    host.advance(4)
+                    draw()
+                    if (drawnCover == raw?.toArgb()) break
+                }
+                assertEquals(raw?.toArgb(), drawnCover)
                 host.advance(32)
                 draw()
                 // 左栏右侧的值、右栏的标签、未聚焦按钮和版本号。

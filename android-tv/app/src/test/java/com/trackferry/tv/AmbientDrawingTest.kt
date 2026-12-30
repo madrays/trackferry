@@ -8,8 +8,11 @@ import android.graphics.RadialGradient
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -18,6 +21,10 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.roundToIntSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
@@ -132,6 +139,15 @@ class AmbientDrawingTest {
         }
     }
 
+    private fun View.glowButton(mode: GlowMode): SemanticsNode {
+        (this as ViewRootForTest).measureAndLayoutForTest()
+        fun find(node: SemanticsNode): SemanticsNode? {
+            if (node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == mode.label) return node
+            return node.children.firstNotNullOfOrNull(::find)
+        }
+        return checkNotNull(find(semanticsOwner.rootSemanticsNode)) { "找不到背景光影按钮：${mode.label}" }
+    }
+
     @Test fun remoteSwitchesBackgroundWithoutLeavingSettingsAndRestoresChoice() {
         ShadowVMRuntime.setIs64Bit(true)
         val host = StageHost()
@@ -176,7 +192,12 @@ class AmbientDrawingTest {
             // 播放常亮 → 按系统设置 → 画面动效 → 背景光影
             repeat(2 + MotionMode.entries.size) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            assertTrue("焦点到了光影一行，选项也应滚进屏幕", CarPageKit.texts(host).contains(GlowMode.Compatible.label))
+            val button = view.glowButton(GlowMode.Compatible)
+            assertEquals(true, button.config.getOrNull(SemanticsProperties.Focused))
+            val bounds = button.boundsInRoot
+            assertTrue("兼容按钮应在视口内：$bounds", !bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 &&
+                bounds.right <= view.width && bounds.bottom <= view.height)
+            assertEquals("按钮不能被滚动容器裁掉", button.size, bounds.size.roundToIntSize())
             assertEquals(GlowMode.Auto, ScreenSettings.glow.value)
             confirm(GlowMode.Compatible)
             press(KeyEvent.KEYCODE_DPAD_UP)
@@ -193,6 +214,26 @@ class AmbientDrawingTest {
             ScreenSettings.choose(host.activity, GlowMode.Auto)
             host.close()
             player.release()
+        }
+    }
+
+    @Test @Config(sdk = [23], qualifiers = "w1920dp-h1080dp-land-television-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    fun olderSettingsExplainAutomaticGlowsAndDisableFull() {
+        val host = StageHost()
+        lateinit var view: View
+        try {
+            host.show {
+                view = LocalView.current
+                Column { ScreenPane(true, false, remember { FocusRequester() }) {} }
+            }
+            host.advance()
+            assertTrue("系统版本较旧，自动即为兼容画法" in CarPageKit.texts(host))
+            val full = view.glowButton(GlowMode.Full)
+            assertTrue(!full.boundsInRoot.isEmpty)
+            assertTrue(SemanticsProperties.Disabled in full.config)
+        } finally {
+            host.close()
         }
     }
 
