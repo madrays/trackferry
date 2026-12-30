@@ -458,6 +458,18 @@ public sealed class PlaybackStoreTests
     }
 
     [Fact]
+    public async Task CancelledOutputChangeKeepsCurrentDeviceAndMode()
+    {
+        using var engine = new NativeAudioEngine(new SynthFallbackAudioEngine());
+        var before = (engine.SelectedDeviceId, engine.OutputMode, engine.AutoSampleRateSwitch);
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            engine.ConfigureOutputAsync("other", WasapiOutputMode.ExclusiveBitPerfect, false, cancel.Token));
+        Assert.Equal(before, (engine.SelectedDeviceId, engine.OutputMode, engine.AutoSampleRateSwitch));
+    }
+
+    [Fact]
     public async Task NativeAudioEngine_RoutesFallbackAndConfigureOutputDoesNotDeadlock()
     {
         using var fallback = new SynthFallbackAudioEngine();

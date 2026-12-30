@@ -32,7 +32,7 @@
                     </MenuFlyout>
                 </DropDownButton.Flyout>
             </DropDownButton>
-            <TextBlock x:Name="StatusFeedbackText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
+            <TextBlock x:Name="StatusFeedbackText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="3" x:Name="AdminReloginBtn" Content="管理员登录" Click="OnAdminLoginDialogClick" Visibility="Collapsed" FontSize="12" />
         </Grid>
 
@@ -632,7 +632,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="保存并试一下" Click="OnSavePublicUrlClick" />
                             <Button Grid.Column="2" Content="恢复安装地址" Click="OnClearPublicUrlClick" CornerRadius="10" Padding="12,6" />
                         </Grid>
-                        <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Border Height="1" Background="{ThemeResource TfLineBrush}" Margin="0,4" />
                         <TextBlock Text="在外面也想听？" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                         <TextBlock Text="填一个在外面能打开 TrackFerry 的网址（例如 https://music.example.com），在家听原文件，在外自动切换并省流量。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
@@ -646,7 +646,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="检测并保存" Click="OnSaveAwayUrlClick" />
                             <Button x:Name="DeleteAwayUrlBtn" Grid.Column="2" Content="删除在外地址" Click="OnDeleteAwayUrlClick" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
                         </Grid>
-                        <TextBlock x:Name="AwayUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="AwayUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <TextBlock x:Name="AwayStateText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <TextBlock Text="127.0.0.1 和 localhost 指的是音箱自己，要填这台 NAS 在局域网里的地址。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>

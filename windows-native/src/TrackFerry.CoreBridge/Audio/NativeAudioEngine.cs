@@ -15,6 +15,7 @@ public sealed class NativeAudioEngine : IAudioEngine
     private readonly Func<TrackItem, string, (string? CachedPath, string? CachePath, string? Bearer)>? _streamAccess;
     private readonly object _nativeStateLock = new();
     private readonly SemaphoreSlim _nativeLoadGate = new(1, 1);
+    private readonly SemaphoreSlim _outputGate = new(1, 1);
     private volatile bool _activeOnFallback = true;
     private long _loadGeneration;
     private CancellationTokenSource? _activeLoadCts;
@@ -103,13 +104,13 @@ public sealed class NativeAudioEngine : IAudioEngine
         {
             myGen = Interlocked.Increment(ref _loadGeneration);
             linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            effectiveCt = linkedCts.Token;
             var prev = Interlocked.Exchange(ref _activeLoadCts, linkedCts);
             if (prev is not null)
             {
                 try { prev.Cancel(); } catch { }
                 prev.Dispose();
             }
-            effectiveCt = linkedCts.Token;
         }
 
         if (IsNativeBackend)
@@ -305,6 +306,10 @@ public sealed class NativeAudioEngine : IAudioEngine
 
     public Task StopAsync(CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _loadGeneration);
+        var pending = Interlocked.Exchange(ref _activeLoadCts, null);
+        pending?.Cancel();
+        pending?.Dispose();
         if (IsNativeBackend)
         {
             TfAudioNative.tf_audio_desktop_stop(_nativeHandle!);
@@ -348,34 +353,33 @@ public sealed class NativeAudioEngine : IAudioEngine
         bool autoSampleRateSwitch,
         CancellationToken ct = default)
     {
-        SelectedDeviceId = deviceId;
-        OutputMode = mode;
-        AutoSampleRateSwitch = autoSampleRateSwitch;
-
-        if (IsNativeBackend)
+        // 切换设备和 MV 临时借还输出不能交错，只有实际切换成功才更新设置。
+        await _outputGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            var status = await Task.Run(() => TfAudioNative.tf_audio_desktop_set_output_device(
-                _nativeHandle!,
-                deviceId,
-                (byte)(mode == WasapiOutputMode.ExclusiveBitPerfect ? 1 : 0),
-                (byte)(autoSampleRateSwitch ? 1 : 0)), CancellationToken.None).ConfigureAwait(false);
+            if (_disposed) return false;
+            var native = false;
+            if (IsNativeBackend)
+            {
+                var status = await Task.Run(() => TfAudioNative.tf_audio_desktop_set_output_device(
+                    _nativeHandle!, deviceId,
+                    (byte)(mode == WasapiOutputMode.ExclusiveBitPerfect ? 1 : 0),
+                    (byte)(autoSampleRateSwitch ? 1 : 0)), CancellationToken.None).ConfigureAwait(false);
+                if (_disposed || status == TfNativeStatus.ExclusiveModeDenied) return false;
+                native = status == TfNativeStatus.Ok;
+                if (!native && IsNativeActiveForCurrentTrack) return false;
+            }
 
-            if (status == TfNativeStatus.Ok)
-            {
-                IsExclusiveModeActive = mode == WasapiOutputMode.ExclusiveBitPerfect;
-                _ = await _fallback.ConfigureOutputAsync(deviceId, WasapiOutputMode.Shared, autoSampleRateSwitch, ct).ConfigureAwait(false);
-                return true;
-            }
-            if (status == TfNativeStatus.ExclusiveModeDenied)
-            {
-                IsExclusiveModeActive = false;
-                return false;
-            }
+            var fallback = await _fallback.ConfigureOutputAsync(deviceId, native ? WasapiOutputMode.Shared : mode,
+                autoSampleRateSwitch, ct).ConfigureAwait(false);
+            if (_disposed || !native && !fallback) return false;
+            IsExclusiveModeActive = native ? mode == WasapiOutputMode.ExclusiveBitPerfect : _fallback.IsExclusiveModeActive;
+            SelectedDeviceId = deviceId;
+            OutputMode = mode;
+            AutoSampleRateSwitch = autoSampleRateSwitch;
+            return true;
         }
-
-        var ok = await _fallback.ConfigureOutputAsync(deviceId, mode, autoSampleRateSwitch, ct).ConfigureAwait(false);
-        IsExclusiveModeActive = _fallback.IsExclusiveModeActive;
-        return ok;
+        finally { _outputGate.Release(); }
     }
 
     public IReadOnlyList<AudioDeviceInfo> EnumerateDevices()
