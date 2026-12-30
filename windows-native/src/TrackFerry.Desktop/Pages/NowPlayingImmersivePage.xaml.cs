@@ -474,6 +474,21 @@ public sealed partial class NowPlayingImmersivePage : Page
             StageSpecSep.Visibility = Visibility.Collapsed;
         }
 
+        if (track is null && _lastTrackId is not null)
+        {
+            _lastTrackId = null;
+            _commentsLoadVersion++;
+            _commentsCts?.Cancel();
+            _comments.Clear();
+            ClearAllBubbles();
+            CommentsBadgeText.Visibility = Visibility.Collapsed;
+            TitleText.Text = PureTitleText.Text = "";
+            SubtitleText.Text = PureSubtitleText.Text = "";
+            AudioSpecBadge.Text = "";
+            AlbumArtImage.Source = null;
+            ReleaseSungLine();
+            _lastLyricIdx = -1;
+        }
         if (track is not null && (force || track.Id != _lastTrackId))
         {
             _lastTrackId = track.Id;
@@ -531,7 +546,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             _isSyncingVolume = false;
         }
 
-        if (store.CurrentLyrics is { Lines.Count: > 0 } doc)
+        if (store.CurrentLyrics is { Lines.Count: > 0 } doc && doc.TrackId == track?.Id)
         {
             if (!ReferenceEquals(LyricsList.ItemsSource, doc.Lines))
             {

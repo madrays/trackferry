@@ -1598,6 +1598,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             var runsTask = GetJsonAsync("/api/takeover/runs?limit=120&keep_requests=1", ct);
             using var doc = await GetJsonAsync("/api/commands?limit=50", ct);
             using var runsDoc = await runsTask;
+            var gotRuns = HasRuns(runsDoc);
             var runOf = new Dictionary<long, JsonElement>();
             var list = new List<CommandFlowRecord>();
             var cuts = new List<CommandFlowRecord>();
@@ -1607,11 +1608,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 cuts.Add(RunFlow(run));
                 if (GetLong(run, "command_id") is > 0 and var command) runOf.TryAdd(command, run);
             }
-            if (doc is null || !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array) return new([.. list, .. cuts], runsDoc is not null, false);
+            if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return new([.. list, .. cuts], gotRuns, false);
             foreach (var c in arr.EnumerateArray())
                 list.Add(SpokenFlow(c, runOf.TryGetValue(GetLong(c, "id"), out var run) ? run : null));
             var have = list.Select(flow => flow.Id).ToHashSet();
-            lock (_tries) return new([.. list, .. cuts.Where(cut => have.Add(cut.Id)), .. _tries], runsDoc is not null, true);
+            lock (_tries) return new([.. list, .. cuts.Where(cut => have.Add(cut.Id)), .. _tries], gotRuns, true);
         }
         catch
         {
@@ -1623,7 +1626,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public async Task<IReadOnlyList<CommandFlowRecord>?> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default)
     {
         using var doc = await GetJsonAsync($"/api/takeover/runs?limit={FlowRow.Older}&device_id={Uri.EscapeDataString(deviceId)}", ct);
-        return doc is null ? null : RunsOf(doc).Select(RunFlow).ToList();
+        return HasRuns(doc) ? RunsOf(doc).Select(RunFlow).ToList() : null;
     }
 
     /// <summary>口令和试音的接管记录只用来断开前后两段连播：口令本身可能已经排到读取范围之外。</summary>
@@ -1646,8 +1649,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         return at;
     }
 
+    private static bool HasRuns(JsonDocument? doc) =>
+        doc is not null && doc.RootElement.ValueKind == JsonValueKind.Object &&
+        doc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array;
+
     private static IEnumerable<JsonElement> RunsOf(JsonDocument? doc) =>
-        doc is not null && doc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array ? runs.EnumerateArray() : [];
+        HasRuns(doc) ? doc!.RootElement.GetProperty("runs").EnumerateArray() : [];
 
     private static bool Asked(string state, int ms) => ms > 0 || state is not ("skipped" or "disabled" or "open" or "");
     private static bool Troubled(string state) => state is "restricted" or "timeout" or "error";

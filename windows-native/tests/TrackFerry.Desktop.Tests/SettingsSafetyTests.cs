@@ -502,6 +502,21 @@ public sealed class SettingsSafetyTests
         Assert.Equal(2, adds);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(20)]
+    [InlineData(10)]
+    public void EmptyOrRepeatedCommentPageStopsPaging(int? next)
+    {
+        var paging = new CommentPaging();
+        var first = new CommentPage("a", 1, 20, 60, true, [], 20);
+        Assert.True(paging.Complete(paging.Begin()!.Value, first));
+        Assert.True(paging.HasMore);
+        Assert.True(paging.Complete(paging.Begin()!.Value, first with { NextOffset = next }));
+        Assert.False(paging.HasMore);
+        Assert.Equal(20, paging.Offset);
+    }
+
     [Fact]
     public void FailedCommentsRetrySameOffsetAndIgnoreReplacedOrClosedRequests()
     {

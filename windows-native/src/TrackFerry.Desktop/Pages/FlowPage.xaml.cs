@@ -70,6 +70,12 @@ public sealed partial class FlowPage : Page
             _older.Clear();
             _opened = null;
             _filterDeviceId = string.Empty;
+            EarsFilterPanel.Children.Clear();
+            River.Listening = [];
+            River.EnabledSources = [];
+            LivePulseSummaryText.Text = "";
+            HistoryHint.Text = "正在读取记录…";
+            HistoryRetry.Visibility = Visibility.Collapsed;
             Follow();
             RenderAll();
         }
@@ -99,7 +105,7 @@ public sealed partial class FlowPage : Page
     {
         if (_life is null || !ReferenceEquals(sender, _api)) return;
         _flows.Interrupt();
-        _ = LoadHistoryAsync(_api!, _life.Token);
+        _ = ReloadAsync(_api!, _life.Token);
     });
 
     private void OnThemeChanged(object? sender, ThemePreset preset) => DispatcherQueue.TryEnqueue(() =>
@@ -133,29 +139,49 @@ public sealed partial class FlowPage : Page
         });
     }
 
-    private async Task ReloadAsync(ITrackFerryApiClient api, CancellationToken ct)
+    private void OnHistoryRetry(object sender, RoutedEventArgs e)
     {
-        var speakers = await api.GetSpeakersAsync(ct);
-        if (ct.IsCancellationRequested) return;
-        var onlineCount = speakers.Count(s => string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase));
-        LivePulseSummaryText.Text = onlineCount > 0 ? $"{onlineCount} 台音箱实时监听中" : "当前没有音箱在听";
-
-        BuildEarsFilter(speakers);
-        River.Listening = speakers.Where(s => s.InAccount && string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase))
-            .Select(s => string.IsNullOrWhiteSpace(s.Alias) ? s.Name : s.Alias).ToArray();
-        var sources = await api.GetEnabledSourcesAsync(ct);
-        if (ct.IsCancellationRequested) return;
-        River.EnabledSources = sources;
-        await LoadHistoryAsync(api, ct);
+        if (_api is { } api && _life is { } life) _ = ReloadAsync(api, life.Token);
     }
 
-    private async Task LoadHistoryAsync(ITrackFerryApiClient api, CancellationToken ct)
+    private async Task ReloadAsync(ITrackFerryApiClient api, CancellationToken ct)
     {
         var load = ++_loads;
-        var read = await api.GetRecentFlowsAsync(ct);
-        if (ct.IsCancellationRequested || load != _loads) return; // 又重连过，用后读的那份
+        HistoryRetry.Visibility = Visibility.Collapsed;
+        HistoryHint.Text = "正在读取记录…";
+        HistoryHint.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // 历史补读不必等音箱、音源列表。每一份都只交给当前页面和当前连接。
+        var history = LoadHistoryAsync(api, load, ct);
+        try
+        {
+            var speakers = await api.GetSpeakersAsync(ct);
+            if (ct.IsCancellationRequested || load != _loads) return;
+            var listening = speakers.Where(s => s.InAccount && string.Equals(s.Presence, "online", StringComparison.OrdinalIgnoreCase))
+                .Select(s => string.IsNullOrWhiteSpace(s.Alias) ? s.Name : s.Alias).ToArray();
+            LivePulseSummaryText.Text = listening.Length > 0 ? $"{listening.Length} 台音箱实时监听中" : "当前没有音箱在听";
+            BuildEarsFilter(speakers);
+            River.Listening = listening;
+            var sources = await api.GetEnabledSourcesAsync(ct);
+            if (ct.IsCancellationRequested || load != _loads) return;
+            River.EnabledSources = sources;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (Exception) when (ct.IsCancellationRequested || load != _loads) { return; }
+        catch (Exception) { LivePulseSummaryText.Text = "音箱状态暂不可用"; }
+        await history;
+    }
+
+    private async Task LoadHistoryAsync(ITrackFerryApiClient api, int load, CancellationToken ct)
+    {
+        FlowReading read;
+        try { read = await api.GetRecentFlowsAsync(ct); }
+        catch (Exception) { read = new FlowReading([], false, false); }
+        if (ct.IsCancellationRequested || load != _loads) return;
         _flows.Reload(read);
         if (_picked is { Progress.Open: true } && _flows.Items.All(flow => flow.Id != _picked.Id)) Follow();
+        var complete = read.Runs && read.Said;
+        HistoryHint.Text = complete ? "还没有流转记录" : read.Runs || read.Said ? "部分记录未能读取" : "暂时无法读取记录";
+        HistoryRetry.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
         RenderAll();
     }
 
@@ -270,6 +296,8 @@ public sealed partial class FlowPage : Page
         if (focus is not null) RenderFocus(focus);
         var opened = filtered.FirstOrDefault(flow => flow.Id == _opened)?.DeviceId ?? "";
         RenderHistory(FlowRow.Gather(Filtered(cuts: true), _opened, focus?.Id, _older.GetValueOrDefault(opened)));
+        HistoryHint.Visibility = _rows.Count == 0 || HistoryRetry.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
         Restore(held);
     }
 

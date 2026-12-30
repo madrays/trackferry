@@ -183,6 +183,22 @@ public sealed class TrackFerryApiClientTests
     }
 
     [Fact]
+    public async Task MissingRunsAreNotTreatedAsAnEmptyHistory()
+    {
+        using var server = new FlowServer();
+        using var api = new HttpTrackFerryApiClient(server.Url);
+        server.Answers["/api/commands"] = """{"commands":[]}""";
+        server.Answers["/api/takeover/runs"] = "{}";
+        var partial = await api.GetRecentFlowsAsync();
+        Assert.True(partial.Said);
+        Assert.False(partial.Runs);
+        Assert.Null(await api.GetSpeakerSongsAsync("d1"));
+        server.Answers["/api/takeover/runs"] = """{"runs":[]}""";
+        Assert.True((await api.GetRecentFlowsAsync()).Runs);
+        Assert.Empty((await api.GetSpeakerSongsAsync("d1"))!);
+    }
+
+    [Fact]
     public async Task StoppingInHelloDiscardsTheRestOfThatSubscription()
     {
         using var server = new FlowServer("""{"flows":[{"id":1,"kind":"push","said":"歌","seen_ms":1},{"id":2,"kind":"push","said":"歌","seen_ms":2}]}""");

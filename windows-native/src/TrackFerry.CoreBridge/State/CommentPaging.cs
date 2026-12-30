@@ -36,8 +36,10 @@ public sealed class CommentPaging
             Error = page.FailureReason ?? "未收到评论，请检查网络连接";
             return true;
         }
-        Offset = page.NextOffset is int next && next > Offset ? next : Offset + page.Items.Count;
-        HasMore = page.HasMore;
+        // 旧服务端没给游标时按本页条数前进。明确返回原游标或空页时不再重复请求。
+        var next = page.NextOffset ?? (long)Offset + page.Items.Count;
+        HasMore = page.HasMore && next > Offset && next <= int.MaxValue;
+        if (next > Offset && next <= int.MaxValue) Offset = (int)next;
         return true;
     }
 }
