@@ -280,6 +280,7 @@ fun MoreScreen(
                         },
                         needsAttention = needsAttention,
                         onListen = if (localPlayerMode) actions?.openPlayerPanel else null,
+                        onPlayerPanel = actions?.openPlayerPanel,
                     )
 
                 MoreSubPage.Speakers -> SpeakersAlarmsPage(
@@ -347,8 +348,11 @@ internal fun MoreHomeContent(
     onOpenSubPage: (MoreSubPage) -> Unit,
     needsAttention: Boolean = false,
     onListen: ((SheetRoute) -> Unit)? = null,
+    onPlayerPanel: ((SheetRoute) -> Unit)? = null,
 ) {
-    val rows = if (onListen == null) visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) else listeningRows
+    val rows = if (onListen != null) listeningRows else
+        visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) +
+            listeningRows.filter { onPlayerPanel != null && it.listen in listOf(SheetRoute.Downloads, SheetRoute.PlayerSettings) }
     val palette = LocalPalette.current
     val fling = rememberIosFlingBehavior()
     val bottomClearance = contentBottomClearance(hasNowBar = true)
@@ -419,7 +423,7 @@ internal fun MoreHomeContent(
                                 .heightIn(min = rowHeight)
                                 .then(if (row.listen == SheetRoute.PlayerSettings) Modifier.spec("listen.more.settings",
                                     padLeft = DesignTokens.Layout.gutterDp, padRight = DesignTokens.Layout.gutterDp) else Modifier)
-                                .clickable(role = Role.Button) { row.page?.let(onOpenSubPage) ?: row.listen?.let { onListen?.invoke(it) } }
+                                .clickable(role = Role.Button) { row.page?.let(onOpenSubPage) ?: row.listen?.let { (onListen ?: onPlayerPanel)?.invoke(it) } }
                                 .padding(horizontal = DesignTokens.Layout.deviceIconDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

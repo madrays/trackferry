@@ -772,6 +772,57 @@ class LocalHandoffTest {
         } finally { phone.release() }
     }
 
+    @Test fun sleepAtEndSurvivesPauseAndStopsBeforeRepeatOne() = runBlocking {
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        try {
+            phone.listening.bind(me, base) { true }
+            phone.playQueue(listOf(FakeMvHost.track("11"), FakeMvHost.track("12")))
+            waitForPlayer { exo.isPlaying }
+            phone.store.setPlayMode(com.trackferry.nativeapp.model.PlayMode.RepeatOne)
+            phone.listening.sleep(-1)
+            phone.pauseFromSession()
+            phone.playFromSession()
+            waitForPlayer { exo.isPlaying }
+            assertTrue(phone.listening.sleepPlan.value?.afterSong == true)
+            exo.seekTo(exo.duration)
+            waitForPlayer { !exo.playWhenReady }
+            assertEquals("11", phone.store.state.value.currentTrack?.id)
+            assertEquals(0L, phone.store.currentPositionMs())
+            assertEquals(null, phone.listening.sleepPlan.value)
+        } finally { phone.release() }
+    }
+
+    @Test fun manualSwitchRetiresOnlyTheSongTimerAndAccountSwitchCancelsTheDeadline() = runBlocking {
+        val phone = controller()
+        phone.attachExternalPlayer(player())
+        try {
+            phone.listening.bind(me, base) { true }
+            phone.playQueue(listOf(FakeMvHost.track("11"), FakeMvHost.track("11")))
+            phone.listening.sleep(-1)
+            val plan = checkNotNull(phone.listening.sleepPlan.value)
+            assertFalse(plan.matchesEnd("speaker", phone.occurrence))
+            phone.nextTrack()
+            assertFalse(plan.matchesEnd("local", phone.occurrence))
+            assertEquals(null, phone.listening.sleepPlan.value)
+            phone.listening.sleep(15)
+            phone.selectQueueIndex(0)
+            assertTrue(phone.listening.until.value > 0)
+            phone.listening.bind(me.copy(serverId = "another"), base) { true }
+            assertEquals(0L, phone.listening.until.value)
+            assertEquals(null, phone.listening.sleepPlan.value)
+        } finally { phone.release() }
+    }
+
+    @Test fun devicePauseIsGuardedAgainstAnotherRunAndEntry() {
+        val first = RemoteMoment(1, "r", "a", "song", 100, false) {}
+        assertTrue(first.same(first.copy(left = 0)))
+        assertFalse(first.same(first.copy(run = 2)))
+        assertFalse(first.same(first.copy(entry = "b")))
+        assertFalse(first.same(first.copy(revision = "changed")))
+    }
+
     @Test fun endOfListParksAtStartUntilPlay() = runBlocking {
         val phone = controller()
         val exo = player()

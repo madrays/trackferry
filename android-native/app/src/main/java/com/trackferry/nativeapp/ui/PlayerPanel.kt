@@ -275,7 +275,8 @@ internal fun RecentSongs(recent: List<HeardTrack>, current: String?, playing: Bo
 internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRoute) -> Unit, pop: () -> Unit) {
     val listening = app.playbackController.listening
     val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
-    val until by listening.until.collectAsState()
+    val sleep by listening.sleepPlan.collectAsState()
+    val until = sleep?.deadline ?: 0L
     if (route == SheetRoute.Downloads) {
         val library by app.repository.library.collectAsState()
         var downloaded by remember { mutableStateOf<List<Track>?>(null) }
@@ -306,18 +307,27 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
             SheetRoute.Sleep -> {
                 var now by remember { mutableStateOf(System.currentTimeMillis()) }
                 LaunchedEffect(until) { while (until > now) { delay(1_000); now = System.currentTimeMillis() } }
-                if (until > 0L) ListenOption("取消定时", "还剩 ${((until - now + 59_999) / 60_000).coerceAtLeast(1)} 分钟") {
-                    listening.sleep(0)
+                val target = app.playbackController.sleepOutput()?.name ?: "本机"
+                sleep?.let { plan ->
+                    val remaining = if (plan.afterSong) "播完这首暂停" else "还剩 ${((until - now + 59_999) / 60_000).coerceAtLeast(1)} 分钟"
+                    ListenOption("取消定时", "${plan.name} · $remaining") {
+                        listening.sleep(0)
+                        pop()
+                    }
+                }
+                ListenOption("播完这首暂停", target, enabled = playback.currentTrack != null, tag = "player.sleep.song") {
+                    listening.sleep(-1)
                     pop()
                 }
+                if (playback.outputTargetId != "local") QueueNote("手机需保持连接。设备按回报的进度暂停，已换歌或无法确认时会取消本首定时。")
                 listOf(15, 30, 45, 60).forEach { minutes ->
-                    ListenOption("$minutes 分钟后暂停") { listening.sleep(minutes); pop() }
+                    ListenOption("$minutes 分钟后暂停", target) { listening.sleep(minutes); pop() }
                 }
             }
             SheetRoute.PlayerSettings -> {
                 val me by app.currentMe.collectAsState()
-                if (me.canChangeMode) ModeRow(listening = true) { push(SheetRoute.Experience) }
-                ListenOption("睡眠定时", if (until > 0) "已开启" else "") { push(SheetRoute.Sleep) }
+                if (me.canChangeMode) ModeRow(listening = me.isLocalPlayer) { push(SheetRoute.Experience) }
+                ListenOption("睡眠定时", sleep?.let { it.name + " · 已开启" }.orEmpty()) { push(SheetRoute.Sleep) }
                 var showPreload by remember { mutableStateOf(false) }
                 PreloadSettingsCard(app, showPreload) { showPreload = !showPreload }
                 var size by remember { mutableStateOf(app.preferences.loadLyricFontSize()) }

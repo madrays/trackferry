@@ -270,6 +270,8 @@ internal class ListeningSession(private val root: File, private val controller: 
     private val _until = MutableStateFlow(0L)
     val until = _until.asStateFlow()
     private var timer: Job? = null
+    private val _sleepPlan = MutableStateFlow<SleepTarget?>(null)
+    val sleepPlan = _sleepPlan.asStateFlow()
     private var observer: Job? = null
     private var warned = false
     private var lastSave = 0L
@@ -300,8 +302,8 @@ internal class ListeningSession(private val root: File, private val controller: 
     suspend fun bind(me: ClientMeInfo, base: String, valid: () -> Boolean) {
         val key = if (me.serverId.isNotBlank() && me.userId > 0L) "${me.serverId}:${me.userId}" else ""
         if (owner == key && archive != null) {
+            if (localOnly != me.isLocalPlayer) sleep(0)
             localOnly = me.isLocalPlayer
-            if (!localOnly) sleep(0)
             return
         }
         detach()
@@ -441,21 +443,61 @@ internal class ListeningSession(private val root: File, private val controller: 
 
     fun sleep(minutes: Int) {
         timer?.cancel()
+        timer = null
         _until.value = 0L
-        if (!active || minutes !in listOf(15, 30, 45, 60)) return
-        val end = System.currentTimeMillis() + minutes * 60_000L
-        _until.value = end
-        timer = scope.launch {
-            delay((end - System.currentTimeMillis()).coerceAtLeast(0L))
-            checkDeadline()
+        _sleepPlan.value = null
+        if (minutes !in listOf(-1, 15, 30, 45, 60) || archive == null) return
+        val state = store.state.value
+        val remote = controller.sleepOutput()
+        if (state.outputTargetId != "local" && (remote == null || localOnly)) {
+            store.setErrorMessage("设备不可用，请重新选择")
+            return
         }
+        if (minutes == -1 && state.currentTrack == null) {
+            store.setErrorMessage("请先选择要播放的歌曲")
+            return
+        }
+        val end = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        val plan = SleepTarget(state.outputTargetId, remote?.name ?: "本机", end, controller.occurrence, state.currentTrack?.id)
+        _sleepPlan.value = plan
+        if (remote == null) {
+            // 预取和 MV 只关心本机定时。
+            _until.value = end
+            if (!plan.afterSong) timer = scope.launch {
+                delay((end - System.currentTimeMillis()).coerceAtLeast(0L))
+                if (_sleepPlan.value === plan) checkDeadline()
+            }
+        } else timer = scope.launch {
+            try {
+                controller.waitForRemotePause(remote, plan)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (_sleepPlan.value === plan) store.setErrorMessage("${plan.name} 未确认暂停，${e.message.orEmpty()}")
+            } finally {
+                if (_sleepPlan.value === plan) _sleepPlan.value = null
+            }
+        }
+    }
+
+    fun songChanged(replaced: Boolean = false) {
+        val plan = _sleepPlan.value ?: return
+        if (plan.local && (plan.afterSong || replaced)) sleep(0)
+    }
+
+    fun takeEnd(): Boolean {
+        val plan = _sleepPlan.value ?: return false
+        if (!plan.matchesEnd(store.state.value.outputTargetId, controller.occurrence)) return false
+        sleep(0)
+        return true
     }
 
     fun checkDeadline(): Boolean {
         if (_until.value <= 0L || System.currentTimeMillis() < _until.value) return false
         _until.value = 0L
+        _sleepPlan.value = null
+        if (store.state.value.outputTargetId != "local") return false
         controller.cancelPendingRecovery()
-        if (active && store.state.value.let { it.outputTargetId == "local" && it.isPlaying }) controller.pauseFromSession()
+        if (store.state.value.isPlaying) controller.pauseFromSession()
         return true
     }
 }

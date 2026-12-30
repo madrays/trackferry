@@ -468,6 +468,7 @@ class PlaybackController(
         driftJob?.cancel()
         loadJob?.cancel()
         player?.stop()
+        listening.songChanged()
         occurrence++
         store.selectTrackAt(after.currentIndex, autoPlay = before.isPlaying)
         prepareAndPlay(track, startFromMs = 0L, autoPlay = before.isPlaying)
@@ -916,6 +917,11 @@ class PlaybackController(
         }
     }
 
+    internal fun sleepOutput() = activeRemoteTarget()
+    internal suspend fun waitForRemotePause(target: OutputTarget, plan: SleepTarget) {
+        checkNotNull(activeNetworkRepository()) { "设备不可用" }.waitToPause(target, plan)
+    }
+
     private fun activeRemoteTarget(): OutputTarget? {
         if (!homeAllowed()) return null
         val id = store.state.value.outputTargetId
@@ -1112,6 +1118,7 @@ class PlaybackController(
         // 出错停下的播放器还留着播放意图，先收掉，免得装新版本时把自己的加载取消。
         if (!playing) player?.pause()
         playRequest++
+        listening.songChanged()
         occurrence++
         store.replaceCurrentTrack(next)
         store.reconcileClock(position, next.durationMs, playing)
@@ -1205,6 +1212,7 @@ class PlaybackController(
             clearMediaItems()
         }
         releasePreload()
+        listening.songChanged(replaced = true)
         occurrence++
         boundSession = session
         store.adopt(ready, autoPlay = false)
@@ -1354,6 +1362,7 @@ class PlaybackController(
         playRequest++
         activePlaylistId = null
         driftJob?.cancel()
+        if (store.state.value.outputTargetId == "local") listening.songChanged(replaced = true)
         occurrence++
         store.setQueue(listOf(track), startIndex = 0, autoPlay = true)
         if (startFromMs > 0L) {
@@ -1412,6 +1421,7 @@ class PlaybackController(
         activePlaylistId = playlistId?.takeIf { it.isNotBlank() }
         activePlaylistSessionMs = System.currentTimeMillis()
         lastProgressReportWallMs = 0L
+        if (store.state.value.outputTargetId == "local") listening.songChanged(replaced = true)
         occurrence++
         if (prepared == null) store.setQueue(tracks, startIndex, autoPlay = true)
         else store.adopt(prepared, autoPlay = true)
@@ -1490,6 +1500,7 @@ class PlaybackController(
             editTvQueue("jump", index)
             return
         }
+        listening.songChanged()
         occurrence++
         store.selectTrackAt(index, autoAdvance = autoAdvance)
         val track = store.state.value.currentTrack ?: return
@@ -1780,6 +1791,7 @@ class PlaybackController(
                 endRemoteSwitch()
                 store.setBuffering(false)
                 store.setOutputTarget("local")
+                listening.songChanged(replaced = true)
                 occurrence++
                 installedOccurrence = occurrence
                 confirmedHere()
@@ -2003,6 +2015,16 @@ class PlaybackController(
 
     private fun handleTrackEnded() {
         if (listening.checkDeadline()) return
+        if (listening.takeEnd()) {
+            nextAudio?.interrupt()
+            pauseFromSession()
+            seekTo(0L)
+            store.reconcileClock(0L, isPlaying = false)
+            listening.save()
+            reportSession(force = true)
+            pushWidgetState(force = true)
+            return
+        }
         val mode = store.state.value.playMode
         if (mode == PlayMode.RepeatOne) {
             occurrence++
@@ -2074,7 +2096,9 @@ class PlaybackController(
                         actualDur = exo.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: track.durationMs
                         nextPos = exo.currentPosition.coerceAtLeast(0L)
                         store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
-                        nextAudio?.tick(nextPos, actualDur - nextPos, exo.totalBufferedDuration, exo.isLoading)
+                        if (listening.sleepPlan.value?.matchesEnd("local", occurrence) != true)
+                            nextAudio?.tick(nextPos, actualDur - nextPos, exo.totalBufferedDuration, exo.isLoading)
+                        else nextAudio?.interrupt()
                     } else {
                         actualDur = track.durationMs
                         nextPos = (store.currentPositionMs() + dt)
@@ -2180,6 +2204,7 @@ class PlaybackController(
     }
 
     fun release() {
+        listening.sleep(0)
         catalogJob?.cancel()
         reportJob?.cancel()
         handoffEpoch++
