@@ -33,15 +33,23 @@ import (
 	"trackferry/internal/store"
 )
 
-// Playable formats by extension; anything else speakers cannot decode and is not indexed.
+// Extension mappings shared with remoteRow.
 var formats = map[string]string{".mp3": "mp3", ".flac": "flac", ".m4a": "m4a", ".aac": "aac", ".ogg": "ogg", ".wav": "wav", ".strm": "strm"}
+
+// 本地 WMA 还要核对 ASF 内容。远程曲目的 WMA 和 DTS 判定由来源负责。
+func localFormat(ext string) string {
+	if ext == ".wma" {
+		return "wma"
+	}
+	return formats[ext]
+}
 
 func isM3UExt(ext string) bool {
 	return ext == ".m3u8" || ext == ".m3u"
 }
 
 func isScannableExt(ext string) bool {
-	return formats[ext] != "" || isM3UExt(ext)
+	return localFormat(ext) != "" || isM3UExt(ext)
 }
 
 // RootReport is one root's share of a scan.
@@ -1250,7 +1258,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(p))
-		format := formats[ext]
+		format := localFormat(ext)
 		m3uFile := isM3UExt(ext)
 		// 兼容符号链接与 FUSE/CD2 挂载：当 DirEntry 非普通文件类型时，通过 Stat 核验目标文件。
 		var fi fs.FileInfo
@@ -1457,12 +1465,16 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			l.mu.Unlock()
 		} else {
 			m, err := readAudioFile(p, ext)
-			if err != nil && (errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) || len(previous[rel]) > 0 && isAudioReadErr(err)) {
-				noteDenied(rel, path.Dir(rel))
-				return nil
-			}
 			if err != nil {
+				if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) ||
+					(ext == ".wma" || len(previous[rel]) > 0) && isAudioReadErr(err) {
+					noteDenied(rel, path.Dir(rel))
+					return nil
+				}
 				note(rel, false)
+				if ext == ".wma" {
+					return nil // ASF 还可能是视频或加密流，不能只凭文件名收录。
+				}
 			}
 			t := store.TrackRow{Path: rel, Root: rr.Name, Size: fi.Size(), MTimeMS: fi.ModTime().UnixMilli(), Title: m.Title, Artist: m.Artist,
 				Album: m.Album, DurationMS: m.Duration.Milliseconds(), Format: format, SampleRate: m.SampleRate, Bits: m.Bits, Tagged: m.Title != "",
@@ -1634,7 +1646,7 @@ func localSkipReason(ext string) string {
 	switch ext {
 	case ".dts":
 		return "dts"
-	case ".ape", ".dsf", ".dff", ".wma", ".wv", ".opus", ".aiff", ".aif", ".mpc":
+	case ".ape", ".dsf", ".dff", ".wv", ".opus", ".aiff", ".aif", ".mpc":
 		return "format"
 	default:
 		return ""

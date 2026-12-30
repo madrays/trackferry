@@ -27,7 +27,7 @@ type Meta struct {
 	Duration             time.Duration
 	SampleRate, Bits     int
 	Picture              bool // the file carries a cover of its own
-	Kbps                 int  // MP3: the frames' bit rate, the average for variable rates
+	Kbps                 int  // MP3 or WMA bit rate, average for variable rates
 }
 
 // maxTag bounds how much tag data is read into memory (embedded covers can be large).
@@ -54,6 +54,8 @@ func ReadMeta(f io.ReadSeeker, ext string, size int64) (Meta, error) {
 		return readMP4(f, size)
 	case ".wav":
 		return readWAV(f, size)
+	case ".wma":
+		return readWMA(f, size)
 	}
 	return Meta{}, nil // playable, indexed by file name
 }
