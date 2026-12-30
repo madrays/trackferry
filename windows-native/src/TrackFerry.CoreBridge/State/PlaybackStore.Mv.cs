@@ -10,6 +10,7 @@ public sealed partial class PlaybackStore
     private MvDeck? _mvDeck;
     private volatile bool _mvHolds;  // 歌还在加载就打开了 MV：加载好以后也不出声
     private (string? Device, bool AutoRate)? _mvBorrowed; // 独占输出先让给 MV，记着原来怎么设的
+    private bool _mvNeedsOutput;
     private Task _mvOutput = Task.CompletedTask;
 
     /// <summary>本机放歌的播放器，给 MV 用。</summary>
@@ -36,32 +37,43 @@ public sealed partial class PlaybackStore
     /// <summary>独占输出不放开，MV 就没有声音。先借成共享的，看完由 <see cref="ReturnMvOutput"/> 还回去。</summary>
     public Task BorrowOutputForMvAsync()
     {
-        if (_mvBorrowed is null && _audioEngine.OutputMode == WasapiOutputMode.ExclusiveBitPerfect)
-        {
-            var (device, auto) = (_audioEngine.SelectedDeviceId, _audioEngine.AutoSampleRateSwitch);
-            _mvBorrowed = (device, auto);
-            _mvOutput = SetMvOutputAsync(_mvOutput, device, WasapiOutputMode.Shared, auto);
-        }
-        return _mvOutput;
+        if (_mvNeedsOutput && !_mvOutput.IsCompleted) return _mvOutput;
+        _mvNeedsOutput = true;
+        return _mvOutput = SetMvOutputAsync(_mvOutput, borrow: true);
     }
 
     public Task ReturnMvOutput()
     {
-        if (_mvBorrowed is not { } was) return _mvOutput;
-        _mvBorrowed = null;
-        _mvOutput = SetMvOutputAsync(_mvOutput, was.Device, WasapiOutputMode.ExclusiveBitPerfect, was.AutoRate);
-        return _mvOutput;
+        if (!_mvNeedsOutput) return _mvOutput;
+        _mvNeedsOutput = false;
+        return _mvOutput = SetMvOutputAsync(_mvOutput, borrow: false);
     }
 
-    private async Task SetMvOutputAsync(Task before, string? device, WasapiOutputMode mode, bool auto)
+    private async Task SetMvOutputAsync(Task before, bool borrow)
     {
+        // 先排完上一次归还及其重试，再看声卡。快速重开时眼前的共享可能只是暂时的。
         await before.ConfigureAwait(false);
+        if (_disposed) return;
+        if (borrow)
+        {
+            if (_audioEngine.OutputMode != WasapiOutputMode.ExclusiveBitPerfect) return;
+            _mvBorrowed = (_audioEngine.SelectedDeviceId, _audioEngine.AutoSampleRateSwitch);
+        }
+        if (_mvBorrowed is not { } was) return;
+        var mode = borrow ? WasapiOutputMode.Shared : WasapiOutputMode.ExclusiveBitPerfect;
         try
         {
-            if (await _audioEngine.ConfigureOutputAsync(device, mode, auto).ConfigureAwait(false)) return;
-            await Task.Delay(500).ConfigureAwait(false); // MV 刚关，声卡可能还没放开
-            if (!await _audioEngine.ConfigureOutputAsync(device, mode, auto).ConfigureAwait(false))
-                Diagnostics.DiagLog.W("MV", $"输出方式没能换成 {mode}");
+            if (!await _audioEngine.ConfigureOutputAsync(was.Device, mode, was.AutoRate).ConfigureAwait(false))
+            {
+                await Task.Delay(500).ConfigureAwait(false); // MV 刚关，声卡可能还没放开
+                if (_disposed) return;
+                if (!await _audioEngine.ConfigureOutputAsync(was.Device, mode, was.AutoRate).ConfigureAwait(false))
+                {
+                    Diagnostics.DiagLog.W("MV", $"输出方式没能换成 {mode}");
+                    return;
+                }
+            }
+            if (!borrow) _mvBorrowed = null;
         }
         catch (Exception error) { Diagnostics.DiagLog.W("MV", "切换输出方式失败", error); }
     }
