@@ -50,6 +50,7 @@ type queue struct {
 	said       string     // what Xiao AI heard when the list was asked for by voice
 	startedMS  int64      // when the list began, for saying where it came from
 	move       sync.Mutex // one move at a time
+	jump       int        // latest manual selection, protected by move
 
 	wishes    []Wish         // asked for by hand, before the list goes on
 	aside     bool           // what plays is one of these; pos is where the list stands
@@ -431,22 +432,30 @@ func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
 	} else if rt, ok = d.song(q, p.ID); !ok {
 		return errors.New("这首歌暂时读不到")
 	}
+	q.jump++
+	return d.playPick(ctx, q, rt, false, &p)
+}
+
+// selectPick commits a manual jump only after its audio is ready. The old
+// song may have ended or the listener may have changed the list meanwhile.
+func (d *Dispatcher) selectPick(q *queue, p Pick, turn, jump int) error {
 	d.mu.Lock()
-	at, ok = q.find(p) // it may have moved meanwhile
-	if ok {
-		q.aside = p.Wish != 0
-		if q.aside {
-			q.wishes = slices.Delete(slices.Clone(q.wishes), at, at+1)
-		} else {
-			q.pos = at
-		}
+	defer d.mu.Unlock()
+	if d.queues[q.dev] != q {
+		return ErrNoQueue
 	}
-	d.mu.Unlock()
-	if !ok {
+	at, ok := q.find(p)
+	if !ok || q.turn != turn || q.jump != jump {
 		return ErrMoved
 	}
-	d.lasts(q)
-	return d.play(ctx, q, rt, false)
+	q.aside = p.Wish != 0
+	if q.aside {
+		q.wishes = slices.Delete(slices.Clone(q.wishes), at, at+1)
+	} else {
+		q.pos = at
+	}
+	q.byHand()
+	return nil
 }
 
 // Remove takes one of the songs that come off the list a speaker plays. Playlists and
@@ -1012,18 +1021,44 @@ func (d *Dispatcher) finished(q *queue, n int) {
 
 // play starts a song of a queue. over: the one before it has ended, so nothing needs silencing.
 func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over bool) error {
+	return d.playPick(ctx, q, rt, over, nil)
+}
+
+func (d *Dispatcher) playPick(ctx context.Context, q *queue, rt *routing.Route, over bool, pick *Pick) error {
 	d.mu.Lock()
-	by, asked := q.by, q.byHand()
+	by, turn, jump := q.by, q.turn, q.jump
+	asked := pick != nil || q.byHand()
 	d.mu.Unlock()
 	auto := over && !asked
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: auto})
-	t, _, err := d.trackOf(ctx, q.dev, rt, tr)
+	t, ok, err := func() (Track, bool, error) {
+		if m := rt.Match(); pick != nil && m != nil && PlainWMA(m.TrackRow) {
+			// A conversion can take longer than the song still playing.
+			q.move.Unlock()
+			defer q.move.Lock()
+		}
+		return d.trackOf(ctx, q.dev, rt, tr)
+	}()
+	if err == nil && !ok {
+		err = ErrNoSong
+	}
 	if err != nil {
 		tr.Done(preparationNote(err))
-		return errors.New("准备音频失败：" + err.Error())
+		return fmt.Errorf("准备音频失败：%w", err)
 	}
 	unlock := d.lockStart(q.dev)
 	defer unlock()
+	if pick != nil {
+		if err := ctx.Err(); err != nil {
+			tr.Done("有了更新的播放请求")
+			return err
+		}
+		if err := d.selectPick(q, *pick, turn, jump); err != nil {
+			tr.Done(err.Error())
+			return err
+		}
+		d.lasts(q)
+	}
 	if d.queued(q.dev) != q {
 		tr.Done("有了更新的口令")
 		return ErrNoQueue

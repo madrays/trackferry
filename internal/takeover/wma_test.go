@@ -191,6 +191,102 @@ func TestWMAJumpAndHandoffReadLatestPreference(t *testing.T) {
 	}
 }
 
+// Playback order is A, B, C (the WMA), D.
+func wmaJumpQueue(t *testing.T) (*Dispatcher, *queueStarter, *wmaStreams, store.Device) {
+	t.Helper()
+	d, sp, streams, dev, _ := wmaSetup(t)
+	ctx := t.Context()
+	if err := d.Store.SaveTracks(ctx, 2, []store.TrackRow{
+		{Path: "fn:shore", GUID: "shore", Title: "岸边", Format: "mp3"},
+		{Path: "fn:peak", GUID: "peak", Title: "山顶", Format: "mp3"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Router.(*routing.Router).Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.MP3 = nil
+	if err := d.Store.SetDeviceWMAMP3(ctx, dev.DeviceID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PlayList(ctx, dev, "顺序", []int64{2, 3, 1, 4}, 2); err != nil {
+		t.Fatal(err)
+	}
+	return d, sp, streams, dev
+}
+
+func TestFailedWMAJumpKeepsPlayingAndFollowsInOrder(t *testing.T) {
+	d, sp, streams, dev := wmaJumpQueue(t)
+	streams.fail = stream.ErrNoConverter
+	err := d.Jump(t.Context(), dev.DeviceID, Pick{Slot: Slot{At: 2, ID: 1}})
+	if q := d.Queue(dev.DeviceID); !errors.Is(err, errWMAMP3) || len(sp.started) != 1 || sp.last().Song.TrackID != 2 || q == nil || q.At != 1 {
+		t.Fatal(err, len(sp.started), q)
+	}
+	sp.last().Ended(EndPlayed)
+	if q := d.Queue(dev.DeviceID); len(sp.started) != 2 || sp.last().Song.TrackID != 3 || q == nil || q.At != 2 ||
+		!slices.Equal(streams.opened, []string{"song fn:lake", "mp3 fn:river", "song fn:shore"}) {
+		t.Fatal(sp.last().Song, q, streams.opened)
+	}
+}
+
+type waitingWMA struct {
+	Streams
+	entered, release chan struct{}
+}
+
+func (s waitingWMA) SongMP3(ctx context.Context, rel, label string, length time.Duration) (*stream.Handle, error) {
+	close(s.entered)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.release:
+		return s.Streams.SongMP3(ctx, rel, label, length)
+	}
+}
+
+func TestPendingWMAJumpYieldsToNewPlayback(t *testing.T) {
+	for _, action := range []string{"jump", "advance", "replace"} {
+		t.Run(action, func(t *testing.T) {
+			d, sp, streams, dev := wmaJumpQueue(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			wait := waitingWMA{streams, make(chan struct{}), make(chan struct{})}
+			d.Streams = wait
+			done := make(chan error, 1)
+			go func() { done <- d.Jump(ctx, dev.DeviceID, Pick{Slot: Slot{At: 2, ID: 1}}) }()
+			select {
+			case <-wait.entered:
+			case <-ctx.Done():
+				t.Fatal("conversion did not start")
+			}
+			if q := d.Queue(dev.DeviceID); q == nil || q.At != 1 {
+				t.Fatal("moved before conversion finished", q)
+			}
+			want, at, failure := int64(4), 4, ErrMoved
+			switch action {
+			case "jump":
+				if err := d.Jump(ctx, dev.DeviceID, Pick{Slot: Slot{At: 3, ID: 4}}); err != nil {
+					t.Fatal(err)
+				}
+			case "advance":
+				sp.last().Ended(EndPlayed)
+				want, at = 3, 2
+			case "replace":
+				streams.fail = stream.ErrNoConverter
+				if _, err := d.PlayList(ctx, dev, "新列表", []int64{4, 3}, 4); err != nil {
+					t.Fatal(err)
+				}
+				at, failure = 1, errWMAMP3
+			}
+			close(wait.release)
+			err := <-done
+			if q := d.Queue(dev.DeviceID); !errors.Is(err, failure) || len(sp.started) != 2 || sp.last().Song.TrackID != want || q == nil || q.At != at {
+				t.Fatal(err, len(sp.started), sp.last().Song, q)
+			}
+		})
+	}
+}
+
 func TestWMAConversionFailureNeverSendsOriginal(t *testing.T) {
 	d, sp, s, a, _ := wmaSetup(t)
 	ctx := t.Context()
