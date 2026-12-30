@@ -291,7 +291,8 @@ internal fun TvLibraryScreen(
         val short = maxHeight < 450.dp
         val innerEnd = maxWidth - gutter
         val art = rememberArtwork(nas, selected?.cover.orEmpty(), large = true)
-        LibraryAmbientBackdrop(nas, player, state, selected, section, art)
+        val settings = selected == null && discover == null && carPage == null && section == TvSection.Mine
+        LibraryAmbientBackdrop(nas, player, state, selected, section, art, settings)
         val context = LocalContext.current
         if (car != null) LaunchedEffect(Unit) { KeepAlerts.watch(context.applicationContext) }
         val fresh by KeepAlerts.hint.collectAsState()
@@ -336,7 +337,6 @@ internal fun TvLibraryScreen(
                 }
             }
             // 列表铺到屏幕底，到胶囊上沿淡完；首页没有胶囊，不用让。设置页整个停在胶囊上面，不用淡
-            val settings = selected == null && discover == null && carPage == null && section == TvSection.Mine
             val dock = remember { DockRoom() }
             Box(Modifier.weight(1f).fillMaxWidth()) {
             CompositionLocalProvider(LocalDock provides dock) { BoxWithConstraints(Modifier.fillMaxSize().then(if (settings) Modifier else Modifier.dockClear(dock))) {
@@ -388,6 +388,7 @@ private fun LibraryAmbientBackdrop(
     selected: Collection?,
     section: TvSection,
     selectedArt: android.graphics.Bitmap?,
+    settings: Boolean,
 ) {
     // 焦点染色防抖（180ms）：遥控器快速翻卡片时不解码、不切色；停稳后仅切换全分辨率双色光晕，
     // 不反复对焦点封面跑 3 轮 CPU 模糊与旋转大图淡入淡出，切卡顺滑且零掉帧。
@@ -430,7 +431,7 @@ private fun LibraryAmbientBackdrop(
             else -> enrichStageTone(sectionTone)
         }
     }
-    AmbientStage(coverBackdrop, tone, heard.playing, focus = Offset(.24f, .42f))
+    AmbientStage(coverBackdrop, tone, heard.playing, focus = Offset(.24f, .42f), settings = settings)
 }
 
 // ——— Home ———

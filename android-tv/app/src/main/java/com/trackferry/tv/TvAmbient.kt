@@ -1,19 +1,22 @@
 package com.trackferry.tv
 
-import androidx.compose.runtime.DisposableEffect
+import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.ComposeShader
 import android.graphics.PorterDuff
 import android.os.Build
+import android.os.Process
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -149,6 +153,20 @@ private class CachedStageBrushes {
     }
 }
 
+// 设置的两栏文字直接铺在背景上。只对过亮的封面加暗幕，按 64×64 小图最亮处算一次，
+// 不随背景漂移逐帧取色。两次叠图后，白封面最多能把底色提到约 136/255。
+private fun settingsShade(image: ImageBitmap?): Float {
+    if (image == null) return 0f
+    val pixels = IntArray(image.width * image.height)
+    image.readPixels(pixels)
+    val peak = pixels.maxOf {
+        val c = Color(it)
+        (.2126f * c.red + .7152f * c.green + .0722f * c.blue) * c.alpha
+    }
+    // 中亮的黄绿封面也会和右上光晕叠亮。深色封面保持原样。
+    return ((peak - .40f) * .9f).coerceIn(0f, .40f)
+}
+
 /**
  * 整屏双色电影舞台背景（全分辨率原生 GPU 矢量渐变，无限清晰、零拉伸色带）：
  * - 颜色过渡、模糊封面淡入淡出与漂移全部在绘制阶段读取，运行期间 0 Composable 重组；
@@ -156,18 +174,33 @@ private class CachedStageBrushes {
  * - 未播歌时彻底停掉 60fps 空转循环，播歌时按 ~24fps 优雅推进慢速漂移光影。
  */
 @Composable
-internal fun AmbientStage(cover: Bitmap?, tone: Color, playing: Boolean, modifier: Modifier = Modifier, focus: Offset = Offset(.30f, .40f), sample: Boolean = true) {
-    val soft = rememberSoftened(cover)
+internal fun AmbientStage(cover: Bitmap?, tone: Color, playing: Boolean, modifier: Modifier = Modifier,
+                          focus: Offset = Offset(.30f, .40f), sample: Boolean = true, settings: Boolean = false) {
     val rich = remember(tone) { enrichStageTone(tone) }
     val calm = !LocalGlassEffects.current
     val washState = animateColorAsState(rich, if (calm) androidx.compose.animation.core.snap() else tween(520), label = "stage tone")
     DisposableEffect(washState) { PageLight.wash = washState; onDispose { } }
 
+    // 旧电视即使开着完整动效也可能走到合并光晕的路径。设置页直接用不透明的深色，
+    // 避开双渐变着色器，也不再为静态底图做封面模糊和逐帧采样。
+    if (settings) {
+        val context = LocalContext.current
+        val plain = remember(context) {
+            Build.VERSION.SDK_INT < 31 || !Process.is64Bit() || context.getSystemService(ActivityManager::class.java).isLowRamDevice
+        }
+        if (calm || plain) {
+            Box(modifier.fillMaxSize().background(remember(rich) { glassTint(rich, TINT_BRIGHT) }))
+            return
+        }
+    }
+    val soft = rememberSoftened(cover)
     val driftState = remember { mutableFloatStateOf(0f) }
     val pulseState = remember { mutableFloatStateOf(0f) }
 
     val prevSoft = remember { mutableStateOf<ImageBitmap?>(null) }
     val currSoft = remember { mutableStateOf<ImageBitmap?>(null) }
+    val previousShade = if (settings) remember(prevSoft.value) { settingsShade(prevSoft.value) } else 0f
+    val currentShade = if (settings) remember(currSoft.value) { settingsShade(currSoft.value) } else 0f
     val softFade = remember { Animatable(1f) }
     LaunchedEffect(soft, calm) {
         if (currSoft.value === soft && !calm) return@LaunchedEffect
@@ -229,6 +262,8 @@ internal fun AmbientStage(cover: Bitmap?, tone: Color, playing: Boolean, modifie
                 // 完全透明的区域不必混合，仍按整屏坐标计算渐变。
                 drawRect(leftScrim, size = Size(size.width * .58f, size.height))
                 drawRect(bottomScrim, Offset(0f, size.height * .55f), Size(size.width, size.height * .45f))
+                val shade = previousShade * (1f - sf) + currentShade * sf
+                if (shade > 0f) drawRect(StageVoid, alpha = shade)
             }
         },
     )
