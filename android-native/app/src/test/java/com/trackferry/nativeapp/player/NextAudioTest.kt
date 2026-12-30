@@ -57,6 +57,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -157,6 +158,7 @@ class NextAudioTest {
     }
 
     @Test fun failedPreloadOnlineUsesTheRequestedStreamAndNeverReopensTheBadFile() = withPlayer { phone, player ->
+        AppPreferences(context).saveWebCodec("aac")
         cache.putLocalFile("12", "offline".toByteArray(), "192", isPinned = true)
         val playing = playPreloadedNext(phone, player)
         player.listener.onPlayerError(PlaybackException("read", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
@@ -164,7 +166,59 @@ class NextAudioTest {
         val stream = checkNotNull(player.item.localConfiguration).uri
         assertEquals("http", stream.scheme)
         assertEquals("320", stream.getQueryParameter("quality"))
+        assertEquals("aac", requests.single().url.queryParameter("codec"))
+        assertEquals("aac", stream.getQueryParameter("codec"))
         assertEquals(PreloadUsage(), cache.preloads.usage.value)
+    }
+
+    @Test fun libraryStreamAndPreloadUseTheSameCodecIncludingExplicitOverrides() = withPlayer { phone, player ->
+        val track = ClientApiService.parseTrackObject(JSONObject("""{"id":12,"format":"flac"}"""), base, "", "original")
+        val prefs = AppPreferences(context)
+        val sources = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache)
+        fun checkCodec(song: Track, preference: String, expected: String?, tier: QualityTier = QualityTier.High320) {
+            prefs.saveWebCodec(preference)
+            store.setQualityTier(tier, applyImmediately = false)
+            phone.playQueue(listOf(song))
+            val local = checkNotNull(player.item.localConfiguration)
+            val source = sources.createDataSource()
+            try {
+                source.open(DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).build())
+                val bytes = ByteArray(6)
+                assertEquals(6, source.read(bytes, 0, bytes.size))
+                assertEquals("abcdef", bytes.decodeToString())
+            } finally { source.close() }
+            val stream = requests.last().url
+            val key = checkNotNull(repo.preloadKey(song, tier.key, phone.listening.partition, prefs.loadWebCodec()))
+            val download = checkNotNull(repo.preloadRequest(key)).url
+            assertEquals("/music/api/client/v1/stream/12", stream.encodedPath)
+            assertEquals("/music/api/client/v1/download/12", download.encodedPath)
+            assertEquals(tier.key, stream.queryParameter("quality"))
+            assertEquals(tier.key, download.queryParameter("quality"))
+            assertEquals(listOfNotNull(expected), stream.queryParameterValues("codec"))
+            assertEquals(listOfNotNull(expected), download.queryParameterValues("codec"))
+            assertEquals(expected.orEmpty(), key.codec)
+        }
+        checkCodec(track, "aac", "aac")
+        checkCodec(track.copy(streamUrl = null), "aac", "aac", QualityTier.Standard192)
+        checkCodec(track, "mp3", null)
+        checkCodec(track, "aac", null, QualityTier.Original)
+        checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=mp3"), "aac", "mp3")
+        checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=aac"), "mp3", "aac")
+    }
+
+    @Test fun libraryCodecPreferenceDoesNotRewriteOnlineHintsOrCustomStreams() = withPlayer { phone, player ->
+        AppPreferences(context).saveWebCodec("aac")
+        val online = queue[1].copy(id = "online:site:12", sourceKey = "site",
+            streamUrl = api.streamUrl(base, "online:site:12", "original", "灯塔", "雾港乐队"))
+        phone.playQueue(listOf(online))
+        val uri = checkNotNull(player.item.localConfiguration).uri
+        assertEquals("灯塔", uri.getQueryParameter("title"))
+        assertEquals("雾港乐队", uri.getQueryParameter("artist"))
+        assertNull(uri.getQueryParameter("codec"))
+        val custom = queue[1].copy(streamUrl = base + "/custom/12")
+        phone.playQueue(listOf(custom))
+        assertEquals(custom.streamUrl, player.item.localConfiguration?.uri.toString())
+        assertNull(repo.preloadKey(custom, "320", phone.listening.partition, "aac"))
     }
 
     @Test fun preferencesAndSystemRestrictionsAreIndependentOfTheBufferChoice() {
@@ -303,6 +357,7 @@ class NextAudioTest {
 
     @Suppress("DEPRECATION")
     @Test fun clockPreparesOnlyNextAndRealSelectionAndSeeksUseItsBytesAfterNetworkLoss() = runBlocking {
+        AppPreferences(context).saveWebCodec("aac")
         val cm = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
         shadowOf(cm).setRestrictBackgroundStatus(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
         shadowOf(cm).setActiveNetworkInfo(ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
@@ -338,6 +393,7 @@ class NextAudioTest {
             val request = requests.single()
             assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
             assertEquals("320", request.url.queryParameter("quality"))
+            assertEquals("aac", request.url.queryParameter("codec"))
             assertNotNull(request.header("Authorization"))
             assertTrue(cache.getPinnedTrackIds().isEmpty())
 

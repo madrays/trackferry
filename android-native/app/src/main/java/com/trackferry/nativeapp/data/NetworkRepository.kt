@@ -1936,6 +1936,28 @@ class NetworkRepository(
         return apiService.coverUrl(baseUrl, rawCover)
     }
 
+    /** 正式播放与预取共用。非标准曲库地址返回 null，空串沿用服务端默认编码。 */
+    internal fun libraryStreamCodec(
+        track: Track, quality: String, codecPreference: String, raw: String? = track.streamUrl,
+    ): String? {
+        val id = track.libraryNumber()?.toString() ?: return null
+        if (!raw.isNullOrBlank()) {
+            val cfg = serverConfigProvider()
+            val url = raw.toHttpUrlOrNull() ?: return null
+            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" } ||
+                url.queryParameterValues("quality").size > 1 || url.queryParameterValues("codec").size > 1) return null
+            val path = url.newBuilder().query(null).build()
+            if (listOf(cfg.lanUrl, cfg.wanUrl).none { base ->
+                    base.isNotBlank() && apiService.streamUrl(base, id, quality).substringBefore('?').toHttpUrlOrNull() == path
+                }) return null
+            if ("codec" in url.queryParameterNames) {
+                return url.queryParameter("codec").orEmpty().takeIf { it in listOf("", "aac", "mp3") }
+            }
+        }
+        // 只在转小的档位请求 AAC。无法转 AAC 时由服务端按原有规则回退。
+        return if (quality != "original" && quality.isNotBlank() && codecPreference == "aac") "aac" else ""
+    }
+
     /** 在线取流会换源和记录不可播，只预取确定的曲库版本。自定义流、额外参数均走原播放路径。 */
     internal fun preloadKey(track: Track, quality: String, owner: String, codecPreference: String): PreloadKey? {
         val id = track.libraryNumber()?.toString() ?: return null
@@ -1944,19 +1966,7 @@ class NetworkRepository(
         if (track.restricted || track.dead.isNotBlank() || cfg.isSandboxMode || cfg.deviceToken.isBlank() ||
             cfg.serverId.isBlank() || owner.substringBeforeLast(':', "") != cfg.serverId ||
             routeServer.isNotBlank() && routeServer != cfg.serverId) return null
-        val raw = track.streamUrl
-        var codec = ""
-        if (!raw.isNullOrBlank()) {
-            val url = raw.toHttpUrlOrNull() ?: return null
-            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" } ||
-                url.queryParameterValues("quality").size > 1 || url.queryParameterValues("codec").size > 1) return null
-            val path = url.newBuilder().query(null).build()
-            if (listOf(cfg.lanUrl, cfg.wanUrl).none { base ->
-                    base.isNotBlank() && apiService.streamUrl(base, id, quality).substringBefore('?').toHttpUrlOrNull() == path
-                }) return null
-            codec = url.queryParameter("codec").orEmpty()
-            if (codec !in listOf("", "aac", "mp3")) return null
-        }
+        val codec = libraryStreamCodec(track, quality, codecPreference) ?: return null
         return PreloadKey(owner, syncGeneration.get(), mirrorVersion, id, track.sourceKey, track.origin,
             track.addedMs, track.qualityLabel, quality, codec, codecPreference)
     }

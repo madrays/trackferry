@@ -29,7 +29,7 @@ import org.junit.rules.TemporaryFolder
 class AudioPreloadCacheTest {
     @get:Rule val folder = TemporaryFolder()
     private val request = Request.Builder().url("http://127.0.0.1:1/api/client/v1/download/7?quality=320").build()
-    private val key = PreloadKey("demo:1", 1, 1, "7", "library", "folder", 1, "flac", "320", "", "aac")
+    private val key = PreloadKey("demo:1", 1, 1, "7", "library", "folder", 1, "flac", "320", "", "mp3")
     private var time = 1_000L
     private val calls = AtomicInteger()
     private var response: (Int) -> ResponseBody = { audio() }
@@ -115,7 +115,7 @@ class AudioPreloadCacheTest {
     @Test fun wrongOwnerVersionSourceCodecQualityOrExpiredFileIsAMiss() = runBlocking {
         for (other in listOf(key.copy(owner = "demo:2"), key.copy(owner = "other:1"), key.copy(generation = 2),
             key.copy(libraryVersion = 2), key.copy(source = "folder"), key.copy(origin = "other"),
-            key.copy(codec = "aac"), key.copy(codecPreference = "mp3"), key.copy(quality = "128"))) {
+            key.copy(codec = "aac"), key.copy(codecPreference = "aac"), key.copy(quality = "128"))) {
             cache.preload(key, request, 8) { true }
             assertNull(cache.preloads.startPlayback(other))
         }

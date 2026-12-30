@@ -69,9 +69,10 @@ class PlaybackController(
     private val tokenProvider: (() -> String)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val preferences by lazy { AppPreferences(context) }
     internal val listening by lazy { ListeningSession(context.filesDir, this, scope) }
     internal val nextAudio = audioCacheManager?.let {
-        NextAudio(scope, store, it, AppPreferences(context), ::activeNetworkRepository,
+        NextAudio(scope, store, it, preferences, ::activeNetworkRepository,
             { listening.partition }, listening.until) { preloadAccess(context) }
     }
     @Volatile private var networkStream = false
@@ -640,9 +641,9 @@ class PlaybackController(
         }
     }
 
-    private fun resolveStreamUrlForQuality(rawUrl: String, qualityKey: String): String {
+    private fun resolveStreamUri(rawUrl: String, qualityKey: String, codec: String?): Uri {
         val cleanQuality = qualityKey.ifBlank { "original" }
-        return if (rawUrl.contains("quality=")) {
+        val url = if (rawUrl.contains("quality=")) {
             rawUrl.replace(Regex("([?&])quality=[^&]*"), "$1quality=$cleanQuality")
         } else if (rawUrl.contains("/api/client/v1/stream/")) {
             val sep = if (rawUrl.contains("?")) "&" else "?"
@@ -650,6 +651,9 @@ class PlaybackController(
         } else {
             rawUrl
         }
+        val uri = Uri.parse(url)
+        return if (codec.isNullOrEmpty() || "codec" in uri.queryParameterNames) uri
+        else uri.buildUpon().appendQueryParameter("codec", codec).build()
     }
 
     /**
@@ -1636,7 +1640,8 @@ class PlaybackController(
                     synthMode = false
                 }
                 !resolvedStreamUrl.isNullOrBlank() -> {
-                    mediaUri = Uri.parse(resolveStreamUrlForQuality(resolvedStreamUrl, qualityKey))
+                    val codec = network?.libraryStreamCodec(track, qualityKey, preferences.loadWebCodec(), resolvedStreamUrl)
+                    mediaUri = resolveStreamUri(resolvedStreamUrl, qualityKey, codec)
                     synthMode = false
                 }
                 isSandboxMode() -> {
