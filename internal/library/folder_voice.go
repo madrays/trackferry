@@ -31,6 +31,12 @@ func (v SyncSnapshot) FindFolders(name string) []FolderNode {
 			continue
 		}
 		got := folderSpoken(n.Name)
+		// 挂载改用共享名显示后，原来按「媒体库 N」点名仍能找到同一目录。
+		if n.Source == KindFeiniu && ft.feiniuRoots[n.RelPath] != "" {
+			if old := folderSpoken(n.RelPath); old == want || !strings.Contains(got, want) {
+				got = old
+			}
+		}
 		exact := got == want
 		if !exact && !strings.Contains(got, want) {
 			continue

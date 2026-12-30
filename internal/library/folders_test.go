@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"trackferry/internal/feiniu"
+	"trackferry/internal/store"
 )
 
 func TestFolderIDAndPathCleaning(t *testing.T) {
@@ -253,6 +254,154 @@ func TestFolderMountIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+func TestFeiniuFolderMountNames(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	l, _ := newLib(t, nil)
+	const share = "/vol98765432101234567890123/mount-opaque/海上电台/"
+	fn := &fakeRemote{linked: true, songs: []feiniu.Song{
+		song(1, "清晨", "甲", "/vol1/1000/晨间/现场/1.mp3"),
+	}, total: 1}
+	l.Servers = []Server{Feiniu{fn}}
+	if err := l.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := l.Snapshot()
+	root, ok := first.Folder("", "", "")
+	if !ok || first.FolderDisplayPath(root.Folder) != "晨间" || len(root.Children) != 1 ||
+		root.Children[0].ID != FolderID(KindFeiniu, "现场") || first.FolderDisplayPath(root.Children[0]) != "晨间/现场" {
+		t.Fatalf("single mount changed hierarchy: %+v", root)
+	}
+
+	fn.songs = append(fn.songs,
+		song(2, "午后", "甲", "/vol2/1000/现场/1.mp3"),
+		song(3, "远洋", "乙", share+"媒体库 2.mp3"),
+		song(4, "潮汐", "乙", share+"专题/海岛/10.mp3"),
+		song(5, "北风", "乙", share+"专题/海岛/2.mp3"),
+		song(6, "晚潮", "丙", "/vol3/1000/海上电台/1.mp3"),
+	)
+	fn.total = len(fn.songs)
+	if err := l.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	version := l.IndexVersion()
+	check := func() {
+		t.Helper()
+		view := l.Snapshot()
+		root, ok := view.Folder("", "", "")
+		if !ok || len(root.Children) != 4 || root.Folder.TotalTracks != 6 || view.FolderDisplayPath(root.Folder) != "" {
+			t.Fatal(root)
+		}
+		want := map[string]string{"现场": "现场", "媒体库 2": "现场（2）", "媒体库 3": "海上电台", "媒体库 4": "海上电台（2）"}
+		for _, node := range root.Children {
+			if node.Name != want[node.RelPath] || node.ID != FolderID(KindFeiniu, node.RelPath) || node.ParentID != root.Folder.ID ||
+				node.RelPath != "现场" && view.FolderDisplayPath(node) != node.Name {
+				t.Fatal(node)
+			}
+		}
+		var ordered []string
+		for row := range view.FolderRows(root.Folder.ID, true, "") {
+			if row.GUID != "g1" {
+				ordered = append(ordered, row.GUID)
+			}
+		}
+		if !slices.Equal(ordered, []string{"g2", "g3", "g5", "g4", "g6"}) {
+			t.Fatal("mount labels changed playback order", ordered)
+		}
+		mountID := FolderID(KindFeiniu, "媒体库 3")
+		mount, ok := view.Folder(mountID, "", "")
+		if !ok || mount.Folder.Name != "海上电台" || mount.Folder.TotalTracks != 3 || len(mount.Tracks) != 1 ||
+			view.FolderDisplayPath(mount.Folder) != mount.Folder.Name {
+			t.Fatal(mount)
+		}
+		if ref, _, ok := view.TrackFolderInfo(mount.Tracks[0].ID); !ok || ref.FolderRel != "媒体库 3/媒体库 2.mp3" {
+			t.Fatal("file name or sync key changed", ref)
+		}
+		for _, name := range []string{"媒体库 3", "海上电台"} {
+			if found := view.FindFolders(name); len(found) == 0 || found[0].ID != mountID {
+				t.Fatal(name, found)
+			}
+		}
+		const rel = "媒体库 3/专题/海岛"
+		d, ok := view.Folder(FolderID(KindFeiniu, rel), "", "")
+		if !ok || d.Folder.RelPath != rel || view.FolderDisplayPath(d.Folder) != "海上电台/专题/海岛" ||
+			len(d.Breadcrumbs) != 4 || d.Breadcrumbs[1].Name != mount.Folder.Name || d.Breadcrumbs[1].ID != mountID ||
+			len(d.Tracks) != 2 || d.Tracks[0].GUID != "g5" || d.Tracks[1].GUID != "g4" {
+			t.Fatal(d)
+		}
+		if parent, ok := view.FolderOfTrack(d.Tracks[0].ID); !ok || parent.ID != d.Folder.ID {
+			t.Fatal(parent)
+		}
+		if raw, err := json.Marshal(l.FolderTree()); err != nil || strings.Contains(string(raw), "mount-opaque") || strings.Contains(string(raw), "vol987") {
+			t.Fatal("private mount in folder tree", err)
+		}
+	}
+	check()
+	slices.Reverse(fn.songs)
+	if err := l.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Load(ctx); err != nil || l.IndexVersion() != version {
+		t.Fatal("unchanged rescan invalidated the index", err)
+	}
+	check()
+}
+
+func TestFeiniuFolderRejectsUnconfirmedRoots(t *testing.T) {
+	t.Parallel()
+	for _, p := range []string{
+		"/vol123/homes/demo/唱片/1.flac", "/vol1/Users/demo/1.flac", "/vol2/demo/demo/1.flac",
+		"/vol1/demo/vol987/1.flac", "/vol1/demo/1000/1.flac", "/vol1/demo/Homes/user/1.flac",
+		"/vol1/demo/ /1.flac", "/vol1/demo//1.flac", "/vol1/demo/../1.flac", "/vol1/demo/.hidden/1.flac",
+		"/vol1/demo/etc/1.flac", "/vol1/demo/盘?x=1/1.flac", "/vol1/demo/D:/1.flac",
+		"/vol1/demo/换\n行/1.flac", "/vol1/demo/名\u202e称/1.flac", "/vol1/demo/a%2Fb/1.flac",
+		"/vol1/demo/账号@example.com/1.flac", "/vol1/demo/唱片/../1.flac", "/volX/demo/唱片/1.flac",
+		"/vol1/demo/唱片", "/home/demo/唱片/1.flac", "https://music.example.com/唱片/1.flac",
+	} {
+		if got := FeiniuShareName(store.TrackRow{FilePath: p, Root: libraryOf(p)}); got != "" {
+			t.Errorf("%q exposed %q", p, got)
+		}
+	}
+}
+
+func TestFeiniuFolderNamesWithRemoteTwins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	l, _ := newLib(t, nil)
+	l.Servers = []Server{Feiniu{&fakeRemote{linked: true}}, &fakeServer{linked: true}}
+	if err := l.st.SetSetting(ctx, SettingOrder, "navidrome,feiniu"); err != nil {
+		t.Fatal(err)
+	}
+	var rows []store.TrackRow
+	for _, prefix := range []string{"nd:", "fn:"} {
+		for i, root := range []string{"晨间", "夜间"} {
+			id := fmt.Sprint(i)
+			rows = append(rows, store.TrackRow{Path: prefix + id, GUID: id, Title: root, Artist: "乙",
+				DurationMS: 180000, Root: root, FilePath: "/vol1/1000/" + root + "/专辑/1.flac"})
+		}
+	}
+	if err := l.st.SaveTracks(ctx, 1, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for source, name := range map[string]string{KindFeiniu: "夜间", KindNavidrome: "媒体库 2"} {
+		n, tracks, ok := l.FolderTracks(FolderID(source, "媒体库 2"), true, "")
+		if !ok || n.Name != name || len(tracks) != 1 || tracks[0].Path != "nd:1" {
+			t.Fatal(n, tracks)
+		}
+		ref, alts, ok := l.TrackFolderInfo(tracks[0].ID)
+		if !ok || ref.SourceKind != KindNavidrome || len(alts) != 1 || alts[0].SourceKind != KindFeiniu ||
+			ref.FolderRel != "媒体库 2/专辑/1.flac" || alts[0].FolderRel != ref.FolderRel {
+			t.Fatal(ref, alts)
+		}
+	}
+	if n, tracks, ok := l.FolderTracks(FolderRootAll, true, ""); !ok || n.TotalTracks != 2 || len(tracks) != 2 {
+		t.Fatal(n, tracks)
+	}
 }
 
 func TestValidateFolderDir(t *testing.T) {

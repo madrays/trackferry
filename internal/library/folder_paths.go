@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"trackferry/internal/store"
 )
@@ -135,6 +137,104 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 		settings[key] = string(v)
 	}
 	return paths, settings, nil
+}
+
+// FeiniuShareName 只认同步报告中的共享目录名。libraryOf 在不认识的布局下
+// 也可能返回来源名，或把用户主目录当成共享目录，展示前再核对完整位置。
+func FeiniuShareName(t store.TrackRow) string {
+	p, ok := strings.CutPrefix(t.FilePath, "/vol")
+	if !ok || !fs.ValidPath(p) || strings.ContainsAny(p, "\\:") {
+		return ""
+	}
+	volume, rest, _ := strings.Cut(p, "/")
+	user, rest, _ := strings.Cut(rest, "/")
+	name, _, hasFile := strings.Cut(rest, "/")
+	if volume == "" || strings.Trim(volume, "0123456789") != "" || !hasFile || name != t.Root ||
+		strings.TrimSpace(user) != user || strings.EqualFold(name, user) {
+		return ""
+	}
+	for _, part := range []string{user, name} {
+		switch strings.ToLower(part) {
+		case "home", "homes", "users", "root", "mnt", "volumes":
+			return ""
+		}
+	}
+	if strings.TrimSpace(name) != name || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "@?#%") ||
+		strings.Trim(name, "0123456789") == "" || hiddenTop[strings.ToLower(name)] {
+		return ""
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	if n, ok := strings.CutPrefix(strings.ToLower(name), "vol"); ok && strings.Trim(n, "0123456789") == "" {
+		return ""
+	}
+	return t.Root
+}
+
+func (ft *folderTree) noteFeiniuRoot(t store.TrackRow, dirs []string) {
+	// logicalPaths 已转义与保留前缀相撞的真实目录。文件名即使相同也不能当挂载。
+	alias := ""
+	if len(dirs) > 0 && strings.HasPrefix(dirs[0], "媒体库 ") {
+		alias = dirs[0]
+	}
+	if ft.feiniuRoots == nil {
+		ft.feiniuRoots = map[string]string{}
+	}
+	name := FeiniuShareName(t)
+	if prev, seen := ft.feiniuRoots[alias]; seen && prev != name {
+		name = "" // 同一挂载的记录不一致，整组保留原标签
+	}
+	ft.feiniuRoots[alias] = name
+}
+
+func (ft *folderTree) nameFeiniuRoots() {
+	if _, first := ft.feiniuRoots[""]; len(ft.feiniuRoots) == 0 || first && len(ft.feiniuRoots) == 1 {
+		return
+	}
+	root := ft.nodes[FolderID(KindFeiniu, "")]
+	taken := map[string]bool{strings.ToLower(ft.feiniuRoots[""]): true}
+	for _, id := range root.children {
+		taken[strings.ToLower(strings.TrimSpace(ft.nodes[id].node.Name))] = true
+	}
+	// 子目录已经按原标签的自然序排列，重名时的编号与曲目返回顺序无关。
+	for _, id := range root.children {
+		node := &ft.nodes[id].node
+		base := ft.feiniuRoots[node.RelPath]
+		if base == "" {
+			continue
+		}
+		name := base
+		for i := 2; taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s（%d）", base, i)
+		}
+		node.Name = name
+		ft.feiniuRoots[node.RelPath] = name
+		taken[strings.ToLower(name)] = true
+	}
+}
+
+// FolderDisplayPath 只供位置说明使用。RelPath 和曲目同步路径仍是原来的逻辑键。
+func (v SyncSnapshot) FolderDisplayPath(node FolderNode) string {
+	if node.Source != KindFeiniu {
+		return node.RelPath
+	}
+	roots := v.x.folderTree().feiniuRoots
+	if node.RelPath == "" {
+		if len(roots) == 1 || node.DirectTracks > 0 {
+			return roots[""] // 多挂载时仅说明本层直属歌曲的位置
+		}
+		return ""
+	}
+	first, _, _ := strings.Cut(node.RelPath, "/")
+	if strings.HasPrefix(first, "媒体库 ") {
+		if name := roots[first]; name != "" {
+			return name + node.RelPath[len(first):]
+		}
+	} else if name := roots[""]; name != "" {
+		return name + "/" + node.RelPath
+	}
+	return node.RelPath
 }
 
 const settingFolderScope = "library.folder_scope"

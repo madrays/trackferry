@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -228,6 +229,98 @@ func TestFoldersAPIAndInheritanceAndPlayback(t *testing.T) {
 	}
 	if s.Library.Dir() != newDir || s.Stream.MusicDir() != newDir {
 		t.Fatalf("dir not hot updated: lib=%q stream=%q want=%q", s.Library.Dir(), s.Stream.MusicDir(), newDir)
+	}
+}
+
+func TestFeiniuFolderDisplayKeepsRulesAndProgress(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, _ := newServer(t)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: &tvTestLists{}}}
+	s.Lists = &lists.Service{St: s.Store, Lib: s.Library, Log: s.Log}
+	rows := []store.TrackRow{
+		{Path: "fn:a", GUID: "a", Title: "清晨", Root: "晨间", FilePath: "/vol1/1000/晨间/01.mp3"},
+		{Path: "fn:b", GUID: "b", Title: "晚风", Root: "夜间", FilePath: "/vol20000000077/demo-user/夜间/小集/02.mp3"},
+		{Path: "fn:c", GUID: "c", Title: "星光", Root: "", FilePath: "/vol20000000077/demo-user/夜间/小集/03.mp3"},
+		{Path: "fn:d", GUID: "d", Title: "远山", Root: "private-user", FilePath: "/vol3/homes/private-user/04.mp3"},
+	}
+	publish := func(scan int64, rows []store.TrackRow) {
+		t.Helper()
+		if err := s.Store.SaveTracks(ctx, scan, rows, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Library.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(1, rows)
+	parent := library.FolderID(library.KindFeiniu, "媒体库 2")
+	child := library.FolderID(library.KindFeiniu, "媒体库 2/小集")
+	before := s.Library.Snapshot()
+	if node, ok := before.FolderNode(parent); !ok || node.Name != "媒体库 2" {
+		t.Fatal("ambiguous mount", node)
+	}
+	if err := s.Lists.SetRandomExcluded(ctx, lists.FolderKey(parent), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Lists.SetPlaylistListening(ctx, lists.FolderKey(child), lists.Listening{Remember: true}); err != nil {
+		t.Fatal(err)
+	}
+	track, _ := s.Library.ByPath("fn:c")
+	key := lists.FolderPlaybackKey(child, false)
+	now := time.Now().UnixMilli()
+	if err := s.Lists.RecordPlaylistProgress(ctx, key, store.PlaylistProgress{
+		TrackID: track.ID, Position: 1234, SessionMS: now, SampleMS: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 只补齐缺失的共享名，已经打开的快照与书签仍能使用。
+	rows[2].Root = "夜间"
+	publish(2, rows[2:3])
+	if old, _ := before.FolderNode(parent); old.Name != "媒体库 2" || len(s.Library.RandomIDs(10)) != 2 {
+		t.Fatal("snapshot or random exclusion changed", old)
+	}
+	read := func(handler http.HandlerFunc, id string) []byte {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/folders/"+id, nil)
+		req.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "private-user") || strings.Contains(w.Body.String(), "demo-user") ||
+			strings.Contains(w.Body.String(), "vol200") || strings.Contains(w.Body.String(), "/homes/") {
+			t.Fatalf("unsafe or unavailable folder %s (%d)", id, w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	for _, handler := range []http.HandlerFunc{s.libraryFolderDetail, s.tvFolderDetail, s.clientFolderDetail} {
+		var root struct {
+			About    listAbout
+			Children []library.FolderNode
+		}
+		if err := json.Unmarshal(read(handler, "root"), &root); err != nil || !strings.Contains(strings.Join(root.About.Points, "\n"), "晨间") ||
+			len(root.Children) != 2 || root.Children[0].Name != "夜间" || root.Children[0].ID != parent {
+			t.Fatal(root, err)
+		}
+		var d struct {
+			Folder      folderTreeNodeView         `json:"folder"`
+			Breadcrumbs []library.FolderBreadcrumb `json:"breadcrumbs"`
+			From        *library.FolderBreadcrumb  `json:"inherited_random_excluded_from"`
+			About       listAbout                  `json:"about"`
+			PlaybackID  string                     `json:"playback_id"`
+			Resume      *lists.Resume              `json:"resume"`
+		}
+		if err := json.Unmarshal(read(handler, child), &d); err != nil || d.Folder.ID != child || d.Folder.RelPath != "媒体库 2/小集" ||
+			len(d.Breadcrumbs) != 3 || d.Breadcrumbs[1].Name != "夜间" || d.From == nil || *d.From != d.Breadcrumbs[1] ||
+			!strings.Contains(strings.Join(d.About.Points, "\n"), "夜间/小集") || d.PlaybackID != key ||
+			d.Resume == nil || d.Resume.TrackID != track.ID || d.Resume.Position != 1234 {
+			t.Fatalf("display or saved rules changed: %+v, %v", d, err)
+		}
+		var untrusted struct{ Folder library.FolderNode }
+		if err := json.Unmarshal(read(handler, library.FolderID(library.KindFeiniu, "媒体库 3")), &untrusted); err != nil || untrusted.Folder.Name != "媒体库 3" {
+			t.Fatal(untrusted, err)
+		}
 	}
 }
 

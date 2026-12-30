@@ -191,6 +191,7 @@
 
 网页使用 `/api/library/folders`，原生客户端使用 `/api/client/v1/folders`，电视使用 `/api/tv/v1/folders` 或 `/api/tv/folders`。各入口均支持 `GET /tree` 和 `GET /{id}`，`root` 表示当前根。
 
+- 用节点和面包屑的 `name` 展示目录，用 `id` 导航。飞牛音乐的挂载可显示经核对的共享目录名，同名加序号。`about` 中的位置沿用展示名，`rel_path` 和曲目同步的 `folder_rel` 保持原有逻辑路径。
 - 树、当前文件夹和子目录的节点用 `direct_mvs`、`total_mvs` 表示本层及含子目录的 MV 数。零值可省略，旧服务端缺字段时按零处理。`direct_tracks`、`total_tracks` 仍只数歌曲。只有 MV 也会有 `available: true`。
 - 音乐文件夹里的视频随原目录显示。独立来源 `source: "mv"` 的根是 `fld:mv:root`，名称为「MV 文件夹」。一个有效根时直接列内容，多个时按目录末级名称分组，同名加序号。节点只给逻辑相对路径，客户端沿用返回的编号导航。
 - 省略 `only` 时，详情的 `videos` 是按文件名中文自然序排列的本层 MV，空时可省略。每项包含 `id`、`name`（不含路径和后缀）、`container`、`video`、`audio`、`width`、`height`、`duration_ms`、`size`。配到歌曲时另有第一首的 `track_id`，有封面时给 `cover` 键。未配对也能按视频编号播放。

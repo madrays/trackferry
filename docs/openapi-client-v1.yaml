@@ -2457,7 +2457,7 @@ paths:
         - DeviceBearer: []
       responses:
         '200':
-          description: 目录树节点与启用状态。节点可含 direct_mvs 和 total_mvs，分别为本层和含子目录的 MV 数，缺省为零。独立 MV 文件夹的 source 为 mv。
+          description: 目录树节点与启用状态。按 id 导航，name 为展示名，可含飞牛共享目录名，rel_path 保留原逻辑路径。节点可含 direct_mvs 和 total_mvs，分别为本层和含子目录的 MV 数，缺省为零。独立 MV 文件夹的 source 为 mv。
 
   /api/client/v1/folders/{id}:
     get:

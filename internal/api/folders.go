@@ -244,7 +244,15 @@ func writeFolderBatches(ctx context.Context, w io.Writer, flush func() error, fi
 }
 
 func (s *Server) libraryFolderDetail(w http.ResponseWriter, r *http.Request) {
-	s.writeFolderDetail(w, r, func(_ library.SyncSnapshot, ts []store.TrackRow) any { return ts })
+	s.writeFolderDetail(w, r, func(_ library.SyncSnapshot, ts []store.TrackRow) any {
+		// 网页会连同曲目返回 root，不让未确认的目录名从这里露出。
+		for i, t := range ts {
+			if t.Remote() && strings.HasPrefix(t.Path, library.RemotePrefix) {
+				ts[i].Root = library.FeiniuShareName(t)
+			}
+		}
+		return ts
+	})
 }
 
 func (s *Server) tvFolderDetail(w http.ResponseWriter, r *http.Request) {
