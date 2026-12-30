@@ -40,6 +40,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private Func<PreloadConnection> _connection = () => PreloadConnection.Unknown;
     private PreloadOptions _options = new();
     internal Task Pending { get; private set; } = Task.CompletedTask;
+    internal PreloadConnection DownloadConnection => _connection();
     public PreloadOptions Options { get { lock (_gate) return _options; } }
     public event Action? Changed;
 

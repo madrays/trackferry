@@ -368,7 +368,8 @@ public sealed record DownloadTaskItem(
 {
     internal string? WmaDownloadKey { get; init; }
     internal bool WmaMp3 { get; init; }
-    internal string FileKey => WmaDownloadKey ?? TrackId;
+    internal string? DownloadKey { get; init; }
+    internal string FileKey => WmaDownloadKey ?? DownloadKey ?? TrackId;
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)DownloadedBytes / TotalBytes, 0, 1);
     public string StatusLabel => Status switch
     {

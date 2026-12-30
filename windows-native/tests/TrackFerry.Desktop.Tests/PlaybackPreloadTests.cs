@@ -41,6 +41,7 @@ public sealed partial class PlaybackPreloadTests
     {
         public List<(string Query, string Owner, long? Last)> Requests { get; } = [];
         public int Streams;
+        public int Downloads;
         public int Lyrics;
         public Func<CancellationToken, Task<HttpResponseMessage>> Reply = _ => Task.FromResult(Audio());
         public readonly List<Uri> WmaRequests = [];
@@ -67,7 +68,7 @@ public sealed partial class PlaybackPreloadTests
                 Streams++;
                 return Task.FromResult(Audio());
             }
-            if (uri.AbsolutePath.StartsWith("/api/client/v1/download/")) return Task.FromResult(Audio());
+            if (uri.AbsolutePath.StartsWith("/api/client/v1/download/")) { Downloads++; return Task.FromResult(Audio()); }
             if (uri.AbsolutePath.EndsWith("/lyrics")) Lyrics++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = new StringContent(JsonReplies.GetValueOrDefault(uri.AbsolutePath, "{}")) });
@@ -920,5 +921,43 @@ public sealed partial class PlaybackPreloadTests
         s.Store.ScheduleSleep(local, s.Now.AddMinutes(1));
         await s.Store.ResetAccountAsync();
         Assert.Null(s.Store.SleepTargetName);
+    }
+
+    [Theory]
+    [InlineData(PreloadConnection.Metered)]
+    [InlineData(PreloadConnection.Unknown)]
+    [InlineData(PreloadConnection.Restricted)]
+    public async Task ManualLosslessDownloadWaitsForUnmeteredAndKeepsVersion(PreloadConnection connection)
+    {
+        using var s = new Scene();
+        s.Network = connection;
+        var track = Next with { MediaRevision = "v1" };
+        var result = await s.Repo.EnqueueDownloadAsync(track, AudioQuality.Original);
+        Assert.StartsWith("Failed", result.Status);
+        await s.Repo.DownloadSelectionAsync([track]);
+        Assert.Equal(0, s.Http.Downloads);
+        var pending = s.Repo.FailedDownloads();
+        Assert.Equal(2, pending.Count);
+        s.Network = PreloadConnection.Unmetered;
+        var retry = await s.Repo.RetryDownloadAsync(pending.Single(d => !d.ForPlayback));
+        Assert.Equal("Completed", retry.Status);
+        Assert.True(File.Exists(await s.Repo.ResolveStreamUriAsync(track, AudioQuality.Original)));
+        Assert.False(File.Exists(await s.Repo.ResolveStreamUriAsync(track with { MediaRevision = "v2" }, AudioQuality.Original)));
+        s.Cache.Bind("demo:8");
+        Assert.Empty(s.Repo.FailedDownloads());
+        Assert.Throws<InvalidOperationException>(() => { _ = s.Repo.RetryDownloadAsync(pending[0]); });
+    }
+
+    [Fact]
+    public async Task BitrateRequestRejectsLosslessFallbackOnMeteredNetwork()
+    {
+        using var s = new Scene();
+        s.Network = PreloadConnection.Metered;
+        var result = await s.Repo.EnqueueDownloadAsync(First, AudioQuality.Standard192);
+        Assert.Equal(1, s.Http.Downloads);
+        Assert.StartsWith("Failed", result.Status);
+        Assert.Empty(await s.Repo.GetDownloadTasksAsync());
+        await s.Repo.UpdateCachePolicyAsync(1L << 30, false);
+        Assert.Equal("Completed", (await s.Repo.RetryDownloadAsync(Assert.Single(s.Repo.FailedDownloads()))).Status);
     }
 }

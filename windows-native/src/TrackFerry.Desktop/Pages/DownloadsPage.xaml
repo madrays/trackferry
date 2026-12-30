@@ -35,7 +35,7 @@
                         x:Name="WifiOnlySwitch"
                         HorizontalAlignment="Right"
                         Header=""
-                        OnContent="仅局域网/Wi-Fi 下载无损"
+                        OnContent="仅非计费网络下载无损"
                         OffContent="允许任意网络下载无损"
                         Toggled="OnWifiOnlyToggled" />
                 </Grid>
@@ -57,6 +57,13 @@
 
         <!-- 下载任务列表 -->
         <ListView x:Name="DownloadsListView" Grid.Row="2" SelectionMode="None">
+            <ListView.Header>
+                <StackPanel x:Name="RetryPanel" Spacing="6" Visibility="Collapsed">
+                    <TextBlock Text="本次未完成 · 选择后按原方式重试" TextWrapping="Wrap" />
+                    <ComboBox x:Name="FailedItems" DisplayMemberPath="Description" HorizontalAlignment="Stretch" />
+                    <Button Content="重试所选下载" Click="OnRetryDownload" />
+                </StackPanel>
+            </ListView.Header>
             <ListView.Footer>
                 <Border Height="116" />
             </ListView.Footer>

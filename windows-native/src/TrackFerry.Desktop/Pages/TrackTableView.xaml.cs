@@ -453,6 +453,23 @@ public sealed partial class TrackTableView : UserControl
             _services.MainWindow?.ShowToast(result);
         };
         flyout.Items.Add(downloadItem);
+        if (selected.Count == 1 && !primary.IsOnlineSource && _services.ActiveRepository is CoreMusicRepository downloads)
+        {
+            var scope = _services.SearchScope;
+            var original = new MenuFlyoutItem { Text = "下载原件" };
+            original.Click += async (_, _) =>
+            {
+                if (scope != _services.SearchScope || downloads != _services.ActiveRepository) return;
+                try
+                {
+                    var task = await downloads.EnqueueDownloadAsync(primary, AudioQuality.Original);
+                    if (scope == _services.SearchScope)
+                        _services.MainWindow?.ShowToast(task.Status == "Completed" ? task.StatusLabel : "未能下载，请在本机下载页查看并重试");
+                }
+                catch (Exception) { _services.MainWindow?.ShowToast("下载未完成，请重试"); }
+            };
+            flyout.Items.Add(original);
+        }
 
         if (!IsLoaded || TracksListView.XamlRoot is null) return;
         if (searchRevision != 0) _searchMenu = flyout;
