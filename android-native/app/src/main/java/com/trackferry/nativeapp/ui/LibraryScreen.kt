@@ -272,6 +272,7 @@ fun LibraryScreen(
             when (r) {
             LibraryRoute.Root -> LibraryHomeContent(
                 library = library,
+                tracksById = tracksById,
                 mirrorRepository = mirrorRepository,
                 currentTrackId = currentTrackId,
                 activeOutput = activeOutput,
@@ -589,6 +590,7 @@ fun LibraryScreen(
                     }
                 },
                 onOpenTrackMenu = openMenu,
+                onOpenVideo = { name, videos, video -> application?.mv?.openFolder(name, videos, video) },
             )
 
             LibraryRoute.Missing -> MissingTracksScreen(
@@ -649,6 +651,7 @@ internal suspend fun loadPlayablePlaylist(
 @Composable
 private fun LibraryHomeContent(
     library: LibrarySnapshot,
+    tracksById: Map<String, Track>,
     mirrorRepository: NetworkRepository?,
     currentTrackId: String?,
     activeOutput: OutputTarget,
@@ -793,8 +796,6 @@ private fun LibraryHomeContent(
     val pickTracks = shelf?.tracks ?: remember(library.tracks, drawRequest) {
         (if (drawRequest == 0 || mirrorRepository != null) library.tracks else library.tracks.shuffled()).take(12)
     }
-    val tracksById = remember(library.tracks) { library.tracks.associateBy(Track::id) }
-
     val allSongs = rememberAllSongs()
     val selection = rememberSongsSelection(allSongs)
     val bottomClearance = contentBottomClearance(hasNowBar = currentTrackId != null || selection.active)

@@ -31,7 +31,16 @@ internal class TrackSelection(restored: LongArray? = null) {
 
     fun save() = if (active) selected.toLongArray() else null
     fun contains(id: Long) = id in selected
-    fun ordered() = rows.filterKeys { it in selected }.values.toList()
+    fun ordered(): List<Track> {
+        val wanted = selected
+        if (wanted.isEmpty()) return emptyList()
+        return buildList(wanted.size) {
+            for ((id, track) in rows) {
+                if (id in wanted) add(track)
+                if (size == wanted.size) break
+            }
+        }
+    }
 
     // 仅进入多选后建索引。刷新或筛选时剔除不再显示的歌，排序只影响加入顺序。
     fun update(tracks: List<Track>, paged: Boolean) {

@@ -95,12 +95,14 @@ class FakeMvHost : MvHost {
         return videos
     }
     override fun stream(track: Long, video: Long) = "http://demo.invalid/$track/$video"
+    override fun folderStream(video: Long) = "http://demo.invalid/mv/video/$video/stream"
     override fun farOf(track: Long) = far
     override fun mustAsk() = away
     override fun agree() { away = false }
     override fun sleepUntil() = until
     override fun now() = clockNow
-    override fun player(track: Track, listener: MvPlayer.Listener, mayPlay: () -> Boolean) = Player(listener, mayPlay).also { players += it }
+    override fun player(title: String, artist: String, listener: MvPlayer.Listener, mayPlay: () -> Boolean) =
+        Player(listener, mayPlay).also { players += it }
     override fun tell(text: String) { said += text }
 
     companion object {

@@ -1331,6 +1331,7 @@ class NetworkRepository(
     @Synchronized
     fun clearLocalMirrorAndCaches() {
         syncGeneration.incrementAndGet()
+        audioCacheManagerProvider()?.cancelDownloads()
         mirrorVersion = 0L
         catalogTag = ""
         lyricsCache.clear()
@@ -1380,6 +1381,7 @@ class NetworkRepository(
     }
 
     override fun toggleDownload(trackId: String) {
+        val generation = syncGeneration.get()
         val cacheMgr = audioCacheManagerProvider()
         val exists = trackId in _library.value.downloadedTrackIds
         if (exists) {
@@ -1413,9 +1415,11 @@ class NetworkRepository(
                     isPinned = true,
                     authToken = token,
                     wifiOnlyLossless = cfg.wifiOnlyLosslessDownload,
+                    stillCurrent = { generation == syncGeneration.get() },
                 )
-                if (res.isSuccess) {
+                if (res.isSuccess && generation == syncGeneration.get()) {
                     _library.update { snap ->
+                        if (generation != syncGeneration.get()) return@update snap
                         val nextSet = snap.downloadedTrackIds + trackId
                         snap.copy(
                             downloadedTrackIds = nextSet,

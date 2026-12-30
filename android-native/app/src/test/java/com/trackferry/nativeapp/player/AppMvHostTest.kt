@@ -48,6 +48,22 @@ class AppMvHostTest {
         assertTrue(AppMvHost.hasNext(one.copy(tracks = one.tracks + FakeMvHost.track("8"))))
     }
 
+    @Test fun tvRefreshMustStillBelongToTheSelectedDeviceAndEntry() = runTest {
+        val old = tv("paused")
+        for (switchDevice in listOf(true, false)) {
+            var selected = true
+            var cached = old
+            val actions = mutableListOf<String>()
+            val far = AppMvHost.TvFar("电视", old.entry, latest = { cached }, fetch = {
+                if (switchDevice) selected = false else cached = tv("playing", "b", "8")
+                old
+            }, command = { _, action, _ -> actions.add(action) }, selected = { selected })
+            runCatching { far.resume() }
+            assertTrue(actions.isEmpty())
+            assertEquals(MvFar.State.OTHER, far.state())
+        }
+    }
+
     @Test
     fun speakerWithNothingNextIsNotAnError() {
         assertTrue(AppMvHost.nothingNext(AdminApiException(409, "no_song", "后面没有歌了")))

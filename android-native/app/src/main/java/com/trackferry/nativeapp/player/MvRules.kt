@@ -19,6 +19,9 @@ data class MvItem(
     val durationMs: Long = 0,
     val size: Long = 0,
     val auto: Boolean = false,
+    /** 文件夹里的配对只作展示，取流始终用视频编号。 */
+    val trackId: Long? = null,
+    val coverUrl: String? = null,
 )
 
 /** 系统解码器怎么说。 */

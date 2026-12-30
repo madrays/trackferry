@@ -78,7 +78,9 @@ data class Track(
     val trackNo: Int = 0,
     val discNo: Int = 0,
     val origin: String = "",
+    /** 在线音源明确标记的会员或付费限制；缺省或未知保留为 false，不能和 [dead] 合并或按文案猜。 */
     val restricted: Boolean = false,
+    /** 放不了的原因（试听、过期等），不是会员标记；保留原来的锁定与播放保护。 */
     val dead: String = "",
     val note: String = "",
     /** 外文歌的中文译名，只在搜索结果里显示。 */

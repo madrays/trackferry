@@ -141,7 +141,7 @@ fun ChartsScreen(
     val shuffling = rememberShuffling(app)
     val libraryState = app?.repository?.library?.collectAsState()
     val libraryTrackIds = remember(libraryState?.value?.tracks) {
-        libraryState?.value?.tracks?.map { it.id }?.toSet().orEmpty()
+        libraryState?.value?.tracks?.mapTo(HashSet<String>()) { it.id }.orEmpty()
     }
 
     val platforms = remember {
@@ -507,9 +507,11 @@ fun ChartsScreen(
             // 2. 榜单 Tab `.bd-charts`
             ChartTabs(
                 boards = boards,
-                hits = boards.map { board ->
-                    board.summary?.library
-                        ?: board.items.count { it.state != "missing" && (it.state == "library" || it.track.id in libraryTrackIds || it.track.sourceKey == "library") }
+                hits = remember(boards, libraryTrackIds) {
+                    boards.map { board ->
+                        board.summary?.library
+                            ?: board.items.count { it.state != "missing" && (it.state == "library" || it.track.id in libraryTrackIds || it.track.sourceKey == "library") }
+                    }
                 },
                 selectedIdx = boardIndex,
                 onSelect = { idx ->

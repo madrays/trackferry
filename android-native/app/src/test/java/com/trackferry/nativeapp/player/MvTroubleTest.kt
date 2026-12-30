@@ -148,7 +148,8 @@ class MvTroubleTest {
             override fun onPress(play: Boolean) = Unit
             override fun onSkip() = Unit
         }
-        val mvPlayer = ExoMvPlayer(ctx, OkHttpClient(), { "" }, FakeMvHost.track(), listener) { visible }
+        val song = FakeMvHost.track()
+        val mvPlayer = ExoMvPlayer(ctx, OkHttpClient(), { "" }, song.title, song.artist, listener) { visible }
         val probe = ExoPlayer.Builder(ctx).build()
         try {
             visible = false

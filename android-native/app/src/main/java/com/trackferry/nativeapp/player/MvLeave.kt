@@ -25,13 +25,26 @@ interface MvFar {
 
 /** 本机的播放器。 */
 interface MvDeck {
-    /** [list] 是它所在的那份列表，只用来认是不是同一份。 */
-    class Song(val key: String, val track: Long?, val on: Boolean, val count: Int, val list: Any? = null)
+    /** [list] 认列表对象，[origin] 认一次点播及其自动连播，无法判断时留空。 */
+    class Song(
+        val key: String, val track: Long?, val on: Boolean, val count: Int,
+        val list: Any? = null, val origin: Any? = null,
+    )
 
     /** 本机队列里眼前这首；没有是 null。 */
     fun song(): Song?
     fun toggle()
     fun next()
+
+    /** 独立视频只暂借本机声音。恢复时需确认播放仍属于这一次暂停。 */
+    fun pauseForVideo(): (() -> Unit)? {
+        val was = song()?.takeIf { it.on } ?: return null
+        toggle()
+        return {
+            val now = song()
+            if (now != null && !now.on && now.key == was.key && now.list === was.list) toggle()
+        }
+    }
 }
 
 /**
@@ -39,7 +52,7 @@ interface MvDeck {
  * [scope] 要比播放页活得久：关掉以后可能还在等音箱停稳。
  */
 class MvLeave(
-    val track: Long,
+    val track: Long?,
     private val deck: MvDeck,
     far: MvFar?,
     private val scope: CoroutineScope,
@@ -53,18 +66,21 @@ class MvLeave(
         private set
     private val song = deck.song()
     private val was = song?.on == true
-    private val mine = song != null && song.track == track
+    private val mine = track != null && song?.track == track
     private val farMine = carry == null || carry.track == track
     private var quiet: Deferred<Result<Unit>>? = carry?.quiet // 没请它停过，就不用管它
     private var pending: Job? = null // 还在等停稳，还没发出「接着放」或「下一首」
-    private var sent: Job? = null // 「接着放」已经发出去，还没办完
+    private var sent: Job? = null // 「接着放」或「下一首」已经发出去，还没办完
+    private var resuming = false
     private val before: Job? = carry?.sent // 上一次的「接着放」办完了再请它停
     private var refused = false // 上次没请停
     var over = false
         private set
 
+    private val resumeVideo = if (track == null && was) deck.pauseForVideo() else null
+
     init {
-        if (was) deck.toggle()
+        if (track != null && was) deck.toggle()
     }
 
     /** 请别处的歌停下，确认停稳了才返回；失败了可以再叫一次，已经停了的不再去请。本机的歌当场就停了，不用等。 */
@@ -110,9 +126,16 @@ class MvLeave(
     /** 什么都不接：歌已经在别处响了，或睡眠定时到了。 */
     fun drop() = once {}
 
+    /** 转去独立视频或换账号后，不让上一次还在等待的远端操作继续发命令。 */
+    internal fun cancelRemote() {
+        pending?.cancel()
+        sent?.cancel()
+        quiet?.cancel()
+    }
+
     /** 关掉后又重开：远端恢复还没发出就取消，已经发出还没办完就等它办完再请停。返回是否要接过那台设备。 */
     internal fun cancelResume(): Boolean {
-        if (sent != null) {
+        if (sent != null && resuming) {
             quiet = null // 它正要响起来，得重新请停
         } else {
             val job = pending?.takeIf { it.isActive } ?: return false
@@ -136,7 +159,8 @@ class MvLeave(
     }
 
     private fun resume() {
-        if (was && same()) deck.toggle()
+        if (track == null) resumeVideo?.invoke()
+        else if (was && same()) deck.toggle()
     }
 
     private fun farGoes(resumes: Boolean, go: suspend (MvFar) -> Unit) {
@@ -153,7 +177,8 @@ class MvLeave(
                 MvFar.State.OTHER -> return@launch
                 else -> Unit
             }
-            if (resumes) sent = coroutineContext[Job]
+            sent = coroutineContext[Job]
+            resuming = resumes
             try {
                 go(f)
             } catch (e: CancellationException) {

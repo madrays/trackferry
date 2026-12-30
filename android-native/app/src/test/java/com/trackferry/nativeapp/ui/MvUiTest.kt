@@ -169,6 +169,33 @@ class MvUiTest {
     }
 
     @Test
+    fun folderChoicesUpdateVideoMetadataWithoutSongCommentsOrManagement() {
+        val first = FakeMvHost.video(2).copy(trackId = 7)
+        val second = FakeMvHost.video(3)
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                MvHostLayer(mv, commentsFor = { error("文件夹视频不读取歌曲热评") },
+                    canManageTrack = { error("文件夹视频不管理配歌") })
+            }
+        }
+        rule.runOnIdle { mv.openFolder("演出", listOf(first, second), first) }
+        pump()
+        rule.onNodeWithTag("mv.talkToggle").assertDoesNotExist()
+        rule.onNodeWithTag("mv.swapBtn").performClick()
+        pump()
+        rule.onNodeWithTag("mv.choices.manage").assertDoesNotExist()
+        rule.onNodeWithText(second.name).performClick()
+        pump()
+        rule.onNodeWithText(second.name).assertIsDisplayed()
+        assertEquals("http://demo.invalid/mv/video/3/stream", host.player.url)
+        rule.runOnIdle { host.player.listener.onTrouble(MvTrouble.GONE) }
+        pump()
+        rule.onNodeWithText("回到文件夹").performClick()
+        pump()
+        assertNull(mv.show.value)
+    }
+
+    @Test
     fun keysControlTheSongWhenItBreaksWithTheChoicesOpen() {
         host.videos = listOf(FakeMvHost.video(1), FakeMvHost.video(2))
         page()

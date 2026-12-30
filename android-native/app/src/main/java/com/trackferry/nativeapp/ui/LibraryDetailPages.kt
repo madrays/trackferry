@@ -1842,12 +1842,7 @@ internal fun LibraryCatalogScreen(
                         Text("曲库里还没有歌手。", color = palette.ink3, fontSize = DesignTokens.TypeSize.body)
                     }
                 } else {
-                    val rows = sortedArtists.chunked(artistCols)
-                    keyedItems(
-                        items = rows,
-                        key = { row -> "cat_art_" + row.joinToString("|") { it.id } },
-                        contentType = { "cat_artist_row" },
-                    ) { row ->
+                    catalogRows(sortedArtists, artistCols, "cat_artist_row", Artist::id) { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = DesignTokens.Layout.folderTreeToggleDp),
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceXlDp),
@@ -1900,12 +1895,7 @@ internal fun LibraryCatalogScreen(
                         Text("曲库里还没有专辑。", color = palette.ink3, fontSize = DesignTokens.TypeSize.body)
                     }
                 } else {
-                    val rows = sortedAlbums.chunked(albumCols)
-                    keyedItems(
-                        items = rows,
-                        key = { row -> "cat_alb_" + row.joinToString("|") { it.id } },
-                        contentType = { "cat_album_row" },
-                    ) { row ->
+                    catalogRows(sortedAlbums, albumCols, "cat_album_row", Album::id) { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = DesignTokens.Layout.folderTreeToggleDp),
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceXlDp),

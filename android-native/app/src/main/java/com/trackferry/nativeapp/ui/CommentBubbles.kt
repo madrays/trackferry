@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -72,7 +73,9 @@ private data class FloatingBubbleState(
     val xFraction: Float,
     val bornSec: Float,
     val lifeSec: Float,
-)
+) {
+    var heightPx by mutableIntStateOf(0)
+}
 
 private val BUBBLE_SPOTS = floatArrayOf(0.04f, 0.42f, 0.18f, 0.56f, 0.08f, 0.32f, 0.50f, 0.24f)
 private val BubbleRiseEasing = CubicBezierEasing(0.3f, 0.1f, 0.5f, 1f)
@@ -177,6 +180,7 @@ internal fun LitCommentCard(
         ) {
             Box(
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .heightIn(max = maxBodyHeight)
                     .verticalScroll(rememberScrollState()),
@@ -371,7 +375,6 @@ internal fun CommentBubblesOverlay(
         val rightMinClamp = DesignTokens.Layout.updateGateRingDp + DesignTokens.Layout.spaceMdDp
         val wideMaxCap = DesignTokens.Layout.dockCapsuleMaxWidthDp + DesignTokens.Layout.spaceLgDp
         val defaultBubbleHPx = with(density) { DesignTokens.Layout.dockHeightDp.toPx() }
-        val measuredHeights = remember(trackKey) { mutableMapOf<Int, Int>() }
 
         if (litKey != null) {
             Box(
@@ -427,12 +430,15 @@ internal fun CommentBubblesOverlay(
                         onOpenAllComments(b.comment.id)
                     },
                     modifier = Modifier
-                        .offset {
+                        .layout { measurable, constraints ->
+                            val card = measurable.measure(constraints)
                             val rawProgress = ((elapsedSec - b.bornSec) / b.lifeSec).coerceIn(0f, 1f)
                             val easedProgress = if (reducedMotion) 0.5f else BubbleRiseEasing.transform(rawProgress)
                             val baseYPx = maxHpx * (0.86f - easedProgress * 0.80f)
                             val yPx = (baseYPx - litLiftPx).coerceIn(maxHpx * 0.08f, maxHpx * 0.42f).roundToInt()
-                            IntOffset(0, yPx)
+                            // 矮窗和大字号下先留出底部操作，长评正文在卡内滚动。
+                            val top = yPx.coerceAtMost((constraints.maxHeight - card.height).coerceAtLeast(0))
+                            layout(card.width, card.height + top) { card.placeRelative(0, top) }
                         }
                         .fillMaxWidth()
                         .zIndex(10f),
@@ -441,7 +447,7 @@ internal fun CommentBubblesOverlay(
                 Box(
                     modifier = Modifier
                         .onSizeChanged { sz ->
-                            if (sz.height > 0) measuredHeights[b.key] = sz.height
+                            if (sz.height > 0) b.heightPx = sz.height
                         }
                         .offset {
                             val t = elapsedSec
@@ -453,11 +459,11 @@ internal fun CommentBubblesOverlay(
                             }
                             val xPx = (maxWpx * startFrac + wobblePx).coerceIn(0f, maxXPx).roundToInt()
                             val yPx = if (reducedMotion) {
-                                val bh = measuredHeights[b.key]?.toFloat() ?: defaultBubbleHPx
+                                val bh = b.heightPx.takeIf { it > 0 }?.toFloat() ?: defaultBubbleHPx
                                 ((maxHpx - bh).coerceAtLeast(0f) * 0.45f).roundToInt()
                             } else if (wideRange) {
                                 val easedProgress = BubbleRiseEasing.transform(rawProgress)
-                                val bh = measuredHeights[b.key]?.toFloat() ?: defaultBubbleHPx
+                                val bh = b.heightPx.takeIf { it > 0 }?.toFloat() ?: defaultBubbleHPx
                                 val travelH = (maxHpx - bh).coerceAtLeast(0f)
                                 (travelH * (0.94f - easedProgress * 0.90f)).coerceIn(0f, travelH).roundToInt()
                             } else {
