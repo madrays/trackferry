@@ -122,6 +122,8 @@ type Library struct {
 	CueCache      CueCache
 	cueJobs       chan *cueBatch
 	cueGeneration atomic.Uint64
+	cueAttempts   map[string]cueAttempt // mu, transient failures still in the verification queue
+	cueAttemptSeq uint64
 	// FolderBlock says why the music folder cannot serve ("" when it can); nil: it always can.
 	FolderBlock func() string
 

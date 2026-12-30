@@ -3,10 +3,8 @@ package library
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -64,13 +62,6 @@ func cueLengthMismatch(reason string) bool {
 	return reason == cueBadLength || reason == dtsBadLength
 }
 
-// Include the same listing fields as a verified cache hit. A repair, a new
-// import or a different account must not inherit the earlier failure.
-func cueFingerprint(t store.TrackRow) string {
-	raw, _ := json.Marshal([]any{t.GUID, t.Cue.Source, t.FilePath, t.AddedMS})
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
-}
-
 type cueBatch struct {
 	scanID       int64
 	generation   uint64
@@ -83,17 +74,56 @@ type cueBatch struct {
 }
 
 type cueRetry struct {
-	track *store.TrackRow
-	prior store.CueRejection
+	track   *store.TrackRow
+	prior   store.CueRejection
+	attempt uint64
 }
 
-// Oldest due first, including pre-upgrade rows with no deadline. Alternate
-// which queue goes first since a rescan can interrupt even the first song.
-func (b *cueBatch) queueRetries(rep *Report, due []cueRetry) {
+type cueAttempt struct {
+	key   string
+	order uint64
+}
+
+// A timeout can return after the next scan has already replaced this batch.
+// Remember only the order, never publish a stale result or cache a network error.
+func (l *Library) deferCue(t store.TrackRow) {
+	key := t.CueFingerprint()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cueAttempts == nil {
+		l.cueAttempts = make(map[string]cueAttempt)
+	}
+	l.cueAttemptSeq++
+	l.cueAttempts[t.GUID] = cueAttempt{key, l.cueAttemptSeq}
+}
+
+// Called under mu. Limit the history to this listing's candidates, including
+// retries beyond the cap. Untried songs with the oldest deadlines go first.
+func (l *Library) queueCues(b *cueBatch, rep *Report, due []cueRetry) {
+	if len(l.cueAttempts) > 0 {
+		keep := make(map[string]cueAttempt)
+		retain := func(t store.TrackRow) uint64 {
+			if a, ok := l.cueAttempts[t.GUID]; ok && a.key == t.CueFingerprint() {
+				keep[t.GUID] = a
+				return a.order
+			}
+			return 0
+		}
+		for _, t := range b.tracks {
+			retain(t)
+		}
+		for i := range due {
+			due[i].attempt = retain(*due[i].track)
+		}
+		l.cueAttempts = keep
+	}
 	if len(due) == 0 {
 		return
 	}
 	slices.SortStableFunc(due, func(a, b cueRetry) int {
+		if a.attempt != b.attempt {
+			return cmp.Compare(a.attempt, b.attempt)
+		}
 		return cmp.Compare(a.prior.RetryAfterMS, b.prior.RetryAfterMS)
 	})
 	n := min(len(due), cueRetryLimit)
@@ -103,20 +133,48 @@ func (b *cueBatch) queueRetries(rep *Report, due []cueRetry) {
 	b.part = rep
 	rep.CuePending += n
 	b.retries = make(map[string]store.CueRejection, n)
-	// Only the front of a potentially very large queue changes.
-	k := min(len(b.tracks), n)
-	fresh := b.tracks[:k]
-	front := make([]store.TrackRow, 0, k+n)
-	for i, r := range due[:n] {
-		if len(fresh) > 0 && (i > 0 || b.scanID%2 == 1) {
-			front = append(front, fresh[0])
-			fresh = fresh[1:]
-		}
+	for _, r := range due[:n] {
 		b.retries[r.track.GUID] = r.prior
-		front = append(front, *r.track)
+		b.tracks = append(b.tracks, *r.track)
 	}
-	front = append(front, fresh...)
-	b.tracks = slices.Replace(b.tracks, 0, k, front...)
+}
+
+// An in-flight check may have timed out since the listing was read. Order
+// each group just before starting, then alternate which queue goes first.
+func (l *Library) orderCues(b *cueBatch) {
+	n := len(b.tracks) - len(b.retries)
+	fresh, retries := b.tracks[:n], b.tracks[n:]
+	var order map[string]uint64
+	l.mu.RLock()
+	if len(l.cueAttempts) > 0 {
+		order = make(map[string]uint64, min(len(l.cueAttempts), len(b.tracks)))
+		for _, t := range b.tracks {
+			if a, ok := l.cueAttempts[t.GUID]; ok && a.key == t.CueFingerprint() {
+				order[t.GUID] = a.order
+			}
+		}
+	}
+	l.mu.RUnlock()
+	if len(order) > 0 {
+		byAttempt := func(a, b store.TrackRow) int { return cmp.Compare(order[a.GUID], order[b.GUID]) }
+		slices.SortStableFunc(fresh, byAttempt)
+		slices.SortStableFunc(retries, byAttempt)
+	}
+	if len(retries) == 0 || len(fresh) == 0 {
+		return
+	}
+	k := min(len(fresh), len(retries))
+	first := fresh[:k]
+	front := make([]store.TrackRow, 0, k+len(retries))
+	for i, t := range retries {
+		if len(first) > 0 && (i > 0 || b.scanID%2 == 1) {
+			front = append(front, first[0])
+			first = first[1:]
+		}
+		front = append(front, t)
+	}
+	front = append(front, first...)
+	b.tracks = slices.Replace(fresh, 0, k, front...)
 }
 
 func (r *Report) skip(why, name string) {
@@ -161,6 +219,7 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		b.pending = nil
 		return nil
 	}
+	l.orderCues(b)
 	// Reuse only the measured audio. IDs, titles and other metadata come
 	// from the new listing. Transient failures always get a fresh attempt.
 	prior := make(map[string]cueCheck, len(b.pending))
@@ -172,7 +231,7 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 	b.pending = nil
 	todo := b.tracks[:0]
 	for _, t := range b.tracks {
-		if old, ok := prior[t.GUID]; ok && cueFingerprint(old.track) == cueFingerprint(t) {
+		if old, ok := prior[t.GUID]; ok && old.track.CueFingerprint() == t.CueFingerprint() {
 			t.Cue, t.Size, t.DurationMS, t.SampleRate = old.track.Cue, old.track.Size, old.track.DurationMS, old.track.SampleRate
 			b.pending = append(b.pending, cueCheck{t, old.why})
 		} else {
@@ -224,6 +283,9 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		default:
 			t.Cue, t.Size, t.DurationMS, t.SampleRate = cue, size, got.Duration.Round(time.Millisecond).Milliseconds(), got.SampleRate
 		}
+		if why == unavailableReason(t) {
+			l.deferCue(t)
+		}
 		b.pending = append(b.pending, cueCheck{t, why})
 		if i == 0 || i == len(todo)-1 || len(b.pending) >= 256 || time.Since(last) >= 5*time.Minute {
 			if err := l.publishCues(ctx, b); err != nil {
@@ -256,24 +318,30 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 		case c.why == "":
 			changes.Verified = append(changes.Verified, c.track)
 			if retry {
-				changes.Forget[cueFingerprint(c.track)] = prior
+				changes.Forget[c.track.CueFingerprint()] = prior
 			}
 		case c.why == unavailableReason(c.track):
 			if retry {
 				// Keep the last definite reason. Try again next scan, behind
 				// songs already waiting, without memorizing a network failure.
 				prior.RetryAfterMS = now.UnixMilli()
-				changes.Reject[cueFingerprint(c.track)] = prior
+				changes.Reject[c.track.CueFingerprint()] = prior
 			}
 		default:
-			r := store.CueRejection{Reason: c.why}
+			key := c.track.CueFingerprint()
+			r := store.CueRejection{Reason: c.why, Scope: c.track.Cue.Source.Scope}
 			if cueLengthMismatch(c.why) {
 				if retry {
-					r.Reason = prior.Reason
+					r.Reason, r.TrackID = prior.Reason, prior.TrackID
+				} else if c.track.ID > 0 {
+					// A new file under the same GUID must not inherit the old alarm.
+					if old, ok := l.cueAt(c.track.Path); ok && old.ID == c.track.ID && old.CueFingerprint() == key {
+						r.TrackID = old.ID
+					}
 				}
 				r.RetryAfterMS = now.Add(cueRetryDelay).UnixMilli()
 			}
-			changes.Reject[cueFingerprint(c.track)] = r
+			changes.Reject[key] = r
 			if c.track.ID != 0 {
 				changes.Drop = append(changes.Drop, c.track.ID)
 			}
