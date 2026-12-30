@@ -273,6 +273,10 @@ func (s *Server) clientAuthCore(next http.Handler, allowQuery bool) http.Handler
 		}
 		sum := sha256.Sum256([]byte(token))
 		dev, u, err := s.Store.ClientUserByToken(r.Context(), sum[:])
+		if isAuthStoreError(err) {
+			writeAuthUnavailable(w)
+			return
+		}
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="trackferry-client"`)
 			writeError(w, http.StatusUnauthorized, "client_unauthorized", "设备令牌无效或已被吊销")

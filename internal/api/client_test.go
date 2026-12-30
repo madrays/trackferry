@@ -320,8 +320,45 @@ func TestClientAuthAllThreeFlowsAndDeviceManagement(t *testing.T) {
 	if rec := clientCall(h, http.MethodPost, clientAPI+"/logout", pwdAuth.Token, "", nil, ""); rec.Code != http.StatusOK {
 		t.Fatalf("logout = %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec := clientCall(h, http.MethodGet, clientAPI+"/outputs", pwdAuth.Token, "", nil, ""); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("logged-out token should fail immediately, got %d", rec.Code)
+	for _, tc := range []struct{ path, code string }{
+		{clientAPI + "/outputs", "client_unauthorized"},
+		{"/api/me", "unauthorized"},
+	} {
+		rec, body := doJSONReq(t, h, http.MethodGet, tc.path, nil, nil, pwdAuth.Token)
+		if rec.Code != http.StatusUnauthorized || body["error"] != tc.code || rec.Header().Get("WWW-Authenticate") == "" {
+			t.Errorf("注销后 %s = %d %v，期望 401 %s 并要求重新认证", tc.path, rec.Code, body["error"], tc.code)
+		}
+	}
+}
+
+func TestClientAuthStoreUnavailable(t *testing.T) {
+	t.Parallel()
+	s, _ := newServer(t)
+	h := s.Handler()
+	// 关闭本用例的临时库，让查询报错。没有提供登录信息的请求仍应直接返回 401。
+	if err := s.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, bearer string
+		cookie       *http.Cookie
+		status       int
+		code         string
+	}{
+		{clientAPI + "/me", "test-device", nil, 503, "auth_unavailable"},
+		{clientAPI + "/live?token=test-device", "", nil, 503, "auth_unavailable"},
+		{"/api/me", "test-device", nil, 503, "auth_unavailable"},
+		{"/api/me", "", &http.Cookie{Name: sessionCookie, Value: "test-session"}, 503, "auth_unavailable"},
+		{clientAPI + "/me", "", nil, 401, "client_unauthorized"},
+		{"/api/me", "", nil, 401, "unauthorized"},
+	} {
+		rec, body := doJSONReq(t, h, http.MethodGet, tc.path, nil, tc.cookie, tc.bearer)
+		if rec.Code != tc.status || body["error"] != tc.code {
+			t.Errorf("%s = %d %v，期望 %d %s", tc.path, rec.Code, body["error"], tc.status, tc.code)
+		}
+		if tc.status == http.StatusServiceUnavailable && (rec.Header().Get("WWW-Authenticate") != "" || rec.Header().Get("Set-Cookie") != "") {
+			t.Errorf("%s 读库失败时不应要求重新认证或修改会话", tc.path)
+		}
 	}
 }
 

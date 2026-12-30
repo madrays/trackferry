@@ -113,8 +113,23 @@ func (s *Server) RegisteredRoutes() map[string]RouteRole {
 	return out
 }
 
-// resolvePrincipal 从固定令牌、原生端设备令牌或网页 Cookie 中解析当前请求主体。
+// 只有查不到有效登录时才能判定登录失效，读库失败时客户端仍应保留登录。
+func isAuthStoreError(err error) bool {
+	return err != nil && !errors.Is(err, store.ErrNotFound)
+}
+
+func writeAuthUnavailable(w http.ResponseWriter) {
+	writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "暂时无法确认登录状态，请稍后重试")
+}
+
+// resolvePrincipal 供会话探测和长请求复查使用，查询失败时不承认登录。
 func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool, bool) {
+	p, needCSRF, err := s.lookupPrincipal(r)
+	return p, needCSRF, err == nil
+}
+
+// lookupPrincipal 返回请求主体和是否需要 CSRF 校验。没有有效登录时返回 store.ErrNotFound。
+func (s *Server) lookupPrincipal(r *http.Request) (Principal, bool, error) {
 	// 1. 固定令牌（系统/外部集成）→ 权限等同管理员，不走 CSRF
 	if s.Token != "" && s.bearer(r) {
 		return Principal{
@@ -123,16 +138,20 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool, bool) {
 			Username:    "system",
 			DisplayName: "系统",
 			Role:        store.RoleAdmin,
-		}, false, true
+		}, false, nil
 	}
 
 	// 2. 原生端设备令牌 → 归属该设备对应且未停用的用户，不走 CSRF
 	if s.Store != nil {
 		if token := extractBearerToken(r); token != "" {
 			sum := sha256.Sum256([]byte(token))
-			if dev, u, err := s.Store.ClientUserByToken(r.Context(), sum[:]); err == nil && !u.Disabled {
+			dev, u, err := s.Store.ClientUserByToken(r.Context(), sum[:])
+			if isAuthStoreError(err) {
+				return Principal{}, false, err
+			}
+			if err == nil && !u.Disabled {
 				s.touchClientAsync(dev.ID, detectClientLink(r))
-				return userPrincipal(u, dev.ID, ""), false, true
+				return userPrincipal(u, dev.ID, ""), false, nil
 			}
 		}
 	}
@@ -140,13 +159,17 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool, bool) {
 	// 3. 网页 Cookie 会话 → 归属该会话对应且未停用的用户，写操作需要 CSRF 头
 	if s.Store != nil {
 		if ck, err := r.Cookie(sessionCookie); err == nil && ck.Value != "" {
-			if u, _, err := s.Store.SessionUser(r.Context(), ck.Value, time.Now()); err == nil && !u.Disabled {
-				return userPrincipal(u, "", ck.Value), true, true
+			u, _, err := s.Store.SessionUser(r.Context(), ck.Value, time.Now())
+			if err != nil {
+				return Principal{}, false, err
+			}
+			if !u.Disabled {
+				return userPrincipal(u, "", ck.Value), true, nil
 			}
 		}
 	}
 
-	return Principal{}, false, false
+	return Principal{}, false, store.ErrNotFound
 }
 
 func userPrincipal(user store.User, deviceID, sessionToken string) Principal {
@@ -185,8 +208,12 @@ func (s *Server) stillAllowed(r *http.Request) bool {
 func (s *Server) requireRole(role RouteRole, next http.Handler) http.Handler {
 	next = s.guardExperience(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p, needCSRF, ok := s.resolvePrincipal(r)
-		if !ok {
+		p, needCSRF, err := s.lookupPrincipal(r)
+		if isAuthStoreError(err) {
+			writeAuthUnavailable(w)
+			return
+		}
+		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="trackferry"`)
 			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
 			return
