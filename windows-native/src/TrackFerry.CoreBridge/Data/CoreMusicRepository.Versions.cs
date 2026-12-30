@@ -11,7 +11,7 @@ public sealed partial class CoreMusicRepository
     {
         var id = track.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? track.Id[7..] : track.Id;
         var key = JsonSerializer.Serialize(new[] { PlaybackCache.WmaScope, track.EffectiveSourceKey, track.Origin, id });
-        return Path.Combine(_dataDirectory, "lyrics-offsets", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))));
+        return Path.Combine(_dataDirectory, "lyrics-offsets", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
     }
 
     internal LyricDocument? WithLocalOffset(TrackItem track, LyricDocument? doc)
