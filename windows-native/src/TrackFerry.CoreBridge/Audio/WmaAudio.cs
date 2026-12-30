@@ -18,7 +18,7 @@ internal static class WmaAudio
     internal static bool IsLibraryWma(this TrackItem track) =>
         string.Equals(track.Format, "wma", StringComparison.OrdinalIgnoreCase) &&
         long.TryParse(track.Id, out var id) && id > 0 &&
-        track.EffectiveSourceKey is "library" or "feiniu" && track.Origin is "" or "feiniu";
+        track.EffectiveSourceKey is "library" or "feiniu" && track.Origin is "" or "feiniu" or "files";
 
     internal static bool Original(string address) =>
         address.EndsWith(".wma", StringComparison.OrdinalIgnoreCase) ||

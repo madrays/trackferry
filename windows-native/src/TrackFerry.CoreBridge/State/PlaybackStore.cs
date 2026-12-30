@@ -659,9 +659,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             TrackFerry.CoreBridge.Diagnostics.DiagLog.I("播放", $"「{track.Title}」→ {target.Name}");
             if (target.Kind == OutputTargetKind.LocalDesktop)
             {
-                var streamUri = await _repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
-                if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
-                await LoadLocalAudioAsync(track, streamUri,
+                await LoadLocalAudioAsync(track, quality,
                     () => !_disposed && myGen == Volatile.Read(ref _playRequestGeneration), ct).ConfigureAwait(false);
                 if (myGen != Volatile.Read(ref _playRequestGeneration)) return;
                 if (_mvHolds || !(ViewingLocal ? IsPlaying : _savedLocalPlaying)) await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
@@ -1717,9 +1715,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         try
         {
             var quality = _routeManager.ResolveEffectiveQuality();
-            var uri = await _repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
-            if (!Current()) return false;
-            await LoadLocalAudioAsync(track, uri, Current, ct).ConfigureAwait(false);
+            await LoadLocalAudioAsync(track, quality, Current, ct).ConfigureAwait(false);
             if (!Current()) return false;
             if (at.TotalSeconds > 0.1) await _audioEngine.SeekAsync(at, ct).ConfigureAwait(false);
             if (!Current()) return false;
@@ -2080,9 +2076,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         try
         {
             var quality = _routeManager.ResolveEffectiveQuality();
-            var streamUri = await _repository.ResolveStreamUriAsync(nextTrack, quality, ct).ConfigureAwait(false);
-            if (!Current()) return;
-            await LoadLocalAudioAsync(nextTrack, streamUri, Current, ct).ConfigureAwait(false);
+            await LoadLocalAudioAsync(nextTrack, quality, Current, ct).ConfigureAwait(false);
             // 和切回本机、暂停、拖动在同一线程交接。定位期间又拖过就先用新位置。
             while (Current())
             {

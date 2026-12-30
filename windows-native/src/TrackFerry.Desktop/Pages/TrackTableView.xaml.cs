@@ -419,7 +419,7 @@ public sealed partial class TrackTableView : UserControl
         };
         flyout.Items.Add(commentsItem);
 
-        var downloadItem = new MenuFlyoutItem { Text = "离线缓存无损音频" };
+        var downloadItem = new MenuFlyoutItem { Text = "离线缓存" };
         downloadItem.Click += async (_, _) =>
         {
             var result = await _services.ActiveRepository.DownloadSelectionAsync(selected);

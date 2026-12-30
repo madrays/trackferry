@@ -178,10 +178,12 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             .Select(option => option.ToLowerInvariant())
             .OrderBy(option => option, StringComparer.Ordinal));
 
-    public string StreamKey(TrackItem track, string streamUri)
+    public string StreamKey(TrackItem track, string streamUri) => StreamKeyForOptions(track, MediaOptions(streamUri));
+
+    internal string StreamKeyForOptions(TrackItem track, string options)
     {
         lock (_gate)
-            return Key(OwnerFor(track), _sourceVersion, track, MediaOptions(streamUri));
+            return Key(OwnerFor(track), _sourceVersion, track, options);
     }
 
     private string OwnerFor(TrackItem track) => track.IsLibraryWma() ? WmaScope : _owner.Length == 0 ? _unbound : _owner;
@@ -198,10 +200,13 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         }
     }
 
-    internal string WmaDownloadKey(TrackItem track, AudioQuality quality)
+    internal string WmaDownloadKey(TrackItem track, AudioQuality quality, bool original)
     {
         var scope = WmaScope;
-        return scope + "/" + Key(scope, "", track, quality.ToString());
+        // 保留已有原件及按码率下载的键。原文件档位下另存的 MP3 不能占用原件的位置。
+        var options = quality == AudioQuality.Original && !original
+            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString();
+        return scope + "/" + Key(scope, "", track, options);
     }
 
     public void Evict(FileInfo file)
@@ -266,11 +271,15 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             routeVersion = _routeVersion;
             var http = ServerAuthGuard.TryParseOrigin(uri) is not null;
             streamKey = _openingKey = http ? StreamKey(track, uri) : null;
+            if (wma && disconnected && Path.GetDirectoryName(uri) == repository.StreamCacheDirectory &&
+                CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(uri)))
+                _openingKey = Path.GetFileNameWithoutExtension(uri);
             // 断线时沿用已取完那一份的音质。期间若换过线路或改过音质，必须重新按实际地址核对。
             bool Matches(Entry entry)
             {
                 var key = _openingKey;
                 if (disconnected && NativeAudioEngine.IsSandboxUri(uri) &&
+                    (!wma || repository.MatchesOfflineWmaOptions(entry.MediaOptions, WmaAudio.Original(entry.Path))) &&
                     (entry == _ready || _playingRouteVersion == routeVersion))
                     key = Key(OwnerFor(track), _sourceVersion, track, entry.MediaOptions);
                 return track.CanPlay && entry.Key == key && Intact(entry);
@@ -473,7 +482,9 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                         FinishPrediction();
                         return;
                     }
-                    var uri = await repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
+                    var source = await repository.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
+                    track = source.Track;
+                    var uri = source.Uri;
                     if (ct.IsCancellationRequested || !options.Allows(network, repository.RestrictLossless(track, quality))) return;
                     if (ServerAuthGuard.TryParseOrigin(uri) is null || IsCached(track, uri))
                     {

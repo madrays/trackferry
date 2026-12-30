@@ -69,7 +69,7 @@ public sealed partial class CoreMusicRepository
             try
             {
                 var data = MirrorCall(mirror, new { op = "folder_detail", id = folderId, child_sort = childSort, sort });
-                var detail = ParseFolderDetail(data, includeVideos: recursive == null);
+                var detail = ParseFolderDetail(data, includeVideos: recursive == null, fromMirror: true);
                 if (recursive != true) return detail;
                 if (detail.Folder.TotalTracks > State.ListRules.MaxQueue)
                     throw new InvalidOperationException("一次最多播放 20,000 首，请选择子目录或较小的歌单");
@@ -77,7 +77,7 @@ public sealed partial class CoreMusicRepository
                 var rows = MirrorCall(mirror, new { op = "folder_tracks", id = folderId, recursive, sort });
                 return detail with
                 {
-                    Tracks = rows.EnumerateArray().Select(ParseClientTrack).ToList(),
+                    Tracks = ParseMirrorTracks(rows),
                     PlaybackId = detail.ListId + ":recursive",
                 };
             }
@@ -191,7 +191,7 @@ public sealed partial class CoreMusicRepository
         return result;
     }
 
-    private FolderDetailPayload ParseFolderDetail(JsonElement root, bool includeVideos = true)
+    private FolderDetailPayload ParseFolderDetail(JsonElement root, bool includeVideos = true, bool fromMirror = false)
     {
         var folder = root.TryGetProperty("folder", out var fEl) ? ParseFolderNode(fEl)
             : new FolderNodeItem("", "", "", "", "", "", null, Array.Empty<string>(), 0, 0, 0, 0, false, false);
@@ -213,7 +213,7 @@ public sealed partial class CoreMusicRepository
         {
             tracks.Capacity = tArr.GetArrayLength();
             foreach (var t in tArr.EnumerateArray())
-                tracks.Add(ParseClientTrack(t));
+                tracks.Add(ParseClientTrack(t, fromMirror));
         }
         var listening = new FolderListeningPolicy(false, false, false);
         if (root.TryGetProperty("listening", out var lEl) && lEl.ValueKind == JsonValueKind.Object)
