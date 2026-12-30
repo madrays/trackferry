@@ -522,7 +522,7 @@ components:
           format: int64
         media_version:
           type: string
-          description: 音频内容版本，用于区分同一曲目替换前后的缓存。本地 CUE 分轨按单曲区间和音频版本生成。飞牛 CUE 分轨使用单曲内容摘要，与 ETag 去掉引号后的值相同。
+          description: 音频内容版本。本地 CUE 分轨按单曲区间和音频版本生成。普通 WMA 对应原件 ETag，飞牛 CUE 分轨和独立 DTS 对应已核验单曲的 ETag，均去掉引号。
         cover:
           type: string
         favorite:
@@ -1152,6 +1152,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: auth_unavailable，暂时无法确认登录状态，保留登录后重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/client/v1/network/ack:
     post:
@@ -1361,7 +1367,7 @@ paths:
   /api/client/v1/stream/{ref}:
     get:
       summary: 在线音频流（支持 Range 断点续传、ETag 与音质转码）
-      description: 飞牛 CUE 分轨在所有有效的 quality 和 codec 组合下均返回同一份 MP3 320k。长度、Range 和 ETag 均以实际单曲为准。
+      description: 飞牛 CUE 分轨（含 WMA 整轨）和独立 DTS 在所有有效档位均返回核验过的 MP3 320k。长度、Range 和 ETag 均以实际单曲为准。
       tags: [Media]
       security:
         - DeviceBearer: []
@@ -1383,6 +1389,18 @@ paths:
           schema:
             type: string
             enum: [mp3, aac]
+        - name: wma
+          in: query
+          description: 仅用于音乐文件夹和飞牛音乐的普通 WMA。仅当 wma=original 且 quality 为原音质时返回 WMA 原件。省略 wma、指定 mp3 或选择压缩码率时均返回 MP3 320k，忽略 codec 偏好。
+          schema:
+            type: string
+            enum: [original, mp3]
+            default: mp3
+        - name: If-Range
+          in: header
+          description: 普通 WMA 续传使用所选原件或副本的 ETag，不匹配时从头返回。
+          schema:
+            type: string
         - name: Range
           in: header
           schema:
@@ -1425,11 +1443,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: 无法生成 WMA 兼容 MP3 或取得已核验的飞牛单曲
 
   /api/client/v1/download/{ref}:
     get:
       summary: 离线下载音频（支持 Range 断点续传、ETag、音质档位与 Content-Disposition）
-      description: 飞牛 CUE 分轨在所有有效的 quality 和 codec 组合下均返回同一份 MP3 320k。长度、Range 和 ETag 均以实际单曲为准。
+      description: 飞牛 CUE 分轨（含 WMA 整轨）和独立 DTS 在所有有效档位均返回核验过的 MP3 320k。长度、Range 和 ETag 均以实际单曲为准。
       tags: [Media]
       security:
         - DeviceBearer: []
@@ -1450,6 +1470,18 @@ paths:
           schema:
             type: string
             enum: [mp3, aac]
+        - name: wma
+          in: query
+          description: 仅用于音乐文件夹和飞牛音乐的普通 WMA。原音质默认下载 .wma 原件，指定 wma=mp3 则下载 MP3 320k。指定数字 quality 时按该码率下载 MP3，忽略 wma 和 codec 偏好。
+          schema:
+            type: string
+            enum: [original, mp3]
+            default: original
+        - name: If-Range
+          in: header
+          description: 普通 WMA 续传使用所选原件或副本的 ETag，不匹配时从头返回。
+          schema:
+            type: string
         - name: Range
           in: header
           schema:
@@ -1472,6 +1504,8 @@ paths:
           description: 断点续传分片
         '304':
           description: ETag 未变更
+        '502':
+          description: 无法生成 WMA 兼容 MP3 或取得已核验的飞牛单曲
 
   /api/client/v1/cover/{id}:
     get:
