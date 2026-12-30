@@ -42,6 +42,7 @@ internal fun alarmSourceProblem(kind: String, ref: String): String? {
 internal fun AlarmSongPicker(app: TrackFerryApp?, selected: String, preparing: Boolean, note: String, error: String?,
     retry: () -> Unit, pick: (String, String, String) -> Unit) {
     val p = LocalPalette.current
+    val (showRestricted, setShowRestricted) = rememberSearchRestrictedPreference(app)
     var query by remember { mutableStateOf("") }
     var turn by remember(query) { mutableIntStateOf(0) }
     val hits = remember(query) { mutableStateMapOf<String, List<com.trackferry.nativeapp.model.Track>>() }
@@ -59,6 +60,7 @@ internal fun AlarmSongPicker(app: TrackFerryApp?, selected: String, preparing: B
     }
     TokenTextField(query, { query = it }, "同时搜索曲库、Subsonic 与在线单曲…", Modifier.fillMaxWidth())
     PwaButton(if (searching) "搜索中…" else "搜索", enabled = !searching && query.isNotBlank(), onClick = { hits.clear(); errors.clear(); turn++ })
+    SearchRestrictedSwitch(showRestricted, setShowRestricted, specId = "alarm.showRestricted")
     if (selected.isNotBlank()) {
         if (preparing) PlaybackSpinner()
         val status = if (preparing) "正在核验并缓存音源到本地，确保响铃稳定可用…" else error ?: note
@@ -68,18 +70,23 @@ internal fun AlarmSongPicker(app: TrackFerryApp?, selected: String, preparing: B
     errors.values.forEach { Text(it, color = p.bad, fontSize = T.caption) }
     for (source in listOf("search", "online")) {
         val online = source == "online"
-        for (song in hits[source].orEmpty().take(if (online) 10 else 8)) {
+        val raw = hits[source].orEmpty()
+        val songs = if (online) filterOnlineSearchTracks(raw, showRestricted).take(10) else raw.take(8)
+        for (song in songs) {
+            val unavailable = searchTrackUnavailable(online, song)
+            val status = if (unavailable) searchUnavailableReason(song) else ""
             val origin = if (online) SourceCatalog.sourceDisplayName(song.sourceKey, song.origin).ifBlank { song.sourceKey } else "曲库"
             val label = listOf(song.title, song.artist).filter(String::isNotBlank).joinToString(" - ") + if (online) "（$origin）" else ""
-            Row(Modifier.fillMaxWidth().clickable {
+            Row(Modifier.fillMaxWidth().clickable(enabled = !unavailable) {
+                if (unavailable) return@clickable
                 val ref = JSONObject().put("title", song.title).put("artist", song.artist)
                 if (online) ref.put("source", song.sourceKey).put("key", song.id.removePrefix("online:"))
                 else ref.put("track_id", song.id.toLongOrNull())
                 pick(if (online) "online" else "track", ref.toString(), label)
             }.padding(vertical = L.spaceMdDp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(song.title, color = if (selected == label) p.stone else p.ink)
-                    Text(listOf(song.artist, song.album).filter(String::isNotBlank).joinToString(" · "), color = p.ink2, fontSize = T.caption)
+                    Text(song.title, color = if (unavailable) p.ink3 else if (selected == label) p.stone else p.ink)
+                    Text(listOf(status, song.artist, song.album).filter(String::isNotBlank).joinToString(" · "), color = p.ink2, fontSize = T.caption)
                 }
                 if (online) SourceBadgeIcon(song.sourceKey, size = L.gutterDp)
                 Text(origin, color = p.ink2, fontSize = T.caption)

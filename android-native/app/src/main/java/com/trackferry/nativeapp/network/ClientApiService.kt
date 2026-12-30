@@ -2319,6 +2319,7 @@ class ClientApiService(
                 obj.optString("stream_url").ifBlank { null }
             }
 
+            val restricted = obj.optBoolean("restricted", false)
             return Track(
                 id = id,
                 title = title,
@@ -2343,7 +2344,8 @@ class ClientApiService(
                 trackNo = obj.optInt("track_no", obj.optInt("track_number", 0)),
                 discNo = obj.optInt("disc_no", obj.optInt("disc_number", 0)),
                 origin = origin,
-                restricted = obj.optBoolean("restricted", false),
+                restricted = restricted,
+                restrictedByCoercion = restricted && obj.opt("restricted") != true,
                 dead = obj.optString("dead"),
                 note = obj.optString("note"),
                 also = obj.optString("also"),

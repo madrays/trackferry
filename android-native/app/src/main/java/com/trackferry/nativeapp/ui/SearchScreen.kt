@@ -121,17 +121,7 @@ fun SearchScreen(
     val palette = LocalPalette.current
     val app = LocalContext.current.applicationContext as? TrackFerryApp
     val listen = LocalListening.current
-    val serverConfig = app?.serverConfig?.collectAsState()?.value
-    val currentMe = app?.currentMe?.collectAsState()?.value
-    val prefOwner = if (app == null || serverConfig == null) "" else searchPreferenceOwner(
-        serverId = serverConfig.serverId,
-        lanUrl = serverConfig.lanUrl,
-        userId = currentMe?.userId ?: 0L,
-        sandbox = serverConfig.isSandboxMode,
-    )
-    var showRestricted by remember(prefOwner) {
-        mutableStateOf(app?.preferences?.loadSearchShowRestricted(prefOwner) ?: false)
-    }
+    val (showRestricted, setShowRestricted) = rememberSearchRestrictedPreference(app)
     val owner = if (listen) app?.playbackController?.listening?.partition.orEmpty() else ""
     val recent = if (listen) app?.playbackController?.listening?.recent?.collectAsState()?.value.orEmpty() else emptyList()
     var query by rememberSaveable { mutableStateOf("") }
@@ -156,8 +146,8 @@ fun SearchScreen(
     var answered by remember(query.trim()) { mutableStateOf(false) }
     var localSearchNear by remember { mutableStateOf(false) }
     var onlineExtraTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var onlinePage by remember { mutableIntStateOf(1) }
-    var onlineHasMore by remember { mutableStateOf(false) }
+    var nextOnlinePage by remember { mutableStateOf<Int?>(null) }
+    val onlineHasMore = nextOnlinePage != null
     var onlinePaging by remember(searchScope) { mutableStateOf(false) }
     var onlineArtistsTotal by remember { mutableIntStateOf(0) }
     var onlineArtistsPage by remember { mutableIntStateOf(1) }
@@ -318,8 +308,7 @@ fun SearchScreen(
     ) {
         if (trimmed.isEmpty() || trimmed != asked) {
                 onlineExtraTracks = emptyList()
-                onlinePage = 1
-                onlineHasMore = false
+                nextOnlinePage = null
                 onlineExtraArtists = emptyList()
                 onlineArtistsTotal = 0
                 onlineArtistsPage = 1
@@ -336,8 +325,7 @@ fun SearchScreen(
             return@produceState
         }
         onlineExtraTracks = emptyList()
-        onlinePage = 1
-        onlineHasMore = false
+        nextOnlinePage = null
         onlineExtraArtists = emptyList()
         onlineArtistsTotal = 0
         onlineArtistsPage = 1
@@ -373,11 +361,11 @@ fun SearchScreen(
                     var songError: String? = null
                     val oTracks: List<Track> = if (onlineJsonRes.isSuccess) {
                         val root = onlineJsonRes.getOrThrow()
-                        onlinePage = root.optInt("page", 1).coerceAtLeast(1)
-                        onlineHasMore = root.optBoolean("more", false)
                         val parsed = ClientApiService.parseSearchJson(root.toString(), baseUrl = baseUrl, qualityKey = qualityKey)
-                            down = unansweredSources(root.optJSONArray("sources"))
-                        parsed
+                        val first = nextOnlineSearchPage(emptySet(), parsed, requestedPage = 1, response = root)
+                        nextOnlinePage = first.nextPage
+                        down = unansweredSources(root.optJSONArray("sources"))
+                        first.fresh
                     } else {
                         val primaryErr = onlineJsonRes.exceptionOrNull()?.message
                         val fallbackRes = app.apiService.search(baseUrl, token, trimmed, scope = "online", qualityKey = qualityKey)
@@ -597,10 +585,10 @@ fun SearchScreen(
         }
     }
     val loadMoreOnlineSongs: () -> Unit = {
-        if (isLive && app != null && trimmed.isNotEmpty() && onlineHasMore && !onlinePaging) {
+        val nextPage = nextOnlinePage
+        if (isLive && app != null && trimmed.isNotEmpty() && nextPage != null && !onlinePaging) {
             onlineSearchError = null
             onlinePaging = true
-            val nextPage = onlinePage + 1
             val currentQ = trimmed
             searchScope.launch {
                 val baseUrl = app.activeBaseUrl()
@@ -613,11 +601,11 @@ fun SearchScreen(
                             val next = nextOnlineSearchPage(
                                 rawSeenIds = onlineRawTracks.map { it.id }.toSet(),
                                 pageTracks = pageTracks,
-                                serverMore = root.optBoolean("more", false),
+                                requestedPage = nextPage,
+                                response = root,
                             )
                             onlineExtraTracks = onlineExtraTracks + next.fresh
-                            onlinePage = root.optInt("page", nextPage)
-                            onlineHasMore = next.hasMore
+                            nextOnlinePage = next.nextPage
                         }
                     }.onFailure { onlineSearchError = it.message }
                 onlinePaging = false
@@ -1170,13 +1158,7 @@ fun SearchScreen(
                 }
 
                 if (scopeTab == 1) {
-                    SearchRestrictedSwitch(
-                        checked = showRestricted,
-                        onCheckedChange = { next ->
-                            showRestricted = next
-                            app?.preferences?.saveSearchShowRestricted(next, prefOwner)
-                        },
-                    )
+                    SearchRestrictedSwitch(showRestricted, setShowRestricted)
                 }
 
                 Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
@@ -1441,7 +1423,24 @@ private fun SearchOnlineButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchRestrictedSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun rememberSearchRestrictedPreference(app: TrackFerryApp?): Pair<Boolean, (Boolean) -> Unit> {
+    val server = app?.serverConfig?.collectAsState()?.value
+    val me = app?.currentMe?.collectAsState()?.value
+    val owner = if (server == null) "" else searchPreferenceOwner(
+        server.serverId, server.lanUrl, me?.userId ?: 0L, server.isSandboxMode,
+    )
+    // 搜索和闹钟所在的标签页都会常驻，切回来时重读另一处保存的偏好。
+    var checked by remember(app, owner, LocalTabActive.current) {
+        mutableStateOf(app?.preferences?.loadSearchShowRestricted(owner) ?: false)
+    }
+    return checked to { next: Boolean ->
+        app?.preferences?.saveSearchShowRestricted(next, owner)
+        checked = next
+    }
+}
+
+@Composable
+internal fun SearchRestrictedSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, specId: String = "search.showRestricted") {
     val palette = LocalPalette.current
     Row(
         modifier = Modifier
@@ -1460,7 +1459,7 @@ private fun SearchRestrictedSwitch(checked: Boolean, onCheckedChange: (Boolean) 
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier
-                .spec(id = "search.showRestricted")
+                .spec(id = specId)
                 .semantics { contentDescription = "显示会员歌曲" },
         )
     }
@@ -1584,11 +1583,7 @@ private fun SearchHit(track: Track, online: Boolean, isPlaying: Boolean, divider
     val palette = LocalPalette.current
     val sourceCatalog by SourceCatalog.state.collectAsState()
     val isUnavailable = searchTrackUnavailable(online, track)
-    val noteText = when {
-        track.dead.isNotBlank() -> "放不了"
-        track.restricted -> "要会员"
-        else -> track.note
-    }
+    val noteText = if (isUnavailable) searchUnavailableReason(track) else track.note
     val displaySourceName = if (online) {
         SourceCatalog.sourceDisplayName(track.sourceKey, track.origin, sourceCatalog)
             .ifBlank { track.sourcePlatform }
@@ -1738,13 +1733,16 @@ internal fun searchPreferenceOwner(serverId: String, lanUrl: String, userId: Lon
  * dead、note、过期或试听都不是会员标记，不能按文案猜。打开开关只恢复显示，不解除原来的锁定。
  */
 internal fun filterOnlineSearchTracks(raw: List<Track>, showRestricted: Boolean): List<Track> =
-    if (showRestricted) raw else raw.filterNot { it.restricted }
+    if (showRestricted) raw else raw.filterNot { it.explicitlyRestricted }
 
 internal fun hiddenOnlineRestrictedCount(raw: List<Track>, showRestricted: Boolean): Int =
-    if (showRestricted) 0 else raw.count { it.restricted }
+    if (showRestricted) 0 else raw.count { it.explicitlyRestricted }
 
 internal fun searchTrackUnavailable(online: Boolean, track: Track): Boolean =
     online && (track.restricted || track.dead.isNotBlank())
+
+internal fun searchUnavailableReason(track: Track): String =
+    if (track.explicitlyRestricted && track.dead.isBlank()) "要会员" else "放不了"
 
 /** 原始返回结果先按 id 去重并保持平台顺序；显示筛选不改动原始列表。 */
 internal fun mergeOnlineSearchTracks(base: List<Track>, extra: List<Track>): List<Track> {
@@ -1756,17 +1754,20 @@ internal fun mergeOnlineSearchTracks(base: List<Track>, extra: List<Track>): Lis
     }
 }
 
-internal data class OnlineSearchPageAppend(val fresh: List<Track>, val hasMore: Boolean)
+internal data class OnlineSearchPageAppend(val fresh: List<Track>, val nextPage: Int?)
 
-/** 下一页的延续只看原始新增和服务端 more，不看过滤后还剩几首；重复页立即停，避免死循环。 */
+/** 去重只影响追加的歌曲。即使本页全重复，页码前进且服务端还有结果就能继续，最多到第 10 页。 */
 internal fun nextOnlineSearchPage(
     rawSeenIds: Set<String>,
     pageTracks: List<Track>,
-    serverMore: Boolean,
+    requestedPage: Int,
+    response: org.json.JSONObject,
 ): OnlineSearchPageAppend {
     val seen = HashSet(rawSeenIds)
     val fresh = pageTracks.filter { seen.add(it.id) }
-    return OnlineSearchPageAppend(fresh, serverMore && fresh.isNotEmpty())
+    val page = if (response.isNull("page")) requestedPage else response.optInt("page", 0)
+    val nextPage = if (response.optBoolean("more") && requestedPage in 1..page && page < 10) page + 1 else null
+    return OnlineSearchPageAppend(fresh, nextPage)
 }
 
 /** 歌曲页照旧只在大列表显示加载更多；全隐藏时在综合预览也留一个继续翻页的入口。 */
