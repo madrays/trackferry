@@ -1,3 +1,4 @@
+using System.Reflection;
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
@@ -455,6 +456,138 @@ public sealed class PlaybackStoreTests
         var local = new OutputTarget("local-desktop", "本机桌面 (WASAPI)", OutputTargetKind.LocalDesktop, "WASAPI", true, true);
         await store.SelectOutputTargetAsync(local);
         Assert.Equal(localId, store.CurrentTrack?.Id);
+    }
+
+    private static readonly OutputTarget Speaker = new("speaker", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+    private static readonly TrackItem Song = new("11", "甲", "", "", "", "", TimeSpan.FromMinutes(3),
+        "", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
+
+    // 由用例决定何时回包，即使调用方已取消也照样返回。
+    public class PlaybackStub : DispatchProxy
+    {
+        public RemotePlaybackSnapshotModel? Snapshot = new(true, Song.Title, "", true, 12000, 180000, 50,
+            [Song, Song], 0, [null, new RemoteQueuePick(0, 1, 11)], "r", "a");
+        public TaskCompletionSource<ApiActionResult> Seek = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Push = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? Command;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method!.Name)
+            {
+                case nameof(ITrackFerryApiClient.GetRemotePlaybackSnapshotAsync): return Task.FromResult(Snapshot);
+                case nameof(ITrackFerryApiClient.GetSongTechAsync): return Task.FromResult<SongTech?>(null);
+                case nameof(IMusicRepository.HandoffToRemoteAsync): return Push.Task;
+                case nameof(ITrackFerryApiClient.JumpSpeakerQueueAsync): Command = "jump"; break;
+                case nameof(ITrackFerryApiClient.TvQueueCommandAsync):
+                case nameof(ITrackFerryApiClient.SendTvCommandAsync):
+                case nameof(ITrackFerryApiClient.SendSpeakerControlAsync):
+                    Command = (string)args![1]!;
+                    if (Command == "seek") return Seek.Task;
+                    break;
+                default:
+                    if (method.ReturnType == typeof(void)) return null;
+                    throw new NotSupportedException(method.Name);
+            }
+            return Task.FromResult(new ApiActionResult(true, ""));
+        }
+    }
+
+    [Theory]
+    [InlineData("next", false, true)]
+    [InlineData("previous", true, false)]
+    [InlineData("jump", false, false)]
+    [InlineData("jump", true, true)]
+    public async Task RemoteSwitchDropsSeekBeforeNewSnapshot(string command, bool tv, bool success)
+    {
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        var calls = (PlaybackStub)api;
+        using var audio = new SynthFallbackAudioEngine();
+        var now = DateTimeOffset.UnixEpoch;
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager(), api, () => now);
+        await store.SelectOutputTargetAsync(tv ? Speaker with { Kind = OutputTargetKind.AndroidTv } : Speaker);
+        calls.Snapshot = null;
+        var seek = store.CommitSeekAsync(TimeSpan.FromSeconds(100));
+        Assert.True(store.HasPendingSeek);
+        await (command switch
+        {
+            "next" => store.NextAsync(),
+            "previous" => store.PreviousAsync(),
+            _ => store.PlayQueueIndexAsync(1)
+        });
+        Assert.Equal(command, calls.Command);
+        Assert.False(store.HasPendingSeek);
+        now = now.AddSeconds(2);
+        store.SyncFromClock();
+        calls.Seek.SetResult(new(success, ""));
+        await seek;
+        Assert.Equal(14, store.DisplayedPositionSeconds);
+        now = now.AddSeconds(1);
+        store.SyncFromClock();
+        Assert.Equal(15, store.PositionSeconds);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    public async Task OnlySuccessfulPushToViewedDeviceReplacesSeek(bool same, bool pushed, bool sought)
+    {
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        var repo = DispatchProxy.Create<IMusicRepository, PlaybackStub>();
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager(), api, () => DateTimeOffset.UnixEpoch);
+        await store.SelectOutputTargetAsync(Speaker);
+        var seek = store.CommitSeekAsync(TimeSpan.FromSeconds(100));
+        var push = store.PushQueueToTargetAsync(same ? Speaker : Speaker with { Id = "other" },
+            [Song with { Id = "22", Title = "乙" }], startPosition: TimeSpan.FromSeconds(31));
+        Assert.True(store.HasPendingSeek);
+        ((PlaybackStub)repo).Push.SetResult(pushed);
+        Assert.Equal(pushed, await push);
+        Assert.Equal(!(same && pushed), store.HasPendingSeek);
+        ((PlaybackStub)api).Seek.SetResult(new(sought, ""));
+        await seek;
+        Assert.Equal(same && pushed ? 31 : 100, store.DisplayedPositionSeconds);
+        store.SyncFromClock();
+        Assert.Equal(same && pushed ? 31 : 100, store.PositionSeconds);
+    }
+
+    [Theory]
+    [InlineData("track")]
+    [InlineData("entry")]
+    [InlineData("run")]
+    [InlineData("index")]
+    [InlineData("refresh")]
+    public async Task RemoteSnapshotOnlyInvalidatesSeekForAnotherItem(string change)
+    {
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        var calls = (PlaybackStub)api;
+        var initial = calls.Snapshot! with { Entry = change == "index" ? null : "a", RunId = change == "run" ? 4 : 0 };
+        calls.Snapshot = initial;
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager(), api);
+        await store.SelectOutputTargetAsync(Speaker);
+        var first = store.CommitSeekAsync(TimeSpan.FromSeconds(80));
+        var late = calls.Seek;
+        calls.Seek = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latest = store.CommitSeekAsync(TimeSpan.FromSeconds(100));
+        late.SetResult(new(false, ""));
+        await first;
+        Assert.True(store.HasPendingSeek);
+        calls.Snapshot = (change switch
+        {
+            "track" => initial with { Queue = [Song with { Id = "22" }] },
+            "entry" => initial with { Entry = "b" },
+            "run" => initial with { RunId = 5 },
+            "index" => initial with { CurrentIndex = 1 },
+            _ => initial with { Volume = 70, Revision = "r2" }
+        }) with { PositionMs = 3000 };
+        await store.RefreshActiveRemoteSnapshotAsync();
+        Assert.Equal(change == "refresh", store.HasPendingSeek);
+        calls.Seek.SetResult(new(true, ""));
+        await latest;
+        Assert.Equal(change == "refresh" ? 100 : 3, store.DisplayedPositionSeconds);
     }
 
     [Fact]
