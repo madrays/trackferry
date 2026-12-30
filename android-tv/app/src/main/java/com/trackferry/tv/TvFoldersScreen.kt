@@ -34,7 +34,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,10 +61,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -299,7 +304,50 @@ internal class TvFoldersState {
     val child = mutableMapOf<String, String>()
     /** 每个目录里上次停在哪首歌，停在别处就没有。 */
     val track = mutableMapOf<String, Long>()
+    val video = mutableMapOf<String, Long>()
+    val queries = mutableStateMapOf<String, String>()
+
+    fun clearMedia(id: String) {
+        track -= id
+        video -= id
+    }
+
+    fun filter(id: String, text: String) {
+        clearMedia(id)
+        child -= id
+        if (text.isBlank()) queries.remove(id) else queries[id] = text.trim()
+    }
 }
+
+/** 查找只改变本层显示和 MV 选集，整目录的播放和加入歌单仍用原始数据。 */
+internal fun TvFolderDetail.matching(text: String): TvFolderDetail {
+    val query = text.trim()
+    if (query.isEmpty()) return this
+    return copy(children = emptyList(), videos = videos.filter { it.name.contains(query, ignoreCase = true) },
+        tracks = tracks.filter { it.title.contains(query, ignoreCase = true) })
+}
+
+@Composable
+private fun rememberFolderMatches(detail: TvFolderDetail?, query: String): TvFolderDetail? {
+    if (detail == null || query.isEmpty()) return detail
+    // 大目录只在确认后筛一遍。整份歌曲到齐前保留同一次查找的首屏。
+    var matches by remember(detail.folder.id, query) { mutableStateOf<TvFolderDetail?>(null) }
+    LaunchedEffect(detail, query) {
+        matches = withContext(Dispatchers.Default) { detail.matching(query) }
+    }
+    return matches
+}
+
+/** 目录头，可能有的子目录标题和网格，最后是本分区标题。歌曲前面还可能有整段 MV。 */
+private fun TvFolderDetail.firstMediaRow(cols: Int, songs: Boolean): Int {
+    val grid = if (children.isEmpty()) 0 else 1 + (children.size + cols - 1) / cols
+    return 2 + grid + if (songs && videos.isNotEmpty()) 1 + videos.size else 0
+}
+
+private fun folderCounts(songs: Int, videos: Int) = buildList {
+    if (songs > 0) add("$songs 首")
+    if (videos > 0) add("$videos 个 MV")
+}.joinToString(" · ")
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -313,20 +361,24 @@ internal fun TvFoldersScreen(
     onExitToHome: () -> Unit,
     changed: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     // 每次进入独立持有状态。即使立即返回同一目录，旧任务的 finally 也不会结束新任务的预览。
     val target = state.activeId
+    val scope = key(nas, target, reload) { rememberCoroutineScope() }
     var detail by remember(nas, target, reload) { mutableStateOf<TvFolderDetail?>(null) }
     var loading by remember(nas, target, reload) { mutableStateOf(true) }
     var error by remember(nas, target, reload) { mutableStateOf("") }
+    val query = detail?.folder?.id?.let { state.queries[it] }.orEmpty()
+    val visible = rememberFolderMatches(detail, query)
+    val mv = LocalMvHost.current
+    val offline = LocalCarFrame.current != null && carOffline()
     val crumbListState = rememberLazyListState()
-    val listState = rememberLazyListState()
+    val listState = key(nas, target, reload) { rememberLazyListState() }
 
     var playbackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // 放不了和读不出目录分开说：放不了的「重试」要按原样再放一次，不是重读目录。
-    var playError by remember { mutableStateOf("") }
-    var lastPlay by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var playError by remember(nas, target, reload) { mutableStateOf("") }
+    var lastPlay by remember(nas, target, reload) { mutableStateOf<(() -> Unit)?>(null) }
     // 遥控器焦点：换目录时旧卡片随旧目录一起离开，读完新目录要主动落到一个按钮上。
     // 记住每个目录里上次点进去的子文件夹，返回时回到那张卡片。
     val heroFocus = remember { FocusRequester() }
@@ -335,25 +387,42 @@ internal fun TvFoldersScreen(
     val lastRowLastChildFocus = remember { FocusRequester() }
     val returnTrackFocus = remember { FocusRequester() }
     val firstTrackFocus = remember { FocusRequester() }
+    val firstVideoFocus = remember { FocusRequester() }
+    val returnVideoFocus = remember { FocusRequester() }
+    val filterFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     var firstChildReady by remember(detail?.folder?.id) { mutableStateOf(false) }
     var lastRowLastChildReady by remember(detail?.folder?.id) { mutableStateOf(false) }
     var firstTrackReady by remember(detail?.folder?.id) { mutableStateOf(false) }
+    var firstVideoReady by remember(detail?.folder?.id) { mutableStateOf(false) }
     var gridColumns by remember { mutableIntStateOf(if (short) 4 else 5) }
     val parentId = detail?.folder?.parentId.orEmpty()
-    val canScrollTop by remember { derivedStateOf { listState.firstVisibleItemIndex >= 3 } }
+    val canScrollTop by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex >= 3 } }
+    // 纯视频页的查找键在上方，进来先落在能打开的内容上。
+    fun focusTop() {
+        val d = visible ?: return
+        if (query.isEmpty() && d.folder.totalTracks > 0 && heroFocus.take()) return
+        if (d.children.isNotEmpty() && firstChildFocus.take()) return
+        if (d.videos.isNotEmpty() && firstVideoFocus.take()) return
+        if (d.tracks.isNotEmpty() && firstTrackFocus.take()) return
+        if (query.isNotEmpty() || d.videos.isNotEmpty()) filterFocus.take() else heroFocus.take()
+    }
+    fun goBackTo(id: String) {
+        if (id.isBlank()) { onExitToHome(); return }
+        detail?.folder?.id?.let { state.clearMedia(it); state.queries.remove(it) }
+        state.activeId = id
+    }
     BackHandler {
-        if (canScrollTop) {
+        if (detail != null && canScrollTop) {
             scope.launch {
                 listState.smoothScrollToTop()
                 withFrameNanos {}
-                focusFirst(heroFocus, firstChildFocus, firstTrackFocus)
+                focusTop()
             }
-        } else if (parentId.isNotBlank()) {
-            detail?.folder?.id?.let { state.track -= it }
-            state.activeId = parentId
+        } else if (query.isNotEmpty()) {
+            detail?.folder?.id?.let { state.filter(it, "") }
         } else {
-            onExitToHome()
+            goBackTo(parentId)
         }
     }
 
@@ -381,19 +450,23 @@ internal fun TvFoldersScreen(
     }
 
     val touching = carTouching()
-    LaunchedEffect(detail?.folder?.id, error) {
-        val d = detail
+    LaunchedEffect(nas, target, reload, visible?.folder?.id, query, error) {
+        val d = visible
         withFrameNanos {}
         if (d == null) {
             if (error.isNotBlank()) retryFocus.take()
             return@LaunchedEffect
         }
         val cols = gridColumns.coerceAtLeast(1)
+        val videoIdx = state.video[d.folder.id]?.let { id -> d.videos.indexOfFirst { it.id == id } } ?: -1
+        if (videoIdx >= 0) {
+            listState.scrollToItem(d.firstMediaRow(cols, songs = false) + videoIdx)
+            withFrameNanos {}
+            if (returnVideoFocus.take() || touching) return@LaunchedEffect
+        }
         val songIdx = state.track[d.folder.id]?.let { id -> d.tracks.indexOfFirst { it.id == id } } ?: -1
         if (songIdx >= 0) {
-            // 0=Hero，有子文件夹时再加标题和网格行，然后是歌曲标题
-            val rows = if (d.children.isEmpty()) 0 else 1 + (d.children.size + cols - 1) / cols
-            listState.scrollToItem(2 + rows + songIdx)
+            listState.scrollToItem(d.firstMediaRow(cols, songs = true) + songIdx)
             withFrameNanos {}
             if (returnTrackFocus.take() || touching) return@LaunchedEffect
         }
@@ -407,7 +480,7 @@ internal fun TvFoldersScreen(
         }
         listState.scrollToItem(0)
         withFrameNanos {}
-        focusFirst(heroFocus, firstChildFocus, firstTrackFocus)
+        focusTop()
     }
 
     LaunchedEffect(detail?.breadcrumbs?.size, detail?.folder?.id) {
@@ -424,6 +497,7 @@ internal fun TvFoldersScreen(
                 val q = withContext(Dispatchers.IO) {
                     nas.listeningQueue(Collection(folderName, "folder", id = folderId), only = only)
                 }
+                if (state.activeId != target || mv?.show != null) return@launch
                 if (q.tracks.isNotEmpty()) {
                     if (restart) {
                         onPlayFolderQueue(q.copy(ordered = true, shuffled = false), 0, 0L)
@@ -478,12 +552,12 @@ internal fun TvFoldersScreen(
                             val isLast = idx == crumbs.lastIndex
                             // 当前这一层只是说明在哪，不能停焦点
                             if (isLast) Text(crumb.name, Modifier.padding(horizontal = 10.dp), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            else TvButton(crumb.name, look = ButtonLook.Quiet) { state.activeId = crumb.id }
+                            else TvButton(crumb.name, look = ButtonLook.Quiet) { goBackTo(crumb.id) }
                         }
                     }
                 }
                 if (LocalCarFrame.current != null) {
-                    if (parentId.isNotBlank()) TvButton("上一级", glyph = TvGlyph.Back) { detail?.folder?.id?.let { state.track -= it }; state.activeId = parentId }
+                    if (parentId.isNotBlank()) TvButton("上一级", glyph = TvGlyph.Back) { goBackTo(parentId) }
                 } else Text("按返回键回到上一级", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp))
             }
         }
@@ -499,24 +573,32 @@ internal fun TvFoldersScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(playError, color = Accent, fontSize = 15.sp)
                 lastPlay?.let { again -> TvButton(if (playError.startsWith("这首歌已经不在")) "刷新文件夹" else "再放一次") {
-                    focusFirst(heroFocus, firstTrackFocus, firstChildFocus) // 按下后这个键就没了
+                    focusTop() // 按下后这个键就没了
                     again()
                 } }
             }
         }
 
-        val d = detail
-        if (loading && d == null) {
+        val d = visible
+        if (d == null && (loading || query.isNotEmpty())) {
             Box(Modifier.fillMaxSize().aboveDock(LocalDock.current), contentAlignment = Alignment.Center) {
-                Text("正在读取文件夹…", color = Muted, fontSize = 16.sp)
+                Text(if (query.isNotEmpty()) "正在查找…" else "正在读取文件夹…", color = Muted, fontSize = 16.sp)
             }
             return
         }
         if (d == null) return
 
         val folder = d.folder
+        val filtering = query.isNotEmpty()
+        val songActions = !filtering && folder.totalTracks > 0
+        val empty = d.children.isEmpty() && d.tracks.isEmpty() && d.videos.isEmpty()
         val isPureCategory = folder.directTracks == 0 && folder.totalTracks > 0
-        val isMixed = folder.directTracks > 0 && folder.childCount > 0
+        val isMixed = folder.directTracks > 0 && folder.totalTracks > folder.directTracks
+        var finding by remember(folder.id) { mutableStateOf(false) }
+        if (finding) TvFolderFilter(query, { finding = false }) {
+            finding = false
+            state.filter(folder.id, it)
+        }
 
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val car = LocalCarFrame.current
@@ -534,10 +616,16 @@ internal fun TvFoldersScreen(
             val childRows = remember(d.children, cols) { d.children.chunked(cols) }
             val backTo = state.child[folder.id]
             val backSong = remember(d) { state.track[folder.id] }
+            val backVideo = remember(d) { state.video[folder.id] }
+            val firstMedia = when {
+                d.videos.isNotEmpty() -> if (firstVideoReady) firstVideoFocus else FocusRequester.Default
+                firstTrackReady -> firstTrackFocus
+                else -> FocusRequester.Default
+            }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val padPx = with(density) { 10.dp.toPx() }
-    var actingTrack by remember { mutableStateOf<NasTrack?>(null) }
-    actingTrack?.let { t -> TvSongActions(nas, t, onDismiss = { actingTrack = null }, changed = changed) }
+            var actingTrack by remember(folder.id) { mutableStateOf<NasTrack?>(null) }
+            actingTrack?.let { t -> TvSongActions(nas, t, onDismiss = { actingTrack = null }, changed = changed) }
 
             TvAnchorScrolling(keepInViewOnly = true, paddingPx = padPx, dock = LocalDock.current) {
             LazyColumn(
@@ -573,24 +661,38 @@ internal fun TvFoldersScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val meta = buildList {
-                                if (folder.childCount > 0) add("${folder.childCount} 个子目录")
-                                if (folder.directTracks > 0) add("${folder.directTracks} 首本层歌曲")
-                                if (folder.totalTracks > folder.directTracks) add("共 ${folder.totalTracks} 首")
-                                if (d.randomExcluded) add("不参与随机")
-                                else if (d.inheritedFromName.isNotBlank()) add("继承排除：${d.inheritedFromName}")
-                                if (d.ordered) add("顺序播一次")
+                                if (filtering) {
+                                    add("本层查找「$query」")
+                                    if (!empty) add(folderCounts(d.tracks.size, d.videos.size))
+                                } else {
+                                    if (folder.childCount > 0) add("${folder.childCount} 个子目录")
+                                    val local = folderCounts(folder.directTracks, folder.directMvs)
+                                    val total = folderCounts(folder.totalTracks, folder.totalMvs)
+                                    if (local.isNotEmpty()) add(if (local == total) local else "本层 $local")
+                                    if (total.isNotEmpty() && local != total) add("共 $total")
+                                    if (local.isEmpty() && d.children.isNotEmpty()) add("本层无文件")
+                                    if (songActions) {
+                                        if (d.randomExcluded) add("不参与随机")
+                                        else if (d.inheritedFromName.isNotBlank()) add("继承排除：${d.inheritedFromName}")
+                                        if (d.ordered) add("顺序播一次")
+                                    }
+                                }
+                                if (loading) add("正在读取歌曲…")
                             }.joinToString(" · ")
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 // 整个文件夹出自一处，写在这里就够，下面每首不再重复
-                                if (folder.source.isNotBlank()) SourceTag(folder.source, "", size = 15.dp, text = 13.5.sp, label = folder.sourceName)
+                                if (folder.source == "mv") {
+                                    StageIcon(TvGlyph.Film, Modifier.size(15.dp), Muted)
+                                    if (folder.name != "MV 文件夹") Text("MV 文件夹", color = Muted, fontSize = 13.5.sp)
+                                } else if (folder.source.isNotBlank()) SourceTag(folder.source, "", size = 15.dp, text = 13.5.sp, label = folder.sourceName)
                                 Text(meta, color = Muted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
                             Spacer(Modifier.height(2.dp))
-                            // 显式指定向下焦点落到第一行子文件夹或第一首歌（仅在目标已挂载时绑定），避免按「下」穿透到底部播放控制栏。
+                            // 只在目标已挂载时绑定，避免按「下」穿透到底部播放控制栏。
                             val downTarget = when {
-                                d.children.isNotEmpty() && firstChildReady -> firstChildFocus
-                                d.tracks.isNotEmpty() && firstTrackReady -> firstTrackFocus
+                                d.children.isEmpty() -> firstMedia
+                                firstChildReady -> firstChildFocus
                                 else -> FocusRequester.Default
                             }
                             var claimed = false
@@ -602,7 +704,7 @@ internal fun TvFoldersScreen(
                             // 这一行是左右滚的，不能带上给胶囊让的高度
                             TvAnchorScrolling(keepInViewOnly = true, paddingPx = padPx) {
                             Row(Modifier.hang().focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (d.remember && d.resumeIndex >= 0 && folder.totalTracks > 0) {
+                                if (songActions && d.remember && d.resumeIndex >= 0) {
                                     TvButton("继续第 ${d.resumeIndex + 1} 首", heroBtnModifier(), glyph = TvGlyph.Play) {
                                         launchFolderPlayback(
                                             folder.id,
@@ -612,17 +714,15 @@ internal fun TvFoldersScreen(
                                             d.resumePositionMs,
                                         )
                                     }
-                                }
-                                if (d.remember && d.resumeIndex >= 0) {
                                     TvButton("从头放", heroBtnModifier(), glyph = TvGlyph.Repeat) {
                                         launchFolderPlayback(folder.id, folder.name, if (isPureCategory || d.resumeRecursive) "recursive" else "direct", restart = true)
                                     }
                                 }
-                                if (isPureCategory) {
+                                if (songActions && isPureCategory) {
                                     TvButton("播放全部 · ${folder.totalTracks} 首", heroBtnModifier(), glyph = TvGlyph.Play) {
                                         launchFolderPlayback(folder.id, folder.name, "recursive")
                                     }
-                                } else if (folder.directTracks > 0) {
+                                } else if (songActions && folder.directTracks > 0) {
                                     TvButton(
                                         if (isMixed) "仅播本层 · ${folder.directTracks} 首" else "播放全部 · ${folder.directTracks} 首",
                                         heroBtnModifier(),
@@ -637,10 +737,39 @@ internal fun TvFoldersScreen(
                                         }
                                     }
                                 }
-                                TvBatchAction(nas, d.tracks, folder = folder, changed = changed)
+                                if (songActions) TvBatchAction(nas, d.tracks, folder = folder, changed = changed)
+                                if (d.videos.isNotEmpty() || filtering) {
+                                    val search = Modifier.focusProperties { down = downTarget }
+                                    TvButton("查找本层", search.focusRequester(filterFocus), glyph = TvGlyph.Search) { finding = true }
+                                    if (filtering) TvButton("清除筛选", search, glyph = TvGlyph.Close) { state.filter(folder.id, "") }
+                                    // 目录里的视频可能有几千行，遥控器可以直接跳到歌曲分区。
+                                    if (d.videos.isNotEmpty() && d.tracks.isNotEmpty()) {
+                                        TvButton("跳到歌曲", search) {
+                                            scope.launch {
+                                                listState.scrollToItem(d.firstMediaRow(cols, songs = true))
+                                                withFrameNanos {}
+                                                firstTrackFocus.take()
+                                            }
+                                        }
+                                    }
+                                }
+                                if (empty && !filtering) {
+                                    TvButton(if (parentId.isBlank()) "回到首页" else "上一级", heroBtnModifier(), glyph = TvGlyph.Back) { goBackTo(parentId) }
+                                }
                             }
                             }
                         }
+                    }
+                }
+
+                if (empty) {
+                    item(key = "tv_folder_empty") {
+                        val message = when {
+                            loading -> "正在读取歌曲…"
+                            filtering -> "本层没有匹配的歌曲或 MV"
+                            else -> "这个文件夹是空的"
+                        }
+                        Text(message, Modifier.padding(rowHPad), color = Muted, fontSize = 15.sp)
                     }
                 }
 
@@ -694,8 +823,7 @@ internal fun TvFoldersScreen(
                                         when {
                                             isPenultimateRow && colIdx >= lastRowSize && lastRowLastChildReady ->
                                                 Modifier.focusProperties { down = lastRowLastChildFocus }
-                                            isLastChildRow && d.tracks.isNotEmpty() && firstTrackReady ->
-                                                Modifier.focusProperties { down = firstTrackFocus }
+                                            isLastChildRow -> Modifier.focusProperties { down = firstMedia }
                                             else -> Modifier
                                         },
                                     )
@@ -704,9 +832,35 @@ internal fun TvFoldersScreen(
                                     node = child,
                                     side = cardSide,
                                     modifier = cardModifier,
-                                    onClick = { state.child[folder.id] = child.id; state.track -= folder.id; state.activeId = child.id },
+                                    onClick = { state.child[folder.id] = child.id; state.clearMedia(folder.id); state.activeId = child.id },
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (d.videos.isNotEmpty()) {
+                    item(key = "tv_videos_head", contentType = "head") {
+                        Text("本层 MV（${d.videos.size}）", color = Ink, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 6.dp, top = if (childRows.isNotEmpty()) 12.dp else 2.dp, bottom = 6.dp))
+                    }
+                    keyedItemsIndexed(d.videos, "folder_video", { it.id.toString() }) { idx, video ->
+                        if (idx == 0) {
+                            DisposableEffect(folder.id, video.id) {
+                                firstVideoReady = true
+                                onDispose { firstVideoReady = false }
+                            }
+                        }
+                        val row = Modifier
+                            .then(if (idx == 0) Modifier.focusRequester(firstVideoFocus) else Modifier)
+                            .then(if (video.id == backVideo) Modifier.focusRequester(returnVideoFocus) else Modifier)
+                            .then(if (idx == d.videos.lastIndex && firstTrackReady) Modifier.focusProperties { down = firstTrackFocus } else Modifier)
+                        TvFolderVideo(nas, video, offline, row) {
+                            playbackJob?.cancel()
+                            playError = ""
+                            state.track -= folder.id
+                            state.video[folder.id] = video.id
+                            mv?.openFolder(video, d.videos)
                         }
                     }
                 }
@@ -714,11 +868,11 @@ internal fun TvFoldersScreen(
                 if (d.tracks.isNotEmpty()) {
                     item(key = "tv_tracks_head", contentType = "head") {
                         Text(
-                            "本层歌曲（${maxOf(folder.directTracks, d.tracks.size)}）",
+                            "本层歌曲（${if (filtering) d.tracks.size else maxOf(folder.directTracks, d.tracks.size)}）",
                             color = Ink,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 6.dp, top = if (childRows.isNotEmpty()) 12.dp else 2.dp, bottom = 6.dp),
+                            modifier = Modifier.padding(start = 6.dp, top = if (childRows.isNotEmpty() || d.videos.isNotEmpty()) 12.dp else 2.dp, bottom = 6.dp),
                         )
                     }
                     keyedItemsIndexed(d.tracks, "folder_track", NasTrack::identity) { idx, track ->
@@ -740,7 +894,11 @@ internal fun TvFoldersScreen(
                                     .then(if (idx == 0) Modifier.focusRequester(firstTrackFocus) else Modifier)
                                     .then(if (track.id == backSong) Modifier.focusRequester(returnTrackFocus) else Modifier),
                                 onLongClick = { actingTrack = track },
-                                onClick = { state.track[folder.id] = track.id; launchFolderPlayback(folder.id, folder.name, "direct", track.id, 0L) },
+                                onClick = {
+                                    state.video -= folder.id
+                                    state.track[folder.id] = track.id
+                                    launchFolderPlayback(folder.id, folder.name, "direct", track.id, 0L)
+                                },
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -797,6 +955,46 @@ internal fun TvFoldersScreen(
 }
 
 @Composable
+private fun TvFolderVideo(nas: NasConnection, video: MvItem, offline: Boolean, modifier: Modifier, open: () -> Unit) {
+    val cover = if (offline) null else rememberArtwork(nas, video.cover)
+    val facts = remember(video) { mvFacts(video) }
+    FerryTile(modifier.fillMaxWidth().padding(horizontal = 4.dp), enabled = !offline, onClick = open) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FerryCover(video.name, cover, Modifier.size(62.dp, 38.dp), radius = 7)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(video.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (facts.isNotBlank()) Text(facts, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (offline) Text("连网后可看", color = Muted, fontSize = 13.sp)
+            else StageIcon(TvGlyph.Film, Modifier.size(20.dp), Muted)
+        }
+    }
+}
+
+@Composable
+private fun TvFolderFilter(query: String, dismiss: () -> Unit, apply: (String) -> Unit) {
+    var draft by remember { mutableStateOf(query) }
+    val field = remember { FocusRequester() }
+    val submit = remember { FocusRequester() }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CarScaled { GlassScrim(dismiss) {
+            Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(.9f).glass(RoundedCornerShape(20.dp)).carPanel().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                TvInput(draft, { draft = it.take(100) }, "本层歌名或 MV 名称",
+                    Modifier.focusRequester(field).focusProperties { down = submit }, glyph = TvGlyph.Search,
+                    editFirst = true, ime = ImeAction.Search) { apply(draft) }
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvButton("查找", Modifier.focusRequester(submit), primary = true) { apply(draft) }
+                    TvButton("取消", onClick = dismiss)
+                }
+            }
+            LaunchedEffect(Unit) { withFrameNanos {}; field.take() }
+        } }
+    }
+}
+
+@Composable
 private fun TvFolderCard(
     nas: NasConnection,
     node: TvFolderNode,
@@ -844,14 +1042,14 @@ private fun TvFolderCard(
             )
             val sub = buildString {
                 if (node.childCount > 0) append("${node.childCount} 个目录 · ")
-                append("${node.totalTracks} 首")
-                if (node.randomExcluded || node.inheritedExcluded) append(" · 排除随机")
+                append(folderCounts(node.totalTracks, node.totalMvs).ifEmpty { "空文件夹" })
+                if (node.totalTracks > 0 && (node.randomExcluded || node.inheritedExcluded)) append(" · 排除随机")
             }
             Text(
                 text = sub,
                 color = if (focused) Ink.copy(alpha = 0.78f) else Muted,
                 fontSize = 12.5.sp,
-                maxLines = 1,
+                maxLines = if (node.totalMvs > 0) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

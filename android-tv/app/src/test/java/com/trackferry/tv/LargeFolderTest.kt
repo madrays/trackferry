@@ -110,6 +110,22 @@ class LargeFolderTest {
         assertEquals(MvItem(3, "初雪", "mkv", "hevc", "aac", 0, 0, 0), d.videos.single())
     }
 
+    @Test fun matchingNamesKeepsOnlyLocalVideosAndSongsInServerOrder() {
+        val d = folder("""{"folder":{"id":"music","source":"files","direct_tracks":2,"total_tracks":3,
+            "direct_mvs":3,"total_mvs":4},"children":[{"id":"sub","name":"Lake","total_mvs":1}],
+            "tracks":[{"id":1,"title":"Cloud"},{"id":2,"title":"Lake"}],
+            "videos":[{"id":2,"name":"Lake II"},{"id":3,"name":"Cloud","track_id":2},
+            {"id":1,"name":"Lake I","track_id":1}]}""")
+        val found = d.matching(" lake ")
+        assertEquals(listOf(2L, 1L), found.videos.map { it.id })
+        assertEquals(listOf(2L), found.tracks.map { it.id })
+        assertTrue(found.children.isEmpty())
+        assertEquals(4, found.folder.totalMvs)
+        assertEquals(3, found.folder.totalTracks)
+        assertTrue(d.matching("晴").videos.isEmpty())
+        assertSame(d, d.matching(""))
+    }
+
     @Test fun folderSummaryAndDirectVideoUseTheTvRoute() {
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val url = chain.request().url
