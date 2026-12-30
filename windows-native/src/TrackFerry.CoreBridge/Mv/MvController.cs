@@ -185,7 +185,7 @@ public sealed class MvController(IMvHost host)
                 return;
             }
             if (item.Id != kept?.Id) _at = 0;
-            if (!await HushAsync(run, track)) return;
+            if (run != _run || !await HushAsync(run, track) || run != _run) return;
             var player = await host.PlayerAsync(track, item, _at, new Ears(this, run));
             if (run == _run) Watch(); // 等播放器时可能已经切歌，赶在下一次定时检查前让开
             if (run != _run)
@@ -217,7 +217,8 @@ public sealed class MvController(IMvHost host)
         // 文件夹视频只借本机的声音。上一首歌退出后对原设备的收尾独立完成。
         if (track is null)
         {
-            if (NewSong()) { Close(Exit.Away); return false; }
+            Watch(); // 等解码能力期间可能已从别处切歌，切换选集时也要检查。
+            if (run != _run) return false;
             if (_leave is null || _leave.Over) _leave = new MvLeave(null, host.Deck, null, host.Tell);
             return true;
         }

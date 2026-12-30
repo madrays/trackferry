@@ -128,7 +128,14 @@ public sealed partial class AppServices
     {
         var run = Mv.RunId;
         if (!Mv.OwnsKeys && !FolderKeepsLocal) return false;
-        OnUi(() => { if (run == Mv.RunId && (Mv.OwnsKeys || FolderKeepsLocal)) act(); });
+        var target = PlaybackStore.ActiveOutputTarget;
+        var key = PlaybackStore.Mv.Song()?.Key;
+        OnUi(() =>
+        {
+            if (run != Mv.RunId || target.Id != PlaybackStore.ActiveOutputTarget.Id ||
+                target.Kind != PlaybackStore.ActiveOutputTarget.Kind || key != PlaybackStore.Mv.Song()?.Key) return;
+            if (Mv.OwnsKeys || FolderKeepsLocal) act();
+        });
         return true;
     }
 
@@ -145,8 +152,9 @@ public sealed partial class AppServices
         var run = Mv.RunId;
         var target = PlaybackStore.ActiveOutputTarget;
         var song = PlaybackStore.CurrentTrack;
+        var key = PlaybackStore.Mv.Song()?.Key;
         bool SameSong() => target.Id == PlaybackStore.ActiveOutputTarget.Id && target.Kind == PlaybackStore.ActiveOutputTarget.Kind &&
-            ReferenceEquals(song, PlaybackStore.CurrentTrack);
+            ReferenceEquals(song, PlaybackStore.CurrentTrack) && key == PlaybackStore.Mv.Song()?.Key;
         OnUi(async () =>
         {
             if (run != Mv.RunId || !SameSong()) return;
@@ -232,8 +240,9 @@ public sealed partial class AppServices
         public async Task<IMvPlayer> PlayerAsync(TrackItem? track, MvItem item, double at, IMvEars ears)
         {
             if (app.LiveApiClient is not { } client || app.MainWindow is not { } window) throw new MvException(MvTrouble.Offline);
+            var run = app.Mv.RunId;
             await app.PlaybackStore.BorrowOutputForMvAsync();
-            if (!app.IsCurrent(client)) throw new MvException(MvTrouble.Offline);
+            if (!app.IsCurrent(client) || run != app.Mv.RunId) throw new MvException(MvTrouble.Offline);
             var file = track == null ? client.OpenFolderVideo(item.Id) : client.OpenMvFile(track.Id, item.Id);
             var player = await MvPlayer.OpenAsync(file, item, at, ears,
                 app.AudioEngine.SelectedDeviceId, () => app.PlaybackStore.LocalVolume, window.DispatcherQueue);

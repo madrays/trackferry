@@ -563,10 +563,12 @@ public sealed partial class MainWindow : Window
         _mvFromList = false;
         var back = _returnFromMv;
         _returnFromMv = null;
+        var run = _services.Mv.RunId;
         CloseImmersiveOverlay();
         if (back != null) DispatcherQueue.TryEnqueue(() =>
         {
-            if (_services.Mv.Show == null && LoginGateHost.Visibility != Visibility.Visible && NativeUpdateGate.Visibility != Visibility.Visible)
+            if (_services.Mv.RunId == run && _services.Mv.Show == null &&
+                LoginGateHost.Visibility != Visibility.Visible && NativeUpdateGate.Visibility != Visibility.Visible)
                 back();
         });
     }

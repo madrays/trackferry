@@ -986,11 +986,14 @@ public sealed class MvTests
     {
         var line = new Line(new(true, true, "1", "e"));
         var far = await MvFarLine.FindAsync("1", Tv, line, false);
+        Assert.NotNull(far);
         var leave = new MvLeave("1", new Deck(null), far, _ => { });
         await leave.HushAsync();
-        line.Now = new(true, false, "2", "e");
+        line.Now = new(true, false, "2", "e") { Count = 2 };
         leave.Back();
         await leave.Settled;
+        await far.ResumeAsync();
+        await far.NextAsync();
         Assert.Single(line.Calls);
     }
 
