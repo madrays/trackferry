@@ -95,13 +95,14 @@ export class NextAudio {
   private fetching?: AbortController;
   private ready?: { blob: Blob; expires: number };
   private timer?: ReturnType<typeof setTimeout>;
-  private active?: { url: string; size: number };
+  private active?: { url: string; size: number; type: string };
   private bytes = 0;
   private notify: () => void;
 
   constructor(notify: () => void) { this.notify = notify; }
 
   get playing() { return this.active?.url; }
+  get playingType() { return this.active?.type; }
   get usage() {
     return { current: this.active?.size ?? 0, bytes: this.bytes, pending: !!this.fetching, ready: !!this.ready };
   }
@@ -192,7 +193,7 @@ export class NextAudio {
     this.release();
     this.reconcile();
     if (url && hit) {
-      this.active = { url, size: hit.size };
+      this.active = { url, size: hit.size, type: hit.type };
       this.notify();
     }
   }

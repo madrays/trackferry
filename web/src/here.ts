@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api, audioSourcesChanged, type AudioChange, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type RelayFrom, type Track } from './api';
+import { api, audioSourcesChanged, type AudioChange, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type RelayFrom, type SongTech, type Track } from './api';
 import { singer } from './copy';
 import { currentPick, HERE, lookAt, watchPick } from './ear';
 import { bindIdentityScope } from './experience';
@@ -464,6 +464,7 @@ let intent = 0;
 let pendingList = 0;
 let loadID = 0;
 let failingLoad = 0;
+let checkingWMA: AbortController | undefined;
 let seekTimer: ReturnType<typeof setTimeout> | undefined;
 let lastSaved = 0;
 let lastMediaTime = 0;
@@ -471,7 +472,28 @@ let cancelReceive: (() => void) | undefined;
 
 // WebKit goes by bytes to a point of a FLAC and ends up half a minute off; it gets an index.
 const webkit = 'GestureEvent' in window;
-const url = (x: HereSong) => `/api/here/audio?${x.online ? new URLSearchParams({ online: x.online, title: x.title, artist: x.artist }).toString() : `track=${x.track_id}${s.kbps ? `&kbps=${s.kbps}${s.codec === 'aac' ? '&codec=aac' : ''}` : webkit ? '&index=1' : ''}`}`;
+const wmaType = 'audio/x-ms-wma';
+type AudioRequest = { path: string; track?: number; wma?: 'original' | 'mp3' };
+let playingRequest: AudioRequest = { path: '' };
+function canPlayWMA(a: HTMLAudioElement) {
+  try {
+    const answer = a.canPlayType(wmaType);
+    return answer === 'probably' || answer === 'maybe';
+  } catch { return false; }
+}
+/** 会话窗口和接力条目没有格式。点击当下就带上浏览器的选择，服务端只对飞牛普通 WMA 采用它。 */
+function audioRequest(x: HereSong, a: HTMLAudioElement, compatible = false): AudioRequest {
+  if (x.online) return { path: `/api/here/audio?${new URLSearchParams({ online: x.online, title: x.title, artist: x.artist })}` };
+  const rate = s.kbps ? `&kbps=${s.kbps}${s.codec === 'aac' ? '&codec=aac' : ''}` : webkit ? '&index=1' : '';
+  const wma = !compatible && !s.kbps && canPlayWMA(a) ? 'original' : 'mp3';
+  return { path: `/api/here/audio?track=${x.track_id}${rate}&wma=${wma}`, track: x.track_id, wma };
+}
+export const feiniuWMA = (t: SongTech) => t.origin === 'feiniu' && t.format?.toLowerCase() === 'wma' && !t.cue && !t.dts;
+/** 音质面板只在确认是普通 WMA 后使用，切换兼容音频不改用户保存的码率。 */
+export function playingWMA(track?: number) {
+  const x = hereSong(s);
+  if (track && playingRequest.track === track && x?.track_id === track && x.key === loaded) return playingRequest.wma;
+}
 const nativePosition = (a: HTMLAudioElement) => Number.isFinite(a.currentTime) ? a.currentTime * 1000 : s.at;
 const where = () => audio && loaded && wanted === null && s.seeking === null && !audio.seeking ? nativePosition(audio) : s.at;
 const mark = (x: Partial<Here> = {}) => { set({ at: where(), since: serverNow(), ...x }); position(); };
@@ -512,6 +534,7 @@ function discardNext() {
 /** 账号可能已换，等现有的会话刷新确认归属。 */
 export function invalidatePreloadOwner() {
   checkingOwner = true;
+  checkingWMA?.abort();
   discardNext();
 }
 /** 发送和接力可能重叠。只让出网络，已取全的仍可供本机切歌。 */
@@ -522,6 +545,7 @@ export function holdPreload(signal?: AbortSignal) {
     signal?.removeEventListener('abort', release);
   };
   if (!signal?.aborted) {
+    checkingWMA?.abort();
     transfers.add(release);
     signal?.addEventListener('abort', release, { once: true });
     cache.interrupt('transfer');
@@ -550,6 +574,7 @@ export function setPreload(patch: Partial<PreloadPrefs>) {
 // 连接事件也会在测速数字变化时触发。只有限制或线路变了才需要中断传输。
 let networkType = connection?.type;
 function networkChanged(event: Event) {
+  if (event.type === 'offline' || connection?.type === 'none') checkingWMA?.abort();
   if (event.type === 'offline' || network() !== 'allowed' || connection?.type !== networkType ||
       (audio && !hasRoom(prefs.profile, where(), s.total, s.buffered, connection))) yieldNetwork();
   networkType = connection?.type;
@@ -570,7 +595,7 @@ addEventListener(audioSourcesChanged, (event) => {
   changedAudio(change);
   bc?.postMessage({ type: 'sources', from: tab, change });
 });
-watchPick(() => { if (currentPick() !== HERE) discardNext(); });
+watchPick(() => { if (currentPick() !== HERE) { checkingWMA?.abort(); discardNext(); } });
 
 type Picker = HTMLAudioElement & {
   webkitShowPlaybackTargetPicker?: () => void;
@@ -591,10 +616,10 @@ function prediction() {
   if (typeof turn !== 'object' || (line.mode === 'shuffle' && turn.to < line.i)) return;
   const song = line.songs[turn.to];
   if (!song || song.why || !songID(song) || songID(song) === songID(current)) return;
-  const path = song.online ? `/api/here/audio?${new URLSearchParams({ preload_online: song.online })}` : url(song);
+  const { path, wma }: AudioRequest = song.online ? { path: `/api/here/audio?${new URLSearchParams({ preload_online: song.online })}` } : audioRequest(song, audio);
   const key = JSON.stringify([owner, loadID, version, line.mode, song.slot, song.round, song.key, song.source, song.origin,
     s.route, s.kbps, s.codec, path]);
-  return { key, owner, path, song };
+  return { key, owner, path, song, wma };
 }
 function reconcileNext() {
   if (status.pending || status.ready) cache.reconcile(prediction()?.key);
@@ -610,11 +635,12 @@ function ahead(a: HTMLAudioElement) {
   if (at - stableAt < 4_000 || !hasRoom(prefs.profile, at, s.total, s.buffered, connection)) { cache.interrupt(); return; }
   const next = prediction();
   if (!next) { cache.reconcile(); return; }
-  void cache.prepare(next, prefs.mb * MB, (type) => !!a.canPlayType(type));
+  void cache.prepare(next, prefs.mb * MB, (type) => !(type === wmaType && next.wma === 'mp3') && !!a.canPlayType(type));
 }
 function unload(a: HTMLAudioElement) {
   discardNext();
   pause(a);
+  playingRequest = { path: '' };
   a.removeAttribute('src');
   a.load();
   cache.release();
@@ -783,9 +809,10 @@ function element() {
     }
   });
   a.addEventListener('ended', () => { if (checkSleep()) return; yieldNetwork(); savePlaylistPosition(true,true); go(1,false); });
-  a.addEventListener('error', broken);
+  a.addEventListener('error', () => { void broken(a, a.error?.code); });
   const remoteChanged = () => {
     if (!wireless(a)) return;
+    checkingWMA?.abort();
     discardNext();
     // 无线播放端读不到标签页内的地址。
     if (cache.playing) resumeFromServer(a);
@@ -793,7 +820,7 @@ function element() {
   a.remote?.addEventListener?.('connecting', remoteChanged);
   a.remote?.addEventListener?.('connect', remoteChanged);
   a.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', remoteChanged);
-  addEventListener('pagehide', () => { pageLeft = true; discardNext(); keep(); line?.flush(); savePlaylistPosition(false,true); });
+  addEventListener('pagehide', () => { pageLeft = true; checkingWMA?.abort(); discardNext(); keep(); line?.flush(); savePlaylistPosition(false,true); });
   addEventListener('pageshow', () => { pageLeft = false; });
   addEventListener('beforeunload', () => { discardNext(); keep(); savePlaylistPosition(false,true); });
   document.addEventListener('visibilitychange', () => {
@@ -812,51 +839,78 @@ function element() {
   return a;
 }
 
-/** 缓存解码失败时只换回原流一次，仍是同一次播放，不重新选歌、记历史或上报进度。 */
+const intendedPosition = () => s.seeking ?? wanted?.ms ?? Math.max(lastMediaTime, where());
 function resumeFromServer(a: HTMLAudioElement) {
   const x = hereSong(s);
   if (!x || loaded !== x.key || a.src !== cache.playing) return;
-  const at = s.seeking ?? wanted?.ms ?? Math.max(lastMediaTime, where());
+  replaceAudio(a, intendedPosition());
+}
+/** 只换取流地址。沿用本次加载编号、队列条目和媒体信息，不重新选歌或记历史。 */
+function replaceAudio(a: HTMLAudioElement, at: number) {
   clearTimeout(seekTimer);
   discardNext();
   lastMediaTime = at;
   wanted = at > 0 ? { ms: at, reason: 'resume' } : null;
-  cache.replace(a, url(x));
+  cache.replace(a, playingRequest.path);
   set({ at, waiting: s.on, seeking: null, seekable: [], buffered: [], unseekable: false });
   if (s.on) sing(a);
 }
 
-async function broken() {
+function restoreVersion() {
+  const before = previousVersion;
+  if (before?.load !== loadID) return false;
+  previousVersion = undefined;
+  line?.swap(before.song);
+  start(s.i, before.at, s.on);
+  say('这个版本暂时放不了，已回到原来的版本');
+  return true;
+}
+
+function canRetryHere(a: HTMLAudioElement) {
+  return s.on && !s.kbps && !pageLeft && !checkingOwner && !choosingList && !mvHasKeys && !cancelReceive && !transfers.size &&
+    currentPick() === HERE && !wireless(a) && navigator.onLine !== false && connection?.type !== 'none';
+}
+
+function wmaResponse(r: Response) {
+  return !r.redirected && (r.status === 200 || r.status === 206) && !!r.body &&
+    r.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === wmaType;
+}
+
+async function broken(a: HTMLAudioElement, code?: number) {
   const x = hereSong(s);
-  if (!x || loaded !== x.key) return;
-  if (audio && cache.playing) {
-    if (audio.error) resumeFromServer(audio);
+  if (!x || loaded !== x.key || (a.currentSrc && a.currentSrc !== a.src)) return;
+  const request = playingRequest;
+  const blob = cache.playing;
+  if (blob && !code) return;
+  const decode = code === 3 || code === 4; // MEDIA_ERR_DECODE / MEDIA_ERR_SRC_NOT_SUPPORTED
+  const original = request.wma === 'original' && !!x.track_id && request.track === x.track_id && (!blob || cache.playingType === wmaType);
+  if (blob && !original) {
+    resumeFromServer(a);
     return;
   }
   discardNext();
-  if (previousVersion?.load === loadID) {
-    // 换版失败直接回退。缓冲时可能已暂停、继续或拖动到新位置。
-    const before = previousVersion;
-    previousVersion = undefined;
-    line?.swap(before.song);
-    start(s.i, before.at, s.on);
-    say('这个版本暂时放不了，已回到原来的版本');
-    return;
-  }
-  const code = audio?.error?.code;
+  // 换版时也先给普通 WMA 一次兼容机会，其他版本沿用原来的回退。
+  const check = original && decode;
+  if (!check && restoreVersion()) return;
   const load = loadID;
   const action = intent;
+  const probe = check ? new AbortController() : undefined;
+  if (probe) checkingWMA = probe;
   failingLoad = load;
-  const at = s.seeking === null ? lastMediaTime : s.at;
+  const at = check ? intendedPosition() : s.seeking === null ? lastMediaTime : s.at;
   loaded = '';
   wanted = null;
   clearTimeout(seekTimer);
   set({ at, seeking: null, seekable: [], unseekable: false, buffered: [] });
   let why = '放不了';
   let stop = false;
+  let compatible = false;
   try {
-    const r = await fetch(url(x), { headers: { Range: 'bytes=0-1' }, credentials: 'same-origin' });
-    if (!r.ok) {
+    // 浏览器也会把 HTTP 失败报成格式错误。沿用失败地址诊断，已核对完整的 Blob 不再取一遍原件。
+    if (probe && !canRetryHere(a)) probe.abort();
+    const r = blob || probe?.signal.aborted || (original && navigator.onLine === false) ? null :
+      await fetch(request.path, { headers: { Range: 'bytes=0-1' }, credentials: 'same-origin', signal: probe?.signal });
+    if (r && !r.ok) {
       let body: { error?: string; message?: string } | null = null;
       try { body = await r.json(); } catch { /* 非 JSON 多为反代或网关异常 */ }
       if (r.status === 401) { why = body?.message || '登录已过期，请重新登录'; stop = true; }
@@ -868,17 +922,36 @@ async function broken() {
         why = body?.message ?? why;
       }
     } else {
-      r.body?.cancel();
-      // 诊断正常不代表文件没坏：解码错误或格式不支持仍跳过，网络中断或非解码错误停下说明
-      if (code !== 3 && code !== 4) { // 3=MEDIA_ERR_DECODE, 4=MEDIA_ERR_SRC_NOT_SUPPORTED
+      r?.body?.cancel();
+      if (!decode || (!blob && !r)) {
         why = '网络中断，点一下继续';
         stop = true;
+      } else if (probe && !probe.signal.aborted && canRetryHere(a) && (blob || (r && wmaResponse(r)))) {
+        // wma=original 也会传给别的曲库歌，不能仅凭请求参数或格式错误断定是飞牛 WMA。
+        compatible = feiniuWMA(await api.tech({ track: x.track_id }, probe.signal));
       }
     }
   } catch { why = '连不上 TrackFerry'; stop = true; } finally {
     if (failingLoad === load) failingLoad = 0;
+    if (checkingWMA === probe) checkingWMA = undefined;
   }
-  if (load !== loadID || action !== intent || hereSong(s)?.key !== x.key) return;
+  const current = hereSong(s);
+  if (load !== loadID || request !== playingRequest || current?.key !== x.key || current.track_id !== x.track_id) return;
+  if (probe && (probe.signal.aborted || !canRetryHere(a))) {
+    if (s.on || s.waiting) {
+      mark({ on: false, waiting: false });
+      report();
+    }
+    return;
+  }
+  if (action !== intent) return;
+  if (compatible) {
+    loaded = x.key;
+    playingRequest = audioRequest(x, a, true);
+    replaceAudio(a, at);
+    return;
+  }
+  if (restoreVersion()) return;
   if (stop || s.mode === 'one') {
     missed = 0;
     say(`《${x.title}》${why}`);
@@ -909,6 +982,7 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   autoAdvance = automatic;
   claim();
   const a = element();
+  checkingWMA?.abort();
   loadID++;
   failingLoad = 0;
   clearTimeout(seekTimer);
@@ -916,7 +990,8 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   lastMediaTime = at;
   lastSaved = Date.now();
   loaded = x.key;
-  cache.replace(a, url(x), next?.song === x ? next.key : undefined);
+  playingRequest = audioRequest(x, a);
+  cache.replace(a, playingRequest.path, next?.song === x && (x.online || next.path === playingRequest.path) ? next.key : undefined);
   set({ songs: line.songs, i, count: line.count, mode: line.mode, list: line.list, playlist_id: line.playlist_id, at, since: serverNow(), total: x.duration_ms, on: sound, waiting: sound, seeking: null, seekable: [], unseekable: false, buffered: [] });
   tell(x);
   position();
@@ -929,9 +1004,11 @@ function sing(a: HTMLAudioElement) {
   const load = loadID;
   const action = intent;
   const blob = cache.playing;
+  const request = playingRequest;
   a.play().catch((e: DOMException) => {
-    if (load !== loadID || action !== intent || blob !== cache.playing || e.name === 'AbortError') return;
+    if (load !== loadID || action !== intent || request !== playingRequest || blob !== cache.playing || e.name === 'AbortError') return;
     if (e.name === 'NotAllowedError') { mark({ on: false, waiting: false }); say('浏览器拦下了声音，再点一次播放'); }
+    else if (!a.error && request.wma === 'original' && e.name === 'NotSupportedError') void broken(a, 4);
     else if (blob && !a.error) resumeFromServer(a);
     else if (!a.error) { mark({ on: false, waiting: false }); say('没能开始播放，点一下重试'); }
   });
@@ -944,7 +1021,7 @@ function report() {
   keep();
 }
 
-function newIntent() { cancelReceive?.(); cancelPendingList(); return ++intent; }
+function newIntent() { checkingWMA?.abort(); cancelReceive?.(); cancelPendingList(); return ++intent; }
 
 /** 停在正在放的那首开头。 */
 function park() {
@@ -1035,7 +1112,12 @@ export const here = {
   seek(ms: number) {
     const x = hereSong(s);
     if (!x || !Number.isFinite(ms)) return;
-    if (failingLoad === loadID && loadID > 0) return;
+    if (failingLoad === loadID && loadID > 0) {
+      if (!checkingWMA) return;
+      // 正在判断要不要换成 MP3：放弃自动重试，按用户新选的位置停靠。
+      checkingWMA.abort();
+      mark({ on: false, waiting: false });
+    }
     if (cancelReceive) { cancelReceive(); return; }
     yieldNetwork();
     const end = s.total > 0 ? Math.max(0, s.total - 50) : ms;
@@ -1099,7 +1181,7 @@ export const here = {
     const route = opened === 'away' ? 'away' : 'home';
     const targetKbps = route === 'away' ? s.awayKbps : s.homeKbps;
     if (s.route === route && s.hasBothRoutes === hasBothRoutes && s.kbps === targetKbps) return;
-    if (s.route !== route || s.kbps !== targetKbps) discardNext();
+    if (s.route !== route || s.kbps !== targetKbps) { checkingWMA?.abort(); discardNext(); }
     set({ route, hasBothRoutes, kbps: targetKbps });
   },
   /** 设置指定线路（在家/在外）的网页播放码率，若恰为当前线路则同步生效；不回写旧通用键避免串味。 */
@@ -1140,7 +1222,7 @@ export const here = {
   /** A song of the library playing goes on from where it is, as now chosen. */
   again() {
     const cur = hereSong(s);
-    if (!cur || cur.online || loaded !== cur.key) return;
+    if (!cur || cur.online || (loaded !== cur.key && (!checkingWMA || checkingWMA.signal.aborted))) return;
     newIntent();
     start(s.i, Math.round(where()), s.on);
   },
@@ -1282,6 +1364,7 @@ export async function listHere(what: Collection, from: From = {}) {
   }
   // 趁还在点击当下，让这个播放器以后能出声
   if (!loaded) element().load();
+  checkingWMA?.abort();
   discardNext();
   choosingList = true;
   const action = ++pendingList, x = newLine().prepare(make);
@@ -1308,7 +1391,7 @@ let mvHasKeys = false;
 /** MV 交还媒体键时，歌可能已经换了，按此刻的曲目和进度恢复锁屏。 */
 export function setMVMediaKeys(held: boolean) {
   mvHasKeys = held;
-  if (held) discardNext();
+  if (held) { checkingWMA?.abort(); discardNext(); }
   if (!held) {
     tell(hereSong(s));
     position();

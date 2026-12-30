@@ -777,6 +777,33 @@ function preloadAudio(w) {
   return requests;
 }
 
+await check('WMA 原件开始播放后解码失败，换兼容音频不再记一次历史或重新选歌', async (w) => {
+  const t = await playingList(w, [1, 2, 3], true);
+  w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/x-ms-wma', body: Buffer.from([1, 2]) }));
+  await t.route('**/api/tech?*', (route) => route.fulfill({ json: { format: 'wma', origin: 'feiniu', label: 'WMA' } }));
+  await t.evaluate(() => {
+    a.canPlayType = () => 'probably';
+    here.next();
+    ready();
+    tick(17);
+  });
+  await t.waitForFunction(async () => (await storage.readPlayer('s:1')).history[0]?.song.track_id === 2);
+  const before = await t.evaluate(async () => {
+    const history = (await storage.readPlayer('s:1')).history;
+    a.error = { code: 3 }; emit('error');
+    return history;
+  });
+  await t.waitForFunction(() => a.src.endsWith('wma=mp3'));
+  assert.deepEqual(await t.evaluate(() => {
+    ready(); done();
+    return [hereSong(hereNow()).track_id, a.currentTime, __audio.srcs.slice(1)];
+  }), [2, 17, ['/api/here/audio?track=2&wma=original', '/api/here/audio?track=2&wma=mp3']]);
+  await t.waitForFunction(() => !hereNow().waiting && hereNow().seeking === null);
+  assert.deepEqual(await t.evaluate(async () => (await storage.readPlayer('s:1')).history), before);
+  assert.equal(w.nas.all.size, 1);
+  assert.equal(w.nas.playing(), 2);
+});
+
 await check('预加载只取真实下一首，断网切歌同步复用，清理不打断本首也不多记历史', async (w) => {
   w.nas.dead.add(2);
   const requests = preloadAudio(w);
@@ -786,7 +813,7 @@ await check('预加载只取真实下一首，断网切歌同步复用，清理�
     ready(); buffer([[0, 90]]); tick(10); tick(32); tick(33);
   });
   await t.waitForFunction(() => preloadNow().ready);
-  assert.deepEqual(requests, [{ query: '?track=3', scope: 's:1', range: 'bytes=0-33554431' }]);
+  assert.deepEqual(requests, [{ query: '?track=3&wma=mp3', scope: 's:1', range: 'bytes=0-33554431' }]);
   assert.equal(w.nas.playing(), 1);
   assert.equal(w.nas.all.size, 1);
   assert.deepEqual(await t.evaluate(async () => [
@@ -805,7 +832,7 @@ await check('预加载只取真实下一首，断网切歌同步复用，清理�
     here.next();
     return { immediate, contents: [...new Uint8Array(contents)], position, next: a.src, current: preloadNow().current };
   });
-  assert.deepEqual(switched, { immediate: [3, 2, true, 3], contents: [1, 2, 3], position: 12, next: '/api/here/audio?track=4', current: 0 });
+  assert.deepEqual(switched, { immediate: [3, 2, true, 3], contents: [1, 2, 3], position: 12, next: '/api/here/audio?track=4&wma=mp3', current: 0 });
   assert.equal(requests.length, 1);
 });
 
@@ -852,7 +879,7 @@ await check('预加载等随机顺序确定，睡眠本首到点和单曲循环�
     here.mode('one'); tick(48); tick(55);
     return [preloadNow().ready, preloadNow().pending, __audio.playCalls];
   }), [false, false, 1]);
-  assert.deepEqual(requests.map((r) => r.query), ['?track=4']);
+  assert.deepEqual(requests.map((r) => r.query), ['?track=4&wma=mp3']);
 });
 
 await check('预加载只认当前切片可播放的下一条，不另取列表，切片前移仍能命中', async (w) => {
@@ -867,7 +894,7 @@ await check('预加载只认当前切片可播放的下一条，不另取列表�
   await t.evaluate(() => { ready(); buffer([[0, 90]]); tick(32); });
   await t.waitForFunction(() => preloadNow().ready);
   assert.equal(w.nas.sent.length, before);
-  assert.deepEqual(requests.map((r) => r.query), ['?track=501']);
+  assert.deepEqual(requests.map((r) => r.query), ['?track=501&wma=mp3']);
   await t.evaluate(async () => { await here.more(); });
   await t.waitForFunction(() => hereNow().songs.at(-1).track_id >= 900);
   assert.deepEqual(await t.evaluate(() => {
@@ -900,7 +927,7 @@ await check('播放设置在未知网络默认不取，手动允许后弱网档�
   assert.deepEqual(await t.evaluate(() => {
     buffer([[0, 180]]); tick(121); tick(135);
     return [preloadNow().bytes, preloadNow().pending, a.src, __audio.playCalls];
-  }), [0, false, '/api/here/audio?track=1', 1]);
+  }), [0, false, '/api/here/audio?track=1&wma=mp3', 1]);
   assert.equal(requests.length, 1);
 });
 

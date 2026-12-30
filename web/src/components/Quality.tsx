@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { api, ApiError, type SongTech, type SongVersion } from '../api';
 import { length, singer } from '../copy';
-import { cachedOriginal, useHere } from '../here';
+import { cachedOriginal, feiniuWMA, playingWMA, useHere } from '../here';
 import { isServer, onlineFrom, resolveOrigin, sourceDisplayName, sourceTooltip, stopLabel } from '../route';
 import { Sheet } from './Sheet';
 import { ServerLogo, SourceIcon } from './SourceIcon';
@@ -13,7 +13,7 @@ export interface QualityRef { track?: number; online?: string; title: string; ar
 /** The web player's 音质 and how to change it. */
 export interface RateChoice { value: number; rates: readonly number[]; pick: (kbps: number) => void; /** asked as AAC (#55); MP3 where nothing can make it */ codec?: string }
 
-const fixedSource = (t: SongTech) => t.cue ? 'CUE' : t.dts ? 'DTS' : t.wma ? 'WMA' : '';
+const fixedSource = (t: SongTech) => t.cue ? 'CUE' : t.dts ? 'DTS' : '';
 function fixedLabel(t: SongTech) {
   const source = fixedSource(t);
   if (!source) return '';
@@ -91,7 +91,7 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
       if (original && x.source) return;
       // An online song's bit rate is known once its stream has been fetched; a smaller copy
       // once it has been made, a few seconds after the song is asked for.
-      const making = kbps && !x.original_only && !fixedSource(x) && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
+      const making = kbps && !x.original_only && !fixedSource(x) && !feiniuWMA(x) && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
       if ((!x.known && song.online || making) && ++tries < 6) t = setTimeout(read, 3000);
     }, () => {});
     read();
@@ -104,7 +104,11 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
   const keyed = !song.track && song.online ? onlineFrom(song.online) ?? '' : '';
   const playedFrom = song.track ? 'library' : (original ? original.source : tech?.source) || keyed || source || '';
   useEffect(() => { if (playedFrom) onFrom?.(playedFrom); }, [playedFrom]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tight = useWhole(pill, [tech, playedFrom, key]);
+  const wmaNote = rate && tech && feiniuWMA(tech)
+    ? '选原文件时，本机优先播放 WMA。浏览器不支持、解码失败或选择其他音质时，用 MP3 320k 播放。下载保留 WMA 原文件。'
+    : undefined;
+  const wma = wmaNote && playingWMA(song.track);
+  const tight = useWhole(pill, [tech, playedFrom, key, wma]);
   if (!key) return null;
   const converted = tech && song.mp3 && (tech.tier === 'hires' || tech.tier === 'lossless');
   const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} tight={tight} />;
@@ -114,6 +118,10 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
     : fixed ? `这首歌由飞牛转成 MP3 320k。选择任何音质，播放和下载都会使用这份 MP3。${fixed}。` : undefined;
   const [tier, title, body] = stale ? ['', '换一个版本', null] : cueNote
     ? [tech.tier, cueNote, <><span>MP3 320k</span><small>{fixed}</small></>]
+    : wmaNote
+    ? wma === 'mp3'
+      ? ['high', wmaNote, <><b>兼容</b><span>MP3 320k</span><small>原 {tech.label || 'WMA'}</small></>]
+      : [tech.tier, wmaNote, <span>{tech.label || 'WMA'}</span>]
     : tech.from
     ? [tech.tier, `原文件 ${tech.from}，本机按选的音质放 ${tech.label}；点开换音质或版本`, <><b>转码</b><Label tech={tech} /><small>原 {tech.from}</small></>]
     : converted
@@ -122,12 +130,12 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
   return (
     <>
       <button ref={pill as RefObject<HTMLButtonElement>} type="button" className={`tech-pill quality q-${tier || 'plain'}`} onClick={() => setOpen(true)} aria-haspopup="dialog" title={title}>{from}{body}</button>
-      {open && <Versions song={song} current={key} cueNote={cueNote} onPick={onPick} rate={rate} onClose={() => setOpen(false)} />}
+      {open && <Versions song={song} current={key} cueNote={cueNote} wmaNote={wmaNote} onPick={onPick} rate={rate} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function Versions({ song, current, cueNote, onPick, rate, onClose }: { song: QualityRef; current: string; cueNote?: string; onPick?: (v: SongVersion) => Promise<void> | void; rate?: RateChoice; onClose: () => void }) {
+function Versions({ song, current, cueNote, wmaNote, onPick, rate, onClose }: { song: QualityRef; current: string; cueNote?: string; wmaNote?: string; onPick?: (v: SongVersion) => Promise<void> | void; rate?: RateChoice; onClose: () => void }) {
   const [list, setList] = useState<SongVersion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -146,7 +154,7 @@ function Versions({ song, current, cueNote, onPick, rate, onClose }: { song: Qua
   };
   return (
     <Sheet title="换个版本" onClose={onClose} className="versions">
-      {cueNote ? <p className="hint">{cueNote}</p> : rate && <RatePicker rate={rate} />}
+      {cueNote ? <p className="hint">{cueNote}</p> : rate && <RatePicker rate={rate} hint={wmaNote} />}
       <p className="hint">每个版本都实际取过一次，标的是真实格式和码率。{onPick ? '点一下从当前进度接着放，后面排着的歌不变。' : '等这首开始播放后才能换。'}</p>
       {!list && !error && <p className="hint"><span className="spinner spinner-tiny" />正在问曲库和各个平台</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
@@ -181,7 +189,7 @@ function Versions({ song, current, cueNote, onPick, rate, onClose }: { song: Qua
 }
 
 /** The web player's 音质: smaller copies for a slow or far connection, chosen per browser. */
-function RatePicker({ rate }: { rate: RateChoice }) {
+function RatePicker({ rate, hint }: { rate: RateChoice; hint?: string }) {
   const h = useHere();
   const scopeNote = h.hasBothRoutes
     ? (h.route === 'away' ? '出门时用这个音质，回家会换回来' : '在家时用这个音质')
@@ -196,9 +204,9 @@ function RatePicker({ rate }: { rate: RateChoice }) {
           </button>
         ))}
       </div>
-      <p className="hint">{rate.value
+      <p className="hint">{hint ?? (rate.value
         ? `曲库里比 ${rate.value}k 大的歌，转成 ${rate.value}k ${rate.codec === 'aac' ? 'AAC（没有 ffmpeg 时仍是 MP3）' : 'MP3 '}再放，第一次要等几秒；在线的歌照原样放。`
-        : '照原文件放，无损就是无损。在外网、流量或网速不够时，选个小一点的码率，同一首歌接着放不断。'}</p>
+        : '照原文件放，无损就是无损。在外网、流量或网速不够时，选个小一点的码率，同一首歌接着放不断。')}</p>
     </section>
   );
 }
