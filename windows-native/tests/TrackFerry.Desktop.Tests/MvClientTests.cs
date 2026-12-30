@@ -104,6 +104,63 @@ public sealed class MvClientTests : IDisposable
     }
 
     [Fact]
+    public async Task LatestListWinsEvenIfEarlierRequestFinishesLast()
+    {
+        var delayed = new TaskCompletionSource<MvListAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replies = new Queue<Task<MvListAnswer>>([delayed.Task,
+            Task.FromResult(new MvListAnswer("new", ["2"], AdminSupported: true))]);
+        var index = new MvIndex(_ => replies.Dequeue());
+        var first = index.RefreshAsync();
+        await index.RefreshAsync();
+        delayed.SetResult(new("old", ["1"], AdminSupported: false));
+        await first;
+        Assert.True(index.Has("2"));
+        Assert.False(index.Has("1"));
+        Assert.True(index.AdminSupported);
+    }
+
+    [Fact]
+    public async Task SharedDetailsCannotOverwriteANewerMatchOrSurviveReset()
+    {
+        var index = new MvIndex(_ => Task.FromResult(new MvListAnswer("new", ["1"])));
+        var old = new MvItem(1, "旧", "mp4", "h264", "aac", 1920, 1080, 90000, 1000, false);
+        var next = old with { Id = 2 };
+        var delayed = new TaskCompletionSource<IReadOnlyList<MvItem>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = index.ItemsAsync("1", _ => delayed.Task);
+        var shared = index.ItemsAsync("1", _ => throw new InvalidOperationException());
+        index.Remember("1", [next]);
+        delayed.SetResult([old]);
+        Assert.Equal(next, Assert.Single(await first));
+        Assert.Equal(next, Assert.Single(await shared));
+        Assert.Equal(next, Assert.Single(await index.ItemsAsync("1", _ => throw new InvalidOperationException())));
+
+        index.Forget("1");
+        delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = index.ItemsAsync("1", _ => delayed.Task);
+        index.Reset();
+        delayed.SetResult([old]);
+        Assert.Empty(await pending);
+        Assert.Empty(await index.ItemsAsync("1", _ => Task.FromResult<IReadOnlyList<MvItem>>([])));
+    }
+
+    [Fact]
+    public async Task MalformedListAndPoolDoNotReplaceKnownData()
+    {
+        using var api = Client();
+        var index = new MvIndex(tag => api.GetMvListAsync(tag));
+        _answer = context => Json(context, """{"tracks":[12]}""");
+        await index.RefreshAsync();
+        _answer = context => Json(context, """{"tracks":[13,null]}""");
+        await index.RefreshAsync();
+        Assert.True(index.Has("12"));
+        Assert.False(index.Has("13"));
+        _answer = context => Json(context, "[]");
+        var pool = await api.GetMvPoolAsync("");
+        Assert.NotEmpty(pool.Error);
+        Assert.Null(api.MvAdminSupported);
+    }
+
+    [Fact]
     public async Task ItemsAreParsedAndAMissingSongHasNone()
     {
         using var api = Client();

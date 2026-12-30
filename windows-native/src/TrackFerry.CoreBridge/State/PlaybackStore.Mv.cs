@@ -117,13 +117,13 @@ public sealed partial class PlaybackStore
         /// <summary>独占输出还回来以后再出声；这之前也算在放，免得又被别处当成停着。</summary>
         private async Task AfterOutputAsync(Func<Task> act)
         {
-            store.ReturnMvOutput();
+            var output = store.ReturnMvOutput();
             var turn = ++_turn;
             _resuming = true;
             Task? done = null;
             try
             {
-                await store._mvOutput;
+                await output;
                 if (turn != _turn) return;
                 done = act();
             }
