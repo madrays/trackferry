@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
@@ -82,6 +83,7 @@ class NextAudioTest {
     private val requests = CopyOnWriteArrayList<Request>()
     private var reply: () -> Unit = {}
     private var responseType = "audio/mpeg"
+    private var responseBytes = "abcdef".toByteArray()
     private val http = OkHttpClient.Builder()
         .addInterceptor(ServerGate({ config }, { route.activeUrl }, { error("unexpected rejection") }))
         .addInterceptor { chain ->
@@ -89,7 +91,7 @@ class NextAudioTest {
             reply()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .header("Content-Type", responseType)
-                .body("abcdef".toResponseBody(responseType.toMediaType())).build()
+                .body(responseBytes.toResponseBody(responseType.toMediaType())).build()
         }.build()
     private val api = ClientApiService(http)
     private val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), http)
@@ -305,6 +307,55 @@ class NextAudioTest {
             assertEquals(QualityTier.Saver128, store.state.value.qualityTier)
             assertEquals(1, requests.size)
         } finally { scope.cancel() }
+    }
+
+    @Test fun oldNumericWmaDownloadBeatsPreloadOnlyForTheSameOfflineLibrarySong() = withPlayer { phone, player ->
+        // 旧客户端给下载地址和缓存都传数字档位。假服务返回 192 kbps、48 kHz 的 MP3 帧。
+        val frame = byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0xb4.toByte(), 0) + ByteArray(572)
+        responseBytes = frame + frame + frame + frame
+        val url = api.downloadUrl(base, "12", "192")
+        val pinned = cache.downloadTrack("12", url, "192", isPinned = true).getOrThrow()
+        assertNull(requests.single().url.queryParameter("wma"))
+        assertEquals("192", requests.single().url.queryParameter("quality"))
+        File(context.filesDir, "library_mirror.json").writeText(
+            """{"version":1,"catalog_tag":"demo","downloaded_ids":["12"]}
+               |{"id":"12","quality_label":"WMA","added_ms":1,"duration_ms":96,"stream_url":"${api.streamUrl(base, "12", "192")}"}""".trimMargin()
+        )
+        repo.loadMirrorFromDisk()
+        val song = checkNotNull(repo.getTrack("12"))
+        assertTrue(song.isOfflineCached)
+        phone.playQueue(listOf(song))
+        val online = checkNotNull(player.item.localConfiguration)
+        assertEquals("http", online.uri.scheme)
+        assertEquals("mp3", online.uri.getQueryParameter("wma"))
+        val key = checkNotNull(repo.preloadKey(song, "320", phone.listening.partition, "mp3"))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 4096) { true }
+        assertTrue(cache.preloads.usage.value.waitingBytes > 0)
+
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        phone.playQueue(listOf(song))
+        withTimeout(5_000) {
+            while (player.item.localConfiguration?.uri?.scheme != "file") {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(2)
+            }
+        }
+        val local = checkNotNull(player.item.localConfiguration)
+        assertEquals(pinned.path, local.uri.path)
+        assertEquals("12@@192", local.customCacheKey)
+        assertEquals("audio/mpeg", local.mimeType)
+        assertEquals(QualityTier.High320, store.state.value.qualityTier)
+        assertEquals(PreloadUsage(), cache.preloads.usage.value)
+        assertEquals(2, requests.size)
+
+        for (other in listOf(song.copy(addedMs = 2), song.copy(origin = "other"), song.copy(restricted = true))) {
+            phone.playQueue(listOf(other))
+            assertEquals("http", player.item.localConfiguration?.uri?.scheme)
+        }
+        route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
+        phone.playQueue(listOf(song))
+        assertEquals(online.uri, player.item.localConfiguration?.uri)
+        assertTrue(pinned.readBytes().contentEquals(responseBytes))
     }
 
     @Test fun libraryCodecPreferenceDoesNotRewriteOnlineHintsOrCustomStreams() = withPlayer { phone, player ->

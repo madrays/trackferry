@@ -6,6 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.extractor.MpegAudioUtil
 import com.trackferry.nativeapp.model.QualityTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -346,16 +350,76 @@ class AudioCacheManager(
     }
 
     /** 只在开始播放时选一次。离线缺少这档时，按原文件到省流的顺序找同一首的完整下载。 */
-    internal fun playbackEntry(trackId: String, quality: String, offline: Boolean): AudioCacheEntry? {
+    internal suspend fun playbackEntry(
+        trackId: String, quality: String, offline: Boolean, offlineWma: () -> OfflineWma? = { null },
+    ): AudioCacheEntry? {
         complete(indexStore.get(trackId, quality))?.let { return it }
-        // WMA 的兼容副本在所有档位共用，缺失时不能按曲目编号捡到旧的原文件。
-        if (!offline || quality == LibraryAudio.WMA_MP3_CACHE) return null
+        if (!offline) return null
+        // 旧版按数字码率保存转码下载。只能在离线起播时选用，不补写兼容键或改动原件。
+        val legacy = if (quality == LibraryAudio.WMA_MP3_CACHE) {
+            offlineWma()?.takeIf { it.key.trackId == trackId && it.key.audio.wmaMp3 } ?: return null
+        } else null
         for (tier in QualityTier.entries) {
-            if (tier.key == quality) continue
+            if (tier.key == quality || legacy != null && tier == QualityTier.Original) continue
             val entry = indexStore.get(trackId, tier.key) ?: continue
-            if (entry.isPinned && complete(entry) != null) return entry
+            if (!entry.isPinned) continue
+            if (legacy != null) {
+                val file = entry.intactFile() ?: continue
+                if (file != finalFileFor(trackId, tier.key).absoluteFile || !file.isCompleteMp3(legacy)) continue
+                // 读文件期间可能换了账号、线路、曲库版本，或用户已移除下载。
+                if (offlineWma() != legacy) return null
+                if (indexStore.get(trackId, tier.key) != entry) continue
+            }
+            if (complete(entry) != null) return entry
         }
         return null
+    }
+
+    /** 旧索引没有响应格式。核对连续的 Layer III 帧和文件结尾，单独的 ID3 标签不能证明是 MP3。 */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private suspend fun File.isCompleteMp3(song: OfflineWma): Boolean = withContext(Dispatchers.IO) {
+        try {
+            DataInputStream(inputStream().buffered()).use { input ->
+                val total = length()
+                var left = total
+                val frame = MpegAudioUtil.Header()
+                var rate = 0
+                var count = 0L
+                while (left > 0) {
+                    ensureActive()
+                    val bits = input.readInt()
+                    if (left == total && bits ushr 8 == 0x494433) {
+                        val version = bits and 0xff
+                        if (version !in 2..4) return@use false
+                        input.readUnsignedByte()
+                        val flags = input.readUnsignedByte()
+                        var size = 0
+                        repeat(4) {
+                            val b = input.readUnsignedByte()
+                            if (b >= 128) return@use false
+                            size = (size shl 7) or b
+                        }
+                        if (version == 4 && flags and 0x10 != 0) size += 10
+                        if (size + 10 > left || input.skipBytes(size) != size) return@use false
+                        left -= size + 10
+                        continue
+                    }
+                    if (!frame.setForHeaderData(bits) || frame.mimeType != MimeTypes.AUDIO_MPEG ||
+                        count > 0 && frame.sampleRate != rate ||
+                        frame.frameSize > left || input.skipBytes(frame.frameSize - 4) != frame.frameSize - 4) return@use false
+                    rate = frame.sampleRate
+                    left -= frame.frameSize
+                    count++
+                }
+                if (count < 2) return@use false
+                if (song.durationMs <= 0) return@use true
+                // 沿用服务端 WMA 转码的时长容差，只有输入输出都是 48 kHz 才允许少一个尾段。
+                val gap = song.durationMs - count * frame.samplesPerFrame * 1000 / rate
+                gap in -250L..250L || song.sampleRateHz == 48000 && rate == 48000 && gap in 1L..2350L
+            }
+        } catch (_: IOException) {
+            false
+        }
     }
 
     /** 查内嵌封面时只读完整文件，不把预加载算成播放或改动淘汰顺序。 */

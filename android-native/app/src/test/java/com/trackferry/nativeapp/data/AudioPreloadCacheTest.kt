@@ -30,6 +30,9 @@ class AudioPreloadCacheTest {
     @get:Rule val folder = TemporaryFolder()
     private val request = Request.Builder().url("http://127.0.0.1:1/api/client/v1/download/7?quality=320").build()
     private val key = PreloadKey("demo:1", 1, 1, "7", "library", "folder", 1, "flac", LibraryAudio("320"), "mp3")
+    private val wmaKey = key.copy(format = "WMA", audio = LibraryAudio.WmaMp3)
+    private val wmaSong = OfflineWma(wmaKey, 72, 48000)
+    private val index = InMemoryCacheIndexStore()
     private var time = 1_000L
     private val calls = AtomicInteger()
     private var response: (Int) -> ResponseBody = { audio() }
@@ -38,7 +41,7 @@ class AudioPreloadCacheTest {
             .body(response(calls.incrementAndGet())).build()
     }.build()
     private val cache by lazy {
-        AudioCacheManager(folder.root, InMemoryCacheIndexStore(), http, clockMs = { time })
+        AudioCacheManager(folder.root, index, http, clockMs = { time })
     }
 
     private fun audio(
@@ -155,7 +158,7 @@ class AudioPreloadCacheTest {
     }
 
     @Test fun wmaPlaybackCopiesRejectWrongMimeBeforeReadingAndNeverResumeAnOriginal() = runBlocking {
-        val wma = key.copy(format = "WMA", audio = LibraryAudio.WmaMp3)
+        val wma = wmaKey
         val mp3 = request.newBuilder().url(wma.audio.url(request.url.toString())).build()
         val original = request.url.newBuilder().setQueryParameter("quality", "original").build().toString()
         val part = cache.partFileFor("7", "original").apply { writeText("raw") }
@@ -181,6 +184,63 @@ class AudioPreloadCacheTest {
         val before = calls.get()
         cache.preload(wma, mp3, 8) { true }
         assertEquals(before, calls.get())
+    }
+
+    private fun mp3Frame() = byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0x94.toByte(), 0) + ByteArray(380)
+
+    @Test fun onlyCompletePinnedNumericMp3DownloadsCanBackOfflineWmaPlayback() = runBlocking {
+        val quality = wmaKey.audio.cacheQuality
+        suspend fun select() = cache.playbackEntry("7", quality, offline = true) { wmaSong }
+        // MPEG-1 Layer III，128 kbps、48 kHz，每帧 384 字节。
+        val frame = mp3Frame()
+        val tag = byteArrayOf(73, 68, 51, 4, 0, 0, 0, 0, 0, 1, 0)
+        val mp3 = tag + frame + frame + frame
+        val original = cache.putLocalFile("7", mp3, "original", isPinned = true)
+        cache.putLocalFile("8", mp3, "128", isPinned = true)
+        cache.putLocalFile("7", mp3, "128")
+        assertNull(select())
+
+        val asf = byteArrayOf(0x30, 0x26, 0xb2.toByte(), 0x75, 0x8e.toByte(), 0x66)
+        for (data in listOf(asf + mp3, tag, tag + asf, frame, mp3.copyOf(mp3.size - 1),
+            byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0x50, 0) + ByteArray(764))) {
+            val bad = cache.putLocalFile("7", data, "128", isPinned = true)
+            assertNull(select())
+            assertTrue(bad.readBytes().contentEquals(data))
+        }
+        val file = cache.putLocalFile("7", mp3, "128", isPinned = true)
+        val entry = checkNotNull(index.get("7", "128"))
+        index.upsert(entry.copy(status = AudioCacheManager.STATUS_DOWNLOADING))
+        assertNull(select())
+        index.upsert(entry.copy(sizeBytes = entry.sizeBytes + 1))
+        assertNull(select())
+        assertTrue(file.isFile)
+        val part = cache.partFileFor("7", "128").apply { writeBytes(mp3) }
+        index.upsert(entry.copy(filePath = part.absolutePath))
+        assertNull(select())
+        index.upsert(entry)
+        cache.putLocalFile("7", asf, "320", isPinned = true)
+        assertEquals(file.path, select()?.filePath)
+        assertNull(cache.playbackEntry("7", quality, offline = true) { wmaSong.copy(durationMs = 180_000) })
+        assertNull(cache.getCompleteFile("7", quality))
+        val current = cache.putLocalFile("7", "current".toByteArray(), quality, isPinned = true)
+        assertEquals(current.path, select()?.filePath)
+        assertTrue(listOf(file, original, part).all { it.readBytes().contentEquals(mp3) })
+    }
+
+    @Test fun legacyWmaDownloadRequiresAnUnchangedOfflineSelection() = runBlocking {
+        val quality = wmaKey.audio.cacheQuality
+        val pinned = cache.putLocalFile("7", mp3Frame() + mp3Frame(), "128", isPinned = true)
+        assertNull(cache.playbackEntry("7", quality, offline = false) { wmaSong })
+        assertNull(cache.playbackEntry("7", quality, offline = true))
+        for (changed in listOf(null, wmaKey.copy(owner = "demo:2"), wmaKey.copy(owner = "other:1"),
+            wmaKey.copy(generation = 2), wmaKey.copy(libraryVersion = 2), wmaKey.copy(addedMs = 2))) {
+            var current: OfflineWma? = wmaSong
+            assertNull(cache.playbackEntry("7", quality, offline = true) {
+                current.also { current = changed?.let { wmaSong.copy(key = it) } }
+            })
+        }
+        assertEquals(pinned.path, cache.playbackEntry("7", quality, offline = true) { wmaSong }?.filePath)
+        assertTrue(pinned.isFile)
     }
 
     @Test fun cancelledReaderCannotReplaceExplicitDownloadOrLeaveAPartFile() = runBlocking {

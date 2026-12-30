@@ -26,6 +26,7 @@ import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.SandboxAudioGenerator
 import com.trackferry.nativeapp.data.SwitchingRepository
 import com.trackferry.nativeapp.data.TrackFerryRepository
+import com.trackferry.nativeapp.data.offlineWma
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PlayMode
@@ -1625,7 +1626,9 @@ class PlaybackController(
             val audio = network?.libraryAudio(track, requested, preferences.loadWebCodec())
             val cacheQuality = audio?.cacheQuality ?: requested
             val cachedLocal = audioCacheManager?.playbackEntry(track.id, cacheQuality,
-                offline = (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true)
+                offline = (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true) {
+                network?.offlineWma(track, listening.partition)
+            }
             val qualityKey = if (audio?.wmaMp3 == true) requested else cachedLocal?.quality ?: requested
             activeQualityKey = qualityKey
             val preloaded = nextAudio?.startPlayback(

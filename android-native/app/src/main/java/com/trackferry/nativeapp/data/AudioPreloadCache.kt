@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.data
 
+import com.trackferry.nativeapp.model.Track
 import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -32,6 +33,19 @@ internal data class PreloadKey(
     val audio: LibraryAudio,
     val codecPreference: String,
 )
+
+internal data class OfflineWma(val key: PreloadKey, val durationMs: Long, val sampleRateHz: Int)
+
+/** 旧下载按编号和音质索引。还要在当前账号的离线曲库里找到同一版本的下载。 */
+internal fun NetworkRepository.offlineWma(track: Track, owner: String): OfflineWma? {
+    if (!isOffline || track.id !in library.value.downloadedTrackIds) return null
+    val audio = LibraryAudio.WmaMp3
+    val key = preloadKey(track, audio.quality, owner, audio.codec) ?: return null
+    val saved = getTrack(track.id) ?: return null
+    if (!saved.isOfflineCached || !saved.isLibraryWma || saved.durationMs != track.durationMs ||
+        key != preloadKey(saved, audio.quality, owner, audio.codec)) return null
+    return OfflineWma(key, saved.durationMs, saved.sampleRateHz)
+}
 
 internal data class PreloadUsage(val waitingBytes: Long = 0, val playingBytes: Long = 0, val loading: Boolean = false) {
     val usedBytes get() = waitingBytes + playingBytes
