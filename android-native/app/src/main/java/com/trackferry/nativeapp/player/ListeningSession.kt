@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.player
 
-import com.trackferry.nativeapp.core.ListRules
+import com.trackferry.nativeapp.network.libraryJson
+import com.trackferry.nativeapp.network.rows
 import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.model.PlayMode
 import com.trackferry.nativeapp.model.PlaybackSnapshot
@@ -61,13 +62,15 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
             .put("album", track.album).put("album_id", track.albumId).put("duration_ms", track.durationMs)
             .put("source", track.sourceKey).put("origin", track.origin).put("cover", cover)
             .put("format", fmt).put("sample_rate", track.sampleRateHz).put("bits", track.bitDepth)
-            .put("is_favorite", track.isFavorite)
+            .put("is_favorite", track.isFavorite).put("restricted", track.restricted).put("dead", track.dead)
     }
 
-    private fun write(target: File, content: String) {
+    private fun write(target: File, content: String) = writeFile(target) { it.write(content) }
+
+    private fun writeFile(target: File, fill: (java.io.BufferedWriter) -> Unit) {
         directory.mkdirs()
         val temporary = File(directory, "${target.name}.new")
-        temporary.writeText(content)
+        temporary.bufferedWriter().use(fill)
         Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
@@ -110,18 +113,21 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
             else state.queue.indices.filter { isPersistable(state.queue[it]) }
         val size = filtered?.size ?: state.queue.size
         val rawIdx = filtered?.indexOf(state.currentIndex) ?: state.currentIndex
-        val start = (rawIdx - 30).coerceIn(0, (size - ListRules.MAX_QUEUE).coerceAtLeast(0))
-        val tracks = JSONArray()
-        val ranks = if (state.originalRanks.isEmpty()) null else JSONArray()
-        for (at in start until minOf(size, start + ListRules.MAX_QUEUE)) {
-            val i = filtered?.get(at) ?: at
-            tracks.put(encode(state.queue[i]))
-            ranks?.put(state.originalRanks[i])
+        // 逐行读写原来的数组格式，避免整份队列和 JSON 树同时驻留内存。
+        writeFile(File(directory, "$name.json")) { out ->
+            out.write("[")
+            for (at in 0 until size) {
+                val i = filtered?.get(at) ?: at
+                if (at > 0) out.write(",")
+                val item = encode(state.queue[i])
+                if (at == 0 && state.originalRanks.size == state.queue.size) {
+                    item.put("ranks", JSONArray(filtered?.map(state.originalRanks::get) ?: state.originalRanks))
+                }
+                out.write(item.toString())
+            }
+            out.write("]")
         }
-        // 旧版要求顶层是歌曲数组。借首条存整列序号，免得每首重复写字段名。
-        if (ranks != null) tracks.getJSONObject(0).put("ranks", ranks)
-        write(File(directory, "$name.json"), tracks.toString())
-        return rawIdx - start to tracks.length()
+        return rawIdx to size
     }
 
     /**
@@ -186,11 +192,17 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
     }
 
     private fun readQueue(name: String): Pair<List<Track>, List<Int>> {
-        val tracks = JSONArray(File(directory, "$name.json").readText())
-        require(tracks.length() in 1..ListRules.MAX_QUEUE)
-        val queue = List(tracks.length()) { decode(tracks.getJSONObject(it), base) }
-        val ranks = tracks.getJSONObject(0).optJSONArray("ranks")?.takeIf { it.length() == queue.size }
-            ?.let { order -> List(queue.size) { order.optInt(it, -1) } }
+        val queue = ArrayList<Track>()
+        var order: JSONArray? = null
+        File(directory, "$name.json").bufferedReader().libraryJson { input ->
+            input.rows { row ->
+                if (queue.isEmpty()) order = row.optJSONArray("ranks")
+                queue.add(decode(row, base))
+            }
+        }
+        require(queue.isNotEmpty())
+        val ranks = order?.takeIf { it.length() == queue.size }
+            ?.let { values -> List(queue.size) { values.optInt(it, -1) } }
             ?.takeIf { values -> values.all { it >= 0 } }.orEmpty()
         return queue to ranks
     }
@@ -236,7 +248,7 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
         fun worthKeeping(old: PlaybackSnapshot, playlist: String?, next: List<Track>?): Boolean {
             if (old.currentTrack?.let(::isPersistable) != true || old.queue.size == 1 && playlist.isNullOrBlank()) return false
             return next == null || old.queue.size != next.size ||
-                old.queue.mapTo(HashSet()) { it.id } != next.mapTo(HashSet()) { it.id }
+                old.queue.groupingBy(Track::id).eachCount() != next.groupingBy(Track::id).eachCount()
         }
     }
 }

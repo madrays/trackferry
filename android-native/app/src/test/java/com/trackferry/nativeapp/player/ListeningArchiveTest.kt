@@ -27,6 +27,19 @@ class ListeningArchiveTest {
         artwork = ArtworkPalette(Color.Cyan, Color.Black, Color.White),
     )
 
+    @Test fun longQueueKeepsBothEndsAndTheSelectedOccurrence() {
+        val root = Files.createTempDirectory("tf-long").toFile()
+        try {
+            val queue = List(20_003) { sampleTrack((it % 41 + 1).toString(), "虚构曲目$it") }
+            val archive = ListeningArchive(root, "sample", 2L)
+            archive.save(PlaybackSnapshot(queue, currentIndex = queue.lastIndex), 42L, null, emptyList())
+            val saved = ListeningArchive(root, "sample", 2L).read("")
+            assertEquals(queue.size, saved.queue.size)
+            assertEquals(queue.first().title, saved.queue.first().title)
+            assertEquals(queue.last().title, saved.queue[saved.index].title)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test
     fun isolatesAccountsAndDeletesPositionWhenQueueCleared() {
         val root = Files.createTempDirectory("tf-listen-test").toFile()

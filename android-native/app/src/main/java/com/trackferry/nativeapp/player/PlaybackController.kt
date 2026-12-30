@@ -23,6 +23,12 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.PlaySessions
+import com.trackferry.nativeapp.data.SessionQueue
+import com.trackferry.nativeapp.data.catalogSlice
+import com.trackferry.nativeapp.data.libraryNumber
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import com.trackferry.nativeapp.data.SandboxAudioGenerator
 import com.trackferry.nativeapp.data.SwitchingRepository
 import com.trackferry.nativeapp.data.TrackFerryRepository
@@ -698,6 +704,7 @@ class PlaybackController(
 
     /** 供锁屏 / 通知栏 / 蓝牙耳机通过 MediaSession 直接触发暂停（与 App 内按钮同源）。 */
     internal fun pauseFromSession() {
+        catalogJob?.cancel()
         cancelPendingRecovery()
         playRequest++
         store.setOptimisticPlaying(false)
@@ -710,6 +717,7 @@ class PlaybackController(
             return
         }
         store.setBuffering(false)
+        reportSession(force = true)
         reportPlaylistProgressIfActive(finished = false, force = true)
         pushWidgetState(force = true)
     }
@@ -1149,7 +1157,94 @@ class PlaybackController(
         }
     }
 
+    private var catalogJob: Job? = null
+    internal val loadingLibrary get() = catalogJob?.isActive == true
+    private var boundSession: SessionQueue? = null
+    private var reportJob: Job? = null
+    private var lastReport = 0L
+
+    internal fun currentSession(): SessionQueue? = boundSession?.takeIf {
+        val now = store.state.value
+        now.outputTargetId == "local" && now.queue === it.tracks && now.playMode == it.mode
+    }
+
+    private fun reportSession(force: Boolean = false) {
+        val queue = currentSession() ?: return
+        val network = activeNetworkRepository() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (network.isOffline || !force && (now - lastReport < 10_000 || reportJob?.isActive == true)) return
+        lastReport = now
+        val state = store.state.value
+        val at = store.currentPositionMs()
+        val api = PlaySessions(network.ListSession())
+        reportJob = scope.launch {
+            try { api.report(queue, state.currentIndex, at, !state.isPlaying) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* 本机存档仍在，下一次只报最新进度。 */ }
+        }
+    }
+
+    private suspend fun prepareQueue(
+        tracks: List<Track>, index: Int, ranks: List<Int> = emptyList(), shuffle: Boolean = false,
+        accept: (PlaybackStore) -> Unit,
+    ) {
+        val prepared = PlaybackStore()
+        try {
+            withContext(Dispatchers.Default) {
+                prepared.setQueue(tracks, index, false, ranks)
+                if (shuffle) prepared.arrange(true)
+            }
+            accept(prepared)
+        } finally { prepared.closeQueue() }
+    }
+
+    internal fun playLibrary(
+        track: Track, sort: String, online: Boolean, total: Int? = null, onPhone: Boolean = false,
+    ) {
+        val network = activeNetworkRepository() ?: return
+        if (track.libraryNumber() == null || !track.canStart()) {
+            store.setErrorMessage("这首歌无法播放，请重新选择")
+            return
+        }
+        val owner = network.ListSession()
+        val before = store.state.value
+        val mode = if (onPhone && before.outputTargetId != "local") PlayMode.Sequential else before.playMode
+        val request = playRequest
+        val origin = store.playOrigin
+        val output = audioOutputRevision
+        fun current() = request == playRequest && store.playOrigin === origin && owner.current() &&
+            activeNetworkRepository() === network && output == audioOutputRevision && store.state.value.playMode == before.playMode
+        catalogJob?.cancel()
+        catalogJob = scope.launch {
+            try {
+                val api = PlaySessions(owner)
+                val useServer = online && !network.isOffline && total != null
+                val session = if (useServer) api.library(sort, track, mode, checkNotNull(total)) else null
+                val tracks = session?.tracks ?: if (useServer) api.legacyLibrary(sort, checkNotNull(total))
+                    else network.catalogSlice(byName = sort == "name")
+                val index = session?.index ?: withContext(Dispatchers.Default) { tracks.indexOfFirst { it.id == track.id } }
+                check(index >= 0 && (total == null || tracks.size == total)) { "曲库已更新，请刷新后再试" }
+                if (!current()) return@launch
+                prepareQueue(tracks, index, shuffle = session == null && mode == PlayMode.Shuffle) { ready ->
+                    if (!current()) return@prepareQueue
+                    if (onPhone && before.outputTargetId != "local") selectOutputForControl("local")
+                    boundSession = session
+                    startQueue(tracks, index, 0, null, session?.mode ?: mode, ready)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (current()) store.setErrorMessage(e.message ?: "整份曲库读取失败，可重试或播放本页")
+            }
+        }
+        if (loadingLibrary) {
+            val task = catalogJob
+            store.showSuccess("正在读取完整播放列表", PlaybackNotice.Action("取消") { task?.cancel() })
+        }
+    }
+
     fun playTrack(track: Track, startFromMs: Long = 0L) {
+        catalogJob?.cancel()
+        boundSession = null
         if (store.state.value.outputTargetId == "local") shelve(localNow(), next = listOf(track))
         playRequest++
         activePlaylistId = null
@@ -1196,15 +1291,23 @@ class PlaybackController(
         startQueue(tracks, startIndex, startFromMs, playlistId, mode)
     }
 
-    private fun startQueue(tracks: List<Track>, startIndex: Int, startFromMs: Long, playlistId: String?, mode: PlayMode?) {
+    private fun startQueue(
+        tracks: List<Track>, startIndex: Int, startFromMs: Long, playlistId: String?, mode: PlayMode?,
+        prepared: PlaybackStore? = null,
+    ) {
         if (tracks.isEmpty()) return
+        if (prepared == null) {
+            catalogJob?.cancel()
+            boundSession = null
+        }
         if (store.state.value.outputTargetId == "local") shelve(localNow(), next = tracks)
         if (listening.active) driftJob?.cancel()
         playRequest++
         activePlaylistId = playlistId?.takeIf { it.isNotBlank() }
         activePlaylistSessionMs = System.currentTimeMillis()
         lastProgressReportWallMs = 0L
-        store.setQueue(tracks, startIndex, autoPlay = true)
+        if (prepared == null) store.setQueue(tracks, startIndex, autoPlay = true)
+        else store.adopt(prepared, autoPlay = true)
         // 列表设了“始终按顺序”：和音箱、网页一样换成顺序播放，放完就停，推到音箱和电视也带着这个模式
         if (mode != null) {
             store.setPlayMode(mode)
@@ -1806,6 +1909,7 @@ class PlaybackController(
                             store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
                         }
                     }
+                    reportSession()
                     reportPlaylistProgressIfActive(finished = false, force = false)
                     if (now - lastWidgetPushMs >= 1_500L) {
                         lastWidgetPushMs = now
@@ -1874,6 +1978,8 @@ class PlaybackController(
 
     /** 停掉本机播放并清空队列，原来的列表默认留着能放回；正在音箱或电视上放的不受影响。可在任意线程调用。 */
     fun stopAndClear(keep: Boolean = true) {
+        catalogJob?.cancel()
+        boundSession = null
         if (keep) localNow()?.let { shelve(it, room = 3) }
         listening.sleep(0)
         handoffEpoch++
@@ -1899,6 +2005,8 @@ class PlaybackController(
     }
 
     fun release() {
+        catalogJob?.cancel()
+        reportJob?.cancel()
         handoffEpoch++
         loadJob?.cancel()
         clockJob?.cancel()

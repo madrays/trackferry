@@ -1973,8 +1973,7 @@ internal fun LibraryCatalogScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         options.forEachIndexed { idx, opt ->
-                            val enabled = !(isTracks && opt == CatalogSort.Name && !songs.nameSortAvailable)
-                            val selected = opt == activeSort && enabled
+                            val selected = opt == activeSort
                             if (idx > 0) {
                                 Box(
                                     modifier = Modifier
@@ -1987,7 +1986,7 @@ internal fun LibraryCatalogScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = DesignTokens.Layout.trackCoverSizeDp)
-                                    .clickable(enabled = enabled) {
+                                    .clickable {
                                         if (!selected) listState.requestScrollToItem(0)
                                         when (kind) {
                                             CatalogKind.Artists -> artistSort = opt
@@ -2004,20 +2003,12 @@ internal fun LibraryCatalogScreen(
                                     text = sortLabel(opt),
                                     color = when {
                                         selected -> palette.stone
-                                        enabled -> palette.inkBright
-                                        else -> palette.ink3.copy(alpha = 0.5f)
+                                        else -> palette.inkBright
                                     },
                                     fontSize = DesignTokens.TypeSize.body,
                                     fontWeight = if (selected) FontWeight(520) else FontWeight.Normal,
                                 )
-                                when {
-                                    !enabled -> Text(
-                                        text = "断网不可用",
-                                        color = palette.ink3,
-                                        fontSize = DesignTokens.TypeSize.caption,
-                                    )
-                                    selected -> TfVectorIcon(icon = TfIcon.Check, tint = palette.stone, size = DesignTokens.Layout.gutterDp)
-                                }
+                                if (selected) TfVectorIcon(icon = TfIcon.Check, tint = palette.stone, size = DesignTokens.Layout.gutterDp)
                             }
                         }
                     }

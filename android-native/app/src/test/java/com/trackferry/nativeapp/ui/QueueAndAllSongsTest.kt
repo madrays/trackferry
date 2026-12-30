@@ -247,7 +247,7 @@ class QueueAndAllSongsTest {
     }
 
     @Test
-    fun offlineMirrorAllSongsPagesFullLibraryAndDisablesNameSort() = runBlocking {
+    fun offlineMirrorAllSongsPagesFullLibraryInBothOrders() = runBlocking {
         val totalTracks = 5030
         val allTracks = tracks(totalTracks)
         // 模拟 publishMirror 只放前 60 首到内存快照，trackCount 为完整总数
@@ -267,28 +267,22 @@ class QueueAndAllSongsTest {
         }
 
         val state = AllSongsState(pageSize = 50)
-        // 假设之前在线选了按名称排序，断网后加载应回退到最近收录，标记名称排序不可用，且能完整翻到第 101 页
         state.sortBy("name")
-        val small = LibrarySnapshot(tracks = allTracks.take(150))
-        state.load(null, null, small, true)
-        state.go(3)
-        state.load(null, null, small, true)
-        assertEquals(3, state.page)
-        state.load(app = null, mirror = null, library = snapshot, live = false, fetchMirrorPage = fetcher)
-
-        assertEquals(1, state.page)
-        assertFalse(state.nameSortAvailable)
-        assertEquals("added", state.sort)
+        state.load(null, null, snapshot, false, fetcher)
+        assertEquals("name", state.sort)
         assertEquals(totalTracks, state.total)
         assertEquals(101, state.pages)
-        assertEquals(50, state.items.size)
-        assertEquals("t-1", state.items.first().id)
+        assertEquals("t-5030", state.items.first().id)
+        state.go(101)
+        state.load(null, null, snapshot, false, fetcher)
+        assertEquals(30, state.items.size)
+        val collator = java.text.Collator.getInstance(java.util.Locale.CHINA)
+        assertEquals(allTracks.sortedWith { a, b -> collator.compare(a.title, b.title) }.takeLast(30), state.items)
 
-        // 断网下再次点击按名称排序应被忽略
-        val reqBefore = state.request
-        state.sortBy("name")
-        assertEquals("added", state.sort)
-        assertEquals(reqBefore, state.request)
+        state.sortBy("added")
+        state.load(null, null, snapshot, false, fetcher)
+        assertEquals(1, state.page)
+        assertEquals("t-1", state.items.first().id)
 
         // 翻到最后一页（超过 60 首预览，验证不截断、逐页游标直达）
         state.go(101)
@@ -359,7 +353,6 @@ class QueueAndAllSongsTest {
             NetworkRepository.CatalogPage(rows, if (read == source.size) null else JSONObject().put("n", read), false)
         }
         assertEquals(5000, read)
-        assertTrue(state.nameSortAvailable)
         assertEquals(50, state.items.size)
         assertEquals("阿", state.items.first().title)
         val before = state.items
@@ -368,7 +361,7 @@ class QueueAndAllSongsTest {
             read += size
             NetworkRepository.CatalogPage(source.take(size), JSONObject().put("n", read), false)
         }
-        assertEquals(5000, read)
+        assertEquals(2000, read) // 第二页重复，立即停止
         assertTrue(state.error != null)
         assertEquals(before, state.items)
     }
@@ -377,8 +370,7 @@ class QueueAndAllSongsTest {
         val state = AllSongsState()
         val snapshot = LibrarySnapshot(tracks = tracks(60), trackCount = 5001)
         state.sortBy("name")
-        state.load(null, null, snapshot, true) { _, _ -> error("不能用收录时间冒充歌名顺序") }
-        assertTrue(state.nameSortAvailable)
+        state.load(null, null, snapshot, true) { _, _ -> null }
         assertEquals("name", state.sort)
         assertTrue(state.items.isEmpty())
         assertEquals(5001, state.total)
@@ -386,7 +378,8 @@ class QueueAndAllSongsTest {
         state.sortBy("name")
         assertTrue(state.request > prev)
         state.load(null, null, snapshot, false) { _, size -> NetworkRepository.CatalogPage(snapshot.tracks.take(size), JSONObject(), false) }
-        assertEquals("added", state.sort)
+        assertEquals("name", state.sort)
+        assertTrue(state.error != null)
         state.load(null, null, snapshot, true)
         assertEquals("name", state.sort)
     }

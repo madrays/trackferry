@@ -137,6 +137,20 @@ class PlaybackStore(
     ) = synchronized(queueLock) {
         if (tracks.isEmpty()) return@synchronized
         val safeIdx = resetNativeQueue(tracks, startIndex.coerceAtLeast(0), originalRanks).coerceAtMost(tracks.lastIndex)
+        publishQueue(tracks, safeIdx, autoPlay, originalRanks)
+    }
+
+    /** 大列表在后台单独构造，成功且点播仍有效时才交换句柄，不让半份列表进入播放器。 */
+    internal fun adopt(prepared: PlaybackStore, autoPlay: Boolean) = synchronized(queueLock) {
+        val state = prepared.state.value
+        require(state.currentTrack != null)
+        val previous = queueHandle
+        queueHandle = prepared.queueHandle
+        prepared.queueHandle = previous
+        publishQueue(state.queue, state.currentIndex, autoPlay, state.originalRanks)
+    }
+
+    private fun publishQueue(tracks: List<Track>, safeIdx: Int, autoPlay: Boolean, originalRanks: List<Int>) {
         playOrigin = Any()
         _state.update { s ->
             s.copy(
@@ -156,6 +170,7 @@ class PlaybackStore(
 
     /** 换服务端或退出登录：队列里的歌已经不属于当前曲库，连同进度一起清空。 */
     fun clearQueue() = synchronized(queueLock) {
+        playOrigin = Any()
         resetNativeQueue(emptyList(), -1)
         _state.update { s ->
             s.copy(
