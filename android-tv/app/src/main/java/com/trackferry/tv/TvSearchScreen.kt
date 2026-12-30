@@ -112,13 +112,34 @@ internal class TvSearchState {
         pageError = ""
     }
 
+    /** 输入只改草稿。确认时只拦住正在搜的同一组词和音源。 */
+    fun submit(text: String, source: TvSearchSource, busy: Boolean): Boolean {
+        val next = TvSearchRequest(text.trim(), source)
+        if (next.text.isEmpty() || busy && next == request) return false
+        query = next.text
+        this.source = source
+        focused = 0
+        loaded = null
+        nextGeneration()
+        request = next
+        return true
+    }
+
+    fun isCurrent(request: TvSearchRequest?, generation: Int) =
+        this.generation == generation && this.request == request
+
+    /** 下一帧重画前，旧的「加载更多」回调也可能再次收到确认。 */
+    fun beginPage(current: SearchResults): Int? {
+        if (request?.source != TvSearchSource.Online || loaded != request || paging ||
+            current !== results || !onlineSearchHasMore(current.page, current.more)) return null
+        paging = true
+        pageError = ""
+        return current.page + 1
+    }
+
     /** 从别处（榜单上放不了的歌）带着歌名过来，直接到在线音源里找。 */
     fun lookOnline(text: String) {
-        val term = text.trim().take(100)
-        if (term.isEmpty()) return
-        query = term; source = TvSearchSource.Online; focused = 0; loaded = null
-        nextGeneration()
-        request = TvSearchRequest(term, TvSearchSource.Online)
+        submit(text.trim().take(100), TvSearchSource.Online, busy = false)
     }
 }
 
@@ -161,6 +182,12 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val request = state.request
+    val generation = state.generation
+    fun isCurrent() = state.isCurrent(request, generation)
+    suspend fun focusAfterFrame(target: FocusRequester) {
+        withFrameNanos {}
+        if (isCurrent()) target.take()
+    }
     val result = state.results.takeIf { state.loaded == request && request != null }
     val onlineRequest = request?.source == TvSearchSource.Online
     val rawTracks = result?.tracks.orEmpty()
@@ -182,26 +209,17 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
         }
     }
     // 长按一首：收藏、加入歌单、转存到曲库
-    var acting by remember { mutableStateOf<NasTrack?>(null) }
-    var songsMoreFocused by remember(request) { mutableStateOf(false) }
-    var songFresh by remember(request) { mutableStateOf<String?>(null) }
+    var acting by remember(generation) { mutableStateOf<NasTrack?>(null) }
+    var songsMoreFocused by remember(generation) { mutableStateOf(false) }
+    var songFresh by remember(generation) { mutableStateOf<String?>(null) }
     val songFreshFocus = remember { FocusRequester() }
     LaunchedEffect(songFresh) {
-        if (songFresh != null) {
-            withFrameNanos {}
-            songFreshFocus.take()
-        }
+        if (songFresh != null) focusAfterFrame(songFreshFocus)
     }
     fun submit(text: String = state.query, source: TvSearchSource = state.source) {
-        val term = text.trim()
-        if (term.isEmpty()) return
-        state.query = term
-        state.source = source
+        if (!state.submit(text, source, busy)) return
+        busy = true
         error = ""
-        state.focused = 0
-        state.loaded = null
-        state.nextGeneration()
-        state.request = TvSearchRequest(term, source)
         retry++
     }
     fun clear() {
@@ -223,19 +241,17 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                 if (current != null && current.memberOnly) acting = null
             }
         }
-        scope.launch { withFrameNanos {}; toggleFocus.take() }
+        scope.launch { focusAfterFrame(toggleFocus) }
     }
     fun loadMoreSongs() {
         val r = request ?: return
         val current = result ?: return
-        if (r.source != TvSearchSource.Online || state.paging || !current.more) return
-        val generation = state.generation
-        state.paging = true
-        state.pageError = ""
+        if (!isCurrent()) return
+        val page = state.beginPage(current) ?: return
         scope.launch {
             try {
-                val next = withContext(Dispatchers.IO) { nas.search(r.text, online = true, page = current.page + 1) }
-                if (state.generation != generation || state.request != r || state.loaded != r) return@launch
+                val next = withContext(Dispatchers.IO) { nas.search(r.text, online = true, page = page) }
+                if (!isCurrent() || state.loaded != r) return@launch
                 val merged = mergeOnlineSearch(current, next)
                 val oldKeys = searchVisibleTracks(current, TvSearchSource.Online, showMembers).mapTo(HashSet(), ::searchSongKey)
                 val firstNew = searchVisibleTracks(merged, TvSearchSource.Online, showMembers).firstOrNull { searchSongKey(it) !in oldKeys }
@@ -243,19 +259,16 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                 state.results = merged
                 if (songsMoreFocused) {
                     if (firstNew != null) songFresh = searchSongKey(firstNew)
-                    else if (!stillMore) {
-                        withFrameNanos {}
-                        toggleFocus.take()
-                    }
+                    else if (!stillMore) focusAfterFrame(toggleFocus)
                 }
             }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (state.generation != generation || state.request != r || state.loaded != r) return@launch
+                if (!isCurrent() || state.loaded != r) return@launch
                 if (!e.handedOver(revoked)) state.pageError = e.tvMessage("暂时无法加载更多")
             }
             finally {
-                if (state.generation == generation && state.request == r) state.paging = false
+                if (isCurrent()) state.paging = false
             }
         }
     }
@@ -264,18 +277,17 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
     var scopeFocused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos {}
+        if (!isCurrent()) return@LaunchedEffect
         if (request == null) runCatching { inputFocus.requestFocus() }
         else if (state.loaded != request) runCatching { scopeFocus.requestFocus() }
     }
     LaunchedEffect(retry) {
-        if (retry == 0) return@LaunchedEffect
+        if (retry == 0 || !isCurrent()) return@LaunchedEffect
         waiting = true
-        withFrameNanos {}
-        runCatching { scopeFocus.requestFocus() }
+        focusAfterFrame(scopeFocus)
     }
     LaunchedEffect(nas, request, retry) {
-        if (request == null || request == state.loaded) return@LaunchedEffect
-        val generation = state.generation
+        if (request == null || request == state.loaded || !isCurrent()) return@LaunchedEffect
         busy = true
         error = ""
         state.paging = false
@@ -294,7 +306,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                     Triple(songs, artists.await(), albums.await())
                 }
             }
-            if (state.generation != generation || state.request != request) return@LaunchedEffect
+            if (!isCurrent()) return@LaunchedEffect
             // 回到主线程再改界面状态
             artists?.let(state.artistsOnline::add)
             albums?.let(state.albumsOnline::add)
@@ -303,9 +315,9 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
             state.recent = (listOf(request) + state.recent.filterNot { it == request }).take(6)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (state.generation != generation || state.request != request) return@LaunchedEffect
+            if (!isCurrent()) return@LaunchedEffect
             if (!e.handedOver(revoked)) error = e.tvMessage(if (request.source == TvSearchSource.Online) "暂时无法搜索在线音源" else "暂时无法搜索曲库")
-        } finally { if (state.generation == generation && state.request == request) busy = false }
+        } finally { if (isCurrent()) busy = false }
     }
     val collections = remember(request, rawTracks) {
         if (request?.source != TvSearchSource.Library) emptyList() else searchCollections(request.text, rawTracks)
@@ -315,19 +327,18 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
     // 在线那边也先列歌手和专辑，点开和曲库的一样是一张歌单
     val singersOnline = state.artistsOnline.items.takeIf { request?.source == TvSearchSource.Online }.orEmpty()
     val albumsOnline = state.albumsOnline.items.takeIf { request?.source == TvSearchSource.Online }.orEmpty()
-    var moreFocused by remember { mutableStateOf("") }
-    var fresh by remember(request) { mutableStateOf<Pair<String, Int>?>(null) }
+    var moreFocused by remember(generation) { mutableStateOf("") }
+    var fresh by remember(generation) { mutableStateOf<Pair<String, Int>?>(null) }
     val freshFocus = remember { FocusRequester() }
-    LaunchedEffect(fresh) { if (fresh != null) { withFrameNanos {}; freshFocus.take() } }
+    LaunchedEffect(fresh) { if (fresh != null) focusAfterFrame(freshFocus) }
     fun more(shelves: OnlineShelves) {
         val r = request ?: return
-        val generation = state.generation
-        if (shelves.busy || !shelves.more) return
+        if (!isCurrent() || shelves.busy || !shelves.more) return
         shelves.busy = true
         scope.launch {
             try {
                 val page = withContext(Dispatchers.IO) { nas.onlineShelves(shelves.kind, r.text, shelves.page + 1) }
-                if (state.generation != generation || state.request != r) return@launch
+                if (!isCurrent()) return@launch
                 val at = shelves.items.size
                 val waitingHere = moreFocused == shelves.kind
                 shelves.add(page)
@@ -336,10 +347,10 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
             }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (state.generation != generation || state.request != r) return@launch
+                if (!isCurrent()) return@launch
                 if (e is TvHttpError && e.status == 401) revoked() else shelves.more = false
             }
-            finally { if (state.generation == generation && state.request == r) shelves.busy = false }
+            finally { if (isCurrent()) shelves.busy = false }
         }
     }
     // Songs come after the full-width rows (a heading and a row for each kind, and the songs heading).
@@ -351,32 +362,28 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
         if (state.focused >= visibleTracks.size) state.focused = (visibleTracks.size - 1).coerceAtLeast(0)
     }
     LaunchedEffect(request, retry, result) {
-        if (result == null || nothing || !waiting) return@LaunchedEffect
+        if (result == null || nothing || !waiting || !isCurrent()) return@LaunchedEffect
         waiting = false
         if (onlineRequest && visibleTracks.isEmpty() &&
             (hiddenMembers > 0 || result.more || !shelvesPresent)) {
-            withFrameNanos {}
-            toggleFocus.take()
+            focusAfterFrame(toggleFocus)
             return@LaunchedEffect
         }
         grid.scrollToItem(if (landing == 0) 0 else lead + landing)
-        withFrameNanos {}
         // 前面有歌手、专辑时第一首还在屏幕外，拿不到焦点
-        runCatching { (if (landing == 0) listFocus else resultFocus).requestFocus() }
+        focusAfterFrame(if (landing == 0) listFocus else resultFocus)
     }
     LaunchedEffect(request, retry, nothing, error) {
-        if (!waiting || !nothing && error.isEmpty()) return@LaunchedEffect
+        if (!waiting || !nothing && error.isEmpty() || !isCurrent()) return@LaunchedEffect
         waiting = false
-        withFrameNanos {}
-        runCatching { nextFocus.requestFocus() }
+        focusAfterFrame(nextFocus)
     }
     val gap = if (short) 8.dp else 12.dp
     val canScrollTop by remember { derivedStateOf { grid.firstVisibleItemIndex >= 3 } }
     BackHandler(canScrollTop) {
         scope.launch {
             grid.smoothScrollToTop()
-            withFrameNanos {}
-            runCatching { inputFocus.requestFocus() }
+            focusAfterFrame(inputFocus)
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -403,7 +410,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                     ) {
                         // 有字就直接去搜，没按输入法上的搜索也一样
                         if (state.query.isBlank()) state.source = source
-                        else if (source != state.source || !busy) submit(source = source)
+                        else submit(source = source)
                     }
                 }
             }
@@ -472,14 +479,14 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
         }
         acting?.let { t -> TvSongActions(nas, t, onDismiss = { acting = null }, changed = changed) }
         // 长按在线歌手/专辑卡片：打开、直接播放全部、或全部转存到曲库（与单曲行为对齐）
-        var actingShelf by remember { mutableStateOf<OnlineShelf?>(null) }
+        var actingShelf by remember(generation) { mutableStateOf<OnlineShelf?>(null) }
         actingShelf?.let { shelf ->
             TvOnlineShelfActions(
                 nas = nas,
                 shelf = shelf,
                 canAcquire = acquire?.let { it.on && it.ready } == true,
                 onOpen = { actingShelf = null; open(shelf.collection) },
-                onPlay = { tracks -> actingShelf = null; playInOrder(tracks, 0) },
+                onPlay = { tracks -> actingShelf = null; if (isCurrent()) playInOrder(tracks, 0) },
                 onAcquired = { a -> acquire = a; acquirePoll++ },
                 onDismiss = { actingShelf = null },
             )
@@ -499,7 +506,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
             // 从最上面一排往上，不管在左列还是右列都回到音源那一行；在线时右上就是会员开关
             else -> Box(Modifier.focusRequester(listFocus).focusProperties {
                 onExit = {
-                    if (requestedFocusDirection == FocusDirection.Up) {
+                    if (requestedFocusDirection == FocusDirection.Up && isCurrent()) {
                         runCatching { (if (onlineRequest) toggleFocus else scopeFocus).requestFocus() }
                     }
                 }
@@ -588,9 +595,9 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                         else -> Modifier
                     }
                     SearchHit(nas, track, Modifier.then(focus)
-                        .onFocusChanged { if (it.isFocused) state.focused = index }, hold = { acting = track },
+                        .onFocusChanged { if (it.isFocused && isCurrent()) state.focused = index }, hold = { acting = track },
                         download = key, onDownload = { download(track) }) {
-                        if (!track.restricted) { state.focused = index; playOne(track) }
+                        if (isCurrent() && !track.restricted) { state.focused = index; playOne(track) }
                     }
                 }
                 if (onlineRequest && result.more) {
