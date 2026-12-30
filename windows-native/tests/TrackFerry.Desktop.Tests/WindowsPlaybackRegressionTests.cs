@@ -92,6 +92,20 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task VersionIdentityComesFromTrackOrOnlineAndOnlyPlayableChoicesAreShown()
+    {
+        _reply = path => path == "/api/versions" ? (200, """
+            {"versions":[{"track_id":11,"title":"甲","artist":"乙","source":"library"},
+            {"online":"demo:2","source":"demo","title":"甲","artist":"乙"},
+            {"online":"demo:3","source":"demo","error":"paid"},
+            {"online":"demo:4","source":"demo","restricted":true}]}
+            """) : (404, "{}");
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "12" };
+        var choices = await _repository.VersionsAsync(song, default);
+        Assert.Equal(new[] { "11", "demo:2" }, choices.Select(x => x.Track.Id));
+    }
+
+    [Fact]
     public async Task LongRelayNeverSendsPartialListToTvOrClaimsAnUnconfirmedSpeaker()
     {
         var song = (await new SandboxMusicRepository().GetLibraryTracksAsync()).First();
@@ -204,7 +218,7 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task OnlineOffsetOnlyChangesCurrentLyrics()
+    public async Task OnlineOffsetIsLocalToSongSourceAndAccount()
     {
         _reply = _ => (200, """{"lyrics":"[00:00.00]A"}""");
         using var audio = new SynthFallbackAudioEngine();
@@ -213,6 +227,11 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
         await store.PrepareQueueAsync([song]);
         await store.AdjustLyricOffsetAsync(500);
         Assert.Equal(500, store.CurrentLyrics?.OffsetMs);
+        await store.PrepareQueueAsync([song]);
+        Assert.Equal(500, store.CurrentLyrics?.OffsetMs);
+        await store.PrepareQueueAsync([song with { Origin = "other" }]);
+        Assert.Equal(0, store.CurrentLyrics?.OffsetMs);
+        _repository.PlaybackCache.Bind("demo:other");
         await store.PrepareQueueAsync([song]);
         Assert.Equal(0, store.CurrentLyrics?.OffsetMs);
         Assert.DoesNotContain(_calls, call => call.StartsWith("PUT "));

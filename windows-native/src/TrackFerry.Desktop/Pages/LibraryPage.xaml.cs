@@ -35,7 +35,6 @@ public sealed partial class LibraryPage : Page
     {
         InitializeComponent();
         LibraryFish.Source = BrandAssets.FishMark();
-        TrackTable.CommentsRequested += OnCommentsRequested;
         FeaturedAlbumWall.AlbumClicked += (_, album) => Frame.Navigate(typeof(AlbumDetailPage), album);
         Loaded += (_, _) =>
         {
@@ -950,13 +949,5 @@ public sealed partial class LibraryPage : Page
     private void OnPlaylistClicked(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is PlaylistItem playlist) Frame.Navigate(typeof(PlaylistDetailPage), playlist);
-    }
-
-    private async void OnCommentsRequested(object? sender, TrackItem track)
-    {
-        if (_services.MainWindow is not null)
-        {
-            await _services.MainWindow.OpenCommentsDrawerAsync(track);
-        }
     }
 }

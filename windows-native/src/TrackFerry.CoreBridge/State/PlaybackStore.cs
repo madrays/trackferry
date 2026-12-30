@@ -191,6 +191,20 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public event EventHandler<TrackItem?>? CurrentTrackChanged;
     public event Action<TrackItem>? LocalPlaybackStarted;
+    private (long Generation, Action<TrackItem> Record)? _searchChoice;
+
+    private void ConfirmSearch(TrackItem song, long generation)
+    {
+        if (_searchChoice is not { } choice || choice.Generation != generation) return;
+        _searchChoice = null;
+        choice.Record(song);
+    }
+
+    private void Heard(TrackItem song)
+    {
+        ConfirmSearch(song, Volatile.Read(ref _playRequestGeneration));
+        LocalPlaybackStarted?.Invoke(song);
+    }
     public event EventHandler<bool>? PlaybackStateChanged;
 
     public PlaybackStore(
@@ -298,7 +312,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         TimeSpan? startPosition = null,
         CancellationToken ct = default,
         bool ordered = false,
-        bool shuffled = false)
+        bool shuffled = false,
+        Action<TrackItem>? onConfirmed = null)
     {
         if (tracks.Count == 0) return;
 
@@ -334,7 +349,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }).ConfigureAwait(false);
 
         if (_disposed || view != _view || request != Volatile.Read(ref _queueRequest)) return;
-        await PlayQueueIndexAsync(CurrentQueueIndex >= 0 ? CurrentQueueIndex : safeIndex, startPosition, ct).ConfigureAwait(false);
+        await PlayQueueIndexAsync(CurrentQueueIndex >= 0 ? CurrentQueueIndex : safeIndex, startPosition, ct, onConfirmed).ConfigureAwait(false);
         if (view == _view && request == Volatile.Read(ref _queueRequest) && copy.Count == 1 &&
             sourcePlaylistId is null && ViewingLocal && _apiClient is { } api)
             _ = FollowSingleAsync(api, copy[0].Id, request);
@@ -423,7 +438,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         RunOnUi(() =>
         {
             if (myGen != Volatile.Read(ref _playRequestGeneration) || lyricsGen != Volatile.Read(ref _lyricsLoadGeneration)) return;
-            CurrentLyrics = lyrics;
+            CurrentLyrics = LocalLyrics(track, lyrics);
             UpdateLyricTracking(TimeSpan.Zero);
         });
     }
@@ -554,7 +569,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         NotifyQueueChanged();
     }
 
-    public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default)
+    public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default, Action<TrackItem>? onConfirmed = null)
     {
         YieldPreload();
         if (_libraryQueue is not null)
@@ -608,14 +623,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             NotifyQueueChanged(keepPrediction: true);
         }).ConfigureAwait(false);
         if (track is not null && view == _view && request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(track, queueSnapshot, index, startPosition, ct).ConfigureAwait(false);
+            await PlayResolvedTrackAsync(track, queueSnapshot, index, startPosition, ct, onConfirmed).ConfigureAwait(false);
     }
 
     private async Task PlayResolvedTrackAsync(
         TrackItem track, IReadOnlyList<TrackItem>? queueSnapshot, int index,
-        TimeSpan? startPosition, CancellationToken ct)
+        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null)
     {
         var myGen = Interlocked.Increment(ref _playRequestGeneration);
+        _searchChoice = onConfirmed == null ? null : (myGen, onConfirmed);
         var lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
         var view = _view;
         var target = ActiveOutputTarget;
@@ -692,6 +708,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     ActivePlaylistId,
                     ct).ConfigureAwait(false);
                 if (view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
+                if (pushed) RunOnUi(() => ConfirmSearch(track, myGen));
                 AfterRemotePush(target, pushed, track.Title, startPosition?.TotalSeconds ?? 0);
             }
         }
@@ -720,7 +737,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (myGen != Volatile.Read(ref _playRequestGeneration) || view != _view || CurrentTrack?.Id != track.Id) return;
             IsBuffering = false;
             if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop || _remoteExpectTitle is null) IsSwitchingTrack = false;
-            if (lyricsGen == Volatile.Read(ref _lyricsLoadGeneration)) CurrentLyrics = lyrics;
+            if (lyricsGen == Volatile.Read(ref _lyricsLoadGeneration)) CurrentLyrics = LocalLyrics(track, lyrics);
             UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
         });
 
@@ -1318,7 +1335,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             RunOnUi(() =>
             {
                 if (gen != Volatile.Read(ref _lyricsLoadGeneration) || CurrentTrack?.Id != track.Id) return;
-                CurrentLyrics = lyrics;
+                CurrentLyrics = LocalLyrics(track, lyrics);
                 UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
             });
         });
@@ -1968,7 +1985,19 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         });
         var offset = $"偏移 {nextOffset / 1000.0:+0.0;-0.0;0.0}s";
         if (!_repository.IsSandboxMode && (!long.TryParse(track.Id, out var id) || id <= 0))
-            return new(true, $"{offset}，仅本次生效");
+        {
+            if (_repository is not CoreMusicRepository core || track.Id.StartsWith("remote:", StringComparison.Ordinal))
+                return new(true, $"{offset}，仅本次生效");
+            try
+            {
+                core.SaveLocalOffset(track, nextOffset);
+                return new(true, $"{offset}，已在本机记住");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return new(false, "本机保存失败，仅本次生效");
+            }
+        }
         try
         {
             await _repository.SaveLyricOffsetAsync(track.Id, nextOffset, ct).ConfigureAwait(false);
@@ -1984,7 +2013,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (CurrentTrack is null || CurrentTrack.Id != doc.TrackId) return;
             Interlocked.Increment(ref _lyricsLoadGeneration);
-            CurrentLyrics = doc;
+            CurrentLyrics = LocalLyrics(CurrentTrack, doc);
             UpdateLyricTracking(TimeSpan.FromSeconds(DisplayedPositionSeconds));
         });
     }
@@ -2000,7 +2029,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (_savedLocalPlaying && _savedLocalTrack is { } background && _audioEngine.ReadClockSnapshot().IsPlaying != 0 &&
                 Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
-                LocalPlaybackStarted?.Invoke(background);
+                Heard(background);
             var elapsed = (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds;
             if (IsPlaying && !_isUserScrubbing && !_hasPendingSeek && elapsed >= 0 && elapsed < 3600)
             {
@@ -2023,7 +2052,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var snap = _audioEngine.ReadClockSnapshot();
         if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
             Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
-            LocalPlaybackStarted?.Invoke(heard);
+            Heard(heard);
         ConsiderPreload(snap);
         BufferedSeconds = snap.BufferedSeconds;
         if (snap.DurationSeconds > 0.5)

@@ -34,6 +34,7 @@ public sealed partial class SearchPage : Page
     public SearchPage()
     {
         InitializeComponent();
+        LocalResultsTable.IsSearchResults = OnlineResultsTable.IsSearchResults = true;
         OnlineOptions.ResultsChanged += BindOnline;
     }
 
@@ -60,6 +61,39 @@ public sealed partial class SearchPage : Page
         _ = ExecuteSearchAsync("");
     });
 
+    private void OnRecentSearches(object sender, RoutedEventArgs e) => OpenJournal((Button)sender, false);
+    private void OnRecentPlays(object sender, RoutedEventArgs e) => OpenJournal((Button)sender, true);
+
+    private void OpenJournal(Button sender, bool songs)
+    {
+        var scope = _services.SearchScope;
+        var recent = _services.Searches.Read(scope);
+        var menu = new MenuFlyout();
+        void Add(string title, string query)
+        {
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += async (_, _) =>
+            {
+                if (scope != _services.SearchScope) return;
+                SearchInputBox.Text = query;
+                await ExecuteSearchAsync(query);
+            };
+            menu.Items.Add(item);
+        }
+        if (songs) foreach (var entry in recent.Songs) Add(entry.Label, entry.Query);
+        else foreach (var query in recent.Queries) Add(query, query);
+        if (menu.Items.Count == 0)
+            menu.Items.Add(new MenuFlyoutItem { Text = songs ? "还没有从搜索结果播放的歌" : "还没有搜索记录", IsEnabled = false });
+        else
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var clear = new MenuFlyoutItem { Text = songs ? "清空送播记录" : "清空最近搜索" };
+            clear.Click += (_, _) => { if (scope == _services.SearchScope) _services.Searches.Clear(scope, songs); };
+            menu.Items.Add(clear);
+        }
+        menu.ShowAt(sender);
+    }
+
     private async Task ExecuteSearchAsync(string query)
     {
         var request = OnlineOptions.BeginSearch();
@@ -77,6 +111,7 @@ public sealed partial class SearchPage : Page
         try
         {
             if (normalized.Length == 0) return;
+            _services.Searches.Search(_services.SearchScope, normalized);
             if (repository is CoreMusicRepository { IsSandboxMode: false } core)
             {
                 _ = LoadShelvesAsync(core, "album", normalized, 1, request);
@@ -267,16 +302,18 @@ public sealed partial class SearchPage : Page
     {
         if (_services.ActiveRepository is not CoreMusicRepository core) return;
         sender.IsEnabled = false;
+        var scope = _services.SearchScope;
         try
         {
             var detail = await core.GetFixedListAsync(x.ListId);
+            if (!IsLoaded || scope != _services.SearchScope) return;
             var tracks = detail?.Entries.Where(e => e.State != "missing" || e.Why is not null).Select(e => e.Track).ToList() ?? new();
             if (tracks.Count == 0)
             {
                 _services.MainWindow?.ShowToast(detail is null ? "没读到曲目，稍后再试" : $"《{x.Name}》里暂时没有能放的歌");
                 return;
             }
-            await _services.PlaybackStore.PlayQueueAsync(tracks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(tracks, 0, onConfirmed: _services.RecordSearchChoice());
         }
         finally
         {

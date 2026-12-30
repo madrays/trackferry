@@ -499,6 +499,12 @@ public sealed partial class MainWindow : Window
             case "search":
                 ContentFrame.Navigate(typeof(SearchPage), parameter);
                 break;
+            case "artist-detail":
+                ContentFrame.Navigate(typeof(ArtistDetailPage), parameter);
+                break;
+            case "album-detail":
+                ContentFrame.Navigate(typeof(AlbumDetailPage), parameter);
+                break;
             case "library":
                 ContentFrame.Navigate(typeof(LibraryPage), parameter ?? "library");
                 break;

@@ -145,7 +145,7 @@ public sealed partial class CoreMusicRepository
         string? mode, string? list, string? playlist, long account, CancellationToken ct)
     {
         if (!HomeControlAllowed || account != AccountGeneration || ct.IsCancellationRequested ||
-            kind is not (OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer)) return false;
+            kind is not (OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)) return false;
         var id = Uri.EscapeDataString(target);
         var body = new Dictionary<string, object?>
         {
@@ -154,7 +154,7 @@ public sealed partial class CoreMusicRepository
         };
         if (!string.IsNullOrEmpty(playlist)) body["session_ms"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var path = $"/api/devices/{id}/handoff";
-        if (kind == OutputTargetKind.DlnaRenderer)
+        if (kind is OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)
         {
             path = $"/api/client/v1/outputs/{id}/commands";
             body["action"] = "load";

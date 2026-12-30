@@ -483,7 +483,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             ClearAllBubbles();
             CommentsBadgeText.Visibility = Visibility.Collapsed;
             TitleText.Text = PureTitleText.Text = "";
-            SubtitleText.Text = PureSubtitleText.Text = "";
+            ArtistLabel.Text = AlbumLabel.Text = PureSubtitleText.Text = "";
             AudioSpecBadge.Text = "";
             AlbumArtImage.Source = null;
             ReleaseSungLine();
@@ -493,9 +493,12 @@ public sealed partial class NowPlayingImmersivePage : Page
         {
             _lastTrackId = track.Id;
             TitleText.Text = track.Title;
-            SubtitleText.Text = string.Join("  ·  ", new[] { track.ArtistName, track.AlbumTitle }.Where(text => !string.IsNullOrWhiteSpace(text)));
+            ArtistLabel.Text = track.ArtistName;
+            AlbumLabel.Text = track.AlbumTitle;
+            ArtistLink.Visibility = track.ArtistName.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            AlbumLink.Visibility = track.AlbumTitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            PureSubtitleText.Text = string.Join("  ·  ", new[] { track.ArtistName, track.AlbumTitle }.Where(text => !string.IsNullOrWhiteSpace(text)));
             PureTitleText.Text = track.Title;
-            PureSubtitleText.Text = SubtitleText.Text;
 
             AlbumArtImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             if (!_mvOpen)
@@ -1408,7 +1411,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             item.Click += async (_, _) =>
             {
                 var ok = await _services.PlaybackStore.HandoffCurrentToTargetAsync(t);
-                _services.MainWindow?.ShowToast(ok ? $"已接力推送至 {t.Name}" : _services.PlaybackStore.HandoffRefusal(t) ?? $"推送至 {t.Name} 失败");
+                _services.MainWindow?.ShowToast(ok ? $"已接力推送至 {t.Name}" : _services.PlaybackStore.HandoffRefusal(t) ?? _services.PlaybackStore.StatusBanner);
             };
             flyout.Items.Add(item);
         }
@@ -1417,13 +1420,13 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private async void OnLyricOffsetMinusClick(object sender, RoutedEventArgs e)
     {
-        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-500);
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-100);
         _services.MainWindow?.ShowToast(result.Message);
     }
 
     private async void OnLyricOffsetPlusClick(object sender, RoutedEventArgs e)
     {
-        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(500);
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(100);
         _services.MainWindow?.ShowToast(result.Message);
     }
 
@@ -1466,10 +1469,9 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private async void OnLyricLineClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is LyricLine line)
-        {
-            await _services.PlaybackStore.CommitSeekAsync(line.StartTime);
-        }
+        if (e.ClickedItem is LyricLine line && _services.PlaybackStore.CurrentLyrics is { } lyrics &&
+            TrackFerry.CoreBridge.Lyrics.LrcParser.SeekPosition(lyrics, line) is { } position)
+            await _services.PlaybackStore.CommitSeekAsync(position);
     }
 
     private async void OnImmersiveAddToPlaylistClick(object sender, RoutedEventArgs e)

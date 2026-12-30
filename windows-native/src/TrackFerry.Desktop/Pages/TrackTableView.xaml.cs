@@ -26,7 +26,7 @@ public sealed partial class TrackTableView : UserControl
     public string? SourcePlaylistId { get; set; }
     private bool _sourceOrdered;
 
-    public event EventHandler<TrackItem>? CommentsRequested;
+    internal bool IsSearchResults { get; set; }
 
     public TrackTableView()
     {
@@ -46,8 +46,9 @@ public sealed partial class TrackTableView : UserControl
         };
         TracksListView.KeyDown += async (_, e) =>
         {
-            if (e.Key != global::Windows.System.VirtualKey.Enter || e.Handled || _picking ||
-                MvMark.FromButton(e.OriginalSource, TracksListView) || TracksListView.SelectedItem is not TrackItem { CanPlay: true } row) return;
+            if (_searchRevision != 0 || e.Key != global::Windows.System.VirtualKey.Enter || e.Handled || _picking ||
+                e.KeyStatus.WasKeyDown || e.OriginalSource is not ListViewItem item || !item.IsEnabled ||
+                ViewModel.PlayableSearchRow(TracksListView.IndexFromContainer(item), item.Content) is not { } row) return;
             e.Handled = true;
             await PlayRowAsync(row);
         };
@@ -292,7 +293,10 @@ public sealed partial class TrackTableView : UserControl
 
     internal async Task PlayRowAsync(TrackItem? track, OutputTarget? target = null)
     {
-        int at = track == null ? -1 : ViewModel.DisplayedTracks.ToList().FindIndex(t => ReferenceEquals(t, track));
+        int at = -1;
+        if (track != null)
+            for (int i = 0; i < ViewModel.DisplayedTracks.Count; i++)
+                if (ReferenceEquals(ViewModel.DisplayedTracks[i], track)) { at = i; break; }
         if (track != null && at < 0) return;
         var store = _services.PlaybackStore;
         if (_pagedRepository is { } repository)
@@ -312,11 +316,16 @@ public sealed partial class TrackTableView : UserControl
             return;
         }
         var tracks = ViewModel.DisplayedTracks.ToList();
-        if (target == null)
-            await store.PlayQueueAsync(tracks, Math.Max(0, at), SourcePlaylistId, ordered: _sourceOrdered);
+        var record = IsSearchResults ? _services.RecordSearchChoice() : null;
+        if (target == null || target.Kind == OutputTargetKind.LocalDesktop)
+        {
+            if (target != null) await store.SelectOutputTargetAsync(target);
+            await store.PlayQueueAsync(tracks, Math.Max(0, at), SourcePlaylistId, ordered: _sourceOrdered, onConfirmed: record);
+        }
         else
         {
             var ok = await store.PushQueueToTargetAsync(target, tracks, Math.Max(0, at), null, SourcePlaylistId, ordered: _sourceOrdered);
+            if (ok && track != null) record?.Invoke(track);
             if (target.Kind != OutputTargetKind.LocalDesktop)
                 _services.MainWindow?.ShowToast(ok ? $"已推送至 {target.Name}" : store.StatusBanner);
         }
@@ -355,7 +364,8 @@ public sealed partial class TrackTableView : UserControl
         playNow.Click += async (_, _) =>
         {
             if (_pagedRepository != null && selected.Count == 1) await PlayRowAsync(primary);
-            else await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId, ordered: _sourceOrdered);
+            else await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId, ordered: _sourceOrdered,
+                onConfirmed: IsSearchResults ? _services.RecordSearchChoice() : null);
         };
         flyout.Items.Add(playNow);
 
@@ -439,10 +449,7 @@ public sealed partial class TrackTableView : UserControl
         var commentsItem = new MenuFlyoutItem { Text = "查看热评" };
         commentsItem.Click += async (_, _) =>
         {
-            var idx = ViewModel.DisplayedTracks.IndexOf(primary);
-            if (idx >= 0) await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId, ordered: _sourceOrdered);
-            _services.MainWindow?.OpenImmersiveOverlay("comments");
-            CommentsRequested?.Invoke(this, primary);
+            if (_services.MainWindow is { } window) await window.OpenCommentsDrawerAsync(clicked);
         };
         flyout.Items.Add(commentsItem);
 

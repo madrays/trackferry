@@ -239,6 +239,13 @@ public sealed partial class AppServices : IDisposable
         CoreRepository.PlaybackCache.Configure(options, CurrentPreloadConnection);
         SaveLocalPrefs();
     }
+    internal SearchJournal Searches { get; }
+    internal Action<TrackItem> RecordSearchChoice()
+    {
+        var scope = SearchScope;
+        return song => { if (scope == SearchScope) Searches.Confirm(scope, song); };
+    }
+
     internal string SearchScope => CurrentPlaybackScopeId;
     internal bool ShowRestrictedSearchSongs
     {
@@ -366,6 +373,7 @@ public sealed partial class AppServices : IDisposable
             if (args.PropertyName is nameof(PlaybackStore.IsPlaying) or nameof(PlaybackStore.PlaybackMode) or nameof(PlaybackStore.QueueRevision))
                 SchedulePlaybackSessionSave();
         };
+        Searches = new SearchJournal(Path.Combine(dataDir, "searches"));
         Recent = new ListeningHistory(Path.Combine(dataDir, "listen"));
         PlaybackStore.LocalPlaybackStarted += track =>
         {

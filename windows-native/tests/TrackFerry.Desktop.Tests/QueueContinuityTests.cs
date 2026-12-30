@@ -75,4 +75,45 @@ public sealed class QueueContinuityTests
         Assert.Equal(37, store.PositionSeconds);
         Assert.Single(await store.SearchQueueAsync("9999", default));
     }
+
+    [Fact]
+    public async Task PausedVersionSwapOnlyChangesSelectedOccurrenceAndPreservesProgress()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        var songs = Enumerable.Range(1, 507).Select(Song).Append(Song(8)).ToArray();
+        await store.RestoreAfterUpdateAsync(new(songs, 507, null, false, "8", false, 23, PlaybackMode.RepeatOne, 0));
+        var before = store.QueueRevision;
+        Assert.True((await store.ChangeVersionAsync(songs[^1], Song(700), before)).Ok);
+        Assert.False(store.IsPlaying);
+        Assert.Equal(23, store.PositionSeconds);
+        var rows = await store.PlaylistQueueAsync(default);
+        Assert.Equal("8", rows[7].Id);
+        Assert.Equal("700", rows[507].Id);
+        Assert.False((await store.ChangeVersionAsync(songs[^1], Song(701), before)).Ok);
+    }
+
+    [Fact]
+    public async Task SearchesAndConfirmedPlaybackAreIndependentAndScoped()
+    {
+        var folder = Directory.CreateTempSubdirectory("tf-journal-");
+        try
+        {
+            var book = new SearchJournal(folder.FullName);
+            book.Search("one:7", "  岛 ");
+            using var audio = new SynthFallbackAudioEngine();
+            using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+            await store.PlayQueueAsync([Song(3) with { Restricted = true }], onConfirmed: t => book.Confirm("one:7", t));
+            Assert.Empty(book.Read("one:7").Songs);
+            await store.PlayQueueAsync([Song(3), Song(4)], 1, onConfirmed: t => book.Confirm("one:7", t));
+            store.SyncFromClock();
+            Assert.Equal("4", Assert.Single(book.Read("one:7").Songs).Id);
+            Assert.Empty(book.Read("one:8").Songs);
+            Assert.Empty(book.Read("two:7").Queries);
+            book.Clear("one:7", true);
+            Assert.Empty(book.Read("one:7").Songs);
+            Assert.Equal("岛", Assert.Single(book.Read("one:7").Queries));
+        }
+        finally { folder.Delete(true); }
+    }
 }
