@@ -1411,22 +1411,25 @@ public sealed partial class NowPlayingImmersivePage : Page
             item.Click += async (_, _) =>
             {
                 var ok = await _services.PlaybackStore.HandoffCurrentToTargetAsync(t);
-                _services.MainWindow?.ShowToast(ok ? $"已接力推送至 {t.Name}" : _services.PlaybackStore.HandoffRefusal(t) ?? _services.PlaybackStore.StatusBanner);
+                _services.MainWindow?.ShowToast(_services.PlaybackStore.HandoffMessage(t, ok));
             };
             flyout.Items.Add(item);
         }
         flyout.ShowAt(ImmersiveHandoffBtn);
     }
 
+    private static int OffsetStep() => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(global::Windows.System.VirtualKey.Shift)
+        .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down) ? 500 : 100;
+
     private async void OnLyricOffsetMinusClick(object sender, RoutedEventArgs e)
     {
-        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-100);
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-OffsetStep());
         _services.MainWindow?.ShowToast(result.Message);
     }
 
     private async void OnLyricOffsetPlusClick(object sender, RoutedEventArgs e)
     {
-        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(100);
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(OffsetStep());
         _services.MainWindow?.ShowToast(result.Message);
     }
 

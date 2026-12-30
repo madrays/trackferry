@@ -50,13 +50,14 @@ public sealed partial class CoreMusicRepository
         var account = AccountGeneration;
         var state = await SessionRequestAsync(account, HttpMethod.Post,
             $"{Sessions}/{Uri.EscapeDataString(id)}/restore", new { }, ct).ConfigureAwait(false);
+        if (GetStr(state, "id") != id) throw new InvalidDataException("返回的存档已变化，请重试");
         return await ReadWindowsAsync(account, state, ct).ConfigureAwait(false);
     }
 
     // 各页必须同一轮、同一顺序和可用性版本。整份就绪之前不动播放器或来源设备。
     private async Task<PlaybackUpdateState> ReadWindowsAsync(long account, JsonElement state, CancellationToken ct)
     {
-        var id = state.GetProperty("id").GetString()!;
+        if (GetStr(state, "id") is not { Length: > 0 } id) throw new InvalidDataException("没有取得播放会话编号");
         var total = GetInt(state, "total");
         int at = GetInt(state, "index", -1);
         var rev = GetLong(state, "rev");
@@ -66,6 +67,7 @@ public sealed partial class CoreMusicRepository
             throw new InvalidDataException("列表为空或有已失效的歌，已保留原播放");
         var rows = new List<TrackItem>();
         var slots = new HashSet<int>();
+        int expectedSlot = GetInt(state, "at", -1);
         while (rows.Count < total)
         {
             var limit = Math.Min(500, total - rows.Count);
@@ -75,9 +77,16 @@ public sealed partial class CoreMusicRepository
                 GetInt(page, "total") != total || GetStr(page, "check") != check || GetInt(page, "index", -1) != at ||
                 !page.TryGetProperty("window", out var window) || window.GetArrayLength() != limit)
                 throw new InvalidDataException("列表已更新或读取不完整，请重试");
+            var ids = window.EnumerateArray().Select(row => GetLong(row, "id")).Where(number => number > 0)
+                .Select(number => number.ToString()).Distinct().ToArray();
+            var mirror = ids.Length == 0 ? null : await ReadMirrorAsync(new { op = "tracks_by_ids", ids }, ct).ConfigureAwait(false);
+            var known = mirror is { ValueKind: JsonValueKind.Array } batch
+                ? ParseMirrorTracks(batch).ToDictionary(t => t.Id) : null;
+            if (account != AccountGeneration) throw new OperationCanceledException();
             foreach (var row in window.EnumerateArray())
             {
                 if (GetInt(row, "index", -1) != rows.Count || GetInt(row, "round") != round ||
+                    rows.Count == at && expectedSlot >= 0 && GetInt(row, "slot", -1) != expectedSlot ||
                     !slots.Add(row.GetProperty("slot").GetInt32()))
                     throw new InvalidDataException("列表位置发生变化，请重试");
                 var online = GetStr(row, "online");
@@ -85,11 +94,37 @@ public sealed partial class CoreMusicRepository
                 if (!string.IsNullOrEmpty(online))
                     track = track with { Id = online, SourceKey = GetStr(row, "source") ?? "online",
                         Origin = GetStr(row, "origin") ?? "", SourceTag = GetStr(row, "source") ?? "在线" };
-                rows.Add(track with { IsMissing = !GetBool(row, "playable") || track.Id.Length == 0 });
+                else if (known?.TryGetValue(track.Id, out var local) == true &&
+                    local.Title == track.Title && local.ArtistName == track.ArtistName) track = local;
+                rows.Add(track with { IsMissing = !track.CanPlay || !GetBool(row, "playable") || track.Id.Length == 0 });
             }
         }
         return new(rows, at, GetStr(state, "playlist_id"), false, rows[at].Id, false,
             GetLong(state, "position_ms") / 1000d, RemoteMode(GetStr(state, "mode")), 0);
+    }
+
+    internal async Task<LibraryPlaybackQueue> OpenByNameAsync(string scope, TrackItem song, bool online, CancellationToken ct)
+    {
+        var account = AccountGeneration;
+        if (scope != LibraryScope) throw new OperationCanceledException();
+        if (online && long.TryParse(song.Id, out var id))
+        {
+            try
+            {
+                if (await HasSessionsAsync(account, ct).ConfigureAwait(false))
+                {
+                    var state = await SessionRequestAsync(account, HttpMethod.Post, Sessions,
+                        new { key = Guid.NewGuid().ToString("N"), source = new { type = "library", sort = "name" },
+                            track_id = id, mode = "order", position_ms = 0 }, ct).ConfigureAwait(false);
+                    var queue = await ReadWindowsAsync(account, state, ct).ConfigureAwait(false);
+                    if (queue.TrackId != song.Id) throw new InvalidDataException("当前歌曲已变化，请重新选择");
+                    return new SelectionPlaybackQueue(queue.Tracks, () => scope == LibraryScope && account == AccountGeneration);
+                }
+            }
+            catch (IOException) when (!ct.IsCancellationRequested && account == AccountGeneration) { }
+        }
+        if (account != AccountGeneration) throw new OperationCanceledException();
+        return await OpenSelectionAsync(scope, "", TitleOrder, ct).ConfigureAwait(false);
     }
 
     internal static PlaybackMode RemoteMode(string? mode) => mode switch
@@ -128,9 +163,10 @@ public sealed partial class CoreMusicRepository
         int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct)
     {
         var account = AccountGeneration;
-        if (kind == OutputTargetKind.AndroidTv || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
+        if (kind == OutputTargetKind.AndroidTv || !HomeControlAllowed || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
         var songs = queue.Select(t => long.TryParse(t.Id, out var id) && id > 0 ? (object)new { id }
-            : new { online = t.Id, title = t.Title, artist = t.ArtistName });
+            : new { online = t.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? t.Id[7..] : t.Id,
+                title = t.Title, artist = t.ArtistName, source = t.EffectiveSourceKey, origin = t.Origin });
         var state = await SessionRequestAsync(account, HttpMethod.Post, Sessions, new
         {
             key = Guid.NewGuid().ToString("N"), source = new { type = "songs", songs, dealt = true },

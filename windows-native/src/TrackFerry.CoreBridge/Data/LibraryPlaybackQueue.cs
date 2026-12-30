@@ -63,11 +63,21 @@ internal sealed class MirrorPlaybackQueue(
 
     internal override Selection? Select(int index, int pageSize, int step, bool wrap, ulong? shuffleSeed)
     {
-        var data = Call(new { op = "select", index, page_size = pageSize, step, wrap, shuffle_seed = shuffleSeed });
-        if (data.ValueKind == JsonValueKind.Null) return null;
-        var absolute = data.GetProperty("index").GetInt32();
-        var page = ParsePage(data.GetProperty("page"));
-        return page.Rows[absolute - page.Offset] is { } track ? new Selection(absolute, page, track) : null;
+        var first = -1;
+        while (true)
+        {
+            var data = Call(new { op = "select", index, page_size = pageSize, step, wrap, shuffle_seed = shuffleSeed });
+            if (data.ValueKind == JsonValueKind.Null) return null;
+            var absolute = data.GetProperty("index").GetInt32();
+            if (absolute == first) return null;
+            if (first < 0) first = absolute;
+            var page = ParsePage(data.GetProperty("page"));
+            if (page.Rows[absolute - page.Offset] is { CanPlay: true, Id.Length: > 0 } track)
+                return new Selection(absolute, page, track);
+            if (step == 0 || page.Count < 2) return null;
+            index = absolute + step;
+            if (wrap) index = (index + page.Count) % page.Count;
+        }
     }
 
     private Page ParsePage(JsonElement data)

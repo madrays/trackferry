@@ -64,7 +64,7 @@ public sealed partial class AppServices
     }
 
     private static string? OrderPath(string path, PersistedPlaybackSession saved) =>
-        Guid.TryParseExact(saved.Order, "N", out _) ? path + "." + saved.Order + ".sqlite3" : null;
+        PlaybackArchiveFiles.OrderPath(path, saved.Order);
 
     internal void SavePlaybackSessionNow()
     {
@@ -82,7 +82,7 @@ public sealed partial class AppServices
             if (scope != CurrentPlaybackScopeId) return;
             Directory.CreateDirectory(PlaybackSessionDir);
             var order = Guid.NewGuid().ToString("N");
-            var orderPath = path + "." + order + ".sqlite3";
+            var orderPath = PlaybackArchiveFiles.OrderPath(path, order)!;
             var tmp = path + ".tmp";
             var published = false;
             try
@@ -94,8 +94,7 @@ public sealed partial class AppServices
                 File.WriteAllText(tmp, JsonSerializer.Serialize(saved));
                 File.Move(tmp, path, overwrite: true);
                 published = true;
-                foreach (var file in Directory.EnumerateFiles(PlaybackSessionDir, Path.GetFileName(path) + ".*.sqlite3"))
-                    if (file != orderPath) File.Delete(file);
+                PlaybackArchiveFiles.CleanOrders(path, saved.Order);
             }
             finally
             {
@@ -161,8 +160,7 @@ public sealed partial class AppServices
         else
         {
             File.Delete(archive.Path);
-            foreach (var file in Directory.EnumerateFiles(PlaybackSessionDir, Path.GetFileName(archive.Path) + ".*.sqlite3"))
-                File.Delete(file);
+            PlaybackArchiveFiles.CleanOrders(archive.Path);
         }
     }
 

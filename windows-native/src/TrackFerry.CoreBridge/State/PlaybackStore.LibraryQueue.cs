@@ -8,7 +8,7 @@ public sealed partial class PlaybackStore
     private const int QueuePageSize = ListRules.Page;
     private static readonly TrackItem UnavailableTrack = new(
         "", "曲目已移出曲库", "", "", "", "", TimeSpan.Zero, "", 0, 0, 0,
-        null, 0, 0, false, false, false, "曲库", "");
+        null, 0, 0, false, false, false, "曲库", "", IsMissing: true);
 
     private LibraryPlaybackQueue? _libraryQueue;
     private LibraryPlaybackQueue? _savedLibraryQueue;
@@ -54,7 +54,7 @@ public sealed partial class PlaybackStore
         foreach (var index in ListRules.Upcoming(QueueTotalCount, current, PlaybackModeWire))
         {
             var track = _libraryQueue is null ? _queue[index] : _libraryQueue.Read(index, 1).Rows.FirstOrDefault();
-            if (track is null || track.IsMissing || string.IsNullOrWhiteSpace(track.Id)) continue;
+            if (track is null || !track.CanPlay || string.IsNullOrWhiteSpace(track.Id)) continue;
             result.Add(new(QueueRevision, index, track));
             if (result.Count >= limit) break;
         }
@@ -83,7 +83,8 @@ public sealed partial class PlaybackStore
 
     public async Task<bool> PlayLibraryAsync(CoreMusicRepository repository, CancellationToken ct = default,
         TrackItem? start = null, int hint = -1, OutputTarget? output = null, string filter = "",
-        Func<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? sort = null)
+        Func<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? sort = null,
+        bool catalogByName = false, bool onlineCatalog = false)
     {
         var target = output ?? ActiveOutputTarget;
         if (start is { CanPlay: false } || !ReferenceEquals(repository, _repository)) return false;
@@ -91,15 +92,18 @@ public sealed partial class PlaybackStore
         if (!local && !_homeAllowed) return false;
         if (local && !ViewingLocal) await SelectOutputTargetAsync(target, ct);
         var scope = repository.LibraryScope;
+        var account = repository.AccountGeneration;
         var view = _view;
         var request = Interlocked.Increment(ref _queueRequest);
         bool Current() => !_disposed && view == _view && !ct.IsCancellationRequested &&
-            request == Volatile.Read(ref _queueRequest) && scope == repository.LibraryScope;
+            request == Volatile.Read(ref _queueRequest) && scope == repository.LibraryScope && account == repository.AccountGeneration;
         Volatile.Write(ref _choosingLibrary, request);
         LibraryPlaybackQueue? queue = null;
         try
         {
-            if (filter.Length == 0 && sort is null)
+            if (catalogByName && start != null)
+                queue = await Task.Run(() => repository.OpenByNameAsync(scope, start, onlineCatalog, ct), ct).ConfigureAwait(false);
+            else if (filter.Length == 0 && sort is null)
                 queue = await repository.OpenLibraryPlaybackQueueAsync(ct).ConfigureAwait(false);
             queue ??= await Task.Run(() => repository.OpenSelectionAsync(scope, filter, sort, ct), ct).ConfigureAwait(false);
             if (!Current()) return false;
@@ -138,8 +142,8 @@ public sealed partial class PlaybackStore
             await PlayLibrarySelectionAsync(candidate, selection, request, null, ct).ConfigureAwait(false);
             return Current() && IsPlaying;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
-        catch (Exception error) when (error is IOException or InvalidDataException or ObjectDisposedException)
+        catch (OperationCanceledException) { return false; }
+        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or KeyNotFoundException)
         {
             if (Current()) await RunOnUiAsync(() => StatusBanner = error is InvalidDataException
                 ? error.Message : "读取曲库播放队列失败，请重试").ConfigureAwait(false);
@@ -227,7 +231,7 @@ public sealed partial class PlaybackStore
         try
         {
             var selection = await Task.Run(() => library.Select(index, QueuePageSize, step, wrap, shuffleSeed), ct).ConfigureAwait(false);
-            if (request != Volatile.Read(ref _queueRequest)) return;
+            if (ct.IsCancellationRequested || request != Volatile.Read(ref _queueRequest)) return;
             if (selection is null)
             {
                 if (step == 0 && shuffleSeed is null)

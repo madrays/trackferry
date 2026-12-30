@@ -159,6 +159,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (!string.Equals(prevServerKey, nextServerKey, StringComparison.OrdinalIgnoreCase))
         {
             _lastSyncAt = DateTimeOffset.MinValue;
+            _offlineTrackCursors = new();
             _syncVersion = 0;
             _mirrorTrackCount = 0;
             _catalogTag = string.Empty;
@@ -1295,12 +1296,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     }
 
     /// <summary>「全部歌曲」的一页：服务端已排好序，每页 50 首，可直接跳页。</summary>
-    public sealed record TrackCatalogPage(IReadOnlyList<TrackItem> Items, int Page, int Pages, int Total);
+    public sealed record TrackCatalogPage(IReadOnlyList<TrackItem> Items, int Page, int Pages, int Total, bool FromMirror = false);
 
-    /// <summary>
-    /// 全部歌曲按页取：sort 为 name 按歌名，否则按收录时间从新到旧。
-    /// 几万首歌时只传这一页；连不上服务器时退回本地已同步的曲库（只能按收录时间）。
-    /// </summary>
     /// <summary>
     /// 曲库首页的随机抽取，与网页、安卓同一份：Picks 是「随手翻到的」（有封面、原版、一位歌手一首、
     /// 避开不参与随机的歌单），Wall 是从全部有封面的专辑里随机抽的一批。连不上服务器时返回 null，
@@ -1323,12 +1320,18 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return (picks, wall);
     }
 
+    /// <summary>按收录时间或歌名分页；离线用同一排序的镜像。</summary>
     public async Task<TrackCatalogPage> GetAllTracksPageAsync(int page, string sort, CancellationToken ct = default)
     {
+        var scope = LibraryScope;
+        var account = AccountGeneration;
+        bool Current() => account == AccountGeneration && LibraryScope == scope;
         page = Math.Max(1, page);
         using (var doc = await GetClientV1Async(
             $"/api/library/tracks?page={page}&sort={(sort == "name" ? "name" : "added")}", ct).ConfigureAwait(false))
         {
+            ct.ThrowIfCancellationRequested();
+            if (!Current()) throw new OperationCanceledException();
             if (doc is not null && doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
             {
                 var root = doc.RootElement;
@@ -1336,33 +1339,56 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     Math.Max(1, GetInt(root, "pages", 1)), GetInt(root, "total"));
             }
         }
-        const int size = 50;
-        var total = CachedLibraryCount;
-        var pages = Math.Max(1, (total + size - 1) / size);
-        page = Math.Min(page, pages);
-        // 本地镜像是游标分页：记下每页起点，跳页时从最近一个已知页往后走，不从头扫
-        var known = _offlineTrackCursors.Keys.Where(k => k <= page).DefaultIfEmpty(1).Max();
-        var after = known == 1 ? null : _offlineTrackCursors[known];
-        var restarted = false;
-        for (var at = known; ; at++)
+        const int size = State.ListRules.LibraryPage;
+        await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
+        if (!Current()) throw new OperationCanceledException();
+        if (sort == "name")
         {
-            var rows = await GetLibraryPageAsync(after, size, ct).ConfigureAwait(false);
-            if (rows.Reset && !restarted)
-            {
-                // 曲库刚变过：旧游标作废，从第一页重新走
-                _offlineTrackCursors.Clear();
-                restarted = true;
-                after = null;
-                at = 0;
-                continue;
-            }
-            if (at == page || rows.Next is null) return new TrackCatalogPage(rows.Rows, at, pages, total);
-            after = rows.Next;
-            _offlineTrackCursors[at + 1] = after;
+            using var sorted = await Task.Run(() => OpenSelectionAsync(scope, "", TitleOrder, ct), ct).ConfigureAwait(false);
+            var count = sorted.Read(0, 1).Count;
+            var last = Math.Max(1, (count + size - 1) / size);
+            var selected = Math.Min(last, page);
+            return new(sorted.Read((selected - 1) * size, size).Rows.OfType<TrackItem>().ToArray(), selected, last, count, true);
         }
+        // 游标只在同一台服务器、同一版曲库上复用。并发跳页时旧请求不能写进新一轮。
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var version = SyncVersion;
+            var total = CachedLibraryCount;
+            var pages = Math.Max(1, (total + size - 1) / size);
+            var target = Math.Min(page, pages);
+            var cursors = _offlineTrackCursors;
+            var known = cursors.Where(pair => pair.Key.Account == account && pair.Key.Version == version &&
+                pair.Key.Page <= target).DefaultIfEmpty().MaxBy(pair => pair.Key.Page);
+            var after = known.Value;
+            for (var at = Math.Max(1, known.Key.Page); ; at++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Current()) throw new OperationCanceledException();
+                var rows = await GetLibraryPageAsync(after, size, ct).ConfigureAwait(false);
+                if (!Current()) throw new OperationCanceledException();
+                if (rows.Reset || version != SyncVersion)
+                {
+                    Interlocked.CompareExchange(ref _offlineTrackCursors, new(), cursors);
+                    break;
+                }
+                if (at == target || rows.Next == null) return new(rows.Rows, at, pages, total, true);
+                if (rows.Rows.Count == 0 || after?.GetRawText() == rows.Next?.GetRawText()) break;
+                after = rows.Next;
+                cursors[(account, version, at + 1)] = after;
+            }
+        }
+        throw new InvalidDataException("曲库正在更新，请重新打开");
     }
 
-    private readonly Dictionary<int, JsonElement?> _offlineTrackCursors = new();
+    private System.Collections.Concurrent.ConcurrentDictionary<(long Account, long Version, int Page), JsonElement?> _offlineTrackCursors = new();
+
+    internal static IReadOnlyList<TrackItem> TitleOrder(IReadOnlyList<TrackItem> tracks)
+    {
+        var comparer = StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("zh-CN"), true);
+        return tracks.OrderBy(song => System.Text.RegularExpressions.Regex.Replace(song.Title, "[0-9]+",
+            match => match.Value.PadLeft(20, '0')), comparer).ThenBy(song => long.TryParse(song.Id, out var id) ? id : 0).ToArray();
+    }
 
     /// <summary>只读列表详情（album:… / artist:… / chart:…），曲库有的放曲库的。</summary>
     public async Task<FixedListDetail?> GetFixedListAsync(string listId, CancellationToken ct = default)
@@ -1526,9 +1552,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     public async Task<LyricDocument> GetLyricsAsync(string trackId, CancellationToken ct = default)
     {
         if (IsSandboxMode) return await _fallback.GetLyricsAsync(trackId, ct).ConfigureAwait(false);
+        var online = trackId.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? trackId[7..] : trackId;
         var path = long.TryParse(trackId, out _)
             ? $"/api/client/v1/tracks/{Uri.EscapeDataString(trackId)}/lyrics"
-            : $"/api/client/v1/lyrics?online={Uri.EscapeDataString(trackId)}";
+            : $"/api/client/v1/lyrics?online={Uri.EscapeDataString(online)}";
         using var doc = await GetClientV1Async(path, ct).ConfigureAwait(false);
         if (doc is not null)
         {
@@ -1715,12 +1742,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (queue.Count > State.ListRules.MaxQueue)
         {
             try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct).ConfigureAwait(false); }
-            catch (Exception e) when (e is IOException or InvalidDataException or JsonException or OperationCanceledException) { return false; }
+            catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
         }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
         var items = queue.Select(t => long.TryParse(t.Id, out var numId)
-            ? (object)new { id = numId, title = t.Title, artist = t.ArtistName }
-            : new { online = t.Id, title = t.Title, artist = t.ArtistName }).ToArray();
+            ? queue.Count > 2000 ? (object)new { id = numId } : new { id = numId, title = t.Title, artist = t.ArtistName }
+            : new { online = t.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? t.Id[7..] : t.Id,
+                title = t.Title, artist = t.ArtistName }).ToArray();
 
         var body = new Dictionary<string, object?>
         {
@@ -2287,7 +2315,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             GetBool(el, "is_instrumental"), "曲库", title,
             GetInt(el, "track_no", GetInt(el, "track_number", 1)),
             MediaRevision: MediaRevision(el),
-            SourceKey: "library");
+            SourceKey: "library", Restricted: GetBool(el, "restricted") || GetBool(el, "vip"),
+            Dead: GetStr(el, "dead") ?? "");
         return WithWmaMetadata(track, el, fromMirror);
     }
 

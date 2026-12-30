@@ -66,9 +66,9 @@ public sealed class QueueContinuityTests
         await store.RestoreAfterUpdateAsync(new(rows, 482, null, false, "9999", false, 37, PlaybackMode.RepeatAll, 0));
         var matches = await store.SearchQueueAsync("歌曲9999", default);
         Assert.Equal(new[] { 80, 482, 603 }, matches.Select(m => m.Index));
-        Assert.False(store.RemoveSelected(matches).Ok);
-        Assert.True(store.RemoveSelected([matches[0], matches[2]]).Ok);
-        Assert.False(store.RemoveSelected([matches[0]]).Ok);
+        Assert.False((await store.RemoveSelectedAsync(matches)).Ok);
+        Assert.True((await store.RemoveSelectedAsync([matches[0], matches[2]])).Ok);
+        Assert.False((await store.RemoveSelectedAsync([matches[0]])).Ok);
         var saved = await store.PlaylistQueueAsync(default);
         Assert.Equal(602, saved.Count);
         Assert.Equal("9999", saved[481].Id);
@@ -115,5 +115,36 @@ public sealed class QueueContinuityTests
             Assert.Equal("岛", Assert.Single(book.Read("one:7").Queries));
         }
         finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void NewAutosaveDoesNotDeleteNamedOrdersOrAnotherAccount()
+    {
+        var dir = Directory.CreateTempSubdirectory("tf-archive-");
+        try
+        {
+            var auto = Path.Combine(dir.FullName, "account.json");
+            var named = auto + "." + Guid.NewGuid().ToString("N") + ".archive";
+            string Add(string file, string? id = null)
+            {
+                var path = PlaybackArchiveFiles.OrderPath(file, id ?? Guid.NewGuid().ToString("N"))!;
+                File.WriteAllText(path, "虚构顺序");
+                return path;
+            }
+            var old = Add(auto);
+            var manual = Add(named);
+            var other = Add(Path.Combine(dir.FullName, "other.json"));
+            var id = Guid.NewGuid().ToString("N");
+            var active = Add(auto, id);
+            PlaybackArchiveFiles.CleanOrders(auto, id);
+            Assert.False(File.Exists(old));
+            Assert.True(File.Exists(active));
+            Assert.True(File.Exists(manual));
+            PlaybackArchiveFiles.CleanOrders(named);
+            Assert.False(File.Exists(manual));
+            Assert.True(File.Exists(active));
+            Assert.True(File.Exists(other));
+        }
+        finally { dir.Delete(true); }
     }
 }

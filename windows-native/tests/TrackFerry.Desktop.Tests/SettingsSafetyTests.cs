@@ -328,6 +328,11 @@ public sealed class SettingsSafetyTests
         var snapshot = await api.Client.GetRemotePlaybackSnapshotAsync(OutputTargetKind.DlnaRenderer, "cast-1");
         Assert.Equal("正在放", snapshot?.Title);
         Assert.False(snapshot!.Whole);
+        var cast = new OutputTarget("cast-1", "投放", OutputTargetKind.DlnaRenderer, "", true, false);
+        var source = CoreMusicRepository.OutputSource(cast, snapshot);
+        Assert.Equal("r0", source["revision"]);
+        Assert.Equal("e", source["entry"]);
+        Assert.Equal("r0@5", snapshot.Revision);
     }
 
     [Fact]

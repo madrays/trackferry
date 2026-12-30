@@ -70,7 +70,36 @@ public sealed partial class PlaybackStore
         return _libraryQueue == null ? PlayQueueIndexAsync(row.Index, ct: ct) : PlayLibraryIndexAsync(row.Index, null, ct);
     }
 
-    public ApiActionResult RemoveSelected(IReadOnlyList<QueueHit> hits)
+    public async Task<ApiActionResult> RemoveSelectedAsync(IReadOnlyList<QueueHit> hits, CancellationToken ct = default)
+    {
+        if (_libraryQueue is not { } library || hits.Count < 2) return RemoveSelected(hits);
+        if (!ViewingLocal || hits.Any(hit => hit.Revision != QueueRevision || hit.Index < 0 ||
+            hit.Index >= _libraryCount || hit.Index == _libraryIndex)) return new(false, "请重新选择，保留当前歌曲");
+        var revision = QueueRevision;
+        var request = Volatile.Read(ref _queueRequest);
+        var remove = hits.Select(hit => hit.Index).ToHashSet();
+        var index = _libraryIndex - remove.Count(at => at < _libraryIndex);
+        // 原生单项删除会依次挪动后面的每一行。多选只在后台扫一次，完成之前保留原队列。
+        var candidate = await Task.Run(() => new SelectionPlaybackQueue(library.Entries(ct)
+            .Where(item => !remove.Contains(item.Index)).Select(item => item.Track ?? UnavailableTrack)), ct);
+        if (ct.IsCancellationRequested || !ViewingLocal || revision != QueueRevision || !ReferenceEquals(_libraryQueue, library) ||
+            request != Volatile.Read(ref _queueRequest))
+        {
+            candidate.Dispose();
+            return new(false, "队列已变化，请重新选择");
+        }
+        var offset = Math.Min(_libraryOffset, Math.Max(0, (_libraryCount - remove.Count - 1) / QueuePageSize * QueuePageSize));
+        var next = candidate.Read(offset, QueuePageSize);
+        if (next.Count != _libraryCount - remove.Count) { candidate.Dispose(); return new(false, "队列已变化，请重新选择"); }
+        Interlocked.Increment(ref _queueRequest);
+        _libraryQueue = candidate;
+        _libraryIndex = index;
+        ApplyLibraryPage(next);
+        library.Dispose();
+        return new(true, $"已移出 {remove.Count} 首");
+    }
+
+    private ApiActionResult RemoveSelected(IReadOnlyList<QueueHit> hits)
     {
         if (!ViewingLocal) return new(false, "设备只支持逐首移出，请使用行尾按钮");
         var current = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;

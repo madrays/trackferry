@@ -49,6 +49,8 @@ public sealed partial class LibraryPage : Page
         Unloaded += (_, _) =>
         {
             _requests.Begin();
+            _allSongsRequest++;
+            _catalogPlay?.Cancel();
             CancelFolderRequests();
             _services.MvTracks.Changed -= MarkMvs;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
@@ -458,6 +460,8 @@ public sealed partial class LibraryPage : Page
     private int _allSongsPage = 1;
     private int _allSongsPages = 1;
     private int _allSongsRequest;
+    private bool _onlineCatalog;
+    private CancellationTokenSource? _catalogPlay;
     private IReadOnlyList<TrackItem> _allSongsItems = Array.Empty<TrackItem>();
 
     private async Task LoadAllSongsAsync(int page, bool scrollToTop = false)
@@ -490,6 +494,7 @@ public sealed partial class LibraryPage : Page
         AllSongsList.Opacity = 1;
         _allSongsPage = result.Page;
         _allSongsPages = result.Pages;
+        _onlineCatalog = !result.FromMirror;
         _allSongsItems = result.Items;
         if (result.Total == 0 || result.Items.Count == 0)
         {
@@ -536,7 +541,7 @@ public sealed partial class LibraryPage : Page
         var p = _services.ThemeManager.CurrentPalette;
         var hover = new SolidColorBrush(global::Windows.UI.Color.FromArgb(p.IsDark ? (byte)22 : (byte)12, p.Ink.R, p.Ink.G, p.Ink.B));
         var list = _allSongsItems;
-        var first = (_allSongsPage - 1) * 50;
+        var first = (_allSongsPage - 1) * TrackFerry.CoreBridge.State.ListRules.LibraryPage;
         AllSongsList.Children.Clear();
         // 序号列按本页最大的号有几位来定宽：第 1 页不会左边空一大块，几万首时也放得下
         var digits = (first + Math.Max(1, list.Count)).ToString().Length;
@@ -586,7 +591,18 @@ public sealed partial class LibraryPage : Page
             row.Tapped += async (_, args) =>
             {
                 if (MvMark.FromButton(args.OriginalSource, row)) return;
-                await _services.PlaybackStore.PlayQueueAsync(list, idx);
+                if (!ReferenceEquals(list, _allSongsItems) || !t.CanPlay ||
+                    _services.ActiveRepository is not CoreMusicRepository core) return;
+                _catalogPlay?.Cancel();
+                using var pending = _catalogPlay = new CancellationTokenSource();
+                try
+                {
+                    var store = _services.PlaybackStore;
+                    var ok = await store.PlayLibraryAsync(core, pending.Token, start: t, hint: first + idx,
+                        catalogByName: _allSongsSort == "name", onlineCatalog: _onlineCatalog);
+                    if (!ok && !pending.IsCancellationRequested) _services.MainWindow?.ShowToast(store.StatusBanner);
+                }
+                finally { if (_catalogPlay == pending) _catalogPlay = null; }
             };
             MvMark.AttachContextMenu(row, t, _services);
             AllSongsList.Children.Add(row);
@@ -597,6 +613,7 @@ public sealed partial class LibraryPage : Page
     {
         var sort = sender is FrameworkElement { Tag: string tag } && tag == "name" ? "name" : "added";
         if (sort == _allSongsSort) return;
+        _catalogPlay?.Cancel();
         _allSongsSort = sort;
         await LoadAllSongsAsync(1);
     }

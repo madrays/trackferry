@@ -960,4 +960,36 @@ public sealed partial class PlaybackPreloadTests
         await s.Repo.UpdateCachePolicyAsync(1L << 30, false);
         Assert.Equal("Completed", (await s.Repo.RetryDownloadAsync(Assert.Single(s.Repo.FailedDownloads()))).Status);
     }
+
+    [Fact]
+    public async Task LibraryRowExpandsBeyondLoadedRowsAndFilterPreview()
+    {
+        using var s = new Scene();
+        s.Http.JsonReplies["/api/client/v1/library/sync"] = JsonSerializer.Serialize(new
+        {
+            version = 2, full_sync = true, has_more = false,
+            tracks = Enumerable.Range(1, 521).Select(id => new
+            {
+                id, title = $"曲目 {id}", artist = id % 2 == 0 ? "海风" : "山风", duration_ms = 180000, format = "flac"
+            })
+        });
+        Assert.True(await s.Repo.SyncLibraryNowAsync());
+        var firstPage = await s.Repo.GetLibraryPageAsync(null, 80);
+        var selected = firstPage.Rows.Single(t => t.Id == "80");
+        Assert.True(await s.Store.PlayLibraryAsync(s.Repo, start: selected, hint: 2));
+        Assert.Equal(521, s.Store.QueueTotalCount);
+        Assert.Equal("80", s.Store.CurrentTrack?.Id);
+        await s.Store.NextAsync();
+        Assert.Equal("81", s.Store.CurrentTrack?.Id);
+        Assert.True(await s.Store.PlayLibraryAsync(s.Repo, start: selected, hint: 79, filter: "海风"));
+        Assert.Equal(260, s.Store.QueueTotalCount);
+        var last = Assert.Single(await s.Store.SearchQueueAsync("曲目 520", default));
+        await s.Store.JumpAsync(last, default);
+        Assert.Equal("520", s.Store.CurrentTrack?.Id);
+        Assert.Equal(259, s.Store.QueuePageOffset + s.Store.CurrentQueueIndex);
+        Assert.Equal(260, (await s.Store.PlaylistQueueAsync(default)).Count);
+        var page = await s.Repo.GetAllTracksPageAsync(2, "name");
+        Assert.True(page.FromMirror);
+        Assert.Equal("51", page.Items[0].Id);
+    }
 }

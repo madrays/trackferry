@@ -26,8 +26,18 @@ public sealed partial class NowPlayingImmersivePage
                 if (artist) detail = await repository.GetArtistAsync(string.IsNullOrEmpty(song.ArtistId) ? name : song.ArtistId);
                 else if (song.AlbumId.Length > 0) detail = await repository.GetAlbumAsync(song.AlbumId);
             }
+            else if (repository is CoreMusicRepository core)
+            {
+                var page = await core.SearchOnlineShelvesAsync(artist ? "artist" : "album", name);
+                var hits = page.Items.Where(item => item.Source == song.EffectiveSourceKey &&
+                    (song.Origin.Length == 0 || item.Origin == song.Origin) &&
+                    string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase) &&
+                    (artist || string.Equals(item.Artist, song.ArtistName, StringComparison.OrdinalIgnoreCase))).Take(2).ToList();
+                if (hits.Count == 1) detail = hits[0];
+            }
             if (scope != _services.SearchScope || store.CurrentTrack?.Id != song.Id || !IsLoaded) return;
-            if (detail == null) window.NavigateToSection("search", name);
+            if (detail is OnlineShelfItem shelf) window.NavigateToSection("online-detail", shelf);
+            else if (detail == null) window.NavigateToSection("search", name);
             else window.NavigateToSection(artist ? "artist-detail" : "album-detail", detail);
         }
         catch (Exception) { window.ShowToast("暂时无法打开，请稍后重试"); }

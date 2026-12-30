@@ -106,7 +106,10 @@ internal static class QueueActions
         ct.ThrowIfCancellationRequested();
         if (action == ContentDialogResult.Primary && Selected() is [var row]) await store.JumpAsync(row, ct);
         else if (action == ContentDialogResult.Secondary)
-            AppServices.Instance.MainWindow?.ShowToast(store.RemoveSelected(Selected()).Message);
+        {
+            var result = await store.RemoveSelectedAsync(Selected(), ct);
+            AppServices.Instance.MainWindow?.ShowToast(result.Message);
+        }
     }
 
     private static async Task ArchivesAsync(Button button, AppServices services, CancellationToken ct)
