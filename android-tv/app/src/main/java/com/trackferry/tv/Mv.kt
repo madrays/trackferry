@@ -16,6 +16,7 @@ internal data class MvSong(val id: Long, val title: String, val artist: String, 
 internal data class MvItem(
     val id: Long, val name: String, val container: String, val video: String, val audio: String,
     val width: Int, val height: Int, val duration: Long,
+    val size: Long = 0, val trackId: Long? = null, val cover: String = "",
 )
 
 /** 这台电视的解码和出声能力。 */

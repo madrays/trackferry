@@ -35,12 +35,17 @@ import javax.net.ssl.X509TrustManager
 private const val API = "api/tv/v1"
 internal const val MEDIA_ORIGIN = "https://trackferry.invalid/$API/audio"
 /** MV 的假地址；真的服务器和令牌在 [NasConnection.mv] 里才换上。 */
-internal fun mvUrl(track: Long, video: Long) = "https://trackferry.invalid/$API/mv/$track/stream?v=$video"
-/** 只认 [mvUrl] 写出来的那一种，取出歌曲和视频编号；别的地址都是 null。 */
-internal fun mvOf(url: HttpUrl): Pair<Long, Long>? {
-    if (url.host != "trackferry.invalid") return null
-    val track = Regex("/$API/mv/([1-9][0-9]{0,17})/stream").matchEntire(url.encodedPath)?.groupValues?.get(1)?.toLong() ?: return null
-    val video = url.queryParameter("v")?.takeIf { it.matches(Regex("[1-9][0-9]{0,17}")) }?.toLong() ?: return null
+internal fun mvUrl(track: Long?, video: Long) = if (track == null) "https://trackferry.invalid/$API/mv/video/$video/stream"
+    else "https://trackferry.invalid/$API/mv/$track/stream?v=$video"
+/** 只认两种内部地址。第一项为空表示从文件夹打开，即使配过歌也只用视频编号。 */
+internal fun mvOf(url: HttpUrl): Pair<Long?, Long>? {
+    if (url.host != "trackferry.invalid" || !url.isHttps || url.port != 443 || url.fragment != null) return null
+    if (url.query == null) {
+        val id = Regex("/$API/mv/video/([1-9][0-9]{0,18})/stream").matchEntire(url.encodedPath)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+        return null to id
+    }
+    val track = Regex("/$API/mv/([1-9][0-9]{0,18})/stream").matchEntire(url.encodedPath)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+    val video = url.queryParameter("v")?.takeIf { it.matches(Regex("[1-9][0-9]{0,18}")) }?.toLongOrNull() ?: return null
     return if (url.querySize == 1) track to video else null
 }
 internal data class Server(val address: HttpUrl, val name: String, val pin: String, val web: Boolean = false) {
@@ -121,6 +126,8 @@ internal data class TvFolderNode(
     val childCount: Int = 0,
     val randomExcluded: Boolean = false,
     val inheritedExcluded: Boolean = false,
+    val directMvs: Int = 0,
+    val totalMvs: Int = 0,
 )
 
 internal data class TvFolderBreadcrumb(val id: String, val name: String)
@@ -139,6 +146,7 @@ internal data class TvFolderDetail(
     val resumePositionMs: Long = 0L,
     val resumeRecursive: Boolean = false,
     val resumeTrackId: Long = 0L,
+    val videos: List<MvItem> = emptyList(),
 )
 /** 在线搜到的一张专辑或一位歌手：和网页一样当只读歌单打开、放，编号是「album:酷我:1287」这样的。 */
 internal data class OnlineShelf(val kind: String, val id: String, val source: String, val name: String, val artist: String,
@@ -409,11 +417,20 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         val playlists = try { playlists() }
         catch (e: TvHttpError) { if (e.status == 502) emptyList() else throw e }
         lists += playlists
+        val enabled = result.optBoolean("folders_enabled")
+        // 首页还没报可用时，按目录摘要确认一次，只有 MV 也能进。不拉整棵树。
+        val available = result.optBoolean("folders_available") || enabled && try {
+            get("folders/tree", "summary" to "1").optBoolean("available")
+        } catch (e: TvHttpError) {
+            if (e.status == 401) throw e
+            false
+        } catch (_: IOException) { false }
+        catch (_: org.json.JSONException) { false }
         return Shelf(
             result.optJSONArray("picks").tracks(),
             lists,
-            foldersEnabled = result.optBoolean("folders_enabled", false),
-            foldersAvailable = result.optBoolean("folders_available", false),
+            foldersEnabled = enabled,
+            foldersAvailable = available,
         )
     }
 
@@ -436,17 +453,23 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             previewCovers = previews,
             directTracks = o.optInt("direct_tracks"),
             totalTracks = o.optInt("total_tracks"),
+            directMvs = o.optInt("direct_mvs"),
+            totalMvs = o.optInt("total_mvs"),
             childCount = o.optInt("child_count"),
             randomExcluded = o.optBoolean("random_excluded"),
             inheritedExcluded = o.optBoolean("inherited_excluded"),
         )
     }
 
+    private data class SongRows(
+        val header: JSONObject, val children: List<TvFolderNode>, val tracks: List<NasTrack>, val videos: List<MvItem>,
+    )
+
     // 文件夹和播放列表可能超过普通 JSON 响应的上限。只给单行建临时对象，元数据可以在歌曲之后到达。
     private suspend fun readSongs(
         request: Request,
         preview: ((TvFolderDetail) -> Unit)? = null,
-    ): Triple<JSONObject, List<TvFolderNode>, List<NasTrack>> = withContext(Dispatchers.IO) {
+    ): SongRows = withContext(Dispatchers.IO) {
         val call = http.newCall(request)
         suspendCancellableCoroutine { pending ->
             pending.invokeOnCancellation { call.cancel() }
@@ -456,19 +479,24 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
 
     private fun readSongs(
         response: Response, preview: ((TvFolderDetail) -> Unit)?,
-    ): Triple<JSONObject, List<TvFolderNode>, List<NasTrack>> {
+    ): SongRows {
         val tracks = ArrayList<NasTrack>()
         val children = ArrayList<TvFolderNode>()
+        val videos = ArrayList<MvItem>()
         val header = JsonObject()
         JsonReader(TvClient.body(response).charStream()).use { input ->
             input.beginObject()
             while (input.hasNext()) {
                 val name = input.nextName()
-                if (name != "tracks" && name != "children") {
-                    header.add(name, JsonParser.parseReader(input))
-                    continue
+                when (name) {
+                    "tracks" -> tracks.clear()
+                    "children" -> children.clear()
+                    "videos" -> videos.clear()
+                    else -> {
+                        header.add(name, JsonParser.parseReader(input))
+                        continue
+                    }
                 }
-                if (name == "children") children.clear() else tracks.clear()
                 if (input.peek() == JsonToken.NULL) {
                     input.skipValue()
                     continue
@@ -479,12 +507,15 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
                         input.skipValue()
                     } else if (name == "children") {
                         children.add(parseFolderNode(input.readRow()))
+                    } else if (name == "videos") {
+                        val row = input.readRow()
+                        if (row.optLong("id") > 0) videos.add(mvItem(row))
                     } else {
                         tracks.add(song(input.readRow()))
                         if (tracks.size == 64 && preview != null && header.has("folder")) {
                             val meta = JSONObject(header.toString())
                             if (meta.optJSONObject("folder")?.optInt("direct_tracks") ?: 0 > 512) {
-                                preview(folder(meta, children.toList(), tracks.toList()))
+                                preview(folder(meta, children.toList(), tracks.toList(), videos.toList()))
                             }
                         }
                     }
@@ -494,21 +525,21 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             input.endObject()
             check(input.peek() == JsonToken.END_DOCUMENT) { "曲库数据不完整" }
         }
-        return Triple(JSONObject(header.toString()), children, tracks)
+        return SongRows(JSONObject(header.toString()), children, tracks, videos)
     }
 
     suspend fun folderDetail(id: String = "", childSort: String = "name", sort: String = "", onPreview: ((TvFolderDetail) -> Unit)? = null): TvFolderDetail {
         val url = TvClient.folderUrl(link.server.address, id)
         if (childSort.isNotBlank()) url.addQueryParameter("child_sort", childSort)
         if (sort.isNotBlank()) url.addQueryParameter("sort", sort)
-        val (r, children, tracks) = readSongs(Request.Builder().url(url.build())
+        val (r, children, tracks, videos) = readSongs(Request.Builder().url(url.build())
             .header("Authorization", "Bearer ${link.token}").build(), onPreview)
         val node = r.optJSONObject("folder")
         check(node != null && !node.isNull("id") && node.optString("id").isNotBlank() && node.optInt("direct_tracks", tracks.size) == tracks.size) { "文件夹数据不完整" }
-        return folder(r, children, tracks)
+        return folder(r, children, tracks, videos)
     }
 
-    private fun folder(r: JSONObject, children: List<TvFolderNode>, tracks: List<NasTrack>): TvFolderDetail {
+    private fun folder(r: JSONObject, children: List<TvFolderNode>, tracks: List<NasTrack>, videos: List<MvItem>): TvFolderDetail {
         val folder = parseFolderNode(r.optJSONObject("folder") ?: JSONObject())
         val breadcrumbs = r.optJSONArray("breadcrumbs").objects().map { TvFolderBreadcrumb(it.optString("id"), it.optString("name")) }
         val rules = r.optJSONObject("listening")
@@ -519,6 +550,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             breadcrumbs = breadcrumbs,
             children = children,
             tracks = tracks,
+            videos = videos,
             ordered = rules?.optBoolean("ordered") == true,
             remember = rules?.optBoolean("remember") == true,
             randomExcluded = r.optBoolean("random_excluded"),
@@ -976,13 +1008,17 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         }
     }
     /** 一首歌的 MV，第一个是默认的。 */
-    fun mvs(track: Long): List<MvItem> = get("mv/$track").optJSONArray("items").objects().map {
+    fun mvs(track: Long): List<MvItem> = get("mv/$track").optJSONArray("items").objects().map(::mvItem)
+    private fun mvItem(it: JSONObject) =
         MvItem(it.getLong("id"), it.optString("name"), it.optString("container"), it.optString("video"), it.optString("audio"),
-            it.optInt("width"), it.optInt("height"), it.optLong("duration_ms"))
-    }
+            it.optInt("width"), it.optInt("height"), it.optLong("duration_ms"), it.optLong("size"),
+            it.optLong("track_id").takeIf { id -> id > 0 }, it.optString("cover"))
+
     fun mv(request: Request): Call {
         val (track, video) = mvOf(request.url) ?: throw IOException("不支持的视频地址")
-        val url = link.server.address.newBuilder().addPathSegments("$API/mv/$track/stream").addQueryParameter("v", video.toString()).build()
+        val base = link.server.address.newBuilder()
+        val url = if (track == null) base.addPathSegments("$API/mv/video/$video/stream").build()
+            else base.addPathSegments("$API/mv/$track/stream").addQueryParameter("v", video.toString()).build()
         return clients.videoHttp.newCall(request.newBuilder().url(url).header("Authorization", "Bearer ${link.token}").build())
     }
 
@@ -1101,6 +1137,6 @@ internal object NasPlayback {
         if (request.url.host != "trackferry.invalid" || request.url.encodedPath != "/$API/audio") throw IOException("不支持的音频地址")
         (connection ?: throw IOException("电视尚未连接曲库")).audio(request)
     }
-    /** MV 单独一个口子，只放行 [mvUrl] 那种地址；放歌的 [calls] 仍然只取 /audio。 */
+    /** MV 单独一个口子，只放行 [mvUrl] 的两种地址；放歌的 [calls] 仍然只取 /audio。 */
     val videos = Call.Factory { request -> (connection ?: throw IOException("电视尚未连接曲库")).mv(request) }
 }

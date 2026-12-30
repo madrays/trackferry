@@ -680,8 +680,11 @@ class MvTest {
 
     @Test fun onlyTheMvAddressIsLetThrough() {
         assertEquals(12L to 7L, mvOf(mvUrl(12, 7).toHttpUrl()))
+        assertEquals(null to Long.MAX_VALUE, mvOf(mvUrl(null, Long.MAX_VALUE).toHttpUrl()))
         val at = "https://trackferry.invalid/api/tv/v1"
         for (bad in listOf("$at/mv", "$at/mv/12", "$at/mv/12/stream", "$at/mv/12/stream?v=x", "$at/mv/12/stream?v=7&token=1", "$at/mv/../audio?v=7",
+            "$at/mv/video/0/stream", "$at/mv/video/9223372036854775808/stream", "$at/mv/video/7/stream?v=1",
+            "https://music.example.com/api/tv/v1/mv/video/7/stream", "$at/mv/video/7%2F..%2Fa/stream",
             "$at/mv/12%2F..%2F..%2Fapp/stream?v=7", "$at/audio?track=12", "$at/sync?v=7", "https://music.example.com/api/tv/v1/mv/12/stream?v=7"))
             assertNull(bad, mvOf(bad.toHttpUrl()))
     }
