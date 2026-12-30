@@ -3,6 +3,9 @@ package com.trackferry.nativeapp.ui
 import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.playlistSongs
+import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.player.withoutSelected
 import com.trackferry.nativeapp.model.ArtworkPalette
 import com.trackferry.nativeapp.model.LibrarySnapshot
 import com.trackferry.nativeapp.network.ClientApiService
@@ -21,6 +24,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class QueueAndAllSongsTest {
+    @Test fun filteredQueueKeepsDuplicateOccurrencesAndThePlayingClock() {
+        val song = tracks(1).single().copy(title = "虚构歌", artist = "甲")
+        val other = song.copy(id = "other", title = "另一首")
+        val queue = listOf(song, other, song, other, song)
+        val state = PlaybackSnapshot(queue, currentIndex = 2, isPlaying = true, positionMs = 2400,
+            originalRanks = listOf(1, 4, 0, 2, 3))
+        val found = queueMatches(queue, "甲 虚构")
+        assertEquals(listOf(0, 2, 4), found)
+        val edited = withoutSelected(state, setOf(found.first(), found.last()))
+        assertEquals(listOf(other, song, other), edited.queue)
+        assertEquals(1, edited.currentIndex)
+        assertEquals(2400L, edited.positionMs)
+        assertTrue(edited.isPlaying)
+        assertEquals(listOf(4, 0, 2), edited.originalRanks)
+        assertTrue(runCatching { withoutSelected(state, found.toSet()) }.isFailure)
+    }
+
+    @Test fun fullPlaylistKeepsMixedIdentitiesAndRejectsTruncation() {
+        val first = tracks(1).single().copy(id = "17")
+        val second = first.copy(id = "music:17", sourceKey = "music")
+        val list = List(701) { first.copy(id = (it + 1).toString()) } + second + first
+        val entries = playlistSongs(list)
+        assertEquals(702, entries.length())
+        assertEquals(701, entries.getJSONObject(700).getInt("track_id"))
+        assertEquals("music:17", entries.getJSONObject(701).getString("key"))
+        assertTrue(runCatching { playlistSongs(list + second.copy(id = "music:333", restricted = true)) }.isFailure)
+        assertTrue(runCatching { playlistSongs(List(2001) { first.copy(id = (it + 1).toString()) }) }.isFailure)
+    }
+
     @Test fun folderRowsKeepTheOriginalIndexAcrossReloadAndFiltering() {
         val song = tracks(1).single().copy(title = "甲")
         val source = listOf(song, song.copy(id = "other", title = "乙"), song)

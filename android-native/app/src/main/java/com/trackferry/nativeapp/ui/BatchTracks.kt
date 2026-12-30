@@ -233,7 +233,7 @@ private fun BatchAction(label: String, onClick: () -> Unit, font: TextUnit, pad:
 }
 
 @Composable
-private fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
+internal fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val write = remember { PlaylistWriteState() }
     var minimized by remember { mutableStateOf(false) }

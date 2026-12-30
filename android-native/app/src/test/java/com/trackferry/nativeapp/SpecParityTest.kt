@@ -104,6 +104,18 @@ class SpecParityTest {
         "padRight" to 1f,
     )
 
+    @Test fun queueSearchAcceptsSongAndArtist() {
+        var query = ""
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.QueueQuery(query) { query = it }
+            }
+        }
+        rule.onNodeWithTag("queue.find").assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("虚构歌手")
+        rule.runOnIdle { assertTrue(query == "虚构歌手") }
+    }
+
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun libraryBatchBarFitsPhoneAndSelectsPage() {

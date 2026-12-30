@@ -160,6 +160,7 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
     }
 
     fun forgetKept() = putKept(emptyList())
+    fun forgetKept(id: String) = putKept(kept.filterNot { it.id == id })
 
     fun readKept(base: String) {
         this.base = base
@@ -319,11 +320,18 @@ internal class ListeningSession(private val root: File, private val controller: 
         restored.onSuccess { saved ->
             _recent.value = saved.recent
             if (store.state.value.currentTrack == null && saved.queue.isNotEmpty()) {
-                store.setQueue(saved.queue, saved.index, false, saved.originalRanks)
-                store.setPlayMode(saved.mode)
-                store.setQualityTier(saved.quality)
-                store.reconcileClock(saved.positionMs, isPlaying = false)
-                controller.restorePlaylist(saved.playlist)
+                val ready = PlaybackStore()
+                try {
+                    withContext(Dispatchers.Default) { ready.setQueue(saved.queue, saved.index, false, saved.originalRanks) }
+                    if (!valid() || owner != key) return
+                    if (store.state.value.currentTrack == null && store.state.value.outputTargetId == "local") {
+                        store.adopt(ready, false)
+                        store.setPlayMode(saved.mode)
+                        store.setQualityTier(saved.quality)
+                        store.reconcileClock(saved.positionMs, isPlaying = false)
+                        controller.restorePlaylist(saved.playlist)
+                    }
+                } finally { ready.closeQueue() }
             }
         }.onFailure { warn() }
         archive = file
@@ -389,7 +397,8 @@ internal class ListeningSession(private val root: File, private val controller: 
         return id.takeIf { old?.currentTrack != null }
     }
 
-    fun forgetKept() = changeKept(ListeningArchive::forgetKept)
+    fun forgetKept() = changeKept { it.forgetKept() }
+    fun forgetKept(id: String) = changeKept { it.forgetKept(id) }
 
     /** 排在已有写盘之后读，刚换下就点放回也读得到。 */
     suspend fun openKept(id: String): ListeningArchive.Snapshot {

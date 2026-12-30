@@ -150,6 +150,14 @@ class PlaybackStore(
         publishQueue(state.queue, state.currentIndex, autoPlay, state.originalRanks)
     }
 
+    internal fun adoptEdit(prepared: PlaybackStore) = synchronized(queueLock) {
+        val next = prepared.state.value
+        val previous = queueHandle
+        queueHandle = prepared.queueHandle
+        prepared.queueHandle = previous
+        _state.update { it.copy(queue = next.queue, currentIndex = next.currentIndex, originalRanks = next.originalRanks) }
+    }
+
     private fun publishQueue(tracks: List<Track>, safeIdx: Int, autoPlay: Boolean, originalRanks: List<Int>) {
         playOrigin = Any()
         _state.update { s ->
@@ -699,4 +707,13 @@ internal fun PlaybackSnapshot.playableIndex(start: Int, backwards: Boolean = fal
         if (index == currentIndex) return -1
     }
     return -1
+}
+
+internal fun withoutSelected(state: PlaybackSnapshot, selected: Set<Int>): PlaybackSnapshot {
+    require(selected.isNotEmpty() && state.currentIndex !in selected && selected.all { it in state.queue.indices }) {
+        "请保留当前播放的歌曲"
+    }
+    val keep = state.queue.indices.filterNot(selected::contains)
+    return state.copy(queue = keep.map(state.queue::get), currentIndex = keep.indexOf(state.currentIndex),
+        originalRanks = if (state.originalRanks.isEmpty()) emptyList() else keep.map(state.originalRanks::get))
 }

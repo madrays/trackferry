@@ -395,6 +395,11 @@ internal fun QueueSheetContent(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val isLive = AdminApiHelper.rememberIsLive(app)
+    var manager by remember(resetKey, playback.outputTargetId) { mutableStateOf(false) }
+    if (manager && app != null) {
+        QueueManager(app, playback, close = { manager = false }, onSelectIndex)
+        return
+    }
     if (outputTarget != null && outputTarget.kind == OutputKind.XiaoAi && isLive && app != null) {
         SpeakerQueueSheetContent(
             app = app,
@@ -435,6 +440,9 @@ internal fun QueueSheetContent(
     @Composable
     fun QueueInfo() {
         QueueHead(outputName, playlistName, playback.playMode.label, playback.queue.size)
+        if (app != null && (playback.outputTargetId == "local" || playback.queue.isNotEmpty())) {
+            QueueTool(if (playback.outputTargetId == "local") "查找、管理与存档" else "查找歌曲") { manager = true }
+        }
         if (playback.outputTargetId == "local" && playback.queue.isNotEmpty()) {
             ListAboutBlock(
                 remember(outputName, playlistName, playback.playMode) { hereAbout(outputName, playlistName, playback.playMode.wire) },
@@ -722,7 +730,7 @@ internal fun QueueSongRow(
 
 /** 播放列表顶上的小按钮（网页 `.q-tools button`）。 */
 @Composable
-private fun QueueTool(text: String, pressed: Boolean = false, onClick: () -> Unit) {
+internal fun QueueTool(text: String, pressed: Boolean = false, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Box(
         contentAlignment = Alignment.Center,
@@ -4589,8 +4597,9 @@ internal fun AddToPlaylistSheetContent(
     val isLive = AdminApiHelper.rememberIsLive(app)
     val session = LocalListSession.current
 
-    val isOnlineTrack = remember(track?.id) {
-        track != null && (track.id.contains(':') || track.id.toLongOrNull() == null)
+    val isOnlineTrack = remember(track?.id, batchTracks) {
+        if (batchTracks != null) batchTracks.any { it.id.toLongOrNull() == null }
+        else track != null && (track.id.contains(':') || track.id.toLongOrNull() == null)
     }
     var loading by remember(track?.id, isLive) { mutableStateOf(isLive) }
     var busy by write.busy

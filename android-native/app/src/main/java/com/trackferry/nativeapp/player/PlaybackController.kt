@@ -1180,29 +1180,71 @@ class PlaybackController(
                 val now = repository.library.value.tracks.associateBy { it.id }
                 saved.queue.map { now[it.id] ?: it }
             }
-            if (request != playRequest || account != listening.partition) return@launch // 读的时候又点了别的，或换了账号
-            if (store.state.value.outputTargetId != "local") selectOutputForControl("local")
-            val old = localNow()
-            cancelPendingRecovery()
-            playRequest++
-            driftJob?.cancel()
-            loadJob?.cancel()
-            activeTrackId = null
-            isUsingSandboxSynth = false
-            player?.run {
-                pause()
-                stop()
-                clearMediaItems()
+            prepareQueue(queue, saved.index, saved.originalRanks) { ready ->
+                if (request != playRequest || account != listening.partition) return@prepareQueue
+                if (store.state.value.outputTargetId != "local") selectOutputForControl("local")
+                installPaused(ready, saved.mode, saved.positionMs, saved.playlist, id, null)
             }
-            releasePreload()
-            occurrence++
-            store.setQueue(queue, saved.index, autoPlay = false, originalRanks = saved.originalRanks)
-            store.setPlayMode(saved.mode)
-            store.reconcileClock(saved.positionMs, isPlaying = false)
-            store.setBuffering(false)
-            restorePlaylist(saved.playlist)
-            shelve(old, next = queue, without = id)
-            pushWidgetState(force = true)
+        }
+    }
+
+    private fun installPaused(
+        ready: PlaybackStore, mode: PlayMode, position: Long, playlist: String?, localId: String?, session: SessionQueue?,
+    ) {
+        val old = localNow()
+        cancelPendingRecovery()
+        playRequest++
+        catalogJob?.cancel()
+        driftJob?.cancel()
+        loadJob?.cancel()
+        activeTrackId = null
+        isUsingSandboxSynth = false
+        player?.run {
+            pause()
+            stop()
+            clearMediaItems()
+        }
+        releasePreload()
+        occurrence++
+        boundSession = session
+        store.adopt(ready, autoPlay = false)
+        store.setPlayMode(mode)
+        store.reconcileClock(position, isPlaying = false)
+        store.setBuffering(false)
+        restorePlaylist(playlist)
+        shelve(old, next = store.state.value.queue, without = localId)
+        listening.save()
+        pushWidgetState(force = true)
+    }
+
+    internal suspend fun restoreServer(owner: NetworkRepository.ListSession, id: String) {
+        val request = playRequest
+        val before = store.state.value
+        val account = listening.partition
+        owner.checkCurrent()
+        val saved = PlaySessions(owner).restore(id)
+        val ranks = if (saved.mode == PlayMode.Shuffle) saved.slots.asList() else emptyList()
+        prepareQueue(saved.tracks, saved.index, ranks) { ready ->
+            owner.checkCurrent()
+            check(account == listening.partition && request == playRequest && before.queue === store.state.value.queue &&
+                store.state.value.outputTargetId == "local") { "播放已变化，请重新选择" }
+            installPaused(ready, saved.mode, saved.position, saved.playlist, null, saved)
+        }
+    }
+
+    internal suspend fun removeSelected(expected: List<Track>, indices: Set<Int>) {
+        val before = store.state.value
+        val origin = store.playOrigin
+        check(before.outputTargetId == "local" && before.queue === expected) { "列表已更新" }
+        val edit = withContext(Dispatchers.Default) { withoutSelected(before, indices) }
+        prepareQueue(edit.queue, edit.currentIndex, edit.originalRanks) { ready ->
+            val now = store.state.value
+            check(origin === store.playOrigin && now.queue === expected && now.currentIndex == before.currentIndex &&
+                now.outputTargetId == "local" && now.playMode == before.playMode) { "播放已变化，请重新选择" }
+            driftJob?.cancel()
+            boundSession = null
+            store.adoptEdit(ready)
+            listening.save()
         }
     }
 

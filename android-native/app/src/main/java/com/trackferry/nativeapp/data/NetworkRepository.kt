@@ -981,9 +981,7 @@ class NetworkRepository(
                 }
             })
         } else {
-            val numbers = tracks.map { it.id.toLongOrNull()?.takeIf { id -> id > 0 } ?: error("请选择曲库歌曲") }.distinct()
-            require(numbers.size in 1..2000) { "一次请选择 1 到 2,000 首" }
-            val songs = JSONArray().apply { numbers.forEach { put(JSONObject().put("track_id", it)) } }
+            val songs = withContext(Dispatchers.Default) { playlistSongs(tracks) }
             WriteResults.parse(session.request("POST", "/api/lists/playlist-writes/batch", body.put("songs", songs)), ids)
         }
         session.checkCurrent()
@@ -2702,3 +2700,21 @@ internal fun Track.inLibrary(): Boolean {
 
 /** 曲库里的编号；在线的歌没有。 */
 internal fun Track.libraryNumber(): Long? = if (inLibrary()) id.toLongOrNull()?.takeIf { it > 0 } else null
+
+/** 歌单按歌曲身份去重；播放队列仍然保留每次出现的位置。 */
+internal fun playlistSongs(tracks: List<Track>): JSONArray {
+    val songs = JSONArray()
+    val seen = hashSetOf<String>()
+    tracks.forEach { track ->
+        val number = track.libraryNumber()
+        val song = if (number != null) JSONObject().put("track_id", number)
+        else {
+            val ref = track.songRef()
+            JSONObject().put("key", ref.getString("online")).put("title", track.title)
+                .put("artist", track.artist).put("album", track.album).put("duration_ms", track.durationMs)
+        }
+        if (seen.add(track.id.removePrefix("online:"))) songs.put(song)
+    }
+    require(songs.length() in 1..2000) { "一次请选择 1 到 2,000 首" }
+    return songs
+}
