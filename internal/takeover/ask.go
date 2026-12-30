@@ -93,9 +93,12 @@ func (d *Dispatcher) goesOn(req *Request, rt *routing.Route, in intent.Intent, w
 			if mode == "" {
 				mode = d.savedMode(context.Background(), dev)
 			}
-			if at := slices.Index(q.order, ids[0]); at >= 0 && (rt.Ordered || mode == ModeLoop) {
+			// 文件夹续播把断点移到了队首，顺序播放一次要在原目录末尾停下。
+			folder := in.Control == intent.ListFolder
+			useOrder := rt.Ordered || mode == ModeLoop || (folder && mode == ModeOrder)
+			if at := slices.Index(q.order, ids[0]); at >= 0 && useOrder {
 				q.ids, q.pos = slices.Clone(q.order), at
-			} else if in.Control == intent.ListFolder && mode == ModeShuffle {
+			} else if folder && mode == ModeShuffle {
 				q.ids = slices.Clone(ids)
 				rest := q.ids[1:]
 				rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
