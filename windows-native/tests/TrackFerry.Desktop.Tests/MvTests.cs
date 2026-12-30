@@ -379,6 +379,33 @@ public sealed class MvTests
         Assert.Equal(0, host.FarAsked);
     }
 
+    [Theory]
+    [InlineData("hidden", false)]
+    [InlineData("hidden", true)]
+    [InlineData("cut", false)]
+    [InlineData("cut", true)]
+    [InlineData("before-frame", false)]
+    [InlineData("before-frame", true)]
+    public void FolderPauseWhileViewingRemoteOnlyHoldsTheBackgroundSong(string reason, bool pause)
+    {
+        OneThread();
+        var far = new Far();
+        var host = new Host { Device = far };
+        var mv = new MvController(host);
+        var video = Video(1, 1);
+        mv.OpenFolder("夜航", [video], video);
+        if (reason != "before-frame") host.Ears.FirstFrame();
+        if (reason == "hidden") mv.SetVisible(false);
+        else host.Ears.Failed(MvTrouble.Cut);
+        Assert.False(mv.OwnsKeys);
+        Assert.Equal(reason == "before-frame", host.Songs.On);
+        if (pause) mv.Pause(); // 远端视角的系统暂停由文件夹视频接收
+        mv.Close();
+        Assert.Equal(!pause, host.Songs.On);
+        Assert.Equal(0, host.FarAsked);
+        Assert.Empty(far.Calls);
+    }
+
     [Fact]
     public void FolderDoesNotWaitForOrInheritThePreviousSongsSpeaker()
     {

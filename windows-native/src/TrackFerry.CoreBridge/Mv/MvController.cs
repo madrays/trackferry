@@ -351,7 +351,17 @@ public sealed class MvController(IMvHost host)
 
     public void Pause()
     {
-        if (!OwnsKeys) return;
+        if (!OwnsKeys)
+        {
+            // 正看着远端时，文件夹视频断开或隐藏后的暂停仍只管本机。
+            if (_show is { Track: null })
+            {
+                SongKey(play: false);
+                // 首帧前失败可能已经把歌还回去，或正在等声卡归还。
+                if (host.Deck.Song()?.On == true) host.Deck.Pause();
+            }
+            return;
+        }
         Want(false);
         _player?.Pause();
         Changed?.Invoke();
