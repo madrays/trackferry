@@ -243,9 +243,9 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	}
 	// 同一首歌既能从别名配上，又能从新增的原件配上时，沿用较早的编号。
 	// 手选仍然按原路径查找，目录里的原件也能显示配对歌曲。
-	original := func(id int64) int64 {
-		if file := x.folderVideos.aliases[id]; file != 0 {
-			return file
+	original := func(id int64, forFolder bool) int64 {
+		if link := x.folderVideos.aliases[id]; link.original != 0 && (forFolder || !link.cached) {
+			return link.original
 		}
 		return id
 	}
@@ -253,7 +253,7 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 		if len(mvs) > 1 && len(x.folderVideos.aliases) > 0 {
 			seen := map[int64]bool{}
 			mvs = slices.DeleteFunc(mvs, func(v MV) bool {
-				id := original(v.ID)
+				id := original(v.ID, false)
 				duplicate := seen[id]
 				seen[id] = true
 				return duplicate
@@ -270,7 +270,7 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	for _, id := range t.ids {
 		fmt.Fprint(h, id)
 		for _, v := range t.tracks[id] {
-			if file := original(v.ID); t.firstTrack[file] == 0 {
+			if file := original(v.ID, true); t.firstTrack[file] == 0 {
 				t.firstTrack[file] = id
 			}
 			fmt.Fprint(h, ":", v.ID, ".", v.Size, ".", v.MTimeMS, ".", v.Head)
@@ -514,6 +514,15 @@ func (t videoTargets) resolve(file string) string {
 	return real
 }
 
+// 根和文件要用同一轮的解析结果。重扫前可能先重载曲库，此时挂载点
+// 已离线，用根的字面路径比较上次的真实路径会把根内文件判到外面。
+func (t videoTargets) root(dir string) string {
+	if real := t.resolve(dir); real != "" {
+		return real
+	}
+	return filepath.Clean(dir)
+}
+
 // videoScan 收一次扫描里见到的视频。没变的不写数据库；一个视频都没有时什么也不做。
 type videoScan struct {
 	st      *store.Store
@@ -523,8 +532,9 @@ type videoScan struct {
 	fresh   []store.VideoRow
 	music   []string // 单独扫 MV 文件夹时跳过的音乐目录，已解析链接
 	targets videoTargets
-	files   map[string]bool // 独立 MV 根内可用的文件
-	links   map[string]bool // 指向根外的链接仍可配歌，但不能占掉原件
+	files   map[string]bool   // 独立 MV 根内可用的文件
+	links   map[string]bool   // 指向根外的链接仍可配歌，但不能占掉原件
+	skipped map[string]string // 本轮未跟进的链接，仅在核对离线记录时读指向
 }
 
 func (l *Library) newVideoScan(ctx context.Context) (*videoScan, error) {
@@ -603,7 +613,7 @@ func (s *videoScan) inMusicFolder(l *Library) bool {
 func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, flat bool) error {
 	var own string
 	if s.files != nil {
-		own = realDir(top)
+		own = s.targets.root(top)
 	}
 	err := walkDirFollowSymlinks(top, skipReal, func(p string, d fs.DirEntry, werr error) error {
 		if ctx.Err() != nil {
@@ -619,14 +629,21 @@ func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, fl
 			}
 			return nil
 		}
-		if d.IsDir() || videoExts[strings.ToLower(filepath.Ext(p))] == "" {
+		if d.IsDir() {
 			return nil
 		}
+		video := videoExts[strings.ToLower(filepath.Ext(p))] != ""
 		var fi fs.FileInfo
-		if !d.Type().IsRegular() {
-			if fi, werr = os.Stat(p); werr != nil || !fi.Mode().IsRegular() {
-				return nil
+		if video && !d.Type().IsRegular() {
+			fi, werr = os.Stat(p)
+			video = werr == nil && fi.Mode().IsRegular()
+		}
+		if !video {
+			// 目标离线后，目录链接也会作为普通链接交给遍历回调。
+			if s.skipped != nil && d.Type()&fs.ModeSymlink != 0 {
+				s.skipped[p] = ""
 			}
+			return nil
 		}
 		if s.files != nil {
 			real := s.targets.resolve(p)
@@ -653,7 +670,39 @@ func (s *videoScan) walk(ctx context.Context, top, skipReal, root, as string, fl
 	if err := s.save(ctx); err != nil {
 		return err
 	}
+	if s.files != nil {
+		return nil // 独立 MV 目录等各根都读完，才能判断断链指向的原件是否保留
+	}
 	return s.dropUnseen(ctx, root)
+}
+
+// 只按这次读到的链接和另一个根保留的记录认回别名。链接删了、原件确实
+// 删了或移除了来源，都照常清理。目录快照的历史关联不参与扫描。
+func (s *videoScan) linksToOfflineVideo(v store.VideoRow) bool {
+	if len(s.skipped) == 0 || len(s.partial) == 0 {
+		return false
+	}
+	for p := v.Path; len(p) > len(v.Root); p = path.Dir(p) {
+		dest, ok := s.skipped[p]
+		if !ok {
+			continue
+		}
+		if dest == "" {
+			raw, err := os.Readlink(p)
+			if err != nil {
+				delete(s.skipped, p)
+				return false
+			}
+			if !filepath.IsAbs(raw) {
+				raw = filepath.Join(filepath.Dir(p), raw)
+			}
+			dest = filepath.Clean(raw)
+			s.skipped[p] = dest
+		}
+		target, known := s.known[dest+strings.TrimPrefix(v.Path, p)]
+		return known && s.partial[target.Root]
+	}
+	return false
 }
 
 // musicFolder 是现在能找 MV 的主文件夹，没有就是空的。没当曲库用时也找，但只限真的配置过或挂载进来的：
@@ -713,13 +762,14 @@ func (l *Library) scanMVFolders(ctx context.Context) error {
 	}
 	main := l.musicFolder(src.Folder)
 	if main != "" {
-		s.music = append(s.music, realDir(main))
+		s.music = append(s.music, s.targets.root(main))
 	}
 	for _, f := range l.ExtraFolders() {
-		s.music = append(s.music, realDir(f.Dir))
+		s.music = append(s.music, s.targets.root(f.Dir))
 	}
 	s.files = map[string]bool{}
 	s.links = map[string]bool{}
+	s.skipped = map[string]string{}
 	// 音乐文件夹里也可能有指向外面视频的链接。
 	for p := range s.known {
 		if err := ctx.Err(); err != nil {
@@ -739,13 +789,16 @@ func (l *Library) scanMVFolders(ctx context.Context) error {
 		if held, err := l.emptyVideos(ctx, dir, s.holds(dir)); err != nil {
 			return err
 		} else if held {
+			s.partial[dir] = true
 			continue
 		}
 		if err := s.walk(ctx, dir, "", dir, dir, false); err != nil {
 			return err
 		}
 	}
-	return nil
+	return s.drop(ctx, func(v store.VideoRow) bool {
+		return slices.Contains(active, v.Root) && !s.partial[v.Root] && !s.seen[v.Path] && !s.linksToOfflineVideo(v)
+	})
 }
 
 // scanMusicVideos 找没当曲库用的音乐文件夹里的视频。只记视频，不碰歌曲和同步结果。

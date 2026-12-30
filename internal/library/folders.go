@@ -91,8 +91,14 @@ type folderEntry struct {
 
 type folderVideos struct {
 	paths   []folderVideoPath
-	music   map[string]int  // 按歌曲扫描报告的顶层目录名计数，不改扫描报告
-	aliases map[int64]int64 // 跨根链接的配歌编号 → 目录里原件的编号
+	music   map[string]int             // 按歌曲扫描报告的顶层目录名计数，不改扫描报告
+	aliases map[int64]folderVideoAlias // 按跨根链接的配歌编号查目录里的原件
+}
+
+type folderVideoAlias struct {
+	root, real string
+	original   int64
+	cached     bool // 只供目录展示，不参与歌曲 MV 的去重
 }
 
 type folderVideoPath struct {
@@ -207,10 +213,10 @@ func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
 	if l.mvs.targets == nil {
 		l.mvs.targets = videoTargets{}
 	}
-	roots := map[string]string{}
 	files := map[string]int64{}
-	links := map[int64]string{}
-	out := folderVideos{paths: make([]folderVideoPath, 0, len(vs)), music: map[string]int{}}
+	offline := map[int64]bool{}
+	previous := l.index().folderVideos.aliases
+	out := folderVideos{paths: make([]folderVideoPath, 0, len(vs)), music: map[string]int{}, aliases: map[int64]folderVideoAlias{}}
 	for _, v := range vs {
 		if !folderVideoValid(v) {
 			continue
@@ -220,17 +226,20 @@ func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
 			dir, inside := l.Place(v.Path)
 			root, file = dir, filepath.Join(dir, filepath.FromSlash(inside))
 		}
-		if roots[root] == "" {
-			roots[root] = realDir(root)
-		}
-		// 离线时沿用保留的记录。已知越界的链接只供歌曲使用，文件夹按
-		// OpenVideo 的要求只列目标仍在本根内、且后缀是视频的那一份。
+		// 本轮能解析时以新目标为准。暂时离线的根连自身都未必能解析，
+		// 只沿用同根、同编号上次确认过的别名，不拿旧路径重新判界。
 		if real := l.mvs.targets.resolve(file); real != "" {
-			if !insideAny(real, []string{roots[root]}) || videoExts[strings.ToLower(filepath.Ext(real))] == "" {
-				links[v.ID] = real
+			if !insideAny(real, []string{l.mvs.targets.root(root)}) || videoExts[strings.ToLower(filepath.Ext(real))] == "" {
+				out.aliases[v.ID] = folderVideoAlias{root: root, real: real}
 				continue
 			}
 			files[real] = v.ID
+		} else if old, ok := previous[v.ID]; ok && old.root == root {
+			old.cached = true
+			out.aliases[v.ID] = old
+			continue
+		} else {
+			offline[v.ID] = true
 		}
 		src, rel := SourceFiles, v.Path
 		if strings.HasPrefix(v.Root, "/") {
@@ -241,11 +250,19 @@ func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
 		}
 		out.paths = append(out.paths, folderVideoPath{v.ID, src, rel})
 	}
-	if len(links) > 0 {
-		out.aliases = make(map[int64]int64, len(links))
-		for id, real := range links {
-			out.aliases[id] = files[real]
+	for id, link := range out.aliases {
+		old := previous[id]
+		file := files[link.real]
+		switch {
+		case link.cached && file != old.original && !offline[old.original]:
+			// 原件已移除或换了目标，不能把手选转给同路径的新文件。
+			link.original, link.real = 0, ""
+		case !link.cached && file != 0:
+			link.original = file
+		case old.root == link.root && old.real == link.real && offline[old.original]:
+			link.original, link.cached = old.original, true
 		}
+		out.aliases[id] = link
 	}
 	return out
 }

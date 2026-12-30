@@ -653,6 +653,166 @@ func TestFolderVideoAcrossMVRoots(t *testing.T) {
 	}
 }
 
+func TestFolderVideoAcrossOfflineMVRoots(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		alias bool // 离线的是别名目录
+		dir   bool // 链接指向目录
+		empty bool // 挂载点还在，但读出来是空的
+	}{
+		{name: "别名目录暂离", alias: true},
+		{name: "原件目录暂离", dir: true},
+		{name: "原件目录读空", empty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			l, _ := newLib(t, map[string][]byte{"歌.flac": flac("远山", "歌手甲", 120)})
+			base := t.TempDir()
+			a, b := filepath.Join(base, "别名"), filepath.Join(base, "原件")
+			clip := mp4(120, "avc1", "mp4a", 1280, 720)
+			put(t, a, ".素材/片段.mp4", clip)
+			link, target := filepath.Join(a, "手选.mp4"), "../原件/合集/片段.mp4"
+			if tc.dir {
+				link, target = filepath.Join(a, "映射"), "../原件/合集"
+				// 根本身也经过软链接，离线重载时不能把原件当作越界链接。
+				put(t, base, "介质/合集/片段.mp4", clip)
+				if err := os.Symlink("介质", b); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				put(t, b, "合集/片段.mp4", clip)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.SetMVFolders(ctx, []string{a, b}); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			track, _ := at(l, "歌.flac")
+			original := onlyFolderVideo(t, l, KindMV, "原件/合集")
+			rows, err := l.st.Videos(ctx)
+			var alias int64
+			for _, v := range rows {
+				if v.Root == a {
+					alias = v.ID
+				}
+			}
+			if err != nil || alias == 0 {
+				t.Fatal(rows, err)
+			}
+			if err := l.SetMV(ctx, track.ID, &alias); err != nil {
+				t.Fatal(err)
+			}
+			check := func(song int64) {
+				t.Helper()
+				d, ok := l.Folder(FolderID(KindMV, "原件/合集"), "", "")
+				if total, _ := l.FolderMVCounts(); total != 1 || !ok || !slices.Equal(d.VideoIDs, []int64{original.ID}) {
+					t.Fatal(total, d)
+				}
+				vs, err := l.FolderVideos(ctx, []int64{alias, original.ID})
+				if err != nil || len(vs) != 1 || vs[0].ID != original.ID || vs[0].TrackID != song {
+					t.Fatal(vs, err)
+				}
+				if song != 0 {
+					mvs, err := l.MVOf(ctx, song)
+					if err != nil || len(mvs) != 1 || mvs[0].Auto || mvs[0].ID != alias {
+						t.Fatal(mvs, err)
+					}
+				}
+			}
+			check(track.ID)
+			root, away := b, filepath.Join(base, "暂离")
+			if tc.alias {
+				root = a
+			}
+			if err := os.Rename(root, away); err != nil {
+				t.Fatal(err)
+			}
+			if tc.empty {
+				if err := os.Mkdir(root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scan(t, l, 1)
+			check(track.ID)
+			if _, _, err := l.OpenVideo(ctx, alias); !errors.Is(err, ErrNoMV) {
+				t.Fatal("不能从别名编号借用原件", err)
+			}
+			if _, _, err := l.OpenMV(ctx, track.ID, alias); !errors.Is(err, ErrNoMV) {
+				t.Fatal("手选不能借用上次的路径", err)
+			}
+			if tc.alias {
+				onlyFolderVideo(t, l, KindMV, "原件/合集")
+			} else if _, _, err := l.OpenVideo(ctx, original.ID); !errors.Is(err, ErrNoMV) {
+				t.Fatal("离线原件仍可打开", err)
+			}
+			if err := l.SetFolder(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 0)
+			check(0)
+			if err := l.SetFolder(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			check(track.ID)
+			if tc.empty {
+				if err := os.Remove(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Rename(away, root); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			check(track.ID)
+			onlyFolderVideo(t, l, KindMV, "原件/合集")
+			if f, _, err := l.OpenMV(ctx, track.ID, alias); err != nil {
+				t.Fatal(err)
+			} else {
+				f.Close()
+			}
+
+			if tc.empty {
+				// 再次离线后移除原件来源，旧编号和已断开的别名都不能撑起目录。
+				if err := os.Rename(b, away); err != nil {
+					t.Fatal(err)
+				}
+				scan(t, l, 1)
+				check(track.ID)
+				if _, err := l.SetMVFolders(ctx, []string{a}); err != nil {
+					t.Fatal(err)
+				}
+				if vs, err := l.FolderVideos(ctx, []int64{alias, original.ID}); err != nil || len(vs) != 0 {
+					t.Fatal(vs, err)
+				}
+				scan(t, l, 1)
+				if total, _ := l.FolderMVCounts(); total != 0 {
+					t.Fatal(total)
+				}
+				return
+			}
+
+			// 同一编号改成根内链接或普通文件，下次扫描要列出两份，配歌跟着手选走。
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			if tc.dir {
+				put(t, a, "映射/片段.mp4", clip)
+			} else if err := os.Symlink(".素材/片段.mp4", link); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, l, 1)
+			vs, err := l.FolderVideos(ctx, []int64{alias, original.ID})
+			if total, _ := l.FolderMVCounts(); err != nil || total != 2 || len(vs) != 2 || vs[0].TrackID != track.ID || vs[1].TrackID != 0 {
+				t.Fatal(total, vs, err)
+			}
+		})
+	}
+}
+
 func TestFolderVideoKeepsMusicLinkChoice(t *testing.T) {
 	t.Parallel()
 	for _, source := range []string{KindMV, SourceFiles} {
