@@ -483,6 +483,9 @@ public sealed class PlaybackStoreTests
                     return Task.FromResult(new LyricDocument((string)args![0]!, true, false, 0, []));
                 case nameof(IMusicRepository.ResolveStreamUriAsync):
                     return Stream?.Task ?? Task.FromResult("sandbox://first");
+                case nameof(ITrackFerryApiClient.PauseSourceAsync):
+                    Command = "pause:" + ((OutputTarget)args![0]!).Id;
+                    break;
                 case nameof(ITrackFerryApiClient.JumpSpeakerQueueAsync): Command = "jump"; break;
                 case nameof(ITrackFerryApiClient.TvQueueCommandAsync):
                 case nameof(ITrackFerryApiClient.SendTvCommandAsync):
@@ -496,6 +499,25 @@ public sealed class PlaybackStoreTests
             }
             return Task.FromResult(new ApiActionResult(true, ""));
         }
+    }
+
+    [Fact]
+    public async Task RemoteTimerUsesOriginalOutputAndIsRevokedByLocalOnlyMode()
+    {
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        var calls = (PlaybackStub)api;
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager(), api);
+        await store.SelectOutputTargetAsync(Speaker);
+        store.SleepUntil = DateTimeOffset.UnixEpoch;
+        await store.SelectOutputTargetAsync(Speaker with { Id = "other" });
+        await store.CheckSleepAsync();
+        Assert.Equal("pause:speaker", calls.Command);
+        calls.Command = null;
+        store.SleepUntil = DateTimeOffset.UnixEpoch;
+        store.ForceLocalExperience();
+        await store.CheckSleepAsync();
+        Assert.Null(calls.Command);
     }
 
     [Theory]

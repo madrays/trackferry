@@ -100,6 +100,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task ResetAccountAsync()
     {
+        CancelSleep();
         LocalCache?.Bind("");
         SourceNames.Clear(); // 换了账号或服务器：上一家的服务器名称和角标不能留着
         SetHomeControlAllowed(false);
@@ -147,6 +148,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             _homeAllowed = true;
             return;
         }
+        if (!SleepOnLocal) CancelSleep();
         _homeAllowed = false;
         _remoteOperations.Cancel();
     }
@@ -246,6 +248,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         DiscardPrediction();
         if (!ReferenceEquals(_repository, repository))
         {
+            CancelSleep();
             Interlocked.Increment(ref _queueRequest);
             RunOnUi(() =>
             {
@@ -316,6 +319,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         await RunOnUiAsync(() =>
         {
             if (_disposed || view != _view || request != Volatile.Read(ref _queueRequest)) return;
+            if (ViewingLocal && SleepOnLocal) CancelSleep();
             CloseLibraryQueue();
             ActiveRemoteSnapshot = null;
             ApplyExplicitQueue(copy, safeIndex);
@@ -385,6 +389,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (myGen != Volatile.Read(ref _playRequestGeneration) || lyricsGen != Volatile.Read(ref _lyricsLoadGeneration)) return;
             CancelSeek();
             IsSwitchingTrack = false;
+            if (ViewingLocal && SleepOnLocal) CancelSleep();
             CloseLibraryQueue();
             ApplyExplicitQueue(copy, safeIndex);
             ActivePlaylistId = sourcePlaylistId;
@@ -614,6 +619,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
         var view = _view;
         var target = ActiveOutputTarget;
+        if (ViewingLocal && PauseAtEnd && !_reloadingSameTrack) CancelSleep();
         _mvHolds = false;
         await RunOnUiAsync(() =>
         {
@@ -754,6 +760,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _ = ReportProgressAsync(force: true);
         Interlocked.Increment(ref _queueRequest);
         Interlocked.Increment(ref _playRequestGeneration);
+        if (ViewingLocal && SleepOnLocal) CancelSleep();
         _engineStopped = true;
         CancelSeek();
         RunOnUi(() =>
@@ -806,7 +813,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                          (_engineStopped || _audioEngine.ReadClockSnapshot().DurationSeconds <= 0.1);
         if (needReload && QueueTotalCount > 0)
         {
-            await ReloadCurrentAsync(resumePos, ct).ConfigureAwait(false);
+            await ResumeSameTrackAsync(resumePos, ct).ConfigureAwait(false);
             return;
         }
 
@@ -827,7 +834,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     var afterSnap = _audioEngine.ReadClockSnapshot();
                     if (afterSnap.IsPlaying == 0 && QueueTotalCount > 0 && CurrentTrack?.IsLibraryWma() != true)
                     {
-                        await ReloadCurrentAsync(resumePos, ct).ConfigureAwait(false);
+                        await ResumeSameTrackAsync(resumePos, ct).ConfigureAwait(false);
                     }
                 }
                 else
@@ -870,6 +877,14 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 });
             }
         }
+    }
+
+    private bool _reloadingSameTrack;
+    private async Task ResumeSameTrackAsync(double position, CancellationToken ct)
+    {
+        _reloadingSameTrack = true;
+        try { await ReloadCurrentAsync(position, ct).ConfigureAwait(false); }
+        finally { _reloadingSameTrack = false; }
     }
 
     private Task ReloadCurrentAsync(double resumePos, CancellationToken ct)
@@ -1666,7 +1681,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (ct.IsCancellationRequested || view != _view || generation != Volatile.Read(ref _playRequestGeneration) ||
                 (!fromLocal && CurrentTrack?.Id != selected.Id)) return;
             if (previous.Kind == OutputTargetKind.LocalDesktop) SaveLocalView();
-            if (fromLocal) _savedLocalPlaying = false;
+            if (fromLocal) { _savedLocalPlaying = false; if (SleepOnLocal) CancelSleep(); }
             ResetOutputView();
             ActiveOutputTarget = target;
             ActivePlaylistId = null;
@@ -1823,6 +1838,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ShowVolume(_savedVolume);
             ResetOutputView();
             ActiveOutputTarget = local;
+            CancelSleep();
             CloseLibraryQueue();
             if (snapshot.Mode != null) PlaybackMode = CoreMusicRepository.RemoteMode(snapshot.Mode);
             if (paged != null)
@@ -1982,6 +1998,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (_disposed || (ViewingLocal ? _engineStopped : !_homeAllowed)) return;
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
         {
+            if (_savedLocalPlaying && _savedLocalTrack is { } background && _audioEngine.ReadClockSnapshot().IsPlaying != 0 &&
+                Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
+                LocalPlaybackStarted?.Invoke(background);
             var elapsed = (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds;
             if (IsPlaying && !_isUserScrubbing && !_hasPendingSeek && elapsed >= 0 && elapsed < 3600)
             {
@@ -2066,6 +2085,12 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         try
         {
+            if (PauseAtEnd)
+            {
+                CancelSleep();
+                await PauseLocalForSleepAsync(true).ConfigureAwait(false);
+                return;
+            }
             if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
             {
                 await NextAsync(CancellationToken.None, isManual: false).ConfigureAwait(false);
@@ -2162,6 +2187,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                         return;
                     }
                     _backgroundLoad = null;
+                    Interlocked.Exchange(ref _pendingHistory, load.Generation);
                     command = !_mvHolds && (ViewingLocal ? IsPlaying : _savedLocalPlaying)
                         ? _audioEngine.PlayAsync(ct) : _audioEngine.PauseAsync(ct);
                 }).ConfigureAwait(false);

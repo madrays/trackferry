@@ -875,4 +875,50 @@ public sealed partial class PlaybackPreloadTests
         s.Cache.Bind("other:7");
         Assert.NotEqual(key, s.Cache.StreamKey(Next, uri));
     }
+
+    [Fact]
+    public async Task PauseAfterSongWinsOverRepeatAndSurvivesPauseAndResume()
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        s.Store.PlaybackMode = PlaybackMode.RepeatOne;
+        Assert.True(s.Store.PauseAfterCurrent());
+        await s.Store.TogglePlayPauseAsync();
+        await s.Store.TogglePlayPauseAsync();
+        s.Audio.End();
+        Assert.False(s.Audio.Running);
+        Assert.False(s.Store.PauseAtEnd);
+        Assert.Equal(First.Id, s.Store.CurrentTrack?.Id);
+        await s.Store.TogglePlayPauseAsync();
+        Assert.True(s.Audio.Running);
+        Assert.True(s.Store.PauseAfterCurrent());
+        await s.Store.NextAsync();
+        Assert.False(s.Store.PauseAtEnd);
+        Assert.Equal(Next.Id, s.Store.CurrentTrack?.Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SleepRemainsOnBackgroundDesktop(bool atEnd)
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        var local = s.Store.ActiveOutputTarget;
+        if (atEnd) Assert.True(s.Store.PauseAfterCurrent());
+        else s.Store.ScheduleSleep(local, s.Now.AddMinutes(1));
+        var other = new OutputTarget("mock", "虚构设备", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        await s.Store.SelectOutputTargetAsync(other);
+        Assert.False(s.Store.PauseAfterCurrent());
+        if (atEnd) s.Audio.End();
+        else { s.Now = s.Now.AddMinutes(1); await s.Store.CheckSleepAsync(); }
+        Assert.False(s.Audio.Running);
+        Assert.Equal(other, s.Store.ActiveOutputTarget);
+        await s.Store.SelectOutputTargetAsync(local);
+        Assert.False(s.Store.IsPlaying);
+        Assert.Equal(First.Id, s.Store.CurrentTrack?.Id);
+        s.Store.ScheduleSleep(local, s.Now.AddMinutes(1));
+        await s.Store.ResetAccountAsync();
+        Assert.Null(s.Store.SleepTargetName);
+    }
 }

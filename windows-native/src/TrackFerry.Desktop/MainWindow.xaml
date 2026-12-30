@@ -439,6 +439,7 @@
                         <TextBlock x:Name="QueueCountText" Text="本机 · 顺序播放 · 0 首" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4" VerticalAlignment="Top">
+                        <Button Content="管理" Click="OnQueueActions" Padding="8,3" ToolTipService.ToolTip="搜索、移出、存歌单与播放存档" />
                         <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDetachDrawerClick" Padding="6" ToolTipService.ToolTip="拆分为独立窗口">
                             <controls:MorphIcon Kind="Detach" Size="13" />
                         </Button>

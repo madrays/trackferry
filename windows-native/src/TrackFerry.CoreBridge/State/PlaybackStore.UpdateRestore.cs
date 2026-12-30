@@ -111,6 +111,7 @@ public sealed partial class PlaybackStore
                 if (!Current()) return;
                 Interlocked.Increment(ref _playRequestGeneration);
                 CancelSeek();
+                if (SleepOnLocal) CancelSleep();
                 CloseLibraryQueue();
                 PlaybackMode = state.Mode;
                 _libraryQueue = library;

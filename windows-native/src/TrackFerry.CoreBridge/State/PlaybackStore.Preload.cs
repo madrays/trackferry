@@ -27,9 +27,8 @@ public sealed partial class PlaybackStore
         get => _sleepUntil;
         set
         {
-            _sleepUntil = value;
-            if (value is { } end && (end - _utcNowProvider()).TotalSeconds <= DurationSeconds - PositionSeconds)
-                DiscardPrediction();
+            if (value is { } end) ScheduleSleep(ActiveOutputTarget, end);
+            else CancelSleep();
         }
     }
 
@@ -86,7 +85,7 @@ public sealed partial class PlaybackStore
             !IsPlaying || snap.IsPlaying == 0 || IsBuffering || IsSwitchingTrack || _hasPendingSeek || _isUserScrubbing ||
             CurrentTrack is not { CanPlay: true } current || PlaybackMode == PlaybackMode.RepeatOne ||
             _routeManager.CurrentRoute is not (NetworkRouteKind.LanDirect or NetworkRouteKind.WanHttps) ||
-            !double.IsFinite(left) || left <= 0 || at < 0 || _sleepUntil is { } end && (end - now).TotalSeconds <= left)
+            !double.IsFinite(left) || left <= 0 || at < 0 || PauseAtEnd || SleepOnLocal && _sleepUntil is { } end && (end - now).TotalSeconds <= left)
         {
             if (!double.IsNaN(_stableFrom)) YieldPreload();
             return;

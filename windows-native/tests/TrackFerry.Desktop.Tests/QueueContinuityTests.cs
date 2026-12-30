@@ -55,4 +55,24 @@ public sealed class QueueContinuityTests
         Assert.Equal("2", store.CurrentTrack?.Id);
         Assert.Equal(0, store.PositionSeconds);
     }
+
+    [Fact]
+    public async Task FilterAndRemoveByOccurrenceKeepCurrentAndAllOtherPages()
+    {
+        var rows = Enumerable.Range(1, 604).Select(Song).ToArray();
+        rows[80] = rows[482] = rows[603] = Song(9999);
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        await store.RestoreAfterUpdateAsync(new(rows, 482, null, false, "9999", false, 37, PlaybackMode.RepeatAll, 0));
+        var matches = await store.SearchQueueAsync("歌曲9999", default);
+        Assert.Equal(new[] { 80, 482, 603 }, matches.Select(m => m.Index));
+        Assert.False(store.RemoveSelected(matches).Ok);
+        Assert.True(store.RemoveSelected([matches[0], matches[2]]).Ok);
+        Assert.False(store.RemoveSelected([matches[0]]).Ok);
+        var saved = await store.PlaylistQueueAsync(default);
+        Assert.Equal(602, saved.Count);
+        Assert.Equal("9999", saved[481].Id);
+        Assert.Equal(37, store.PositionSeconds);
+        Assert.Single(await store.SearchQueueAsync("9999", default));
+    }
 }

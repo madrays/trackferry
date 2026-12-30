@@ -126,6 +126,7 @@ public sealed partial class PlaybackStore
             {
                 if (!Current()) return;
                 DiscardPrediction();
+                if (SleepOnLocal) CancelSleep();
                 CloseLibraryQueue();
                 _libraryQueue = candidate;
                 queue = null;

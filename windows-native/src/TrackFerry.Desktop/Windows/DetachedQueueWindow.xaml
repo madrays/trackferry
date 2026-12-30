@@ -56,7 +56,10 @@
 
         <!-- 主区：真封面播放队列 / 实时双语歌词 -->
         <ScrollViewer x:Name="QueueScrollView" Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="QueueItemsStack" Spacing="4" />
+            <StackPanel Spacing="6">
+                <Button Content="搜索与管理队列" Click="OnQueueActions" HorizontalAlignment="Stretch" />
+                <StackPanel x:Name="QueueItemsStack" Spacing="4" />
+            </StackPanel>
         </ScrollViewer>
 
         <ListView
