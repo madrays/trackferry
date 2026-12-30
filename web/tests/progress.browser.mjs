@@ -314,12 +314,18 @@ try {
     await ctx.close();
   }
 
-  // 飞牛分轨和 DTS 有固定音质。窄屏仍看得清码率，展开后不会误选其他码率。
-  for (const dts of [false, true]) {
+  // 飞牛分轨、DTS 和 WMA 有固定音质。窄屏仍看得清码率，展开后不会误选其他码率。
+  for (const kind of ['cue', 'dts', 'wma']) {
     const ctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     const song = { key: 't1', n: 1, track_id: 1, title: '夜渡潮声', artist: '林渡舟', duration_ms: 30000 };
-    const tech = dts ? { dts: true, format: 'mp3', kbps: 320, tier: 'high', known: true, origin: 'feiniu', origin_name: '飞牛音乐', from: 'DTS', label: 'MP3 320k · DTS 转码' } : { cue: true, format: 'mp3', kbps: 320, tier: 'high', known: true, origin: 'feiniu', origin_name: '飞牛音乐', from: 'FLAC 48kHz 整轨', label: 'MP3 320k · CUE 仅转码 · 结尾缺约 1.2 秒', missing_tail_ms: 1200 };
+    const source = kind.toUpperCase();
+    const tech = {
+      [kind]: true, format: 'mp3', kbps: 320, tier: 'high', known: true, origin: 'feiniu', origin_name: '飞牛音乐',
+      ...(kind === 'cue'
+        ? { from: 'FLAC 48kHz 整轨', label: 'MP3 320k · CUE 仅转码 · 结尾缺约 1.2 秒', missing_tail_ms: 1200 }
+        : { from: source, label: `MP3 320k · ${source} 转码` }),
+    };
     await page.route('**/api/tech?*', (r) => r.fulfill({ json: tech }));
     await page.route('**/api/versions?*', (r) => r.fulfill({ json: { versions: [{ ...song, source: 'library', tech }] } }));
     await seedHereQueue(page, { song });
@@ -332,9 +338,9 @@ try {
     await quality.click();
     const sheet = page.getByRole('dialog');
     await sheet.getByRole('listitem').waitFor({ timeout: 4000 });
-    if (dts) {
-      assert.match(await sheet.innerText(), /DTS/);
-      assert.doesNotMatch(await sheet.innerText(), /CUE/);
+    if (kind !== 'cue') {
+      assert.match(await sheet.getByRole('listitem').innerText(), new RegExp(source));
+      assert.doesNotMatch(await sheet.innerText(), kind === 'wma' ? /CUE|DTS/ : /CUE|WMA/);
     } else assert.match(await sheet.innerText(), /1[.]2/);
     assert.equal(await sheet.getByRole('radiogroup').count(), 0);
     await ctx.close();

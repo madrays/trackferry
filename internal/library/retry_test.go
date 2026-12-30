@@ -188,6 +188,125 @@ func TestFeiniuStartingWithService(t *testing.T) {
 	})
 }
 
+func TestFeiniuHTTPFailureBackoff(t *testing.T) {
+	for _, status := range []int{500, 502, 503, 504} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				l, _ := newLib(t, nil)
+				f := &pagedFeiniuRemote{songs: makeSongs(3), maxSize: 2}
+				l.Servers = []Server{Feiniu{f}}
+				failure := &feiniu.HTTPError{Status: status}
+				f.beforePage = func(desc bool, page, size int) error {
+					if page == 2 {
+						return fmt.Errorf("page 2: %w", failure)
+					}
+					return nil
+				}
+				if retry, err := l.guarded(ctx); !retry || !errors.Is(err, failure) || l.Size() != 2 {
+					t.Fatalf("full failure: retry=%t err=%v tracks=%d", retry, err, l.Size())
+				}
+				timeout := status == http.StatusGatewayTimeout
+				if !timeout && len(f.ascSizes) != 2 {
+					t.Fatalf("server failure retried the same page: %v", f.ascSizes)
+				}
+				if err := l.st.SetSetting(ctx, SettingOrder, "feiniu,files"); err != nil {
+					t.Fatal(err)
+				}
+				retry, err := l.guarded(ctx)
+				parts := l.Status().Last.Parts
+				if retry != timeout || err != nil || len(parts) != 1 || parts[0].Error == "" {
+					t.Fatalf("partial failure: retry=%t err=%v", retry, err)
+				}
+			})
+		})
+	}
+}
+
+type startingFeiniu struct {
+	*pagedFeiniuRemote
+	ready atomic.Bool
+}
+
+func (f *startingFeiniu) Ready() bool { return f.ready.Load() }
+
+func TestFeiniuStartupLoginRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		failure     error
+		manual, off bool
+		resume      bool
+	}{
+		{name: "recovered", failure: feiniu.ErrAuth, resume: true},
+		{name: "manual only", failure: feiniu.ErrAuth, manual: true},
+		{name: "source off", failure: feiniu.ErrAuth, off: true},
+		{name: "certificate", failure: feiniu.ErrCert},
+		{name: "forbidden", failure: &feiniu.HTTPError{Status: http.StatusForbidden}},
+		{name: "gate", failure: feiniu.ErrGate},
+		{name: "canceled", failure: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				l, _ := newLib(t, nil)
+				f := &startingFeiniu{pagedFeiniuRemote: &pagedFeiniuRemote{songs: makeSongs(1)}}
+				l.Servers = []Server{Feiniu{f}}
+				f.ready.Store(true)
+				f.beforePage = func(bool, int, int) error {
+					if len(f.ascSizes) == 1 {
+						f.ready.Store(false)
+						return tc.failure
+					}
+					return nil
+				}
+				go l.Run(ctx)
+				synctest.Wait()
+				time.Sleep(3 * time.Minute)
+				synctest.Wait()
+				if len(f.ascSizes) != 1 || l.Status().Last.Error == "" {
+					t.Fatal("scanned again before the login recovered")
+				}
+				if tc.manual {
+					if err := l.SetEvery(ctx, 0); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				if tc.off {
+					if err := l.SetFeiniu(ctx, false); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				before := l.Status().Last
+				f.ready.Store(true) // 已有登录探测成功
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				after := l.Status().Last
+				if tc.resume {
+					if len(f.ascSizes) != 2 || l.Size() != 1 || after.Error != "" {
+						t.Fatalf("after recovery: calls=%d tracks=%d", len(f.ascSizes), l.Size())
+					}
+				} else if after != before || len(f.ascSizes) != 1 {
+					t.Fatal("unexpected recovery scan")
+				}
+				if tc.manual {
+					if err := l.SetEvery(ctx, 15); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				time.Sleep(3 * time.Minute)
+				synctest.Wait()
+				if l.Status().Last != after {
+					t.Fatal("recovery scheduled another scan")
+				}
+			})
+		})
+	}
+}
+
 func TestSyncFailureReasons(t *testing.T) {
 	ctx := t.Context()
 	l, _ := newLib(t, nil)

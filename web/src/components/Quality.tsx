@@ -13,9 +13,13 @@ export interface QualityRef { track?: number; online?: string; title: string; ar
 /** The web player's 音质 and how to change it. */
 export interface RateChoice { value: number; rates: readonly number[]; pick: (kbps: number) => void; /** asked as AAC (#55); MP3 where nothing can make it */ codec?: string }
 
-const fixedLabel = (t: SongTech) => t.missing_tail_ms
-  ? (t.dts ? 'DTS' : 'CUE') + ' · 末尾缺约 ' + (t.missing_tail_ms / 1000).toFixed(1) + ' 秒'
-  : t.dts ? 'DTS 转码' : 'CUE 分轨';
+const fixedSource = (t: SongTech) => t.cue ? 'CUE' : t.dts ? 'DTS' : t.wma ? 'WMA' : '';
+function fixedLabel(t: SongTech) {
+  const source = fixedSource(t);
+  if (!source) return '';
+  if (t.missing_tail_ms) return `${source} · 末尾缺约 ${(t.missing_tail_ms / 1000).toFixed(1)} 秒`;
+  return t.cue ? 'CUE 分轨' : `${source} 转码`;
+}
 
 const tierName: Record<SongTech['tier'], string> = { hires: '高解析', lossless: '无损', high: '高品质', standard: '标准', '': '' };
 
@@ -87,7 +91,7 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
       if (original && x.source) return;
       // An online song's bit rate is known once its stream has been fetched; a smaller copy
       // once it has been made, a few seconds after the song is asked for.
-      const making = kbps && !x.original_only && !x.cue && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
+      const making = kbps && !x.original_only && !fixedSource(x) && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
       if ((!x.known && song.online || making) && ++tries < 6) t = setTimeout(read, 3000);
     }, () => {});
     read();
@@ -105,9 +109,11 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
   const converted = tech && song.mp3 && (tech.tier === 'hires' || tech.tier === 'lossless');
   const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} tight={tight} />;
   if (!tech) return <span ref={pill} className="tech-pill">{from}</span>;
-  const cueNote = tech.dts ? `这首歌由飞牛转成 MP3 320k。选择任何音质，播放和下载都会使用这份 MP3。${fixedLabel(tech)}。` : tech.cue ? `飞牛只提供转码后的单曲。即使选择原文件或省流音质，也会播放 MP3 320k。${fixedLabel(tech)}，来自${tech.from || '整轨'}。` : undefined;
+  const fixed = fixedLabel(tech);
+  const cueNote = tech.cue ? `飞牛只提供转码后的单曲。即使选择原文件或省流音质，也会播放 MP3 320k。${fixed}，来自${tech.from || '整轨'}。`
+    : fixed ? `这首歌由飞牛转成 MP3 320k。选择任何音质，播放和下载都会使用这份 MP3。${fixed}。` : undefined;
   const [tier, title, body] = stale ? ['', '换一个版本', null] : cueNote
-    ? [tech.tier, cueNote, <><span>MP3 320k</span><small>{fixedLabel(tech)}</small></>]
+    ? [tech.tier, cueNote, <><span>MP3 320k</span><small>{fixed}</small></>]
     : tech.from
     ? [tech.tier, `原文件 ${tech.from}，本机按选的音质放 ${tech.label}；点开换音质或版本`, <><b>转码</b><Label tech={tech} /><small>原 {tech.from}</small></>]
     : converted
@@ -149,6 +155,7 @@ function Versions({ song, current, cueNote, onPick, rate, onClose }: { song: Qua
         <ul className="version-list">
           {list.map((v) => {
             const k = keyOf(v), on = k === current;
+            const fixed = fixedLabel(v.tech);
             const up = resolveOrigin(v.source, v.origin ?? v.tech.upstream, v.online);
             const platformName = v.source === 'library'
               ? stopLabel.library
@@ -159,8 +166,8 @@ function Versions({ song, current, cueNote, onPick, rate, onClose }: { song: Qua
               <li key={`${k}:${v.source}:${up ?? ''}`}>
                 <button type="button" disabled={on || !!v.error || !onPick || busy !== null} aria-current={on || undefined} onClick={() => pick(v)}>
                   <SourceIcon name={v.source} origin={up} keyHint={v.online} />
-                  <span className="v-main"><b>{[v.title, singer(v.artist)].filter(Boolean).join(' · ')}</b><small>{[v.tech.cue || v.tech.dts ? fixedLabel(v.tech) : platformName, v.album, v.duration_ms ? length(v.duration_ms) : '', v.error].filter(Boolean).join(' · ')}</small></span>
-                  <span className={`quality q-${v.tech.tier || 'plain'}`}>{v.error ? '放不了' : v.tech.cue || v.tech.dts ? 'MP3 320k' : v.tech.label || '—'}</span>
+                  <span className="v-main"><b>{[v.title, singer(v.artist)].filter(Boolean).join(' · ')}</b><small>{[fixed || platformName, v.album, v.duration_ms ? length(v.duration_ms) : '', v.error].filter(Boolean).join(' · ')}</small></span>
+                  <span className={`quality q-${v.tech.tier || 'plain'}`}>{v.error ? '放不了' : fixed ? 'MP3 320k' : v.tech.label || '—'}</span>
                   {on ? <i className="v-now">在放</i> : busy === k ? <span className="spinner spinner-tiny" /> : null}
                 </button>
               </li>

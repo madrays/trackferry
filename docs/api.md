@@ -124,9 +124,9 @@
 
 音乐文件夹的 CUE 单曲使用普通曲目的接口和鉴权。原音质、时长、长度、Range 和 media_version 对应独立单曲。配置转码时只将这首的音频送入已有转码器。扫描报告在 skipped_by 和 skipped_some 说明未分轨的原因和示例。
 
-飞牛 CUE 分轨和 DTS 歌曲沿用现有曲目编号、鉴权和取流地址。同步报告的可选字段 `cue_pending` 表示待核验首数，多来源时飞牛的明细在 `parts`。核验失败的原因和例子仍在 `skipped_by`、`skipped_some`。
+飞牛 CUE 分轨、DTS 和 WMA 歌曲沿用现有曲目编号、鉴权和取流地址。同步报告的可选字段 `cue_pending` 表示待核验首数，多来源时飞牛的明细在 `parts`。核验失败的原因和例子仍在 `skipped_by`、`skipped_some`。
 
-`/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 表示飞牛转码的 DTS 歌曲，`from` 描述原文件，`missing_tail_ms` 只在缺尾时给出。曲库同步的大小和时长按实际单曲计算。网页、电视、音箱和原生客户端的播放与下载都返回同一份 MP3 320k，忽略其他有效音质档位。原生曲目的 `media_version` 与文件的 ETag 对应，Range 相对单曲开头计算。取不到完整单曲时返回 502。
+`/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 和 `wma: true` 分别表示飞牛转码的独立 DTS、WMA 歌曲。三者互斥。`from` 描述原文件，`missing_tail_ms` 只在缺尾时给出。曲库同步的大小和时长按实际单曲计算。网页、电视、音箱和原生客户端的播放与下载都返回同一份 MP3 320k，忽略其他有效音质档位。原生曲目的 `media_version` 与文件的 ETag 对应，Range 相对单曲开头计算。取不到完整单曲时返回 502。
 
 从残留 CUE 找回的单曲按完整文件播放。省流转码由本机 ffmpeg 完成。没有 ffmpeg 时，网页的 `/api/tech` 返回可选字段 `original_only: true`，表示只能播放原文件，无需轮询转码结果。
 

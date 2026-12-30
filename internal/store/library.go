@@ -410,6 +410,13 @@ func (s *Store) DropTracks(ctx context.Context, ids []int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := dropTracks(ctx, tx, ids); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func dropTracks(ctx context.Context, tx *sql.Tx, ids []int64) error {
 	delStmt, err := tx.PrepareContext(ctx, `DELETE FROM tracks WHERE id = ?`)
 	if err != nil {
 		return err
@@ -445,7 +452,7 @@ func (s *Store) DropTracks(ctx context.Context, ids []int64) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DropServer removes the tracks of a music server: those whose path starts with its prefix.
@@ -619,27 +626,40 @@ func (s *Store) SetSettings(ctx context.Context, kv map[string]string) error {
 	return tx.Commit()
 }
 
+type CueRejection struct {
+	Reason       string
+	RetryAfterMS int64
+}
+
 // CueRejections only includes definite failures, never network errors.
-func (s *Store) CueRejections(ctx context.Context) (map[string]string, error) {
-	rows, err := s.rd.QueryContext(ctx, "SELECT fingerprint, reason FROM cue_rejections")
+func (s *Store) CueRejections(ctx context.Context) (map[string]CueRejection, error) {
+	rows, err := s.rd.QueryContext(ctx, "SELECT fingerprint, reason, retry_after_ms FROM cue_rejections")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make(map[string]string)
+	out := make(map[string]CueRejection)
 	for rows.Next() {
-		var key, reason string
-		if err := rows.Scan(&key, &reason); err != nil {
+		var key string
+		var r CueRejection
+		if err := rows.Scan(&key, &r.Reason, &r.RetryAfterMS); err != nil {
 			return nil, err
 		}
-		out[key] = reason
+		out[key] = r
 	}
 	return out, rows.Err()
 }
 
-// A complete scan forgets failures whose source version disappeared.
-func (s *Store) UpdateCueRejections(ctx context.Context, add, forget map[string]string) error {
-	if len(add)+len(forget) == 0 {
+type CueChecks struct {
+	Verified       []TrackRow
+	Drop           []int64
+	Reject, Forget map[string]CueRejection
+}
+
+// Commit the song and its rejection together, even if the worker is stopped
+// mid-batch. A complete listing also forgets source versions that disappeared.
+func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) error {
+	if len(c.Verified)+len(c.Drop)+len(c.Reject)+len(c.Forget) == 0 {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -647,12 +667,20 @@ func (s *Store) UpdateCueRejections(ctx context.Context, add, forget map[string]
 		return err
 	}
 	defer tx.Rollback()
-	for key, reason := range add {
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO cue_rejections(fingerprint,reason) VALUES(?,?)", key, reason); err != nil {
+	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, nil); err != nil {
+		return err
+	}
+	if len(c.Drop) > 0 {
+		if err := dropTracks(ctx, tx, c.Drop); err != nil {
 			return err
 		}
 	}
-	for key := range forget {
+	for key, r := range c.Reject {
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO cue_rejections(fingerprint,reason,retry_after_ms) VALUES(?,?,?)", key, r.Reason, r.RetryAfterMS); err != nil {
+			return err
+		}
+	}
+	for key := range c.Forget {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=?", key); err != nil {
 			return err
 		}

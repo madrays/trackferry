@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -370,7 +371,28 @@ type Song struct {
 
 // A WAV container can hold DTS instead of PCM.
 func (s Song) DTS() bool {
-	return strings.Contains(strings.ToLower(s.Audio.Codec), "dts") || strings.EqualFold(s.Audio.Format, "dts") || strings.EqualFold(s.Audio.Container, "dts")
+	return strings.Contains(strings.ToLower(s.Audio.Codec), "dts") ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Format), "dts") ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "dts")
+}
+
+// WMAPath also works for older index rows that only kept the file name.
+func WMAPath(name string) bool {
+	return strings.EqualFold(path.Ext(strings.TrimSpace(name)), ".wma")
+}
+
+// ASF alone does not identify the audio codec.
+func (s Song) WMA() bool {
+	if WMAPath(s.Audio.Path) ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Format), "wma") ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "wma") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Audio.Codec)) {
+	case "wma", "wmav1", "wmav2", "wmapro", "wmalossless", "wmavoice":
+		return true
+	}
+	return false
 }
 
 type songPage struct {

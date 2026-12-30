@@ -1,12 +1,14 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,11 +35,17 @@ const (
 	dtsNoDuration  = "飞牛没有给出这首 DTS 歌曲的时长，请在飞牛音乐里重新扫描后再同步"
 	dtsBadLength   = "DTS 转成 MP3 后时长不符，请检查原文件是否完整，再让飞牛重新扫描"
 	dtsUnavailable = "飞牛未能把 DTS 歌曲转成可播放的 MP3，下次同步重试"
+	wmaNoDuration  = "飞牛没有给出这首 WMA 歌曲的时长，请在飞牛音乐里重新扫描后再同步"
+	wmaBadLength   = "WMA 转成 MP3 后时长不符，请检查原文件是否完整，再让飞牛重新扫描"
+	wmaUnavailable = "飞牛未能把 WMA 歌曲转成可播放的 MP3，下次同步重试"
 )
 
 func unavailableReason(t store.TrackRow) string {
 	if t.Cue.Source.DTS {
 		return dtsUnavailable
+	}
+	if t.Cue.Source.WMA {
+		return wmaUnavailable
 	}
 	return cueUnavailable
 }
@@ -53,6 +61,15 @@ func currentCueReason(reason string) string {
 	return reason
 }
 
+const (
+	cueRetryDelay = 24 * time.Hour
+	cueRetryLimit = 32
+)
+
+func cueLengthMismatch(reason string) bool {
+	return reason == cueBadLength || reason == dtsBadLength || reason == wmaBadLength
+}
+
 // Include the same listing fields as a verified cache hit. A repair, a new
 // import or a different account must not inherit the earlier failure.
 func cueFingerprint(t store.TrackRow) string {
@@ -65,9 +82,47 @@ type cueBatch struct {
 	generation   uint64
 	report, part *Report
 	tracks       []store.TrackRow
+	retries      map[string]store.CueRejection // GUID -> rejection kept until verification
 	// Only the single verification worker touches these results. A five-minute
 	// rescan can supersede a batch just before its five-minute publication.
 	pending []cueCheck
+}
+
+type cueRetry struct {
+	track *store.TrackRow
+	prior store.CueRejection
+}
+
+// Oldest due first, including pre-upgrade rows with no deadline. Alternate
+// which queue goes first since a rescan can interrupt even the first song.
+func (b *cueBatch) queueRetries(rep *Report, due []cueRetry) {
+	if len(due) == 0 {
+		return
+	}
+	slices.SortStableFunc(due, func(a, b cueRetry) int {
+		return cmp.Compare(a.prior.RetryAfterMS, b.prior.RetryAfterMS)
+	})
+	n := min(len(due), cueRetryLimit)
+	for _, r := range due[n:] {
+		rep.skip(currentCueReason(r.prior.Reason), r.track.Title)
+	}
+	b.part = rep
+	rep.CuePending += n
+	b.retries = make(map[string]store.CueRejection, n)
+	// Only the front of a potentially very large queue changes.
+	k := min(len(b.tracks), n)
+	fresh := b.tracks[:k]
+	front := make([]store.TrackRow, 0, k+n)
+	for i, r := range due[:n] {
+		if len(fresh) > 0 && (i > 0 || b.scanID%2 == 1) {
+			front = append(front, fresh[0])
+			fresh = fresh[1:]
+		}
+		b.retries[r.track.GUID] = r.prior
+		front = append(front, *r.track)
+	}
+	front = append(front, fresh...)
+	b.tracks = slices.Replace(b.tracks, 0, k, front...)
 }
 
 func (r *Report) skip(why, name string) {
@@ -121,7 +176,7 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		}
 	}
 	b.pending = nil
-	todo := make([]store.TrackRow, 0, len(b.tracks))
+	todo := b.tracks[:0]
 	for _, t := range b.tracks {
 		if old, ok := prior[t.GUID]; ok && cueFingerprint(old.track) == cueFingerprint(t) {
 			t.Cue, t.Size, t.DurationMS, t.SampleRate = old.track.Cue, old.track.Size, old.track.DurationMS, old.track.SampleRate
@@ -159,11 +214,15 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case l.CueCache.Scope() != t.Cue.Source.Scope:
+			return feiniu.ErrNotLinked
 		case t.Cue.Source.DTS && errors.Is(err, feiniu.ErrCueLength):
 			why = dtsBadLength
-		case t.Cue.Source.DTS && err != nil:
+		case t.Cue.Source.WMA && errors.Is(err, feiniu.ErrCueLength):
+			why = wmaBadLength
+		case t.Cue.Source.Standalone() && err != nil:
 			// 8192 on an ordinary file says nothing about a CUE cut point.
-			why = dtsUnavailable
+			why = unavailableReason(t)
 		case errors.Is(err, feiniu.ErrCueStart):
 			why = cueBadStart
 		case errors.Is(err, feiniu.ErrCueLength):
@@ -191,36 +250,47 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 	checks := b.pending
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if l.cueGeneration.Load() != b.generation || b.tracks[0].Cue.Source.Scope != l.CueCache.Scope() {
 		return nil
 	}
-	var good []store.TrackRow
-	var gone []int64
-	rejected := map[string]string{}
+	now := time.Now()
+	changes := store.CueChecks{Reject: map[string]store.CueRejection{}, Forget: map[string]store.CueRejection{}}
 	for _, c := range checks {
-		if c.why == "" {
-			good = append(good, c.track)
-		} else if c.why != unavailableReason(c.track) {
-			rejected[cueFingerprint(c.track)] = c.why
+		prior, retry := b.retries[c.track.GUID]
+		switch {
+		case c.why == "":
+			changes.Verified = append(changes.Verified, c.track)
+			if retry {
+				changes.Forget[cueFingerprint(c.track)] = prior
+			}
+		case c.why == unavailableReason(c.track):
+			if retry {
+				// Keep the last definite reason. Try again next scan, behind
+				// songs already waiting, without memorizing a network failure.
+				prior.RetryAfterMS = now.UnixMilli()
+				changes.Reject[cueFingerprint(c.track)] = prior
+			}
+		default:
+			r := store.CueRejection{Reason: c.why}
+			if cueLengthMismatch(c.why) {
+				if retry {
+					r.Reason = prior.Reason
+				}
+				r.RetryAfterMS = now.Add(cueRetryDelay).UnixMilli()
+			}
+			changes.Reject[cueFingerprint(c.track)] = r
 			if c.track.ID != 0 {
-				gone = append(gone, c.track.ID)
+				changes.Drop = append(changes.Drop, c.track.ID)
 			}
 		}
 	}
-	if len(good) > 0 {
-		if err := l.st.SaveTracks(ctx, b.scanID, good, nil); err != nil {
-			return err
-		}
-	}
-	if len(gone) > 0 {
-		if err := l.st.DropTracks(ctx, gone); err != nil {
-			return err
-		}
-	}
-	if err := l.st.UpdateCueRejections(ctx, rejected, nil); err != nil {
+	if err := l.st.SaveCueChecks(ctx, b.scanID, changes); err != nil {
 		return err
 	}
-	if len(good) > 0 || len(gone) > 0 {
+	if len(changes.Verified) > 0 || len(changes.Drop) > 0 {
 		if err := l.Load(ctx); err != nil {
 			l.mu.Lock()
 			l.loaded = false
@@ -231,8 +301,8 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 	l.mu.Lock()
 	update := func(rep *Report) {
 		rep.CuePending -= len(checks)
-		rep.Added += len(good)
-		rep.Removed += int64(len(gone))
+		rep.Added += len(changes.Verified)
+		rep.Removed += int64(len(changes.Drop))
 		for _, c := range checks {
 			if c.why != "" {
 				rep.skip(c.why, c.track.Title)
@@ -243,7 +313,7 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 	if b.report != b.part {
 		update(b.report)
 	}
-	for _, t := range good {
+	for _, t := range changes.Verified {
 		for i := range b.part.Roots {
 			if b.part.Roots[i].Name == t.Root {
 				b.part.Roots[i].Tracks++

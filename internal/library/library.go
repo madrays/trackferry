@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"trackferry/internal/audio"
+	"trackferry/internal/feiniu"
 	"trackferry/internal/names"
 	"trackferry/internal/store"
 )
@@ -437,6 +438,11 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 	}
 	rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool {
 		k := l.sourceOf(t)
+		// A previous scan could accept a .wma by a conflicting format tag.
+		// Keep it out of playback until the startup scan verifies the MP3.
+		if k == KindFeiniu && t.Cue == nil && feiniu.WMAPath(t.FilePath) {
+			return true
+		}
 		_, on := rank[k]
 		return k != "" && !on || t.Cue != nil && t.Cue.Local == nil && t.Cue.Source.Scope != cueScope
 	})
@@ -582,6 +588,7 @@ func (l *Library) Run(ctx context.Context) {
 		workers.Go(func() { l.runCues(ctx) })
 	}
 	failed := 0
+	startup := true
 	for {
 		sctx, cancel := context.WithCancel(ctx)
 		l.mu.Lock()
@@ -591,6 +598,14 @@ func (l *Library) Run(ctx context.Context) {
 		if err != nil && sctx.Err() == nil {
 			l.log.Warn("曲库　同步失败", "原因", syncReason(err), "可重试", again)
 		}
+		// 服务同时启动时可能暂时拒绝登录。只观察已有探测的结果，不用全库同步探测账号。
+		var refused Server
+		if startup && !again && sctx.Err() == nil && errors.Is(err, feiniu.ErrAuth) {
+			if srv := l.ServerKind(KindFeiniu); srv != nil && srv.Linked() && !srv.Ready() {
+				refused = srv
+			}
+		}
+		startup = false
 		retry := time.Duration(0)
 		if again && sctx.Err() == nil {
 			retry = retryAfter << min(failed, 6)
@@ -599,10 +614,15 @@ func (l *Library) Run(ctx context.Context) {
 			failed = 0
 		}
 		cancel()
-		for since, due := time.Now(), false; !due; {
-			next := l.until(ctx, since, retry)
+		since := time.Now()
+		next := l.until(ctx, since, retry)
+		for due := false; !due; {
+			var checkLogin <-chan time.Time
 			if next == nil { // 关闭自动同步时，丢掉这轮的退避，重新开启按新周期算。
 				failed, retry = 0, 0
+				refused = nil
+			} else if refused != nil {
+				checkLogin = time.After(retryAfter)
 			}
 			select {
 			case <-ctx.Done():
@@ -611,7 +631,10 @@ func (l *Library) Run(ctx context.Context) {
 				due = true
 			case <-l.trigger:
 				due = true
+			case <-checkLogin:
+				due = refused.Ready() && l.Every(ctx) > 0 && l.Sources(ctx).Feiniu
 			case <-l.retimed:
+				next = l.until(ctx, since, retry)
 			}
 		}
 	}
@@ -844,7 +867,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			rep.Parts = append(rep.Parts, part)
 			l.mu.Unlock()
 		}
-		err := l.sync(ctx, id, part, srv, missing, work)
+		err := l.sync(ctx, id, part, srv, missing, work, failures)
 		l.mu.Lock()
 		part.FinishedMS = time.Now().UnixMilli()
 		if part != rep {
@@ -875,7 +898,8 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			reason := syncReason(err)
 			failures.timeout = failures.timeout || reason == syncTimedOut
 			// 其他服务器的整轮失败沿用原退避，它们可能只返回脱敏后的普通错误。
-			failures.temporary = failures.temporary || reason == syncOffline || (srv.Kind() != KindFeiniu && reason == syncOther)
+			failures.temporary = failures.temporary || reason == syncOffline || reason == syncServerError ||
+				(srv.Kind() != KindFeiniu && reason == syncOther)
 			if failures.first == nil {
 				failures.first = err
 			}

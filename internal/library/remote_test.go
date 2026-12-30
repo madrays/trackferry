@@ -505,6 +505,115 @@ func TestFeiniuMidPageTimeout(t *testing.T) {
 	}
 }
 
+func TestFeiniuTimeoutBeforePageLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		l, _ := newLib(t, nil)
+		songs := makeSongs(1800)
+		f := &pagedFeiniuRemote{songs: songs[1200:1201], enableDesc: true}
+		l.Servers = []Server{Feiniu{f}}
+		scan(t, l, 1)
+		old, _ := l.ByPath("fn:g1200")
+
+		// 正向读完 1000 首后缩页，第 6 页超出上限。倒序两页只能补回最后 400 首。
+		f.songs, f.maxPage = songs, 2
+		firstSmall := 0
+		f.beforePage = func(desc bool, page, size int) error {
+			if !desc && firstSmall == 0 {
+				if size == pageSize {
+					firstSmall = page
+				} else if page == 2 {
+					return context.DeadlineExceeded
+				}
+			}
+			return nil
+		}
+		go l.Run(ctx)
+		synctest.Wait()
+		st := l.Status()
+		if firstSmall != 6 || st.Seen != 1400 || st.Last.Error == "" || st.Last.Removed != 0 || l.Size() != 1401 {
+			t.Fatalf("first small page=%d seen=%d tracks=%d report=%+v", firstSmall, st.Seen, l.Size(), st.Last)
+		}
+		if kept, ok := l.ByPath("fn:g1200"); !ok || kept.ID != old.ID {
+			t.Fatal("incomplete scan lost the old song in the gap")
+		}
+		time.Sleep(59 * time.Second)
+		synctest.Wait()
+		if l.Status().Last != st.Last {
+			t.Fatal("retried before the backoff elapsed")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if l.Status().Last.Error != "" || l.Size() != len(songs) {
+			t.Fatal("the next full-size scan did not fill the gap")
+		}
+	})
+}
+
+func TestFeiniuPageLimitRetryDecision(t *testing.T) {
+	limit := &feiniu.APIError{Code: 400, Msg: "page limit"}
+	timeout := &feiniu.HTTPError{Status: http.StatusGatewayTimeout}
+	t.Run("partial sync after first page fallback", func(t *testing.T) {
+		ctx := t.Context()
+		l, _ := newLib(t, nil)
+		if err := l.st.SetSetting(ctx, SettingOrder, "feiniu,files"); err != nil {
+			t.Fatal(err)
+		}
+		f := &pagedFeiniuRemote{songs: makeSongs(450), rejectAbove: 200, maxPage: 1, pageErr: true, enableDesc: true}
+		l.Servers = []Server{Feiniu{f}}
+		for _, cause := range []error{timeout, limit} {
+			f.rejectErr = cause
+			retry, err := l.guarded(ctx)
+			parts := l.Status().Last.Parts
+			if err != nil || retry != (cause == timeout) || len(parts) != 1 || parts[0].Error == "" || l.Size() != 400 {
+				t.Fatalf("fallback on %v: retry=%t err=%v tracks=%d", cause, retry, err, l.Size())
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name      string
+		count     int
+		asc, desc error // 大页翻到第二页时的结果
+		small     error
+		wantErr   error
+		retry     bool
+	}{
+		{"forward gap", 650, timeout, nil, limit, limit, true},
+		{"reverse gap", 650, limit, timeout, limit, limit, true},
+		{"no timeout", 650, limit, limit, nil, limit, false},
+		{"backfilled", 450, timeout, nil, limit, nil, false},
+		{"auth", 650, timeout, nil, feiniu.ErrAuth, feiniu.ErrAuth, false},
+		{"certificate", 650, timeout, nil, feiniu.ErrCert, feiniu.ErrCert, false},
+		{"canceled", 650, timeout, nil, context.Canceled, context.Canceled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, _ := newLib(t, nil)
+			f := &pagedFeiniuRemote{songs: makeSongs(tc.count), maxSize: 300, enableDesc: true}
+			l.Servers = []Server{Feiniu{f}}
+			f.beforePage = func(desc bool, page, size int) error {
+				switch {
+				case page == 1:
+					return nil
+				case size == pageSize:
+					return tc.small
+				case desc:
+					return tc.desc
+				default:
+					return tc.asc
+				}
+			}
+			retry, err := l.guarded(t.Context())
+			if retry != tc.retry || !errors.Is(err, tc.wantErr) || errors.Is(err, timeout) {
+				t.Fatalf("retry=%t err=%v", retry, err)
+			}
+			if tc.wantErr == nil && l.Size() != tc.count {
+				t.Fatalf("backfill lost songs: %d", l.Size())
+			}
+		})
+	}
+}
+
 func TestFeiniuSmallPageTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name string

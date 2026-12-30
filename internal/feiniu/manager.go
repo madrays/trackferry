@@ -48,7 +48,7 @@ type Manager struct {
 	lastErr string
 
 	lyrics        map[string]string
-	cue           map[string]string // also guards callers holding a pre-scan opener
+	cue           map[string]cueGuard // also guards callers holding a pre-scan opener
 	cueSlot       cueSlot
 	IndexedSingle func(guid, fileKey string) bool
 	IndexedCue    func(guid string) bool // persisted songs before the first listing
@@ -431,14 +431,19 @@ func (m *Manager) Cover(ctx context.Context, id string, size string) (*http.Resp
 	return c.media(ctx, c.http, "/static/cover", q, "")
 }
 
-var ErrCue = errors.New("飞牛分轨和 DTS 歌曲只能播放核对过的 MP3")
+var ErrCue = errors.New("飞牛分轨、DTS 和 WMA 歌曲只能播放核对过的 MP3")
+
+type cueGuard struct {
+	fileKey       string
+	transcodeOnly bool // a recovered single must never unlock a DTS or WMA original
+}
 
 func (m *Manager) markCue(c *client, songs []Song) {
 	m.recordCues(c, songs, true)
 }
 
-// Favorites and playlists can omit audioSpec, isCue and createdAt. They can
-// guard an unknown GUID, but cannot replace or remove the library's file key.
+// Favorites and playlists can omit audioSpec, isCue and createdAt. They may
+// block an original, but only a full listing can restore access to one.
 func (m *Manager) recordCues(c *client, songs []Song, full bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -449,14 +454,17 @@ func (m *Manager) recordCues(c *client, songs []Song, full bool) {
 		if s.GUID == "" {
 			continue
 		}
-		if s.Cue || s.DTS() {
+		transcodeOnly := s.DTS() || s.WMA()
+		if s.Cue || transcodeOnly {
 			if m.cue == nil {
-				m.cue = make(map[string]string)
+				m.cue = make(map[string]cueGuard)
 			}
-			if full {
-				m.cue[s.GUID] = s.CueFileKey()
+			if transcodeOnly {
+				m.cue[s.GUID] = cueGuard{transcodeOnly: true}
+			} else if full {
+				m.cue[s.GUID] = cueGuard{fileKey: s.CueFileKey()}
 			} else if _, known := m.cue[s.GUID]; !known {
-				m.cue[s.GUID] = ""
+				m.cue[s.GUID] = cueGuard{}
 			}
 			delete(m.lyrics, s.GUID)
 		} else if full {
@@ -467,9 +475,10 @@ func (m *Manager) recordCues(c *client, songs []Song, full bool) {
 
 func (m *Manager) isCue(guid string) bool {
 	m.mu.RLock()
-	key, listed := m.cue[guid]
+	guard, listed := m.cue[guid]
 	m.mu.RUnlock()
-	return m.IndexedCue != nil && m.IndexedCue(guid) || listed && (m.IndexedSingle == nil || !m.IndexedSingle(guid, key))
+	return guard.transcodeOnly || m.IndexedCue != nil && m.IndexedCue(guid) ||
+		listed && (m.IndexedSingle == nil || !m.IndexedSingle(guid, guard.fileKey))
 }
 
 // CueLyrics never supplements the per-track lyrics with album tags.
