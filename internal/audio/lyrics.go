@@ -20,6 +20,7 @@ var (
 	leadingClock = regexp.MustCompile("^" + lineClock.String())
 	lineNumber   = regexp.MustCompile(`^[（(]?\s*\p{Nd}+\s*[.．、)）:：-]?$`)
 	wordClock    = regexp.MustCompile(`<\s*` + clockPattern + `\s*>`)
+	wordText     = regexp.MustCompile(`[\p{L}\p{N}]`)
 	bareClock    = regexp.MustCompile(bareClockPattern)
 	bareWordRun  = regexp.MustCompile(`^(?:\p{L}+` + bareClockPattern + `){2,}$`)
 	lyricOffset  = regexp.MustCompile(`(?i)\[\s*offset\s*:\s*([+-]?)\s*(\d{1,12})\s*\]`)
@@ -96,7 +97,7 @@ func yrcInfoLine(trimmed string) (string, bool) {
 	return "[" + lyricTime(*info.T) + "]" + b.String(), true
 }
 
-// NormalizeLyrics 只供播放和预览，保留重复时间、空时间行和原来的行序。
+// NormalizeLyrics 只供播放和预览，保留不同时间的重复唱、空时间行和原来的行序。
 func NormalizeLyrics(text string) string {
 	out, _ := normalizeLyrics(text)
 	return out
@@ -151,6 +152,7 @@ func normalizeLyrics(text string) (string, bool) {
 	type parsedRow struct {
 		raw       string
 		hasTime   bool
+		multiTime bool
 		firstRaw  int64
 		firstTime string
 		tags      string
@@ -186,6 +188,7 @@ func normalizeLyrics(text string) (string, bool) {
 		var tags strings.Builder
 		var firstRaw int64
 		var firstTime string
+		var multiTime bool
 		rest := row[first[0]:]
 		for {
 			next := strings.TrimLeft(rest, " \t")
@@ -198,6 +201,8 @@ func normalizeLyrics(text string) (string, bool) {
 			if tags.Len() == 0 {
 				firstRaw = rawMS
 				firstTime = stamp
+			} else if rawMS != firstRaw {
+				multiTime = true
 			}
 			tags.WriteString("[" + stamp + "]")
 			rest = next[len(m[0]):]
@@ -205,6 +210,7 @@ func normalizeLyrics(text string) (string, bool) {
 		parsed[i] = parsedRow{
 			raw:       row,
 			hasTime:   true,
+			multiTime: multiTime,
 			firstRaw:  firstRaw,
 			firstTime: firstTime,
 			tags:      tags.String(),
@@ -220,17 +226,22 @@ func normalizeLyrics(text string) (string, bool) {
 	}
 	out := make([]outRow, 0, len(parsed))
 	timedTextLines, plainTextLines := 0, 0
-	emitTimed := func(tags, firstTime, body string) {
+	emitTimed := func(p parsedRow, body string) {
 		body = shiftWords(body, offset)
-		if fw := wordClock.FindStringIndex(body); fw != nil && strings.TrimSpace(body[:fw[0]]) != "" {
-			body = "<" + firstTime + ">" + body
+		fw := wordClock.FindStringIndex(body)
+		if fw != nil && strings.TrimSpace(body[:fw[0]]) != "" {
+			body = "<" + p.firstTime + ">" + body
 		}
 		plainBody := strings.TrimSpace(wordClock.ReplaceAllString(body, ""))
 		hasText := plainBody != ""
 		if hasText {
+			// 多个行首会让播放端舍弃字时。仅逐字行的起点全相同时保留一个。
+			if fw != nil && !p.multiTime {
+				p.tags = p.tags[:len(p.firstTime)+2]
+			}
 			timedTextLines++
 		}
-		out = append(out, outRow{text: tags + body, plainBody: plainBody, hasTime: true, hasText: hasText})
+		out = append(out, outRow{text: p.tags + body, plainBody: plainBody, hasTime: true, hasText: hasText})
 	}
 
 	for i, p := range parsed {
@@ -243,7 +254,7 @@ func normalizeLyrics(text string) (string, bool) {
 		}
 		matches := lineClock.FindAllStringIndex(p.body, -1)
 		if len(matches) == 0 && strings.Count(p.body, ":") < 2 {
-			emitTimed(p.tags, p.firstTime, p.body)
+			emitTimed(p, p.body)
 			continue
 		}
 		// 判定行内方括号时间是同时间原文/译文挤在一行，还是合法逐字，否则只去方括号。
@@ -273,10 +284,10 @@ func normalizeLyrics(text string) (string, bool) {
 			}
 		}
 		if sameSplit {
-			for _, seg := range segs {
-				emitTimed(p.tags, p.firstTime, seg)
-			}
-			continue
+			// 分隔译文的方括号已去掉，各段仍可能有尖括号或裸字时。
+			matches = nil
+		} else {
+			segs = []string{p.body}
 		}
 
 		var nextRaw int64
@@ -286,7 +297,9 @@ func normalizeLyrics(text string) (string, bool) {
 				break
 			}
 		}
-		emitTimed(p.tags, p.firstTime, inlineWords(p.body, matches, p.firstRaw, nextRaw))
+		for _, seg := range segs {
+			emitTimed(p, inlineWords(seg, matches, p.firstRaw, nextRaw))
+		}
 	}
 
 	demote := timedTextLines == 0 || (timedTextLines == 1 && plainTextLines >= 2)
@@ -339,9 +352,10 @@ func inlineWords(original string, square [][]int, start, next int64) string {
 		if i == 0 {
 			segment = strings.TrimLeft(segment, " \t")
 		}
-		// 尖括号可以显式标出首字起点，其余字时之间都应有文字。
+		// 尖括号可以显式标出首字起点。方括号时钟之间只有破折号等符号时，不放宽尾标边界。
 		if i > 0 || segment != "" {
-			dense = dense && ms > prev && segment != "" && segment == strings.TrimSpace(segment)
+			dense = dense && ms > prev && segment != "" && segment == strings.TrimSpace(segment) &&
+				(len(square) == 0 || wordText.MatchString(segment))
 		}
 		// 邻句可能重叠。仅允许最后一个不带正文的结束标记延后两秒以内。
 		if dense && i == len(matches)-1 && strings.TrimSpace(body[loc[1]:]) == "" &&
