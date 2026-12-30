@@ -58,6 +58,14 @@ public sealed class WindowMaterialTests
     }
 
     [Fact]
+    public void LyricsStayOnTheirMonitorEvenAboveOrLeftOfThePrimaryScreen()
+    {
+        Assert.Equal((-1500, -440), StageStyles.LyricsPosition(-1500, -440, 880, 180, -1920, -1080, 0, 0));
+        Assert.Equal((-880, -180), StageStyles.LyricsPosition(-20, -50, 880, 180, -1920, -1080, 0, 0));
+        Assert.Equal((-40, 20), StageStyles.LyricsPosition(90, 10, 880, 180, 0, 20, 800, 150));
+    }
+
+    [Fact]
     public void SweepUsesWholeTextElementsWhenSeekingAcrossWrappedLyrics()
     {
         const string line = "清晨 e\u0301 🌊\n水面和月光";
