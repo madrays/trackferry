@@ -261,7 +261,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 
 	var files map[string]store.FeiniuCueFile
-	var rejected map[string]string
+	var rejected map[string]store.CueRejection
 	if scope != "" {
 		files, err = l.st.FeiniuCueFiles(ctx, scope)
 		if err != nil {
@@ -603,7 +603,9 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		// A duplicate page can hide a single cut or the entire file, even twice.
 		// Do not change the selected GUID or the eligibility of the remaining cuts.
 		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return r.Track.Cue == nil || !r.Track.Cue.Source.Standalone() })
-		rejected, hearts = nil, nil
+		// Standalone songs still observe their cooldown. This listing can
+		// neither schedule rechecks nor retire missing rejection records.
+		hearts = nil
 	} else if scope != "" {
 		changes, err = l.resolveCueFiles(ctx, srv, cueRows, files, known, seen, fresh, hearts)
 		if err != nil {
@@ -624,8 +626,10 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	for p := range changes.Drop {
 		discard(p)
 	}
+	now := time.Now().UnixMilli()
+	var due []cueRetry
 	l.mu.Lock()
-	for _, row := range cueRows {
+	for i, row := range cueRows {
 		t := row.Track
 		if raw := RemotePrefix + row.GUID; raw != t.Path {
 			discard(raw)
@@ -666,9 +670,15 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				}
 				if len(rejected) > 0 && old.ID == 0 {
 					key := cueFingerprint(t)
-					if reason := rejected[key]; reason != "" {
-						delete(rejected, key)
-						rep.skip(currentCueReason(reason), t.Title)
+					if r := rejected[key]; r.Reason != "" {
+						delete(rejected, key) // still listed, keep the stored rejection until success
+						reason := currentCueReason(r.Reason)
+						if !uncertain && cueLengthMismatch(reason) && r.RetryAfterMS <= now {
+							cueRows[i].Track = t
+							due = append(due, cueRetry{&cueRows[i].Track, r})
+						} else {
+							rep.skip(reason, t.Title)
+						}
 						continue
 					}
 				}
@@ -684,6 +694,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			rep.Added++
 		}
 	}
+	work.queueRetries(rep, due)
 	l.mu.Unlock()
 	lit, err := l.st.TracksAt(ctx, slices.Collect(maps.Keys(hearts)))
 	if err != nil {
@@ -730,8 +741,10 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		n += int64(len(part))
 	}
 	gone = nil
-	if err := l.st.UpdateCueRejections(ctx, nil, rejected); err != nil {
-		return err
+	if !uncertain && len(rejected) > 0 {
+		if err := l.st.SaveCueChecks(ctx, id, store.CueChecks{Forget: rejected}); err != nil {
+			return err
+		}
 	}
 	pending[prefix] = missing
 	l.mu.Lock()
