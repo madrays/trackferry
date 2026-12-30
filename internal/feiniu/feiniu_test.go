@@ -378,6 +378,9 @@ func TestSongsDescAndParamErrors(t *testing.T) {
 		ErrNotLinked,
 		ErrGate,
 		ErrGateCode,
+		errForbidden,
+		&HTTPError{Status: http.StatusUnauthorized},
+		&HTTPError{Status: http.StatusForbidden},
 		context.Canceled,
 		clean(&url.Error{Op: "Get", URL: "https://nas/x", Err: errors.New("connection refused")}),
 	} {

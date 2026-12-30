@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"trackferry/internal/feiniu"
@@ -70,17 +72,45 @@ func (Feiniu) initialPageSize() int            { return feiniuPageSize }
 func (Feiniu) isPageLimitError(err error) bool { return feiniu.IsParamError(err) }
 
 func (Feiniu) canFallbackPageSize(page int, err error) bool {
-	if !feiniu.CanFallbackPageSize(err) {
-		return false
-	}
 	if page == 1 {
-		return true // probe for servers that reject large pages
+		return feiniu.CanFallbackPageSize(err) // probe for servers that reject large pages
 	}
 	// Later pages may have hit a page limit. Only retry timeouts with smaller pages.
+	return syncReason(err) == syncTimedOut
+}
+
+const (
+	syncTimedOut = "请求超时"
+	syncOffline  = "连接失败"
+	syncOther    = "其他异常"
+)
+
+// 上游错误可能带地址或歌曲信息。日志只写固定类别，调度不解析错误文案。
+func syncReason(err error) string {
 	var timeout interface{ Timeout() bool }
 	var status *feiniu.HTTPError
-	return errors.As(err, &timeout) && timeout.Timeout() ||
-		errors.As(err, &status) && (status.Status == http.StatusRequestTimeout || status.Status == http.StatusGatewayTimeout)
+	var op *net.OpError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "已取消"
+	case errors.Is(err, feiniu.ErrCert):
+		return "证书不匹配"
+	case feiniu.IsAccessError(err):
+		return "授权失败"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return syncTimedOut
+	case errors.As(err, &status):
+		switch status.Status {
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return syncTimedOut
+		case http.StatusBadGateway, http.StatusServiceUnavailable:
+			return syncOffline
+		}
+	case errors.As(err, &op), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return syncOffline
+	}
+	return syncOther
 }
 
 func (f Feiniu) rowsDesc(ctx context.Context, page, size int) ([]Row, int, bool, error) {
@@ -394,11 +424,42 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		return pageNew, maxAddedMS, nil
 	}
 
+	// 只重读飞牛列表已经缩小的页。第一首都没读到时仍只试大、小页各一次。
+	// 只有成功的返回才进入计数、去重和落库，正反向共用同一套退避。
+	readPage := func(page, size int, tail tailPager) (rows []Row, n int, supported bool, err error) {
+		supported = true
+		for retry := 0; ; retry++ {
+			if err = ctx.Err(); err != nil {
+				return nil, 0, true, err
+			}
+			if tail == nil {
+				rows, n, err = srv.Rows(ctx, page, size)
+			} else {
+				rows, n, supported, err = tail.rowsDesc(ctx, page, size)
+			}
+			if retry > 0 {
+				direction := "正向"
+				if tail != nil {
+					direction = "倒序"
+				}
+				l.log.Info("曲库　飞牛音乐重读曲目页", "方向", direction, "页码", page, "每页", size, "重试次数", retry, "成功", err == nil)
+			}
+			if err == nil || !supported || got == 0 || size > pageSize || srv.Kind() != KindFeiniu || retry >= 2 || syncReason(err) != syncTimedOut {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return nil, 0, true, ctx.Err()
+			case <-time.After(250 * time.Millisecond << retry):
+			}
+		}
+	}
+
 	prev := ""
 	hitLimit := false
 	var pageErr error
 	for page := 1; ; page++ {
-		songs, n, err := srv.Rows(ctx, page, reqSize)
+		songs, n, _, err := readPage(page, reqSize, nil)
 		if err != nil {
 			if adaptive && reqSize > pageSize && ctx.Err() == nil && pager.canFallbackPageSize(page, err) {
 				// Resume at the last full small page. If the server clamped to e.g. 300,
@@ -463,7 +524,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			descPrev := ""
 			descZero, descRaw := 0, 0
 			for page := 1; got < total; page++ {
-				songs, n, supported, err := tp.rowsDesc(ctx, page, descSize)
+				songs, n, supported, err := readPage(page, descSize, tp)
 				if !supported {
 					break
 				}
@@ -639,7 +700,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	l.mu.Lock()
 	for why, n := range rep.SkippedBy {
-		l.log.Info("曲库　"+srv.Name()+"里这些歌没收进来", "原因", skipReason(why), "首数", n, "例如", strings.Join(rep.SkippedSome[why], "；"))
+		l.log.Info("曲库　"+srv.Name()+"里这些歌没收进来", "原因", skipReason(why), "首数", n)
 	}
 	l.mu.Unlock()
 	missing := make(map[int64]bool)

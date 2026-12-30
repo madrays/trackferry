@@ -69,17 +69,21 @@ func IsParamError(err error) bool {
 	return errors.As(err, &he) && (he.Status == http.StatusBadRequest || he.Status == http.StatusUnprocessableEntity)
 }
 
+// IsAccessError also covers access refusals that do not expire a saved login.
+func IsAccessError(err error) bool {
+	var he *HTTPError
+	return errors.Is(err, ErrAuth) || errors.Is(err, ErrNotLinked) ||
+		errors.Is(err, errForbidden) || errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, ErrGate) || errors.Is(err, ErrGateCode) ||
+		errors.As(err, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
+}
+
 // CanFallbackPageSize reports whether a page-1 error with a large page size should be retried
 // once with the default smaller page size. Auth, certificate, gate, cancellation, and
 // non-timeout transport failures must not be retried; timeouts may be caused by an oversized
 // page and are allowed to fall back (callers check ctx.Err() == nil before retrying).
 func CanFallbackPageSize(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, ErrAuth) || errors.Is(err, ErrCert) || errors.Is(err, ErrNotLinked) ||
-		errors.Is(err, ErrGate) || errors.Is(err, ErrGateCode) ||
-		errors.Is(err, context.Canceled) {
+	if err == nil || IsAccessError(err) || errors.Is(err, ErrCert) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
