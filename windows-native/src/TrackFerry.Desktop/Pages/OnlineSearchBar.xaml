@@ -1,0 +1,19 @@
+<UserControl
+    x:Class="TrackFerry.Desktop.Pages.OnlineSearchBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <ToggleSwitch x:Name="ShowRestrictedSwitch" MinWidth="0" VerticalAlignment="Center"
+                      OnContent="显示会员歌曲" OffContent="显示会员歌曲"
+                      AutomationProperties.Name="显示会员歌曲" Toggled="OnShowRestrictedToggled" />
+        <TextBlock x:Name="Status" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                   Foreground="{ThemeResource TfInk2Brush}" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="MoreButton" Grid.Column="2" Content="加载更多" Visibility="Collapsed" AllowFocusWhenDisabled="True"
+                Style="{StaticResource TfSecondaryButtonStyle}" Click="OnMoreClick" />
+    </Grid>
+</UserControl>

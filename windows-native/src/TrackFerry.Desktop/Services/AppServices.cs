@@ -26,6 +26,7 @@ public sealed partial class AppServices : IDisposable
         public bool WaterStageEnabled { get; set; } = true;
         public string[]? LibraryKinds { get; set; }
         public string? LibraryServer { get; set; }
+        public OnlineSearchPreferences? OnlineSearch { get; set; }
         // 以下四项是旧版 5 段配置，只在 Eq 为空时用来迁移
         public bool EqEnabled { get; set; } = true;
         public string? EqPresetId { get; set; }
@@ -225,6 +226,17 @@ public sealed partial class AppServices : IDisposable
 
     private bool _waterStageEnabled = true;
     private bool _hotCommentsEnabled = true;
+    private OnlineSearchPreferences _onlineSearch = new();
+    internal string SearchScope => CurrentPlaybackScopeId;
+    internal bool ShowRestrictedSearchSongs
+    {
+        get => _onlineSearch.ShowsRestricted(SearchScope);
+        set
+        {
+            if (_onlineSearch.SetShowRestricted(SearchScope, value)) SaveLocalPrefs();
+        }
+    }
+
     private string[]? _libraryKinds;
     private string? _libraryServer;
     public string[]? LastLibraryKinds => _libraryServer == CoreRepository.StreamCacheNamespace ? _libraryKinds : null;
@@ -1055,6 +1067,7 @@ public sealed partial class AppServices : IDisposable
                     .ToDictionary(pair => pair.Key, pair => pair.Value);
             _libraryKinds = dto.LibraryKinds;
             _libraryServer = dto.LibraryServer;
+            _onlineSearch = dto.OnlineSearch is { ShowRestrictedFor: not null } search ? search : new();
             _waterStageEnabled = dto.WaterStageEnabled;
             Eq = dto.Eq is { } saved
                 ? (saved with { Bypassed = false }).Sanitized()
@@ -1089,6 +1102,7 @@ public sealed partial class AppServices : IDisposable
                 Shortcuts = _shortcuts,
                 LibraryKinds = _libraryKinds,
                 LibraryServer = _libraryServer,
+                OnlineSearch = _onlineSearch,
                 WaterStageEnabled = _waterStageEnabled,
                 Eq = Eq with { Bypassed = false },
                 LyricsColorPresetId = LyricsColorPresetId,

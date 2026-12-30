@@ -1447,7 +1447,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         // 聚合搜索不带各平台的失败原因，也不标记近期播放失败的歌。在线部分与网页使用同一接口。
         var q = Uri.EscapeDataString(query);
         var library = GetRequiredObjectAsync($"/api/client/v1/search?q={q}&scope=library", ct);
-        var online = GetRequiredObjectAsync($"/api/library/online?q={q}", ct);
+        var online = SearchOnlineSongsAsync(query, 1, ct);
         var result = new SearchResultBundle(query, [], [], [], [], []);
         try
         {
@@ -1464,23 +1464,36 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
         try
         {
-            using var doc = await online.ConfigureAwait(false);
-            var r = doc.RootElement;
-            if (!r.TryGetProperty("songs", out var songs) || songs.ValueKind != JsonValueKind.Array)
-                throw new InvalidOperationException("服务器未返回在线歌曲");
-            string? reason = null;
-            if (r.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var source in sources.EnumerateArray())
-                {
-                    if (GetStr(source, "state") is not ("error" or "open" or "timeout")) continue;
-                    reason = GetStr(source, "detail") is { Length: > 0 } detail ? detail : "部分在线平台没有回应";
-                    break;
-                }
-            }
-            return result with { OnlineTracks = ParseOnlineSongs(songs), OnlineError = reason };
+            var page = await online.ConfigureAwait(false);
+            return result with { OnlineTracks = page.Tracks, OnlineError = page.Error, NextOnlinePage = page.NextPage };
         }
         catch (InvalidOperationException error) { return result with { OnlineError = error.Message }; }
+    }
+
+    public async Task<OnlineSearchPage> SearchOnlineSongsAsync(string query, int page, CancellationToken ct = default)
+    {
+        using var doc = await GetRequiredObjectAsync(
+            $"/api/library/online?q={Uri.EscapeDataString(query)}&page={page}", ct).ConfigureAwait(false);
+        return ParseOnlineSearchPage(doc.RootElement, page, NormalizeCover);
+    }
+
+    internal static OnlineSearchPage ParseOnlineSearchPage(JsonElement root, int requested, Func<string?, string?> normalizeCover)
+    {
+        if (!root.TryGetProperty("songs", out var songs) || songs.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("服务器未返回在线歌曲");
+        string? reason = null;
+        if (root.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var source in sources.EnumerateArray())
+            {
+                if (GetStr(source, "state") is not ("error" or "open" or "timeout")) continue;
+                reason = GetStr(source, "detail") is { Length: > 0 } detail ? detail : "部分在线平台没有回应";
+                break;
+            }
+        }
+        var page = GetInt(root, "page", requested);
+        int? next = GetBool(root, "more") && page >= requested && page < int.MaxValue ? page + 1 : null;
+        return new OnlineSearchPage(ParseOnlineSongs(songs, normalizeCover), next, reason);
     }
 
     // ==================== 歌词与偏移（±60s） ====================
@@ -2287,7 +2300,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             SourceKey: "library");
     }
 
-    private List<TrackItem> ParseOnlineSongs(JsonElement arr)
+    private static List<TrackItem> ParseOnlineSongs(JsonElement arr, Func<string?, string?> normalizeCover)
     {
         var list = new List<TrackItem>();
         foreach (var el in arr.EnumerateArray())
@@ -2304,7 +2317,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 key, title, artist, artist, album, album,
                 TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
                 GetStr(el, "format") ?? GetStr(el, "codec") ?? "", GetInt(el, "sample_rate"), GetInt(el, "bits"), GetInt(el, "bitrate_kbps"),
-                NormalizeCover(GetStr(el, "cover")),
+                normalizeCover(GetStr(el, "cover")),
                 0x1A4E5E, 0xF4C95D,
                 false, false, false, src, title,
                 SourceKey: rawSrc, Origin: rawOrigin, Also: GetStr(el, "also") ?? "",

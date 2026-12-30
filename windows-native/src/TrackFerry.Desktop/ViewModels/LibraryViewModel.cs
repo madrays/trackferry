@@ -63,6 +63,11 @@ public sealed partial class LibraryViewModel : ObservableObject
 
     public ObservableCollection<TrackItem> DisplayedTracks => _rows;
 
+    // 搜索结果切换或重排时，虚拟行的内容和下标可能在不同帧更新。
+    internal TrackItem? PlayableSearchRow(int index, object? content) =>
+        index >= 0 && index < _rows.Count && _rows[index].CanPlay && ReferenceEquals(_rows[index], content)
+            ? _rows[index] : null;
+
     public Task LoadExplicitTracks(IReadOnlyList<TrackItem> tracks, string? filter = null)
     {
         if (filter != null) FilterText = filter;

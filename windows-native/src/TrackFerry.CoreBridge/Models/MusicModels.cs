@@ -341,7 +341,10 @@ public sealed record SearchResultBundle(
     IReadOnlyList<PlaylistItem> Playlists,
     string? OnlineError = null,
     string? LibraryError = null
-);
+)
+{
+    public int? NextOnlinePage { get; init; }
+}
 
 /// <summary>
 /// 离线下载任务。
