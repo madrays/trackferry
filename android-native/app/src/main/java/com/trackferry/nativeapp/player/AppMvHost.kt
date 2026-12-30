@@ -10,6 +10,13 @@ import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.MvList
 import com.trackferry.nativeapp.network.MvPoolResult
 
+internal fun PlaybackStore.mvSong(): MvDeck.Song? {
+    val s = state.value
+    if (s.outputTargetId != "local") return null
+    val track = s.currentTrack ?: return null
+    return MvDeck.Song(track.id, track.libraryNumber(), s.isPlaying, s.queue.size, list = s.queue, origin = playOrigin)
+}
+
 /** 把 MV 接到这个应用的播放器、服务端和设置上。 */
 internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
     private val token get() = app.serverConfig.value.deviceToken
@@ -20,12 +27,7 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
     override val canAdmin: Boolean get() = live && app.currentMe.value.canSettings
 
     override val deck = object : MvDeck {
-        override fun song(): MvDeck.Song? {
-            val s = app.playbackStore.state.value
-            if (s.outputTargetId != "local") return null
-            val track = s.currentTrack ?: return null
-            return MvDeck.Song(track.id, track.libraryNumber(), s.isPlaying, s.queue.size, s.queue)
-        }
+        override fun song() = app.playbackStore.mvSong()
         override fun toggle() = app.playbackController.togglePlayPause()
         override fun next() = app.playbackController.nextTrack()
         // 复用传声的本机暂停记录，后续播控、切换设备、拔耳机和睡眠定时均能作废恢复。

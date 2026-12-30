@@ -73,6 +73,10 @@ class PlaybackStore(
     )
     val state: StateFlow<PlaybackSnapshot> = _state.asStateFlow()
 
+    /** 一次点播的归属。补齐列表、刷新元数据和自动连播都沿用，新的播控在发布状态前换掉它。 */
+    internal var playOrigin = Any()
+        private set
+
     init {
         resetNativeQueue(initialQueue, safeInitIndex)
     }
@@ -133,6 +137,7 @@ class PlaybackStore(
     ) = synchronized(queueLock) {
         if (tracks.isEmpty()) return@synchronized
         val safeIdx = resetNativeQueue(tracks, startIndex.coerceAtLeast(0), originalRanks).coerceAtMost(tracks.lastIndex)
+        playOrigin = Any()
         _state.update { s ->
             s.copy(
                 queue = tracks,
@@ -222,10 +227,11 @@ class PlaybackStore(
         syncClockAnchor(0L, 0L, false)
     }
 
-    fun selectTrackAt(index: Int, autoPlay: Boolean = true) = synchronized(queueLock) {
+    fun selectTrackAt(index: Int, autoPlay: Boolean = true, autoAdvance: Boolean = false) = synchronized(queueLock) {
         val selected = queueCommand("select") { put("index", index) }?.position
             ?: index.takeIf { it in _state.value.queue.indices } ?: -1
         if (selected < 0) return@synchronized
+        if (!autoAdvance) playOrigin = Any()
         _state.update { s ->
             s.copy(
                 currentIndex = selected,
@@ -269,6 +275,7 @@ class PlaybackStore(
 
     fun playOrAddTrack(track: Track) = synchronized(queueLock) {
         val change = queueCommand("play_or_append") { put("id", track.id) }
+        playOrigin = Any()
         _state.update { s ->
             val selected = change?.current ?: s.queue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: s.queue.size
             val updatedQueue = s.queue.toMutableList().apply {
@@ -361,6 +368,7 @@ class PlaybackStore(
     }
 
     fun setOptimisticPlaying(playing: Boolean) {
+        playOrigin = Any()
         val curPos = currentPositionMs()
         _state.update { it.copy(isPlaying = playing, positionMs = curPos) }
         syncClockAnchor(curPos, _state.value.durationMs, playing)
@@ -555,6 +563,7 @@ class PlaybackStore(
     }
 
     fun setOutputTarget(targetId: String) {
+        if (_state.value.outputTargetId != targetId) playOrigin = Any()
         _state.update { it.copy(outputTargetId = targetId) }
     }
 
@@ -592,6 +601,7 @@ class PlaybackStore(
 
     fun replaceCurrentTrack(track: Track) = synchronized(queueLock) {
         val current = _state.value.currentIndex
+        playOrigin = Any()
         queueCommand("refresh_id") {
             put("index", current)
             put("id", track.id)

@@ -25,8 +25,11 @@ interface MvFar {
 
 /** 本机的播放器。 */
 interface MvDeck {
-    /** [list] 是它所在的那份列表，只用来认是不是同一份。 */
-    class Song(val key: String, val track: Long?, val on: Boolean, val count: Int, val list: Any? = null)
+    /** [list] 认列表对象，[origin] 认一次点播及其自动连播，无法判断时留空。 */
+    class Song(
+        val key: String, val track: Long?, val on: Boolean, val count: Int,
+        val list: Any? = null, val origin: Any? = null,
+    )
 
     /** 本机队列里眼前这首；没有是 null。 */
     fun song(): Song?

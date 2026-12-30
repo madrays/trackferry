@@ -34,6 +34,116 @@ class MvControllerTest {
         override suspend fun next() { calls += "下一首" }
     }
 
+    /** 用手机实际的队列和本机歌曲快照，停在解码检查返回之前。 */
+    private fun TestScope.openingFolder(store: PlaybackStore): MvController {
+        val phone = object : MvHost by host {
+            override val deck = object : MvDeck {
+                override fun song() = store.mvSong()
+                override fun toggle() = store.setOptimisticPlaying(!store.state.value.isPlaying)
+                override fun next(): Unit = error("独立视频不能切歌")
+            }
+            override fun farOf(track: Long): MvFar? = error("独立视频不能接管远端")
+        }
+        val video = FakeMvHost.video(42).copy(trackId = 7)
+        return MvController(phone, backgroundScope, StandardTestDispatcher(testScheduler)).also {
+            it.openFolder("现场", listOf(video), video)
+        }
+    }
+
+    @Test fun folderBorrowsAndReturnsTheSongPlayingAfterDriftOrAutoAdvance() = runTest {
+        val songs = listOf(FakeMvHost.track("7"), FakeMvHost.track("8"))
+        for (advance in listOf(false, true)) {
+            val store = PlaybackStore()
+            store.setQueue(if (advance) songs else songs.take(1))
+            val mv = openingFolder(store)
+            if (advance) store.selectTrackAt(store.computeNextIndex(autoAdvance = true), autoAdvance = true)
+            else store.appendDriftTracks(songs.drop(1), "续接")
+            mv.check()
+            runCurrent()
+            assertEquals(MvPhase.ON, mv.show.value?.phase)
+            assertTrue(host.player.playing)
+            assertFalse(store.state.value.isPlaying)
+            host.player.listener.onEnded()
+            assertTrue(store.state.value.isPlaying)
+            assertEquals(if (advance) "8" else "7", store.state.value.currentTrack?.id)
+            assertEquals(songs, store.state.value.queue)
+        }
+    }
+
+    @Test fun folderYieldsToLaterPlaybackEvenWithTheSameSongOrList() = runTest {
+        val songs = listOf(FakeMvHost.track("7"), FakeMvHost.track("8"))
+        val changes = listOf<(PlaybackStore) -> Unit>(
+            { it.selectTrackAt(1) },
+            { it.selectTrackAt(0) },
+            { it.setQueue(songs + FakeMvHost.track("9")) },
+            { it.setQueue(songs.reversed()) },
+            { it.replaceCurrentTrack(FakeMvHost.track("7", source = "other")) },
+            { it.setOptimisticPlaying(false); it.setOptimisticPlaying(true) },
+            { it.setOutputTarget("tv"); it.setOutputTarget("local") },
+        )
+        for (change in changes) for (checkFirst in listOf(false, true)) {
+            val store = PlaybackStore()
+            store.setQueue(songs)
+            val mv = openingFolder(store)
+            change(store)
+            if (checkFirst) mv.check()
+            runCurrent()
+            assertNull(mv.show.value)
+            assertTrue(store.state.value.isPlaying)
+            assertTrue(host.players.isEmpty())
+        }
+    }
+
+    @Test fun folderDoesNotAssumeAnUnknownSkipWasAutomatic() = runTest {
+        val mv = controller()
+        val video = FakeMvHost.video(42)
+        mv.openFolder("现场", listOf(video), video)
+        host.song = host.song!!.with(key = "8", track = 8)
+        runCurrent()
+        assertNull(mv.show.value)
+        assertTrue(host.log.isEmpty())
+    }
+
+    @Test fun folderLeavesRemotePlaybackAloneEvenWhenItMatchesTheVideo() = runTest {
+        val store = PlaybackStore()
+        store.setOutputTarget("tv")
+        store.setQueue(listOf(FakeMvHost.track("7")))
+        val mv = openingFolder(store)
+        runCurrent()
+        assertTrue(host.player.playing)
+        assertTrue(store.state.value.isPlaying)
+        mv.close()
+        assertEquals("tv", store.state.value.outputTargetId)
+        assertTrue(store.state.value.isPlaying)
+    }
+
+    @Test fun folderKeepsAPauseThatDidNotComeThroughTheMediaSession() = runTest {
+        val store = PlaybackStore()
+        store.setQueue(listOf(FakeMvHost.track()))
+        val mv = openingFolder(store)
+        store.setOptimisticPlaying(false)
+        mv.check()
+        runCurrent()
+        assertFalse(host.player.playing)
+        mv.close()
+        assertFalse(store.state.value.isPlaying)
+    }
+
+    @Test fun agreeingToDataDoesNotTakeOverANewSong() = runTest {
+        host.away = true
+        val store = PlaybackStore()
+        store.setQueue(listOf(FakeMvHost.track("7"), FakeMvHost.track("8")))
+        val mv = openingFolder(store)
+        runCurrent()
+        assertEquals(MvPhase.ASKING, mv.show.value?.phase)
+        store.selectTrackAt(1)
+        mv.agree()
+        runCurrent()
+        assertNull(mv.show.value)
+        assertTrue(store.state.value.isPlaying)
+        assertTrue(host.players.isEmpty())
+    }
+
     @Test fun folderUsesTheTappedVideoAndMediaKeysOnlyStepInsideItsSelection() = runTest {
         val far = Far().also { host.far = it }
         val paired = FakeMvHost.video(7).copy(trackId = 7, coverUrl = "cover")

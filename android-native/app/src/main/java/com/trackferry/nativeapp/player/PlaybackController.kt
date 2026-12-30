@@ -1231,14 +1231,16 @@ class PlaybackController(
         }
     }
 
-    fun selectQueueIndex(index: Int) {
+    fun selectQueueIndex(index: Int) = selectQueueIndex(index, autoAdvance = false)
+
+    private fun selectQueueIndex(index: Int, autoAdvance: Boolean) {
         playRequest++
         val kind = activeRemoteTarget()?.kind
         if (!isSandboxMode() && (kind == OutputKind.Tv || kind == OutputKind.Cast)) {
             editTvQueue("jump", index)
             return
         }
-        store.selectTrackAt(index, autoPlay = true)
+        store.selectTrackAt(index, autoAdvance = autoAdvance)
         val track = store.state.value.currentTrack ?: return
         val targetId = store.state.value.outputTargetId
         if (targetId != "local" && !isSandboxMode()) {
@@ -1695,7 +1697,7 @@ class PlaybackController(
                 listening.save()
                 pushWidgetState(force = true)
             } else {
-                selectQueueIndex(nextIdx)
+                selectQueueIndex(nextIdx, autoAdvance = true)
             }
         }
     }

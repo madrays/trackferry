@@ -468,9 +468,12 @@ class MvController(
     /** 问清楚有哪些视频、放哪一个，再停歌、开始放。 */
     private fun start(atMs: Long) {
         val s = _show.value ?: return
-        slept = false
-        held = false
-        before = host.deck.song()
+        // 流量确认仍是同一次打开，不能把等候时新点的歌当成原来的歌。
+        if (!s.fromFolder || s.phase != MvPhase.ASKING) {
+            slept = false
+            held = false
+            before = host.deck.song()
+        }
         drop()
         patch { it.copy(phase = MvPhase.OPENING, why = "", seen = false, playing = false, waiting = false, songResumed = false) }
         job = scope.launch {
@@ -512,7 +515,13 @@ class MvController(
     private suspend fun begin(item: MvItem, atMs: Long) {
         val s = _show.value ?: return
         val kept = leave?.takeIf { !it.over }
-        if (kept == null && newcomer()) return end(How.AWAY)
+        if (kept == null) {
+            val now = host.deck.song()
+            if (newcomer(now)) return end(How.AWAY)
+            // 桌面小组件的暂停不经过 onPress。在 MV 自己停歌之前认这次暂停。
+            if (s.fromFolder && before?.on == true && now?.on == false &&
+                (now.origin == null || now.origin !== before?.origin)) held = true
+        }
         if (host.mustAsk()) {
             pendingAt = atMs
             patch { it.copy(phase = MvPhase.ASKING) }
@@ -709,11 +718,15 @@ class MvController(
     }
 
     /** 点了 MV 以后，别处送来新列表并放了起来。原来那份列表自己放到下一首不算。 */
-    private fun newcomer(): Boolean {
-        val now = host.deck.song()?.takeIf { it.on } ?: return false
-        val was = before ?: return true
-        if (_show.value?.fromFolder == true) return !was.on || now.key != was.key || now.list !== was.list
-        return !was.on || now.key != was.key && now.list !== was.list
+    private fun newcomer(now: MvDeck.Song? = host.deck.song()): Boolean {
+        if (now?.on != true) return false
+        val was = before?.takeIf { it.on } ?: return true
+        if (_show.value?.fromFolder == true) {
+            // 续接会换列表对象，自动下一首会换曲目。只有播控能确认它们仍属于原来的点播。
+            if (was.origin != null || now.origin != null) return now.origin !== was.origin
+            return now.key != was.key || now.list !== was.list
+        }
+        return now.key != was.key && now.list !== was.list
     }
 
     fun check() {
