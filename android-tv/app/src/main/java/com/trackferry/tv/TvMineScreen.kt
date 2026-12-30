@@ -92,9 +92,10 @@ internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buil
     add(SettingItem.Sound)
     add(SettingItem.HomeQuality)
     if (both) add(SettingItem.AwayQuality)
+    // 短屏上也要能直接点到「车机模式」里的存歌入口。
+    if (car) add(SettingItem.Car)
     add(SettingItem.Preload)
     add(SettingItem.Screen)
-    if (car) add(SettingItem.Car)
     add(SettingItem.Update)
     add(SettingItem.About)
 }
