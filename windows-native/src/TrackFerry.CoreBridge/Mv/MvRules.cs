@@ -1,7 +1,7 @@
 namespace TrackFerry.CoreBridge.Mv;
 
-/// <summary>一首歌的一个视频，字段同客户端接口的 MV。</summary>
-public sealed record MvItem(
+/// <summary>歌曲和文件夹共用的视频信息。</summary>
+public record MvItem(
     long Id, string Name, string Container, string Video, string Audio,
     int Width, int Height, long DurationMs, long Size, bool Auto);
 

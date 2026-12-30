@@ -77,7 +77,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         string childSort = "name",
         string sort = "",
         CancellationToken ct = default,
-        bool? recursive = null)
+        bool? recursive = null,
+        Action<JsonElement?, int>? progress = null)
     {
         var target = string.IsNullOrWhiteSpace(folderId) ? "root" : folderId;
         var qs = new List<string>();
@@ -85,7 +86,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         if (!string.IsNullOrWhiteSpace(childSort)) qs.Add($"child_sort={Uri.EscapeDataString(childSort)}");
         if (!string.IsNullOrWhiteSpace(sort)) qs.Add($"sort={Uri.EscapeDataString(sort)}");
         var suffix = qs.Count > 0 ? "?" + string.Join("&", qs) : "";
-        return GetJsonAsync($"/api/client/v1/folders/{Uri.EscapeDataString(target)}{suffix}", ct);
+        return GetJsonAsync($"/api/client/v1/folders/{Uri.EscapeDataString(target)}{suffix}", ct,
+            folderProgress: recursive == null ? progress : null);
     }
 
     public async Task<(bool Ok, string Error)> SetListListeningAsync(
@@ -199,7 +201,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct, bool experience = false)
+    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct, bool experience = false,
+        Action<JsonElement?, int>? folderProgress = null)
     {
         if (!AllowsRequest(path)) return null;
         // 目录整层返回，读取和解析大响应不能排回界面线程。
@@ -208,17 +211,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         {
             var (req, sentToken) = CreateRequest(HttpMethod.Get, Url(path));
             if (experience) req.Headers.Add("X-TrackFerry-Experience", "1");
+            var completion = folderProgress == null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead;
             using (req)
-            using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(!folder))
+            using (var resp = await _http.SendAsync(req, completion, ct).ConfigureAwait(!folder))
             {
                 CheckTokenRejection(resp, sentToken);
+                using var idle = folderProgress == null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+                idle?.CancelAfter(_http.Timeout);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(!folder));
+                    if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(idle?.Token ?? ct).ConfigureAwait(!folder));
                     if (folder)
                         resp.EnsureSuccessStatusCode();
                     return null;
                 }
+                if (folderProgress != null)
+                    return await ReadFolderBatchesAsync(resp.Content, folderProgress, idle!).ConfigureAwait(false);
                 var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(!folder);
                 return string.IsNullOrWhiteSpace(text) ? null : JsonDocument.Parse(text);
             }
