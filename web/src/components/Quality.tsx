@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { api, ApiError, type SongTech, type SongVersion } from '../api';
 import { length, singer } from '../copy';
-import { useHere } from '../here';
+import { cachedOriginal, useHere } from '../here';
 import { isServer, onlineFrom, resolveOrigin, sourceDisplayName, sourceTooltip, stopLabel } from '../route';
 import { Sheet } from './Sheet';
 import { ServerLogo, SourceIcon } from './SourceIcon';
@@ -28,10 +28,10 @@ const Label = ({ tech, text = tech.label }: { tech: SongTech; text?: string }) =
 };
 
 /** Where the song comes from: the platform of an online song, or where the library keeps it. */
-function From({ online, source, onlineKey, tech, tight }: { online: boolean; source?: string; onlineKey?: string; tech: SongTech | null; tight: boolean }) {
+function From({ online, source, onlineKey, origin, tech, tight }: { online: boolean; source?: string; onlineKey?: string; origin?: string; tech: SongTech | null; tight: boolean }) {
   if (online && !source) return null; // found by name: the platform is known once it plays
   if (!online && !tech) return null; // asked with its quality, so it does not change a moment later
-  const upstream = resolveOrigin(source, tech?.upstream, onlineKey);
+  const upstream = resolveOrigin(source, tech?.upstream ?? origin, onlineKey);
   const [icon, name, tip] = source
     ? [
         <SourceIcon name={source as Parameters<typeof SourceIcon>[0]['name']} origin={upstream} keyHint={onlineKey} />,
@@ -74,6 +74,7 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
   const [tech, setTech] = useState<SongTech | null>(null);
   const [open, setOpen] = useState(false);
   const key = song.track ? `t${song.track}` : song.online ?? '';
+  const original = rate && cachedOriginal(song.online, tech);
   useEffect(() => {
     setTech(null);
     if (!key) return;
@@ -81,7 +82,9 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
     let tries = 0, t: ReturnType<typeof setTimeout> | undefined;
     const kbps = song.track ? song.kbps : undefined;
     const read = () => api.tech({ track: song.track, online: song.online, kbps, codec: song.codec }, ctl.signal).then((x) => {
+      if (ctl.signal.aborted) return;
       setTech(x);
+      if (original && x.source) return;
       // An online song's bit rate is known once its stream has been fetched; a smaller copy
       // once it has been made, a few seconds after the song is asked for.
       const making = kbps && !x.original_only && !x.cue && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
@@ -89,20 +92,21 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
     }, () => {});
     read();
     return () => { ctl.abort(); clearTimeout(t); };
-  }, [key, song.kbps, song.codec]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, song.kbps, song.codec, !!original]); // eslint-disable-line react-hooks/exhaustive-deps
   const pill = useRef<HTMLElement>(null);
   // 在线歌的平台以键里写的为准：播放路线可能还停在上一首，键却总是这首自己的。
-  // 后端说了别家代放时，以实际放的那家为准。
+  // 预取没有更新上一次代放记录。命中原版本时，那份记录的来源和规格都不适用。
+  const stale = original?.stale;
   const keyed = !song.track && song.online ? onlineFrom(song.online) ?? '' : '';
-  const playedFrom = song.track ? 'library' : tech?.source || keyed || source || '';
+  const playedFrom = song.track ? 'library' : (original ? original.source : tech?.source) || keyed || source || '';
   useEffect(() => { if (playedFrom) onFrom?.(playedFrom); }, [playedFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const tight = useWhole(pill, [tech, playedFrom, key]);
   if (!key) return null;
   const converted = tech && song.mp3 && (tech.tier === 'hires' || tech.tier === 'lossless');
-  const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} tech={tech} tight={tight} />;
+  const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} tight={tight} />;
   if (!tech) return <span ref={pill} className="tech-pill">{from}</span>;
   const cueNote = tech.dts ? `这首歌由飞牛转成 MP3 320k。选择任何音质，播放和下载都会使用这份 MP3。${fixedLabel(tech)}。` : tech.cue ? `飞牛只提供转码后的单曲。即使选择原文件或省流音质，也会播放 MP3 320k。${fixedLabel(tech)}，来自${tech.from || '整轨'}。` : undefined;
-  const [tier, title, body] = cueNote
+  const [tier, title, body] = stale ? ['', '换一个版本', null] : cueNote
     ? [tech.tier, cueNote, <><span>MP3 320k</span><small>{fixedLabel(tech)}</small></>]
     : tech.from
     ? [tech.tier, `原文件 ${tech.from}，本机按选的音质放 ${tech.label}；点开换音质或版本`, <><b>转码</b><Label tech={tech} /><small>原 {tech.from}</small></>]

@@ -667,8 +667,8 @@ func (s *Server) ProxyHere(w http.ResponseWriter, r *http.Request, open Opener, 
 }
 
 func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item, key string) {
-	// 下载要的是完整文件：短了就该报错，不能当成播完存下来。
-	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" {
+	// 下载和网页预取要的是完整文件，不能消费或留下正式播放的尾部重试记录。
+	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" && w.Header().Get("X-TrackFerry-Preload") == "" {
 		it.tail = key
 	}
 	it.here, it.h.fetched, it.h.restarted = true, make(chan struct{}), make(chan struct{})

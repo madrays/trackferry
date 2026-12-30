@@ -1,6 +1,6 @@
 import { api, type PlayMode, type QueueScope, type RelayFrom, type TVRef, type TVTrack } from './api';
 import { HERE } from './ear';
-import { correctHere, hereSong, hereNow, hereTransfer, receiveHere } from './here';
+import { correctHere, hereSong, hereNow, hereTransfer, holdPreload, receiveHere } from './here';
 import { onSpeaker, type Flow } from './live';
 import { commandTV, tvID, tvPosition } from './tv';
 import { setTook } from './took';
@@ -32,7 +32,9 @@ export async function take(source: string, signal?: AbortSignal): Promise<Taken>
   if (source === HERE) {
     const t = hereTransfer();
     if (!t) throw new Error('等本机开始播放后再切换');
-    return { source, relay: await t.relay?.(), refs: t.items, index: t.index, at: t.position_ms, mode: t.mode, drift: t.drift, list: t.list, playlist_id:t.playlist_id, session_ms:t.session_ms, playing: true, read, release: async () => { if (!t.pauseIfCurrent()) throw new Error('本机已经换了歌，两边可能都在放'); } };
+    const resume = t.relay && holdPreload(signal);
+    const relay = await t.relay?.().finally(resume);
+    return { source, relay, refs: t.items, index: t.index, at: t.position_ms, mode: t.mode, drift: t.drift, list: t.list, playlist_id:t.playlist_id, session_ms:t.session_ms, playing: true, read, release: async () => { if (!t.pauseIfCurrent()) throw new Error('本机已经换了歌，两边可能都在放'); } };
   }
   const tv = tvID(source);
   if (tv) {
@@ -60,7 +62,9 @@ export async function give(taken: Taken, target: string, signal: AbortSignal) {
   const at = Math.max(0, taken.at + (taken.playing ? Date.now() - taken.read : 0));
   if (target === HERE) {
     if (!tracks) throw new Error('本机已经在放了');
-    await receiveHere(tracks, index, at, scope, signal, () => taken.release(signal), taken.relay);
+    const resume = holdPreload(signal);
+    try { await receiveHere(tracks, index, at, scope, signal, () => taken.release(signal), taken.relay); }
+    finally { resume(); }
     const released = Date.now(), key = hereSong(hereNow())?.key;
     // Self-healing: the source now stands where it stopped; this device follows if it is far off.
     // The pause takes a moment to show there, so it is looked at a few times before giving up.
@@ -77,8 +81,11 @@ export async function give(taken: Taken, target: string, signal: AbortSignal) {
     })();
     return;
   }
-  await sendTo(target, taken.relay ? { from: taken.relay } : { items: refs, index }, at, scope, signal);
-  if (!signal.aborted) await taken.release(signal);
+  const resume = taken.source === HERE ? holdPreload(signal) : undefined;
+  try {
+    await sendTo(target, taken.relay ? { from: taken.relay } : { items: refs, index }, at, scope, signal);
+    if (!signal.aborted) await taken.release(signal);
+  } finally { resume?.(); }
 }
 
 /**

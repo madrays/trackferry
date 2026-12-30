@@ -1,0 +1,344 @@
+// 用内存里的播放会话和音频时钟走 here.ts，不启动浏览器或网络服务。
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { afterEach, beforeEach, test } from 'node:test';
+import { NAS } from './nas.mjs';
+import { shownOutput } from '../src/output-rule.ts';
+import { MB, preloadKey } from '../src/preload.ts';
+import type { Session } from '../src/api.ts';
+
+const page = new EventTarget();
+const network = { onLine: true, connection: new EventTarget() };
+const storage = () => {
+  const values = new Map<string, string>();
+  return { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => values.set(k, v),
+    removeItem: (k: string) => values.delete(k), clear: () => values.clear() };
+};
+let audio: FakeAudio;
+class FakeAudio extends EventTarget {
+  src = '';
+  paused = true;
+  currentTime = 0;
+  duration = 90;
+  readyState = 4;
+  buffered = { length: 1, start: () => 0, end: () => this.duration };
+  seekable = this.buffered;
+  plays = 0;
+  error: { code: number } | null = null;
+  setAttribute() {}
+  removeAttribute() { this.src = ''; }
+  canPlayType(type: string) { return type === 'audio/mpeg' ? 'probably' : ''; }
+  load() { this.currentTime = 0; this.error = null; this.plays = 0; }
+  pause() { this.paused = true; }
+  async play() { this.plays++; this.paused = false; this.emit('play'); }
+  emit(name: string) { this.dispatchEvent(new Event(name)); }
+  ready() { this.currentTime = 0; this.emit('loadedmetadata'); this.emit('playing'); }
+  tick(at: number) { this.currentTime = at; this.emit('timeupdate'); }
+}
+Object.defineProperties(globalThis, {
+  navigator: { value: network, configurable: true },
+  localStorage: { value: storage(), configurable: true }, sessionStorage: { value: storage(), configurable: true },
+});
+Object.assign(globalThis, {
+  window: Object.assign(page, { GestureEvent: class {} }), BroadcastChannel: undefined,
+  addEventListener: page.addEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
+  document: Object.assign(new EventTarget(), { body: { appendChild(a: FakeAudio) { audio = a; } } }),
+  matchMedia: () => ({ matches: false }), Audio: FakeAudio, HTMLMediaElement: { HAVE_FUTURE_DATA: 3 },
+});
+
+// 仅在导入网页源码时补全相对路径的文件扩展名。
+const src = new URL('../src/', import.meta.url).href;
+const resolver = registerHooks({ resolve(name, ctx, next) {
+  return next(ctx.parentURL?.startsWith(src) && name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, ctx);
+} });
+const { bindPlayer, cachedOriginal, clearPreload, here, hereNow, hereSong, invalidatePreloadOwner, playSongsHere, preloadNow, setPreload } = await import('../src/here.ts');
+const { api } = await import('../src/api.ts');
+const { currentPick, HERE, lookAt, syncTarget } = await import('../src/ear.ts');
+const { cancelRemotePlay, playOn } = await import('../src/playback.ts');
+const { give, take } = await import('../src/handoff.ts');
+resolver.deregister();
+
+const session = { authenticated: true, server_id: 'demo', user: { id: 1 } } as Session;
+const requests: { path: string; headers: Headers; signal?: AbortSignal | null }[] = [];
+const settle = () => new Promise<void>((done) => setImmediate(done));
+const complete = () => new Response(new Uint8Array([1, 2, 3]), { headers: {
+  'Content-Type': 'audio/mpeg', 'Content-Length': '3', 'X-TrackFerry-Preload': '1',
+} });
+let respond: () => Response | Promise<Response>;
+let settings: object;
+let nas: NAS;
+
+beforeEach(async (t) => {
+  nas = new NAS();
+  t.mock.method(api, 'playSession', nas.ask);
+  settings = {};
+  requests.length = 0;
+  respond = complete;
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    if (path.startsWith('/api/here/audio?')) {
+      requests.push({ path, headers: new Headers(init.headers), signal: init.signal });
+      return respond();
+    }
+    if (path === '/api/library' || path === '/api/sources' || path === '/api/sources/subsonic') return Response.json(settings);
+    throw new Error('离线');
+  });
+  network.onLine = true;
+  localStorage.clear(); sessionStorage.clear();
+  await bindPlayer(session);
+  here.setRouteContext('home', false); here.quality(0); here.codec('mp3');
+  setPreload({ network: 'all', mb: 64, profile: 'normal' });
+});
+afterEach(async () => { cancelRemotePlay(); await bindPlayer(null); });
+
+async function play(next: number | string = 2) {
+  playSongsHere('虚构列表', [1, next, 3].map((id) => ({
+    key: String(id), title: '测试曲', artist: '甲', duration_ms: 90000,
+    ...(typeof id === 'string' ? { online: id } : { track_id: id }),
+  })));
+  await settle();
+  audio.ready();
+}
+async function progress(at = 40) {
+  audio.tick(at);
+  audio.tick(at + 5);
+  await settle();
+}
+
+test('断网后调高上限、改时机或降低到仍放得下，切歌仍同步命中，关闭只清待播', async () => {
+  await play();
+  await progress();
+  assert.equal(preloadNow().ready, true);
+  network.onLine = false;
+  page.dispatchEvent(new Event('offline'));
+  setPreload({ mb: 128 });
+  setPreload({ mb: 32, profile: 'weak' });
+  here.setRouteContext('home', true);
+  audio.emit('ended');
+  const playing = audio.src;
+  assert.match(playing, /^blob:/);
+  assert.equal(hereSong(hereNow())?.track_id, 2);
+  assert.equal(audio.plays, 2);
+  network.onLine = true;
+  audio.ready();
+  await progress();
+  assert.equal(preloadNow().ready, true);
+  setPreload({ network: 'off' });
+  assert.equal(preloadNow().ready, false);
+  assert.equal(preloadNow().current, 3);
+  assert.equal(audio.src, playing);
+  assert.equal(requests.length, 2);
+});
+
+test('手动清理只限制本次播放，设置和跨页同步均不能解除', async () => {
+  await play();
+  await progress();
+  clearPreload();
+  setPreload({ mb: 128 });
+  await progress(50);
+  localStorage.setItem(preloadKey, JSON.stringify({ network: 'all', mb: 32 }));
+  page.dispatchEvent(Object.assign(new Event('storage'), { key: preloadKey }));
+  assert.equal(preloadNow().prefs.mb, 32);
+  await progress(60);
+  assert.equal(requests.length, 1);
+  here.next();
+  assert.doesNotMatch(audio.src, /^blob:/);
+  audio.ready();
+  await progress();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].headers.get('Range'), 'bytes=0-' + (32 * MB - 1));
+});
+
+test('电视掉线时按页面回到本机，重新上线时仍选电视并撤销本机预取', async () => {
+  await play();
+  const tv = 'tv:demo';
+  lookAt(tv);
+  await progress();
+  assert.equal(requests.length, 0);
+  const outputs = [{ id: HERE, song: true, playing: true }];
+  syncTarget(tv, shownOutput(tv, new Set([HERE]), outputs));
+  await progress(50);
+  assert.equal(preloadNow().ready, true);
+  assert.equal(localStorage.getItem('trackferry.play-output'), tv);
+  syncTarget(tv, shownOutput(tv, new Set([HERE, tv]), outputs));
+  assert.equal(currentPick(), tv);
+  assert.equal(preloadNow().ready, false);
+  assert.equal(audio.plays, 1);
+});
+
+test('远端立即播放失败和接力取消各自让路，回稳期间不重发，结束后本机继续', async (t) => {
+  await play();
+  let finish!: (response: Response) => void;
+  respond = () => new Promise<Response>((resolve) => { finish = resolve; });
+  audio.tick(40);
+  const send = Promise.withResolvers<never>();
+  const receive = Promise.withResolvers<never>();
+  t.mock.method(api, 'play', () => send.promise);
+  t.mock.method(api, 'speakerReceive', () => receive.promise);
+  const pending = playOn('demo', { single: { source: 'track', track_id: 4 }, song: { key: 't4', title: '歌', artist: '甲', duration_ms: 90000, track_id: 4 } });
+  assert.equal(requests[0].signal?.aborted, true);
+  finish(complete());
+  await progress(45);
+  assert.equal(requests.length, 1);
+  const job = new AbortController();
+  const moving = give(await take(HERE, job.signal), 'demo', job.signal);
+  send.reject(new Error('未接上'));
+  await assert.rejects(pending);
+  await progress(55);
+  assert.equal(requests.length, 1);
+  job.abort();
+  respond = complete;
+  await progress(65);
+  assert.equal(requests.length, 2);
+  assert.equal(preloadNow().ready, true);
+  receive.reject(job.signal.reason);
+  await assert.rejects(moving);
+  assert.equal(hereNow().on, true);
+  assert.equal(audio.plays, 1);
+});
+
+test('交接失败后原来的完整音频仍在，本机不必联网等确认', async (t) => {
+  await play();
+  await progress();
+  const sent = Promise.withResolvers<never>();
+  t.mock.method(api, 'speakerReceive', () => sent.promise);
+  const job = new AbortController();
+  const pending = give(await take(HERE, job.signal), 'demo', job.signal);
+  await progress(50);
+  sent.reject(new Error('未确认'));
+  await assert.rejects(pending);
+  network.onLine = false;
+  here.next();
+  assert.match(audio.src, /^blob:/);
+  assert.equal(requests.length, 1);
+});
+
+test('两次主动取消发送不耗尽预取机会，迟到的回执不能暂停本机', async (t) => {
+  await play();
+  const sent = Promise.withResolvers<{ took: string }>();
+  t.mock.method(api, 'play', () => sent.promise);
+  const pending = [];
+  for (const at of [40, 50]) {
+    const reading = Promise.withResolvers<Response>();
+    respond = () => reading.promise;
+    audio.tick(at);
+    pending.push(playOn('demo', { collection: { source: 'library', order: 'name' } }));
+    assert.equal(requests.at(-1)?.signal?.aborted, true);
+    cancelRemotePlay();
+    reading.resolve(complete());
+    await settle();
+  }
+  respond = complete;
+  await progress(60);
+  assert.equal(requests.length, 3);
+  assert.equal(preloadNow().ready, true);
+  sent.resolve({ took: '' });
+  assert.deepEqual(await Promise.all(pending), [undefined, undefined]);
+  assert.equal(hereNow().on, true);
+});
+
+test('账号变化先撤销待播，确认仍是本人可恢复，换人连正在用的文件也释放', async () => {
+  await play();
+  await progress();
+  invalidatePreloadOwner();
+  assert.equal(preloadNow().ready, false);
+  setPreload({ mb: 128 });
+  await progress(50);
+  assert.equal(requests.length, 1);
+  await bindPlayer(session);
+  await progress(60);
+  here.next();
+  assert.match(audio.src, /^blob:/);
+  await bindPlayer({ ...session, server_id: 'other' });
+  assert.equal(audio.src, '');
+  assert.equal(preloadNow().current, 0);
+  assert.equal(hereSong(hereNow()), null);
+});
+
+test('预取不记播放，命中在线原版本时不沿用旧代放音源，解码回退后恢复普通取流', async () => {
+  const key = 'demo:2';
+  const previous = { source: 'other', upstream: 'other', kbps: 128 };
+  nas.names[key] = { origin: 'demo-origin' };
+  await play(key);
+  await progress();
+  assert.equal(requests[0].path, '/api/here/audio?preload_online=demo%3A2');
+  assert.equal(nas.playing(), 1);
+  assert.equal(audio.plays, 1);
+  assert.equal(cachedOriginal(key), undefined);
+  here.next();
+  assert.deepEqual(cachedOriginal(key, previous), { source: 'demo', origin: 'demo-origin', stale: true });
+  assert.equal(cachedOriginal(key, {})?.stale, false);
+  assert.equal(cachedOriginal('other:2'), undefined);
+  audio.ready();
+  audio.error = { code: 3 };
+  audio.emit('error');
+  assert.equal(cachedOriginal(key, previous), undefined);
+  assert.match(audio.src, /\?online=demo%3A2&/);
+  assert.equal(requests.length, 1);
+});
+
+test('读取设置、名称和不相关的开关不清待播，收到当前音源关闭或在线音质变化才丢', async () => {
+  const source = { source: 'demo', enabled: true, ok: 1 };
+  await play('demo:2');
+  await progress();
+  settings = { quality: 'high', sources: [source, { ...source, source: 'other' }] };
+  await api.library();
+  settings = { servers: [], max: 3 };
+  await api.servers();
+  assert.equal(preloadNow().ready, true);
+  settings = { sources: [{ ...source, ok: 2, label: '新名称' }, { ...source, source: 'other', enabled: false }] };
+  await api.sources();
+  await assert.rejects(api.setSource('demo', false));
+  await progress(50);
+  assert.equal(requests.length, 1);
+  assert.equal(preloadNow().ready, true);
+  settings = { quality: 'standard' };
+  await api.library();
+  assert.equal(preloadNow().ready, false);
+  await progress(60);
+  assert.equal(preloadNow().ready, true);
+  settings = { sources: [{ ...source, enabled: false }] };
+  await api.sources();
+  assert.equal(preloadNow().ready, false);
+  here.next();
+  assert.doesNotMatch(audio.src, /^blob:/);
+});
+
+test('曲库候选不受在线音质变化影响，收到曲库来源顺序变化才丢', async () => {
+  await play();
+  await progress();
+  settings = { quality: 'high', use: { order: ['files', 'demo'] } };
+  await api.library();
+  settings = { quality: 'standard' };
+  await api.library();
+  assert.equal(preloadNow().ready, true);
+  settings = { use: { order: ['demo', 'files'] } };
+  await api.library();
+  assert.equal(preloadNow().ready, false);
+});
+
+test('未知网络和刚定位时不预热，允许后只按正式播放的索引或转码参数预取一次', async () => {
+  setPreload({ network: 'unmetered' });
+  await play();
+  await progress();
+  assert.equal(requests.length, 0);
+  setPreload({ network: 'all' });
+  await progress(50);
+  assert.equal(requests[0].path, '/api/here/audio?track=2&index=1');
+  here.next();
+  here.setRouteContext('away', true);
+  here.codec('aac');
+  audio.ready();
+  here.seek(88500);
+  audio.emit('seeked');
+  audio.tick(89);
+  assert.equal(requests.length, 1);
+  here.seek(40000);
+  audio.emit('seeked');
+  await progress(44);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].path, '/api/here/audio?track=3&kbps=320&codec=aac');
+  for (const { headers } of requests) {
+    assert.equal(headers.get('Range'), 'bytes=0-' + (64 * MB - 1));
+    assert.equal(headers.get('X-TrackFerry-Preload'), 'demo:1');
+  }
+});
