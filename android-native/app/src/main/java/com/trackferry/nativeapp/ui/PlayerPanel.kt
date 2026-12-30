@@ -318,6 +318,8 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
                 val me by app.currentMe.collectAsState()
                 if (me.canChangeMode) ModeRow(listening = true) { push(SheetRoute.Experience) }
                 ListenOption("睡眠定时", if (until > 0) "已开启" else "") { push(SheetRoute.Sleep) }
+                var showPreload by remember { mutableStateOf(false) }
+                PreloadSettingsCard(app, showPreload) { showPreload = !showPreload }
                 var size by remember { mutableStateOf(app.preferences.loadLyricFontSize()) }
                 listOf("Small" to "小", "Medium" to "中", "Large" to "大").forEach { (key, text) ->
                     ListenOption("歌词大小 · $text", chosen = size == key) {

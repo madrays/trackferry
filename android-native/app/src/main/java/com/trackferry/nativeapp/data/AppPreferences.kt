@@ -77,6 +77,19 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    internal fun loadPreloadSettings() = PreloadSettings(
+        network = PreloadNetwork.entries.find { it.name == prefs.getString("preload_network", null) }
+            ?: PreloadNetwork.Unmetered,
+        weakNetwork = prefs.getBoolean("preload_weak", false),
+        limitMb = prefs.getInt("preload_mb", 64).takeIf { it in PreloadSettings.limits } ?: 64,
+    )
+
+    internal fun savePreloadSettings(settings: PreloadSettings) {
+        prefs.edit().putString("preload_network", settings.network.name)
+            .putBoolean("preload_weak", settings.weakNetwork)
+            .putInt("preload_mb", settings.limitMb).apply()
+    }
+
     fun loadWebBitrate(): Int = prefs.getInt("web_bitrate", 0)
 
     fun saveWebBitrate(bitrate: Int) {

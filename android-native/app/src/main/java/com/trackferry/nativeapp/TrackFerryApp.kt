@@ -455,8 +455,19 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = checkRoute(delayMs = NETWORK_SETTLE_MS)
-                override fun onLost(network: Network) = checkRoute(delayMs = NETWORK_SETTLE_MS)
+                override fun onAvailable(network: Network) = changed()
+                override fun onLost(network: Network) = changed()
+                private fun changed() {
+                    audioCacheManager.preloads.cancelWriter()
+                    checkRoute(delayMs = NETWORK_SETTLE_MS)
+                }
+
+                private var unmetered: Boolean? = null
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val free = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    if (unmetered != free) audioCacheManager.preloads.cancelWriter()
+                    unmetered = free
+                }
             })
         }
     }
@@ -598,6 +609,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         // 只改地址不算换服务端：选路时会核对 server_id，对不上的地址不会用
         val accountChanged = prev.serverId != config.serverId || prev.deviceToken != config.deviceToken
         val addressChanged = prev.lanUrl != config.lanUrl || prev.wanUrl != config.wanUrl
+        if (accountChanged || modeChanged || addressChanged) audioCacheManager.preloads.clear()
         if (accountChanged || modeChanged) {
             networkRepository.setHomeControlAllowed(false)
             playbackController.listening.detach()

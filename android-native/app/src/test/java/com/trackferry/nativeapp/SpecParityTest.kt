@@ -476,6 +476,29 @@ class SpecParityTest {
     }
 
     @Test
+    fun preloadOptionsSwitchPolicyAndKeepThePlayingFileOutOfClear() {
+        val options = androidx.compose.runtime.mutableStateOf(com.trackferry.nativeapp.data.PreloadSettings())
+        val usage = androidx.compose.runtime.mutableStateOf(com.trackferry.nativeapp.data.PreloadUsage(1024L, 2048L))
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.PreloadOptions(options.value, usage.value, true,
+                    update = { options.value = it }, clear = { usage.value = usage.value.copy(waitingBytes = 0L) })
+            }
+        }
+        val default = rule.onNodeWithTag("preload.Unmetered", useUnmergedTree = true)
+        default.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        assertTrue(default.fetchSemanticsNode().config.getOrNull(SpecRadius) == DesignTokens.Layout.chipRadiusDp.value)
+        rule.onNodeWithTag("preload.All", useUnmergedTree = true).performClick()
+        rule.onNodeWithText("弱网").performClick()
+        rule.onNodeWithText("32 MB").performClick()
+        rule.onNodeWithTag("preload.clear", useUnmergedTree = true).performClick().assertIsNotEnabled()
+        rule.runOnIdle {
+            assertTrue(options.value.network == com.trackferry.nativeapp.data.PreloadNetwork.All)
+            assertTrue(options.value.weakNetwork && options.value.limitMb == 32 && usage.value.usedBytes == 2048L)
+        }
+    }
+
+    @Test
     fun listeningMoreOpensPlayerSettingsFromPlaySettings() {
         var chosen: SheetRoute? = null
         rule.setContent {

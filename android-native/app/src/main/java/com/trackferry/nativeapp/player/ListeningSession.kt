@@ -246,7 +246,7 @@ private const val KEPT_FOR_MS = 30L * 24 * 60 * 60 * 1000 // 同服务端，30 �
 internal class ListeningSession(private val root: File, private val controller: PlaybackController, private val scope: CoroutineScope) {
     private val store = controller.store
     private val io = Mutex()
-    private var owner = ""
+    @Volatile private var owner = ""
     private var localOnly = false
     private var archive: ListeningArchive? = null
     private val _recent = MutableStateFlow<List<HeardTrack>>(emptyList())
