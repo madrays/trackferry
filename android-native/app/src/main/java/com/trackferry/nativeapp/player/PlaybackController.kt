@@ -109,16 +109,12 @@ class PlaybackController(
         interrupted = null
     }
 
-    /** 耳机或蓝牙输出被移除：若正在等待断线续播则撤销，避免线路恢复后从手机外放。 */
+    /** 取流中或等待断线续播时，ExoPlayer 可能还没开始监听拔出事件。 */
     internal fun onAudioOutputRemoved() {
         scope.launch {
-            if (interrupted == null) return@launch
-            cancelPendingRecovery()
-            playRequest++
-            player?.let {
-                it.playWhenReady = false
-                it.pause()
-            }
+            val s = store.state.value
+            if (s.outputTargetId != "local") return@launch
+            if (interrupted != null || s.isPlaying && loadJob?.isActive == true) pauseFromSession()
         }
     }
 
@@ -168,6 +164,7 @@ class PlaybackController(
                 actualPositionMs = currentScaledPositionMs(),
                 isPlaying = if (isPlaying) true else null,
             )
+            if (!isPlaying && store.state.value.isPlaying) store.holdClock(currentScaledPositionMs())
             pushWidgetState(force = true)
         }
 
@@ -184,6 +181,7 @@ class PlaybackController(
                 actualPositionMs = currentScaledPositionMs(),
                 isPlaying = playWhenReady,
             )
+            if (playWhenReady && player?.isPlaying != true) store.holdClock(currentScaledPositionMs())
             pushWidgetState(force = true)
         }
 
@@ -192,7 +190,8 @@ class PlaybackController(
             when (playbackState) {
                 Player.STATE_BUFFERING -> store.setBuffering(true)
                 Player.STATE_READY -> {
-                    if (player?.isPlaying == true || player?.playWhenReady == false) {
+                    if (player?.isPlaying == true || player?.playWhenReady == false ||
+                        player?.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                         store.setBuffering(false)
                     }
                 }
@@ -642,6 +641,7 @@ class PlaybackController(
             return
         }
         val track = s.currentTrack ?: return
+        if (s.isPlaying && loadJob?.isActive == true) return
         if (!s.isPlaying) playRequest++
         store.setOptimisticPlaying(true)
         resumeLocal(track)
@@ -1267,6 +1267,11 @@ class PlaybackController(
             return
         }
         val track = store.state.value.currentTrack ?: return
+        // 新歌尚未装入播放器，不要用上一首的时长裁剪，也不要拖动上一首。
+        if (loadJob?.isActive == true) {
+            store.holdClock(store.currentPositionMs())
+            return
+        }
         val exo = player
         val exoDur = exo?.duration?.takeIf { it > 0L && it != C.TIME_UNSET }
         val durationMs = exoDur ?: track.durationMs
@@ -1503,6 +1508,7 @@ class PlaybackController(
         if (autoPlay && store.state.value.outputTargetId == "local") {
             // 点播/切歌瞬间立即进入取流等待态（1:1 对齐 Web here.ts:359），直至 ExoPlayer 真正出声再熄灭
             store.setBuffering(true)
+            store.holdClock(startFromMs)
         }
         loadJob = scope.launch {
             val sim = repository.simulation.value
@@ -1574,12 +1580,18 @@ class PlaybackController(
                     .firstOrNull { it.id == targetId }?.name ?: "本机"
                 repository.recordPlayHistory(track, outputName)
             }
+            val seek = if (takingOverFrom == null) store.state.value.pendingSeekTargetMs else null
+            val start = when {
+                seek == null -> startFromMs
+                track.durationMs > 0L -> withinTrack(seek, track.durationMs)
+                else -> seek
+            }
             exo.setMediaItem(mediaItem)
             // 仅沙盒 12s 合成演示音频使用单曲循环填充整首歌时长；正式真实音频严格不循环，自然播完由 STATE_ENDED 驱动切歌
             exo.repeatMode = if (synthMode) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             exo.prepare()
-            if (startFromMs > 0L) {
-                exo.seekTo(if (synthMode) startFromMs % 12_000L else startFromMs)
+            if (start > 0L) {
+                exo.seekTo(if (synthMode) start % 12_000L else start)
             }
             val state = store.state.value
             if (autoPlay && (takingOverFrom != null || state.isPlaying && state.outputTargetId == "local")) {
@@ -1656,13 +1668,18 @@ class PlaybackController(
 
                 if (s.isPlaying && track != null && s.outputTargetId == "local") {
                     val exo = player
+                    // 读取旧媒体或在缓冲、焦点中断期间外推时间都会让歌词来回跳。
+                    if (exo == null || !exo.isPlaying || exo.currentMediaItem?.mediaId != track.id || loadJob?.isActive == true) {
+                        delay(500L)
+                        continue
+                    }
                     val nextPos: Long
                     val actualDur: Long
-                    if (!isUsingSandboxSynth && exo != null) {
+                    if (!isUsingSandboxSynth) {
                         actualDur = exo.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: track.durationMs
                         nextPos = exo.currentPosition.coerceAtLeast(0L)
                         store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
-                    } else if (isUsingSandboxSynth) {
+                    } else {
                         actualDur = track.durationMs
                         nextPos = (store.currentPositionMs() + dt)
                         if (nextPos >= actualDur) {

@@ -182,6 +182,36 @@ class LocalHandoffTest {
     }
 
     @Test @Config(application = TrackFerryApp::class)
+    fun unplugWhileResolvingNeedsExplicitPlayAndKeepsTheSeek() = withSession { phone, session ->
+        repository.updateSimulation { it.copy(slowNetworkMs = 500L) }
+        phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song", durationMs = 180_000L)))
+        assertTrue(phone.store.state.value.isPlaying)
+        assertFalse(phone.store.clock.value.isPlaying)
+        session.seekTo(42_000L)
+        phone.onAudioOutputRemoved()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(session.playWhenReady)
+        assertFalse(phone.store.state.value.isPlaying)
+        assertFalse(phone.store.state.value.isBuffering)
+        assertEquals(42_000L, phone.store.currentPositionMs())
+
+        session.play()
+        session.seekTo(64_000L)
+        waitForPlayer { session.isPlaying }
+        assertTrue(phone.store.clock.value.isPlaying)
+        assertTrue(session.currentPosition in 64_000L..66_000L)
+    }
+
+    @Test @Config(application = TrackFerryApp::class)
+    fun indexedSessionSeekChangesTheRecoveryPosition() = withSession { phone, session ->
+        phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/missing", durationMs = 180_000L)))
+        waitForPlayer { session.playerError != null }
+        session.seekTo(session.currentMediaItemIndex, 37_000L)
+        phone.resumeAfterRoute()
+        assertEquals(37_000L, session.currentPosition)
+    }
+
+    @Test @Config(application = TrackFerryApp::class)
     fun sessionStopLeavesSpeakerPlayingButPauseStillControlsIt() = withSession { phone, session ->
         repository.refreshOutputs().getOrThrow()
         phone.selectOutputForControl("speaker")

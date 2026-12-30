@@ -113,6 +113,11 @@ class PlaybackStore(
         return _clock.value.positionAt(clockMs())
     }
 
+    /** 取流、缓冲或暂失音频焦点时保留播放意图，歌词和进度停在实际位置。 */
+    internal fun holdClock(positionMs: Long) {
+        syncClockAnchor(positionMs, _state.value.durationMs, false)
+    }
+
     private fun syncClockAnchor(posMs: Long, durMs: Long, playing: Boolean) {
         val safeDur = durMs.coerceAtLeast(0L)
         _clock.value = PlaybackClock(

@@ -14,6 +14,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.compose.ui.graphics.toArgb
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -175,6 +176,15 @@ class TrackFerryPlaybackService : MediaLibraryService() {
 
         override fun seekTo(positionMs: Long) {
             app.playbackController.seekTo(positionMs)
+        }
+
+        override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+            // 系统控制器也会用带下标的重载。播放器只装当前一首，断线续播也要记住定位。
+            if (mediaItemIndex == currentMediaItemIndex && positionMs != C.TIME_UNSET) {
+                seekTo(positionMs)
+            } else {
+                super.seekTo(mediaItemIndex, positionMs)
+            }
         }
 
         override fun play() {
