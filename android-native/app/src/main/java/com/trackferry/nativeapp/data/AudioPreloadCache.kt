@@ -46,7 +46,10 @@ internal class AudioPreloadCache(
     private val dir: File,
     private val clock: () -> Long,
 ) {
-    private class Entry(val key: PreloadKey, val file: File, val size: Long, val time: Long)
+    private class Entry(val key: PreloadKey, val file: File, val size: Long, val time: Long) {
+        val intact get() = file.isFile && file.length() == size
+        var reusable = true
+    }
     private var waiting: Entry? = null
     private var playing: Entry? = null
     private var writer: Job? = null
@@ -66,7 +69,7 @@ internal class AudioPreloadCache(
     @Synchronized
     fun trim(limit: Long) {
         val entry = waiting ?: return
-        if (entry.size + (playing?.size ?: 0L) > limit || entry.file.length() != entry.size ||
+        if (entry.size + (playing?.size ?: 0L) > limit || !entry.intact ||
             clock() - entry.time !in 0L..MAX_AGE_MS) {
             entry.file.delete()
             waiting = null
@@ -143,14 +146,15 @@ internal class AudioPreloadCache(
         }
     }
 
-    /** 只在正式换曲时移交。此后即使清理或调低上限，拖动、暂停再播仍能重开同一文件。 */
+    /** 重选当前曲也会重建播放项。先核对在播文件，再释放没有移交给新播放项的文件。 */
     @Synchronized
     fun startPlayback(key: PreloadKey?): File? {
         writer?.cancel()
-        playing?.file?.delete()
         trim(Long.MAX_VALUE)
-        val hit = waiting?.takeIf { it.key == key }
-        if (hit == null) waiting?.file?.delete()
+        val hit = playing?.takeIf { it.key == key && it.reusable && it.intact }
+            ?: waiting?.takeIf { it.key == key }
+        if (playing !== hit) playing?.file?.delete()
+        if (waiting !== hit) waiting?.file?.delete()
         waiting = null
         playing = hit
         updateUsage()
@@ -165,6 +169,7 @@ internal class AudioPreloadCache(
     @Synchronized
     fun clear(): Long {
         writer?.cancel()
+        playing?.reusable = false // 当前播放项仍可拖动和恢复，下一次选歌时释放。
         val removed = waiting?.size ?: 0L
         waiting?.file?.delete()
         waiting = null

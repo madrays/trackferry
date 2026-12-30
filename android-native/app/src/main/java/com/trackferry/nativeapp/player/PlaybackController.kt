@@ -218,12 +218,12 @@ class PlaybackController(
             nextAudio?.interrupt()
             val s = store.state.value
             val current = s.currentTrack
-            // 临时文件被回收或无法解码时只重试一次，仍沿用这次播放的位置、音质和播放意图。
+            // 临时文件被回收或无法解码时只重试一次，离线时也可用同曲其他音质的完整下载。
             if (preloadedUri != null && preloadedUri == player?.currentMediaItem?.localConfiguration?.uri &&
                 s.outputTargetId == "local" && current != null && current.id == activeTrackId) {
                 preloadedUri = null
                 prepareAndPlay(current, currentScaledPositionMs(), autoPlay = s.isPlaying,
-                    keepQualityKey = activeQualityKey, skipPreload = true)
+                    keepQualityKey = activeQualityKey, retryAfterPreloadError = true)
                 return
             }
             com.trackferry.nativeapp.core.DiagLog.e(
@@ -1600,7 +1600,7 @@ class PlaybackController(
 
     private fun prepareAndPlay(
         track: Track, startFromMs: Long, autoPlay: Boolean = true, keepQualityKey: String? = null,
-        takingOverFrom: String? = null, skipPreload: Boolean = false,
+        takingOverFrom: String? = null, retryAfterPreloadError: Boolean = false,
     ) {
         nextAudio?.interrupt()
         interrupted = null
@@ -1620,11 +1620,11 @@ class PlaybackController(
             val requested = keepQualityKey ?: store.state.value.qualityTier.key
             val network = activeNetworkRepository()
             val cachedLocal = audioCacheManager?.playbackEntry(track.id, requested,
-                offline = keepQualityKey == null && network?.isOffline == true)
+                offline = (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true)
             val qualityKey = cachedLocal?.quality ?: requested
             activeQualityKey = qualityKey
             val preloaded = nextAudio?.startPlayback(
-                track.takeIf { cachedLocal == null && !skipPreload && takingOverFrom == null }, qualityKey)
+                track.takeIf { cachedLocal == null && !retryAfterPreloadError && takingOverFrom == null }, qualityKey)
             val localFile = cachedLocal?.let { java.io.File(it.filePath) } ?: preloaded
             val resolvedStreamUrl = if (localFile != null) null else track.streamUrl?.takeIf { it.isNotBlank() }
                 ?: network?.resolveStreamUrlForTrack(track, qualityKey)

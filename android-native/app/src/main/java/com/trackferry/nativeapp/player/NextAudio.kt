@@ -115,7 +115,7 @@ internal class NextAudio(
         interrupt()
         attempted = null
         cleared = false
-        val key = if (track != null && usage.value.waitingBytes > 0L)
+        val key = if (track != null && usage.value.usedBytes > 0L)
             repository()?.preloadKey(track, quality, owner(), preferences.loadWebCodec()) else null
         return cache.preloads.startPlayback(key)
     }

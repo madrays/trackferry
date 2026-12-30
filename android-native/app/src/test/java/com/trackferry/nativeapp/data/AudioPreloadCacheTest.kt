@@ -110,6 +110,32 @@ class AudioPreloadCacheTest {
         assertNull(cache.preloads.startPlayback(key))
     }
 
+    @Test fun onlyAnIntactUnclearedPlayingFileCanBeSelectedAgainWithTheSameKey() = runBlocking {
+        suspend fun start(): File {
+            cache.preload(key, request, 8) { true }
+            return checkNotNull(cache.preloads.startPlayback(key))
+        }
+        val first = start()
+        assertEquals(first, cache.preloads.startPlayback(key))
+        assertEquals(PreloadUsage(playingBytes = 6), cache.preloads.usage.value)
+        first.writeText("cut")
+        assertNull(cache.preloads.startPlayback(key))
+        assertFalse(first.exists())
+
+        val cleared = start()
+        cache.clearTemporaryCache()
+        assertEquals("abcdef", cleared.readText())
+        assertNull(cache.preloads.startPlayback(key))
+        assertFalse(cleared.exists())
+
+        for (other in listOf(key.copy(owner = "demo:2"), key.copy(owner = "other:1"), key.copy(generation = 2),
+            key.copy(libraryVersion = 2), key.copy(quality = "192"), key.copy(codec = "aac"))) {
+            val playing = start()
+            assertNull(cache.preloads.startPlayback(other))
+            assertFalse(playing.exists())
+        }
+    }
+
     @Test fun cancelledReaderCannotReplaceExplicitDownloadOrLeaveAPartFile() = runBlocking {
         val reading = CountDownLatch(1)
         val resume = CountDownLatch(1)

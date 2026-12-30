@@ -6,6 +6,8 @@ import android.net.NetworkInfo
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
@@ -32,6 +34,7 @@ import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.network.ServerGate
+import java.io.File
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -86,6 +89,78 @@ class NextAudioTest {
         scope = CoroutineScope(Job().apply { cancel() }), audioCacheManagerProvider = { cache })
     private val queue = listOf("11", "12", "13").map { FakeMvHost.track(it).copy(streamUrl = api.streamUrl(base, it, "original")) }
     private val store = PlaybackStore().apply { setQualityTier(QualityTier.High320) }
+
+    private class RecordingPlayer(context: Application) : ExoPlayer by ExoPlayer.Builder(context).build() {
+        lateinit var listener: Player.Listener
+        var item = MediaItem.EMPTY
+        var position = 0L
+        override fun addListener(listener: Player.Listener) { this.listener = listener }
+        override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem; position = 0L }
+        override fun getCurrentMediaItem() = item
+        override fun getCurrentPosition() = position
+        override fun seekTo(positionMs: Long) { position = positionMs }
+        override fun prepare() = Unit
+        override fun play() = Unit
+    }
+
+    private fun withPlayer(test: suspend (PlaybackController, RecordingPlayer) -> Unit) = runBlocking {
+        val phone = PlaybackController(context, store, AudioDspController(), repo, SandboxAudioGenerator(context.cacheDir), cache, http)
+        val player = RecordingPlayer(context)
+        phone.attachExternalPlayer(player)
+        try {
+            phone.listening.bind(ClientMeInfo(serverId = "demo", experienceMode = "local_player"), base) { true }
+            test(phone, player)
+        } finally { phone.release() }
+    }
+
+    private suspend fun playPreloadedNext(phone: PlaybackController, player: RecordingPlayer): File {
+        phone.playQueue(queue)
+        val key = checkNotNull(repo.preloadKey(queue[1], "320", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 8) { true }
+        phone.nextTrack()
+        player.listener.onIsPlayingChanged(true)
+        val uri = checkNotNull(player.item.localConfiguration).uri
+        assertEquals("file", uri.scheme)
+        assertEquals("12@@320", player.item.localConfiguration?.customCacheKey)
+        return File(checkNotNull(uri.path)).also { assertEquals("abcdef", it.readText()) }
+    }
+
+    @Test fun reselectingTheCurrentSongFromRecentPlaysOfflineReopensItsPreload() = withPlayer { phone, player ->
+        val playing = playPreloadedNext(phone, player)
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        phone.playTrack(phone.listening.recent.value.first().track)
+        assertEquals(playing.path, player.item.localConfiguration?.uri?.path)
+        assertEquals("abcdef", playing.readText())
+        assertTrue(cache.getPinnedTrackIds().isEmpty())
+        phone.stopAndClear()
+        assertFalse(playing.exists())
+    }
+
+    @Test fun failedPreloadRetriesAtTheSamePositionWithAPinnedQualityOnlyWhenOffline() = withPlayer { phone, player ->
+        val pinned = cache.putLocalFile("12", "offline".toByteArray(), "192", isPinned = true)
+        val playing = playPreloadedNext(phone, player)
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        player.position = 18_000L
+        player.listener.onPlayerError(PlaybackException("decode", null, PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertFalse(playing.exists())
+        assertEquals(pinned.path, player.item.localConfiguration?.uri?.path)
+        assertEquals("12@@192", player.item.localConfiguration?.customCacheKey)
+        assertEquals(18_000L, player.position)
+        assertEquals(QualityTier.High320, store.state.value.qualityTier)
+        assertTrue(store.state.value.isPlaying)
+        assertEquals(PreloadUsage(), cache.preloads.usage.value)
+    }
+
+    @Test fun failedPreloadOnlineUsesTheRequestedStreamAndNeverReopensTheBadFile() = withPlayer { phone, player ->
+        cache.putLocalFile("12", "offline".toByteArray(), "192", isPinned = true)
+        val playing = playPreloadedNext(phone, player)
+        player.listener.onPlayerError(PlaybackException("read", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        assertFalse(playing.exists())
+        val stream = checkNotNull(player.item.localConfiguration).uri
+        assertEquals("http", stream.scheme)
+        assertEquals("320", stream.getQueryParameter("quality"))
+        assertEquals(PreloadUsage(), cache.preloads.usage.value)
+    }
 
     @Test fun preferencesAndSystemRestrictionsAreIndependentOfTheBufferChoice() {
         val prefs = AppPreferences(context)
