@@ -80,9 +80,10 @@ func (Feiniu) canFallbackPageSize(page int, err error) bool {
 }
 
 const (
-	syncTimedOut = "请求超时"
-	syncOffline  = "连接失败"
-	syncOther    = "其他异常"
+	syncTimedOut    = "请求超时"
+	syncOffline     = "连接失败"
+	syncServerError = "服务器异常"
+	syncOther       = "其他异常"
 )
 
 // 上游错误可能带地址或歌曲信息。日志只写固定类别，调度不解析错误文案。
@@ -103,6 +104,8 @@ func syncReason(err error) string {
 		switch status.Status {
 		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 			return syncTimedOut
+		case http.StatusInternalServerError:
+			return syncServerError
 		case http.StatusBadGateway, http.StatusServiceUnavailable:
 			return syncOffline
 		}
@@ -244,7 +247,7 @@ func skippedKey(s Row) string {
 
 // sync mirrors a server's index. Nothing is removed unless every page was read. Songs of the
 // other servers stay in the database, hidden, so switching back needs no full read.
-func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, pending missingByServer, work *cueBatch) error {
+func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, pending missingByServer, work *cueBatch, failures *scanFailures) error {
 	l.mu.Lock()
 	rep.Source = srv.Kind()
 	l.mu.Unlock()
@@ -457,11 +460,13 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 
 	prev := ""
 	hitLimit := false
+	shrunkOnTimeout := false
 	var pageErr error
 	for page := 1; ; page++ {
 		songs, n, _, err := readPage(page, reqSize, nil)
 		if err != nil {
 			if adaptive && reqSize > pageSize && ctx.Err() == nil && pager.canFallbackPageSize(page, err) {
+				shrunkOnTimeout = syncReason(err) == syncTimedOut
 				// Resume at the last full small page. If the server clamped to e.g. 300,
 				// re-read the overlap without counting those rows twice toward total.
 				page = raw / pageSize
@@ -530,6 +535,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				}
 				if err != nil {
 					if descSize > pageSize && ctx.Err() == nil && pager.canFallbackPageSize(page, err) {
+						shrunkOnTimeout = syncReason(err) == syncTimedOut
 						page = descRaw / pageSize
 						descSize = pageSize
 						descPrev = ""
@@ -581,6 +587,10 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	incomplete := (!hitLimit && raw < total) || (hitLimit && got < total)
 	if !unknown && incomplete {
+		// 超时缩页会让同一页码上限覆盖更少的歌。补不齐才提前重扫，仍报原来的分页错误。
+		if hitLimit && shrunkOnTimeout {
+			failures.timeout = true
+		}
 		if got == 0 {
 			return abort(fmt.Errorf("%s一共 %d 首，只读到 0 首；原有曲目先不删", srv.Name(), total))
 		}
