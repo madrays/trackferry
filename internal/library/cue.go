@@ -35,17 +35,11 @@ const (
 	dtsNoDuration  = "飞牛没有给出这首 DTS 歌曲的时长，请在飞牛音乐里重新扫描后再同步"
 	dtsBadLength   = "DTS 转成 MP3 后时长不符，请检查原文件是否完整，再让飞牛重新扫描"
 	dtsUnavailable = "飞牛未能把 DTS 歌曲转成可播放的 MP3，下次同步重试"
-	wmaNoDuration  = "飞牛没有给出这首 WMA 歌曲的时长，请在飞牛音乐里重新扫描后再同步"
-	wmaBadLength   = "WMA 转成 MP3 后时长不符，请检查原文件是否完整，再让飞牛重新扫描"
-	wmaUnavailable = "飞牛未能把 WMA 歌曲转成可播放的 MP3，下次同步重试"
 )
 
 func unavailableReason(t store.TrackRow) string {
 	if t.Cue.Source.DTS {
 		return dtsUnavailable
-	}
-	if t.Cue.Source.WMA {
-		return wmaUnavailable
 	}
 	return cueUnavailable
 }
@@ -67,7 +61,7 @@ const (
 )
 
 func cueLengthMismatch(reason string) bool {
-	return reason == cueBadLength || reason == dtsBadLength || reason == wmaBadLength
+	return reason == cueBadLength || reason == dtsBadLength
 }
 
 // Include the same listing fields as a verified cache hit. A repair, a new
@@ -218,11 +212,9 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 			return feiniu.ErrNotLinked
 		case t.Cue.Source.DTS && errors.Is(err, feiniu.ErrCueLength):
 			why = dtsBadLength
-		case t.Cue.Source.WMA && errors.Is(err, feiniu.ErrCueLength):
-			why = wmaBadLength
-		case t.Cue.Source.Standalone() && err != nil:
+		case t.Cue.Source.DTS && err != nil:
 			// 8192 on an ordinary file says nothing about a CUE cut point.
-			why = unavailableReason(t)
+			why = dtsUnavailable
 		case errors.Is(err, feiniu.ErrCueStart):
 			why = cueBadStart
 		case errors.Is(err, feiniu.ErrCueLength):

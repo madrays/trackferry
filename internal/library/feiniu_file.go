@@ -292,7 +292,7 @@ func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.Tr
 			continue
 		}
 		if t.Cue != nil {
-			if !listed && !t.Cue.Source.Standalone() {
+			if !listed && !t.Cue.Source.DTS {
 				g.prior = append(g.prior, t)
 			}
 		} else if !listed || slices.ContainsFunc(g.rows, func(r *Row) bool { return r.GUID == t.GUID }) {

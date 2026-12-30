@@ -11,11 +11,34 @@ import (
 	"trackferry/internal/stream"
 )
 
-func TestWMAOriginalGuard(t *testing.T) {
-	f := &converter{rate: 44100}
+func TestWMAOriginalAndRequestedMP3(t *testing.T) {
+	f := &converter{rate: 44100, pieces: []int{77, 76, 20}}
 	m := f.serve(t)
 	ctx := t.Context()
 	s := Song{GUID: "song"}
+	s.Audio.Path, s.Audio.Codec = "风铃.wav", " WMAv2 "
+	m.markCue(m.cl, []Song{s})
+	m.recordCues(m.cl, []Song{s}, false)
+	resp, err := m.Open(ctx, s.GUID, "bytes=0-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if f.originals != 1 || f.starts != 0 {
+		t.Fatal(f.originals, f.starts)
+	}
+	var out bytes.Buffer
+	if _, err := m.MP3(ctx, s.GUID, 320, f.rate, &out); err != nil || out.Len() != 173*len(frame(f.rate, 320)) ||
+		!slices.Equal(f.startedGUIDs, []string{s.GUID}) || f.originals != 1 {
+		t.Fatal(err, out.Len(), f.startedGUIDs, f.originals)
+	}
+}
+
+func TestWMACueOriginalGuard(t *testing.T) {
+	f := &converter{rate: 44100}
+	m := f.serve(t)
+	ctx := t.Context()
+	s := Song{GUID: "song", Cue: true}
 	s.Audio.Path, s.Audio.Codec = "风铃.wav", " WMAv2 "
 	// An old recovered single can still be indexed when a playlist arrives.
 	m.IndexedSingle = func(guid, key string) bool { return guid == s.GUID }
@@ -39,20 +62,20 @@ func TestWMAOriginalGuard(t *testing.T) {
 	if f.originals != 0 || f.starts != 0 {
 		t.Fatal(f.originals, f.starts)
 	}
-	s.Audio.Codec = "pcm_s16le"
+	s.Cue = false
 	m.markCue(m.cl, []Song{s})
 	if m.isCue(s.GUID) {
-		t.Fatal("ordinary WAV still blocked after a fresh listing")
+		t.Fatal("ordinary WMA still blocked after a fresh listing")
 	}
 }
 
-func TestWMACacheRebuildWithoutFFmpeg(t *testing.T) {
+func TestWMACueCacheRebuildWithoutFFmpeg(t *testing.T) {
 	ctx := t.Context()
 	f := &converter{rate: 44100, pieces: []int{77, 76, 20}}
 	c, src := testCueCache(t, f, 4520)
 	c.MP3 = stream.NewMP3("", t.TempDir(), 1<<20)
-	src.WMA, src.Format = true, "wma"
-	const guid = "wma-song"
+	src.Format = "wma"
+	const guid = "wma-cut"
 	cue, n, got, err := c.Verify(ctx, guid, src)
 	want := bytes.Repeat(frame(44100, 320), 173)
 	if err != nil || got.Duration.Milliseconds() != 4519 || got.SampleRate != 44100 || n != int64(len(want)) {
@@ -85,11 +108,11 @@ func TestWMACacheRebuildWithoutFFmpeg(t *testing.T) {
 	}
 }
 
-func TestWMAIncompleteConversionLeavesNoCache(t *testing.T) {
+func TestWMACueIncompleteConversionLeavesNoCache(t *testing.T) {
 	f := &converter{rate: 44100, pieces: []int{77, 76, 20}, lost: map[int]bool{2: true}}
 	c, src := testCueCache(t, f, 4520)
-	src.WMA, src.Format = true, "wma"
-	if _, _, _, err := c.Verify(t.Context(), "wma-song", src); err == nil {
+	src.Format = "wma"
+	if _, _, _, err := c.Verify(t.Context(), "wma-cut", src); err == nil {
 		t.Fatal("accepted a missing segment at 44.1 kHz")
 	}
 	if entries, err := os.ReadDir(c.MP3.Where()); err != nil || len(entries) != 0 || f.originals != 0 {

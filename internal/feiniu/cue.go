@@ -131,7 +131,7 @@ func (c *CueCache) Open(ctx context.Context, guid string, cue *media.Cue, size i
 	return f, nil
 }
 
-// convert is the only audio source for CUE, DTS and WMA songs. A single slot
+// convert is the only audio source for an indexed CUE or DTS song. A single slot
 // keeps background imports from flooding the NAS, and quit is per GUID.
 func (cache *CueCache) convert(ctx context.Context, guid string, src media.CueSource, w io.Writer) (CueResult, error) {
 	m := cache.Manager

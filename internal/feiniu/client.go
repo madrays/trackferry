@@ -376,14 +376,9 @@ func (s Song) DTS() bool {
 		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "dts")
 }
 
-// WMAPath also works for older index rows that only kept the file name.
-func WMAPath(name string) bool {
-	return strings.EqualFold(path.Ext(strings.TrimSpace(name)), ".wma")
-}
-
 // ASF alone does not identify the audio codec.
 func (s Song) WMA() bool {
-	if WMAPath(s.Audio.Path) ||
+	if strings.EqualFold(path.Ext(strings.TrimSpace(s.Audio.Path)), ".wma") ||
 		strings.EqualFold(strings.TrimSpace(s.Audio.Format), "wma") ||
 		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "wma") {
 		return true

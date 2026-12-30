@@ -49,6 +49,7 @@ type Manager struct {
 
 	lyrics        map[string]string
 	cue           map[string]cueGuard // also guards callers holding a pre-scan opener
+	cueListing    uint64
 	cueSlot       cueSlot
 	IndexedSingle func(guid, fileKey string) bool
 	IndexedCue    func(guid string) bool // persisted songs before the first listing
@@ -340,7 +341,12 @@ func (m *Manager) Run(ctx context.Context) {
 		}
 		if st := m.Status(); st.Linked && st.Expired {
 			c, cancel := context.WithTimeout(ctx, 15*time.Second)
-			m.Songs(c, 1, 1)
+			// A one-song status probe cannot start a new library listing.
+			if cl, err := m.client(); err == nil {
+				p, err := cl.songs(c, 1, 1)
+				m.note(cl, err)
+				m.recordCues(cl, p.List, false)
+			}
 			cancel()
 		}
 	}
@@ -363,7 +369,11 @@ func (m *Manager) songs(ctx context.Context, page, size int, sort string) ([]Son
 	}
 	p, err := c.songsSorted(ctx, page, size, sort)
 	m.note(c, err)
-	m.markCue(c, p.List)
+	if err == nil && page == 1 && sort == "createdAt,asc" {
+		m.markCue(c, p.List)
+	} else {
+		m.recordCues(c, p.List, err == nil)
+	}
 	return p.List, p.Total, err
 }
 
@@ -375,7 +385,7 @@ func (m *Manager) RecentSongs(ctx context.Context, size int) ([]Song, error) {
 	}
 	p, err := c.recentSongs(ctx, max(size, 1))
 	m.note(c, err)
-	m.markCue(c, p.List)
+	m.recordCues(c, p.List, false)
 	return p.List, err
 }
 
@@ -431,45 +441,60 @@ func (m *Manager) Cover(ctx context.Context, id string, size string) (*http.Resp
 	return c.media(ctx, c.http, "/static/cover", q, "")
 }
 
-var ErrCue = errors.New("飞牛分轨、DTS 和 WMA 歌曲只能播放核对过的 MP3")
+var ErrCue = errors.New("飞牛分轨和 DTS 歌曲只能播放核对过的 MP3")
 
 type cueGuard struct {
 	fileKey       string
-	transcodeOnly bool // a recovered single must never unlock a DTS or WMA original
+	listing       uint64
+	transcodeOnly bool // a recovered single must never unlock DTS or a WMA album
 }
 
+// The first forward page starts a listing. Tail pages and overlapping pages
+// after a timeout must not undo protection for a GUID seen in this listing.
 func (m *Manager) markCue(c *client, songs []Song) {
-	m.recordCues(c, songs, true)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cl == c {
+		m.cueListing++
+		m.recordCuesLocked(songs, true)
+	}
 }
 
-// Favorites and playlists can omit audioSpec, isCue and createdAt. They may
+// Favorites, playlists and recent imports are partial listings. They may
 // block an original, but only a full listing can restore access to one.
 func (m *Manager) recordCues(c *client, songs []Song, full bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cl != c {
-		return
+	if m.cl == c {
+		m.recordCuesLocked(songs, full)
 	}
+}
+
+func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 	for _, s := range songs {
 		if s.GUID == "" {
 			continue
 		}
-		transcodeOnly := s.DTS() || s.WMA()
-		if s.Cue || transcodeOnly {
-			if m.cue == nil {
-				m.cue = make(map[string]cueGuard)
+		old, known := m.cue[s.GUID]
+		transcodeOnly := s.DTS() || s.Cue && s.WMA()
+		if !s.Cue && !transcodeOnly {
+			if full && known && old.listing != m.cueListing {
+				delete(m.cue, s.GUID)
 			}
-			if transcodeOnly {
-				m.cue[s.GUID] = cueGuard{transcodeOnly: true}
-			} else if full {
-				m.cue[s.GUID] = cueGuard{fileKey: s.CueFileKey()}
-			} else if _, known := m.cue[s.GUID]; !known {
-				m.cue[s.GUID] = cueGuard{}
-			}
-			delete(m.lyrics, s.GUID)
-		} else if full {
-			delete(m.cue, s.GUID)
+			continue
 		}
+		if known && !transcodeOnly && (!full || old.listing == m.cueListing && old.transcodeOnly) {
+			continue
+		}
+		if m.cue == nil {
+			m.cue = make(map[string]cueGuard)
+		}
+		guard := cueGuard{listing: m.cueListing, transcodeOnly: transcodeOnly}
+		if full && !transcodeOnly {
+			guard.fileKey = s.CueFileKey()
+		}
+		m.cue[s.GUID] = guard
+		delete(m.lyrics, s.GUID)
 	}
 }
 
