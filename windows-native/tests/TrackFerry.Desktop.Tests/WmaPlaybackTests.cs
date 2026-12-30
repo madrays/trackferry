@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
@@ -49,6 +50,32 @@ public sealed partial class PlaybackPreloadTests
         Assert.Empty(await s.Repo.GetDownloadTasksAsync());
         await s.Store.StopAsync();
         Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task FolderWmaPreloadsTheSameOriginalFromSyncAndMirrorButNotFromPointers()
+    {
+        using var s = new Scene();
+        s.Audio.WmaSupported = true;
+        var item = Next with { Format = "wma" };
+        var synced = CoreMusicRepository.WithWmaMetadata(item, JsonSerializer.SerializeToElement(
+            new { id = 202, format = "wma", source_kind = "files", folder_rel = "晨雾.WMA", media_version = "v3" }));
+        var mirrored = CoreMusicRepository.WithWmaMetadata(item, JsonSerializer.SerializeToElement(
+            new { id = "202", codec = "wma", source_kind = "files", folder_rel = "晨雾.WMA", media_version = "v3" }));
+        Assert.Equal(synced, mirrored);
+        Assert.EndsWith("&wma=original", await s.Repo.ResolveStreamUriAsync(synced, AudioQuality.Original));
+        await s.Ready(mirrored);
+        Assert.Equal("?track=202&wma=original", Assert.Single(s.Http.Requests).Query);
+        await s.Store.NextAsync();
+        Assert.EndsWith(".wma", s.Audio.Opened.Last());
+        Assert.Single(s.Http.WmaRequests);
+        foreach (var row in new[] {
+            JsonSerializer.SerializeToElement(new { id = 202, format = "wma", source_kind = "files", folder_rel = "现场/溪水.wma.STRM" }),
+            JsonSerializer.SerializeToElement(new { id = 202, format = "wma", path = "溪水.strm" }),
+            JsonSerializer.SerializeToElement(new { id = 202, codec = "wma", source_kind = "files", folder_rel = "整轨.wma" }),
+            JsonSerializer.SerializeToElement(new { id = 202, format = "wma", source_kind = "files", cue = true })
+        })
+            Assert.False(CoreMusicRepository.WithWmaMetadata(item, row).IsLibraryWma());
     }
 
     [Fact]

@@ -13,7 +13,14 @@ public sealed partial class CoreMusicRepository
     internal static TrackItem WithWmaMetadata(TrackItem track, JsonElement row)
     {
         if (!string.Equals(track.Format, "wma", StringComparison.OrdinalIgnoreCase)) return track;
-        if (!string.Equals(GetStr(row, "format"), "wma", StringComparison.OrdinalIgnoreCase) ||
+        var path = GetStr(row, "folder_rel") ?? GetStr(row, "path") ?? "";
+        var format = GetStr(row, "format");
+        // 镜像把 format 存成 codec。只凭旧数据的源编码不能认定是独立文件。
+        if (format is null && GetStr(row, "source_kind") == "files" && GetStr(row, "media_version") is { Length: > 0 } &&
+            path.EndsWith(".wma", StringComparison.OrdinalIgnoreCase))
+            format = GetStr(row, "codec");
+        if (!string.Equals(format, "wma", StringComparison.OrdinalIgnoreCase) ||
+            GetBool(row, "strm") || path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase) ||
             !row.TryGetProperty("id", out var id) || !long.TryParse(id.ToString(), out var number) || number <= 0 ||
             GetBool(row, "dts") || GetBool(row, "is_cue") || GetBool(row, "isCue") ||
             row.TryGetProperty("cue", out var cue) && cue.ValueKind is not (JsonValueKind.False or JsonValueKind.Null))

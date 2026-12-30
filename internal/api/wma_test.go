@@ -439,6 +439,9 @@ func TestWMAExcludesPointersAndVirtualTracks(t *testing.T) {
 	if !ok {
 		t.Fatal("missing pointer")
 	}
+	if v := s.trackTech(song); !v.STRM || v.Known {
+		t.Fatal("version offered a pointer as a verified file", v)
+	}
 	id := strconv.FormatInt(song.ID, 10)
 	h := s.Handler()
 	r := httptest.NewRecorder()

@@ -217,6 +217,27 @@ class NextAudioTest {
         base, "", "original",
     )
 
+    @Test fun folderWmaAndPointersKeepTheirOwnPlaybackAndPreloadFormats() {
+        fun checkAudio(row: String, wma: Boolean) {
+            val track = ClientApiService.parseTrackObject(JSONObject(row), base, "", "192")
+            val audio = checkNotNull(repo.libraryAudio(track, "192", "aac"))
+            val key = checkNotNull(repo.preloadKey(track, "192", "demo:1", "aac"))
+            val preload = checkNotNull(repo.preloadRequest(key)).url
+            assertEquals(audio, key.audio)
+            assertEquals(if (wma) "mp3" else null, preload.queryParameter("wma"))
+            assertEquals(if (wma) "mp3" else "aac", preload.queryParameter("codec"))
+            assertEquals(if (wma) "320" else "192", preload.queryParameter("quality"))
+        }
+        checkAudio("""{"id":3,"format":"wma","source_kind":"files","folder_rel":"晨雾.WMA"}""", true)
+        checkAudio("""{"id":"3","codec":"wma","source_kind":"files","folder_rel":"晨雾.WMA","media_version":"v3"}""", true)
+        checkAudio("""{"id":"4","codec":"wma","source_kind":"files","folder_rel":"现场/溪水.wma.STRM"}""", false)
+        checkAudio("""{"id":4,"format":"wma","path":"溪水.strm"}""", false)
+        checkAudio("""{"id":5,"format":"wma","cue":{"index":1}}""", false)
+        checkAudio("""{"id":6,"format":"mp3","codec":"wma"}""", false)
+        val pointer = ClientApiService.parseSongTechJson("""{"format":"wma","origin":"folder","strm":true}""")
+        assertFalse(pointer.format.equals("wma", ignoreCase = true))
+    }
+
     @Test fun wmaPlaysAndPreloadsTheSameMp3WithoutChangingAacOrUsingAnOldOriginal() = withPlayer { phone, player ->
         val prefs = AppPreferences(context)
         prefs.saveWebCodec("aac")

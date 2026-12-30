@@ -42,8 +42,6 @@ func (s *Server) keptIn(v *techView, t store.TrackRow) {
 	switch srv := s.Library.ServerOf(t.Path); {
 	case !t.Remote():
 		v.Origin, v.OriginName = "folder", "音乐文件夹"
-		// 网页不能从来源和格式区分实际 WMA 和指向 WMA 的 STRM。
-		v.STRM = t.Format == "wma" && strings.EqualFold(filepath.Ext(t.Path), ".strm")
 	case srv == nil:
 	case srv.Kind() == library.KindFeiniu:
 		v.Origin, v.OriginName = "feiniu", srv.Name()
@@ -112,6 +110,7 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 				made.Format = "aac"
 			}
 			c := viewOf(made, true)
+			c.STRM = v.STRM
 			c.From = v.Label
 			if c.From == "" {
 				c.From = "原文件"
@@ -193,6 +192,10 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 	if !t.Remote() && t.Cue == nil && !strings.HasPrefix(t.Path, library.RemotePrefix) {
 		// The folder's own file: read its frames for the real bit rate.
 		ext := strings.ToLower(filepath.Ext(t.Path))
+		if ext == ".strm" && t.Format == "wma" {
+			// 换版本也会直接使用这里的规格。指向文件的后缀只能提示目标格式。
+			return techView{Tech: tt, STRM: true, Label: "STRM · WMA"}
+		}
 		if !filepath.IsLocal(filepath.FromSlash(t.Path)) {
 			return viewOf(tt, false)
 		}

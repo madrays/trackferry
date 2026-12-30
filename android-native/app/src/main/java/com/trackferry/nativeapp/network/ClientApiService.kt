@@ -2200,10 +2200,24 @@ class ClientApiService(
             }
         }
 
+        // 同步和本地镜像用 folder_rel，歌单用 path，取流规格只给 strm 标志。
+        internal fun trackFormat(obj: JSONObject): String {
+            val format = obj.optString("format").ifBlank { obj.optString("codec") }.trim()
+            if (!format.equals("wma", ignoreCase = true)) return format
+            val path = obj.optString("folder_rel").ifBlank { obj.optString("path") }
+            return when {
+                obj.optBoolean("strm") || path.endsWith(".strm", ignoreCase = true) -> "strm"
+                obj.optBoolean("dts") -> "dts"
+                obj.optBoolean("cue") || obj.optJSONObject("cue") != null || obj.optBoolean("is_cue") || obj.optBoolean("isCue") -> "cue"
+                else -> format
+            }
+        }
+
         fun parseSongTechJson(body: String): SongTech {
             val obj = JSONObject(body)
+            val format = obj.optString("format").trim()
             return SongTech(
-                format = obj.optString("format").trim(),
+                format = if (format.equals("wma", ignoreCase = true)) trackFormat(obj) else format,
                 kbps = obj.optInt("kbps", 0),
                 sampleRate = obj.optInt("sample_rate", 0),
                 bits = obj.optInt("bits", 0),
@@ -2288,7 +2302,7 @@ class ClientApiService(
             val durationMs = obj.optLong("duration_ms", 0L).let {
                 if (it > 0L) it else obj.optLong("duration", 0L) * 1000L
             }.coerceAtLeast(0L)
-            val rawFormat = obj.optString("format").ifBlank { obj.optString("codec") }.trim().uppercase()
+            val rawFormat = trackFormat(obj).uppercase()
             val sampleRate = obj.optInt("sample_rate", 0)
             val bits = obj.optInt("bits", obj.optInt("bit_depth", 0))
             val qualityLabel = when {

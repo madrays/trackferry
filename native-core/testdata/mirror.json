@@ -35,5 +35,9 @@
   {"name":"folder update delete","request":{"op":"apply","page":{"version":8,"deleted_track_ids":[2]}},"expected":null},
   {"name":"folder reader remains isolated","request":{"op":"folder_tracks","recursive":true},"expected":[{"id":"1"},{"id":"2"}]},
   {"name":"folder update commit","request":{"op":"commit"},"expected":{"version":8,"track_count":1}},
-  {"name":"folder cache renewed","request":{"op":"folder_tracks","recursive":true},"expected":[{"id":"1"}]}
+  {"name":"folder cache renewed","request":{"op":"folder_tracks","recursive":true},"expected":[{"id":"1"}]},
+  {"name":"folder wma begin","request":{"op":"begin"},"expected":{"since":8}},
+  {"name":"folder wma files","request":{"op":"apply","page":{"version":9,"tracks":[{"id":3,"title":"晨雾","format":"wma","media_version":"v3","source_kind":"files","folder_rel":"晨雾.WMA"},{"id":4,"title":"溪水","format":"wma","source_kind":"files","folder_rel":"现场/溪水.wma.STRM"}]}},"expected":null},
+  {"name":"folder wma commit","request":{"op":"commit"},"expected":{"version":9}},
+  {"name":"folder wma and pointer","request":{"op":"tracks_by_ids","ids":["3","4"]},"expected":[{"id":"3","codec":"wma","media_version":"v3","source_kind":"files","folder_rel":"晨雾.WMA"},{"id":"4","codec":"wma","source_kind":"files","folder_rel":"现场/溪水.wma.STRM"}]}
 ]
