@@ -43,11 +43,25 @@ internal fun LoadingState(title: String, hint: String? = null, modifier: Modifie
         if (!hint.isNullOrBlank()) {
             Text(
                 text = hint,
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.caption,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = DesignTokens.Layout.gutterDp),
             )
         }
     }
+}
+
+@Composable
+internal fun EmptyState(text: String) {
+    Text(
+        text,
+        color = LocalPalette.current.ink2,
+        fontSize = DesignTokens.TypeSize.body,
+        lineHeight = DesignTokens.TypeSize.bodyLineHeight,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(
+            horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.folderEmptyPadDp,
+        ),
+    )
 }

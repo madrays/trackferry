@@ -14,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import com.trackferry.nativeapp.design.spec
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -120,18 +122,22 @@ internal enum class PwaBtnKind { Default, Primary, Quiet, Danger }
 internal fun LibraryBackLink(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = DesignTokens.Layout.chipHeightDp)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "返回", onClick = onClick)
             .padding(end = DesignTokens.Layout.playerCoverRadiusDp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
     ) {
         TfVectorIcon(icon = TfIcon.Back, tint = palette.ink2, size = DesignTokens.Layout.gutterDp)
         Text(
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
             text = label,
             color = palette.ink2,
             fontSize = DesignTokens.TypeSize.body,
@@ -140,10 +146,7 @@ internal fun LibraryBackLink(
     }
 }
 
-/**
- * 1:1 复刻 PWA `.btn` / `.btn-primary` / `.btn-quiet` / `.btn-danger` / `.btn-small`（`app.css:403-407`）：
- * 圆角固定 6dp，`.btn-quiet` 完全无背景，`.btn` 使用柔和底色而非硬反黑/白。
- */
+/** 保留网页的主次、危险和无底色四种操作，窄屏允许文字换行。 */
 @Composable
 internal fun PwaButton(
     text: String,
@@ -155,42 +158,43 @@ internal fun PwaButton(
     minHeight: Dp? = null,
 ) {
     val palette = LocalPalette.current
-    val radius = DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2
-    val shape = RoundedCornerShape(radius)
+    val shape = RoundedCornerShape(DesignTokens.Layout.space2xlDp)
     val bg = when (kind) {
         PwaBtnKind.Primary -> palette.stone
-        PwaBtnKind.Danger -> palette.heart
+        PwaBtnKind.Danger -> palette.bad.copy(alpha = 0.12f)
         PwaBtnKind.Quiet -> Color.Transparent
         PwaBtnKind.Default -> palette.ink.copy(alpha = if (palette.isDark) 0.11f else 0.08f)
     }
     val fg = when (kind) {
         PwaBtnKind.Primary -> palette.inkOnStone
-        PwaBtnKind.Danger -> Color.White
+        PwaBtnKind.Danger -> palette.bad
         PwaBtnKind.Quiet -> palette.ink2
         PwaBtnKind.Default -> palette.inkBright
     }
-    val minH = minHeight ?: if (small) DesignTokens.Layout.sheetHandleWidthDp else DesignTokens.Layout.chipHeightDp
-    val hPad = if (kind == PwaBtnKind.Quiet) DesignTokens.Layout.dockBottomMarginDp else DesignTokens.Layout.gutterDp
+    val minH = minHeight ?: DesignTokens.Layout.chipHeightDp
+    val hPad = if (small || kind == PwaBtnKind.Quiet) DesignTokens.Layout.spaceLgDp else DesignTokens.Layout.space2xlDp
     Row(
         modifier = Modifier
             .heightIn(min = minH)
             .alpha(if (enabled) 1f else 0.42f)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = DesignTokens.Layout.spaceXsDp)
             .clip(shape)
             .background(bg)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = hPad),
+            .padding(horizontal = hPad, vertical = DesignTokens.Layout.spaceXsDp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
     ) {
         if (icon != null) {
-            TfVectorIcon(icon = icon, tint = fg, size = DesignTokens.Layout.dockBottomMarginDp)
+            TfVectorIcon(icon = icon, tint = if (kind == PwaBtnKind.Default && icon == TfIcon.Play) palette.stone else fg, size = DesignTokens.Layout.space3xlDp)
         }
         Text(
             text = text,
             color = fg,
             fontSize = if (small) DesignTokens.TypeSize.caption else DesignTokens.TypeSize.body,
+            lineHeight = if (small) DesignTokens.TypeSize.captionLineHeight else DesignTokens.TypeSize.bodyMediumLineHeight,
             fontWeight = FontWeight(520),
-            maxLines = 1,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -328,7 +332,7 @@ internal fun PlaylistsCatalogScreenV2(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack)
+                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                 OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
             }
         }
@@ -1140,7 +1144,7 @@ internal fun NeteasePlaylistDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    LibraryBackLink(label = if (online != null) onlineBackLabel else LocalLibraryBackLabel.current, onClick = onBack)
+                    LibraryBackLink(label = if (online != null) onlineBackLabel else LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                     OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
                 }
             }
@@ -1740,7 +1744,7 @@ internal fun LibraryCatalogScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack)
+                    LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                     OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
                 }
             }
@@ -2192,6 +2196,11 @@ internal fun PlaylistDetailScreen(
     }
 
     val effectiveTracks = (remoteTracks ?: tracks).orEmpty()
+    val ownCover = remember(playlist.coverUrl, effectiveTracks) {
+        playlist.coverUrl?.takeIf { it.isNotBlank() } ?: effectiveTracks.firstNotNullOfOrNull { it.coverUrl?.takeIf(String::isNotBlank) }
+    }
+    val customCover = rememberListCover(app, listGuid)
+    WaterBackdrop(WaterPicture.Cover(customCover ?: ownCover.orEmpty(), playlist.artwork))
     // 过滤、排序和播放定位共用这一份结果，按行实例区分同一首歌的多次出现。
     val rows = entryRows
     val view = androidx.compose.runtime.produceState<PlaylistView?>(
@@ -2246,7 +2255,7 @@ internal fun PlaylistDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack)
+                    LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                     OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
                 }
             }
@@ -2257,7 +2266,6 @@ internal fun PlaylistDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                 ) {
                     val headCover = DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.dockHeightDp
-                    val ownCover = playlist.coverUrl ?: effectiveTracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
                     // 能管理的才摆“自定义封面”，其他人只看，同网页
                     if (canManage) EditableListCover(listGuid, playlist.artwork, ownCover, headCover)
                     else {
@@ -2266,7 +2274,7 @@ internal fun PlaylistDetailScreen(
                             artwork = playlist.artwork,
                             size = headCover,
                             cornerRadius = DesignTokens.Layout.dockBottomMarginDp,
-                            coverUrl = rememberListCover(app, listGuid) ?: ownCover,
+                            coverUrl = customCover ?: ownCover,
                         )
                     }
                     Text(
@@ -2539,7 +2547,7 @@ internal fun FavoritesDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack)
+                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                 OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
             }
         }
@@ -2853,7 +2861,9 @@ internal fun AlbumDetailScreen(
         value = withContext(Dispatchers.Default) { (tracks.sumOf { it.durationMs } / 60_000L).coerceAtLeast(1L) }
     }
 
-    val albumCoverUrl = album.coverUrl ?: tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+    val albumCoverUrl = remember(album.coverUrl, tracks) {
+        album.coverUrl?.takeIf { it.isNotBlank() } ?: tracks.firstNotNullOfOrNull { it.coverUrl?.takeIf(String::isNotBlank) }
+    }
     WaterBackdrop(WaterPicture.Cover(albumCoverUrl.orEmpty(), album.artwork))
     val tabletAlbum = isTabletWidth()
 
@@ -2983,7 +2993,7 @@ internal fun AlbumDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack)
+                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                 OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
             }
         }
@@ -3010,12 +3020,15 @@ internal fun AlbumDetailScreen(
             item(key = "alb_hero") {
                 CoverArtwork(
                     artwork = album.artwork,
-                    size = DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.playerCoverDp,
-                    cornerRadius = DesignTokens.Layout.trackCoverRadiusDp,
+                    // 外层按屏宽保持正方形，解码用大封面档。
+                    size = DesignTokens.Layout.controlPlayMaxWidthDp,
+                    cornerRadius = DesignTokens.Layout.folderPanelRadiusDp,
                     coverUrl = albumCoverUrl,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1f),
+                        .aspectRatio(1f)
+                        .spec("album.cover", radius = DesignTokens.Layout.folderPanelRadiusDp)
+                        .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.folderPanelRadiusDp)),
                 )
             }
             item(key = "alb_meta") {
@@ -3067,8 +3080,12 @@ internal fun ArtistDetailScreen(
     val palette = LocalPalette.current
     val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     var query by rememberSaveable(artist.id) { mutableStateOf("") }
+    val portrait = remember(artist.coverUrl, tracks) {
+        artist.coverUrl?.takeIf { it.isNotBlank() } ?: tracks.firstNotNullOfOrNull { it.coverUrl?.takeIf(String::isNotBlank) }
+    }
     val lead = remember(albums) { albums.firstOrNull { !it.coverUrl.isNullOrBlank() } }
-    if (lead != null) WaterBackdrop(WaterPicture.Cover(lead.coverUrl.orEmpty(), lead.artwork))
+    WaterBackdrop(if (lead != null) WaterPicture.Cover(lead.coverUrl.orEmpty(), lead.artwork)
+        else WaterPicture.Cover(portrait.orEmpty(), artist.artwork))
     val filteredTracks by androidx.compose.runtime.produceState(if (query.isBlank()) tracks else emptyList(), tracks, query) {
         val k = query.trim().lowercase()
         value = if (k.isEmpty()) tracks else withContext(Dispatchers.Default) {
@@ -3098,7 +3115,7 @@ internal fun ArtistDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack)
+                LibraryBackLink(label = LocalLibraryBackLabel.current, onClick = onBack, modifier = Modifier.fillMaxWidth(0.40f))
                 OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
             }
         }
@@ -3114,7 +3131,7 @@ internal fun ArtistDetailScreen(
                     artwork = artist.artwork,
                     size = DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.controlSecondaryIconDp,
                     cornerRadius = DesignTokens.Layout.trackCoverSizeDp,
-                    coverUrl = artist.coverUrl ?: tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
+                    coverUrl = portrait,
                 )
                 Column(
                     modifier = Modifier.weight(1f),

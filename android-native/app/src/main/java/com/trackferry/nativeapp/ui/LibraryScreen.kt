@@ -2456,7 +2456,9 @@ fun OutputPillBadge(
 ) {
     if (LocalListening.current) {
         val app = LocalContext.current.applicationContext as? TrackFerryApp
-        if (app?.playbackStore?.state?.collectAsState()?.value?.currentTrack != null)
+        val snapshots = app?.playbackStore?.state?.collectAsState()
+        val hasTrack = remember(snapshots) { androidx.compose.runtime.derivedStateOf { snapshots?.value?.currentTrack != null } }
+        if (hasTrack.value)
             ListenPill("播放列表", "M4 6h10M4 11h8M4 16h5M19 4v12a3 3 0 1 1-3-3h3M19 4l3 1", "listen.detail.queue", onClick)
         return
     }

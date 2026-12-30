@@ -25,7 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -33,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -77,9 +76,7 @@ fun CoverArtwork(
     ) {
         if (!hideArtwork) {
             // 底层无缝兜底：加载中或加载失败时呈现原版艺术水花封面
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawArtisticCover(artwork)
-            }
+            Box(Modifier.fillMaxSize().artisticCover(artwork))
 
             if (!coverUrl.isNullOrBlank()) {
                 val targetPx = when {
@@ -203,11 +200,12 @@ fun ReflectedPlayerCover(
     } else null
     // 外层仅持 Any?，彻底隔离 RuntimeShader/RenderEffect 引用，避免 Android 9 ART 类验证异常
     // 省电档同旧系统走渐隐遮罩，布局或播放状态更新时也不重建着色器效果。
-    val reflectionShaderHolder: Any? = remember(animateReflection) {
-        if (animateReflection && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Api33ReflectionShader.create()
-        } else null
+    val reflectionShader = remember {
+        lazy(LazyThreadSafetyMode.NONE) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Api33ReflectionShader.create() else null
+        }
     }
+    val reflectionShaderHolder = if (animateReflection) reflectionShader.value else null
 
     Column(modifier = modifier) {
         CoverArtwork(
@@ -240,19 +238,16 @@ fun ReflectedPlayerCover(
                         compositingStrategy = CompositingStrategy.Offscreen
                     }
                 }
-                .drawWithContent {
-                    drawContent()
-                    // API < 33 兜底（同样近水线清晰、底部完全透明消散）
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || reflectionShaderHolder == null) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.78f),
-                                0.35f to Color.Black.copy(alpha = 0.48f),
-                                0.72f to Color.Black.copy(alpha = 0.16f),
-                                1.00f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
+                .drawWithCache {
+                    val fade = if (reflectionShaderHolder == null) Brush.verticalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.78f),
+                        0.35f to Color.Black.copy(alpha = 0.48f),
+                        0.72f to Color.Black.copy(alpha = 0.16f),
+                        1.00f to Color.Transparent,
+                    ) else null
+                    onDrawWithContent {
+                        drawContent()
+                        if (fade != null) drawRect(brush = fade, blendMode = BlendMode.DstIn)
                     }
                 },
         ) {
@@ -273,67 +268,42 @@ fun ReflectedPlayerCover(
     }
 }
 
-private fun DrawScope.drawArtisticCover(art: ArtworkPalette) {
+/** 同一尺寸和配色下复用兜底封面的渐变与花瓣路径。 */
+private fun Modifier.artisticCover(art: ArtworkPalette) = drawWithCache {
     val w = size.width
     val h = size.height
-    drawRect(
-        brush = Brush.linearGradient(
-            colors = listOf(art.primary, art.secondary),
-            start = Offset(0f, 0f),
-            end = Offset(w, h),
-        )
-    )
-    // 柔光氛围球
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(art.accent.copy(alpha = 0.42f), Color.Transparent),
-            center = Offset(w * 0.72f, h * 0.28f),
-            radius = w * 0.75f,
-        ),
+    if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind { }
+    val background = Brush.linearGradient(listOf(art.primary, art.secondary), end = Offset(w, h))
+    val glowCenter = Offset(w * 0.72f, h * 0.28f)
+    val glow = Brush.radialGradient(
+        colors = listOf(art.accent.copy(alpha = 0.42f), Color.Transparent),
+        center = glowCenter,
         radius = w * 0.75f,
-        center = Offset(w * 0.72f, h * 0.28f),
     )
-
-    // 莲瓣 / 鱼尾光翼图案（对齐参照截图中的品牌美学）
     val pivot = Offset(w * (0.28f + (art.styleId % 3) * 0.08f), h * 0.58f)
     val baseAngle = -42f + (art.styleId % 4) * 10f
-    for (i in 0 until 5) {
-        val angle = baseAngle + i * 24f
-        val petalLen = w * (0.64f - i * 0.05f)
-        val petalW = w * 0.16f
-        rotate(degrees = angle, pivot = pivot) {
-            val path = Path().apply {
-                moveTo(pivot.x, pivot.y)
-                quadraticTo(
-                    pivot.x + petalLen * 0.48f,
-                    pivot.y - petalW,
-                    pivot.x + petalLen,
-                    pivot.y,
-                )
-                quadraticTo(
-                    pivot.x + petalLen * 0.48f,
-                    pivot.y + petalW,
-                    pivot.x,
-                    pivot.y,
-                )
-                close()
-            }
-            drawPath(
-                path = path,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        art.accent.copy(alpha = 0.78f - i * 0.10f),
-                        Color.White.copy(alpha = 0.22f),
-                    ),
-                    start = pivot,
-                    end = Offset(pivot.x + petalLen, pivot.y),
-                ),
-            )
+    val petals = List(5) { i ->
+        val length = w * (0.64f - i * 0.05f)
+        val path = Path().apply {
+            moveTo(pivot.x, pivot.y)
+            quadraticTo(pivot.x + length * 0.48f, pivot.y - w * 0.16f, pivot.x + length, pivot.y)
+            quadraticTo(pivot.x + length * 0.48f, pivot.y + w * 0.16f, pivot.x, pivot.y)
+            close()
         }
+        path to Brush.linearGradient(
+            colors = listOf(art.accent.copy(alpha = 0.78f - i * 0.10f), Color.White.copy(alpha = 0.22f)),
+            start = pivot,
+            end = Offset(pivot.x + length, pivot.y),
+        )
     }
-
-    // 微小气泡点缀
-    drawCircle(Color.White.copy(alpha = 0.26f), radius = w * 0.032f, center = Offset(w * 0.22f, h * 0.26f))
-    drawCircle(Color.White.copy(alpha = 0.18f), radius = w * 0.02f, center = Offset(w * 0.30f, h * 0.18f))
-    drawCircle(art.accent.copy(alpha = 0.30f), radius = w * 0.025f, center = Offset(w * 0.18f, h * 0.78f))
+    onDrawBehind {
+        drawRect(brush = background)
+        drawCircle(brush = glow, radius = w * 0.75f, center = glowCenter)
+        petals.forEachIndexed { index, (path, brush) ->
+            rotate(degrees = baseAngle + index * 24f, pivot = pivot) { drawPath(path, brush) }
+        }
+        drawCircle(Color.White.copy(alpha = 0.26f), radius = w * 0.032f, center = Offset(w * 0.22f, h * 0.26f))
+        drawCircle(Color.White.copy(alpha = 0.18f), radius = w * 0.02f, center = Offset(w * 0.30f, h * 0.18f))
+        drawCircle(Color.White.copy(alpha = 0.30f), radius = w * 0.025f, center = Offset(w * 0.18f, h * 0.78f))
+    }
 }

@@ -67,13 +67,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -717,6 +719,7 @@ fun SearchScreen(
     // 键盘的高度由外层页面统一让出
     val bottomClearance = contentBottomClearance(hasNowBar = currentTrackId != null)
     val keyboard = LocalSoftwareKeyboardController.current
+    val inputFocus = remember { FocusRequester() }
     val inputStyle = TextStyle(color = palette.inkBright, fontSize = DesignTokens.TypeSize.bodyLarge)
     val sectionTitleStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
 
@@ -772,7 +775,11 @@ fun SearchScreen(
                     Box(
                         modifier = Modifier
                             .width(DesignTokens.Layout.trackCoverSizeDp)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .iconButton("输入搜索内容") {
+                                inputFocus.requestFocus()
+                                keyboard?.show()
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         TfVectorIcon(icon = TfIcon.Search, tint = palette.ink2, size = 19.dp)
@@ -793,7 +800,7 @@ fun SearchScreen(
                         }
                         BasicTextField(
                             value = query,
-                                    onValueChange = { query = it.take(100) },
+                            onValueChange = { query = it.take(100) },
                             singleLine = true,
                             textStyle = inputStyle,
                             cursorBrush = SolidColor(palette.stone),
@@ -801,11 +808,12 @@ fun SearchScreen(
                             keyboardActions = KeyboardActions(
                                 onSearch = {
                                     keyboard?.hide()
-                                            ask()
-                                            if (localReady && localTracks.isEmpty()) scopeTab = 1
+                                    ask()
+                                    if (localReady && localTracks.isEmpty()) scopeTab = 1
                                 }
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.focusRequester(inputFocus).fillMaxSize(),
+                            decorationBox = { input -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { input() } },
                         )
                     }
                     if (query.isNotEmpty()) {
@@ -1002,15 +1010,9 @@ fun SearchScreen(
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(14.dp))
-                // 浮雕二段滑动胶囊：曲库 N | 在线音源 M（浅色纯白微投影，深色顶光液态玻璃）
                 val scopeTrackShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
                 val scopeThumbShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
-                val scopeTrackBg = if (palette.isDark) Color.Black.copy(alpha = 0.24f) else palette.ink.copy(alpha = 0.065f)
-                val scopeThumbBrush = if (palette.isDark) {
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.11f)))
-                } else {
-                    Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = 0.94f)))
-                }
+                val scopeTrackBg = palette.ink.copy(alpha = if (palette.isDark) 0.09f else 0.065f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1039,19 +1041,9 @@ fun SearchScreen(
                                 .offset { IntOffset(lensXState.value.roundToPx(), 0) }
                                 .width(halfW)
                                 .fillMaxHeight()
-                                .shadow(
-                                    elevation = if (palette.isDark) 4.dp else 3.dp,
-                                    shape = scopeThumbShape,
-                                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.09f),
-                                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.34f else 0.12f),
-                                )
                                 .clip(scopeThumbShape)
-                                .background(scopeThumbBrush)
-                                .border(
-                                    DesignTokens.Glass.borderWidth * 0.7f,
-                                    if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White,
-                                    scopeThumbShape,
-                                ),
+                                .background(if (palette.isDark) palette.lensRest else palette.elevated)
+                                .border(DesignTokens.Glass.borderWidth, palette.lineSoft, scopeThumbShape),
                         )
                         Row(modifier = Modifier.fillMaxSize()) {
                             val localCountLabel = if (localReady) "${localTracks.size}${if (localTracks.size >= 200) "+" else ""}" else ""
@@ -1065,8 +1057,9 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(19.dp))
-                                        .clickable {
+                                        .clip(scopeThumbShape)
+                                        .semantics { this.selected = selected }
+                                        .clickable(role = Role.Tab) {
                                             scopeTab = idx
                                             if (idx == 1 && !answered && !onlineSearching) ask()
                                         },
@@ -1119,7 +1112,8 @@ fun SearchScreen(
                         val disabled = !selected && known && countText == "0"
                         Row(
                             modifier = Modifier
-                                .clickable(enabled = !disabled) { filterTab = idx }
+                                .semantics { this.selected = selected }
+                                .clickable(enabled = !disabled, role = Role.Tab) { filterTab = idx }
                                 .padding(vertical = DesignTokens.Layout.spaceSmDp)
                                 .heightIn(min = DesignTokens.Layout.folderResumeHeightDp)
                                 .alpha(if (disabled) 0.45f else 1f)
@@ -1337,13 +1331,13 @@ fun SearchScreen(
                                 Text(error, color = palette.bad)
                                 PwaButton("再搜一次", onClick = { ask() })
                             } else if (error == null && !showArtists && !showAlbums && (if (scopeTab == 0) localReady else asked == trimmed)) item {
-                                Text("${if (scopeTab == 0) "曲库里" else "在线"}没有名字带“$trimmed”的${if (artist) "歌手" else "专辑"}。", modifier = Modifier.fillMaxWidth(), color = palette.ink2, textAlign = TextAlign.Center)
+                                EmptyState("${if (scopeTab == 0) "曲库里" else "在线"}没有名字带“$trimmed”的${if (artist) "歌手" else "专辑"}。")
                             }
                         } else if (!showSongs) item {
                             when {
                                 scopeTab == 0 && !localReady || scopeTab == 1 && onlineSearching -> PlaybackSpinner()
                                 scopeTab == 0 && localError == null -> Column {
-                                    Text("曲库里没有“$trimmed”", modifier = Modifier.fillMaxWidth(), color = palette.ink2, textAlign = TextAlign.Center)
+                                    EmptyState("曲库里没有“$trimmed”")
                                     SearchOnlineButton("在线找", onClick = { scopeTab = 1; if (!answered && !onlineSearching) ask() })
                                 }
                                 scopeTab == 1 && answered && allOnlineSongsHidden -> Text(
@@ -1352,7 +1346,7 @@ fun SearchScreen(
                                     color = palette.ink2,
                                     textAlign = TextAlign.Center,
                                 )
-                                scopeTab == 1 && answered -> Text(if (listen) "换个歌名或歌手试试" else "在线音源也没有找到。", modifier = Modifier.fillMaxWidth(), color = palette.ink2, textAlign = TextAlign.Center)
+                                scopeTab == 1 && answered -> EmptyState(if (listen) "换个歌名或歌手试试" else "在线音源也没有找到。")
                             }
                         }
                         if (filterTab == 0 && activeTracks.size > 8) item {
@@ -1411,12 +1405,7 @@ fun SearchScreen(
 private fun SearchOnlineButton(label: String, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Box(Modifier.fillMaxWidth().padding(top = DesignTokens.Layout.spaceXlDp), contentAlignment = Alignment.Center) {
-        Box(Modifier.heightIn(min = DesignTokens.Layout.folderTouchDp)
-            .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.11f else 0.08f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.spaceSmDp),
-            contentAlignment = Alignment.Center) {
+        Box(Modifier.actionSurface(primary = false, onClick = onClick), contentAlignment = Alignment.Center) {
             Text(label, color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, textAlign = TextAlign.Center)
         }
     }

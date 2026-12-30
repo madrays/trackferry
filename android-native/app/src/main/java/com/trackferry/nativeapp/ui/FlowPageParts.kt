@@ -423,7 +423,7 @@ private fun FlowSongActions(record: FlowRecord) {
     var canAcquire by remember { mutableStateOf(false) }
     var queued by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    val playback by app.playbackStore.state.collectAsState()
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
     val outputs by app.repository.outputTargets.collectAsState()
     val playing = rememberEntryPlayback(record.id, app.playbackStore.state)
     LaunchedEffect(session) {

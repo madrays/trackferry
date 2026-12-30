@@ -95,7 +95,11 @@ internal object LiquidGlassRefraction {
     """
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun createShader(): Any? = runCatching { RuntimeShader(AGSL_LIQUID_LENS) }.getOrNull()
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun createEffect(
+        holder: Any?,
         widthPx: Float,
         heightPx: Float,
         cornerRadiusPx: Float,
@@ -105,7 +109,7 @@ internal object LiquidGlassRefraction {
     ): androidx.compose.ui.graphics.RenderEffect? {
         if (widthPx < 4f || heightPx < 4f) return null
         return runCatching {
-            val shader = RuntimeShader(AGSL_LIQUID_LENS)
+            val shader = holder as? RuntimeShader ?: return null
             val rimWidth = minOf(widthPx * 0.5f, heightPx * 0.5f, 72f)
             val maxDisp = rimWidth * 0.58f
             shader.setFloatUniform("resolution", widthPx, heightPx)

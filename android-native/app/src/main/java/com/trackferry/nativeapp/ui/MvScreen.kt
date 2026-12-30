@@ -2316,6 +2316,10 @@ private fun MvFishProgress(
         onUpdateScrub = { to ->
             onAimChange(to)
         },
+        onCancelScrub = {
+            onAimChange(null)
+            onScrubChange(false)
+        },
         onCommitScrub = { to ->
             onAimChange(null)
             onScrubChange(false)

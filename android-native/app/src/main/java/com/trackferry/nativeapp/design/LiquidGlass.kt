@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.Role
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,7 +35,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -52,22 +50,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -76,15 +73,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -96,7 +93,7 @@ import kotlin.math.roundToInt
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /** 弹窗专用整屏模糊采样源（包含底部 Dock 与迷你播放条，仅弹窗打开时生效，平时零开销）。 */
-val LocalSheetHazeState = staticCompositionLocalOf<HazeState?> { null }
+val LocalSheetHazeState = compositionLocalOf<HazeState?> { null }
 val LocalDialogDepth = staticCompositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
 
 @Composable
@@ -176,9 +173,13 @@ fun LiquidGlassSurface(
                 noiseFactor = 0f,
             )
         }
+        // 折叠过程中尺寸逐帧变化，每块玻璃只创建一次着色器。
+        @Suppress("NewApi")
+        val shader = remember { LiquidGlassRefraction.createShader() }
         @Suppress("NewApi")
         val lensRenderEffect = remember(boxSize, cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
             LiquidGlassRefraction.createEffect(
+                holder = shader,
                 widthPx = boxSize.width.toFloat(),
                 heightPx = boxSize.height.toFloat(),
                 cornerRadiusPx = cornerPx,
@@ -229,22 +230,15 @@ fun LiquidGlassSurface(
             .then(shadowModifier)
             .clip(shape)
             .then(surfaceBackdropModifier)
-            .drawWithContent {
+            .drawWithCache {
                 // 内部顶部微弱镜面反光层：柔和温润，杜绝硬切横线与塑料亮带
                 val sheenHeight = minOf(size.height * 0.42f, DesignTokens.Layout.playerCoverDp.toPx())
-                if (sheenHeight > 1f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to p.glassTopHighlight.copy(alpha = if (p.isDark) 0.065f else 0.26f),
-                            0.45f to p.glassTopHighlight.copy(alpha = if (p.isDark) 0.018f else 0.07f),
-                            1.0f to Color.Transparent,
-                            startY = 0f,
-                            endY = sheenHeight,
-                        ),
-                        size = size.copy(height = sheenHeight),
-                    )
-                }
-                drawContent()
+                val sheen = if (sheenHeight > 1f) Brush.verticalGradient(
+                    0.0f to p.glassTopHighlight.copy(alpha = if (p.isDark) 0.065f else 0.26f),
+                    0.45f to p.glassTopHighlight.copy(alpha = if (p.isDark) 0.018f else 0.07f),
+                    1.0f to Color.Transparent,
+                    endY = sheenHeight,
+                ) else null
 
                 // 温润极细发丝玻璃边（对角微光，贴合边缘不生硬、无锯齿毛刺）
                 val strokePx = (DesignTokens.Glass.borderWidth.toPx() * 0.85f).coerceAtLeast(1f)
@@ -277,42 +271,14 @@ fun LiquidGlassSurface(
                     width = (size.width - insetPx * 2f).coerceAtLeast(1f),
                     height = (size.height - insetPx * 2f).coerceAtLeast(1f),
                 )
-                inset(horizontal = insetPx, vertical = insetPx) {
-                    val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
-                    when (innerOutline) {
-                        is Outline.Rounded -> {
-                            val rr = innerOutline.roundRect
-                            if (!p.isDark) {
-                                drawRoundRect(
-                                    color = p.line.copy(alpha = 0.20f),
-                                    topLeft = Offset(rr.left, rr.top),
-                                    size = Size(rr.width, rr.height),
-                                    cornerRadius = CornerRadius(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                            drawRoundRect(
-                                brush = rimBrush,
-                                topLeft = Offset(rr.left, rr.top),
-                                size = Size(rr.width, rr.height),
-                                cornerRadius = CornerRadius(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                        else -> {
-                            if (!p.isDark) {
-                                drawOutline(
-                                    outline = innerOutline,
-                                    color = p.line.copy(alpha = 0.20f),
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                            drawOutline(
-                                outline = innerOutline,
-                                brush = rimBrush,
-                                style = Stroke(width = strokePx),
-                            )
-                        }
+                val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
+                val stroke = Stroke(width = strokePx)
+                onDrawWithContent {
+                    if (sheen != null) drawRect(brush = sheen, size = size.copy(height = sheenHeight))
+                    drawContent()
+                    inset(horizontal = insetPx, vertical = insetPx) {
+                        if (!p.isDark) drawOutline(innerOutline, color = p.line.copy(alpha = 0.20f), style = stroke)
+                        drawOutline(innerOutline, brush = rimBrush, style = stroke)
                     }
                 }
             },
@@ -348,8 +314,7 @@ fun BottomGlassScrim(
 }
 
 /**
- * 液态玻璃底部抽屉：四周 8dp 悬空、圆角 34dp、顶部 38dp×5dp 拖拽条、
- * 支持多级导航返回按钮与下拉手势关闭，内容区限制最大高度为 76% 屏幕高度（上限 580dp）。
+ * 多级底部抽屉。滚动内容优先处理拖动，抽屉只接手未被消费的纵向手势。
  */
 @Composable
 fun GlassBottomSheet(
@@ -371,11 +336,10 @@ fun GlassBottomSheet(
     val maxSheetHeight = remember(configuration.screenHeightDp) {
         (configuration.screenHeightDp * 0.86f).dp.coerceAtMost(740.dp)
     }
-    val dragOffsetY = remember { Animatable(0f) }
-    val dragScope = rememberCoroutineScope()
+    val drag = rememberDragOffset()
     val dismissOnDrag by rememberUpdatedState(onDismiss)
     LaunchedEffect(visible) {
-        if (!visible) dragOffsetY.snapTo(0f)
+        drag.move(if (visible) 0f else drag.px)
     }
 
     com.trackferry.nativeapp.ui.EndTypingWithKeyboard()
@@ -398,6 +362,12 @@ fun GlassBottomSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = if (p.isDark) 0.36f else 0.18f))
+                // 退场时只保留画面，不让第二次点击重复提交或穿透到下方。
+                .then(if (visible) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                    }
+                })
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -405,7 +375,7 @@ fun GlassBottomSheet(
                 ),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            val sheetShape = RoundedCornerShape(DesignTokens.Layout.sheetHandleWidthDp)
+            val sheetShape = RoundedCornerShape(DesignTokens.Layout.sheetRadiusDp)
             androidx.compose.runtime.CompositionLocalProvider(LocalHazeState provides hazeState) {
                 LiquidGlassSurface(
                     shape = sheetShape,
@@ -420,49 +390,37 @@ fun GlassBottomSheet(
                                     stiffness = Spring.StiffnessMediumLow,
                                 ),
                                 initialOffsetY = { (it * 0.45f).roundToInt() },
-                            ) + fadeIn(tween(180)),
+                            ),
                             exit = slideOutVertically(
                                 animationSpec = tween(200, easing = FastOutSlowInEasing),
                                 targetOffsetY = { (it * 0.5f).roundToInt() },
-                            ) + fadeOut(tween(150)),
+                            ),
                         )
                         .widthIn(max = DesignTokens.Layout.updateGateMaxWidthDp + DesignTokens.Layout.updateGateRingDp)
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp)
                         .heightIn(max = maxSheetHeight)
-                        .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
+                        .semantics { paneTitle = title }
+                        .pointerInput(visible, drag) {
+                            if (!visible) return@pointerInput
+                            val dismissDistance = (DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.controlSecondaryIconDp).toPx()
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (drag.px > dismissDistance) dismissOnDrag()
+                                    // 写入中不让关时仍需回弹。
+                                    drag.release()
+                                },
+                                onDragCancel = drag::release,
+                                onVerticalDrag = { _, delta -> drag.move((drag.px + delta).coerceAtLeast(0f)) },
+                            )
+                        }
+                        .graphicsLayer { translationY = drag.px.coerceAtLeast(0f) }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {},
-                        )
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    if (dragOffsetY.value > 140f) dismissOnDrag()
-                                    // 写入中不让关时也要弹回原位，真关掉时下面的 visible 会直接归零
-                                    dragScope.launch {
-                                        dragOffsetY.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-                                        )
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragScope.launch {
-                                        dragOffsetY.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-                                        )
-                                    }
-                                },
-                                onVerticalDrag = { _, dragAmount ->
-                                    val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                    dragScope.launch { dragOffsetY.snapTo(next) }
-                                },
-                            )
-                        },
+                        ),
                 ) {
                     Column(
                         modifier = Modifier

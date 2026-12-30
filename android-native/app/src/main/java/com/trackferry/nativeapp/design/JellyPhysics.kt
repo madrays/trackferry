@@ -10,14 +10,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -196,6 +194,16 @@ class JellyPhysicsState(
         (most * tanh((v / (most * 9f)).toDouble())).toFloat()
 
     private fun wake() {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            stop()
+            xSpring.set(xSpring.to)
+            tallSpring.set(1f)
+            liftSpring.set(0f)
+            pxSpring.set(0f)
+            pySpring.set(0f)
+            publish()
+            return
+        }
         if (frameJob?.isActive == true) return
         frameJob = scope.launch {
             var lastNanos = 0L
@@ -220,7 +228,7 @@ class JellyPhysicsState(
                         dt -= 0.004f
                     }
 
-                    val calm = !held && allSprings.all { it.calm }
+                    val calm = allSprings.all { it.calm }
                     if (calm) {
                         for (s in allSprings) {
                             s.set(s.to)
@@ -283,58 +291,37 @@ private val ChromaticPeach = Color(0xFFFFC2A4)
  * 左缘青色 `#8FC9DC` + 右缘蜜桃色 `#FFC2A4` + 顶缘水滴镜面高光，随 `lift` 进度平滑显隐。
  */
 fun Modifier.jellyLensChromaticRim(
-    liftProgress: Float,
+    liftProgress: () -> Float,
     cornerRadius: Dp,
     isDark: Boolean,
-): Modifier = drawWithContent {
-    drawContent()
-    val l = liftProgress.coerceIn(0f, 1f)
-    if (l <= 0.01f) return@drawWithContent
-
-    val r = cornerRadius.toPx()
-    val cr = CornerRadius(r, r)
-
-    // 左青右桃色散外缘折射描边
-    val chromaticStroke = Brush.horizontalGradient(
-        colorStops = arrayOf(
-            0.00f to ChromaticCyan.copy(alpha = (if (isDark) 0.78f else 0.72f) * l),
-            0.26f to ChromaticCyan.copy(alpha = (if (isDark) 0.24f else 0.20f) * l),
-            0.50f to Color.White.copy(alpha = (if (isDark) 0.34f else 0.60f) * l),
-            0.74f to ChromaticPeach.copy(alpha = (if (isDark) 0.26f else 0.22f) * l),
-            1.00f to ChromaticPeach.copy(alpha = (if (isDark) 0.82f else 0.75f) * l),
-        ),
-        startX = 0f,
-        endX = size.width,
+): Modifier = drawWithCache {
+    val cr = CornerRadius(cornerRadius.toPx())
+    val stroke = Stroke(width = DesignTokens.Layout.folderGlyphStrokeDp.toPx())
+    val rim = Brush.horizontalGradient(
+        0.00f to ChromaticCyan.copy(alpha = if (isDark) 0.78f else 0.72f),
+        0.26f to ChromaticCyan.copy(alpha = if (isDark) 0.24f else 0.20f),
+        0.50f to Color.White.copy(alpha = if (isDark) 0.34f else 0.60f),
+        0.74f to ChromaticPeach.copy(alpha = if (isDark) 0.26f else 0.22f),
+        1.00f to ChromaticPeach.copy(alpha = if (isDark) 0.82f else 0.75f),
     )
-    drawRoundRect(
-        brush = chromaticStroke,
-        cornerRadius = cr,
-        style = Stroke(width = 1.4.dp.toPx()),
+    val edge = Brush.horizontalGradient(
+        0.00f to ChromaticCyan.copy(alpha = 0.20f),
+        0.22f to Color.Transparent,
+        0.78f to Color.Transparent,
+        1.00f to ChromaticPeach.copy(alpha = 0.22f),
     )
-
-    // 左缘柔和青色内晕 + 右缘蜜桃色内晕
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colorStops = arrayOf(
-                0.00f to ChromaticCyan.copy(alpha = 0.20f * l),
-                0.22f to Color.Transparent,
-                0.78f to Color.Transparent,
-                1.00f to ChromaticPeach.copy(alpha = 0.22f * l),
-            ),
-            startX = 0f,
-            endX = size.width,
-        ),
-        cornerRadius = cr,
+    val light = Brush.verticalGradient(
+        0.00f to Color.White.copy(alpha = if (isDark) 0.24f else 0.50f),
+        0.42f to Color.Transparent,
+        endY = size.height * 0.55f,
     )
-
-    // 顶部水滴拱形镜面反光
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            0.00f to Color.White.copy(alpha = (if (isDark) 0.24f else 0.50f) * l),
-            0.42f to Color.Transparent,
-            startY = 0f,
-            endY = size.height * 0.55f,
-        ),
-        cornerRadius = cr,
-    )
+    onDrawWithContent {
+        drawContent()
+        val lift = liftProgress().coerceIn(0f, 1f)
+        if (lift > 0.01f) {
+            drawRoundRect(brush = rim, cornerRadius = cr, style = stroke, alpha = lift)
+            drawRoundRect(brush = edge, cornerRadius = cr, alpha = lift)
+            drawRoundRect(brush = light, cornerRadius = cr, alpha = lift)
+        }
+    }
 }

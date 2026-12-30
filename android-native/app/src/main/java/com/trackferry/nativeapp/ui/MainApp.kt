@@ -2,7 +2,15 @@ package com.trackferry.nativeapp.ui
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.input.pointer.changedToUp
+import com.trackferry.nativeapp.design.rememberDragOffset
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
 import com.trackferry.nativeapp.design.floatingFill
 import android.app.Activity
 import android.content.Context
@@ -185,7 +193,7 @@ data class TrackFerryActions(
     val unfollowNeteasePlaylist: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
 )
 
-val LocalTrackFerryActions = staticCompositionLocalOf<TrackFerryActions?> { null }
+val LocalTrackFerryActions = compositionLocalOf<TrackFerryActions?> { null }
 internal val LocalListening = staticCompositionLocalOf { false }
 
 /** 曲库页「按文件夹浏览」入口是否显示；null 时向服务端问。设计比对测试里没有服务端，用它直接给出。 */
@@ -219,7 +227,8 @@ fun TrackFerryRoot(
         else -> if (systemDark) darkPreset else lightPreset
     }
     val performanceTier by app.performanceTier.collectAsState()
-    val playback by app.playbackStore.state.collectAsState()
+    val snapshots = app.playbackStore.state.collectAsState()
+    val playback by rememberPagePlayback(snapshots)
     val library by app.repository.library.collectAsState()
     val outputs by app.repository.outputTargets.collectAsState()
     val simulation by app.repository.simulation.collectAsState()
@@ -258,13 +267,15 @@ fun TrackFerryRoot(
     val densityLocal = LocalDensity.current
     var bottomBarPx by remember(densityLocal) { mutableIntStateOf(0) }
     var dockHeightPx by remember(densityLocal) { mutableIntStateOf(0) }
-    val dockScrollConnection = remember(densityLocal) {
+    val dockScrollConnection = remember(densityLocal, activeTab) {
         val foldDownPx = with(densityLocal) { DesignTokens.Layout.sheetHandleWidthDp.toPx() }
         val unfoldUpPx = with(densityLocal) { DesignTokens.Layout.controlSecondaryIconDp.toPx() }
         object : NestedScrollConnection {
             var runDy = 0f
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val dy = -available.y // 向下浏览内容时 dy > 0
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // 到边后空拖、横向翻页和歌词自动滚动都不该折叠底栏。
+                if (activeTab == RootTab.Home || activeTab == RootTab.Search) return Offset.Zero
+                val dy = -consumed.y
                 if (abs(dy) > 0.5f) {
                     runDy = if (dy * runDy > 0f) runDy + dy else dy
                     if (runDy > foldDownPx) {
@@ -473,7 +484,7 @@ fun TrackFerryRoot(
         val entryMenu = (currentSheetRoute as? SheetRoute.TrackMenu)?.takeIf { it.entryStart != null || it.searchOnline != null }
         val favorite = rememberFavoriteAction(app, listSession, currentTrackId = currentTrack?.id,
             place = listOf(activeTab, libraryPage, entryMenu, currentTrack?.id.takeIf { activeTab == RootTab.Home }))
-        val actions = remember(currentTrack?.id, app.repository, favorite) {
+        val actions = remember(currentTrack, app.repository, favorite, listen) {
             TrackFerryActions(
                 toggleFavorite = favorite,
                 openTrackMenu = { t -> openRootSheet(SheetRoute.TrackMenu(t)) },
@@ -509,7 +520,8 @@ fun TrackFerryRoot(
         val hazeState = remember(enableHaze) { if (enableHaze) HazeState() else null }
         val sheetHazeState = remember(enableHaze) { if (enableHaze) HazeState() else null }
         val dialogDepth = remember(enableHaze) { if (enableHaze) androidx.compose.runtime.mutableIntStateOf(0) else null }
-        val sheetHazeActive = enableHaze && sheetHazeState != null && (sheetStack.isNotEmpty() || lastRenderedRoute != null)
+        val sheetPresent = currentSheetRoute != null || lastRenderedRoute != null
+        val sheetHazeActive = enableHaze && sheetHazeState != null && sheetPresent
 
         val mvOwned by app.mv.owned.collectAsState()
         val mvAnyVideo by app.mv.anyVideo.collectAsState()
@@ -569,6 +581,19 @@ fun TrackFerryRoot(
             LocalPlaybackClock provides app.playbackStore.clock,
             LocalWaterShow provides showWater,
         ) {
+            // 首页临时面板比退到桌面优先，先登记页面的兜底返回。
+            BackHandler(enabled = isForeground && activeTab == RootTab.Home && sheetStack.isEmpty()) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (backAt?.let { now - it < 2_000L } == true) {
+                    backAt = null
+                    view.context.findActivity()?.moveTaskToBack(true)
+                } else {
+                    backAt = now
+                    android.widget.Toast.makeText(view.context, "再按一次返回桌面", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            val covered = sheetPresent || (dialogDepth?.intValue ?: 0) > 0
+            val animateHome = playerPageVisible && !covered
             // 看 MV 时整页盖住，读屏不该再读到底下的页面
             Box(modifier = Modifier.fillMaxSize().then(if ((dialogDepth?.intValue ?: 0) > 0)
                 Modifier.blur(DesignTokens.Glass.sheetBlurRadius) else Modifier)
@@ -577,6 +602,7 @@ fun TrackFerryRoot(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(if (sheetPresent) Modifier.clearAndSetSemantics { } else Modifier)
                         .then(if (sheetHazeActive) Modifier.hazeSource(state = sheetHazeState!!) else Modifier),
                 ) {
                 // 水面与页面内容层在 API 31+ 开启模糊时作为 Haze 采样源，供底栏/迷你条呈现液态玻璃透光质感
@@ -589,7 +615,7 @@ fun TrackFerryRoot(
                     // 没放歌时也有完整的水面，同网页；其他页水线退到 86% 处，不再整页压暗
                     WaterStageBackground(
                         picture = waterPicture,
-                        isActive = playerPageVisible,
+                        isActive = animateHome,
                         playing = playback.isPlaying,
                         performanceTier = performanceTier,
                         enableRippleTap = activeTab == RootTab.Home,
@@ -640,8 +666,7 @@ fun TrackFerryRoot(
                             .nestedScroll(dockScrollConnection),
                     ) {
                         if (mountedTabs[RootTab.Home] == true) {
-                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false, contentActive = playerPageVisible) {
-                                val homeSpectrum by app.playbackStore.spectrum.collectAsState()
+                            KeepAliveTabSlot(active = activeTab == RootTab.Home, animateInitialMount = false, contentActive = animateHome) {
                                 val measuredDockClearance = if (dockHeightPx > 0) {
                                     with(densityLocal) { dockHeightPx.toDp() } + navBarBottom() + DesignTokens.Layout.dockBottomMarginDp
                                 } else {
@@ -679,7 +704,7 @@ fun TrackFerryRoot(
                                     comments = comments,
                                     talk = talk,
                                     onRetryComments = { currentTrack?.let { app.networkRepository.retryCommentsForTrack(it) } },
-                                    spectrum = homeSpectrum,
+                                    positionSource = snapshots,
                                     activeOutput = activeOutput,
                                     simulation = simulation,
                                     performanceTier = performanceTier,
@@ -753,6 +778,13 @@ fun TrackFerryRoot(
                                     onCommitScrub = {
                                         app.haptics.lightTick()
                                         app.playbackController.seekTo(it)
+                                    },
+                                    onCancelScrub = {
+                                        // 只撤回预览，不把手指最后经过的位置发给播放器或设备。
+                                        val store = app.playbackStore
+                                        if (store.state.value.isScrubbing) {
+                                            store.commitScrub(store.clock.value.positionAt(System.currentTimeMillis()))
+                                        }
                                     },
                                     onSeekToLyric = { lineStartMs ->
                                         if (lineStartMs >= 0L) {
@@ -937,125 +969,111 @@ fun TrackFerryRoot(
                 }
 
                 // 底部浮动区域：1:1 复刻 Dock.tsx + app.css:1173-1191 滚动收缩变形融合逻辑
-                val foldProgress by animateFloatAsState(
-                    targetValue = if (dockFolded) 1f else 0f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
-                    label = "DockFoldProgress",
-                )
-                val safeFold = foldProgress.coerceIn(0f, 1f)
-                val maxDockRowWidth = DesignTokens.Layout.updateGateMaxWidthDp +
-                    DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.controlSecondaryIconDp
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .onSizeChanged { bottomBarPx = it.height }
-                        .widthIn(max = maxDockRowWidth)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(
-                            start = DesignTokens.Layout.dockHorizontalMarginDp,
-                            end = DesignTokens.Layout.dockHorizontalMarginDp,
-                            bottom = DesignTokens.Layout.dockBottomMarginDp,
-                        ),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    Box(modifier = Modifier.onSizeChanged { dockHeightPx = it.height }) {
-                        FloatingLiquidDock(
-                            activeTab = activeTab,
-                            attention = voice.needsAttention,
-                            folded = dockFolded,
-                            foldProgress = safeFold,
-                            onExpandDock = {
-                                app.haptics.lightTick()
-                                dockSmall = false
-                            },
-                            onHoverHaptic = { app.haptics.lightTick() },
-                            onSelectTab = { next ->
-                                app.haptics.lightTick()
-                                dockSmall = false
-                                activeTab = next
-                            },
-                        )
-                    }
-
-                    if (batch != null) {
-                        val rise = remember(batch) { Animatable(if (android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f) }
-                        LaunchedEffect(batch) { rise.animateTo(1f, tween(500, easing = FastOutSlowInEasing)) }
-                        Box(Modifier.padding(bottom = DesignTokens.Layout.nowBarBottomOffsetDp).graphicsLayer {
-                            translationY = size.height * (1f - rise.value)
-                            alpha = rise.value
-                        }) {
-                            BatchActionBar(batch)
-                        }
-                    } else AnimatedVisibility(
-                        visible = activeTab != RootTab.Home && currentTrack != null,
-                        enter = fadeIn(tween(220)) + slideInVertically(
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                        ) { it / 2 },
-                        exit = fadeOut(tween(170)) + slideOutVertically(
-                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                        ) { it / 2 },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                DockFold(dockFolded) { safeFold ->
+                    val maxDockRowWidth = DesignTokens.Layout.updateGateMaxWidthDp +
+                        DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.controlSecondaryIconDp
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .onSizeChanged { bottomBarPx = it.height }
+                            .widthIn(max = maxDockRowWidth)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(
+                                start = DesignTokens.Layout.dockHorizontalMarginDp,
+                                end = DesignTokens.Layout.dockHorizontalMarginDp,
+                                bottom = DesignTokens.Layout.dockBottomMarginDp,
+                            ),
+                        contentAlignment = Alignment.BottomCenter,
                     ) {
-                        if (currentTrack != null) {
-                            val nowBarBottom = lerp(
-                                DesignTokens.Layout.nowBarBottomOffsetDp,
-                                DesignTokens.Layout.trackCoverRadiusDp - DesignTokens.Layout.dockCapsulePaddingDp / 2,
-                                safeFold,
-                            ).coerceAtLeast(0.dp)
-                            val nowBarHorizInset = lerp(
-                                DesignTokens.Layout.dockCapsulePaddingDp * 0,
-                                DesignTokens.Layout.trackCoverSizeDp + DesignTokens.Layout.playerCoverRadiusDp,
-                                safeFold,
-                            ).coerceAtLeast(0.dp)
-                            MiniNowBar(
-                                playback = playback,
-                                activeOutput = activeOutput,
-                                visible = isForeground && !mvOpen,
+                        Box(modifier = Modifier.onSizeChanged { dockHeightPx = it.height }) {
+                            FloatingLiquidDock(
+                                activeTab = activeTab,
+                                attention = voice.needsAttention,
                                 folded = dockFolded,
                                 foldProgress = safeFold,
-                                modifier = Modifier.padding(
-                                    start = nowBarHorizInset,
-                                    end = nowBarHorizInset,
-                                    bottom = nowBarBottom,
-                                ),
-                                onExpandToHome = {
+                                onExpandDock = {
                                     app.haptics.lightTick()
                                     dockSmall = false
-                                    activeTab = RootTab.Home
                                 },
-                                canSwitch = outputs.any { it.id != playback.outputTargetId && (it.kind == OutputKind.Local || it.isOnline) } &&
-                                    playback.canMoveFrom(activeOutput, liveSnapshot, serverConfig.isSandboxMode),
-                                onOpenOutput = if (listen) openPlaybackSheet else openOutputSwitchSheet,
-                                onPrev = {
+                                onHoverHaptic = { app.haptics.lightTick() },
+                                onSelectTab = { next ->
                                     app.haptics.lightTick()
-                                    app.playbackController.prevTrack()
-                                },
-                                onTogglePlayPause = {
-                                    app.haptics.mediumClick()
-                                    app.playbackController.togglePlayPause()
-                                },
-                                onNext = {
-                                    app.haptics.lightTick()
-                                    app.playbackController.nextTrack()
+                                    dockSmall = false
+                                    activeTab = next
                                 },
                             )
+                        }
+
+                        if (batch != null) {
+                            val rise = remember(batch) { Animatable(if (android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f) }
+                            LaunchedEffect(batch) { rise.animateTo(1f, tween(500, easing = FastOutSlowInEasing)) }
+                            Box(Modifier.padding(bottom = DesignTokens.Layout.nowBarBottomOffsetDp).graphicsLayer {
+                                translationY = size.height * (1f - rise.value)
+                                alpha = rise.value
+                            }) {
+                                BatchActionBar(batch)
+                            }
+                        } else AnimatedVisibility(
+                            visible = activeTab != RootTab.Home && currentTrack != null,
+                            enter = fadeIn(tween(220)) + slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                            ) { it / 2 },
+                            exit = fadeOut(tween(170)) + slideOutVertically(
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            ) { it / 2 },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            if (currentTrack != null) {
+                                val nowBarBottom = lerp(
+                                    DesignTokens.Layout.nowBarBottomOffsetDp,
+                                    DesignTokens.Layout.trackCoverRadiusDp - DesignTokens.Layout.dockCapsulePaddingDp / 2,
+                                    safeFold,
+                                )
+                                val nowBarHorizInset = lerp(
+                                    DesignTokens.Layout.dockCapsulePaddingDp * 0,
+                                    DesignTokens.Layout.trackCoverSizeDp + DesignTokens.Layout.playerCoverRadiusDp,
+                                    safeFold,
+                                )
+                                MiniNowBar(
+                                    playback = playback,
+                                    activeOutput = activeOutput,
+                                    visible = isForeground && !mvOpen && !covered,
+                                    folded = dockFolded,
+                                    foldProgress = safeFold,
+                                    modifier = Modifier.padding(
+                                        start = nowBarHorizInset,
+                                        end = nowBarHorizInset,
+                                        bottom = nowBarBottom,
+                                    ),
+                                    onExpandToHome = {
+                                        app.haptics.lightTick()
+                                        dockSmall = false
+                                        activeTab = RootTab.Home
+                                    },
+                                    canSwitch = outputs.any { it.id != playback.outputTargetId && (it.kind == OutputKind.Local || it.isOnline) } &&
+                                        playback.canMoveFrom(activeOutput, liveSnapshot, serverConfig.isSandboxMode),
+                                    onOpenOutput = if (listen) openPlaybackSheet else openOutputSwitchSheet,
+                                    onPrev = {
+                                        app.haptics.lightTick()
+                                        app.playbackController.prevTrack()
+                                    },
+                                    onTogglePlayPause = {
+                                        app.haptics.mediumClick()
+                                        app.playbackController.togglePlayPause()
+                                    },
+                                    onNext = {
+                                        app.haptics.lightTick()
+                                        app.playbackController.nextTrack()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
                 }
 
                 // 真多级弹窗栈：最顶层永远只渲染唯一一个 GlassBottomSheet，绝不出现双层叠糊
-                BackHandler(enabled = isForeground && activeTab == RootTab.Home && sheetStack.isEmpty()) {
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (backAt?.let { now - it < 2_000L } == true) {
-                        backAt = null
-                        view.context.findActivity()?.moveTaskToBack(true)
-                    } else {
-                        backAt = now
-                        android.widget.Toast.makeText(view.context, "再按一次返回桌面", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
                 // 后登记的先收到返回键：打开时才登记，排在页面的多选前面
                 if (sheetStack.isNotEmpty()) BackHandler { popSheet() }
                 val displayRoute = currentSheetRoute ?: lastRenderedRoute
@@ -1126,17 +1144,21 @@ fun TrackFerryRoot(
                         popSheet()
                     },
                 ) {
+                    // 退出动画完成后释放上一层路由及整屏采样源。快速重开时留下新栈。
+                    androidx.compose.runtime.DisposableEffect(sheetStack) {
+                        onDispose { if (sheetStack.isEmpty()) lastRenderedRoute = null }
+                    }
                     if (displayRoute != null) {
                         AnimatedContent(
                             targetState = displayRoute,
                             transitionSpec = {
-                                if (stackTransitionDirection >= 0) {
-                                    (fadeIn() + slideInHorizontally { it / 6 }) togetherWith
-                                        (fadeOut() + slideOutHorizontally { -it / 6 })
-                                } else {
-                                    (fadeIn() + slideInHorizontally { -it / 6 }) togetherWith
-                                        (fadeOut() + slideOutHorizontally { it / 6 })
-                                }
+                                val direction = stackTransitionDirection
+                                val enter = fadeIn(tween(165, delayMillis = 55)) +
+                                    slideInHorizontally(tween(190)) { direction * it / 10 }
+                                val exit = fadeOut(tween(90)) +
+                                    slideOutHorizontally(tween(120)) { -direction * it / 12 }
+                                // 高度由抽屉外壳统一过渡。
+                                (enter togetherWith exit).using(null)
                             },
                             label = "SheetStackContent",
                         ) { route ->
@@ -1713,6 +1735,17 @@ private fun TrackFerryLaunchSplash() {
     }
 }
 
+// 滚动引起的折叠只更新底栏，保活页和抽屉不订阅弹簧的中间帧。
+@Composable
+private fun DockFold(folded: Boolean, content: @Composable (Float) -> Unit) {
+    val progress by animateFloatAsState(
+        targetValue = if (folded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        label = "DockFoldProgress",
+    )
+    content(progress.coerceIn(0f, 1f))
+}
+
 /**
  * 底部液态玻璃浮动 Dock + 右侧独立 62dp 圆形搜索球（严格对齐 PWA 参照图 + `jelly.ts` 5 弹簧果冻物理）：
  * - 支持点按切换，更支持手指按住胶囊左右横滑实时拖动水滴透镜；
@@ -1737,6 +1770,7 @@ internal fun FloatingLiquidDock(
     val jelly = rememberJellyPhysicsState()
     var draggingHoverIndex by remember { mutableStateOf<Int?>(null) }
 
+    val latestSelected by rememberUpdatedState(selectedIndex)
     val latestSelectTab by rememberUpdatedState(onSelectTab)
     val latestHoverHaptic by rememberUpdatedState(onHoverHaptic)
 
@@ -1786,7 +1820,9 @@ internal fun FloatingLiquidDock(
                             scaleY = jelly.boxScaleY
                         }
                     }
-                    .then(if (folded) Modifier.clickable(onClick = onExpandDock) else Modifier),
+                    .then(if (folded || safeFold > 0.55f) Modifier.iconButton(
+                        "${activeTabItem.label}，展开导航", onClick = onExpandDock,
+                    ) else Modifier),
             ) {
                 if (foldProgress > 0.55f) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1806,7 +1842,6 @@ internal fun FloatingLiquidDock(
                     ) {
                 val tabW = maxWidth / mainTabs.size
                 val innerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                val innerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 val tabWidthPx = innerWidthPx / mainTabs.size
 
                 // 外部 Tab 变更或首次布局时驱动果冻透镜落位
@@ -1832,22 +1867,21 @@ internal fun FloatingLiquidDock(
                             }
                             .clip(RoundedCornerShape(DesignTokens.Layout.dockLensRadiusDp))
                             .jellyLensChromaticRim(
-                                liftProgress = jelly.lift,
+                                liftProgress = { jelly.lift },
                                 cornerRadius = DesignTokens.Layout.dockLensRadiusDp,
                                 isDark = palette.isDark,
                             ),
                     ) {
-                        val lift = jelly.lift
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = 1f - lift }
+                                .graphicsLayer { alpha = 1f - jelly.lift }
                                 .background(palette.lensRest),
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = lift }
+                                .graphicsLayer { alpha = jelly.lift }
                                 .background(palette.lensMove),
                         )
                     }
@@ -1857,62 +1891,53 @@ internal fun FloatingLiquidDock(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(tabWidthPx, innerHeightPx) {
+                        .pointerInput(tabWidthPx, folded) {
+                            if (folded) return@pointerInput
+                            val end = innerWidthPx - tabWidthPx
+                            fun tabAt(x: Float) = (x / tabWidthPx).toInt().coerceIn(0, mainTabs.lastIndex)
                             awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val pointerId = down.id
-                                var hoverIdx = (down.position.x / tabWidthPx)
-                                    .toInt()
-                                    .coerceIn(0, mainTabs.lastIndex)
-                                draggingHoverIndex = hoverIdx
-                                jelly.hold(true)
-                                jelly.go(hoverIdx * tabWidthPx)
-
-                                var cancelled = false
+                                val down = awaitFirstDown()
+                                var hover = tabAt(down.position.x)
+                                var chosen: Int? = null
                                 var moved = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == pointerId }
-                                        ?: event.changes.firstOrNull()
-                                        ?: break
-                                    if (!change.pressed) {
-                                        if (change.isConsumed && !moved) {
-                                            cancelled = true
+                                draggingHoverIndex = hover
+                                jelly.hold(true)
+                                jelly.go(hover * tabWidthPx)
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                        if (change.id != down.id || change.isConsumed) break
+                                        val pos = change.position
+                                        val delta = pos - down.position
+                                        if (!moved && delta.getDistance() > viewConfiguration.touchSlop) {
+                                            if (abs(delta.y) > abs(delta.x)) break
+                                            moved = true
                                         }
-                                        break
-                                    }
-                                    val pos = change.position
-                                    if (!moved && (abs(pos.x - down.position.x) > 4f || abs(pos.y - down.position.y) > 4f)) {
-                                        moved = true
-                                    }
-                                    if (moved) {
+                                        if (change.changedToUp()) {
+                                            chosen = if (moved) tabAt(pos.x) else hover
+                                            change.consume()
+                                            break
+                                        }
+                                        if (!moved) continue
                                         change.consume()
+                                        val left = pos.x - tabWidthPx / 2f
+                                        val clamped = left.coerceIn(0f, end)
+                                        jelly.put(clamped)
+                                        jelly.drag(left - clamped, delta.y)
+                                        val next = tabAt(pos.x)
+                                        if (next != hover) {
+                                            hover = next
+                                            draggingHoverIndex = next
+                                            latestHoverHaptic()
+                                        }
                                     }
-
-                                    val nextIdx = (pos.x / tabWidthPx)
-                                        .toInt()
-                                        .coerceIn(0, mainTabs.lastIndex)
-                                    if (nextIdx != hoverIdx) {
-                                        hoverIdx = nextIdx
-                                        draggingHoverIndex = hoverIdx
-                                        jelly.go(hoverIdx * tabWidthPx)
-                                        latestHoverHaptic()
-                                    }
-
-                                    val overX = when {
-                                        pos.x < 0f -> pos.x
-                                        pos.x > innerWidthPx -> pos.x - innerWidthPx
-                                        else -> 0f
-                                    }
-                                    val overY = pos.y - innerHeightPx * 0.5f
-                                    jelly.drag(overX, overY)
+                                } finally {
+                                    jelly.hold(false)
+                                    draggingHoverIndex = null
+                                    val target = chosen ?: latestSelected
+                                    if (target >= 0) jelly.go(target * tabWidthPx)
                                 }
-
-                                jelly.hold(false)
-                                draggingHoverIndex = null
-                                if (!cancelled) {
-                                    latestSelectTab(mainTabs[hoverIdx])
-                                }
+                                chosen?.let { latestSelectTab(mainTabs[it]) }
                             }
                         },
                 ) {
@@ -1930,6 +1955,14 @@ internal fun FloatingLiquidDock(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Tab
+                                    this.selected = idx == selectedIndex
+                                    onClick {
+                                        latestSelectTab(tab)
+                                        true
+                                    }
+                                }
                                 .then(if (attention && tab == RootTab.More) Modifier.attentionDot(palette.stone) else Modifier)
                                 .then(
                                     if (idx == 1) {
@@ -1990,7 +2023,11 @@ internal fun FloatingLiquidDock(
                     .size(orbSize)
                     .spec(id = "dock.orb", radius = DesignTokens.Layout.dockCapsuleRadiusDp)
                     .clip(CircleShape)
-                    .clickable { onSelectTab(RootTab.Search) },
+                    .semantics {
+                        contentDescription = RootTab.Search.label
+                        selected = isSearch
+                    }
+                    .clickable(role = Role.Tab) { onSelectTab(RootTab.Search) },
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     SvgPathIcon(
@@ -2058,8 +2095,10 @@ internal fun MiniNowBar(
 ) {
     val palette = LocalPalette.current
     val track = playback.currentTrack ?: return
-    val isWaiting = visible && playback.isBuffering
-    val waitTransition = if (isWaiting) rememberInfiniteTransition(label = "NowBarWait") else null
+    val isWaiting = playback.isBuffering
+    val waitTransition = if (visible && isWaiting && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        rememberInfiniteTransition(label = "NowBarWait")
+    } else null
     // 只在取流等待时挂上动画：迷你条常驻屏幕，平时不该每帧要帧
     val sheenState = if (waitTransition != null) {
         waitTransition.animateFloat(
@@ -2081,8 +2120,7 @@ internal fun MiniNowBar(
     } else {
         null
     }
-    val dragOffsetX = remember { Animatable(0f) }
-    val dragScope = rememberCoroutineScope()
+    val drag = rememberDragOffset()
 
     val latestExpand by rememberUpdatedState(onExpandToHome)
     val latestPrev by rememberUpdatedState(onPrev)
@@ -2101,90 +2139,63 @@ internal fun MiniNowBar(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
-            .graphicsLayer {
-                translationX = dragOffsetX.value
+            .pointerInput(track.id, playback.outputTargetId, visible) {
+                if (!visible) return@pointerInput
+                val skipDistance = DesignTokens.Layout.folderGlyphLargeDp.toPx()
+                val limit = DesignTokens.Layout.trackCoverSizeDp.toPx()
+                val expandDistance = DesignTokens.Layout.dockBottomMarginDp.toPx()
+                var horizontal: Boolean? = null
+                var total = Offset.Zero
+                var start = 0f
+                try {
+                    detectDragGestures(
+                        onDragStart = {
+                            horizontal = null
+                            total = Offset.Zero
+                            start = drag.px
+                            drag.move(start)
+                        },
+                        onDragCancel = drag::release,
+                        onDragEnd = {
+                            drag.release()
+                            when {
+                                horizontal == true && total.x >= skipDistance -> latestPrev()
+                                horizontal == true && canSkip && total.x <= -skipDistance -> latestNext()
+                                horizontal == false && total.y <= -expandDistance -> latestExpand()
+                            }
+                        },
+                    ) { change, amount ->
+                        total += amount
+                        if (horizontal == null && total != Offset.Zero) horizontal = abs(total.x) >= abs(total.y)
+                        if (horizontal == true) {
+                            change.consume()
+                            drag.move((start + total.x * 0.72f).coerceIn(if (canSkip) -limit else 0f, limit))
+                        }
+                    }
+                } finally {
+                    drag.release()
+                }
             }
-            .pointerInput(Unit) {
-                var axis = 0 // 0=未定 1=水平切歌 2=垂直上滑
-                var accX = 0f
-                var accY = 0f
-                var expandedTriggered = false
-
-                detectDragGestures(
-                    onDragStart = {
-                        axis = 0
-                        accX = 0f
-                        accY = 0f
-                        expandedTriggered = false
-                    },
-                    onDragCancel = {
-                        dragScope.launch {
-                            dragOffsetX.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-                            )
-                        }
-                    },
-                    onDragEnd = {
-                        if (axis == 1) {
-                            // 同一帧内收到拖动和抬手时，动画还没执行，用这次手势的实际位移判断。
-                            val offset = accX * 0.72f
-                            if (canSkip && offset <= -52f) {
-                                latestNext()
-                            } else if (offset >= 52f) {
-                                // 单曲也能右滑回到开头，只有左滑要跟随下一首按钮的可用状态。
-                                latestPrev()
-                            }
-                            dragScope.launch {
-                                dragOffsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-                                )
-                            }
-                        }
-                    },
-                    onDrag = { change, dragAmount ->
-                        accX += dragAmount.x
-                        accY += dragAmount.y
-                        if (axis == 0 && (abs(accX) > 10f || abs(accY) > 10f)) {
-                            axis = if (abs(accX) >= abs(accY)) 1 else 2
-                        }
-                        when (axis) {
-                            1 -> {
-                                change.consume()
-                                val next = (accX * 0.72f).coerceIn(if (canSkip) -110f else 0f, 110f)
-                                dragScope.launch { dragOffsetX.snapTo(next) }
-                            }
-                            2 -> {
-                                if (!expandedTriggered && accY < -24f) {
-                                    expandedTriggered = true
-                                    change.consume()
-                                    latestExpand()
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-            .clickable(onClickLabel = "打开播放器", onClick = onExpandToHome),
+            .graphicsLayer { translationX = drag.px }
+            .clickable(onClickLabel = "打开播放器", role = Role.Button, onClick = onExpandToHome),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 取流等待态：玻璃表面 105° 低饱和水光掠影（1:1 复刻 ferry.css:210-218 .nowbar.is-waiting::after）
-            if (isWaiting) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bandW = size.width * 0.52f
-                    val startX = -bandW + (size.width + bandW * 2f) * (sheenState?.value ?: 0f)
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            0.00f to Color.Transparent,
-                            0.35f to palette.teal.copy(alpha = 0.13f),
-                            0.55f to palette.stone.copy(alpha = 0.16f),
-                            1.00f to Color.Transparent,
-                            start = Offset(startX, 0f),
-                            end = Offset(startX + bandW, size.height * 0.45f),
-                        ),
+            if (sheenState != null) {
+                Box(Modifier.fillMaxSize().drawWithCache {
+                    val band = size.width * 0.52f
+                    val brush = Brush.linearGradient(
+                        0.00f to Color.Transparent,
+                        0.35f to palette.teal.copy(alpha = 0.13f),
+                        0.55f to palette.stone.copy(alpha = 0.16f),
+                        1.00f to Color.Transparent,
+                        end = Offset(band, size.height * 0.45f),
                     )
-                }
+                    onDrawBehind {
+                        val x = -band + (size.width + band * 2f) * sheenState.value
+                        translate(left = x) { drawRect(brush, topLeft = Offset(-x, 0f), size = size) }
+                    }
+                })
             }
             Row(
                 modifier = Modifier

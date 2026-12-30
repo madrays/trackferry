@@ -392,8 +392,7 @@ fun MissingTracksScreen(
             busyKey = ""
             if (res.isSuccess) {
                 res.getOrNull()?.let(::applyAcquireTasks)
-                val firstStatus = res.getOrNull()?.optJSONArray("tasks")?.optJSONObject(0)?.optString("status").orEmpty()
-                toastMsg = true to if (firstStatus == "existed") "《${item.title}》曲库里已经有了" else "《${item.title}》已加入转存队列"
+                toastMsg = acquireSubmission(item.title, res.getOrNull()?.optJSONArray("tasks")?.optJSONObject(0))
                 refreshAcquireQueue()
             } else {
                 toastMsg = false to (res.exceptionOrNull()?.message ?: "加入转存失败")

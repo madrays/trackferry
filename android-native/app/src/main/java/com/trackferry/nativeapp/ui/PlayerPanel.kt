@@ -220,7 +220,7 @@ internal fun RecentSongRow(entry: HeardTrack, current: Boolean, playing: Boolean
 internal fun ListeningHistory(app: TrackFerryApp, close: () -> Unit, library: () -> Unit) {
     val listening = app.playbackController.listening
     val recent by listening.recent.collectAsState()
-    val playback by app.playbackStore.state.collectAsState()
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
     RecentSongs(recent, playback.currentTrack?.id, playback.isPlaying, library, listening::clearHistory) { track ->
         app.playbackController.playTrack(track)
         close()
@@ -274,7 +274,7 @@ internal fun RecentSongs(recent: List<HeardTrack>, current: String?, playing: Bo
 @Composable
 internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRoute) -> Unit, pop: () -> Unit) {
     val listening = app.playbackController.listening
-    val playback by app.playbackStore.state.collectAsState()
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
     val until by listening.until.collectAsState()
     if (route == SheetRoute.Downloads) {
         val library by app.repository.library.collectAsState()
