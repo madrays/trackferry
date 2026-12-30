@@ -270,7 +270,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		if err != nil {
 			return err
 		}
-		rejected, err = l.st.CueRejections(ctx)
+		rejected, err = l.st.CueRejectionsForScope(ctx, scope)
 		if err != nil {
 			return err
 		}
@@ -654,6 +654,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	now := time.Now().UnixMilli()
 	var due []cueRetry
+	var claimed map[string]store.CueRejection
 	var provisional int64
 	l.mu.Lock()
 	for _, t := range conflicts {
@@ -700,8 +701,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			discard(t.Path)
 			continue
 		}
-		if t.Cue != nil && old.ID != 0 && old.Cue == nil {
-			// Never keep an original playable while its new cuts await verification.
+		if t.Cue != nil && old.ID != 0 && (old.Cue == nil || scope != "" && old.Cue.Source.Scope != scope) {
+			// Neither an original nor another account's copy can stand in for this cut.
 			discard(t.Path)
 			t.ID = 0
 		}
@@ -713,14 +714,21 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 					rep.skip(unavailableReason(t), t.Title)
 					continue
 				}
-				if len(rejected) > 0 && old.ID == 0 {
-					key := cueFingerprint(t)
+				if len(rejected) > 0 && t.ID == 0 {
+					key := t.CueFingerprint()
 					if r := rejected[key]; r.Reason != "" {
 						delete(rejected, key) // still listed, keep the stored rejection until success
+						if !uncertain && r.Scope == "" {
+							if claimed == nil {
+								claimed = make(map[string]store.CueRejection)
+							}
+							r.Scope = scope
+							claimed[key] = r
+						}
 						reason := currentCueReason(r.Reason)
 						if !uncertain && cueLengthMismatch(reason) && r.RetryAfterMS <= now {
 							cueRows[i].Track = t
-							due = append(due, cueRetry{&cueRows[i].Track, r})
+							due = append(due, cueRetry{track: &cueRows[i].Track, prior: r})
 						} else {
 							rep.skip(reason, t.Title)
 						}
@@ -739,7 +747,9 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			rep.Added++
 		}
 	}
-	work.queueRetries(rep, due)
+	if scope != "" {
+		l.queueCues(work, rep, due)
+	}
 	l.mu.Unlock()
 	lit, err := l.st.TracksAt(ctx, slices.Collect(maps.Keys(hearts)))
 	if err != nil {
@@ -786,8 +796,10 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		n += int64(len(part))
 	}
 	gone = nil
-	if !uncertain && len(rejected) > 0 {
-		if err := l.st.SaveCueChecks(ctx, id, store.CueChecks{Forget: rejected}); err != nil {
+	if !uncertain && (len(rejected) > 0 || len(claimed) > 0) {
+		// Unmatched legacy fingerprints may still belong to another account.
+		maps.DeleteFunc(rejected, func(_ string, r store.CueRejection) bool { return r.Scope != scope })
+		if err := l.st.SaveCueChecks(ctx, id, store.CueChecks{Reject: claimed, Forget: rejected}); err != nil {
 			return err
 		}
 	}

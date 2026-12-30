@@ -19,9 +19,11 @@ type retryCueCache struct {
 	fakeCueCache
 	scope string
 	calls []string
+	stale bool
 }
 
-func (c *retryCueCache) Scope() string { return c.scope }
+func (c *retryCueCache) Scope() string              { return c.scope }
+func (c *retryCueCache) NeedsCheck(*media.Cue) bool { return c.stale }
 
 func (c *retryCueCache) Verify(ctx context.Context, guid string, src media.CueSource) (*media.Cue, int64, feiniu.CueResult, error) {
 	c.calls = append(c.calls, guid)
@@ -31,7 +33,7 @@ func (c *retryCueCache) Verify(ctx context.Context, guid string, src media.CueSo
 func listedCueKey(s feiniu.Song, scope string) string {
 	row, _ := remoteRow(s)
 	row.Cue.Source.Scope = scope
-	return cueFingerprint(row)
+	return row.CueFingerprint()
 }
 
 func scanCueBatch(t *testing.T, l *Library, want int) *cueBatch {
@@ -260,6 +262,248 @@ func TestCueRetryDuringShortRescans(t *testing.T) {
 	})
 }
 
+func TestCueTimeoutsGiveUntriedSongsATurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		l, _ := newLib(t, nil)
+		songs := makeSongs(4)
+		for i := range songs {
+			songs[i].Duration = 3960
+			if i < 2 {
+				songs[i].Audio.Codec = "dts"
+			} else {
+				songs[i].Cue = true
+			}
+		}
+		cache := &retryCueCache{scope: "one"}
+		cache.failures = map[string]error{"g0": context.DeadlineExceeded, "g1": context.DeadlineExceeded}
+		cache.onVerify = func(n int) {
+			if cache.failures[cache.calls[n-1]] != nil {
+				time.Sleep(3 * time.Minute)
+			}
+		}
+		// Both queues start with a slow DTS. One timeout is published and
+		// the other returns after the next listing is already queued.
+		old := map[string]store.CueRejection{
+			listedCueKey(songs[0], cache.scope): {Scope: cache.scope, Reason: dtsBadLength},
+			listedCueKey(songs[3], cache.scope): {Scope: cache.scope, Reason: cueBadLength},
+		}
+		if err := l.st.SaveCueChecks(ctx, 0, store.CueChecks{Reject: old}); err != nil {
+			t.Fatal(err)
+		}
+		l.Servers, l.CueCache = []Server{Feiniu{&fakeRemote{linked: true, songs: songs, total: len(songs)}}}, cache
+		if err := l.SetEvery(ctx, 5); err != nil {
+			t.Fatal(err)
+		}
+		go l.Run(ctx)
+		synctest.Wait()
+		time.Sleep(14 * time.Minute)
+		synctest.Wait()
+		if len(cache.calls) < 4 || !slices.Contains(cache.calls[:2], "g0") || !slices.Contains(cache.calls[:2], "g1") {
+			t.Fatal(cache.calls)
+		}
+		for _, guid := range []string{"g2", "g3"} {
+			if _, ok := l.ByPath("fn:" + guid); !ok || !slices.Contains(cache.calls[2:4], guid) || slices.Contains(cache.calls[4:], guid) {
+				t.Fatal("healthy track skipped or verified twice", guid, cache.calls)
+			}
+		}
+		left, err := l.st.CueRejections(ctx)
+		if err != nil || len(left) != 1 || left[listedCueKey(songs[0], cache.scope)].Reason != dtsBadLength {
+			t.Fatal(err, left)
+		}
+	})
+}
+
+func TestCueTimeoutRotationIsScopedToTheListing(t *testing.T) {
+	l, _ := newLib(t, nil)
+	songs := makeSongs(2)
+	for i := range songs {
+		songs[i].Duration, songs[i].Cue = 3960, true
+	}
+	cache := &retryCueCache{scope: "one"}
+	cache.failures = map[string]error{"g0": context.DeadlineExceeded, "g1": context.DeadlineExceeded}
+	l.Servers, l.CueCache = []Server{Feiniu{&fakeRemote{linked: true, songs: songs, total: len(songs)}}}, cache
+	finishCueScan(t, l, 2)
+	songs[1].Audio.Size++
+	finishCueScan(t, l, 2)
+	cache.scope = "two"
+	finishCueScan(t, l, 2)
+	if !slices.Equal(cache.calls, []string{"g0", "g1", "g1", "g0", "g0", "g1"}) {
+		t.Fatal(cache.calls)
+	}
+	if saved, err := l.st.CueRejections(t.Context()); err != nil || len(saved) != 0 {
+		t.Fatal(err, saved)
+	}
+}
+
+func TestCueUnpublishedTimeoutMakesRoomBeforeRetryLimit(t *testing.T) {
+	ctx := t.Context()
+	l, _ := newLib(t, nil)
+	songs := makeSongs(cueRetryLimit + 1)
+	cache := &retryCueCache{scope: "one"}
+	old := make(map[string]store.CueRejection)
+	for i := range songs {
+		songs[i].Duration, songs[i].Audio.Codec = 3960, "dts"
+		old[listedCueKey(songs[i], cache.scope)] = store.CueRejection{Scope: cache.scope, Reason: dtsBadLength}
+	}
+	if err := l.st.SaveCueChecks(ctx, 0, store.CueChecks{Reject: old}); err != nil {
+		t.Fatal(err)
+	}
+	l.Servers, l.CueCache = []Server{Feiniu{&fakeRemote{linked: true, songs: songs, total: len(songs)}}}, cache
+	cache.failures = map[string]error{"g0": context.DeadlineExceeded}
+	cache.onVerify = func(int) {
+		if err := l.Scan(ctx); err != nil { // supersede the timeout before it can update its deadline
+			t.Fatal(err)
+		}
+	}
+	if err := l.verifyCues(ctx, scanCueBatch(t, l, cueRetryLimit)); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := l.st.CueRejections(ctx); err != nil || !maps.Equal(saved, old) {
+		t.Fatal(err, saved)
+	}
+	cache.onVerify = nil
+	// A manual rescan replaces the queued listing. The last song must now fit.
+	if r := finishCueScan(t, l, cueRetryLimit); r.Added != cueRetryLimit || len(cache.calls) != len(songs) {
+		t.Fatal(r, cache.calls)
+	}
+	if _, ok := l.ByPath("fn:" + songs[cueRetryLimit].GUID); !ok || slices.Contains(cache.calls[1:], "g0") {
+		t.Fatal(cache.calls)
+	}
+}
+
+func TestCueRetryCooldownSurvivesAnotherAccount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		l, _ := newLib(t, nil)
+		songs := makeSongs(cueRetryLimit + 1)
+		cache := &retryCueCache{scope: "one"}
+		cache.failures = make(map[string]error)
+		for i := range songs {
+			songs[i].Duration, songs[i].Audio.Codec = 3960, "dts"
+			cache.failures[songs[i].GUID] = feiniu.ErrCueLength
+		}
+		f := &fakeRemote{linked: true, songs: songs, total: len(songs)}
+		l.Servers, l.CueCache = []Server{Feiniu{f}}, cache
+		// An unmatched pre-upgrade fingerprint cannot be assigned to either account.
+		legacy := listedCueKey(songs[0], "third")
+		if err := l.st.SaveCueChecks(ctx, 0, store.CueChecks{Reject: map[string]store.CueRejection{
+			legacy: {Reason: dtsBadLength},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		finishCueScan(t, l, len(songs))
+		before, err := l.st.CueRejections(ctx)
+		if err != nil || len(before) != len(songs)+1 || before[legacy].Scope != "" {
+			t.Fatal(err, before)
+		}
+		clear(cache.failures)
+		cache.scope = "two"
+		f.songs, f.total = songs[:1], 1 // even a verified song can share the GUID
+		finishCueScan(t, l, 1)
+		other, ok := l.ByPath("fn:g0")
+		if !ok || other.Cue == nil || other.Cue.Source.Scope != cache.scope {
+			t.Fatal(other)
+		}
+		cache.scope = "one"
+		f.songs, f.total = songs, len(songs)
+		if r := finishCueScan(t, l, 0); r.SkippedBy[dtsBadLength] != len(songs) || l.Size() != 0 {
+			t.Fatal(r, cache.calls)
+		}
+		if saved, err := l.st.CueRejections(ctx); err != nil || !maps.Equal(saved, before) {
+			t.Fatal(err, saved)
+		}
+		time.Sleep(24 * time.Hour)
+		if r := finishCueScan(t, l, cueRetryLimit); r.Added != cueRetryLimit || r.SkippedBy[dtsBadLength] != 1 {
+			t.Fatal(r, cache.calls)
+		}
+		finishCueScan(t, l, 1)
+		if _, ok := l.Track(other.ID); ok || l.Size() != len(songs) || len(cache.calls) != 2*len(songs)+1 {
+			t.Fatal(other, l.Size(), cache.calls)
+		}
+		if left, err := l.st.CueRejections(ctx); err != nil || len(left) != 1 || left[legacy] != before[legacy] {
+			t.Fatal(err, left)
+		}
+	})
+}
+
+func TestCueRetryRestoresTrackAlarmAfterCacheMismatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		l, dir := newLib(t, nil)
+		songs := makeSongs(3)
+		for i := range songs {
+			songs[i].Duration, songs[i].Audio.Codec = 3960, "dts"
+		}
+		songs[1].Cue, songs[1].Audio.Codec = true, ""
+		cache := &retryCueCache{scope: "one"}
+		f := &fakeRemote{linked: true, songs: songs, total: len(songs)}
+		l.Servers, l.CueCache = []Server{Feiniu{f}}, cache
+		finishCueScan(t, l, len(songs))
+		ids := make([]int64, len(songs))
+		for i, s := range songs {
+			row, ok := l.ByPath("fn:" + s.GUID)
+			if !ok {
+				t.Fatal(s.GUID)
+			}
+			ids[i] = row.ID
+		}
+		raw, _ := json.Marshal(map[string]int64{"track_id": ids[0]})
+		alarm, err := l.st.CreateAlarm(ctx, store.Alarm{SourceKind: "track", SourceRef: string(raw)}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The first two failed during a cache rebuild. The third is a different file.
+		cache.stale = true
+		songs[2].Audio.Size++
+		cache.failures = map[string]error{"g0": feiniu.ErrCueLength, "g1": feiniu.ErrCueLength, "g2": feiniu.ErrCueLength}
+		if r := finishCueScan(t, l, len(songs)); r.Removed != int64(len(songs)) || l.Size() != 0 {
+			t.Fatal(r)
+		}
+		saved, err := l.st.CueRejections(ctx)
+		if err != nil || len(saved) != len(songs) {
+			t.Fatal(err, saved)
+		}
+		for i, want := range []int64{ids[0], ids[1], 0} {
+			if got := saved[listedCueKey(songs[i], cache.scope)]; got.Scope != cache.scope || got.TrackID != want {
+				t.Fatal(songs[i].GUID, got, want)
+			}
+		}
+		cache.stale = false
+		l = New(dir, l.st, l.log)
+		l.Servers, l.CueCache = []Server{Feiniu{f}}, cache
+		finishCueScan(t, l, 0)
+		time.Sleep(24 * time.Hour)
+		cache.failures["g0"] = context.DeadlineExceeded
+		delete(cache.failures, "g2")
+		finishCueScan(t, l, 3)
+		if row, ok := l.ByPath("fn:g2"); !ok || slices.Contains(ids, row.ID) {
+			t.Fatal("changed file inherited an old number", row, ids)
+		}
+		clear(cache.failures)
+		finishCueScan(t, l, 1)
+		a, err := l.st.Alarm(ctx, alarm.ID)
+		var ref struct {
+			ID int64 `json:"track_id"`
+		}
+		if err != nil || json.Unmarshal([]byte(a.SourceRef), &ref) != nil || ref.ID != ids[0] {
+			t.Fatal(err, a)
+		}
+		if row, ok := l.Track(ref.ID); !ok || row.GUID != songs[0].GUID || row.Cue == nil || !row.Cue.Source.DTS {
+			t.Fatal("alarm lost its song", row, ref.ID)
+		}
+		time.Sleep(24 * time.Hour)
+		finishCueScan(t, l, 1)
+		if row, ok := l.Track(ids[1]); !ok || row.GUID != songs[1].GUID || row.Cue == nil {
+			t.Fatal("repeated length mismatch lost the original number", row, ids)
+		}
+		if left, err := l.st.CueRejections(ctx); err != nil || len(left) != 0 {
+			t.Fatal(err, left)
+		}
+	})
+}
+
 func TestCueRetryUncertainListingAndTransientFailure(t *testing.T) {
 	ctx := t.Context()
 	l, _ := newLib(t, nil)
@@ -296,7 +540,9 @@ func TestCueRetryUncertainListingAndTransientFailure(t *testing.T) {
 		t.Fatal(r)
 	}
 	saved, err := l.st.CueRejections(ctx)
-	if err != nil || len(saved) != 3 || saved[key(0)].Reason != dtsBadLength || saved[key(2)] != old[key(2)] || saved[key(3)].Reason != cueBadStart {
+	claimed := old[key(2)]
+	claimed.Scope = cache.scope
+	if err != nil || len(saved) != 3 || saved[key(0)].Reason != dtsBadLength || saved[key(2)] != claimed || saved[key(3)].Reason != cueBadStart {
 		t.Fatal(err, saved)
 	}
 	clear(cache.failures)
@@ -316,7 +562,7 @@ func TestCueRetryInterrupted(t *testing.T) {
 			cache := &retryCueCache{scope: "one"}
 			f := &fakeRemote{linked: true, songs: songs, total: len(songs)}
 			l.Servers, l.CueCache = []Server{Feiniu{f}}, cache
-			old := map[string]store.CueRejection{listedCueKey(songs[0], cache.scope): {Reason: cueBadLength}}
+			old := map[string]store.CueRejection{listedCueKey(songs[0], cache.scope): {Scope: cache.scope, Reason: cueBadLength}}
 			if err := l.st.SaveCueChecks(ctx, 0, store.CueChecks{Reject: old}); err != nil {
 				t.Fatal(err)
 			}

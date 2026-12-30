@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -629,11 +631,34 @@ func (s *Store) SetSettings(ctx context.Context, kv map[string]string) error {
 type CueRejection struct {
 	Reason       string
 	RetryAfterMS int64
+	Scope        string
+	TrackID      int64 // removed verified track, never a live ID to delete
+}
+
+// CueFingerprint identifies the listed source, including the account. Keep
+// the pre-upgrade encoding, independent of the measured audio and display tags.
+func (t TrackRow) CueFingerprint() string {
+	if t.Cue == nil {
+		return ""
+	}
+	raw, _ := json.Marshal([]any{t.GUID, t.Cue.Source, t.FilePath, t.AddedMS})
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
 // CueRejections only includes definite failures, never network errors.
 func (s *Store) CueRejections(ctx context.Context) (map[string]CueRejection, error) {
-	rows, err := s.rd.QueryContext(ctx, "SELECT fingerprint, reason, retry_after_ms FROM cue_rejections")
+	return s.CueRejectionsForScope(ctx, "")
+}
+
+// Pre-upgrade rows belong to an unknown source until their fingerprint matches.
+func (s *Store) CueRejectionsForScope(ctx context.Context, scope string) (map[string]CueRejection, error) {
+	query := "SELECT fingerprint, reason, retry_after_ms, scope, track_id FROM cue_rejections"
+	var args []any
+	if scope != "" {
+		query += " WHERE scope IN ('', ?)"
+		args = append(args, scope)
+	}
+	rows, err := s.rd.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +667,7 @@ func (s *Store) CueRejections(ctx context.Context) (map[string]CueRejection, err
 	for rows.Next() {
 		var key string
 		var r CueRejection
-		if err := rows.Scan(&key, &r.Reason, &r.RetryAfterMS); err != nil {
+		if err := rows.Scan(&key, &r.Reason, &r.RetryAfterMS, &r.Scope, &r.TrackID); err != nil {
 			return nil, err
 		}
 		out[key] = r
@@ -667,7 +692,31 @@ func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) er
 		return err
 	}
 	defer tx.Rollback()
-	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, nil); err != nil {
+	var ids map[string]int64
+	if len(c.Forget) > 0 && len(c.Verified) > 0 {
+		ids = make(map[string]int64)
+		for _, t := range c.Verified {
+			if t.ID != 0 || t.Cue == nil || t.Cue.Source.Scope == "" {
+				continue
+			}
+			key := t.CueFingerprint()
+			r := c.Forget[key]
+			if r.TrackID <= 0 || r.Scope != t.Cue.Source.Scope {
+				continue
+			}
+			// Only a unique, still-current reservation is usable. saveTracks
+			// separately checks whether a live row has taken the number.
+			var owned bool
+			if err := tx.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE fingerprint=? AND scope=?)=1
+				FROM cue_rejections WHERE track_id=?`, key, r.Scope, r.TrackID).Scan(&owned); err != nil {
+				return err
+			}
+			if owned {
+				ids[t.Path] = r.TrackID
+			}
+		}
+	}
+	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, ids); err != nil {
 		return err
 	}
 	if len(c.Drop) > 0 {
@@ -676,12 +725,15 @@ func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) er
 		}
 	}
 	for key, r := range c.Reject {
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO cue_rejections(fingerprint,reason,retry_after_ms) VALUES(?,?,?)", key, r.Reason, r.RetryAfterMS); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO cue_rejections(fingerprint,reason,retry_after_ms,scope,track_id) VALUES(?,?,?,?,?)
+			ON CONFLICT(fingerprint) DO UPDATE SET reason=excluded.reason, retry_after_ms=excluded.retry_after_ms,
+			scope=excluded.scope, track_id=excluded.track_id WHERE cue_rejections.scope IN ('', excluded.scope)`,
+			key, r.Reason, r.RetryAfterMS, r.Scope, r.TrackID); err != nil {
 			return err
 		}
 	}
-	for key := range c.Forget {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=?", key); err != nil {
+	for key, r := range c.Forget {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=? AND scope=?", key, r.Scope); err != nil {
 			return err
 		}
 	}

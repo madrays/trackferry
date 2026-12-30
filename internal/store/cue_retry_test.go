@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"trackferry/internal/media"
 )
 
 func TestCueRetryUpgradePreservesRejectionsAndReport(t *testing.T) {
@@ -41,7 +43,7 @@ func TestCueRetryUpgradePreservesRejectionsAndReport(t *testing.T) {
 	if len(rows) != 1 || rows["first"] != (CueRejection{Reason: reason}) {
 		t.Fatal(rows)
 	}
-	after := CueRejection{Reason: reason, RetryAfterMS: time.Now().Add(time.Hour).UnixMilli()}
+	after := CueRejection{Reason: reason, RetryAfterMS: time.Now().Add(time.Hour).UnixMilli(), Scope: "one", TrackID: 17}
 	must(t, st.SaveCueChecks(ctx, id, CueChecks{Reject: map[string]CueRejection{"first": after}}))
 	// The previous version can still read and write the two original columns.
 	var text string
@@ -60,8 +62,63 @@ func TestCueRetryUpgradePreservesRejectionsAndReport(t *testing.T) {
 	if rows["first"] != after || rows["second"] != (CueRejection{Reason: reason}) {
 		t.Fatal(rows)
 	}
+	other, err := reopened.CueRejectionsForScope(ctx, "two")
+	must(t, err)
+	if len(other) != 1 || other["second"] != (CueRejection{Reason: reason}) {
+		t.Fatal("another account may only match the unclaimed row", other)
+	}
 	if got, err := reopened.LastScan(ctx); err != nil || got != report {
 		t.Fatal(err, got)
+	}
+}
+
+func TestCueRetryRestoresOnlyItsOwnFreeID(t *testing.T) {
+	for _, mode := range []string{"free", "occupied", "another reservation", "changed file", "changed account"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, st := t.Context(), openTest(t)
+			track := TrackRow{Path: "fn:a", GUID: "a", FilePath: "a.wav", Cue: &media.Cue{
+				Source: media.CueSource{Scope: "one", DTS: true, DeclaredMS: 3960}, CacheID: "first", Version: "first",
+			}}
+			must(t, st.SaveTracks(ctx, 1, []TrackRow{track, {Path: "fn:b", GUID: "b", Favorite: true}}, nil))
+			before, err := st.Tracks(ctx)
+			must(t, err)
+			old, other := before[0].ID, before[1]
+			key := track.CueFingerprint()
+			r := CueRejection{Reason: "时长不符", Scope: "one", TrackID: old}
+			if mode == "occupied" {
+				r.TrackID = other.ID
+			}
+			rejected := map[string]CueRejection{key: r}
+			if mode == "another reservation" {
+				rejected["other"] = CueRejection{Reason: r.Reason, Scope: "two", TrackID: old}
+			}
+			must(t, st.SaveCueChecks(ctx, 2, CueChecks{Drop: []int64{old}, Reject: rejected}))
+			track.Cue.CacheID, track.Cue.Version = "new", "new"
+			switch mode {
+			case "changed file":
+				track.Cue.Source.Size++
+			case "changed account":
+				track.Cue.Source.Scope = "two"
+			}
+			must(t, st.SaveCueChecks(ctx, 3, CueChecks{
+				Verified: []TrackRow{track}, Forget: map[string]CueRejection{key: r},
+			}))
+			got, err := st.ServerTracks(ctx, "fn:")
+			must(t, err)
+			a := got[track.Path]
+			if len(got) != 2 || got[other.Path] != other || a.ID == 0 || (a.ID == old) != (mode == "free") {
+				t.Fatal(old, other, got)
+			}
+			left, err := st.CueRejections(ctx)
+			must(t, err)
+			if mode == "another reservation" {
+				if len(left) != 1 || left["other"] != rejected["other"] {
+					t.Fatal(left)
+				}
+			} else if len(left) != 0 {
+				t.Fatal(left)
+			}
+		})
 	}
 }
 
