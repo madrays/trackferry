@@ -247,6 +247,17 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putString(historyKey(owner), items.take(12).joinToString("\u001F")).apply()
     }
 
+    private fun searchShowRestrictedKey(owner: String) =
+        if (owner.isEmpty()) "search_show_restricted" else "search_show_restricted.$owner"
+
+    /** 搜索在线音源时是否显示需要会员或付费的歌曲，默认关闭；按账号和服务器分别记。 */
+    fun loadSearchShowRestricted(owner: String = ""): Boolean =
+        prefs.getBoolean(searchShowRestrictedKey(owner), false)
+
+    fun saveSearchShowRestricted(show: Boolean, owner: String = "") {
+        prefs.edit().putBoolean(searchShowRestrictedKey(owner), show).apply()
+    }
+
     fun loadRecentSentTracks(owner: String): List<com.trackferry.nativeapp.model.Track> {
         if (owner.isBlank()) return emptyList()
         val raw = prefs.getString("search_sent_tracks.$owner", "").orEmpty()
