@@ -65,11 +65,11 @@ export function FoldersSettingCard() {
       title="文件夹视图"
       light={light}
       state={state}
-      says="按音乐实际存放目录浏览和连播；开启后曲库页与手机、电脑、电视端同步显示"
+      says="按存放目录浏览歌曲和 MV，开启后在曲库页显示"
       toggle={{ on: enabled, onToggle: toggle, busy, label: enabled ? '隐藏文件夹视图' : '显示文件夹视图' }}
     >
       <p className="hint">
-        家庭成员可以按目录浏览曲库，设置顺序播放、跨设备续播，或让指定目录不参与随机播放。
+        歌曲可以顺序播放、跨设备续播或排除随机。MV 单独播放，没有配到歌曲也能看。
       </p>
       {missing.length > 0 && (
         <p className="hint">

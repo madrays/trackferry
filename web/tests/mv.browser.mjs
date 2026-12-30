@@ -21,6 +21,14 @@ fs.rmSync(tmp, { recursive: true });
 const mv = (id, x = {}) => ({ id, name: `视频${id}`, container: 'mp4', video: 'h264', audio: '', width: 320, height: 192, duration_ms: 90000, size: clip.length, auto: true, ...x });
 const songs = [1, 2, 3].map((id) => ({ id, title: `虚构歌曲${id}`, artist: '虚构歌手', album: '', format: 'wav', duration_ms: 62000 }));
 const talk = { on: true, matched: 'original', total: 4321, more: false, items: ['第一条虚构热评', '这一条特别长，'.repeat(24), '第三条', '第四条虚构热评', '第五条'].map((text, i) => ({ id: i + 1, user: `听众${i + 1}`, text, likes: 100 * i, at: Date.UTC(2020, 1, 1) })) };
+const mixed = { id: 'music', name: '音乐文件夹', source: 'files', direct_tracks: songs.length, total_tracks: songs.length, direct_mvs: 2, total_mvs: 2, child_count: 0, parent_id: 'all' };
+const films = { id: 'clips', name: 'MV 文件夹', source: 'mv', source_name: 'MV 文件夹', direct_tracks: 0, total_tracks: 0, direct_mvs: 3, total_mvs: 3, child_count: 0, parent_id: 'all' };
+const all = { id: 'all', name: '全部曲库', direct_tracks: 0, total_tracks: songs.length, total_mvs: 5, child_count: 2 };
+const folderVideos = [
+  mv(41, { name: '晨雾里的灯塔' }),
+  mv(42, { name: '灯塔现场', track_id: 1, cover: 'demo' }),
+  mv(43, { name: '港湾的漫长夏夜'.repeat(6), video: '', width: 0, height: 0, duration_ms: 0 }),
+].map(({ auto, ...video }) => video);
 const fresh = () => ({
   mvs: { 1: [mv(11)], 2: [mv(21, { video: 'hevc', audio: 'ac3', container: 'mkv' })] },
   old: false, gone: false, stopFails: false, stopDelay: 0, playDelay: 0, infoDelay: 0, noNext: false, talkFails: false, runs: [], tv: null, session, folders: { folders: [], auto: [] }, calls: [], asked: [],
@@ -69,6 +77,18 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/comments') {
     if (state.talkFails) return json({ error: 'internal', message: '暂时取不到' }, 500);
     if (state.talk) return json(state.talk);
+  }
+  if (p === '/api/library/folders/tree') return json({ enabled: true, available: true, root_id: all.id, multi_source: true, nodes: [all, mixed, films] });
+  if (p.startsWith('/api/library/folders/')) {
+    const folder = [all, mixed, films].find((n) => n.id === p.split('/').pop());
+    return json({
+      folder, list_id: 'libfolder:' + folder.id, listening: {}, random_excluded: false,
+      breadcrumbs: folder === all ? [all] : [all, folder], children: folder === all ? [mixed, films] : [],
+      tracks: folder === mixed ? songs : [], videos: folderVideos.slice(0, folder.direct_mvs ?? 0),
+    });
+  }
+  if (/^\/api\/mv\/video\/\d+\/stream$/.test(p)) {
+    return state.gone ? json({ error: 'no_mv' }, 404) : bytes(req, res, clip, 'video/mp4');
   }
   if (p.startsWith('/api/mv')) {
     if (state.old) return json({ error: 'not_found', message: '没有这个接口' }, 404);
@@ -181,6 +201,85 @@ const still = async (page, what) => { await page.waitForTimeout(120); const a = 
 const moves = async (page, what) => { const a = await flies(page); await page.waitForTimeout(400); const b = await flies(page); assert.ok(b[0].x < a[0].x - 10, what); };
 
 const checks = {
+  async 文件夹视频筛选和选集() {
+    const { page, video, close } = await open('#/home');
+    await playSong(page);
+    await page.goto(base + '/#/library/folders');
+    const children = page.locator('.folder-card-link');
+    await children.first().waitFor();
+    assert.match(await children.first().innerText(), /3 首 · 2 个 MV/);
+    assert.doesNotMatch(await children.last().innerText(), /0 首/);
+    assert.equal(await page.locator('.folder-card-play').count(), 1);
+    await children.first().click();
+    const cards = page.locator('.folder-video');
+    await cards.first().waitFor();
+    const search = page.locator('.folder-video-section input');
+    const pageTracks = page.locator('.folders-stage .mv-tag');
+    await pageTracks.first().waitFor();
+    await search.fill('虚构歌曲1');
+    assert.equal(await cards.count(), 0);
+    assert.equal(await pageTracks.count(), 1);
+    await search.fill('晨雾');
+    assert.equal(await cards.count(), 1);
+    assert.equal(await pageTracks.count(), 0);
+    await search.fill('不会匹配');
+    await page.locator('.folder-video-section [role=status]').waitFor();
+    await search.fill('');
+    await cards.first().click();
+    await video('!v.paused && v.currentTime > 0 && v.src.endsWith("/api/mv/video/41/stream")');
+    assert.equal((await audio(page)).paused, true);
+    assert.equal(await page.locator('.mv-name h2').textContent(), folderVideos[0].name);
+    await page.getByRole('button', { name: '选集' }).click();
+    const picks = page.locator('.mv-pick .picks button');
+    await picks.first().waitFor();
+    assert.equal(await picks.count(), 2, '只选本层视频，不出现配歌菜单');
+    await picks.last().click();
+    await video('!v.paused && v.currentTime > 0 && v.src.endsWith("/api/mv/video/42/stream")');
+    assert.equal((await lock(page)).title, folderVideos[1].name);
+    await press(page, 'previoustrack');
+    await video('!v.paused && v.src.endsWith("/api/mv/video/41/stream")');
+    await press(page, 'nexttrack');
+    await video('!v.paused && v.duration > 80 && v.src.endsWith("/api/mv/video/42/stream")');
+    await finish(page);
+    await closed(page);
+    await page.waitForFunction(() => !document.querySelector('audio').paused);
+    assert.ok((await audio(page)).at >= 19, '看完文件夹 MV 接回原来的歌');
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('folder-video')), true);
+    await close();
+  },
+  async 文件夹视频窄屏和纯视频() {
+    for (const [width, theme] of [[320, 'dark'], [390, 'light'], [1280, 'dark']]) {
+      const { page, video, close } = await open('#/library/folders', { phone: width < 600, size: { width, height: 800 } });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.locator('.folder-card-link').last().click();
+      await page.locator('.folder-video').first().waitFor();
+      assert.equal(await page.locator('.folder-hero-actions, .folder-rules-trigger, .folder-empty-state, .folder-resume').count(), 0);
+      assert.doesNotMatch(await page.locator('.folders-stage').innerText(), /0 首/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      const input = page.locator('.folder-video-section input');
+      await input.fill('夏夜');
+      assert.equal(await page.locator('.folder-video').count(), 1);
+      await page.locator('.folder-video').click();
+      await video('!v.paused && v.src.endsWith("/api/mv/video/43/stream")');
+      assert.equal(await page.locator('.mv-pick, .mv-acts [aria-label="更换 MV"], .mv-acts [aria-label="选集"]').count(), 0);
+      await page.locator('.mv-x').click();
+      await closed(page);
+      assert.equal((await audio(page)).paused, true);
+      await close();
+    }
+  },
+  async 文件夹视频重试仍用原编号() {
+    state.gone = true;
+    const { page, video, close } = await open('#/library/folders');
+    await page.locator('.folder-card-link').last().click();
+    await page.locator('.folder-video').first().click();
+    await page.locator('.mv[data-phase="failed"]').waitFor();
+    state.gone = false;
+    await page.locator('.mv-said .btn-primary').click();
+    await video('!v.paused && v.src.endsWith("/api/mv/video/41/stream")');
+    assert.equal(state.asked.some((p) => /^\/api\/mv\/\d+/.test(p)), false);
+    await close();
+  },
   async 有才显示() {
     let t = await open('#/library/tracks');
     await tag(t.page, 1).waitFor();

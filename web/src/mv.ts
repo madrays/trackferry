@@ -1,7 +1,17 @@
-import type { MVFolders, MVItem } from './api.ts';
+import type { MVFile, MVFolders, MVItem } from './api.ts';
 
 // 歌曲的 MV：这个浏览器放不放得了、选哪一个，以及看的时候原来的歌怎么停、看完怎么接。
 // 这里不碰页面和播放器，真正的暂停、继续由调用的人给进来，方便测试。
+
+/** 文件夹的播放地址始终使用视频编号，有配对也不经过歌曲清单。 */
+export const folderVideoURL = (id: number) => `/api/mv/video/${id}/stream`;
+
+export function folderCounts(tracks: number, videos = 0): string {
+  const parts = [];
+  if (tracks || !videos) parts.push(`${tracks.toLocaleString('zh-CN')} 首`);
+  if (videos) parts.push(`${videos.toLocaleString('zh-CN')} 个 MV`);
+  return parts.join(' · ');
+}
 
 /** 浏览器对一种格式的说法，就是 canPlayType；空字符串是放不了。 */
 export type Can = (type: string) => string;
@@ -50,7 +60,7 @@ export function verdict(v: Pick<MVItem, 'container' | 'video' | 'audio'>, can: C
 
 const rank = { yes: 0, try: 1, no: 2 };
 /** 先选放得了的，再选清晰的；一样时听服务端的，它把默认的排在第一个。 */
-export function choose(items: MVItem[], can: Can): MVItem | null {
+export function choose<T extends MVFile>(items: T[], can: Can): T | null {
   const fits = items.map((v) => ({ v, r: rank[verdict(v, can).fit] })).filter((x) => x.r < 2);
   fits.sort((a, b) => a.r - b.r || b.v.width * b.v.height - a.v.width * a.v.height);
   return fits[0]?.v ?? null;

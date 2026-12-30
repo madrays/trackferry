@@ -7,6 +7,7 @@ import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
 import { SourceIcon } from './SourceIcon';
 import { clock, day } from '../copy';
+import { folderCounts } from '../mv';
 
 const n = (value: number) => value.toLocaleString('zh-CN');
 const scanIntervals = [
@@ -34,6 +35,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const [configuredDir, setConfiguredDir] = useState('');
   const [envDir, setEnvDir] = useState('');
   const [mainDir, setMainDir] = useState('');
+  const [mvCounts, setMVCounts] = useState<Record<string, number>>({});
   const [extras, setExtras] = useState<ExtraFolder[]>([]);
   const [dirInput, setDirInput] = useState('');
   const [dirDirty, setDirDirty] = useState(false);
@@ -71,6 +73,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       setConfiguredDir(saved);
       setMainDir(l.folder_main_dir ?? '');
       setExtras(l.folder_extra ?? []);
+      setMVCounts(l.folder_mvs ?? {});
       setEnvDir(fromEnv);
       setDirInput((cur) => {
         if (dirtyRef.current) return cur;
@@ -212,13 +215,13 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     : !folder!.readable ? '未授权读取'
     : empty ? '目录是空的'
     : running ? '正在扫描'
-    : `${n(own)} 首`;
+    : folderCounts(own, Object.values(mvCounts).reduce((sum, count) => sum + count, 0));
   const says = unconfigured ? '先在飞牛「应用设置 → 授权目录」授予只读权限，再在下方添加文件夹'
     : notDocker ? '音乐文件夹支持 Docker 挂载或飞牛商店版配置路径后打开'
     : missing ? (packaged ? '填写的音乐目录当前不存在，请核对路径，或在下方添加别的文件夹' : '在 compose.yaml 里挂上音乐文件夹后即可打开')
-    : !serving ? '打开后扫描音乐文件夹，读取标签、曲目序、封面与歌词，支持文件夹视图浏览'
+    : !serving ? '打开后扫描音乐文件夹，按目录浏览歌曲和 MV'
     : !folder!.readable ? (packaged ? '目录存在但没有读取权限，请到飞牛「应用设置 → 授权目录」添加该目录' : '目录在，但程序没有读取权限')
-    : empty ? '目录已连通，放进音频文件就会自动扫到'
+    : empty ? '目录已连通，放进歌曲或 MV 就会自动扫到'
     : undefined;
   const none = use.order.length === 0;
   const skippedEntries = Object.entries(last?.skipped_by ?? {}).filter(([, count]) => count > 0);
@@ -359,7 +362,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
             </details>
           )}
           <div className="folder-details">
-            {roots.length > 0 && <ScanDetails roots={roots} affected={affected} />}
+            {roots.length > 0 && <ScanDetails roots={roots} affected={affected} mvCounts={mvCounts} />}
             <details className="st-more">
               <summary>文件夹信息</summary>
               <dl className="kv">
@@ -377,7 +380,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   );
 }
 
-function ScanDetails({ roots, affected }: { roots: RootReport[]; affected: number }) {
+function ScanDetails({ roots, affected, mvCounts }: { roots: RootReport[]; affected: number; mvCounts: Record<string, number> }) {
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
   const filtered = term ? roots.filter((root) => (root.name || '根目录').toLowerCase().includes(term)) : roots;
@@ -400,7 +403,7 @@ function ScanDetails({ roots, affected }: { roots: RootReport[]; affected: numbe
               <li key={root.name}>
                 <div className="folder-root">
                   <b>{root.name || '根目录'}</b>
-                  <span className="num">{n(root.tracks)} 首</span>
+                  <span className="num">{folderCounts(root.tracks, mvCounts[root.name])}</span>
                 </div>
                 {root.by_name > 0 && <small>{n(root.by_name)} 首没有标签，按文件名认</small>}
                 {root.unreadable > 0 && <small className="folder-warning">{n(root.unreadable)} 个没有读取权限</small>}

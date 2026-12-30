@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { MVFolders, MVItem } from '../src/api.ts';
-import { autoCropMV, choose, coveredWhy, leave, sharpness, verdict, watchMVScan, whyNot, type Far } from '../src/mv.ts';
+import { autoCropMV, choose, coveredWhy, folderCounts, folderVideoURL, leave, sharpness, verdict, watchMVScan, whyNot, type Far } from '../src/mv.ts';
+
+test('目录只在有歌曲时给 MV 数加上歌曲计数，兼容没有视频字段的服务端', () => {
+  assert.equal(folderCounts(12), '12 首');
+  assert.equal(folderCounts(0, 3), '3 个 MV');
+  assert.equal(folderCounts(12, 3), '12 首 · 3 个 MV');
+  assert.equal(folderVideoURL(123), '/api/mv/video/123/stream');
+});
 
 // 一个认得 MP4、H.264、AAC 的普通浏览器；不认的一律空字符串。
 const plain = (type: string) => (/^(video\/(mp4|webm)|audio\/mpeg)$|avc1|vp9|mp4a|opus/.test(type) ? 'probably' : '');
