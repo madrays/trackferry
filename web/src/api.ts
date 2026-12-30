@@ -417,7 +417,7 @@ export interface Layer {
 
 /** What a song really plays as, read from the file or the stream. */
 /** from: the original's label when this is a smaller copy made of it for the web player. */
-export interface SongTech { original_only?: boolean; cue?: boolean; dts?: boolean; wma?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
+export interface SongTech { original_only?: boolean; cue?: boolean; dts?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
 /** One copy of the song: a file of the library or one platform's. */
 export interface SongVersion { track_id?: number; online?: string; source: NonNullable<Route['source']>; origin?: string; title: string; artist: string; album?: string; cover?: string; duration_ms: number; tech: SongTech; error?: string }
 

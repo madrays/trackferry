@@ -15,8 +15,12 @@ const storage = () => {
     removeItem: (k: string) => values.delete(k), clear: () => values.clear() };
 };
 let audio: FakeAudio;
+const wmaType = 'audio/x-ms-wma';
+let wmaSupport = '';
 class FakeAudio extends EventTarget {
-  src = '';
+  private path = '';
+  get src() { return this.path; }
+  set src(path: string) { this.path = path; this.error = null; this.currentTime = 0; }
   paused = true;
   currentTime = 0;
   duration = 90;
@@ -27,11 +31,12 @@ class FakeAudio extends EventTarget {
   error: { code: number } | null = null;
   setAttribute() {}
   removeAttribute() { this.src = ''; }
-  canPlayType(type: string) { return type === 'audio/mpeg' ? 'probably' : ''; }
+  canPlayType(type: string) { return type === wmaType ? wmaSupport : type === 'audio/mpeg' ? 'probably' : ''; }
   load() { this.currentTime = 0; this.error = null; this.plays = 0; }
   pause() { this.paused = true; }
   async play() { this.plays++; this.paused = false; this.emit('play'); }
   emit(name: string) { this.dispatchEvent(new Event(name)); }
+  fail(code: number) { this.error = { code }; this.emit('error'); }
   ready() { this.currentTime = 0; this.emit('loadedmetadata'); this.emit('playing'); }
   tick(at: number) { this.currentTime = at; this.emit('timeupdate'); }
 }
@@ -51,7 +56,7 @@ const src = new URL('../src/', import.meta.url).href;
 const resolver = registerHooks({ resolve(name, ctx, next) {
   return next(ctx.parentURL?.startsWith(src) && name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, ctx);
 } });
-const { bindPlayer, cachedOriginal, clearPreload, here, hereNow, hereSong, invalidatePreloadOwner, playSongsHere, preloadNow, setPreload } = await import('../src/here.ts');
+const { bindPlayer, cachedOriginal, clearPreload, here, hereNow, hereSong, invalidatePreloadOwner, playingWMA, playSongsHere, preloadNow, setPreload } = await import('../src/here.ts');
 const { api } = await import('../src/api.ts');
 const { currentPick, HERE, lookAt, syncTarget } = await import('../src/ear.ts');
 const { cancelRemotePlay, playOn } = await import('../src/playback.ts');
@@ -61,8 +66,8 @@ resolver.deregister();
 const session = { authenticated: true, server_id: 'demo', user: { id: 1 } } as Session;
 const requests: { path: string; headers: Headers; signal?: AbortSignal | null }[] = [];
 const settle = () => new Promise<void>((done) => setImmediate(done));
-const complete = () => new Response(new Uint8Array([1, 2, 3]), { headers: {
-  'Content-Type': 'audio/mpeg', 'Content-Length': '3', 'X-TrackFerry-Preload': '1',
+const complete = (type = 'audio/mpeg') => new Response(new Uint8Array([1, 2, 3]), { headers: {
+  'Content-Type': type, 'Content-Length': '3', 'X-TrackFerry-Preload': '1',
 } });
 let respond: () => Response | Promise<Response>;
 let settings: object;
@@ -72,6 +77,7 @@ beforeEach(async (t) => {
   nas = new NAS();
   t.mock.method(api, 'playSession', nas.ask);
   settings = {};
+  wmaSupport = '';
   requests.length = 0;
   respond = complete;
   t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
@@ -102,6 +108,190 @@ async function progress(at = 40) {
   audio.tick(at);
   audio.tick(at + 5);
   await settle();
+}
+
+const wmaTech = { origin: 'feiniu', format: 'wma', label: 'WMA 192k', tier: 'standard', known: true } as const;
+const wmaFile = () => complete(wmaType);
+
+test('会话只给编号时，按实际能力和当前线路选 WMA，保留索引、码率和编码偏好', async () => {
+  await play();
+  assert.equal(audio.src, '/api/here/audio?track=1&index=1&wma=mp3');
+  wmaSupport = 'maybe';
+  here.next();
+  assert.equal(audio.src, '/api/here/audio?track=2&index=1&wma=original');
+  here.codec('aac');
+  here.quality(128);
+  assert.equal(audio.src, '/api/here/audio?track=2&kbps=128&codec=aac&wma=mp3');
+  here.quality(0);
+  assert.equal(audio.src, '/api/here/audio?track=2&index=1&wma=original');
+  assert.equal(hereNow().codec, 'aac');
+  assert.equal(requests.length, 0);
+});
+
+test('原件解码失败按尚未完成的拖动位置换一次 MP3，保留条目和来源，不改下次播放', async (t) => {
+  wmaSupport = 'probably';
+  respond = wmaFile;
+  nas.names[1] = { album_id: 'album', cover: 'cover', duration_ms: 90000 };
+  t.mock.method(api, 'tech', async () => wmaTech);
+  await play();
+  here.mode('one');
+  await settle();
+  const song = hereSong(hereNow());
+  audio.tick(17);
+  here.seek(43000);
+  audio.currentTime = 0;
+  audio.fail(3);
+  audio.emit('error');
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].headers.get('Range'), 'bytes=0-1');
+  assert.equal(requests[0].path, '/api/here/audio?track=1&index=1&wma=original');
+  assert.equal(audio.src, '/api/here/audio?track=1&index=1&wma=mp3');
+  assert.equal(playingWMA(1), 'mp3');
+  assert.equal(playingWMA(2), undefined);
+  assert.equal(hereNow().kbps, 0);
+  assert.equal(hereNow().at, 43000);
+  audio.ready();
+  audio.emit('seeked');
+  assert.equal(audio.currentTime, 43);
+  assert.deepEqual(hereSong(hereNow()), song);
+  assert.equal(nas.all.size, 1);
+  assert.equal(nas.playing(), 1);
+  assert.equal(audio.plays, 2);
+  respond = complete;
+  audio.fail(4);
+  await settle();
+  assert.equal(requests[1].path, '/api/here/audio?track=1&index=1&wma=mp3');
+  assert.equal(audio.plays, 2);
+  assert.equal(hereNow().on, false);
+  here.jump(song!.key);
+  assert.equal(playingWMA(1), 'original');
+});
+
+test('预取命中 WMA 后格式错误，直接按原进度换 MP3 并释放 Blob，不重复拉原件', async (t) => {
+  wmaSupport = 'probably';
+  respond = wmaFile;
+  t.mock.method(api, 'tech', async () => wmaTech);
+  await play();
+  await progress();
+  assert.equal(requests[0].path, '/api/here/audio?track=2&index=1&wma=original');
+  here.next();
+  assert.match(audio.src, /^blob:/);
+  assert.equal(preloadNow().current, 3);
+  audio.ready();
+  audio.tick(12);
+  audio.fail(4);
+  await settle();
+  assert.equal(audio.src, '/api/here/audio?track=2&index=1&wma=mp3');
+  assert.equal(preloadNow().current, 0);
+  assert.equal(requests.length, 1);
+  audio.ready();
+  audio.emit('seeked');
+  assert.equal(audio.currentTime, 12);
+  assert.equal(audio.plays, 3);
+});
+
+test('浏览器拦截播放不触发回退，明确拒绝格式才换兼容音频', async (t) => {
+  wmaSupport = 'probably';
+  respond = wmaFile;
+  t.mock.method(api, 'tech', async () => wmaTech);
+  await play();
+  here.toggle();
+  const playCall = t.mock.method(audio, 'play');
+  playCall.mock.mockImplementationOnce(async () => { throw new DOMException('', 'NotAllowedError'); });
+  here.toggle();
+  await settle();
+  assert.equal(requests.length, 0);
+  assert.equal(hereNow().on, false);
+  playCall.mock.mockImplementationOnce(async () => { throw new DOMException('', 'NotSupportedError'); });
+  here.toggle();
+  await settle();
+  assert.equal(audio.src, '/api/here/audio?track=1&index=1&wma=mp3');
+  assert.equal(requests.length, 1);
+});
+
+for (const original of [true, false]) {
+  test(`预取${original ? '原件' : '兼容音频'}后浏览器能力改变，正式播放不用另一种表示的缓存`, async () => {
+    wmaSupport = original ? 'probably' : '';
+    respond = original ? wmaFile : complete;
+    await play();
+    await progress();
+    assert.equal(preloadNow().ready, true);
+    assert.equal(requests[0].path, '/api/here/audio?track=2&index=1&wma=' + (original ? 'original' : 'mp3'));
+    wmaSupport = original ? '' : 'probably';
+    here.next();
+    assert.equal(audio.src, '/api/here/audio?track=2&index=1&wma=' + (original ? 'mp3' : 'original'));
+    assert.equal(preloadNow().current, 0);
+  });
+}
+
+test('省流档要求兼容 MP3，即使浏览器能解 WMA，也不接受误回的原件预取', async () => {
+  wmaSupport = 'probably';
+  respond = wmaFile;
+  here.quality(192);
+  await play();
+  await progress();
+  assert.equal(requests[0].path, '/api/here/audio?track=2&kbps=192&wma=mp3');
+  assert.equal(preloadNow().ready, false);
+  here.next();
+  assert.equal(audio.src, requests[0].path);
+});
+
+for (const [reason, code, response, tech] of [
+  ['中止', 1, wmaFile, wmaTech],
+  ['网络中断', 2, wmaFile, wmaTech],
+  ['取流失败', 4, () => new Response(null, { status: 503 }), wmaTech],
+  ['断网', 4, () => { throw new Error('离线'); }, wmaTech],
+  ['其他音频', 3, complete, wmaTech],
+  ['其他来源', 4, wmaFile, { ...wmaTech, origin: 'server' }],
+  ['分轨', 4, wmaFile, { ...wmaTech, cue: true }],
+  ['DTS', 3, wmaFile, { ...wmaTech, dts: true }],
+  ['旧版已转码', 4, wmaFile, { ...wmaTech, wma: true, format: 'mp3' }],
+] as const) {
+  test(`${reason}不触发 WMA 兼容重试`, async (t) => {
+    wmaSupport = 'probably';
+    respond = response;
+    t.mock.method(api, 'tech', async () => tech);
+    await play();
+    here.mode('one');
+    audio.fail(code);
+    await settle();
+    assert.equal(audio.src, '/api/here/audio?track=1&index=1&wma=original');
+    assert.equal(audio.plays, 1);
+    assert.equal(hereNow().on, false);
+  });
+}
+
+for (const [name, change] of [
+  ['暂停', () => here.toggle()],
+  ['停止', () => here.stop()],
+  ['切歌', () => here.next()],
+  ['拖动', () => here.seek(36000)],
+  ['改音质', () => here.quality(192)],
+  ['切换目标再切回', () => { lookAt('tv:demo'); lookAt(HERE); }],
+  ['断网再连上', () => { page.dispatchEvent(new Event('offline')); page.dispatchEvent(new Event('online')); }],
+  ['账号待核对', invalidatePreloadOwner],
+] as const) {
+  test(`确认 WMA 期间${name}，迟到的答复不能重放或跳歌`, async (t) => {
+    const info = Promise.withResolvers<typeof wmaTech>();
+    wmaSupport = 'probably';
+    respond = wmaFile;
+    const read = t.mock.method(api, 'tech', () => info.promise);
+    await play();
+    audio.fail(4);
+    await settle();
+    assert.equal(requests.length, 1);
+    assert.equal(read.mock.callCount(), 1);
+    change();
+    const snapshot = () => [audio.src, audio.plays, hereSong(hereNow())?.key];
+    const before = snapshot();
+    info.resolve(wmaTech);
+    await settle();
+    assert.deepEqual(snapshot(), before);
+    assert.equal(requests.length, 1);
+    if (name === '拖动') assert.equal(hereNow().at, 36000);
+    if (name === '改音质') assert.equal(audio.src, '/api/here/audio?track=1&kbps=192&wma=mp3');
+  });
 }
 
 test('断网后调高上限、改时机或降低到仍放得下，切歌仍同步命中，关闭只清待播', async () => {
@@ -323,7 +513,7 @@ test('未知网络和刚定位时不预热，允许后只按正式播放的索�
   assert.equal(requests.length, 0);
   setPreload({ network: 'all' });
   await progress(50);
-  assert.equal(requests[0].path, '/api/here/audio?track=2&index=1');
+  assert.equal(requests[0].path, '/api/here/audio?track=2&index=1&wma=mp3');
   here.next();
   here.setRouteContext('away', true);
   here.codec('aac');
@@ -336,7 +526,7 @@ test('未知网络和刚定位时不预热，允许后只按正式播放的索�
   audio.emit('seeked');
   await progress(44);
   assert.equal(requests.length, 2);
-  assert.equal(requests[1].path, '/api/here/audio?track=3&kbps=320&codec=aac');
+  assert.equal(requests[1].path, '/api/here/audio?track=3&kbps=320&codec=aac&wma=mp3');
   for (const { headers } of requests) {
     assert.equal(headers.get('Range'), 'bytes=0-' + (64 * MB - 1));
     assert.equal(headers.get('X-TrackFerry-Preload'), 'demo:1');

@@ -176,12 +176,12 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
               <div><dd className="num">{n(count)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
               {!running && <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>}
               {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
-              {!running && report?.skipped ? <div><dd className="num">{n(report.skipped)}</dd><dt>首音箱放不了</dt></div> : null}
+              {!running && report?.skipped ? <div><dd className="num">{n(report.skipped)}</dd><dt>首未收录</dt></div> : null}
             </dl>
             {report && report.roots.length > 1 && <div className="shares" aria-label="目录">{report.roots.map((x) => <span key={x.name} style={{ flexGrow: x.tracks }}><b>{x.name || '根目录'}</b><small className="num">{n(x.tracks)}</small></span>)}</div>}
             <div className="kept"><div><b>自动同步</b><small>飞牛里新加的歌、收藏和歌单隔多久读一次，没变化时几乎不费资源</small></div>
               <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
-            {!running && !!report?.cue_pending && <p className="hint" role="status">正在核对 {n(report.cue_pending)} 首需要转码的歌，通过后会自动加入曲库。</p>}
+            {!running && !!report?.cue_pending && <p className="hint" role="status">正在核对 {n(report.cue_pending)} 首 CUE 分轨或 DTS 歌曲的转码结果，通过后会自动加入曲库。</p>}
             {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} />}
             {report?.error && <p className="field-error">{report.error}</p>}
             <dl className="kv">
@@ -231,7 +231,7 @@ const skipWhy: Record<string, string> = {
 };
 const feiniuSkipWhy: Record<string, string> = {
   ...skipWhy,
-  format: '格式暂不支持。可直接收录 MP3、FLAC、M4A、AAC、OGG 和 WAV。WMA 和 DTS 歌曲会单独核对转码结果',
+  format: '格式暂不支持。可直接收录 MP3、FLAC、M4A、AAC、OGG、WAV 和普通 WMA。CUE 分轨和 DTS 歌曲会单独核对转码结果',
   cue: '上次同步跳过了 CUE 分轨。再同步一次，飞牛能提供完整单曲的歌会自动加入曲库',
   dts: '上次同步跳过了 DTS 歌曲。再同步一次，飞牛能转成完整 MP3 的歌会自动加入曲库',
 };

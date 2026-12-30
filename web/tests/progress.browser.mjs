@@ -314,8 +314,8 @@ try {
     await ctx.close();
   }
 
-  // 飞牛分轨、DTS 和 WMA 有固定音质。窄屏仍看得清码率，展开后不会误选其他码率。
-  for (const kind of ['cue', 'dts', 'wma']) {
+  // 飞牛分轨和 DTS 有固定音质。窄屏仍看得清码率，展开后不会误选其他码率。
+  for (const kind of ['cue', 'dts']) {
     const ctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     const song = { key: 't1', n: 1, track_id: 1, title: '夜渡潮声', artist: '林渡舟', duration_ms: 30000 };
@@ -340,9 +340,46 @@ try {
     await sheet.getByRole('listitem').waitFor({ timeout: 4000 });
     if (kind !== 'cue') {
       assert.match(await sheet.getByRole('listitem').innerText(), new RegExp(source));
-      assert.doesNotMatch(await sheet.innerText(), kind === 'wma' ? /CUE|DTS/ : /CUE|WMA/);
+      assert.doesNotMatch(await sheet.innerText(), /CUE|WMA/);
     } else assert.match(await sheet.innerText(), /1[.]2/);
     assert.equal(await sheet.getByRole('radiogroup').count(), 0);
+    await ctx.close();
+  }
+
+  // 旧队列没有格式。只模拟音频元素接到的地址，音质标记跟随本机取流，版本列表保留原件规格。
+  for (const supports of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    const song = { key: 't1', n: 1, track_id: 1, title: '潮声', artist: '山雀', duration_ms: 30000 };
+    const tech = { format: 'wma', kbps: 192, tier: 'standard', label: 'WMA 192k', known: true, origin: 'feiniu', origin_name: '飞牛音乐' };
+    await seedHereQueue(page, { song });
+    await page.addInitScript((can) => {
+      const proto = HTMLAudioElement.prototype;
+      Object.defineProperty(proto, 'src', { writable: true, value: '' });
+      proto.canPlayType = (type) => type === 'audio/x-ms-wma' && can ? 'probably' : '';
+      proto.play = async () => {};
+    }, supports);
+    await page.route('**/api/tech?*', (r) => r.fulfill({ json: tech }));
+    await page.route('**/api/versions?*', (r) => r.fulfill({ json: { versions: [{ ...song, source: 'library', tech }] } }));
+    await page.goto(base + '/#/home');
+    const quality = page.locator('button.tech-pill');
+    await quality.waitFor({ timeout: 6000 });
+    await waitStable(page);
+    await page.locator('.ctl-main').click();
+    await page.waitForFunction((mode) => document.querySelector('audio')?.src.includes('wma=' + mode), supports ? 'original' : 'mp3');
+    assert.match(await quality.innerText(), supports ? /WMA 192k/ : /MP3 320k/);
+    assert.doesNotMatch(await quality.innerText(), /无损|高解析/);
+    await quality.click();
+    const sheet = page.getByRole('dialog');
+    await sheet.getByRole('listitem').waitFor({ timeout: 4000 });
+    assert.match(await sheet.getByRole('listitem').innerText(), /WMA 192k/);
+    assert.equal(await sheet.getByRole('radio').first().getAttribute('aria-checked'), 'true');
+    await sheet.getByRole('radio').last().click();
+    await page.waitForFunction(() => {
+      const src = document.querySelector('audio')?.src;
+      return src?.includes('kbps=128') && src.includes('wma=mp3');
+    });
+    assert.match(await quality.innerText(), /MP3 320k/);
     await ctx.close();
   }
 
