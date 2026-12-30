@@ -42,7 +42,7 @@ func (d *Dispatcher) Ask(ctx context.Context, dev store.Device, text string) (st
 		err = errors.New("没有可放的音频")
 	}
 	if err != nil {
-		tr.Done("准备音频失败")
+		tr.Done(preparationNote(err))
 		return store.TakeoverRun{}, err
 	}
 	unlock := d.lockStart(dev.DeviceID)

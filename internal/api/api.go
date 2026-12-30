@@ -1172,6 +1172,7 @@ func (s *Server) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 		Mode         string  `json:"mode"`
 		Hush         *string `json:"hush"`
 		MP3          *bool   `json:"mp3"`
+		WMAMP3       *bool   `json:"wma_mp3"`
 		CoverAudioID *string `json:"cover_audio_id"`
 		RoutePin     *string `json:"route_pin"`
 	}
@@ -1184,6 +1185,22 @@ func (s *Server) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MP3 != nil {
 		s.deviceMP3(w, r, *req.MP3)
+		return
+	}
+	if req.WMAMP3 != nil {
+		id := r.PathValue("id")
+		err := s.Store.SetDeviceWMAMP3(r.Context(), id, *req.WMAMP3)
+		var d store.Device
+		if err == nil {
+			d, err = s.Store.Device(r.Context(), id)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "no_device", "没有这台音箱")
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		} else {
+			writeJSON(w, http.StatusOK, s.deviceView(d))
+		}
 		return
 	}
 	if req.CoverAudioID != nil {

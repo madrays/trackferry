@@ -806,7 +806,7 @@ func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.R
 		err = errors.New("没有可放的音频")
 	}
 	if err != nil {
-		tr.Done("准备音频失败")
+		tr.Done(preparationNote(err))
 		return store.TakeoverRun{}, err
 	}
 	var actual time.Duration
@@ -1011,7 +1011,7 @@ func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: auto})
 	t, _, err := d.trackOf(ctx, q.dev, rt, tr)
 	if err != nil {
-		tr.Done("准备音频失败")
+		tr.Done(preparationNote(err))
 		return errors.New("准备音频失败：" + err.Error())
 	}
 	unlock := d.lockStart(q.dev)
@@ -1068,6 +1068,10 @@ func (d *Dispatcher) skip(ctx context.Context, q *queue, c store.Command, hardwa
 	}
 	t, _, err := d.trackOf(ctx, q.dev, rt, tr)
 	if err != nil {
+		if errors.Is(err, errWMAMP3) {
+			rt.Reason = preparationNote(err)
+			return rt, Request{}, false
+		}
 		return nil, Request{}, false
 	}
 	rt.MS = time.Since(start).Milliseconds()

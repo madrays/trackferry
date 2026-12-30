@@ -187,7 +187,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		n = n.via(r.route) // 这首换过线路时，接着用取得到的那条
 		api := r.curPlayAPI()
 		err := e.playURLWithAPI(ctx, r.req.DeviceID, r.req.Hardware, api, n.URL, r.req.AudioID)
-		for i := 0; !seek && err != nil && i < 3 && e.sleep(ctx, time.Duration(i+1)*400*time.Millisecond) == nil; i++ {
+		for i := 0; !t.WMA && !seek && err != nil && i < 3 && e.sleep(ctx, time.Duration(i+1)*400*time.Millisecond) == nil; i++ {
 			err = e.playURLWithAPI(ctx, r.req.DeviceID, r.req.Hardware, api, n.URL, r.req.AudioID)
 		}
 		if err != nil && !seek {
@@ -595,7 +595,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 				// Soon after the start, a stop nobody asked for is Xiao AI cutting in: she
 				// heard the song as words she did not understand, and says so without a
 				// record we could read. The song goes on once she is done, one time.
-				if !rescued && !byUser && !yield && !deaf && !cut && talkedUntil.IsZero() && !p.Playing() &&
+				if !t.WMA && !rescued && !byUser && !yield && !deaf && !cut && talkedUntil.IsZero() && !p.Playing() &&
 					now.Sub(fetchedAt) < cutIn {
 					rescued, talkedUntil = true, now.Add(tm.Pause+cutInWords*tm.Speak)
 					r.step(StepTalked, true, "没听到原因就停了，当作小爱插话，说完接着放")

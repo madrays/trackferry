@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -229,36 +228,16 @@ func (s *Server) stereoTest(w http.ResponseWriter, r *http.Request) {
 		s.Engine.Release(req.PeerDeviceID)
 	}
 
-	wantsMP3 := xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off)
+	var t store.TrackRow
 	convertedMP3 := false
 	var h *stream.Handle
 	length := time.Duration(0)
 	if req.Source == "stereo_tone" {
-		if h, err = s.Stream.StereoToneFor(wantsMP3); err == nil {
+		if h, err = s.Stream.StereoToneFor(xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off)); err == nil {
 			length = h.Duration
 		}
-	} else {
-		openSong := func(rel, label string, dur time.Duration) (*stream.Handle, bool, error) {
-			if wantsMP3 {
-				ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-				mh, merr := s.Stream.SongMP3(ctx, rel, label, dur)
-				cancel()
-				if merr == nil {
-					return mh, true, nil
-				}
-			}
-			sh, serr := s.Stream.Song(rel, label, dur)
-			return sh, false, serr
-		}
-		if s.Library != nil && s.Library.Size() > 0 {
-			m, _ := s.Library.Random()
-			h, convertedMP3, err = openSong(m.Path, strings.Trim(m.Artist+" - "+m.Title, " -"), time.Duration(m.DurationMS)*time.Millisecond)
-		} else {
-			var rel string
-			if rel, err = s.Stream.RandomFile(); err == nil {
-				h, convertedMP3, err = openSong(rel, "", 0)
-			}
-		}
+	} else if t, err = s.randomSpeakerTestSong(); err == nil {
+		h, convertedMP3, err = s.speakerTestSong(r.Context(), d, t)
 	}
 	if err != nil {
 		writeError(w, http.StatusConflict, "no_audio", "准备立体声测试音频失败："+err.Error())
@@ -284,6 +263,7 @@ func (s *Server) stereoTest(w http.ResponseWriter, r *http.Request) {
 		ResumeWait: h.ResumeWait(),
 		Seekable:   h.Seekable(),
 		MP3:        convertedMP3,
+		WMA:        takeover.PlainWMA(t),
 	}
 	takeover.ApplyTrackRoute(&track, h, d, s.Stream)
 	run, err := s.Engine.Start(r.Context(), takeover.Request{
