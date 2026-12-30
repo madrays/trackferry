@@ -28,7 +28,7 @@ public sealed record FolderNodeItem(
         videos <= 0 ? $"{songs:N0} 首" : songs <= 0 ? $"{videos:N0} 个 MV" : $"{songs:N0} 首 · {videos:N0} 个 MV";
 }
 
-/// <summary>按视频编号播放。配对只提供封面和同曲判断，不参与歌曲队列。</summary>
+/// <summary>按视频编号播放。配对仅供展示，不参与歌曲队列或设备控制。</summary>
 public sealed record FolderVideoItem(
     long Id, string Name, string Container, string Video, string Audio,
     int Width, int Height, long DurationMs, long Size, long? TrackId = null, string? CoverUri = null)

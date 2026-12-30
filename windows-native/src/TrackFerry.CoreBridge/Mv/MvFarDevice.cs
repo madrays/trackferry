@@ -27,6 +27,7 @@ public interface IMvFarLine
 public sealed class MvFarDevice(OutputTarget target, MvFarReading seen, IMvFarLine line) : IMvFar
 {
     private readonly string _entry = seen.Entry;
+    private readonly string _track = seen.Track;
     private MvFarReading _latest = seen;
 
     public string Name => target.Name;
@@ -37,7 +38,7 @@ public sealed class MvFarDevice(OutputTarget target, MvFarReading seen, IMvFarLi
     {
         _latest = await line.ReadAsync();
         return !_latest.There ? MvFarState.Gone
-            : _latest.Entry != _entry ? MvFarState.Other
+            : _latest.Entry != _entry || _latest.Track != _track ? MvFarState.Other
             : _latest.On ? MvFarState.Playing : MvFarState.Held;
     }
 

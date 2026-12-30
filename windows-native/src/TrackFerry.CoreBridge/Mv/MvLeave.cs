@@ -45,7 +45,7 @@ public sealed class MvFarException(string message) : Exception(message);
 /// </summary>
 public sealed class MvLeave
 {
-    private readonly string _track;
+    private readonly string? _track;
     private readonly IMvDeck _deck;
     private readonly Action<string> _tell;
     private readonly MvSong? _song;
@@ -59,7 +59,7 @@ public sealed class MvLeave
     private sealed class Going { public bool Sent, Recalled; }
 
     /// <param name="carry">上一次关掉后还没来得及接着放的那次：接过它请停的设备，最后关掉时再还回去。</param>
-    public MvLeave(string track, IMvDeck deck, IMvFar? far, Action<string> tell, MvLeave? carry = null)
+    public MvLeave(string? track, IMvDeck deck, IMvFar? far, Action<string> tell, MvLeave? carry = null)
     {
         if (carry is not null) (far, _quiet) = (carry.Far, carry._quiet);
         _farMine = carry is null || carry._track == track;
@@ -173,6 +173,7 @@ public sealed class MvLeave
         }
         try
         {
+            if (going.Recalled) return;
             var state = await far.StateAsync();
             if (going.Recalled) return;
             going.Sent = true;

@@ -120,6 +120,7 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _mvFromList;
+    private Action? _returnFromMv;
     private CancellationTokenSource? _toastCts;
 
     private void OnBrandAssetsChanged(object? sender, EventArgs e)
@@ -541,20 +542,33 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>看一首歌的 MV。从列表点开的，看完回到列表。</summary>
-    public void OpenMv(TrackItem track)
+    public void OpenMv(TrackItem track) => OpenMv(() => _services.Mv.Open(track));
+
+    internal void OpenFolderVideo(string folder, IReadOnlyList<FolderVideoItem> videos, FolderVideoItem video, Action back)
+        => OpenMv(() => _services.Mv.OpenFolder(folder, videos, video), back);
+
+    private void OpenMv(Action open, Action? back = null)
     {
         if (_services.Mv.Show is not null || LoginGateHost.Visibility == Visibility.Visible || NativeUpdateGate.Visibility == Visibility.Visible) return;
         _mvFromList = ImmersiveOverlayHost.Visibility != Visibility.Visible;
+        _returnFromMv = _mvFromList ? back : null;
         if (_mvFromList) OpenImmersiveOverlay();
         RightDrawerBorder.Visibility = DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
-        _services.Mv.Open(track);
+        open();
     }
 
     private void OnMvChanged()
     {
         if (_services.Mv.Show is not null || !_mvFromList) return;
         _mvFromList = false;
+        var back = _returnFromMv;
+        _returnFromMv = null;
         CloseImmersiveOverlay();
+        if (back != null) DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_services.Mv.Show == null && LoginGateHost.Visibility != Visibility.Visible && NativeUpdateGate.Visibility != Visibility.Visible)
+                back();
+        });
     }
 
     public void CloseImmersiveOverlay()

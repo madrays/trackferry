@@ -197,7 +197,7 @@ public sealed class MvIndex(Func<string, Task<MvListAnswer>> ask, Func<DateTimeO
                 if (!Current()) return false;
                 Remember(track, items);
             }
-            if (mv.Show?.Track.Id == track) await mv.ApplyItemsAsync(items, Current);
+            if (mv.Show?.Track?.Id == track) await mv.ApplyItemsAsync(items, Current);
             return Current();
         }
         finally

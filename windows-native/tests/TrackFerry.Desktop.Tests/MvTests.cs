@@ -290,7 +290,7 @@ public sealed class MvTests
             FarAsked++;
             return Unknown is null ? Task.FromResult<IMvFar?>(Device) : Task.FromException<IMvFar?>(Unknown);
         }
-        public async Task<IMvPlayer> PlayerAsync(TrackItem track, MvItem item, double at, IMvEars ears)
+        public async Task<IMvPlayer> PlayerAsync(TrackItem? track, MvItem item, double at, IMvEars ears)
         {
             if (Refuses is not null) throw Refuses;
             Ears = ears;

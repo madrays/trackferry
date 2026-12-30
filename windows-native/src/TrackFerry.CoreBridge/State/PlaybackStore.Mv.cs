@@ -117,6 +117,7 @@ public sealed partial class PlaybackStore
         /// <summary>独占输出还回来以后再出声；这之前也算在放，免得又被别处当成停着。</summary>
         private async Task AfterOutputAsync(Func<Task> act)
         {
+            var key = Song()?.Key;
             var output = store.ReturnMvOutput();
             var turn = ++_turn;
             _resuming = true;
@@ -124,7 +125,7 @@ public sealed partial class PlaybackStore
             try
             {
                 await output;
-                if (turn != _turn) return;
+                if (turn != _turn || Song()?.Key != key) return; // 等声卡期间可能已经换了歌或队列
                 done = act();
             }
             catch (Exception error) { Diagnostics.DiagLog.W("MV", "接着放歌失败", error); }
