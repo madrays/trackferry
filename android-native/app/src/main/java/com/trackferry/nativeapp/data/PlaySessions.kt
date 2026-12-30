@@ -64,7 +64,12 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
 
     suspend fun save(queue: List<Track>, index: Int, mode: PlayMode, position: Long): String = withContext(Dispatchers.IO) {
         val refs = JSONArray()
-        queue.forEach { currentCoroutineContext().ensureActive(); refs.put(it.songRef()) }
+        val seen = HashSet<String>()
+        queue.forEach {
+            currentCoroutineContext().ensureActive()
+            check(seen.add(it.id.removePrefix("online:"))) { "服务端会合并重复曲目，请使用本机列表" }
+            refs.put(it.songRef())
+        }
         val body = JSONObject().put("type", "songs").put("songs", refs).put("dealt", true)
         val view = create(body, mode, position, start = index)
         check(view.getInt("total") == queue.size && view.getInt("index") == index) { CHANGED }
@@ -99,7 +104,7 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
         tracks
     }
 
-    suspend fun library(sort: String, track: Track, mode: PlayMode, expected: Int): SessionQueue? {
+    suspend fun library(sort: String, track: Track, mode: PlayMode, expected: Int): JSONObject? {
         val source = JSONObject().put("type", "library").put("sort", sort)
         val view = try {
             create(source, mode, 0, trackId = checkNotNull(track.libraryNumber()))
@@ -108,7 +113,12 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
             throw failure
         }
         check(view.getInt("total") == expected) { CHANGED }
-        return read(view).also { check(it.tracks[it.index].id == track.id) { CHANGED } }
+        val rows = view.getJSONArray("window")
+        check((0 until rows.length()).any {
+            val row = rows.getJSONObject(it)
+            row.getInt("slot") == view.getInt("at") && row.optLong("id") == track.libraryNumber() && row.optBoolean("playable")
+        }) { CHANGED }
+        return view
     }
 
     suspend fun find(queue: SessionQueue, query: String): List<Int> {

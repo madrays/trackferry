@@ -664,7 +664,7 @@ internal fun PlaybackSnapshot.nextForPreload(): Track? {
         playMode == PlayMode.Loop || playMode == PlayMode.Shuffle && queue.size == 2 -> 0
         else -> return null
     }
-    return queue[index].takeUnless { it.id == currentTrack?.id }
+    return queue.getOrNull(playableIndex(index))?.takeUnless { it.id == currentTrack?.id }
 }
 
 private val PlayMode.coreValue: Int
@@ -684,4 +684,19 @@ internal fun nextPlayMode(mode: PlayMode): PlayMode = when (mode) {
     PlayMode.Loop -> PlayMode.RepeatOne
     PlayMode.RepeatOne -> PlayMode.Shuffle
     PlayMode.Shuffle -> PlayMode.Sequential
+}
+
+/** 跳过已明确失效的条目。顺序模式不穿过末尾，循环最多找一轮。 */
+internal fun PlaybackSnapshot.playableIndex(start: Int, backwards: Boolean = false): Int {
+    if (start !in queue.indices) return -1
+    var index = start
+    repeat(queue.size) {
+        if (queue[index].canStart()) return index
+        if (backwards) index = if (index == 0) queue.lastIndex else index - 1
+        else if (index < queue.lastIndex) index++
+        else if (playMode == PlayMode.Loop || playMode == PlayMode.RepeatOne) index = 0
+        else return -1
+        if (index == currentIndex) return -1
+    }
+    return -1
 }

@@ -75,6 +75,37 @@ class RemoteControlContractTest {
         assertTrue(repository.takeTvSnapshot("tv-1").exceptionOrNull()?.message.orEmpty().contains("20,000"))
     }
 
+    @Test fun relayUsesTheDeviceCommandAndNeverSendsOneSongAsTheWholeList() = runBlocking {
+        val base = "http://127.0.0.1:${server.address.port}"
+        val service = ClientApiService()
+        val repository = NetworkRepository(
+            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
+            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
+            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
+        )
+        server.createContext("/api/client/v1/outputs/source/snapshot") { exchange ->
+            val body = """{"playback":{"revision":"r4","entry":"e3","index":22000,"count":22001,"phase":"playing"},
+                "items":[{"id":9,"title":"虚构末首"}],"whole":false}""".toByteArray()
+            exchange.sendResponseHeaders(if (exchange.requestURI.query == "relay=1") 200 else 400, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val source = repository.takeTvSnapshot("source").getOrThrow()
+        assertFalse(source.whole)
+        assertEquals(22001, source.total)
+        assertEquals("9", source.tracks[source.index].id)
+        val cast = OutputTarget("tv-1", "虚构设备", "", OutputKind.Cast)
+        val from = JSONObject().put("output", "tv:source").put("revision", source.revision).put("entry", source.entry)
+        repository.handoffToRemote(cast, source.tracks, 0, 80L, from = from).getOrThrow()
+        val body = JSONObject(lastBody.get())
+        assertEquals("load", body.getString("action"))
+        assertEquals("e3", body.getJSONObject("from").getString("entry"))
+        assertFalse(body.has("items"))
+        assertTrue(body.getBoolean("wait_for_confirmation"))
+        lastBody.set("")
+        assertTrue(repository.handoffToRemote(cast.copy(kind = OutputKind.Tv), source.tracks, 0, 80L, from = from).isFailure)
+        assertEquals("", lastBody.get())
+    }
+
     @Test
     fun folderResumeUsesTrackIdentityAndRecursiveScope() = runBlocking {
         val id = "fld:files:root"

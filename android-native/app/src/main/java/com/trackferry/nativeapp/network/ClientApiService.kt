@@ -259,6 +259,7 @@ data class SpeakerHandoffSnapshot(
     val drift: Boolean,
     val playlistId: String?,
     val sessionMs: Long,
+    val whole: Boolean = true,
 )
 
 /** 有 MV 的歌，曲库编号。 */
@@ -1433,7 +1434,7 @@ class ClientApiService(
         qualityKey: String = "original",
     ): Result<SpeakerHandoffSnapshot> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/devices/${encodePath(deviceId)}/handoff", token)
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/devices/${encodePath(deviceId)}/handoff?relay=1", token)
                 .header("X-Requested-With", "trackferry")
                 .get()
                 .build()
@@ -1484,6 +1485,7 @@ class ClientApiService(
             handoffClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "音箱接力失败：HTTP ${resp.code}"))
+                check(resp.code == 200 && JSONObject(body).optBoolean("confirmed")) { "音箱未确认接力，原设备继续播放" }
                 true
             }
         }
@@ -2254,8 +2256,11 @@ class ClientApiService(
             qualityKey: String = "original",
         ): SpeakerHandoffSnapshot {
             val obj = JSONObject(body)
-            // 列表太长时服务端不给整份：说清楚，不能只接过来一首
-            if (!obj.optBoolean("whole", true)) error("列表超过 20,000 首，不能从这里接力，音箱继续播放")
+            val whole = obj.optBoolean("whole", true)
+            if (!whole) check(obj.optLong("run_id") > 0 && obj.optJSONArray("tracks")?.length() == 1 &&
+                obj.optJSONArray("items")?.length() == 1 && obj.optInt("index", -1) == 0) {
+                "列表超过 20,000 首，缺少完整接力信息，音箱继续播放"
+            }
             val itemsArr = obj.optJSONArray("items") ?: JSONArray()
             val items = buildList(itemsArr.length()) {
                 for (i in 0 until itemsArr.length()) {
@@ -2277,7 +2282,9 @@ class ClientApiService(
                     add(parseTrackObject(t, baseUrl, token, qualityKey))
                 }
             }
+            check(items.size == tracks.size && tracks.size == tracksArr.length()) { "音箱列表不完整，原设备继续播放" }
             return SpeakerHandoffSnapshot(
+                whole = whole,
                 runId = obj.optLong("run_id", 0L),
                 items = items,
                 tracks = tracks,

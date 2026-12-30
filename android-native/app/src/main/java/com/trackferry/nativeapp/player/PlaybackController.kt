@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import org.json.JSONObject
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -25,6 +26,9 @@ import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PlaySessions
 import com.trackferry.nativeapp.data.SessionQueue
+import com.trackferry.nativeapp.data.songRef
+import com.trackferry.nativeapp.core.ListRules
+import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
 import com.trackferry.nativeapp.data.catalogSlice
 import com.trackferry.nativeapp.data.libraryNumber
 import kotlinx.coroutines.CancellationException
@@ -165,15 +169,49 @@ class PlaybackController(
     private var handoffRevision = 0L
     private fun homeAllowed() = activeNetworkRepository()?.canUseHomeControl != false
 
+    // 一次点播只在真正起播时落历史。暂停、切音质和断线续播沿用，重复曲目各有自己的序号。
+    internal var occurrence = 0L
+        private set
+    private var installedOccurrence = -1L
+    private var heardOccurrence = -1L
+    private var searchedOccurrence = -1L
+    private var searchedOwner = ""
+    internal val sentRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    internal fun playSearch(queue: List<Track>, index: Int) {
+        val selected = queue.getOrNull(index) ?: return
+        if (!selected.canStart()) return
+        searchedOwner = listening.partition
+        searchedOccurrence = occurrence + 1
+        if (queue.size > 1) playQueue(queue, index) else playTrack(selected)
+    }
+
+    private fun confirmedSearch(track: Track) {
+        if (searchedOccurrence != occurrence || searchedOwner.isBlank() || searchedOwner != listening.partition || listening.active) return
+        searchedOccurrence = -1
+        val old = preferences.loadRecentSentTracks(searchedOwner)
+        preferences.saveRecentSentTracks(searchedOwner, listOf(track.copy(streamUrl = null)) + old.filterNot { it.id == track.id })
+        sentRevision.value++
+    }
+
+    private fun confirmedHere() {
+        if (heardOccurrence == occurrence || installedOccurrence != occurrence || player?.isPlaying != true) return
+        val state = store.state.value
+        val track = state.currentTrack ?: return
+        if (state.outputTargetId != "local" || track.id != activeTrackId || track.id != player?.currentMediaItem?.mediaId) return
+        heardOccurrence = occurrence
+        if (listening.active) listening.heard(track, occurrence) else repository.recordPlayHistory(track, "本机")
+        confirmedSearch(track)
+        reportSession(force = true)
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying) nextAudio?.interrupt()
             if (store.state.value.outputTargetId != "local") return
-            if (listening.active && isPlaying) {
+            if (isPlaying) {
                 if (listening.checkDeadline()) return
-                val track = store.state.value.currentTrack ?: return
-                if (player?.currentMediaItem?.mediaId != track.id || activeTrackId != track.id) return
-                listening.heard(track, playRequest)
+                confirmedHere()
             }
             // 真正开始出声即刻结束取流等待态（1:1 对齐 Web here.ts playing 事件）
             if (isPlaying) {
@@ -430,6 +468,7 @@ class PlaybackController(
         driftJob?.cancel()
         loadJob?.cancel()
         player?.stop()
+        occurrence++
         store.selectTrackAt(after.currentIndex, autoPlay = before.isPlaying)
         prepareAndPlay(track, startFromMs = 0L, autoPlay = before.isPlaying)
         reportPlaylistProgressIfActive(finished = false, force = true)
@@ -1012,6 +1051,13 @@ class PlaybackController(
         playTrack(track)
     }
 
+    private fun relayFrom(id: String, speaker: SpeakerHandoffSnapshot?, tv: NetworkRepository.TvSnapshot?): JSONObject? =
+        when {
+            speaker?.whole == false -> JSONObject().put("output", id).put("run_id", speaker.runId)
+            tv?.whole == false -> JSONObject().put("output", "tv:$id").put("revision", tv.revision).put("entry", tv.entry)
+            else -> null
+        }
+
     /** 只替换正在听的那一项。本机暂停时换完仍停着；音箱和电视同网页，换完就起播。 */
     internal suspend fun switchVersion(base: Track, next: Track, output: OutputTarget) {
         val before = store.state.value
@@ -1040,6 +1086,7 @@ class PlaybackController(
         check(tracks.getOrNull(index)?.id?.removePrefix("online:") == base.id.removePrefix("online:")) { "那边已经不在放这首了" }
         check(tv?.phase != "buffering") { "电视还没有可接续的播放" }
         val playlist = speaker?.playlistId ?: tv?.playlistId
+        val from = relayFrom(output.id, speaker, tv)?.put("swap", next.songRef())
         val items = speaker?.items?.takeIf { it.size == tracks.size }?.toMutableList()?.apply {
             this[index] = com.trackferry.nativeapp.network.HandoffRefItem(
                 id = next.id.toLongOrNull() ?: 0L,
@@ -1052,7 +1099,7 @@ class PlaybackController(
             speaker?.positionMs ?: checkNotNull(tv).position,
             mode = speaker?.mode ?: checkNotNull(tv).mode, playlistId = playlist,
             listName = speaker?.listName ?: tv?.list, drift = speaker?.drift ?: tv?.drift,
-            sessionMs = if (playlist == null) 0L else System.currentTimeMillis(), explicitItems = items,
+            sessionMs = if (playlist == null) 0L else System.currentTimeMillis(), explicitItems = items, from = from,
         ).getOrThrow()) { "播放设备没有确认" }
         before.notice?.let(store::dismissNotice) // 只清换之前留下的，途中新出的照样显示
     }
@@ -1065,6 +1112,7 @@ class PlaybackController(
         // 出错停下的播放器还留着播放意图，先收掉，免得装新版本时把自己的加载取消。
         if (!playing) player?.pause()
         playRequest++
+        occurrence++
         store.replaceCurrentTrack(next)
         store.reconcileClock(position, next.durationMs, playing)
         if (playing) ensureServiceStarted()
@@ -1147,6 +1195,7 @@ class PlaybackController(
                 clearMediaItems()
             }
             releasePreload()
+            occurrence++
             store.setQueue(queue, saved.index, autoPlay = false, originalRanks = saved.originalRanks)
             store.setPlayMode(saved.mode)
             store.reconcileClock(saved.positionMs, isPlaying = false)
@@ -1219,13 +1268,27 @@ class PlaybackController(
             try {
                 val api = PlaySessions(owner)
                 val useServer = online && !network.isOffline && total != null
-                val session = if (useServer) api.library(sort, track, mode, checkNotNull(total)) else null
+                val target = if (!onPhone) activeRemoteTarget() else null
+                if (target?.kind == OutputKind.Tv && (total ?: 0) > ListRules.MAX_QUEUE) {
+                    error("电视最多接收 20,000 首，请选择播放本页或较小的列表")
+                }
+                val view = if (useServer) api.library(sort, track, mode, checkNotNull(total)) else null
+                if (!current()) return@launch
+                if (view != null && target != null && target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast)) {
+                    val from = JSONObject().put("session", view.getString("id"))
+                    network.handoffToRemote(target, listOf(track), 0, 0L, view.getString("mode"),
+                        listName = view.optString("list"), drift = false, from = from).getOrThrow()
+                    if (current()) store.showSuccess("已送往 ${target.name}")
+                    return@launch
+                }
+                val session = view?.let { api.read(it) }
                 val tracks = session?.tracks ?: if (useServer) api.legacyLibrary(sort, checkNotNull(total))
                     else network.catalogSlice(byName = sort == "name")
                 val index = session?.index ?: withContext(Dispatchers.Default) { tracks.indexOfFirst { it.id == track.id } }
                 check(index >= 0 && (total == null || tracks.size == total)) { "曲库已更新，请刷新后再试" }
                 if (!current()) return@launch
-                prepareQueue(tracks, index, shuffle = session == null && mode == PlayMode.Shuffle) { ready ->
+                val ranks = if (session?.mode == PlayMode.Shuffle) session.slots.asList() else emptyList()
+                prepareQueue(tracks, index, ranks, shuffle = session == null && mode == PlayMode.Shuffle) { ready ->
                     if (!current()) return@prepareQueue
                     if (onPhone && before.outputTargetId != "local") selectOutputForControl("local")
                     boundSession = session
@@ -1249,6 +1312,7 @@ class PlaybackController(
         playRequest++
         activePlaylistId = null
         driftJob?.cancel()
+        occurrence++
         store.setQueue(listOf(track), startIndex = 0, autoPlay = true)
         if (startFromMs > 0L) {
             store.commitScrub(startFromMs)
@@ -1306,6 +1370,7 @@ class PlaybackController(
         activePlaylistId = playlistId?.takeIf { it.isNotBlank() }
         activePlaylistSessionMs = System.currentTimeMillis()
         lastProgressReportWallMs = 0L
+        occurrence++
         if (prepared == null) store.setQueue(tracks, startIndex, autoPlay = true)
         else store.adopt(prepared, autoPlay = true)
         // 列表设了“始终按顺序”：和音箱、网页一样换成顺序播放，放完就停，推到音箱和电视也带着这个模式
@@ -1336,7 +1401,7 @@ class PlaybackController(
 
     fun enqueue(track: Track, next: Boolean) {
         if (store.state.value.outputTargetId == "local") {
-            if (listening.active) {
+            if (listening.active || store.state.value.queue.size >= ListRules.MAX_QUEUE) {
                 val state = store.state.value
                 if (state.currentTrack == null) { playTrack(track); return }
                 if (state.currentTrack?.id == track.id) return
@@ -1345,8 +1410,9 @@ class PlaybackController(
                     store.moveQueueItem(position, if (next) state.currentIndex + 1 else state.queue.lastIndex)
                     return
                 }
-                if (state.queue.size >= com.trackferry.nativeapp.core.ListRules.MAX_QUEUE) {
-                    store.setErrorMessage("播放列表已满")
+                if (position >= 0) {
+                    val target = if (next) state.currentIndex else state.queue.lastIndex
+                    store.moveQueueItem(position, target)
                     return
                 }
             }
@@ -1370,12 +1436,19 @@ class PlaybackController(
     fun selectQueueIndex(index: Int) = selectQueueIndex(index, autoAdvance = false)
 
     private fun selectQueueIndex(index: Int, autoAdvance: Boolean) {
+        val snapshot = store.state.value
+        if (index !in snapshot.queue.indices) return
+        if (snapshot.outputTargetId == "local" && !snapshot.queue[index].canStart()) {
+            store.setErrorMessage("这首歌暂时无法播放")
+            return
+        }
         playRequest++
         val kind = activeRemoteTarget()?.kind
         if (!isSandboxMode() && (kind == OutputKind.Tv || kind == OutputKind.Cast)) {
             editTvQueue("jump", index)
             return
         }
+        occurrence++
         store.selectTrackAt(index, autoAdvance = autoAdvance)
         val track = store.state.value.currentTrack ?: return
         val targetId = store.state.value.outputTargetId
@@ -1398,7 +1471,8 @@ class PlaybackController(
             dispatchRemoteControl("next")
             return
         }
-        val nextIdx = store.computeNextIndex()
+        val next = store.computeNextIndex()
+        val nextIdx = store.state.value.playableIndex(next)
         if (nextIdx < 0) {
             cancelPendingRecovery()
             playRequest++
@@ -1429,7 +1503,7 @@ class PlaybackController(
             return
         }
         val prevIdx = store.computePrevIndex()
-        selectQueueIndex(prevIdx)
+        selectQueueIndex(store.state.value.playableIndex(prevIdx, backwards = true))
     }
 
     /** 结尾留一点余量，免得一跳过去就算播完。 */
@@ -1538,10 +1612,54 @@ class PlaybackController(
         val sourceTv = if (moving && sourceSnap == null)
             netRepo.takeTvSnapshot(prevTargetId).getOrElse { return Result.failure(it) }
             else null
-        if (stale()) return expired()
-        val sourceTracks = sourceSnap?.tracks ?: sourceTv?.tracks ?: s.queue
-        val sourceIndex = sourceSnap?.index ?: sourceTv?.index ?: s.currentIndex
+        if (stale() || !session.current()) return expired()
+        fun pending() = revision == handoffRevision && session.current() && !stale() && request == playRequest &&
+            store.state.value.outputTargetId == prevTargetId && account == listening.partition && activeNetworkRepository() === netRepo
+        if (!pending()) return Result.failure(IllegalStateException("播放已变化，已取消接力"))
+        var from = relayFrom(prevTargetId, sourceSnap, sourceTv)
+        val sourceMode = sourceSnap?.mode ?: sourceTv?.mode ?: s.playMode.wire
         val sourcePosition = sourceSnap?.positionMs ?: sourceTv?.position ?: store.currentPositionMs()
+        val sessions = PlaySessions(session)
+        val incoming = if (targetId == "local" && from != null) {
+            onStage("正在读取整份播放列表…")
+            try {
+                val source = JSONObject(from.toString()).put("type", "output")
+                val view = sessions.create(source, PlayMode.entries.first { it.wire == sourceMode }, sourcePosition)
+                val queue = sessions.read(view)
+                val selected = sourceSnap?.tracks?.singleOrNull() ?: sourceTv?.tracks?.singleOrNull()
+                check(queue.tracks[queue.index].id == selected?.id && queue.tracks.size > ListRules.MAX_QUEUE &&
+                    (sourceTv == null || queue.tracks.size == sourceTv.total)) { "原设备的列表已变化" }
+                if (!pending()) return Result.failure(IllegalStateException("已取消接力"))
+                val same = if (sourceSnap != null) {
+                    netRepo.takeSpeakerSnapshot(prevTargetId).getOrThrow().runId == sourceSnap.runId
+                } else {
+                    val fresh = netRepo.takeTvSnapshot(prevTargetId).getOrThrow()
+                    sourceTv != null && fresh.revision == sourceTv.revision && fresh.entry == sourceTv.entry
+                }
+                check(same) { "原设备已经换歌" }
+                queue
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { return Result.failure(IllegalStateException("未能接收完整列表，原设备继续播放。"+ e.message)) }
+        } else null
+        val sourceTracks = incoming?.tracks ?: sourceSnap?.tracks ?: sourceTv?.tracks ?: s.queue
+        val sourceIndex = incoming?.index ?: sourceSnap?.index ?: sourceTv?.index ?: s.currentIndex
+        if (!moving && targetId != "local" && sourceTracks.size > ListRules.MAX_QUEUE) {
+            if (target.kind == OutputKind.Tv) return Result.failure(IllegalStateException("电视最多接收 20,000 首，无法完整接力"))
+            val bound = boundSession?.takeIf { it.tracks === sourceTracks && it.mode.wire == sourceMode }
+            val id = try {
+                if (bound == null) sessions.save(sourceTracks, sourceIndex, s.playMode, sourcePosition)
+                else {
+                    sessions.report(bound, sourceIndex, sourcePosition, !s.isPlaying)
+                    bound.id
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { return Result.failure(IllegalStateException("完整列表未能交给设备，原队列已保留。"+ e.message)) }
+            if (store.state.value.queue !== s.queue || store.state.value.playMode != s.playMode) {
+                return Result.failure(IllegalStateException("队列已改变，请重新接力"))
+            }
+            from = JSONObject().put("session", id)
+        }
+        if (!pending()) return Result.failure(IllegalStateException("已取消接力"))
         val sourcePlaylist = if (moving) sourceSnap?.playlistId ?: sourceTv?.playlistId else activePlaylistId
         if (sourceIndex !in sourceTracks.indices || store.state.value.outputTargetId != prevTargetId)
             return Result.failure(IllegalStateException("当前没有可接续的歌曲"))
@@ -1549,7 +1667,7 @@ class PlaybackController(
             if (!sameHandoff()) return false
             val paused = when {
                 sourceSnap != null -> sourceSnap.runId > 0 && netRepo.pauseSpeakerHandoff(prevTargetId, sourceSnap.runId).isSuccess
-                sourceTv != null -> netRepo.tvQueueCommand(sourceTv, "pause", sourceIndex).isSuccess
+                sourceTv != null -> netRepo.tvQueueCommand(sourceTv, "pause", sourceTv.index).isSuccess
                 else -> true
             }
             // 远端之间切换可能还留着交接前的错误。只让交接后新出的错误优先。
@@ -1568,63 +1686,77 @@ class PlaybackController(
             val track = netRepo.ensurePlayableTrack(sourceTracks[sourceIndex], s.qualityTier.key)
             if (stale()) return expired()
             if (superseded()) return cancelled()
-            val position = sourcePosition + if (sourceSnap != null) (android.os.SystemClock.elapsedRealtime() - asked) / 2 else 0L
-            // 等播放器确认起播再发布本机队列。期间监听、定时和退后台保存仍只看到远端。
-            val newTrack = activeTrackId != track.id
-            ensureServiceStarted()
-            prepareAndPlay(track, position, takingOverFrom = prevTargetId)
-            val loading = loadJob
-            var started = false
+            val position = sourcePosition + when {
+                incoming != null && sourceTv?.phase != "paused" -> android.os.SystemClock.elapsedRealtime() - asked
+                sourceSnap != null -> (android.os.SystemClock.elapsedRealtime() - asked) / 2
+                else -> 0L
+            }
+            val ready = PlaybackStore()
             try {
-                started = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
-                    loading?.join()
-                    while (!stale() && !superseded() && loadJob === loading) {
-                        val local = player ?: break
-                        if (local.currentMediaItem?.mediaId != track.id || local.playerError != null || !local.playWhenReady) break
-                        if (local.isPlaying) return@withTimeoutOrNull true
-                        delay(40L)
-                    }
-                    false
-                } == true
-            } finally {
-                if (!started && loadJob === loading) {
-                    loading?.cancel()
-                    player?.stop()
-                    player?.clearMediaItems()
-                    releasePreload()
-                    activeTrackId = null
+                withContext(Dispatchers.Default) {
+                    val tracks = if (incoming != null) sourceTracks else sourceTracks.toMutableList().apply { this[sourceIndex] = track }
+                    ready.setQueue(tracks, sourceIndex, false)
                 }
-            }
-            if (stale()) return expired()
-            if (superseded()) return cancelled()
-            if (!started) return Result.failure(IllegalStateException("本机未能起播，保留原设备播放"))
-            val old = store.dropLocalSession()?.takeIf { it.state.currentTrack != null }
-            val replaced = shelve(old, next = sourceTracks)
-            restorePlaylist(sourcePlaylist)
-            activeTrackId = track.id
-            store.setQueue(sourceTracks.toMutableList().apply { this[sourceIndex] = track }, sourceIndex)
-            PlayMode.entries.find { it.wire == (sourceSnap?.mode ?: sourceTv?.mode) }?.let(store::setPlayMode)
-            store.reconcileClock(currentScaledPositionMs(), isPlaying = true)
-            store.setVolume(1f)
-            endRemoteSwitch()
-            store.setBuffering(false)
-            store.setOutputTarget("local")
-            if (newTrack && !listening.active) repository.recordPlayHistory(track, "本机")
-            val paused = pauseSource()
-            if (stale()) return expired()
-            if (request != playRequest || !sameHandoff()) return Result.success(target.name)
-            if (paused && old != null && replaced != null && kotlinx.coroutines.withContext(Dispatchers.Default) {
-                    ListeningArchive.worthKeeping(old.state, old.playlist, sourceTracks)
-                } && sameHandoff() && request == playRequest && store.state.value.notice?.failed != true) {
-                store.showSuccess("已接过来，原来的列表已保留", PlaybackNotice.Action("放回") { putBack(replaced) })
-            }
-            pushWidgetState(force = true)
-            return Result.success(target.name)
+                if (!pending() || superseded()) return cancelled()
+                // 等播放器确认起播再发布本机队列。期间监听、定时和退后台保存仍只看到远端。
+                ensureServiceStarted()
+                prepareAndPlay(track, position, takingOverFrom = prevTargetId)
+                val loading = loadJob
+                var started = false
+                try {
+                    started = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                        loading?.join()
+                        while (pending() && !superseded() && loadJob === loading) {
+                            val local = player ?: break
+                            if (local.currentMediaItem?.mediaId != track.id || local.playerError != null || !local.playWhenReady) break
+                            if (local.isPlaying) return@withTimeoutOrNull true
+                            delay(40L)
+                        }
+                        false
+                    } == true
+                } finally {
+                    if (!started && loadJob === loading) {
+                        loading?.cancel()
+                        player?.stop()
+                        player?.clearMediaItems()
+                        releasePreload()
+                        activeTrackId = null
+                    }
+                }
+                if (stale()) return expired()
+                if (superseded()) return cancelled()
+                if (!started) return Result.failure(IllegalStateException("本机未能起播，保留原设备播放"))
+                val old = store.dropLocalSession()?.takeIf { it.state.currentTrack != null }
+                val replaced = shelve(old, next = sourceTracks)
+                restorePlaylist(sourcePlaylist)
+                activeTrackId = track.id
+                boundSession = incoming
+                store.adopt(ready, autoPlay = true)
+                PlayMode.entries.find { it.wire == (sourceSnap?.mode ?: sourceTv?.mode) }?.let(store::setPlayMode)
+                store.reconcileClock(currentScaledPositionMs(), isPlaying = true)
+                store.setVolume(1f)
+                endRemoteSwitch()
+                store.setBuffering(false)
+                store.setOutputTarget("local")
+                occurrence++
+                installedOccurrence = occurrence
+                confirmedHere()
+                val paused = pauseSource()
+                if (stale()) return expired()
+                if (request != playRequest || !sameHandoff()) return Result.success(target.name)
+                if (paused && old != null && replaced != null && kotlinx.coroutines.withContext(Dispatchers.Default) {
+                        ListeningArchive.worthKeeping(old.state, old.playlist, sourceTracks)
+                    } && sameHandoff() && request == playRequest && store.state.value.notice?.failed != true) {
+                    store.showSuccess("已接过来，原来的列表已保留", PlaybackNotice.Action("放回") { putBack(replaced) })
+                }
+                pushWidgetState(force = true)
+                return Result.success(target.name)
+            } finally { ready.closeQueue() }
         }
 
         // 场景 2：推往远程音箱或电视
         if (request != playRequest) return Result.failure(IllegalStateException("播放状态已变化，已取消接力"))
-        val modeWire = sourceTv?.mode ?: s.playMode.wire
+        val modeWire = sourceMode
         onStage("正在等它接上…")
         // 请求发出后，即使抽屉被销毁也要等到确认，完成输出切换和原设备暂停。
         return scope.async {
@@ -1637,11 +1769,12 @@ class PlaybackController(
                     listName = sourceSnap?.listName ?: sourceTv?.list,
                     drift = sourceSnap?.drift ?: sourceTv?.drift ?: (sourceTracks.size == 1 && sourcePlaylist == null),
                     sessionMs = if (sourcePlaylist == null) 0L else System.currentTimeMillis(),
-                    explicitItems = sourceSnap?.items?.takeIf { it.isNotEmpty() },
+                    explicitItems = sourceSnap?.items?.takeIf { it.isNotEmpty() }, from = from,
                 )
-                if (stale()) return@async expired()
+                if (stale() || !session.current() || account != listening.partition) return@async expired()
                 res.exceptionOrNull()?.let { return@async Result.failure<String>(it) }
-                if (request != playRequest) {
+                if (revision != handoffRevision) return@async Result.failure<String>(IllegalStateException("接力已被新操作取代"))
+                if (request != playRequest || prevTargetId == "local" && (s.queue !== store.state.value.queue || s.playMode != store.state.value.playMode)) {
                     val paused = netRepo.sendRemoteControl(target, "pause").isSuccess
                     return@async Result.failure<String>(IllegalStateException(
                         if (paused) "播放状态已变化，已取消接力" else "播放状态已变化，已取消接力，但${target.name}未确认暂停",
@@ -1651,6 +1784,7 @@ class PlaybackController(
                     netRepo.sendRemoteControl(target, "pause")
                     return@async Result.failure<String>(IllegalStateException("播放设备已切换"))
                 }
+                if (targetId == prevTargetId) confirmedSearch(sourceTracks[sourceIndex])
                 if (prevTargetId == "local") saveBeforeRemote()
                 // 先切输出，防止本机暂停回调覆盖远端播放状态。
                 store.setOutputTarget(targetId)
@@ -1787,15 +1921,9 @@ class PlaybackController(
                 )
                 .build()
 
-            val isNewTrack = activeTrackId != track.id
             if (takingOverFrom != null && store.state.value.outputTargetId != takingOverFrom) return@launch
             activeTrackId = if (takingOverFrom == null) track.id else null
-            if (takingOverFrom == null && isNewTrack && !listening.active) {
-                val targetId = store.state.value.outputTargetId
-                val outputName = repository.outputTargets.value
-                    .firstOrNull { it.id == targetId }?.name ?: "本机"
-                repository.recordPlayHistory(track, outputName)
-            }
+            installedOccurrence = if (takingOverFrom == null) occurrence else -1L
             val seek = if (takingOverFrom == null) store.state.value.pendingSeekTargetMs else null
             val start = when {
                 seek == null -> startFromMs
@@ -1815,6 +1943,7 @@ class PlaybackController(
             if (autoPlay && (takingOverFrom != null || state.isPlaying && state.outputTargetId == "local")) {
                 applyEffectiveVolume()
                 exo.play()
+                if (takingOverFrom == null) confirmedHere()
                 if (takingOverFrom == null && !exo.isPlaying) store.holdClock(start)
                 // 网络流等待 ExoPlayer 真实进入 STATE_READY / onIsPlayingChanged(true) 再关闭取流光弧；本地合成音或已就绪缓存直接结束等待
                 if (synthMode || (localFile != null && exo.playbackState == Player.STATE_READY)) {
@@ -1834,10 +1963,13 @@ class PlaybackController(
         if (listening.checkDeadline()) return
         val mode = store.state.value.playMode
         if (mode == PlayMode.RepeatOne) {
+            occurrence++
+            installedOccurrence = occurrence
             seekTo(0L)
             player?.play()
         } else {
-            val nextIdx = store.computeNextIndex(autoAdvance = true)
+            val next = store.computeNextIndex(autoAdvance = true)
+            val nextIdx = store.state.value.playableIndex(next)
             if (nextIdx < 0) {
                 reportPlaylistProgressIfActive(finished = true, force = true)
                 player?.pause()
@@ -1893,6 +2025,7 @@ class PlaybackController(
                         delay(500L)
                         continue
                     }
+                    confirmedHere()
                     val nextPos: Long
                     val actualDur: Long
                     if (!isUsingSandboxSynth) {

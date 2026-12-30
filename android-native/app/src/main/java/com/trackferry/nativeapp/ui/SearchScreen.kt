@@ -172,7 +172,8 @@ fun SearchScreen(
     }
     // 歌曲编号只在自己的服务器和账号里有意义。身份未确认时不读写历史。
     val sentOwner = app?.playbackController?.listening?.partition.orEmpty()
-    val recentSent = remember(app, session, sentOwner, listen) {
+    val sentRevision = app?.playbackController?.sentRevision?.collectAsState()?.value
+    val recentSent = remember(app, session, sentOwner, listen, sentRevision) {
         mutableStateListOf<Track>().apply {
             if (!listen) addAll(app?.preferences?.loadRecentSentTracks(sentOwner).orEmpty())
         }
@@ -538,13 +539,6 @@ fun SearchScreen(
             app?.preferences?.saveSearchHistory(history.toList(), owner)
         }
     }
-    val recordSent: (Track) -> Unit = record@{ track ->
-        if (listen) return@record
-        recentSent.removeAll { it.id == track.id }
-        recentSent.add(0, track)
-        if (recentSent.size > 12) recentSent.removeAt(recentSent.lastIndex)
-        app?.preferences?.saveRecentSentTracks(sentOwner, recentSent.toList())
-    }
     fun ask(word: String = trimmed) {
         if (word.isBlank()) return
         asked = word.trim()
@@ -555,11 +549,10 @@ fun SearchScreen(
         if (busy) return
         val (queue, at) = searchQueue(trimmed, track, all)
         feedback.play(track.id, track.id) {
-            if (queue.size > 1 && app != null) {
+            if (app != null) {
                 app.haptics.lightTick()
-                app.playbackController.playQueue(queue, at)
+                app.playbackController.playSearch(queue, at)
             } else onPlayTrack(track)
-            recordSent(track)
             recordHistory(trimmed)
         }
     }
@@ -579,7 +572,7 @@ fun SearchScreen(
                     check(tracks.isNotEmpty()) { "没有可以播放的歌曲" }
                     feedback.play(id, tracks.first().id) {
                         app?.haptics?.mediumClick()
-                        app?.playbackController?.playQueue(tracks, 0) ?: onPlayTrack(tracks.first())
+                        app?.playbackController?.playSearch(tracks, 0) ?: onPlayTrack(tracks.first())
                     }
                     recordHistory(trimmed)
                 }.onFailure { app?.playbackStore?.setErrorMessage(it.message ?: "播放失败") }
