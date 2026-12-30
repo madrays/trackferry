@@ -1106,6 +1106,22 @@ fun HomeScreen(
                 }
             }
 
+            var commentFocused by remember(track.id) { mutableStateOf(false) }
+            val canSwipe = tabActive && !showLyricPicker && !playback.isScrubbing && !commentFocused
+
+            @Composable
+            fun StageBubbles(modifier: Modifier) {
+                if (immersive || !playback.showCommentBubbles || comments.isEmpty()) return
+                CommentBubblesOverlay(
+                    trackKey = track.id,
+                    comments = comments,
+                    paused = !advancing || pager.moving,
+                    onOpenAllComments = onOpenCommentsSheet,
+                    onLitChanged = { commentFocused = it },
+                    modifier = modifier,
+                )
+            }
+
             @Composable
             fun SongLyrics(forceStartAlign: Boolean = false) {
                 LyricsStageArea(
@@ -1122,13 +1138,18 @@ fun HomeScreen(
                     retry = if (lyricFailed) ({ app?.networkRepository?.retryLyrics(track.id) }) else null,
                     forceStartAlign = forceStartAlign,
                 )
+                // 气泡与歌词同属可拖动的歌词页，按在气泡上也能横滑，取消后保留原位置。
+                if (!isTabletWide) StageBubbles(
+                    if (isShortWide) Modifier.fillMaxSize() else Modifier.fillMaxSize()
+                        .padding(top = DesignTokens.Layout.trackCoverRadiusDp, bottom = DesignTokens.Layout.searchBoxHeightDp),
+                )
             }
 
             @Composable
             fun SongPages(forceStartAlign: Boolean = false) {
                 PlayerLight(app, advancing && !showLyricPicker && !playback.isBuffering)
                 PlayerPager(
-                    state = pager, enabled = tabActive && !showLyricPicker && !playback.isScrubbing,
+                    state = pager, enabled = canSwipe,
                     modifier = Modifier.fillMaxSize().spec("home.pages"),
                 ) { stage ->
                     when (stage) {
@@ -1315,17 +1336,10 @@ fun HomeScreen(
                                     .raftBottom(onRaftBottom, idealCover),
                             )
                         }
-                        if (!immersive && page == PlayerPage.Lyrics && !pager.moving && playback.showCommentBubbles && comments.isNotEmpty()) {
-                            CommentBubblesOverlay(
-                                trackKey = track.id,
-                                comments = comments,
-                                paused = !advancing,
-                                onOpenAllComments = onOpenCommentsSheet,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(vertical = DesignTokens.Layout.spaceXlDp),
-                            )
-                        }
+                        if (page == PlayerPage.Lyrics) StageBubbles(
+                            Modifier.fillMaxSize().padding(vertical = DesignTokens.Layout.spaceXlDp)
+                                .playerPageDrag(pager, canSwipe),
+                        )
                     }
 
                     // 右栏：来源提示 + 大标题 + 音质收藏 + 左对齐歌词舞台 + 小鱼进度条 + 精炼播控
@@ -1430,15 +1444,6 @@ fun HomeScreen(
                                 .testTag("home.lyricStage"),
                         ) {
                             SongPages(forceStartAlign = true)
-                            if (!immersive && page == PlayerPage.Lyrics && !pager.moving && playback.showCommentBubbles && comments.isNotEmpty()) {
-                                CommentBubblesOverlay(
-                                    trackKey = track.id,
-                                    comments = comments,
-                                    paused = !advancing,
-                                    onOpenAllComments = onOpenCommentsSheet,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
                             LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
                         }
                     }
@@ -1519,19 +1524,6 @@ fun HomeScreen(
                         .weight(1f),
                 ) {
                     SongPages()
-                    // 热评飘浮气泡叠层（严格对齐 Comments.tsx:78-135 + comments.css:41-50）
-                    if (!immersive && page == PlayerPage.Lyrics && !pager.moving && playback.showCommentBubbles && comments.isNotEmpty()) {
-                        CommentBubblesOverlay(
-                            trackKey = track.id,
-                            comments = comments,
-                            paused = !advancing,
-                            onOpenAllComments = onOpenCommentsSheet,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = DesignTokens.Layout.trackCoverRadiusDp, bottom = DesignTokens.Layout.searchBoxHeightDp),
-                        )
-                    }
-
                     LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
                 }
 

@@ -29,6 +29,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertIsDisplayed
@@ -47,6 +51,7 @@ import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PerformanceTier
 import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.model.CommentItem
 import com.trackferry.nativeapp.model.LyricLine
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.ui.FloatingLiquidDock
@@ -69,6 +74,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import kotlin.math.abs
 
@@ -363,6 +369,69 @@ class SpecParityTest {
     }
 
 
+    @Test @Config(application = android.app.Application::class, qualifiers = "w412dp-h915dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pausedCommentSharesThePhoneStageDrag() = dragFromComment()
+
+    @Test @Config(application = android.app.Application::class, qualifiers = "w720dp-h424dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pausedCommentSharesTheLandscapeStageDrag() = dragFromComment()
+
+    @Test @Config(application = android.app.Application::class, qualifiers = "w1024dp-h768dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pausedCommentOnTabletCoverMovesTheLyricsPane() = dragFromComment()
+
+    private fun dragFromComment() {
+        val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        val lines = List(24) { LyricLine(it * 3000L, (it + 1) * 3000L, "测试歌词 $it") }
+        val comment = CommentItem("sample", "虚构听众", "刚亮起的灯", 1, "")
+        val playing = androidx.compose.runtime.mutableStateOf(true)
+        val opened = mutableListOf<String?>()
+        val seeks = mutableListOf<Long>()
+        // 气泡在播放中逐帧上浮，先手动推进时钟，暂停后再等待界面空闲。
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(track), isPlaying = playing.value,
+                durationMs = track.durationMs), lines, comments = listOf(comment),
+                openComments = { opened += it }, seek = { seeks += it })
+        }
+        // 让真实气泡升进舞台，再暂停。触点从气泡节点取，不依赖固定屏幕坐标。
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.runOnUiThread { playing.value = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.autoAdvance = true
+        val bubble = rule.onNodeWithText(comment.content).assertIsDisplayed().assertHasClickAction()
+        val start = bubble.fetchSemanticsNode().boundsInRoot.center
+        val lyrics = rule.onNodeWithTag("home.lyrics", useUnmergedTree = true)
+        val original = lyrics.fetchSemanticsNode().boundsInRoot
+        val end = start - Offset(original.width * 0.40f, -original.height * 0.02f)
+        val root = rule.onRoot()
+        root.performTouchInput { down(start); moveTo(end) }
+        rule.waitForIdle()
+        assertTrue(lyrics.fetchSemanticsNode().boundsInRoot.width < original.width * 0.8f)
+        root.performTouchInput { cancel() }
+        rule.waitForIdle()
+        assertTrue(abs(lyrics.fetchSemanticsNode().boundsInRoot.width - original.width) < 1f)
+        rule.onNodeWithText("全部热评").assertDoesNotExist()
+        assertTrue((bubble.fetchSemanticsNode().boundsInRoot.center - start).getDistance() < 1f)
+        root.performTouchInput { click(start) }
+        rule.onNodeWithText("全部热评").assertIsDisplayed().performTouchInput { click() }
+        rule.runOnIdle { assertTrue(opened == listOf(comment.id) && seeks.isEmpty()) }
+        root.performTouchInput { swipe(start, end) }
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("歌词").performClick()
+        lyrics.assertIsDisplayed()
+        rule.onNodeWithTag("home.lyrics.active", useUnmergedTree = true)
+            .performTouchInput { click(Offset(width * 0.08f, centerY)) }
+        rule.runOnIdle { assertTrue(seeks == listOf(0L) && opened == listOf(comment.id)) }
+        val axis = rule.onNode(hasScrollToIndexAction()).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val before = axis.value()
+        lyrics.performTouchInput { swipe(Offset(width * 0.1f, height * 0.8f), Offset(width * 0.1f, height * 0.2f)) }
+        rule.runOnIdle { assertTrue(axis.value() > before) }
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun swipeBetweenArtworkLyricsAndDetailsKeepsControlsReachable() {
         val song = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
         rule.setContent {
@@ -510,7 +579,11 @@ class SpecParityTest {
     }
 
     @Composable
-    private fun HomeFixture(listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>, notices: @Composable () -> Unit = {}, topBarEnd: @Composable () -> Unit = {}) {
+    private fun HomeFixture(
+        listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>,
+        comments: List<CommentItem> = emptyList(), openComments: (String?) -> Unit = {}, seek: (Long) -> Unit = {},
+        notices: @Composable () -> Unit = {}, topBarEnd: @Composable () -> Unit = {},
+    ) {
         val output = OutputTarget(
             id = "local",
             name = "本机",
@@ -527,7 +600,7 @@ class SpecParityTest {
                         HomeScreen(
                             playback = playback,
                             lyrics = lyrics,
-                            comments = emptyList(),
+                            comments = comments,
                             activeOutput = output,
                             simulation = SandboxSimulationState(),
                             performanceTier = PerformanceTier.High,
@@ -539,7 +612,7 @@ class SpecParityTest {
                             onOpenQueueSheet = {},
                             onOpenEqSheet = {},
                             onOpenOutputSheet = {},
-                            onOpenCommentsSheet = {},
+                            onOpenCommentsSheet = openComments,
                             onToggleCommentBubbles = {},
                             onOpenHistorySheet = {},
                             onCyclePlayMode = {},
@@ -549,7 +622,7 @@ class SpecParityTest {
                             onBeginScrub = {},
                             onUpdateScrub = {},
                             onCommitScrub = {},
-                            onSeekToLyric = {},
+                            onSeekToLyric = seek,
                             notices = notices,
                             topBarEnd = topBarEnd,
                         )

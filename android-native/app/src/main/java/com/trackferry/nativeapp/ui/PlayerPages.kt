@@ -131,16 +131,10 @@ internal fun rememberPlayerPager(): PlayerPagerState {
     return remember(scope) { PlayerPagerState(scope) }
 }
 
-@Composable
-internal fun PlayerPager(
-    state: PlayerPagerState, enabled: Boolean, modifier: Modifier = Modifier, content: @Composable (PlayerPage) -> Unit,
-) {
-    val active = LocalTabActive.current
-    val gestures = if (!enabled) Modifier else Modifier.semantics {
-        customActions = PlayerPage.entries.filterNot { it == state.page }.map { target ->
-            CustomAccessibilityAction("显示" + target.label) { state.select(target); true }
-        }
-    }.pointerInput(state) {
+/** 平板的气泡在独立封面栏，只让那一栏和歌词视口共用横滑，不覆盖播控。 */
+internal fun Modifier.playerPageDrag(state: PlayerPagerState, enabled: Boolean): Modifier {
+    if (!enabled) return this
+    return pointerInput(state) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             var horizontal = false
@@ -174,7 +168,19 @@ internal fun PlayerPager(
             }
         }
     }
-    Box(modifier.clipToBounds().then(gestures)) {
+}
+
+@Composable
+internal fun PlayerPager(
+    state: PlayerPagerState, enabled: Boolean, modifier: Modifier = Modifier, content: @Composable (PlayerPage) -> Unit,
+) {
+    val active = LocalTabActive.current
+    val gestures = if (!enabled) Modifier else Modifier.semantics {
+        customActions = PlayerPage.entries.filterNot { it == state.page }.map { target ->
+            CustomAccessibilityAction("显示" + target.label) { state.select(target); true }
+        }
+    }
+    Box(modifier.clipToBounds().then(gestures).playerPageDrag(state, enabled)) {
         for (stage in PlayerPage.entries) {
             val visible by remember(state, stage) {
                 derivedStateOf { state.page == stage || abs(state.position - stage.ordinal) < 1f }
