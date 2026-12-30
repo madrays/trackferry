@@ -36,6 +36,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import com.trackferry.nativeapp.R
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.player.HeardTrack
@@ -60,7 +62,8 @@ import java.net.URLEncoder
 internal fun ListenPill(label: String, path: String, tag: String, click: () -> Unit) {
     val layout = DesignTokens.Layout
     val palette = LocalPalette.current
-    LiquidGlassSurface(shape = RoundedCornerShape(layout.chipRadiusDp),
+    LiquidGlassSurface(shape = RoundedCornerShape(layout.chipRadiusDp), layer = GlassLayer.Control,
+        elevation = layout.hairlineDp * 0,
         modifier = Modifier.spec(tag, layout.chipRadiusDp).height(layout.chipHeightDp)
             .widthIn(min = layout.listenActionWidthDp).clickable(onClick = click)) {
         Row(Modifier.height(layout.chipHeightDp).padding(horizontal = layout.space3xlDp),
@@ -190,6 +193,7 @@ internal fun RecentSongRow(entry: HeardTrack, current: Boolean, playing: Boolean
     Row(Modifier.fillMaxWidth().heightIn(min = layout.listenOptionHeightDp)
         .then(if (first) Modifier.spec("listen.history.first") else Modifier)
         .clip(RoundedCornerShape(layout.space3xlDp)).clickable(role = Role.Button, onClick = play)
+        .glass(palette, if (current) GlassLayer.Selected else GlassLayer.Quiet)
         .padding(horizontal = if (preview) layout.spaceSmDp * 0 else layout.space2xlDp, vertical = layout.spaceMdDp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.spaceXlDp)) {
         CoverArtwork(track.artwork, layout.chipHeightDp, layout.playerCoverRadiusDp, coverUrl = track.coverUrl)

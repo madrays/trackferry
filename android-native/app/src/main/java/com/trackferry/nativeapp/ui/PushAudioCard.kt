@@ -60,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.SvgPathIcon
@@ -452,7 +455,7 @@ private fun Says(text: String) = Text(text, color = LocalPalette.current.ink2, f
 
 @Composable
 private fun Group(inner: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)).background(LocalPalette.current.ink.copy(alpha = 0.055f)).then(inner), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)).glass(LocalPalette.current, GlassLayer.Inset).then(inner), content = content)
 
 @Composable
 private fun Hair() = Box(Modifier.fillMaxWidth().height(DesignTokens.Layout.hairlineDp).background(LocalPalette.current.ink.copy(alpha = 0.07f)))
@@ -478,11 +481,17 @@ private fun Act(label: String, main: Boolean = false, bad: Boolean = false, quie
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     Box(
-        Modifier.heightIn(min = layout.controlMainIconDp).clip(RoundedCornerShape(layout.chipRadiusDp)).background(if (main) palette.ink else palette.ink.copy(alpha = if (quiet) 0f else 0.09f))
-            .clickable(onClick = onClick).padding(horizontal = layout.space2xlDp),
+        Modifier.heightIn(min = layout.controlMainIconDp).clip(RoundedCornerShape(layout.chipRadiusDp))
+            .clickable(onClick = onClick)
+            .glass(palette, when {
+                main -> GlassLayer.Inverse
+                quiet -> GlassLayer.Quiet
+                bad -> GlassLayer.Warning
+                else -> GlassLayer.Control
+            }).padding(horizontal = layout.space2xlDp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (main) palette.inkInv else if (bad) palette.bad else if (quiet) palette.ink2 else palette.ink, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = if (main) palette.inkInv else if (bad) palette.errorInk() else if (quiet) palette.ink2 else palette.ink, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -491,11 +500,11 @@ private fun Choice(names: List<String>, at: Int, onPick: (Int) -> Unit) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val shape = RoundedCornerShape(layout.chipRadiusDp)
-    Row(Modifier.fillMaxWidth().clip(shape).background(palette.ink.copy(alpha = 0.08f)).padding(layout.spaceXsDp)) {
+    Row(Modifier.fillMaxWidth().clip(shape).glass(palette, GlassLayer.Track).padding(layout.spaceXsDp)) {
         names.forEachIndexed { i, name ->
             Box(
                 Modifier.weight(1f).heightIn(min = layout.updateBadgeFishDp).clip(shape)
-                    .background(if (i != at) Color.Transparent else if (palette.isDark) palette.ink.copy(alpha = 0.18f) else Color.White).clickable { onPick(i) },
+                    .clickable { onPick(i) }.glass(palette, if (i == at) GlassLayer.Thumb else GlassLayer.Quiet),
                 contentAlignment = Alignment.Center,
             ) { Text(name, color = if (i == at) palette.ink else palette.ink2, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium) }
         }

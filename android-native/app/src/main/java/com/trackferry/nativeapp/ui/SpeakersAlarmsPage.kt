@@ -71,6 +71,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.core.PinyinSearch
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LocalPalette
@@ -1516,8 +1519,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shape)
-                        .background(palette.elevated.copy(alpha = if (palette.isDark) 0.96f else 0.94f))
-                        .border(DesignTokens.Glass.borderWidth, toneColor.copy(alpha = 0.35f), shape)
+                        .glass(palette, if (toast.tone == "bad") GlassLayer.Error else GlassLayer.Notice)
                         .clickable(enabled = toast.tone != "busy") {
                             if (toast.tone != "busy") pageToast = null
                         }
@@ -1533,7 +1535,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                     )
                     Text(
                         text = toast.text,
-                        color = if (toast.tone == "bad") palette.bad else palette.inkBright,
+                        color = if (toast.tone == "bad") palette.errorInk() else palette.inkBright,
                         fontSize = DesignTokens.TypeSize.caption,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f),
@@ -1556,11 +1558,11 @@ private fun SpeakerSquareBtn(
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2)
-    val bg = when {
-        danger -> palette.heart
-        primary -> palette.stone
-        quiet -> Color.Transparent
-        else -> palette.ink.copy(alpha = if (palette.isDark) 0.11f else 0.08f)
+    val layer = when {
+        danger -> GlassLayer.Danger
+        primary -> GlassLayer.Primary
+        quiet -> GlassLayer.Quiet
+        else -> GlassLayer.Control
     }
     val fg = when {
         danger -> Color.White
@@ -1573,8 +1575,8 @@ private fun SpeakerSquareBtn(
             .heightIn(min = if (small) DesignTokens.Layout.sheetHandleWidthDp else DesignTokens.Layout.chipHeightDp)
             .alpha(if (enabled) 1f else 0.42f)
             .clip(shape)
-            .background(bg)
             .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, layer)
             .padding(horizontal = if (quiet) DesignTokens.Layout.playerCoverRadiusDp else DesignTokens.Layout.gutterDp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1637,7 +1639,7 @@ private fun SpeakerNoticeCard(notice: SpeakerNotice, onGo: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(layout.spaceSmDp))
-            .background(palette.panel)
+            .glass(palette, GlassLayer.Card)
             .padding(horizontal = layout.folderTreeToggleDp, vertical = layout.space3xlDp),
     ) {
         Text(
@@ -1800,7 +1802,7 @@ private fun AlarmFullCard(
             .fillMaxWidth()
             .alpha(if (alarm.enabled || alarm.active != null) 1f else 0.62f)
             .clip(cardShape)
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.065f else 0.05f))
+            .glass(palette, GlassLayer.Card)
             .border(
                 width = if (isRinging) DesignTokens.Glass.borderWidth * 1.5f else DesignTokens.Glass.borderWidth * 0.8f,
                 color = if (isRinging) palette.stone.copy(alpha = 0.55f) else palette.lineSoft,
@@ -1815,8 +1817,7 @@ private fun AlarmFullCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                    .background(palette.stone.copy(alpha = 0.12f))
-                    .border(DesignTokens.Glass.borderWidth, palette.stone.copy(alpha = 0.28f), RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
+                    .glass(palette, GlassLayer.Selected)
                     .padding(DesignTokens.Layout.playerCoverRadiusDp),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
             ) {
@@ -2111,7 +2112,7 @@ private fun AlarmEditorDialog(
                             .fillMaxWidth()
                             .heightIn(min = DesignTokens.Layout.chipHeightDp)
                             .clip(inputShape)
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                            .glass(palette, GlassLayer.Field)
                             .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                         contentAlignment = Alignment.CenterStart,
@@ -2176,8 +2177,7 @@ private fun AlarmEditorDialog(
                                 modifier = Modifier
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(CircleShape)
-                                    .background(if (on) palette.stone else palette.ink.copy(alpha = 0.055f))
-                                    .border(DesignTokens.Glass.borderWidth, if (on) palette.stone else palette.line, CircleShape)
+                                    .glass(palette, if (on) GlassLayer.Primary else GlassLayer.Control)
                                     .clickable { repeatKind = key }
                                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
                                 contentAlignment = Alignment.Center,
@@ -2203,8 +2203,7 @@ private fun AlarmEditorDialog(
                                     modifier = Modifier
                                         .size(DesignTokens.Layout.nowBarCoverSizeDp)
                                         .clip(CircleShape)
-                                        .background(if (on) palette.stone else palette.ink.copy(alpha = 0.055f))
-                                        .border(DesignTokens.Glass.borderWidth, if (on) palette.stone else palette.line, CircleShape)
+                                        .glass(palette, if (on) GlassLayer.Primary else GlassLayer.Control)
                                         .clickable { weekdaysMask = weekdaysMask xor bit },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -2224,7 +2223,7 @@ private fun AlarmEditorDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.045f))
+                            .glass(palette, GlassLayer.Inset)
                             .border(DesignTokens.Glass.borderWidth * 0.7f, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
                             .padding(DesignTokens.Layout.playerCoverRadiusDp),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -2277,8 +2276,7 @@ private fun AlarmEditorDialog(
                                 modifier = Modifier
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(CircleShape)
-                                    .background(if (on) palette.stone else palette.ink.copy(alpha = 0.055f))
-                                    .border(DesignTokens.Glass.borderWidth, if (on) palette.stone else palette.line, CircleShape)
+                                    .glass(palette, if (on) GlassLayer.Primary else GlassLayer.Control)
                                     .clickable {
                                         if (on) return@clickable
                                         formError = null
@@ -2445,7 +2443,7 @@ private fun AlarmEditorDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = DesignTokens.Layout.chipHeightDp)
                                 .clip(inputShape)
-                                .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                                .glass(palette, GlassLayer.Field)
                                 .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                                 .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                             contentAlignment = Alignment.CenterStart,
@@ -2470,7 +2468,7 @@ private fun AlarmEditorDialog(
                             .fillMaxWidth()
                             .heightIn(min = DesignTokens.Layout.chipHeightDp)
                             .clip(inputShape)
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                            .glass(palette, GlassLayer.Field)
                             .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                         contentAlignment = Alignment.CenterStart,
@@ -2627,7 +2625,7 @@ private fun AlarmSwitchCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.045f))
+            .glass(palette, GlassLayer.Inset)
             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2845,7 +2843,7 @@ private fun SpeakerSettingsDialog(
                                     .weight(1f)
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(inputShape)
-                                    .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                                    .glass(palette, GlassLayer.Field)
                                     .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                                     .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                                 contentAlignment = Alignment.CenterStart,

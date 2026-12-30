@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.core.PinyinSearch
 import com.trackferry.nativeapp.core.SourceCatalog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -754,6 +755,7 @@ fun SearchScreen(
 
             // 圆角液态玻璃搜索框（x=18, y=82, w=376, h=52, r=26）
             LiquidGlassSurface(
+                layer = GlassLayer.Field,
                 shape = RoundedCornerShape(DesignTokens.Layout.searchBoxRadiusDp),
                 elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
                 modifier = Modifier
@@ -879,7 +881,7 @@ fun SearchScreen(
                                             modifier = Modifier
                                                 .heightIn(min = DesignTokens.Layout.folderTouchDp)
                                                 .clip(CircleShape)
-                                                .background(palette.ink.copy(alpha = 0.13f))
+                                                .glass(palette, GlassLayer.Control)
                                             .clickable { keyboard?.hide(); query = item; ask(item) }
                                                 .padding(horizontal = DesignTokens.Layout.gutterDp),
                                             contentAlignment = Alignment.Center,
@@ -1005,18 +1007,12 @@ fun SearchScreen(
                 Spacer(Modifier.height(14.dp))
                 val scopeTrackShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
                 val scopeThumbShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
-                val scopeTrackBg = palette.ink.copy(alpha = if (palette.isDark) 0.09f else 0.065f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.folderTouchDp)
                         .clip(scopeTrackShape)
-                        .background(scopeTrackBg)
-                        .border(
-                            DesignTokens.Glass.borderWidth * 0.7f,
-                            if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.ink.copy(alpha = 0.08f),
-                            scopeTrackShape,
-                        ),
+                        .glass(palette, GlassLayer.Track),
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
@@ -1035,8 +1031,7 @@ fun SearchScreen(
                                 .width(halfW)
                                 .fillMaxHeight()
                                 .clip(scopeThumbShape)
-                                .background(if (palette.isDark) palette.lensRest else palette.elevated)
-                                .border(DesignTokens.Glass.borderWidth, palette.lineSoft, scopeThumbShape),
+                                .glass(palette, GlassLayer.Thumb),
                         )
                         Row(modifier = Modifier.fillMaxSize()) {
                             val localCountLabel = if (localReady) "${localTracks.size}${if (localTracks.size >= 200) "+" else ""}" else ""
@@ -1111,18 +1106,11 @@ fun SearchScreen(
                                 .heightIn(min = DesignTokens.Layout.folderResumeHeightDp)
                                 .alpha(if (disabled) 0.45f else 1f)
                                 .clip(CircleShape)
-                                .background(
-                                    when {
-                                        selected -> palette.ink.copy(alpha = 0.16f)
-                                        disabled -> palette.elevated.copy(alpha = 0.25f)
-                                        else -> palette.elevated.copy(alpha = 0.55f)
-                                    }
-                                )
-                                .border(
-                                    width = 0.6.dp,
-                                    color = if (selected) palette.glassRimStart.copy(alpha = 0.35f) else palette.lineSoft,
-                                    shape = CircleShape,
-                                )
+                                .glass(palette, when {
+                                    selected -> GlassLayer.Selected
+                                    disabled -> GlassLayer.Disabled
+                                    else -> GlassLayer.Control
+                                })
                                 .padding(horizontal = DesignTokens.Layout.folderGlyphSmallDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1538,9 +1526,8 @@ private fun SearchGroupRow(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(palette.elevated2.copy(alpha = 0.85f))
-                    .border(0.6.dp, palette.lineSoft, CircleShape)
-                    .iconButton("播放$title", enabled = !busy, onClick = onPlay),
+                    .iconButton("播放$title", enabled = !busy, onClick = onPlay)
+                    .glass(palette, GlassLayer.Control),
                 contentAlignment = Alignment.Center,
             ) {
                 if (waiting) PlaybackSpinner() else TfVectorIcon(icon = TfIcon.Play, tint = palette.inkBright, size = 15.dp)

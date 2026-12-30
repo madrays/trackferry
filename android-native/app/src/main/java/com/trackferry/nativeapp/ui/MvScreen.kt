@@ -150,6 +150,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.trackferry.nativeapp.MainActivity
 import com.trackferry.nativeapp.data.libraryNumber
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.rememberDragOffset
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LiquidGlassSurface
@@ -639,11 +643,11 @@ private fun MvScreen(
         }
 
         // 竖屏下滑关闭（横屏、全屏和小窗不响应，免得拉系统栏误关）
-        val pulled = remember { Animatable(0f) }
+        val pulled = rememberDragOffset()
         val enoughPull = with(density) { DesignTokens.Layout.auroraPanelDp.toPx() }
-        LaunchedEffect(wide, inPictureInPicture) { if (wide || inPictureInPicture) pulled.snapTo(0f) }
+        LaunchedEffect(wide, inPictureInPicture) { if (wide || inPictureInPicture) pulled.move(0f) }
         fun settlePull() {
-            scope.launch { if (motionEnabled) pulled.animateTo(0f) else pulled.snapTo(0f) }
+            if (motionEnabled) pulled.release() else pulled.move(0f)
         }
 
         // 画面手势：单击显隐、双击左右 300ms 退进 10 秒累加、横划调进度、竖屏向下拉关
@@ -689,7 +693,7 @@ private fun MvScreen(
                                 }
                                 touched++
                             } else if (mode == 2) {
-                                if (!change.isConsumed && pulled.value > enoughPull) mv.close() else settlePull()
+                                if (!change.isConsumed && pulled.px > enoughPull) mv.close() else settlePull()
                             } else if (!dragged && !change.isConsumed) {
                                 val dir = if (startPos.x < stageW / 2f) -1 else 1
                                 val canSeek = latestOn && latestPhase == MvPhase.ON && totalMs > 0L
@@ -743,7 +747,7 @@ private fun MvScreen(
                             aimMs = latestAim
                         } else if (mode == 2) {
                             change.consume()
-                            scope.launch { pulled.snapTo(dy.coerceAtLeast(0f)) }
+                            pulled.move(dy.coerceAtLeast(0f))
                         }
                     }
                 } finally {
@@ -818,16 +822,16 @@ private fun MvScreen(
                     .then(
                         if (wide || inPictureInPicture) Modifier else Modifier.pointerInput(Unit) {
                             detectVerticalDragGestures(
-                                onDragEnd = { if (pulled.value > enoughPull) mv.close() else settlePull() },
+                                onDragEnd = { if (pulled.px > enoughPull) mv.close() else settlePull() },
                                 onDragCancel = { settlePull() },
                                 onVerticalDrag = { change, by ->
                                     change.consume()
-                                    scope.launch { pulled.snapTo((pulled.value + by).coerceAtLeast(0f)) }
+                                    pulled.pullBy(by)
                                 },
                             )
                         }
                     )
-                    .offset { IntOffset(0, pulled.value.roundToInt()) },
+                    .offset { IntOffset(0, pulled.px.roundToInt()) },
             ) {
                 // 整屏柔和氛围背景：小窗时纯黑底；竖屏通透延伸，横屏铺在画面两侧
                 if (inPictureInPicture) {
@@ -1711,11 +1715,8 @@ private fun MvPortraitCapsule(
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.dockCapsuleRadiusDp),
         elevation = 0.dp,
-        fillOverride = palette.glassFill,
-        blurRadius = DesignTokens.Layout.trackCoverRadiusDp,
-        refraction = true,
-        refractionRadius = DesignTokens.Layout.dockCapsuleRadiusDp,
-        refractionTintAlpha = if (palette.isDark) 0.14f else 0.20f,
+        // 背后是视频自己的倒影，不能取到下面一页的文字。
+        layer = GlassLayer.Card,
         modifier = modifier
             .widthIn(max = maxCapsuleWidth)
             .fillMaxWidth()
@@ -1747,7 +1748,7 @@ private fun MvPortraitCapsule(
                     else -> "热评"
                 }
                 val activeBg = if (ready && talkOn) {
-                    if (palette.isDark) palette.lensRest else palette.ink.copy(alpha = 0.12f)
+                    palette.glassColors(GlassLayer.Selected).top
                 } else Color.Transparent
                 val tint = if (ready && talkOn) palette.inkBright else palette.ink2
                 Column(
@@ -2343,6 +2344,7 @@ private fun MvPlayMainButton(
             .size(btnSize)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
+            .glass(palette, GlassLayer.Thumb)
             .semantics { contentDescription = if (playing) "暂停" else "播放" }
             .testTag("mv.playPause"),
         contentAlignment = Alignment.Center,
@@ -3288,7 +3290,7 @@ internal fun MvPickerSheet(
                     .fillMaxWidth()
                     .height(DesignTokens.Layout.folderChildArtDp)
                     .clip(RoundedCornerShape(DesignTokens.Layout.space2xlDp))
-                    .background(palette.ink.copy(alpha = 0.08f))
+                    .glass(palette, GlassLayer.Field)
                     .padding(horizontal = DesignTokens.Layout.space3xlDp),
                 contentAlignment = Alignment.CenterStart,
             ) {

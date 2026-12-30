@@ -32,6 +32,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.TfIcon
@@ -139,13 +142,12 @@ internal fun HomeNotices(notices: List<HomeNotice>, onGo: (NoticeGo) -> Unit, on
                     .fillMaxWidth()
                     .heightIn(min = layout.chipHeightDp)
                     .clip(shape)
-                    .background(palette.sheetSolid.copy(alpha = 0.94f))
-                    .border(layout.folderDividerDp, palette.line, shape)
+                    .glass(palette, if (notice.error) GlassLayer.Warning else GlassLayer.Card)
                     .padding(start = layout.gutterDp, end = layout.spaceSmDp),
             ) {
                 Text(
                     text = notice.text,
-                    color = if (notice.error) palette.bad else palette.ink,
+                    color = if (notice.error) palette.errorInk() else palette.ink,
                     fontSize = DesignTokens.TypeSize.folderNote,
                     lineHeight = DesignTokens.TypeSize.folderNoteLineHeight,
                     modifier = Modifier.weight(1f).padding(vertical = layout.spaceXsDp),
@@ -162,7 +164,7 @@ internal fun HomeNotices(notices: List<HomeNotice>, onGo: (NoticeGo) -> Unit, on
                                 modifier = Modifier
                                     .heightIn(min = layout.folderRowIconDp)
                                     .clip(CircleShape)
-                                    .background(palette.ink.copy(alpha = 0.12f))
+                                    .glass(palette, GlassLayer.Control)
                                     .padding(horizontal = layout.space2xlDp),
                             ) {
                                 Text(notice.act, color = palette.ink, fontSize = DesignTokens.TypeSize.folderNote, maxLines = 1)

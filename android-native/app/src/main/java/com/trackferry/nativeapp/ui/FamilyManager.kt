@@ -1,7 +1,6 @@
 package com.trackferry.nativeapp.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.width
@@ -27,6 +26,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassCheckboxColors
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.TfSwitch
@@ -158,7 +160,7 @@ internal fun FamilyManager(app: TrackFerryApp, grantsOnly: Boolean = false, onDi
             for (user in users) {
                 val details = if (user.optString("role") == "admin") "全部权限" else
                     "${user.ids("list_ids").size} 张歌单 · ${user.ids("alarm_devices").size} 台闹钟音箱"
-                Column(Modifier.fillMaxWidth().background(palette.elevated, RoundedCornerShape(DesignTokens.Layout.spaceLgDp)).padding(horizontal = DesignTokens.Layout.spaceXlDp).clickable(enabled = !busy) { select(user.getLong("id")) }
+                Column(Modifier.fillMaxWidth().glass(palette, GlassLayer.Card, RoundedCornerShape(DesignTokens.Layout.spaceLgDp)).padding(horizontal = DesignTokens.Layout.spaceXlDp).clickable(enabled = !busy) { select(user.getLong("id")) }
                     .padding(vertical = DesignTokens.Layout.spaceSmDp)) {
                     Text(user.optString("display_name") + (if (user.optString("role") == "admin" && user.optString("display_name") != "管理员") " · 管理员" else "") + if (user.optBoolean("disabled")) " · 已停用" else "",
                         color = palette.inkBright, fontSize = DesignTokens.TypeSize.body)
@@ -292,7 +294,7 @@ internal fun FamilyManager(app: TrackFerryApp, grantsOnly: Boolean = false, onDi
                                     Checkbox(id in ids, { enabled -> alarms(user, if (enabled) ids + id else ids - id) },
                                         modifier = Modifier.width(DesignTokens.Layout.dockHeightDp).semantics {
                                             contentDescription = "${user.optString("display_name")} 在 $name 上设闹钟"
-                                        }, enabled = !busy)
+                                        }, enabled = !busy, colors = glassCheckboxColors())
                                 }
                             }
                         }

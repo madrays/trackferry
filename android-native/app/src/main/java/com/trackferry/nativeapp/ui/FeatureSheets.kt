@@ -25,6 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.spec
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -133,8 +135,8 @@ private fun TokenFieldBox(empty: Boolean, placeholder: String, singleLine: Boole
     Box(
         modifier = modifier
             .clip(shape)
-            .background(palette.ink.copy(alpha = 0.06f))
-            .border(DesignTokens.Layout.hairlineDp, palette.line, shape)
+            .glass(palette, GlassLayer.Field)
+            .border(DesignTokens.Glass.borderWidth, palette.line, shape)
             .padding(
                 horizontal = DesignTokens.Layout.dockBottomMarginDp,
                 vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -143,7 +145,7 @@ private fun TokenFieldBox(empty: Boolean, placeholder: String, singleLine: Boole
         if (empty) {
             Text(
                 text = placeholder,
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.caption,
                 maxLines = if (singleLine) 1 else 3,
                 overflow = TextOverflow.Ellipsis,
@@ -369,8 +371,7 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?, onCount: (Int) -> Uni
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(palette.ink.copy(alpha = 0.08f))
-                            .border(DesignTokens.Layout.hairlineDp, palette.line, CircleShape)
+                            .glass(palette, GlassLayer.Control)
                             .clickable(enabled = canEdit) {
                                 persist(customWords.filterNot { it == w }, { "已移出「$w」" })
                             }
@@ -694,7 +695,7 @@ internal fun LyricsPickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(cardShape)
-                                    .background(if (isSel) palette.stone.copy(alpha = 0.10f) else palette.ink.copy(alpha = 0.03f))
+                                    .glass(palette, if (isSel) GlassLayer.Selected else GlassLayer.Inset)
                                     .clickable(enabled = savingId.isBlank()) { applyCandidate() }
                                     .padding(DesignTokens.Layout.dockBottomMarginDp),
                                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),

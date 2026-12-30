@@ -36,6 +36,10 @@ import coil.request.ImageRequest
 import java.net.URLEncoder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.trackferry.nativeapp.design.dialogBackdrop
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
 import com.trackferry.nativeapp.design.SvgPathIcon
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -87,8 +91,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -412,13 +414,13 @@ fun FundingAndCrewSection(
     val fundCardBg = if (isDark) {
         Brush.linearGradient(
             0.0f to palette.teal.copy(alpha = 0.13f),
-            0.5f to palette.glassFill.copy(alpha = 0.55f),
+            0.5f to palette.glassColors(GlassLayer.Card).bottom,
             1.0f to palette.stone.copy(alpha = 0.10f),
         )
     } else {
         Brush.linearGradient(
             0.0f to palette.teal.copy(alpha = 0.10f),
-            0.5f to palette.sheetSolid.copy(alpha = 0.78f),
+            0.5f to palette.glassColors(GlassLayer.Card).top,
             1.0f to palette.stone.copy(alpha = 0.08f),
         )
     }
@@ -538,26 +540,13 @@ fun FundingAndCrewSection(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                // .fund-cta（深色 stoneSoft→stone，浅色 stone→stoneHi，funding.css:15 & 82）
+                // 赞赏操作与其他主按钮保持相同的字色和对比度。
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.chipHeightDp)
                         .clip(CircleShape)
-                        .background(
-                            if (isDark) {
-                                Brush.horizontalGradient(
-                                    0.0f to palette.stoneSoft,
-                                    0.55f to palette.stone,
-                                    1.0f to palette.stone,
-                                )
-                            } else {
-                                Brush.horizontalGradient(
-                                    0.0f to palette.stone,
-                                    1.0f to palette.stoneHi,
-                                )
-                            },
-                        )
+                        .glass(palette, GlassLayer.Primary)
                         .clickable {
                             crewFoldOpen = true
                             scope.launch {
@@ -602,11 +591,11 @@ fun FundingAndCrewSection(
                         )
                         doing && !isDark -> Brush.linearGradient(
                             0f to palette.stone.copy(alpha = 0.10f),
-                            0.5f to palette.sheetSolid.copy(alpha = 0.82f),
+                            0.5f to palette.glassColors(GlassLayer.Card).bottom,
                             1f to palette.teal.copy(alpha = 0.06f),
                         )
                         isDark -> SolidColor(palette.ink.copy(alpha = 0.035f))
-                        else -> SolidColor(palette.sheetSolid.copy(alpha = 0.76f))
+                        else -> SolidColor(palette.glassColors(GlassLayer.Card).top)
                     }
                     Row(
                         modifier = Modifier
@@ -912,7 +901,7 @@ fun FundingAndCrewSection(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .background(palette.elevated2)
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(
                                         horizontal = DesignTokens.Layout.trackCoverRadiusDp,
                                         vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -931,7 +920,7 @@ fun FundingAndCrewSection(
                             Row(
                                 modifier = Modifier
                                     .weight(1.25f)
-                                    .background(palette.teal)
+                                    .background(palette.teal.copy(alpha = 0.87f))
                                     .padding(
                                         horizontal = DesignTokens.Layout.trackCoverRadiusDp,
                                         vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -1005,7 +994,7 @@ fun FundingAndCrewSection(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .background(palette.elevated2)
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(
                                         horizontal = DesignTokens.Layout.trackCoverRadiusDp,
                                         vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -1018,7 +1007,7 @@ fun FundingAndCrewSection(
                             Row(
                                 modifier = Modifier
                                     .weight(1.25f)
-                                    .background(palette.stone)
+                                    .glass(palette, GlassLayer.Primary)
                                     .padding(
                                         horizontal = DesignTokens.Layout.trackCoverRadiusDp,
                                         vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -1263,7 +1252,7 @@ private fun FundingRiverStage(
                                 when {
                                     reached -> Brush.linearGradient(listOf(palette.stoneSoft, palette.stone))
                                     isDark -> SolidColor(palette.ink.copy(alpha = 0.06f))
-                                    else -> SolidColor(palette.sheetSolid.copy(alpha = 0.90f))
+                                    else -> SolidColor(palette.glassColors(GlassLayer.Control).top)
                                 },
                             )
                             .border(
@@ -1401,13 +1390,10 @@ private fun PartnersBoardingTicket(
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(mainShape)
-                .background(if (isDark) palette.ink.copy(alpha = 0.045f) else palette.sheetSolid.copy(alpha = 0.88f))
-                .background(
-                    Brush.linearGradient(
-                        0f to palette.teal.copy(alpha = if (isDark) 0.08f else 0.05f),
-                        0.6f to Color.Transparent,
-                    ),
-                )
+                .background(Brush.linearGradient(listOf(
+                    palette.teal.copy(alpha = if (isDark) 0.08f else 0.05f),
+                    palette.glassColors(GlassLayer.Card).bottom,
+                )))
                 .border(DesignTokens.Glass.borderWidth, palette.line.copy(alpha = 0.65f), mainShape)
                 .padding(DesignTokens.Layout.gutterDp),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
@@ -1456,8 +1442,7 @@ private fun PartnersBoardingTicket(
                 .width(stubWidth)
                 .fillMaxHeight()
                 .clip(stubShape)
-                .background(if (isDark) palette.stone.copy(alpha = 0.085f) else palette.sheetSolid.copy(alpha = 0.88f))
-                .background(palette.stone.copy(alpha = if (isDark) 0.04f else 0.09f))
+                .glass(palette, GlassLayer.Selected)
                 .border(DesignTokens.Glass.borderWidth, palette.stone.copy(alpha = 0.16f), stubShape)
                 .padding(
                     horizontal = DesignTokens.Layout.dockBottomMarginDp,
@@ -1843,7 +1828,7 @@ fun PartnersFullScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.bg),
+            .background(Brush.verticalGradient(listOf(palette.waterTop, palette.bg, palette.waterBot))),
     ) {
         // 顶部双色径向星光晕（对齐 partners.css .pt-sky）
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -2366,7 +2351,7 @@ fun PartnersFullScreen(
                             .fillMaxWidth()
                             .height(DesignTokens.Layout.sheetHandleWidthDp + DesignTokens.Layout.dockCapsulePaddingDp)
                             .clip(CircleShape)
-                            .background(palette.ink.copy(alpha = 0.05f))
+                            .glass(palette, GlassLayer.Field)
                             .border(DesignTokens.Glass.borderWidth, palette.line, CircleShape)
                             .padding(horizontal = DesignTokens.Layout.gutterDp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2513,8 +2498,7 @@ fun PartnersFullScreen(
                         modifier = Modifier
                             .height(DesignTokens.Layout.sheetHandleWidthDp)
                             .clip(CircleShape)
-                            .background(palette.ink.copy(alpha = if (prevEnabled) 0.08f else 0.03f))
-                            .border(DesignTokens.Glass.borderWidth, palette.line.copy(alpha = if (prevEnabled) 1f else 0.45f), CircleShape)
+                            .glass(palette, if (prevEnabled) GlassLayer.Control else GlassLayer.Disabled)
                             .clickable(enabled = prevEnabled) { goPage(safePage - 1) }
                             .padding(horizontal = DesignTokens.Layout.gutterDp),
                         contentAlignment = Alignment.Center,
@@ -2538,8 +2522,7 @@ fun PartnersFullScreen(
                         modifier = Modifier
                             .height(DesignTokens.Layout.sheetHandleWidthDp)
                             .clip(CircleShape)
-                            .background(palette.ink.copy(alpha = if (nextEnabled) 0.08f else 0.03f))
-                            .border(DesignTokens.Glass.borderWidth, palette.line.copy(alpha = if (nextEnabled) 1f else 0.45f), CircleShape)
+                            .glass(palette, if (nextEnabled) GlassLayer.Control else GlassLayer.Disabled)
                             .clickable(enabled = nextEnabled) { goPage(safePage + 1) }
                             .padding(horizontal = DesignTokens.Layout.gutterDp),
                         contentAlignment = Alignment.Center,
@@ -2711,7 +2694,7 @@ fun PartnersFullScreen(
                                             ) {
                                                 Row(
                                                     modifier = Modifier
-                                                        .background(palette.elevated2)
+                                                        .glass(palette, GlassLayer.Inset)
                                                         .padding(
                                                             horizontal = DesignTokens.Layout.playerCoverRadiusDp,
                                                             vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -2729,7 +2712,7 @@ fun PartnersFullScreen(
                                                 }
                                                 Row(
                                                     modifier = Modifier
-                                                        .background(palette.teal)
+                                                        .background(palette.teal.copy(alpha = 0.87f))
                                                         .padding(
                                                             horizontal = DesignTokens.Layout.playerCoverRadiusDp,
                                                             vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -2762,13 +2745,15 @@ fun PartnersFullScreen(
             onDismissRequest = { picked = null },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
-            (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
-            val blurred = com.trackferry.nativeapp.design.dialogBackdrop(true)
+            val blurred = dialogBackdrop(true, ownScrim = true)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = if (palette.isDark) 0.24f else 0.12f))
-                    .clickable { picked = null }
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { picked = null }
                     .padding(DesignTokens.Layout.gutterDp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -2776,7 +2761,8 @@ fun PartnersFullScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = false) {},
-                    fillOverride = palette.sheetSolid.copy(alpha = if (blurred) 0.72f else 1f),
+                    layer = GlassLayer.Sheet,
+                    backdropBlurred = blurred,
                     elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
                     shape = RoundedCornerShape(DesignTokens.Layout.dockCapsuleRadiusDp),
                 ) {

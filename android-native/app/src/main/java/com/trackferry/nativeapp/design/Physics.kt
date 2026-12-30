@@ -53,7 +53,10 @@ object TfMotion {
 }
 
 /** 手指移动时同步写入绘制位移，松手才启动一次回弹。新手势可随时接住正在回弹的控件。 */
-internal class DragOffset(private val scope: CoroutineScope) {
+internal class DragOffset(
+    private val scope: CoroutineScope,
+    private val animationsEnabled: () -> Boolean = { android.animation.ValueAnimator.areAnimatorsEnabled() },
+) {
     var px by mutableFloatStateOf(0f)
         private set
     private var settling: Job? = null
@@ -64,10 +67,19 @@ internal class DragOffset(private val scope: CoroutineScope) {
         px = value
     }
 
+    /** 顶边不累计负位移，反向移动第一帧立即跟手。 */
+    fun pullBy(delta: Float) = move((px + delta).coerceAtLeast(0f))
+
     fun release() {
         if (px == 0f || settling?.isActive == true) return
+        if (!animationsEnabled()) {
+            move(0f)
+            return
+        }
         settling = scope.launch {
-            animate(px, 0f, animationSpec = TfMotion.snapSpring()) { value, _ -> px = value }
+            animate(px, 0f, animationSpec = spring(
+                dampingRatio = 1f, stiffness = DesignTokens.Motion.springSnapStiffness,
+            )) { value, _ -> px = value }
         }
     }
 }

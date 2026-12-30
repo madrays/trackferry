@@ -16,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +48,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -72,6 +73,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LocalPalette
@@ -106,11 +109,12 @@ internal fun AnnounceButton() {
     Column(
         Modifier
             .fillMaxWidth()
-            .alpha(shown)
+            .graphicsLayer { alpha = shown }
             .padding(top = DesignTokens.Layout.folderIndentDp, bottom = DesignTokens.Layout.spaceXlDp)
             .spec("more.announce"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val orbPress = remember { MutableInteractionSource() }
         // 和网页一样只给看得见的光球留位置，光晕溢出到四周，不把下面的字和整页往下挤
         Box(
             Modifier
@@ -118,7 +122,7 @@ internal fun AnnounceButton() {
                 .size(DesignTokens.Layout.auroraButtonDp * AURORA_BALL),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.wrapContentSize(unbounded = true)) {
+            Box(Modifier.wrapContentSize(unbounded = true).indication(orbPress, LocalIndication.current)) {
                 Aurora(DesignTokens.Layout.auroraButtonDp, active = LocalTabActive.current && !open)
             }
             // 只有看得见的光球能按，四周的光晕和下面的字都不算
@@ -127,7 +131,7 @@ internal fun AnnounceButton() {
                     .size(DesignTokens.Layout.auroraButtonDp * AURORA_BALL)
                     .clip(CircleShape)
                     .semantics { contentDescription = "传声" }
-                    .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button) { open = true },
+                    .clickable(orbPress, indication = null, role = Role.Button) { open = true },
             )
         }
         Text("传声", color = palette.ink, fontSize = DesignTokens.TypeSize.bodyLarge,
@@ -235,7 +239,7 @@ internal fun ColumnScope.AnnounceBody(model: AnnounceModel, retryLabel: String =
         Modifier
             .weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
-            .alpha(dim),
+            .graphicsLayer { alpha = dim },
         verticalArrangement = Arrangement.spacedBy(layout.spaceLgDp),
     ) {
         val speakers = model.speakers
@@ -326,11 +330,10 @@ private fun AnnounceAct(label: String, onClick: () -> Unit) {
 private fun Modifier.tile(on: Boolean, enabled: Boolean, onClick: () -> Unit): Modifier {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
-    val fill = if (!on) palette.ink.copy(alpha = 0.055f) else if (palette.isDark) palette.ink.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.74f)
-    return clip(shape).background(fill)
-        .then(if (on && palette.isDark) Modifier.border(DesignTokens.Glass.borderWidth, palette.ink.copy(alpha = 0.16f), shape) else Modifier)
+    return clip(shape)
         .semantics { selected = on }
         .clickable(enabled = enabled, onClick = onClick)
+        .glass(palette, if (on) GlassLayer.Selected else GlassLayer.Inset)
 }
 
 @Composable

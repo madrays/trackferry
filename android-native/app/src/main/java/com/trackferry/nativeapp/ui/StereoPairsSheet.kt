@@ -39,6 +39,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.errorInk
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LocalPalette
@@ -226,8 +229,7 @@ internal fun StereoPairsSectionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(palette.panel.copy(alpha = 0.56f))
-            .border(DesignTokens.Layout.hairlineDp, palette.line, cardShape)
+            .glass(palette, GlassLayer.Card)
             .padding(DesignTokens.Layout.folderTreeToggleDp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space3xlDp),
     ) {
@@ -488,10 +490,10 @@ private fun StereoActionPill(
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.spaceSmDp)
-    val bg = when {
-        primary -> palette.stone
-        quiet -> palette.ink.copy(alpha = 0.0f)
-        else -> palette.ink.copy(alpha = if (palette.isDark) 0.12f else 0.08f)
+    val layer = when {
+        primary -> GlassLayer.Primary
+        quiet -> GlassLayer.Quiet
+        else -> GlassLayer.Control
     }
     val fg = when {
         primary -> palette.inkOnStone
@@ -503,8 +505,8 @@ private fun StereoActionPill(
             .heightIn(min = DesignTokens.Layout.sheetCloseDp)
             .alpha(if (enabled) 1f else 0.42f)
             .clip(shape)
-            .background(bg)
             .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, layer)
             .padding(horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.spaceSmDp),
         contentAlignment = Alignment.Center,
     ) {
@@ -770,8 +772,7 @@ internal fun StereoLabDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(errShape)
-                            .background(palette.bad.copy(alpha = 0.12f))
-                            .border(DesignTokens.Layout.hairlineDp, palette.bad.copy(alpha = 0.35f), errShape)
+                            .glass(palette, GlassLayer.Warning)
                             .padding(DesignTokens.Layout.spaceXlDp),
                     ) {
                         Text(
@@ -788,11 +789,10 @@ internal fun StereoLabDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(errShape)
-                            .background(palette.bad.copy(alpha = 0.12f))
-                            .border(DesignTokens.Layout.hairlineDp, palette.bad.copy(alpha = 0.35f), errShape)
+                            .glass(palette, GlassLayer.Warning)
                             .padding(DesignTokens.Layout.spaceXlDp),
                     ) {
-                        Text(text = errorMsg!!, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
+                        Text(text = errorMsg!!, color = palette.errorInk(), fontSize = DesignTokens.TypeSize.caption)
                     }
                 }
 
@@ -858,8 +858,7 @@ internal fun StereoLabDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(drawerShape)
-                            .background(palette.elevated)
-                            .border(DesignTokens.Layout.hairlineDp, palette.line, drawerShape),
+                            .glass(palette, GlassLayer.Inset),
                     ) {
                         Row(
                             modifier = Modifier
@@ -900,7 +899,7 @@ internal fun StereoLabDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(rowShape)
-                                        .background(if (isSelected) palette.stone.copy(alpha = 0.14f) else palette.ink.copy(alpha = 0f))
+                                        .glass(palette, if (isSelected) GlassLayer.Selected else GlassLayer.Quiet)
                                         .clickable { selectForSlot(slot, spk.id) }
                                         .padding(horizontal = DesignTokens.Layout.spaceLgDp, vertical = DesignTokens.Layout.spaceMdDp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -956,7 +955,7 @@ internal fun StereoLabDialog(
                             .fillMaxWidth()
                             .heightIn(min = DesignTokens.Layout.chipHeightDp)
                             .clip(inputShape)
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.05f))
+                            .glass(palette, GlassLayer.Field)
                             .border(DesignTokens.Layout.hairlineDp, if (editingName) palette.stone.copy(alpha = 0.6f) else palette.line, inputShape)
                             .clickable(enabled = !editingName) { editingName = true }
                             .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceLgDp),
@@ -1003,7 +1002,7 @@ internal fun StereoLabDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(segShape)
-                        .background(palette.ink.copy(alpha = if (palette.isDark) 0.07f else 0.05f))
+                        .glass(palette, GlassLayer.Track)
                         .padding(DesignTokens.Layout.spaceXsDp),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceXsDp),
                 ) {
@@ -1300,8 +1299,8 @@ private fun StereoSegmentTab(
             .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
-            .background(if (selected) palette.stone else palette.ink.copy(alpha = 0f))
             .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, if (selected) GlassLayer.Primary else GlassLayer.Quiet)
             .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceSmDp),
         contentAlignment = Alignment.Center,
     ) {

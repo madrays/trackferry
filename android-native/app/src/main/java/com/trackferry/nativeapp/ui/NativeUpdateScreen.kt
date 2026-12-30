@@ -53,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.window.Dialog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
@@ -323,7 +325,7 @@ internal fun UpdatePill(text: String, dot: Color, modifier: Modifier = Modifier,
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.spec(id = "home.updateReminder", radius = DesignTokens.Layout.chipRadiusDp)
-            .clip(shape).background(palette.panel.copy(alpha = 0.86f)).border(DesignTokens.Layout.hairlineDp, palette.line, shape),
+            .clip(shape).glass(palette, GlassLayer.Notice),
     ) {
         Row(
             modifier = Modifier.weight(1f, fill = false).clickable(onClick = onOpen)
@@ -441,7 +443,7 @@ private fun VersionTile(label: String, version: String, status: String, attentio
     val shape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
     Column(
         modifier = Modifier.fillMaxWidth().clip(shape)
-            .background(if (attention) palette.stone.copy(alpha = 0.08f) else palette.elevated2)
+            .glass(palette, if (attention) GlassLayer.Selected else GlassLayer.Card)
             .border(DesignTokens.Glass.borderWidth, if (attention) palette.stone.copy(alpha = 0.5f) else palette.lineSoft, shape)
             .padding(horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.space2xlDp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -453,7 +455,7 @@ private fun VersionTile(label: String, version: String, status: String, attentio
             }
             if (action != null) {
                 Box(
-                    modifier = Modifier.clip(CircleShape).background(palette.stone).clickable(onClick = action.second)
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = action.second).glass(palette, GlassLayer.Primary)
                         .padding(horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.spaceSmDp),
                 ) {
                     Text(action.first, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.SemiBold)
@@ -496,7 +498,7 @@ private fun UpdatePrimaryButton(label: String, modifier: Modifier, onClick: () -
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.heightIn(min = DesignTokens.Layout.chipHeightDp).clip(CircleShape)
-            .background(palette.stone).clickable(onClick = onClick).padding(horizontal = DesignTokens.Layout.gutterDp),
+            .clickable(onClick = onClick).glass(palette, GlassLayer.Primary).padding(horizontal = DesignTokens.Layout.gutterDp),
     ) {
         Text(label, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -508,8 +510,7 @@ private fun UpdateSecondaryButton(label: String, modifier: Modifier, onClick: ()
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.heightIn(min = DesignTokens.Layout.chipHeightDp).clip(CircleShape)
-            .border(DesignTokens.Glass.borderWidth, palette.line, CircleShape)
-            .clickable(onClick = onClick).padding(horizontal = DesignTokens.Layout.gutterDp),
+            .clickable(onClick = onClick).glass(palette, GlassLayer.Control).padding(horizontal = DesignTokens.Layout.gutterDp),
     ) {
         Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, maxLines = 1)
     }

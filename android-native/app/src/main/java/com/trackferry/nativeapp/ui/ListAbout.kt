@@ -5,8 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +23,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.network.ListAbout
@@ -53,8 +53,7 @@ internal fun ListAboutBlock(about: ListAbout?, modifier: Modifier = Modifier) {
                     .padding(top = DesignTokens.Layout.folderChipPadDp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Layout.folderPanelRadiusDp))
-                    .background(palette.glassFill)
-                    .border(DesignTokens.Layout.folderStrokeDp, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.folderPanelRadiusDp))
+                    .glass(palette, GlassLayer.Card)
                     .padding(horizontal = DesignTokens.Layout.folderEmptyPadDp / 2, vertical = DesignTokens.Layout.folderIndentDp),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.folderBarDp),
             ) {

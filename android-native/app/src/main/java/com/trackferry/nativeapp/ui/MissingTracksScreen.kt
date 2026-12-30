@@ -51,6 +51,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.trackferry.nativeapp.core.dayText
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.actionInk
+import com.trackferry.nativeapp.design.errorInk
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -178,8 +182,7 @@ fun LibraryMissingPill(
         modifier = modifier
             .height(DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
-            .background(palette.ink.copy(alpha = 0.10f))
-            .border(DesignTokens.Glass.borderWidth * 0.65f, palette.ink.copy(alpha = 0.16f), CircleShape)
+            .glass(palette, GlassLayer.Control)
             .clickable(onClick = onClick)
             .padding(horizontal = DesignTokens.Layout.gutterDp),
         verticalAlignment = Alignment.CenterVertically,
@@ -501,7 +504,7 @@ fun MissingTracksScreen(
                                 .padding(top = DesignTokens.Layout.gutterDp)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                .background(palette.elevated.copy(alpha = 0.48f))
+                                .glass(palette, GlassLayer.Inset)
                                 .border(
                                     DesignTokens.Glass.borderWidth,
                                     palette.lineSoft,
@@ -650,13 +653,13 @@ fun MissingTracksScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(palette.ok)
                             .clickable { dismissOrRestore(removed, restore = true) }
+                            .glass(palette, GlassLayer.Notice)
                             .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
                     ) {
                         Text(
                             text = "已移除《${removed.title}》，点这里撤销",
-                            color = palette.inkOnStone,
+                            color = palette.actionInk(),
                             fontSize = DesignTokens.TypeSize.caption,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -668,10 +671,10 @@ fun MissingTracksScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (ok) palette.stone else palette.bad)
+                            .glass(palette, if (ok) GlassLayer.Notice else GlassLayer.Error)
                             .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
                     ) {
-                        Text(msg, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.SemiBold)
+                        Text(msg, color = if (ok) palette.ink else palette.errorInk(), fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

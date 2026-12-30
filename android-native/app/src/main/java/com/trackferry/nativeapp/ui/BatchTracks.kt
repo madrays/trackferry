@@ -46,6 +46,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.libraryNumber
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.GlassBottomSheet
@@ -93,7 +95,7 @@ internal fun BatchSelectButton(selection: TrackSelection, tracks: List<Track>, p
     val fill by animateColorAsState(if (active) palette.stone.copy(alpha = 0.1f) else Color.Transparent,
         if (ValueAnimator.areAnimatorsEnabled()) tween(200) else snap(), label = "BatchToggle")
     Box(Modifier.height(L.chipHeightDp).semantics { selected = active }
-        .clickable(enabled = enabled, role = Role.Button, indication = null, interactionSource = remember { MutableInteractionSource() }) {
+        .clickable(enabled = enabled, role = Role.Button) {
             if (active) selection.exit()
             else if (!selection.enter(tracks, paged)) Toast.makeText(context, "没有可加入的曲库歌曲", Toast.LENGTH_LONG).show()
         }, contentAlignment = Alignment.Center) {
@@ -208,7 +210,7 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, download: (() ->
             // 点击计数或按钮之间的空白不能勾到底下的歌。
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }
             .spec("library.batch", L.nowBarRadiusDp, style, left, right)) {
-            Row(Modifier.fillMaxSize().background(palette.bg.copy(alpha = 0.72f)).padding(start = left, end = right),
+            Row(Modifier.fillMaxSize().padding(start = left, end = right),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("已选 $count 首", style = style, color = palette.ink, maxLines = 1, softWrap = false,
                     modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
@@ -225,7 +227,8 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, download: (() ->
 private fun BatchAction(label: String, onClick: () -> Unit, font: TextUnit, pad: Dp, primary: Boolean = false, enabled: Boolean = true) {
     val palette = LocalPalette.current
     Box(Modifier.height(L.chipHeightDp).alpha(if (enabled) 1f else 0.42f).clip(RoundedCornerShape(L.chipRadiusDp))
-        .background(if (primary) palette.stone else Color.Transparent).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .glass(palette, if (primary) GlassLayer.Primary else GlassLayer.Quiet)
         .padding(horizontal = pad), contentAlignment = Alignment.Center) {
         Text(
             label,
@@ -252,7 +255,7 @@ internal fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -
     val close = { if (busy) minimized = true else onClose() }
     if (minimized) {
         NowBarSurface(Modifier.fillMaxWidth().height(L.nowBarHeightDp).clickable { minimized = false }) {
-            Box(Modifier.fillMaxSize().background(LocalPalette.current.sheetSolid), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(if (busy) "正在加入 ${songs.size} 首 · 查看进度" else "写入未完成 · 查看结果", color = LocalPalette.current.ink)
             }
         }

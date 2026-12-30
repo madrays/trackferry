@@ -1,10 +1,7 @@
 package com.trackferry.nativeapp.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -37,6 +34,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.actionInk
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -142,34 +142,17 @@ internal fun BottomNotice(notice: PlaybackNotice, onDismiss: () -> Unit, modifie
         delay(notice.durationMs)
         onDismiss()
     }
-    // 对应网页 bad-toast-bg 和 bad-toast-ink，暗色用红色玻璃加高光，浅色用淡红渐变。
-    val fill = when {
-        !notice.failed -> palette.sheetSolid.copy(alpha = 0.96f)
-        palette.isDark -> Color.Black.copy(alpha = 0.67f).compositeOver(palette.danger).copy(alpha = 0.42f)
-        else -> Color.Transparent
-    }
-    val ink = when {
-        !notice.failed -> palette.ink
-        palette.isDark -> Color.White.copy(alpha = 0.66f).compositeOver(palette.bad)
-        else -> Color.Black.copy(alpha = 0.32f).compositeOver(palette.bad)
-    }
-    val background = when {
-        !notice.failed -> Modifier
-        palette.isDark -> Modifier.background(Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.12f), 0.46f to Color.White.copy(alpha = 0.04f), 1f to Color.White.copy(alpha = 0.08f)))
-        else -> Modifier.background(Brush.verticalGradient(listOf(
-            palette.bad.copy(alpha = 0.06f).compositeOver(Color.White).copy(alpha = 0.94f),
-            palette.bad.copy(alpha = 0.12f).compositeOver(Color.White).copy(alpha = 0.88f))))
-    }
+    // 警示色融进同一层，保留当前主题的冷暖和可读的正文。
+    val ink = if (notice.failed) palette.errorInk() else palette.ink
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
-        fillOverride = fill,
+        layer = if (notice.failed) GlassLayer.Error else GlassLayer.Notice,
         modifier = modifier.padding(DesignTokens.Layout.dockBottomMarginDp)
             .widthIn(max = DesignTokens.Layout.updateGateMaxWidthDp)
             .clickable(onClick = onDismiss),
     ) {
         Row(
-            background.padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.dockBottomMarginDp),
+            Modifier.padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.dockBottomMarginDp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp),
         ) {
@@ -188,7 +171,7 @@ internal fun BottomNotice(notice: PlaybackNotice, onDismiss: () -> Unit, modifie
             )
             notice.action?.let { action ->
                 Text(
-                    text = action.label, color = palette.stone, fontSize = DesignTokens.TypeSize.body,
+                    text = action.label, color = palette.actionInk(), fontSize = DesignTokens.TypeSize.body,
                     modifier = Modifier.clickable { onDismiss(); action.run() }.padding(DesignTokens.Layout.spaceMdDp),
                 )
             }

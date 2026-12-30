@@ -1,7 +1,6 @@
 package com.trackferry.nativeapp.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +21,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.LocalPalette
@@ -47,8 +48,7 @@ internal fun FolderVideoRow(video: MvItem, modifier: Modifier = Modifier, onClic
         ).filter { it.isNotBlank() }.joinToString(" · ")
     }
     Row(
-        modifier = modifier.clip(shape).background(palette.glassFill.copy(alpha = 0.4f))
-            .border(L.hairlineDp, palette.lineSoft, shape)
+        modifier = modifier.clip(shape).glass(palette, GlassLayer.Card)
             .clickable(role = Role.Button, onClickLabel = "播放 MV", onClick = onClick)
             .spec("folder.video.${video.id}", radius = L.folderGlyphDp, font = title, padLeft = L.spaceMdDp, padRight = L.spaceMdDp)
             .padding(L.spaceMdDp),

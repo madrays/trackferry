@@ -4,7 +4,6 @@ import com.trackferry.nativeapp.stage.WaterPicture
 import com.trackferry.nativeapp.stage.WaterBackdrop
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -15,8 +14,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,6 +81,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.actionInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LiquidGlassSurface
@@ -322,43 +321,16 @@ private fun FluidPlayCircleButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.89f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 560f),
-        label = "fluidPlayScale",
-    )
-    val bgColor = if (darkGlass) DesignTokens.FolderArt.darkGlass else palette.ink.copy(alpha = 0.10f)
     val iconTint = if (darkGlass) Color.White else palette.inkBright
     Box(
         modifier = modifier
             .size(size)
-            .scale(scale)
             .clip(CircleShape)
-            .background(bgColor)
-            .border(
-                width = DesignTokens.Layout.folderStrokeDp,
-                color = Color.White.copy(alpha = if (darkGlass) 0.26f else if (palette.isDark) 0.14f else 0.55f),
-                shape = CircleShape,
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+            .clickable(onClick = onClick)
+            .then(if (darkGlass) Modifier.background(DesignTokens.FolderArt.darkGlass)
+                else Modifier.glass(palette, GlassLayer.Control)),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (darkGlass) 0.22f else 0.14f),
-                        0.45f to Color.Transparent,
-                    ),
-                ),
-        )
         TfVectorIcon(icon = TfIcon.Play, tint = iconTint, size = size * 0.48f)
     }
 }
@@ -1048,7 +1020,7 @@ fun FolderBrowseScreen(
                                                     modifier = Modifier
                                                         .height(DesignTokens.Layout.folderResumeHeightDp)
                                                         .clip(RoundedCornerShape(DesignTokens.Layout.space3xlDp))
-                                                        .background(palette.stone)
+                                                        .glass(palette, GlassLayer.Primary)
                                                         .padding(horizontal = DesignTokens.Layout.folderGlyphSmallDp),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -1532,6 +1504,7 @@ private fun FolderFilter(value: String, hint: String, onChange: (String) -> Unit
     val palette = LocalPalette.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.spaceXlDp),
+        layer = GlassLayer.Field,
         elevation = 0.dp,
         modifier = Modifier.fillMaxWidth().height(DesignTokens.Layout.folderSearchHeightDp)
             .spec("folder.filter", radius = DesignTokens.Layout.spaceXlDp),
@@ -1664,7 +1637,7 @@ private fun LayoutToggleIcon(
             .size(width = DesignTokens.Layout.folderTouchDp, height = DesignTokens.Layout.folderToolbarHeightDp)
             .semantics { contentDescription = if (isGrid) "画廊视图" else "列表视图" }
             .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
-            .background(if (selected) palette.ink.copy(alpha = 0.14f) else Color.Transparent)
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Quiet)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1700,13 +1673,13 @@ private fun FolderActionButton(
         modifier = Modifier
             .height(DesignTokens.Layout.folderToolbarHeightDp)
             .clip(RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp))
-            .background(if (primary) palette.stone else palette.ink.copy(alpha = 0.10f))
             .clickable(enabled = !busy, onClick = onClick)
+            .glass(palette, if (primary) GlassLayer.Primary else GlassLayer.Control)
             .padding(horizontal = if (primary) DesignTokens.Layout.gutterDp else DesignTokens.Layout.folderGlyphDp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
     ) {
-        if (busy) PlaybackSpinner() else if (withPlayIcon) {
+        if (busy) PlaybackSpinner(if (primary) palette.inkOnStone else palette.actionInk()) else if (withPlayIcon) {
             TfVectorIcon(
                 icon = TfIcon.Play,
                 tint = if (primary) palette.inkOnStone else palette.inkBright,
@@ -1860,7 +1833,7 @@ private fun FolderTreeList(
                     .fillMaxWidth()
                     .height(DesignTokens.Layout.folderGlyphLargeDp)
                     .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
-                    .background(palette.ink.copy(alpha = 0.07f))
+                    .glass(palette, GlassLayer.Field)
                     .padding(horizontal = DesignTokens.Layout.spaceLgDp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -1935,24 +1908,7 @@ private fun FolderTreeList(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(pillShape)
-                            .then(
-                                if (isActive) {
-                                    Modifier
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    palette.stone.copy(alpha = 0.14f),
-                                                    palette.ink.copy(alpha = 0.08f),
-                                                ),
-                                            ),
-                                        )
-                                        .border(
-                                            width = DesignTokens.Layout.folderStrokeDp,
-                                            color = Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.65f),
-                                            shape = pillShape,
-                                        )
-                                } else Modifier,
-                            ),
+                            .glass(palette, if (isActive) GlassLayer.Selected else GlassLayer.Quiet),
                     ) {
                         Row(
                             modifier = Modifier
