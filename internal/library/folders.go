@@ -787,6 +787,14 @@ func (v SyncSnapshot) Folder(id, childSort, trackSort string) (FolderDetail, boo
 	}
 	if id != FolderRootAll {
 		switch childSort {
+		case "name":
+			// 只有飞牛来源根下的挂载可能改过名。只重排详情副本，保留树上的播放顺序。
+			if id == FolderID(KindFeiniu, "") && slices.ContainsFunc(children, func(c FolderNode) bool { return c.Name != c.RelPath }) {
+				order := collate.New(language.Chinese, collate.IgnoreCase, collate.Numeric)
+				slices.SortStableFunc(children, func(a, b FolderNode) int {
+					return cmp.Or(order.CompareString(a.Name, b.Name), strings.Compare(a.Name, b.Name))
+				})
+			}
 		case "added":
 			slices.SortStableFunc(children, func(a, b FolderNode) int {
 				return cmp.Compare(b.AddedMS, a.AddedMS)

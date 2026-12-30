@@ -290,6 +290,8 @@ func TestFeiniuFolderMountNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := l.IndexVersion()
+	mountID := FolderID(KindFeiniu, "媒体库 3")
+	l.SetRandomExcludedFolders(map[string]bool{mountID: true})
 	check := func() {
 		t.Helper()
 		view := l.Snapshot()
@@ -304,8 +306,20 @@ func TestFeiniuFolderMountNames(t *testing.T) {
 				t.Fatal(node)
 			}
 		}
+		named, ok := view.Folder(root.Folder.ID, "name", "")
+		if !ok || len(named.Children) != len(root.Children) {
+			t.Fatal(named)
+		}
+		for i, rel := range []string{"媒体库 3", "媒体库 4", "现场", "媒体库 2"} {
+			if child := named.Children[i]; child.ID != FolderID(KindFeiniu, rel) || child.Name != want[rel] {
+				t.Fatal("expected display name order", named.Children)
+			}
+		}
 		var ordered []string
 		for row := range view.FolderRows(root.Folder.ID, true, "") {
+			if l.RandomExcluded(row.ID) != strings.HasPrefix(row.FilePath, share) {
+				t.Fatal("wrong mount excluded", row.GUID)
+			}
 			if row.GUID != "g1" {
 				ordered = append(ordered, row.GUID)
 			}
@@ -313,7 +327,6 @@ func TestFeiniuFolderMountNames(t *testing.T) {
 		if !slices.Equal(ordered, []string{"g2", "g3", "g5", "g4", "g6"}) {
 			t.Fatal("mount labels changed playback order", ordered)
 		}
-		mountID := FolderID(KindFeiniu, "媒体库 3")
 		mount, ok := view.Folder(mountID, "", "")
 		if !ok || mount.Folder.Name != "海上电台" || mount.Folder.TotalTracks != 3 || len(mount.Tracks) != 1 ||
 			view.FolderDisplayPath(mount.Folder) != mount.Folder.Name {
@@ -350,6 +363,69 @@ func TestFeiniuFolderMountNames(t *testing.T) {
 		t.Fatal("unchanged rescan invalidated the index", err)
 	}
 	check()
+}
+
+func TestFeiniuFolderVoiceKeepsOriginalExactMatches(t *testing.T) {
+	t.Parallel()
+	l, _ := newLib(t, nil)
+	fn := &fakeRemote{linked: true, songs: []feiniu.Song{
+		song(1, "清晨", "甲", "/vol1/1000/现场/现场2/1.mp3"),
+		song(2, "日出", "甲", "/vol1/1000/现场/夜间精选/电台/2.mp3"),
+		song(3, "潮汐", "乙", "/vol2/1000/现场/1.mp3"),
+		song(4, "海风", "乙", "/vol2/1000/现场/2.mp3"),
+		song(5, "星光", "丙", "/vol3/1000/夜间/1.mp3"),
+		song(6, "夏日", "丁", "/vol4/1000/媒体库3/1.mp3"),
+		song(7, "冬日", "丁", "/vol4/1000/媒体库3/2.mp3"),
+		song(8, "午后", "戊", "/vol5/1000/电台/1.mp3"),
+		song(9, "晨雾", "甲", "/vol1/1000/现场/夜间精选/3.mp3"),
+	}}
+	fn.total = len(fn.songs)
+	l.Servers = []Server{Feiniu{fn}}
+	if err := l.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view := l.Snapshot()
+	// 新共享名可以命中，但不能因歌更多或层级更浅抢走原来的精确点播。
+	for _, tc := range []struct{ query, first, second string }{
+		{"媒体库 3", "媒体库 3", "媒体库 4"},
+		{"现场2", "现场2", "媒体库 2"},
+		{"电台", "夜间精选/电台", "媒体库 5"},
+		{"夜间", "媒体库 3", "夜间精选"},
+	} {
+		found := view.FindFolders(tc.query)
+		if len(found) != 2 || found[0].ID != FolderID(KindFeiniu, tc.first) || found[1].ID != FolderID(KindFeiniu, tc.second) {
+			t.Errorf("%q: %+v", tc.query, found)
+		}
+	}
+}
+
+func TestFeiniuFolderNamesUseSimpleLowercase(t *testing.T) {
+	t.Parallel()
+	l, _ := newLib(t, nil)
+	fn := &fakeRemote{linked: true, songs: []feiniu.Song{
+		song(1, "清晨", "甲", "/vol1/1000/晨间/1.mp3"),
+		song(2, "午后", "甲", "/vol2/1000/ΟΣ/2.mp3"),
+		song(3, "晚霞", "甲", "/vol3/1000/ος/3.mp3"),
+		song(4, "星光", "甲", "/vol4/1000/οσ/4.mp3"),
+		song(5, "夜色", "甲", "/vol5/homes/隐去上层/5.mp3"),
+	}}
+	fn.total = len(fn.songs)
+	l.Servers = []Server{Feiniu{fn}}
+	if err := l.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view := l.Snapshot()
+	names := view.FeiniuFolderNames()
+	if len(names) != 3 || names[FolderID(KindFeiniu, "媒体库 2")] != "ΟΣ" ||
+		names[FolderID(KindFeiniu, "媒体库 3")] != "ος" || names[FolderID(KindFeiniu, "媒体库 4")] != "οσ（2）" {
+		t.Fatal(names)
+	}
+	if found := view.FindFolders("隐去上层"); len(found) != 0 {
+		t.Fatal("unconfirmed name searchable", found)
+	}
+	if found := view.FindFolders("媒体库 5"); len(found) != 1 || found[0].Name != "媒体库 5" {
+		t.Fatal("missing fallback label", found)
+	}
 }
 
 func TestFeiniuFolderRejectsUnconfirmedRoots(t *testing.T) {

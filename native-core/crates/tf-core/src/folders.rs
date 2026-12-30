@@ -63,6 +63,13 @@ fn valid_share_name(name: &str) -> bool {
             .all(|b| b.is_ascii_digit())
 }
 
+// 和服务端 strings.ToLower 一样逐字符转小写，避免整串转换把词尾 Σ 变成 ς。
+fn share_name_key(name: &str) -> String {
+    name.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
+}
+
 fn clean_rel_path(raw: &str) -> Option<(Vec<String>, String)> {
     if raw.trim().is_empty() {
         return None;
@@ -371,12 +378,12 @@ impl FolderTree {
         let mut taken: HashSet<_> = root
             .children
             .iter()
-            .map(|id| self.nodes[id].node.name.trim().to_lowercase())
+            .map(|id| share_name_key(self.nodes[id].node.name.trim()))
             .collect();
         let mut conflicts = HashSet::new();
         for name in names.values() {
-            if !taken.insert(name.to_lowercase()) {
-                conflicts.insert(name.to_lowercase());
+            if !taken.insert(share_name_key(name)) {
+                conflicts.insert(share_name_key(name));
             }
         }
         for (id, name) in names {
@@ -392,7 +399,7 @@ impl FolderTree {
                     .and_then(|s| s.parse::<u64>().ok())
                     .is_some_and(|n| n > 1 && node.rel_path == format!("媒体库 {n}"))
                 && valid_share_name(&name)
-                && !conflicts.contains(&name.to_lowercase())
+                && !conflicts.contains(&share_name_key(&name))
             {
                 node.name = name;
             }
@@ -616,6 +623,12 @@ impl FolderTree {
             .collect();
         if target != FOLDER_ROOT_ALL {
             match child_sort {
+                // 挂载改名后只对详情副本按展示名排序，递归播放仍走原来的子目录顺序。
+                "name" if n.node.source == "feiniu" && n.node.rel_path.is_empty() => {
+                    if children.iter().any(|c| c.name != c.rel_path) {
+                        children.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+                    }
+                }
                 "added" => children.sort_by(|a, b| b.added_ms.cmp(&a.added_ms)),
                 "tracks" => children.sort_by(|a, b| b.total_tracks.cmp(&a.total_tracks)),
                 _ => {}
@@ -874,6 +887,17 @@ mod tests {
         assert_eq!(detail.list_id, old.list_id);
         assert_eq!(detail.playback_id, old.playback_id);
         assert_eq!(tree.ancestors(&child)[2].name, detail.folder.name);
+        let named = tree.detail(&root, "name", "").unwrap();
+        assert_eq!(
+            named
+                .children
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
+            ["A 电台", "Z 电台（2）", "原目录 · 媒体库 2"]
+        );
+        assert_eq!(named.children[1].id, mount);
+        assert_eq!(tree.detail(&root, "", "").unwrap().children[0].id, mount);
         assert_eq!(tree.tracks_in(&root, true, ""), tracks);
         assert!(tree
             .detail(&folder_id("feiniu", "媒体库 4"), "", "")
@@ -887,6 +911,33 @@ mod tests {
         assert_eq!(name("feiniu", "媒体库 10"), "A 电台");
         assert_eq!(name("files", "媒体库 2"), "媒体库 2");
         assert_eq!(name("feiniu", "原目录 · 媒体库 2"), "原目录 · 媒体库 2");
+    }
+
+    #[test]
+    fn feiniu_names_use_the_servers_simple_lowercase() {
+        let mut tree = FolderTree::build(
+            serde_json::from_value(serde_json::json!([
+                {"id":1, "source_kind":"feiniu", "folder_rel":"甲.mp3"},
+                {"id":2, "source_kind":"feiniu", "folder_rel":"媒体库 2/乙.mp3"},
+                {"id":3, "source_kind":"feiniu", "folder_rel":"媒体库 3/丙.mp3"},
+                {"id":4, "source_kind":"feiniu", "folder_rel":"媒体库 4/丁.mp3"},
+                {"id":5, "source_kind":"feiniu", "folder_rel":"媒体库 5/戊.mp3"}
+            ]))
+            .unwrap(),
+        );
+        tree.apply_feiniu_names(BTreeMap::from([
+            (folder_id("feiniu", "媒体库 2"), "ΟΣ".into()),
+            (folder_id("feiniu", "媒体库 3"), "ος".into()),
+            (folder_id("feiniu", "媒体库 4"), "οσ（2）".into()),
+        ]));
+        let root = tree.detail("", "", "").unwrap();
+        assert_eq!(
+            root.children
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
+            ["ΟΣ", "ος", "οσ（2）", "媒体库 5"]
+        );
     }
 
     #[test]
@@ -913,11 +964,13 @@ mod tests {
             tree.apply_feiniu_names(BTreeMap::from([(id.clone(), name.to_owned())]));
             assert_eq!(tree.tree_view(), before);
         }
-        tree.apply_feiniu_names(BTreeMap::from([
-            (id, "Demo".into()),
-            (folder_id("feiniu", "媒体库 3"), "demo".into()),
-        ]));
-        assert_eq!(tree.tree_view(), before);
+        for (a, b) in [("Demo", "demo"), ("ΟΣ", "οσ")] {
+            tree.apply_feiniu_names(BTreeMap::from([
+                (id.clone(), a.into()),
+                (folder_id("feiniu", "媒体库 3"), b.into()),
+            ]));
+            assert_eq!(tree.tree_view(), before);
+        }
     }
 
     #[test]
