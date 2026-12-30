@@ -271,6 +271,7 @@ class AppPreferences(private val context: Context) {
                     val title = o.optString("title").ifBlank { continue }
                     val artist = o.optString("artist")
                     val album = o.optString("album")
+                    val restricted = o.optBoolean("restricted")
                     add(
                         com.trackferry.nativeapp.model.Track(
                             id = id,
@@ -286,7 +287,8 @@ class AppPreferences(private val context: Context) {
                             sourcePlatform = o.optString("source_platform", "曲库"),
                             sourceKey = o.optString("source_key", "library"),
                             origin = o.optString("origin"), note = o.optString("note"), also = o.optString("also"),
-                            restricted = o.optBoolean("restricted"), dead = o.optString("dead"),
+                            restricted = restricted, dead = o.optString("dead"),
+                            restrictedByCoercion = restricted && o.opt("restricted") != true,
                         ),
                     )
                 }
@@ -311,7 +313,8 @@ class AppPreferences(private val context: Context) {
                     .put("stream_url", t.streamUrl.orEmpty())
                     .put("source_platform", t.sourcePlatform)
                     .put("origin", t.origin).put("note", t.note).put("also", t.also)
-                    .put("restricted", t.restricted).put("dead", t.dead).put("source_key", t.sourceKey),
+                    .put("restricted", if (t.restrictedByCoercion) "true" else t.restricted)
+                    .put("dead", t.dead).put("source_key", t.sourceKey),
             )
         }
         prefs.edit().putString("search_sent_tracks.$owner", arr.toString()).apply()

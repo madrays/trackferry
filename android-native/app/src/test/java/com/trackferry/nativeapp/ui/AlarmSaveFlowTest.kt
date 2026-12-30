@@ -1,11 +1,24 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sun.net.httpserver.HttpServer
@@ -20,6 +33,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -75,6 +89,13 @@ class AlarmSaveFlowTest {
                     "{}"
                 }
                 path == "/api/alarms/preview" -> """{"items":[]}"""
+                path == "/api/library/search" -> """{"tracks":[{"id":7,"title":"曲库单曲","restricted":true}]}"""
+                path == "/api/library/online" -> """{"songs":[
+                    {"key":"a:1","title":"会员单曲","restricted":true},
+                    {"key":"a:2","title":"失效单曲","dead":"过期"},
+                    {"key":"a:3","title":"旧版受限","restricted":"true"},
+                    {"key":"a:4","title":"在线单曲"}
+                ]}"""
                 else -> "{}"
             }.toByteArray()
             ex.sendResponseHeaders(code, body.size.toLong())
@@ -117,6 +138,44 @@ class AlarmSaveFlowTest {
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("编辑音乐闹钟").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun singleSongPickerSharesSearchPreferenceAndOnlyPicksPlayableOnlineSongs() {
+        val owner = searchPreferenceOwner("fake", "", 1L, false)
+        val picked = mutableListOf<String>()
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AlarmSongPicker(app, "原选曲", false, "", null, retry = {}) { kind, _, _ -> picked.add(kind) }
+                }
+            }
+        }
+        val toggle = rule.onNodeWithContentDescription("显示会员歌曲")
+        toggle.assertIsOff()
+        rule.onNode(hasSetTextAction()).performTextInput("单曲")
+        rule.onNodeWithText("搜索").performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("在线单曲").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithText("曲库单曲").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("会员单曲").assertDoesNotExist()
+        rule.onNodeWithText("失效单曲").assertIsNotEnabled()
+        rule.onNodeWithText("旧版受限").assertIsNotEnabled()
+        rule.onNodeWithText("曲库单曲").assertIsEnabled()
+        toggle.performClick().assertIsOn()
+        assertTrue(app.preferences.loadSearchShowRestricted(owner))
+        for (title in listOf("会员单曲", "失效单曲", "旧版受限")) {
+            rule.onNodeWithText(title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        }
+        rule.onNodeWithText("原选曲", substring = true).assertExists()
+        assertTrue(picked.isEmpty())
+        rule.onNodeWithText("在线单曲").performScrollTo().performClick()
+        rule.onNodeWithText("曲库单曲").performScrollTo().performClick()
+        assertEquals(listOf("online", "track"), picked)
+        toggle.performScrollTo().performClick().assertIsOff()
+        assertFalse(app.preferences.loadSearchShowRestricted(owner))
+        rule.onNodeWithText("会员单曲").assertDoesNotExist()
     }
 
     @Test

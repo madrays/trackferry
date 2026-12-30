@@ -3,9 +3,11 @@ package com.trackferry.nativeapp.ui
 import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.SandboxRepository
 import com.trackferry.nativeapp.network.ClientApiService
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,22 +68,43 @@ class SearchParityTest {
         assertTrue(searchTrackUnavailable(online = true, track = deadOnly))
     }
 
+    @Test fun stringTrueStaysVisibleButLockedIncludingAfterSavingRecentTracks() {
+        val parsed = ClientApiService.parseSearchJson(
+            """{"songs":[
+                {"key":"a:1","title":"普通"},
+                {"key":"a:2","title":"字符串","restricted":"true"},
+                {"key":"a:3","title":"会员","restricted":true},
+                {"key":"a:4","title":"数字","restricted":1}
+            ]}""",
+        )
+        val store = AppPreferences(RuntimeEnvironment.getApplication())
+        val owner = "test-search-lock:1:false"
+        store.saveRecentSentTracks(owner, parsed)
+        for (rows in listOf(parsed, store.loadRecentSentTracks(owner))) {
+            assertEquals(listOf("a:1", "a:2", "a:4"), filterOnlineSearchTracks(rows, false).map { it.id })
+            assertEquals(1, hiddenOnlineRestrictedCount(rows, false))
+            assertEquals(listOf("a:2", "a:3"), rows.filter { searchTrackUnavailable(true, it) }.map { it.id })
+            assertEquals(listOf(rows[0], rows[3]) to 0, searchQueue("歌手", rows[0], rows))
+        }
+    }
+
     @Test fun rawOnlineResultsKeepDedupOrderAndPagingSemantics() {
         val base = SandboxRepository().library.value.tracks.first()
         val normal = base.copy(id = "n", title = "普通", restricted = false, dead = "")
         val restricted = base.copy(id = "r", title = "会员", restricted = true, dead = "")
-        val paged = nextOnlineSearchPage(emptySet(), listOf(normal, restricted, normal, restricted), serverMore = true)
+        val first = JSONObject("""{"page":1,"more":true}""")
+        val paged = nextOnlineSearchPage(emptySet(), listOf(normal, restricted, normal, restricted), 1, first)
         assertEquals(listOf("n", "r"), paged.fresh.map { it.id })
-        assertTrue(paged.hasMore)
+        assertEquals(2, paged.nextPage)
 
-        val hiddenOnly = nextOnlineSearchPage(setOf("n"), listOf(restricted), serverMore = true)
+        val hiddenOnly = nextOnlineSearchPage(setOf("n"), listOf(restricted), 2, JSONObject("""{"page":2,"more":true}"""))
         assertTrue(hiddenOnly.fresh.isNotEmpty())
         assertTrue(filterOnlineSearchTracks(hiddenOnly.fresh, showRestricted = false).isEmpty())
-        assertTrue(hiddenOnly.hasMore)
+        assertEquals(3, hiddenOnly.nextPage)
 
-        val repeated = nextOnlineSearchPage(setOf("n", "r"), listOf(normal, restricted), serverMore = true)
+        val repeated = nextOnlineSearchPage(setOf("n", "r"), listOf(normal, restricted), 2, first)
         assertTrue(repeated.fresh.isEmpty())
-        assertFalse(repeated.hasMore)
+        assertNull(repeated.nextPage)
 
         val merged = mergeOnlineSearchTracks(listOf(normal), listOf(restricted, normal, restricted))
         assertEquals(listOf("n", "r"), merged.map { it.id })
@@ -91,6 +114,43 @@ class SearchParityTest {
         assertFalse(onlineLoadMoreVisible(onlineScope = true, filterTab = 0, visibleTracks = listOf(normal), hasMore = true))
         assertFalse(onlineLoadMoreVisible(onlineScope = true, filterTab = 1, visibleTracks = emptyList(), hasMore = false))
         assertFalse(onlineLoadMoreVisible(onlineScope = false, filterTab = 1, visibleTracks = emptyList(), hasMore = true))
+    }
+
+    @Test fun duplicateSecondPageStillReachesOrdinarySongOnThirdPage() {
+        val base = SandboxRepository().library.value.tracks.first()
+        val member = base.copy(id = "r", title = "会员", restricted = true)
+        val normal = base.copy(id = "n", title = "普通", restricted = false)
+        val first = nextOnlineSearchPage(emptySet(), listOf(member), 1, JSONObject("""{"page":1,"more":true}"""))
+        val second = nextOnlineSearchPage(setOf(member.id), listOf(member), requireNotNull(first.nextPage),
+            JSONObject("""{"page":2,"more":true}"""))
+        assertTrue(second.fresh.isEmpty())
+        assertEquals(3, second.nextPage)
+        val visible = filterOnlineSearchTracks(first.fresh + second.fresh, false)
+        assertTrue(visible.isEmpty())
+        assertTrue(onlineLoadMoreVisible(true, 0, visible, second.nextPage != null))
+        assertTrue(onlineLoadMoreVisible(true, 1, visible, second.nextPage != null))
+
+        val third = nextOnlineSearchPage(setOf(member.id), listOf(normal), requireNotNull(second.nextPage),
+            JSONObject("""{"page":3,"more":false}"""))
+        assertNull(third.nextPage)
+        val raw = first.fresh + second.fresh + third.fresh
+        assertEquals(listOf(normal), filterOnlineSearchTracks(raw, false))
+        assertEquals(listOf(member, normal), filterOnlineSearchTracks(raw, true))
+    }
+
+    @Test fun emptyPagesFollowServerProgressAndRespectTheTenPageLimit() {
+        fun next(requested: Int, page: Int?, more: Boolean = true) = nextOnlineSearchPage(
+            emptySet(), emptyList(), requested, JSONObject().put("page", page).put("more", more),
+        ).nextPage
+        assertEquals(3, next(2, null))
+        assertEquals(5, next(2, 4))
+        assertEquals(10, next(9, 9))
+        assertNull(next(10, null))
+        assertNull(next(10, 10))
+        assertNull(next(2, 11))
+        assertNull(next(1, 0))
+        assertNull(next(3, 2))
+        assertNull(next(2, 2, more = false))
     }
 
     @Test fun queueStillSkipsRestrictedAndDeadSongsWhenToggleShowsThem() {
