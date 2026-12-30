@@ -1,15 +1,19 @@
 package media
 
-// CueSource is the identity available from the server's listing. It has
-// no cut points. Size and rate here belong to the album, not the song.
+// CueSource describes the listed source file before conversion. For CUE
+// tracks, size and rate belong to the album and no cut points are available.
 type CueSource struct {
 	Scope      string
 	Format     string
 	Size       int64
 	Rate, Bits int
 	DeclaredMS int64
-	DTS        bool `json:",omitempty"` // standalone DTS uses the same verified MP3 path
+	DTS        bool `json:",omitempty"`
+	WMA        bool `json:",omitempty"`
 }
+
+// Standalone songs use the verified MP3 path without belonging to a CUE sheet.
+func (s CueSource) Standalone() bool { return s.DTS || s.WMA }
 
 // Cue is kept only for verified songs. A new scan generation gets its own
 // cache key. Version identifies the actual audio, even across evictions.

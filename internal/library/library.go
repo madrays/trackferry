@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"trackferry/internal/audio"
+	"trackferry/internal/feiniu"
 	"trackferry/internal/names"
 	"trackferry/internal/store"
 )
@@ -437,6 +438,11 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 	}
 	rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool {
 		k := l.sourceOf(t)
+		// A previous scan could accept a .wma by a conflicting format tag.
+		// Keep it out of playback until the startup scan verifies the MP3.
+		if k == KindFeiniu && t.Cue == nil && feiniu.WMAPath(t.FilePath) {
+			return true
+		}
 		_, on := rank[k]
 		return k != "" && !on || t.Cue != nil && t.Cue.Local == nil && t.Cue.Source.Scope != cueScope
 	})

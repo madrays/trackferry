@@ -23,6 +23,7 @@ type techView struct {
 	// From is the original's label when this is a smaller copy made of it.
 	From          string `json:"from,omitempty"`
 	DTS           bool   `json:"dts,omitempty"`
+	WMA           bool   `json:"wma,omitempty"`
 	Cue           bool   `json:"cue,omitempty"`
 	OriginalOnly  bool   `json:"original_only,omitempty"`
 	MissingTailMS int64  `json:"missing_tail_ms,omitempty"`
@@ -162,12 +163,16 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 		tt.Kbps = 320
 		v := viewOf(tt, true)
 		src := t.Cue.Source
-		v.Cue, v.DTS, v.MissingTailMS = !src.DTS, src.DTS, t.Cue.MissingMS
-		v.From = viewOf(online.Tech{Format: src.Format, SampleRate: src.Rate, Bits: src.Bits}, true).Label
-		if src.DTS {
-			v.Label += " · DTS 转码"
+		v.Cue, v.DTS, v.WMA, v.MissingTailMS = !src.Standalone(), src.DTS, src.WMA, t.Cue.MissingMS
+		switch {
+		case src.DTS:
 			v.From = "DTS"
-		} else {
+			v.Label += " · DTS 转码"
+		case src.WMA:
+			v.From = "WMA"
+			v.Label += " · WMA 转码"
+		default:
+			v.From = viewOf(online.Tech{Format: src.Format, SampleRate: src.Rate, Bits: src.Bits}, true).Label
 			v.Label += " · CUE 仅转码"
 			v.From = strings.TrimSpace(v.From + " 整轨")
 		}

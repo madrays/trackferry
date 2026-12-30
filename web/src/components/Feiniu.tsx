@@ -231,6 +231,7 @@ const skipWhy: Record<string, string> = {
 };
 const feiniuSkipWhy: Record<string, string> = {
   ...skipWhy,
+  format: '格式暂不支持。可直接收录 MP3、FLAC、M4A、AAC、OGG 和 WAV。WMA 和 DTS 歌曲会单独核对转码结果',
   cue: '上次同步跳过了 CUE 分轨。再同步一次，飞牛能提供完整单曲的歌会自动加入曲库',
   dts: '上次同步跳过了 DTS 歌曲。再同步一次，飞牛能转成完整 MP3 的歌会自动加入曲库',
 };

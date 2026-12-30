@@ -55,7 +55,7 @@ func feiniuRows(songs []feiniu.Song) []Row {
 	for _, s := range songs {
 		t, why := remoteRow(s)
 		row := Row{Track: t, GUID: s.GUID, FilePath: s.Audio.Path, Skip: why, Name: skippedName(s)}
-		if s.Cue && !s.DTS() {
+		if s.Cue && !s.DTS() && !s.WMA() {
 			row.cueKey = s.CueFileKey()
 		}
 		out = append(out, row)
@@ -602,7 +602,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	if uncertain && scope != "" {
 		// A duplicate page can hide a single cut or the entire file, even twice.
 		// Do not change the selected GUID or the eligibility of the remaining cuts.
-		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return r.Track.Cue == nil || !r.Track.Cue.Source.DTS })
+		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return r.Track.Cue == nil || !r.Track.Cue.Source.Standalone() })
 		rejected, hearts = nil, nil
 	} else if scope != "" {
 		changes, err = l.resolveCueFiles(ctx, srv, cueRows, files, known, seen, fresh, hearts)
@@ -640,9 +640,12 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		old := known[t.Path]
 		t.ID = old.ID
 		if t.Cue != nil && t.DurationMS <= 0 {
-			if t.Cue.Source.DTS {
+			switch {
+			case t.Cue.Source.DTS:
 				rep.skip(dtsNoDuration, t.Title)
-			} else {
+			case t.Cue.Source.WMA:
+				rep.skip(wmaNoDuration, t.Title)
+			default:
 				rep.skip(cueNoDuration, t.Title)
 			}
 			discard(t.Path)
@@ -709,7 +712,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		if _, ok := seen[p]; ok {
 			continue
 		}
-		if uncertain && scope != "" && (t.Cue != nil && !t.Cue.Source.DTS || files[t.FilePath].SongPath == p) {
+		if uncertain && scope != "" && (t.Cue != nil && !t.Cue.Source.Standalone() || files[t.FilePath].SongPath == p) {
 			continue
 		}
 		if uncertain && !previous[t.ID] {
@@ -770,6 +773,7 @@ func skippedName(s feiniu.Song) string {
 // A song without a title is named after its file, as the music folder does.
 func remoteRow(s feiniu.Song) (store.TrackRow, string) {
 	dts := s.DTS()
+	wma := !dts && s.WMA()
 	format := formats[strings.ToLower(path.Ext(s.Audio.Path))]
 	if format == "" {
 		format = formats["."+strings.ToLower(s.Audio.Format)]
@@ -784,7 +788,7 @@ func remoteRow(s feiniu.Song) (store.TrackRow, string) {
 	switch {
 	case s.GUID == "" || title == "":
 		return store.TrackRow{}, "broken"
-	case !s.Cue && !dts && format == "":
+	case !s.Cue && !dts && !wma && format == "":
 		return store.TrackRow{}, "format"
 	}
 	var as []string
@@ -800,11 +804,16 @@ func remoteRow(s feiniu.Song) (store.TrackRow, string) {
 	if strings.EqualFold(s.Audio.Codec, "alac") {
 		t.Format = "alac"
 	}
-	if s.Cue || dts {
-		if t.Format == "" {
+	if s.Cue || dts || wma {
+		if wma {
+			t.Format = "wma"
+		} else if t.Format == "" {
 			t.Format = strings.ToLower(s.Audio.Format)
 		}
-		t.Cue = &media.Cue{Source: media.CueSource{DTS: dts && !s.Cue, Format: t.Format, Rate: t.SampleRate, Bits: t.Bits, Size: t.Size, DeclaredMS: t.DurationMS}}
+		t.Cue = &media.Cue{Source: media.CueSource{
+			DTS: dts && !s.Cue, WMA: wma && !s.Cue,
+			Format: t.Format, Rate: t.SampleRate, Bits: t.Bits, Size: t.Size, DeclaredMS: t.DurationMS,
+		}}
 		t.Format, t.Size, t.Bits, t.SampleRate = "mp3", 0, 0, 0
 	}
 	if s.Album != nil {

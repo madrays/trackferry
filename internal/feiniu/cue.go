@@ -131,7 +131,7 @@ func (c *CueCache) Open(ctx context.Context, guid string, cue *media.Cue, size i
 	return f, nil
 }
 
-// convert is the only audio source for an indexed CUE or DTS song. A single slot
+// convert is the only audio source for CUE, DTS and WMA songs. A single slot
 // keeps background imports from flooding the NAS, and quit is per GUID.
 func (cache *CueCache) convert(ctx context.Context, guid string, src media.CueSource, w io.Writer) (CueResult, error) {
 	m := cache.Manager
@@ -217,6 +217,12 @@ func (s Song) CueFileKey() string {
 // CueHeader is the only exception to the original-stream guard. It gives the
 // scanner metadata only, never a reader that could reach a player.
 func (m *Manager) CueHeader(ctx context.Context, guid, format string, size int64) (audio.Meta, error) {
+	m.mu.RLock()
+	transcodeOnly := m.cue[guid].transcodeOnly
+	m.mu.RUnlock()
+	if transcodeOnly {
+		return audio.Meta{}, ErrCue
+	}
 	c, err := m.client()
 	if err != nil {
 		return audio.Meta{}, audio.ErrRemoteRead
