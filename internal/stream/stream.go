@@ -255,6 +255,7 @@ type item struct {
 	off, total int64
 	expires    time.Time
 	here       bool   // heard in a browser, not on a speaker
+	preload    bool   // 网页预取已由服务端核对归属
 	tail       string // key in tails; empty for downloads and speakers
 	speech     bool   // short-lived AI reply
 	speechSize int64
@@ -667,8 +668,9 @@ func (s *Server) ProxyHere(w http.ResponseWriter, r *http.Request, open Opener, 
 }
 
 func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item, key string) {
+	it.preload = w.Header().Get("X-TrackFerry-Preload") == "1"
 	// 下载和网页预取要的是完整文件，不能消费或留下正式播放的尾部重试记录。
-	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" && w.Header().Get("X-TrackFerry-Preload") == "" {
+	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" && !it.preload {
 		it.tail = key
 	}
 	it.here, it.h.fetched, it.h.restarted = true, make(chan struct{}), make(chan struct{})
@@ -957,6 +959,18 @@ func withoutAddress(err error) string {
 	return addressLike.ReplaceAllString(err.Error(), "…")
 }
 
+// .strm 跳转后可能拿到登录页。预取先看来源实际返回的类型，不能让文件名
+// 推断的音频类型盖过它。没标类型或只标了二进制的直链仍沿用原来的推断。
+func preloadAudioType(ctype string) bool {
+	t, _, _ := strings.Cut(ctype, ";")
+	t = strings.ToLower(strings.TrimSpace(t))
+	switch t {
+	case "", "application/octet-stream", "binary/octet-stream", "application/ogg", "application/x-flac", "application/mp4":
+		return true
+	}
+	return strings.HasPrefix(t, "audio/")
+}
+
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -969,7 +983,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); !it.fixedType && strings.HasPrefix(strings.ToLower(ct), "audio/") {
+	ct := resp.Header.Get("Content-Type")
+	if it.preload && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) && !preloadAudioType(ct) {
+		w.Header().Del("Content-Type")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !it.fixedType && strings.HasPrefix(strings.ToLower(ct), "audio/") {
 		w.Header().Set("Content-Type", ct)
 	}
 	if it.tail != "" {
@@ -1020,7 +1040,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 // steady wraps a response so it survives its source breaking off; nil when the response does
 // not say which bytes it holds.
 func (s *Server) steady(ctx context.Context, it *item, resp *http.Response, cancel context.CancelFunc) *steady {
-	st := &steady{ctx: ctx, open: it.open, body: resp.Body, cancel: cancel, note: s.reopened(it)}
+	st := &steady{ctx: ctx, open: it.open, body: resp.Body, cancel: cancel, note: s.reopened(it), preload: it.preload}
 	switch resp.StatusCode {
 	case http.StatusOK:
 		if resp.ContentLength <= 0 {

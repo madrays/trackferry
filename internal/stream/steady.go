@@ -30,6 +30,8 @@ type steady struct {
 	note   func(off int64)
 	broke  error // what the last reading ended with
 	spent  bool  // the source answered the last reopening, but had nothing from there on to give
+
+	preload bool // 断线续读也不能把错误页拼进预取的音频
 }
 
 func (s *steady) Read(p []byte) (int, error) {
@@ -105,7 +107,7 @@ func (s *steady) at(from int64) (io.ReadCloser, context.CancelFunc, error) {
 		return nil, nil, err
 	}
 	var a, b, total int64
-	ok := resp.StatusCode == http.StatusPartialContent
+	ok := resp.StatusCode == http.StatusPartialContent && (!s.preload || preloadAudioType(resp.Header.Get("Content-Type")))
 	if ok {
 		_, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &a, &b, &total)
 		ok = err == nil && a == from && (s.total <= 0 || total == s.total)

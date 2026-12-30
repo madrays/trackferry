@@ -70,6 +70,64 @@ func TestSTRMRemoteRedirectAndRangeProxy(t *testing.T) {
 	}
 }
 
+func TestSTRMPreloadChecksRedirectTarget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, contentType, data string
+		status                  int
+		wantType                string // 空表示预取应当放弃
+	}{
+		{"login", "Text/HTML; charset=utf-8", "<html>login</html>", 200, ""},
+		{"error", "application/problem+json", `{"error":"gone"}`, 206, ""},
+		{"image", "image/png", "fake image", 200, ""},
+		{"audio", "audio/mpeg", "ID3fake", 206, "audio/mpeg"},
+		{"other audio", "audio/flac", "fLaCfake", 200, "audio/flac"},
+		{"binary", "application/octet-stream", "ID3fake", 200, "audio/mpeg"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/link" {
+					http.Redirect(w, r, "/file", http.StatusFound)
+					return
+				}
+				w.Header().Set("Content-Type", tc.contentType)
+				if tc.status == http.StatusPartialContent {
+					http.ServeContent(w, r, "file", time.Time{}, strings.NewReader(tc.data))
+					return
+				}
+				w.Write([]byte(tc.data))
+			}))
+			defer up.Close()
+			dir := t.TempDir()
+			const name = "song.mp3.strm"
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(up.URL+"/link"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := New("", dir)
+			for _, preload := range []bool{true, false} {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest(http.MethodGet, "/api/here/audio?track=1", nil)
+				r.Header.Set("Range", "bytes=0-99")
+				if preload {
+					w.Header().Set("X-TrackFerry-Preload", "1")
+				}
+				if err := s.SongHere(w, r, name, "", false); err != nil {
+					t.Fatal(err)
+				}
+				if preload && tc.wantType == "" {
+					if w.Code != http.StatusNoContent || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" || w.Header().Get("Content-Range") != "" {
+						t.Fatalf("unexpected preload response: %d %v %q", w.Code, w.Header(), w.Body)
+					}
+					continue
+				}
+				if w.Code != tc.status || w.Body.String() != tc.data || tc.wantType != "" && w.Header().Get("Content-Type") != tc.wantType {
+					t.Fatalf("preload=%t: %d %v %q", preload, w.Code, w.Header(), w.Body)
+				}
+			}
+		})
+	}
+}
+
 func TestSTRMLocalTarget(t *testing.T) {
 	musicDir := t.TempDir()
 	extDir := t.TempDir()
