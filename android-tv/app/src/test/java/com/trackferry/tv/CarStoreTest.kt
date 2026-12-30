@@ -1,6 +1,5 @@
 package com.trackferry.tv
 
-import androidx.media3.common.Player
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,11 +98,22 @@ class CarStoreTest {
         assertTrue(skipAfter(60_000) >= 10_000)
     }
 
-    @Test fun songsStoredAheadFollowThePlayMode() {
-        assertEquals(listOf(5, 0, 1), aheadOf(6, 4, Player.REPEAT_MODE_ALL))
-        assertEquals(listOf(5), aheadOf(6, 4, Player.REPEAT_MODE_OFF))
-        assertEquals(emptyList<Int>(), aheadOf(6, 4, Player.REPEAT_MODE_ONE))
-        assertEquals(emptyList<Int>(), aheadOf(1, 0, Player.REPEAT_MODE_ALL))
+    @Test fun nextAudioNetworkAndHeadroomRespectTheDeviceSettings() {
+        val defaults = PreloadOptions()
+        assertTrue(defaults.allows(true, saving = false))
+        assertFalse(defaults.allows(false, saving = false))
+        assertFalse(defaults.allows(null, saving = false))
+        assertFalse(defaults.copy(network = PreloadNetwork.Off).allows(true, saving = false))
+        val all = defaults.copy(network = PreloadNetwork.All)
+        assertTrue(all.allows(false, saving = false))
+        assertTrue(all.allows(null, saving = false))
+        assertFalse(all.allows(true, saving = true))
+        assertFalse(defaults.ready(false, 60_001, 40_000))
+        assertTrue(defaults.ready(false, 60_000, 40_000))
+        assertTrue(defaults.copy(weak = true).ready(false, 120_000, 40_000))
+        assertFalse(defaults.copy(weak = true).ready(false, 100_000, 20_000))
+        assertTrue(defaults.ready(true, 200_000, 140_000))
+        assertFalse(defaults.ready(true, 10_000, 8_000))
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

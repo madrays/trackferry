@@ -55,6 +55,7 @@ internal object CarMode {
     private fun store(context: Context): SharedPreferences = context.getSharedPreferences("car", Context.MODE_PRIVATE)
 
     fun load(context: Context) {
+        PreloadSettings.load(context)
         val television = television(context)
         val touch = touchscreen(context)
         val kept = store(context)

@@ -192,7 +192,17 @@ class CarCacheTest {
             val songs = listOf(NasTrack(1, "当前", "", "", "", 0), NasTrack(2, "接下来", "", "", "", 0, "album"))
             player.setMediaItems(songs.map { it.mediaItem(true) })
             CarStore.writer(2, 320)!!.cache()
-            coroutineScope { CarDriver(player, this).step() }
+            CarKeeper.allowMetered(app, true)
+            PreloadSettings.choose(app, PreloadOptions(PreloadNetwork.All))
+            var time = 0L
+            val ahead = coroutineScope {
+                NextAudio(app, this) { time }.also {
+                    it.attach(BufferedQueue(player))
+                    time = 4_000
+                    it.step()
+                }
+            }
+            ahead.close()
             assertEquals(2, extras.size)
             assertEquals(listOf(320), rates)
             assertTrue(CarStore.used.value > 100L)
@@ -206,6 +216,8 @@ class CarCacheTest {
             assertTrue(offline.lyrics(1).lines.isEmpty())
             assertEquals(2, extras.size)
         } finally {
+            PreloadSettings.choose(app, PreloadOptions())
+            CarKeeper.allowMetered(app, false)
             player.release()
             Dispatchers.resetMain()
         }

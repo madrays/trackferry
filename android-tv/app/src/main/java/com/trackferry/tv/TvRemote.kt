@@ -43,6 +43,7 @@ internal fun NasTrack.mediaItem(withUri: Boolean): MediaItem {
                 if (source.isNotBlank()) putString("source", source)
                 if (origin.isNotBlank()) putString("origin", origin)
                 if (byName) putBoolean("by_name", true)
+                if (restricted || memberOnly || dead.isNotBlank() || online.isNotBlank()) putBoolean("skip_preload", true)
             }).build())
     if (withUri) media.setUri(mediaUri(key, title, artist))
     return media.build()
@@ -55,7 +56,7 @@ internal fun mediaUri(ref: String, title: String, artist: String): Uri = Uri.par
         val lockedKbps = NasPlayback.connection?.link?.kbpsNow() ?: 0
         appendQueryParameter("kbps", lockedKbps.toString())
         // 本机区分队列里重复的同一首。NasConnection.audio 只转发曲目和码率。
-        if (CarMode.on.value) appendQueryParameter("entry", UUID.randomUUID().toString())
+        appendQueryParameter("entry", UUID.randomUUID().toString())
     } else {
         appendQueryParameter("online", ref)
         appendQueryParameter("title", title)

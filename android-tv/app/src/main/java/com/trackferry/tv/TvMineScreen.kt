@@ -67,9 +67,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,7 +84,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal enum class SettingItem { Server, Sound, HomeQuality, AwayQuality, Screen, Car, Update, About }
+internal enum class SettingItem { Server, Sound, HomeQuality, AwayQuality, Preload, Screen, Car, Update, About }
 
 /** 左栏列哪些。电视上没有「车机模式」。 */
 internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buildList {
@@ -89,6 +92,7 @@ internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buil
     add(SettingItem.Sound)
     add(SettingItem.HomeQuality)
     if (both) add(SettingItem.AwayQuality)
+    add(SettingItem.Preload)
     add(SettingItem.Screen)
     if (car) add(SettingItem.Car)
     add(SettingItem.Update)
@@ -98,7 +102,7 @@ internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buil
 private val OnlineGreen = Color(0xFF6FE0B8)
 
 /**
- * 电视设置页：左栏 7 项，右边直接铺在背景上，中间只隔一条两头渐隐的细线。
+ * 电视设置页：左栏分组，右边直接铺在背景上，中间只隔一条两头渐隐的细线。
  * 短屏及底部有播放条时，两栏独立滚动，焦点往返保留当前设置项。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -170,6 +174,7 @@ internal fun TvMineScreen(
         SettingItem.Sound -> "音效"
         SettingItem.HomeQuality -> if (both) "在家音质" else "音质"
         SettingItem.AwayQuality -> "在外音质"
+        SettingItem.Preload -> "预加载与缓存"
         SettingItem.Screen -> "屏保"
         SettingItem.Car -> "车机模式"
         SettingItem.Update -> "应用更新"
@@ -181,6 +186,7 @@ internal fun TvMineScreen(
         SettingItem.Sound -> eqPreset(sound).label
         SettingItem.HomeQuality -> qualityName(if (both) link.homeKbps else link.activeKbps)
         SettingItem.AwayQuality -> qualityName(link.awayKbps)
+        SettingItem.Preload -> ""
         SettingItem.Screen -> if (awake) "播放常亮" else "跟随系统"
         SettingItem.Car -> if (carOn) "已打开" else "已关闭"
         SettingItem.Update -> when (val s = step) {
@@ -197,6 +203,7 @@ internal fun TvMineScreen(
         SettingItem.Server -> TvGlyph.Home
         SettingItem.Sound -> TvGlyph.Volume
         SettingItem.HomeQuality, SettingItem.AwayQuality -> TvGlyph.Discover
+        SettingItem.Preload -> TvGlyph.Download
         SettingItem.Screen, SettingItem.Car -> TvGlyph.Screen
         SettingItem.Update -> TvGlyph.Download
         SettingItem.About -> TvGlyph.About
@@ -315,6 +322,7 @@ internal fun TvMineScreen(
                                 chooseQuality(context, nas, away, kbps)
                             }
                         }
+                        SettingItem.Preload -> PreloadPane(nas, scroll, short, rightTarget)
                         SettingItem.Screen -> ScreenPane(awake, short, rightTarget) { ScreenSettings.choose(context, it) }
                         SettingItem.Car -> CarPane(nas, scroll, carOn, carSize, short, rightTarget, spot, landed, openKeep)
                         SettingItem.Update -> UpdatePane(nas, version, short, rightTarget)
@@ -383,14 +391,12 @@ private fun SettingNavRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StageIcon(glyph, Modifier.size(17.dp), ink)
-            Text(
+            FitText(
                 title,
                 Modifier.weight(1f),
                 color = ink,
                 fontSize = if (short) 15.sp else 17.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (alertDot) Box(Modifier.size(6.dp).clip(CircleShape).background(FocusAmber))
             if (value.isNotEmpty()) Text(value, color = if (alertDot) FocusAmber else Muted.copy(alpha = .82f), fontSize = if (short) 12.sp else 13.sp, maxLines = 1)
@@ -633,6 +639,58 @@ internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, o
                 enabled = option.available, selected = selected, look = ButtonLook.Large) {
                 ScreenSettings.choose(context, option)
             }
+        }
+    }
+}
+
+@Composable
+internal fun PreloadPane(nas: NasConnection, scroll: ScrollState, short: Boolean, focus: FocusRequester) {
+    val context = LocalContext.current
+    val options by PreloadSettings.options.collectAsState()
+    val car = LocalCarFrame.current != null
+    val size = rememberSize()
+    fun choice(on: Boolean) = Modifier.semantics { role = Role.RadioButton; selected = on }
+    PaneTitle("预加载与缓存", short, "提前准备下一首 · 只在本机生效")
+    Column {
+        for (mode in PreloadNetwork.entries) {
+            val on = mode == options.network
+            OptionRow(mode.label, mode.note, on, short, choice(on).then(if (on) Modifier.focusRequester(focus) else Modifier)) {
+                PreloadSettings.choose(context, options.copy(network = mode))
+            }
+        }
+        Text("只预加载曲库歌曲，当前播放优先。系统省流量时暂停预加载。" +
+            if (car) "关闭自动存歌或暂停存歌时不预加载。在外网络还需在「车机模式」里允许存歌。" else "",
+            Modifier.padding(start = 16.dp, top = 8.dp), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+    }
+    PaneTitle("播放缓冲", short, "按可用内存调整，不改变音质设置")
+    Column {
+        OptionRow("常规", "使用默认缓冲", !options.weak, short, choice(!options.weak)) {
+            PreloadSettings.choose(context, options.copy(weak = false))
+        }
+        OptionRow("弱网", "多缓冲当前曲目，更早准备下一首", options.weak, short, choice(options.weak)) {
+            PreloadSettings.choose(context, options.copy(weak = true))
+        }
+    }
+    if (car) {
+        CarKeepSettings(nas, scroll, short, null, {}, automaticOnly = true) { label, desc, on, choose ->
+            OptionRow(label, desc, on, short, choice(on), choose)
+        }
+    } else {
+        val used by PreloadSettings.used.collectAsState()
+        PaneTitle("临时缓存", short, "已用 ${size(used)} · 当前播放的文件换歌后释放")
+        Column {
+            for (mb in preloadSizes) {
+                val on = mb == options.sizeMb
+                OptionRow("$mb MB", when (mb) {
+                    32 -> "适合空间较小的设备"
+                    64 -> "默认容量"
+                    else -> "适合较大的无损文件"
+                }, on, short, choice(on)) { PreloadSettings.choose(context, options.copy(sizeMb = mb)) }
+            }
+        }
+        TvButton("清理临时缓存", Modifier.hang()) {
+            PlaybackService.clearPreload?.invoke()
+            Toast.makeText(context, "已停止提前准备，正在播放的文件换歌后释放", Toast.LENGTH_SHORT).show()
         }
     }
 }
