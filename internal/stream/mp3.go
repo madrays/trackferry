@@ -501,8 +501,8 @@ func (m *MP3) trim(keep string) {
 	}
 }
 
-// SongMP3 registers a lossless library song as MP3, converting it first (or taking the
-// converted file from before). ErrNotLossless: the song needs no converting.
+// SongMP3 registers a lossless song or an explicitly requested WMA compatibility
+// copy. The caller decides whether this speaker needs WMA converted.
 func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration) (*Handle, error) {
 	if err := s.Ready(); err != nil {
 		return nil, err
@@ -510,7 +510,7 @@ func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration
 	if m := s.representation(rel); m != nil && !m.Local {
 		return s.registerMedia(ctx, m, label)
 	}
-	out, err := s.mp3Of(ctx, rel)
+	out, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false)
 	if err != nil {
 		return nil, err
 	}
@@ -591,6 +591,14 @@ func (s *Server) HasAt(rel string, kbps int, aac bool) bool {
 		return ok
 	}
 	if s.remote(rel) {
+		if open, ext := s.Remote(rel); strings.EqualFold(ext, ".wma") {
+			file := s.wmaFile(rel)
+			if open == nil || file.Version == "" {
+				return false
+			}
+			_, ok := s.MP3.Cached(file.key(rel, kbps, aac))
+			return ok
+		}
 		_, ok := s.MP3.Cached(variantAs(rel, kbps, aac))
 		return ok
 	}
@@ -727,10 +735,24 @@ func (s *Server) localKey(rel string) (string, error) {
 	return key, nil
 }
 
-// mp3At converts a song to MP3 at kbps, or to AAC when aac. any: whatever its format (a smaller
-// copy for a slow connection); otherwise only lossless songs convert and the rest are
-// ErrNotLossless.
+type conversionUse uint8
+
+const (
+	losslessOnly conversionUse = iota
+	speakerMP3
+	browserCopy
+)
+
+// mp3At converts any format on request, but only lossless songs for preloading.
 func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool) (string, error) {
+	use := losslessOnly
+	if any {
+		use = browserCopy
+	}
+	return s.convertSong(ctx, rel, kbps, use, aac)
+}
+
+func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conversionUse, aac bool) (string, error) {
 	if s.MP3 == nil {
 		return "", errors.New("没有 ffmpeg")
 	}
@@ -748,7 +770,10 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 		if open == nil {
 			return "", errors.New("song is no longer in the library")
 		}
-		if !any && !Lossless(ext) && ext != ".alac" {
+		if strings.EqualFold(ext, ".wma") && use != losslessOnly {
+			return s.wmaAt(ctx, rel, open, kbps, aac)
+		}
+		if use != browserCopy && !Lossless(ext) && ext != ".alac" {
 			return "", ErrNotLossless
 		}
 		key := variantAs(rel, kbps, aac)
@@ -758,19 +783,7 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 		if s.Transcode != nil && !aac && (s.OriginalOnly == nil || !s.OriginalOnly(rel)) {
 			// The library server converts its own songs: no ffmpeg needed, and nothing to pull through here.
 			p, err := s.MP3.Make(ctx, key, func(ctx context.Context, tmp string) error {
-				f, err := os.Create(tmp)
-				if err != nil {
-					return err
-				}
-				err = s.Transcode(ctx, rel, kbps, f)
-				if cerr := f.Close(); err == nil {
-					err = cerr
-				}
-				if err == nil && !isMP3(tmp) {
-					// A server that cannot convert may hand back the file as it is: that is not kept as MP3.
-					err = errors.New("曲库服务器给回来的不是 MP3，它可能没装转码工具")
-				}
-				return err
+				return s.serverMP3(ctx, rel, kbps, tmp)
 			}, nil)
 			if err == nil || ctx.Err() != nil || s.MP3.FFmpeg == "" {
 				return p, err
@@ -798,7 +811,7 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 	if err != nil {
 		return "", err
 	}
-	if !any && !Lossless(ext) && !NeedsTranscode(ext) {
+	if use != browserCopy && !Lossless(ext) && !NeedsTranscode(ext) {
 		return "", ErrNotLossless
 	}
 	if s.MP3.FFmpeg == "" {
@@ -834,6 +847,22 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 		}, kbps)
 	}
 	return s.MP3.ConvertAt(ctx, cacheKey, it.path, nil, kbps)
+}
+
+func (s *Server) serverMP3(ctx context.Context, rel string, kbps int, tmp string) error {
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	err = s.Transcode(ctx, rel, kbps, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && !isMP3(tmp) {
+		// A server that cannot convert may hand back the file as it is: that is not kept as MP3.
+		err = errors.New("曲库服务器给回来的不是 MP3，它可能没装转码工具")
+	}
+	return err
 }
 
 // isMP3 is whether a file starts as an MP3 does: an ID3 tag or an MPEG audio frame.

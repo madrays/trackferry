@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1195,9 +1196,15 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 	}
 	copies := func(rel string) []copyAt {
 		var out []copyAt
-		for _, t := range lib.CopiesAt(rel) {
+		all := lib.CopiesAt(rel)
+		for _, t := range all {
 			// Virtual songs must never enter an original or ffmpeg fallback.
 			if t.Cue != nil {
+				continue
+			}
+			// A WMA original and its compatibility copy must come from the
+			// same file. A twin can have a different encoding or different cuts.
+			if t.Path != rel && (t.Format == "wma" || all[0].Format == "wma") {
 				continue
 			}
 			if srv := lib.ServerOf(t.Path); srv != nil && t.Remote() && srv.Ready() {
@@ -1206,12 +1213,51 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 		}
 		return out
 	}
+	wmaFile := func(t store.TrackRow) stream.WMAFile {
+		scope := lib.CueCache.Scope()
+		if scope == "" || t.Format != "wma" || t.GUID == "" || t.Path != library.RemotePrefix+t.GUID || t.StreamGUID != "" {
+			return stream.WMAFile{}
+		}
+		// A GUID can survive a replacement or be reused by another account.
+		raw, _ := json.Marshal([]any{scope, t.GUID, t.FilePath, t.AddedMS, t.MTimeMS, t.Bits})
+		return stream.WMAFile{
+			Version:    fmt.Sprintf("%x", sha256.Sum256(raw)),
+			Size:       t.Size,
+			Duration:   time.Duration(t.DurationMS) * time.Millisecond,
+			SampleRate: t.SampleRate,
+		}
+	}
+	streams.WMAFile = func(rel string) stream.WMAFile {
+		all := copies(rel)
+		if len(all) == 0 || all[0].t.Path != rel {
+			return stream.WMAFile{}
+		}
+		return wmaFile(all[0].t)
+	}
 	streams.Remote = func(rel string) (stream.Opener, string) {
 		all := copies(rel)
 		if len(all) == 0 {
 			return nil, ""
 		}
 		format := all[0].t.Format
+		if format == "wma" {
+			c := all[0]
+			file := wmaFile(c.t)
+			if file.Version == "" {
+				return nil, ".wma"
+			}
+			return func(ctx context.Context, rng string) (*http.Response, error) {
+				if streams.WMAFile(rel) != file {
+					return nil, feiniu.ErrCueChanged
+				}
+				resp, err := c.srv.Open(ctx, c.t.GUID, rng)
+				if err == nil && streams.WMAFile(rel) != file {
+					resp.Body.Close()
+					return nil, feiniu.ErrCueChanged
+				}
+				return resp, err
+			}, ".wma"
+		}
 		all = slices.DeleteFunc(all, func(c copyAt) bool { return c.t.Format != format })
 		ext := format
 		// Preserve ALAC for the local lossless-to-MP3 decision.
@@ -1244,6 +1290,18 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 			cw := &countWriter{w: w}
 			var short time.Duration
 			short, err = c.srv.MP3(ctx, c.t.GUID, kbps, c.t.SampleRate, cw)
+			if err == nil && c.t.Format == "wma" && c.t.SampleRate == 48000 {
+				// At 48 kHz each constant-rate MP3 frame is exactly 24 ms.
+				if kbps <= 0 || short < 0 || short > 2100*time.Millisecond {
+					return io.ErrUnexpectedEOF
+				}
+				got := time.Duration(cw.n*8) * time.Millisecond / time.Duration(kbps)
+				if c.t.DurationMS > 0 && (got+short-time.Duration(c.t.DurationMS)*time.Millisecond).Abs() > 250*time.Millisecond {
+					return io.ErrUnexpectedEOF
+				}
+			} else if err == nil && c.t.Format == "wma" && short != 0 {
+				return io.ErrUnexpectedEOF
+			}
 			if err == nil && short > 0 {
 				log.Info("转码　服务器转成 MP3，最后一段没给，结尾短一点", "服务器", c.srv.Name(), "歌", c.t.Title, "码率", kbps, "短了秒", fmt.Sprintf("%.1f", short.Seconds()))
 			}
@@ -1262,7 +1320,7 @@ func castTrack(ctx context.Context, t store.TrackRow, st *store.Store, streams *
 	var err error
 	// Lossless songs as MP3, for a TV that does not play them, when chosen (设置 → 音质).
 	// What cannot be converted (no ffmpeg, not 飞牛's, not lossless) goes as it is.
-	if v, _ := st.Setting(ctx, api.CastMP3Setting); v == "1" && (t.Cue == nil || t.Cue.Local != nil) {
+	if v, _ := st.Setting(ctx, api.CastMP3Setting); v == "1" && t.Format != "wma" && (t.Cue == nil || t.Cue.Local != nil) {
 		mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		h, err = streams.SongMP3(mctx, t.Path, label, d)
 		cancel()
