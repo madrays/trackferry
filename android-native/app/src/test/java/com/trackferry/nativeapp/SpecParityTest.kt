@@ -233,6 +233,26 @@ class SpecParityTest {
     }
 
     @Test
+    fun folderVideoUsesTheFolderSpacingAndKeepsTheWholeRowClickable() {
+        val layout = DesignTokens.Layout
+        val item = com.trackferry.nativeapp.player.MvItem(71, "清晨的湖面", width = 1920, height = 1080)
+        var opened = false
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.FolderVideoRow(item, Modifier.width(layout.dockCapsuleMaxWidthDp)) { opened = true }
+            }
+        }
+        val row = rule.onNodeWithTag("folder.video.71").assertIsDisplayed().assertHasClickAction()
+        val attributes = row.fetchSemanticsNode().config
+        assertTrue(attributes.getOrNull(SpecRadius) == layout.folderGlyphDp.value)
+        assertTrue(attributes.getOrNull(SpecPadLeft) == layout.spaceMdDp.value)
+        assertTrue(attributes.getOrNull(SpecPadRight) == layout.spaceMdDp.value)
+        assertTrue(attributes.getOrNull(SpecFont)?.first == DesignTokens.TypeSize.folderNote.value)
+        row.performClick()
+        rule.runOnIdle { assertTrue(opened) }
+    }
+
+    @Test
     fun familyPanelUsesSharedSpacingAndRadius() {
         rule.setContent {
             TrackFerryTheme(preset = ThemePreset.Night) {

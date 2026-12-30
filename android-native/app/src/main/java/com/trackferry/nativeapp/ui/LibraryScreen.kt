@@ -590,6 +590,7 @@ fun LibraryScreen(
                     }
                 },
                 onOpenTrackMenu = openMenu,
+                onOpenVideo = { name, videos, video -> application?.mv?.openFolder(name, videos, video) },
             )
 
             LibraryRoute.Missing -> MissingTracksScreen(
