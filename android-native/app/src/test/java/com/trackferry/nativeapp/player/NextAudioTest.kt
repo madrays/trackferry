@@ -17,7 +17,9 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
 import androidx.test.core.app.ApplicationProvider
 import com.trackferry.nativeapp.data.AppPreferences
+import com.trackferry.nativeapp.data.AudioCacheEntry
 import com.trackferry.nativeapp.data.AudioCacheManager
+import com.trackferry.nativeapp.data.CacheIndexStore
 import com.trackferry.nativeapp.data.InMemoryCacheIndexStore
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PreloadNetwork
@@ -42,9 +44,11 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -75,13 +79,14 @@ class NextAudioTest {
     @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
     private val requests = CopyOnWriteArrayList<Request>()
     private var reply: () -> Unit = {}
+    private var responseType = "audio/mpeg"
     private val http = OkHttpClient.Builder()
         .addInterceptor(ServerGate({ config }, { route.activeUrl }, { error("unexpected rejection") }))
         .addInterceptor { chain ->
             requests.add(chain.request())
             reply()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("abcdef".toResponseBody("audio/mpeg".toMediaType())).build()
+                .body("abcdef".toResponseBody(responseType.toMediaType())).build()
         }.build()
     private val api = ClientApiService(http)
     private val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), http)
@@ -173,10 +178,85 @@ class NextAudioTest {
         prefs.savePreloadSettings(all)
         assertEquals(all, AppPreferences(context).loadPreloadSettings())
         assertTrue(all.allows(PreloadAccess.Unknown, QualityTier.High320, true))
+        assertFalse(all.allows(PreloadAccess.Unknown, QualityTier.High320, true, losslessResponse = true))
+        assertTrue(all.allows(PreloadAccess.Metered, QualityTier.High320, false, losslessResponse = true))
         assertFalse(all.allows(PreloadAccess.Blocked, QualityTier.High320, false))
         assertFalse(all.allows(PreloadAccess.Metered, QualityTier.Original, true))
         assertTrue(all.allows(PreloadAccess.Metered, QualityTier.Original, false))
         assertFalse(all.copy(network = PreloadNetwork.Off).allows(PreloadAccess.Unmetered, QualityTier.High320, false))
+    }
+
+    // 等本次时钟触发的工作结束，包含未发出请求或没有发布文件的情况。
+    private suspend fun NextAudio.tickAndWait(parent: Job, position: Long) {
+        val existing = parent.children.toSet()
+        tick(position, 60_000L - position, 40_000L)
+        withTimeout(5_000L) { parent.children.filterNot { it in existing }.toList().joinAll() }
+    }
+
+    @Test fun meteredLosslessFallbackIsNotRetriedAndSuccessfulTranscodesStillPreload() = runBlocking {
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Main.immediate)
+        var access = PreloadAccess.Metered
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) { access }
+        try {
+            store.setQueue(queue)
+            audio.update(PreloadSettings(network = PreloadNetwork.All))
+            responseType = "audio/flac"
+            audio.tickAndWait(parent, 0)
+            audio.tickAndWait(parent, 5_000)
+            audio.tickAndWait(parent, 10_000)
+            assertEquals("320", requests.single().url.queryParameter("quality"))
+            assertEquals(PreloadUsage(), audio.usage.value)
+
+            for (type in listOf("audio/mp4", "audio/mpeg", "audio/flac")) {
+                if (type == "audio/flac") access = PreloadAccess.Unmetered
+                responseType = type
+                audio.startPlayback(queue.first(), "320")
+                audio.tickAndWait(parent, 0)
+                audio.tickAndWait(parent, 5_000)
+                assertEquals("abcdef", audio.startPlayback(queue[1], "320")?.readText())
+            }
+        } finally { scope.cancel() }
+    }
+
+    @Test fun nextSongCanPreloadAfterYieldingBeforeTheFirstRequest() = runBlocking {
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Main.immediate)
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val entries = InMemoryCacheIndexStore()
+        val index = object : CacheIndexStore by entries {
+            override fun get(trackId: String, quality: String): AudioCacheEntry? {
+                // 手动下载已占用通道，还在查本地文件，尚未报告进度。
+                if (trackId == "13") {
+                    started.countDown()
+                    check(finish.await(5, TimeUnit.SECONDS))
+                }
+                return entries.get(trackId, quality)
+            }
+        }
+        val files = AudioCacheManager(File(context.cacheDir, "busy"), index, http)
+        val audio = NextAudio(scope, store, files, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) {
+            PreloadAccess.Unmetered
+        }
+        try {
+            store.setQueue(queue)
+            audio.tickAndWait(parent, 0)
+            val manual = async(Dispatchers.IO) {
+                files.downloadTrack("13", api.downloadUrl(base, "13", "192"), "192").getOrThrow()
+            }
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                audio.tickAndWait(parent, 5_000)
+                assertTrue(requests.isEmpty())
+            } finally { finish.countDown() }
+            manual.await()
+            audio.tickAndWait(parent, 10_000)
+            audio.tickAndWait(parent, 15_000)
+            assertEquals(listOf("13", "12"), requests.map { it.url.pathSegments.last() })
+            assertEquals("abcdef", audio.startPlayback(queue[1], "320")?.readText())
+            assertEquals(setOf("13"), files.getPinnedTrackIds())
+        } finally { scope.cancel() }
     }
 
     @Test fun changingTheBufferProfileChangesTheCurrentPlayersLoadingDecision() {

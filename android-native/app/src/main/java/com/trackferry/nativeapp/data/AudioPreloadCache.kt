@@ -98,16 +98,18 @@ internal class AudioPreloadCache(
         updateUsage()
     }
 
-    fun receive(key: PreloadKey, response: Response, job: Job, limit: Long, current: () -> Boolean) {
+    fun receive(key: PreloadKey, response: Response, job: Job, limit: Long, current: (lossless: Boolean) -> Boolean) {
         job.ensureActive()
         val body = response.body ?: return
         val length = body.contentLength()
         val type = body.contentType() ?: return
+        // 请求转码也可能回退原文件，读正文前用实际响应再核对一次网络限制。
+        val lossless = type.subtype in LOSSLESS_TYPES || type.parameter("codecs").orEmpty().lowercase() in LOSSLESS_TYPES
         // 分段、清单、压缩、长度未知和错误页都留给正常播放处理，不尝试拼接。
         if (response.code != 200 || response.header("Content-Range") != null ||
             !response.header("Content-Encoding", "identity").equals("identity", ignoreCase = true) ||
             type.type != "audio" || type.subtype !in AUDIO_TYPES ||
-            length <= 0L || length > limit - usage.value.playingBytes || !current()) return
+            length <= 0L || length > limit - usage.value.playingBytes || !current(lossless)) return
         dir.mkdirs()
         val file = File.createTempFile("next-", ".part", dir)
         try {
@@ -131,7 +133,7 @@ internal class AudioPreloadCache(
                     if (input.read() != -1) return
                 }
             }
-            if (file.length() != length || !current()) return
+            if (file.length() != length || !current(lossless)) return
             synchronized(this) {
                 job.ensureActive()
                 if (writer !== job) return
@@ -180,5 +182,6 @@ internal class AudioPreloadCache(
     private companion object {
         const val MAX_AGE_MS = 30 * 60_000L
         val AUDIO_TYPES = setOf("mpeg", "mp3", "mp4", "aac", "flac", "x-flac", "wav", "x-wav", "ogg", "opus", "x-m4a")
+        val LOSSLESS_TYPES = setOf("flac", "x-flac", "wav", "x-wav", "alac", "pcm")
     }
 }

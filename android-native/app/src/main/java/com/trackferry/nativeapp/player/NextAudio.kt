@@ -16,6 +16,7 @@ import com.trackferry.nativeapp.model.PlaybackSnapshot
 import com.trackferry.nativeapp.model.QualityTier
 import com.trackferry.nativeapp.model.Track
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,10 +49,12 @@ internal fun preloadAccess(context: Context): PreloadAccess = runCatching {
         PreloadAccess.Unmetered else PreloadAccess.Metered
 }.getOrDefault(PreloadAccess.Blocked)
 
-internal fun PreloadSettings.allows(access: PreloadAccess, quality: QualityTier, wifiOnlyLossless: Boolean): Boolean {
+internal fun PreloadSettings.allows(
+    access: PreloadAccess, quality: QualityTier, wifiOnlyLossless: Boolean, losslessResponse: Boolean = false,
+): Boolean {
     if (network == PreloadNetwork.Off || access == PreloadAccess.Blocked) return false
     if (access == PreloadAccess.Unmetered) return true
-    return network == PreloadNetwork.All && !(quality == QualityTier.Original && wifiOnlyLossless)
+    return network == PreloadNetwork.All && !(wifiOnlyLossless && (quality == QualityTier.Original || losslessResponse))
 }
 
 private fun PlaybackSnapshot.mayPreload() = outputTargetId == "local" && isPlaying && !isBuffering &&
@@ -73,7 +76,7 @@ internal class NextAudio(
     val usage = cache.preloads.usage
     private var stableSince: Long? = null
     private var transfer: Job? = null
-    private var attempted: PreloadKey? = null
+    private val attempted = AtomicReference<PreloadKey?>()
     private var cleared = false
 
     init {
@@ -93,7 +96,7 @@ internal class NextAudio(
         if (value == settings.value) return
         interrupt()
         cleared = false
-        attempted = null
+        attempted.set(null)
         _settings.value = value
         preferences.savePreloadSettings(value)
         cache.preloads.trim(value.limitBytes)
@@ -113,7 +116,7 @@ internal class NextAudio(
 
     fun startPlayback(track: Track?, quality: String): File? {
         interrupt()
-        attempted = null
+        attempted.set(null)
         cleared = false
         val key = if (track != null && usage.value.usedBytes > 0L)
             repository()?.preloadKey(track, quality, owner(), preferences.loadWebCodec()) else null
@@ -141,19 +144,23 @@ internal class NextAudio(
         if (!running && (loading || remainingMs < 4_000L)) return
         val next = state.nextForPreload() ?: return
         val key = repo.preloadKey(next, state.qualityTier.key, owner(), preferences.loadWebCodec()) ?: return interrupt()
-        if (attempted == key && !running) return
+        val previous = attempted.get()
+        if (previous == key && !running) return
         if (!policy.allows(access(), state.qualityTier, repo.unmeteredLosslessOnly)) return interrupt()
-        if (attempted == key) return
+        if (previous == key || cache.downloadProgress.value.isNotEmpty()) return
         transfer?.cancel()
-        attempted = key
+        attempted.set(key)
         transfer = scope.launch(Dispatchers.IO) {
             try {
                 val request = repo.preloadRequest(key) ?: return@launch
-                cache.preload(key, request, policy.limitBytes) {
+                cache.preload(key, request, policy.limitBytes, onDownloadBusy = {
+                    // 下载可能恰好在时钟检查后开始。只撤销本次尚未发请求的占位。
+                    attempted.compareAndSet(key, null)
+                }) { lossless ->
                     val now = store.state.value
                     isActive && now.mayPreload() && now.queue === state.queue && now.currentIndex == state.currentIndex &&
                         now.playMode == state.playMode && now.qualityTier == state.qualityTier && until.value == deadline &&
-                        policy == settings.value && policy.allows(access(), now.qualityTier, repo.unmeteredLosslessOnly) &&
+                        policy == settings.value && policy.allows(access(), now.qualityTier, repo.unmeteredLosslessOnly, lossless) &&
                         repo === repository() && !repo.isOffline &&
                         repo.preloadKey(next, now.qualityTier.key, owner(), preferences.loadWebCodec()) == key
                 }

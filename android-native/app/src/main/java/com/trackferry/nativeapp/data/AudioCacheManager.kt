@@ -484,21 +484,25 @@ class AudioCacheManager(
         }
 
     /** 和手动下载共用认证客户端与取消路径。先等已取消的读流退出，任何手动下载都优先。 */
-    internal suspend fun preload(key: PreloadKey, request: Request, limit: Long, current: () -> Boolean) =
+    internal suspend fun preload(
+        key: PreloadKey, request: Request, limit: Long,
+        onDownloadBusy: () -> Unit = {},
+        current: (lossless: Boolean) -> Boolean,
+    ) =
         withContext(Dispatchers.IO) {
             preloadTransfer.withLock {
                 withTimeoutOrNull(90_000L) {
                     val job = coroutineContext.job
-                    if (!current()) return@withTimeoutOrNull
+                    if (!current(false)) return@withTimeoutOrNull
                     synchronized(lock) {
-                        if (downloads.isNotEmpty()) return@withTimeoutOrNull
+                        if (downloads.isNotEmpty()) return@withTimeoutOrNull onDownloadBusy()
                         // 不触碰下载的断点和 LRU，也不把残缺文件误当作命中。
                         if (indexStore.get(key.trackId, key.quality)?.intactFile() != null) return@withTimeoutOrNull
                         if (!preloads.begin(key, limit, job)) return@withTimeoutOrNull
                     }
                     try {
                         job.ensureActive()
-                        if (!current()) return@withTimeoutOrNull
+                        if (!current(false)) return@withTimeoutOrNull
                         readDownload(request) { preloads.receive(key, it, job, limit, current) }
                     } finally {
                         preloads.end(job)

@@ -95,6 +95,23 @@ class AudioPreloadCacheTest {
         assertFalse(folder.root.walk().any { it.isFile })
     }
 
+    @Test fun rejectedLosslessFallbacksAreClosedBeforeReadingTheBody() = runBlocking {
+        var reads = 0
+        for (type in listOf("audio/flac", "audio/x-flac", "audio/wav", "audio/x-wav", "audio/mp4; codecs=alac")) {
+            response = { audio(type = type) { reads++ } }
+            cache.preload(key, request, 8) { lossless -> !lossless }
+            assertEquals(PreloadUsage(), cache.preloads.usage.value)
+        }
+        assertEquals(0, reads)
+        assertFalse(folder.root.walk().any { it.isFile })
+        for (type in listOf("audio/mpeg", "audio/aac", "audio/mp4")) {
+            response = { audio(type = type) }
+            cache.preload(key, request, 8) { lossless -> !lossless }
+            assertEquals("abcdef", cache.preloads.startPlayback(key)?.readText())
+            cache.preloads.startPlayback(null)
+        }
+    }
+
     @Test fun wrongOwnerVersionSourceCodecQualityOrExpiredFileIsAMiss() = runBlocking {
         for (other in listOf(key.copy(owner = "demo:2"), key.copy(owner = "other:1"), key.copy(generation = 2),
             key.copy(libraryVersion = 2), key.copy(source = "folder"), key.copy(origin = "other"),
@@ -145,7 +162,10 @@ class AudioPreloadCacheTest {
                 check(resume.await(5, TimeUnit.SECONDS))
             } else audio("offline")
         }
-        val early = launch(Dispatchers.IO) { cache.preload(key, request, 8) { true } }
+        val yielded = AtomicInteger()
+        val early = launch(Dispatchers.IO) {
+            cache.preload(key, request, 8, onDownloadBusy = { yielded.incrementAndGet() }) { true }
+        }
         try {
             assertTrue(reading.await(5, TimeUnit.SECONDS))
             val pinned = cache.downloadTrack("7", request.url.toString(), "320").getOrThrow()
@@ -154,6 +174,7 @@ class AudioPreloadCacheTest {
             resume.countDown()
             early.join()
         }
+        assertEquals(0, yielded.get())
         assertNull(cache.preloads.startPlayback(key))
         cache.preload(key, request, 8) { true }
         assertEquals(2, calls.get())
