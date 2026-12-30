@@ -118,8 +118,16 @@ func (m *Manager) transcode(ctx context.Context, c *client, guid string, kbps, r
 		return 0, err
 	}
 	dir = dir[:strings.LastIndex(dir, "/")+1]
-	if cue != nil && (playlistDuration(list)-cue.Declared).Abs() > 250*time.Millisecond {
-		return 0, ErrCueLength
+	if cue != nil {
+		// Only a usable playlist can establish a persistent length mismatch.
+		for _, p := range list {
+			if dir+p.name == "/track/stream" || strings.ContainsAny(p.name, "%#") {
+				return 0, ErrCue
+			}
+		}
+		if (playlistDuration(list) - cue.Declared).Abs() > 250*time.Millisecond {
+			return 0, ErrCueLength
+		}
 	}
 	got := frames{kbps: kbps}
 	finish := func(parts []piece, missing time.Duration) (time.Duration, error) {
@@ -147,12 +155,10 @@ func (m *Manager) transcode(ctx context.Context, c *client, guid string, kbps, r
 				wait = min(wait, 2*time.Second)
 			}
 		}
-		if cue != nil && (dir+p.name == "/track/stream" || strings.ContainsAny(p.name, "%#")) {
-			return 0, ErrCue
-		}
 		b, err := c.fetch(ctx, dir+p.name, wait, 16<<20)
 		if err != nil {
-			if last && ctx.Err() == nil && (cue == nil || rate == 48000 && got.rate == 48000 && p.length <= shortest && missingPiece(err)) {
+			if last && ctx.Err() == nil && missingPiece(err) &&
+				(cue == nil || rate == 48000 && got.rate == 48000 && p.length <= shortest) {
 				return finish(list[:i], p.length)
 			}
 			return 0, fmt.Errorf("转码第 %d 段读不到：%w", i+1, err)
@@ -166,7 +172,8 @@ func (m *Manager) transcode(ctx context.Context, c *client, guid string, kbps, r
 			return 0, fmt.Errorf("转码第 %d 段：%w", i+1, err)
 		}
 		if cue != nil && (got.duration()-before-p.length).Abs() > 150*time.Millisecond {
-			return 0, ErrCueLength
+			// A bad piece only proves that this conversion failed.
+			return 0, fmt.Errorf("转码第 %d 段时长与清单不符", i+1)
 		}
 		if _, err := w.Write(audio); err != nil {
 			return 0, err
@@ -184,12 +191,22 @@ func (c *client) fetch(ctx context.Context, path string, wait time.Duration, lim
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		return nil, &HTTPError{Status: resp.StatusCode}
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > limit {
 		return nil, errors.New("太大")
+	}
+	// media also serves range requests. Here even a parseable slice may be
+	// missing a whole segment or a whole box.
+	if ranges := resp.Header.Values("Content-Range"); resp.StatusCode == http.StatusPartialContent || len(ranges) != 0 {
+		if len(ranges) != 1 || !strings.EqualFold(ranges[0], fmt.Sprintf("bytes 0-%d/%d", len(b)-1, len(b))) {
+			return nil, io.ErrUnexpectedEOF
+		}
 	}
 	return b, nil
 }
@@ -199,37 +216,64 @@ type piece struct {
 	length time.Duration
 }
 
+var errIncompleteList = errors.New("转码清单不完整")
+
 // parseList reads a finished HLS playlist: every piece and how long it lasts.
 func parseList(text string) ([]piece, error) {
 	sc := bufio.NewScanner(strings.NewReader(text))
+	seen := make(map[string]bool)
 	var out []piece
 	var length time.Duration
-	head, end := false, false
+	head, end, partial := false, false, false
 	for sc.Scan() {
 		l := strings.TrimSpace(sc.Text())
+		tag, value, _ := strings.Cut(l, ":")
 		switch {
 		case l == "#EXTM3U":
+			if head {
+				return nil, errIncompleteList
+			}
 			head = true
 		case l == "#EXT-X-ENDLIST":
-			end = true
-		case strings.HasPrefix(l, "#EXTINF:"):
-			s, _, _ := strings.Cut(strings.TrimPrefix(l, "#EXTINF:"), ",")
-			f, err := strconv.ParseFloat(s, 64)
-			if err != nil || math.IsNaN(f) || f <= 0 || f > 30 {
-				return nil, fmt.Errorf("转码清单的时长看不懂：%q", l)
+			if !head || end || length != 0 || partial {
+				return nil, errIncompleteList
 			}
-			length = time.Duration(f * float64(time.Second))
+			end = true
+		case tag == "#EXT-X-GAP" || tag == "#EXT-X-SKIP":
+			return nil, errIncompleteList
+		case tag == "#EXT-X-BYTERANGE":
+			// fetch reads whole files. Each range would repeat every mdat in the file.
+			return nil, errIncompleteList
+		case tag == "#EXT-X-PART":
+			// Parts can precede their complete segment. Never drop a partial tail.
+			partial = true
+		case tag == "#EXTINF":
+			if !head || end || length != 0 {
+				return nil, errIncompleteList
+			}
+			s, _, _ := strings.Cut(value, ",")
+			f, err := strconv.ParseFloat(s, 64)
+			if err != nil || math.IsNaN(f) || f < 1e-9 || f > 30 {
+				return nil, errors.New("转码清单的时长看不懂")
+			}
+			// Truncating a decimal like 2.010 can lose a nanosecond at the tolerance limit.
+			length = time.Duration(math.Round(f * float64(time.Second)))
 		case l == "" || strings.HasPrefix(l, "#"):
 		default:
 			if length == 0 || strings.ContainsAny(l, "/?\\") || strings.Contains(l, "..") {
-				return nil, fmt.Errorf("转码清单里有看不懂的一行：%q", l)
+				return nil, errors.New("转码清单里有看不懂的分片地址")
 			}
+			if seen[l] {
+				return nil, errIncompleteList
+			}
+			seen[l] = true
 			out = append(out, piece{l, length})
 			length = 0
+			partial = false
 		}
 	}
-	if !head || !end || len(out) == 0 {
-		return nil, errors.New("转码清单不完整")
+	if sc.Err() != nil || !end || partial || len(out) == 0 {
+		return nil, errIncompleteList
 	}
 	return out, nil
 }
