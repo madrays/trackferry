@@ -492,6 +492,38 @@ class LocalHandoffTest {
     @Test fun lateConfirmationKeepsNewError() = sourceReply("tv", confirmed = true, newerError = true)
     @Test fun lateFailureKeepsNewError() = sourceReply("local", newerError = true)
 
+    @Test fun sourceWarningReplacesEarlierError() = tvSourceFailure(repeatError = false)
+    @Test fun sourceWarningKeepsRepeatedErrorDuringHandoff() = tvSourceFailure(repeatError = true)
+
+    private fun tvSourceFailure(repeatError: Boolean) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val gate = CountDownLatch(1)
+        controlStatus = { gate.await(); 409 }
+        try {
+            phone.selectOutputForControl("tv")
+            waitForPlayer { phone.store.state.value.currentTrack?.id == "99" }
+            phone.store.setErrorMessage("操作失败")
+            val old = checkNotNull(phone.store.state.value.notice)
+            val move = async { phone.switchOutputTo("speaker") }
+            waitForPlayer { writes.any { it.optString("action") == "pause" } }
+            assertEquals("speaker", phone.store.state.value.outputTargetId)
+            assertTrue(phone.store.state.value.notice === old)
+            if (repeatError) phone.store.setErrorMessage(old.text)
+            val beforeReply = phone.store.state.value.notice
+            gate.countDown()
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isSuccess)
+            val notice = phone.store.state.value.notice
+            assertTrue(notice?.failed == true)
+            assertTrue(notice !== old)
+            assertEquals(repeatError, notice === beforeReply)
+        } finally {
+            gate.countDown()
+            phone.release()
+        }
+    }
+
     private fun sourceReply(
         target: String, reselect: Boolean = false, confirmed: Boolean = false, newerError: Boolean = false,
     ) = runBlocking {

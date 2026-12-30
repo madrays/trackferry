@@ -1413,7 +1413,9 @@ class PlaybackController(
                 sourceTv != null -> netRepo.tvQueueCommand(sourceTv, "pause", sourceIndex).isSuccess
                 else -> true
             }
-            if (!paused && sameHandoff() && store.state.value.notice?.failed != true) {
+            // 远端之间切换可能还留着交接前的错误。只让交接后新出的错误优先。
+            val notice = store.state.value.notice
+            if (!paused && sameHandoff() && (notice === s.notice || notice?.failed != true)) {
                 store.setErrorMessage(if (targetId == "local") "本机已接上，原设备未确认暂停" else "已接力，原设备未确认暂停")
             }
             return paused
