@@ -35,6 +35,8 @@ public sealed class TrayIconManager : IDisposable
     private IntPtr _trayIconHandle;
     private bool _ownsTrayIconHandle;
     private bool _iconAdded;
+    private readonly uint _taskbarCreated = Win32Interop.RegisterWindowMessageW("TaskbarCreated");
+    private string _tooltip = "TrackFerry";
     private bool _disposed;
 
     public bool IsDesktopLyricsVisible { get; set; }
@@ -67,14 +69,20 @@ public sealed class TrayIconManager : IDisposable
 
     public void UpdateTooltip(string tooltip)
     {
-        if (!_iconAdded || _disposed) return;
+        if (_disposed) return;
+        _tooltip = tooltip;
+        if (!_iconAdded) return;
         var data = CreateIconData(tooltip);
-        Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_MODIFY, ref data);
+        _iconAdded = Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_MODIFY, ref data);
     }
 
-    public void MinimizeToTray()
+    public bool MinimizeToTray()
     {
+        if (_disposed) return false;
+        if (!_iconAdded) AddTrayIcon();
+        if (!_iconAdded) return false;
         Win32Interop.ShowWindow(_hwnd, Win32Interop.SW_HIDE);
+        return true;
     }
 
     public void RestoreFromTray()
@@ -86,7 +94,7 @@ public sealed class TrayIconManager : IDisposable
 
     private void AddTrayIcon()
     {
-        var data = CreateIconData("TrackFerry");
+        var data = CreateIconData(_tooltip);
         _iconAdded = Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_ADD, ref data);
     }
 
@@ -131,7 +139,9 @@ public sealed class TrayIconManager : IDisposable
     private IntPtr TraySubclassProc(
         IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, UIntPtr dwRefData)
     {
-        if (uMsg == Win32Interop.WM_TRAYICON)
+        // 资源管理器重启会清空通知区域，及时恢复图标和正在播放的曲目。
+        if (!_disposed && _taskbarCreated != 0 && uMsg == _taskbarCreated) AddTrayIcon();
+        if (!_disposed && uMsg == Win32Interop.WM_TRAYICON)
         {
             var mouseMsg = lParam.ToInt32() & 0xFFFF;
             if (mouseMsg == Win32Interop.WM_LBUTTONDBLCLK || mouseMsg == WM_LBUTTONUP)

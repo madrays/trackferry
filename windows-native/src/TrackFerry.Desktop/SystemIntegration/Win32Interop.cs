@@ -303,6 +303,9 @@ public static class Win32Interop
     [DllImport("user32.dll")]
     public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint RegisterWindowMessageW(string name);
+
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);
 

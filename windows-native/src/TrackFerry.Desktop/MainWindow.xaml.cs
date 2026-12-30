@@ -924,7 +924,11 @@ public sealed partial class MainWindow : Window
     private void HideToTray()
     {
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
-        _services.TrayIcon?.MinimizeToTray();
+        if (_services.TrayIcon?.MinimizeToTray() != true)
+        {
+            ShowToast("托盘图标暂不可用，窗口已保持打开", ToastKind.Error);
+            return;
+        }
         if (_services.ConsumeTrayHint())
             _services.TrayIcon?.ShowBalloon("TrackFerry 还在后台", "音乐会接着放。点托盘图标打开窗口，右键可以切歌或退出。");
     }
