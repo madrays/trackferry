@@ -3,26 +3,15 @@ package api
 import (
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
-	"trackferry/internal/library"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
+	"trackferry/internal/takeover"
 )
 
-// STRM 也可能推断出 wma。只接管音乐文件夹的实体文件和飞牛独立歌曲。
-func plainWMA(t store.TrackRow) bool {
-	if t.Cue != nil || t.Format != "wma" || t.StreamGUID != "" {
-		return false
-	}
-	if t.GUID != "" {
-		return t.Path == library.RemotePrefix+t.GUID
-	}
-	return !strings.HasPrefix(t.Path, library.RemotePrefix) && filepath.IsLocal(filepath.FromSlash(t.Path)) &&
-		strings.EqualFold(filepath.Ext(t.Path), ".wma")
-}
+func plainWMA(t store.TrackRow) bool { return takeover.PlainWMA(t) }
 
 // 返回 0 表示原件。播放时只有明确声明 wma=original 的客户端能拿原件。
 // 下载和查询源文件规格默认选原件。播放兼容档和预取共用 320k MP3。

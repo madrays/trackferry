@@ -159,6 +159,57 @@ func TestWMAQueueWarmAndVoiceUseTargetPreference(t *testing.T) {
 	}
 }
 
+func TestFolderWMAChoiceForPlaybackAndWarmup(t *testing.T) {
+	d, _, s, a, b := wmaSetup(t)
+	ctx := t.Context()
+	const file, pointer = "晨雾.WMA", "现场/溪水.wma.STRM"
+	if err := d.Store.SaveTracks(ctx, 2, []store.TrackRow{
+		{Path: file, Title: "晨雾", Format: "wma"},
+		{Path: pointer, Title: "溪水", Format: "wma"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	lib := d.Router.(*routing.Router).Library
+	if err := lib.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.SetDeviceMP3(ctx, a.DeviceID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.SetDeviceWMAMP3(ctx, a.DeviceID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dev, path string
+		wma, mp3  bool
+	}{
+		{a.DeviceID, file, true, true},
+		{b.DeviceID, file, true, false},
+		{a.DeviceID, pointer, false, false},
+	} {
+		row, ok := lib.ByPath(tc.path)
+		if !ok {
+			t.Fatal(tc.path)
+		}
+		s.opened, s.warmed = nil, nil
+		d.warm(&queue{dev: tc.dev, ids: []int64{2, row.ID}})
+		rt, ok := d.Next(row.ID, "")
+		if !ok {
+			t.Fatal(tc.path)
+		}
+		got, ok, err := d.TrackOf(tc.dev, rt, nil)
+		want := "song " + tc.path
+		var warm []string
+		if tc.mp3 {
+			want, warm = "mp3 "+tc.path, []string{tc.path}
+		}
+		if !ok || err != nil || got.WMA != tc.wma || got.MP3 != tc.mp3 ||
+			!slices.Equal(s.opened, []string{want}) || !slices.Equal(s.warmed, warm) {
+			t.Fatal(tc, err, got.WMA, got.MP3, s.opened, s.warmed)
+		}
+	}
+}
+
 func TestWMAJumpAndHandoffReadLatestPreference(t *testing.T) {
 	d, sp, s, a, b := wmaSetup(t)
 	ctx := t.Context()

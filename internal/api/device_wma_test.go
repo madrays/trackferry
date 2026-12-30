@@ -73,7 +73,7 @@ func TestSpeakerTestWMAUsesDeviceChoice(t *testing.T) {
 			return nil, nil
 		}, ".wma"
 	}
-	song := store.TrackRow{Path: "fn:sample", Format: "wma", DurationMS: 60000}
+	song := store.TrackRow{Path: "fn:sample", GUID: "sample", Format: "wma", DurationMS: 60000}
 	d := store.Device{Hardware: "L05C"}
 	h, converted, err := s.speakerTestSong(t.Context(), d, song)
 	if err != nil || converted || h == nil || !strings.HasSuffix(h.URL, ".wma") {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/names"
@@ -340,8 +342,17 @@ func (d *Dispatcher) begin(ctx context.Context, dev string) (context.Context, fu
 	return ctx, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return g.n == n }, cancel
 }
 
-// PlainWMA excludes verified CUE tracks and standalone DTS, even on a WMA source.
-func PlainWMA(t store.TrackRow) bool { return t.Cue == nil && t.Format == "wma" }
+// PlainWMA 只认音乐文件夹的实体文件和飞牛独立歌曲。STRM 也可能推断出 wma。
+func PlainWMA(t store.TrackRow) bool {
+	if t.Cue != nil || t.Format != "wma" || t.StreamGUID != "" {
+		return false
+	}
+	if t.GUID != "" {
+		return t.Path == library.RemotePrefix+t.GUID
+	}
+	return !strings.HasPrefix(t.Path, library.RemotePrefix) && filepath.IsLocal(filepath.FromSlash(t.Path)) &&
+		strings.EqualFold(filepath.Ext(t.Path), ".wma")
+}
 
 var errWMAMP3 = errors.New("WMA 转 MP3 失败，未向音箱发送原件")
 
