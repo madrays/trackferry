@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Services;
 using TrackFerry.Desktop.ViewModels;
@@ -10,6 +11,7 @@ namespace TrackFerry.Desktop.Pages;
 public sealed partial class LibraryPage
 {
     private IReadOnlyList<FolderVideoItem> _shownVideos = [];
+    private FolderVideoReturn? _folderVideoReturn;
 
     private void RenderFolderFiles(FolderDetailPayload detail)
     {
@@ -26,6 +28,7 @@ public sealed partial class LibraryPage
         FolderVideosHeader.Text = $"本层 MV（{_shownVideos.Count:N0}）";
         FolderVideosSection.Visibility = _shownVideos.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         FolderVideosList.ItemsSource = _shownVideos;
+        if (_folderVideoReturn is { Waiting: true }) DispatcherQueue.TryEnqueue(RestoreFolderVideo);
 
         SetFolderPicking(false);
         FolderPickBtn.Visibility = _services.IsSandboxMode || _folderPreview ? Visibility.Collapsed : Visibility.Visible;
@@ -48,8 +51,10 @@ public sealed partial class LibraryPage
 
     private void OnFolderVideoChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (args.ItemContainer?.ContentTemplateRoot is not FrameworkElement root) return;
         var video = args.InRecycleQueue ? null : args.Item as FolderVideoItem;
+        if (_folderVideoReturn is { Waiting: true } pending && video?.Id == pending.VideoId)
+            DispatcherQueue.TryEnqueue(RestoreFolderVideo);
+        if (args.ItemContainer?.ContentTemplateRoot is not FrameworkElement root) return;
         if (FindDescendant<Image>(root, "FolderVideoCover") is { } image)
             image.Source = video?.CoverUri is { } uri
                 ? BrandAssets.CoverFor(uri, video.Name, decodePixelWidth: 164) : null;
@@ -63,20 +68,56 @@ public sealed partial class LibraryPage
         _folderPlayRequest++; // 此前点过的目录连播即使现在才读完，也不打断视频。
         var folder = detail.Folder;
         var client = _folderClient;
+        var pending = new FolderVideoReturn(folder.Id, video.Id, FolderTracksFilterBox.Text);
+        _folderVideoReturn = pending;
         _services.MainWindow?.OpenFolderVideo(folder.Name, _shownVideos, video, () =>
         {
-            if (!IsLoaded || _mode != "folders" || _folderDetail?.Folder.Id != folder.Id ||
-                client != _services.LiveApiClient || _compactTreeOpen) return;
-            // 播放期间首批预览可能已经换成完整列表。按编号找回原行，不持有回收过的容器。
-            var target = _shownVideos.FirstOrDefault(v => v.Id == video.Id);
-            if (target == null) { FolderTracksFilterBox.Focus(FocusState.Programmatic); return; }
-            FolderVideosList.ScrollIntoView(target);
-            if (FolderVideosList.ContainerFromItem(target) == null) FolderVideosList.UpdateLayout();
-            if (FolderVideosList.ContainerFromItem(target) is ListViewItem row)
-            {
-                row.Focus(FocusState.Programmatic);
-                row.StartBringIntoView();
-            }
+            if (_folderVideoReturn != pending || client != _services.LiveApiClient || !IsLoaded) return;
+            pending.Begin(_services.Mv.RunId, FocusManager.GetFocusedElement(XamlRoot));
+            RestoreFolderVideo();
         });
+    }
+
+    private void RestoreFolderVideo()
+    {
+        if (_folderVideoReturn is not { Waiting: true } pending) return;
+        if (!IsLoaded || _mode != "folders" || _compactTreeOpen || _services.Mv.Show != null ||
+            _folderClient != _services.LiveApiClient || (_folderDetail == null && _folderLoad == null))
+        {
+            _folderVideoReturn = null;
+            return;
+        }
+        // 完整列表会替换筛选过的预览行，等它绑定后再定位。
+        var videos = _folderDetail == null || _folderPreview ? null : _shownVideos;
+        pending.Restore(_services.Mv.RunId, _activeFolderId, FolderTracksFilterBox.Text,
+            FocusManager.GetFocusedElement(XamlRoot), videos, FocusFolderVideo);
+        if (!pending.Waiting && _folderVideoReturn == pending) _folderVideoReturn = null;
+    }
+
+    private bool FocusFolderVideo(FolderVideoItem? target)
+    {
+        if (target == null)
+        {
+            if (FolderTracksFilterBox.Visibility == Visibility.Visible) FolderTracksFilterBox.Focus(FocusState.Programmatic);
+            return true;
+        }
+        FolderVideosList.ScrollIntoView(target);
+        if (FolderVideosList.ContainerFromItem(target) is not ListViewItem row)
+            return false; // 虚拟行就绪后由 OnFolderVideoChanging 再试
+        if (!row.IsLoaded)
+        {
+            row.Loaded -= OnFolderVideoRowLoaded;
+            row.Loaded += OnFolderVideoRowLoaded;
+            return false;
+        }
+        if (!row.Focus(FocusState.Programmatic)) return false;
+        row.StartBringIntoView();
+        return true;
+    }
+
+    private void OnFolderVideoRowLoaded(object sender, RoutedEventArgs e)
+    {
+        ((ListViewItem)sender).Loaded -= OnFolderVideoRowLoaded;
+        RestoreFolderVideo();
     }
 }

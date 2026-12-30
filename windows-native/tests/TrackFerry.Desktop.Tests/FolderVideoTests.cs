@@ -9,6 +9,53 @@ using Xunit;
 
 namespace TrackFerry.Desktop.Tests;
 
+public sealed class FolderVideoReturnTests
+{
+    private static readonly FolderVideoItem Original = new(9007199254740993, "夜潮", "mp4", "", "", 0, 0, 0, 0);
+
+    [Fact]
+    public void WaitsForFolderAndVirtualRowThenReturnsOnceByOriginalId()
+    {
+        var pending = new FolderVideoReturn("a", Original.Id, "夜");
+        var focus = new object();
+        pending.Begin(3, focus);
+        var other = Original with { Id = 2 };
+        var refreshed = Original with { Name = "夜潮 现场" };
+        var attempts = new List<FolderVideoItem?>();
+        bool TryFocus(FolderVideoItem? video)
+        {
+            attempts.Add(video);
+            return attempts.Count > 1;
+        }
+        pending.Restore(3, "a", "夜", focus, null, TryFocus);
+        Assert.Empty(attempts);
+        pending.Restore(3, "a", "夜", focus, [Original, other], TryFocus);
+        Assert.True(pending.Waiting);
+        pending.Restore(3, "a", "夜", focus, [other, refreshed], TryFocus);
+        pending.Restore(3, "a", "夜", focus, [other], TryFocus);
+        Assert.Equal([Original, refreshed], attempts);
+        Assert.False(pending.Waiting);
+    }
+
+    [Theory]
+    [InlineData("focus")]
+    [InlineData("filter")]
+    [InlineData("folder")]
+    [InlineData("reopen")]
+    public void UserChangesCancelTheDelayedReturn(string change)
+    {
+        var pending = new FolderVideoReturn("a", Original.Id, "夜");
+        var focus = new object();
+        pending.Begin(3, focus);
+        var moved = false;
+        pending.Restore(change == "reopen" ? 4 : 3, change == "folder" ? "b" : "a", change == "filter" ? "" : "夜",
+            change == "focus" ? new object() : focus, [Original], _ => moved = true);
+        pending.Restore(3, "a", "夜", focus, [Original], _ => moved = true);
+        Assert.False(moved);
+        Assert.False(pending.Waiting);
+    }
+}
+
 public sealed class FolderVideoTests : IDisposable
 {
     private readonly HttpListener _server = new();

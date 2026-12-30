@@ -69,3 +69,27 @@ internal readonly record struct FolderMatches(IReadOnlyList<TrackItem> Tracks, I
             detail.Videos.Where(v => v.Name.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList());
     }
 }
+
+// 返回最初点开的文件。目录刷新和列表虚拟化都可能让目标行暂时不可用。
+internal sealed class FolderVideoReturn(string folderId, long videoId, string filter)
+{
+    public long VideoId => videoId;
+    private int? _run;
+    private object? _focus;
+
+    public void Begin(int run, object? focus) => (_run, _focus) = (run, focus);
+
+    public bool Waiting => _run.HasValue;
+
+    public void Restore(int run, string folder, string query, object? focus,
+        IReadOnlyList<FolderVideoItem>? videos, Func<FolderVideoItem?, bool> tryFocus)
+    {
+        if (!Waiting) return;
+        if (run == _run && folder == folderId && query == filter && ReferenceEquals(_focus, focus))
+        {
+            if (videos is null || !tryFocus(videos.FirstOrDefault(v => v.Id == videoId))) return;
+        }
+        _run = null;
+        _focus = null;
+    }
+}

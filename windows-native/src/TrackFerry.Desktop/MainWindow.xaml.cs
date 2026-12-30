@@ -565,9 +565,12 @@ public sealed partial class MainWindow : Window
         _returnFromMv = null;
         var run = _services.Mv.RunId;
         CloseImmersiveOverlay();
-        if (back != null) DispatcherQueue.TryEnqueue(() =>
+        if (back == null || RootShell.XamlRoot is not { } root) return;
+        var focus = FocusManager.GetFocusedElement(root);
+        DispatcherQueue.TryEnqueue(() =>
         {
             if (_services.Mv.RunId == run && _services.Mv.Show == null &&
+                RootShell.XamlRoot == root && ReferenceEquals(focus, FocusManager.GetFocusedElement(root)) &&
                 LoginGateHost.Visibility != Visibility.Visible && NativeUpdateGate.Visibility != Visibility.Visible)
                 back();
         });

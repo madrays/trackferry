@@ -37,8 +37,9 @@ public sealed partial class LibraryPage
     private int _folderPlayRequest;
     private CancellationTokenSource? _folderLoad;
 
-    private void CancelFolderRequests()
+    private void CancelFolderRequests(bool keepVideoReturn = false)
     {
+        if (!keepVideoReturn) _folderVideoReturn = null;
         _folderPlayRequest++;
         _folderLoad?.Cancel();
         _folderLoad = null;
@@ -91,8 +92,8 @@ public sealed partial class LibraryPage
             return;
         }
 
-        CancelFolderRequests();
         var client = _services.LiveApiClient;
+        CancelFolderRequests(keepVideoReturn: !resetTrackSort && folderId == _activeFolderId && _folderClient == client);
         if (_folderClient != client)
         {
             _folderClient = client;
@@ -167,7 +168,11 @@ public sealed partial class LibraryPage
         }
         finally
         {
-            if (ReferenceEquals(_folderLoad, request)) _folderLoad = null;
+            if (ReferenceEquals(_folderLoad, request))
+            {
+                _folderLoad = null;
+                if (_folderDetail == null) _folderVideoReturn = null;
+            }
         }
     }
 
@@ -1138,6 +1143,7 @@ public sealed partial class LibraryPage
 
     private void OnFolderTracksFilterChanged(object sender, TextChangedEventArgs e)
     {
+        _folderVideoReturn = null;
         if (_folderDetail != null) RenderFolderFiles(_folderDetail);
     }
 
