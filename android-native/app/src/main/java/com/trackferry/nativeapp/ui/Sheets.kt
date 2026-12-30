@@ -77,6 +77,7 @@ import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
 import com.trackferry.nativeapp.network.ListAbout
 import com.trackferry.nativeapp.data.inLibrary
+import com.trackferry.nativeapp.data.isLibraryWma
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.LiveSnapshot
@@ -3959,7 +3960,9 @@ internal fun QualitySheetContent(
                 },
             )
             Text(
-                text = if (currentTier == QualityTier.Original) {
+                text = if (currentTrack?.isLibraryWma == true) {
+                    "这首 WMA 在手机上用 MP3 320k 播放和离线保存。上面的音质选择对其他歌曲生效。"
+                } else if (currentTier == QualityTier.Original) {
                     "照原文件放，无损就是无损。在外网、流量或网速不够时，选个小一点的码率，同一首歌接着放不断。"
                 } else {
                     "曲库里比 ${currentTier.bitrateKbps}k 大的歌，转成 ${currentTier.bitrateKbps}k $codecLabel 再放，第一次要等几秒；在线的歌照原样放。"

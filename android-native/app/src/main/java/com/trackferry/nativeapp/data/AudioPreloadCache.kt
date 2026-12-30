@@ -29,8 +29,7 @@ internal data class PreloadKey(
     val origin: String,
     val addedMs: Long,
     val format: String,
-    val quality: String,
-    val codec: String,
+    val audio: LibraryAudio,
     val codecPreference: String,
 )
 
@@ -108,7 +107,7 @@ internal class AudioPreloadCache(
         // 分段、清单、压缩、长度未知和错误页都留给正常播放处理，不尝试拼接。
         if (response.code != 200 || response.header("Content-Range") != null ||
             !response.header("Content-Encoding", "identity").equals("identity", ignoreCase = true) ||
-            type.type != "audio" || type.subtype !in AUDIO_TYPES ||
+            type.type != "audio" || type.subtype !in AUDIO_TYPES || !type.acceptsPlaybackCopy(key.audio.wmaMp3) ||
             length <= 0L || length > limit - usage.value.playingBytes || !current(lossless)) return
         dir.mkdirs()
         val file = File.createTempFile("next-", ".part", dir)

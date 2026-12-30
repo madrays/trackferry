@@ -1026,6 +1026,7 @@ internal fun NeteasePlaylistDetailScreen(
                                     album = trackObj.optString("album", album),
                                     albumId = trackObj.optString("album_id"),
                                     durationMs = trackObj.optLong("duration_ms", durMs).coerceAtLeast(1_000L),
+                                    qualityLabel = trackObj.optString("format").ifBlank { trackObj.optString("codec") }.trim().uppercase(),
                                     coverUrl = if (cov.isNotBlank() && baseUrl.isNotBlank()) app.apiService.coverUrl(baseUrl, cov) else null,
                                     artwork = ClientApiService.paletteForSeed(tid + title),
                                     streamUrl = if (baseUrl.isNotBlank()) app.apiService.streamUrl(baseUrl, tid, qualityKey) else null,

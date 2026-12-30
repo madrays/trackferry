@@ -146,7 +146,8 @@ internal class NextAudio(
         val key = repo.preloadKey(next, state.qualityTier.key, owner(), preferences.loadWebCodec()) ?: return interrupt()
         val previous = attempted.get()
         if (previous == key && !running) return
-        if (!policy.allows(access(), state.qualityTier, repo.unmeteredLosslessOnly)) return interrupt()
+        val tier = if (key.audio.wmaMp3) QualityTier.High320 else state.qualityTier
+        if (!policy.allows(access(), tier, repo.unmeteredLosslessOnly)) return interrupt()
         if (previous == key || cache.downloadProgress.value.isNotEmpty()) return
         transfer?.cancel()
         attempted.set(key)
@@ -160,7 +161,7 @@ internal class NextAudio(
                     val now = store.state.value
                     isActive && now.mayPreload() && now.queue === state.queue && now.currentIndex == state.currentIndex &&
                         now.playMode == state.playMode && now.qualityTier == state.qualityTier && until.value == deadline &&
-                        policy == settings.value && policy.allows(access(), now.qualityTier, repo.unmeteredLosslessOnly, lossless) &&
+                        policy == settings.value && policy.allows(access(), tier, repo.unmeteredLosslessOnly, lossless) &&
                         repo === repository() && !repo.isOffline &&
                         repo.preloadKey(next, now.qualityTier.key, owner(), preferences.loadWebCodec()) == key
                 }

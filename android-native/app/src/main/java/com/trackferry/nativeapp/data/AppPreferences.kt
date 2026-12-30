@@ -294,6 +294,7 @@ class AppPreferences(private val context: Context) {
                             album = album,
                             albumId = o.optString("album_id"),
                             durationMs = o.optLong("duration_ms", 180_000L).coerceAtLeast(1_000L),
+                            qualityLabel = o.optString("quality_label"),
                             coverUrl = o.optString("cover_url").ifBlank { null },
                             artwork = com.trackferry.nativeapp.network.ClientApiService.paletteForSeed("$id-$album-$title"),
                             streamUrl = o.optString("stream_url").ifBlank { null },
@@ -322,6 +323,7 @@ class AppPreferences(private val context: Context) {
                     .put("album", t.album)
                     .put("album_id", t.albumId)
                     .put("duration_ms", t.durationMs)
+                    .put("quality_label", t.qualityLabel)
                     .put("cover_url", t.coverUrl.orEmpty())
                     .put("stream_url", t.streamUrl.orEmpty())
                     .put("source_platform", t.sourcePlatform)

@@ -122,6 +122,7 @@ import androidx.compose.ui.zIndex
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.core.LyricsParser
 import com.trackferry.nativeapp.core.SourceCatalog
+import com.trackferry.nativeapp.data.isLibraryWma
 import com.trackferry.nativeapp.network.SongTech
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.SvgPathIcon
@@ -312,7 +313,9 @@ fun HomeScreen(
         val liveApp = app ?: return@LaunchedEffect
         if (liveApp.switchingRepository.isSandboxMode()) return@LaunchedEffect
         val isOnline = cur.id.contains(':') || (cur.id.toLongOrNull() == null)
-        val reqKbps = playback.qualityTier.bitrateKbps.takeIf { activeOutput.kind == OutputKind.Local && !isOnline && it > 0 }
+        val reqKbps = playback.qualityTier.bitrateKbps.takeIf {
+            activeOutput.kind == OutputKind.Local && !isOnline && !cur.isLibraryWma && it > 0
+        }
         var tries = 0
         while (tries < 6) {
             val fetched = liveApp.networkRepository.fetchSongTech(cur, kbps = reqKbps, codec = "aac").getOrNull()
@@ -920,8 +923,11 @@ fun HomeScreen(
                     val mp3 = remoteSong?.convertedMp3 == true &&
                         (remoteSong.trackId > 0 && remoteSong.trackId.toString() == track.id ||
                             remoteSong.onlineKey.isNotBlank() && remoteSong.onlineKey.removePrefix("online:") == track.id.removePrefix("online:"))
+                    val wma = track.isLibraryWma || !isOnlineTrack && tech?.format.equals("wma", ignoreCase = true)
                     val qualityText = when {
                         simulation.weakNetworkDowngrade -> "AAC 192k"
+                        wma && (activeOutput.kind == OutputKind.Local || mp3) ->
+                            "转码 MP3 320k · 原 WMA" + if (simulation.offlineCacheHit || track.isOfflineCached) " · 离线" else ""
                         tech != null && tech.label.isNotBlank() -> {
                             val base = when {
                                 tech.from.isNotBlank() -> "转码 ${tech.shortLabel()} · 原 ${tech.from}"
@@ -938,7 +944,7 @@ fun HomeScreen(
                         track.note.isNotBlank() -> track.note
                         else -> ""
                     }
-                    val isLosslessTier = tech?.tier == "hires" || tech?.tier == "lossless"
+                    val isLosslessTier = !wma && (tech?.tier == "hires" || tech?.tier == "lossless")
                     val pillBg = if (isLosslessTier) {
                         palette.stone.copy(alpha = if (palette.isDark) 0.14f else 0.12f)
                     } else {

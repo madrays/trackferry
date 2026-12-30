@@ -10,6 +10,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -641,7 +642,7 @@ class PlaybackController(
         }
     }
 
-    private fun resolveStreamUri(rawUrl: String, qualityKey: String, codec: String?): Uri {
+    private fun resolveStreamUri(rawUrl: String, qualityKey: String): Uri {
         val cleanQuality = qualityKey.ifBlank { "original" }
         val url = if (rawUrl.contains("quality=")) {
             rawUrl.replace(Regex("([?&])quality=[^&]*"), "$1quality=$cleanQuality")
@@ -651,9 +652,7 @@ class PlaybackController(
         } else {
             rawUrl
         }
-        val uri = Uri.parse(url)
-        return if (codec.isNullOrEmpty() || "codec" in uri.queryParameterNames) uri
-        else uri.buildUpon().appendQueryParameter("codec", codec).build()
+        return Uri.parse(url)
     }
 
     /**
@@ -1623,9 +1622,11 @@ class PlaybackController(
             val exo = ensurePlayer()
             val requested = keepQualityKey ?: store.state.value.qualityTier.key
             val network = activeNetworkRepository()
-            val cachedLocal = audioCacheManager?.playbackEntry(track.id, requested,
+            val audio = network?.libraryAudio(track, requested, preferences.loadWebCodec())
+            val cacheQuality = audio?.cacheQuality ?: requested
+            val cachedLocal = audioCacheManager?.playbackEntry(track.id, cacheQuality,
                 offline = (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true)
-            val qualityKey = cachedLocal?.quality ?: requested
+            val qualityKey = if (audio?.wmaMp3 == true) requested else cachedLocal?.quality ?: requested
             activeQualityKey = qualityKey
             val preloaded = nextAudio?.startPlayback(
                 track.takeIf { cachedLocal == null && !retryAfterPreloadError && takingOverFrom == null }, qualityKey)
@@ -1640,8 +1641,8 @@ class PlaybackController(
                     synthMode = false
                 }
                 !resolvedStreamUrl.isNullOrBlank() -> {
-                    val codec = network?.libraryStreamCodec(track, qualityKey, preferences.loadWebCodec(), resolvedStreamUrl)
-                    mediaUri = resolveStreamUri(resolvedStreamUrl, qualityKey, codec)
+                    mediaUri = if (audio != null) Uri.parse(audio.url(resolvedStreamUrl).toString())
+                        else resolveStreamUri(resolvedStreamUrl, qualityKey)
                     synthMode = false
                 }
                 isSandboxMode() -> {
@@ -1665,7 +1666,8 @@ class PlaybackController(
 
             val mediaItem = MediaItem.Builder()
                 .setMediaId(track.id)
-                .setCustomCacheKey("${track.id}@@$qualityKey")
+                .setCustomCacheKey("${track.id}@@${cachedLocal?.quality ?: cacheQuality}")
+                .apply { if (audio?.wmaMp3 == true) setMimeType(MimeTypes.AUDIO_MPEG) }
                 .setUri(mediaUri)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
