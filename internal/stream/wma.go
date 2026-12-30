@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"trackferry/internal/audio"
@@ -51,8 +53,10 @@ func (s *Server) wmaFile(rel string) WMAFile {
 	return WMAFile{Version: s.wmaScope}
 }
 
+const wmaKeyPrefix = "wma:"
+
 func (f WMAFile) key(rel string, kbps int, aac bool) string {
-	return variantAs(fmt.Sprintf("wma:%q:%q:%d:%d:%d", rel, f.Version, f.Size, f.Duration, f.SampleRate), kbps, aac)
+	return variantAs(fmt.Sprintf(wmaKeyPrefix+"%q:%q:%d:%d:%d", rel, f.Version, f.Size, f.Duration, f.SampleRate), kbps, aac)
 }
 
 func (s *Server) hasWMA(rel string, kbps int, aac bool) bool {
@@ -66,7 +70,119 @@ func (s *Server) hasWMA(rel string, kbps int, aac bool) bool {
 
 var errWMAChanged = errors.New("WMA 来源已变化，请重新取歌")
 
-func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, aac bool) (string, error) {
+// A key selects a source and rate, but rebuilding it can use a different
+// encoder. Keep only a bounded set of digests, never an open file per song.
+type wmaCopy struct {
+	key    string
+	kbps   int
+	source WMAFile
+	used   time.Time // guarded by MP3.mu
+
+	mu   sync.Mutex
+	info os.FileInfo
+	tag  string
+}
+
+func (m *MP3) wmaCopy(key string, kbps int, source WMAFile) *wmaCopy {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.wma == nil {
+		m.wma = make(map[string]*wmaCopy)
+	}
+	c := m.wma[key]
+	if c == nil {
+		if len(m.wma) >= 128 {
+			var oldest *wmaCopy
+			for _, v := range m.wma {
+				if oldest == nil || v.used.Before(oldest.used) {
+					oldest = v
+				}
+			}
+			delete(m.wma, oldest.key)
+		}
+		c = &wmaCopy{key: key, kbps: kbps, source: source}
+		m.wma[key] = c
+	}
+	c.used = time.Now()
+	return c
+}
+
+func (c *wmaCopy) matches(fi os.FileInfo) bool {
+	return c.info != nil && os.SameFile(c.info, fi) && c.info.Size() == fi.Size() && c.info.ModTime().Equal(fi.ModTime())
+}
+
+// Keep the digest across our own LRU touches, but never transfer it to a
+// replacement published at the same path between Stat and Chtimes.
+func (c *wmaCopy) cached(path string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		c.info = nil
+		return "", false
+	}
+	now := time.Now()
+	if !c.matches(fi) {
+		c.info = nil
+	}
+	if os.Chtimes(path, now, now) == nil && c.info != nil {
+		if next, err := os.Stat(path); err == nil && os.SameFile(fi, next) && fi.Size() == next.Size() {
+			c.info = next
+		}
+	}
+	return path, true
+}
+
+func (c *wmaCopy) etag(f *os.File) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !c.matches(fi) {
+		// Cold cache or replacement. Read the very descriptor ServeContent
+		// will use, without moving its offset or reopening the source.
+		if err := c.inspect(f, fi, c.source.Duration, c.source.SampleRate == 48000); err != nil {
+			return "", err
+		}
+	}
+	return c.tag, nil
+}
+
+func (c *wmaCopy) validate(path string, allowMissingTail bool) error {
+	duration := c.source.Duration
+	if c.source.localPath != "" {
+		// Only read the original's metadata when we actually encoded it.
+		meta, _ := audio.ReadFile(c.source.localPath, ".wma")
+		duration = meta.Duration
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inspect(f, fi, duration, allowMissingTail)
+}
+
+func (c *wmaCopy) inspect(f *os.File, fi os.FileInfo, duration time.Duration, allowMissingTail bool) error {
+	h := sha256.New()
+	io.WriteString(h, c.key+"\x00")
+	r := io.TeeReader(io.NewSectionReader(f, 0, fi.Size()), h)
+	if err := checkWMAConversion(r, c.kbps, duration, allowMissingTail); err != nil {
+		return err
+	}
+	c.info, c.tag = fi, fmt.Sprintf(`"%x"`, h.Sum(nil))
+	return nil
+}
+
+func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, aac bool, dst *item) (string, error) {
 	file := s.wmaFile(rel)
 	if file.Version == "" {
 		return "", errWMAChanged
@@ -74,7 +190,14 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 	// Use the same key, but finish the server attempt before starting ffmpeg.
 	// Each remaining caller can still request the fallback if another left.
 	key := file.key(rel, kbps, aac)
-	makeCopy := func(fill func(context.Context, string) error) (string, error) {
+	var mp3 *wmaCopy
+	if !aac {
+		mp3 = s.MP3.wmaCopy(key, kbps, file)
+		if dst != nil {
+			dst.wma = mp3
+		}
+	}
+	makeCopy := func(allowMissingTail bool, fill func(context.Context, string) error) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -84,6 +207,11 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 			}
 			if err := fill(job, tmp); err != nil {
 				return err
+			}
+			if mp3 != nil {
+				if err := mp3.validate(tmp, allowMissingTail); err != nil {
+					return err
+				}
 			}
 			if file != s.wmaFile(rel) {
 				return errWMAChanged
@@ -99,11 +227,8 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 		return path, err
 	}
 	if file.localPath == "" && !aac && s.Transcode != nil && (s.OriginalOnly == nil || !s.OriginalOnly(rel)) {
-		path, err := makeCopy(func(job context.Context, tmp string) error {
-			if err := s.serverMP3(job, rel, kbps, tmp); err != nil {
-				return err
-			}
-			return checkWMAConversion(tmp, kbps, file.Duration, file.SampleRate == 48000)
+		path, err := makeCopy(file.SampleRate == 48000, func(job context.Context, tmp string) error {
+			return s.serverMP3(job, rel, kbps, tmp)
 		})
 		if err == nil || errors.Is(err, errWMAChanged) || ctx.Err() != nil || !s.FFmpeg() {
 			return path, err
@@ -112,7 +237,7 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 			s.Log.Warn("转码　曲库服务器没转成，改用 ffmpeg", "原因", err)
 		}
 	}
-	return makeCopy(func(job context.Context, tmp string) error {
+	return makeCopy(false, func(job context.Context, tmp string) error {
 		if !s.FFmpeg() {
 			return ErrNoConverter
 		}
@@ -122,13 +247,7 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 
 func (f WMAFile) encode(ctx context.Context, m *MP3, open Opener, tmp string, kbps int, aac bool) error {
 	if f.localPath != "" {
-		if err := m.ffmpeg(ctx, f.localPath, nil, tmp, kbps, aac); err != nil || aac {
-			return err
-		}
-		// Only read metadata on a cache miss. Even without a duration,
-		// the result must consist of complete MP3 frames at this rate.
-		meta, _ := audio.ReadFile(f.localPath, ".wma")
-		return checkWMAConversion(tmp, kbps, meta.Duration, false)
+		return m.ffmpeg(ctx, f.localPath, nil, tmp, kbps, aac)
 	}
 	resp, err := open(ctx, "")
 	if err != nil {
@@ -157,21 +276,13 @@ func (f WMAFile) encode(ctx context.Context, m *MP3, open Opener, tmp string, kb
 	if limited, ok := in.(*io.LimitedReader); ok && limited.N != 1 {
 		return io.ErrUnexpectedEOF
 	}
-	if !aac {
-		return checkWMAConversion(tmp, kbps, f.Duration, false)
-	}
 	return nil
 }
 
 // Both encoders emit untagged MPEG-1 Layer III frames at the requested
 // constant bitrate. A tag, a partial last frame or a short decode is no copy.
-func checkWMAConversion(path string, kbps int, duration time.Duration, allowMissingTail bool) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	r := bufio.NewReader(f)
+func checkWMAConversion(src io.Reader, kbps int, duration time.Duration, allowMissingTail bool) error {
+	r := bufio.NewReader(src)
 	rate, frames := 0, int64(0)
 	for {
 		head, err := r.Peek(4)

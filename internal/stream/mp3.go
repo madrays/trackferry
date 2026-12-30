@@ -64,6 +64,7 @@ type MP3 struct {
 	moved   atomic.Pointer[string]
 	tmpSeq  atomic.Uint64
 	running map[string]*conversion
+	wma     map[string]*wmaCopy
 	slot    chan struct{} // one ffmpeg at a time: a small NAS is not to be swamped
 }
 
@@ -130,6 +131,14 @@ func (m *MP3) SetDir(dir string) {
 // Cached returns the converted file of key when there is one.
 func (m *MP3) Cached(key string) (string, bool) {
 	p := m.pathOf(key)
+	if strings.HasPrefix(key, wmaKeyPrefix) {
+		m.mu.Lock()
+		c := m.wma[key]
+		m.mu.Unlock()
+		if c != nil {
+			return c.cached(p)
+		}
+	}
 	if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
 		now := time.Now()
 		os.Chtimes(p, now, now) // recently used: kept longest
@@ -510,14 +519,16 @@ func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration
 	if m := s.representation(rel); m != nil && !m.Local {
 		return s.registerMedia(ctx, m, label)
 	}
-	out, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false)
-	if err != nil {
-		return nil, err
-	}
 	if label == "" {
 		label = filepath.Base(rel)
 	}
-	return s.register(&item{h: &Handle{Label: label, Duration: d}, path: out, ctype: "audio/mpeg", name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ".mp3"}, ".mp3")
+	it := &item{h: &Handle{Label: label, Duration: d}, ctype: "audio/mpeg", name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ".mp3"}
+	var err error
+	it.path, err = s.convertSong(ctx, rel, Rates[0], speakerMP3, false, it)
+	if err != nil {
+		return nil, err
+	}
+	return s.register(it, ".mp3")
 }
 
 // WarmMP3 prepares the same copy as SongMP3. The dispatcher checks this
@@ -535,7 +546,7 @@ func (s *Server) WarmMP3(rel string) {
 			}
 			return
 		}
-		if _, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
+		if _, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false, nil); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
 			s.Log.Warn("转码　提前转下一首失败", "原因", err)
 		}
 	}()
@@ -562,10 +573,6 @@ func (s *Server) SongHereAt(w http.ResponseWriter, r *http.Request, rel, label s
 		return nil
 	}
 	aac = aac && s.AAC()
-	out, err := s.mp3At(r.Context(), rel, kbps, true, aac)
-	if err != nil {
-		return err
-	}
 	if label == "" {
 		label = filepath.Base(rel)
 	}
@@ -573,7 +580,13 @@ func (s *Server) SongHereAt(w http.ResponseWriter, r *http.Request, rel, label s
 	if aac {
 		ctype, ext = "audio/mp4", ".m4a"
 	}
-	s.heard(w, r, &item{h: &Handle{Label: label}, path: out, ctype: ctype, name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ext}, rel)
+	it := &item{h: &Handle{Label: label}, ctype: ctype, name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ext}
+	var err error
+	it.path, err = s.convertSong(r.Context(), rel, kbps, browserCopy, aac, it)
+	if err != nil {
+		return err
+	}
+	s.heard(w, r, it, rel)
 	return nil
 }
 
@@ -748,10 +761,11 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 	if any {
 		use = browserCopy
 	}
-	return s.convertSong(ctx, rel, kbps, use, aac)
+	return s.convertSong(ctx, rel, kbps, use, aac, nil)
 }
 
-func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conversionUse, aac bool) (string, error) {
+// When dst is supplied, attach the validator of the selected WMA copy.
+func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conversionUse, aac bool, dst *item) (string, error) {
 	if s.MP3 == nil {
 		return "", errors.New("没有 ffmpeg")
 	}
@@ -770,7 +784,7 @@ func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conv
 			return "", errors.New("song is no longer in the library")
 		}
 		if strings.EqualFold(ext, ".wma") && use != losslessOnly {
-			return s.wmaAt(ctx, rel, open, kbps, aac)
+			return s.wmaAt(ctx, rel, open, kbps, aac, dst)
 		}
 		if use != browserCopy && !Lossless(ext) && ext != ".alac" {
 			return "", ErrNotLossless
@@ -808,7 +822,7 @@ func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conv
 	}
 	// Check the library path before resolving a .strm pointing at WMA.
 	if strings.EqualFold(filepath.Ext(rel), ".wma") && use != losslessOnly {
-		return s.wmaAt(ctx, rel, nil, kbps, aac)
+		return s.wmaAt(ctx, rel, nil, kbps, aac, dst)
 	}
 	it, ext, err := s.file(rel, "")
 	if err != nil {

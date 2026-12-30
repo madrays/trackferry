@@ -243,6 +243,7 @@ func (h *Handle) First() (Fetch, int) {
 
 type item struct {
 	media     *media.Representation
+	wma       *wmaCopy // converted MP3 only
 	h         *Handle
 	path      string // file on disk, or
 	open      Opener // remote audio, or
@@ -957,6 +958,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer f.Close()
+	if it.wma != nil {
+		etag, err := it.wma.etag(f)
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		// Cache hits touch the mtime. Only the strong tag can validate a range.
+		http.ServeContent(w, r, it.name, time.Time{}, f)
+		return
+	}
 	fi, err := f.Stat()
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusNotFound)

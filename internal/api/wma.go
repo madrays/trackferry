@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 
 	"trackferry/internal/store"
@@ -36,32 +35,28 @@ func (s *Server) serveWMA(w http.ResponseWriter, r *http.Request, t store.TrackR
 	if !download || !stream.Rate(kbps) {
 		kbps = wmaMP3Rate(r.URL.Query().Get("wma"), kbps, download)
 	}
-	original := kbps == 0
-	quality, codec := "original", "wma"
-	if !original {
-		quality, codec = strconv.Itoa(kbps), "mp3"
-	}
-	etag := trackETag(t, quality, codec)
-	w.Header().Set("ETag", etag)
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-store")
-	// MP3 由文件服务在成功打开转码结果后做条件请求校验。
-	if original && ifNoneMatchHit(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	// 原流代理只向上游传 Range。换了表示或码率，旧偏移不能用于新文件。
-	if tag := r.Header.Get("If-Range"); tag != "" && tag != etag {
-		r = r.Clone(r.Context())
-		r.Header.Del("Range")
-		r.Header.Del("If-Range")
+	// 原流代理只向上游传 Range。兼容副本要等打开成品后再判断条件请求。
+	if kbps == 0 {
+		etag := trackETag(t, "original", "wma")
+		w.Header().Set("ETag", etag)
+		if ifNoneMatchHit(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if tag := r.Header.Get("If-Range"); tag != "" && tag != etag {
+			r = r.Clone(r.Context())
+			r.Header.Del("Range")
+			r.Header.Del("If-Range")
+		}
 	}
 	if download {
 		setTrackDownload(w, t, kbps, false)
 	}
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
 	out := wmaResponse{ResponseWriter: w}
-	if original {
+	if kbps == 0 {
 		if err := s.Stream.SongHere(out, r, t.Path, label, false); err != nil {
 			writeError(out, http.StatusNotFound, "no_audio", "这首歌暂时读不到")
 		}
