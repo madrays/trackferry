@@ -59,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -130,8 +131,9 @@ fun SearchScreen(
     var sending by remember(searchScope) { mutableStateOf("") }
     val feedback = rememberEntryPlayback("search:$scopeTab:$query", app?.playbackStore?.state)
     val busy = sending.isNotEmpty() || feedback.waiting != null
-    var localReady by remember(query.trim()) { mutableStateOf(false) }
-    var localError by remember(query.trim()) { mutableStateOf<String?>(null) }
+    var localReady by remember(query.trim(), session) { mutableStateOf(false) }
+    var localError by remember(query.trim(), session) { mutableStateOf<String?>(null) }
+    var localRetry by remember { mutableIntStateOf(0) }
     var down by remember(query.trim()) { mutableStateOf("") }
     var artistError by remember(query.trim()) { mutableStateOf<String?>(null) }
     var albumError by remember(query.trim()) { mutableStateOf<String?>(null) }
@@ -157,9 +159,9 @@ fun SearchScreen(
     val sourceCatalog by SourceCatalog.state.collectAsState()
     val singers = rememberCommonSingers(app, library.artists)
     var onlineSearchError by remember { mutableStateOf<String?>(null) }
-    val history = remember(app) {
+    val history = remember(app, session, owner, listen) {
         mutableStateListOf<String>().apply {
-            addAll(app?.preferences?.loadSearchHistory(owner).orEmpty())
+            if (!listen || owner.isNotBlank()) addAll(app?.preferences?.loadSearchHistory(owner).orEmpty())
         }
     }
     // 歌曲编号只在自己的服务器和账号里有意义。身份未确认时不读写历史。
@@ -186,7 +188,7 @@ fun SearchScreen(
     val localSearchState by produceState(
         initialValue = Triple(emptyList<Track>(), emptyList<Artist>(), emptyList<Album>()),
         key1 = trimmed,
-        key2 = isLive,
+        key2 = Triple(session, isLive, localRetry),
         key3 = library.catalogRevision to library.tracks,
     ) {
         if (trimmed.isEmpty()) {
@@ -195,6 +197,9 @@ fun SearchScreen(
             return@produceState
         }
         localSearchNear = false
+        localError = null
+        // 快速连续输入时，连本地拼音和目录扫描也只做最后一次。
+        delay(100L)
         val indexed = withContext(Dispatchers.Default) {
             val tracks = if (app != null && (isLive || library.trackCount != null)) {
                 app.networkRepository.searchLocalTracks(trimmed, limit = 200)
@@ -213,7 +218,9 @@ fun SearchScreen(
         }
         value = indexed
         if (isLive && app != null) {
-            delay(160L)
+            // 先展示本地命中，空结果仍等服务端确认，避免短暂闪出「在线找」。
+            if (indexed.first.isNotEmpty()) localReady = true
+            delay(60L)
             val baseUrl = app.activeBaseUrl()
             val qualityKey = app.playbackStore.state.value.qualityTier.key
             val qEnc = URLEncoder.encode(trimmed, "UTF-8")
@@ -254,6 +261,7 @@ fun SearchScreen(
                     }
                 }
                 val albumsArr = root.optJSONArray("albums")
+                val tracksByAlbum = tracks.groupBy({ it.album }, { it.id })
                 val albums = buildList {
                     if (albumsArr != null) {
                         for (i in 0 until albumsArr.length()) {
@@ -269,7 +277,7 @@ fun SearchScreen(
                                     artist = artist,
                                     artistId = "art-${abs(artist.hashCode())}",
                                     year = 0,
-                                    trackIds = tracks.filter { it.album == name }.map { it.id },
+                                    trackIds = tracksByAlbum[name].orEmpty(),
                                     artwork = ClientApiService.paletteForSeed(aid + name),
                                     coverUrl = if (cov.isNotBlank() && baseUrl.isNotBlank()) app.apiService.coverUrl(baseUrl, cov) else null,
                                 ),
@@ -307,6 +315,8 @@ fun SearchScreen(
                 onlineAlbumsPage = 1
                 onlineAlbumsMore = false
                 onlineSearching = false
+                fetchingArtists = false
+                fetchingAlbums = false
                 onlineSearchError = null
                 value = Triple(emptyList(), emptyList(), emptyList())
             return@produceState
@@ -480,9 +490,11 @@ fun SearchScreen(
             }
             answered = true
         } finally {
-            onlineSearching = false
-            fetchingArtists = false
-            fetchingAlbums = false
+            if (isActive) {
+                onlineSearching = false
+                fetchingArtists = false
+                fetchingAlbums = false
+            }
         }
     }
 
@@ -515,7 +527,7 @@ fun SearchScreen(
 
     val recordHistory: (String) -> Unit = { word ->
         val w = word.trim()
-        if (w.isNotEmpty()) {
+        if (w.isNotEmpty() && (!listen || owner.isNotBlank())) {
             history.remove(w)
             history.add(0, w)
             if (history.size > 12) history.removeAt(history.lastIndex)
@@ -1165,10 +1177,16 @@ fun SearchScreen(
                             SearchOnlineButton(if (onlineSearchError != null) "再搜一次" else "在线搜“$trimmed”", onClick = { ask(); keyboard?.hide() })
                         }
                         val message = if (scopeTab == 0) localError else onlineSearchError
-                        if (message != null) item { Text(message, color = palette.bad) }
+                        if (message != null) item {
+                            Text(message, color = palette.bad)
+                            if (scopeTab == 0) PwaButton("重试", kind = PwaBtnKind.Quiet, small = true, onClick = {
+                                localError = null
+                                localRetry++
+                            })
+                        }
                         if (showArtists) {
                             val list = if (filterTab == 0) activeArtists.take(3) else activeArtists
-                            keyedItemsIndexed(list, key = { idx, it -> "art_${scopeTab}_${it.id}_$idx" }) { idx, artist ->
+                            keyedItemsIndexed(list, "art_$scopeTab", Artist::id) { idx, artist ->
                                 val srcName = if (scopeTab == 1 && artist.sourceKey.isNotBlank()) {
                                     SourceCatalog.sourceDisplayName(artist.sourceKey, artist.origin, sourceCatalog)
                                 } else ""
@@ -1230,7 +1248,7 @@ fun SearchScreen(
                         // 专辑结果行（1:1 复刻 Search.tsx:68：专辑 [歌手] [来源图标+来源名] [N 首] [年份]）
                         if (showAlbums) {
                             val list = if (filterTab == 0) activeAlbums.take(4) else activeAlbums
-                            keyedItemsIndexed(list, key = { idx, it -> "alb_${scopeTab}_${it.id}_$idx" }) { idx, album ->
+                            keyedItemsIndexed(list, "alb_$scopeTab", Album::id) { idx, album ->
                                 val srcName = if (scopeTab == 1 && album.sourceKey.isNotBlank()) {
                                     SourceCatalog.sourceDisplayName(album.sourceKey, album.origin, sourceCatalog)
                                 } else ""
