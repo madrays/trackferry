@@ -1205,6 +1205,7 @@ internal fun NeteasePlaylistDetailScreen(
                         if (online != null && !onlyLibrary) {
                             AcquireAll(effectiveEntries.filter { it.state == "online" && it.why.isNullOrBlank() }.mapNotNull { it.track })
                         }
+                        DownloadCollection(playableTracks, label = "下载曲库歌曲")
                         val playCount = if (onlyLibrary) effectiveSummary.library else (effectiveSummary.library + effectiveSummary.online)
                         if (playCount > 0 && playableTracks.isNotEmpty()) {
                             PwaButton(
@@ -1824,6 +1825,7 @@ internal fun LibraryCatalogScreen(
             }
 
             if (isTracks) {
+                item(key = "cat_songs_download") { DownloadCollection(catalog = songs, label = "下载整份曲库") }
                 songs.error?.let { item(key = "cat_songs_error") { ListMessage(it, failed = true) { PwaButton("重试", small = true, onClick = songs::retry) } } }
                 if (songs.items.isEmpty() && songs.error == null) item(key = "cat_songs_empty") {
                     if (songs.loading) LoadingState("正在加载歌曲…") else Text("曲库里还没有歌曲。", color = palette.ink3, fontSize = DesignTokens.TypeSize.body)
@@ -2393,6 +2395,9 @@ internal fun PlaylistDetailScreen(
                 }
             }
 
+            if (!loadingTracks && filteredTracks.isNotEmpty()) item(key = "pl_download") {
+                DownloadCollection(filteredTracks, label = if (query.isBlank()) "下载歌单" else "下载筛选结果")
+            }
             if (failedCount > 0) item(key = "pl_dead") { SkippedSongs(failedCount) }
             if (effectiveTracks.size > 30) {
                 item(key = "pl_filter") {
@@ -2932,6 +2937,7 @@ internal fun AlbumDetailScreen(
                     }
                     BatchSelectButton(selection, orderedTracks)
                 }
+                DownloadCollection(orderedTracks)
             }
             ListAboutBlock(about)
             if (resumeTrack != null) {
@@ -3227,6 +3233,7 @@ internal fun ArtistDetailScreen(
                     )
                     BatchSelectButton(selection, filteredTracks)
                 }
+                DownloadCollection(filteredTracks, label = if (query.isBlank()) "下载全部" else "下载筛选结果")
                 if (tracks.size > 30) {
                     CatalogFilterBar(
                         query = query,

@@ -116,6 +116,7 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
                         }
                     }
                     if (owner != null) QueueTool("播放存档") { archive = true }
+                    DownloadCollection(queue, label = "下载整份")
                 }
                 if (chosen != null) {
                     QueueTool("全选结果") {

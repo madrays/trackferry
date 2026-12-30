@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.ui
 
 import androidx.compose.ui.platform.LocalDensity
+import com.trackferry.nativeapp.data.downloadable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -1139,19 +1140,25 @@ internal fun TrackMenuSheetContent(
                     },
                 )
             }
-            if (!missing && searchOnline != true && LocalListening.current && app != null && track.id.toLongOrNull() != null) {
-                val downloaded = app.repository.library.collectAsState().value.downloadedTrackIds.contains(track.id)
-                val progress = app.audioCacheManager.downloadProgress.collectAsState()
-                val downloading = remember(progress, track.id) {
-                    androidx.compose.runtime.derivedStateOf { track.id in progress.value }
-                }.value
+            if (!missing && searchOnline != true && isLive && app != null && session != null && track.downloadable) {
+                val downloaded = track.id in app.repository.library.collectAsState().value.downloadedTrackIds
+                val downloads = app.networkRepository.offlineDownloads
+                val status by downloads.state.collectAsState()
+                val downloading = remember(status, track.id) { downloads.contains(track.id) }
+                val failed = status.failed.firstOrNull { it.track.id == track.id }
+                var confirm by remember(track.id) { mutableStateOf(false) }
                 TrackMenuActionRow(icon = TfIcon.Download, label = when {
                     downloading -> "取消下载"
-                    downloaded -> "移除下载"
-                    else -> "下载"
-                }, onClick = {
-                    if (downloading) app.audioCacheManager.cancelDownload(track.id)
-                    else app.repository.toggleDownload(track.id)
+                    downloaded -> if (confirm) "确认移除下载" else "移除下载"
+                    failed != null -> "重新下载"
+                    else -> "下载到本机"
+                }, detail = failed?.reason, onClick = {
+                    when {
+                        downloading -> downloads.cancel(track.id)
+                        downloaded && !confirm -> { confirm = true; return@TrackMenuActionRow }
+                        downloaded -> app.networkRepository.removeDownload(track.id)
+                        else -> app.saveOffline(listOf(track), session)
+                    }
                     onDismiss()
                 })
             }

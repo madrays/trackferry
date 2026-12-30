@@ -187,6 +187,13 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 networkRepository.setHomeControlAllowed(false)
                 return@withContext false
             }
+            if (me.userId > 0 && me.serverId.isNotBlank() && previous.userId == 0L) {
+                withContext(Dispatchers.IO) {
+                    audioCacheManager.bindDownloads(this@TrackFerryApp, me.serverId, me.userId, ::sameAccount)
+                    if (sameAccount()) networkRepository.refreshDownloads()
+                }
+                if (!sameAccount()) return@withContext false
+            }
             networkRepository.setHomeControlAllowed(me.canUseHomeControl)
             if (!me.canUseHomeControl) playbackController.forceLocalExperience()
             else if (previous.isLocalPlayer || restart) networkRepository.resumeHomeControl()
@@ -308,6 +315,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             context = this,
             okHttpClient = apiService.okHttpClient(),
             initialLimitMb = _serverConfig.value.cacheLimitMb,
+            originalServer = _serverConfig.value.serverId,
         )
         audioDsp = AudioDspController().apply {
             restoreState(
@@ -354,6 +362,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             initialShowTranslation = preferences.loadShowTranslation(),
             initialPlayMode = com.trackferry.nativeapp.model.PlayMode.Loop, // 同网页：没选过时是顺序循环
         )
+        networkRepository.downloadCodec = preferences::loadWebCodec
         networkRepository.onFavoriteConfirmed = playbackStore::setFavorite
         networkRepository.onWriteError = playbackStore::setErrorMessage
         playbackController = PlaybackController(
@@ -654,9 +663,6 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         if (accountChanged) nativeUpdates.resetConnection()
         if (accountChanged || modeChanged) appScope.launch(Dispatchers.Main.immediate) { mv.reset() }
         if (!reselect) refreshCurrentMe()
-        if (prev.serverId.isNotBlank() && config.serverId.isNotBlank() && prev.serverId != config.serverId) {
-            audioCacheManager.clearAll()
-        }
         if (modeChanged || accountChanged) {
             playbackController.stopAndClear()
             if (config.isSandboxMode) playbackStore.setQueue(sandboxRepository.library.value.tracks, autoPlay = false)

@@ -1344,6 +1344,7 @@ fun FolderBrowseScreen(
                                                 }
                                                 BatchSelectButton(selection, filteredTracks, radius = DesignTokens.Layout.dockBottomMarginDp, enabled = !preview)
                                             }
+                                            if (!preview) DownloadCollection(filteredTracks, label = if (fileFilter.isBlank()) "下载本层歌曲" else "下载筛选结果")
                                             if (videos.isEmpty()) {
                                                 if (preview) Spacer(Modifier.height(DesignTokens.Layout.folderSearchHeightDp))
                                                 else if (tracks.size > 8 || fileFilter.isNotEmpty()) {

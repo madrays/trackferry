@@ -51,10 +51,8 @@ import com.trackferry.nativeapp.model.Playlist
 import com.trackferry.nativeapp.model.QualityTier
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.AdminApiHelper
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -278,27 +276,7 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
     val sleep by listening.sleepPlan.collectAsState()
     val until = sleep?.deadline ?: 0L
     if (route == SheetRoute.Downloads) {
-        val library by app.repository.library.collectAsState()
-        var downloaded by remember { mutableStateOf<List<Track>?>(null) }
-        LaunchedEffect(library.downloadedTrackIds, library.catalogRevision) {
-            downloaded = withContext(Dispatchers.IO) {
-                app.audioCacheManager.getPinnedTrackIds().mapNotNull { id ->
-                    app.repository.getTrack(id) ?: listening.recent.value.firstOrNull { it.track.id == id }?.track
-                }
-            }
-        }
-        LazyColumn(Modifier.fillMaxWidth()) {
-            if (downloaded.isNullOrEmpty()) item {
-                Text(if (downloaded == null) "正在读取下载…" else "还没有下载的歌曲", color = LocalPalette.current.ink2,
-                    fontSize = DesignTokens.TypeSize.body)
-            }
-            itemsIndexed(downloaded.orEmpty()) { index, track ->
-                ListenOption(track.title, track.artist) {
-                    app.playbackController.playQueue(downloaded.orEmpty(), index)
-                    pop()
-                }
-            }
-        }
+        OfflinePanel(app, pop)
         return
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),

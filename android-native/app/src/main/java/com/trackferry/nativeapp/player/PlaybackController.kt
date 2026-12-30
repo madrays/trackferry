@@ -1215,6 +1215,7 @@ class PlaybackController(
         listening.songChanged(replaced = true)
         occurrence++
         boundSession = session
+        preferDownloads = false
         store.adopt(ready, autoPlay = false)
         store.setPlayMode(mode)
         store.reconcileClock(position, isPlaying = false)
@@ -1256,6 +1257,7 @@ class PlaybackController(
         }
     }
 
+    private var preferDownloads = false
     private var catalogJob: Job? = null
     internal val loadingLibrary get() = catalogJob?.isActive == true
     private var boundSession: SessionQueue? = null
@@ -1358,6 +1360,7 @@ class PlaybackController(
     fun playTrack(track: Track, startFromMs: Long = 0L) {
         catalogJob?.cancel()
         boundSession = null
+        preferDownloads = false
         if (store.state.value.outputTargetId == "local") shelve(localNow(), next = listOf(track))
         playRequest++
         activePlaylistId = null
@@ -1397,6 +1400,22 @@ class PlaybackController(
         }
     }
 
+    internal fun playDownloads(tracks: List<Track>, index: Int) {
+        if (index !in tracks.indices) return
+        val owner = listening.partition
+        val request = playRequest
+        catalogJob?.cancel()
+        catalogJob = scope.launch {
+            val mode = store.state.value.playMode
+            prepareQueue(tracks, index, shuffle = mode == PlayMode.Shuffle) { prepared ->
+                if (owner != listening.partition || playRequest != request) return@prepareQueue
+                if (store.state.value.outputTargetId != "local") selectOutputForControl("local")
+                boundSession = null
+                startQueue(tracks, index, 0, null, mode, prepared, offline = true)
+            }
+        }
+    }
+
     fun playQueue(tracks: List<Track>, startIndex: Int = 0, startFromMs: Long = 0L, playlistId: String? = null, ordered: Boolean = false, shuffled: Boolean = false) {
         val mode = when {
             ordered -> PlayMode.Sequential
@@ -1408,9 +1427,10 @@ class PlaybackController(
 
     private fun startQueue(
         tracks: List<Track>, startIndex: Int, startFromMs: Long, playlistId: String?, mode: PlayMode?,
-        prepared: PlaybackStore? = null,
+        prepared: PlaybackStore? = null, offline: Boolean = false,
     ) {
         if (tracks.isEmpty()) return
+        preferDownloads = offline
         if (prepared == null) {
             catalogJob?.cancel()
             boundSession = null
@@ -1784,6 +1804,7 @@ class PlaybackController(
                 restorePlaylist(sourcePlaylist)
                 activeTrackId = track.id
                 boundSession = incoming
+                preferDownloads = false
                 store.adopt(ready, autoPlay = true)
                 PlayMode.entries.find { it.wire == (sourceSnap?.mode ?: sourceTv?.mode) }?.let(store::setPlayMode)
                 store.reconcileClock(currentScaledPositionMs(), isPlaying = true)
@@ -1917,8 +1938,16 @@ class PlaybackController(
             val audio = network?.libraryAudio(track, requested, preferences.loadWebCodec())
             val cacheQuality = audio?.cacheQuality ?: requested
             val cachedLocal = audioCacheManager?.playbackEntry(track.id, cacheQuality,
-                offline = (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true) {
+                offline = preferDownloads && takingOverFrom == null ||
+                    (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true) {
                 network?.offlineWma(track, listening.partition)
+            }
+            if (preferDownloads && takingOverFrom == null && cachedLocal == null) {
+                exo.pause()
+                store.setBuffering(false)
+                store.setOptimisticPlaying(false)
+                store.setErrorMessage("本机文件不可用，请到「我的下载」重新下载")
+                return@launch
             }
             val qualityKey = if (audio?.wmaMp3 == true) requested else cachedLocal?.quality ?: requested
             activeQualityKey = qualityKey
@@ -2096,7 +2125,7 @@ class PlaybackController(
                         actualDur = exo.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: track.durationMs
                         nextPos = exo.currentPosition.coerceAtLeast(0L)
                         store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
-                        if (listening.sleepPlan.value?.matchesEnd("local", occurrence) != true)
+                        if (!preferDownloads && listening.sleepPlan.value?.matchesEnd("local", occurrence) != true)
                             nextAudio?.tick(nextPos, actualDur - nextPos, exo.totalBufferedDuration, exo.isLoading)
                         else nextAudio?.interrupt()
                     } else {
@@ -2177,6 +2206,7 @@ class PlaybackController(
 
     /** 停掉本机播放并清空队列，原来的列表默认留着能放回；正在音箱或电视上放的不受影响。可在任意线程调用。 */
     fun stopAndClear(keep: Boolean = true) {
+        preferDownloads = false
         catalogJob?.cancel()
         boundSession = null
         if (keep) localNow()?.let { shelve(it, room = 3) }

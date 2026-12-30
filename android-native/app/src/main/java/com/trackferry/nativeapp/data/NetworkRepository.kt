@@ -1334,6 +1334,7 @@ class NetworkRepository(
     fun clearLocalMirrorAndCaches() {
         syncGeneration.incrementAndGet()
         audioCacheManagerProvider()?.preloads?.clear()
+        offlineDownloads.cancel(reset = true)
         audioCacheManagerProvider()?.cancelDownloads()
         mirrorVersion = 0L
         catalogTag = ""
@@ -1383,58 +1384,86 @@ class NetworkRepository(
         runCatching { if (libraryStateFile.exists()) libraryStateFile.delete() }
     }
 
-    override fun toggleDownload(trackId: String) {
-        val generation = syncGeneration.get()
-        val cacheMgr = audioCacheManagerProvider()
-        val exists = trackId in _library.value.downloadedTrackIds
-        if (exists) {
-            cacheMgr?.removeTrack(trackId)
-            _library.update { snap ->
-                val nextSet = snap.downloadedTrackIds - trackId
-                snap.copy(
-                    downloadedTrackIds = nextSet,
-                    tracks = snap.tracks.map { t ->
-                        if (t.id == trackId) t.copy(isOfflineCached = false) else t
-                    },
-                    cacheUsedMb = cacheMgr?.cacheStats?.value?.usedMb ?: snap.cacheUsedMb,
-                )
-            }
-            persistMirrorAsync()
-            return
+    internal var downloadCodec: () -> String = { "" }
+    internal val offlineDownloads = OfflineDownloads(scope, ::downloadOne)
+
+    internal suspend fun queueDownloads(tracks: List<Track>, session: ListSession): Int = withContext(Dispatchers.IO) {
+        val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
+        check(resolveConnection() != null) { "当前离线，连接后可下载" }
+        val pinned = cache.getPinnedTrackIds()
+        val allowed = tracks.filter(Track::downloadable)
+        check(allowed.isNotEmpty()) { "只能下载可播放的曲库歌曲" }
+        synchronized(this@NetworkRepository) {
+            session.checkCurrent()
+            check(!serverConfigProvider().isSandboxMode) { "演示模式不能下载" }
+            offlineDownloads.enqueue(allowed, pinned)
         }
-        val track = getTrack(trackId)
-        val conn = resolveConnection()
-        if (cacheMgr != null && track != null && conn != null) {
-            val (baseUrl, token) = conn
-            val audio = if (track.isLibraryWma) LibraryAudio.WmaMp3 else LibraryAudio(activeQualityKey())
-            val streamRef = if (track.id.toLongOrNull() != null) track.id else "online:${track.id.removePrefix("online:")}"
-            val url = apiService.downloadUrl(baseUrl, streamRef, audio.quality, track.title, track.artist)
-            val cfg = serverConfigProvider()
-            scope.launch {
-                val res = cacheMgr.downloadTrack(
-                    trackId = trackId,
-                    url = if (audio.wmaMp3) audio.url(url).toString() else url,
-                    quality = audio.quality,
-                    isPinned = true,
-                    authToken = token,
-                    wifiOnlyLossless = cfg.wifiOnlyLosslessDownload,
-                    stillCurrent = { generation == syncGeneration.get() },
-                )
-                if (res.isSuccess && generation == syncGeneration.get()) {
-                    _library.update { snap ->
-                        if (generation != syncGeneration.get()) return@update snap
-                        val nextSet = snap.downloadedTrackIds + trackId
-                        snap.copy(
-                            downloadedTrackIds = nextSet,
-                            tracks = snap.tracks.map { t ->
-                                if (t.id == trackId) t.copy(isOfflineCached = true) else t
-                            },
-                            cacheUsedMb = cacheMgr.cacheStats.value.usedMb,
-                        )
-                    }
-                    persistMirrorAsync()
-                }
+    }
+
+    internal fun refreshDownloads() {
+        val generation = syncGeneration.get()
+        val cache = audioCacheManagerProvider() ?: return
+        val pinned = cache.getPinnedTrackIds()
+        _library.update { snapshot ->
+            if (generation != syncGeneration.get()) return@update snapshot
+            snapshot.copy(downloadedTrackIds = pinned, cacheUsedMb = cache.cacheStats.value.usedMb,
+                tracks = snapshot.tracks.map { it.copy(isOfflineCached = it.id in pinned) })
+        }
+    }
+
+    private suspend fun downloadOne(track: Track) {
+        val owner = ListSession()
+        val generation = syncGeneration.get()
+        val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
+        val id = track.id
+        val song = getTrack(id) ?: track
+        check(song.downloadable && track.downloadable && song.id == id) { "只能下载可播放的曲库歌曲" }
+        val (base, auth) = resolveConnection() ?: error("网络不可用，连接后重试")
+        val audio = checkNotNull(libraryAudio(song, activeQualityKey(), downloadCodec())) { "歌曲来源不支持离线保存" }
+        val url = apiService.downloadUrl(base, id, audio.quality, song.title, song.artist)
+        owner.checkCurrent()
+        cache.downloadTrack(id, audio.url(url).toString(), audio.quality, isPinned = true, authToken = auth,
+            wifiOnlyLossless = unmeteredLosslessOnly, stillCurrent = { owner.current() && generation == syncGeneration.get() })
+            .getOrThrow()
+        owner.checkCurrent()
+        updateDownload(id, true, generation)
+    }
+
+    private fun updateDownload(id: String, pinned: Boolean, generation: Long) {
+        val cache = audioCacheManagerProvider() ?: return
+        _library.update { snap ->
+            if (generation != syncGeneration.get()) return@update snap
+            snap.copy(
+                downloadedTrackIds = if (pinned) snap.downloadedTrackIds + id else snap.downloadedTrackIds - id,
+                tracks = snap.tracks.map { if (it.id == id) it.copy(isOfflineCached = pinned) else it },
+                cacheUsedMb = cache.cacheStats.value.usedMb,
+            )
+        }
+        if (generation == syncGeneration.get() && offlineDownloads.state.value.waiting == 0) persistMirrorAsync()
+    }
+
+    internal fun removeDownload(id: String) {
+        val session = ListSession()
+        val generation = syncGeneration.get()
+        scope.launch(Dispatchers.IO) {
+            synchronized(this@NetworkRepository) {
+                if (!session.current() || generation != syncGeneration.get()) return@launch
+                offlineDownloads.cancel(id)
+                audioCacheManagerProvider()?.removeTrack(id)
+                updateDownload(id, false, generation)
             }
+        }
+    }
+
+    override fun toggleDownload(trackId: String) {
+        if (trackId in _library.value.downloadedTrackIds) return removeDownload(trackId)
+        val session = ListSession()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val track = checkNotNull(getTrack(trackId)) { "这首歌已不在曲库里" }
+                queueDownloads(listOf(track), session)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { if (session.current()) onWriteError(e.message ?: "下载失败") }
         }
     }
 
