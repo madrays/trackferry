@@ -60,6 +60,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -278,6 +280,8 @@ internal fun mvPortraitFrameSize(
 
 private data class ReadingComments(val at: String?)
 
+private val MvShow.artwork get() = track?.artwork ?: FolderFallbackArt
+
 /** 看 MV 的整页，盖在所有页面上面；没在看时什么都不画（管理员从歌曲菜单打开改配抽屉时单独显示抽屉）。 */
 @Composable
 internal fun MvHostLayer(
@@ -326,7 +330,12 @@ internal fun MvHostLayer(
     ) {
         // 关掉时播放器已经放开，淡出那一下只画封面
         val s = show ?: last?.copy(seen = false, playing = false) ?: return@AnimatedVisibility
-        val talkState = if (talkStateFor != null) {
+        DisposableEffect(mv) {
+            onDispose { last = null } // 淡出完成后释放整份文件夹选集
+        }
+        val talkState = if (s.track == null) {
+            TalkUiState(TalkLoadStatus.Empty)
+        } else if (talkStateFor != null) {
             talkStateFor(s.track)
         } else {
             val list = commentsFor(s.track)
@@ -344,11 +353,11 @@ internal fun MvHostLayer(
                 talkState = talkState,
                 showComments = showComments,
                 onToggleComments = onToggleComments,
-                onRetryComments = { onRetryComments(s.track) },
-                onlineKey = trackOnlineKeyFor(s.track),
-                canManageCurrent = canManageTrack(s.track),
+                onRetryComments = { s.track?.let(onRetryComments) },
+                onlineKey = s.track?.let(trackOnlineKeyFor),
+                canManageCurrent = s.track?.let(canManageTrack) == true,
                 picking = activePickerTrack != null,
-                onOpenPicker = { openPicker(s.track) },
+                onOpenPicker = { s.track?.let(openPicker) },
                 fitCover = fitCover,
                 onFitCoverChange = onFitCoverChange,
                 inPictureInPicture = inPictureInPicture,
@@ -415,8 +424,8 @@ private fun MvScreen(
     var lockedWide by rememberSaveable { mutableStateOf(false) }
     var forcedPortrait by rememberSaveable { mutableStateOf(false) }
     var immersive by rememberSaveable { mutableStateOf(false) }
-    var more by remember { mutableStateOf(false) }
-    var reading by remember { mutableStateOf<ReadingComments?>(null) }
+    var more by remember(s.id) { mutableStateOf(false) }
+    var reading by remember(s.id) { mutableStateOf<ReadingComments?>(null) }
     var commentLit by remember { mutableStateOf(false) }
     var dismissLitSignal by remember { mutableIntStateOf(0) }
     var tipText by remember { mutableStateOf<String?>(null) }
@@ -753,7 +762,11 @@ private fun MvScreen(
 
         val loading = on && (s.waiting && s.playing || s.phase == MvPhase.OPENING || s.phase == MvPhase.HUSHING || s.phase == MvPhase.ON && s.playing && !s.seen)
         val showSwap = MvManagePolicy.showPlayerSwap(s.items.size, canManageCurrent)
-        val swapLabel = if (s.items.size > 1) "换一个" else "更换 MV"
+        val swapLabel = when {
+            s.fromFolder -> "选集"
+            s.items.size > 1 -> "换一个"
+            else -> "更换 MV"
+        }
         val onSwapClick = act {
             if (s.items.size > 1) more = true else onOpenPicker()
         }
@@ -800,7 +813,7 @@ private fun MvScreen(
                 Modifier
                     .fillMaxSize()
                     .testTag(if (inPictureInPicture) "mv.root.pip" else if (wide) "mv.root.wide" else "mv.root.portrait")
-                    .semantics { paneTitle = "《${s.track.title}》的 MV" }
+                    .semantics { paneTitle = "《${s.title}》的 MV" }
                     .pointerInput(Unit) { detectTapGestures { } } // 底下的页面不接手指
                     .then(
                         if (wide || inPictureInPicture) Modifier else Modifier.pointerInput(Unit) {
@@ -820,7 +833,7 @@ private fun MvScreen(
                 if (inPictureInPicture) {
                     Box(Modifier.fillMaxSize().background(Color.Black))
                 } else {
-                    MvBack(track = s.track, wide = wide, on = on && s.seen, sampledFrame = activeSampledFrame)
+                    MvBack(s, wide = wide, on = on && s.seen, sampledFrame = activeSampledFrame)
                 }
 
                 MvStageLayout(
@@ -836,7 +849,7 @@ private fun MvScreen(
                     if (!inPictureInPicture && !wide && on && s.seen) {
                         Box(Modifier.layoutId(Slot.Sky)) {
                             MvSkyReflection(
-                                track = s.track,
+                                s = s,
                                 sampledFrame = activeSampledFrame,
                                 isDark = palette.isDark,
                                 featherSides = portraitFrameNarrow,
@@ -848,7 +861,7 @@ private fun MvScreen(
                     if (!inPictureInPicture && !wide && on && s.seen) {
                         Box(Modifier.layoutId(Slot.Reflection)) {
                             MvWaterReflection(
-                                track = s.track,
+                                s = s,
                                 sampledFrame = activeSampledFrame,
                                 playing = s.playing && !leaving,
                                 motionEnabled = motionEnabled,
@@ -981,7 +994,7 @@ private fun MvScreen(
                         if (wide && showFloatingComments) {
                             Box(Modifier.layoutId(Slot.Drift)) {
                                 MvDriftOverlay(
-                                    trackKey = "${s.id}:${s.track.id}",
+                                    trackKey = "${s.id}:${s.track?.id}",
                                     comments = comments,
                                     totalCount = commentTotal,
                                     paused = !s.playing || more || reading != null || picking,
@@ -1231,7 +1244,8 @@ private fun MvScreen(
                 }
 
                 // 换一个 MV 抽屉
-                GlassBottomSheet(visible = more && !leaving && !inPictureInPicture, title = "换一个 MV", onDismiss = { more = false }) {
+                GlassBottomSheet(visible = more && !leaving && !inPictureInPicture,
+                    title = if (s.fromFolder) "本层 MV" else "换一个 MV", onDismiss = { more = false }) {
                     MvChoices(
                         mv = mv,
                         s = s,
@@ -1253,8 +1267,8 @@ private fun MvScreen(
                     reading?.let { req ->
                         CommentsSheetContent(
                             resetKey = req,
-                            trackTitle = s.track.title,
-                            trackArtist = s.track.artist,
+                            trackTitle = s.title,
+                            trackArtist = s.artist,
                             trackOnlineKey = onlineKey,
                             startId = req.at,
                             comments = comments,
@@ -1529,7 +1543,7 @@ private fun MvPortraitDeck(
                 .testTag("mv.portrait.title"),
         ) {
             Text(
-                text = s.track.title,
+                text = s.title,
                 color = palette.inkBright,
                 fontSize = DesignTokens.TypeSize.lyricActive,
                 lineHeight = DesignTokens.TypeSize.lyricActiveLineHeight,
@@ -1540,7 +1554,7 @@ private fun MvPortraitDeck(
             )
             val sharp = s.item?.let { MvRules.sharpness(it.width, it.height) }.orEmpty()
             Text(
-                text = listOf(s.track.artist, "MV $sharp".trim()).filter { it.isNotBlank() }.joinToString(" · "),
+                text = listOf(s.artist, "MV $sharp".trim()).filter { it.isNotBlank() }.joinToString(" · "),
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.body,
                 lineHeight = DesignTokens.TypeSize.bodyLineHeight,
@@ -1580,7 +1594,7 @@ private fun MvPortraitDeck(
                 // 热评区矮于 72dp 就不飘，避免与进度条或歌名挤在一起
                 if (showFloatingComments && maxHeight >= DesignTokens.Layout.updateGateFishDp) {
                     CommentBubblesOverlay(
-                        trackKey = "${s.id}:${s.track.id}",
+                        trackKey = "${s.id}:${s.track?.id}",
                         comments = comments,
                         totalCount = commentTotal,
                         paused = bubblesPaused,
@@ -1645,6 +1659,7 @@ private fun MvPortraitDeck(
         if (hasCapsule) {
             MvPortraitCapsule(
                 on = on,
+                showTalk = on && !s.fromFolder,
                 tallVideo = tallVideo,
                 talkState = talkState,
                 talkOn = showComments,
@@ -1669,6 +1684,7 @@ private fun MvPortraitDeck(
 @Composable
 private fun MvPortraitCapsule(
     on: Boolean,
+    showTalk: Boolean,
     tallVideo: Boolean,
     talkState: TalkUiState,
     talkOn: Boolean,
@@ -1685,7 +1701,7 @@ private fun MvPortraitCapsule(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    val buttonCount = (if (on) 1 else 0) + (if (showSwap) 1 else 0) + (if (on && canPip) 1 else 0) + (if (on) 1 else 0)
+    val buttonCount = (if (showTalk) 1 else 0) + (if (showSwap) 1 else 0) + (if (on && canPip) 1 else 0) + (if (on) 1 else 0)
     val single = buttonCount == 1
     val maxCapsuleWidth = DesignTokens.Layout.updateGateMaxWidthDp - DesignTokens.Layout.folderTreeToggleDp
     val singleSlotWidth = DesignTokens.Layout.auroraPanelDp + DesignTokens.Layout.folderTreeToggleDp
@@ -1713,7 +1729,7 @@ private fun MvPortraitCapsule(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            if (on) {
+            if (showTalk) {
                 val ready = talkState.status == TalkLoadStatus.Ready
                 val talkLoading = talkState.status == TalkLoadStatus.Loading
                 val talkFailed = talkState.status == TalkLoadStatus.Failed
@@ -1941,6 +1957,7 @@ private fun MvWideDeck(
         wantSwap = showSwap,
         wantPip = canPip,
         wantFit = phoneWide,
+        wantComments = !s.fromFolder,
     )
     val wideShadow = remember(density) {
         Shadow(
@@ -1990,15 +2007,15 @@ private fun MvWideDeck(
                 ) {
                     if (showCover) {
                         CoverArtwork(
-                            artwork = s.track.artwork,
+                            artwork = s.artwork,
                             size = coverSize,
                             cornerRadius = DesignTokens.Layout.playerCoverRadiusDp,
-                            coverUrl = s.track.coverUrl,
+                            coverUrl = s.coverUrl,
                         )
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = s.track.title,
+                            text = s.title,
                             color = palette.inkBright,
                             style = TextStyle(
                                 fontSize = DesignTokens.TypeSize.pickTitle,
@@ -2012,7 +2029,7 @@ private fun MvWideDeck(
                         )
                         val sharp = s.item?.let { MvRules.sharpness(it.width, it.height) }.orEmpty()
                         Text(
-                            text = listOf(s.track.artist, "MV $sharp".trim()).filter { it.isNotBlank() }.joinToString(" · "),
+                            text = listOf(s.artist, "MV $sharp".trim()).filter { it.isNotBlank() }.joinToString(" · "),
                             color = palette.ink2,
                             style = TextStyle(
                                 fontSize = DesignTokens.TypeSize.caption,
@@ -2161,6 +2178,7 @@ internal fun resolveWideDeckSlots(
     wantSwap: Boolean,
     wantPip: Boolean,
     wantFit: Boolean,
+    wantComments: Boolean = true,
 ): WideDeckSlots {
     if (!on) {
         return WideDeckSlots(
@@ -2188,7 +2206,7 @@ internal fun resolveWideDeckSlots(
     val showFit = take(actBtnDp, wantFit)
     val showPip = take(actBtnDp, wantPip)
     val showSwap = take(actBtnDp, wantSwap)
-    val showComments = take(actBtnDp)
+    val showComments = take(actBtnDp, wantComments)
     val showMeta = if (equalSides) split else left >= 88f
     return WideDeckSlots(
         showMeta = showMeta,
@@ -2461,7 +2479,7 @@ private fun MvHopOverlay(hop: MvHopState, motionEnabled: Boolean) {
 
 /** 封面/实时帧模糊作氛围底色：竖屏通透延伸过状态栏与品牌栏，横屏铺满黑底两侧。 */
 @Composable
-private fun MvBack(track: Track, wide: Boolean, on: Boolean, sampledFrame: ImageBitmap?) {
+private fun MvBack(s: MvShow, wide: Boolean, on: Boolean, sampledFrame: ImageBitmap?) {
     val palette = LocalPalette.current
     val previewAmbient = LocalMvPreviewAmbient.current
     val sampledAlpha by animateFloatAsState(
@@ -2470,7 +2488,7 @@ private fun MvBack(track: Track, wide: Boolean, on: Boolean, sampledFrame: Image
         label = "MvBackSampled",
     )
     Box(Modifier.fillMaxSize().background(if (wide) Color.Black else palette.bg).clipToBounds()) {
-        MvBlur(track, Modifier.fillMaxSize())
+        MvBlur(s, Modifier.fillMaxSize())
         if (on && previewAmbient != null) {
             Box(Modifier.fillMaxSize()) { previewAmbient() }
         } else if (sampledFrame != null && sampledAlpha > 0f) {
@@ -2501,13 +2519,13 @@ private fun MvBack(track: Track, wide: Boolean, on: Boolean, sampledFrame: Image
 }
 
 @Composable
-private fun MvBlur(track: Track, modifier: Modifier) {
+private fun MvBlur(s: MvShow, modifier: Modifier) {
     val context = LocalContext.current
     val token = LocalCoverAuthToken.current
-    Box(modifier.background(Brush.verticalGradient(listOf(track.artwork.primary, track.artwork.secondary)))) {
-        if (!track.coverUrl.isNullOrBlank()) {
-            val request = remember(track.coverUrl, token) {
-                ImageRequest.Builder(context).data(track.coverUrl).size(32).crossfade(false)
+    Box(modifier.background(Brush.verticalGradient(listOf(s.artwork.primary, s.artwork.secondary)))) {
+        if (!s.coverUrl.isNullOrBlank()) {
+            val request = remember(s.coverUrl, token) {
+                ImageRequest.Builder(context).data(s.coverUrl).size(32).crossfade(false)
                     .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer $token") }
                     .build()
             }
@@ -2595,7 +2613,7 @@ private class Api33MvWaterShader {
 }
 
 @Composable
-private fun MvReflectionSource(track: Track, sampledFrame: ImageBitmap?) {
+private fun MvReflectionSource(s: MvShow, sampledFrame: ImageBitmap?) {
     val previewAmbient = LocalMvPreviewAmbient.current
     when {
         sampledFrame != null -> Image(
@@ -2605,14 +2623,14 @@ private fun MvReflectionSource(track: Track, sampledFrame: ImageBitmap?) {
             modifier = Modifier.fillMaxSize(),
         )
         previewAmbient != null -> previewAmbient()
-        else -> MvBlur(track, Modifier.fillMaxSize())
+        else -> MvBlur(s, Modifier.fillMaxSize())
     }
 }
 
 /** 竖屏视频正上方的镜像延伸（对齐网页 .mv-sky）：画面顶边 100% 起步向上柔和过渡，铺在品牌栏和安全区后消除硬边。 */
 @Composable
 private fun MvSkyReflection(
-    track: Track,
+    s: MvShow,
     sampledFrame: ImageBitmap?,
     isDark: Boolean,
     featherSides: Boolean,
@@ -2668,7 +2686,7 @@ private fun MvSkyReflection(
                 .graphicsLayer { scaleY = -1f }
                 .blur(DesignTokens.Layout.folderIndentDp),
         ) {
-            MvReflectionSource(track, sampledFrame)
+            MvReflectionSource(s, sampledFrame)
         }
     }
 }
@@ -2676,7 +2694,7 @@ private fun MvSkyReflection(
 /** 竖屏视频正下方的水面自然倒影（对齐网页 .mv-water）：顶边 100% 起步 16dp 降到 deep 再渐隐，API 33+ 按 15fps 限频水波。 */
 @Composable
 private fun MvWaterReflection(
-    track: Track,
+    s: MvShow,
     sampledFrame: ImageBitmap?,
     playing: Boolean,
     motionEnabled: Boolean,
@@ -2756,7 +2774,7 @@ private fun MvWaterReflection(
                     .graphicsLayer { scaleY = -1f }
                     .blur(DesignTokens.Layout.folderChipPadDp),
             ) {
-                MvReflectionSource(track, sampledFrame)
+                MvReflectionSource(s, sampledFrame)
             }
         }
     }
@@ -2952,20 +2970,20 @@ private fun MvFrame(
         Box(Modifier.fillMaxSize().alpha(cover), contentAlignment = Alignment.Center) {
             if (!on) {
                 CoverArtwork(
-                    artwork = s.track.artwork,
+                    artwork = s.artwork,
                     size = DesignTokens.Layout.folderListMaxDp,
                     cornerRadius = 0.dp,
-                    coverUrl = s.track.coverUrl,
+                    coverUrl = s.coverUrl,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                MvBlur(s.track, Modifier.fillMaxSize())
+                MvBlur(s, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(palette.bg.copy(alpha = 0.35f)))
                 CoverArtwork(
-                    artwork = s.track.artwork,
+                    artwork = s.artwork,
                     size = DesignTokens.Layout.updateGateRingDp,
                     cornerRadius = DesignTokens.Layout.spaceXlDp,
-                    coverUrl = s.track.coverUrl,
+                    coverUrl = s.coverUrl,
                 )
             }
         }
@@ -3047,7 +3065,11 @@ private fun MvSaid(mv: MvController, s: MvShow, centered: Boolean) {
                 else -> PwaButton("重试", mv::retry, PwaBtnKind.Primary)
             }
             PwaButton(
-                if (s.phase == MvPhase.ASKING) "先不看" else "回到歌曲",
+                when {
+                    s.phase == MvPhase.ASKING -> "先不看"
+                    s.fromFolder -> "回到文件夹"
+                    else -> "回到歌曲"
+                },
                 mv::close,
                 if (s.phase == MvPhase.BLOCKED) PwaBtnKind.Primary else PwaBtnKind.Default,
             )
@@ -3097,8 +3119,11 @@ private fun MvChoices(
     onDone: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        s.items.forEach { v ->
+    val start = remember(s.items) {
+        if (s.fromFolder) s.items.indexOfFirst { it.id == s.item?.id }.coerceAtLeast(0) else 0
+    }
+    LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = start)) {
+        keyedItemsIndexed(s.items, "mv", { it.id.toString() }) { _, v ->
             val fits = remember(v) { mv.playable(v) }
             val facts = remember(v, fits) { mvItemFacts(v, fits) }
             SheetOptionRow(
@@ -3114,7 +3139,7 @@ private fun MvChoices(
                 }
             }
         }
-        if (canManage) {
+        if (canManage) item {
             SheetOptionRow(
                 selected = false,
                 onClick = onManage,

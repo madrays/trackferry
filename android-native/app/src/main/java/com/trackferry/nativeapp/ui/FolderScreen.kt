@@ -107,7 +107,7 @@ import com.trackferry.nativeapp.stage.formatDuration
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-private val FolderFallbackArt = ArtworkPalette(DesignTokens.FolderArt.fallbackTop, DesignTokens.FolderArt.fallbackBottom, DesignTokens.FolderArt.fallbackAccent, styleId = 0)
+internal val FolderFallbackArt = ArtworkPalette(DesignTokens.FolderArt.fallbackTop, DesignTokens.FolderArt.fallbackBottom, DesignTokens.FolderArt.fallbackAccent, styleId = 0)
 
 @Composable
 internal fun FolderGlyphIcon(

@@ -23,7 +23,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import com.trackferry.nativeapp.model.Track
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
@@ -67,7 +66,8 @@ class ExoMvPlayer(
     private val context: Context,
     http: OkHttpClient,
     token: () -> String,
-    track: Track,
+    title: String,
+    artist: String,
     private val listener: MvPlayer.Listener,
     private val mayPlay: () -> Boolean
 ) : MvPlayer, Player.Listener {
@@ -101,7 +101,7 @@ class ExoMvPlayer(
             }
     }
 
-    private val about = MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).setAlbumTitle("MV").build()
+    private val about = MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle("MV").build()
 
     /** 耳机和蓝牙上的键，前台看 MV 时归 MV，切后台或关掉就还给歌。 */
     private var session: MediaSession? = null
@@ -198,8 +198,8 @@ class ExoMvPlayer(
         override fun stop() = pause()
         override fun seekToNext() = listener.onSkip()
         override fun seekToNextMediaItem() = listener.onSkip()
-        override fun seekToPrevious() = seekTo(0)
-        override fun seekToPreviousMediaItem() = seekTo(0)
+        override fun seekToPrevious() = listener.onPrevious()
+        override fun seekToPreviousMediaItem() = listener.onPrevious()
     }
 
     companion object {
