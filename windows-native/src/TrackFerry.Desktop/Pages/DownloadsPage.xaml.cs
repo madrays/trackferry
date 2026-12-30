@@ -36,12 +36,33 @@ public sealed partial class DownloadsPage : Page
             CacheUsageBar.Value = Math.Clamp(usedGb / limitGb * 100.0, 0, 100);
             WifiOnlySwitch.IsOn = status.WifiOnlyLossless;
 
+            if (!_services.IsSandboxMode)
+            {
+                var failed = _services.CoreRepository.FailedDownloads();
+                FailedItems.ItemsSource = failed;
+                FailedItems.SelectedIndex = failed.Count > 0 ? 0 : -1;
+                RetryPanel.Visibility = failed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
             DownloadsListView.ItemsSource = await _services.ActiveRepository.GetDownloadTasksAsync();
         }
         finally
         {
             _initializing = false;
         }
+    }
+
+    private async void OnRetryDownload(object sender, RoutedEventArgs e)
+    {
+        if (_services.IsSandboxMode || sender is not Button button ||
+            FailedItems.SelectedItem is not TrackFerry.CoreBridge.Data.CoreMusicRepository.FailedDownload item) return;
+        button.IsEnabled = false;
+        try
+        {
+            var done = await _services.CoreRepository.RetryDownloadAsync(item);
+            _services.MainWindow?.ShowToast(done.Status == "Completed" ? "下载完成" : "下载未完成，请检查网络和可用空间");
+        }
+        catch (Exception) { _services.MainWindow?.ShowToast("无法重试，请重新选择歌曲"); }
+        finally { button.IsEnabled = true; await RefreshAsync(); }
     }
 
     private async void OnChooseFolder(object sender, RoutedEventArgs e)

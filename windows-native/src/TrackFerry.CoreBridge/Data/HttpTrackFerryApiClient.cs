@@ -31,6 +31,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public event EventHandler<CommandFlowRecord>? LiveFlowReceived;
     public event EventHandler? LiveConnected;
+    public ListeningPulses Pulses { get; } = new();
     private long _skewMs; // 服务端的时间比本机快多少，每次接通时校准
     private readonly List<CommandFlowRecord> _tries = []; // 这次连接里听到的试一句，后打开流转页也看得到
     private DateTimeOffset ServerNow => DateTimeOffset.Now.AddMilliseconds(Volatile.Read(ref _skewMs));
@@ -764,11 +765,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     // ==================== 3. 音乐闹钟 ====================
 
     public async Task<IReadOnlyList<SpeakerAlarm>> GetAlarmsAsync(CancellationToken ct = default)
+        => await ReadAlarmsAsync(ct).ConfigureAwait(false) ?? [];
+
+    public async Task<IReadOnlyList<SpeakerAlarm>?> ReadAlarmsAsync(CancellationToken ct = default)
     {
         try
         {
             using var doc = await GetJsonAsync("/api/alarms", ct);
-            if (doc is null || !doc.RootElement.TryGetProperty("alarms", out var arr)) return Array.Empty<SpeakerAlarm>();
+            if (doc is null || !doc.RootElement.TryGetProperty("alarms", out var arr)) return null;
             var list = new List<SpeakerAlarm>();
             foreach (var a in arr.EnumerateArray())
             {
@@ -812,8 +816,28 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
         catch
         {
-            return Array.Empty<SpeakerAlarm>();
+            return null;
         }
+    }
+
+    public async Task<ApiActionResult> PreviewAlarmAsync(int hour, int minute, string repeatKind, int mask, CancellationToken ct = default)
+    {
+        if (hour is < 0 or > 23 || minute is < 0 or > 59 || repeatKind == "weekdays" && mask is < 1 or > 127)
+            return new(false, "请检查时间和重复日");
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/alarms/preview",
+            new { hour, minute, repeat_kind = repeatKind, weekdays_mask = mask }, ct).ConfigureAwait(false);
+        using var response = doc;
+        if (!ok) return new(false, error);
+        if (doc?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
+            !root.TryGetProperty("items", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            return new(false, "当前服务端未提供预览");
+        var items = rows.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object &&
+                GetString(r, "date") is { Length: > 0 } && GetString(r, "time") is { Length: > 0 })
+            .Select(r => $"{GetString(r, "date")} {GetString(r, "weekday")} {GetString(r, "time")} {GetString(r, "note")}".Trim())
+            .Take(3).ToArray();
+        var text = items.Length == 0 ? "暂无预计响铃时间" : "预计响铃  " + string.Join("  ·  ", items);
+        if (GetString(root, "warning") is { Length: > 0 } warning) text += "  " + warning;
+        return new(true, text);
     }
 
     public async Task<ApiActionResult> ToggleAlarmAsync(long alarmId, bool enabled, CancellationToken ct = default)
@@ -1382,7 +1406,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     GetLong(pb, "duration_ms"),
                     GetInt(pb, "volume", 50),
                     queue, GetInt(pb, "index", -1), Revision: GetString(pb, "revision"), Entry: GetString(pb, "entry"),
-                    PlaylistId: GetString(pb, "playlist_id"), Whole: GetBool(r, "whole", true)); // 列表太长时只有附近一段
+                    PlaylistId: GetString(pb, "playlist_id"), Whole: GetBool(r, "whole", true), Mode: GetString(pb, "mode"), Total: GetInt(pb, "count", -1)); // 列表太长时只有附近一段
             }
             else
             {
@@ -1405,7 +1429,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var left = 0;
                 long runId = 0;
                 string? playlistId = null;
-                var whole = true;
+                var whole = false;
+                string? mode = null;
+                IReadOnlyList<TrackItem>? handoffQueue = null;
+                var handoffIndex = -1;
 
                 // T3：优先从 /handoff 的 tracks[] + index 还原带完整元数据的队列与当前曲目
                 using (var doc = tHandoff.Result)
@@ -1419,6 +1446,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         playlistId = GetString(r, "playlist_id");
                         var tracks = ParseRemoteQueueItems(r, "tracks", "items", "queue");
                         queue.AddRange(tracks);
+                        mode = GetString(r, "mode");
+                        handoffQueue = tracks;
+                        handoffIndex = GetInt(r, "index", -1);
                         var hIdx = GetInt(r, "index", 0);
                         if (hIdx >= 0 && hIdx < tracks.Count)
                         {
@@ -1506,7 +1536,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                 }
                 return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks,
-                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about, Whole: whole && total <= ListRules.MaxQueue);
+                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about, Whole: whole && total <= ListRules.MaxQueue,
+                    HandoffQueue: handoffQueue, HandoffIndex: handoffIndex, Mode: mode);
             }
         }
         catch
@@ -1990,6 +2021,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 {
                     // 断线只重连。切换模式由明确的 experience_changed 或 local_only 通知。
                 }
+                finally { if (!token.IsCancellationRequested) Pulses.Disconnect(); }
                 // 正常 EOF 也稍等，避免代理反复返回空响应时空转。
                 await Task.Delay(3000, token);
             }
@@ -2014,14 +2046,17 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 return;
             }
             // T4：完整对齐 /api/live 的 hello / flow / pulse 事件格式，去掉不存在的 device_name 门禁
+            if (token.IsCancellationRequested || !HomeControlAllowed) return;
             if (string.Equals(eventName, "pulse", StringComparison.OrdinalIgnoreCase))
             {
+                Pulses.Receive(root, hello: false);
                 return;
             }
             if (string.Equals(eventName, "hello", StringComparison.OrdinalIgnoreCase) ||
                 (root.TryGetProperty("flows", out var flowsArr) && flowsArr.ValueKind == JsonValueKind.Array))
             {
                 if (GetLong(root, "now_ms") is > 0 and var now) Volatile.Write(ref _skewMs, now - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                Pulses.Receive(root, hello: true);
                 LiveConnected?.Invoke(this, EventArgs.Empty);
                 if (root.TryGetProperty("flows", out var arr) && arr.ValueKind == JsonValueKind.Array)
                 {
@@ -2173,6 +2208,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             var previous = _sseCts;
             _sseCts = null;
             previous?.Cancel();
+            Pulses.Disconnect();
             previous?.Dispose();
         }
     }

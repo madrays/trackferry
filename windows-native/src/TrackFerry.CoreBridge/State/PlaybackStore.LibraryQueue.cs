@@ -6,10 +6,9 @@ namespace TrackFerry.CoreBridge.State;
 public sealed partial class PlaybackStore
 {
     private const int QueuePageSize = ListRules.Page;
-    private const int HandoffPageSize = 300;
     private static readonly TrackItem UnavailableTrack = new(
         "", "曲目已移出曲库", "", "", "", "", TimeSpan.Zero, "", 0, 0, 0,
-        null, 0, 0, false, false, false, "曲库", "");
+        null, 0, 0, false, false, false, "曲库", "", IsMissing: true);
 
     private LibraryPlaybackQueue? _libraryQueue;
     private LibraryPlaybackQueue? _savedLibraryQueue;
@@ -55,7 +54,7 @@ public sealed partial class PlaybackStore
         foreach (var index in ListRules.Upcoming(QueueTotalCount, current, PlaybackModeWire))
         {
             var track = _libraryQueue is null ? _queue[index] : _libraryQueue.Read(index, 1).Rows.FirstOrDefault();
-            if (track is null || track.IsMissing || string.IsNullOrWhiteSpace(track.Id)) continue;
+            if (track is null || !track.CanPlay || string.IsNullOrWhiteSpace(track.Id)) continue;
             result.Add(new(QueueRevision, index, track));
             if (result.Count >= limit) break;
         }
@@ -82,56 +81,73 @@ public sealed partial class PlaybackStore
         return completed.Task;
     }
 
-    public async Task PlayLibraryAsync(CoreMusicRepository repository, CancellationToken ct = default)
+    public async Task<bool> PlayLibraryAsync(CoreMusicRepository repository, CancellationToken ct = default,
+        TrackItem? start = null, int hint = -1, OutputTarget? output = null, string filter = "",
+        Func<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? sort = null,
+        bool catalogByName = false, bool onlineCatalog = false)
     {
-        DiscardPrediction();
+        var target = output ?? ActiveOutputTarget;
+        if (start is { CanPlay: false } || !ReferenceEquals(repository, _repository)) return false;
+        var local = target.Kind == OutputTargetKind.LocalDesktop;
+        if (!local && !_homeAllowed) return false;
+        if (local && !ViewingLocal) await SelectOutputTargetAsync(target, ct);
+        var scope = repository.LibraryScope;
+        var account = repository.AccountGeneration;
+        var view = _view;
         var request = Interlocked.Increment(ref _queueRequest);
+        bool Current() => !_disposed && view == _view && !ct.IsCancellationRequested &&
+            request == Volatile.Read(ref _queueRequest) && scope == repository.LibraryScope && account == repository.AccountGeneration;
         Volatile.Write(ref _choosingLibrary, request);
         LibraryPlaybackQueue? queue = null;
         try
         {
-            queue = await repository.OpenLibraryPlaybackQueueAsync(ct).ConfigureAwait(false);
-            if (request != Volatile.Read(ref _queueRequest)) return;
-            if (queue is null)
-            {
-                var preview = await repository.GetLibraryPageAsync(null, QueuePageSize, ct).ConfigureAwait(false);
-                if (preview.Next is not null)
-                {
-                    await RunOnUiAsync(() => StatusBanner = "曲库播放队列暂不可用，请重新安装当前客户端。").ConfigureAwait(false);
-                    return;
-                }
-                if (request == Volatile.Read(ref _queueRequest))
-                    await PlayQueueAsync(preview.Rows, ct: ct).ConfigureAwait(false);
-                return;
-            }
-
+            if (catalogByName && start != null)
+                queue = await Task.Run(() => repository.OpenByNameAsync(scope, start, onlineCatalog, ct), ct).ConfigureAwait(false);
+            else if (filter.Length == 0 && sort is null)
+                queue = await repository.OpenLibraryPlaybackQueueAsync(ct).ConfigureAwait(false);
+            queue ??= await Task.Run(() => repository.OpenSelectionAsync(scope, filter, sort, ct), ct).ConfigureAwait(false);
+            if (!Current()) return false;
             var candidate = queue;
-            // 随机模式下放整个曲库：整张真打乱，从打乱后的第一首放起（同网页）
-            var shuffle = PlaybackMode == PlaybackMode.Shuffle && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop;
+            var shuffle = PlaybackMode == PlaybackMode.Shuffle && local;
             var selection = await Task.Run(() =>
             {
-                if (shuffle) candidate.Arrange(-1, true);
-                return candidate.Select(0, QueuePageSize, 1, shuffle, null);
+                int at = start is null ? -1 : candidate.Locate(start.Id, hint, ct);
+                if (start != null && at < 0) return null;
+                if (shuffle) candidate.Arrange(at, true);
+                return candidate.Select(shuffle ? 0 : Math.Max(at, 0), QueuePageSize, start == null ? 1 : 0, shuffle, null);
             }, ct).ConfigureAwait(false);
-            if (selection is null) return;
+            if (!Current()) return false;
+            if (selection is null || !selection.Track.CanPlay || start != null && selection.Track.Id != start.Id)
+                throw new InvalidDataException("这首歌已不可用，请刷新曲库");
+            if (!local)
+            {
+                if (target.Kind == OutputTargetKind.AndroidTv && selection.Page.Count > ListRules.MaxQueue)
+                    throw new InvalidDataException(TvQueueLimit);
+                var rows = await Task.Run(() => candidate.Complete(ct), ct).ConfigureAwait(false);
+                return Current() && await PushQueueToTargetAsync(target, rows, selection.Index, "全部歌曲", ct: ct).ConfigureAwait(false);
+            }
             await RunOnUiAsync(() =>
             {
-                if (request != Volatile.Read(ref _queueRequest) || _disposed) return;
-                _libraryQueue?.Dispose();
+                if (!Current()) return;
+                DiscardPrediction();
+                if (PauseAtEnd) CancelSleep();
+                CloseLibraryQueue();
                 _libraryQueue = candidate;
                 queue = null;
                 _libraryIndex = selection.Index;
-                _shuffleSeed = NewShuffleSeed();
                 ActivePlaylistId = null;
                 ApplyLibraryPage(selection.Page);
             }).ConfigureAwait(false);
-            if (request == Volatile.Read(ref _queueRequest) && ReferenceEquals(candidate, _libraryQueue))
-                await PlayLibrarySelectionAsync(candidate, selection, request, null, ct).ConfigureAwait(false);
+            if (!Current() || !ReferenceEquals(candidate, _libraryQueue)) return false;
+            await PlayLibrarySelectionAsync(candidate, selection, request, null, ct).ConfigureAwait(false);
+            return Current() && IsPlaying;
         }
-        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        catch (OperationCanceledException) { return false; }
+        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or KeyNotFoundException)
         {
-            if (request == Volatile.Read(ref _queueRequest))
-                await RunOnUiAsync(() => StatusBanner = "读取曲库播放队列失败。").ConfigureAwait(false);
+            if (Current()) await RunOnUiAsync(() => StatusBanner = error is InvalidDataException
+                ? error.Message : "读取曲库播放队列失败，请重试").ConfigureAwait(false);
+            return false;
         }
         finally
         {
@@ -155,7 +171,7 @@ public sealed partial class PlaybackStore
             }).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
-        catch (IOException) { }
+        catch (Exception e) when (e is IOException or InvalidDataException) { }
     }
 
     private void ApplyLibraryPage(LibraryPlaybackQueue.Page page, bool keepPrediction = false)
@@ -215,7 +231,7 @@ public sealed partial class PlaybackStore
         try
         {
             var selection = await Task.Run(() => library.Select(index, QueuePageSize, step, wrap, shuffleSeed), ct).ConfigureAwait(false);
-            if (request != Volatile.Read(ref _queueRequest)) return;
+            if (ct.IsCancellationRequested || request != Volatile.Read(ref _queueRequest)) return;
             if (selection is null)
             {
                 if (step == 0 && shuffleSeed is null)
@@ -236,7 +252,7 @@ public sealed partial class PlaybackStore
                 await PlayLibrarySelectionAsync(library, selection, request, position, ct).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or InvalidDataException)
         {
             if (request == Volatile.Read(ref _queueRequest))
                 await RunOnUiAsync(() => StatusBanner = "读取曲库播放队列失败。").ConfigureAwait(false);
@@ -247,14 +263,8 @@ public sealed partial class PlaybackStore
     private async Task PlayLibrarySelectionAsync(
         LibraryPlaybackQueue library, LibraryPlaybackQueue.Selection selection, long request, TimeSpan? position, CancellationToken ct)
     {
-        IReadOnlyList<TrackItem>? handoff = null;
-        if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
-        {
-            var rows = await Task.Run(() => library.Read(selection.Index + 1, HandoffPageSize - 1), ct).ConfigureAwait(false);
-            handoff = rows.Rows.OfType<TrackItem>().Prepend(selection.Track).ToArray();
-        }
-        if (request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(selection.Track, handoff, 0, position, ct).ConfigureAwait(false);
+        if (ViewingLocal && ReferenceEquals(library, _libraryQueue) && request == Volatile.Read(ref _queueRequest))
+            await PlayResolvedTrackAsync(selection.Track, null, 0, position, ct).ConfigureAwait(false);
     }
 
     private void EditLibraryQueue(Func<LibraryPlaybackQueue, int> edit, int current)
@@ -268,7 +278,7 @@ public sealed partial class PlaybackStore
             var offset = Math.Min(_libraryOffset, Math.Max(0, (count - 1) / QueuePageSize * QueuePageSize));
             ApplyLibraryPage(library.Read(offset, QueuePageSize));
         }
-        catch (IOException) { StatusBanner = "曲库播放队列更新失败。"; }
+        catch (Exception e) when (e is IOException or InvalidDataException) { StatusBanner = "曲库播放队列更新失败。"; }
     }
 
     public void RetainCurrentQueueTrack()

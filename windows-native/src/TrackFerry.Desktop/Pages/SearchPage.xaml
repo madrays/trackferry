@@ -12,7 +12,13 @@
         </Grid.RowDefinitions>
 
         <StackPanel Spacing="12">
-            <TextBlock Text="搜索" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+            <Grid>
+                <TextBlock Text="搜索" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                    <Button Content="最近搜索" Click="OnRecentSearches" />
+                    <Button Content="最近送播" Click="OnRecentPlays" />
+                </StackPanel>
+            </Grid>
             <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

@@ -1,0 +1,141 @@
+using TrackFerry.CoreBridge.Data;
+using TrackFerry.CoreBridge.Models;
+
+namespace TrackFerry.CoreBridge.State;
+
+public sealed partial class PlaybackStore
+{
+    public sealed record QueueHit(int Revision, int Index, TrackItem Song, bool Playing)
+    {
+        public string Label => $"{Index + 1}  {(Playing ? "▶ " : "")}{Song.Title} · {Song.ArtistName} · {Song.AlbumTitle}";
+    }
+
+    public async Task<IReadOnlyList<QueueHit>> SearchQueueAsync(string text, CancellationToken ct)
+    {
+        var query = text.Trim();
+        var revision = QueueRevision;
+        var view = _view;
+        var library = _libraryQueue;
+        var current = library == null ? CurrentQueueIndex : _libraryIndex;
+        var rows = library == null ? _queue.ToArray() : [];
+        return await Task.Run(() =>
+        {
+            var matches = new List<QueueHit>();
+            IEnumerable<(int Index, TrackItem? Track)> source = library?.Entries(ct) ??
+                rows.Select((row, index) => (index, (TrackItem?)row));
+            foreach (var (index, item) in source)
+            {
+                if (revision != QueueRevision || view != _view) throw new InvalidDataException("队列已变化，请重试");
+                ct.ThrowIfCancellationRequested();
+                var track = item ?? UnavailableTrack;
+                if (query.Length == 0 || track.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    track.ArtistName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    track.AlbumTitle.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    matches.Add(new(revision, index, track, current == index));
+            }
+            return (IReadOnlyList<QueueHit>)matches;
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TrackItem>> PlaylistQueueAsync(CancellationToken ct)
+    {
+        var view = _view;
+        var revision = QueueRevision;
+        IReadOnlyList<TrackItem> rows;
+        if (_libraryQueue is { } library) rows = await Task.Run(() => library.Complete(ct), ct);
+        else if (ViewingLocal) rows = _queue.ToArray();
+        else if (_homeAllowed && ActiveRemoteSnapshot is { } snap)
+        {
+            if (snap.Whole) rows = FullRemote(snap).Rows;
+            else if (_repository is CoreMusicRepository core)
+                rows = (await core.ReceiveQueueAsync(ActiveOutputTarget, snap, ct)).Tracks;
+            else throw new InvalidDataException("当前设备没有提供完整列表");
+        }
+        else throw new InvalidDataException("请先打开一个列表");
+        ct.ThrowIfCancellationRequested();
+        if (view != _view || revision != QueueRevision) throw new InvalidDataException("队列已变化，请重试");
+        if (rows.Count == 0 || rows.Any(t => !t.CanPlay || t.Id.Length == 0 || t.Id.StartsWith("remote:", StringComparison.Ordinal)))
+            throw new InvalidDataException("列表为空或含失效歌曲，请先检查列表");
+        return rows;
+    }
+
+    public Task JumpAsync(QueueHit row, CancellationToken ct)
+    {
+        if (row.Revision != QueueRevision || !row.Song.CanPlay || row.Song.Id.Length == 0)
+            throw new InvalidDataException("这首歌已不可用，请重新查询");
+        if (!ViewingLocal && (ActiveRemoteSnapshot == null || !_homeAllowed ||
+            (IsTvOrCast(ActiveOutputTarget.Kind) ? string.IsNullOrEmpty(ActiveRemoteSnapshot.Revision)
+                : _remotePicks == null || row.Index >= _remotePicks.Count || _remotePicks[row.Index] == null)))
+            throw new InvalidDataException("设备未提供跳转位置，请刷新后重试");
+        return _libraryQueue == null ? PlayQueueIndexAsync(row.Index, ct: ct) : PlayLibraryIndexAsync(row.Index, null, ct);
+    }
+
+    public async Task<ApiActionResult> RemoveSelectedAsync(IReadOnlyList<QueueHit> hits, CancellationToken ct = default)
+    {
+        if (_libraryQueue is not { } library || hits.Count < 2) return RemoveSelected(hits);
+        if (!ViewingLocal || hits.Any(hit => hit.Revision != QueueRevision || hit.Index < 0 ||
+            hit.Index >= _libraryCount || hit.Index == _libraryIndex)) return new(false, "请重新选择，保留当前歌曲");
+        var revision = QueueRevision;
+        var request = Volatile.Read(ref _queueRequest);
+        var remove = hits.Select(hit => hit.Index).ToHashSet();
+        var index = _libraryIndex - remove.Count(at => at < _libraryIndex);
+        // 原生单项删除会依次挪动后面的每一行。多选只在后台扫一次，完成之前保留原队列。
+        var candidate = await Task.Run(() => new SelectionPlaybackQueue(library.Entries(ct)
+            .Where(item => !remove.Contains(item.Index)).Select(item => item.Track ?? UnavailableTrack)), ct);
+        if (ct.IsCancellationRequested || !ViewingLocal || revision != QueueRevision || !ReferenceEquals(_libraryQueue, library) ||
+            request != Volatile.Read(ref _queueRequest))
+        {
+            candidate.Dispose();
+            return new(false, "队列已变化，请重新选择");
+        }
+        var offset = Math.Min(_libraryOffset, Math.Max(0, (_libraryCount - remove.Count - 1) / QueuePageSize * QueuePageSize));
+        var next = candidate.Read(offset, QueuePageSize);
+        if (next.Count != _libraryCount - remove.Count) { candidate.Dispose(); return new(false, "队列已变化，请重新选择"); }
+        Interlocked.Increment(ref _queueRequest);
+        _libraryQueue = candidate;
+        _libraryIndex = index;
+        ApplyLibraryPage(next);
+        library.Dispose();
+        return new(true, $"已移出 {remove.Count} 首");
+    }
+
+    private ApiActionResult RemoveSelected(IReadOnlyList<QueueHit> hits)
+    {
+        if (!ViewingLocal) return new(false, "设备只支持逐首移出，请使用行尾按钮");
+        var current = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
+        if (hits.Count == 0 || hits.Any(r => r.Revision != QueueRevision || r.Index < 0 || r.Index >= QueueTotalCount))
+            return new(false, "队列已变化，请重新选择");
+        if (hits.Any(r => r.Index == current)) return new(false, "请取消选择正在播放的歌");
+        var indices = hits.Select(r => r.Index).Distinct().OrderDescending().ToArray();
+        Interlocked.Increment(ref _queueRequest);
+        if (_libraryQueue is { } library)
+        {
+            try
+            {
+                var count = _libraryCount;
+                foreach (int index in indices)
+                {
+                    count = library.Remove(index);
+                    if (index < _libraryIndex) _libraryIndex--;
+                }
+                int offset = Math.Min(_libraryOffset, Math.Max(0, (count - 1) / QueuePageSize * QueuePageSize));
+                ApplyLibraryPage(library.Read(offset, QueuePageSize));
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or ObjectDisposedException)
+            {
+                NotifyQueueChanged();
+                return new(false, "队列更新中断，请重新检查列表");
+            }
+        }
+        else
+        {
+            foreach (int index in indices)
+            {
+                CurrentQueueIndex = _clientQueue?.Remove(index).Current ?? QueueRules.Remove(_queue.Count, CurrentQueueIndex, index);
+                _queue.RemoveAt(index);
+            }
+            NotifyQueueChanged();
+        }
+        return new(true, $"已移出 {indices.Length} 首");
+    }
+}

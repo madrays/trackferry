@@ -200,9 +200,9 @@ public sealed partial class CoreMusicRepository
     public Task<string> DownloadSelectionAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
     {
         var scope = PlaybackCache.WmaScope;
-        return IMusicRepository.SaveSelectionAsync(tracks, track => track.IsLibraryWma()
-            ? DownloadWmaAsync(track, WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()), forPlayback: true, ct)
-            : EnqueueDownloadAsync(track, AudioQuality.Original, ct), ct, () => scope == PlaybackCache.WmaScope);
+        return IMusicRepository.SaveSelectionAsync(tracks, track => SaveDownloadAsync(track,
+            track.IsLibraryWma() ? WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()) : AudioQuality.Original,
+            forPlayback: true, ct), ct, () => scope == PlaybackCache.WmaScope);
     }
 
     private async Task<DownloadTaskItem> DownloadWmaAsync(TrackItem track, AudioQuality quality,

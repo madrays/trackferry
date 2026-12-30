@@ -176,7 +176,7 @@ public sealed partial class LibraryViewModel : ObservableObject
         ApplyFilter();
     }
 
-    private static IReadOnlyList<TrackItem> Sort(IReadOnlyList<TrackItem> seq, TrackSortColumn column, bool descending)
+    internal static IReadOnlyList<TrackItem> Sort(IReadOnlyList<TrackItem> seq, TrackSortColumn column, bool descending)
     {
         IEnumerable<TrackItem> sorted = column switch
         {

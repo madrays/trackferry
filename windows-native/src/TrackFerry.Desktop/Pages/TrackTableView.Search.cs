@@ -67,7 +67,6 @@ public sealed partial class TrackTableView
         e.Handled = true;
         if (e.KeyStatus.WasKeyDown || !row.IsEnabled) return;
         var index = TracksListView.IndexFromContainer(row);
-        if (ViewModel.PlayableSearchRow(index, row.Content) is null) return;
-        await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), index);
+        if (ViewModel.PlayableSearchRow(index, row.Content) is { } track) await PlayRowAsync(track);
     }
 }

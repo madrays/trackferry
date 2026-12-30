@@ -471,6 +471,8 @@ public sealed class PlaybackStoreTests
         public TaskCompletionSource<bool> Push = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string>? Stream;
         public string? Command;
+        public IReadOnlyList<TrackItem>? SentQueue;
+        public int SentIndex;
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
@@ -478,11 +480,17 @@ public sealed class PlaybackStoreTests
             {
                 case nameof(ITrackFerryApiClient.GetRemotePlaybackSnapshotAsync): return Task.FromResult(Snapshot);
                 case nameof(ITrackFerryApiClient.GetSongTechAsync): return Task.FromResult<SongTech?>(null);
-                case nameof(IMusicRepository.HandoffToRemoteAsync): return Push.Task;
+                case nameof(IMusicRepository.HandoffToRemoteAsync):
+                    SentQueue = (IReadOnlyList<TrackItem>)args![2]!;
+                    SentIndex = (int)args[3]!;
+                    return Push.Task;
                 case nameof(IMusicRepository.GetLyricsAsync):
                     return Task.FromResult(new LyricDocument((string)args![0]!, true, false, 0, []));
                 case nameof(IMusicRepository.ResolveStreamUriAsync):
                     return Stream?.Task ?? Task.FromResult("sandbox://first");
+                case nameof(ITrackFerryApiClient.PauseSourceAsync):
+                    Command = "pause:" + ((OutputTarget)args![0]!).Id;
+                    break;
                 case nameof(ITrackFerryApiClient.JumpSpeakerQueueAsync): Command = "jump"; break;
                 case nameof(ITrackFerryApiClient.TvQueueCommandAsync):
                 case nameof(ITrackFerryApiClient.SendTvCommandAsync):
@@ -496,6 +504,51 @@ public sealed class PlaybackStoreTests
             }
             return Task.FromResult(new ApiActionResult(true, ""));
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HandoffUsesFullSourceEvenWhenOnlyUpcomingPageIsVisible(bool confirmed)
+    {
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        var repo = DispatchProxy.Create<IMusicRepository, PlaybackStub>();
+        var remote = (PlaybackStub)api;
+        var target = (PlaybackStub)repo;
+        var tracks = Enumerable.Range(1, 825).Select(i => Song with { Id = i.ToString(), Title = $"曲目{i}" }).ToArray();
+        tracks[811] = tracks[10];
+        remote.Snapshot = new(true, tracks[811].Title, "", true, 15000, 180000, 50,
+            tracks.Skip(811).ToArray(), 0, RunId: 77, Total: tracks.Length, HandoffQueue: tracks, HandoffIndex: 811);
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager(), api);
+        await store.SelectOutputTargetAsync(Speaker);
+        var action = store.HandoffCurrentToTargetAsync(Speaker with { Id = "other" });
+        Assert.Null(remote.Command);
+        target.Push.SetResult(confirmed);
+        Assert.Equal(confirmed, await action);
+        Assert.Equal(tracks, target.SentQueue);
+        Assert.Equal(811, target.SentIndex);
+        Assert.Equal(confirmed ? "pause:speaker" : null, remote.Command);
+        Assert.Equal(confirmed ? "other" : Speaker.Id, store.ActiveOutputTarget.Id);
+    }
+
+    [Fact]
+    public async Task RemoteTimerUsesOriginalOutputAndIsRevokedByLocalOnlyMode()
+    {
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        var calls = (PlaybackStub)api;
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager(), api);
+        await store.SelectOutputTargetAsync(Speaker);
+        store.SleepUntil = DateTimeOffset.UnixEpoch;
+        await store.SelectOutputTargetAsync(Speaker with { Id = "other" });
+        await store.CheckSleepAsync();
+        Assert.Equal("pause:speaker", calls.Command);
+        calls.Command = null;
+        store.SleepUntil = DateTimeOffset.UnixEpoch;
+        store.ForceLocalExperience();
+        await store.CheckSleepAsync();
+        Assert.Null(calls.Command);
     }
 
     [Theory]

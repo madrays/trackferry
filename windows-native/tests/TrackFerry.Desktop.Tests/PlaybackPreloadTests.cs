@@ -41,6 +41,7 @@ public sealed partial class PlaybackPreloadTests
     {
         public List<(string Query, string Owner, long? Last)> Requests { get; } = [];
         public int Streams;
+        public int Downloads;
         public int Lyrics;
         public Func<CancellationToken, Task<HttpResponseMessage>> Reply = _ => Task.FromResult(Audio());
         public readonly List<Uri> WmaRequests = [];
@@ -67,7 +68,7 @@ public sealed partial class PlaybackPreloadTests
                 Streams++;
                 return Task.FromResult(Audio());
             }
-            if (uri.AbsolutePath.StartsWith("/api/client/v1/download/")) return Task.FromResult(Audio());
+            if (uri.AbsolutePath.StartsWith("/api/client/v1/download/")) { Downloads++; return Task.FromResult(Audio()); }
             if (uri.AbsolutePath.EndsWith("/lyrics")) Lyrics++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = new StringContent(JsonReplies.GetValueOrDefault(uri.AbsolutePath, "{}")) });
@@ -874,5 +875,140 @@ public sealed partial class PlaybackPreloadTests
         Assert.NotEqual(key, s.Cache.StreamKey(Next, uri));
         s.Cache.Bind("other:7");
         Assert.NotEqual(key, s.Cache.StreamKey(Next, uri));
+    }
+
+    [Fact]
+    public async Task PauseAfterSongWinsOverRepeatAndSurvivesPauseAndResume()
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        s.Store.PlaybackMode = PlaybackMode.RepeatOne;
+        Assert.True(s.Store.PauseAfterCurrent());
+        await s.Store.TogglePlayPauseAsync();
+        await s.Store.TogglePlayPauseAsync();
+        s.Audio.End();
+        Assert.False(s.Audio.Running);
+        Assert.False(s.Store.PauseAtEnd);
+        Assert.Equal(First.Id, s.Store.CurrentTrack?.Id);
+        await s.Store.TogglePlayPauseAsync();
+        Assert.True(s.Audio.Running);
+        Assert.True(s.Store.PauseAfterCurrent());
+        await s.Store.NextAsync();
+        Assert.False(s.Store.PauseAtEnd);
+        Assert.Equal(Next.Id, s.Store.CurrentTrack?.Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacingLocalQueueOnlyCancelsEndOfSongSleep(bool atEnd)
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        if (atEnd) Assert.True(s.Store.PauseAfterCurrent());
+        else s.Store.ScheduleSleep(s.Store.ActiveOutputTarget, s.Now.AddMinutes(15));
+
+        await s.Store.PlayQueueAsync([Next, Third]);
+        Assert.True(s.Audio.Running);
+        Assert.False(s.Store.PauseAtEnd);
+        s.Now = s.Now.AddMinutes(15);
+        await s.Store.CheckSleepAsync();
+        Assert.Equal(atEnd, s.Audio.Running);
+        Assert.Null(s.Store.SleepTargetName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SleepRemainsOnBackgroundDesktop(bool atEnd)
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        var local = s.Store.ActiveOutputTarget;
+        if (atEnd) Assert.True(s.Store.PauseAfterCurrent());
+        else s.Store.ScheduleSleep(local, s.Now.AddMinutes(1));
+        var other = new OutputTarget("mock", "虚构设备", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        await s.Store.SelectOutputTargetAsync(other);
+        Assert.False(s.Store.PauseAfterCurrent());
+        if (atEnd) s.Audio.End();
+        else { s.Now = s.Now.AddMinutes(1); await s.Store.CheckSleepAsync(); }
+        Assert.False(s.Audio.Running);
+        Assert.Equal(other, s.Store.ActiveOutputTarget);
+        await s.Store.SelectOutputTargetAsync(local);
+        Assert.False(s.Store.IsPlaying);
+        Assert.Equal(First.Id, s.Store.CurrentTrack?.Id);
+        s.Store.ScheduleSleep(local, s.Now.AddMinutes(1));
+        await s.Store.ResetAccountAsync();
+        Assert.Null(s.Store.SleepTargetName);
+    }
+
+    [Theory]
+    [InlineData(PreloadConnection.Metered)]
+    [InlineData(PreloadConnection.Unknown)]
+    [InlineData(PreloadConnection.Restricted)]
+    public async Task ManualLosslessDownloadWaitsForUnmeteredAndKeepsVersion(PreloadConnection connection)
+    {
+        using var s = new Scene();
+        s.Network = connection;
+        var track = Next with { MediaRevision = "v1" };
+        var result = await s.Repo.EnqueueDownloadAsync(track, AudioQuality.Original);
+        Assert.StartsWith("Failed", result.Status);
+        await s.Repo.DownloadSelectionAsync([track]);
+        Assert.Equal(0, s.Http.Downloads);
+        var pending = s.Repo.FailedDownloads();
+        Assert.Equal(2, pending.Count);
+        s.Network = PreloadConnection.Unmetered;
+        var retry = await s.Repo.RetryDownloadAsync(pending.Single(d => !d.ForPlayback));
+        Assert.Equal("Completed", retry.Status);
+        Assert.True(File.Exists(await s.Repo.ResolveStreamUriAsync(track, AudioQuality.Original)));
+        Assert.False(File.Exists(await s.Repo.ResolveStreamUriAsync(track with { MediaRevision = "v2" }, AudioQuality.Original)));
+        s.Cache.Bind("demo:8");
+        Assert.Empty(s.Repo.FailedDownloads());
+        Assert.Throws<InvalidOperationException>(() => { _ = s.Repo.RetryDownloadAsync(pending[0]); });
+    }
+
+    [Fact]
+    public async Task BitrateRequestRejectsLosslessFallbackOnMeteredNetwork()
+    {
+        using var s = new Scene();
+        s.Network = PreloadConnection.Metered;
+        var result = await s.Repo.EnqueueDownloadAsync(First, AudioQuality.Standard192);
+        Assert.Equal(1, s.Http.Downloads);
+        Assert.StartsWith("Failed", result.Status);
+        Assert.Empty(await s.Repo.GetDownloadTasksAsync());
+        await s.Repo.UpdateCachePolicyAsync(1L << 30, false);
+        Assert.Equal("Completed", (await s.Repo.RetryDownloadAsync(Assert.Single(s.Repo.FailedDownloads()))).Status);
+    }
+
+    [Fact]
+    public async Task LibraryRowExpandsBeyondLoadedRowsAndFilterPreview()
+    {
+        using var s = new Scene();
+        s.Http.JsonReplies["/api/client/v1/library/sync"] = JsonSerializer.Serialize(new
+        {
+            version = 2, full_sync = true, has_more = false,
+            tracks = Enumerable.Range(1, 521).Select(id => new
+            {
+                id, title = $"曲目 {id}", artist = id % 2 == 0 ? "海风" : "山风", duration_ms = 180000, format = "flac"
+            })
+        });
+        Assert.True(await s.Repo.SyncLibraryNowAsync());
+        var firstPage = await s.Repo.GetLibraryPageAsync(null, 80);
+        var selected = firstPage.Rows.Single(t => t.Id == "80");
+        Assert.True(await s.Store.PlayLibraryAsync(s.Repo, start: selected, hint: 2));
+        Assert.Equal(521, s.Store.QueueTotalCount);
+        Assert.Equal("80", s.Store.CurrentTrack?.Id);
+        await s.Store.NextAsync();
+        Assert.Equal("81", s.Store.CurrentTrack?.Id);
+        Assert.True(await s.Store.PlayLibraryAsync(s.Repo, start: selected, hint: 79, filter: "海风"));
+        Assert.Equal(260, s.Store.QueueTotalCount);
+        var last = Assert.Single(await s.Store.SearchQueueAsync("曲目 520", default));
+        await s.Store.JumpAsync(last, default);
+        Assert.Equal("520", s.Store.CurrentTrack?.Id);
+        Assert.Equal(259, s.Store.QueuePageOffset + s.Store.CurrentQueueIndex);
+        Assert.Equal(260, (await s.Store.PlaylistQueueAsync(default)).Count);
+        var page = await s.Repo.GetAllTracksPageAsync(2, "name");
+        Assert.True(page.FromMirror);
+        Assert.Equal("51", page.Items[0].Id);
     }
 }

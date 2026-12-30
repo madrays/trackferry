@@ -246,7 +246,7 @@ public sealed partial class MainWindow
         {
             var order = File.Exists(NativeAppUpdater.PendingOrder) ? NativeAppUpdater.PendingOrder : null;
             try { await _services.PlaybackStore.RestoreAfterUpdateAsync(state.Playback, order); }
-            catch (IOException) { ShowToast("新版已安装，播放队列暂时无法恢复。"); }
+            catch (Exception e) when (e is IOException or InvalidDataException) { ShowToast("新版已安装，播放队列暂时无法恢复。"); }
         }
         NativeAppUpdater.CompleteRestore();
         ShowToast($"已更新到 {state.Version}");

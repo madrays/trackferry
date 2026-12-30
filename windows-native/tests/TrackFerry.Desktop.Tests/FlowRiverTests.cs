@@ -14,6 +14,40 @@ public sealed class FlowRiverTests
     private static FlowStageNode Asked(string key) => new(key, key, "done", 10, "", Asked: true);
 
     [Fact]
+    public void PulseSnapshotAndSingleUpdatesCountOnlyListeningMembers()
+    {
+        var state = new ListeningPulses();
+        var members = new Dictionary<string, string> { ["a"] = "书房", ["b"] = "客厅" };
+        Assert.Null(state.Listening("", members));
+        state.Receive(JsonSerializer.SerializeToElement(new { pulses = new
+        {
+            a = new { state = "sleep" }, b = new { state = "listening" }, c = new { state = "listening" }
+        } }), true);
+        Assert.Equal("客厅", Assert.Single(state.Listening("", members)!));
+        Assert.Empty(state.Listening("a", members)!);
+        state.Receive(JsonSerializer.SerializeToElement(new { device_id = "b", state = "idle", at_ms = 80 }), false);
+        state.Receive(JsonSerializer.SerializeToElement(new { device_id = "b", state = "listening", at_ms = 79 }), false);
+        Assert.Empty(state.Listening("", members)!);
+        state.Disconnect();
+        Assert.Null(state.Listening("", members));
+    }
+
+    [Fact]
+    public void ReviewCanGoBackWithoutInventingAnArrival()
+    {
+        var motion = new FlowMotion();
+        var flow = Flow("library", new(Taking: true, Landed: true));
+        motion.Seek(flow, 1);
+        Assert.True(motion.Landed);
+        motion.Seek(flow, 0);
+        Assert.Equal(0, motion.Hear);
+        Assert.False(motion.Arrived);
+        motion.Seek(Flow("library", new(Taking: true, Open: true)), 1);
+        Assert.True(motion.Arrived);
+        Assert.False(motion.Landed);
+    }
+
+    [Fact]
     public void Lanes_ShowEnabledAndAskedSourcesWithXiaomiLast()
     {
         Assert.Equal(new[] { "library", "kuwo", "kugou", "migu", "netease", "xiaomi" }, FlowLanes.For([], null));

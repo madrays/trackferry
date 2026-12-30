@@ -11,6 +11,14 @@ namespace TrackFerry.CoreBridge.Lyrics;
 /// </summary>
 public static partial class LrcParser
 {
+    public static TimeSpan? SeekPosition(LyricDocument doc, LyricLine line)
+    {
+        if (doc.Lines.Count == 0 || doc.Lines[0].StartTime < TimeSpan.Zero || line.StartTime < TimeSpan.Zero ||
+            !doc.Lines.Any(row => ReferenceEquals(row, line))) return null;
+        return TimeSpan.FromMilliseconds(Math.Max(0, line.StartTime.TotalMilliseconds - doc.OffsetMs));
+    }
+
+
     private static bool _native = TfCoreNative.IsAvailable;
 
     [GeneratedRegex(@"\[(\d{1,4}):(\d{2})(?:[\.:](\d{1,3}))?\]", RegexOptions.Compiled)]
