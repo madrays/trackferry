@@ -106,6 +106,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +114,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -137,7 +140,10 @@ import com.trackferry.nativeapp.design.SvgPathIcon
 import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.TrackFerryTheme
-import com.trackferry.nativeapp.design.jellyLensChromaticRim
+import com.trackferry.nativeapp.design.DockGlass
+import com.trackferry.nativeapp.design.dockLensFace
+import com.trackferry.nativeapp.design.dockLensBody
+import com.trackferry.nativeapp.design.dockSelectionInk
 import com.trackferry.nativeapp.design.rememberJellyPhysicsState
 import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.OutputKind
@@ -1746,12 +1752,7 @@ private fun DockFold(folded: Boolean, content: @Composable (Float) -> Unit) {
     content(progress.coerceIn(0f, 1f))
 }
 
-/**
- * 底部液态玻璃浮动 Dock + 右侧独立 62dp 圆形搜索球（严格对齐 PWA 参照图 + `jelly.ts` 5 弹簧果冻物理）：
- * - 支持点按切换，更支持手指按住胶囊左右横滑实时拖动水滴透镜；
- * - 透镜经过哪个 Tab 图标就弹性放大上浮，越界拖拽触发胶囊整体果冻形变；
- * - 运动态叠加左青 `#8FC9DC` / 右桃 `#FFC2A4` 光学色散边缘高光。
- */
+/** 四个主标签共用胶囊，搜索独立。拖动只预览，松手才切页。 */
 @Composable
 internal fun FloatingLiquidDock(
     activeTab: RootTab,
@@ -1764,19 +1765,28 @@ internal fun FloatingLiquidDock(
     attention: Boolean = false,
 ) {
     val palette = LocalPalette.current
-    val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val mainTabs = remember { listOf(RootTab.Home, RootTab.Library, RootTab.Charts, RootTab.More) }
     val selectedIndex = mainTabs.indexOf(activeTab)
-    val jelly = rememberJellyPhysicsState()
-    var draggingHoverIndex by remember { mutableStateOf<Int?>(null) }
+    // Row 在 RTL 下反向放置子项，触点、图层和着色器仍从左边算起。
+    fun mirror(index: Int) = if (rtl && index >= 0) mainTabs.lastIndex - index else index
+    val selectedSlot = mirror(selectedIndex)
+    val jelly = rememberJellyPhysicsState(selectedSlot, rtl)
+    var draggingHoverIndex by remember(jelly) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(jelly, selectedSlot) { jelly.select(selectedSlot) }
 
-    val latestSelected by rememberUpdatedState(selectedIndex)
+    val latestSelected by rememberUpdatedState(selectedSlot)
     val latestSelectTab by rememberUpdatedState(onSelectTab)
     val latestHoverHaptic by rememberUpdatedState(onHoverHaptic)
 
     // 有模糊时用通透的玻璃底色，透出水面与封面色彩；没有模糊时换成实底，见 floatingFill
     val dockFill = floatingFill()
     val safeFold = foldProgress.coerceIn(0f, 1f)
+    val tabsAlpha = (1f - safeFold / 0.55f).coerceIn(0f, 1f)
+    val lensAlpha = if (selectedIndex >= 0 || draggingHoverIndex != null) tabsAlpha else 0f
+    val glass = remember(jelly, lensAlpha) { DockGlass(jelly, mainTabs.size, lensAlpha) }
+    val orb = remember(jelly) { DockGlass(jelly, mainTabs.size, 0f) }
+    val selectedTint = palette.dockSelectionInk
     val orbSize = lerp(DesignTokens.Layout.dockOrbSizeDp, DesignTokens.Layout.trackCoverSizeDp, safeFold)
         .coerceAtLeast(DesignTokens.Layout.trackCoverSizeDp)
     val capsuleHeight = lerp(DesignTokens.Layout.dockHeightDp, DesignTokens.Layout.trackCoverSizeDp, safeFold)
@@ -1789,7 +1799,11 @@ internal fun FloatingLiquidDock(
             .height(DesignTokens.Layout.dockHeightDp),
         contentAlignment = Alignment.Center,
     ) {
-        val expandedCapsuleWidth = (maxWidth - DesignTokens.Layout.dockOrbSizeDp - DesignTokens.Layout.controlSecondaryIconDp)
+        // 窄屏先让出部分中间留白，尽可能给每个标签留足一格触控宽度。
+        val available = maxWidth - DesignTokens.Layout.dockOrbSizeDp
+        val touchWidth = DesignTokens.Layout.trackCoverSizeDp * mainTabs.size + DesignTokens.Layout.dockCapsulePaddingDp * 2
+        val expandedCapsuleWidth = (available - DesignTokens.Layout.controlSecondaryIconDp)
+            .coerceAtLeast(minOf(touchWidth, available - DesignTokens.Layout.spaceLgDp))
             .coerceAtLeast(DesignTokens.Layout.trackCoverSizeDp)
         val capsuleWidth = lerp(expandedCapsuleWidth, DesignTokens.Layout.trackCoverSizeDp, safeFold)
             .coerceAtLeast(DesignTokens.Layout.trackCoverSizeDp)
@@ -1799,15 +1813,14 @@ internal fun FloatingLiquidDock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // 左侧 4 Tab 液态柔光玻璃胶囊（展开 62dp 高，收缩弹簧变形为 48×48dp 当前页圆球；启用真 AGSL 光学凸透镜折射）
             LiquidGlassSurface(
                 shape = RoundedCornerShape(DesignTokens.Layout.dockCapsuleRadiusDp),
-                elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
+                elevation = DesignTokens.Layout.spaceSmDp,
                 fillOverride = dockFill,
                 blurRadius = DesignTokens.Layout.trackCoverRadiusDp,
                 refraction = true,
                 refractionRadius = DesignTokens.Layout.dockCapsuleRadiusDp,
-                refractionTintAlpha = if (palette.isDark) 0.14f else 0.20f,
+                dock = glass,
                 modifier = Modifier
                     .width(capsuleWidth)
                     .height(capsuleHeight)
@@ -1828,7 +1841,7 @@ internal fun FloatingLiquidDock(
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         SvgPathIcon(
                             pathData = activeTabItem.iconPath,
-                            tint = palette.stone,
+                            tint = selectedTint,
                             size = DesignTokens.Layout.gutterDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,
                             strokeWidthDp = DesignTokens.Glass.borderWidth * 1.7f,
                         )
@@ -1837,202 +1850,171 @@ internal fun FloatingLiquidDock(
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(DesignTokens.Layout.dockCapsulePaddingDp)
-                            .graphicsLayer { alpha = (1f - foldProgress * 1.8f).coerceIn(0f, 1f) },
+                            .graphicsLayer { alpha = tabsAlpha }
+                            .padding(DesignTokens.Layout.dockCapsulePaddingDp),
                     ) {
-                val tabW = maxWidth / mainTabs.size
-                val innerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                val tabWidthPx = innerWidthPx / mainTabs.size
-
-                // 外部 Tab 变更或首次布局时驱动果冻透镜落位
-                LaunchedEffect(selectedIndex, tabWidthPx) {
-                    if (selectedIndex >= 0 && draggingHoverIndex == null) {
-                        jelly.go(selectedIndex * tabWidthPx)
-                    }
-                }
-
-                // 果冻水滴透镜（静止面 ↔ 运动面平滑交融 + 光学色散边缘高光）
-                val showLens = selectedIndex >= 0 || draggingHoverIndex != null
-                if (showLens) {
-                    Box(
-                        modifier = Modifier
-                            .width(tabW)
-                            .fillMaxHeight()
-                            .spec(id = "dock.lens", radius = DesignTokens.Layout.dockLensRadiusDp)
-                            .graphicsLayer {
-                                translationX = jelly.lensOffsetX
-                                translationY = jelly.lensOffsetY
-                                scaleX = jelly.lensScaleX
-                                scaleY = jelly.lensScaleY
-                            }
-                            .clip(RoundedCornerShape(DesignTokens.Layout.dockLensRadiusDp))
-                            .jellyLensChromaticRim(
-                                liftProgress = { jelly.lift },
-                                cornerRadius = DesignTokens.Layout.dockLensRadiusDp,
-                                isDark = palette.isDark,
-                            ),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = 1f - jelly.lift }
-                                .background(palette.lensRest),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = jelly.lift }
-                                .background(palette.lensMove),
-                        )
-                    }
-                }
-
-                // 统一按压 + 横向拖拽水滴透镜手势层
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(tabWidthPx, folded) {
-                            if (folded) return@pointerInput
-                            val end = innerWidthPx - tabWidthPx
-                            fun tabAt(x: Float) = (x / tabWidthPx).toInt().coerceIn(0, mainTabs.lastIndex)
-                            awaitEachGesture {
-                                val down = awaitFirstDown()
-                                var hover = tabAt(down.position.x)
-                                var chosen: Int? = null
-                                var moved = false
-                                draggingHoverIndex = hover
-                                jelly.hold(true)
-                                jelly.go(hover * tabWidthPx)
-                                try {
-                                    while (true) {
-                                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
-                                        if (change.id != down.id || change.isConsumed) break
-                                        val pos = change.position
-                                        val delta = pos - down.position
-                                        if (!moved && delta.getDistance() > viewConfiguration.touchSlop) {
-                                            if (abs(delta.y) > abs(delta.x)) break
-                                            moved = true
-                                        }
-                                        if (change.changedToUp()) {
-                                            chosen = if (moved) tabAt(pos.x) else hover
-                                            change.consume()
-                                            break
-                                        }
-                                        if (!moved) continue
-                                        change.consume()
-                                        val left = pos.x - tabWidthPx / 2f
-                                        val clamped = left.coerceIn(0f, end)
-                                        jelly.put(clamped)
-                                        jelly.drag(left - clamped, delta.y)
-                                        val next = tabAt(pos.x)
-                                        if (next != hover) {
-                                            hover = next
-                                            draggingHoverIndex = next
-                                            latestHoverHaptic()
-                                        }
-                                    }
-                                } finally {
-                                    jelly.hold(false)
-                                    draggingHoverIndex = null
-                                    val target = chosen ?: latestSelected
-                                    if (target >= 0) jelly.go(target * tabWidthPx)
-                                }
-                                chosen?.let { latestSelectTab(mainTabs[it]) }
-                            }
-                        },
-                ) {
-                    val visualActiveIdx = draggingHoverIndex ?: selectedIndex
-                    val tabLabelStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = DesignTokens.TypeSize.dockLabel,
-                        lineHeight = DesignTokens.TypeSize.dockLabelLineHeight,
-                        fontWeight = FontWeight(560),
-                    )
-                    mainTabs.forEachIndexed { idx, tab ->
-                        val selected = idx == visualActiveIdx
-                        val tint = if (selected) palette.stone else palette.ink
-                        val tabCenterPx = (idx + 0.5f) * tabWidthPx
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.Tab
-                                    this.selected = idx == selectedIndex
-                                    onClick {
-                                        latestSelectTab(tab)
-                                        true
-                                    }
-                                }
-                                .then(if (attention && tab == RootTab.More) Modifier.attentionDot(palette.stone) else Modifier)
-                                .then(
-                                    if (idx == 1) {
-                                        Modifier.spec(id = "dock.tab", radius = DesignTokens.Layout.dockLensRadiusDp)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clip(RoundedCornerShape(DesignTokens.Layout.dockLensRadiusDp)),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
+                        val innerSize = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                        val tabWidthPx = innerSize.width.coerceAtLeast(1f) / mainTabs.size
+                        if (lensAlpha > 0f) {
                             Box(
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = jelly.iconScale(tabCenterPx, tabWidthPx)
-                                    scaleY = jelly.iconScaleY(tabCenterPx, tabWidthPx)
-                                    translationY = jelly.iconOffsetY(tabCenterPx, tabWidthPx)
+                                Modifier.align(AbsoluteAlignment.TopLeft)
+                                    .width(maxWidth / mainTabs.size)
+                                    .fillMaxHeight()
+                                    .dockLensFace(glass, innerSize, palette),
+                            )
+                        }
+
+                        // 统一按压 + 横向拖拽水滴透镜手势层
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(tabWidthPx, folded, jelly) {
+                                    if (folded) return@pointerInput
+                                    val end = tabWidthPx * mainTabs.lastIndex
+                                    fun tabAt(x: Float) = mirror((x / tabWidthPx).toInt().coerceIn(0, mainTabs.lastIndex))
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown()
+                                        var hover = tabAt(down.position.x)
+                                        var chosen: Int? = null
+                                        var moved = false
+                                        draggingHoverIndex = hover
+                                        jelly.press(mirror(hover))
+                                        try {
+                                            while (true) {
+                                                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                                if (change.id != down.id || change.isConsumed) break
+                                                val pos = change.position
+                                                val delta = pos - down.position
+                                                if (!moved && delta.getDistance() > viewConfiguration.touchSlop) {
+                                                    if (abs(delta.y) > abs(delta.x)) break
+                                                    moved = true
+                                                }
+                                                if (change.changedToUp()) {
+                                                    chosen = if (moved) tabAt(pos.x) else hover
+                                                    change.consume()
+                                                    break
+                                                }
+                                                if (!moved) continue
+                                                change.consume()
+                                                val left = pos.x - tabWidthPx / 2f
+                                                val clamped = left.coerceIn(0f, end)
+                                                jelly.drag(clamped / tabWidthPx, left - clamped, delta.y)
+                                                val next = tabAt(pos.x)
+                                                if (next != hover) {
+                                                    hover = next
+                                                    draggingHoverIndex = next
+                                                    latestHoverHaptic()
+                                                }
+                                            }
+                                        } finally {
+                                            draggingHoverIndex = null
+                                            jelly.release(chosen?.let { mirror(it) } ?: latestSelected)
+                                        }
+                                        chosen?.let { latestSelectTab(mainTabs[it]) }
+                                    }
                                 },
-                            ) {
-                                SvgPathIcon(
-                                    pathData = tab.iconPath,
-                                    tint = tint,
-                                    size = 21.dp,
-                                    strokeWidthDp = 1.7.dp,
-                                )
-                            }
-                            Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
-                            Box(
-                                modifier = Modifier
-                                    .height(DesignTokens.Layout.dockBottomMarginDp + DesignTokens.Layout.dockCapsulePaddingDp / 2)
-                                    .then(if (idx == 1) Modifier.spec(id = "dock.tabLabel", font = tabLabelStyle) else Modifier),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = tab.label,
-                                    color = tint,
-                                    style = tabLabelStyle,
-                                )
+                        ) {
+                            val visualActiveIdx = draggingHoverIndex ?: selectedIndex
+                            val tabLabelStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = DesignTokens.TypeSize.dockLabel,
+                                lineHeight = DesignTokens.TypeSize.dockLabelLineHeight,
+                                fontWeight = FontWeight(560),
+                            )
+                            mainTabs.forEachIndexed { idx, tab ->
+                                val selected = idx == visualActiveIdx
+                                val tint = if (selected) selectedTint else palette.ink
+                                val slot = mirror(idx)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .semantics(mergeDescendants = true) {
+                                            role = Role.Tab
+                                            this.selected = idx == selectedIndex
+                                            onClick {
+                                                latestSelectTab(tab)
+                                                true
+                                            }
+                                        }
+                                        .then(if (attention && tab == RootTab.More) Modifier.attentionDot(palette.stone) else Modifier)
+                                        .then(
+                                            if (idx == 1) {
+                                                Modifier.spec(id = "dock.tab", radius = DesignTokens.Layout.dockLensRadiusDp)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier.graphicsLayer {
+                                            val near = jelly.iconProximity(slot)
+                                            scaleX = 1f + 0.11f * near
+                                            scaleY = scaleX + (jelly.lensScaleY - 1f) * 0.5f * near
+                                            val travel = DesignTokens.Layout.space2xsDp.toPx()
+                                            translationY = (jelly.lensOffsetY - travel * 0.5f).coerceIn(-travel, travel) * near
+                                        },
+                                    ) {
+                                        SvgPathIcon(
+                                            pathData = tab.iconPath,
+                                            tint = tint,
+                                            size = DesignTokens.Layout.controlIconDp - DesignTokens.Layout.dockCapsulePaddingDp,
+                                            strokeWidthDp = DesignTokens.Layout.hairlineDp * 1.7f,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
+                                    Box(
+                                        modifier = Modifier
+                                            .then(if (idx == 1) Modifier.spec(id = "dock.tabLabel", font = tabLabelStyle) else Modifier)
+                                            .wholeLine(tabLabelStyle),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = tab.label,
+                                            color = tint,
+                                            style = tabLabelStyle,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                }
-                }
             }
 
-            // 右侧独立液态柔光玻璃圆形搜索球（展开 62dp，收缩弹簧变形为 48dp；启用真 AGSL 光学凸透镜折射）
+            // 搜索始终独立，选中时不在主胶囊里留透镜。
             val isSearch = activeTab == RootTab.Search
             LiquidGlassSurface(
                 shape = CircleShape,
-                elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
-                fillOverride = if (isSearch) floatingFill(palette.lensMove) else dockFill,
+                elevation = DesignTokens.Layout.spaceSmDp,
+                fillOverride = dockFill,
                 blurRadius = DesignTokens.Layout.trackCoverRadiusDp,
                 refraction = true,
                 refractionRadius = DesignTokens.Layout.dockCapsuleRadiusDp,
-                refractionTintAlpha = if (palette.isDark) 0.14f else 0.20f,
+                dock = orb,
                 modifier = Modifier
                     .size(orbSize)
                     .spec(id = "dock.orb", radius = DesignTokens.Layout.dockCapsuleRadiusDp)
-                    .clip(CircleShape)
                     .semantics {
                         contentDescription = RootTab.Search.label
                         selected = isSearch
                     }
                     .clickable(role = Role.Tab) { onSelectTab(RootTab.Search) },
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.fillMaxSize().then(
+                        if (isSearch) Modifier.background(palette.dockLensBody)
+                        else Modifier,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     SvgPathIcon(
                         pathData = DesignTokens.Icons.orbSearch,
-                        tint = if (isSearch) palette.stone else palette.ink,
+                        tint = if (isSearch) selectedTint else palette.ink,
                         size = lerp(
                             DesignTokens.Layout.controlSecondaryIconDp,
                             DesignTokens.Layout.gutterDp + DesignTokens.Layout.dockCapsulePaddingDp / 2,

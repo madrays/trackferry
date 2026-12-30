@@ -120,11 +120,7 @@ internal fun floatingFill(glass: Color = LocalPalette.current.glassFill): Color 
     if (LocalHazeState.current != null && LocalGlassBlurEnabled.current) glass
     else glass.compositeOver(LocalPalette.current.sheetSolid)
 
-/**
- * 液态玻璃容器：
- * - `refraction = true`（API 33+）：启用原生 AGSL 柔光玻璃凸透镜折射着色器（背景独立层：低雾高透 + 球面边缘折射 + RGB 色散 + 1.48x 饱和度 + 费涅尔柔和内光带，前景文字图标 100% 锐利不变形）；
- * - `refraction = false`：轻量柔雾玻璃，兼顾大列表与折叠卡 120Hz 满帧流畅度。
- */
+/** 折射只在独立的背景层进行。底栏可传入 [dock]，让同一次背景采样跟随手指。 */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
@@ -135,6 +131,7 @@ fun LiquidGlassSurface(
     refraction: Boolean = false,
     refractionRadius: Dp = DesignTokens.Layout.dockCapsuleRadiusDp,
     refractionTintAlpha: Float? = null,
+    dock: DockGlass? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val p = LocalPalette.current
@@ -145,7 +142,6 @@ fun LiquidGlassSurface(
         hazeState != null &&
         blurEnabled &&
         blurRadius > 0.dp
-    val useRefraction = refraction && useRealBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     val shadowModifier = if (elevation > 0.dp) {
         Modifier.shadow(
@@ -158,57 +154,64 @@ fun LiquidGlassSurface(
         Modifier
     }
 
-    if (useRefraction) {
-        val density = LocalDensity.current
-        var boxSize by remember { mutableStateOf(IntSize.Zero) }
-        val cornerPx = with(density) { refractionRadius.toPx() }
+    if (refraction && useRealBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val cornerPx = with(LocalDensity.current) { refractionRadius.toPx() }
         val surfaceColor = fill.copy(alpha = 1f)
         val resolvedTintAlpha = refractionTintAlpha ?: if (p.isDark) 0.14f else 0.20f
-        val lensBlur = if (blurRadius > 12.dp) 9.dp else 3.5.dp
-        val lensHazeStyle = remember(lensBlur) {
-            HazeStyle(
-                backgroundColor = Color.Transparent,
-                blurRadius = lensBlur,
-                tint = HazeTint(Color.Transparent),
-                noiseFactor = 0f,
-            )
-        }
-        // 折叠过程中尺寸逐帧变化，每块玻璃只创建一次着色器。
-        @Suppress("NewApi")
-        val shader = remember { LiquidGlassRefraction.createShader() }
-        @Suppress("NewApi")
-        val lensRenderEffect = remember(boxSize, cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
-            LiquidGlassRefraction.createEffect(
-                holder = shader,
-                widthPx = boxSize.width.toFloat(),
-                heightPx = boxSize.height.toFloat(),
-                cornerRadiusPx = cornerPx,
-                isDark = p.isDark,
-                tintAlpha = resolvedTintAlpha,
-                surfaceColor = surfaceColor,
-            )
+        var boxSize by remember { mutableStateOf(IntSize.Zero) }
+        val optics = if (dock != null) {
+            val filter = remember(cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
+                runCatching { DockRefraction(cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) }.getOrNull()
+            }
+            if (filter == null || filter.failed) null else Modifier.graphicsLayer {
+                // 折叠时直接取本图层当帧尺寸，运动时只更新背景层的效果。
+                renderEffect = filter.effect(size, if (dock.opacity > 0f) dock.frame(size, this) else null)
+            }
+        } else {
+            val shader = remember { LiquidGlassRefraction.createShader() }
+            val effect = remember(boxSize, cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
+                LiquidGlassRefraction.createEffect(
+                    holder = shader,
+                    widthPx = boxSize.width.toFloat(),
+                    heightPx = boxSize.height.toFloat(),
+                    cornerRadiusPx = cornerPx,
+                    isDark = p.isDark,
+                    tintAlpha = resolvedTintAlpha,
+                    surfaceColor = surfaceColor,
+                )
+            }
+            Modifier.graphicsLayer { renderEffect = effect }
         }
 
-        Box(
-            modifier = modifier
-                .then(shadowModifier)
-                .clip(shape)
-                .background(surfaceColor)
-                .onSizeChanged { boxSize = it },
-        ) {
-            // 纯背景光学折射层：仅作用于实时采样的背景纹理，绝不影响前景文字与图标清晰度
+        // 折射不可用时回到下方带底色的 Haze，没有采样源时沿用实底。
+        if (optics != null) {
+            val lensBlur = if (blurRadius > DesignTokens.Layout.spaceXlDp) DesignTokens.Glass.blurRadius / 2
+            else DesignTokens.Layout.dockCapsulePaddingDp - DesignTokens.Layout.hairlineDp / 2
+            val lensHazeStyle = remember(lensBlur) {
+                HazeStyle(
+                    backgroundColor = Color.Transparent,
+                    blurRadius = lensBlur,
+                    tint = HazeTint(Color.Transparent),
+                    noiseFactor = 0f,
+                )
+            }
             Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        renderEffect = lensRenderEffect
-                    }
-                    .hazeEffect(state = hazeState!!, style = lensHazeStyle),
-            )
-            // 前景内容层
-            content()
+                modifier = modifier
+                    .then(shadowModifier)
+                    .clip(shape)
+                    .background(surfaceColor)
+                    .then(if (dock == null) Modifier.onSizeChanged { boxSize = it } else Modifier),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .then(optics)
+                        .hazeEffect(state = hazeState!!, style = lensHazeStyle),
+                )
+                content()
+            }
+            return
         }
-        return
     }
 
     val surfaceBackdropModifier = if (useRealBlur) {
