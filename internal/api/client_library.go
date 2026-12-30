@@ -97,7 +97,7 @@ func clientTrackFrom(t store.TrackRow) clientTrack {
 	version := ""
 	if t.Cue != nil {
 		version = t.Cue.Version
-	} else if feiniuWMA(t) {
+	} else if plainWMA(t) {
 		version = strings.Trim(trackETag(t, "original", "wma"), `"`)
 	} else if t.MTimeMS > 0 {
 		version = fmt.Sprintf("%d:%d", t.Size, t.MTimeMS)
@@ -429,9 +429,9 @@ func trackETag(t store.TrackRow, quality, codec string) string {
 		return `"` + t.Cue.Version + `"`
 	}
 	raw := fmt.Sprintf("track:%d:%d:%d:%s:%s", t.ID, t.Size, t.MTimeMS, quality, codec)
-	if feiniuWMA(t) {
-		// 飞牛通常没有文件修改时间，换源和原件规格变动也要让旧分段失效。
-		raw += fmt.Sprintf(":%s:%d:%d:%d:%d", t.Path, t.AddedMS, t.DurationMS, t.SampleRate, t.Bits)
+	if plainWMA(t) {
+		// 换音乐目录、切来源或改变原件规格时，旧分段都要失效。
+		raw += fmt.Sprintf(":%s:%d:%d:%d:%d", t.ListPath(), t.AddedMS, t.DurationMS, t.SampleRate, t.Bits)
 	}
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + hex.EncodeToString(sum[:8]) + `"`
@@ -460,7 +460,7 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 	if t.Cue != nil && (t.Cue.Local == nil || kbps == 0) {
 		return base + "." + t.Format
 	}
-	if kbps == 0 && feiniuWMA(t) {
+	if kbps == 0 && plainWMA(t) {
 		return base + ".wma"
 	}
 	if kbps > 0 {
@@ -582,7 +582,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
-		if feiniuWMA(t) {
+		if plainWMA(t) {
 			s.serveWMA(w, r, t, kbps, download)
 			return
 		}

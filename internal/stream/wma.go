@@ -9,8 +9,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"trackferry/internal/audio"
 )
 
 // WMAFile is the identity and original specification of a library file.
@@ -19,9 +22,22 @@ type WMAFile struct {
 	Size       int64
 	Duration   time.Duration
 	SampleRate int
+	localPath  string
 }
 
 func (s *Server) wmaFile(rel string) WMAFile {
+	if !s.remote(rel) {
+		p, err := s.localPath(rel)
+		if err != nil || !strings.EqualFold(filepath.Ext(p), ".wma") {
+			return WMAFile{}
+		}
+		fi, err := os.Stat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			return WMAFile{}
+		}
+		// An extra folder can move without changing the song's library path.
+		return WMAFile{Version: fmt.Sprintf("local:%q:%d", p, fi.ModTime().UnixNano()), Size: fi.Size(), localPath: p}
+	}
 	if s.WMAFile != nil {
 		return s.WMAFile(rel)
 	}
@@ -37,6 +53,15 @@ func (s *Server) wmaFile(rel string) WMAFile {
 
 func (f WMAFile) key(rel string, kbps int, aac bool) string {
 	return variantAs(fmt.Sprintf("wma:%q:%q:%d:%d:%d", rel, f.Version, f.Size, f.Duration, f.SampleRate), kbps, aac)
+}
+
+func (s *Server) hasWMA(rel string, kbps int, aac bool) bool {
+	file := s.wmaFile(rel)
+	if file.Version == "" {
+		return false
+	}
+	_, ok := s.MP3.Cached(file.key(rel, kbps, aac))
+	return ok
 }
 
 var errWMAChanged = errors.New("WMA 来源已变化，请重新取歌")
@@ -73,7 +98,7 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 		}
 		return path, err
 	}
-	if !aac && s.Transcode != nil && (s.OriginalOnly == nil || !s.OriginalOnly(rel)) {
+	if file.localPath == "" && !aac && s.Transcode != nil && (s.OriginalOnly == nil || !s.OriginalOnly(rel)) {
 		path, err := makeCopy(func(job context.Context, tmp string) error {
 			if err := s.serverMP3(job, rel, kbps, tmp); err != nil {
 				return err
@@ -96,6 +121,15 @@ func (s *Server) wmaAt(ctx context.Context, rel string, open Opener, kbps int, a
 }
 
 func (f WMAFile) encode(ctx context.Context, m *MP3, open Opener, tmp string, kbps int, aac bool) error {
+	if f.localPath != "" {
+		if err := m.ffmpeg(ctx, f.localPath, nil, tmp, kbps, aac); err != nil || aac {
+			return err
+		}
+		// Only read metadata on a cache miss. Even without a duration,
+		// the result must consist of complete MP3 frames at this rate.
+		meta, _ := audio.ReadFile(f.localPath, ".wma")
+		return checkWMAConversion(tmp, kbps, meta.Duration, false)
+	}
 	resp, err := open(ctx, "")
 	if err != nil {
 		return err

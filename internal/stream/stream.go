@@ -771,7 +771,9 @@ func (s *Server) file(rel, label string) (*item, string, error) {
 		return s.resolveSTRM(p, label)
 	}
 	ctype := mime.TypeByExtension(ext)
-	if ctype == "" {
+	if ext == ".wma" {
+		ctype = wmaType
+	} else if ctype == "" {
 		ctype = audioTypes[ext]
 	}
 	if label == "" {

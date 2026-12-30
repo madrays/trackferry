@@ -111,6 +111,7 @@ async function progress(at = 40) {
 }
 
 const wmaTech = { origin: 'feiniu', format: 'wma', label: 'WMA 192k', tier: 'standard', known: true } as const;
+const folderWMA = { ...wmaTech, origin: 'folder' } as const;
 const wmaFile = () => complete(wmaType);
 
 test('会话只给编号时，按实际能力和当前线路选 WMA，保留索引、码率和编码偏好', async () => {
@@ -191,6 +192,37 @@ test('预取命中 WMA 后格式错误，直接按原进度换 MP3 并释放 Blo
   assert.equal(audio.plays, 3);
 });
 
+test('音乐文件夹 WMA 的原件预取命中后解码失败，在同一项换一次兼容音频', async (t) => {
+  wmaSupport = 'maybe';
+  respond = wmaFile;
+  t.mock.method(api, 'tech', async () => folderWMA);
+  await play();
+  await progress();
+  assert.equal(requests[0].path, '/api/here/audio?track=2&index=1&wma=original');
+  here.next();
+  assert.match(audio.src, /^blob:/);
+  audio.ready();
+  await settle();
+  const song = hereSong(hereNow());
+  audio.tick(19);
+  audio.fail(3);
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(audio.src, '/api/here/audio?track=2&index=1&wma=mp3');
+  assert.equal(playingWMA(2), 'mp3');
+  assert.deepEqual(hereSong(hereNow()), song);
+  audio.ready();
+  audio.emit('seeked');
+  assert.equal(audio.currentTime, 19);
+  here.mode('one');
+  await settle();
+  respond = complete;
+  audio.fail(4);
+  await settle();
+  assert.equal(audio.plays, 3);
+  assert.equal(hereNow().on, false);
+});
+
 test('浏览器拦截播放不触发回退，明确拒绝格式才换兼容音频', async (t) => {
   wmaSupport = 'probably';
   respond = wmaFile;
@@ -240,6 +272,8 @@ test('省流档要求兼容 MP3，即使浏览器能解 WMA，也不接受误回
 for (const [reason, code, response, tech] of [
   ['中止', 1, wmaFile, wmaTech],
   ['网络中断', 2, wmaFile, wmaTech],
+  ['音乐文件夹网络中断', 2, wmaFile, folderWMA],
+  ['音乐文件夹指向 WMA 的 STRM', 4, wmaFile, { ...folderWMA, strm: true }],
   ['取流失败', 4, () => new Response(null, { status: 503 }), wmaTech],
   ['断网', 4, () => { throw new Error('离线'); }, wmaTech],
   ['其他音频', 3, complete, wmaTech],

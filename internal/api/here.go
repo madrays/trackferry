@@ -167,7 +167,7 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kbps, _ := strconv.Atoi(r.URL.Query().Get("kbps"))
-	if feiniuWMA(t) {
+	if plainWMA(t) {
 		s.serveWMA(w, r, t, kbps, false)
 		return
 	}
