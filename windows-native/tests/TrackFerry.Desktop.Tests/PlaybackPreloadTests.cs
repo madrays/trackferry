@@ -901,6 +901,25 @@ public sealed partial class PlaybackPreloadTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task ReplacingLocalQueueOnlyCancelsEndOfSongSleep(bool atEnd)
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        if (atEnd) Assert.True(s.Store.PauseAfterCurrent());
+        else s.Store.ScheduleSleep(s.Store.ActiveOutputTarget, s.Now.AddMinutes(15));
+
+        await s.Store.PlayQueueAsync([Next, Third]);
+        Assert.True(s.Audio.Running);
+        Assert.False(s.Store.PauseAtEnd);
+        s.Now = s.Now.AddMinutes(15);
+        await s.Store.CheckSleepAsync();
+        Assert.Equal(atEnd, s.Audio.Running);
+        Assert.Null(s.Store.SleepTargetName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task SleepRemainsOnBackgroundDesktop(bool atEnd)
     {
         using var s = new Scene();

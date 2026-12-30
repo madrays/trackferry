@@ -130,7 +130,7 @@ public sealed partial class PlaybackStore
             {
                 if (!Current()) return;
                 DiscardPrediction();
-                if (SleepOnLocal) CancelSleep();
+                if (PauseAtEnd) CancelSleep();
                 CloseLibraryQueue();
                 _libraryQueue = candidate;
                 queue = null;

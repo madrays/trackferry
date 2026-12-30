@@ -342,7 +342,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         await RunOnUiAsync(() =>
         {
             if (_disposed || view != _view || request != Volatile.Read(ref _queueRequest)) return;
-            if (ViewingLocal && SleepOnLocal) CancelSleep();
+            // 分钟定时跟随设备，只有曲终暂停才跟随当前这首。
+            if (ViewingLocal && PauseAtEnd) CancelSleep();
             CloseLibraryQueue();
             ActiveRemoteSnapshot = null;
             ApplyExplicitQueue(copy, safeIndex);
@@ -412,7 +413,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (myGen != Volatile.Read(ref _playRequestGeneration) || lyricsGen != Volatile.Read(ref _lyricsLoadGeneration)) return;
             CancelSeek();
             IsSwitchingTrack = false;
-            if (ViewingLocal && SleepOnLocal) CancelSleep();
+            if (ViewingLocal && PauseAtEnd) CancelSleep();
             CloseLibraryQueue();
             ApplyExplicitQueue(copy, safeIndex);
             ActivePlaylistId = sourcePlaylistId;
