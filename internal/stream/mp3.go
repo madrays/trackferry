@@ -593,15 +593,13 @@ func (s *Server) HasAt(rel string, kbps int, aac bool) bool {
 	}
 	if s.remote(rel) {
 		if open, ext := s.Remote(rel); strings.EqualFold(ext, ".wma") {
-			file := s.wmaFile(rel)
-			if open == nil || file.Version == "" {
-				return false
-			}
-			_, ok := s.MP3.Cached(file.key(rel, kbps, aac))
-			return ok
+			return open != nil && s.hasWMA(rel, kbps, aac)
 		}
 		_, ok := s.MP3.Cached(variantAs(rel, kbps, aac))
 		return ok
+	}
+	if strings.EqualFold(filepath.Ext(rel), ".wma") {
+		return s.hasWMA(rel, kbps, aac)
 	}
 	key, err := s.localKey(rel)
 	if err != nil {
@@ -807,6 +805,10 @@ func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conv
 			}
 			return resp.Body, nil
 		}, kbps)
+	}
+	// Check the library path before resolving a .strm pointing at WMA.
+	if strings.EqualFold(filepath.Ext(rel), ".wma") && use != losslessOnly {
+		return s.wmaAt(ctx, rel, nil, kbps, aac)
 	}
 	it, ext, err := s.file(rel, "")
 	if err != nil {

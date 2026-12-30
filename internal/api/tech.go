@@ -24,6 +24,7 @@ type techView struct {
 	From          string `json:"from,omitempty"`
 	DTS           bool   `json:"dts,omitempty"`
 	Cue           bool   `json:"cue,omitempty"`
+	STRM          bool   `json:"strm,omitempty"`
 	OriginalOnly  bool   `json:"original_only,omitempty"`
 	MissingTailMS int64  `json:"missing_tail_ms,omitempty"`
 	// Where a library song is kept: folder | feiniu | server; Brand is the server's software.
@@ -41,6 +42,8 @@ func (s *Server) keptIn(v *techView, t store.TrackRow) {
 	switch srv := s.Library.ServerOf(t.Path); {
 	case !t.Remote():
 		v.Origin, v.OriginName = "folder", "音乐文件夹"
+		// 网页不能从来源和格式区分实际 WMA 和指向 WMA 的 STRM。
+		v.STRM = t.Format == "wma" && strings.EqualFold(filepath.Ext(t.Path), ".strm")
 	case srv == nil:
 	case srv.Kind() == library.KindFeiniu:
 		v.Origin, v.OriginName = "feiniu", srv.Name()
@@ -93,7 +96,7 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
 		kbps, _ := strconv.Atoi(q.Get("kbps"))
 		aac := q.Get("codec") == "aac"
-		if feiniuWMA(t) {
+		if plainWMA(t) {
 			if q.Get("kbps") == "" {
 				kbps, _, _ = parseClientQuality(q.Get("quality"))
 			}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { api, ApiError, type SongTech, type SongVersion } from '../api';
 import { length, singer } from '../copy';
-import { cachedOriginal, feiniuWMA, playingWMA, useHere } from '../here';
+import { cachedOriginal, plainWMA, playingWMA, useHere } from '../here';
 import { isServer, onlineFrom, resolveOrigin, sourceDisplayName, sourceTooltip, stopLabel } from '../route';
 import { Sheet } from './Sheet';
 import { ServerLogo, SourceIcon } from './SourceIcon';
@@ -91,7 +91,7 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
       if (original && x.source) return;
       // An online song's bit rate is known once its stream has been fetched; a smaller copy
       // once it has been made, a few seconds after the song is asked for.
-      const making = kbps && !x.original_only && !fixedSource(x) && !feiniuWMA(x) && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
+      const making = kbps && !x.original_only && !fixedSource(x) && !plainWMA(x) && !x.from && (x.tier === 'hires' || x.tier === 'lossless' || (x.kbps ?? 0) > kbps * 1.1);
       if ((!x.known && song.online || making) && ++tries < 6) t = setTimeout(read, 3000);
     }, () => {});
     read();
@@ -104,13 +104,13 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
   const keyed = !song.track && song.online ? onlineFrom(song.online) ?? '' : '';
   const playedFrom = song.track ? 'library' : (original ? original.source : tech?.source) || keyed || source || '';
   useEffect(() => { if (playedFrom) onFrom?.(playedFrom); }, [playedFrom]); // eslint-disable-line react-hooks/exhaustive-deps
-  const wmaNote = rate && tech && feiniuWMA(tech)
+  const wmaNote = rate && tech && plainWMA(tech)
     ? '选原文件时，本机优先播放 WMA。浏览器不支持、解码失败或选择其他音质时，用 MP3 320k 播放。下载保留 WMA 原文件。'
     : undefined;
   const wma = wmaNote && playingWMA(song.track);
   const tight = useWhole(pill, [tech, playedFrom, key, wma]);
   if (!key) return null;
-  const converted = tech && song.mp3 && (tech.tier === 'hires' || tech.tier === 'lossless' || feiniuWMA(tech));
+  const converted = tech && song.mp3 && (tech.tier === 'hires' || tech.tier === 'lossless' || plainWMA(tech));
   const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} tight={tight} />;
   if (!tech) return <span ref={pill} className="tech-pill">{from}</span>;
   const fixed = fixedLabel(tech);

@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -10,9 +12,16 @@ import (
 	"trackferry/internal/stream"
 )
 
-// 只处理飞牛独立歌曲。分轨（包括 WMA 整轨）和 DTS 仍由核验过的单曲接管。
-func feiniuWMA(t store.TrackRow) bool {
-	return t.Cue == nil && t.Format == "wma" && t.GUID != "" && t.Path == library.RemotePrefix+t.GUID
+// STRM 也可能推断出 wma。只接管音乐文件夹的实体文件和飞牛独立歌曲。
+func plainWMA(t store.TrackRow) bool {
+	if t.Cue != nil || t.Format != "wma" || t.StreamGUID != "" {
+		return false
+	}
+	if t.GUID != "" {
+		return t.Path == library.RemotePrefix+t.GUID
+	}
+	return !strings.HasPrefix(t.Path, library.RemotePrefix) && filepath.IsLocal(filepath.FromSlash(t.Path)) &&
+		strings.EqualFold(filepath.Ext(t.Path), ".wma")
 }
 
 // 返回 0 表示原件。播放时只有明确声明 wma=original 的客户端能拿原件。
@@ -25,6 +34,15 @@ func wmaMP3Rate(mode string, kbps int, defaultOriginal bool) int {
 }
 
 func (s *Server) serveWMA(w http.ResponseWriter, r *http.Request, t store.TrackRow, kbps int, download bool) {
+	if !t.Remote() {
+		// 换文件后到下次扫描前，不能用旧的 ETag 续传或返回 304。
+		fi, err := os.Stat(s.Library.File(t.Path))
+		if err != nil || !fi.Mode().IsRegular() {
+			writeError(w, http.StatusNotFound, "no_audio", "这首歌暂时读不到")
+			return
+		}
+		t.Size, t.MTimeMS = fi.Size(), fi.ModTime().UnixMilli()
+	}
 	// 指定码率下载仍按所选码率制作，与播放兼容档分开。
 	if !download || !stream.Rate(kbps) {
 		kbps = wmaMP3Rate(r.URL.Query().Get("wma"), kbps, download)

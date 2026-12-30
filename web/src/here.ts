@@ -481,14 +481,15 @@ function canPlayWMA(a: HTMLAudioElement) {
     return answer === 'probably' || answer === 'maybe';
   } catch { return false; }
 }
-/** 会话窗口和接力条目没有格式。点击当下就带上浏览器的选择，服务端只对飞牛普通 WMA 采用它。 */
+/** 会话窗口和接力条目没有格式。点击当下就带上浏览器的选择，服务端只对普通 WMA 采用它。 */
 function audioRequest(x: HereSong, a: HTMLAudioElement, compatible = false): AudioRequest {
   if (x.online) return { path: `/api/here/audio?${new URLSearchParams({ online: x.online, title: x.title, artist: x.artist })}` };
   const rate = s.kbps ? `&kbps=${s.kbps}${s.codec === 'aac' ? '&codec=aac' : ''}` : webkit ? '&index=1' : '';
   const wma = !compatible && !s.kbps && canPlayWMA(a) ? 'original' : 'mp3';
   return { path: `/api/here/audio?track=${x.track_id}${rate}&wma=${wma}`, track: x.track_id, wma };
 }
-export const feiniuWMA = (t: SongTech) => t.origin === 'feiniu' && t.format?.toLowerCase() === 'wma' && !t.cue && !t.dts;
+export const plainWMA = (t: SongTech) => (t.origin === 'feiniu' || t.origin === 'folder') &&
+  t.format?.toLowerCase() === 'wma' && !t.strm && !t.cue && !t.dts;
 /** 音质面板只在确认是普通 WMA 后使用，切换兼容音频不改用户保存的码率。 */
 export function playingWMA(track?: number) {
   const x = hereSong(s);
@@ -927,8 +928,8 @@ async function broken(a: HTMLAudioElement, code?: number) {
         why = '网络中断，点一下继续';
         stop = true;
       } else if (probe && !probe.signal.aborted && canRetryHere(a) && (blob || (r && wmaResponse(r)))) {
-        // wma=original 也会传给别的曲库歌，不能仅凭请求参数或格式错误断定是飞牛 WMA。
-        compatible = feiniuWMA(await api.tech({ track: x.track_id }, probe.signal));
+        // wma=original 也会传给别的曲库歌，不能仅凭请求参数或格式错误断定是普通 WMA。
+        compatible = plainWMA(await api.tech({ track: x.track_id }, probe.signal));
       }
     }
   } catch { why = '连不上 TrackFerry'; stop = true; } finally {
