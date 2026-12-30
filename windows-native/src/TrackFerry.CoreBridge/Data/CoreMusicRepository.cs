@@ -145,7 +145,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         var prevServerKey = CurrentServerKey();
         if (_serverConfig?.ServerId != config.ServerId || _serverConfig?.DeviceToken != config.DeviceToken)
+        {
+            Interlocked.Increment(ref _accountGeneration);
             PlaybackCache.Bind("");
+        }
         else if (_serverConfig != config) PlaybackCache.Reset(routeChanged: true);
         _serverConfig = config;
         _deviceToken = string.IsNullOrWhiteSpace(config.DeviceToken) ? null : config.DeviceToken.Trim();
@@ -1709,6 +1712,11 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             return true;
         }
 
+        if (queue.Count > State.ListRules.MaxQueue)
+        {
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct).ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or InvalidDataException or JsonException or OperationCanceledException) { return false; }
+        }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
         var items = queue.Select(t => long.TryParse(t.Id, out var numId)
             ? (object)new { id = numId, title = t.Title, artist = t.ArtistName }

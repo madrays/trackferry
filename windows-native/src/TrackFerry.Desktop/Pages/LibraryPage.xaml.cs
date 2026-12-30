@@ -816,7 +816,8 @@ public sealed partial class LibraryPage : Page
     {
         if (_mode != "favorites" && _services.ActiveRepository is CoreMusicRepository core)
         {
-            await _services.PlaybackStore.PlayLibraryAsync(core);
+            if (_mode == "tracks") await TrackTable.PlayRowAsync(null);
+            else await _services.PlaybackStore.PlayLibraryAsync(core);
             return;
         }
         var tracks = _mode == "favorites"

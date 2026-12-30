@@ -1382,7 +1382,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     GetLong(pb, "duration_ms"),
                     GetInt(pb, "volume", 50),
                     queue, GetInt(pb, "index", -1), Revision: GetString(pb, "revision"), Entry: GetString(pb, "entry"),
-                    PlaylistId: GetString(pb, "playlist_id"), Whole: GetBool(r, "whole", true)); // 列表太长时只有附近一段
+                    PlaylistId: GetString(pb, "playlist_id"), Whole: GetBool(r, "whole", true), Mode: GetString(pb, "mode"), Total: GetInt(pb, "count", -1)); // 列表太长时只有附近一段
             }
             else
             {
@@ -1405,7 +1405,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var left = 0;
                 long runId = 0;
                 string? playlistId = null;
-                var whole = true;
+                var whole = false;
+                string? mode = null;
+                IReadOnlyList<TrackItem>? handoffQueue = null;
+                var handoffIndex = -1;
 
                 // T3：优先从 /handoff 的 tracks[] + index 还原带完整元数据的队列与当前曲目
                 using (var doc = tHandoff.Result)
@@ -1419,6 +1422,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         playlistId = GetString(r, "playlist_id");
                         var tracks = ParseRemoteQueueItems(r, "tracks", "items", "queue");
                         queue.AddRange(tracks);
+                        mode = GetString(r, "mode");
+                        handoffQueue = tracks;
+                        handoffIndex = GetInt(r, "index", -1);
                         var hIdx = GetInt(r, "index", 0);
                         if (hIdx >= 0 && hIdx < tracks.Count)
                         {
@@ -1506,7 +1512,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                 }
                 return new RemotePlaybackSnapshotModel(!string.IsNullOrWhiteSpace(title) || queue.Count > 0, title, artist, isPlaying, posMs, durMs, vol, queue, currentIndex, picks,
-                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about, Whole: whole && total <= ListRules.MaxQueue);
+                    RunId: runId, PlaylistId: playlistId, Total: total, Left: left, About: about, Whole: whole && total <= ListRules.MaxQueue,
+                    HandoffQueue: handoffQueue, HandoffIndex: handoffIndex, Mode: mode);
             }
         }
         catch

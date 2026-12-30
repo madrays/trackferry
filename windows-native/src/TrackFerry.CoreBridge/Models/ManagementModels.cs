@@ -787,7 +787,10 @@ public sealed record RemotePlaybackSnapshotModel(
     /// <summary>这串歌怎么来的（/queue 的 about）：谁在哪放起来的、为什么这个顺序。</summary>
     ListAboutModel? About = null,
     /// <summary>false：音箱的列表太长，这里只有其中一段，不能拿它当整份接到别处。</summary>
-    bool Whole = true);
+    bool Whole = true,
+    IReadOnlyList<TrackItem>? HandoffQueue = null,
+    int HandoffIndex = -1,
+    string? Mode = null);
 
 /// <summary>音箱队列里的一格（GET /api/devices/{id}/queue 的 wish / at / id）。</summary>
 public sealed record RemoteQueuePick(long Wish, int At, long Id);

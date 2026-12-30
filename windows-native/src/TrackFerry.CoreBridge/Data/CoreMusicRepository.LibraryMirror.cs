@@ -66,12 +66,49 @@ public sealed partial class CoreMusicRepository
                     : TfCoreNative.tf_library_queue_restore(database, savedOrder);
                 var handle = new SafeTfLibraryQueueHandle(pointer);
                 if (!handle.IsInvalid && key == CurrentServerKey())
-                    return new LibraryPlaybackQueue(handle, ParseMirrorTrack, () => key == CurrentServerKey());
+                    return new MirrorPlaybackQueue(handle, ParseMirrorTrack, () => key == CurrentServerKey());
                 handle.Dispose();
                 return null;
             }
             catch (EntryPointNotFoundException) { return null; }
         }, ct).ConfigureAwait(false);
+    }
+
+    internal string LibraryScope => CurrentServerKey();
+
+    internal async Task<LibraryPlaybackQueue> OpenSelectionAsync(string scope, string filter,
+        Func<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? sort, CancellationToken ct)
+    {
+        bool Current() => !_disposed && scope == CurrentServerKey();
+        await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var version = SyncVersion;
+            var tracks = new List<TrackItem>();
+            var seen = new HashSet<string>();
+            // 保留镜像搜索的拼音和繁简匹配，再补齐超过搜索预览的普通匹配。
+            if (filter.Length > 0)
+                foreach (var row in await SearchLocalLibraryAsync(filter, ct).ConfigureAwait(false))
+                    if (seen.Add(row.Id)) tracks.Add(row);
+            JsonElement? cursor = null;
+            do
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Current()) throw new InvalidDataException("服务器已切换");
+                var page = await GetLibraryPageAsync(cursor, 240, ct).ConfigureAwait(false);
+                if (page.Reset || version != SyncVersion) break;
+                var before = seen.Count;
+                foreach (var row in page.Rows)
+                    if (seen.Add(row.Id) && (filter.Length == 0 || row.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.ArtistName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.AlbumTitle.Contains(filter, StringComparison.OrdinalIgnoreCase))) tracks.Add(row);
+                if (page.Next is null && Current()) return new SelectionPlaybackQueue(sort?.Invoke(tracks) ?? tracks, Current);
+                if (page.Rows.Count == 0 || filter.Length == 0 && before == seen.Count ||
+                    cursor?.GetRawText() == page.Next?.GetRawText()) break;
+                cursor = page.Next;
+            } while (cursor != null);
+        }
+        throw new InvalidDataException("曲库正在更新，请稍后重试");
     }
 
     private void CloseMirrors()
