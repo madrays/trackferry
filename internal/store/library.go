@@ -169,7 +169,7 @@ func (s *Store) ServerTracks(ctx context.Context, prefix string) (map[string]Tra
 }
 
 // SaveTracks upserts a batch (changed files) and marks the unchanged paths as seen, in one
-// short transaction.
+// short transaction. Recent imports use scanID zero and cannot replace a verified cut or DTS song.
 func (s *Store) SaveTracks(ctx context.Context, scanID int64, changed []TrackRow, seen []int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -183,6 +183,8 @@ func (s *Store) SaveTracks(ctx context.Context, scanID int64, changed []TrackRow
 }
 func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRow, seen []int64, cueIDs map[string]int64) error {
 	if len(changed) > 0 {
+		// Recent imports (scan ID zero) can race publication of a verified
+		// track. Check the stored cue in the upsert, even if the index was stale.
 		upsert, err := tx.PrepareContext(ctx, `INSERT INTO tracks(id, path, root, size, mtime_ms, title, artist, album, duration_ms, format, sample_rate, bits, tagged, scan_id, guid, cover, album_id, favorite, added_ms, track_no, disc_no, file_path, cue)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(path) DO UPDATE SET root=excluded.root, size=excluded.size, mtime_ms=excluded.mtime_ms, title=excluded.title,
@@ -190,6 +192,7 @@ func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRo
 			sample_rate=excluded.sample_rate, bits=excluded.bits, tagged=excluded.tagged, scan_id=excluded.scan_id, guid=excluded.guid,
 			cover=excluded.cover, album_id=excluded.album_id, favorite=excluded.favorite, added_ms=excluded.added_ms,
 			track_no=excluded.track_no, disc_no=excluded.disc_no, file_path=excluded.file_path, cue=excluded.cue
+			WHERE excluded.scan_id <> 0 OR tracks.cue = '' OR excluded.cue <> '' OR substr(tracks.path, 1, 3) <> 'fn:'
 			RETURNING id`)
 		if err != nil {
 			return err
@@ -228,6 +231,9 @@ func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRo
 			}
 			if err := upsert.QueryRowContext(ctx,
 				restore, t.Path, t.Root, t.Size, t.MTimeMS, t.Title, t.Artist, t.Album, t.DurationMS, t.Format, t.SampleRate, t.Bits, b2i(t.Tagged), scanID, t.AudioGUID(), t.Cover, t.AlbumID, b2i(t.Favorite), t.AddedMS, t.TrackNo, t.DiscNo, t.FilePath, cue).Scan(&id); err != nil {
+				if scanID == 0 && errors.Is(err, sql.ErrNoRows) {
+					continue // protected original, no change to publish
+				}
 				return err
 			}
 			if cueIDs != nil {

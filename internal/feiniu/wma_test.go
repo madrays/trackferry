@@ -64,6 +64,16 @@ func TestWMACueOriginalGuard(t *testing.T) {
 	}
 	s.Cue = false
 	m.markCue(m.cl, []Song{s})
+	if !m.isCue(s.GUID) {
+		t.Fatal("an unfinished listing released the album")
+	}
+	m.recordCues(m.cl, []Song{{GUID: s.GUID, Cue: true}}, false)
+	m.ConfirmOriginals(func(guid string) bool { return guid == s.GUID })
+	if !m.isCue(s.GUID) {
+		t.Fatal("ignored a conflicting cut from a partial listing")
+	}
+	m.markCue(m.cl, []Song{s})
+	m.ConfirmOriginals(func(guid string) bool { return guid == s.GUID })
 	if m.isCue(s.GUID) {
 		t.Fatal("ordinary WMA still blocked after a fresh listing")
 	}
