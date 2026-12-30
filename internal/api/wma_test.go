@@ -313,6 +313,86 @@ func testWMAPreload(t *testing.T, setup wmaFixture) {
 	}
 }
 
+func TestWMAResumeAfterRebuild(t *testing.T) {
+	for name, setup := range map[string]wmaFixture{"remote": wmaTestServer, "folder": folderWMATestServer} {
+		t.Run(name, func(t *testing.T) {
+			s, _, song, _ := setup(t)
+			h := s.Handler()
+			client := issueTestClientToken(t, h)
+			id := strconv.FormatInt(song.ID, 10)
+			play, save := clientAPI+"/stream/"+id, clientAPI+"/download/"+id+"?wma=mp3"
+			request := func(method, path string, headers map[string]string) *httptest.ResponseRecorder {
+				return clientCall(h, method, path, client, "", headers, "")
+			}
+			var copies atomic.Int32
+			s.Stream.MP3.Grew = func() { copies.Add(1) }
+			rebuild := func(data []byte) {
+				t.Helper()
+				if err := os.RemoveAll(s.Stream.MP3.Where()); err != nil {
+					t.Fatal(err)
+				}
+				if song.Remote() {
+					s.Stream.Transcode = func(_ context.Context, _ string, _ int, w io.Writer) error {
+						_, err := w.Write(data)
+						return err
+					}
+				} else if err := os.WriteFile(filepath.Join(filepath.Dir(s.Stream.MP3.FFmpeg), "320k"), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			first := wmaTestMP3(320)
+			prefix := request("GET", save, map[string]string{"Range": "bytes=0-4095"})
+			old := prefix.Header().Get("ETag")
+			if prefix.Code != 206 || !bytes.Equal(prefix.Body.Bytes(), first[:4096]) || old == "" || strings.HasPrefix(old, "W/") {
+				t.Fatal(prefix.Code, prefix.Header(), prefix.Body.Len())
+			}
+			// 原件和码率未变，新成品甚至等长，但旧断点前的音频已不同。
+			next := bytes.Clone(first)
+			next[3137]++
+			rebuild(next)
+			full := request("GET", save, map[string]string{"Range": "bytes=4096-", "If-Range": old, "If-None-Match": old})
+			tag := full.Header().Get("ETag")
+			if full.Code != 200 || full.Header().Get("Content-Range") != "" || !bytes.Equal(full.Body.Bytes(), next) ||
+				tag == old || tag == "" || strings.HasPrefix(tag, "W/") {
+				t.Fatal(full.Code, full.Header(), full.Body.Len())
+			}
+			head := request("HEAD", play, map[string]string{"If-None-Match": old})
+			if head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("ETag") != tag || head.Header().Get("Content-Length") != strconv.Itoa(len(next)) {
+				t.Fatal(head.Code, head.Header())
+			}
+			for _, method := range []string{"HEAD", "GET"} {
+				hit := request(method, play, map[string]string{"If-None-Match": "W/" + tag})
+				if hit.Code != 304 || hit.Body.Len() != 0 || hit.Header().Get("ETag") != tag {
+					t.Fatal(method, hit.Code, hit.Header())
+				}
+			}
+			for _, stale := range []string{trackETag(song, "320", "mp3"), "W/" + tag} {
+				r := request("GET", save, map[string]string{"Range": "bytes=4096-", "If-Range": stale})
+				if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), next) || r.Header().Get("ETag") != tag {
+					t.Fatal(r.Code, r.Header(), r.Body.Len())
+				}
+			}
+			part := request("GET", save, map[string]string{"Range": "bytes=4096-", "If-Range": tag})
+			if part.Code != 206 || !bytes.Equal(part.Body.Bytes(), next[4096:]) || part.Header().Get("ETag") != tag || copies.Load() != 2 {
+				t.Fatal(part.Code, part.Header(), part.Body.Len(), copies.Load())
+			}
+
+			rebuild(next[:len(next)-1])
+			failed := request("GET", save, map[string]string{"If-None-Match": tag})
+			if failed.Code != 502 || failed.Header().Get("ETag") != "" || failed.Header().Get("Content-Disposition") != "" ||
+				s.Stream.HasAt(song.Path, 320, false) || copies.Load() != 2 {
+				t.Fatal(failed.Code, failed.Header(), copies.Load())
+			}
+			rebuild(next)
+			retry := request("HEAD", save, map[string]string{"If-None-Match": tag})
+			if retry.Code != 304 || retry.Body.Len() != 0 || retry.Header().Get("ETag") != tag || copies.Load() != 3 {
+				t.Fatal(retry.Code, retry.Header(), copies.Load())
+			}
+		})
+	}
+}
+
 func TestFeiniuWMATranscodeFailure(t *testing.T) {
 	s, admin, song, original := wmaTestServer(t)
 	h := s.Handler()

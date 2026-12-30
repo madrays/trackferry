@@ -128,6 +128,66 @@ func TestWMAOriginalAndExplicitCompatibility(t *testing.T) {
 	}
 }
 
+func TestWMAETagFollowsTheOpenedCopy(t *testing.T) {
+	s := wmaServer(t, func(context.Context, string) (*http.Response, error) {
+		t.Error("read original to validate the copy")
+		return nil, io.EOF
+	})
+	first := wmaFrames(320)
+	s.Transcode = func(_ context.Context, _ string, _ int, w io.Writer) error {
+		_, err := w.Write(first)
+		return err
+	}
+	h, err := s.SongMP3(t.Context(), wmaSong, "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("HEAD", h.Path, nil))
+	old := w.Header().Get("ETag")
+	if w.Code != 200 || old == "" || w.Body.Len() != 0 {
+		t.Fatal(w.Code, w.Header())
+	}
+
+	// The prepared path is reused before the next open, even with the same
+	// size and timestamp. A tag from preparation must not follow the path.
+	path := h.it.path
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := bytes.Clone(first)
+	next[len(next)/2+19]++
+	if err := os.WriteFile(path+".new", next, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path+".new", fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", h.Path, nil)
+	r.Header.Set("Range", "bytes=-64")
+	r.Header.Set("If-Range", old)
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	tag := w.Header().Get("ETag")
+	if w.Code != 200 || tag == "" || tag == old || !bytes.Equal(w.Body.Bytes(), next) {
+		t.Fatal(w.Code, w.Header(), w.Body.Len())
+	}
+
+	// Reopening the disk cache must recover the same tag without encoding.
+	s.MP3 = NewMP3("", s.MP3.Where(), 1<<20)
+	s.Transcode = nil
+	r.Header.Set("If-Range", tag)
+	w = httptest.NewRecorder()
+	err = s.SongHereAt(w, r, wmaSong, "", 320, false)
+	if err != nil || w.Code != 206 || w.Header().Get("ETag") != tag || !bytes.Equal(w.Body.Bytes(), next[len(next)-64:]) {
+		t.Fatal(err, w.Code, w.Header(), w.Body.Len())
+	}
+}
+
 func TestWMARejectsFailedOrIncompleteMP3(t *testing.T) {
 	for _, tc := range []struct {
 		name string
