@@ -494,7 +494,12 @@ class NextAudioTest {
         assertEquals("aac", request.url.queryParameter("codec"))
         assertEquals("320", request.url.queryParameter("quality"))
         assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
-        route = route.copy(serverId = "changed")
+        val confirmed = route
+        route = confirmed.copy(serverId = "")
+        assertNull(repo.preloadRequest(key))
+        route = confirmed.copy(kind = RouteKind.Wan)
+        assertNull(repo.preloadRequest(key))
+        route = confirmed.copy(serverId = "changed")
         assertNull(repo.preloadRequest(key))
         assertNull(keyFor(track))
     }

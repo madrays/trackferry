@@ -1980,13 +1980,9 @@ class NetworkRepository(
 
     /** 两个入口共用曲库转码。完整文件入口不读写播放器的尾部重试记录。 */
     internal fun preloadRequest(key: PreloadKey): Request? {
-        val route = routeStatusProvider()
         val cfg = serverConfigProvider()
-        val base = route.activeUrl.trimEnd('/')
-        if (route.kind != RouteKind.Lan && route.kind != RouteKind.Wan || base.isBlank() ||
-            listOf(cfg.lanUrl, cfg.wanUrl).none { it.trimEnd('/') == base } ||
-            route.serverId.isNotEmpty() && route.serverId != cfg.serverId ||
-            cfg.isSandboxMode || cfg.deviceToken.isBlank() || cfg.serverId.isBlank() ||
+        val base = routeStatusProvider().baseUrlFor(cfg) ?: return null
+        if (cfg.deviceToken.isBlank() || cfg.serverId.isBlank() ||
             key.owner.substringBeforeLast(':', "") != cfg.serverId || syncGeneration.get() != key.generation ||
             key.libraryVersion != mirrorVersion) return null
         val url = apiService.downloadUrl(base, key.trackId, key.audio.quality)
