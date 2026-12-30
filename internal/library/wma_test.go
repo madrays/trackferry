@@ -1,14 +1,100 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net/http"
+	"slices"
 	"testing"
+	"time"
 
 	"trackferry/internal/feiniu"
 	"trackferry/internal/media"
 	"trackferry/internal/store"
 )
+
+func TestFeiniuLegacyWMAWithoutRescan(t *testing.T) {
+	ctx := t.Context()
+	f := newRecoveryNAS(t, nil)
+	f.Servers = append(f.Servers, &fakeServer{linked: true, titles: []string{"清风"}})
+	if err := f.st.SetSetting(ctx, SettingOrder, KindNavidrome+","+KindFeiniu); err != nil {
+		t.Fatal(err)
+	}
+	legacy := store.TrackRow{Path: "fn:g1", GUID: "g1", Title: "清风", Artist: "乙", Favorite: true,
+		FilePath: "合辑/清风.WmA  ", Format: "flac", DurationMS: 200000, Size: 999999, SampleRate: 96000, Bits: 24}
+	other := legacy
+	other.Path, other.GUID = "nd:a", "a"
+	rows := []store.TrackRow{
+		legacy, other,
+		{Path: "fn:g2", GUID: "g2", Title: "远山", FilePath: "远山.wav", Format: "wav"},
+		{Path: "fn:g3", GUID: "g3", Title: "月色", FilePath: "月色.wma.bak", Format: "flac"},
+		{Path: "fn:g4", GUID: "g4", Title: "晚霞", FilePath: "晚霞.asf", Format: "mp3"},
+		{Path: "fn:g5", GUID: "g5", Title: "潮声", FilePath: "潮声.wma", Format: "mp3",
+			Cue: &media.Cue{Source: media.CueSource{Scope: f.CueCache.Scope(), Format: "wma"}, CacheID: "cut", Version: "verified"}},
+	}
+	if err := f.st.SaveTracks(ctx, 1, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.st.TracksAt(ctx, []string{legacy.Path})
+	if err != nil || len(saved) != 1 {
+		t.Fatal(err, saved)
+	}
+	f.list.Store([]feiniu.Song{song(6, "落日", "海岸", "落日.wav"), song(7, "小溪", "海岸", "小溪.wma"), song(1, "清风", "乙", "清风.wma")})
+	f.interrupted.Store(true)
+	check := func() {
+		t.Helper()
+		copies := f.CopiesAt(legacy.Path)
+		if len(copies) != 2 || copies[1].Path != other.Path || copies[1].Format != "flac" {
+			t.Fatal(copies)
+		}
+		got := copies[0]
+		if got.ID != saved[0].ID || got.Path != legacy.Path || got.GUID != legacy.GUID || got.Cue != nil || !got.Favorite ||
+			got.Format != "wma" || FormatCategory(got) != FormatAACOGG || got.Size != legacy.Size ||
+			got.DurationMS != legacy.DurationMS || got.SampleRate != legacy.SampleRate || got.Bits != legacy.Bits {
+			t.Fatal(got)
+		}
+		for _, row := range rows[2:] {
+			if got, ok := f.ByPath(row.Path); !ok || got.Format != row.Format || f.IsCue(row.GUID) != (row.Cue != nil) {
+				t.Fatal(row, got)
+			}
+		}
+		for _, guid := range []string{legacy.GUID, "g2"} {
+			resp, err := f.manager.Open(ctx, guid, "")
+			if err != nil {
+				t.Fatal(guid, err)
+			}
+			resp.Body.Close()
+		}
+		if _, err := f.manager.Open(ctx, "g5", ""); !errors.Is(err, feiniu.ErrCue) {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := f.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if parts := f.Status().Last.Parts; len(parts) != 2 || parts[0].Error != "" || parts[1].Error == "" {
+		t.Fatal(parts)
+	}
+	check()
+	// The manager has never seen g5 in a page. Only the persisted cue is known.
+	if err := f.SetFeiniu(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.ByPath("fn:g5"); ok {
+		t.Fatal("disabled song remained visible")
+	}
+	if _, err := f.manager.Open(ctx, "g5", ""); !errors.Is(err, feiniu.ErrCue) {
+		t.Fatal(err)
+	}
+}
 
 func TestFeiniuWMARecognition(t *testing.T) {
 	for _, tc := range []struct {
@@ -314,4 +400,199 @@ func TestFeiniuWMAConflictKeepsVerifiedCutUntilNextListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+}
+
+// Interrupt a listing after the manager has read the earlier pages.
+type interruptedListing struct {
+	*feiniu.Manager
+	at     int
+	before func() error
+}
+
+func (s interruptedListing) Songs(ctx context.Context, page, size int) ([]feiniu.Song, int, error) {
+	if page == s.at {
+		if s.before == nil {
+			return nil, 0, nil // gap, also missing in reverse
+		}
+		if err := s.before(); err != nil {
+			return nil, 0, err
+		}
+	}
+	return s.Manager.Songs(ctx, page, size)
+}
+
+func (interruptedListing) SongsDesc(context.Context, int, int) ([]feiniu.Song, int, error) {
+	return nil, 0, nil
+}
+
+func TestFeiniuPartialListingKeepsVerifiedAudio(t *testing.T) {
+	ctx := t.Context()
+	f := newRecoveryNAS(t, nil)
+	cuts := []feiniu.Song{
+		song(1, "云海", "海岸", "云海.wma"),
+		song(2, "浮光", "海岸", "浮光.flac"),
+		song(3, "晨星", "海岸", "晨星.wav"),
+	}
+	for i := range cuts {
+		cuts[i].Cue, cuts[i].Duration, cuts[i].Favorite = i != 2, 3960, true
+		cuts[i].Audio.Size = 999999
+	}
+	cuts[2].Audio.Codec = "dts"
+	f.list.Store(cuts)
+	finishCueScan(t, f.Library, len(cuts))
+	before := f.AllTracks()
+	if len(before) != len(cuts) || slices.ContainsFunc(before, func(row store.TrackRow) bool { return row.Cue == nil }) {
+		t.Fatal(before)
+	}
+	refs := keep(t, f, cuts[0].GUID)
+	plain := slices.Clone(cuts)
+	for i := range plain {
+		plain[i].Cue, plain[i].Audio.Codec, plain[i].Duration = false, "", 0
+	}
+	fresh := song(4, "海浪", "海岸", "海浪.wma")
+	partial := append(slices.Clone(plain), fresh, cuts[0])
+	f.list.Store(partial)
+
+	blocked := func() {
+		t.Helper()
+		for _, old := range before {
+			resp, err := f.manager.Open(ctx, old.GUID, "")
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if !errors.Is(err, feiniu.ErrCue) {
+				t.Fatal("opened a protected original", old.GUID, err)
+			}
+		}
+	}
+	check := func() {
+		t.Helper()
+		saved, err := f.st.ServerTracks(ctx, RemotePrefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, old := range before {
+			got, ok := f.Track(old.ID)
+			if !ok || !f.IsCue(old.GUID) {
+				t.Fatal(old, got)
+			}
+			for _, row := range []store.TrackRow{got, saved[old.Path]} {
+				if row.ID != old.ID || row.GUID != old.GUID || row.Format != "mp3" || row.Cue == nil || *row.Cue != *old.Cue ||
+					row.Size != old.Size || row.DurationMS != old.DurationMS || !row.Favorite {
+					t.Fatal(old, row)
+				}
+			}
+		}
+		refs.check(t, f, 0, "fn:g1")
+		blocked()
+	}
+	fail := &feiniu.HTTPError{Status: http.StatusInternalServerError}
+	f.Servers[0] = Feiniu{interruptedListing{f.manager, 3, func() error {
+		check() // even before the failed scan reloads the index
+		return fail
+	}}}
+	if err := f.Scan(ctx); !errors.Is(err, fail) || ctx.Err() != nil {
+		t.Fatal(err)
+	}
+	if row, ok := f.ByPath("fn:g4"); !ok || row.Cue != nil || row.Format != "wma" || f.Status().Last.Added != 1 {
+		t.Fatal(row, f.Status().Last)
+	}
+	check()
+
+	// Even a complete last page belongs to the old scan after switching off.
+	f.list.Store(partial[:4])
+	f.Servers[0] = Feiniu{interruptedListing{f.manager, 2, func() error {
+		return f.SetFeiniu(ctx, false)
+	}}}
+	if err := f.Scan(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := f.Scan(ctx); err != nil || f.Size() != 0 {
+		t.Fatal(err, f.Size())
+	}
+	blocked() // an old opener no longer has the visible index to protect it
+	if err := f.SetFeiniu(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	f.list.Store(partial)
+	f.Servers[0] = Feiniu{interruptedListing{f.manager, 3, func() error {
+		cancel()
+		return canceled.Err()
+	}}}
+	if err := f.Scan(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := f.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	f.Servers[0] = Feiniu{interruptedListing{f.manager, 3, nil}}
+	if err := f.Scan(ctx); err == nil {
+		t.Fatal("accepted a missing page")
+	}
+	check()
+
+	f.Servers[0] = Feiniu{f.manager}
+	for _, listing := range [][]feiniu.Song{
+		append(slices.Clone(plain), fresh, fresh), // the count is right, but a row was displaced
+		slices.Concat(plain, cuts, []feiniu.Song{fresh}),
+		slices.Concat(cuts, plain, []feiniu.Song{fresh}),
+	} {
+		f.sync(t, listing)
+		if r := f.Status().Last; r.Added != 0 || r.Removed != 0 || r.CuePending != 0 {
+			t.Fatal(r)
+		}
+		check()
+	}
+	// One stable listing can replace the cuts and DTS with real originals.
+	f.sync(t, append(slices.Clone(plain), fresh))
+	refs.check(t, f, 0, "fn:g1")
+	for _, old := range before {
+		got, ok := f.Track(old.ID)
+		if !ok || got.Path != old.Path || got.GUID != old.GUID || got.Cue != nil || got.Format != old.Cue.Source.Format ||
+			!got.Favorite || got.DurationMS != 0 || got.Size != old.Cue.Source.Size || f.IsCue(got.GUID) {
+			t.Fatal(old, got)
+		}
+		resp, err := f.manager.Open(ctx, got.GUID, "")
+		if err != nil {
+			t.Fatal(got, err)
+		}
+		resp.Body.Close()
+	}
+	if r := f.Status().Last; r.CuePending != 0 || r.Removed != 0 || f.CueCache.(*fakeCueCache).verified != len(cuts) || f.probes.Load() != 0 {
+		t.Fatal(r)
+	}
+	if files, err := f.st.FeiniuCueFiles(ctx, f.CueCache.Scope()); err != nil || len(files) != 0 {
+		t.Fatal(err, files)
+	}
+}
+
+func TestFeiniuRecentImportCannotReplaceVerifiedWMA(t *testing.T) {
+	f := newRecoveryNAS(t, nil)
+	s := song(1, "清风", "海岸", "清风.wma")
+	s.Cue, s.Duration = true, 3960
+	f.list.Store([]feiniu.Song{s})
+	finishCueScan(t, f.Library, 1)
+	before, ok := f.ByPath("fn:g1")
+	if !ok || before.Cue == nil {
+		t.Fatal(before)
+	}
+	s.Cue = false
+	newSong := song(2, "小径", "海岸", "小径.wma")
+	f.list.Store([]feiniu.Song{s, newSong})
+	// The write can also arrive after verification committed but before Load.
+	l := New(f.Dir(), f.st, f.log)
+	l.Servers, l.CueCache = f.Servers, f.CueCache
+	got, _, ok := l.AwaitImportedTrack(t.Context(), newSong.Title, "海岸", newSong.Audio.Path, []string{KindFeiniu}, 3*time.Second)
+	if !ok || got.GUID != newSong.GUID || got.Format != "wma" {
+		t.Fatal(got)
+	}
+	if err := f.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := f.Track(before.ID); !ok || got.Cue == nil || got.Cue.Version != before.Cue.Version || !f.IsCue(s.GUID) {
+		t.Fatal(got)
+	}
 }

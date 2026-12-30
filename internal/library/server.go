@@ -228,6 +228,11 @@ func (l *Library) AwaitImportedTrack(ctx context.Context, title, artist, savedRe
 	matchedByServer := map[string]string{}
 
 	findCandidate := func() (store.TrackRow, bool) {
+		// A cut can have been published between reading the recent page and
+		// saving it. Do not report that protected row as the new file.
+		if p := matchedByServer[KindFeiniu]; p != "" && l.IsCue(strings.TrimPrefix(p, RemotePrefix)) {
+			delete(matchedByServer, KindFeiniu)
+		}
 		for _, p := range matchedByServer {
 			if row, ok := l.ByPath(p); ok {
 				return row, true
@@ -333,6 +338,11 @@ func (l *Library) AwaitImportedTrack(ctx context.Context, title, artist, savedRe
 			}
 			for _, r := range rows {
 				if r.Skip != "" || r.Track.Path == "" || r.Track.Cue != nil {
+					continue
+				}
+				// Recent songs are only one page. An existing cut (including a
+				// secondary copy) can become an original only in a full scan.
+				if srv.Kind() == KindFeiniu && l.IsCue(r.Track.GUID) {
 					continue
 				}
 				if r.Track.FilePath == "" && r.FilePath != "" {

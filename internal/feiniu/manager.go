@@ -460,8 +460,8 @@ func (m *Manager) markCue(c *client, songs []Song) {
 	}
 }
 
-// Favorites, playlists and recent imports are partial listings. They may
-// block an original, but only a full listing can restore access to one.
+// Favorites, playlists and recent imports can omit the file details.
+// Full pages supply those details, but do not prove the listing is complete.
 func (m *Manager) recordCues(c *client, songs []Song, full bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -475,15 +475,14 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 		if s.GUID == "" {
 			continue
 		}
-		old, known := m.cue[s.GUID]
 		transcodeOnly := s.DTS() || s.Cue && s.WMA()
 		if !s.Cue && !transcodeOnly {
-			if full && known && old.listing != m.cueListing {
-				delete(m.cue, s.GUID)
-			}
 			continue
 		}
+		old, known := m.cue[s.GUID]
 		if known && !transcodeOnly && (!full || old.listing == m.cueListing && old.transcodeOnly) {
+			old.listing = m.cueListing
+			m.cue[s.GUID] = old
 			continue
 		}
 		if m.cue == nil {
@@ -495,6 +494,18 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 		}
 		m.cue[s.GUID] = guard
 		delete(m.lyrics, s.GUID)
+	}
+}
+
+// ConfirmOriginals releases old guards only after the library has committed
+// a stable listing. A missing GUID or a protected row in either pass stays guarded.
+func (m *Manager) ConfirmOriginals(listed func(guid string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for guid, guard := range m.cue {
+		if guard.listing != m.cueListing && listed(guid) {
+			delete(m.cue, guid)
+		}
 	}
 }
 

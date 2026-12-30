@@ -422,6 +422,9 @@ func (l *Library) cueAt(rel string) (store.TrackRow, bool) {
 
 func (l *Library) IsCue(guid string) bool {
 	x := l.index()
+	if x.feiniu.hidden[guid] {
+		return true
+	}
 	if _, cut := x.feiniu.refs[RemotePrefix+guid]; cut {
 		return x.feiniu.singles[guid] == ""
 	}

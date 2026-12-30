@@ -446,9 +446,18 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 	if l.CueCache != nil {
 		cueScope = l.CueCache.Scope()
 	}
+	var hidden map[string]bool
 	rows = slices.DeleteFunc(rows, func(t store.TrackRow) bool {
 		k := l.sourceOf(t)
 		_, on := rank[k]
+		// After a restart the manager may not have seen these GUIDs yet.
+		// Hiding the source must not give an existing opener the entire album.
+		if !on && k == KindFeiniu && t.Cue != nil && t.Cue.Source.Scope == cueScope {
+			if hidden == nil {
+				hidden = make(map[string]bool)
+			}
+			hidden[t.GUID] = true
+		}
 		return k != "" && !on || t.Cue != nil && t.Cue.Local == nil && t.Cue.Source.Scope != cueScope
 	})
 	extras := extraScopes(l.ExtraFolders())
@@ -457,6 +466,11 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 		return nil, err
 	}
 	for i := range rows {
+		if t := &rows[i]; t.GUID != "" && t.Cue == nil && feiniu.WMAPath(t.FilePath) && t.Path == RemotePrefix+t.GUID {
+			// Older scans could store a conflicting format tag. Correct this copy
+			// before joining sources, even if the startup scan cannot reach the server.
+			t.Format = "wma"
+		}
 		if !rows[i].Remote() {
 			rows[i].ListRoot = scope
 			// Songs of an extra folder belong to that folder: they stay the same songs when the
@@ -490,7 +504,7 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 		sources = append(sources, FolderSourceInfo{Kind: k, Name: name})
 	}
 	idx := newIndex(rows).join(twins)
-	idx.feiniu = feiniuCues{cueScope, singles, refs}
+	idx.feiniu = feiniuCues{scope: cueScope, singles: singles, refs: refs, hidden: hidden}
 	idx.version = version
 	idx.listRoot, idx.extraScopes = scope, extras
 	idx.folderPaths = paths

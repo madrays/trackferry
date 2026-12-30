@@ -68,6 +68,16 @@ func (f Feiniu) Rows(ctx context.Context, page, size int) ([]Row, int, error) {
 	return feiniuRows(songs), total, err
 }
 
+func (f Feiniu) confirmOriginals(seen, protected map[string]bool) {
+	if m, ok := f.FeiniuAPI.(interface{ ConfirmOriginals(func(string) bool) }); ok {
+		m.ConfirmOriginals(func(guid string) bool {
+			p := RemotePrefix + guid
+			_, listed := seen[p] // the value is false for a song found on a tail page
+			return listed && !protected[p]
+		})
+	}
+}
+
 func (Feiniu) initialPageSize() int            { return feiniuPageSize }
 func (Feiniu) isPageLimitError(err error) bool { return feiniu.IsParamError(err) }
 
@@ -397,9 +407,10 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			if t.Cover == "" && strings.HasPrefix(old.Cover, NetCover) {
 				t.Cover = old.Cover // found online; the server has none
 			}
-			if len(files) > 0 && t.Cue == nil && files[t.FilePath].SongPath != "" {
-				// A rescan without the sheet may assign a different GUID. Wait for
-				// the complete listing before allocating an ID for this file.
+			if prefix == RemotePrefix && t.Cue == nil && (old.Cue != nil || files[t.FilePath].SongPath != "") {
+				// A later page can contradict this row or never arrive. Keep the
+				// verified track intact until the same transaction that resolves
+				// the identity of files whose sheet disappeared.
 				s.Track = t
 				cueRows = append(cueRows, s)
 				continue
@@ -625,10 +636,12 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		}
 	}
 	var changes store.FeiniuCueChanges
-	if uncertain && scope != "" {
+	if uncertain {
 		// A duplicate page can hide a single cut or the entire file, even twice.
 		// Do not change the selected GUID or the eligibility of the remaining cuts.
-		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool { return r.Track.Cue == nil || !r.Track.Cue.Source.DTS })
+		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool {
+			return r.Track.Cue == nil || scope != "" && !r.Track.Cue.Source.DTS
+		})
 		// DTS songs still observe their cooldown. This listing can
 		// neither schedule rechecks nor retire missing rejection records.
 		hearts = nil
@@ -640,6 +653,11 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	if scope != "" && l.CueCache.Scope() != scope {
 		return abort(feiniu.ErrNotLinked)
+	}
+	// Restart also invalidates a manual scan, whose context can still be live
+	// when the source was switched off while a page was in flight.
+	if prefix == RemotePrefix && work.generation != l.cueGeneration.Load() {
+		return abort(context.Canceled)
 	}
 	var changed []store.TrackRow
 	var discarded []int64
@@ -669,13 +687,9 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				rep.Added--
 			}
 		}
-		if old.Cue != nil {
-			changed = append(changed, old)
-		} else {
-			discarded = append(discarded, t.ID)
-			if old.ID == 0 {
-				provisional++ // never published, so do not count it as removed
-			}
+		discarded = append(discarded, t.ID)
+		if old.ID == 0 {
+			provisional++ // never published, so do not count it as removed
 		}
 	}
 	for i, row := range cueRows {
@@ -787,7 +801,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		}
 		gone = append(gone, t.ID)
 	}
-	known, seen, seenSkipped = nil, nil, nil
+	known, seenSkipped = nil, nil
 	n := int64(len(discarded))
 	for part := range slices.Chunk(gone, 500) {
 		if err := l.st.DropTracks(ctx, part); err != nil {
@@ -804,9 +818,17 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		}
 	}
 	pending[prefix] = missing
+	if !uncertain && ctx.Err() == nil && work.generation == l.cueGeneration.Load() {
+		if f, ok := srv.(interface {
+			confirmOriginals(seen, protected map[string]bool)
+		}); ok {
+			f.confirmOriginals(seen, protected)
+		}
+	}
+	seen = nil
 	l.mu.Lock()
 	rep.Removed = n - provisional
-	same := rep.Added == 0 && n == 0 && len(changes.Files) == 0 && len(conflicts) == 0
+	same := rep.Added == 0 && n == 0 && len(changes.Files) == 0
 	l.mu.Unlock()
 	if same {
 		return nil // the index in memory is this one
