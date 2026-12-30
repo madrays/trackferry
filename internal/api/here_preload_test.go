@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -128,5 +130,88 @@ func TestHerePreloadAsMember(t *testing.T) {
 	}
 	if svc.DeadRevision() != 0 || source.searches != 1 || strings.Join(source.resolved, ",") != "3" {
 		t.Fatalf("preload changed availability, searched again or resolved a restricted song: %d %d %v", svc.DeadRevision(), source.searches, source.resolved)
+	}
+}
+
+type recalledPreloadSource struct {
+	name, base string
+	resolved   []string
+}
+
+func (s *recalledPreloadSource) Name() string { return s.name }
+
+func (s *recalledPreloadSource) Search(context.Context, string) ([]online.Candidate, error) {
+	return []online.Candidate{{Source: s.name, ID: "1", Title: "晨雾", Artist: "甲"}}, nil
+}
+
+func (s *recalledPreloadSource) Resolve(_ context.Context, c online.Candidate) (string, error) {
+	s.resolved = append(s.resolved, c.ID)
+	return s.base + "/" + s.name + "/" + c.ID, nil
+}
+
+func (*recalledPreloadSource) Trust(_ context.Context, u string, _ online.Candidate) (online.Stream, bool) {
+	return online.Stream{URL: u}, true
+}
+
+func TestHerePreloadAfterRecall(t *testing.T) {
+	t.Parallel()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		io.WriteString(w, "ID3"+r.URL.Path)
+	}))
+	defer up.Close()
+	original := &recalledPreloadSource{name: "first", base: up.URL}
+	other := &recalledPreloadSource{name: "other", base: up.URL}
+	svc := online.New(slog.New(slog.DiscardHandler), up.Client(), original, other)
+	restricted, err := json.Marshal(online.Save(&online.Found{Candidate: online.Candidate{
+		Source: "first", ID: "2", Title: "夜渡", Restricted: true,
+	}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string][]byte{
+		"first:1": []byte(`{"source":"first","id":"1","title":"晨雾","artist":"甲"}`),
+		"first:2": restricted,
+	}
+	svc.Recall = func(key string) (online.Saved, bool) {
+		var song online.Saved
+		err := json.Unmarshal(rows[key], &song)
+		return song, err == nil
+	}
+	s := &Server{}
+	s.Router = &routing.Router{Online: svc}
+	s.Stream = stream.New("", t.TempDir())
+	s.Dispatcher = &takeover.Dispatcher{Open: func(rt *routing.Route, p online.Player) stream.Opener {
+		return svc.OpenerFor(rt.Found(), p)
+	}}
+	preload := func(key string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		w.Header().Set("X-TrackFerry-Preload", "1")
+		r := httptest.NewRequest(http.MethodGet, "/api/here/audio?preload_online="+key, nil)
+		r.Header.Set("Range", "bytes=0-99")
+		s.preloadOnline(w, r, key)
+		return w
+	}
+	if w := preload("first:2"); w.Code != 204 || len(original.resolved) != 0 {
+		t.Fatalf("restricted song was resolved in advance: %d %v", w.Code, original.resolved)
+	}
+
+	// 旧存档没有受限字段。原来源恢复后可预取原版，但上一次实际代放的仍是另一份。
+	svc.SetEnabled("first", false)
+	if f, err := svc.TakeOr(t.Context(), "first:1", "", ""); err != nil || f == nil || f.Candidate.Source != "other" {
+		t.Fatalf("could not set up previous playback: %v %v", f, err)
+	}
+	svc.SetEnabled("first", true)
+	if w := preload("first:1"); w.Code != 200 || w.Body.String() != "ID3/first/1" {
+		t.Fatalf("legacy song: %d %q", w.Code, w.Body)
+	}
+	if c, ok := svc.PlayedAs("first:1"); !ok || c.Source != "other" || svc.DeadRevision() != 0 {
+		t.Fatalf("preload changed playback or availability: %+v, revision %d", c, svc.DeadRevision())
+	}
+	// 正式点播仍向来源核对当前权限。
+	w := httptest.NewRecorder()
+	s.hereAudio(w, httptest.NewRequest(http.MethodGet, "/api/here/audio?online=first:2", nil))
+	if w.Code != 200 || w.Body.String() != "ID3/first/2" || strings.Join(original.resolved, ",") != "1,2" {
+		t.Fatalf("playback after recall: %d %q %v", w.Code, w.Body, original.resolved)
 	}
 }
