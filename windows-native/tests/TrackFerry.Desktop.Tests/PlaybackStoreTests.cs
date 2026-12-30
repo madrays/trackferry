@@ -279,6 +279,86 @@ public sealed class PlaybackStoreTests
     }
 
     [Fact]
+    public async Task ViewingSpeakersRestoresLocalLyricsVolumeAndPreparedPosition()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        var repo = new SandboxMusicRepository();
+        using var api = new SandboxTrackFerryApiClient();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager(), api);
+        var local = store.ActiveOutputTarget;
+        var tracks = (await repo.GetLibraryTracksAsync()).Take(2).ToArray();
+        await store.RestoreAfterUpdateAsync(new PlaybackUpdateState(tracks, 0, "list", false,
+            tracks[0].Id, false, 23, PlaybackMode.RepeatOne, 1));
+        var lyrics = store.CurrentLyrics;
+        Assert.NotNull(lyrics);
+        store.SetVolume(0.23f);
+        store.ToggleMute();
+        store.BeginScrub(60);
+        var speaker = new OutputTarget("spk-living", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        await store.SelectOutputTargetAsync(speaker);
+        Assert.NotNull(store.ActiveRemoteSnapshot);
+        Assert.False(store.IsMuted);
+        Assert.False(store.IsUserScrubbing);
+        store.PlaybackMode = PlaybackMode.Sequential;
+        var saved = store.CaptureSessionSnapshot();
+        Assert.NotNull(saved);
+        Assert.Equal("list", saved.PlaylistId);
+        Assert.Equal(23d, saved.Position);
+        Assert.Equal(PlaybackMode.RepeatOne, saved.Mode);
+        await store.SelectOutputTargetAsync(speaker with { Id = "unavailable" });
+        Assert.Null(store.ActiveRemoteSnapshot);
+        await store.SelectOutputTargetAsync(local);
+        store.SyncFromClock();
+        Assert.Same(lyrics, store.CurrentLyrics);
+        Assert.Equal(23d, store.DisplayedPositionSeconds);
+        Assert.Equal(PlaybackMode.RepeatOne, store.PlaybackMode);
+        Assert.Equal("list", store.ActivePlaylistId);
+        Assert.True(store.IsMuted);
+        store.ToggleMute();
+        Assert.Equal(0.23f, store.Volume);
+        Assert.False(store.IsPlaying);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateSeekCannotMoveAnotherTrackOrOverrideANewerSeek(bool changeTrack)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        var repo = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager());
+        await store.PlayQueueAsync((await repo.GetLibraryTracksAsync()).Take(2).ToArray());
+        await store.TogglePlayPauseAsync();
+        audio.SimulatedSeekDelayMs = 250;
+        var slow = store.CommitSeekAsync(TimeSpan.FromSeconds(50));
+        Assert.True(store.HasPendingSeek);
+        audio.SimulatedSeekDelayMs = 0;
+        if (changeTrack) await store.NextAsync();
+        else await store.CommitSeekAsync(TimeSpan.FromSeconds(12));
+        await slow;
+        store.SyncFromClock();
+        Assert.False(store.HasPendingSeek);
+        Assert.InRange(store.DisplayedPositionSeconds, changeTrack ? 0d : 12d, changeTrack ? 4d : 12d);
+    }
+
+    [Fact]
+    public async Task StoppingClearsScrubAndPendingSeek()
+    {
+        using var audio = new SynthFallbackAudioEngine { SimulatedSeekDelayMs = 250 };
+        var repo = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager());
+        await store.PlayQueueAsync(await repo.GetLibraryTracksAsync());
+        var seek = store.CommitSeekAsync(TimeSpan.FromSeconds(37));
+        store.BeginScrub(48);
+        await store.StopAsync();
+        await seek;
+        Assert.False(store.IsUserScrubbing);
+        Assert.False(store.HasPendingSeek);
+        Assert.Equal(0d, store.DisplayedPositionSeconds);
+        Assert.Equal(0d, audio.ReadClockSnapshot().PositionSeconds);
+    }
+
+    [Fact]
     public async Task SwitchOutputTarget_SupportsRemoteSpeakerHandoff()
     {
         using var engine = new SynthFallbackAudioEngine();
