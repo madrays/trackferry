@@ -539,15 +539,12 @@ func (l *Library) SetEvery(ctx context.Context, minutes int) error {
 
 // until is the wait until the next scan; nil: none is due.
 func (l *Library) until(ctx context.Context, since time.Time, retry time.Duration) <-chan time.Time {
-	wait := retry
-	if m := l.Every(ctx); m > 0 {
-		every := time.Duration(m) * time.Minute
-		if retry == 0 || every < retry {
-			wait = every
-		}
-	}
+	wait := time.Duration(l.Every(ctx)) * time.Minute
 	if wait == 0 {
 		return nil
+	}
+	if retry > 0 {
+		wait = min(wait, retry)
 	}
 	return time.After(time.Until(since.Add(wait)))
 }
@@ -588,10 +585,12 @@ func (l *Library) Run(ctx context.Context) {
 		l.mu.Lock()
 		l.cancel = cancel
 		l.mu.Unlock()
+		again, err := l.guarded(sctx)
+		if err != nil && sctx.Err() == nil {
+			l.log.Warn("曲库　同步失败", "原因", syncReason(err), "可重试", again)
+		}
 		retry := time.Duration(0)
-		if err := l.guarded(sctx); err != nil && sctx.Err() == nil {
-			l.log.Warn("曲库　同步失败", "原因", err)
-			// 飞牛 may simply not be up yet: it starts along with us.
+		if again && sctx.Err() == nil {
 			retry = retryAfter << min(failed, 6)
 			failed++
 		} else {
@@ -599,10 +598,14 @@ func (l *Library) Run(ctx context.Context) {
 		}
 		cancel()
 		for since, due := time.Now(), false; !due; {
+			next := l.until(ctx, since, retry)
+			if next == nil { // 关闭自动同步时，丢掉这轮的退避，重新开启按新周期算。
+				failed, retry = 0, 0
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-l.until(ctx, since, retry):
+			case <-next:
 				due = true
 			case <-l.trigger:
 				due = true
@@ -615,15 +618,15 @@ func (l *Library) Run(ctx context.Context) {
 // retryAfter is the wait after a first failed scan; it doubles with every further one.
 const retryAfter = time.Minute
 
-// guarded is Scan, except that a fault in it is an error.
-func (l *Library) guarded(ctx context.Context) (err error) {
+// guarded keeps the retry decision local to this run, even when other sources succeeded.
+func (l *Library) guarded(ctx context.Context) (retry bool, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("程序出错：%v", p)
 			l.log.Error("曲库　程序出错", "原因", fmt.Sprint(p), "位置", string(debug.Stack()))
 		}
 	}()
-	return l.Scan(ctx)
+	return l.scanAll(ctx)
 }
 
 func (l *Library) queueScan() {
@@ -702,6 +705,18 @@ const batch = 200
 
 // Scan reads the library, then the MV folders, which never hold up or fail the songs.
 func (l *Library) Scan(ctx context.Context) error {
+	_, err := l.scanAll(ctx)
+	return err
+}
+
+// 仅用于这一轮调度，不能从已持久化的上一轮错误推断是否重试。
+type scanFailures struct {
+	first     error
+	timeout   bool
+	temporary bool
+}
+
+func (l *Library) scanAll(ctx context.Context) (bool, error) {
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
 	l.mvs.mu.Lock()
@@ -716,18 +731,29 @@ func (l *Library) Scan(ctx context.Context) error {
 		}
 		l.mvs.mu.Unlock()
 	}()
-	err := l.scan(ctx)
+	var failures scanFailures
+	err := l.scan(ctx, &failures)
 	if ctx.Err() == nil {
 		if verr := l.scanMVFolders(ctx); verr != nil && ctx.Err() == nil {
 			l.log.Warn("MV　文件夹没有读完，下次再读", "原因", verr)
 		}
 	}
 	l.videosChanged()
-	return err
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return false, err
+	}
+	if err == nil {
+		return failures.timeout, nil // 部分成功时只为超时提前重扫
+	}
+	// 整轮失败时保留服务刚启动、音乐服务器或索引还没就绪时的自动恢复。
+	if failures.first == nil {
+		return !errors.Is(err, os.ErrPermission), err
+	}
+	return failures.timeout || failures.temporary, err
 }
 
 // scan walks the music directory once. Unchanged files (same size and time) are not reopened.
-func (l *Library) scan(ctx context.Context) (err error) {
+func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) {
 	started := time.Now()
 	id, err := l.st.StartScan(ctx, started)
 	if err != nil {
@@ -755,6 +781,7 @@ func (l *Library) scan(ctx context.Context) (err error) {
 			state, rep.Error = "failed", err.Error()
 			l.loaded = false
 		}
+		added, removed := rep.Added, rep.Removed // 后台分轨核对也会更新这两个数
 		raw, _ := json.Marshal(rep)
 		l.running, l.cur, l.last = false, nil, rep
 		l.mu.Unlock()
@@ -769,7 +796,11 @@ func (l *Library) scan(ctx context.Context) (err error) {
 			}
 			l.cueJobs <- work
 		}
-		l.log.Info("曲库　同步结束", "状态", state, "用时ms", time.Since(started).Milliseconds(), "新增", rep.Added, "移除", rep.Removed, "共", l.Size())
+		message := "曲库　同步结束"
+		if err == nil && failures.first != nil {
+			message = "曲库　同步结束，部分来源未同步"
+		}
+		l.log.Info(message, "状态", state, "用时ms", time.Since(started).Milliseconds(), "新增", added, "移除", removed, "共", l.Size())
 	}()
 
 	src := l.Sources(ctx)
@@ -803,7 +834,6 @@ func (l *Library) scan(ctx context.Context) (err error) {
 	l.mu.Unlock()
 	// One server that cannot be reached does not keep the others from syncing: its songs stay
 	// as they were, and its card says why. The scan fails only when nothing could be read.
-	var failed error
 	for _, srv := range servers {
 		part := rep
 		if len(src.Order) > 1 {
@@ -839,18 +869,23 @@ func (l *Library) scan(ctx context.Context) (err error) {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case err != nil && len(src.Order) == 1:
-			return err
 		case err != nil:
-			l.log.Warn("曲库　"+srv.Name()+"这次没有同步上", "原因", err)
-			if failed == nil {
-				failed = err
+			reason := syncReason(err)
+			failures.timeout = failures.timeout || reason == syncTimedOut
+			// 其他服务器的整轮失败沿用原退避，它们可能只返回脱敏后的普通错误。
+			failures.temporary = failures.temporary || reason == syncOffline || (srv.Kind() != KindFeiniu && reason == syncOther)
+			if failures.first == nil {
+				failures.first = err
 			}
+			if len(src.Order) == 1 {
+				return err
+			}
+			l.log.Warn("曲库　"+srv.Name()+"这次没有同步上", "原因", reason)
 		}
 	}
 	if !src.Folder {
-		if failed != nil && len(rep.Parts) > 0 && every(rep.Parts, func(p *Report) bool { return p.Error != "" }) {
-			return failed
+		if failures.first != nil && len(rep.Parts) > 0 && every(rep.Parts, func(p *Report) bool { return p.Error != "" }) {
+			return failures.first
 		}
 		return nil
 	}
