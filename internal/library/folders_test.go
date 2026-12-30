@@ -387,6 +387,94 @@ func TestFolderVideosSeparateFromTracks(t *testing.T) {
 	}
 }
 
+func TestFolderVideosWhenAllMusicSourcesStop(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	clip := mp4(200, "avc1", "mp4a", 1280, 720)
+	l, main := serverLib(t, map[string][]byte{"合集/乙 - 远山.mp4": clip}, "远山")
+	extra := filepath.Join(t.TempDir(), "另加")
+	put(t, extra, "手选.mp4", clip)
+	added, err := l.AddFolder(ctx, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "乙 - 远山")
+	album, ok := l.Folder(FolderID(SourceFiles, "合集"), "", "")
+	other, found := l.Folder(FolderID(SourceFiles, added.Name), "", "")
+	if !ok || !found || len(album.VideoIDs) != 1 || len(other.VideoIDs) != 1 {
+		t.Fatal(album, other)
+	}
+	track, _ := at(l, "nd:a")
+	if err := l.SetMV(ctx, track.ID, &other.VideoIDs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetServer(ctx, KindNavidrome, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l.FoldersAvailable() || l.FolderTree().Available {
+		t.Fatal("停扫目录不应靠缓存撑起文件夹视图")
+	}
+	oldIDs := slices.Concat(album.VideoIDs, other.VideoIDs)
+	if vs, err := l.FolderVideos(ctx, oldIDs); err != nil || len(vs) != 0 {
+		t.Fatal("旧目录详情仍可见", vs, err)
+	}
+
+	// 关源期间只扫描独立目录。原有记录不删，新增的音乐目录视频不入库。
+	put(t, main, "合集/新主片.mp4", clip)
+	put(t, extra, "新副片.mp4", clip)
+	independent := t.TempDir()
+	put(t, independent, "独立.mp4", clip)
+	if _, err := l.SetMVFolders(ctx, []string{independent}); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 0)
+	root, ok := l.Folder("", "", "")
+	if !ok || root.Folder.Source != KindMV || root.Folder.TotalMVs != 1 || len(root.VideoIDs) != 1 {
+		t.Fatal(root)
+	}
+	if total, music := l.FolderMVCounts(); total != 1 || len(music) != 0 {
+		t.Fatal(total, music)
+	}
+	if f, v, err := l.OpenVideo(ctx, root.VideoIDs[0]); err != nil {
+		t.Fatal(err)
+	} else {
+		f.Close()
+		if v.Name() != "独立" {
+			t.Fatal(v)
+		}
+	}
+	vs, err := l.st.Videos(ctx)
+	if err != nil || len(vs) != 3 {
+		t.Fatal(vs, err)
+	}
+	for _, v := range vs {
+		if !slices.Contains(oldIDs, v.ID) && v.ID != root.VideoIDs[0] {
+			t.Fatal("停扫目录不该入库新视频", v)
+		}
+	}
+
+	// 只开服务器也恢复主、附加音乐目录。先从缓存找回旧编号和手选，再补扫新片。
+	if err := l.SetServer(ctx, KindNavidrome, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantMV(t, l, "nd:a", "*手选")
+	if vs, err := l.FolderVideos(ctx, oldIDs); err != nil || len(vs) != 2 || vs[0].Name() != "乙 - 远山" || vs[1].TrackID != track.ID {
+		t.Fatal(vs, err)
+	}
+	scan(t, l, 1)
+	wantMV(t, l, "nd:a", "*手选")
+	if total, music := l.FolderMVCounts(); total != 5 || music["合集"] != 2 || music[added.Name] != 2 {
+		t.Fatal(total, music)
+	}
+}
+
 func TestFolderVideosWithoutMusic(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

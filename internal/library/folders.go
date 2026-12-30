@@ -186,7 +186,7 @@ func defaultSourceName(kind string) string {
 // 音乐文件夹直接用扫描时的相对路径，独立 MV 根只露出末级目录名。
 // 同名根按配置顺序区分，绝不借用上级目录或盘符。
 func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
-	vs, active, err := l.activeVideos(ctx)
+	vs, active, err := l.activeVideos(ctx, true)
 	if err != nil {
 		l.log.Warn("MV　文件夹里的视频暂时读不出来", "原因", err)
 		return folderVideos{}

@@ -80,6 +80,7 @@ func (l *Library) MVScanning() bool {
 type mvTable struct {
 	born, changed int64
 	scope         int64
+	musicOff      bool // 音源全关时，旧目录编号也不能在文件夹详情里带出音乐目录的视频
 	videos        map[int64]store.VideoRow
 	tracks        map[int64][]MV
 	firstTrack    map[int64]int64 // 视频编号 → 清单里第一首配对歌曲
@@ -144,17 +145,22 @@ func (l *Library) rematch(ctx context.Context) (*mvTable, error) {
 	}
 }
 
-// 目录树和配歌共用有效范围。移除目录后不必等下次扫描删掉旧记录。
-func (l *Library) activeVideos(ctx context.Context) ([]store.VideoRow, []string, error) {
+// 移除目录后不必等下次扫描删掉旧记录。音源全关时主、附加音乐目录都停扫，
+// 只在文件夹视图隐藏它们的缓存，配歌和管理仍按原范围读取。
+func (l *Library) activeVideos(ctx context.Context, forFolders bool) ([]store.VideoRow, []string, error) {
 	vs, err := l.st.Videos(ctx)
 	if err != nil || len(vs) == 0 {
 		return nil, nil, err
 	}
-	music, active := l.musicFolder(l.Sources(ctx).Folder), l.activeMVFolders(ctx)
+	src := l.Sources(ctx)
+	music, active := l.musicFolder(src.Folder), l.activeMVFolders(ctx)
 	vs = slices.DeleteFunc(vs, func(v store.VideoRow) bool {
 		if strings.HasPrefix(v.Root, "/") {
 			rel, ok := strings.CutPrefix(v.Path, v.Root+"/")
 			return !ok || !fs.ValidPath(rel) || !slices.Contains(active, v.Root)
+		}
+		if forFolders && len(src.Order) == 0 {
+			return true
 		}
 		return !fs.ValidPath(v.Path) || music == "" && !l.inExtra(v.Path)
 	})
@@ -168,11 +174,12 @@ func folderVideoValid(v store.VideoRow) bool {
 
 func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	t := &mvTable{videos: map[int64]store.VideoRow{}, tracks: map[int64][]MV{}, firstTrack: map[int64]int64{}, ids: []int64{}, rev: "0"}
-	vs, _, err := l.activeVideos(ctx)
+	vs, _, err := l.activeVideos(ctx, false)
 	if err != nil || len(vs) == 0 {
 		return t, err
 	}
 	src := l.Sources(ctx)
+	t.musicOff = len(src.Order) == 0
 	byRef := make(map[string]store.VideoRow, len(vs))
 	for _, v := range vs {
 		t.videos[v.ID], byRef[x.videoRef(v)] = v, v
@@ -337,6 +344,9 @@ func (l *Library) FolderVideos(ctx context.Context, ids []int64) ([]FolderVideo,
 			continue
 		}
 		if v, ok := t.videos[id]; ok && folderVideoValid(v) {
+			if t.musicOff && !strings.HasPrefix(v.Root, "/") {
+				continue
+			}
 			out = append(out, FolderVideo{MV{VideoRow: v}, t.firstTrack[id]})
 		}
 	}
