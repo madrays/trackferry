@@ -16,6 +16,13 @@ public sealed partial class PlaybackStore
     /// <summary>本机放歌的播放器，给 MV 用。</summary>
     public IMvDeck Mv => _mvDeck ??= new MvDeck(this);
 
+    /// <summary>系统明确要求暂停时，声卡还没还回来也要撤回本机续播。</summary>
+    public Task PauseSongAsync()
+    {
+        if (ViewingLocal) _mvDeck?.CancelResume();
+        return IsPlaying ? TogglePlayPauseAsync() : Task.CompletedTask;
+    }
+
     private bool ViewingLocal => ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop;
 
     /// <summary>本机音量；看着别的设备时，界面上的音量是那台设备的。</summary>
@@ -80,8 +87,10 @@ public sealed partial class PlaybackStore
 
     private sealed class MvDeck(PlaybackStore store) : IMvDeck
     {
-        private bool _resuming;
-        private int _turn; // 等输出还回来时又打开了 MV，前一次的接着放就不算
+        private sealed record Pending(string Key);
+        private Pending? _resuming;
+
+        public void CancelResume() => Interlocked.Exchange(ref _resuming, null);
 
         public MvSong? Song()
         {
@@ -90,14 +99,14 @@ public sealed partial class PlaybackStore
             if (track is null) return null;
             var count = local ? store.QueueTotalCount
                 : store._savedLibraryQueue is not null ? store._savedLibraryCount : store._savedLocalQueue?.Count ?? 0;
-            var on = _resuming || (local ? store.IsPlaying : store._savedLocalPlaying);
-            return new($"{Volatile.Read(ref store._playRequestGeneration)}:{track.Id}", track.Id, on, count);
+            var key = $"{Volatile.Read(ref store._playRequestGeneration)}:{track.Id}";
+            var on = Volatile.Read(ref _resuming)?.Key == key || (local ? store.IsPlaying : store._savedLocalPlaying);
+            return new(key, track.Id, on, count);
         }
 
         public void Pause()
         {
-            _turn++;
-            _resuming = false;
+            CancelResume();
             store._mvHolds = true;
             if (store.ViewingLocal)
             {
@@ -129,19 +138,18 @@ public sealed partial class PlaybackStore
         /// <summary>独占输出还回来以后再出声；这之前也算在放，免得又被别处当成停着。</summary>
         private async Task AfterOutputAsync(Func<Task> act)
         {
-            var key = Song()?.Key;
-            var output = store.ReturnMvOutput();
-            var turn = ++_turn;
-            _resuming = true;
+            if (Song() is not { } song) return;
+            var pending = new Pending(song.Key);
+            Interlocked.Exchange(ref _resuming, pending);
             Task? done = null;
             try
             {
-                await output;
-                if (turn != _turn || Song()?.Key != key) return; // 等声卡期间可能已经换了歌或队列
+                await store.ReturnMvOutput();
+                if (!ReferenceEquals(Volatile.Read(ref _resuming), pending) || Song()?.Key != pending.Key) return;
                 done = act();
             }
             catch (Exception error) { Diagnostics.DiagLog.W("MV", "接着放歌失败", error); }
-            finally { if (turn == _turn) _resuming = false; }
+            finally { Interlocked.CompareExchange(ref _resuming, null, pending); }
             try { if (done is not null) await done; }
             catch (Exception error) { Diagnostics.DiagLog.W("MV", "接着放歌失败", error); }
         }

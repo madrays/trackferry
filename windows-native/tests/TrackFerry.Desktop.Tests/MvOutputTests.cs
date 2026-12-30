@@ -1,6 +1,7 @@
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Mv;
 using TrackFerry.CoreBridge.Native;
 using TrackFerry.CoreBridge.State;
 using Xunit;
@@ -52,6 +53,63 @@ public sealed class MvOutputTests
             => _audio.TryCopySpectrum(buffer, out left, out right);
         public event EventHandler? TrackEnded { add => _audio.TrackEnded += value; remove => _audio.TrackEnded -= value; }
         public void Dispose() => _audio.Dispose();
+    }
+
+    // 声卡归还和界面续播是两步。把后一步交给用例执行，断言前确保旧回调真的跑过。
+    private sealed class ResumeQueue : SynchronizationContext
+    {
+        private readonly TaskCompletionSource<Action> _posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override void Post(SendOrPostCallback d, object? state) => _posted.SetResult(() => d(state));
+
+        public void Close(MvLeave leave)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try { leave.Back(); }
+            finally { SetSynchronizationContext(previous); }
+        }
+
+        public async Task RunAsync()
+        {
+            var resume = await _posted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            resume();
+        }
+    }
+
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("pause")]
+    [InlineData("reopen")]
+    [InlineData("replace")]
+    public async Task WaitingForOutputOnlyResumesTheOriginalUninterruptedSong(string action)
+    {
+        using var audio = new DelayedAudio();
+        var repo = new SandboxMusicRepository();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager());
+        var tracks = (await repo.GetLibraryTracksAsync()).Take(2).ToArray();
+        await store.PlayQueueAsync(tracks);
+        await audio.ConfigureOutputAsync("dac", ExclusiveBitPerfect, false);
+        var first = new MvLeave(null, store.Mv, null, _ => { });
+        await store.BorrowOutputForMvAsync();
+        var release = audio.DelayNext();
+        var ui = new ResumeQueue();
+        ui.Close(first);
+        Assert.False(store.IsPlaying);
+        Assert.True(store.Mv.Song()!.On);
+
+        MvLeave? second = null;
+        if (action == "pause") await store.PauseSongAsync();
+        if (action == "reopen") second = new MvLeave(null, store.Mv, null, _ => { });
+        if (action == "replace") await store.PrepareQueueAsync(tracks); // 同一首，另一份队列
+        Assert.Equal(action == "resume", store.Mv.Song()!.On);
+        release.SetResult(true);
+        await ui.RunAsync();
+        Assert.Equal(action == "resume", audio.ReadClockSnapshot().IsPlaying != 0);
+        if (second is not null)
+        {
+            second.Back();
+            Assert.NotEqual(0, audio.ReadClockSnapshot().IsPlaying);
+        }
     }
 
     [Theory]

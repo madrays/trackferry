@@ -146,8 +146,11 @@ public sealed partial class AppServices
     public Task PlayAsync() => MvTakes(Mv.Play) ? Task.CompletedTask : PressSongAsync(true);
     public Task PauseAsync() => MvTakes(Mv.Pause) ? Task.CompletedTask : PressSongAsync(false);
 
+    private int _songPress;
+
     private Task PressSongAsync(bool play)
     {
+        var press = Interlocked.Increment(ref _songPress);
         if (Mv.Show is null) return SetSongAsync(play);
         var run = Mv.RunId;
         var target = PlaybackStore.ActiveOutputTarget;
@@ -157,18 +160,19 @@ public sealed partial class AppServices
             ReferenceEquals(song, PlaybackStore.CurrentTrack) && key == PlaybackStore.Mv.Song()?.Key;
         OnUi(async () =>
         {
-            if (run != Mv.RunId || !SameSong()) return;
+            if (press != Volatile.Read(ref _songPress) || run != Mv.RunId || !SameSong()) return;
             Mv.SongKey(play);
             var afterKey = Mv.RunId;
             if (play && Mv.Show is null) await PlaybackStore.ReturnMvOutput(); // 独占输出先还回来再出声
-            if (afterKey != Mv.RunId || !SameSong()) return;
+            if (press != Volatile.Read(ref _songPress) || afterKey != Mv.RunId || !SameSong()) return;
             try { await SetSongAsync(play); }
             catch (Exception error) { CoreBridge.Diagnostics.DiagLog.W("MV", "按键没能传给歌曲", error); }
         });
         return Task.CompletedTask;
     }
 
-    private Task SetSongAsync(bool play) => PlaybackStore.IsPlaying == play ? Task.CompletedTask : PlaybackStore.TogglePlayPauseAsync();
+    private Task SetSongAsync(bool play) => !play ? PlaybackStore.PauseSongAsync()
+        : PlaybackStore.IsPlaying ? Task.CompletedTask : PlaybackStore.TogglePlayPauseAsync();
 
     public Task NextTrackAsync() => MvTakes(Mv.Skip) ? Task.CompletedTask : ChangeSongAsync(true);
     public Task PreviousTrackAsync() => MvTakes(Mv.Previous) ? Task.CompletedTask : ChangeSongAsync(false);
