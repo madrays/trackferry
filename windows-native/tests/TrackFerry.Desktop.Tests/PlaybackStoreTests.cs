@@ -469,6 +469,7 @@ public sealed class PlaybackStoreTests
             [Song, Song], 0, [null, new RemoteQueuePick(0, 1, 11)], "r", "a");
         public TaskCompletionSource<ApiActionResult> Seek = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Push = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<string>? Stream;
         public string? Command;
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
@@ -478,6 +479,10 @@ public sealed class PlaybackStoreTests
                 case nameof(ITrackFerryApiClient.GetRemotePlaybackSnapshotAsync): return Task.FromResult(Snapshot);
                 case nameof(ITrackFerryApiClient.GetSongTechAsync): return Task.FromResult<SongTech?>(null);
                 case nameof(IMusicRepository.HandoffToRemoteAsync): return Push.Task;
+                case nameof(IMusicRepository.GetLyricsAsync):
+                    return Task.FromResult(new LyricDocument((string)args![0]!, true, false, 0, []));
+                case nameof(IMusicRepository.ResolveStreamUriAsync):
+                    return Stream?.Task ?? Task.FromResult("sandbox://first");
                 case nameof(ITrackFerryApiClient.JumpSpeakerQueueAsync): Command = "jump"; break;
                 case nameof(ITrackFerryApiClient.TvQueueCommandAsync):
                 case nameof(ITrackFerryApiClient.SendTvCommandAsync):
@@ -660,6 +665,67 @@ public sealed class PlaybackStoreTests
         }
     }
 
+    private static Task AdvanceBackgroundAsync(PlaybackStore store)
+    {
+        var advance = typeof(PlaybackStore).GetMethod("AdvanceBackgroundLocalTrackAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(advance);
+        return (Task)advance.Invoke(store, [CancellationToken.None])!;
+    }
+
+    [Theory]
+    [InlineData("pause", false, 0)]
+    [InlineData("seek", true, 75)]
+    [InlineData("pause-seek", false, 75)]
+    [InlineData("resume", true, 75)]
+    [InlineData("mv", false, 0)]
+    [InlineData("background", true, 0)]
+    public async Task BackgroundAdvanceLoadsNextSongWithLatestLocalIntent(string action, bool playing, int seconds)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        var repo = DispatchProxy.Create<IMusicRepository, PlaybackStub>();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager());
+        var local = store.ActiveOutputTarget;
+        var first = Song with { Id = "10", Duration = TimeSpan.FromSeconds(40) };
+        await store.PlayQueueAsync([first, Song]);
+        await store.SelectOutputTargetAsync(Speaker);
+        await audio.PauseAsync();
+        await audio.SeekAsync(first.Duration);
+        var stream = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((PlaybackStub)repo).Stream = stream;
+        var advance = AdvanceBackgroundAsync(store);
+        Assert.False(advance.IsCompleted);
+        if (action == "mv") store.Mv.Pause();
+        else if (action != "background")
+        {
+            await store.SelectOutputTargetAsync(local);
+            Assert.Equal(Song, store.CurrentTrack);
+            Assert.Equal(0, store.PositionSeconds);
+            if (action != "seek") await store.TogglePlayPauseAsync();
+            if (seconds > 0)
+            {
+                await store.CommitSeekAsync(TimeSpan.FromSeconds(23));
+                await store.CommitSeekAsync(TimeSpan.FromSeconds(seconds));
+                store.SyncFromClock();
+                Assert.Equal(seconds, store.DisplayedPositionSeconds);
+            }
+            if (action == "resume") await store.TogglePlayPauseAsync();
+            Assert.Equal(40, audio.ReadClockSnapshot().PositionSeconds);
+            Assert.Equal(0, audio.ReadClockSnapshot().IsPlaying);
+        }
+        stream.SetResult("sandbox://next");
+        await advance;
+        if (action is "mv" or "background") await store.SelectOutputTargetAsync(local);
+        store.SyncFromClock();
+        var clock = audio.ReadClockSnapshot();
+        Assert.Equal(Song, store.CurrentTrack);
+        Assert.Equal(Song.Duration.TotalSeconds, clock.DurationSeconds);
+        Assert.Equal(playing, store.IsPlaying);
+        Assert.Equal(playing, clock.IsPlaying != 0);
+        Assert.InRange(clock.PositionSeconds, (double)seconds, seconds + 2d);
+        Assert.InRange(store.DisplayedPositionSeconds, (double)seconds, seconds + 2d);
+    }
+
     [Fact]
     public async Task RemotePerspective_UsesUiDispatcher_AndLocalTrackEndAdvancesBackground()
     {
@@ -684,11 +750,7 @@ public sealed class PlaybackStoreTests
         Assert.True(dispatchCount > 0);
 
         // S2：远端视角下触发后台本机曲终推进，切回本机后应已静默推进至第二首且未向远端发 next
-        var advanceMethod = typeof(PlaybackStore).GetMethod(
-            "AdvanceBackgroundLocalTrackAsync",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(advanceMethod);
-        await (Task)advanceMethod!.Invoke(store, new object[] { CancellationToken.None })!;
+        await AdvanceBackgroundAsync(store);
 
         var local = new OutputTarget("local-desktop", "本机桌面 (WASAPI)", OutputTargetKind.LocalDesktop, "WASAPI", true, true);
         await store.SelectOutputTargetAsync(local);

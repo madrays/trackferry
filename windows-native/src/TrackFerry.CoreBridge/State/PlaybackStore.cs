@@ -790,8 +790,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var view = _view;
         var targetState = !IsPlaying;
         if (targetState) _mvHolds = false;
+        var resumeAfterLoad = targetState && ViewingLocal && PendingBackgroundLoad is not null;
         var resumePos = PositionSeconds;
-        var needReload = targetState && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop &&
+        var needReload = targetState && !resumeAfterLoad && ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop &&
                          (_engineStopped || _audioEngine.ReadClockSnapshot().DurationSeconds <= 0.1);
         if (needReload && QueueTotalCount > 0)
         {
@@ -804,6 +805,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             IsPlaying = targetState;
             PlaybackStateChanged?.Invoke(this, targetState);
         });
+        if (resumeAfterLoad) return;
 
         try
         {
@@ -1051,10 +1053,17 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         if (_disposed || ct.IsCancellationRequested) { CancelScrub(); return; }
         CancelSeek();
+        var clampedSec = Math.Clamp(target.TotalSeconds, 0, Math.Max(0, DurationSeconds));
+        if (ViewingLocal && PendingBackgroundLoad is { } loading)
+        {
+            // 引擎里可能还是上一首。只把最后一次定位交给正在装的这首。
+            loading.Seek = TimeSpan.FromSeconds(clampedSec);
+            Position(clampedSec);
+            return;
+        }
         var operation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ct = operation.Token;
         _seekOperation = operation;
-        var clampedSec = Math.Clamp(target.TotalSeconds, 0, Math.Max(0, DurationSeconds));
         var remote = !ViewingLocal;
         var before = remote && IsPlaying && _remoteSnapshotSyncedUtc != default
             ? _remoteSnapshotBaseSeconds + Math.Max(0, (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds)
@@ -1162,7 +1171,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     public Task SwitchOutputTargetAsync(OutputTarget target, CancellationToken ct = default)
         => SelectOutputTargetAsync(target, ct);
 
-    private double SavedLocalPosition => _savedEngineStopped ? _savedPosition : _audioEngine.ReadClockSnapshot().PositionSeconds;
+    private double SavedLocalPosition => _savedEngineStopped || PendingBackgroundLoad is not null
+        ? _savedPosition : _audioEngine.ReadClockSnapshot().PositionSeconds;
 
     private void SaveLocalView()
     {
@@ -1883,6 +1893,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             return;
         }
 
+        if (PendingBackgroundLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
         if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
             Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
@@ -1965,6 +1976,16 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     private Task AdvanceBackgroundLocalTrackAsync(CancellationToken ct) => AdvanceBackgroundAsync(false, ct);
 
+    private sealed class BackgroundLoad(long generation)
+    {
+        public long Generation { get; } = generation;
+        public TimeSpan? Seek;
+    }
+
+    private BackgroundLoad? _backgroundLoad;
+    private BackgroundLoad? PendingBackgroundLoad => Volatile.Read(ref _backgroundLoad) is { } load &&
+        load.Generation == Volatile.Read(ref _playRequestGeneration) ? load : null;
+
     private async Task AdvanceBackgroundAsync(bool isManual, CancellationToken ct)
     {
         var localQueue = _savedLocalQueue;
@@ -2007,19 +2028,42 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             return;
         }
 
+        var load = new BackgroundLoad(Volatile.Read(ref _playRequestGeneration));
+        Volatile.Write(ref _backgroundLoad, load);
         _savedLocalTrack = nextTrack;
         _savedLocalLyrics = null;
         _savedPosition = 0;
         _savedLocalDuration = nextTrack.Duration.TotalSeconds;
-        _savedLocalPlaying = true;
+        _savedLocalPlaying = !_mvHolds;
 
-        var generation = Volatile.Read(ref _playRequestGeneration);
-        var streamUri = await _repository.ResolveStreamUriAsync(nextTrack, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
-        if (generation != Volatile.Read(ref _playRequestGeneration) || _savedLocalTrack != nextTrack) return;
-        await _audioEngine.LoadTrackAsync(nextTrack, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
-        if (generation != Volatile.Read(ref _playRequestGeneration) || _savedLocalTrack != nextTrack) return;
-        if (_mvHolds) await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
-        else await _audioEngine.PlayAsync(ct).ConfigureAwait(false);
+        bool Current() => PendingBackgroundLoad == load && _savedLocalTrack == nextTrack;
+        try
+        {
+            var streamUri = await _repository.ResolveStreamUriAsync(nextTrack, _routeManager.ResolveEffectiveQuality(), ct).ConfigureAwait(false);
+            if (!Current()) return;
+            await _audioEngine.LoadTrackAsync(nextTrack, streamUri, gaplessPreload: false, ct).ConfigureAwait(false);
+            // 和切回本机、暂停、拖动在同一线程交接。定位期间又拖过就先用新位置。
+            while (Current())
+            {
+                Task? command = null;
+                await RunOnUiAsync(() =>
+                {
+                    if (!Current()) return;
+                    if (load.Seek is { } position)
+                    {
+                        load.Seek = null;
+                        command = _audioEngine.SeekAsync(position, ct);
+                        return;
+                    }
+                    _backgroundLoad = null;
+                    command = !_mvHolds && (ViewingLocal ? IsPlaying : _savedLocalPlaying)
+                        ? _audioEngine.PlayAsync(ct) : _audioEngine.PauseAsync(ct);
+                }).ConfigureAwait(false);
+                if (command is null) return;
+                await command.ConfigureAwait(false);
+            }
+        }
+        finally { Interlocked.CompareExchange(ref _backgroundLoad, null, load); }
     }
 
     public void Dispose()
