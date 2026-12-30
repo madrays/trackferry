@@ -416,7 +416,7 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
             return
         }
         if (CarMode.keep.value == CarKeep.Off || last == cleared) { rest(); return }
-        CarStore.keep = setOfNotNull(track, player.nextForPreload()?.libraryTrack)
+        CarStore.keep = setOfNotNull(track) + player.carAhead().mapNotNull { it.libraryTrack }
         if (CarNet.offline.value) { rest(); return }
         if (job?.isActive == true) return
         val item = player.currentMediaItem ?: return

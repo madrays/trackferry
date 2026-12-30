@@ -81,3 +81,17 @@ internal fun Player.nextForPreload(): MediaItem? {
     val next = nextMediaItemIndex
     return if (next in 0 until mediaItemCount && next != currentMediaItemIndex) getMediaItemAt(next) else null
 }
+
+/** 车机只看接下来三个位置。沿播放器的实际顺序走，短队列绕回当前就停。 */
+internal fun Player.carAhead(): List<MediaItem> {
+    val first = nextForPreload() ?: return emptyList()
+    val items = mutableListOf(first)
+    val timeline = currentTimeline
+    var index = nextMediaItemIndex
+    while (items.size < 3 && index in 0 until timeline.windowCount) {
+        index = timeline.getNextWindowIndex(index, repeatMode, shuffleModeEnabled)
+        if (index !in 0 until mediaItemCount || index == currentMediaItemIndex) break
+        items.add(getMediaItemAt(index))
+    }
+    return items
+}

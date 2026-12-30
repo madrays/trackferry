@@ -43,6 +43,7 @@ internal class NextRequest(
     private val allowed: () -> Boolean,
 ) : Call.Factory, Interceptor {
     @Volatile private var cancelled = false
+    @Volatile private var rejected = false
     @Volatile private var call: Call? = null
     private val until = SystemClock.elapsedRealtime() + 90_000
     private val automatic = CarMode.keep.value
@@ -50,15 +51,22 @@ internal class NextRequest(
     @Volatile var length = 0L
         private set
 
-    fun valid() = !cancelled && !NasPlayback.dragging.value && nas === NasPlayback.connection && !nas.link.server.verifyBeforeUse &&
-        car == CarMode.on.value && kbps == nas.link.kbpsNow() && options == PreloadSettings.options.value && SystemClock.elapsedRealtime() < until &&
-        (!car || automatic == CarMode.keep.value && carCanPreload(nas))
+    // 暂时让路后可以再试。超时、格式不合适等实际失败仍只试一轮。
+    fun interrupted() = cancelled || NasPlayback.dragging.value || nas !== NasPlayback.connection || nas.link.server.verifyBeforeUse ||
+        car != CarMode.on.value || kbps != nas.link.kbpsNow() || options != PreloadSettings.options.value ||
+        car && (automatic != CarMode.keep.value || !carCanPreload(nas))
 
-    fun check() { if (!valid()) throw IOException("已停止预加载") }
+    fun valid() = !interrupted() && !rejected && SystemClock.elapsedRealtime() < until
+    fun check() {
+        if (valid()) return
+        if (interrupted()) cancel()
+        throw IOException("已停止预加载")
+    }
     fun cancel() { cancelled = true; call?.cancel() }
     fun track(next: Call): Call {
         call = next
-        if (!allowed() || !valid()) { cancel(); throw IOException("已停止预加载") }
+        if (!allowed()) cancel()
+        check()
         next.timeout().timeout((until - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
         return next
     }
@@ -74,17 +82,23 @@ internal class NextRequest(
         val request = chain.request()
         val response = chain.proceed(request)
         val position = request.header("Range")?.substringAfter('=')?.substringBefore('-')?.toLongOrNull() ?: 0L
+        if (!allowed()) cancel()
+        try {
+            check()
+            // 续取起点已经失效。通知车机丢弃旧分片，不让 Media3 读取错误正文。
+            if (car && response.code == 416 && position > 0) throw SongChanged()
+        } catch (e: IOException) { response.close(); throw e }
         val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
         val size = response.header("Content-Length")?.toLongOrNull()
         val bodySize = response.body?.contentLength() ?: -1
         val range = response.header("Content-Range")
         val total = versionOf(response.code, range, size?.toString(), null, 0)?.total
-        if (!valid() || !allowed() || (!type.startsWith("audio/") && type != "application/octet-stream") || "mpegurl" in type ||
+        if ((!type.startsWith("audio/") && type != "application/octet-stream") || "mpegurl" in type ||
             total == null || total > limit || size == null || size !in 1..(total - position) ||
             (bodySize >= 0 && bodySize != size) ||
             (response.code == 206 && range != "bytes $position-${position + size - 1}/$total") ||
             (response.code == 200 && position != 0L) || (!car && size != total)) {
-            cancelled = true
+            rejected = true
             response.close()
             throw IOException("音频不适合预加载")
         }
@@ -94,7 +108,7 @@ internal class NextRequest(
                 throw e
             }
             if (head.startsWith("#EXTM3U") || head.startsWith("<") || head.startsWith("{")) {
-                cancelled = true
+                rejected = true
                 response.close()
                 throw IOException("不缓存播放列表或错误页")
             }
@@ -106,6 +120,14 @@ internal class NextRequest(
 
 private fun carCanPreload(nas: NasConnection) = CarMode.keep.value != CarKeep.Off && !CarMode.keepPaused.value &&
     !CarNet.offline.value && !CarKeeper.downloading && CarKeeper.rejected !== nas
+
+private fun MediaItem.canPreload(current: MediaItem, kbps: Int): Boolean {
+    val id = identity?.toLongOrNull() ?: return false
+    val uri = localConfiguration?.uri ?: return false
+    return id > 0 && identity != current.identity && mediaMetadata.extras?.getBoolean("skip_preload") != true &&
+        uri.toString().substringBefore('?') == MEDIA_ORIGIN && uri.getQueryParameter("track") == id.toString() &&
+        uri.getQueryParameter("online") == null && uri.getQueryParameter("kbps") == kbps.toString()
+}
 
 /**
  * 只跟随正在出声的播放器。主线程决定下一项，取流线程在 open 时先认领；
@@ -122,7 +144,8 @@ internal class NextAudio(
     private var cleared: String? = null
     private var job: Job? = null
     @Volatile private var transfer: NextRequest? = null
-    private var attempted: Uri? = null
+    private val attempted = mutableSetOf<Uri>()
+    private var loading = 0
     private val opened = linkedSetOf<Uri>()
     private val disk = NextFiles()
     private val sources = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(NasPlayback.calls))
@@ -165,7 +188,7 @@ internal class NextAudio(
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) reset()
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) reset(keepNext = true)
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -183,7 +206,7 @@ internal class NextAudio(
 
     override fun onRepeatModeChanged(repeatMode: Int) = reset()
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = reset()
-    override fun onIsPlayingChanged(isPlaying: Boolean) = reset()
+    override fun onIsPlayingChanged(isPlaying: Boolean) = reset(keepNext = true)
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) reset()
     }
@@ -205,12 +228,19 @@ internal class NextAudio(
         transfer = null
     }
 
-    @Synchronized private fun reset() {
+    @Synchronized private fun reset(keepNext: Boolean = false) {
         cancel()
         since = clock()
-        attempted = null
-        val current = player?.currentMediaItem?.localConfiguration?.uri
-        disk.retain(current)
+        attempted.clear()
+        loading = 0
+        val current = player?.currentMediaItem
+        val nas = NasPlayback.connection
+        // 暂停或改队尾时，已经存完且仍是同一条目的下一首可以继续用。
+        val next = if (keepNext && disk.used.value > 0 && !CarMode.on.value && current?.identity != null &&
+            current.mediaId != cleared && nas != null && PreloadSettings.options.value.network != PreloadNetwork.Off) {
+            player?.nextForPreload()?.takeIf { it.canPreload(current, nas.link.kbpsNow()) }?.localConfiguration?.uri
+        } else null
+        disk.retain(current?.localConfiguration?.uri, next)
         if (current == null) opened.clear()
     }
 
@@ -228,29 +258,35 @@ internal class NextAudio(
             cancel()
             return
         }
-        val item = p.nextForPreload()
-        val uri = item?.localConfiguration?.uri
-        // 在线播放会正式选源，不提前消费。曲库歌也不能跳过受限项去猜再下一首。
-        val id = item?.identity?.toLongOrNull()
-        if (item == null || uri == null || id == null || id <= 0 || current.identity == item.identity ||
-            item.mediaMetadata.extras?.getBoolean("skip_preload") == true || uri.toString().substringBefore('?') != MEDIA_ORIGIN ||
-            uri.getQueryParameter("track") != id.toString() || uri.getQueryParameter("online") != null ||
-            uri.getQueryParameter("kbps") != nas.link.kbpsNow().toString()) {
-            cancel()
+        // 先限定队列位置，再过滤不可预取的歌。普通电视永远只看下一项。
+        val items = if (car) p.carAhead().distinctBy { it.identity } else listOfNotNull(p.nextForPreload())
+        val candidates = items.filter { it.canPreload(current, nas.link.kbpsNow()) }
+        val running = transfer
+        if (running != null) {
+            loading = if (car && p.isLoading) loading + 1 else 0
+            if (loading >= 3 || running.interrupted() || candidates.none { it.localConfiguration?.uri == running.uri } ||
+                running.network != preloadNetwork(context, nas, options, car)) running.cancel()
             return
         }
-        if (transfer == null && attempted == uri) return
-        val network = preloadNetwork(context, nas, options, car)
+        loading = 0
+        if (job?.isCompleted == false || p.isLoading) return
+        // 播放器已经缓冲到下一首时，不重复取它。车机仍可准备窗口内更后的歌。
+        val buffered = if (p.totalBufferedDuration > remaining + 500) items.firstOrNull()?.localConfiguration?.uri else null
+        val item = synchronized(this) {
+            candidates.firstOrNull {
+                val uri = it.localConfiguration?.uri
+                uri != null && uri != buffered && uri !in attempted && uri !in opened && !disk.contains(uri)
+            }
+        } ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        val id = item.identity?.toLongOrNull() ?: return
+        val network = preloadNetwork(context, nas, options, car) ?: return
         synchronized(this) {
-            val running = transfer
-            if (running != null && (running.uri != uri || running.network != network || !running.valid())) cancel()
-            if (network == null || job?.isCompleted == false || attempted == uri || uri in opened || disk.contains(uri)) return
-            if (p.isLoading || p.totalBufferedDuration > remaining + 500) return
+            if (uri in opened) return
             val limit = if (car) minOf(CarMode.keep.value.bytes, 128L shl 20) else options.limit - disk.used.value
             if (limit <= 0) return
             val request = NextRequest(nas, uri, car, network, options, limit) { preloadNetwork(context, nas, options, car) == network }
             transfer = request
-            attempted = uri
             job = scope.launch(Dispatchers.IO) {
                 try {
                     request.check()
@@ -258,7 +294,12 @@ internal class NextAudio(
                 } catch (_: Exception) {
                     // 网络、空间或格式不合适时只放弃这一次，正式播放照常取流。
                 } finally {
-                    synchronized(this@NextAudio) { if (transfer === request) transfer = null }
+                    synchronized(this@NextAudio) {
+                        if (transfer === request) {
+                            if (!request.interrupted()) attempted.add(uri)
+                            transfer = null
+                        }
+                    }
                 }
             }
         }
@@ -374,7 +415,8 @@ private class NextFiles {
     @Synchronized fun claim(uri: Uri): NextFile? {
         val saved = files.firstOrNull { !it.retired && it.uri == uri } ?: return null
         if (CarMode.on.value || saved.nas !== NasPlayback.connection ||
-            !saved.claimed && SystemClock.elapsedRealtime() - saved.created >= 300_000L) {
+            !saved.claimed && (PreloadSettings.options.value.network == PreloadNetwork.Off ||
+                SystemClock.elapsedRealtime() - saved.created >= 300_000L)) {
             retire(saved)
             return null
         }
@@ -383,8 +425,8 @@ private class NextFiles {
         return saved
     }
 
-    @Synchronized fun retain(uri: Uri?) {
-        files.toList().filter { it.uri != uri || CarMode.on.value || it.nas !== NasPlayback.connection }.forEach(::retire)
+    @Synchronized fun retain(current: Uri?, next: Uri?) {
+        files.toList().filter { (it.uri != current && it.uri != next) || CarMode.on.value || it.nas !== NasPlayback.connection }.forEach(::retire)
     }
 
     @Synchronized fun release(file: NextFile, broken: Boolean = false) {

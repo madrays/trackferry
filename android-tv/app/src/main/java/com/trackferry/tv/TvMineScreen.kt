@@ -650,7 +650,7 @@ internal fun PreloadPane(nas: NasConnection, scroll: ScrollState, short: Boolean
     val car = LocalCarFrame.current != null
     val size = rememberSize()
     fun choice(on: Boolean) = Modifier.semantics { role = Role.RadioButton; selected = on }
-    PaneTitle("预加载与缓存", short, "提前准备下一首 · 只在本机生效")
+    PaneTitle("预加载与缓存", short, if (car) "最多提前存三首 · 每次一首" else "提前准备下一首 · 只在本机生效")
     Column {
         for (mode in PreloadNetwork.entries) {
             val on = mode == options.network

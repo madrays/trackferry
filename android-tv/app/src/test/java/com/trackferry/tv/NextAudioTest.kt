@@ -1,6 +1,7 @@
 package com.trackferry.tv
 
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -92,6 +93,25 @@ class NextAudioTest {
     private fun start() { time += 4_000; ahead.step() }
     private fun finish() = runBlocking { scopeJob.children.toList().joinAll() }
     private fun preload() { start(); finish() }
+    private fun duringRequest(block: (Call) -> Unit) {
+        val entered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        beforeResponse = { entered.countDown(); proceed.await(4, TimeUnit.SECONDS) }
+        try {
+            start()
+            assertTrue(entered.await(4, TimeUnit.SECONDS))
+            block(calls.last())
+        } finally {
+            beforeResponse = null
+            proceed.countDown()
+            finish()
+        }
+    }
+
+    private fun enableCar() {
+        CarMode.choose(app, CarKeep.Half)
+        CarMode.choose(app, true)
+    }
 
     @Before fun setUp() {
         NasPlayback.connection = NasConnection(link, fake)
@@ -158,6 +178,43 @@ class NextAudioTest {
         assertEquals(1, calls.size)
     }
 
+    @Test fun pauseAndAppendingToTheTailKeepTheCompletedNextEntryOffline() {
+        preload()
+        connected = false
+        queue.playing = false
+        ahead.onIsPlayingChanged(false)
+        assertEquals(bytes.size.toLong(), ahead.used.value)
+        player.addMediaItem(song(4).mediaItem(true))
+        queue.playing = true
+        ahead.onIsPlayingChanged(true)
+        preload()
+        player.seekToDefaultPosition(1)
+        assertArrayEquals(bytes, play())
+        assertEquals(listOf("2"), tracks)
+    }
+
+    @Test fun replacingTheNextEntryOrClearingWhilePausedReleasesIt() {
+        preload()
+        player.replaceMediaItem(1, song(2).mediaItem(true))
+        assertEquals(0L, ahead.used.value)
+        preload()
+        ahead.onIsPlayingChanged(false)
+        ahead.clear()
+        ahead.onIsPlayingChanged(true)
+        player.addMediaItem(song(4).mediaItem(true))
+        preload()
+        assertEquals(0L, ahead.used.value)
+        assertEquals(listOf("2", "2"), tracks)
+    }
+
+    @Test fun disablingPreloadCannotClaimACompletedButUnopenedFile() {
+        preload()
+        PreloadSettings.choose(app, PreloadOptions(PreloadNetwork.Off))
+        assertArrayEquals(bytes, play())
+        assertEquals(listOf("2", "2"), tracks)
+        assertEquals(0L, ahead.used.value)
+    }
+
     @Test fun clearingRetiresAReaderOnlyAfterCloseAndDoesNotRepopulateThisTrack() {
         preload()
         val from = ahead.source()
@@ -220,6 +277,7 @@ class NextAudioTest {
             player.replaceMediaItem(1, song(i + 10L).mediaItem(true))
             length = size
             mime = if (i == 4) "text/html" else "audio/mpeg"
+            preload()
             preload()
             assertEquals(0L, ahead.used.value)
         }
@@ -329,6 +387,129 @@ class NextAudioTest {
         preload()
         assertEquals(listOf(MAX_QUEUE - 1), inspected)
         assertEquals(listOf("2"), tracks)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun meteringCanInterruptAndResumeTheSameEntryWithoutReconnecting() {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val original = cm.activeNetworkInfo
+        try {
+            shadowOf(cm).setActiveNetworkInfo(org.robolectric.shadows.ShadowNetworkInfo.newInstance(
+                android.net.NetworkInfo.DetailedState.CONNECTED, ConnectivityManager.TYPE_WIFI, 0, true, true))
+            val network = checkNotNull(cm.activeNetwork)
+            val free = NetworkCapabilities.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED).build()
+            shadowOf(cm).setNetworkCapabilities(network, free)
+            PreloadSettings.choose(app, PreloadOptions())
+            duringRequest { call ->
+                shadowOf(cm).setNetworkCapabilities(network, NetworkCapabilities.Builder().build())
+                ahead.step()
+                assertTrue(call.isCanceled())
+            }
+            preload()
+            assertEquals(listOf("2"), tracks)
+            shadowOf(cm).setNetworkCapabilities(network, free)
+            preload()
+            assertEquals(listOf("2", "2"), tracks)
+            connected = false
+            assertArrayEquals(bytes, play())
+        } finally { shadowOf(cm).setActiveNetworkInfo(original) }
+    }
+
+    @Test fun carPausingStorageAllowsTheSameCandidateToResume() {
+        enableCar()
+        try {
+            duringRequest { call ->
+                CarKeeper.pause(app)
+                ahead.step()
+                assertTrue(call.isCanceled())
+            }
+            preload()
+            assertEquals(listOf("2"), tracks)
+            assertTrue(CarStore.stored(2).isEmpty())
+        } finally { CarKeeper.resume(app) }
+        preload()
+        assertEquals(listOf("2", "2"), tracks)
+        assertEquals(setOf(192), CarStore.stored(2))
+    }
+
+    @Test fun carYieldsToSustainedLoadingAndResumesAfterItStops() {
+        enableCar()
+        queue.left = 45_000
+        queue.headroom = 20_000
+        duringRequest { call ->
+            queue.loading = true
+            repeat(2) { ahead.step() }
+            assertFalse(call.isCanceled())
+            queue.loading = false
+            ahead.step()
+            queue.loading = true
+            repeat(2) { ahead.step() }
+            assertFalse(call.isCanceled())
+            ahead.step()
+            assertTrue(call.isCanceled())
+        }
+        preload()
+        assertEquals(listOf("2"), tracks)
+        queue.loading = false
+        preload()
+        assertEquals(listOf("2", "2"), tracks)
+        assertEquals(setOf(192), CarStore.stored(2))
+    }
+
+    @Test fun carStoresOnlyThreeCandidatesSeriallyAndKeepsTheirSpace() {
+        enableCar()
+        player.setMediaItems((1L..6L).map { song(it).mediaItem(true) }, 4, 0)
+        player.repeatMode = Player.REPEAT_MODE_ALL
+        CarStore.open(app)
+        val driver = CarDriver(player, scope)
+        try {
+            driver.step()
+            finish()
+            assertEquals(setOf(5L, 6L, 1L, 2L), CarStore.keep)
+            duringRequest { call ->
+                repeat(4) { ahead.step() }
+                assertFalse(call.isCanceled())
+                assertEquals(listOf("6"), tracks)
+            }
+            repeat(4) { preload() }
+            assertEquals(listOf("6", "1", "2"), tracks)
+            assertEquals(setOf(6L, 1L, 2L), CarStore.tracks())
+            assertEquals(4, player.currentMediaItemIndex)
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            assertEquals(listOf("6"), queue.carAhead().map { it.identity })
+            player.repeatMode = Player.REPEAT_MODE_ONE
+            assertTrue(queue.carAhead().isEmpty())
+        } finally { driver.stop() }
+    }
+
+    @Test fun carNeverExtendsTheWindowPastOnlineRestrictedOrRepeatedSongs() {
+        enableCar()
+        player.setMediaItems(listOf(song(1), song(0).copy(online = "demo/song"),
+            song(2).copy(restricted = true), song(3), song(4)).map { it.mediaItem(true) })
+        repeat(4) { preload() }
+        assertEquals(listOf("3"), tracks)
+        player.setMediaItems(listOf(1L, 1L, 5L, 5L, 6L).map { song(it).mediaItem(true) })
+        repeat(4) { preload() }
+        assertEquals(listOf("3", "5"), tracks)
+    }
+
+    @Test fun carSkipsThePlayersBufferAndClearingCancelsTheRestOfTheWindow() {
+        enableCar()
+        player.addMediaItem(song(4).mediaItem(true))
+        queue.headroom = queue.left + 2_000
+        preload()
+        assertEquals(listOf("3"), tracks)
+        duringRequest { call ->
+            ahead.clear()
+            CarStore.clear(1)
+            assertTrue(call.isCanceled())
+        }
+        queue.headroom = 42_000
+        player.addMediaItem(song(5).mediaItem(true))
+        ahead.onIsPlayingChanged(true)
+        repeat(3) { preload() }
+        assertTrue(CarStore.tracks().isEmpty())
+        assertEquals(listOf("3", "4"), tracks)
     }
 
     @Test fun carUsesOneSimpleCacheAndHonoursExistingHotspotConsentAndOfflineCopy() {

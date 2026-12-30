@@ -209,7 +209,7 @@ internal fun CarKeepSettings(nas: NasConnection, scroll: ScrollState, short: Boo
                 else CarMode.choose(context, k)
             }
         }
-        Text("边听边存和预加载下一首共用这份空间，存齐后没网也能放。清空时正在听的歌等换歌再删，特意存的不动。在线歌不存。",
+        Text("边听边存和预加载共用这份空间，最多提前存三首，存齐后没网也能放。清空时正在听的歌等换歌再删，特意存的不动。在线歌不存。",
             Modifier.padding(start = 16.dp, top = 8.dp), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
     }
 
