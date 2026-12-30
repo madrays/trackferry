@@ -280,7 +280,7 @@ func (s *Server) searchOnlineLyricCandidates(ctx context.Context, query, wantTit
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	hits, outs := s.Router.Online.Search(searchCtx, query)
+	hits, outs := s.Router.Online.MetadataSearch(searchCtx, query, nil)
 
 	// 确定纯歌名补搜词：默认用 track.Title；用户手动输入多词查询时取首段词兜底给未命中的 Subsonic / 音源补搜。
 	fallbackTitle := strings.TrimSpace(wantTitle)
@@ -299,7 +299,7 @@ func (s *Server) searchOnlineLyricCandidates(ctx context.Context, query, wantTit
 		}
 		if len(missed) > 0 {
 			fbCtx, fbCancel := context.WithTimeout(ctx, 7*time.Second)
-			fbHits, _ := s.Router.Online.SearchOnly(fbCtx, fallbackTitle, missed)
+			fbHits, _ := s.Router.Online.MetadataSearch(fbCtx, fallbackTitle, missed)
 			fbCancel()
 			seen := make(map[string]bool, len(hits))
 			for _, h := range hits {
@@ -363,7 +363,7 @@ func (s *Server) searchOnlineLyricCandidates(ctx context.Context, query, wantTit
 			defer func() { <-sem }()
 			lctx, lcancel := context.WithTimeout(ctx, 8*time.Second)
 			defer lcancel()
-			text, err := s.Router.Online.LyricsOf(lctx, cand)
+			text, err := s.Router.Online.MetadataLyricsOf(lctx, cand)
 			if err != nil || strings.TrimSpace(text) == "" {
 				return
 			}
@@ -621,7 +621,7 @@ func (s *Server) onlineLyricsCandidates(w http.ResponseWriter, r *http.Request) 
 	// 2. 当前线上曲目自身（如正在播放的 Subsonic / 网易云单曲）直查歌词，无需搜也能精准命中共存
 	if directCand != nil && s.Router != nil && s.Router.Online != nil {
 		lctx, lcancel := context.WithTimeout(ctx, 7*time.Second)
-		if text, err := s.Router.Online.LyricsOf(lctx, *directCand); err == nil && strings.TrimSpace(text) != "" {
+		if text, err := s.Router.Online.MetadataLyricsOf(lctx, *directCand); err == nil && strings.TrimSpace(text) != "" {
 			id := "online:" + directCand.Source + ":" + directCand.ID
 			seenIDs[id] = true
 			label := s.resolveSourceLabel(directCand.Source, directCand.Origin)
