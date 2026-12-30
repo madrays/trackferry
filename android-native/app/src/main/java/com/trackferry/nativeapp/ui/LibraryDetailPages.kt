@@ -1825,7 +1825,12 @@ internal fun LibraryCatalogScreen(
             }
 
             if (isTracks) {
-                item(key = "cat_songs_download") { DownloadCollection(catalog = songs, label = "下载整份曲库") }
+                item(key = "cat_songs_download") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
+                        if (songs.items.isNotEmpty() && !songs.loading) QueueTool("播放本页") { onPlayQueue(songs.items, 0) }
+                        DownloadCollection(catalog = songs, label = "下载整份曲库")
+                    }
+                }
                 songs.error?.let { item(key = "cat_songs_error") { ListMessage(it, failed = true) { PwaButton("重试", small = true, onClick = songs::retry) } } }
                 if (songs.items.isEmpty() && songs.error == null) item(key = "cat_songs_empty") {
                     if (songs.loading) LoadingState("正在加载歌曲…") else Text("曲库里还没有歌曲。", color = palette.ink3, fontSize = DesignTokens.TypeSize.body)

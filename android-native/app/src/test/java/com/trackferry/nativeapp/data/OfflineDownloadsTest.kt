@@ -36,6 +36,24 @@ class OfflineDownloadsTest {
         assertEquals(listOf("2", "6", "2"), attempts)
     }
 
+    @Test fun sustainedOutageParksRemainingDownloadsUntilRetry() = runBlocking {
+        var offline = true
+        val completed = mutableListOf<String>()
+        val work = OfflineDownloads(this) { track ->
+            if (offline) throw java.io.IOException("模拟断线")
+            completed.add(track.id)
+        }
+        work.enqueue(List(8) { song((it + 1).toString()) }, emptySet())
+        val paused = withTimeout(5_000) { work.state.first { it.paused } }
+        assertTrue(paused.waiting > 0)
+        assertEquals(8, paused.waiting + paused.failed.size)
+        offline = false
+        work.enqueue(paused.failed.map { it.track }, emptySet())
+        withTimeout(5_000) { work.state.first { it.active == null && it.waiting == 0 } }
+        assertEquals((1..8).map { it.toString() }.toSet(), completed.toSet())
+        assertEquals(8, completed.size)
+    }
+
     @Test fun cancellingAnAccountDropsPendingWork() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val attempts = mutableListOf<String>()

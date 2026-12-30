@@ -1976,10 +1976,10 @@ class NetworkRepository(
         return apiService.getSpeakerHandoffSnapshot(baseUrl, token, deviceId, qualityKey)
     }
 
-    suspend fun fetchHereRandomList(qualityKey: String = "original"): Result<Pair<String, List<Track>>> {
+    suspend fun fetchHereRandomList(qualityKey: String = "original", libraryRandom: Boolean = false): Result<Pair<String, List<Track>>> {
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
-        return apiService.getHereRandomList(baseUrl, token, qualityKey)
+        return apiService.getHereRandomList(baseUrl, token, qualityKey, libraryRandom)
     }
 
     suspend fun fetchSpeakerControlState(deviceId: String): Result<SpeakerControlState> {

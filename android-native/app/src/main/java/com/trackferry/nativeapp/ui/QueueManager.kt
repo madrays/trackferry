@@ -43,7 +43,7 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
     val queue = playback.queue
     val local = playback.outputTargetId == "local"
     val phone = app.playbackController
-    val owner = LocalListSession.current
+    val owner = LocalListSession.current?.takeUnless { app.switchingRepository.isSandboxMode() }
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var selection by remember(queue) { mutableStateOf<Set<Int>?>(null) }

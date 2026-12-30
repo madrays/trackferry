@@ -10,6 +10,8 @@ import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.player.PlaybackStore
+import com.trackferry.nativeapp.player.SleepTarget
+import com.trackferry.nativeapp.player.waitToPause
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -64,6 +66,46 @@ class RemoteControlContractTest {
             serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
             routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
         )
+    }
+
+    @Test fun libraryCreationSelectsTheRealTrackAndRandomUsesTheWholePool() = runBlocking {
+        server.createContext("/api/client/v1/play-sessions") { exchange ->
+            lastBody.set(exchange.requestBody.bufferedReader().use { it.readText() })
+            val view = """{"id":"virtual","rev":2,"at":512,"index":512,"total":513,"round":0,
+                "window":[{"slot":512,"index":512,"round":0,"id":71,"title":"虚构歌曲","playable":true}]}""".toByteArray()
+            exchange.sendResponseHeaders(201, view.size.toLong())
+            exchange.responseBody.use { it.write(view) }
+        }
+        val api = PlaySessions(localRepository().ListSession())
+        val song = ClientApiService.parseTrackObject(JSONObject("""{"id":71,"title":"虚构歌曲"}"""), "", "", "original")
+        api.library("name", song, com.trackferry.nativeapp.model.PlayMode.Sequential, 513)
+        val request = JSONObject(lastBody.get())
+        assertEquals(71, request.getInt("track_id"))
+        assertEquals("name", request.getJSONObject("source").getString("sort"))
+        assertFalse(request.has("start"))
+        api.library("added", null, com.trackferry.nativeapp.model.PlayMode.Shuffle, null)
+        val random = JSONObject(lastBody.get())
+        assertEquals("random", random.getJSONObject("source").getString("type"))
+        assertFalse(random.has("track_id"))
+    }
+
+    @Test fun legacyLibraryUsesTheTailAndRejectsRepeatedPages() = runBlocking {
+        var repeat = false
+        server.createContext("/api/library/tracks") { exchange ->
+            val page = exchange.requestURI.query.substringAfter("page=").substringBefore("&").toInt()
+            val first = if (repeat) 0 else (page - 1) * 100
+            val rows = org.json.JSONArray()
+            for (id in first + 1..minOf(309, first + 100)) rows.put(JSONObject().put("id", id).put("title", "歌曲$id"))
+            val body = JSONObject().put("items", rows).put("total", 309).put("page", page).toString().toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val api = PlaySessions(localRepository().ListSession())
+        val songs = api.legacyLibrary("added", 309)
+        assertEquals("309", songs.last().id)
+        assertEquals(309, songs.size)
+        repeat = true
+        assertTrue(runCatching { api.legacyLibrary("added", 309) }.isFailure)
     }
 
     @Test fun sessionRestoresAPausedPositionAndEditsOnlySelectedSlots() = runBlocking {
@@ -130,6 +172,26 @@ class RemoteControlContractTest {
         val repository = localRepository()
         assertEquals("甲", repository.tvSnapshot("tv-1").getOrThrow().tracks.single().title)
         assertTrue(repository.takeTvSnapshot("tv-1").exceptionOrNull()?.message.orEmpty().contains("20,000"))
+    }
+
+    @Test fun songTimerUsesTheCapturedDeviceAndRejectsAChangedTrack() = runBlocking {
+        val repository = localRepository()
+        server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
+            val body = """{"playback":{"revision":"first","entry":"second","index":0,"count":1,
+                "position_ms":5000,"phase":"playing"},"items":[{"id":17,"title":"虚构歌曲","duration_ms":5000}]}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val target = OutputTarget("tv-1", "虚构设备", "", OutputKind.Tv)
+        val end = SleepTarget("tv-1", target.name, 0, 0, "17")
+        assertTrue(runCatching { repository.waitToPause(target.copy(id = "tv-2"), end) }.isFailure)
+        assertTrue(runCatching { repository.waitToPause(target, end.copy(trackId = "18")) }.isFailure)
+        assertEquals("", lastBody.get())
+        repository.waitToPause(target, end)
+        val body = JSONObject(lastBody.get())
+        assertEquals("pause", body.getString("action"))
+        assertEquals("first", body.getString("revision"))
+        assertEquals("second", body.getString("entry"))
     }
 
     @Test fun castLastWindowJumpsByAbsoluteIndexAndRejectsChangedRevision() = runBlocking {

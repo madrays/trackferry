@@ -18,7 +18,9 @@ internal data class OfflineState(
     val active: Track? = null,
     val waiting: Int = 0,
     val failed: List<OfflineFailure> = emptyList(),
-)
+) {
+    val paused get() = active == null && waiting > 0
+}
 
 /** 只追加、串行取流。勾选一批时已保存的文件不会因再次点选被移除。 */
 internal class OfflineDownloads(
@@ -32,6 +34,7 @@ internal class OfflineDownloads(
     private var running: Job? = null
     private var current: Track? = null
     private var generation = 0L
+    private var consecutiveFailures = 0
 
     private fun publish() { _state.value = OfflineState(current, waiting.size, failed.values.toList()) }
 
@@ -44,8 +47,14 @@ internal class OfflineDownloads(
             added++
         }
         publish()
-        if (running == null) next()
+        if (running == null && added > 0) resume()
         return added
+    }
+
+    @Synchronized fun resume() {
+        if (running != null) return
+        consecutiveFailures = 0
+        next()
     }
 
     private fun next() {
@@ -64,9 +73,11 @@ internal class OfflineDownloads(
                 synchronized(this@OfflineDownloads) {
                     if (version == generation) {
                         issue?.let { failed[track.id] = it }
+                        consecutiveFailures = if (issue == null) 0 else consecutiveFailures + 1
                         current = null
                         running = null
-                        next()
+                        // 断网或存储空间不足时保留待办，避免整库反复撞上同一个错误。
+                        if (consecutiveFailures < 3) next()
                         publish()
                     }
                 }
@@ -87,6 +98,7 @@ internal class OfflineDownloads(
             running?.cancel()
             running = null
             current = null
+            consecutiveFailures = 0
             next()
         }
         publish()

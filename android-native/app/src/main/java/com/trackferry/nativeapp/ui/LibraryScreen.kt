@@ -2,7 +2,6 @@ package com.trackferry.nativeapp.ui
 
 import com.trackferry.nativeapp.stage.WaterPicture
 import com.trackferry.nativeapp.data.readCatalog
-import com.trackferry.nativeapp.data.catalogSlice
 import com.trackferry.nativeapp.data.bySongName
 import com.trackferry.nativeapp.data.TrackPageReader
 import com.trackferry.nativeapp.stage.WaterBackdrop
@@ -1348,19 +1347,12 @@ internal suspend fun playLibraryRandom(
     library: LibrarySnapshot,
     onPlayQueue: (List<Track>, Int) -> Unit,
 ) {
-    val owner = app?.networkRepository?.ListSession()
-    val songs = if (live && app != null && !app.networkRepository.isOffline) {
-        app.apiService.getHereRandomList(
-            app.activeBaseUrl(), app.serverConfig.value.deviceToken,
-            app.playbackStore.state.value.qualityTier.key, libraryRandom = true,
-        ).getOrNull()?.second.orEmpty()
-    } else withContext(Dispatchers.IO) {
-        val source = if (live && app != null && library.trackCount != null) {
-            playbackResult { app.networkRepository.catalogSlice() }.getOrNull().orEmpty()
-        } else library.tracks
-        source.shuffled().take(ListRules.FOLLOW)
+    if (live && app != null) {
+        app.haptics.mediumClick()
+        app.playbackController.randomLibrary()
+        return
     }
-    if (owner?.current() == false) return
+    val songs = library.tracks.shuffled().take(ListRules.FOLLOW)
     if (songs.isEmpty()) {
         app?.playbackStore?.setErrorMessage("暂时没有可随机播放的歌曲")
     } else if (app != null) {

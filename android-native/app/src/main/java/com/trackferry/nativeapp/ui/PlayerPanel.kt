@@ -141,17 +141,7 @@ internal suspend fun playRandomLibraryTracks(app: TrackFerryApp) {
         else app.playbackStore.setErrorMessage("曲库里还没有歌")
         return
     }
-    val result = app.apiService.getHereRandomList(
-        app.activeBaseUrl(),
-        config.deviceToken,
-        app.playbackStore.state.value.qualityTier.key,
-        libraryRandom = true,
-    )
-    if (config == app.serverConfig.value && app.currentMe.value.isLocalPlayer) {
-        val tracks = result.getOrNull()?.second.orEmpty()
-        if (tracks.isNotEmpty()) app.playbackController.playQueue(tracks, shuffled = true)
-        else app.playbackStore.setErrorMessage(if (result.isFailure) "暂时连不上服务器" else "曲库里还没有歌")
-    }
+    if (app.currentMe.value.isLocalPlayer) app.playbackController.randomLibrary()
 }
 
 @Composable

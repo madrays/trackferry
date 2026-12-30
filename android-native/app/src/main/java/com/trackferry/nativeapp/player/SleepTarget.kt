@@ -29,6 +29,7 @@ private suspend fun NetworkRepository.moment(target: OutputTarget): RemoteMoment
         val track = checkNotNull(snapshot.tracks.getOrNull(snapshot.index)) { "音箱没有在播放" }
         check(snapshot.runId > 0) { "无法确认音箱正在播放的歌曲" }
         val control = fetchSpeakerControlState(target.id).getOrThrow()
+        check(control.state in listOf("playing", "paused")) { "无法确认音箱状态" }
         return RemoteMoment(snapshot.runId, "", "", track.id,
             if (track.durationMs > 0) track.durationMs - snapshot.positionMs else Long.MIN_VALUE, control.state != "playing") {
             pauseSpeakerHandoff(target.id, snapshot.runId).getOrThrow()
@@ -45,6 +46,7 @@ private suspend fun NetworkRepository.moment(target: OutputTarget): RemoteMoment
 
 /** 设备没有曲终事件。进度只用来安排回读，暂停本身必须带原播放标识，让设备拒绝迟到的请求。 */
 internal suspend fun NetworkRepository.waitToPause(target: OutputTarget, plan: SleepTarget) {
+    check(plan.id == target.id && !plan.local && canUseHomeControl) { "播放设备已变化" }
     val owner = ListSession()
     if (!plan.afterSong) delay((plan.deadline - System.currentTimeMillis()).coerceAtLeast(0))
     owner.checkCurrent()

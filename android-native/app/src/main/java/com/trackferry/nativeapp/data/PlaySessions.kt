@@ -106,21 +106,27 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
         tracks
     }
 
-    suspend fun library(sort: String, track: Track, mode: PlayMode, expected: Int): JSONObject? {
-        val source = JSONObject().put("type", "library").put("sort", sort)
+    suspend fun library(sort: String, track: Track?, mode: PlayMode, expected: Int?): JSONObject? {
+        val source = if (track == null) JSONObject().put("type", "random").put("pool", "library")
+            else JSONObject().put("type", "library").put("sort", sort)
         val view = try {
-            create(source, mode, 0, trackId = checkNotNull(track.libraryNumber()))
+            create(source, mode, 0, trackId = track?.let { checkNotNull(it.libraryNumber()) })
         } catch (failure: AdminApiException) {
             if (failure.statusCode in listOf(404, 405) && failure.errorCode !in listOf("empty", "no_track")) return null
             throw failure
         }
-        check(view.getInt("total") == expected) { CHANGED }
-        val rows = view.getJSONArray("window")
-        check((0 until rows.length()).any {
-            val row = rows.getJSONObject(it)
-            row.getInt("slot") == view.getInt("at") && row.optLong("id") == track.libraryNumber() && row.optBoolean("playable")
-        }) { CHANGED }
+        check(expected == null || view.getInt("total") == expected) { CHANGED }
+        val first = initialTrack(view)
+        check(track == null || first.id == track.id) { CHANGED }
         return view
+    }
+
+    fun initialTrack(view: JSONObject): Track {
+        val rows = view.getJSONArray("window")
+        val row = (0 until rows.length()).asSequence().map(rows::getJSONObject)
+            .firstOrNull { it.getInt("slot") == view.getInt("at") && it.getInt("round") == view.getInt("round") }
+        check(row != null && row.optLong("id") > 0L && row.optBoolean("playable")) { CHANGED }
+        return ClientApiService.parseTrackObject(row, owner.catalogBase(), "", "original")
     }
 
     suspend fun find(queue: SessionQueue, query: String): List<Int> {

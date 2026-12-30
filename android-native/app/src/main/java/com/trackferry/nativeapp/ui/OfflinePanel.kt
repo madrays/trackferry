@@ -117,6 +117,13 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
                     if (status.waiting > 0) QueueTool("取消剩余下载") { downloads.cancel() }
                 }
             }
+            if (status.paused) {
+                QueueNote("连续下载失败，已暂停。还有 ${status.waiting} 首等待下载。", true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
+                    QueueTool("继续下载") { downloads.resume() }
+                    QueueTool("取消剩余下载") { downloads.cancel() }
+                }
+            }
             if (status.failed.isNotEmpty()) {
                 QueueTool("重试失败的 ${status.failed.size} 首") { app.saveOffline(status.failed.map { it.track }, owner) }
             }
