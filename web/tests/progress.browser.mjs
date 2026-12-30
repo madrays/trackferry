@@ -296,6 +296,36 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 const browser = await launchBrowser();
 
 try {
+  // 同一份内置逐字歌词在此刻、全文预览和手选回显中都要保留两行译文。
+  {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    await seedHereQueue(page, { song: { key: 't1', n: 1, track_id: 1, title: '示例', duration_ms: 30000 }, at: 9000 });
+    const lyrics = '[00:08.000]<00:08.000>甲<00:10.480>乙<00:10.880>丙<00:13.000>\n[00:08.000]译甲\n[00:08.000]译乙\n[00:13.000]丁';
+    const candidate = {
+      id: 'builtin', origin: 'builtin', source: 'local', source_label: '本地', format: 'yrc',
+      format_label: '逐字·含翻译', has_translation: true, line_count: 4, preview: '甲乙丙\n译甲', lyrics, selected: true,
+    };
+    const url = '**/api/library/tracks/1/lyrics';
+    await page.route(url, r => r.fulfill({ json: { lyrics, origin: 'builtin', choice: 'auto' } }));
+    await page.route(url + '/candidates', r => r.fulfill({ json: { selected: 'auto', candidates: [candidate] } }));
+    await page.route(url + '/choice', r => r.fulfill({ json: { lyrics, origin: 'builtin', choice: 'builtin' } }));
+    await page.goto(base + '/#/home');
+    const expected = ['甲乙丙', '译甲', '译乙', '丁'];
+    const words = page.locator('.sheet-words .w');
+    await words.first().waitFor({ timeout: 6000 });
+    assert.deepEqual(await words.allTextContents(), expected);
+    await page.getByRole('button', { name: /^选择歌词来源/ }).click();
+    await page.locator('.lp-expand-btn').click();
+    await page.locator('.lp-full').waitFor({ timeout: 6000 });
+    assert.deepEqual(await page.locator('.lp-full-line span').allTextContents(), expected);
+    assert.deepEqual(await page.locator('.lp-full-line em').allTextContents(), ['00:08', '00:08', '00:08', '00:13']);
+    await page.locator('.lp-row-hit').click();
+    await page.locator('.lyric-open.is-lit').waitFor({ timeout: 6000 });
+    assert.deepEqual(await words.allTextContents(), expected);
+    await ctx.close();
+  }
+
   // 没有本机转码器时，收回的单曲直接播原文件，不应一直查询省流副本。
   {
     const ctx = await browser.newContext({ serviceWorkers: 'block' });
