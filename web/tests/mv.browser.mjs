@@ -363,6 +363,26 @@ const checks = {
     if (process.argv[3]) await t.page.screenshot({ path: `${process.argv[3]}/set-folders.png` });
     await t.close();
   },
+  async MV文件夹从授权目录进入再返回() {
+    const t = await open('#/account'), card = t.page.locator('#set-mv');
+    const root = { name: '现场', path: '/vol1/现场' };
+    await t.page.route('**/api/library/folder/browse?*', (route) => {
+      const dir = new URL(route.request().url()).searchParams.get('dir');
+      return route.fulfill({ json: { dir, parent: '', authorized: dir ? [] : [root], dirs: [] } });
+    });
+    await card.getByRole('button', { name: 'MV 文件夹' }).first().click();
+    await card.getByRole('button', { name: '添加文件夹' }).click();
+    const pick = t.page.getByRole('button', { name: root.path });
+    await pick.waitFor();
+    assert.equal(await t.page.locator('.fold-sheet .fold-browse:empty').count(), 0);
+    await pick.click();
+    await t.page.getByRole('button', { name: /上一层/ }).waitFor();
+    assert.equal(await t.page.getByLabel('文件夹路径').inputValue(), root.path);
+    await t.page.getByRole('button', { name: /上一层/ }).click();
+    await pick.waitFor();
+    assert.equal(await t.page.getByLabel('文件夹路径').inputValue(), '');
+    await t.close();
+  },
   async MV文件夹没保存要说对原因() {
     const add = async (page, dir) => {
       const card = page.locator('#set-mv');

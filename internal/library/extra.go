@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -450,8 +451,51 @@ func Browse(dir string) ([]FolderChoice, error) {
 	return foldersIn(clean)
 }
 
+// BrowseRoot 只在起点显示可读的授权目录，沿用 Browse 对系统目录的限制。
+func BrowseRoot(raw string) (string, bool) {
+	dir, err := readableDir(raw)
+	return dir, err == nil && !hiddenTop[topOf(dir)] && !hiddenTop[topOf(realDir(dir))]
+}
+
+// BrowseWithin 从授权目录的句柄向下打开，子目录里的软链接也不能跳出授权根。
+func BrowseWithin(base, dir string) ([]FolderChoice, error) {
+	rel, err := filepath.Rel(base, dir)
+	if base == "" || err != nil || !filepath.IsLocal(rel) {
+		return nil, fs.ErrPermission
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, fs.ErrPermission
+	}
+	defer root.Close()
+	current, err := root.OpenRoot(rel)
+	if err != nil {
+		return nil, fs.ErrPermission
+	}
+	defer current.Close()
+	entries, err := fs.ReadDir(current.FS(), ".")
+	return folderChoices(dir, entries, err, func(name string) bool {
+		child, err := root.OpenRoot(filepath.Join(rel, name))
+		if err != nil {
+			return false
+		}
+		defer child.Close()
+		f, err := child.Open(".")
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		_, err = f.Readdirnames(1)
+		return err == nil || errors.Is(err, io.EOF)
+	})
+}
+
 func foldersIn(clean string) ([]FolderChoice, error) {
 	entries, err := os.ReadDir(clean)
+	return folderChoices(clean, entries, err, nil)
+}
+
+func folderChoices(clean string, entries []os.DirEntry, err error, readable func(string) bool) ([]FolderChoice, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrSourceRule("没有这个文件夹。")
 	} else if err != nil {
@@ -463,10 +507,14 @@ func foldersIn(clean string) ([]FolderChoice, error) {
 			continue
 		}
 		p := path.Join(clean, e.Name())
-		if !e.IsDir() {
-			if e.Type().IsRegular() {
+		if e.Type().IsRegular() {
+			continue
+		}
+		if readable != nil {
+			if !readable(e.Name()) {
 				continue
 			}
+		} else if !e.IsDir() {
 			if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
 				continue
 			}

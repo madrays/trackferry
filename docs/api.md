@@ -157,7 +157,7 @@
 | `GET /api/library/folders/tree` · `GET /api/library/folders/{id}?sort=&child_sort=&only=direct\|recursive` | 文件夹树；一个文件夹的子目录、歌曲、播放规则和续播位置。树带 `?summary=1` 只回开关和可用状态。大目录的歌曲按同一份曲库快照分批写入一个 JSON 响应。客户端可以先展示已读的行，读完整份响应后再把它用作播放列表。 |
 | `PUT /api/library/folders/setting` `{"enabled":true}` · `PUT /api/library/folder/dir` `{"dir":"","move":false}` | 文件夹视图开关；换音乐文件夹的路径，`dir` 为空恢复默认，`move` 表示整体搬迁、保留原来的收藏和规则（都要管理员） |
 | `POST /api/library/folder/extra` `{"dir":"/vol2/1000/Live"}` · `DELETE /api/library/folder/extra/{name}` | 在主文件夹之外再加一个音乐文件夹，或移出曲库（不动文件）。它在曲库里是一个叫 `name` 的顶层文件夹；移除后再加回来还用原名，除非主文件夹里已经有了同名的目录。收藏、歌单和规则认的是文件夹本身，不受名字影响。和已有的文件夹相同或互相包含时回 400（管理员） |
-| `GET /api/library/folder/browse?dir=` | 选文件夹时列出 `dir` 里的子文件夹，只有名字，不列系统目录；不带 `dir` 时给出起点，飞牛另有 `authorized`（已授权的目录）（管理员） |
+| `GET /api/library/folder/browse?dir=` | 音乐和 MV 共用的文件夹选择器（管理员）。`dirs` 列出子目录的名字和路径，不列系统目录。省略或留空 `dir` 回到起点。飞牛应用包的起点只在 `authorized` 返回可读的授权目录，`dirs` 为空。向下只列可读子目录，授权根的 `parent` 为空。越界返回 403 `folder_not_authorized`。 |
 | `GET /api/library/missing` · `/api/library/missing.csv` | 缺歌清单，不含已补上和移除的；导出同一份 |
 | `POST /api/library/missing/dismiss` `{"title":"","artist":"","back":false}` | 从缺歌清单移除；`back` 为撤销 |
 | `POST /api/library/playlists/{guid}/tracks` | 把曲库的歌加入曲库服务器上的歌单（本地歌单用 `/api/lists/{id}/items`） |

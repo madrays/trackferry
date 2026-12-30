@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,11 +77,118 @@ func TestFolderAddRemove(t *testing.T) {
 	}
 }
 
+// 系统临时目录在浏览黑名单中，在工作目录里建一棵测试目录树。
+func browseTestDir(t *testing.T) string {
+	t.Helper()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(cwd, ".browse-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func TestFolderBrowse(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := browseTestDir(t)
 	got := authorizedFolders(dir + "::/etc:" + dir + ":" + dir + "/none")
 	if len(got) != 1 || got[0].Path != dir {
 		t.Fatalf("%+v", got)
 	}
+}
+
+func TestFolderBrowseScope(t *testing.T) {
+	base := browseTestDir(t)
+	mkdir := func(name string) string {
+		t.Helper()
+		p := filepath.Join(base, name)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	music, live := mkdir("music"), mkdir("music/live")
+	mv, other := mkdir("mv"), mkdir("music-old")
+	locked, lockedRoot := mkdir("music/locked"), mkdir("locked")
+	for _, dir := range []string{locked, lockedRoot} {
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	}
+	link := filepath.Join(music, "outside")
+	if err := os.Symlink("../music-old", link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TRIM_DATA_ACCESSIBLE_PATHS", strings.Join([]string{music, mv, lockedRoot}, ":"))
+	s := &Server{Packaged: true}
+	type result struct {
+		Dir, Parent, Error, Message string
+		Authorized, Dirs            []library.FolderChoice
+	}
+	browse := func(dir string, status int) result {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.libraryFolderBrowse(w, httptest.NewRequest("GET", "/api/library/folder/browse?dir="+url.QueryEscape(dir), nil))
+		var got result
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != status {
+			t.Fatalf("browse %q: %d %s (%v)", dir, w.Code, w.Body, err)
+		}
+		return got
+	}
+	check := func(got []library.FolderChoice, paths ...string) {
+		t.Helper()
+		var want []library.FolderChoice
+		for _, p := range paths {
+			want = append(want, library.FolderChoice{Name: filepath.Base(p), Path: p})
+		}
+		if got == nil || !slices.Equal(got, want) {
+			t.Fatalf("got %#v, want %v", got, want)
+		}
+	}
+
+	start := browse("", http.StatusOK)
+	check(start.Dirs)
+	root := browse(music, http.StatusOK)
+	check(root.Authorized)
+	// 特权进程可能仍能读 000 目录，按实际读取结果核对。
+	if _, err := os.ReadDir(locked); err == nil {
+		check(start.Authorized, music, mv, lockedRoot)
+		check(root.Dirs, live, locked)
+	} else {
+		check(start.Authorized, music, mv)
+		check(root.Dirs, live)
+	}
+	child := browse(live, http.StatusOK)
+	check(child.Dirs)
+	if root.Dir != music || root.Parent != "" || child.Dir != live || child.Parent != music {
+		t.Fatalf("root %+v, child %+v", root, child)
+	}
+	for _, dir := range []string{"/", base, other, music + "/../music-old", link} {
+		if got := browse(dir, http.StatusForbidden); got.Error != "folder_not_authorized" || got.Message == "" || len(got.Dirs) != 0 {
+			t.Fatalf("%q: %+v", dir, got)
+		}
+	}
+
+	t.Setenv("TRIM_DATA_ACCESSIBLE_PATHS", music+":"+live)
+	if nested := browse(live, http.StatusOK); nested.Parent != "" {
+		t.Fatalf("nested root: %+v", nested)
+	}
+	t.Setenv("TRIM_DATA_ACCESSIBLE_PATHS", "")
+	start = browse("", http.StatusOK)
+	check(start.Dirs)
+	check(start.Authorized)
+	browse(music, http.StatusForbidden)
+
+	s.Packaged = false
+	plain := browse(music, http.StatusOK)
+	check(plain.Dirs, live, locked, link)
+	if plain.Parent != base {
+		t.Fatal(plain)
+	}
+	browse(other, http.StatusOK)
 }

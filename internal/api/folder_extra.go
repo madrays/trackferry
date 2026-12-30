@@ -64,48 +64,62 @@ func (s *Server) folderChanged(w http.ResponseWriter, r *http.Request) {
 }
 
 // libraryFolderBrowse lists the folders inside ?dir= for picking one. Without dir it tells where
-// to start: on fnOS the folders the user authorised and the volumes, else the top level.
+// to start: on fnOS only the folders the user authorised, else the top level.
 func (s *Server) libraryFolderBrowse(w http.ResponseWriter, r *http.Request) {
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
 	if dir != "" && !filepath.IsAbs(dir) {
 		writeError(w, http.StatusBadRequest, "bad_dir", "请填写以 / 开头的完整路径。")
 		return
 	}
-	start := dir == ""
-	if start {
-		dir = "/"
+	if dir != "" {
+		dir = filepath.Clean(dir)
 	}
-	dirs, err := library.Browse(dir)
+	var err error
+	parent := ""
+	dirs, authorized := []library.FolderChoice{}, []library.FolderChoice{}
+	switch {
+	case s.Packaged:
+		roots := authorizedFolders(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
+		if dir == "" {
+			authorized = roots
+			break
+		}
+		// 从最接近的授权根开始，根的“上一层”回到选择器起点。
+		root := ""
+		for _, c := range roots {
+			if (dir == c.Path || strings.HasPrefix(dir, c.Path+"/")) && len(c.Path) > len(root) {
+				root = c.Path
+			}
+		}
+		dirs, err = library.BrowseWithin(root, dir)
+		if errors.Is(err, os.ErrPermission) {
+			writeError(w, http.StatusForbidden, "folder_not_authorized", "无法浏览这个文件夹，请在飞牛应用设置中确认已授权且有读取权限。")
+			return
+		}
+		if dir != root {
+			parent = filepath.Dir(dir)
+		}
+	case dir == "":
+		dirs, err = library.Browse("/")
+	default:
+		dirs, err = library.Browse(dir)
+		if p := filepath.Dir(dir); p != "/" {
+			parent = p
+		}
+	}
 	if err != nil {
 		s.folderError(w, err, "文件夹列不出来，请重试")
 		return
 	}
-	resp := map[string]any{"dir": "", "parent": "", "authorized": []library.FolderChoice{}}
-	if start {
-		if s.Packaged {
-			dirs = slices.DeleteFunc(dirs, func(d library.FolderChoice) bool { return !strings.HasPrefix(d.Name, "vol") })
-			resp["authorized"] = authorizedFolders(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))
-		}
-	} else {
-		clean := filepath.Clean(dir)
-		resp["dir"] = clean
-		if p := filepath.Dir(clean); p != "/" {
-			resp["parent"] = p
-		}
-	}
-	resp["dirs"] = dirs
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{"dir": dir, "parent": parent, "authorized": authorized, "dirs": dirs})
 }
 
 // authorizedFolders reads fnOS's list of the folders the user authorised for the app.
 func authorizedFolders(list string) []library.FolderChoice {
 	out := []library.FolderChoice{}
 	for _, p := range strings.Split(list, ":") {
-		clean, err := library.ValidateFolderDir(p)
-		if err != nil || clean == "" {
-			continue
-		}
-		if fi, err := os.Stat(clean); err != nil || !fi.IsDir() {
+		clean, ok := library.BrowseRoot(p)
+		if !ok {
 			continue
 		}
 		c := library.FolderChoice{Name: filepath.Base(clean), Path: clean}

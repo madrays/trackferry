@@ -67,6 +67,7 @@ export function FolderPick({ packaged, onClose, add: put, title = '添加文件�
     setError('');
     try { await put(path.trim()); } catch (err) { setError((err as ApiError).message); setBusy(false); }
   };
+  const onlyAuthorized = at && !at.dir && !at.dirs.length && at.authorized.length > 0;
   const row = (f: { name: string; path: string }) => (
     <li key={f.path}><button type="button" disabled={busy} onClick={() => void open(f.path)}>
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>
@@ -82,12 +83,14 @@ export function FolderPick({ packaged, onClose, add: put, title = '添加文件�
         <button className="btn btn-primary" type="submit" disabled={busy || !path.trim()}>{busy ? '请稍等…' : '添加这个文件夹'}</button>
       </form>
       {!!at?.authorized.length && <><h3>已授权给 TrackFerry</h3><ul role="list" className="fold-browse">{at.authorized.map((f) => row({ ...f, name: f.path }))}</ul></>}
-      <h3>{at?.dir || (packaged ? '存储空间' : '容器里的文件夹')}</h3>
-      <ul role="list" className="fold-browse">
-        {at?.dir && <li><button type="button" disabled={busy} onClick={() => void open(at.parent)}><span>← 上一层</span></button></li>}
-        {at?.dirs.map(row)}
-      </ul>
-      {at && !at.dirs.length && <p className="hint">里面没有文件夹了。</p>}
+      {!onlyAuthorized && <>
+        <h3>{at?.dir || (packaged ? '存储空间' : '容器里的文件夹')}</h3>
+        <ul role="list" className="fold-browse">
+          {at?.dir && <li><button type="button" disabled={busy} onClick={() => void open(at.parent)}><span>← 上一层</span></button></li>}
+          {at?.dirs.map(row)}
+        </ul>
+        {at && !at.dirs.length && <p className="hint">里面没有文件夹了。</p>}
+      </>}
       <p className="hint">{packaged
         ? '看不到或读不了的文件夹，先到飞牛「应用中心 → TrackFerry → 应用设置 → 授权目录」添加它，权限选只读。'
         : '这里只能看到挂进容器的文件夹。没有的话，先在 compose.yaml 的 volumes 里加一行，例如 /vol2/1000/Live:/music-live:ro，执行 docker compose up -d，再回来选 /music-live。'}</p>
