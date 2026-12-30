@@ -15,7 +15,7 @@ public sealed class SmtcController : IDisposable
 {
     private readonly PlaybackStore _store;
     private readonly AppServices _services;
-    private TrackItem? _mvShown; // 卡片上正显示着哪首歌的 MV
+    private string? _mvShown; // 歌曲 MV 或独立视频的显示标识
     private readonly MediaPlayer _mediaPlayerAnchor;
     private readonly SystemMediaTransportControls _smtc;
     private bool _disposed;
@@ -63,7 +63,7 @@ public sealed class SmtcController : IDisposable
     private bool ShowMv()
     {
         var mv = _services.Mv;
-        if (!mv.OwnsKeys || mv.Show?.Track is not { } track)
+        if (!mv.OwnsKeys || mv.Show is not { } show)
         {
             if (_mvShown is null) return false;
             _mvShown = null;
@@ -71,14 +71,14 @@ public sealed class SmtcController : IDisposable
             OnPlaybackStateChanged(null, _store.IsPlaying);
             return true; // 上面已经同步过进度
         }
-        if (_mvShown?.Id != track.Id)
+        if (_mvShown != show.DisplayKey)
         {
-            _mvShown = track;
+            _mvShown = show.DisplayKey;
             var updater = _smtc.DisplayUpdater;
             updater.ClearAll();
             updater.Type = MediaPlaybackType.Video;
-            updater.VideoProperties.Title = track.Title;
-            updater.VideoProperties.Subtitle = $"{track.ArtistName} · MV";
+            updater.VideoProperties.Title = show.Title;
+            updater.VideoProperties.Subtitle = $"{show.Subtitle} · MV";
             updater.Update();
         }
         var status = mv.Playing ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;

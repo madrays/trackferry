@@ -27,25 +27,28 @@ public interface IMvFarLine
 public sealed class MvFarDevice(OutputTarget target, MvFarReading seen, IMvFarLine line) : IMvFar
 {
     private readonly string _entry = seen.Entry;
+    private readonly string _track = seen.Track;
     private MvFarReading _latest = seen;
 
     public string Name => target.Name;
 
-    public Task StopAsync() => line.PauseAsync(_latest);
+    private bool SameEntry => _latest.There && _latest.Entry == _entry && _latest.Track == _track;
+
+    public Task StopAsync() => SameEntry ? line.PauseAsync(_latest) : Task.CompletedTask;
 
     public async Task<MvFarState> StateAsync()
     {
         _latest = await line.ReadAsync();
         return !_latest.There ? MvFarState.Gone
-            : _latest.Entry != _entry ? MvFarState.Other
+            : !SameEntry ? MvFarState.Other
             : _latest.On ? MvFarState.Playing : MvFarState.Held;
     }
 
-    // 都在刚问过状态之后叫，用的是最新的列表版本
-    public Task ResumeAsync() => line.PressAsync("play", _latest);
+    // 退出和定时查看可能同时在等状态。发命令前再确认最新结果仍是原条目。
+    public Task ResumeAsync() => SameEntry ? line.PressAsync("play", _latest) : Task.CompletedTask;
 
     /// <summary>电视和投屏只有一首时，「下一首」会把这首从头再放；是不是只有一首，到这时才看。音箱放完一首自己会接歌。</summary>
-    public Task NextAsync() => target.Kind != OutputTargetKind.XiaoAiSpeaker && _latest.Count <= 1
+    public Task NextAsync() => !SameEntry || target.Kind != OutputTargetKind.XiaoAiSpeaker && _latest.Count <= 1
         ? Task.CompletedTask
         : line.PressAsync("next", _latest);
 }

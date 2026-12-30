@@ -24,10 +24,10 @@ public sealed partial class PlaybackStore
             ? (library is null ? _savedLocalQueueIndex : _savedLibraryIndex)
             : (library is null ? CurrentQueueIndex : _libraryIndex);
         IReadOnlyList<TrackItem> tracks = library is null ? (showRemote ? _savedLocalQueue! : _queue.ToList()) : [];
-        var state = new PlaybackUpdateState(tracks, index, ActivePlaylistId, library is not null,
+        var state = new PlaybackUpdateState(tracks, index, showRemote ? _savedPlaylistId : ActivePlaylistId, library is not null,
             (showRemote ? _savedLocalTrack : CurrentTrack)?.Id, showRemote ? _savedLocalPlaying : IsPlaying,
-            showRemote ? _audioEngine.ReadClockSnapshot().PositionSeconds : DisplayedPositionSeconds,
-            PlaybackMode, showRemote ? _savedShuffleSeed : _shuffleSeed);
+            showRemote ? SavedLocalPosition : DisplayedPositionSeconds,
+            showRemote ? _savedMode : PlaybackMode, showRemote ? _savedShuffleSeed : _shuffleSeed);
         if (library is not null)
         {
             await Task.Run(() =>
@@ -80,18 +80,18 @@ public sealed partial class PlaybackStore
             rawIndex -= start;
         }
 
-        var pos = showRemote ? _audioEngine.ReadClockSnapshot().PositionSeconds : DisplayedPositionSeconds;
+        var pos = showRemote ? SavedLocalPosition : DisplayedPositionSeconds;
         if (double.IsNaN(pos) || double.IsInfinity(pos) || pos < 0) pos = 0;
 
         return new PlaybackUpdateState(
             Tracks: rawList,
             Index: rawIndex,
-            PlaylistId: ActivePlaylistId,
+            PlaylistId: showRemote ? _savedPlaylistId : ActivePlaylistId,
             AllLibrary: false,
             TrackId: rawList[rawIndex].Id,
             Playing: false,
             Position: pos,
-            Mode: PlaybackMode,
+            Mode: showRemote ? _savedMode : PlaybackMode,
             ShuffleSeed: showRemote ? _savedShuffleSeed : _shuffleSeed);
     }
 

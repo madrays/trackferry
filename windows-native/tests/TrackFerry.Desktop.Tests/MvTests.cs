@@ -290,7 +290,7 @@ public sealed class MvTests
             FarAsked++;
             return Unknown is null ? Task.FromResult<IMvFar?>(Device) : Task.FromException<IMvFar?>(Unknown);
         }
-        public async Task<IMvPlayer> PlayerAsync(TrackItem track, MvItem item, double at, IMvEars ears)
+        public async Task<IMvPlayer> PlayerAsync(TrackItem? track, MvItem item, double at, IMvEars ears)
         {
             if (Refuses is not null) throw Refuses;
             Ears = ears;
@@ -312,6 +312,119 @@ public sealed class MvTests
         var mv = new MvController(host);
         mv.Open(Song());
         return (host, mv);
+    }
+
+    private static FolderVideoItem Video(long id, long? paired = null) =>
+        new(id, $"夜航 {id}", "mp4", "", "", 0, 0, 0, 0, paired);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FolderClickAndRetryKeepTheSelectedFileAndOnlyBorrowLocalSound(bool paired)
+    {
+        OneThread();
+        var far = new Far();
+        var host = new Host { Device = far, Items = [] };
+        var mv = new MvController(host);
+        var selected = Video(9007199254740993, paired ? 1 : null);
+        var other = Video(1);
+        mv.OpenFolder("夜航", [other, selected], selected);
+        Assert.Same(selected, host.Playing);
+        Assert.Null(mv.Show!.Track);
+        Assert.Equal(selected.Name, mv.Show.Title);
+        host.Ears.FirstFrame();
+        mv.SeekTo(21);
+        host.Ears.Failed(MvTrouble.Cut);
+        mv.Retry();
+        Assert.Same(selected, host.Playing);
+        Assert.Equal(21, mv.Position);
+        var late = host.Ears;
+        mv.Swap(Video(4)); // 不在选集里
+        Assert.Same(selected, host.Playing);
+        mv.Previous();
+        Assert.Same(other, host.Playing);
+        late.Ended();
+        Assert.True(mv.Playing);
+        mv.Skip();
+        Assert.Same(selected, host.Playing);
+        host.Ears.Ended();
+        Assert.Null(mv.Show);
+        Assert.Equal(["停", "放"], host.Songs.Calls);
+        Assert.Equal(0, host.FarAsked);
+        Assert.Empty(far.Calls);
+    }
+
+    [Fact]
+    public void FolderCannotSubstituteAnotherFileOrResumeAReplacedQueue()
+    {
+        OneThread();
+        var host = new Host();
+        var mv = new MvController(host);
+        var blocked = Video(5) with { Video = "hevc" };
+        var playable = Video(7, 1);
+        mv.OpenFolder("夜航", [blocked, playable], blocked);
+        Assert.Equal(MvPhase.Blocked, mv.Show!.Phase);
+        Assert.Empty(host.Songs.Calls);
+        Assert.Empty(host.Players);
+        host.Refuses = new MvException(MvTrouble.Gone);
+        mv.Swap(playable);
+        Assert.Equal(MvPhase.Failed, mv.Show.Phase);
+        Assert.Equal(["停", "放"], host.Songs.Calls);
+        host.Refuses = null;
+        mv.Retry();
+        Assert.Same(playable, host.Playing);
+        host.Songs.Key = "新队列里的同一首";
+        mv.Close();
+        Assert.Equal(["停", "放", "停"], host.Songs.Calls);
+        Assert.Equal(0, host.FarAsked);
+    }
+
+    [Theory]
+    [InlineData("hidden", false)]
+    [InlineData("hidden", true)]
+    [InlineData("cut", false)]
+    [InlineData("cut", true)]
+    [InlineData("before-frame", false)]
+    [InlineData("before-frame", true)]
+    public void FolderPauseWhileViewingRemoteOnlyHoldsTheBackgroundSong(string reason, bool pause)
+    {
+        OneThread();
+        var far = new Far();
+        var host = new Host { Device = far };
+        var mv = new MvController(host);
+        var video = Video(1, 1);
+        mv.OpenFolder("夜航", [video], video);
+        if (reason != "before-frame") host.Ears.FirstFrame();
+        if (reason == "hidden") mv.SetVisible(false);
+        else host.Ears.Failed(MvTrouble.Cut);
+        Assert.False(mv.OwnsKeys);
+        Assert.Equal(reason == "before-frame", host.Songs.On);
+        if (pause) mv.Pause(); // 远端视角的系统暂停由文件夹视频接收
+        mv.Close();
+        Assert.Equal(!pause, host.Songs.On);
+        Assert.Equal(0, host.FarAsked);
+        Assert.Empty(far.Calls);
+    }
+
+    [Fact]
+    public void FolderDoesNotWaitForOrInheritThePreviousSongsSpeaker()
+    {
+        var stopping = new TaskCompletionSource();
+        var far = new Far { Stopping = stopping.Task };
+        var (host, mv) = Opened(new Host { Device = far });
+        Assert.Equal(MvPhase.Hushing, mv.Show!.Phase);
+        mv.Close();
+        var file = Video(8, 1);
+        mv.OpenFolder("夜航", [file], file);
+        Assert.True(mv.Playing);
+        Assert.Same(file, host.Playing);
+        // 此前歌曲 MV 只对它请停的原条目收尾。文件夹不等它，也不在退出时重复发命令。
+        stopping.SetResult();
+        Until(() => far.Calls.Count == 2);
+        Assert.True(mv.Playing);
+        mv.Close();
+        Assert.Equal(1, host.FarAsked);
+        Assert.Equal(["停", "放"], far.Calls);
     }
 
     [Fact]
@@ -893,6 +1006,22 @@ public sealed class MvTests
         Assert.Equal(MvFarState.Other, await far.StateAsync());
         line.Now = MvFarReading.Nothing;
         Assert.Equal(MvFarState.Gone, await far.StateAsync());
+    }
+
+    [Fact]
+    public async Task AReusedRemoteEntryWithAnotherTrackIsNotResumed()
+    {
+        var line = new Line(new(true, true, "1", "e"));
+        var far = await MvFarLine.FindAsync("1", Tv, line, false);
+        Assert.NotNull(far);
+        var leave = new MvLeave("1", new Deck(null), far, _ => { });
+        await leave.HushAsync();
+        line.Now = new(true, false, "2", "e") { Count = 2 };
+        leave.Back();
+        await leave.Settled;
+        await far.ResumeAsync();
+        await far.NextAsync();
+        Assert.Single(line.Calls);
     }
 
     // ---- 本机的播放器

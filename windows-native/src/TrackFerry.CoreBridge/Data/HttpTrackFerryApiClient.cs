@@ -19,7 +19,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     private readonly HttpClient _http;
     private readonly HttpClient _sseHttp;
     private readonly SandboxTrackFerryApiClient _guideProvider;
+    private readonly object _sseGate = new();
     private CancellationTokenSource? _sseCts;
+    private bool _disposed;
     private string? _bearerToken;
     private Uri? _serverOrigin;
     private int _revocationNotified;
@@ -75,7 +77,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         string childSort = "name",
         string sort = "",
         CancellationToken ct = default,
-        bool? recursive = null)
+        bool? recursive = null,
+        Action<JsonElement?, int>? progress = null)
     {
         var target = string.IsNullOrWhiteSpace(folderId) ? "root" : folderId;
         var qs = new List<string>();
@@ -83,7 +86,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         if (!string.IsNullOrWhiteSpace(childSort)) qs.Add($"child_sort={Uri.EscapeDataString(childSort)}");
         if (!string.IsNullOrWhiteSpace(sort)) qs.Add($"sort={Uri.EscapeDataString(sort)}");
         var suffix = qs.Count > 0 ? "?" + string.Join("&", qs) : "";
-        return GetJsonAsync($"/api/client/v1/folders/{Uri.EscapeDataString(target)}{suffix}", ct);
+        return GetJsonAsync($"/api/client/v1/folders/{Uri.EscapeDataString(target)}{suffix}", ct,
+            folderProgress: recursive == null ? progress : null);
     }
 
     public async Task<(bool Ok, string Error)> SetListListeningAsync(
@@ -157,8 +161,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         _serverOrigin = ServerAuthGuard.TryParseOrigin(BaseUrl);
         _bearerToken = string.IsNullOrWhiteSpace(bearerToken) ? null : bearerToken.Trim();
         Interlocked.Exchange(ref _revocationNotified, 0);
-        _mvAdminSupported = null;
-        _mvAdminCheckedAt = DateTimeOffset.MinValue;
+        SetMvAdminSupported(Interlocked.Increment(ref _mvRequest), null);
     }
 
     /// <summary>
@@ -198,7 +201,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct, bool experience = false)
+    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct, bool experience = false,
+        Action<JsonElement?, int>? folderProgress = null)
     {
         if (!AllowsRequest(path)) return null;
         // 目录整层返回，读取和解析大响应不能排回界面线程。
@@ -207,17 +211,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         {
             var (req, sentToken) = CreateRequest(HttpMethod.Get, Url(path));
             if (experience) req.Headers.Add("X-TrackFerry-Experience", "1");
+            var completion = folderProgress == null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead;
             using (req)
-            using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(!folder))
+            using (var resp = await _http.SendAsync(req, completion, ct).ConfigureAwait(!folder))
             {
                 CheckTokenRejection(resp, sentToken);
+                using var idle = folderProgress == null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+                idle?.CancelAfter(_http.Timeout);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(!folder));
+                    if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(idle?.Token ?? ct).ConfigureAwait(!folder));
                     if (folder)
                         resp.EnsureSuccessStatusCode();
                     return null;
                 }
+                if (folderProgress != null)
+                    return await ReadFolderBatchesAsync(resp.Content, folderProgress, idle!).ConfigureAwait(false);
                 var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(!folder);
                 return string.IsNullOrWhiteSpace(text) ? null : JsonDocument.Parse(text);
             }
@@ -1597,6 +1606,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             var runsTask = GetJsonAsync("/api/takeover/runs?limit=120&keep_requests=1", ct);
             using var doc = await GetJsonAsync("/api/commands?limit=50", ct);
             using var runsDoc = await runsTask;
+            var gotRuns = HasRuns(runsDoc);
             var runOf = new Dictionary<long, JsonElement>();
             var list = new List<CommandFlowRecord>();
             var cuts = new List<CommandFlowRecord>();
@@ -1606,11 +1616,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 cuts.Add(RunFlow(run));
                 if (GetLong(run, "command_id") is > 0 and var command) runOf.TryAdd(command, run);
             }
-            if (doc is null || !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array) return new([.. list, .. cuts], runsDoc is not null, false);
+            if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return new([.. list, .. cuts], gotRuns, false);
             foreach (var c in arr.EnumerateArray())
                 list.Add(SpokenFlow(c, runOf.TryGetValue(GetLong(c, "id"), out var run) ? run : null));
             var have = list.Select(flow => flow.Id).ToHashSet();
-            lock (_tries) return new([.. list, .. cuts.Where(cut => have.Add(cut.Id)), .. _tries], runsDoc is not null, true);
+            lock (_tries) return new([.. list, .. cuts.Where(cut => have.Add(cut.Id)), .. _tries], gotRuns, true);
         }
         catch
         {
@@ -1622,7 +1634,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public async Task<IReadOnlyList<CommandFlowRecord>?> GetSpeakerSongsAsync(string deviceId, CancellationToken ct = default)
     {
         using var doc = await GetJsonAsync($"/api/takeover/runs?limit={FlowRow.Older}&device_id={Uri.EscapeDataString(deviceId)}", ct);
-        return doc is null ? null : RunsOf(doc).Select(RunFlow).ToList();
+        return HasRuns(doc) ? RunsOf(doc).Select(RunFlow).ToList() : null;
     }
 
     /// <summary>口令和试音的接管记录只用来断开前后两段连播：口令本身可能已经排到读取范围之外。</summary>
@@ -1645,8 +1657,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         return at;
     }
 
+    private static bool HasRuns(JsonDocument? doc) =>
+        doc is not null && doc.RootElement.ValueKind == JsonValueKind.Object &&
+        doc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array;
+
     private static IEnumerable<JsonElement> RunsOf(JsonDocument? doc) =>
-        doc is not null && doc.RootElement.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array ? runs.EnumerateArray() : [];
+        HasRuns(doc) ? doc!.RootElement.GetProperty("runs").EnumerateArray() : [];
 
     private static bool Asked(string state, int ms) => ms > 0 || state is not ("skipped" or "disabled" or "open" or "");
     private static bool Troubled(string state) => state is "restricted" or "timeout" or "error";
@@ -1874,10 +1890,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public Task StartLiveStreamAsync(CancellationToken ct = default)
     {
-        StopLiveStream();
-        if (!HomeControlAllowed) return Task.CompletedTask;
-        _sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _sseCts.Token;
+        CancellationToken token;
+        lock (_sseGate)
+        {
+            StopLiveStream();
+            if (_disposed || !HomeControlAllowed || ct.IsCancellationRequested) return Task.CompletedTask;
+            _sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            token = _sseCts.Token;
+        }
         _ = Task.Run(async () =>
         {
             while (!token.IsCancellationRequested)
@@ -1887,13 +1907,17 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var (req, sentToken) = CreateRequest(HttpMethod.Get, Url($"/api/client/v1/live?{NativeUpdateTarget}"));
                     using var _req = req;
                     req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-                    using var resp = await _sseHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token);
+                    // 服务端每 20 秒送心跳。断网后既不报错也不结束的连接要主动重建。
+                    using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    idle.CancelAfter(TimeSpan.FromSeconds(60));
+                    using var resp = await _sseHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, idle.Token);
+                    if (token.IsCancellationRequested) return;
                     CheckTokenRejection(resp, sentToken);
                     if (!resp.IsSuccessStatusCode)
                     {
                         if (resp.StatusCode == HttpStatusCode.Forbidden && ExperienceChanged is not null)
                         {
-                            CheckMode(resp, await resp.Content.ReadAsStringAsync(token));
+                            CheckMode(resp, await resp.Content.ReadAsStringAsync(idle.Token));
                             if (!HomeControlAllowed) return;
                         }
                         if (resp.StatusCode == HttpStatusCode.Unauthorized && Volatile.Read(ref _revocationNotified) == 1)
@@ -1908,7 +1932,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var currentEvent = "";
                     while (!token.IsCancellationRequested)
                     {
-                        var line = await reader.ReadLineAsync(token);
+                        idle.CancelAfter(TimeSpan.FromSeconds(60));
+                        var line = await reader.ReadLineAsync(idle.Token);
                         if (line is null) break;
                         if (line.Length == 0)
                         {
@@ -1929,28 +1954,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                             ExperienceChanged?.Invoke(this, EventArgs.Empty);
                             return;
                         }
-                        TryDispatchSseEvent(currentEvent, json);
+                        TryDispatchSseEvent(currentEvent, json, token);
                     }
                 }
-                catch when (!token.IsCancellationRequested)
+                catch (Exception) when (token.IsCancellationRequested) { return; }
+                catch (Exception)
                 {
-                    if (ExperienceChanged is not null)
-                    {
-                        ExperienceChanged.Invoke(this, EventArgs.Empty);
-                        return;
-                    }
-                    await Task.Delay(3000, token);
+                    // 断线只重连。切换模式由明确的 experience_changed 或 local_only 通知。
                 }
-                catch
-                {
-                    break;
-                }
+                // 正常 EOF 也稍等，避免代理反复返回空响应时空转。
+                await Task.Delay(3000, token);
             }
         }, token);
         return Task.CompletedTask;
     }
 
-    private void TryDispatchSseEvent(string eventName, string json)
+    private void TryDispatchSseEvent(string eventName, string json, CancellationToken token)
     {
         try
         {
@@ -1980,6 +1999,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 {
                     foreach (var flowEl in arr.EnumerateArray())
                     {
+                        if (token.IsCancellationRequested || !HomeControlAllowed) return;
                         if (flowEl.ValueKind == JsonValueKind.Object)
                         {
                             DispatchSingleFlow(flowEl);
@@ -2120,9 +2140,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public void StopLiveStream()
     {
-        _sseCts?.Cancel();
-        _sseCts?.Dispose();
-        _sseCts = null;
+        lock (_sseGate)
+        {
+            var previous = _sseCts;
+            _sseCts = null;
+            previous?.Cancel();
+            previous?.Dispose();
+        }
     }
 
     // ==================== 6. 电视与 DLNA / Chromecast 投放（修复 A9：合并 /api/tv/outputs 与 alias 改名） ====================
@@ -4830,7 +4854,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public void Dispose()
     {
-        StopLiveStream();
+        lock (_sseGate)
+        {
+            _disposed = true;
+            StopLiveStream();
+        }
         _http.Dispose();
         _sseHttp.Dispose();
     }

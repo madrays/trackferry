@@ -23,6 +23,7 @@ public sealed partial class CommentsDrawerControl : UserControl
 
     private readonly AppServices _services = AppServices.Instance;
     private readonly List<CommentVm> _items = new();
+    private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
     private TrackItem? _currentTrack;
     private bool _sortHot = true;
     private readonly CommentPaging _paging = new();
@@ -88,6 +89,7 @@ public sealed partial class CommentsDrawerControl : UserControl
         {
             _paging.Reset();
             _items.Clear();
+            _ids.Clear();
             SourceSummaryText.Text = "网易云 · 正在加载…";
             CommentsListStack.Children.Clear();
             CommentsScroller.ChangeView(null, 0, null, true);
@@ -113,8 +115,10 @@ public sealed partial class CommentsDrawerControl : UserControl
             return;
         }
 
+        var start = _items.Count;
         foreach (var c in page.Items)
         {
+            if (!string.IsNullOrEmpty(c.Id) && !_ids.Add(c.Id)) continue;
             _items.Add(new CommentVm
             {
                 Id = c.Id,
@@ -129,7 +133,7 @@ public sealed partial class CommentsDrawerControl : UserControl
         _totalCount = page.TotalCount > 0 ? page.TotalCount : _items.Count;
         SourceSummaryText.Text = _totalCount > 0 ? $"网易云　共 {_totalCount:N0} 条" : "网易云";
 
-        RenderList();
+        RenderList(start);
         if (!reset) return;
         // 从气泡点进来的停在那一条（对齐 Comments.tsx 的 start），其余从第一条开始
         var target = string.IsNullOrEmpty(locateId)
@@ -174,6 +178,7 @@ public sealed partial class CommentsDrawerControl : UserControl
     {
         if (!_sortHot) return;
         _sortHot = false;
+        _highlightCommentId = null;
         UpdateTabVisual();
         await LoadCommentsPageAsync(reset: true);
     }
@@ -194,10 +199,10 @@ public sealed partial class CommentsDrawerControl : UserControl
         return n.ToString("N0");
     }
 
-    private void RenderList()
+    private void RenderList(int start = 0)
     {
         var p = _services.ThemeManager.CurrentPalette;
-        CommentsListStack.Children.Clear();
+        if (start == 0) CommentsListStack.Children.Clear();
 
         var ordered = _items;
 
@@ -215,7 +220,7 @@ public sealed partial class CommentsDrawerControl : UserControl
             return;
         }
 
-        for (var idx = 0; idx < ordered.Count; idx++)
+        for (var idx = start; idx < ordered.Count; idx++)
         {
             var item = ordered[idx];
             var box = new StackPanel
@@ -226,6 +231,8 @@ public sealed partial class CommentsDrawerControl : UserControl
             };
 
             var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var leftMeta = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -274,6 +281,7 @@ public sealed partial class CommentsDrawerControl : UserControl
                     FontSize = 12,
                     Foreground = new SolidColorBrush(p.Ink3)
                 });
+                Grid.SetColumn(likesMeta, 1);
                 header.Children.Add(likesMeta);
             }
             box.Children.Add(header);
@@ -309,9 +317,7 @@ public sealed partial class CommentsDrawerControl : UserControl
                 box.Children.Add(foldBtn);
             }
 
-            CommentsListStack.Children.Add(box);
-
-            if (idx < ordered.Count - 1)
+            if (idx > 0)
             {
                 CommentsListStack.Children.Add(new Border
                 {
@@ -319,6 +325,7 @@ public sealed partial class CommentsDrawerControl : UserControl
                     Background = new SolidColorBrush(p.Line)
                 });
             }
+            CommentsListStack.Children.Add(box);
         }
 
         if (!_paging.HasMore)

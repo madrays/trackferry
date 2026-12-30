@@ -24,7 +24,9 @@ public sealed class DesktopLyricsWindow : IDisposable
 {
     private const string WindowClassName = "TrackFerryDesktopLyricsLayeredWindow";
     private const string UnlockClassName = "TrackFerryDesktopLyricsUnlockChip";
-    private const float LogicalWidth = 880f;
+    private const float PreferredWidth = 880f;
+    private float LogicalWidth { get; set; } = PreferredWidth;
+    private (string Top, string Bottom, double Progress, bool Active, string Scheme, bool Outline)? _lastBareFrame;
     private const float ToolbarTop = 8f;
     private const float ToolbarHeight = 32f;
     private const float PaletteTop = ToolbarTop + ToolbarHeight + 6f;
@@ -107,7 +109,7 @@ public sealed class DesktopLyricsWindow : IDisposable
             if (MathF.Abs(clamped - _fontSize) < 0.1f) return;
             _fontSize = clamped;
             PersistPrefs();
-            EnsureRenderSurface();
+            FitToMonitor();
             RenderFrame();
         }
     }
@@ -192,7 +194,7 @@ public sealed class DesktopLyricsWindow : IDisposable
         if (visible)
         {
             RefreshDpi();
-            EnsureRenderSurface();
+            FitToMonitor();
             Win32Interop.ShowWindow(_hwnd, Win32Interop.SW_SHOW);
             RenderFrame();
         }
@@ -257,12 +259,29 @@ public sealed class DesktopLyricsWindow : IDisposable
         }
     }
 
+    private void FitToMonitor()
+    {
+        if (_hwnd == IntPtr.Zero || _disposed || _isDragging) return;
+        _lastBareFrame = null;
+        var monitor = Win32Interop.MonitorFromWindow(_hwnd, Win32Interop.MONITOR_DEFAULTTONEAREST);
+        var info = new Win32Interop.MONITORINFO { cbSize = (uint)Marshal.SizeOf<Win32Interop.MONITORINFO>() };
+        if (!Win32Interop.GetMonitorInfoW(monitor, ref info)) return;
+        var work = info.rcWork;
+        LogicalWidth = Math.Clamp(MathF.Floor((work.Right - work.Left) / DpiScale), 520f, PreferredWidth);
+        EnsureRenderSurface();
+        (_windowX, _windowY) = StageStyles.LyricsPosition(_windowX, _windowY, _physWidth, _physHeight,
+            work.Left, work.Top, work.Right, work.Bottom);
+        Win32Interop.SetWindowPos(_hwnd, Win32Interop.HWND_TOPMOST, _windowX, _windowY, _physWidth, _physHeight,
+            Win32Interop.SWP_NOACTIVATE);
+    }
+
     private void EnsureRenderSurface()
     {
         var targetW = Math.Max(1, (int)MathF.Round(LogicalWidth * DpiScale));
         var targetH = Math.Max(1, (int)MathF.Round(LogicalHeight * DpiScale));
         if (_renderTarget is null || _physWidth != targetW || _physHeight != targetH)
         {
+            _lastBareFrame = null;
             _renderTarget?.Dispose();
             _renderTarget = new CanvasRenderTarget(_canvasDevice, LogicalWidth, LogicalHeight, _dpi);
             _physWidth = (int)_renderTarget.SizeInPixels.Width;
@@ -296,6 +315,10 @@ public sealed class DesktopLyricsWindow : IDisposable
         var colorScheme = CurrentColorPreset;
         var showChrome = !_isLocked && (_isPointerInside || _paletteExpanded || DateTimeOffset.UtcNow < _inlineToastUntilUtc);
         var (topLine, bottomLine, progress, isTopActive) = ResolveDualLines();
+        var frame = (topLine, bottomLine, progress, isTopActive, _colorPresetId, _enableOutline);
+        // 指针和解锁浮标仍然响应。没有工具栏、歌词也没动时不再读回整张位图。
+        if (!showChrome && _lastBareFrame is { } last && last == frame) return;
+        _lastBareFrame = null;
 
         using (var ds = _renderTarget.CreateDrawingSession())
         {
@@ -359,7 +382,8 @@ public sealed class DesktopLyricsWindow : IDisposable
             }
         }
 
-        BlitToLayeredWindow(_hwnd, _renderTarget, updateMainPos: true);
+        if (BlitToLayeredWindow(_hwnd, _renderTarget, updateMainPos: true) && !showChrome)
+            _lastBareFrame = frame;
     }
 
     private void UpdatePointerAndUnlockChipState()
@@ -383,7 +407,7 @@ public sealed class DesktopLyricsWindow : IDisposable
 
         // 锁定穿透态：鼠标移入歌词顶部居中热区（或停在解锁浮标上）立即浮现「解锁」快捷芯片
         var chipX = _windowX + (_physWidth - _unlockPhysW) / 2;
-        var chipY = Math.Max(6, _windowY + (int)(6 * DpiScale));
+        var chipY = _windowY + (int)(6 * DpiScale);
         var hotMarginX = (int)(110 * DpiScale);
         var hotHeight = (int)(56 * DpiScale);
         var inHotZone = pt.X >= chipX - hotMarginX && pt.X <= chipX + _unlockPhysW + hotMarginX &&
@@ -768,6 +792,7 @@ public sealed class DesktopLyricsWindow : IDisposable
     private (string Top, string Bottom, double Progress, bool IsTopActive) ResolveDualLines()
     {
         var doc = _store.CurrentLyrics;
+        if (doc?.TrackId != _store.CurrentTrack?.Id) doc = null;
         if (doc is null || doc.IsInstrumental || doc.Lines.Count == 0)
         {
             var title = _store.CurrentTrack is { } t ? $"{t.Title} — {t.ArtistName}" : "TrackFerry · 准备就绪";
@@ -778,7 +803,7 @@ public sealed class DesktopLyricsWindow : IDisposable
         }
 
         var idx = _store.ActiveLyricLineIndex;
-        if (idx < 0)
+        if (idx < 0 || idx >= doc.Lines.Count)
         {
             var first = doc.Lines[0].Text;
             var second = (_showTranslation ? LrcParser.LastTranslationLine(doc.Lines[0].Translation) : null)
@@ -882,9 +907,9 @@ public sealed class DesktopLyricsWindow : IDisposable
         }
     }
 
-    private void BlitToLayeredWindow(IntPtr targetHwnd, CanvasRenderTarget target, bool updateMainPos, int overrideX = 0, int overrideY = 0)
+    private bool BlitToLayeredWindow(IntPtr targetHwnd, CanvasRenderTarget target, bool updateMainPos, int overrideX = 0, int overrideY = 0)
     {
-        if (targetHwnd == IntPtr.Zero) return;
+        if (targetHwnd == IntPtr.Zero) return false;
 
         int dstX = overrideX;
         int dstY = overrideY;
@@ -902,7 +927,7 @@ public sealed class DesktopLyricsWindow : IDisposable
         var pixels = target.GetPixelBytes();
         var w = (int)target.SizeInPixels.Width;
         var h = (int)target.SizeInPixels.Height;
-        if (w <= 0 || h <= 0 || pixels.Length < w * h * 4) return;
+        if (w <= 0 || h <= 0 || pixels.Length < w * h * 4) return false;
 
         var screenDc = Win32Interop.GetDC(IntPtr.Zero);
         var memDc = Win32Interop.CreateCompatibleDC(screenDc);
@@ -925,7 +950,7 @@ public sealed class DesktopLyricsWindow : IDisposable
             };
 
             hBitmap = Win32Interop.CreateDIBSection(memDc, ref bmi, Win32Interop.DIB_RGB_COLORS, out var bitsPtr, IntPtr.Zero, 0);
-            if (hBitmap == IntPtr.Zero || bitsPtr == IntPtr.Zero) return;
+            if (hBitmap == IntPtr.Zero || bitsPtr == IntPtr.Zero) return false;
 
             Marshal.Copy(pixels, 0, bitsPtr, w * h * 4);
             oldBitmap = Win32Interop.SelectObject(memDc, hBitmap);
@@ -941,7 +966,7 @@ public sealed class DesktopLyricsWindow : IDisposable
                 AlphaFormat = Win32Interop.AC_SRC_ALPHA,
             };
 
-            Win32Interop.UpdateLayeredWindow(
+            return Win32Interop.UpdateLayeredWindow(
                 targetHwnd, screenDc, ref ptDst, ref size, memDc, ref ptSrc, 0, ref blend, Win32Interop.ULW_ALPHA);
         }
         finally
@@ -1126,6 +1151,7 @@ public sealed class DesktopLyricsWindow : IDisposable
             {
                 _isDragging = false;
             }
+            FitToMonitor();
             RenderFrame();
             return IntPtr.Zero;
         }
@@ -1138,13 +1164,18 @@ public sealed class DesktopLyricsWindow : IDisposable
                 _windowY = rect.Top;
             }
         }
+        else if (msg == Win32Interop.WM_DISPLAYCHANGE)
+        {
+            FitToMonitor();
+            RenderFrame();
+        }
         else if (msg == Win32Interop.WM_DPICHANGED)
         {
             var newDpi = (uint)(wParam.ToInt64() & 0xFFFF);
             if (newDpi >= 96 && newDpi <= 480)
             {
                 _dpi = newDpi;
-                EnsureRenderSurface();
+                FitToMonitor();
                 RenderFrame();
             }
         }
@@ -1179,14 +1210,14 @@ public sealed class DesktopLyricsWindow : IDisposable
                 break;
             case "color":
                 _paletteExpanded = !_paletteExpanded;
-                EnsureRenderSurface();
+                FitToMonitor();
                 RenderFrame();
                 break;
             case "layout":
                 _singleLineMode = !_singleLineMode;
                 PersistPrefs();
                 ShowInlineToast(_singleLineMode ? "单行居中模式" : "双行交替模式");
-                EnsureRenderSurface();
+                FitToMonitor();
                 RenderFrame();
                 break;
             case "dec":

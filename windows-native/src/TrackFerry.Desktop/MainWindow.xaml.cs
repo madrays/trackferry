@@ -120,6 +120,7 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _mvFromList;
+    private Action? _returnFromMv;
     private CancellationTokenSource? _toastCts;
 
     private void OnBrandAssetsChanged(object? sender, EventArgs e)
@@ -541,20 +542,38 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>看一首歌的 MV。从列表点开的，看完回到列表。</summary>
-    public void OpenMv(TrackItem track)
+    public void OpenMv(TrackItem track) => OpenMv(() => _services.Mv.Open(track));
+
+    internal void OpenFolderVideo(string folder, IReadOnlyList<FolderVideoItem> videos, FolderVideoItem video, Action back)
+        => OpenMv(() => _services.Mv.OpenFolder(folder, videos, video), back);
+
+    private void OpenMv(Action open, Action? back = null)
     {
         if (_services.Mv.Show is not null || LoginGateHost.Visibility == Visibility.Visible || NativeUpdateGate.Visibility == Visibility.Visible) return;
         _mvFromList = ImmersiveOverlayHost.Visibility != Visibility.Visible;
+        _returnFromMv = _mvFromList ? back : null;
         if (_mvFromList) OpenImmersiveOverlay();
         RightDrawerBorder.Visibility = DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
-        _services.Mv.Open(track);
+        open();
     }
 
     private void OnMvChanged()
     {
         if (_services.Mv.Show is not null || !_mvFromList) return;
         _mvFromList = false;
+        var back = _returnFromMv;
+        _returnFromMv = null;
+        var run = _services.Mv.RunId;
         CloseImmersiveOverlay();
+        if (back == null || RootShell.XamlRoot is not { } root) return;
+        var focus = FocusManager.GetFocusedElement(root);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_services.Mv.RunId == run && _services.Mv.Show == null &&
+                RootShell.XamlRoot == root && ReferenceEquals(focus, FocusManager.GetFocusedElement(root)) &&
+                LoginGateHost.Visibility != Visibility.Visible && NativeUpdateGate.Visibility != Visibility.Visible)
+                back();
+        });
     }
 
     public void CloseImmersiveOverlay()
@@ -924,7 +943,11 @@ public sealed partial class MainWindow : Window
     private void HideToTray()
     {
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
-        _services.TrayIcon?.MinimizeToTray();
+        if (_services.TrayIcon?.MinimizeToTray() != true)
+        {
+            ShowToast("托盘图标暂不可用，窗口已保持打开", ToastKind.Error);
+            return;
+        }
         if (_services.ConsumeTrayHint())
             _services.TrayIcon?.ShowBalloon("TrackFerry 还在后台", "音乐会接着放。点托盘图标打开窗口，右键可以切歌或退出。");
     }

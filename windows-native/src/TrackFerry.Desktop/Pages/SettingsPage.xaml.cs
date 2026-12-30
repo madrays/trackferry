@@ -28,6 +28,23 @@ public sealed partial class SettingsPage : Page
     private readonly HashSet<string> _knownLogTopics = new(StringComparer.OrdinalIgnoreCase);
     private ServerSettingsSnapshot? _lastSnap;
     private int _settingsVersion;
+    private readonly Dictionary<TextBox, string> _serverText = new();
+    private TrackFerry.CoreBridge.Data.ITrackFerryApiClient? _draftOwner;
+
+    // 同一连接的后台刷新只替换没被编辑过的值。换账号不带走原草稿。
+    private void RefreshText(TextBox box, string value)
+    {
+        if (!_serverText.TryGetValue(box, out var previous) || box.Text == previous) box.Text = value;
+        _serverText[box] = value;
+    }
+
+    private bool Saved(ApiActionResult result)
+    {
+        var message = string.IsNullOrWhiteSpace(result.Message) ? "请稍后重试" : result.Message;
+        NotifyFeedback(result.Ok ? result.Message : $"未保存：{message}", !result.Ok);
+        return result.Ok;
+    }
+
     private string? _editingWebhookId;
     private bool _editingWebhookEnabled = true;
     private Dictionary<string, string> _editingWebhookTemplates = new(StringComparer.Ordinal);
@@ -97,22 +114,29 @@ public sealed partial class SettingsPage : Page
         };
     }
 
+    private int _outputChange;
+
     private void OnAudioDevicesRefreshed(object? sender, EventArgs e)
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            var prev = _isInitializing;
-            _isInitializing = true;
-            try
-            {
-                _vm.RefreshAudioDevices();
-                AudioDeviceCombo.SelectedItem = _vm.SelectedDevice;
-            }
-            finally
-            {
-                _isInitializing = prev;
-            }
+            if (!IsLoaded) return;
+            SyncAudioDevices(_services.AudioEngine.IsNativeBackend ? null : _services.MediaAudioEngine.CachedDevices);
         });
+    }
+
+    private void SyncAudioDevices(IReadOnlyList<AudioDeviceInfo>? devices = null)
+    {
+        var previous = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            _vm.RefreshAudioDevices(devices);
+            AudioDeviceCombo.SelectedItem = _vm.SelectedDevice;
+            WasapiExclusiveSwitch.IsOn = _vm.IsExclusiveMode = _services.AudioEngine.OutputMode == WasapiOutputMode.ExclusiveBitPerfect;
+            AutoSampleRateSwitch.IsOn = _vm.AutoSampleRateSwitch = _services.AudioEngine.AutoSampleRateSwitch;
+        }
+        finally { _isInitializing = previous; }
     }
 
     private void OnExternalEqChanged(object? sender, EventArgs e)
@@ -541,6 +565,13 @@ public sealed partial class SettingsPage : Page
     private async Task RefreshServerAdminAsync()
     {
         var version = ++_settingsVersion;
+        var client = _services.ApiClient;
+        if (!ReferenceEquals(_draftOwner, client))
+        {
+            _draftOwner = client;
+            _serverText.Clear();
+            PublicBaseUrlBox.Text = AwayBaseUrlBox.Text = UpdateProxyBox.Text = "";
+        }
         var canAdmin = _services.CanSettings;
         ListeningExpander.IsEnabled = PlayingExpander.IsEnabled = SaveAcquireBtn.IsEnabled = CommentsExpander.IsEnabled = false;
         RetryListeningBtn.Visibility = RetryPlayingBtn.Visibility = RetryAcquireBtn.Visibility = RetryCommentsBtn.Visibility = Visibility.Collapsed;
@@ -559,9 +590,10 @@ public sealed partial class SettingsPage : Page
         _ = PushAudioSettings.LoadAsync();
         _ = RefreshNonMusicWordsAsync();
         await RefreshBrandSectionAsync();
-        var snap = await _services.ApiClient.GetServerSettingsAsync();
-        var session = _services.IsSandboxMode ? null : await _services.ApiClient.GetSessionAsync();
-        if (version != _settingsVersion || !_services.CanSettings) return;
+        var snap = await client.GetServerSettingsAsync();
+        if (version != _settingsVersion || client != _services.ApiClient) return;
+        var session = _services.IsSandboxMode ? null : await client.GetSessionAsync();
+        if (version != _settingsVersion || client != _services.ApiClient || !_services.CanSettings) return;
         _lastSnap = snap;
         var palette = _services.ThemeManager.CurrentPalette;
 
@@ -712,7 +744,7 @@ public sealed partial class SettingsPage : Page
             XiaomiUnlinkBtn.Visibility = snap.Xiaomi.Linked ? Visibility.Visible : Visibility.Collapsed;
 
             // 8. 音箱取歌地址与在外地址
-            PublicBaseUrlBox.Text = snap.PublicBaseUrl;
+            RefreshText(PublicBaseUrlBox, snap.PublicBaseUrl);
             AddressSummaryText.Text = string.IsNullOrWhiteSpace(snap.PublicBaseUrl)
                 ? "还没有设置"
                 : snap.PublicUrlFrom == "config" ? $"{snap.PublicBaseUrl}（安装时的地址）" : snap.PublicBaseUrl;
@@ -859,7 +891,7 @@ public sealed partial class SettingsPage : Page
             RenderWebhooks(snap.Webhooks, snap.WebhookAllResults, palette);
 
             // 19. 关于与更新（严格按 snap.UpdatePackaged 控制「抢先更新」显隐，按 UpdateInstallable 控制一键安装）
-            UpdateProxyBox.Text = snap.UpdateProxy;
+            RefreshText(UpdateProxyBox, snap.UpdateProxy);
             UpdateEarlyPanel.Visibility = snap.UpdatePackaged ? Visibility.Visible : Visibility.Collapsed;
             UpdateEarlySwitch.IsOn = snap.UpdateEarly;
             InstallUpdateBtn.Visibility = (snap.UpdateInstallable && snap.HasUpdate) ? Visibility.Visible : Visibility.Collapsed;
@@ -1978,23 +2010,31 @@ public sealed partial class SettingsPage : Page
 
     private void OnRefreshDevicesClick(object sender, RoutedEventArgs e)
     {
-        _vm.RefreshAudioDevices();
-        AudioDeviceCombo.ItemsSource = _vm.AudioDevices;
-        AudioDeviceCombo.SelectedItem = _vm.SelectedDevice;
+        SyncAudioDevices();
         NotifyFeedback("已刷新本机音频输出设备");
     }
 
     private async void OnAudioOutputChanged(object sender, RoutedEventArgs e)
     {
         if (_isInitializing) return;
+        if (sender == ReplayGainCombo)
+        {
+            _services.AudioEngine.ReplayGainMode = _vm.ReplayGainMode = GetSelectedTag(ReplayGainCombo) switch
+            {
+                "Track" => ReplayGainMode.Track,
+                "Album" => ReplayGainMode.Album,
+                _ => ReplayGainMode.Off
+            };
+            return;
+        }
+        var change = ++_outputChange;
         _vm.SelectedDevice = AudioDeviceCombo.SelectedItem as AudioDeviceInfo;
         _vm.IsExclusiveMode = WasapiExclusiveSwitch.IsOn;
         _vm.AutoSampleRateSwitch = AutoSampleRateSwitch.IsOn;
-        var rgTag = GetSelectedTag(ReplayGainCombo) ?? "Off";
-        _vm.ReplayGainMode = rgTag switch { "Track" => ReplayGainMode.Track, "Album" => ReplayGainMode.Album, _ => ReplayGainMode.Off };
-        _vm.CrossfadeMs = (int)CrossfadeSlider.Value;
-        await _vm.ApplyAudioOutputAsync();
-        NotifyFeedback(_vm.StatusFeedback);
+        var ok = await _vm.ApplyAudioOutputAsync();
+        if (!IsLoaded || change != _outputChange) return;
+        if (!ok) SyncAudioDevices();
+        NotifyFeedback(_vm.StatusFeedback, !ok);
     }
 
     private void OnCrossfadeChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -2002,7 +2042,7 @@ public sealed partial class SettingsPage : Page
         if (_isInitializing) return;
         var ms = (int)e.NewValue;
         CrossfadeLabel.Text = ms <= 0 ? "切歌淡化：关闭" : $"切歌淡化：{ms} ms";
-        OnAudioOutputChanged(sender, new RoutedEventArgs());
+        _services.AudioEngine.CrossfadeMs = _vm.CrossfadeMs = ms;
     }
 
     private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) =>
@@ -2226,7 +2266,9 @@ public sealed partial class SettingsPage : Page
             NotifyFeedback($"不能填写{relayKind}地址");
             return;
         }
-        var chk = await _services.ApiClient.CheckPublicUrlAsync(url);
+        var api = _services.ApiClient;
+        var chk = await api.CheckPublicUrlAsync(url);
+        if (api != _services.ApiClient || !IsLoaded || PublicBaseUrlBox.Text.Trim() != url) return;
         PublicUrlCheckText.Visibility = Visibility.Visible;
         PublicUrlCheckText.Text = chk.Ok
             ? $"回连检测通过（{chk.Ms} ms）"
@@ -2239,16 +2281,21 @@ public sealed partial class SettingsPage : Page
                 return;
             }
         }
-        var res = await _services.ApiClient.SavePublicUrlAsync(url);
+        if (api != _services.ApiClient || !IsLoaded || PublicBaseUrlBox.Text.Trim() != url) return;
+        var res = await api.SavePublicUrlAsync(url);
+        if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
+        _serverText[PublicBaseUrlBox] = url;
         AddressSummaryText.Text = url;
-        NotifyFeedback(res.Message);
     }
 
     private async void OnClearPublicUrlClick(object sender, RoutedEventArgs e)
     {
-        var res = await _services.ApiClient.ClearPublicUrlAsync();
+        var api = _services.ApiClient;
+        var draft = PublicBaseUrlBox.Text;
+        var res = await api.ClearPublicUrlAsync();
+        if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
+        _serverText[PublicBaseUrlBox] = draft;
         PublicUrlCheckText.Visibility = Visibility.Collapsed;
-        NotifyFeedback(res.Message);
         await RefreshServerAdminAsync();
     }
 
@@ -2260,7 +2307,9 @@ public sealed partial class SettingsPage : Page
             NotifyFeedback("请填一个在外面能打开 TrackFerry 的网址，例如 https://music.example.com");
             return;
         }
-        var chk = await _services.ApiClient.CheckNetworkAsync(raw);
+        var api = _services.ApiClient;
+        var chk = await api.CheckNetworkAsync(raw);
+        if (api != _services.ApiClient || !IsLoaded || AwayBaseUrlBox.Text.Trim() != raw) return;
         if (AwayUrlCheckText is not null)
         {
             AwayUrlCheckText.Visibility = Visibility.Visible;
@@ -2285,10 +2334,12 @@ public sealed partial class SettingsPage : Page
             if (!proceed) return;
             forceUnverified = verifyId is null;
         }
-        var res = await _services.ApiClient.SaveAwayUrlAsync(chk.Url, chk.ClientOk, chk.StreamOk, chk.CanSave, allowHttp, forceUnverified, verifyId);
-        NotifyFeedback(res.Message);
-        if (res.Ok)
+        if (api != _services.ApiClient || !IsLoaded || AwayBaseUrlBox.Text.Trim() != raw) return;
+        var res = await api.SaveAwayUrlAsync(chk.Url, chk.ClientOk, chk.StreamOk, chk.CanSave, allowHttp, forceUnverified, verifyId);
+        if (api != _services.ApiClient || !IsLoaded) return;
+        if (Saved(res))
         {
+            _serverText[AwayBaseUrlBox] = raw;
             await _services.SyncServerAddressesAsync();
             await RefreshServerAdminAsync();
         }
@@ -2343,9 +2394,12 @@ public sealed partial class SettingsPage : Page
     /// <summary>在外地址以服务端为准，并显示还没验证、各设备是否就绪。</summary>
     private async Task RefreshAwayStateAsync(string localAway)
     {
-        var net = await _services.ApiClient.GetNetworkStateAsync();
+        var version = _settingsVersion;
+        var api = _services.ApiClient;
+        var net = await api.GetNetworkStateAsync();
+        if (api != _services.ApiClient || version != _settingsVersion || !IsLoaded) return;
         var away = net?.AwayUrl ?? localAway;
-        AwayBaseUrlBox.Text = away;
+        RefreshText(AwayBaseUrlBox, away);
         DeleteAwayUrlBtn.Visibility = string.IsNullOrWhiteSpace(away) ? Visibility.Collapsed : Visibility.Visible;
         var lines = new List<string>();
         if (net is not null && away.Length > 0)
@@ -2365,11 +2419,14 @@ public sealed partial class SettingsPage : Page
     {
         var usingAway = _services.RouteManager.CurrentRoute == NetworkRouteKind.WanHttps;
         var tip = usingAway ? "你现在就在用它，删除后这台设备会断开。" : "删除后，在外面就打不开了。";
-        if (!await ConfirmAsync("删除在外地址", tip)) return;
-        var res = await _services.ApiClient.DeleteAwayUrlAsync();
-        NotifyFeedback(res.Message);
-        if (res.Ok)
+        var api = _services.ApiClient;
+        if (!await ConfirmAsync("删除在外地址", tip) || api != _services.ApiClient) return;
+        var draft = AwayBaseUrlBox.Text;
+        var res = await api.DeleteAwayUrlAsync();
+        if (api != _services.ApiClient || !IsLoaded) return;
+        if (Saved(res))
         {
+            _serverText[AwayBaseUrlBox] = draft;
             await _services.SyncServerAddressesAsync();
             await RefreshServerAdminAsync();
         }
@@ -2418,9 +2475,10 @@ public sealed partial class SettingsPage : Page
             sleepTo,
             RateLimitTogetherSwitch.IsOn);
 
-        var res = await _services.ApiClient.SaveListeningSettingsAsync(model);
+        var api = _services.ApiClient;
+        var res = await api.SaveListeningSettingsAsync(model);
+        if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
         ListeningSummaryText.Text = model.Listen ? $"开 · {model.IntervalMs / 1000.0:0.###}s" : "关";
-        NotifyFeedback(res.Message);
     }
 
     private async void OnSaveContinuousPlayClick(object sender, SelectionChangedEventArgs e)
@@ -2430,9 +2488,10 @@ public sealed partial class SettingsPage : Page
         RandomPoolRow.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
         var pool = GetSelectedTag(RandomPoolCombo) ?? loaded.Pool;
         var hours = int.TryParse(GetSelectedTag(AutoContinueDurationCombo), out var h) ? h : loaded.Hours;
-        var res = await _services.ApiClient.SavePlayingSettingsAsync(new PlayingSettings(single, pool, hours));
+        var api = _services.ApiClient;
+        var res = await api.SavePlayingSettingsAsync(new PlayingSettings(single, pool, hours));
+        if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
         ContinuousPlaySummaryText.Text = single ? "播完停止" : "继续随机放音乐";
-        NotifyFeedback(res.Message);
     }
 
     // ==================== 找歌：网易云 / 补全 / Subsonic / 转存 / 热评 ====================
@@ -2590,13 +2649,13 @@ public sealed partial class SettingsPage : Page
     {
         if (_isInitializing || !_services.CanSettings || !CommentsExpander.IsEnabled || _lastSnap?.Comments is null) return;
         CommentsCoverRow.Visibility = CommentsEnableSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
-        var res = await _services.ApiClient.SaveCommentsSettingsAsync(new CommentsSettingsModel(CommentsEnableSwitch.IsOn, CommentsCoverFallbackSwitch.IsOn));
-        if (res.Ok)
-        {
-            _services.HotComments.ClearCache();
-        }
-        CommentsSettingSummaryText.Text = !CommentsEnableSwitch.IsOn ? "关" : (CommentsCoverFallbackSwitch.IsOn ? "开 · 含翻唱" : "开 · 仅原版");
-        NotifyFeedback(res.Message);
+        var api = _services.ApiClient;
+        var enabled = CommentsEnableSwitch.IsOn;
+        var cover = CommentsCoverFallbackSwitch.IsOn;
+        var res = await api.SaveCommentsSettingsAsync(new CommentsSettingsModel(enabled, cover));
+        if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
+        _services.HotComments.ClearCache();
+        CommentsSettingSummaryText.Text = !enabled ? "关" : (cover ? "开 · 含翻唱" : "开 · 仅原版");
     }
 
     // ==================== 设备与安全：缓存 / 这台设备 / 界面形象 / HA / Webhook / 日志诊断 / 备份 / 密码 ====================
@@ -3418,13 +3477,19 @@ public sealed partial class SettingsPage : Page
         NotifyFeedback((await _services.ApiClient.LogoutAsync()).Message);
     }
 
-    private async void OnSaveUpdateProxyClick(object sender, RoutedEventArgs e)
-        => NotifyFeedback((await _services.ApiClient.SaveUpdateProxyAsync(UpdateProxyBox.Text)).Message);
+    private async void OnSaveUpdateProxyClick(object sender, RoutedEventArgs e) => await SaveProxyAsync(clear: false);
 
-    private async void OnClearUpdateProxyClick(object sender, RoutedEventArgs e)
+    private async void OnClearUpdateProxyClick(object sender, RoutedEventArgs e) => await SaveProxyAsync(clear: true);
+
+    private async Task SaveProxyAsync(bool clear)
     {
-        UpdateProxyBox.Text = string.Empty;
-        NotifyFeedback((await _services.ApiClient.SaveUpdateProxyAsync("")).Message);
+        var api = _services.ApiClient;
+        var draft = UpdateProxyBox.Text;
+        var value = clear ? "" : draft;
+        var res = await api.SaveUpdateProxyAsync(value);
+        if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
+        _serverText[UpdateProxyBox] = value;
+        if (clear && UpdateProxyBox.Text == draft) UpdateProxyBox.Text = "";
     }
 
     private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
@@ -3814,10 +3879,13 @@ public sealed partial class SettingsPage : Page
 
     // ==================== 辅助工具 ====================
 
-    private void NotifyFeedback(string msg)
+    private void NotifyFeedback(string msg) => NotifyFeedback(msg, false);
+
+    private void NotifyFeedback(string msg, bool failed)
     {
         StatusFeedbackText.Text = msg;
-        _services.MainWindow?.ShowToast(msg);
+        if (failed) _services.MainWindow?.ShowToast(msg, MainWindow.ToastKind.Error);
+        else _services.MainWindow?.ShowToast(msg);
     }
 
     private async Task<bool> ConfirmAsync(string title, string message)

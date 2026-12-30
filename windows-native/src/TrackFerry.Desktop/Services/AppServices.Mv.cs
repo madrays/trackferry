@@ -39,8 +39,8 @@ public sealed partial class AppServices
                 MvPlayerChanged?.Invoke(player);
             }
             ReturnMvOutput();
-            if (Mv.Show is not { Phase: MvPhase.Failed } failed) return;
-            MvTracks.Forget(failed.Track.Id); // 重试时重新读一遍，文件可能换过
+            if (Mv.Show is not { Phase: MvPhase.Failed, Track: { } track }) return;
+            MvTracks.Forget(track.Id); // 重试时重新读一遍，文件可能换过
             _ = MvTracks.RefreshAsync(MvIndex.AtLeast);
         };
         return (tracks, mv);
@@ -74,7 +74,7 @@ public sealed partial class AppServices
         if (_mvPlayer is { } player) player.Volume = PlaybackStore.LocalVolume;
         ReturnMvOutput();
         var now = DateTimeOffset.UtcNow;
-        if (Mv.Show is { Phase: MvPhase.On or MvPhase.Failed } && now - _mvFarAsked >= FarEvery)
+        if (Mv.Show is { Track: not null, Phase: MvPhase.On or MvPhase.Failed } && now - _mvFarAsked >= FarEvery)
         {
             _mvFarAsked = now;
             _ = Mv.WatchFarAsync();
@@ -120,11 +120,22 @@ public sealed partial class AppServices
 
     // 播放键、媒体键、全局快捷键、托盘和小窗口都走下面几个：看 MV 时管 MV，其余时候和原来一样管歌。
 
+    // 正看着远端设备也能打开文件夹视频。加载、断流时的媒体键同样不能落到远端。
+    private bool FolderKeepsLocal => Mv.Show is { Track: null } && PlaybackStore.ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop;
+
     /// <summary>按键现在归 MV 时，到界面线程上去做。</summary>
     private bool MvTakes(Action act)
     {
-        if (!Mv.OwnsKeys) return false;
-        OnUi(() => { if (Mv.OwnsKeys) act(); });
+        var run = Mv.RunId;
+        if (!Mv.OwnsKeys && !FolderKeepsLocal) return false;
+        var target = PlaybackStore.ActiveOutputTarget;
+        var key = PlaybackStore.Mv.Song()?.Key;
+        OnUi(() =>
+        {
+            if (run != Mv.RunId || target.Id != PlaybackStore.ActiveOutputTarget.Id ||
+                target.Kind != PlaybackStore.ActiveOutputTarget.Kind || key != PlaybackStore.Mv.Song()?.Key) return;
+            if (Mv.OwnsKeys || FolderKeepsLocal) act();
+        });
         return true;
     }
 
@@ -135,34 +146,49 @@ public sealed partial class AppServices
     public Task PlayAsync() => MvTakes(Mv.Play) ? Task.CompletedTask : PressSongAsync(true);
     public Task PauseAsync() => MvTakes(Mv.Pause) ? Task.CompletedTask : PressSongAsync(false);
 
+    private int _songPress;
+
     private Task PressSongAsync(bool play)
     {
+        var press = Interlocked.Increment(ref _songPress);
         if (Mv.Show is null) return SetSongAsync(play);
+        var run = Mv.RunId;
+        var target = PlaybackStore.ActiveOutputTarget;
+        var song = PlaybackStore.CurrentTrack;
+        var key = PlaybackStore.Mv.Song()?.Key;
+        bool SameSong() => target.Id == PlaybackStore.ActiveOutputTarget.Id && target.Kind == PlaybackStore.ActiveOutputTarget.Kind &&
+            ReferenceEquals(song, PlaybackStore.CurrentTrack) && key == PlaybackStore.Mv.Song()?.Key;
         OnUi(async () =>
         {
+            if (press != Volatile.Read(ref _songPress) || run != Mv.RunId || !SameSong()) return;
             Mv.SongKey(play);
+            var afterKey = Mv.RunId;
             if (play && Mv.Show is null) await PlaybackStore.ReturnMvOutput(); // 独占输出先还回来再出声
+            if (press != Volatile.Read(ref _songPress) || afterKey != Mv.RunId || !SameSong()) return;
             try { await SetSongAsync(play); }
             catch (Exception error) { CoreBridge.Diagnostics.DiagLog.W("MV", "按键没能传给歌曲", error); }
         });
         return Task.CompletedTask;
     }
 
-    private Task SetSongAsync(bool play) => PlaybackStore.IsPlaying == play ? Task.CompletedTask : PlaybackStore.TogglePlayPauseAsync();
+    private Task SetSongAsync(bool play) => !play ? PlaybackStore.PauseSongAsync()
+        : PlaybackStore.IsPlaying ? Task.CompletedTask : PlaybackStore.TogglePlayPauseAsync();
 
     public Task NextTrackAsync() => MvTakes(Mv.Skip) ? Task.CompletedTask : ChangeSongAsync(true);
-    public Task PreviousTrackAsync() => MvTakes(() => Mv.SeekTo(0)) ? Task.CompletedTask : ChangeSongAsync(false);
+    public Task PreviousTrackAsync() => MvTakes(Mv.Previous) ? Task.CompletedTask : ChangeSongAsync(false);
 
     private Task ChangeSongAsync(bool next)
     {
-        if (Mv.Show?.Phase == MvPhase.Opening) OnUi(Mv.Abandon);
+        var run = Mv.RunId;
+        if (Mv.Show?.Phase == MvPhase.Opening) OnUi(() => { if (run == Mv.RunId) Mv.Abandon(); });
         return next ? PlaybackStore.NextAsync() : PlaybackStore.PreviousAsync();
     }
 
     public Task StopPlaybackAsync()
     {
         if (MvTakes(Mv.Stop)) return Task.CompletedTask;
-        if (Mv.Show is not null) OnUi(Mv.Stop);
+        var run = Mv.RunId;
+        if (Mv.Show is not null) OnUi(() => { if (run == Mv.RunId) Mv.Stop(); });
         return PlaybackStore.StopAsync();
     }
     public Task SeekPlaybackAsync(TimeSpan to) => MvTakes(() => Mv.SeekTo(to.TotalSeconds)) ? Task.CompletedTask : PlaybackStore.CommitSeekAsync(to);
@@ -170,7 +196,7 @@ public sealed partial class AppServices
     /// <summary>调音量，返回调完的百分比。MV 从本机出声，看它的时候调本机的。</summary>
     public int NudgeVolume(float by)
     {
-        if (Mv.OwnsKeys) return (int)Math.Round((PlaybackStore.LocalVolume = Math.Clamp(PlaybackStore.LocalVolume + by, 0f, 1f)) * 100);
+        if (Mv.OwnsKeys || FolderKeepsLocal) return (int)Math.Round((PlaybackStore.LocalVolume = Math.Clamp(PlaybackStore.LocalVolume + by, 0f, 1f)) * 100);
         PlaybackStore.SetVolume(PlaybackStore.Volume + by);
         return (int)Math.Round(PlaybackStore.Volume * 100);
     }
@@ -180,7 +206,7 @@ public sealed partial class AppServices
     public void ToggleMute()
     {
         var store = PlaybackStore;
-        if (!Mv.OwnsKeys || store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) store.ToggleMute();
+        if ((!Mv.OwnsKeys && !FolderKeepsLocal) || store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop) store.ToggleMute();
         else if (store.LocalVolume > 0.0001f) (_mvVolumeBefore, store.LocalVolume) = (store.LocalVolume, 0f);
         else store.LocalVolume = Math.Max(0.15f, _mvVolumeBefore);
     }
@@ -209,15 +235,20 @@ public sealed partial class AppServices
             if (!app.CanUseHomeControl || target.Kind == OutputTargetKind.LocalDesktop || app.LiveApiClient is not { } client)
                 return Task.FromResult<IMvFar?>(null);
             var store = app.PlaybackStore;
-            return MvFarLine.FindAsync(track, target, new MvFarLine(client, target, () => app.CanUseHomeControl),
+            bool StillSelected() => app.CanUseHomeControl && app.IsCurrent(client) &&
+                store.ActiveOutputTarget.Id == target.Id && store.ActiveOutputTarget.Kind == target.Kind;
+            return MvFarLine.FindAsync(track, target, new MvFarLine(client, target, StillSelected),
                 wasOn: store.IsPlaying && store.CurrentTrack?.Id == track);
         }
 
-        public async Task<IMvPlayer> PlayerAsync(TrackItem track, MvItem item, double at, IMvEars ears)
+        public async Task<IMvPlayer> PlayerAsync(TrackItem? track, MvItem item, double at, IMvEars ears)
         {
             if (app.LiveApiClient is not { } client || app.MainWindow is not { } window) throw new MvException(MvTrouble.Offline);
+            var run = app.Mv.RunId;
             await app.PlaybackStore.BorrowOutputForMvAsync();
-            var player = await MvPlayer.OpenAsync(client.OpenMvFile(track.Id, item.Id), item, at, ears,
+            if (!app.IsCurrent(client) || run != app.Mv.RunId) throw new MvException(MvTrouble.Offline);
+            var file = track == null ? client.OpenFolderVideo(item.Id) : client.OpenMvFile(track.Id, item.Id);
+            var player = await MvPlayer.OpenAsync(file, item, at, ears,
                 app.AudioEngine.SelectedDeviceId, () => app.PlaybackStore.LocalVolume, window.DispatcherQueue);
             player.Closing += () =>
             {

@@ -166,10 +166,11 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             return;
         }
 
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
-        _loadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var loadToken = _loadCts.Token;
+        var loading = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var loadToken = loading.Token;
+        var prior = Interlocked.Exchange(ref _loadCts, loading);
+        prior?.Cancel();
+        prior?.Dispose();
 
         _usingSandbox = false;
         _ = _sandboxFallback.PauseAsync();
@@ -478,35 +479,29 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         bool autoSampleRateSwitch,
         CancellationToken ct = default)
     {
+        if (_disposed || mode == WasapiOutputMode.ExclusiveBitPerfect) return false;
+        try
+        {
+            DeviceInformation? device = null;
+            if (!string.IsNullOrWhiteSpace(deviceId) && !string.Equals(deviceId, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                device = await DeviceInformation.CreateFromIdAsync(deviceId).AsTask(ct).ConfigureAwait(false);
+                if (device is null) return false;
+            }
+            if (_disposed || ct.IsCancellationRequested) return false;
+            _player.AudioDevice = device;
+        }
+        catch (Exception) { return false; }
+
         SelectedDeviceId = deviceId;
         AutoSampleRateSwitch = autoSampleRateSwitch;
-
-        if (!string.IsNullOrWhiteSpace(deviceId) && !string.Equals(deviceId, "default", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var info = await DeviceInformation.CreateFromIdAsync(deviceId).AsTask().ConfigureAwait(false);
-                if (info is not null)
-                {
-                    _player.AudioDevice = info;
-                }
-            }
-            catch { }
-        }
-        else
-        {
-            try { _player.AudioDevice = null; } catch { }
-        }
-
-        // Media Foundation 兜底引擎仅支持共享混音模式，不支持 WASAPI 独占，绝不谎报独占成功
         OutputMode = WasapiOutputMode.Shared;
-        await _sandboxFallback.ConfigureOutputAsync(deviceId, WasapiOutputMode.Shared, autoSampleRateSwitch, ct).ConfigureAwait(false);
-        return mode != WasapiOutputMode.ExclusiveBitPerfect;
+        return await _sandboxFallback.ConfigureOutputAsync(deviceId, WasapiOutputMode.Shared, autoSampleRateSwitch, ct).ConfigureAwait(false);
     }
 
     private void TriggerDeviceRefreshAsync()
     {
-        if (Interlocked.Exchange(ref _deviceRefreshRunning, 1) == 1) return;
+        if (_disposed || Interlocked.Exchange(ref _deviceRefreshRunning, 1) == 1) return;
         _ = Task.Run(async () =>
         {
             try
@@ -514,25 +509,23 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
                 var selector = MediaDevice.GetAudioRenderSelector();
                 var defaultId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
                 var devices = await DeviceInformation.FindAllAsync(selector).AsTask().ConfigureAwait(false);
-                if (devices.Count > 0)
+                var list = new List<AudioDeviceInfo>(devices.Count + 1)
                 {
-                    var list = new List<AudioDeviceInfo>(devices.Count + 1)
-                    {
-                        new("default", "系统默认输出设备（跟随 Windows 混音器）", true, false, 192000, 24)
-                    };
-                    foreach (var d in devices)
-                    {
-                        list.Add(new AudioDeviceInfo(
-                            d.Id,
-                            d.Name,
-                            string.Equals(d.Id, defaultId, StringComparison.OrdinalIgnoreCase),
-                            false,
-                            192000,
-                            24));
-                    }
-                    _cachedDevices = list;
-                    DevicesRefreshed?.Invoke(this, EventArgs.Empty);
+                    new("default", "系统默认输出设备（跟随 Windows 混音器）", true, false, 192000, 24)
+                };
+                foreach (var d in devices)
+                {
+                    list.Add(new AudioDeviceInfo(
+                        d.Id,
+                        d.Name,
+                        string.Equals(d.Id, defaultId, StringComparison.OrdinalIgnoreCase),
+                        false,
+                        192000,
+                        24));
                 }
+                if (_disposed || _cachedDevices.SequenceEqual(list)) return;
+                _cachedDevices = list;
+                DevicesRefreshed?.Invoke(this, EventArgs.Empty);
             }
             catch { }
             finally
@@ -541,6 +534,9 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             }
         });
     }
+
+    // 刷新通知只读取缓存，避免重新发起一轮枚举。
+    internal IReadOnlyList<AudioDeviceInfo> CachedDevices => _cachedDevices;
 
     public IReadOnlyList<AudioDeviceInfo> EnumerateDevices()
     {
@@ -641,8 +637,9 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     {
         if (_disposed) return;
         _disposed = true;
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
+        var loading = Interlocked.Exchange(ref _loadCts, null);
+        loading?.Cancel();
+        loading?.Dispose();
         _player.MediaEnded -= OnMediaEnded;
         try { _currentMediaSource?.Dispose(); } catch { }
         try { _previewMediaSource?.Dispose(); } catch { }

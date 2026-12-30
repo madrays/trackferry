@@ -31,16 +31,20 @@ public sealed partial class LibraryPage
     private string _folderTrackSort = "";
     private readonly HashSet<string> _expandedFolders = new(StringComparer.Ordinal);
     private bool _folderSidebarOpen = true;
+    private bool _compactFolders, _compactTreeOpen, _folderPreview;
+    private HttpTrackFerryApiClient? _folderClient;
     private bool _suppressFolderRuleEvents;
     private int _folderPlayRequest;
     private CancellationTokenSource? _folderLoad;
 
-    private void CancelFolderRequests()
+    private void CancelFolderRequests(bool keepVideoReturn = false)
     {
+        if (!keepVideoReturn) _folderVideoReturn = null;
         _folderPlayRequest++;
         _folderLoad?.Cancel();
         _folderLoad = null;
         _folderDetail = null;
+        _folderPreview = false;
         if (_mode != "folders") _folderTree = null;
     }
 
@@ -80,7 +84,7 @@ public sealed partial class LibraryPage
         }
     }
 
-    private async Task LoadFoldersViewAsync(string folderId, bool resetTrackSort = true)
+    private async Task LoadFoldersViewAsync(string folderId, bool resetTrackSort = true, string? focusChild = null)
     {
         if (_services.ActiveRepository is not CoreMusicRepository core)
         {
@@ -88,11 +92,19 @@ public sealed partial class LibraryPage
             return;
         }
 
-        CancelFolderRequests();
+        var client = _services.LiveApiClient;
+        CancelFolderRequests(keepVideoReturn: !resetTrackSort && folderId == _activeFolderId && _folderClient == client);
+        if (_folderClient != client)
+        {
+            _folderClient = client;
+            _folderTree = null;
+            _expandedFolders.Clear();
+            folderId = "";
+        }
         using var request = new CancellationTokenSource();
         _folderLoad = request;
         bool Current() => !request.IsCancellationRequested && _mode == "folders" &&
-            ReferenceEquals(_folderLoad, request) && ReferenceEquals(_services.ActiveRepository, core);
+            ReferenceEquals(_folderLoad, request) && ReferenceEquals(_services.ActiveRepository, core) && client == _services.LiveApiClient;
         if (resetTrackSort)
         {
             _folderTrackSort = "";
@@ -117,7 +129,22 @@ public sealed partial class LibraryPage
             _activeFolderId = folderId;
             ExpandAncestorsInTree(folderId);
             RenderFolderTreeList();
-            var detail = await core.GetFolderDetailAsync(folderId, _folderChildSort, _folderTrackSort, request.Token);
+            var progress = new Progress<FolderReadProgress>(part =>
+            {
+                if (!Current()) return;
+                if (part.Preview is { } preview && preview.Folder.Id == folderId)
+                {
+                    _folderDetail = preview;
+                    _folderPreview = true;
+                    LoadingRing.IsActive = false;
+                    LoadingPanel.Visibility = Visibility.Collapsed;
+                    FoldersView.Visibility = Visibility.Visible;
+                    RenderFolderDetail(preview);
+                }
+                if (_folderPreview && _folderDetail is { } shown)
+                    FolderReadHint.Text = $"正在读取歌曲　{part.TracksRead:N0} / {shown.Folder.DirectTracks:N0}";
+            });
+            var detail = await core.GetFolderDetailAsync(folderId, _folderChildSort, _folderTrackSort, request.Token, progress: progress);
             if (!Current()) return;
             if (detail == null || detail.Folder.Id != folderId)
             {
@@ -125,11 +152,14 @@ public sealed partial class LibraryPage
                 ShowFolderEmpty("找不到这个文件夹，可能已在 NAS 上重命名或移动。", true);
                 return;
             }
+            if (_folderPreview && _folderDetail is { } first && first.Videos.SequenceEqual(detail.Videos))
+                detail = detail with { Videos = first.Videos };
+            _folderPreview = false;
             _folderDetail = detail;
-            FolderEmptyPanel.Visibility = Visibility.Collapsed;
-            FolderHeroCard.Visibility = Visibility.Visible;
-            FolderRulesExpander.IsEnabled = true;
+            var childIndex = focusChild == null ? -1 : FindFolderChild(detail, focusChild);
+            _folderChildRenderLimit = Math.Max(_folderChildRenderLimit, childIndex + 1);
             RenderFolderDetail(detail);
+            if (childIndex >= 0) FocusFolderChild(detail, childIndex);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception)
@@ -138,12 +168,21 @@ public sealed partial class LibraryPage
         }
         finally
         {
-            if (ReferenceEquals(_folderLoad, request)) _folderLoad = null;
+            if (ReferenceEquals(_folderLoad, request))
+            {
+                _folderLoad = null;
+                if (_folderDetail == null) _folderVideoReturn = null;
+            }
         }
     }
 
     private void ShowFolderEmpty(string message, bool allowResetRoot)
     {
+        _folderDetail = null;
+        _folderPreview = false;
+        FolderReadHint.Visibility = FolderTracksFilterBox.Visibility = FolderVideosSection.Visibility = Visibility.Collapsed;
+        _shownVideos = [];
+        FolderVideosList.ItemsSource = FolderTracksList.ItemsSource = null;
         FolderHeroCard.Visibility = Visibility.Collapsed;
         FolderChildrenSection.Visibility = Visibility.Collapsed;
         FolderTracksSection.Visibility = Visibility.Collapsed;
@@ -367,7 +406,7 @@ public sealed partial class LibraryPage
             };
 
             var rowHost = new Grid();
-            var rowGrid = new Grid { Padding = new Thickness(8 + depth * 14, 4, 8, 4), ColumnSpacing = 4 };
+            var rowGrid = new Grid { Padding = new Thickness(8 + Math.Min(depth, 4) * 14, 4, 8, 4), ColumnSpacing = 4 };
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -402,7 +441,9 @@ public sealed partial class LibraryPage
                 rowGrid.Children.Add(arrow);
             }
 
-            var contentRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+            var contentRow = new Grid { ColumnSpacing = 7, VerticalAlignment = VerticalAlignment.Center };
+            contentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            contentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             contentRow.Children.Add(new FontIcon
             {
                 FontFamily = FluentIconsFont,
@@ -443,22 +484,25 @@ public sealed partial class LibraryPage
             {
                 titleBlock.Text = node.Name;
             }
+            Grid.SetColumn(titleBlock, 1);
             contentRow.Children.Add(titleBlock);
 
             var labelBtn = new Button
             {
                 Content = contentRow,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(4, 3, 4, 3),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(labelBtn, $"{node.Name}，{node.TotalTracks} 首{(isActive ? "，当前目录" : "")}");
+            ToolTipService.SetToolTip(labelBtn, $"{node.Name} · {node.TotalLabel}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(labelBtn, $"{node.Name}，{node.TotalLabel}{(isActive ? "，当前目录" : "")}");
             labelBtn.Tag = "row:" + id;
             labelBtn.Click += async (_, _) =>
             {
-                _treeFocusId = id;
+                if (_compactFolders) CloseCompactTree();
+                else _treeFocusId = id;
                 _treeFocusArrow = false;
                 await LoadFoldersViewAsync(id);
             };
@@ -466,7 +510,7 @@ public sealed partial class LibraryPage
             rowGrid.Children.Add(labelBtn);
 
             var tail = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-            if (node.RandomExcluded || node.InheritedExcluded)
+            if (node.HasSongs && (node.RandomExcluded || node.InheritedExcluded))
             {
                 tail.Children.Add(new FontIcon
                 {
@@ -478,7 +522,9 @@ public sealed partial class LibraryPage
             }
             tail.Children.Add(new TextBlock
             {
-                Text = node.TotalTracks.ToString("N0"),
+                Text = node.TotalLabel,
+                MaxWidth = 104,
+                TextWrapping = TextWrapping.Wrap,
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = new SolidColorBrush(isActive ? p.Stone : p.Ink3),
@@ -530,6 +576,11 @@ public sealed partial class LibraryPage
         var folder = detail.Folder;
         var p = _services.ThemeManager.CurrentPalette;
 
+        FolderHeroCard.Visibility = Visibility.Visible;
+        FolderEmptyPanel.Visibility = Visibility.Collapsed;
+        FolderReadHint.Visibility = _folderPreview ? Visibility.Visible : Visibility.Collapsed;
+        FolderRulesExpander.IsEnabled = FolderResumeBtn.IsEnabled = !_folderPreview;
+        FolderRulesExpander.Visibility = FolderHeroActions.Visibility = folder.HasSongs ? Visibility.Visible : Visibility.Collapsed;
         FolderUpBtn.Visibility = string.IsNullOrWhiteSpace(folder.ParentId) ? Visibility.Collapsed : Visibility.Visible;
 
         // 面包屑（尖角分隔）
@@ -563,7 +614,8 @@ public sealed partial class LibraryPage
             if (!isLast)
             {
                 var targetId = crumb.Id;
-                btn.Click += async (_, _) => await LoadFoldersViewAsync(targetId);
+                var below = detail.Breadcrumbs[i + 1].Id;
+                btn.Click += async (_, _) => await LoadFoldersViewAsync(targetId, focusChild: below);
             }
             FolderBreadcrumbPanel.Children.Add(btn);
         }
@@ -575,10 +627,12 @@ public sealed partial class LibraryPage
         if (!string.IsNullOrWhiteSpace(folder.SourceName) && !string.Equals(folder.SourceName, folder.Name, StringComparison.Ordinal))
             metaParts.Add(folder.SourceName);
         if (folder.ChildCount > 0) metaParts.Add($"{folder.ChildCount:N0} 个子目录");
-        if (folder.DirectTracks > 0) metaParts.Add($"{folder.DirectTracks:N0} 首本层歌曲");
-        if (folder.TotalTracks > folder.DirectTracks) metaParts.Add($"共 {folder.TotalTracks:N0} 首");
+        var hasHere = folder.DirectTracks > 0 || folder.DirectMvs > 0;
+        var hasBelow = folder.TotalTracks > folder.DirectTracks || folder.TotalMvs > folder.DirectMvs;
+        if (hasHere) metaParts.Add((hasBelow ? "本层 " : "") + folder.DirectLabel);
+        if (hasBelow) metaParts.Add("共 " + folder.TotalLabel);
         FolderHeroMeta.Text = string.Join(" · ", metaParts);
-        FolderAboutView.Show(detail.About, p);
+        FolderAboutView.Show(folder.HasSongs ? detail.About : null, p);
 
         var activeRules = new List<string>();
         if (detail.RandomExcluded) activeRules.Add("不参与随机");
@@ -587,7 +641,7 @@ public sealed partial class LibraryPage
         if (detail.Listening.Remember) activeRules.Add("跨设备记进度");
         if (detail.Listening.ByTitle) activeRules.Add("按歌名排序");
 
-        if (activeRules.Count > 0)
+        if (folder.HasSongs && activeRules.Count > 0)
         {
             FolderHeroRuleHint.Text = string.Join(" · ", activeRules);
             FolderHeroRuleHint.Visibility = Visibility.Visible;
@@ -602,7 +656,7 @@ public sealed partial class LibraryPage
         // 智能播放按钮（透传 listId / ordered / effectiveSort）
         FolderHeroActions.Children.Clear();
         var isPureCategory = folder.DirectTracks == 0 && folder.TotalTracks > 0;
-        var isMixed = folder.DirectTracks > 0 && folder.ChildCount > 0;
+        var isMixed = folder.DirectTracks > 0 && folder.TotalTracks > folder.DirectTracks;
         if (isPureCategory)
         {
             var playAll = new Button
@@ -646,7 +700,7 @@ public sealed partial class LibraryPage
                 try
                 {
                     var all = await _services.CoreRepository.GetFolderDetailAsync(folder.Id, sort: _folderTrackSort, recursive: true);
-                    if (_activeFolderId != folder.Id || client != _services.LiveApiClient) return;
+                    if (!ReferenceEquals(_folderDetail, detail) || client != _services.LiveApiClient) return;
                     if (all == null || all.Tracks.Count == 0) { _services.MainWindow?.ShowToast("没有可加入的曲库歌曲"); return; }
                     if (_services.MainWindow is { } window) await window.ChoosePlaylistForTracksAsync(all.Tracks);
                 }
@@ -681,6 +735,9 @@ public sealed partial class LibraryPage
             FolderResumeBanner.Visibility = Visibility.Collapsed;
         }
 
+        if (_folderPreview)
+            foreach (var action in FolderHeroActions.Children.OfType<Button>()) action.IsEnabled = false;
+
         // 规则面板
         _suppressFolderRuleEvents = true;
         FolderRandomExcludeToggle.IsOn = detail.RandomExcluded;
@@ -704,10 +761,64 @@ public sealed partial class LibraryPage
         UpdateFolderSortButtonStyles(detail);
 
         RenderFolderChildren(detail);
-        RenderFolderTracks(detail);
+        RenderFolderFiles(detail);
     }
 
     private int _folderColumns = 1;
+
+    private void OnFoldersSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width <= 0) return;
+        _compactFolders = e.NewSize.Width < 760;
+        if (!_compactFolders) _compactTreeOpen = false;
+        SyncFolderSidebar();
+    }
+
+    private void SyncFolderSidebar()
+    {
+        // 窄窗在目录树和详情间切换，恢复宽窗后仍尊重手动收起的选择。
+        var sideBySide = !_compactFolders && _folderSidebarOpen;
+        var tree = sideBySide || _compactTreeOpen;
+        FoldersSidebarCol.Width = new GridLength(sideBySide ? 296 : 0);
+        FoldersView.ColumnSpacing = sideBySide ? 16 : 0;
+        Grid.SetColumnSpan(FoldersSidebarBorder, _compactFolders ? 2 : 1);
+        FoldersSidebarBorder.Visibility = tree ? Visibility.Visible : Visibility.Collapsed;
+        FolderTreeCloseBtn.Visibility = _compactTreeOpen ? Visibility.Visible : Visibility.Collapsed;
+        FolderDetailScroll.Visibility = _compactTreeOpen ? Visibility.Collapsed : Visibility.Visible;
+        FolderSidebarToggleBtn.Content = tree ? "收起目录树" : "展开目录树";
+        var width = FoldersView.ActualWidth - (sideBySide ? 312 : 0);
+        FolderHeroArtHost.Visibility = width < 400 ? Visibility.Collapsed : Visibility.Visible;
+        FolderHeroGrid.ColumnSpacing = width < 400 ? 0 : 20;
+        FolderTrackTools.Orientation = width < 460 ? Orientation.Vertical : Orientation.Horizontal;
+    }
+
+    private void CloseCompactTree()
+    {
+        _compactTreeOpen = false;
+        SyncFolderSidebar();
+        FolderSidebarToggleBtn.Focus(FocusState.Programmatic);
+    }
+
+    private static int FindFolderChild(FolderDetailPayload detail, string id)
+    {
+        for (var i = 0; i < detail.Children.Count; i++)
+            if (detail.Children[i].Id == id) return i;
+        return -1;
+    }
+
+    private void FocusFolderChild(FolderDetailPayload detail, int index)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || !ReferenceEquals(detail, _folderDetail) || _compactTreeOpen || _services.Mv.Show != null ||
+                FolderChildrenStack.Children.FirstOrDefault() is not ItemsRepeater rows ||
+                rows.GetOrCreateElement(index / _folderColumns) is not Border { Child: Grid grid }) return;
+            var button = grid.Children.OfType<Grid>().SelectMany(card => card.Children.OfType<Button>())
+                .FirstOrDefault(b => Equals(b.Tag, detail.Children[index].Id));
+            button?.Focus(FocusState.Programmatic);
+            button?.StartBringIntoView();
+        });
+    }
 
     private void OnFolderChildrenSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -725,7 +836,8 @@ public sealed partial class LibraryPage
         if (detail.Children.Count > 0)
         {
             FolderChildrenHeader.Text = $"子文件夹（{detail.Children.Count:N0}）";
-            FolderChildSortPanel.Visibility = folder.Id == "fld:all" ? Visibility.Collapsed : Visibility.Visible;
+            FolderChildSortPanel.Visibility = _treeIndex?.IsSourceList(folder.Id) == true ? Visibility.Collapsed : Visibility.Visible;
+            FolderChildSortTracksBtn.Visibility = folder.HasSongs ? Visibility.Visible : Visibility.Collapsed;
             FolderChildrenSection.Visibility = Visibility.Visible;
             var cols = _folderColumns;
             var childCountShown = Math.Min(detail.Children.Count, _folderChildRenderLimit);
@@ -753,12 +865,14 @@ public sealed partial class LibraryPage
                         Foreground = new SolidColorBrush(p.Ink),
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     });
-                    var sub = child.ChildCount > 0 ? $"{child.ChildCount:N0} 个目录 · {child.TotalTracks:N0} 首" : $"{child.TotalTracks:N0} 首";
-                    if (child.RandomExcluded || child.InheritedExcluded) sub += " · 排除随机";
+                    var sub = child.ChildCount > 0 ? $"{child.ChildCount:N0} 个目录 · {child.TotalLabel}" : child.TotalLabel;
+                    if (child.HasSongs && (child.RandomExcluded || child.InheritedExcluded)) sub += " · 排除随机";
                     infoStack.Children.Add(new TextBlock
                     {
                         Text = sub,
                         FontSize = 12,
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxLines = 2,
                         Foreground = new SolidColorBrush(p.Ink2),
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     });
@@ -773,7 +887,9 @@ public sealed partial class LibraryPage
                         Padding = new Thickness(0),
                         Content = cardStack,
                     };
-                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openBtn, $"打开文件夹 {child.Name}，{child.TotalTracks} 首");
+                    openBtn.Tag = cid;
+                    ToolTipService.SetToolTip(openBtn, $"{child.Name} · {sub}");
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openBtn, $"打开文件夹 {child.Name}，{sub}");
                     openBtn.Click += async (_, _) => await LoadFoldersViewAsync(cid);
                     cardHost.Children.Add(openBtn);
 
@@ -815,8 +931,10 @@ public sealed partial class LibraryPage
                 };
                 moreChildrenBtn.Click += (_, _) =>
                 {
+                    if (!ReferenceEquals(_folderDetail, detail)) return;
                     _folderChildRenderLimit += 48;
-                    if (_folderDetail != null) RenderFolderChildren(_folderDetail);
+                    RenderFolderChildren(detail);
+                    FocusFolderChild(detail, childCountShown);
                 };
                 FolderChildrenStack.Children.Add(moreChildrenBtn);
             }
@@ -842,29 +960,6 @@ public sealed partial class LibraryPage
         FolderTrackSortSourceBtn.Style = effTrackSort == "source" ? primary : secondary;
         FolderTrackSortTitleBtn.Style = effTrackSort == "title" ? primary : secondary;
         FolderTrackSortAddedBtn.Style = effTrackSort == "added" ? primary : secondary;
-    }
-
-    private void RenderFolderTracks(FolderDetailPayload detail)
-    {
-        SetFolderPicking(false);
-        FolderPickBtn.Visibility = _services.IsSandboxMode ? Visibility.Collapsed : Visibility.Visible;
-        FolderTracksList.ItemsSource = null;
-        if (detail.Tracks.Count == 0)
-        {
-            FolderTracksSection.Visibility = Visibility.Collapsed;
-            return;
-        }
-        var term = FolderTracksFilterBox.Text?.Trim() ?? "";
-        var shown = string.IsNullOrEmpty(term)
-            ? detail.Tracks
-            : detail.Tracks.Where(t =>
-                t.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                t.ArtistName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                t.AlbumTitle.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
-
-        FolderTracksHeader.Text = $"本层歌曲（{shown.Count:N0}）";
-        FolderTracksSection.Visibility = Visibility.Visible;
-        FolderTracksList.ItemsSource = shown;
     }
 
     private void OnFolderPickClick(object sender, RoutedEventArgs args) =>
@@ -945,7 +1040,8 @@ public sealed partial class LibraryPage
 
     private async void OnFolderTrackClicked(object sender, ItemClickEventArgs args)
     {
-        if (_folderDetail is not { } detail || args.ClickedItem is not TrackItem track) return;
+        if (_folderPreview || _folderDetail is not { } detail || _folderClient != _services.LiveApiClient ||
+            args.ClickedItem is not TrackItem track || FolderTracksList.SelectionMode != ListViewSelectionMode.None) return;
         if (detail.Tracks.Count > ListRules.MaxQueue)
         {
             _services.MainWindow?.ShowToast("一次最多播放 20,000 首，请选择较小的歌单");
@@ -975,11 +1071,15 @@ public sealed partial class LibraryPage
     {
         if (_services.ActiveRepository is not CoreMusicRepository core) return;
         var request = ++_folderPlayRequest;
+        var client = _services.LiveApiClient;
+        var target = _services.PlaybackStore.ActiveOutputTarget;
         var sort = folderId == _activeFolderId ? _folderTrackSort : "";
         try
         {
             var queue = await core.GetFolderDetailAsync(folderId, sort: sort, recursive: recursive);
-            if (request != _folderPlayRequest || !ReferenceEquals(core, _services.ActiveRepository)) return;
+            if (request != _folderPlayRequest || !ReferenceEquals(core, _services.ActiveRepository) ||
+                client != _services.LiveApiClient || target.Id != _services.PlaybackStore.ActiveOutputTarget.Id ||
+                target.Kind != _services.PlaybackStore.ActiveOutputTarget.Kind) return;
             if (queue == null || queue.Folder.Id != folderId)
             {
                 _services.MainWindow?.ShowToast("无法读取文件夹，请刷新");
@@ -1043,7 +1143,8 @@ public sealed partial class LibraryPage
 
     private void OnFolderTracksFilterChanged(object sender, TextChangedEventArgs e)
     {
-        if (_folderDetail != null) RenderFolderTracks(_folderDetail);
+        _folderVideoReturn = null;
+        if (_folderDetail != null) RenderFolderFiles(_folderDetail);
     }
 
     private async void OnFolderChildSortClick(object sender, RoutedEventArgs e)
@@ -1067,7 +1168,7 @@ public sealed partial class LibraryPage
     private async void OnFolderUpClick(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(_folderDetail?.Folder.ParentId))
-            await LoadFoldersViewAsync(_folderDetail.Folder.ParentId);
+            await LoadFoldersViewAsync(_folderDetail.Folder.ParentId, focusChild: _folderDetail.Folder.Id);
     }
 
     private async void OnFolderResetRootClick(object sender, RoutedEventArgs e)
@@ -1075,12 +1176,20 @@ public sealed partial class LibraryPage
         await LoadFoldersViewAsync(_folderTree?.RootId ?? "");
     }
 
+    private void OnFoldersKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs args)
+    {
+        if (args.Handled || !_compactTreeOpen || args.Key != global::Windows.System.VirtualKey.Escape) return;
+        args.Handled = true;
+        CloseCompactTree();
+    }
+
     private void OnToggleFolderSidebarClick(object sender, RoutedEventArgs e)
     {
-        _folderSidebarOpen = !_folderSidebarOpen;
-        FoldersSidebarCol.Width = _folderSidebarOpen ? new GridLength(296) : new GridLength(0);
-        FoldersSidebarBorder.Visibility = _folderSidebarOpen ? Visibility.Visible : Visibility.Collapsed;
-        FolderSidebarToggleBtn.Content = _folderSidebarOpen ? "收起目录树" : "展开目录树";
+        if (_compactFolders && _compactTreeOpen) { CloseCompactTree(); return; }
+        if (_compactFolders) _compactTreeOpen = true;
+        else _folderSidebarOpen = !_folderSidebarOpen;
+        SyncFolderSidebar();
+        if (_compactTreeOpen) FolderTreeFilterBox.Focus(FocusState.Programmatic);
     }
 
     private async void OnFolderResumeClick(object sender, RoutedEventArgs e)

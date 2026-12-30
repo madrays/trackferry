@@ -232,8 +232,9 @@ public sealed partial class TrackTableView : UserControl
     private async void OnRowAddToPlaylistClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.DataContext is not TrackItem { CanPlay: true } track || _services.MainWindow is not { } window) return;
+        var searchRevision = _searchRevision;
         var playlists = await WritablePlaylistsAsync([track]);
-        if (!IsLoaded || fe.XamlRoot is null || !ReferenceEquals(fe.DataContext, track)) return;
+        if (!IsLoaded || fe.XamlRoot is null || !ReferenceEquals(fe.DataContext, track) || searchRevision != _searchRevision) return;
         if (playlists.Count == 0)
         {
             await window.OpenAddToPlaylistSheetAsync(track);
@@ -247,6 +248,7 @@ public sealed partial class TrackTableView : UserControl
             item.Click += async (_, _) => await window.AddSelectedTracksAsync([track], target);
             flyout.Items.Add(item);
         }
+        if (searchRevision != 0) _searchMenu = flyout;
         flyout.ShowAt(fe);
     }
 
@@ -311,6 +313,8 @@ public sealed partial class TrackTableView : UserControl
     private async void OnListRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (e.OriginalSource is not FrameworkElement { DataContext: TrackItem { CanPlay: true } clicked }) return;
+        var searchRevision = _searchRevision;
+        if (searchRevision != 0 && !ViewModel.DisplayedTracks.Contains(clicked, ReferenceEqualityComparer.Instance)) return;
         if (!TracksListView.SelectedItems.Contains(clicked))
         {
             TracksListView.SelectedItem = clicked;
@@ -386,6 +390,7 @@ public sealed partial class TrackTableView : UserControl
             flyout.Items.Add(choose);
         }
         var playlists = await WritablePlaylistsAsync(selected);
+        if (searchRevision != _searchRevision || searchRevision != 0 && !SelectedSearchTracks().SetEquals(selected)) return;
         if (playlists.Count > 0 && _services.MainWindow is not null)
         {
             var addSub = new MenuFlyoutSubItem
@@ -423,6 +428,7 @@ public sealed partial class TrackTableView : UserControl
         flyout.Items.Add(downloadItem);
 
         if (!IsLoaded || TracksListView.XamlRoot is null) return;
+        if (searchRevision != 0) _searchMenu = flyout;
         flyout.ShowAt(TracksListView, e.GetPosition(TracksListView));
     }
 }
