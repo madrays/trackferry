@@ -27,6 +27,9 @@ import { localPlayer, playerScope } from '../experience';
 import { HistoryButton, Recent } from '../local-player/PlayerTools';
 import { playbackSource } from '../here';
 import type { Source } from '../local-player/storage';
+import { useSession } from '../session';
+import { currentSearchMembers, onlineSongCategoryEnabled, readSearchMembers, searchMembersKey, visibleOnlineSongs } from '../search-results';
+import '../components/search-results.css';
 
 type Nav = (p: Place, from?: Element | null) => void;
 /** A song that can be sent, wherever it is from. */
@@ -91,6 +94,7 @@ function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="c
 /** Find a song, and a tap has it on the speaker. */
 export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const listen = localPlayer();
+  const { session } = useSession();
   const WORDS = listen ? `trackferry.search.words.${playerScope()}` : 'trackferry.search.words';
   const said = useServersSaid();
   useBackdrop();
@@ -112,10 +116,14 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const setSide = (v: 'here' | 'online') => { keptSide = v; setSide_(v); };
   const [words, setWords] = useState(() => read<string>(WORDS));
   const [sent, setSent] = useState(() => listen ? [] : read<Song>(SENT));
+  const membersKey = searchMembersKey(session?.server_id, session?.user?.id, listen ? playerScope() : undefined);
+  const [memberPref, setMemberPref] = useState(() => ({ key: membersKey, value: readSearchMembers(membersKey) }));
+  const showMembers = currentSearchMembers(memberPref, membersKey);
   const [artists, setArtists] = useState<Artist[]>([]);
   const [busy, setBusy] = useState('');
   const [more, setMore] = useState<Song | null>(null);
   const { overview: acq } = useAcquire(!!more && !listen && !!more.online && !more.online.restricted && !more.online.dead);
+  useEffect(() => { if (more?.online?.restricted && !showMembers) setMore(null); }, [more, showMembers]);
   const [adding, setAdding] = useState<Song | null>(null);
   const [toast, say] = useToast();
   const input = useRef<HTMLInputElement>(null);
@@ -218,7 +226,9 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
     if (!singers.length) singers = s2;
     if (!albums.length) albums = a2;
   }
-  const songsOnline = online.res?.songs ?? [];
+  const rawSongsOnline = online.res?.songs ?? [];
+  const songsOnline = visibleOnlineSongs(rawSongsOnline, showMembers);
+  const hiddenMembers = !showMembers && rawSongsOnline.some((song) => song.restricted === true);
   const here = side === 'here';
   // 两边同一套：歌手、专辑是能点开的卡片，歌是一行行；只是数据从哪来不一样。
   const groupsOf = { artist: here ? singers.map((a): Group => ({ key: `a${a.name}`, kind: 'artist', name: a.name, sub: a.tracks ? `歌手　${a.tracks} 首` : '歌手', cover: a.cover, to: { page: 'library', kind: 'artist', id: a.name }, play: { source: 'artist', name: a.name }, playName: `${a.name}的歌` }))
@@ -322,11 +332,20 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             {KINDS.map(([k, label]) => {
               const n = count[k];
               const known = k === 'artist' ? (here ? ready : !!artistsOnline.res) : k === 'album' ? (here ? ready : !!albumsOnline.res) : ready;
-              return <button key={k} type="button" aria-pressed={kind === k} disabled={kind !== k && known && n === 0} onClick={() => setKind(k)}>
+              const enabled = k === 'song' && !here && onlineSongCategoryEnabled(n ?? 0, songsMore);
+              return <button key={k} type="button" aria-pressed={kind === k} disabled={kind !== k && known && n === 0 && !enabled} onClick={() => setKind(k)}>
                 {label}{n !== undefined && <small className="num">{known && <>{n}{k === 'song' ? plus(songsMore) : ''}</>}</small>}
               </button>;
             })}
           </div>
+          {!here && <label className="search-members-toggle">
+            <span>显示会员歌曲</span>
+            <span className="switch"><input type="checkbox" role="switch" checked={showMembers} onChange={(e) => {
+              const value = e.target.checked;
+              setMemberPref({ key: membersKey, value });
+              try { localStorage.setItem(membersKey, value ? '1' : '0'); } catch { /* 只在这次生效 */ }
+            }} aria-label="显示会员歌曲" /><span aria-hidden="true" /></span>
+          </label>}
           {!here && !online.res && !online.busy && <button type="button" className="btn ask-online" onClick={() => { ask(); input.current?.blur(); }}>{online.error ? '再搜一次' : `在线搜“${key}”`}</button>}
           {!here && online.error && <p className="field-error" role="alert">{online.error}</p>}
           {(showSingers.length > 0 || showAlbums.length > 0) && <ul className="groups">{showSingers.map(group)}{showAlbums.map(group)}</ul>}
@@ -344,6 +363,8 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             {here && fresh && near && <p className="search-near muted">曲库里没有“{key}”，下面是差一个字的，看看是不是要找的</p>}
             {loading ? <p className="center"><span className="spinner" /></p> : rows.length ? <ol className={`hits ${here && !fresh ? 'stale' : ''}`}>{rows.map((x) => row(x, undefined, songs))}</ol>
               : here ? fresh && <div className="search-none"><p className="muted">曲库里没有“{key}”</p><button type="button" className="btn ask-online" onClick={() => { setSide('online'); if (!online.res && !online.busy) ask(); }}>在线找</button></div>
+              : online.res && hiddenMembers ? <p className="muted search-members-hidden">会员歌曲已隐藏，打开“显示会员歌曲”可查看。{online.res.more && kind === 'all' && <button type="button" className="shelf-more" onClick={() => setKind('song')}>去歌曲里继续查找</button>}</p>
+              : online.res && online.res.more ? <p className="muted search-members-hidden">这一页没有可显示歌曲，还可以继续查找。{kind === 'all' && <button type="button" className="shelf-more" onClick={() => setKind('song')}>去歌曲里继续查找</button>}</p>
               : online.res && <p className="muted">{listen ? '换个歌名或歌手试试' : '在线音源也没有找到。'}</p>}
             {kind === 'song' && !here && online.res?.more && loadMore(online.paging, () => void online.more())}
           </section>}
