@@ -22,6 +22,9 @@ import { Pick } from './Pick';
 import { AlarmGrantsSheet } from './FamilyMembers';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
+import { localPlayer, playerScope } from '../experience';
+import { canPrepareAlarmOnlineSong, currentSearchMembers, readSearchMembers, searchMembersKey, visibleOnlineSongs } from '../search-results';
+import './search-results.css';
 import './alarms.css';
 
 const REPEAT_OPTIONS: { value: AlarmRepeat; label: string }[] = [
@@ -396,7 +399,11 @@ function AlarmEditor({
 
   const sourceTab: SourceTab = form.source_kind === 'track' || form.source_kind === 'online' ? 'single' : form.source_kind;
 
-  const { canSettings: canReadServers } = useSession(); // 曲库服务器名字只给管理员读
+  const { canSettings: canReadServers, session } = useSession(); // 曲库服务器名字只给管理员读
+  const memberKey = searchMembersKey(session?.server_id, session?.user?.id, localPlayer() ? playerScope() : undefined);
+  const [memberPref, setMemberPref] = useState(() => ({ key: memberKey, value: readSearchMembers(memberKey) }));
+  const showMembers = currentSearchMembers(memberPref, memberKey);
+  const shownOnlineHits = visibleOnlineSongs(onlineHits, showMembers).slice(0, 10);
   useEffect(() => {
     api.playlists().then((r) => setPlaylists(r.playlists ?? [])).catch(() => {});
     api.charts().then((r) => {
@@ -455,6 +462,10 @@ function AlarmEditor({
   };
 
   const pickSingle = async (kind: 'track' | 'online', refObj: Record<string, unknown>, label: string) => {
+    if (kind === 'online') {
+      const candidate = onlineHits.find((song) => song.source === refObj.source && song.key === refObj.key);
+      if (!candidate || !canPrepareAlarmOnlineSong(candidate)) return;
+    }
     const refStr = JSON.stringify(refObj);
     setForm((f) => ({ ...f, source_kind: kind, source_ref: refStr, source_label: label }));
     setError(null);
@@ -708,6 +719,14 @@ function AlarmEditor({
                   {searching ? '搜索中…' : '搜索'}
                 </button>
               </div>
+              {onlineHits.length > 0 && <label className="search-members-toggle">
+                <span>显示会员歌曲</span>
+                <span className="switch"><input type="checkbox" role="switch" checked={showMembers} onChange={(e) => {
+                  const value = e.target.checked;
+                  setMemberPref({ key: memberKey, value });
+                  try { localStorage.setItem(memberKey, value ? '1' : '0'); } catch { /* 只在这次生效 */ }
+                }} aria-label="显示会员歌曲" /><span aria-hidden="true" /></span>
+              </label>}
               {form.source_label && (
                 <div className="alarm-prep-line">
                   <small className={prepState === 'error' ? 'field-error' : prepState === 'ready' ? 'ok-text' : 'muted'}>
@@ -716,7 +735,7 @@ function AlarmEditor({
                   </small>
                 </div>
               )}
-              {(libHits.length > 0 || onlineHits.length > 0) && (
+              {(libHits.length > 0 || shownOnlineHits.length > 0 || onlineHits.length > 0 && !shownOnlineHits.length) && (
                 <div className="alarm-hits">
                   {libHits.slice(0, 8).map((t) => (
                     <button
@@ -732,8 +751,10 @@ function AlarmEditor({
                       <span className="alarm-pill ok">曲库</span>
                     </button>
                   ))}
-                  {onlineHits.slice(0, 10).map((s) => (
+                  {!shownOnlineHits.length && onlineHits.length > 0 && <p className="muted search-members-hidden">会员歌曲已隐藏，打开“显示会员歌曲”可查看。曲库结果保持不变。</p>}
+                  {shownOnlineHits.map((s) => (
                     <button
+                      disabled={!canPrepareAlarmOnlineSong(s)}
                       key={`on-${s.key}`}
                       type="button"
                       className={`alarm-hit ${form.source_kind === 'online' && curRef.key === s.key ? 'picked' : ''}`}

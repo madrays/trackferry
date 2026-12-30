@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
-import { api, ApiError, type Device, type FolderBreadcrumb, type FolderDetailResponse, type FolderNode, type FolderTreeResponse, type PlaylistListening } from '../api';
+import { api, ApiError, type Device, type FolderBreadcrumb, type FolderDetailResponse, type FolderNode, type FolderTreeResponse, type FolderVideo, type PlaylistListening } from '../api';
 import { Cover } from '../components/Cover';
+import { openFolderVideo } from '../components/MV';
 import { More, useGrow } from '../components/More';
 import { Notice } from '../components/Notice';
 import { ListAbout } from '../components/ListAbout';
@@ -12,6 +13,7 @@ import { length } from '../copy';
 import { localPlayer } from '../experience';
 import { listedHere, trackHere } from '../here';
 import { QueueButton } from '../local-player/PlayerTools';
+import { folderCounts, sharpness } from '../mv';
 import { href, scrollBehavior, type Place } from '../nav';
 import { coverURL } from '../stage/art';
 import { songPicture, useBackdrop } from '../stage/Stage';
@@ -79,6 +81,15 @@ function FolderGlyph({ open = false, size = 16 }: { open?: boolean; size?: numbe
   );
 }
 
+function VideoFolderGlyph({ size }: { size: number }) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 6a2 2 0 0 1 2-2h5l2.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" />
+    <path d="M10 10v7l6-3.5z" fill="currentColor" stroke="none" />
+  </svg>;
+}
+
+const videoOnly = (node: FolderNode) => !node.total_tracks && !!node.total_mvs;
+
 function MutedRandomBadge({ title = '不参与音乐随机' }: { title?: string }) {
   return (
     <span className="folders-tree-muted" title={title} aria-label={title}>
@@ -114,7 +125,7 @@ function SourceNodeGlyph({ node, active, open }: { node: FolderNode; active: boo
   }
   return (
     <span className="folders-tree-icon">
-      <FolderGlyph open={active || open} size={15} />
+      {videoOnly(node) ? <VideoFolderGlyph size={17} /> : <FolderGlyph open={active || open} size={15} />}
     </span>
   );
 }
@@ -175,7 +186,7 @@ function FolderSleeve({ folder, size = 600, compact = false }: { folder: FolderN
           <Cover cover={folder.cover} title={folder.name} size={size} lookup={false} />
         ) : (
           <div className="folder-art-empty">
-            <FolderGlyph open size={compact ? 28 : 44} />
+            {videoOnly(folder) ? <VideoFolderGlyph size={compact ? 28 : 44} /> : <FolderGlyph open size={compact ? 28 : 44} />}
           </div>
         )}
         <div className="folder-sleeve-sheen" />
@@ -648,11 +659,11 @@ function FolderTreePanel({
                     <span className="folders-tree-name" title={row.node.name}>
                       <HighlightMatch text={row.node.name} query={term} />
                     </span>
-                    {(row.node.random_excluded || row.node.inherited_excluded) && <MutedRandomBadge />}
-                    <span className="folders-tree-tail" onClick={(e) => e.stopPropagation()}>
-                      <span className="folders-tree-count num">{n(row.node.total_tracks)}</span>
+                    {row.node.total_tracks > 0 && (row.node.random_excluded || row.node.inherited_excluded) && <MutedRandomBadge />}
+                    <span className="folders-tree-tail">
+                      <span className="folders-tree-count num">{folderCounts(row.node.total_tracks, row.node.total_mvs)}</span>
                       {row.node.total_tracks > 0 && (
-                        <span className="folders-tree-quickplay">
+                        <span className="folders-tree-quickplay" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             className="play-btn"
@@ -676,6 +687,30 @@ function FolderTreePanel({
       {quickPlayer.toast}
     </>
   );
+}
+
+function FolderVideos({ folder, videos }: { folder: FolderNode; videos: FolderVideo[] }) {
+  const { shown, grow } = useGrow(CHILD_PAGE_SIZE);
+  return <>
+    <ul className="folder-videos">
+      {videos.slice(0, shown).map((v) => (
+        <li key={v.id}>
+          <button type="button" className="folder-video" title={v.name} onClick={() => openFolderVideo(folder.name, videos, v)}>
+            <span className="folder-video-art" aria-hidden="true">
+              {v.cover && <Cover cover={v.cover} title={v.name} lookup={false} />}
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M7 5.8a1 1 0 0 1 1.5-.9l10.4 6.2a1 1 0 0 1 0 1.8L8.5 19a1 1 0 0 1-1.5-.9z" /></svg>
+            </span>
+            <span className="folder-video-info">
+              <b>{v.name}</b>
+              <small className="num">{[sharpness(v.width, v.height), (v.video || v.container).toUpperCase(), length(v.duration_ms)].filter(Boolean).join(' · ')}</small>
+              {v.track_id && <small className="folder-video-pair">已配对歌曲</small>}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+    {videos.length > shown && <More onMore={grow} />}
+  </>;
 }
 
 function FolderStageSkeleton() {
@@ -716,7 +751,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
   const [childSort, setChildSort] = useState<ChildSort>('name');
   const [childLayout, setChildLayout] = useState<ChildLayout>(readChildLayout);
   const [trackSort, setTrackSort] = useState<TrackSort | ''>('');
-  const [trackQuery, setTrackQuery] = useState('');
+  const [fileQuery, setFileQuery] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(readOpen);
   const [compact, setCompact] = useState(() => matchMedia('(max-width: 960px)').matches);
   const [sidebarW, setSidebarW] = useState(readWidth);
@@ -744,7 +779,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
     return () => media.removeEventListener('change', sync);
   }, []);
   useEffect(() => {
-    setTrackQuery('');
+    setFileQuery('');
     setTrackSort('');
     setChildShown(CHILD_PAGE_SIZE);
   }, [activeID]);
@@ -752,7 +787,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
 
   const goFolder = useCallback((id: string) => {
     setMobileTreeOpen(false);
-    setTrackQuery('');
+    setFileQuery('');
     setTrackSort('');
     setNotFound(false);
     setChildShown(CHILD_PAGE_SIZE);
@@ -858,10 +893,17 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
   const effectiveTrackSort: TrackSort = trackSort || (detail?.listening?.by_title ? 'title' : 'source');
   const filteredTracks = useMemo(() => {
     const all = detail?.tracks ?? [];
-    const k = trackQuery.trim().toLowerCase();
+    const k = fileQuery.trim().toLowerCase();
     if (!k) return all;
     return all.filter((t) => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(k));
-  }, [detail?.tracks, trackQuery]);
+  }, [detail?.tracks, fileQuery]);
+
+  const hasVideos = !!detail?.videos?.length;
+  const filteredVideos = useMemo(() => {
+    const all = detail?.videos ?? [];
+    const k = fileQuery.trim().toLowerCase();
+    return k ? all.filter((v) => v.name.toLowerCase().includes(k)) : all;
+  }, [detail?.videos, fileQuery]);
 
   const totalDurLabel = useMemo(() => formatTotalDuration(detail?.tracks ?? []), [detail?.tracks]);
   const batch = useTrackSelection(filteredTracks, `folder:${folderId ?? ''}`);
@@ -900,7 +942,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
           <p>
             {tree.missing_sources?.length
               ? `当前来源（${tree.missing_sources.join('、')}）尚未返回文件路径。如果刚升级服务端，请到设置里手动同步一次曲库；若使用 Jellyfin / Emby 普通账号，部分版本会隐藏文件路径，可改用管理员账号或 API Key 连接。`
-              : '接入音乐文件夹或音乐服务器并完成同步后，即可按目录树浏览。'}
+              : '添加音乐文件夹、MV 文件夹或音乐服务器并完成同步后，即可按目录树浏览。'}
           </p>
           <div className="notice-actions">
             <button type="button" className="btn btn-small" onClick={() => setRevision((v) => v + 1)}>重新检查</button>
@@ -913,7 +955,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
   const folder = detail?.folder;
   const breadcrumbs = detail?.breadcrumbs ?? [];
   const isPureCategory = !!folder && folder.direct_tracks === 0 && folder.total_tracks > 0;
-  const isMixed = !!folder && folder.direct_tracks > 0 && folder.child_count > 0;
+  const isMixed = !!folder && folder.direct_tracks > 0 && folder.total_tracks > folder.direct_tracks;
   const playDirect = folder ? { collection: { source: 'folder' as const, id: folder.id, only: 'direct' as const, order: effectiveTrackSort } } : null;
   const playAll = folder ? { collection: { source: 'folder' as const, id: folder.id, only: 'recursive' as const, order: effectiveTrackSort } } : null;
   const resumePlay = isPureCategory || detail?.resume?.recursive ? playAll : playDirect;
@@ -974,7 +1016,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
             <FolderGlyph open size={14} />
             <span>目录树</span>
           </button>
-          {localPlayer() ? <QueueButton /> : <PlaybackTarget devices={devices} />}
+          {!!folder?.total_tracks && (localPlayer() ? <QueueButton /> : <PlaybackTarget devices={devices} />)}
         </div>
       </div>
 
@@ -1036,7 +1078,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
             <FolderStageSkeleton />
           ) : detail && folder ? (
             <>
-              <section className="folder-hero">
+              <section className={`folder-hero${videoOnly(folder) ? ' is-video-only' : ''}`}>
                 {heroAuraUrl && (
                   <div
                     className="folder-hero-aura"
@@ -1061,8 +1103,9 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                     {folder.child_count > 0 && <span><b>{n(folder.child_count)}</b> 个子目录</span>}
                     {folder.direct_tracks > 0 && <span><b>{n(folder.direct_tracks)}</b> 首本层歌曲</span>}
                     {folder.total_tracks > folder.direct_tracks && <span>共 <b>{n(folder.total_tracks)}</b> 首</span>}
+                    {!!folder.total_mvs && <span>{folder.total_mvs !== folder.direct_mvs && '共 '}<b>{n(folder.total_mvs)}</b> 个 MV</span>}
                     {totalDurLabel && <span>{totalDurLabel}</span>}
-                    {(detail.random_excluded || detail.inherited_random_excluded_from) && (
+                    {folder.total_tracks > 0 && (detail.random_excluded || detail.inherited_random_excluded_from) && (
                       <span className="folder-meta-flag">
                         {detail.random_excluded ? '不参与随机' : `继承排除：${detail.inherited_random_excluded_from?.name}`}
                       </span>
@@ -1070,7 +1113,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                   </div>
                   <ListAbout about={detail.about} />
                 </div>
-                <div className="folder-hero-actions">
+                {folder.total_tracks > 0 && <div className="folder-hero-actions">
                   {isPureCategory && playAll && (
                     <span className="folder-play-primary">
                       <Play what={playAll} title={`文件夹 ${folder.name}`} devices={devices} label={`播放全部（${n(folder.total_tracks)} 首）`} ordered={orderedPrompt} />
@@ -1093,10 +1136,10 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                     totalTracks={folder.total_tracks}
                     directList={detail.tracks}
                   />
-                </div>
+                </div>}
               </section>
 
-              {detail.listening?.remember && detail.resume && resumePlay && (
+              {folder.total_tracks > 0 && detail.listening?.remember && detail.resume && resumePlay && (
                 <div className="folder-resume">
                   <div className="folder-resume-info">
                     <div className="folder-resume-label">
@@ -1131,7 +1174,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                 </div>
               )}
 
-              <FolderRulePanel
+              {folder.total_tracks > 0 && <FolderRulePanel
                 key={detail.list_id}
                 listID={detail.list_id}
                 excluded={detail.random_excluded}
@@ -1147,14 +1190,14 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                   }
                 }}
                 onNavigateFolder={goFolder}
-              />
+              />}
 
               {detail.children.length > 0 && (
                 <section className="folder-section">
                   <header className="folder-section-head">
                     <h2>子文件夹<small className="num">{n(detail.children.length)}</small></h2>
                     <div className="folder-section-tools">
-                      {folder.id !== 'fld:all' && (
+                      {folder.id !== 'fld:all' && folder.total_tracks > 0 && (
                         <Pick
                           label="子文件夹排序"
                           value={childSort}
@@ -1217,8 +1260,8 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                             <b title={child.name}>{child.name}</b>
                             <small className="num">
                               {child.child_count > 0 ? `${n(child.child_count)} 个目录 · ` : ''}
-                              {n(child.total_tracks)} 首
-                              {(child.random_excluded || child.inherited_excluded) && <MutedRandomBadge />}
+                              {folderCounts(child.total_tracks, child.total_mvs)}
+                              {child.total_tracks > 0 && (child.random_excluded || child.inherited_excluded) && <MutedRandomBadge />}
                             </small>
                           </div>
                         </a>
@@ -1246,12 +1289,24 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                 </section>
               )}
 
-              {detail.tracks.length > 0 && playDirect && (
+              {hasVideos && (
+                <section className="folder-section folder-video-section">
+                  <header className="folder-section-head">
+                    <h2>MV<small className="num">{n(filteredVideos.length)}</small></h2>
+                    <Filter q={fileQuery} setQ={setFileQuery} label={detail.tracks.length ? '筛选本层歌曲和 MV' : '筛选本层 MV'} />
+                  </header>
+                  {filteredVideos.length > 0
+                    ? <FolderVideos key={folder.id} folder={folder} videos={filteredVideos} />
+                    : !filteredTracks.length && <p className="muted" role="status">{detail.tracks.length ? '本层没有匹配的歌曲或 MV。' : '本层没有匹配的 MV。'}</p>}
+                </section>
+              )}
+
+              {detail.tracks.length > 0 && (!hasVideos || filteredTracks.length > 0) && playDirect && (
                 <section className="folder-section">
                   <header className="folder-section-head">
                     <h2>本层歌曲<small className="num">{n(filteredTracks.length)}</small></h2>
                     <div className="folder-section-tools">
-                      {detail.tracks.length > 8 && <Filter q={trackQuery} setQ={setTrackQuery} label="定位歌曲，按本层顺序连播" />}
+                      {!hasVideos && detail.tracks.length > 8 && <Filter q={fileQuery} setQ={setFileQuery} label="定位歌曲，按本层顺序连播" />}
                       <Pick
                         label="曲目排序"
                         value={effectiveTrackSort}
@@ -1284,7 +1339,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
                 </section>
               )}
 
-              {detail.children.length === 0 && detail.tracks.length === 0 && (
+              {detail.children.length === 0 && detail.tracks.length === 0 && !hasVideos && (
                 <div className="folder-empty-state">
                   <FolderGlyph open size={34} />
                   <p>这个目录里暂时没有可播放的曲目。</p>

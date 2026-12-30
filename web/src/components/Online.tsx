@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, sources, type OnlineOutcome, type OnlineSong, type ShelfPage, type OnlineShelf } from '../api';
+import { appendOnlineSongPage } from '../search-results';
 
 export type OnlineFound = { songs: OnlineSong[]; sources: OnlineOutcome[]; page?: number; more?: boolean };
 export const isDown = (s: OnlineOutcome) => s.state === 'error' || s.state === 'open';
@@ -45,9 +46,9 @@ export function useOnline(q: string, asked: string, turn: number) {
     setPaging(true);
     setError(null);
     try {
-      const r = await api.searchOnline(at, (res.page ?? 1) + 1);
-      const seen = new Set(res.songs.map((s) => s.key));
-      const next = { ...res, songs: [...res.songs, ...r.songs.filter((s) => !seen.has(s.key))], page: r.page, more: r.more && r.songs.some((s) => !seen.has(s.key)) };
+      const requestedPage = (res.page ?? 1) + 1;
+      const r = await api.searchOnline(at, requestedPage);
+      const next = appendOnlineSongPage(res, r, requestedPage);
       keep(at, next);
       setRes((x) => (x === res ? next : x));
     } catch (e) {

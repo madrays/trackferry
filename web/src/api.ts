@@ -510,6 +510,8 @@ export interface FolderNode {
   preview_covers?: string[];
   direct_tracks: number;
   total_tracks: number;
+  direct_mvs?: number;
+  total_mvs?: number;
   child_count: number;
   added_ms?: number;
   random_excluded?: boolean;
@@ -537,6 +539,7 @@ export interface FolderDetailResponse {
   breadcrumbs: FolderBreadcrumb[];
   children: FolderNode[];
   tracks: Track[];
+  videos?: FolderVideo[];
   list_id: string;
   listening: PlaylistListening;
   random_excluded: boolean;
@@ -676,7 +679,9 @@ export const songsIn = (r: ScanReport | null | undefined) => (r?.roots ?? []).re
 /** A folder read besides the music folder; name is its top-level folder in the library. */
 export interface ExtraFolder { name: string; dir: string; readable: boolean; error?: string }
 /** 配给一首歌的视频。video、audio 是编码，空的是不知道。 */
-export interface MVItem { id: number; name: string; container: string; video: string; audio: string; width: number; height: number; duration_ms: number; size: number; auto: boolean }
+export interface MVFile { id: number; name: string; container: string; video: string; audio: string; width: number; height: number; duration_ms: number; size: number }
+export interface MVItem extends MVFile { auto: boolean }
+export interface FolderVideo extends MVFile { track_id?: number; cover?: string }
 export interface MVFolder { dir: string; videos: number; error?: string; deploy?: boolean }
 /** folders：另外指定的；auto：自动找的音乐文件夹；covered：刚才要加、其实已经会自动找的；scanning：后台还在扫文件夹或读视频信息 */
 export interface MVFolders { folders: MVFolder[]; auto?: MVFolder[]; covered?: string[]; scanning?: boolean }
@@ -1273,7 +1278,7 @@ export const api = {
   setNativeNote: (id: number, native_note: NativeNote) => request<Command>('PATCH', `/api/commands/${id}`, { native_note }),
   takeoverRuns: (limit = 10, extra: { device_id?: string; keep_requests?: '1' } = {}) => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?${new URLSearchParams({ limit: `${limit}`, ...extra })}`),
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
-  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
+  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; total_mvs?: number; folder_mvs?: Record<string, number>; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),
   setFoldersEnabled: (enabled: boolean) => request<{ folders_enabled: boolean; folders_available: boolean }>('PUT', '/api/library/folders/setting', { enabled }),
   addFolder: (dir: string) => request<FolderChange>('POST', '/api/library/folder/extra', { dir }),

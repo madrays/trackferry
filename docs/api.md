@@ -132,7 +132,7 @@
 
 | 接口 | 说明 |
 | --- | --- |
-| `GET /api/library` · `POST /api/library/scan` | 状态，含自动同步间隔 `every_minutes`；同步 |
+| `GET /api/library` · `POST /api/library/scan` | 状态含自动同步间隔 `every_minutes` 和 `total_mvs`。完整模式另有 `folder_mvs`，按音乐扫描明细的顶层目录名统计 MV，空键为根目录直属视频。POST 启动同步 |
 | `POST /api/library/forget-empty` | 音乐文件夹读出来是空的时（多半是挂载掉了），马上清掉它原来的歌，不等自动处理 |
 | `PUT /api/library/every` `{"minutes":360}` | 自动同步间隔，分钟：0（关）、5、15、30、60、180、360、720、1440 |
 | `PUT /api/library/sources` `{"server":{"kind":"navidrome","on":true}}` · `{"folder":true}` · `{"order":["jellyfin","files"]}` | 曲库来源开关，可以同时开几个；`kind` 为 `feiniu`、`navidrome`、`jellyfin`、`emby`。`order` 排先后（`files` 是音乐文件夹），必须正好是开着的那几个：同一首歌几处都有时显示排在前面的那份，它连不上就换下一份。`GET /api/library` 的 `use.order` 是现在的顺序；同步报告开着几个来源时 `source` 为 `many`，各家的明细在 `parts` |
@@ -187,6 +187,15 @@
 | `POST / GET / DELETE /api/sources/netease/qr` | 取二维码内容 / 查扫码进度（waiting、scanned、expired、done）/ 取消 |
 | `GET·POST·DELETE /api/feiniu` · `GET /api/feiniu/discover` | 飞牛音乐登录与查找 |
 
+### 文件夹里的 MV
+
+网页使用 `/api/library/folders`，原生客户端使用 `/api/client/v1/folders`，电视使用 `/api/tv/v1/folders` 或 `/api/tv/folders`。各入口均支持 `GET /tree` 和 `GET /{id}`，`root` 表示当前根。
+
+- 树、当前文件夹和子目录的节点用 `direct_mvs`、`total_mvs` 表示本层及含子目录的 MV 数。零值可省略，旧服务端缺字段时按零处理。`direct_tracks`、`total_tracks` 仍只数歌曲。只有 MV 也会有 `available: true`。
+- 音乐文件夹里的视频随原目录显示。独立来源 `source: "mv"` 的根是 `fld:mv:root`，名称为「MV 文件夹」。一个有效根时直接列内容，多个时按目录末级名称分组，同名加序号。节点只给逻辑相对路径，客户端沿用返回的编号导航。
+- 省略 `only` 时，详情的 `videos` 是按文件名中文自然序排列的本层 MV，空时可省略。每项包含 `id`、`name`（不含路径和后缀）、`container`、`video`、`audio`、`width`、`height`、`duration_ms`、`size`。配到歌曲时另有第一首的 `track_id`，有封面时给 `cover` 键。未配对也能按视频编号播放。
+- `only=direct` 与 `only=recursive` 都不返回 `videos`。视频不加入歌曲队列、续播或随机排除统计。大目录先发包括视频的头部，再分批发 `tracks`。
+
 ## MV
 
 音乐文件夹（用音乐服务器当曲库时也算）和「MV 文件夹」里的视频，按文件名配到歌上。歌曲数据里没有「有没有 MV」的字段：先取一次编号清单，界面只查编号在不在里面。清单带 ETag，没变时返回 304。
@@ -196,11 +205,12 @@
 | `GET /api/mv` | 有 MV 的歌 `{"rev":"…","tracks":[12,98]}`，没有就是空数组 |
 | `GET /api/mv/{track}` | 这首歌的视频 `{"items":[…]}`，第一个是默认的。字段见[契约](openapi-client-v1.yaml)里的 `MV`，不含目录 |
 | `GET /api/mv/{track}/stream?v=视频编号` | 原文件，不转码，支持 Range、If-Range、HEAD 和 ETag；省略 `v` 给默认那个。没配给这首歌的返回 404 `no_mv` |
+| `GET /api/mv/video/{id}/stream` | 按文件夹详情里的视频编号直读原文件，支持 Range、If-Range、HEAD 和 ETag。无需配歌。仅限当前音乐文件夹或有效 MV 文件夹，编号不存在、文件移走、目录移除或链接越界返回 404 `no_mv` |
 | `PUT /api/mv/{track}` `{"video":7}` | 指定这首歌的 MV，只剩这一个；`0` 是不要，`null` 恢复自动。指定的文件不在了先用自动配的，回来后照旧。返回同 `GET`（管理员） |
 | `GET /api/mv/pool?q=` | 按文件名找扫到的视频，最多 50 个，`total` 是一共扫到多少（管理员） |
 | `GET·PUT /api/mv/folders` `{"folders":["/vol1/MV"]}` | 「MV 文件夹」，只找视频不收歌。`PUT` 要写整份名单，保存后自动扫描。返回 `folders` 和 `auto`，每项是 `dir`、`videos` 和 `error`（`missing`、`denied`、`empty`，`covered` 是音乐文件夹本身、其子目录，或已包含在启动时指定的目录里）；启动时由 `TRACKFERRY_MV_DIR` 指定的目录在 `folders` 里带 `deploy: true`，保存时略过。此前手动添加的同路径记录仍保留，已被启动目录包含的手动子目录仍随整份名单保存或移除。后台正在扫描文件夹或读取视频信息时另带 `scanning: true`。`auto` 是不用添加、自动会找的音乐文件夹，没配置过时是空数组；Docker 没挂载时写 `missing`。`PUT` 的 `covered` 列出不单独保存的目录，包括音乐文件夹本身、其子目录、启动时指定的目录和其他 MV 文件夹已包含的目录。音乐文件夹的上级目录可以保存，扫描时跳过其中的音乐文件夹（管理员） |
 
-- 三个读取接口在原生端是 `/api/client/v1/mv…`，在电视是 `/api/tv/v1/mv…`。纯听模式也能看。`GET /api/client/v1/ping` 的 `capabilities` 里有 `mv` 才有。
+- 读取接口在原生端是 `/api/client/v1/mv…`，在电视是 `/api/tv/v1/mv…`。按编号取流使用 `/api/client/v1/mv/video/{id}/stream` 或 `/api/tv/v1/mv/video/{id}/stream`，电视也接受 `/api/tv/mv/video/{id}/stream`。纯听模式也能看。歌曲 MV 看 `GET /api/client/v1/ping` 的 `capabilities.mv`，文件夹视频看详情的 `videos`。
 - 管理接口在原生端也有：`GET·PUT /api/client/v1/mv/folders`、`GET /api/client/v1/mv/pool`、`PUT /api/client/v1/mv/{track}`，字段、返回和说明同上，只给全功能管理员，普通成员返回 403 `forbidden`。电视没有管理接口。
 - 每个分段请求都核对登录，传到一半退出或被踢下线，十几秒内断开。地址里不带令牌，不能直接交给投屏设备。
 - `video`、`audio` 为空或 `duration_ms` 为 0 表示不知道：网盘上的文件不去读，AVI、TS 这类封装读不懂。

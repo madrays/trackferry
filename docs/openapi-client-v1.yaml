@@ -1635,6 +1635,29 @@ paths:
         '416':
           description: 分段超出文件
 
+  /api/client/v1/mv/video/{id}/stream:
+    get:
+      summary: 按文件夹视频编号取原文件，无需配对歌曲
+      description: 支持 Range、If-Range、HEAD 和 ETag，传输中途复核登录。
+      tags: [Media]
+      security:
+        - DeviceBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: Range
+          in: header
+          schema: { type: string, example: bytes=0-65535 }
+      responses:
+        '200': { description: 整个文件 }
+        '206': { description: 一段 }
+        '304': { description: ETag 未变更 }
+        '401': { description: 登录失效 }
+        '404': { description: 视频不存在或不在有效目录内（no_mv） }
+        '416': { description: 分段超出文件 }
+
   /api/client/v1/mv/pool:
     get:
       summary: 按文件名找扫到的视频（管理员）
@@ -2434,7 +2457,7 @@ paths:
         - DeviceBearer: []
       responses:
         '200':
-          description: 目录树节点与启用状态
+          description: 目录树节点与启用状态。节点可含 direct_mvs 和 total_mvs，分别为本层和含子目录的 MV 数，缺省为零。独立 MV 文件夹的 source 为 mv。
 
   /api/client/v1/folders/{id}:
     get:
@@ -2466,7 +2489,29 @@ paths:
             enum: [source, title, added]
       responses:
         '200':
-          description: 文件夹详情或所选范围的播放队列
+          description: 文件夹详情或所选范围的歌曲队列。仅省略 only 时可有 videos，按文件名自然序列出直属视频。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  videos:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, container, video, audio, width, height, duration_ms, size]
+                      properties:
+                        id: { type: integer, format: int64 }
+                        name: { type: string }
+                        container: { type: string }
+                        video: { type: string }
+                        audio: { type: string }
+                        width: { type: integer }
+                        height: { type: integer }
+                        duration_ms: { type: integer, format: int64 }
+                        size: { type: integer, format: int64 }
+                        track_id: { type: integer, format: int64, description: 首条配对歌曲的编号 }
+                        cover: { type: string, description: 配对歌曲的封面键 }
         '400':
           description: 范围无效或所选播放队列超过 20000 首
 

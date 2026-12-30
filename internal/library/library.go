@@ -405,6 +405,7 @@ func (l *Library) loadSnapshot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	idx.folderVideos = l.folderVideoPaths(ctx)
 	var empty time.Time
 	if v, _ := l.st.Setting(ctx, settingEmptySince); v != "" {
 		if ms, err := strconv.ParseInt(v, 10, 64); err == nil {

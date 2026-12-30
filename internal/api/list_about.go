@@ -151,6 +151,12 @@ func (s *Server) folderAbout(id string) (string, []string) {
 	if node.RelPath != "" {
 		points = append(points, "位置："+where+" / "+node.RelPath)
 	}
+	if node.TotalMVs > 0 {
+		points = append(points, "MV 按文件名排列，单独播放，不加入歌曲列表")
+		if node.TotalTracks == 0 {
+			return summary, points
+		}
+	}
 	points = append(points,
 		"目录来自音乐文件夹里的路径，或曲库服务器上报的文件位置",
 		"同一张专辑且都标了曲序时按曲序排，不然按文件名自然排序",

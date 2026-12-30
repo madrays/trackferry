@@ -138,6 +138,7 @@ func localRoute(pattern string) bool {
 		"GET /api/online/lyrics/candidates", "PUT /api/online/lyrics/choice",
 		"POST /api/online/prepared", "GET /api/cover/find",
 		"GET /api/mv", "GET /api/mv/{track}", "GET /api/mv/{track}/stream",
+		"GET /api/mv/video/{id}/stream",
 		"GET /api/cover/{id}", "GET /api/tech", "GET /api/versions", "GET /api/network":
 		return true
 	case "POST " + clientAPI + "/play-sessions", "GET " + clientAPI + "/play-sessions", "DELETE " + clientAPI + "/play-sessions",
@@ -152,6 +153,7 @@ func localRoute(pattern string) bool {
 		"PUT " + clientAPI + "/lists/{id}/listening", "PUT " + clientAPI + "/lists/{id}/random-exclusion",
 		"GET " + clientAPI + "/library/sync", "GET " + clientAPI + "/stream/{ref}", "GET " + clientAPI + "/download/{ref}",
 		"GET " + clientAPI + "/mv", "GET " + clientAPI + "/mv/{track}", "GET " + clientAPI + "/mv/{track}/stream",
+		"GET " + clientAPI + "/mv/video/{id}/stream",
 		"GET " + clientAPI + "/cover/{id...}", "GET " + clientAPI + "/search", "GET " + clientAPI + "/lyrics",
 		"GET " + clientAPI + "/tracks/{id}/lyrics", "PUT " + clientAPI + "/lyrics/offset", "PUT " + clientAPI + "/tracks/{id}/lyrics/offset",
 		"GET " + clientAPI + "/tracks/{id}/lyrics/candidates", "PUT " + clientAPI + "/tracks/{id}/lyrics/choice",
