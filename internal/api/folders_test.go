@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -460,6 +461,80 @@ func TestFolderSettingsRequireExplicitValues(t *testing.T) {
 	put("folder/dir", `{"dir":""}`, 200)
 	if s.Library.FoldersEnabled(ctx) || s.Library.Dir() != s.Config.MusicDir {
 		t.Fatal("explicit reset failed")
+	}
+}
+
+func TestFolderSyncPublishesFeiniuNamesOnLastPage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, _ := newServer(t)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: &tvTestLists{}}}
+	rows := []store.TrackRow{
+		{Path: "fn:a", GUID: "a", Title: "清晨", Root: "唱片", FilePath: "/vol9/demo-a/唱片/回声/1.mp3"},
+		{Path: "fn:b", GUID: "b", Title: "潮汐", Root: "回声", FilePath: "/vol9/demo-b/回声/2.mp3"},
+		{Path: "fn:c", GUID: "c", Title: "海风", Root: "回声", FilePath: "/vol9/demo-c/回声/3.mp3"},
+		{Path: "fn:d", GUID: "d", Title: "晚霞", Root: "未知挂载", FilePath: "/mnt/demo-d/未知挂载/4.mp3"},
+	}
+	publish := func(scan int64, tracks []store.TrackRow) {
+		t.Helper()
+		if err := s.Store.SaveTracks(ctx, scan, tracks, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Library.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type page struct {
+		Version int64             `json:"version"`
+		Latest  int64             `json:"latest_version"`
+		Cursor  int64             `json:"next_cursor"`
+		More    bool              `json:"has_more"`
+		Full    bool              `json:"full_sync"`
+		Tracks  []clientTrack     `json:"tracks"`
+		Names   map[string]string `json:"feiniu_folder_names"`
+	}
+	read := func(query string) page {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.clientLibrarySync(w, httptest.NewRequest("GET", clientAPI+"/library/sync?"+query, nil))
+		var p page
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || w.Code != 200 {
+			t.Fatal(w.Code, err)
+		}
+		for _, hidden := range []string{"vol9", "demo-", "唱片", "未知挂载"} {
+			if strings.Contains(w.Body.String(), hidden) {
+				t.Fatal("unexpected root in sync", hidden)
+			}
+		}
+		return p
+	}
+	publish(1, rows)
+	first := read("limit=2")
+	if !first.More || first.Names != nil || len(first.Tracks) != 2 || first.Tracks[1].FolderRel != "媒体库 2/2.mp3" {
+		t.Fatal(first)
+	}
+	second := library.FolderID(library.KindFeiniu, "媒体库 2")
+	third := library.FolderID(library.KindFeiniu, "媒体库 3")
+	want := map[string]string{second: "回声（2）", third: "回声（3）"}
+	last := read(fmt.Sprintf("cursor=%d", first.Cursor))
+	if last.More || last.Latest != last.Version || !maps.Equal(last.Names, want) {
+		t.Fatal(last)
+	}
+	since := fmt.Sprintf("since=%d", last.Version)
+	if p := read(since); p.Full || len(p.Tracks) != 0 || !maps.Equal(p.Names, want) {
+		t.Fatal("unchanged mirror cannot pick up the names", p)
+	}
+	// 同一挂载有一首缺少来源信息，只撤下该挂载的名称。
+	publish(2, []store.TrackRow{{Path: "fn:e", GUID: "e", Title: "星光", FilePath: "/vol9/demo-b/回声/5.mp3"}})
+	if p := read(since); p.Full || len(p.Names) != 1 || p.Names[third] != "回声（2）" {
+		t.Fatal(p)
+	}
+	if err := s.Library.SetFoldersEnabled(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if p := read(since); len(p.Names) != 0 {
+		t.Fatal("hidden folders exposed mount names", p)
 	}
 }
 

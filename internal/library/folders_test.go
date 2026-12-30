@@ -247,6 +247,9 @@ func TestFolderMountIdentity(t *testing.T) {
 	if _, _, ok := l.TrackFolderInfo(first.Tracks[0].ID); !ok {
 		t.Fatal("missing path without tree")
 	}
+	if names := l.Snapshot().FeiniuFolderNames(); len(names) != 1 || names[FolderID(KindFeiniu, "媒体库 2")] != "Books（2）" {
+		t.Fatal("mount names without tree", names)
+	}
 	if !l.FoldersAvailable() {
 		t.Fatal("missing folders")
 	}
@@ -398,6 +401,9 @@ func TestFeiniuFolderNamesWithRemoteTwins(t *testing.T) {
 			ref.FolderRel != "媒体库 2/专辑/1.flac" || alts[0].FolderRel != ref.FolderRel {
 			t.Fatal(ref, alts)
 		}
+	}
+	if names := l.Snapshot().FeiniuFolderNames(); len(names) != 1 || names[FolderID(KindFeiniu, "媒体库 2")] != "夜间" {
+		t.Fatal("wrong source for twin", names)
 	}
 	if n, tracks, ok := l.FolderTracks(FolderRootAll, true, ""); !ok || n.TotalTracks != 2 || len(tracks) != 2 {
 		t.Fatal(n, tracks)

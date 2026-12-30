@@ -42,6 +42,27 @@ fn default_source_name(kind: &str) -> &str {
     }
 }
 
+// 共享名由服务端核实。镜像只接受单个可读名称，不能把路径当成名称。
+fn valid_share_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !name.is_empty()
+        && name.trim() == name
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':', '@', '?', '#', '%'])
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        && !matches!(
+            lower.as_str(),
+            "home" | "homes" | "users" | "root" | "mnt" | "volumes"
+        )
+        && !lower
+            .strip_prefix("vol")
+            .unwrap_or(&lower)
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+}
+
 fn clean_rel_path(raw: &str) -> Option<(Vec<String>, String)> {
     if raw.trim().is_empty() {
         return None;
@@ -335,6 +356,47 @@ impl FolderTree {
         tree.walk_preorder(&root_id);
         tree.count_totals();
         tree
+    }
+
+    /// 排序、封面和播放顺序都已确定，只改来源根下对应挂载的展示名。
+    pub(crate) fn apply_feiniu_names(&mut self, names: BTreeMap<String, String>) {
+        if names.is_empty() {
+            return;
+        }
+        let root_id = folder_id("feiniu", "");
+        let Some(root) = self.nodes.get(&root_id) else {
+            return;
+        };
+        // 服务端已给重名加序号。若仍有冲突，不能自行选择其中一个。
+        let mut taken: HashSet<_> = root
+            .children
+            .iter()
+            .map(|id| self.nodes[id].node.name.trim().to_lowercase())
+            .collect();
+        let mut conflicts = HashSet::new();
+        for name in names.values() {
+            if !taken.insert(name.to_lowercase()) {
+                conflicts.insert(name.to_lowercase());
+            }
+        }
+        for (id, name) in names {
+            let Some(data) = self.nodes.get_mut(&id) else {
+                continue;
+            };
+            let node = &mut data.node;
+            if node.source == "feiniu"
+                && node.parent_id == root_id
+                && node
+                    .rel_path
+                    .strip_prefix("媒体库 ")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .is_some_and(|n| n > 1 && node.rel_path == format!("媒体库 {n}"))
+                && valid_share_name(&name)
+                && !conflicts.contains(&name.to_lowercase())
+            {
+                node.name = name;
+            }
+        }
     }
 
     /// 子树曲目数，同一首歌在几个目录里（多个来源各一份）也只算一次。不逐层合并集合
@@ -776,6 +838,86 @@ mod tests {
         ] {
             assert!(detail.get(key).is_some(), "{key}");
         }
+    }
+
+    #[test]
+    fn feiniu_mount_names_only_change_display_after_sorting() {
+        let mut tree = FolderTree::build(
+            serde_json::from_value(serde_json::json!([
+                {"id":1, "source_kind":"files", "folder_rel":"媒体库 2/甲.mp3",
+                 "alt_folders":[{"source_kind":"feiniu", "folder_rel":"媒体库 2/现场/甲.mp3"}]},
+                {"id":2, "source_kind":"feiniu", "folder_rel":"媒体库 10/乙.mp3"},
+                {"id":3, "source_kind":"feiniu", "folder_rel":"原目录 · 媒体库 2/丙.mp3"},
+                {"id":4, "source_kind":"feiniu", "folder_rel":"丁.mp3"},
+                {"id":5, "folder_rel":"媒体库 4/旧曲.mp3"}
+            ]))
+            .unwrap(),
+        );
+        let root = folder_id("feiniu", "");
+        let mount = folder_id("feiniu", "媒体库 2");
+        let child = folder_id("feiniu", "媒体库 2/现场");
+        let old = tree.detail(&mount, "", "").unwrap();
+        let tracks = tree.tracks_in(&root, true, "");
+        tree.apply_feiniu_names(BTreeMap::from([
+            (mount.clone(), "Z 电台（2）".into()),
+            (folder_id("feiniu", "媒体库 10"), "A 电台".into()),
+            (folder_id("files", "媒体库 2"), "其他来源".into()),
+            (folder_id("feiniu", "原目录 · 媒体库 2"), "真实目录".into()),
+            (folder_id("feiniu", "媒体库 4"), "未知来源".into()),
+            (child.clone(), "子目录".into()),
+            (root.clone(), "首个挂载".into()),
+        ]));
+        let detail = tree.detail(&mount, "", "").unwrap();
+        assert_eq!(detail.folder.name, "Z 电台（2）");
+        assert_eq!(detail.folder.rel_path, "媒体库 2");
+        assert_eq!(detail.children[0].name, "现场");
+        assert_eq!(detail.list_id, old.list_id);
+        assert_eq!(detail.playback_id, old.playback_id);
+        assert_eq!(tree.ancestors(&child)[2].name, detail.folder.name);
+        assert_eq!(tree.tracks_in(&root, true, ""), tracks);
+        assert!(tree
+            .detail(&folder_id("feiniu", "媒体库 4"), "", "")
+            .is_none());
+        let view = tree.tree_view();
+        let name = |src, rel| {
+            let id = folder_id(src, rel);
+            &view.nodes.iter().find(|n| n.id == id).unwrap().name
+        };
+        assert_eq!(name("feiniu", ""), "飞牛音乐");
+        assert_eq!(name("feiniu", "媒体库 10"), "A 电台");
+        assert_eq!(name("files", "媒体库 2"), "媒体库 2");
+        assert_eq!(name("feiniu", "原目录 · 媒体库 2"), "原目录 · 媒体库 2");
+    }
+
+    #[test]
+    fn untrusted_and_conflicting_names_leave_logical_labels() {
+        let mut tree = FolderTree::build(
+            serde_json::from_value(serde_json::json!([
+                {"id":1, "source_kind":"feiniu", "folder_rel":"现场/甲.mp3"},
+                {"id":2, "source_kind":"feiniu", "folder_rel":"媒体库 2/乙.mp3"},
+                {"id":3, "source_kind":"feiniu", "folder_rel":"媒体库 3/丙.mp3"}
+            ]))
+            .unwrap(),
+        );
+        let before = tree.tree_view();
+        let id = folder_id("feiniu", "媒体库 2");
+        for name in [
+            "现场",
+            "媒体库 3",
+            "/vol9/demo/电台",
+            r"D:\电台",
+            "vol9",
+            "..",
+            "名\n称",
+        ] {
+            tree.apply_feiniu_names(BTreeMap::from([(id.clone(), name.to_owned())]));
+            assert_eq!(tree.tree_view(), before);
+        }
+        tree.apply_feiniu_names(BTreeMap::from([
+            (id, "Demo".into()),
+            (folder_id("feiniu", "媒体库 3"), "demo".into()),
+        ]));
+        assert_eq!(tree.tree_view(), before);
     }
 
     #[test]

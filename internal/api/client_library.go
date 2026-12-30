@@ -268,6 +268,17 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "sync_pending", "曲库正在切换，请稍后重试")
 		return
 	}
+	// 末页给出这份快照的全部挂载名。即使没有曲目变更，旧镜像也能补名或撤名。
+	writePage := func(hasMore bool, count int, page map[string]any) {
+		page["has_more"] = hasMore
+		if !hasMore {
+			if names := view.FeiniuFolderNames(); len(names) != 0 && s.Library.FoldersEnabled(ctx) {
+				page["feiniu_folder_names"] = names
+				count += len(names)
+			}
+		}
+		writeListJSON(w, r, count, page)
+	}
 	needFull := since == 0 || cursor > 0 || since < minVersion || since > latestVersion
 	if needFull {
 		rows, hasMore := view.Page(cursor, limit)
@@ -288,11 +299,10 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 			albums, artists, catalogTag = clientCatalog(view)
 			playlists = s.clientPlaylistSummaries(ctx)
 		}
-		writeListJSON(w, r, len(albums)+len(artists)+len(playlists), map[string]any{
+		writePage(hasMore, len(albums)+len(artists)+len(playlists), map[string]any{
 			"version":              latestVersion,
 			"latest_version":       latestVersion,
 			"full_sync":            true,
-			"has_more":             hasMore,
 			"next_cursor":          nextCursor,
 			"tracks":               page,
 			"deleted_track_ids":    []int64{},
@@ -381,11 +391,10 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.Sort(deletedPlaylistIDs)
 
-	writeListJSON(w, r, len(albums)+len(artists)+len(playlists), map[string]any{
+	writePage(hasMore, len(albums)+len(artists)+len(playlists), map[string]any{
 		"version":              pageVersion,
 		"latest_version":       latestVersion,
 		"full_sync":            false,
-		"has_more":             hasMore,
 		"next_cursor":          int64(0),
 		"tracks":               tracks,
 		"deleted_track_ids":    deletedTrackIDs,

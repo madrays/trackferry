@@ -41,6 +41,7 @@ type index struct {
 	foldersAvailable     bool
 	missingFolderSources []string
 	folderPaths          map[string]string
+	feiniuRoots          map[string]string
 	folderSource         func(store.TrackRow) string
 	covers               map[string]bool            // local cover IDs some song uses
 	twins                map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)

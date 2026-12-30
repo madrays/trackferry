@@ -666,6 +666,11 @@ components:
         catalog_tag:
           type: string
           description: albums 与 artists 的内容标记；下次同步用 catalog 参数带回，没有变化时两者为空数组
+        feiniu_folder_names:
+          type: object
+          description: 全量或增量末页的飞牛挂载目录 ID 到展示名的完整映射。仅供同版本镜像显示，首个铺平的挂载除外。末页省略时清除旧映射。
+          additionalProperties:
+            type: string
         playlists:
           type: array
           items:

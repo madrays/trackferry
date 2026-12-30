@@ -314,7 +314,8 @@ func folderTreeFor(x *index, sources []FolderSourceInfo, sourceOf func(store.Tra
 
 func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(store.TrackRow) string) *folderTree {
 	tree := &folderTree{
-		nodes: map[string]*folderNodeData{},
+		nodes:       map[string]*folderNodeData{},
+		feiniuRoots: x.feiniuRoots,
 	}
 	if len(x.rows) == 0 && len(x.folderVideos.paths) == 0 {
 		return tree
@@ -363,9 +364,6 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		dirs, fileName, ok := cleanFolderFilePath(rawPath)
 		if !ok {
 			return
-		}
-		if src == KindFeiniu {
-			tree.noteFeiniuRoot(t, dirs)
 		}
 		bySource[src] = append(bySource[src], rawCopy{
 			rowIdx:   rowIdx,
@@ -569,7 +567,13 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 	}
 	finalize(tree.rootID, 0)
 	// 先按原来的逻辑目录排好播放顺序。展示名不能改变递归播放、封面和续播位置。
-	tree.nameFeiniuRoots()
+	for rel, name := range tree.feiniuRoots {
+		if rel != "" && name != "" {
+			if n := tree.nodes[FolderID(KindFeiniu, rel)]; n != nil && n.node.RelPath == rel {
+				n.node.Name = name
+			}
+		}
+	}
 
 	// 同一首歌可能落在几个目录里（多个来源各有一份）。子树里不重复计数：按前序看这首歌
 	// 相邻的两次出现，在两处的最近公共祖先上减一，子树求和就正好每首算一次。

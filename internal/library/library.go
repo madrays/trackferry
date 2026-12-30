@@ -456,7 +456,8 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 		}
 	}
 	sourcePaths := make(map[string]bool)
-	paths, settings, err := l.logicalPaths(ctx, rows, sourcePaths)
+	var mounts feiniuMounts
+	paths, settings, err := l.logicalPaths(ctx, rows, sourcePaths, &mounts)
 	if err != nil {
 		return nil, err
 	}
@@ -482,6 +483,7 @@ func (l *Library) prepareIndex(ctx context.Context, rows []store.TrackRow, versi
 	idx.version = version
 	idx.listRoot, idx.extraScopes = scope, extras
 	idx.folderPaths = paths
+	idx.feiniuRoots = mounts.displayNames()
 	for _, source := range sources {
 		if available, seen := sourcePaths[source.Kind]; seen && !available {
 			idx.missingFolderSources = append(idx.missingFolderSources, source.Name)

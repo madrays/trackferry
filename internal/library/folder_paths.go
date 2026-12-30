@@ -72,7 +72,7 @@ findRoot:
 
 // Stable per-source aliases keep equal album names on different mounts
 // distinct. Persist only fingerprints, including when a mount goes offline.
-func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourcePaths map[string]bool) (map[string]string, map[string]string, error) {
+func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourcePaths map[string]bool, feiniu *feiniuMounts) (map[string]string, map[string]string, error) {
 	const key = "library.folder_roots"
 	var paths map[string]string
 	settings := map[string]string{}
@@ -101,6 +101,7 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 		if paths == nil {
 			paths = make(map[string]string, len(rows))
 		}
+		n := 1
 		if root != "" {
 			if aliases == nil {
 				aliases = map[string]map[string]int{}
@@ -122,9 +123,13 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 				mounts[root] = len(mounts) + 1
 				changed = true
 			}
-			if n := mounts[root]; n > 1 {
+			n = mounts[root]
+			if n > 1 {
 				rel = fmt.Sprintf("媒体库 %d/%s", n, rel)
 			}
+		}
+		if src == KindFeiniu {
+			feiniu.note(n, t, rel)
 		}
 		sourcePaths[src] = true
 		paths[t.Path] = rel
@@ -172,46 +177,62 @@ func FeiniuShareName(t store.TrackRow) string {
 	return t.Root
 }
 
-func (ft *folderTree) noteFeiniuRoot(t store.TrackRow, dirs []string) {
-	// logicalPaths 已转义与保留前缀相撞的真实目录。文件名即使相同也不能当挂载。
-	alias := ""
-	if len(dirs) > 0 && strings.HasPrefix(dirs[0], "媒体库 ") {
-		alias = dirs[0]
-	}
-	if ft.feiniuRoots == nil {
-		ft.feiniuRoots = map[string]string{}
-	}
-	name := FeiniuShareName(t)
-	if prev, seen := ft.feiniuRoots[alias]; seen && prev != name {
-		name = "" // 同一挂载的记录不一致，整组保留原标签
-	}
-	ft.feiniuRoots[alias] = name
+// 在合并孪生副本前按各自的挂载核对名称。同步页和目录树共用结果，
+// 不必为了取名构建整棵树。
+type feiniuMounts struct {
+	base  map[int]string
+	taken map[string]bool
 }
 
-func (ft *folderTree) nameFeiniuRoots() {
-	if _, first := ft.feiniuRoots[""]; len(ft.feiniuRoots) == 0 || first && len(ft.feiniuRoots) == 1 {
-		return
+func (m *feiniuMounts) note(n int, t store.TrackRow, rel string) {
+	if m.base == nil {
+		m.base = map[int]string{}
+		m.taken = map[string]bool{}
 	}
-	root := ft.nodes[FolderID(KindFeiniu, "")]
-	taken := map[string]bool{strings.ToLower(ft.feiniuRoots[""]): true}
-	for _, id := range root.children {
-		taken[strings.ToLower(strings.TrimSpace(ft.nodes[id].node.Name))] = true
+	if child, _, ok := strings.Cut(rel, "/"); ok {
+		m.taken[strings.ToLower(strings.TrimSpace(child))] = true
 	}
-	// 子目录已经按原标签的自然序排列，重名时的编号与曲目返回顺序无关。
-	for _, id := range root.children {
-		node := &ft.nodes[id].node
-		base := ft.feiniuRoots[node.RelPath]
-		if base == "" {
+	name := FeiniuShareName(t)
+	if prev, seen := m.base[n]; seen && prev != name {
+		name = "" // 同一挂载的记录不一致，整组保留原标签
+	}
+	m.base[n] = name
+}
+
+func (m *feiniuMounts) displayNames() map[string]string {
+	if len(m.base) == 0 {
+		return nil
+	}
+	names := make(map[string]string, len(m.base))
+	if first, ok := m.base[1]; ok {
+		names[""] = first
+		m.taken[strings.ToLower(first)] = true
+	}
+	// 数字顺序就是原逻辑标签的自然序。无法确认的挂载也要计入位置说明。
+	for _, n := range slices.Sorted(maps.Keys(m.base)) {
+		if n <= 1 {
 			continue
 		}
+		base := m.base[n]
 		name := base
-		for i := 2; taken[strings.ToLower(name)]; i++ {
+		for i := 2; base != "" && m.taken[strings.ToLower(name)]; i++ {
 			name = fmt.Sprintf("%s（%d）", base, i)
 		}
-		node.Name = name
-		ft.feiniuRoots[node.RelPath] = name
-		taken[strings.ToLower(name)] = true
+		names[fmt.Sprintf("媒体库 %d", n)] = name
+		m.taken[strings.ToLower(name)] = true
 	}
+	return names
+}
+
+// FeiniuFolderNames 只同步有独立节点且已核实的挂载，首个挂载仍铺在来源下。
+func (v SyncSnapshot) FeiniuFolderNames() map[string]string {
+	names := map[string]string{}
+	for rel, name := range v.x.feiniuRoots {
+		if rel != "" && name != "" {
+			names[FolderID(KindFeiniu, rel)] = name
+		}
+	}
+	return names
 }
 
 // FolderDisplayPath 只供位置说明使用。RelPath 和曲目同步路径仍是原来的逻辑键。
@@ -219,7 +240,7 @@ func (v SyncSnapshot) FolderDisplayPath(node FolderNode) string {
 	if node.Source != KindFeiniu {
 		return node.RelPath
 	}
-	roots := v.x.folderTree().feiniuRoots
+	roots := v.x.feiniuRoots
 	if node.RelPath == "" {
 		if len(roots) == 1 || node.DirectTracks > 0 {
 			return roots[""] // 多挂载时仅说明本层直属歌曲的位置
