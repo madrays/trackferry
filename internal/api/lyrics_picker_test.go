@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,6 +274,82 @@ func TestOnlineLyricsChoiceKeepsOriginal(t *testing.T) {
 	}
 	if raw, _, _, _, err := s.Store.OnlineLyrics(t.Context(), "demo:1"); err != nil || raw != "[0:2,05]海" {
 		t.Error(raw, err)
+	}
+}
+
+type playableLyricProvider struct{ fakeLyricProvider }
+
+func (playableLyricProvider) Resolve(context.Context, online.Candidate) (string, error) {
+	return "fake", nil
+}
+func (playableLyricProvider) Trust(context.Context, string, online.Candidate) (online.Stream, bool) {
+	return online.Stream{URL: "fake"}, true
+}
+
+func TestOnlineLyricsDisabledPlatform(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, admin := newServer(t)
+	src := playableLyricProvider{fakeLyricProvider{
+		name:    "demo",
+		results: []online.Candidate{{Source: "demo", ID: "1", Title: "山海", Artist: "示例歌手"}},
+		lyrics:  map[string]string{"1": "原版歌词"},
+	}}
+	svc := online.New(s.Log, nil, src)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library, Online: svc}
+	s.Fill = fill.New(s.Library, s.Store, svc, s.Log)
+	svc.Search(ctx, "山海")
+	played := online.NameKey("山海", "示例歌手")
+	if _, err := svc.TakeOr(ctx, played, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetEnabled("demo", false)
+	// 刚刚查空的歌也要先问实际播放版本。
+	if err := s.Store.KeepOnlineLyrics(ctx, played, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	for _, tc := range []struct{ key, from string }{{"demo:1", ""}, {played, "demo"}} {
+		rec, got := do(t, h, "/api/online/lyrics?key="+url.QueryEscape(tc.key), admin)
+		if rec.Code != http.StatusOK || got["lyrics"] != "原版歌词" || got["from"] != tc.from {
+			t.Fatalf("%s: %d %+v", tc.key, rec.Code, got)
+		}
+		if raw, from, _, _, err := s.Store.OnlineLyrics(ctx, tc.key); err != nil || raw != "原版歌词" || from != "demo" {
+			t.Fatalf("%s: %q %q %v", tc.key, raw, from, err)
+		}
+	}
+	if _, err := svc.Take(ctx, "demo:1"); err != online.ErrSourceOff {
+		t.Fatalf("补词后仍应禁止播放：%v", err)
+	}
+}
+
+func TestOnlineLyricsRespectsFillAndServerSwitches(t *testing.T) {
+	t.Parallel()
+	s, admin := newServer(t)
+	src := fakeLyricProvider{name: "demo", lyrics: map[string]string{"1": "平台歌词"}}
+	own := fakeSubsonicLyricProvider{name: "own", lyrics: map[string]string{"1": "自建歌词"}}
+	svc := online.New(s.Log, nil, src, own)
+	svc.Recall = func(key string) (online.Saved, bool) {
+		source, id, ok := strings.Cut(key, ":")
+		return online.Saved{Source: source, ID: id, Title: "山海", Artist: "示例歌手"}, ok
+	}
+	svc.SetEnabled("demo", false)
+	svc.SetEnabled("own", false)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library, Online: svc}
+	s.Fill = fill.New(s.Library, s.Store, svc, s.Log)
+	h := s.Handler()
+	for _, tc := range []struct {
+		key string
+		on  bool
+	}{{"demo:1", false}, {"own:1", true}} {
+		if err := s.Fill.SetOn(t.Context(), tc.on); err != nil {
+			t.Fatal(err)
+		}
+		if rec, got := do(t, h, "/api/online/lyrics?key="+tc.key, admin); rec.Code != http.StatusOK || got["lyrics"] != "" {
+			t.Fatalf("%s: %d %+v", tc.key, rec.Code, got)
+		}
 	}
 }
 

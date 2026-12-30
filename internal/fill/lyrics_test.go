@@ -100,6 +100,17 @@ func (s ownLyricSource) Label() string { return "示例服务器" }
 func (s ownLyricSource) Kind() string  { return "subsonic" }
 func (s ownLyricSource) Brand() string { return "subsonic" }
 
+func TestLookLyricsRechecksPlainFallback(t *testing.T) {
+	t.Parallel()
+	own := ownLyricSource{lyricSource{name: "自建", text: "旧歌词"}}
+	svc := online.New(nil, nil, own)
+	svc.Put(lyricSource{name: "乙", text: "可用歌词", cancel: func() { svc.SetEnabled("自建", false) }})
+	f := Filler{Online: svc}
+	if got, from := f.LookLyrics(t.Context(), "山", "海", 0, ""); got != "可用歌词" || from != "乙" {
+		t.Fatalf("寻找时间歌词期间关闭的自建来源不能用作回退：%q %q", got, from)
+	}
+}
+
 type slowMetadataSource struct{ lyricSource }
 
 func (s slowMetadataSource) SearchBudget() time.Duration { return 5 * time.Second }

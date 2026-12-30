@@ -62,9 +62,13 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
+	lyricsOf := s.Router.Online.LyricsOf
+	if s.Fill != nil && s.Fill.On(ctx) {
+		lyricsOf = s.Router.Online.MetadataLyricsOf
+	}
 	// 这首实际放的那一份（按歌名找来的、别家代放的）先问：和正在听的版本对得上，也比按歌名再找一遍快
 	if c, ok := s.Router.Online.PlayedAs(key); ok {
-		if text, err := s.Router.Online.LyricsOf(ctx, c); err == nil && strings.TrimSpace(text) != "" {
+		if text, err := lyricsOf(ctx, c); err == nil && strings.TrimSpace(text) != "" {
 			_ = s.Store.KeepOnlineLyrics(context.WithoutCancel(ctx), key, text, c.Source)
 			reply(text, elsewhere(c.Source, source))
 			return
@@ -86,7 +90,10 @@ func (s *Server) onlineLyrics(w http.ResponseWriter, r *http.Request) {
 		reply(text, from)
 		return
 	}
-	text, err := s.Router.Online.Lyrics(ctx, key)
+	text, err := "", online.ErrGone
+	if c, ok := s.Router.Online.Song(key); ok {
+		text, err = lyricsOf(ctx, c)
+	}
 	from := source
 	switch {
 	case err == nil, errors.Is(err, online.ErrNoLyrics):

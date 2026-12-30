@@ -230,27 +230,23 @@ func (s *Service) source(name string) (Source, bool) {
 	return nil, false
 }
 
-// metadataSource returns a source that is still registered and whose circuit is closed.
-// Unlike source, it does not apply the platform switch because metadata filling is a
-// separate, explicitly limited use of the source.
-func (s *Service) metadataSource(e *entry) (Source, bool, bool) {
+// metadataState is empty while this exact registration can supply metadata. Put replaces
+// the entry even when the name stays the same. Only built-ins may be switched off.
+func (s *Service) metadataState(e *entry) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, current := range s.srcs {
-		if current != e {
-			continue
-		}
-		return current.src, current.enabled, !time.Now().Before(current.open)
+	if !slices.Contains(s.srcs, e) || !e.enabled && isOwnSource(e.src) {
+		return StateDisabled
 	}
-	return nil, false, false
+	if time.Now().Before(e.open) {
+		return StateOpen
+	}
+	return ""
 }
 
-func metadataAllowed(src Source, enabled bool) bool {
-	if enabled {
-		return true
-	}
-	_, userManaged := src.(Labeled)
-	return !userManaged
+// MetadataCurrent checks a fill result kept while other sources were being asked.
+func (s *Service) MetadataCurrent(c Candidate) bool {
+	return c.metadata != nil && c.metadata.src.Name() == c.Source && s.metadataState(c.metadata) == ""
 }
 
 // Lyrics gets the lyrics of an online song a search showed. ErrNoLyrics: the platform has none.
@@ -281,33 +277,28 @@ func (s *Service) MetadataLyricsOf(ctx context.Context, c Candidate) (string, er
 	if c.Source == "" || c.ID == "" {
 		return "", ErrNoLyrics
 	}
-	var e *entry
-	for _, current := range s.all() {
-		if current.src.Name() == c.Source {
-			e = current
-			break
+	if c.metadata == nil { // a previously played or remembered song
+		for _, e := range s.all() {
+			if e.src.Name() == c.Source {
+				c.metadata = e
+				break
+			}
 		}
 	}
-	if e == nil {
+	if !s.MetadataCurrent(c) {
 		return "", ErrNoLyrics
 	}
-	src, enabled, closed := s.metadataSource(e)
-	if !closed || !metadataAllowed(src, enabled) {
-		return "", ErrNoLyrics
-	}
-	l, can := src.(Lyricist)
+	l, can := c.metadata.src.(Lyricist)
 	if !can {
 		return "", ErrNoLyrics
 	}
 	if err := s.wait(ctx, c.Source); err != nil {
 		return "", err
 	}
-	src, enabled, closed = s.metadataSource(e)
-	if !closed || !metadataAllowed(src, enabled) {
-		return "", ErrNoLyrics
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	l, can = src.(Lyricist)
-	if !can {
+	if !s.MetadataCurrent(c) {
 		return "", ErrNoLyrics
 	}
 	var text string
@@ -318,6 +309,9 @@ func (s *Service) MetadataLyricsOf(ctx context.Context, c Candidate) (string, er
 		defer s.fault(&err)
 		text, err = l.Lyrics(lyricsCtx, c)
 	}()
+	if !s.MetadataCurrent(c) {
+		return "", ErrNoLyrics
+	}
 	return text, err
 }
 
@@ -358,6 +352,42 @@ func (s *Service) Lookup(ctx context.Context, title, artist string, durationMS i
 	return Candidate{}, false
 }
 
+// metadataQuery shares a bounded pool between automatic fills and the lyric picker.
+// Wait for the platform's turn before taking a slot. Both waits can outlive a registration.
+func (s *Service) metadataQuery(ctx context.Context, e *entry, q string, budget time.Duration) ([]Candidate, Outcome) {
+	out := Outcome{Source: e.src.Name(), Candidates: []Candidate{}}
+	if out.State = s.metadataState(e); out.State != "" {
+		return nil, out
+	}
+	if err := s.wait(ctx, out.Source); err != nil {
+		out.State, out.Detail = StateError, describe(err)
+		return nil, out
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	select {
+	case s.metadataSem <- struct{}{}:
+		defer func() { <-s.metadataSem }()
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		out.State, out.Detail = StateTimeout, describe(err)
+		return nil, out
+	}
+	if out.State = s.metadataState(e); out.State != "" {
+		return nil, out
+	}
+	found, err := s.search(ctx, e.src, q)
+	if out.State = s.metadataState(e); out.State != "" {
+		return nil, out
+	}
+	if err != nil {
+		out.State, out.Detail = StateError, describe(err)
+		return nil, out
+	}
+	return found, out
+}
+
 // MetadataLookup finds a strict title, singer, and duration match for cover or lyric filling.
 // Enabled sources are tried first, then switched-off sources. It uses only currently
 // registered sources, respects circuit breakers and pacing, and does not record health or
@@ -386,39 +416,14 @@ func (s *Service) MetadataLookup(ctx context.Context, title, artist string, dura
 		return 1
 	})
 	for _, e := range srcs {
+		if ctx.Err() != nil {
+			break
+		}
 		name := e.src.Name()
 		if skip != nil && skip(name) {
 			continue
 		}
-		src, sourceEnabled, closed := s.metadataSource(e)
-		if !closed || !metadataAllowed(src, sourceEnabled) {
-			continue
-		}
-		if err := s.wait(ctx, name); err != nil {
-			return Candidate{}, false
-		}
-		src, sourceEnabled, closed = s.metadataSource(e)
-		if !closed || !metadataAllowed(src, sourceEnabled) {
-			continue
-		}
-		c, done := context.WithTimeout(ctx, 5*time.Second)
-		select {
-		case s.sem <- struct{}{}:
-		case <-c.Done():
-			done()
-			continue
-		}
-		var found []Candidate
-		var err error
-		func() {
-			defer func() { <-s.sem }()
-			defer s.fault(&err)
-			found, err = src.Search(c, title+" "+artist)
-		}()
-		done()
-		if err != nil {
-			continue
-		}
+		found, _ := s.metadataQuery(ctx, e, title+" "+artist, 5*time.Second)
 		for _, f := range found {
 			if f.Source != name || f.ID == "" {
 				continue
@@ -432,7 +437,10 @@ func (s *Service) MetadataLookup(ctx context.Context, title, artist string, dura
 			if names.VersionPenalty(f.Title, title) > 0 || want != nil && !want(f) {
 				continue
 			}
-			f.Key = f.Source + ":" + f.ID
+			if s.metadataState(e) != "" {
+				break
+			}
+			f.Key, f.metadata = f.Source+":"+f.ID, e
 			return f, true
 		}
 	}
@@ -470,72 +478,31 @@ func (s *Service) MetadataSearch(ctx context.Context, q string, only map[string]
 		if only != nil && !only[name] {
 			continue
 		}
-		results[i].outcome = Outcome{Source: name, Candidates: []Candidate{}}
-		src, enabledNow, closed := s.metadataSource(e)
-		if !metadataAllowed(src, enabledNow) {
-			results[i].outcome.State = StateDisabled
-			continue
-		}
-		if !closed {
-			results[i].outcome.State = StateOpen
+		if state := s.metadataState(e); state != "" {
+			results[i].outcome = Outcome{Source: name, State: state, Candidates: []Candidate{}}
 			continue
 		}
 		wg.Go(func() {
-			if err := s.wait(ctx, name); err != nil {
-				results[i].outcome.State, results[i].outcome.Detail = StateError, describe(err)
-				return
-			}
-			src, enabledNow, closed := s.metadataSource(e)
-			if !metadataAllowed(src, enabledNow) {
-				results[i].outcome.State = StateDisabled
-				return
-			}
-			if !closed {
-				results[i].outcome.State = StateOpen
-				return
-			}
 			wait := 4 * time.Second
-			if slow, ok := src.(SlowSource); ok && slow.SearchBudget() >= wait {
+			if slow, ok := e.src.(SlowSource); ok && slow.SearchBudget() >= wait {
 				wait = slow.SearchBudget() + 1500*time.Millisecond
 			}
-			searchCtx, done := context.WithTimeout(ctx, wait)
-			defer done()
-			if err := searchCtx.Err(); err != nil {
-				results[i].outcome.State, results[i].outcome.Detail = StateTimeout, describe(err)
+			found, outcome := s.metadataQuery(ctx, e, q, wait)
+			r := &results[i]
+			r.outcome = outcome
+			if outcome.State != "" {
 				return
 			}
-			select {
-			case s.sem <- struct{}{}:
-			case <-searchCtx.Done():
-				results[i].outcome.State, results[i].outcome.Detail = StateTimeout, describe(searchCtx.Err())
-				return
-			}
-			defer func() { <-s.sem }()
-			var found []Candidate
-			var err error
-			func() {
-				defer s.fault(&err)
-				found, err = src.Search(searchCtx, q)
-			}()
-			switch {
-			case err != nil:
-				results[i].outcome.State, results[i].outcome.Detail = StateError, describe(err)
-			case len(found) == 0:
-				results[i].outcome.State = StateMiss
-			default:
-				valid := make([]Candidate, 0, len(found))
-				for _, candidate := range found {
-					if candidate.Source == name && candidate.ID != "" {
-						candidate.Key = candidate.Source + ":" + candidate.ID
-						valid = append(valid, candidate)
-					}
+			r.outcome.State = StateMiss
+			for _, c := range found {
+				if c.Source != name || c.ID == "" {
+					continue
 				}
-				valid = valid[:min(shownPerSource, len(valid))]
-				if len(valid) == 0 {
-					results[i].outcome.State = StateMiss
-				} else {
-					results[i].outcome.State, results[i].outcome.Found = StateHit, len(valid)
-					results[i].candidates = valid
+				c.Key, c.metadata = c.Source+":"+c.ID, e
+				r.candidates = append(r.candidates, c)
+				r.outcome.State, r.outcome.Found = StateHit, len(r.candidates)
+				if len(r.candidates) == shownPerSource {
+					break
 				}
 			}
 		})
@@ -543,9 +510,14 @@ func (s *Service) MetadataSearch(ctx context.Context, q string, only map[string]
 	wg.Wait()
 	var out []Candidate
 	outs := make([]Outcome, 0, len(results))
-	for _, r := range results {
+	for i, r := range results {
 		if r.outcome.Source == "" {
 			continue
+		}
+		// A faster source may have changed while a slower one was still answering.
+		// The overall deadline does not invalidate results that already arrived.
+		if state := s.metadataState(srcs[i]); state != "" {
+			r.outcome.State, r.outcome.Found, r.candidates = state, 0, nil
 		}
 		outs = append(outs, r.outcome)
 		out = append(out, r.candidates...)

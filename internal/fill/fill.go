@@ -216,6 +216,11 @@ func (f *Filler) LookLyrics(ctx context.Context, title, artist string, durationM
 	defer cancel()
 	// Platform by platform: one that has the song may still have no lyrics for it.
 	asked := map[string]bool{not: not != ""}
+	type fallback struct {
+		song online.Candidate
+		text string
+	}
+	var plain []fallback
 	for ctx.Err() == nil {
 		c, ok := f.Online.MetadataLookup(ctx, title, artist, durationMS, func(s string) bool { return asked[s] }, func(online.Candidate) bool { return true })
 		if !ok {
@@ -229,14 +234,17 @@ func (f *Filler) LookLyrics(ctx context.Context, title, artist string, durationM
 		if audio.HasTimedLyrics(candidate) {
 			return candidate, c.Source
 		}
-		if text == "" && strings.TrimSpace(candidate) != "" {
-			text, from = candidate, c.Source
-		}
-		if ctx.Err() != nil {
-			break
+		if strings.TrimSpace(candidate) != "" {
+			plain = append(plain, fallback{c, candidate})
 		}
 	}
-	return text, from
+	// A server may have been removed or replaced while we looked for timed lyrics.
+	for _, p := range plain {
+		if f.Online.MetadataCurrent(p.song) {
+			return p.text, p.song.Source
+		}
+	}
+	return "", ""
 }
 
 // SongCover is the cover a song shows everywhere when where it came from has none: the
