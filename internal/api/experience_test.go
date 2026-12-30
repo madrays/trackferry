@@ -108,6 +108,9 @@ func TestExperienceRoutesAndIdentity(t *testing.T) {
 		call("GET", strings.TrimSuffix(path, "tree")+"nonexistent", device, "", nil, 404)
 	}
 	call("GET", "/api/library/folders/tree", "", "", browser, 200)
+	// 纯听用户可以按视频编号播放。不存在的文件应交给取流接口判断。
+	call("GET", "/api/mv/video/99999/stream", "", "", browser, 404)
+	call("GET", clientAPI+"/mv/video/99999/stream", device, "", nil, 404)
 	for _, action := range []string{"listening", "random-exclusion"} {
 		if !localRoute("PUT " + clientAPI + "/lists/{id}/" + action) {
 			t.Fatal(action)

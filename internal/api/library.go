@@ -22,12 +22,13 @@ import (
 
 func (s *Server) libraryStatus(w http.ResponseWriter, r *http.Request) {
 	foldersEnabled, foldersAvailable := s.foldersVisible(r)
+	totalMVs, folderMVs := s.Library.FolderMVCounts()
 	if principal, ok := principalFromContext(r.Context()); ok && principal.IsLocalPlayer() {
 		status := s.Library.Status()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"library": library.Status{Running: status.Running, Seen: status.Seen, Tracks: status.Tracks, Artists: status.Artists},
 			"ffmpeg":  s.Stream != nil && s.Stream.FFmpeg(), "server_mp3": s.serverMP3(), "quality": s.Router.Quality(),
-			"folders_enabled": foldersEnabled, "folders_available": foldersAvailable,
+			"folders_enabled": foldersEnabled, "folders_available": foldersAvailable, "total_mvs": totalMVs,
 		})
 		return
 	}
@@ -39,9 +40,9 @@ func (s *Server) libraryStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"library": s.Library.Status(), "sources": s.Router.Online.Health(),
 		"every_minutes": s.Library.Every(r.Context()), "quality": s.Router.Quality(), "folder": s.folder(),
 		"use": s.Library.Sources(r.Context()), "fill": s.fillStatus(r.Context()),
-		"folders_enabled": foldersEnabled, "folders_available": foldersAvailable,
+		"folders_enabled": foldersEnabled, "folders_available": foldersAvailable, "total_mvs": totalMVs,
 		"folder_configured_dir": configuredDir, "folder_env_dir": envDir, "packaged": s.Packaged,
-		"folder_main_dir": s.musicDir(), "folder_extra": s.Library.ExtraStates(),
+		"folder_mvs": folderMVs, "folder_main_dir": s.musicDir(), "folder_extra": s.Library.ExtraStates(),
 		// ffmpeg is there: every song can be made smaller. Without it only library servers convert their own.
 		"ffmpeg": s.Stream != nil && s.Stream.FFmpeg(), "server_mp3": s.serverMP3(), "cast_mp3": s.castMP3(r.Context())})
 }

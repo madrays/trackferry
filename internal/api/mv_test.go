@@ -715,3 +715,61 @@ func TestMVFoldersScanning(t *testing.T) {
 		t.Fatalf("中止后不应一直 scanning=true：%+v", after)
 	}
 }
+
+func TestVideoStream(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newMV(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "现场.mp4"), []byte("1234"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Library.SetMVFolders(ctx, []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Library.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pool, _, err := f.Library.MVPool(ctx, "现场", 1)
+	if err != nil || len(pool) != 1 {
+		t.Fatal(pool, err)
+	}
+	h := f.Handler()
+	doors := append(f.doors(), mvDoor{"电视短路径", "/api/tv/mv", f.doors()[2].auth})
+	path := func(d mvDoor, id int64) string { return fmt.Sprintf("%s/video/%d/stream", d.base, id) }
+	for _, d := range doors {
+		u := path(d, f.spare)
+		w := mvCall(h, "GET", u, d.auth, "")
+		if w.Code != 200 || w.Body.String() != "demo" || w.Header().Get("Content-Type") != "video/mp4" || w.Header().Get("ETag") == "" {
+			t.Fatal(d.name, w.Code, w.Header(), w.Body)
+		}
+		if w = mvCall(h, "GET", u, d.auth, "", "If-None-Match", w.Header().Get("ETag")); w.Code != 304 {
+			t.Fatal(d.name, w.Code)
+		}
+		if w = mvCall(h, "HEAD", u, d.auth, ""); w.Code != 200 || w.Header().Get("Content-Length") != "4" || w.Body.Len() != 0 {
+			t.Fatal(d.name, w.Code, w.Header())
+		}
+		if w = mvCall(h, "GET", u, nil, ""); w.Code != 401 {
+			t.Fatal(d.name, w.Code)
+		}
+		if w = mvCall(h, "GET", path(d, f.video), d.auth, "", "Range", "bytes=2-5"); w.Code != 206 || w.Body.String() != "2345" || w.Header().Get("Content-Range") != fmt.Sprintf("bytes 2-5/%d", mvSize) {
+			t.Fatal(d.name, w.Code, w.Header())
+		}
+		if w = mvCall(h, "GET", path(d, pool[0].ID), d.auth, ""); w.Code != 200 || w.Body.String() != "1234" {
+			t.Fatal(d.name, w.Code, w.Body)
+		}
+		for _, bad := range []string{"0", "-1", "987654", "file.mp4"} {
+			if w = mvCall(h, "GET", d.base+"/video/"+bad+"/stream", d.auth, ""); w.Code != 404 || !strings.Contains(w.Body.String(), "no_mv") {
+				t.Fatal(d.name, w.Code, w.Body)
+			}
+		}
+	}
+	if _, err := f.Library.SetMVFolders(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range doors {
+		if w := mvCall(h, "GET", path(d, pool[0].ID), d.auth, ""); w.Code != 404 {
+			t.Fatal(d.name, w.Code, w.Body)
+		}
+	}
+}

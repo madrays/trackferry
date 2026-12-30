@@ -529,3 +529,108 @@ func TestLargeFolderSendsFirstTracksBeforeMappingTheRest(t *testing.T) {
 		t.Fatal("分段写出的内容与原接口不同")
 	}
 }
+
+func TestFolderDetailVideos(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newMV(t)
+	f.Router = &routing.Router{Library: f.Library}
+	track, _ := f.Library.Track(f.song)
+	track.Cover = "cover-demo"
+	if err := f.Store.SaveTracks(ctx, 2, []store.TrackRow{track}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.SaveVideos(ctx, []store.VideoRow{
+		{Path: "录像10.mp4", Container: "mp4", Size: 123},
+		{Path: "录像2.mp4", Container: "mp4", Size: 456},
+		{Path: "子目录/下一场.mp4", Root: "子目录", Container: "mp4", Size: 789},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h := f.Handler()
+	doors := f.doors()
+	for _, d := range []mvDoor{
+		{"网页", "/api/library/folders/", doors[0].auth},
+		{"原生端", clientAPI + "/folders/", doors[1].auth},
+		{"电视", tvAPI + "/folders/", doors[2].auth},
+		{"电视短路径", "/api/tv/folders/", doors[2].auth},
+	} {
+		w := mvCall(h, "GET", d.base+"tree", d.auth, "")
+		var tree library.FolderTreeView
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &tree) != nil || len(tree.Nodes) != 2 || tree.Nodes[0].DirectMVs != 4 || tree.Nodes[0].TotalMVs != 5 || tree.Nodes[0].TotalTracks != 2 {
+			t.Fatal(d.name, w.Code, w.Body)
+		}
+		w = mvCall(h, "GET", d.base+"root?sort=title", d.auth, "")
+		var out struct {
+			Videos []folderVideoView `json:"videos"`
+			Tracks []json.RawMessage `json:"tracks"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Tracks) != 2 || len(out.Videos) != 4 || bytes.Contains(w.Body.Bytes(), []byte(f.root)) {
+			t.Fatal(d.name, w.Code, w.Body)
+		}
+		var names []string
+		for _, video := range out.Videos {
+			if video.ID == f.video {
+				if video.TrackID != f.song || video.Cover != track.Cover || video.Size != mvSize {
+					t.Fatal(d.name, video)
+				}
+			} else if video.TrackID != 0 || video.Cover != "" {
+				t.Fatal(d.name, video)
+			}
+			if video.Name == "录像2" || video.Name == "录像10" {
+				names = append(names, video.Name)
+			}
+		}
+		if len(names) != 2 || names[0] != "录像2" || names[1] != "录像10" || bytes.Contains(w.Body.Bytes(), []byte("下一场")) {
+			t.Fatal(d.name, out.Videos)
+		}
+		for _, only := range []string{"direct", "recursive"} {
+			w = mvCall(h, "GET", d.base+"root?only="+only, d.auth, "")
+			if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(`"videos"`)) || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Tracks) != 2 {
+				t.Fatal(d.name, only, w.Code, w.Body)
+			}
+			w = mvCall(h, "GET", d.base+tree.Nodes[1].ID+"?only="+only, d.auth, "")
+			if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(`"videos"`)) || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Tracks) != 0 {
+				t.Fatal(d.name, only, w.Code, w.Body)
+			}
+		}
+	}
+}
+
+func TestFolderBatchesKeepVideosInHeader(t *testing.T) {
+	s, _ := newServer(t)
+	ctx := t.Context()
+	rows := make([]store.TrackRow, folderBatchSize+1)
+	for i := range rows {
+		title := fmt.Sprintf("曲目%d", i+1)
+		rows[i] = store.TrackRow{Title: title, Path: title + ".mp3", Format: "mp3"}
+	}
+	if err := s.Store.SaveTracks(ctx, 1, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SaveVideos(ctx, []store.VideoRow{{Path: "预告.mp4", Container: "mp4", Size: 123}}); err != nil {
+		t.Fatal(err)
+	}
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	if err := s.Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/folders/root", nil)
+	w := httptest.NewRecorder()
+	s.writeFolderDetail(w, r, func(_ library.SyncSnapshot, batch []store.TrackRow) any {
+		if !bytes.Contains(w.Body.Bytes(), []byte("预告")) || !bytes.Contains(w.Body.Bytes(), []byte(`"tracks":[`)) {
+			t.Fatal("映射歌曲前没有写入视频")
+		}
+		return tvTracks(batch)
+	})
+	var res struct {
+		Videos []folderVideoView `json:"videos"`
+		Tracks []tvTrack         `json:"tracks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || !w.Flushed || len(res.Videos) != 1 || len(res.Tracks) != len(rows) {
+		t.Fatal(err, w.Code, len(res.Videos), len(res.Tracks))
+	}
+}

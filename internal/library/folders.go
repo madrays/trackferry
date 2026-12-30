@@ -5,8 +5,11 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"iter"
+	"maps"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +25,9 @@ const SettingFoldersEnabled = "library.folders_enabled"
 
 // FolderRootAll 是启用多个曲库来源时的虚拟总根标识。
 const FolderRootAll = "fld:all"
+
+// KindMV 只用于文件夹视图，不是歌曲来源。
+const KindMV = "mv"
 
 // FolderSourceInfo 描述文件夹树中的一个曲库来源。
 type FolderSourceInfo struct {
@@ -41,6 +47,8 @@ type FolderNode struct {
 	PreviewCovers []string `json:"preview_covers,omitempty"`
 	DirectTracks  int      `json:"direct_tracks"`
 	TotalTracks   int      `json:"total_tracks"`
+	DirectMVs     int      `json:"direct_mvs,omitempty"`
+	TotalMVs      int      `json:"total_mvs,omitempty"`
 	ChildCount    int      `json:"child_count"`
 	AddedMS       int64    `json:"added_ms,omitempty"`
 }
@@ -66,6 +74,7 @@ type FolderDetail struct {
 	Breadcrumbs []FolderBreadcrumb `json:"breadcrumbs"`
 	Children    []FolderNode       `json:"children"`
 	Tracks      []store.TrackRow   `json:"tracks"`
+	VideoIDs    []int64            `json:"-"`
 }
 
 // TrackFolderRef 是面向原生客户端的脱敏逻辑路径信息（不含宿主机绝对路径）。
@@ -79,10 +88,21 @@ type folderEntry struct {
 	fileName string
 }
 
+type folderVideos struct {
+	paths []folderVideoPath
+	music map[string]int // 按歌曲扫描报告的顶层目录名计数，不改扫描报告
+}
+
+type folderVideoPath struct {
+	id          int64
+	source, rel string
+}
+
 type folderNodeData struct {
 	node     FolderNode
 	children []string // 已按中文自然序排好的子目录 ID
 	direct   []folderEntry
+	videos   []folderVideoPath // 只存本层视频，不进歌曲区间
 	rowSet   map[int]bool
 	lo, hi   int // 整棵子树的曲目在 folderTree.flat 里的区间，用于子树随机排除
 }
@@ -144,6 +164,8 @@ func cleanFolderFilePath(raw string) (dirs []string, fileName string, ok bool) {
 
 func defaultSourceName(kind string) string {
 	switch kind {
+	case KindMV:
+		return "MV 文件夹"
 	case SourceFiles:
 		return "音乐文件夹"
 	case KindFeiniu:
@@ -157,6 +179,61 @@ func defaultSourceName(kind string) string {
 	default:
 		return kind
 	}
+}
+
+// 音乐文件夹直接用扫描时的相对路径，独立 MV 根只露出末级目录名。
+// 同名根按配置顺序区分，绝不借用上级目录或盘符。
+func (l *Library) folderVideoPaths(ctx context.Context) folderVideos {
+	vs, active, err := l.activeVideos(ctx)
+	if err != nil {
+		l.log.Warn("MV　文件夹里的视频暂时读不出来", "原因", err)
+		return folderVideos{}
+	}
+	names := map[string]string{}
+	if len(active) > 1 {
+		taken := map[string]bool{}
+		for _, root := range active {
+			base := path.Base(root)
+			name := base
+			for i := 2; taken[strings.ToLower(name)]; i++ {
+				name = fmt.Sprintf("%s（%d）", base, i)
+			}
+			taken[strings.ToLower(name)] = true
+			names[root] = name
+		}
+	}
+	out := folderVideos{paths: make([]folderVideoPath, 0, len(vs)), music: map[string]int{}}
+	for _, v := range vs {
+		if !folderVideoValid(v) {
+			continue
+		}
+		src, rel := SourceFiles, v.Path
+		if strings.HasPrefix(v.Root, "/") {
+			src = KindMV
+			rel = path.Join(names[v.Root], strings.TrimPrefix(v.Path, v.Root+"/"))
+		} else {
+			out.music[v.Root]++
+		}
+		out.paths = append(out.paths, folderVideoPath{v.ID, src, rel})
+	}
+	return out
+}
+
+// 歌曲未变时视频仍可能增删。只在路径或编号变了时换掉惰性目录树，
+// 已取得的歌曲快照继续使用原来的树，配对和编码信息在取详情时查。
+func (l *Library) refreshFolderVideos() {
+	l.loadMu.Lock()
+	defer l.loadMu.Unlock()
+	videos := l.folderVideoPaths(context.Background())
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if slices.Equal(l.idx.folderVideos.paths, videos.paths) {
+		return
+	}
+	x := *l.idx
+	x.folderVideos = videos
+	x.folders = folderTreeFor(&x, x.folderSources, x.folderSource)
+	l.idx = &x
 }
 
 func defaultSourceOf(t store.TrackRow) string {
@@ -190,7 +267,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 	tree := &folderTree{
 		nodes: map[string]*folderNodeData{},
 	}
-	if len(x.rows) == 0 {
+	if len(x.rows) == 0 && len(x.folderVideos.paths) == 0 {
 		return tree
 	}
 
@@ -252,9 +329,19 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		}
 	}
 
+	videos := map[string][]folderVideoPath{}
+	for _, v := range x.folderVideos.paths {
+		videos[v.source] = append(videos[v.source], v)
+	}
+	for _, src := range []string{SourceFiles, KindMV} {
+		if !seenOrder[src] && len(videos[src]) > 0 {
+			sourceOrder = append(sourceOrder, src)
+			sourceNames[src] = defaultSourceName(src)
+		}
+	}
 	var activeSources []string
 	for _, src := range sourceOrder {
-		if len(bySource[src]) > 0 {
+		if len(bySource[src]) > 0 || len(videos[src]) > 0 {
 			activeSources = append(activeSources, src)
 		} else if sourceHasAny[src] {
 			tree.missingSources = append(tree.missingSources, sourceNames[src])
@@ -314,8 +401,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		rootID := FolderID(src, "")
 		ensureNode(rootID, parentOfRoot, srcName, src, srcName, "")
 
-		for _, item := range items {
-			relDirs := item.dirs
+		folderFor := func(relDirs []string) *folderNodeData {
 			curID := rootID
 			var built []string
 			for _, seg := range relDirs {
@@ -325,7 +411,17 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 				ensureNode(nextID, curID, seg, src, srcName, relPath)
 				curID = nextID
 			}
-			folder := tree.nodes[curID]
+			return tree.nodes[curID]
+		}
+		for _, v := range videos[src] {
+			dirs, _, ok := cleanFolderFilePath(v.rel)
+			if ok {
+				folder := folderFor(dirs)
+				folder.videos = append(folder.videos, v)
+			}
+		}
+		for _, item := range items {
+			folder := folderFor(item.dirs)
 			if !folder.rowSet[item.rowIdx] {
 				folder.rowSet[item.rowIdx] = true
 				folder.direct = append(folder.direct, folderEntry{
@@ -360,6 +456,11 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 			})
 		}
 		sortFolderEntries(x, n.direct, "source", order)
+		slices.SortFunc(n.videos, func(a, b folderVideoPath) int {
+			return cmp.Or(byName(path.Base(a.rel), path.Base(b.rel)), cmp.Compare(a.id, b.id))
+		})
+		n.node.DirectMVs = len(n.videos)
+		n.node.TotalMVs = len(n.videos)
 
 		n.lo = len(tree.flat)
 		var cover string
@@ -389,6 +490,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		for _, cid := range n.children {
 			finalize(cid, d+1)
 			cn := tree.nodes[cid].node
+			n.node.TotalMVs += cn.TotalMVs
 			if cn.AddedMS > addedMS {
 				addedMS = cn.AddedMS
 			}
@@ -533,7 +635,14 @@ func (x *index) folderTree() *folderTree {
 
 // FoldersAvailable 报告当前曲库是否存在可用于构建目录树的路径数据。
 func (l *Library) FoldersAvailable() bool {
-	return l.index().foldersAvailable
+	x := l.index()
+	return x.foldersAvailable || len(x.folderVideos.paths) > 0
+}
+
+// FolderMVCounts 返回视频总数，设置页还需要按音乐目录拆分的计数。
+func (l *Library) FolderMVCounts() (int, map[string]int) {
+	v := l.index().folderVideos
+	return len(v.paths), maps.Clone(v.music)
 }
 
 // MissingFolderSources is computed during index publication, without expanding the tree.
@@ -635,11 +744,16 @@ func (v SyncSnapshot) Folder(id, childSort, trackSort string) (FolderDetail, boo
 	for t := range v.FolderRows(id, false, trackSort) {
 		tracks = append(tracks, t)
 	}
+	ids := make([]int64, len(n.videos))
+	for i, video := range n.videos {
+		ids[i] = video.id
+	}
 	return FolderDetail{
 		Folder:      n.node,
 		Breadcrumbs: ft.ancestors(id),
 		Children:    children,
 		Tracks:      tracks,
+		VideoIDs:    ids,
 	}, true
 }
 

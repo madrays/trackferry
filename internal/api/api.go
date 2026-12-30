@@ -267,6 +267,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.TV != nil {
 		mux.Handle(tvAPI+"/", s.tvHandler(true))
+		s.tvFolderRoutes(mux, "/api/tv")
 		admin("GET /api/tv/devices", s.tvDevices)
 		admin("POST /api/tv/devices", s.tvApprove)
 		admin("PUT /api/tv/devices/{id}", s.tvRename)
@@ -459,6 +460,7 @@ func (s *Server) Handler() http.Handler {
 		member("GET /api/mv", s.mvList)
 		member("GET /api/mv/{track}", s.mvOf)
 		member("GET /api/mv/{track}/stream", s.mvStream)
+		member("GET /api/mv/video/{id}/stream", s.videoStream)
 		admin("PUT /api/mv/{track}", s.mvSave)
 		admin("GET /api/mv/pool", s.mvPool)
 		admin("GET /api/mv/folders", s.mvFolders)

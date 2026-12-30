@@ -36,6 +36,8 @@ type index struct {
 	catalog              func() catalog
 	tracks               func() trackOrder
 	folders              func() *folderTree
+	folderSources        []FolderSourceInfo
+	folderVideos         folderVideos
 	foldersAvailable     bool
 	missingFolderSources []string
 	folderPaths          map[string]string
@@ -145,6 +147,7 @@ func newIndex(rows []store.TrackRow) *index {
 }
 
 func (x *index) withFolders(sources []FolderSourceInfo, sourceOf func(store.TrackRow) string) *index {
+	x.folderSources = sources
 	x.folderSource = sourceOf
 	hasPath := func(t store.TrackRow) bool { return sourceOf(t) != "" && x.folderPath(t) != "" }
 	x.foldersAvailable = slices.ContainsFunc(x.rows, hasPath)

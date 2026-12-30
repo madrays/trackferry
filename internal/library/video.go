@@ -81,13 +81,15 @@ type mvTable struct {
 	scope         int64
 	videos        map[int64]store.VideoRow
 	tracks        map[int64][]MV
+	firstTrack    map[int64]int64 // 视频编号 → 清单里第一首配对歌曲
 	ids           []int64
 	rev           string
-	unread        []store.VideoRow // 名字对上了，等读文件头的
+	unread        []store.VideoRow // 先读能配到歌的，再读其余文件夹视频
 }
 
 func (l *Library) videosChanged() {
 	l.mvs.changed.Add(1)
+	l.refreshFolderVideos()
 	l.mvs.mu.Lock()
 	if l.mvs.runner {
 		l.mvs.headsSeq++
@@ -141,20 +143,35 @@ func (l *Library) rematch(ctx context.Context) (*mvTable, error) {
 	}
 }
 
-func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
-	t := &mvTable{videos: map[int64]store.VideoRow{}, tracks: map[int64][]MV{}, ids: []int64{}, rev: "0"}
+// 目录树和配歌共用有效范围。移除目录后不必等下次扫描删掉旧记录。
+func (l *Library) activeVideos(ctx context.Context) ([]store.VideoRow, []string, error) {
 	vs, err := l.st.Videos(ctx)
+	if err != nil || len(vs) == 0 {
+		return nil, nil, err
+	}
+	music, active := l.musicFolder(l.Sources(ctx).Folder), l.activeMVFolders(ctx)
+	vs = slices.DeleteFunc(vs, func(v store.VideoRow) bool {
+		if strings.HasPrefix(v.Root, "/") {
+			rel, ok := strings.CutPrefix(v.Path, v.Root+"/")
+			return !ok || !fs.ValidPath(rel) || !slices.Contains(active, v.Root)
+		}
+		return !fs.ValidPath(v.Path) || music == "" && !l.inExtra(v.Path)
+	})
+	return vs, active, nil
+}
+
+// 未读头、网盘跳过或编码未知仍可交给播放器尝试，确定只有声音的除外。
+func folderVideoValid(v store.VideoRow) bool {
+	return v.Size > 0 && (v.Head != store.HeadRead || v.Video != "") && videoExts[strings.ToLower(path.Ext(v.Path))] != ""
+}
+
+func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
+	t := &mvTable{videos: map[int64]store.VideoRow{}, tracks: map[int64][]MV{}, firstTrack: map[int64]int64{}, ids: []int64{}, rev: "0"}
+	vs, _, err := l.activeVideos(ctx)
 	if err != nil || len(vs) == 0 {
 		return t, err
 	}
 	src := l.Sources(ctx)
-	music, active := l.musicFolder(src.Folder), l.activeMVFolders(ctx)
-	vs = slices.DeleteFunc(vs, func(v store.VideoRow) bool {
-		if strings.HasPrefix(v.Root, "/") {
-			return !slices.Contains(active, v.Root)
-		}
-		return music == "" && !l.inExtra(v.Path)
-	})
 	byRef := make(map[string]store.VideoRow, len(vs))
 	for _, v := range vs {
 		t.videos[v.ID], byRef[x.videoRef(v)] = v, v
@@ -201,6 +218,13 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	for id := range waiting {
 		t.unread = append(t.unread, t.videos[id])
 	}
+	if len(waiting) == 0 { // 配对先发布，独立视频再多也不拖慢歌曲小标
+		for _, v := range vs {
+			if v.Head == store.HeadUnread && folderVideoValid(v) {
+				t.unread = append(t.unread, v)
+			}
+		}
+	}
 	add := func(song store.TrackRow, mvs []MV) {
 		// 开关已经保存，曲库索引可能还没来得及重新加载。
 		if k := l.sourceOf(song); k != "" && !slices.Contains(src.Order, k) {
@@ -221,6 +245,9 @@ func (l *Library) matchVideos(ctx context.Context, x *index) (*mvTable, error) {
 	for _, id := range t.ids {
 		fmt.Fprint(h, id)
 		for _, v := range t.tracks[id] {
+			if t.firstTrack[v.ID] == 0 {
+				t.firstTrack[v.ID] = id
+			}
 			fmt.Fprint(h, ":", v.ID, ".", v.Size, ".", v.MTimeMS, ".", v.Head)
 		}
 		fmt.Fprintln(h)
@@ -271,6 +298,27 @@ func (l *Library) MVOf(ctx context.Context, track int64) ([]MV, error) {
 		return nil, err
 	}
 	return t.tracks[track], nil
+}
+
+// FolderVideo 是目录中的视频，可能尚未配给任何歌曲。
+type FolderVideo struct {
+	MV
+	TrackID int64
+}
+
+// FolderVideos 按目录原序取最新的文件头和配对，不给已移除目录的旧记录。
+func (l *Library) FolderVideos(ctx context.Context, ids []int64) ([]FolderVideo, error) {
+	t, err := l.mvTableNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FolderVideo, 0, len(ids))
+	for _, id := range ids {
+		if v, ok := t.videos[id]; ok && folderVideoValid(v) {
+			out = append(out, FolderVideo{MV{VideoRow: v}, t.firstTrack[id]})
+		}
+	}
+	return out, nil
 }
 
 // MVPool 按文件名找扫到的视频，最多给 limit 个；total 是一共扫到多少个。
@@ -360,6 +408,55 @@ func (l *Library) OpenMV(ctx context.Context, track, id int64) (*os.File, MV, er
 		return nil, MV{}, ErrNoMV
 	}
 	return f, mvs[i], nil
+}
+
+// OpenVideo 按扫描编号取原文件。独立播放不依赖配歌，链接解析后也必须在有效根内。
+func (l *Library) OpenVideo(ctx context.Context, videoID int64) (*os.File, MV, error) {
+	t, err := l.mvTableNow(ctx)
+	if err != nil {
+		return nil, MV{}, err
+	}
+	v, ok := t.videos[videoID]
+	if !ok || !folderVideoValid(v) {
+		return nil, MV{}, ErrNoMV
+	}
+	root, rel := v.Root, v.Path
+	if strings.HasPrefix(root, "/") {
+		rel, ok = strings.CutPrefix(v.Path, root+"/")
+		if !ok || !slices.Contains(l.activeMVFolders(ctx), root) {
+			return nil, MV{}, ErrNoMV
+		}
+	} else {
+		root, rel = l.Place(v.Path)
+		if !l.inExtra(v.Path) && root != l.musicFolder(l.Sources(ctx).Folder) {
+			return nil, MV{}, ErrNoMV
+		}
+	}
+	if root == "" || !fs.ValidPath(rel) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return nil, MV{}, ErrNoMV
+	}
+	root = realDir(root)
+	real, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil || videoExts[strings.ToLower(filepath.Ext(real))] == "" {
+		return nil, MV{}, ErrNoMV
+	}
+	inside, err := filepath.Rel(root, real)
+	if err != nil || !filepath.IsLocal(inside) {
+		return nil, MV{}, ErrNoMV
+	}
+	fi, err := os.Stat(real)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, MV{}, ErrNoMV
+	}
+	f, err := os.OpenInRoot(root, inside)
+	if err != nil {
+		return nil, MV{}, ErrNoMV
+	}
+	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) || t.scope != l.mvs.scope.Load() {
+		f.Close()
+		return nil, MV{}, ErrNoMV
+	}
+	return f, MV{VideoRow: v}, nil
 }
 
 // videoFile 是视频在磁盘上的位置，核对过后缀，也没有越出它的文件夹。
@@ -869,7 +966,7 @@ func (l *Library) guardedHeads(ctx context.Context) (err error) {
 	return l.ReadVideoHeads(ctx)
 }
 
-// ReadVideoHeads 读配上了歌的视频，每个只读一次。网盘上的不打开，免得触发限流。
+// ReadVideoHeads 先读配上了歌的视频，每个只读一次。网盘上的不打开，免得触发限流。
 func (l *Library) ReadVideoHeads(ctx context.Context) error {
 	l.mvs.mu.Lock()
 	l.mvs.headsActive++
@@ -912,6 +1009,9 @@ func (l *Library) ReadVideoHeads(ctx context.Context) error {
 			}
 			if err := l.st.SaveVideoHeads(ctx, part); err != nil {
 				return err
+			}
+			if slices.ContainsFunc(part, func(v store.VideoRow) bool { return v.Head == store.HeadRead && v.Video == "" }) {
+				l.refreshFolderVideos()
 			}
 			if time.Since(shown) > 30*time.Second { // 视频多时分批出现，又不必每批重配一遍
 				l.mvs.changed.Add(1)
