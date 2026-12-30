@@ -82,7 +82,8 @@ public sealed partial class LibraryPage : Page
                         break;
                     case "folders":
                         _folderTree = null;
-                        if (_folderLoad == null) await LoadFoldersViewAsync(_activeFolderId, resetTrackSort: false);
+                        if (_folderLoad == null || _folderClient != _services.LiveApiClient)
+                            await LoadFoldersViewAsync(_activeFolderId, resetTrackSort: false);
                         break;
                     case "albums": await LoadAlbumsPageAsync(reset: true); break;
                     case "artists": await LoadArtistsPageAsync(reset: true); break;
