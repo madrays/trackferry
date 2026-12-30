@@ -267,6 +267,10 @@ func (s *cueScan) folder(dir string, entries []fs.DirEntry) error {
 					s.warn(exact, "暂不支持该格式分轨")
 					continue
 				}
+			} else if strings.EqualFold(path.Ext(g.Name), ".wma") {
+				// WMA 不参与分轨，文件缺席时也不能把切点套在同名 WAV/FLAC 上。
+				s.warn(name, "找不到对应的 WMA")
+				continue
 			}
 			p := cue.Resolve(g.Name, names)
 			if p == "" {

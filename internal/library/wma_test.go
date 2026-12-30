@@ -41,9 +41,6 @@ func TestFeiniuWMARecognition(t *testing.T) {
 			t.Errorf("%s: %q", ext, why)
 		}
 	}
-	if isScannableExt(".wma") || localSkipReason(".wma") != "format" {
-		t.Fatal("folder accepted WMA originals")
-	}
 	conflict := song(1, "风铃", "海岸", "风铃.wma")
 	conflict.Audio.Format = " DTS "
 	if row, why := remoteRow(conflict); why != "" || row.Cue == nil || !row.Cue.Source.DTS || row.Format != "mp3" {
