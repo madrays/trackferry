@@ -280,7 +280,11 @@ func TestCueTimeoutsGiveUntriedSongsATurn(t *testing.T) {
 		cache.failures = map[string]error{"g0": context.DeadlineExceeded, "g1": context.DeadlineExceeded}
 		cache.onVerify = func(n int) {
 			if cache.failures[cache.calls[n-1]] != nil {
-				time.Sleep(3 * time.Minute)
+				// A retry can still be pending when the test stops the library.
+				select {
+				case <-time.After(3 * time.Minute):
+				case <-ctx.Done():
+				}
 			}
 		}
 		// Both queues start with a slow DTS. One timeout is published and
