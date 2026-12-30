@@ -20,10 +20,9 @@ type techView struct {
 	Tier  string `json:"tier"`  // hires | lossless | high | standard | ""
 	Label string `json:"label"` // "FLAC 24bit 96kHz", "MP3 320k"
 	Known bool   `json:"known"` // read from the audio; false: only the format is known
-	// From is the original's label when this is a smaller copy made of it.
+	// From is the original's label when playing a converted copy.
 	From          string `json:"from,omitempty"`
 	DTS           bool   `json:"dts,omitempty"`
-	WMA           bool   `json:"wma,omitempty"`
 	Cue           bool   `json:"cue,omitempty"`
 	OriginalOnly  bool   `json:"original_only,omitempty"`
 	MissingTailMS int64  `json:"missing_tail_ms,omitempty"`
@@ -92,8 +91,19 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 		v := s.trackTech(t)
 		v.OriginalOnly = s.Library.OriginalOnly(t.Path) && (s.Stream == nil || !s.Stream.FFmpeg())
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
+		kbps, _ := strconv.Atoi(q.Get("kbps"))
 		aac := q.Get("codec") == "aac"
-		if kbps, _ := strconv.Atoi(q.Get("kbps")); kbps > 0 && s.smaller(t, kbps) && s.Stream.HasAt(t.Path, kbps, aac) {
+		if feiniuWMA(t) {
+			if q.Get("kbps") == "" {
+				kbps, _, _ = parseClientQuality(q.Get("quality"))
+			}
+			kbps = wmaMP3Rate(q.Get("wma"), kbps, true)
+			if kbps > 0 && s.Stream != nil && s.Stream.HasAt(t.Path, kbps, false) {
+				converted := viewOf(online.Tech{Format: "mp3", Kbps: kbps}, true)
+				converted.From = v.Label
+				v = converted
+			}
+		} else if kbps > 0 && s.smaller(t, kbps) && s.Stream.HasAt(t.Path, kbps, aac) {
 			made := onlineTech(kbps, 44100)
 			if aac && s.Stream.AAC() {
 				made.Format = "aac"
@@ -163,15 +173,11 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 		tt.Kbps = 320
 		v := viewOf(tt, true)
 		src := t.Cue.Source
-		v.Cue, v.DTS, v.WMA, v.MissingTailMS = !src.Standalone(), src.DTS, src.WMA, t.Cue.MissingMS
-		switch {
-		case src.DTS:
+		v.Cue, v.DTS, v.MissingTailMS = !src.DTS, src.DTS, t.Cue.MissingMS
+		if src.DTS {
 			v.From = "DTS"
 			v.Label += " · DTS 转码"
-		case src.WMA:
-			v.From = "WMA"
-			v.Label += " · WMA 转码"
-		default:
+		} else {
 			v.From = viewOf(online.Tech{Format: src.Format, SampleRate: src.Rate, Bits: src.Bits}, true).Label
 			v.Label += " · CUE 仅转码"
 			v.From = strings.TrimSpace(v.From + " 整轨")

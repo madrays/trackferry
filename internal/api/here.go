@@ -166,8 +166,13 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 		return
 	}
+	kbps, _ := strconv.Atoi(r.URL.Query().Get("kbps"))
+	if feiniuWMA(t) {
+		s.serveWMA(w, r, t, kbps, false)
+		return
+	}
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
-	if kbps, _ := strconv.Atoi(r.URL.Query().Get("kbps")); kbps > 0 && s.smaller(t, kbps) {
+	if kbps > 0 && s.smaller(t, kbps) {
 		// A smaller copy, for a slow connection. Not made: the original, rather than nothing.
 		aac := r.URL.Query().Get("codec") == "aac"
 		made := s.Stream.HasAt(t.Path, kbps, aac)

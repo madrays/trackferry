@@ -27,16 +27,16 @@ import (
 	"trackferry/internal/takeover"
 )
 
-func TestFeiniuCuePlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, "cue") }
-func TestFeiniuDTSPlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, "dts") }
-func TestFeiniuWMAPlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, "wma") }
+func TestFeiniuCuePlayback(t *testing.T)    { testFeiniuVerifiedPlayback(t, "cue") }
+func TestFeiniuDTSPlayback(t *testing.T)    { testFeiniuVerifiedPlayback(t, "dts") }
+func TestFeiniuWMACuePlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, "wma-cue") }
 
 func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
 	// Neither an entire album nor an unsupported original may reach a player.
 	var originals, starts atomic.Int32
 	var broken, changed atomic.Bool
 	ffmpeg, missingMS := "unused", int64(960)
-	if kind == "wma" {
+	if kind == "wma-cue" {
 		ffmpeg, missingMS = "", 0
 	}
 	frame := make([]byte, 960)
@@ -57,9 +57,9 @@ func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
 			case "dts":
 				song.Title, song.Cue = "远山飞鸟", false
 				song.Audio.Path, song.Audio.Codec = "音轨.wav", "DTS"
-			case "wma":
-				song.Title, song.Cue, song.Duration = "浅湾", false, 2000
-				song.Audio.Path, song.Audio.Codec = "浅湾.WMA", "wmav2"
+			case "wma-cue":
+				song.Duration = 2000
+				song.Audio.Path, song.Audio.Format, song.Audio.Codec = "disc.WMA", "wma", "wmav2"
 			}
 			reply(map[string]any{"list": []feiniu.Song{song}, "total": 1})
 		case "/track/transcode":
@@ -193,6 +193,9 @@ func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
 	}
 	for _, choice := range choices {
 		query := "?quality=" + choice.Quality + "&codec=" + choice.Codec
+		if kind == "wma-cue" || kind == "dts" {
+			query += "&wma=original"
+		}
 		for _, action := range []string{"/download/", "/stream/"} {
 			path := clientAPI + action + id + query
 			w := clientCall(h, "GET", path, token, "", map[string]string{"Range": "bytes=123-456", "If-Range": etag}, "")
@@ -218,14 +221,14 @@ func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
 			}
 		}
 		w := httptest.NewRecorder()
-		s.tech(w, httptest.NewRequest("GET", "/api/tech?track="+id+"&kbps="+choice.Quality+"&codec="+choice.Codec, nil))
+		s.tech(w, httptest.NewRequest("GET", "/api/tech"+query+"&track="+id+"&kbps="+choice.Quality, nil))
 		var v techView
 		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Format != choice.Format || v.Kbps != choice.Kbps ||
-			v.Cue != (kind == "cue") || v.DTS != (kind == "dts") || v.WMA != (kind == "wma") ||
+			v.Cue != (kind != "dts") || v.DTS != (kind == "dts") ||
 			!v.Known || v.From == "" || v.Origin != "feiniu" || v.MissingTailMS != missingMS {
 			t.Fatal(v, err)
 		}
-		if kind != "cue" && v.From != strings.ToUpper(kind) {
+		if kind == "dts" && v.From != "DTS" || kind == "wma-cue" && !strings.Contains(v.From, "WMA") {
 			t.Fatal(v)
 		}
 	}

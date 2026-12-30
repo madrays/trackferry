@@ -1,0 +1,300 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"trackferry/internal/library"
+	"trackferry/internal/store"
+	"trackferry/internal/stream"
+	"trackferry/internal/tv"
+)
+
+// 48 kHz 的合成帧，每帧 24 ms。
+func wmaTestMP3(kbps int) []byte {
+	frame := make([]byte, kbps*3)
+	index := map[int]byte{128: 0x94, 192: 0xb4, 320: 0xe4}
+	copy(frame, []byte{0xff, 0xfb, index[kbps], 0x64})
+	return bytes.Repeat(frame, 80)
+}
+
+func wmaTestServer(t *testing.T) (*Server, string, store.TrackRow, []byte) {
+	t.Helper()
+	s, admin, _ := setupClientTestServer(t)
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: recoveredServer{}}}
+	// 原件只有 96k，所有兼容档都比它大。GUID 的后缀不能用作下载后缀。
+	original := bytes.Repeat([]byte{0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11}, 2880)
+	row := store.TrackRow{GUID: "demo.asf", Path: "fn:demo.asf", FilePath: "浅湾.asf", Title: "浅湾", Format: "wma",
+		Size: int64(len(original)), DurationMS: 1920, SampleRate: 48000, Bits: 24}
+	if err := s.Store.SaveTracks(t.Context(), 2, []store.TrackRow{row}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	song, ok := s.Library.ByPath(row.Path)
+	if !ok || song.Cue != nil {
+		t.Fatal("missing original")
+	}
+	s.Stream.Media = s.Library.Media
+	s.Stream.RemotePrefixes = []string{library.RemotePrefix}
+	s.Stream.Remote = func(rel string) (stream.Opener, string) {
+		if rel != row.Path {
+			t.Errorf("unexpected track %q", rel)
+		}
+		return func(ctx context.Context, rng string) (*http.Response, error) {
+			req := httptest.NewRequestWithContext(ctx, "GET", "/original.wma", nil)
+			req.Header.Set("Range", rng)
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/octet-stream")
+			http.ServeContent(rec, req, "original.wma", time.Time{}, bytes.NewReader(original))
+			return rec.Result(), nil
+		}, ".wma"
+	}
+	s.Stream.MP3 = stream.NewMP3("", t.TempDir(), 1<<20)
+	s.Stream.Transcode = func(_ context.Context, _ string, kbps int, w io.Writer) error {
+		_, err := w.Write(wmaTestMP3(kbps))
+		return err
+	}
+	return s, admin, song, original
+}
+
+func TestFeiniuWMAPlayback(t *testing.T) {
+	s, admin, song, original := wmaTestServer(t)
+	screen := strings.Repeat("5a", 32)
+	s.TV = tv.NewPairer(strings.Repeat("ab", 32), "演示", s.Store)
+	sum := sha256.Sum256([]byte(screen))
+	if _, err := s.Store.AddTV(t.Context(), "screen", "演示", time.Now().UTC().Format(time.RFC3339), sum[:]); err != nil {
+		t.Fatal(err)
+	}
+	h, television := s.Handler(), s.TVHandler()
+	client := issueTestClientToken(t, h)
+	id := strconv.FormatInt(song.ID, 10)
+	web, audio := "/api/here/audio?track="+id, tvAPI+"/audio?track="+id
+	play, save := clientAPI+"/stream/"+id, clientAPI+"/download/track:"+id
+	tech := func(query string) techView {
+		t.Helper()
+		r := clientCall(television, "GET", tvAPI+"/tech?track="+id+query, screen, "", nil, "")
+		var v techView
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &v) != nil || v.Origin != "feiniu" || v.Cue || v.DTS {
+			t.Fatal(query, r.Code, r.Body)
+		}
+		return v
+	}
+	if v := tech("&wma=mp3"); v.Format != "wma" || v.From != "" {
+		t.Fatal("unmade copy", v)
+	}
+	tags := map[int]string{}
+	for _, tc := range []struct {
+		handler    http.Handler
+		auth, path string
+		kbps       int
+	}{
+		{h, client, save, 0},
+		{h, client, save + "?quality=original", 0},
+		{h, admin, web + "&wma=original&index=1", 0},
+		{television, screen, audio + "&wma=original", 0},
+		{h, client, play + "?quality=original&wma=original", 0},
+		{h, admin, web, 320},
+		{h, admin, web + "&wma=unknown", 320},
+		{television, screen, audio + "&quality=original", 320},
+		{h, client, play + "?quality=original", 320},
+		{h, client, save + "?quality=original&wma=mp3", 320},
+		{h, admin, web + "&wma=mp3&kbps=192&codec=aac", 320},
+		{television, screen, audio + "&wma=mp3&quality=192", 320},
+		{h, client, play + "?wma=mp3&quality=128", 320},
+		{h, client, play + "?quality=128", 320},
+		{h, client, save + "?quality=192", 192},
+		{h, client, save + "?quality=192&wma=original", 192},
+		{h, client, save + "?wma=mp3&quality=128&codec=aac", 128},
+	} {
+		if r := clientCall(tc.handler, "GET", tc.path, "", "", nil, ""); r.Code != 401 {
+			t.Fatalf("guest: %s: %d", tc.path, r.Code)
+		}
+		get := func(method string, headers map[string]string) *httptest.ResponseRecorder {
+			return clientCall(tc.handler, method, tc.path, tc.auth, "", headers, "")
+		}
+		want, contentType, ext := original, "audio/x-ms-wma", ".wma"
+		if tc.kbps > 0 {
+			want, contentType, ext = wmaTestMP3(tc.kbps), "audio/mpeg", ".mp3"
+		}
+		r := get("GET", nil)
+		tag := r.Header().Get("ETag")
+		if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), want) || tag == "" || r.Header().Get("Content-Type") != contentType ||
+			r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Accept-Ranges") != "bytes" {
+			t.Fatal(tc.path, r.Code, r.Header(), r.Body.Len())
+		}
+		cd := r.Header().Get("Content-Disposition")
+		if strings.HasPrefix(tc.path, save) {
+			if !strings.HasPrefix(cd, "attachment;") || !strings.HasSuffix(cd, ext) {
+				t.Fatal(tc.path, cd)
+			}
+		} else if cd != "" {
+			t.Fatal(tc.path, cd)
+		}
+		for rate, other := range tags {
+			if (tc.kbps == rate) != (tag == other) {
+				t.Fatal("variant ETag", tc.path, tag, tags)
+			}
+		}
+		tags[tc.kbps] = tag
+		if head := get("HEAD", nil); head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(len(want)) || head.Header().Get("ETag") != tag {
+			t.Fatal(tc.path, head.Code, head.Header())
+		}
+		part := get("GET", map[string]string{"Range": "bytes=13-57", "If-Range": tag})
+		if part.Code != 206 || !bytes.Equal(part.Body.Bytes(), want[13:58]) || part.Header().Get("Content-Type") != contentType ||
+			part.Header().Get("Content-Range") != fmt.Sprintf("bytes 13-57/%d", len(want)) || part.Header().Get("ETag") != tag {
+			t.Fatal(tc.path, part.Code, part.Header(), part.Body.Len())
+		}
+		if cached := get("GET", map[string]string{"If-None-Match": tag}); cached.Code != 304 || cached.Body.Len() != 0 {
+			t.Fatal(tc.path, cached.Code)
+		}
+	}
+	for path, size := range map[string]int{save: len(original), play: len(wmaTestMP3(320))} {
+		r := clientCall(h, "GET", path, client, "", map[string]string{"Range": "bytes=999999-"}, "")
+		if r.Code != 416 || r.Header().Get("Content-Range") != fmt.Sprintf("bytes */%d", size) || r.Header().Get("Content-Disposition") != "" {
+			t.Fatal(path, r.Code, r.Header())
+		}
+	}
+	for path, old := range map[string]string{save: tags[320], play: tags[0], save + "?quality=128": tags[192]} {
+		r := clientCall(h, "GET", path, client, "", map[string]string{"Range": "bytes=100-", "If-Range": old, "If-None-Match": old}, "")
+		if r.Code != 200 || r.Header().Get("Content-Range") != "" || r.Header().Get("ETag") == old {
+			t.Fatal(path, r.Code, r.Header())
+		}
+	}
+	if meta := s.clientTrackFrom(song); meta.Format != "wma" || meta.Size != song.Size || strconv.Quote(meta.MediaVersion) != tags[0] {
+		t.Fatal(meta)
+	}
+	for _, query := range []string{"", "&wma=original"} {
+		if v := tech(query); v.Format != "wma" || v.Kbps != 96 || v.Bits != 24 || v.SampleRate != 48000 || v.Tier != "standard" || v.From != "" {
+			t.Fatal(query, v)
+		}
+	}
+	for _, query := range []string{"&wma=mp3", "&quality=192&wma=mp3", "&kbps=128&codec=aac"} {
+		if v := tech(query); v.Format != "mp3" || v.Kbps != 320 || !strings.HasPrefix(v.From, "WMA") || !v.Known {
+			t.Fatal(query, v)
+		}
+	}
+}
+
+func TestFeiniuWMAPreload(t *testing.T) {
+	s, _, song, original := wmaTestServer(t)
+	ctx := t.Context()
+	cred, err := clientAdminCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := s.Store.CreateMemberWithPolicy(ctx, "listener", "听众", cred, store.LocalOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.CreateSessionForUser(ctx, member.ID, "test-listen", time.Now().Add(time.Hour), "网页"); err != nil {
+		t.Fatal(err)
+	}
+	server, err := s.Store.ServerID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := server + ":" + strconv.FormatInt(member.ID, 10)
+	h := s.Handler()
+	path := "/api/here/audio?track=" + strconv.FormatInt(song.ID, 10)
+	get := func(mode, scope string) *httptest.ResponseRecorder {
+		headers := map[string]string{"Cookie": sessionCookie + "=test-listen", "Range": "bytes=0-127"}
+		if scope != "" {
+			headers["X-TrackFerry-Preload"] = scope
+		}
+		return clientCall(h, "GET", path+"&wma="+mode, "", "", headers, "")
+	}
+	var conversions atomic.Int32
+	transcode := s.Stream.Transcode
+	s.Stream.Transcode = func(ctx context.Context, rel string, kbps int, w io.Writer) error {
+		conversions.Add(1)
+		return transcode(ctx, rel, kbps, w)
+	}
+	for _, mode := range []string{"original", "mp3"} {
+		if wrong := get(mode, "other:"+owner); wrong.Code != 204 || wrong.Body.Len() != 0 || wrong.Header().Get("X-TrackFerry-Preload") != "" {
+			t.Fatal("different owner", wrong.Code, wrong.Header())
+		}
+	}
+	if conversions.Load() != 0 {
+		t.Fatal("transcoded before checking owner")
+	}
+	for _, mode := range []string{"original", "mp3", "original"} {
+		want := original
+		if mode == "mp3" {
+			want = wmaTestMP3(320)
+		}
+		pre, play := get(mode, owner), get(mode, "")
+		if pre.Code != 206 || pre.Header().Get("X-TrackFerry-Preload") != "1" || !bytes.Equal(pre.Body.Bytes(), want[:128]) ||
+			play.Code != 206 || play.Header().Get("X-TrackFerry-Preload") != "" || !bytes.Equal(play.Body.Bytes(), want[:128]) ||
+			pre.Header().Get("ETag") != play.Header().Get("ETag") {
+			t.Fatal(mode, pre.Code, pre.Header(), play.Code, play.Header())
+		}
+	}
+	if conversions.Load() != 1 {
+		t.Fatal("conversions", conversions.Load())
+	}
+}
+
+func TestFeiniuWMATranscodeFailure(t *testing.T) {
+	s, admin, song, original := wmaTestServer(t)
+	h := s.Handler()
+	client := issueTestClientToken(t, h)
+	id := strconv.FormatInt(song.ID, 10)
+	var opens atomic.Int32
+	s.Stream.Remote = func(string) (stream.Opener, string) {
+		return func(context.Context, string) (*http.Response, error) {
+			opens.Add(1)
+			return nil, errors.New("unexpected original")
+		}, ".wma"
+	}
+	s.Stream.Transcode = func(_ context.Context, _ string, kbps int, w io.Writer) error {
+		if kbps == 128 {
+			w.Write(wmaTestMP3(kbps))
+			return io.ErrUnexpectedEOF
+		}
+		// 上游误把原文件当作成功的转码结果。
+		_, err := w.Write(original)
+		return err
+	}
+	for _, tc := range []struct{ path, auth string }{
+		{"/api/here/audio?track=" + id, admin},
+		{clientAPI + "/stream/" + id + "?wma=mp3", client},
+		{clientAPI + "/download/" + id + "?wma=mp3", client},
+		{clientAPI + "/download/" + id + "?quality=128", client},
+	} {
+		r := clientCall(h, "GET", tc.path, tc.auth, "", map[string]string{"Range": "bytes=0-127"}, "")
+		if r.Code != 502 || r.Header().Get("ETag") != "" || r.Header().Get("Content-Disposition") != "" ||
+			!strings.HasPrefix(r.Header().Get("Content-Type"), "application/json") || bytes.Contains(r.Body.Bytes(), original[:8]) {
+			t.Fatal(tc.path, r.Code, r.Header(), r.Body.Len())
+		}
+	}
+	if opens.Load() != 0 || s.Stream.HasAt(song.Path, 320, false) || s.Stream.HasAt(song.Path, 128, false) {
+		t.Fatal("retried original or cached invalid data")
+	}
+}
+
+func TestWMAOptionLeavesOtherTracksAlone(t *testing.T) {
+	s, admin, _ := setupClientTestServer(t)
+	h := s.Handler()
+	path := "/api/here/audio?track=1"
+	plain := clientCall(h, "GET", path, admin, "", nil, "")
+	for _, mode := range []string{"original", "mp3"} {
+		r := clientCall(h, "GET", path+"&wma="+mode, admin, "", nil, "")
+		if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), plain.Body.Bytes()) || r.Header().Get("Content-Type") != plain.Header().Get("Content-Type") {
+			t.Fatal(mode, r.Code, r.Header())
+		}
+	}
+}
