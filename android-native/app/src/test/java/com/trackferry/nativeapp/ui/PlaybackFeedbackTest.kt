@@ -5,11 +5,13 @@ import com.trackferry.nativeapp.model.ArtworkPalette
 import com.trackferry.nativeapp.model.PlayHistoryEntry
 import com.trackferry.nativeapp.model.PlaybackNotice
 import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.LiveSnapshot
+import com.trackferry.nativeapp.network.SongTech
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,6 +24,21 @@ import org.junit.Test
 class PlaybackFeedbackTest {
     private val song = Track("1", "歌", "", "", "", "", 1000L,
         artwork = ArtworkPalette(Color.Red, Color.White, Color.Black))
+
+    @Test fun playerAndDetailsDistinguishTheWmaOriginalFromTheCurrentPlaybackCopy() {
+        val tech = SongTech(format = "WMA", label = "WMA 192k")
+        val sim = SandboxSimulationState()
+        val remote = LiveFlow(id = 1, trackId = 1, convertedMp3 = true)
+        for (compact in listOf(true, false)) {
+            val phone = song.playbackQuality(tech, OutputKind.Local, null, sim, compact)
+            assertTrue(phone.contains("MP3 320k") && phone.contains("WMA"))
+            assertEquals(phone, song.playbackQuality(tech, OutputKind.XiaoAi, remote, sim, compact))
+            assertEquals(tech.label, song.playbackQuality(tech, OutputKind.XiaoAi, remote.copy(trackId = 2), sim, compact))
+            assertEquals(tech.label, song.playbackQuality(tech, OutputKind.XiaoAi, null, sim, compact))
+            val online = song.copy(id = "online:1")
+            assertEquals(tech.label, online.playbackQuality(tech, OutputKind.Local, null, sim, compact))
+        }
+    }
 
     @Test fun nextRequiresTwoLocalSongsButRemoteListsCanBePartial() {
         val single = PlaybackSnapshot(queue = listOf(song))

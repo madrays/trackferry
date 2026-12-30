@@ -894,6 +894,13 @@ fun HomeScreen(
                     onDismiss = { showLyricPicker = false },
                 )
             }
+            @Composable
+            fun currentQuality(compact: Boolean): String {
+                val remote = if (activeOutput.kind == OutputKind.XiaoAi)
+                    app?.networkRepository?.liveState?.collectAsState()?.value?.onDeck(activeOutput.id) else null
+                return track.playbackQuality(songTech, activeOutput.kind, remote, simulation, compact)
+            }
+
             // 公共曲目音质/来源胶囊与收藏/加歌单/转存操作行（竖屏与平板右栏共用）
             @Composable
             fun TrackMetaActionsRow(tight: Boolean) {
@@ -926,32 +933,8 @@ fun HomeScreen(
                     } else {
                         SourceCatalog.sourceDisplayName(playedFrom, resolvedUpstream, sourceCatalog)
                     }
-                    val remoteSong = if (activeOutput.kind == OutputKind.XiaoAi) app?.networkRepository?.liveState?.collectAsState()?.value?.onDeck(activeOutput.id) else null
-                    val mp3 = remoteSong?.convertedMp3 == true &&
-                        (remoteSong.trackId > 0 && remoteSong.trackId.toString() == track.id ||
-                            remoteSong.onlineKey.isNotBlank() && remoteSong.onlineKey.removePrefix("online:") == track.id.removePrefix("online:"))
-                    val wma = track.isLibraryWma || !isOnlineTrack && tech?.format.equals("wma", ignoreCase = true)
-                    val qualityText = when {
-                        simulation.weakNetworkDowngrade -> "AAC 192k"
-                        wma && (activeOutput.kind == OutputKind.Local || mp3) ->
-                            "转码 MP3 320k · 原 WMA" + if (simulation.offlineCacheHit || track.isOfflineCached) " · 离线" else ""
-                        tech != null && tech.label.isNotBlank() -> {
-                            val base = when {
-                                tech.from.isNotBlank() -> "转码 ${tech.shortLabel()} · 原 ${tech.from}"
-                                mp3 && tech.tier in listOf("hires", "lossless") -> "转码 MP3 320k · 原 ${tech.label}"
-                                else -> tech.shortLabel()
-                            }
-                            val off = if (simulation.offlineCacheHit || track.isOfflineCached) " · 离线" else ""
-                            "$base$off"
-                        }
-                        track.qualityLabel.isNotBlank() -> {
-                            if (simulation.offlineCacheHit || track.isOfflineCached) "${track.qualityLabel} · 离线"
-                            else track.qualityLabel
-                        }
-                        track.note.isNotBlank() -> track.note
-                        else -> ""
-                    }
-                    val isLosslessTier = !wma && (tech?.tier == "hires" || tech?.tier == "lossless")
+                    val qualityText = currentQuality(compact = true)
+                    val isLosslessTier = !track.isWmaSource(tech) && (tech?.tier == "hires" || tech?.tier == "lossless")
                     Box(
                         modifier = if (tight) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart,
@@ -1161,7 +1144,7 @@ fun HomeScreen(
                     when (stage) {
                         PlayerPage.Lyrics -> SongLyrics(forceStartAlign)
                         PlayerPage.Details -> PlayerDetails(
-                            app, track, songTech, activeOutput.name, talk, playback.showCommentBubbles, immersive,
+                            app, track, songTech, currentQuality(compact = false), activeOutput.name, talk, playback.showCommentBubbles, immersive,
                             toggleImmersive = {
                                 immersive = !immersive
                                 changePage(PlayerPage.Lyrics)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -619,6 +621,7 @@ internal fun QueueSongRow(
     onPlay: (() -> Unit)? = null,
     playLabel: String = "现在放$title",
     onRemove: (() -> Unit)? = null,
+    checked: Boolean? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
@@ -628,7 +631,7 @@ internal fun QueueSongRow(
             .fillMaxWidth()
             .padding(horizontal = DesignTokens.Layout.space2xsDp)
             .clip(shape)
-            .glass(palette, if (current) GlassLayer.Selected else GlassLayer.Quiet),
+            .glass(palette, if (current || checked == true) GlassLayer.Selected else GlassLayer.Quiet),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -636,7 +639,11 @@ internal fun QueueSongRow(
                 .weight(1f)
                 .heightIn(min = DesignTokens.Layout.announceRowDp)
                 .clip(shape)
-                .then(if (onPlay != null) Modifier.clickable(enabled = enabled, onClickLabel = playLabel, role = Role.Button, onClick = onPlay) else Modifier)
+                .then(when {
+                    onPlay == null -> Modifier
+                    checked != null -> Modifier.toggleable(checked, enabled, Role.Checkbox) { onPlay() }
+                    else -> Modifier.clickable(enabled = enabled, onClickLabel = playLabel, role = Role.Button, onClick = onPlay)
+                })
                 .padding(start = DesignTokens.Layout.spaceXlDp, top = DesignTokens.Layout.spaceSmDp, bottom = DesignTokens.Layout.spaceSmDp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -715,18 +722,23 @@ internal fun QueueSongRow(
 
 /** 播放列表顶上的小按钮（网页 `.q-tools button`）。 */
 @Composable
-internal fun QueueTool(text: String, pressed: Boolean = false, onClick: () -> Unit) {
+internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val layer = when {
+        !enabled -> GlassLayer.Disabled
+        pressed -> GlassLayer.Selected
+        else -> GlassLayer.Control
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .heightIn(min = DesignTokens.Layout.folderTouchDp)
+            .sizeIn(minWidth = DesignTokens.Layout.folderTouchDp, minHeight = DesignTokens.Layout.folderTouchDp)
             .clip(RoundedCornerShape(DesignTokens.Layout.folderTagRadiusDp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .glass(palette, if (pressed) GlassLayer.Selected else GlassLayer.Control)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .glass(palette, layer)
             .padding(horizontal = DesignTokens.Layout.folderIndentDp, vertical = DesignTokens.Layout.spaceSmDp),
     ) {
-        Text(text = text, color = palette.ink, fontSize = DesignTokens.TypeSize.caption)
+        Text(text = text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption)
     }
 }
 
@@ -1124,7 +1136,7 @@ internal fun TrackMenuSheetContent(
                     },
                 )
             }
-            if (!missing && searchOnline != true && isLive && app != null && session != null && track.downloadable) {
+            if (!missing && searchOnline != true && app != null && track.downloadable && (listen || isLive && session != null)) {
                 val downloaded = track.id in app.repository.library.collectAsState().value.downloadedTrackIds
                 val downloads = app.networkRepository.offlineDownloads
                 val status by downloads.state.collectAsState()
@@ -1135,11 +1147,13 @@ internal fun TrackMenuSheetContent(
                     downloading -> "取消下载"
                     downloaded -> if (confirm) "确认移除下载" else "移除下载"
                     failed != null -> "重新下载"
+                    listen -> "下载"
                     else -> "下载到本机"
                 }, detail = failed?.reason, onClick = {
                     when {
                         downloading -> downloads.cancel(track.id)
                         downloaded && !confirm -> { confirm = true; return@TrackMenuActionRow }
+                        session == null || !isLive -> app.repository.toggleDownload(track.id)
                         downloaded -> app.networkRepository.removeDownload(track.id)
                         else -> app.saveOffline(listOf(track), session)
                     }

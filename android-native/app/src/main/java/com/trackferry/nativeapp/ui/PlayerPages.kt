@@ -16,15 +16,46 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.data.isLibraryWma
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.spec
+import com.trackferry.nativeapp.model.OutputKind
+import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.model.TalkLoadStatus
 import com.trackferry.nativeapp.model.TalkUiState
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.SongTech
 
 internal enum class PlayerPage(val label: String) { Cover("封面"), Lyrics("歌词"), Details("歌曲详情") }
+
+internal fun Track.isWmaSource(tech: SongTech?) =
+    isLibraryWma || id.toLongOrNull() != null && tech?.format.equals("wma", ignoreCase = true)
+
+/** 播放页和详情共用当前出声版本。切歌后不能把上一首的音箱转码标记带过来。 */
+internal fun Track.playbackQuality(
+    tech: SongTech?, output: OutputKind, remote: LiveFlow?, simulation: SandboxSimulationState, compact: Boolean,
+): String {
+    if (simulation.weakNetworkDowngrade) return "AAC 192k"
+    val mp3 = output == OutputKind.XiaoAi && remote?.convertedMp3 == true &&
+        (remote.trackId > 0 && remote.trackId.toString() == id ||
+            remote.onlineKey.isNotBlank() && remote.onlineKey.removePrefix("online:") == id.removePrefix("online:"))
+    val text = when {
+        isWmaSource(tech) && (output == OutputKind.Local || mp3) -> "转码 MP3 320k · 原 WMA"
+        tech != null && tech.label.isNotBlank() -> {
+            val label = if (compact) tech.shortLabel() else tech.label
+            when {
+                tech.from.isNotBlank() -> "转码 $label · 原 ${tech.from}"
+                mp3 && tech.tier in listOf("hires", "lossless") -> "转码 MP3 320k · 原 ${tech.label}"
+                else -> label
+            }
+        }
+        qualityLabel.isNotBlank() -> qualityLabel
+        else -> return note
+    }
+    return if (simulation.offlineCacheHit || isOfflineCached) "$text · 离线" else text
+}
 
 /** 只在舞台内抢横向手势。竖向滚动、点歌词、拖进度和弹窗沿用各自的处理。 */
 internal fun Modifier.playerSwipe(page: PlayerPage, enabled: Boolean, change: (PlayerPage) -> Unit): Modifier {
@@ -81,7 +112,7 @@ internal fun PlayerLightView() {
 
 @Composable
 internal fun PlayerDetails(
-    app: TrackFerryApp?, track: Track, tech: SongTech?, output: String, talk: TalkUiState,
+    app: TrackFerryApp?, track: Track, tech: SongTech?, qualityText: String, output: String, talk: TalkUiState,
     bubbles: Boolean, immersive: Boolean, toggleImmersive: () -> Unit,
     showLyrics: () -> Unit, showCover: () -> Unit, quality: () -> Unit, search: (String) -> Unit,
     openComments: (String?) -> Unit, retry: () -> Unit, toggleBubbles: () -> Unit,
@@ -97,7 +128,7 @@ internal fun PlayerDetails(
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
                 QueueTool("歌词", onClick = showLyrics)
                 QueueTool("封面", onClick = showCover)
-                QueueTool(if (immersive) "退出沉浸" else "沉浸播放", immersive, toggleImmersive)
+                QueueTool(if (immersive) "退出沉浸" else "沉浸播放", immersive, onClick = toggleImmersive)
                 if (actions != null) QueueTool("睡眠定时") { actions.openPlayerPanel(SheetRoute.Sleep) }
             }
             Text(track.title, color = palette.inkBright, fontSize = DesignTokens.TypeSize.titleHero)
@@ -105,7 +136,7 @@ internal fun PlayerDetails(
             QueueNote(listOf(output, source, formatTrackDurationText(track.durationMs)).filter { it.isNotBlank() }.joinToString(" · "))
             if (track.artist.isNotBlank()) ListenOption("歌手", track.artist) { search(track.artist) }
             if (track.album.isNotBlank()) ListenOption("专辑", track.album) { search(track.album) }
-            ListenOption("音质与版本", tech?.label?.takeIf { it.isNotBlank() } ?: track.qualityLabel, action = quality)
+            ListenOption("音质与版本", qualityText, action = quality)
             if (app != null) PlayerLightSetting(app)
             when (talk.status) {
                 TalkLoadStatus.Loading -> QueueNote("热评加载中")

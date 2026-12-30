@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PlaySessions
@@ -19,6 +22,9 @@ import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.AdminApiHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,35 +52,52 @@ internal fun DownloadCollection(
     var confirm by remember(owner, tracks, total, catalog?.sort) { mutableStateOf(false) }
     QueueTool(label) { confirm = true }
     if (!confirm) return
+    val sort = catalog?.sort ?: "added"
+    DownloadConfirmation(total, onDismiss = { confirm = false }, read = {
+        val songs = when {
+            catalog == null -> tracks
+            catalog.fromServer -> PlaySessions(owner).legacyLibrary(sort, total)
+            else -> app.networkRepository.catalogSlice(byName = sort == "name")
+        }
+        owner.checkCurrent()
+        songs
+    }) { songs -> app.saveOffline(songs, owner) }
+}
+
+@Composable
+internal fun DownloadConfirmation(
+    total: Int, onDismiss: () -> Unit, read: suspend () -> List<Track>, save: (List<Track>) -> Unit,
+) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Dialog(onDismissRequest = { confirm = false }) {
-        GlassBottomSheet(visible = true, title = "下载到本机", onDismiss = { confirm = false }) {
-            Column(Modifier.fillMaxWidth().spec("downloads.confirm")) {
+    fun cancel() {
+        // 先停止读表，避免在抽屉退出的同一帧把任务交给后台。
+        scope.cancel()
+        onDismiss()
+    }
+    Dialog(onDismissRequest = ::cancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        GlassBottomSheet(visible = true, title = "下载到本机", onDismiss = ::cancel) {
+            Column(Modifier.fillMaxWidth().spec("downloads.confirm").verticalScroll(rememberScrollState())) {
                 QueueNote("共 $total 首。只保存允许下载的曲库歌曲，已有下载会保留。下载可能占用较多空间和流量。")
                 if (error.isNotEmpty()) QueueNote(error, true)
                 ListenOption(if (busy) "正在读取列表…" else "开始下载", enabled = !busy) {
                     if (busy) return@ListenOption
                     busy = true
-                    val sort = catalog?.sort ?: "added"
                     scope.launch {
-                        try {
-                            playbackResult {
-                                val songs = when {
-                                    catalog == null -> tracks
-                                    catalog.fromServer -> PlaySessions(owner).legacyLibrary(sort, total)
-                                    else -> app.networkRepository.catalogSlice(byName = sort == "name")
-                                }
-                                owner.checkCurrent()
-                                check(songs.size == total) { "曲库已更新，请重新打开" }
-                                app.saveOffline(songs, owner)
-                                confirm = false
-                            }.onFailure { error = it.message ?: "读取失败，请重试" }
-                        } finally { busy = false }
+                        playbackResult {
+                            val songs = read()
+                            currentCoroutineContext().ensureActive()
+                            check(songs.size == total) { "曲库已更新，请重新打开" }
+                            save(songs)
+                            onDismiss()
+                        }.onFailure {
+                            error = it.message ?: "读取失败，请重试"
+                            busy = false
+                        }
                     }
                 }
-                ListenOption("取消") { confirm = false }
+                ListenOption("取消", action = ::cancel)
             }
         }
     }
@@ -88,10 +111,10 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
     val downloads = repo.offlineDownloads
     val status by downloads.state.collectAsState()
     val stats by app.audioCacheManager.cacheStats.collectAsState()
-    var rows by remember(owner) { mutableStateOf<List<Track>?>(null) }
-    var missing by remember(owner) { mutableStateOf<List<String>>(emptyList()) }
-    var removing by remember(owner) { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
+    var query by remember(owner) { mutableStateOf("") }
+    var rows by remember(owner, query) { mutableStateOf<List<Track>?>(null) }
+    var missing by remember(owner, query) { mutableStateOf<List<String>>(emptyList()) }
+    var removing by remember(owner, query) { mutableStateOf("") }
     LaunchedEffect(owner) { withContext(Dispatchers.IO) { if (owner.current()) repo.refreshDownloads() } }
     LaunchedEffect(owner, library.downloadedTrackIds, library.catalogRevision, query) {
         if (status.active != null || query.isNotBlank()) kotlinx.coroutines.delay(250)

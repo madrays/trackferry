@@ -14,6 +14,7 @@ import com.trackferry.nativeapp.data.SavedSession
 import com.trackferry.nativeapp.data.playlistSongs
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.PlaybackSnapshot
 import com.trackferry.nativeapp.model.Track
@@ -93,8 +94,11 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
         }
     }
     val chosen = selection
-    val rows = matches
-    val count = if (query.isBlank()) queue.size else rows?.size ?: 0
+    val filter = query
+    // 只有空查询才代表整份队列。防抖和检索期间还没有可全选的结果。
+    val searching = filter.isNotBlank() && matches == null
+    val rows = if (filter.isBlank()) null else matches.orEmpty()
+    val count = rows?.size ?: queue.size
     fun edit(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -124,14 +128,16 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
                     DownloadCollection(queue, label = "下载整份")
                 }
                 if (chosen != null) {
-                    QueueTool("全选结果") {
+                    QueueTool("全选结果", enabled = !busy && count > 0) {
+                        if (query != filter || count == 0) return@QueueTool
                         edit {
-                            selection = withContext(Dispatchers.Default) {
-                                (rows ?: queue.indices.toList()).filterNot { it == playback.currentIndex }.toSet()
+                            val selected = withContext(Dispatchers.Default) {
+                                (rows ?: queue.indices).filterNotTo(mutableSetOf()) { it == playback.currentIndex }
                             }
+                            if (selection != null && query == filter) selection = selected
                         }
                     }
-                    QueueTool("移除所选（${chosen.size}）", chosen.isNotEmpty()) {
+                    QueueTool("移除所选（${chosen.size}）", chosen.isNotEmpty(), enabled = !busy && chosen.isNotEmpty()) {
                         if (chosen.isNotEmpty()) edit { phone.removeSelected(queue, chosen); selection = null }
                     }
                 }
@@ -144,7 +150,7 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
             }
             if (busy) QueueNote("正在处理…")
             if (error.isNotBlank()) QueueNote(error, true)
-            if (count == 0) QueueNote(if (queue.isEmpty()) "没有在放的歌" else if (rows == null) "正在查找…" else "没找到这首歌")
+            if (count == 0) QueueNote(if (queue.isEmpty()) "没有在放的歌" else if (searching) "正在查找…" else "没找到这首歌")
         }
         items(count, key = { rows?.get(it) ?: it }) { n ->
             val index = rows?.get(n) ?: n
@@ -154,9 +160,10 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
             QueueSongRow(track.artwork, track.coverUrl, track.title,
                 "第 ${index + 1} 首　" + track.dead.ifBlank { track.artist }, current = current,
                 playing = current && playback.isPlaying, enabled = !busy && if (chosen != null) !current else track.canStart(),
-                playLabel = if (chosen == null) "播放第 ${index + 1} 首" else if (picked) "取消选择" else "选择",
+                checked = chosen?.let { picked },
+                playLabel = "播放第 ${index + 1} 首",
                 onPlay = {
-                    if (chosen != null) selection = if (picked) chosen - index else chosen + index
+                    if (chosen != null) selection = selection?.let { if (index in it) it - index else it + index }
                     else if (app.playbackStore.state.value.queue === queue) { select(index); close() }
                     else error = "队列已刷新，请重新选择"
                 }) {
@@ -168,7 +175,7 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
 
 @Composable
 internal fun QueueNote(text: String, failed: Boolean = false) {
-    Text(text, color = if (failed) LocalPalette.current.bad else LocalPalette.current.ink2,
+    Text(text, color = if (failed) LocalPalette.current.errorInk() else LocalPalette.current.ink2,
         fontSize = DesignTokens.TypeSize.caption, modifier = Modifier.padding(DesignTokens.Layout.spaceSmDp))
 }
 
