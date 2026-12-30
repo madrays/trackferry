@@ -5,6 +5,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.ServerConfig
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -148,36 +149,21 @@ internal object AdminApiHelper {
         }
     }
 
-    fun activeBaseUrl(app: TrackFerryApp?): String {
-        if (app == null) return ""
-        val cfg = app.serverConfig.value
-        if (cfg.isSandboxMode) return ""
-        val route = app.routeStatus.value
-        if ((route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) && route.activeUrl.startsWith("http")) {
-            return route.activeUrl.trimEnd('/')
-        }
-        return app.activeBaseUrl()
-    }
+    fun activeBaseUrl(app: TrackFerryApp?): String = app?.activeBaseUrl().orEmpty()
 
-    fun isLive(app: TrackFerryApp?): Boolean {
-        val cfg = app?.serverConfig?.value ?: return false
-        if (cfg.isSandboxMode) return false
-        val base = activeBaseUrl(app)
-        return base.isNotBlank() && cfg.deviceToken.isNotBlank()
-    }
+    // 页面用它区分真实账号和演示数据。离线时仍显示原账号，实际请求另取已确认的线路。
+    private fun ServerConfig.hasAccount() = !isSandboxMode && deviceToken.isNotBlank() &&
+        (lanUrl.isNotBlank() || wanUrl.isNotBlank())
 
-    /** 响应式在线态判断：订阅 serverConfig 与 routeStatus，防止登录/切服后页面仍锁死沙盒。 */
+    fun isLive(app: TrackFerryApp?): Boolean = app?.serverConfig?.value?.hasAccount() == true
+
     @Composable
     fun rememberIsLive(app: TrackFerryApp?): Boolean {
         if (app == null) return false
         val cfg by app.serverConfig.collectAsState()
+        // 保留对线路的订阅，切网时页面里用当前地址生成的链接也要刷新。
         val route by app.routeStatus.collectAsState()
-        if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) return false
-        val activeUrl = when {
-            (route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) && route.activeUrl.startsWith("http") -> route.activeUrl
-            else -> app.activeBaseUrl()
-        }
-        return activeUrl.isNotBlank()
+        return cfg.hasAccount() && route.kind != RouteKind.Sandbox
     }
 
     suspend fun requestJson(

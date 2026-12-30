@@ -27,6 +27,7 @@ import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.network.ServerDiscovery
 import com.trackferry.nativeapp.network.ServerGate
+import com.trackferry.nativeapp.network.baseUrlFor
 import com.trackferry.nativeapp.network.mergeServerUrls
 import com.trackferry.nativeapp.player.AudioDspController
 import com.trackferry.nativeapp.player.AppMvHost
@@ -37,7 +38,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,8 +135,13 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     private val _writingMode = MutableStateFlow(false)
     val writingMode = _writingMode.asStateFlow()
 
+    @Synchronized
     fun refreshCurrentMe() {
-        if (signedIn()) appScope.launch { confirmIdentity() }
+        if (!signedIn()) return
+        if (_currentMe.value.userId == 0L && !_identityError.value && routeJob?.isActive == true) return
+        if (_identityError.value || activeBaseUrl().isBlank()) {
+            checkRoute()
+        } else appScope.launch { confirmIdentity() }
     }
 
     private fun onExperienceChanged(token: String) {
@@ -144,21 +152,26 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         }
     }
 
-    private suspend fun confirmIdentity(restart: Boolean = false): Boolean = identityMutex.withLock {
+    private suspend fun confirmIdentity(restart: Boolean = false, retry: Boolean = true): Boolean = identityMutex.withLock {
         if (!signedIn()) return@withLock false
-        readIdentity(_serverConfig.value, restart)
+        readIdentity(_serverConfig.value, restart, retry)
     }
 
-    private suspend fun readIdentity(config: ServerConfig, restart: Boolean): Boolean {
-        val server = config.serverId.ifBlank { _routeStatus.value.serverId }
+    private suspend fun readIdentity(config: ServerConfig, restart: Boolean, retry: Boolean = true): Boolean {
+        val route = _routeStatus.value
+        val base = route.baseUrlFor(config) ?: return false
+        val server = route.serverId
         val known = preferences.knowsExperience(server)
-        val base = activeBaseUrl()
-        fun sameAccount() = _serverConfig.value.let { it.deviceToken == config.deviceToken &&
-            it.serverId == config.serverId && !it.isSandboxMode && base == activeBaseUrl() }
-        if (base.isBlank() || !sameAccount()) return false
+        fun sameAccount(): Boolean {
+            val now = _serverConfig.value
+            val current = _routeStatus.value
+            return now.deviceToken == config.deviceToken && now.serverId == config.serverId &&
+                current.serverId == server && current.baseUrlFor(now) == base
+        }
+        if (!sameAccount()) return false
         val first = apiService.fetchMe(base, config.deviceToken, known, server)
         if (!sameAccount()) return false
-        val response = if (first.isFailure) apiService.fetchMe(base, config.deviceToken, known, server) else first
+        val response = if (retry && first.isFailure) apiService.fetchMe(base, config.deviceToken, known, server) else first
         return withContext(Dispatchers.Main.immediate) {
             if (!sameAccount()) return@withContext false
             val previous = _currentMe.value
@@ -193,9 +206,10 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             identityMutex.withLock {
                 runCatching {
                     check(signedIn() && original == _serverConfig.value && _currentMe.value.canChangeMode) { "账号已变化，请重新打开" }
+                    val base = _routeStatus.value.baseUrlFor(original) ?: error("暂时无法确认，点此重试")
                     val restart = networkRepository.canUseHomeControl
                     networkRepository.setHomeControlAllowed(false)
-                    val result = apiService.setExperience(activeBaseUrl(), original.deviceToken, mode)
+                    val result = apiService.setExperience(base, original.deviceToken, mode)
                     check(readIdentity(original, restart)) { "暂时无法确认，点此重试" }
                     if (_currentMe.value.experienceMode != mode) {
                         result.getOrThrow()
@@ -236,7 +250,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 .addInterceptor(
                     ServerGate(
                         config = { _serverConfig.value },
-                        activeBaseUrl = { _routeStatus.value.activeUrl.takeIf { it.startsWith("http") }.orEmpty() },
+                        activeBaseUrl = ::activeBaseUrl,
                         onTokenRejected = ::onTokenRejected,
                         allowHome = { ::networkRepository.isInitialized && networkRepository.canUseHomeControl },
                         onExperienceChanged = ::onExperienceChanged,
@@ -266,7 +280,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             routeSelector = routeSelector,
             serverConfigProvider = { _serverConfig.value },
             routeStatusProvider = { _routeStatus.value },
-            onUpdateServerConfig = { updateServerConfig(it) },
+            onAuthenticated = ::updateServerConfig,
             scope = appScope,
             isOnWifiProvider = { isOnWifi() },
             audioCacheManagerProvider = { if (::audioCacheManager.isInitialized) audioCacheManager else null },
@@ -479,22 +493,28 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     /** 重新选路。之前离线、现在连上了就补一次同步；在前台仍连不上时隔一会儿再试。 */
     @Synchronized
-    private fun checkRoute(delayMs: Long = 0L, syncAfter: Boolean = false) {
-        if (!signedIn()) return
+    private fun checkRoute(delayMs: Long = 0L, syncAfter: Boolean = false, loginRoute: RouteStatus? = null) {
         routeJob?.cancel()
+        if (!signedIn()) return
         routeJob = appScope.launch {
             delay(delayMs)
+            var needsSync = syncAfter || _currentMe.value.userId == 0L
+            // 登录地址只优先一次。即使确认失败，也先按原来的内外网规则重新选路再试。
+            var confirmedAt = if (loginRoute != null && confirmIdentity(retry = false)) loginRoute.activeUrl else null
             while (signedIn()) {
-                val wasOffline = _routeStatus.value.kind == RouteKind.Offline
+                if (activeBaseUrl().isBlank()) needsSync = true
                 probeRoute()
-                if (_routeStatus.value.kind != RouteKind.Offline) {
-                    if (!confirmIdentity()) {
+                val base = activeBaseUrl()
+                val alreadyConfirmed = base == confirmedAt && _currentMe.value.userId > 0L
+                confirmedAt = null
+                if (base.isNotBlank()) {
+                    if (!alreadyConfirmed && !confirmIdentity()) {
                         if (!foreground) return@launch
                         delay(RETRY_MS)
                         continue
                     }
                     // 同步不跟着选路任务一起取消，否则网络一抖动曲库就同步不完
-                    if (wasOffline || syncAfter) appScope.launch { networkRepository.syncLibrary() }
+                    if (needsSync) appScope.launch { networkRepository.syncLibrary() }
                     return@launch
                 }
                 if (_currentMe.value.userId == 0L) _identityError.value = true
@@ -534,21 +554,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         }.getOrDefault(false)
     }
 
-    /** 获取当前生效的基地址：优先使用 RouteSelector 选出的可达地址，否则按当前网络类型选择。 */
-    fun activeBaseUrl(): String {
-        val cfg = _serverConfig.value
-        if (cfg.isSandboxMode) return ""
-        val route = _routeStatus.value
-        if ((route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) && route.activeUrl.startsWith("http")) {
-            return route.activeUrl.trimEnd('/')
-        }
-        val preferred = if (isOnWifi()) {
-            cfg.lanUrl.ifBlank { cfg.wanUrl }
-        } else {
-            cfg.wanUrl.ifBlank { cfg.lanUrl }
-        }
-        return preferred.trim().trimEnd('/')
-    }
+    fun activeBaseUrl(): String = _routeStatus.value.baseUrlFor(_serverConfig.value).orEmpty()
 
     fun setThemePreset(preset: ThemePreset, keepSystemModeIfMatched: Boolean = false, systemDark: Boolean = false) {
         _themePreset.value = preset
@@ -602,8 +608,10 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         preferences.savePerformanceTier(tier)
     }
 
+    fun updateServerConfig(config: ServerConfig) = updateServerConfig(config, null)
+
     @Synchronized
-    fun updateServerConfig(config: ServerConfig) {
+    private fun updateServerConfig(config: ServerConfig, loginRoute: RouteStatus?) {
         val prev = _serverConfig.value
         val modeChanged = prev.isSandboxMode != config.isSandboxMode
         // 只改地址不算换服务端：选路时会核对 server_id，对不上的地址不会用
@@ -617,6 +625,9 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             _identityError.value = false
             if (prev.deviceToken.isNotBlank()) consumeExperience()
         }
+        val initial = loginRoute?.takeIf { it.baseUrlFor(config) != null }
+        val reselect = modeChanged || accountChanged || addressChanged || initial != null
+        if (reselect) _routeStatus.value = idleRoute(config)
         _serverConfig.value = config
         preferences.saveServerConfig(config)
         preferences.saveWifiOnlyLossless(config.wifiOnlyLosslessDownload)
@@ -627,7 +638,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         if (accountChanged || modeChanged) com.trackferry.nativeapp.ui.clearListCoversCache()
         if (accountChanged) nativeUpdates.resetConnection()
         if (accountChanged || modeChanged) appScope.launch(Dispatchers.Main.immediate) { mv.reset() }
-        if (!modeChanged && !accountChanged && !addressChanged) refreshCurrentMe()
+        if (!reselect) refreshCurrentMe()
         if (prev.serverId.isNotBlank() && config.serverId.isNotBlank() && prev.serverId != config.serverId) {
             audioCacheManager.clearAll()
         }
@@ -635,9 +646,9 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             playbackController.stopAndClear()
             if (config.isSandboxMode) playbackStore.setQueue(sandboxRepository.library.value.tracks, autoPlay = false)
         }
-        if (modeChanged || accountChanged || addressChanged) {
-            _routeStatus.value = idleRoute(config)
-            checkRoute(syncAfter = modeChanged || accountChanged)
+        if (reselect) {
+            if (initial != null) _routeStatus.value = initial
+            checkRoute(syncAfter = modeChanged || accountChanged, loginRoute = initial)
         }
     }
 
@@ -645,10 +656,15 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         val before = _serverConfig.value
         val previousKind = _routeStatus.value.kind
         val (status, quality) = routeSelector.selectRoute(before, isOnWifi)
-        val now = _serverConfig.value
-        // 探测途中换了服务端或退出了登录，这次的结果作废
-        if (now.serverId != before.serverId || now.lanUrl != before.lanUrl || now.wanUrl != before.wanUrl || now.isSandboxMode != before.isSandboxMode) return
-        _routeStatus.value = status
+        val context = currentCoroutineContext()
+        synchronized(this) {
+            context.ensureActive()
+            val now = _serverConfig.value
+            // 同一台服务端重新登录时，旧探测也不能覆盖新登录的地址。
+            if (now.deviceToken != before.deviceToken || now.serverId != before.serverId || now.lanUrl != before.lanUrl ||
+                now.wanUrl != before.wanUrl || now.isSandboxMode != before.isSandboxMode) return
+            _routeStatus.value = status
+        }
         if (status.kind == RouteKind.Lan || status.kind == RouteKind.Wan) {
             nativeUpdates.checkProtocol(status.minClientProtocol)
             nativeUpdates.refresh()
@@ -719,11 +735,14 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         appScope.launch {
             // 本机已有在家地址时，新的确实连得上才换，免得把能用的换成连不上的
             val cur = _serverConfig.value
+            if (cur.deviceToken != cfg.deviceToken || cur.serverId != cfg.serverId || cur.isSandboxMode) return@launch
             if (home.isNotBlank() && home != cur.lanUrl.trimEnd('/') && routeSelector.reaches(home, cur.serverId)) {
                 saveUrls(cur, cur.copy(lanUrl = home))
             }
-            val base = activeBaseUrl()
-            if (base.isNotBlank()) apiService.ackNetworkSync(base, cfg.deviceToken, _serverConfig.value.wanUrl)
+            val now = _serverConfig.value
+            if (now.deviceToken != cfg.deviceToken || now.serverId != cfg.serverId) return@launch
+            val base = _routeStatus.value.baseUrlFor(now) ?: return@launch
+            apiService.ackNetworkSync(base, cfg.deviceToken, now.wanUrl)
         }
     }
 
@@ -733,8 +752,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         _serverConfig.value = to
         preferences.saveServerConfig(to)
         // 正在用的地址已经不在了，重新选路；还在的话不打断
-        val active = _routeStatus.value.activeUrl
-        if (active != to.lanUrl.trimEnd('/') && active != to.wanUrl.trimEnd('/')) checkRoute()
+        if (_routeStatus.value.baseUrlFor(to) == null) checkRoute()
     }
 
     /** 走在外线路且连着 Wi-Fi 或网线时，换歌顺便试一下在家地址，通了才重新选路。 */

@@ -1,6 +1,8 @@
 package com.trackferry.nativeapp.network
 
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.ServerConfig
 import kotlinx.coroutines.*
 import java.util.concurrent.CountDownLatch
@@ -19,6 +21,10 @@ class FolderReadTest {
     @get:Rule val files = TemporaryFolder()
     private val base = "http://127.0.0.1"
 
+    private fun repository(service: ClientApiService) = NetworkRepository(files.root, service, RouteSelector(service),
+        { ServerConfig(lanUrl = base, deviceToken = "demo", serverId = "fake") },
+        { RouteStatus(RouteKind.Lan, base, serverId = "fake") })
+
     private fun api(body: () -> String) = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
             .message("OK").body(body().toResponseBody()).build()
@@ -30,7 +36,7 @@ class FolderReadTest {
             if (fail) throw SocketTimeoutException()
             """{"folder":{"id":"fld:files:root","direct_tracks":0},"children":[],"tracks":[]}"""
         }
-        val repo = NetworkRepository(files.root, service, RouteSelector(service), { ServerConfig(lanUrl = base, deviceToken = "demo") })
+        val repo = repository(service)
         assertTrue(repo.loadFolderDetail("root").exceptionOrNull() is SocketTimeoutException)
         assertTrue(repo.loadFoldersTree().exceptionOrNull() is SocketTimeoutException)
         fail = false
@@ -165,7 +171,7 @@ class FolderReadTest {
                 throw java.io.IOException()
             }.build()
             val service = ClientApiService(http)
-            val repo = NetworkRepository(files.root, service, RouteSelector(service), { ServerConfig(lanUrl = base, deviceToken = "demo") })
+            val repo = repository(service)
             val job = launch(Dispatchers.IO) {
                 if (detail) repo.loadFolderDetail("d") else repo.loadFoldersTree()
             }

@@ -21,6 +21,18 @@ fun interface PingProbe {
     suspend fun ping(baseUrl: String, timeoutMs: Long): PingResult
 }
 
+/** 只用登录或探测确认过、且仍属于当前配置的地址。离线时保存的地址只供下次探测。 */
+internal fun RouteStatus.baseUrlFor(config: ServerConfig): String? {
+    if (config.isSandboxMode || serverId.isBlank() || config.serverId.isNotBlank() && serverId != config.serverId) return null
+    val configured = when (kind) {
+        RouteKind.Lan -> config.lanUrl
+        RouteKind.Wan -> config.wanUrl
+        else -> return null
+    }
+    val base = activeUrl.trimEnd('/')
+    return base.takeIf { it == configured.trimEnd('/') && (it.startsWith("http://") || it.startsWith("https://")) }
+}
+
 /**
  * 内外网双地址自动选路器：
  * - 处于 Wi-Fi 时优先 400ms 短超时探测局域网地址；

@@ -24,10 +24,9 @@ class ServerGate(
     override fun intercept(chain: Interceptor.Chain): Response {
         val cfg = config()
         val original = chain.request()
-        val url = followRoute(original.url, cfg)
-
         val ownToken = cfg.deviceToken
         val carriesOwnToken = ownToken.isNotBlank() && original.header("Authorization") == "Bearer $ownToken"
+        val url = followRoute(original.url, cfg, carriesOwnToken)
         val toOwnServer = serverBases(cfg).any { suffixUnder(url, it) != null }
         val request = original.newBuilder().url(url).apply {
             if (carriesOwnToken && !toOwnServer) removeHeader("Authorization")
@@ -45,11 +44,13 @@ class ServerGate(
         return response
     }
 
-    private fun followRoute(url: HttpUrl, cfg: ServerConfig): HttpUrl {
+    private fun followRoute(url: HttpUrl, cfg: ServerConfig, carriesOwnToken: Boolean): HttpUrl {
         if (MEDIA_PATHS.none { url.encodedPath.contains(it) }) return url
-        val active = activeBaseUrl().trimEnd('/')
-        if (active.isBlank()) return url
         val base = serverBases(cfg).firstOrNull { suffixUnder(url, it) != null } ?: return url
+        val active = activeBaseUrl().trimEnd('/')
+        // 离线镜像里的旧地址可以定位缓存，不能拿它代替选路发起带身份的取流。
+        if (active.isBlank() && carriesOwnToken) throw java.io.IOException("未连接到 TrackFerry 服务端")
+        if (active.isBlank()) return url
         return "$active${suffixUnder(url, base)}".toHttpUrlOrNull() ?: url
     }
 
