@@ -58,8 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -89,6 +87,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -333,12 +333,6 @@ fun ChartsScreen(
             val selectedPlatformIdx = platforms.indexOfFirst { it.key == activePlatform.key }.coerceAtLeast(0)
             val platBarShape = RoundedCornerShape(DesignTokens.Layout.folderGlyphDp)
             val platPillShape = RoundedCornerShape(DesignTokens.Layout.nowBarCoverRadiusDp)
-            val trackBg = if (palette.isDark) Color.Black.copy(alpha = 0.24f) else palette.ink.copy(alpha = 0.065f)
-            val thumbBrush = if (palette.isDark) {
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.11f)))
-            } else {
-                Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = 0.94f)))
-            }
             val platMeasurer = rememberTextMeasurer()
             val platDensity = LocalDensity.current
             Box(
@@ -346,12 +340,7 @@ fun ChartsScreen(
                     .fillMaxWidth()
                     .height(DesignTokens.Layout.chipHeightDp)
                     .clip(platBarShape)
-                    .background(trackBg)
-                    .border(
-                        DesignTokens.Glass.borderWidth * 0.7f,
-                        if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.ink.copy(alpha = 0.08f),
-                        platBarShape,
-                    ),
+                    .glass(palette, GlassLayer.Track),
             ) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -432,21 +421,13 @@ fun ChartsScreen(
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(sliderOffsetState.value.roundToPx(), 0) }
-                            .width(sliderWidthState.value)
+                            .layout { measurable, constraints ->
+                                val width = sliderWidthState.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                                val pill = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                                this.layout(width, pill.height) { pill.place(0, 0) }
+                            }
                             .fillMaxHeight()
-                            .shadow(
-                                elevation = if (palette.isDark) DesignTokens.Layout.spaceXsDp else DesignTokens.Layout.folderBarDp,
-                                shape = platPillShape,
-                                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.30f else 0.09f),
-                                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.12f),
-                            )
-                            .clip(platPillShape)
-                            .background(thumbBrush)
-                            .border(
-                                DesignTokens.Glass.borderWidth * 0.7f,
-                                if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White,
-                                platPillShape,
-                            ),
+                            .glass(palette, GlassLayer.Thumb, platPillShape),
                     )
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -566,7 +547,7 @@ fun ChartsScreen(
                         modifier = Modifier
                             .heightIn(min = DesignTokens.Layout.nowBarCoverSizeDp)
                             .clip(btnShape)
-                            .background(palette.ink)
+                            .glass(palette, GlassLayer.Inverse)
                             .clickable {
                                 val tracks = playableTracks
                                 if (tracks.isNotEmpty()) {
@@ -611,7 +592,7 @@ fun ChartsScreen(
                         modifier = Modifier
                             .heightIn(min = DesignTokens.Layout.nowBarCoverSizeDp)
                             .clip(btnShape)
-                            .border(DesignTokens.Glass.borderWidth, palette.ink.copy(alpha = 0.22f), btnShape)
+                            .glass(palette, GlassLayer.Control)
                             .alpha(if (saving) 0.42f else 1f)
                             .clickable(enabled = !saving) {
                                 if (saving || !active) return@clickable
@@ -1209,7 +1190,7 @@ private fun ChartTabs(boards: List<ChartBoard>, hits: List<Int>, selectedIdx: In
                             softWrap = false,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (selected) palette.stone.copy(alpha = 0.18f) else palette.ink.copy(alpha = 0.10f))
+                                .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Inset)
                                 .padding(horizontal = DesignTokens.Layout.spaceSmDp),
                         )
                     }

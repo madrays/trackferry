@@ -20,7 +20,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -107,6 +106,9 @@ import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.PinyinSearch
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -845,9 +847,9 @@ private fun LibraryHomeContent(
                     val expired = head?.expired == true
                     val radius = DesignTokens.Layout.trackCoverRadiusDp
                     Column(Modifier.fillMaxWidth().spec(id = "library.notice", radius = radius)
-                        .background(palette.elevated, RoundedCornerShape(radius)).padding(DesignTokens.Layout.gutterDp),
+                        .glass(palette, if (expired) GlassLayer.Warning else GlassLayer.Card, RoundedCornerShape(radius)).padding(DesignTokens.Layout.gutterDp),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
-                        Text(if (expired) "飞牛音乐的登录已失效" else "曲库还是空的", color = if (expired) palette.bad else palette.ink)
+                        Text(if (expired) "飞牛音乐的登录已失效" else "曲库还是空的", color = if (expired) palette.errorInk() else palette.ink)
                         if (!expired) Text(when {
                             library.syncError != null -> "曲库没同步下来：${library.syncError}"
                             listen -> "曲库里还没有歌，可以去搜索已接入的音乐。"
@@ -927,6 +929,7 @@ private fun LibraryHomeContent(
                 }
                 Spacer(Modifier.height(DesignTokens.Layout.controlSecondaryIconDp))
                 LiquidGlassSurface(
+                    layer = GlassLayer.Field,
                     shape = RoundedCornerShape(DesignTokens.Layout.searchBoxRadiusDp),
                     elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
                     modifier = Modifier
@@ -1609,11 +1612,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BatchSelectButton(selection, state.items, state.pages > 1, DesignTokens.Layout.spaceLgDp)
-                    // 排序：分段选择，选中项墨色实底
+                    // 分段排序保留选中项的反色文字。
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.10f else 0.055f))
+                            .glass(palette, GlassLayer.Track)
                             .padding(DesignTokens.Layout.spaceXsDp),
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xsDp),
                     ) {
@@ -1631,7 +1634,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
-                                    .background(if (on) palette.ink else Color.Transparent)
+                                    .glass(palette, if (on) GlassLayer.Inverse else GlassLayer.Quiet)
                                     .clickable(enabled = enabled) { state.sortBy(key) }
                                     .padding(horizontal = DesignTokens.Layout.space2xlDp, vertical = DesignTokens.Layout.spaceSmDp),
                             )
@@ -1700,7 +1703,6 @@ internal fun AllSongsPager(page: Int, pages: Int, onTurnPage: (Int) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val palette = LocalPalette.current
     var draft by remember(page) { mutableStateOf(page.toString()) }
-    val well = palette.ink.copy(alpha = if (palette.isDark) 0.10f else 0.055f)
     @Composable
     fun PagerButton(label: String, enabled: Boolean, target: Int) {
         Text(
@@ -1710,8 +1712,8 @@ internal fun AllSongsPager(page: Int, pages: Int, onTurnPage: (Int) -> Unit) {
             fontWeight = FontWeight(520),
             modifier = Modifier
                 .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
-                .background(well)
                 .clickable(enabled = enabled) { keyboard?.hide(); onTurnPage(target) }
+                .glass(palette, if (enabled) GlassLayer.Control else GlassLayer.Disabled)
                 .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceMdDp),
         )
     }
@@ -1744,7 +1746,7 @@ internal fun AllSongsPager(page: Int, pages: Int, onTurnPage: (Int) -> Unit) {
                 .weight(1f, fill = false).width(DesignTokens.Layout.nowBarHeightDp)
                 .semantics { contentDescription = "跳转到页码" }
                 .clip(RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
-                .background(well)
+                .glass(palette, GlassLayer.Field)
                 .padding(vertical = DesignTokens.Layout.spaceMdDp),
         )
         Text(text = "/ ${pages}", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
@@ -1930,8 +1932,8 @@ private fun LibraryPagedTrackRow(
                         )
                         .size(DesignTokens.Layout.dockLensRadiusDp)
                         .clip(CircleShape)
-                        .background(palette.ink)
-                        .clickable(onClick = onClick),
+                        .clickable(onClick = onClick)
+                        .glass(palette, GlassLayer.Inverse),
                     contentAlignment = Alignment.Center,
                 ) {
                     TfVectorIcon(
@@ -2221,8 +2223,7 @@ private fun RedrawPill(drawing: Boolean, onClick: () -> Unit, compact: Boolean =
         modifier = Modifier
             .heightIn(min = if (compact) DesignTokens.Layout.folderSearchHeightDp else DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
-            .background(palette.ink.copy(alpha = 0.10f))
-            .border(DesignTokens.Glass.borderWidth * 0.65f, palette.ink.copy(alpha = 0.16f), CircleShape)
+            .glass(palette, GlassLayer.Control)
             .clickable(enabled = !drawing, onClick = onClick)
             .padding(horizontal = if (compact) DesignTokens.Layout.folderGlyphSmallDp else DesignTokens.Layout.gutterDp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2272,8 +2273,9 @@ internal fun CatalogFilterBar(
 ) {
     val palette = LocalPalette.current
     LiquidGlassSurface(
-        shape = RoundedCornerShape(20.dp),
-        elevation = 3.dp,
+        shape = RoundedCornerShape(DesignTokens.Layout.folderTreeToggleDp),
+        layer = GlassLayer.Field,
+        elevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .height(42.dp),
@@ -2326,7 +2328,8 @@ fun GlassBackPill(
     val palette = LocalPalette.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp),
-        elevation = DesignTokens.Layout.spaceXsDp,
+        layer = GlassLayer.Control,
+        elevation = 0.dp,
         modifier = modifier
             .height(DesignTokens.Layout.folderToolbarHeightDp)
             .clickable(onClick = onClick),
@@ -2355,22 +2358,26 @@ fun GlassBackPill(
  * 返回键底边以上全透明，到内容静止时的起点（状态栏下 64）恢复，没滚动时什么都不变。
  */
 @Composable
-internal fun Modifier.fadeUnderTopBar(): Modifier {
+internal fun Modifier.fadeUnderTopBar(groupPinned: (() -> Boolean)? = null): Modifier {
     val status = WindowInsets.statusBars
-    return drawWithContent {
+    return drawWithCache {
         val top = status.getTop(this)
-        val gone = top + (DesignTokens.Layout.spaceMdDp + DesignTokens.Layout.folderToolbarHeightDp).toPx()
-        val whole = top + (DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp).roundToPx().toFloat()
-        clipRect(top = whole) { this@drawWithContent.drawContent() }
-        // 只有顶上这一条进离屏图层，不为它把整页都录一遍
-        drawContext.canvas.saveLayer(Rect(0f, 0f, size.width, whole), Paint())
-        clipRect(bottom = whole) { this@drawWithContent.drawContent() }
-        drawRect(
-            Brush.verticalGradient(0f to Color.Transparent, gone / whole to Color.Transparent, 1f to Color.Black, endY = whole),
-            size = Size(size.width, whole),
-            blendMode = BlendMode.DstIn,
-        )
-        drawContext.canvas.restore()
+        val group = if (groupPinned?.invoke() == true) {
+            (DesignTokens.Layout.folderTouchDp + DesignTokens.Layout.spaceSmDp).toPx()
+        } else 0f
+        val gone = top + group + (DesignTokens.Layout.spaceMdDp + DesignTokens.Layout.folderToolbarHeightDp).toPx()
+        val whole = top + group + (DesignTokens.Layout.updateBadgeDp + DesignTokens.Layout.spaceMdDp).toPx()
+        val band = Rect(0f, gone, size.width, whole)
+        val paint = Paint()
+        val mask = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = gone, endY = whole)
+        onDrawWithContent {
+            clipRect(top = whole) { this@onDrawWithContent.drawContent() }
+            // 只保存淡出的一小段。上面的文字完全让开标题和吸顶选择条。
+            drawContext.canvas.saveLayer(band, paint)
+            clipRect(top = gone, bottom = whole) { this@onDrawWithContent.drawContent() }
+            drawRect(mask, topLeft = band.topLeft, size = band.size, blendMode = BlendMode.DstIn)
+            drawContext.canvas.restore()
+        }
     }
 }
 
@@ -2465,7 +2472,8 @@ fun OutputPillBadge(
     val palette = LocalPalette.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
-        elevation = DesignTokens.Layout.spaceXsDp,
+        layer = GlassLayer.Control,
+        elevation = 0.dp,
         modifier = Modifier
             .height(DesignTokens.Layout.chipHeightDp)
             .semantics { contentDescription = "播放到：${activeOutput.name}" }

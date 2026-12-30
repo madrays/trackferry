@@ -135,9 +135,14 @@ class LiquidGlassMotionTest {
             val red = moving.compositeOver(Color.Red)
             val blue = moving.compositeOver(Color.Blue)
             assertTrue(abs(red.red - blue.red) > 0.85f && abs(red.blue - blue.blue) > 0.85f)
-            val solid = p.glassFill.compositeOver(p.sheetSolid)
-            for (face in listOf(rest, moving)) {
-                val bg = face.compositeOver(solid).luminance()
+            val fallback = p.glassColors(GlassLayer.Floating)
+            val bases = listOf(
+                p.glassFill.compositeOver(p.sheetSolid),
+                fallback.top.compositeOver(p.waterBot),
+                fallback.bottom.compositeOver(p.waterBot),
+            )
+            for (base in bases) for (face in listOf(rest, moving)) {
+                val bg = face.compositeOver(base).luminance()
                 val fg = p.dockSelectionInk.luminance()
                 val contrast = (maxOf(bg, fg) + 0.05f) / (minOf(bg, fg) + 0.05f)
                 assertTrue("$preset $contrast", contrast >= 4.5f)

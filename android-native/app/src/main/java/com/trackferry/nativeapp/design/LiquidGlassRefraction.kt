@@ -84,8 +84,11 @@ internal object LiquidGlassRefraction {
             float yNorm = clamp(fragCoord.y / max(resolution.y, 1.0), 0.0, 1.0);
             float topGlow = pow(max(0.0, 1.0 - yNorm * 2.2), 2.0);
 
-            rgb = mix(rgb, surfaceColor.rgb, tintAlpha);
-            rgb += float3(1.0) * (topGlow * ((isDark > 0.5) ? 0.09 : 0.18));
+            // 迷你条滑过逆光封面时收住亮度范围，与旁边的底栏一致。
+            float glare = isDark > 0.5 ? lum : 1.0 - lum;
+            float transmission = (1.0 - tintAlpha) / (1.0 + 2.9 * max(0.0, glare - 0.17));
+            rgb = mix(float3(surfaceColor.rgb), rgb, transmission);
+            rgb = mix(rgb, float3(1.0), topGlow * ((isDark > 0.5) ? 0.06 : 0.12));
 
             // 费涅尔柔和内折射高光（左上/右下对角自然渐变，无锯齿无死白边）
             float edgeGlow = pow(e, 3.2);

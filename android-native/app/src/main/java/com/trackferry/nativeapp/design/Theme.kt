@@ -1,81 +1,138 @@
 package com.trackferry.nativeapp.design
 
-import androidx.compose.animation.core.Animatable
+import android.animation.ValueAnimator
+import android.app.UiModeManager
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
-import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 
 val LocalPalette = staticCompositionLocalOf { DesignTokens.NightPalette }
+internal val LocalHighContrast = staticCompositionLocalOf { false }
 
-/**
- * 全局零方块按压反馈（彻底替代 Compose 默认画黑方块的 DefaultDebugIndication）：
- * - 按下时不绘制任何矩形/色块遮罩，从根源杜绝圆形、胶囊与玻璃按钮出现灰色方块；
- * - 按元素尺寸自适应克制弹性微缩放，贴合 iOS / 液态玻璃原生按压手感，松手弹簧回弹。
- */
-private object TrackFerryPressIndication : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode =
-        TrackFerryPressNode(interactionSource)
+/** 一个交互源可同时收到键盘和触屏的按下。过期的松手不能打断刚接手的按压。 */
+internal class PressFeedback {
+    private val down = mutableSetOf<PressInteraction.Press>()
 
-    override fun equals(other: Any?): Boolean = other === this
-    override fun hashCode(): Int = System.identityHashCode(this)
+    fun accept(event: PressInteraction): PressInteraction? = when (event) {
+        is PressInteraction.Press -> event.takeIf { down.add(event) && down.size == 1 }
+        is PressInteraction.Release -> event.takeIf { down.remove(event.press) && down.isEmpty() }
+        is PressInteraction.Cancel -> event.takeIf { down.remove(event.press) && down.isEmpty() }
+        else -> null
+    }
+
+    fun reset() = down.clear()
 }
 
+/** 以控件实际宽度限制边缘位移。长列表行的字号不随按压明显跳动。 */
+internal fun pressScaleFor(width: Float, edge: Float, amount: Float): Float {
+    if (width <= 0f) return 1f
+    return 1f - (edge * 2f / width).coerceIn(0f, 0.055f) * amount.coerceIn(0f, 1f)
+}
+
+private data class TrackFerryPressIndication(val focusInk: Color) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        TrackFerryPressNode(interactionSource, focusInk)
+}
+
+/** 只观察现有交互，不抢指针。滚动取消不补按压，快速点击只补到半程。 */
 private class TrackFerryPressNode(
     private val interactionSource: InteractionSource,
+    private val focusInk: Color,
 ) : Modifier.Node(), DrawModifierNode {
-    private val pressAmount = Animatable(0f)
+    private var amount by mutableFloatStateOf(0f)
+    private var focused by mutableStateOf(false)
+    private val presses = PressFeedback()
 
     override fun onAttach() {
-        coroutineScope.launch {
-            interactionSource.interactions.filterIsInstance<PressInteraction>().collectLatest { interaction ->
-                when (interaction) {
-                    is PressInteraction.Press -> pressAmount.animateTo(1f, tween(80))
-                    is PressInteraction.Release, is PressInteraction.Cancel -> {
-                        // 列表轻点可能同帧按下和松开。只给确认的点击补半程，不影响回调时机。
-                        if (interaction is PressInteraction.Release && pressAmount.value < 0.5f) {
-                            pressAmount.animateTo(0.5f, tween(40))
-                        }
-                        pressAmount.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 560f))
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            interactionSource.interactions.mapNotNull { event ->
+                when (event) {
+                    is FocusInteraction.Focus -> focused = true
+                    is FocusInteraction.Unfocus -> focused = false
+                }
+                (event as? PressInteraction)?.let(presses::accept)
+            }.collectLatest { event ->
+                if (!ValueAnimator.areAnimatorsEnabled()) {
+                    amount = if (event is PressInteraction.Press) 0.48f else 0f
+                } else if (event is PressInteraction.Press) {
+                    animate(amount, 1f, animationSpec = tween(65)) { value, _ -> amount = value }
+                } else {
+                    if (event is PressInteraction.Release && amount < 0.48f) {
+                        animate(amount, 0.48f, animationSpec = tween(32)) { value, _ -> amount = value }
                     }
+                    if (amount > 0f) {
+                        animate(amount, 0f, animationSpec = spring(dampingRatio = 0.86f, stiffness = 760f)) { value, _ ->
+                            amount = value
+                        }
+                    }
+                    amount = 0f
                 }
             }
         }
     }
 
+    override fun onDetach() {
+        presses.reset()
+        amount = 0f
+        focused = false
+    }
+
     override fun ContentDrawScope.draw() {
-        val p = pressAmount.value
-        if (p <= 0.001f) {
-            drawContent()
-            return
+        val s = pressScaleFor(size.maxDimension, DesignTokens.Layout.folderArtGapDp.toPx(), amount)
+        if (s == 1f) drawContent() else scale(s, s, center) { this@draw.drawContent() }
+        if (focused) {
+            val h = DesignTokens.Layout.space2xsDp.toPx()
+            val w = minOf(size.width * 0.24f, DesignTokens.Layout.space3xlDp.toPx())
+            val y = size.height - h
+            drawLine(focusInk, Offset(center.x - w, y), Offset(center.x + w, y), h, StrokeCap.Round)
         }
-        val maxDim = size.maxDimension
-        val targetScale = when {
-            maxDim <= 200f -> 0.94f
-            maxDim <= 480f -> 0.972f
-            else -> 0.988f
+    }
+}
+
+@RequiresApi(34)
+private object SystemContrast {
+    @Composable
+    fun increased(): Boolean {
+        val context = LocalContext.current
+        val manager = remember(context) { context.getSystemService(UiModeManager::class.java) } ?: return false
+        var high by remember(manager) { mutableStateOf(manager.contrast > 0f) }
+        DisposableEffect(manager, context) {
+            val listener = UiModeManager.ContrastChangeListener { high = it > 0f }
+            manager.addContrastChangeListener(context.mainExecutor, listener)
+            onDispose { manager.removeContrastChangeListener(listener) }
         }
-        val s = 1f - (1f - targetScale) * p
-        scale(scaleX = s, scaleY = s, pivot = center) {
-            this@draw.drawContent()
-        }
-        if (pressAmount.isRunning) {
-            invalidateDraw()
-        }
+        return high
     }
 }
 
@@ -84,11 +141,22 @@ fun TrackFerryTheme(
     preset: ThemePreset,
     content: @Composable () -> Unit,
 ) {
-    val palette = DesignTokens.paletteFor(preset)
+    val high = Build.VERSION.SDK_INT >= 34 && SystemContrast.increased()
+    val palette = remember(preset, high) {
+        val p = DesignTokens.paletteFor(preset)
+        if (!high) p else p.copy(
+            ink2 = p.ink.copy(alpha = 0.91f), ink3 = p.ink.copy(alpha = 0.78f),
+            line = p.ink.copy(alpha = 0.34f), lineSoft = p.line, stone = p.actionInk(),
+        )
+    }
+    val selection = remember(palette) {
+        TextSelectionColors(palette.actionInk(), palette.stone.copy(alpha = 0.26f))
+    }
     CompositionLocalProvider(
         LocalPalette provides palette,
-        LocalIndication provides TrackFerryPressIndication,
-    ) {
-        content()
-    }
+        LocalHighContrast provides high,
+        LocalTextSelectionColors provides selection,
+        LocalIndication provides TrackFerryPressIndication(palette.actionInk()),
+        content = content,
+    )
 }

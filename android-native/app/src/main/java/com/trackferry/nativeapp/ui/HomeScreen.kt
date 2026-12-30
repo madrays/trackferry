@@ -131,6 +131,11 @@ import com.trackferry.nativeapp.core.LyricsParser
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.data.isLibraryWma
 import com.trackferry.nativeapp.network.SongTech
+import com.trackferry.nativeapp.design.actionInk
+import com.trackferry.nativeapp.design.errorInk
+import com.trackferry.nativeapp.design.LocalHighContrast
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.SvgPathIcon
 import com.trackferry.nativeapp.design.LiquidGlassSurface
@@ -389,7 +394,7 @@ fun HomeScreen(
                     .padding(horizontal = DesignTokens.Layout.gutterDp)
                     .padding(bottom = DesignTokens.Layout.trackCoverRadiusDp)
                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                    .background(palette.panel.copy(alpha = 0.72f))
+                    .glass(palette, GlassLayer.Card)
                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp),
             ) {
                 Text(
@@ -515,12 +520,12 @@ fun HomeScreen(
                                 .align(Alignment.TopEnd)
                                 .padding(top = DesignTokens.Layout.sheetHandleHeightDp, end = DesignTokens.Layout.dockCapsulePaddingDp)
                                 .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                .background(if (palette.isDark) palette.elevated2 else palette.ink)
+                                .glass(palette, GlassLayer.Notice)
                                 .padding(horizontal = DesignTokens.Layout.sheetHandleHeightDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp / 4),
                         ) {
                             Text(
                                 text = if (displayQueueCount > 999) "999+" else displayQueueCount.toString(),
-                                color = if (palette.isDark) palette.ink else palette.inkInv,
+                                color = palette.ink,
                                 fontSize = DesignTokens.TypeSize.dockLabel,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -931,11 +936,6 @@ fun HomeScreen(
                         else -> ""
                     }
                     val isLosslessTier = !wma && (tech?.tier == "hires" || tech?.tier == "lossless")
-                    val pillBg = if (isLosslessTier) {
-                        palette.stone.copy(alpha = if (palette.isDark) 0.14f else 0.12f)
-                    } else {
-                        palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f)
-                    }
                     Box(
                         modifier = if (tight) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart,
@@ -946,8 +946,8 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(pillBg)
                                     .clickable(onClick = onOpenQualitySheet)
+                                    .glass(palette, if (isLosslessTier) GlassLayer.Selected else GlassLayer.Control)
                                     .padding(
                                         horizontal = DesignTokens.Layout.trackCoverRadiusDp,
                                         vertical = DesignTokens.Layout.dockCapsulePaddingDp,
@@ -1033,7 +1033,8 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier.size(DesignTokens.Layout.folderTouchDp).clip(CircleShape)
                                 .semantics { contentDescription = "手动查找歌词" }
-                                .clickable(role = Role.Button) { showLyricPicker = true },
+                                .clickable(role = Role.Button) { showLyricPicker = true }
+                                .glass(palette, GlassLayer.Control),
                             contentAlignment = Alignment.Center,
                         ) {
                             TfVectorIcon(TfIcon.Search, palette.ink2, size = DesignTokens.Layout.folderToolbarRadiusDp)
@@ -1168,21 +1169,23 @@ fun HomeScreen(
                                     val label = SourceCatalog.stopLabel(lyricSource, sourceCatalog).ifBlank { lyricSource }
                                     Text(
                                         text = "歌词来自 $label" + if (lyricChosen) " · 已指定" else "",
-                                        color = if (lyricChosen) palette.stone else palette.ink2,
+                                        color = if (lyricChosen) palette.actionInk() else palette.ink2,
                                         fontSize = DesignTokens.TypeSize.caption,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                             .clickable(role = Role.Button) { showLyricPicker = true }
+                                            .glass(palette, GlassLayer.Notice, RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
                                             .padding(vertical = DesignTokens.Layout.spaceMdDp),
                                     )
                                 } else {
                                     Box(
                                         modifier = Modifier.size(DesignTokens.Layout.chipHeightDp).clip(CircleShape)
                                             .semantics { contentDescription = if (lyricChosen) "歌词已指定，切换来源" else "选择歌词来源" }
-                                            .clickable(role = Role.Button) { showLyricPicker = true },
+                                            .clickable(role = Role.Button) { showLyricPicker = true }
+                                            .glass(palette, if (lyricChosen) GlassLayer.Selected else GlassLayer.Control),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        TfVectorIcon(TfIcon.Search, if (lyricChosen) palette.stone else palette.ink3,
+                                        TfVectorIcon(TfIcon.Search, if (lyricChosen) palette.actionInk() else palette.ink2,
                                             size = DesignTokens.Layout.folderToolbarRadiusDp)
                                     }
                                 }
@@ -1191,12 +1194,13 @@ fun HomeScreen(
                                         .size(DesignTokens.Layout.chipHeightDp)
                                         .clip(CircleShape)
                                         .semantics { contentDescription = "调整歌词" }
-                                        .clickable(role = Role.Button) { showLyricTools = true },
+                                        .clickable(role = Role.Button) { showLyricTools = true }
+                                        .glass(palette, if (playback.lyricOffsetMs != 0L) GlassLayer.Selected else GlassLayer.Control),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     TfVectorIcon(
                                         icon = TfIcon.LyricOffset,
-                                        tint = if (playback.lyricOffsetMs != 0L) palette.stone else palette.ink3,
+                                        tint = if (playback.lyricOffsetMs != 0L) palette.actionInk() else palette.ink2,
                                         size = DesignTokens.Layout.deviceIconDp,
                                     )
                                 }
@@ -1555,12 +1559,11 @@ private fun LyricInlineToolsBar(
         else -> "延后 ${String.format(Locale.US, "%.1f", abs(offsetMs) / 1000f)} 秒"
     }
     // 窄屏和大字下整组横滑，收起键始终留在右边。
-    val groupBg = palette.ink.copy(alpha = if (palette.isDark) 0.09f else 0.06f)
     val groupShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
     Row(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp))
-            .background(palette.sheetSolid.copy(alpha = 0.96f))
+            .glass(palette, GlassLayer.Notice)
             .padding(DesignTokens.Layout.spaceXsDp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1572,7 +1575,7 @@ private fun LyricInlineToolsBar(
             if (timed) Row(
                 modifier = Modifier
                     .clip(groupShape)
-                    .background(groupBg)
+                    .glass(palette, GlassLayer.Track)
                     .padding(DesignTokens.Layout.dockCapsulePaddingDp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1588,7 +1591,7 @@ private fun LyricInlineToolsBar(
             Row(
                 modifier = Modifier
                     .clip(groupShape)
-                    .background(groupBg)
+                    .glass(palette, GlassLayer.Track)
                     .padding(DesignTokens.Layout.dockCapsulePaddingDp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1640,7 +1643,7 @@ private fun InlineToolChip(
             .heightIn(min = chipDim)
             .widthIn(min = chipDim)
             .clip(CircleShape)
-            .background(if (active) palette.stone.copy(alpha = 0.16f) else Color.Transparent)
+            .glass(palette, if (active) GlassLayer.Thumb else GlassLayer.Quiet)
             .semantics { if (active) selected = true }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPad),
@@ -1710,6 +1713,7 @@ private fun LyricsStageArea(
 ) {
     val palette = LocalPalette.current
     val (activeIndex, inInterlude) = focus.value
+    val highContrast = LocalHighContrast.current
     val listState = androidx.compose.runtime.key(trackKey) { rememberLazyListState() }
     val fling = rememberIosFlingBehavior()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
@@ -1733,8 +1737,10 @@ private fun LyricsStageArea(
             verticalArrangement = Arrangement.Top,
         ) {
             if (retry != null) {
-                Text("歌词没取到，点一下再试", color = palette.bad, fontSize = DesignTokens.TypeSize.body,
-                    modifier = Modifier.clickable(role = Role.Button, onClick = retry).padding(DesignTokens.Layout.spaceMdDp))
+                Text("歌词没取到，点一下再试", color = palette.errorInk(), fontSize = DesignTokens.TypeSize.body,
+                    modifier = Modifier.clickable(role = Role.Button, onClick = retry)
+                        .glass(palette, GlassLayer.Warning, RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
+                        .padding(DesignTokens.Layout.spaceMdDp))
                 return@Column
             }
             BreathingInterludeDots(animateDots)
@@ -1784,8 +1790,9 @@ private fun LyricsStageArea(
             val isActive = !isPlainText && (idx == activeIndex || (activeIndex == -1 && idx == 0))
             // 只用明度区分远近，滚动时不为每一行分配模糊图层。
             val lineAlpha = when {
-                isPlainText -> 0.90f
                 isActive -> 1f
+                highContrast -> if (freeScroll || isPlainText) 1f else 0.84f
+                isPlainText -> 0.90f
                 freeScroll -> 0.86f
                 distance == 1 -> 0.72f
                 distance == 2 -> 0.54f
@@ -1994,7 +2001,8 @@ private fun PlayPauseOrbButton(
             .size(DesignTokens.Layout.controlMainIconDp + DesignTokens.Layout.gutterDp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .then(if (isBuffering) Modifier.semantics { stateDescription = "正在缓冲" } else Modifier)
-            .iconButton(label, enabled, onClick),
+            .iconButton(label, enabled, onClick)
+            .glass(palette, if (isBuffering) GlassLayer.Inset else GlassLayer.Thumb, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (isWaiting && waitAnims == null) {
@@ -2119,11 +2127,13 @@ private fun Modifier.raftBottom(report: (Float?) -> Unit, height: Dp? = null): M
 
 private const val DISABLED_ALPHA = 0.5f
 
-/** 播放键一排的按钮：读屏名称、按不动时变暗。 */
+/** 主播放键之外保留轻量圆形操作面，热区和读屏名称不随按压变化。 */
+@Composable
 private fun Modifier.deckButton(label: String, enabled: Boolean = true, onClick: () -> Unit): Modifier = this
     .alpha(if (enabled) 1f else DISABLED_ALPHA)
     .clip(CircleShape)
     .iconButton(label, enabled, onClick)
+    .glass(LocalPalette.current, if (enabled) GlassLayer.Inset else GlassLayer.Quiet)
 
 private class PlayRingAnims(
     val sweepAngle: State<Float>,
@@ -2191,10 +2201,11 @@ private fun DeckFootIconButton(
     val palette = LocalPalette.current
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
             .semantics { contentDescription = label }
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .glass(palette, if (active) GlassLayer.Selected else GlassLayer.Quiet),
         contentAlignment = Alignment.Center,
     ) {
         TfVectorIcon(
@@ -2236,7 +2247,7 @@ private fun DeckFootCommentButton(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(if (active) palette.ink.copy(alpha = 0.12f) else Color.Transparent)
+            .glass(palette, if (active) GlassLayer.Selected else GlassLayer.Quiet)
             .alpha(if (ready || failed) 1f else 0.45f)
             .semantics { contentDescription = label }
             .combinedClickable(

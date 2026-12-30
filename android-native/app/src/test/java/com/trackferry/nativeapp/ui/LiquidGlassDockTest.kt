@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.design.DesignTokens
+import com.trackferry.nativeapp.design.GlassColors
 import com.trackferry.nativeapp.design.LocalGlassBlurEnabled
 import com.trackferry.nativeapp.design.LocalHazeState
 import com.trackferry.nativeapp.design.ThemePreset
@@ -101,12 +102,12 @@ class LiquidGlassDockTest {
     }
 
     @Test @Config(sdk = [31, 35])
-    fun patternedBackgroundAndSolidFallbackKeepTheSameDragAndFoldActions() {
+    fun patternedBackgroundAndLightweightFallbackKeepTheSameDragAndFoldActions() {
         val tier = mutableStateOf(PerformanceTier.Balanced)
         val selected = mutableStateOf(RootTab.Library)
         val folded = mutableStateOf(false)
         val choices = mutableListOf<RootTab>()
-        var fill = Color.Transparent
+        var fill = GlassColors(Color.Transparent, Color.Transparent)
         rule.setContent {
             TrackFerryTheme(ThemePreset.Night) {
                 val enabled = tier.value.enableGlassBlur
@@ -128,7 +129,10 @@ class LiquidGlassDockTest {
                 }
             }
         }
-        rule.runOnIdle { assertTrue(fill.alpha < 1f) }
+        val sampled = rule.runOnIdle {
+            assertTrue(fill.top.alpha < 1f && fill.bottom.alpha < 1f)
+            fill
+        }
         capsule.performTouchInput {
             down(Offset(width * 0.35f, centerY))
             moveTo(Offset(width * 0.85f, centerY))
@@ -143,14 +147,18 @@ class LiquidGlassDockTest {
         lens.assertIsDisplayed()
         rule.onNodeWithText(RootTab.Charts.label).assertIsSelected()
         rule.runOnIdle { tier.value = PerformanceTier.Low }
-        rule.runOnIdle { assertEquals(1f, fill.alpha, 0f) }
+        rule.runOnIdle {
+            assertTrue(fill.top.alpha > sampled.top.alpha && fill.top.alpha < 1f)
+            assertTrue(fill.bottom.alpha > sampled.bottom.alpha && fill.bottom.alpha < 1f)
+            assertTrue(fill.top != fill.bottom)
+        }
         capsule.performTouchInput { down(center); moveBy(Offset(0f, height.toFloat())); up() }
         rule.onNodeWithText(RootTab.Home.label).performClick()
         rule.runOnIdle {
             assertEquals(listOf(RootTab.Charts, RootTab.Home), choices)
             tier.value = PerformanceTier.High
         }
-        rule.runOnIdle { assertTrue(fill.alpha < 1f) }
+        rule.runOnIdle { assertEquals(sampled, fill) }
         rule.onNodeWithText(RootTab.Home.label).assertIsSelected()
         lens.assertIsDisplayed()
     }

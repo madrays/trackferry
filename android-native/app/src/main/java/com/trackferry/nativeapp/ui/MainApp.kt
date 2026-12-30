@@ -7,11 +7,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.input.pointer.changedToUp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.canSampleGlass
+import com.trackferry.nativeapp.design.visibleBackdrop
+import com.trackferry.nativeapp.design.BackdropTarget
+import com.trackferry.nativeapp.design.LocalWindowBlurEnabled
+import com.trackferry.nativeapp.design.LocalHighContrast
 import com.trackferry.nativeapp.design.rememberDragOffset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.translate
-import com.trackferry.nativeapp.design.floatingFill
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -522,12 +527,13 @@ fun TrackFerryRoot(
         }
 
         // 仅 API 31+ 且非省电档启用 Haze 实时背景模糊；Android 9/10/11 与省电档完全不挂载全屏 hazeSource，杜绝低版本图形层崩溃与离屏开销
-        val enableHaze = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && performanceTier.enableGlassBlur
+        val enableHaze = canSampleGlass(
+            android.os.Build.VERSION.SDK_INT, performanceTier.enableGlassBlur, view.isHardwareAccelerated, LocalHighContrast.current,
+        )
         val hazeState = remember(enableHaze) { if (enableHaze) HazeState() else null }
         val sheetHazeState = remember(enableHaze) { if (enableHaze) HazeState() else null }
-        val dialogDepth = remember(enableHaze) { if (enableHaze) androidx.compose.runtime.mutableIntStateOf(0) else null }
+        val dialogDepth = remember { mutableIntStateOf(0) }
         val sheetPresent = currentSheetRoute != null || lastRenderedRoute != null
-        val sheetHazeActive = enableHaze && sheetHazeState != null && sheetPresent
 
         val mvOwned by app.mv.owned.collectAsState()
         val mvAnyVideo by app.mv.anyVideo.collectAsState()
@@ -572,6 +578,11 @@ fun TrackFerryRoot(
             }
         }
 
+        // 只录制最上层可见面需要的背景。外部窗口和视频不使用下一层页面的纹理。
+        val target = visibleBackdrop(enableHaze, dialogDepth.intValue, sheetPresent, mvOpen || mvPickerTrack != null)
+        val covered = sheetPresent || dialogDepth.intValue > 0
+        val pageSource = hazeState.takeIf { target == BackdropTarget.Page }
+        val sheetSource = sheetHazeState.takeIf { target == BackdropTarget.Sheet }
         val showWater = remember { { picture: WaterPicture -> waterPicture = picture } }
         CompositionLocalProvider(
             LocalListSession provides listSession,
@@ -579,9 +590,10 @@ fun TrackFerryRoot(
             LocalTrackFerryActions provides actions,
             LocalMv provides mvEntry,
             LocalListening provides listen,
-            LocalHazeState provides hazeState,
-            LocalSheetHazeState provides if (sheetHazeActive) sheetHazeState else null,
+            LocalHazeState provides pageSource,
+            LocalSheetHazeState provides sheetSource,
             LocalDialogDepth provides dialogDepth,
+            LocalWindowBlurEnabled provides (target == BackdropTarget.Window),
             LocalGlassBlurEnabled provides enableHaze,
             LocalCoverAuthToken provides serverConfig.deviceToken,
             LocalPlaybackClock provides app.playbackStore.clock,
@@ -598,10 +610,9 @@ fun TrackFerryRoot(
                     android.widget.Toast.makeText(view.context, "再按一次返回桌面", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
-            val covered = sheetPresent || (dialogDepth?.intValue ?: 0) > 0
             val animateHome = playerPageVisible && !covered
             // 看 MV 时整页盖住，读屏不该再读到底下的页面
-            Box(modifier = Modifier.fillMaxSize().then(if ((dialogDepth?.intValue ?: 0) > 0)
+            Box(modifier = Modifier.fillMaxSize().then(if (target == BackdropTarget.Window)
                 Modifier.blur(DesignTokens.Glass.sheetBlurRadius) else Modifier)
                 .then(if (mvOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
                 // 仅在弹窗打开时挂接整屏模糊源，平时零第二层离屏录制消耗
@@ -609,13 +620,13 @@ fun TrackFerryRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (sheetPresent) Modifier.clearAndSetSemantics { } else Modifier)
-                        .then(if (sheetHazeActive) Modifier.hazeSource(state = sheetHazeState!!) else Modifier),
+                        .then(if (sheetSource != null) Modifier.hazeSource(state = sheetSource) else Modifier),
                 ) {
                 // 水面与页面内容层在 API 31+ 开启模糊时作为 Haze 采样源，供底栏/迷你条呈现液态玻璃透光质感
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (enableHaze && hazeState != null) Modifier.hazeSource(state = hazeState) else Modifier)
+                        .then(if (pageSource != null) Modifier.hazeSource(state = pageSource) else Modifier)
                         .background(palette.bg),
                 ) {
                     // 没放歌时也有完整的水面，同网页；其他页水线退到 86% 处，不再整页压暗
@@ -971,7 +982,7 @@ fun TrackFerryRoot(
                     exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
-                    BottomGlassScrim()
+                    BottomGlassScrim(occupiedHeightPx = { bottomBarPx })
                 }
 
                 // 底部浮动区域：1:1 复刻 Dock.tsx + app.css:1173-1191 滚动收缩变形融合逻辑
@@ -1779,8 +1790,6 @@ internal fun FloatingLiquidDock(
     val latestSelectTab by rememberUpdatedState(onSelectTab)
     val latestHoverHaptic by rememberUpdatedState(onHoverHaptic)
 
-    // 有模糊时用通透的玻璃底色，透出水面与封面色彩；没有模糊时换成实底，见 floatingFill
-    val dockFill = floatingFill()
     val safeFold = foldProgress.coerceIn(0f, 1f)
     val tabsAlpha = (1f - safeFold / 0.55f).coerceIn(0f, 1f)
     val lensAlpha = if (selectedIndex >= 0 || draggingHoverIndex != null) tabsAlpha else 0f
@@ -1816,7 +1825,7 @@ internal fun FloatingLiquidDock(
             LiquidGlassSurface(
                 shape = RoundedCornerShape(DesignTokens.Layout.dockCapsuleRadiusDp),
                 elevation = DesignTokens.Layout.spaceSmDp,
-                fillOverride = dockFill,
+                layer = GlassLayer.Floating,
                 blurRadius = DesignTokens.Layout.trackCoverRadiusDp,
                 refraction = true,
                 refractionRadius = DesignTokens.Layout.dockCapsuleRadiusDp,
@@ -1991,7 +2000,7 @@ internal fun FloatingLiquidDock(
             LiquidGlassSurface(
                 shape = CircleShape,
                 elevation = DesignTokens.Layout.spaceSmDp,
-                fillOverride = dockFill,
+                layer = GlassLayer.Floating,
                 blurRadius = DesignTokens.Layout.trackCoverRadiusDp,
                 refraction = true,
                 refractionRadius = DesignTokens.Layout.dockCapsuleRadiusDp,
@@ -2045,7 +2054,7 @@ internal fun NowBarSurface(modifier: Modifier, content: @Composable androidx.com
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
         elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
-        fillOverride = floatingFill(),
+        layer = GlassLayer.Floating,
         blurRadius = DesignTokens.Layout.trackCoverRadiusDp,
         refraction = true,
         refractionRadius = DesignTokens.Layout.nowBarRadiusDp,

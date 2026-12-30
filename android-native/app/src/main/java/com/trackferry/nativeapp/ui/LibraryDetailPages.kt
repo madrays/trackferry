@@ -15,6 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.spec
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.horizontalScroll
@@ -159,15 +162,15 @@ internal fun PwaButton(
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.space2xlDp)
-    val bg = when (kind) {
-        PwaBtnKind.Primary -> palette.stone
-        PwaBtnKind.Danger -> palette.bad.copy(alpha = 0.12f)
-        PwaBtnKind.Quiet -> Color.Transparent
-        PwaBtnKind.Default -> palette.ink.copy(alpha = if (palette.isDark) 0.11f else 0.08f)
+    val layer = when (kind) {
+        PwaBtnKind.Primary -> GlassLayer.Primary
+        PwaBtnKind.Danger -> GlassLayer.Warning
+        PwaBtnKind.Quiet -> GlassLayer.Quiet
+        PwaBtnKind.Default -> GlassLayer.Control
     }
     val fg = when (kind) {
         PwaBtnKind.Primary -> palette.inkOnStone
-        PwaBtnKind.Danger -> palette.bad
+        PwaBtnKind.Danger -> palette.errorInk()
         PwaBtnKind.Quiet -> palette.ink2
         PwaBtnKind.Default -> palette.inkBright
     }
@@ -180,7 +183,7 @@ internal fun PwaButton(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = DesignTokens.Layout.spaceXsDp)
             .clip(shape)
-            .background(bg)
+            .glass(palette, layer)
             .padding(horizontal = hPad, vertical = DesignTokens.Layout.spaceXsDp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -223,7 +226,7 @@ private fun PwaKindChips(
                 modifier = Modifier
                     .heightIn(min = DesignTokens.Layout.dockLensRadiusDp)
                     .clip(chipShape)
-                    .background(if (isSelected) palette.ink.copy(alpha = 0.16f) else Color.Transparent)
+                    .glass(palette, if (isSelected) GlassLayer.Selected else GlassLayer.Quiet)
                     .then(
                         if (isSelected) Modifier
                         else Modifier.border(
@@ -658,7 +661,7 @@ private fun FollowNeteasePanel(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.045f))
+            .glass(palette, GlassLayer.Card)
             .border(DesignTokens.Glass.borderWidth * 0.75f, palette.lineSoft, cardShape)
             .padding(DesignTokens.Layout.gutterDp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
@@ -673,7 +676,7 @@ private fun FollowNeteasePanel(
                     .weight(1f)
                     .heightIn(min = DesignTokens.Layout.nowBarCoverSizeDp)
                     .clip(inputShape)
-                    .background(palette.ink.copy(alpha = if (palette.isDark) 0.09f else 0.065f))
+                    .glass(palette, GlassLayer.Field)
                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -891,7 +894,7 @@ private fun OnlineArtistAlbumsRail(app: TrackFerryApp?, artist: OnlineShelf, onO
                         modifier = Modifier
                             .size(tile)
                             .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f))
+                            .glass(palette, GlassLayer.Inset)
                             .clickable(enabled = !busy) { load(info.third + 1) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1299,7 +1302,7 @@ internal fun NeteasePlaylistDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f))
+                            .glass(palette, GlassLayer.Inset)
                             .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
                     ) {
                         Text(text = statusNotice!!, color = palette.inkBright, fontSize = DesignTokens.TypeSize.caption)
@@ -1448,7 +1451,7 @@ private fun ListMessage(title: String, detail: String? = null, failed: Boolean =
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.06f))
+            .glass(palette, GlassLayer.Inset)
             .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
     ) {
@@ -3461,8 +3464,8 @@ internal fun DetailTrackRow(
                             modifier = Modifier
                                 .size(DesignTokens.Layout.chipHeightDp * 0.75f)
                                 .clip(CircleShape)
-                                .background(palette.ink)
-                                .clickable(onClick = onClick),
+                                .clickable(onClick = onClick)
+                                .glass(palette, GlassLayer.Inverse),
                             contentAlignment = Alignment.Center,
                         ) {
                             TfVectorIcon(
@@ -3502,8 +3505,8 @@ internal fun DetailTrackRow(
                             )
                             .size(DesignTokens.Layout.dockLensRadiusDp)
                             .clip(CircleShape)
-                            .background(palette.ink)
-                            .clickable(onClick = onClick),
+                            .clickable(onClick = onClick)
+                            .glass(palette, GlassLayer.Inverse),
                         contentAlignment = Alignment.Center,
                     ) {
                         TfVectorIcon(

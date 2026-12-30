@@ -1,9 +1,7 @@
 package com.trackferry.nativeapp.ui
 
 import android.animation.ValueAnimator
-import android.os.Build
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
@@ -56,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.TfIcon
@@ -129,7 +128,7 @@ internal fun formatLikesCount(n: Int): String = when {
 
 /**
  * 点开一条热评后的高对比展开卡片（播放页气泡与 MV 竖屏/横屏弹幕共用）：
- * 暖白/深青高对比底、可滚全文（上限 42% 屏高）、作者 + 点赞 + 年份 +「全部热评 N」入口。
+ * 取当前主题反色底、可滚全文（上限 42% 屏高）、作者 + 点赞 + 年份 +「全部热评 N」入口。
  */
 @Composable
 internal fun LitCommentCard(
@@ -142,35 +141,23 @@ internal fun LitCommentCard(
     val palette = LocalPalette.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val maxBodyHeight = (DesignTokens.Layout.hairlineDp * (screenHeightDp * 0.42f).coerceAtLeast(120f))
-    val litCardBg = if (palette.isDark) DesignTokens.PaperPalette.bg.copy(alpha = 0.97f) else DesignTokens.MistPalette.ink
-    val litInkPrimary = if (palette.isDark) DesignTokens.NightPalette.inkInv else DesignTokens.NightPalette.ink
-    val litInkSecondary = litInkPrimary.copy(alpha = 0.66f)
-    val litBorderColor = Color.White.copy(alpha = if (palette.isDark) 0.50f else 0.16f)
-    val pillBg = if (palette.isDark) DesignTokens.NightPalette.inkInv else DesignTokens.PaperPalette.bg
-    val pillInk = if (palette.isDark) DesignTokens.NightPalette.ink else DesignTokens.NightPalette.inkInv
+    val litInkPrimary = palette.inkInv
+    val litInkSecondary = litInkPrimary.copy(alpha = 0.78f)
+    val pillInk = palette.ink
     val yearText = remember(comment.timeLabel) { extractCommentYear(comment.timeLabel) }
     val totalFormatted = remember(totalCount) { String.format(Locale.US, "%,d", totalCount) }
 
     Box(
         modifier = modifier
             .shadow(
-                elevation = DesignTokens.Layout.space2xlDp,
+                elevation = DesignTokens.Layout.spaceSmDp,
                 shape = CommentBubbleShape,
                 ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.30f else 0.10f),
                 spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.12f),
             )
             .clip(CommentBubbleShape)
-            .background(litCardBg)
-            .border(
-                width = DesignTokens.Glass.borderWidth,
-                color = litBorderColor,
-                shape = CommentBubbleShape,
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
+            .clickable(onClick = onDismiss)
+            .glass(palette, GlassLayer.Inverse),
     ) {
         Column(
             modifier = Modifier.padding(
@@ -233,8 +220,8 @@ internal fun LitCommentCard(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(pillBg)
                     .clickable(role = Role.Button, onClick = onOpenAll)
+                    .background(palette.inkInv.copy(alpha = 0.83f))
                     .padding(
                         horizontal = DesignTokens.Layout.folderGlyphSmallDp,
                         vertical = DesignTokens.Layout.spaceSmDp,
@@ -403,23 +390,6 @@ internal fun CommentBubblesOverlay(
             val wobblePeriod = if (b.key % 2 == 0) 5.5f else 6.5f
             val wobblePhase = if (b.key % 2 == 0) 0f else -2f
 
-            val normalBg = if (palette.isDark) {
-                DesignTokens.NightPalette.bg.copy(alpha = 0.86f)
-            } else {
-                Color.White.copy(alpha = 0.90f)
-            }
-            val normalBorderColor = if (palette.isDark) {
-                Color.White.copy(alpha = 0.14f)
-            } else {
-                DesignTokens.MistPalette.ink.copy(alpha = 0.10f)
-            }
-
-            val dimBlurModifier = if (!isLit && hasLit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier.blur(DesignTokens.Layout.folderArtGapDp)
-            } else {
-                Modifier
-            }
-
             if (isLit) {
                 LitCommentCard(
                     comment = b.comment,
@@ -474,11 +444,10 @@ internal fun CommentBubblesOverlay(
                         }
                         .widthIn(min = minBubbleW, max = bubbleMaxWidthDp)
                         .zIndex(1f)
-                        .then(dimBlurModifier)
                         .graphicsLayer {
                             val rawProgress = ((elapsedSec - b.bornSec) / b.lifeSec).coerceIn(0f, 1f)
                             alpha = when {
-                                hasLit -> 0.28f
+                                hasLit -> 0.18f
                                 reducedMotion -> when {
                                     rawProgress < 0.15f -> (rawProgress / 0.15f).coerceIn(0f, 1f)
                                     rawProgress <= 0.80f -> 1f
@@ -496,17 +465,8 @@ internal fun CommentBubblesOverlay(
                             spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.12f),
                         )
                         .clip(CommentBubbleShape)
-                        .background(normalBg)
-                        .border(
-                            width = DesignTokens.Glass.borderWidth,
-                            color = normalBorderColor,
-                            shape = CommentBubbleShape,
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { litKey = b.key },
-                        ),
+                        .clickable { litKey = b.key }
+                        .glass(palette, GlassLayer.Notice),
                 ) {
                     Column(
                         modifier = Modifier.padding(

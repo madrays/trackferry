@@ -20,7 +20,11 @@ import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.data.SandboxRepository
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
+import com.trackferry.nativeapp.design.LocalGlassBlurEnabled
+import com.trackferry.nativeapp.design.LocalHazeState
+import com.trackferry.nativeapp.design.LocalSheetHazeState
 import com.trackferry.nativeapp.design.TfSlider
+import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
 import com.trackferry.nativeapp.model.OutputKind
@@ -216,6 +220,12 @@ class PlaybackInteractionsTest {
         val body = rule.onNodeWithTag("body", useUnmergedTree = true)
         body.performTouchInput { down(topCenter); moveBy(Offset(0f, height * 0.7f)); cancel() }
         body.performTouchInput { down(topCenter); moveBy(Offset(0f, height * 0.15f)); up() }
+        body.performTouchInput {
+            down(topCenter)
+            moveBy(Offset(0f, height * 0.75f))
+            moveBy(Offset(0f, -height * 0.60f))
+            up()
+        }
         rule.runOnIdle { assertEquals(0, closed) }
         body.performTouchInput {
             down(topCenter)
@@ -223,6 +233,44 @@ class PlaybackInteractionsTest {
             up()
         }
         rule.runOnIdle { assertEquals(1, closed) }
+    }
+
+    @Test fun sheetControlsShareTheBackgroundAndCancelledTouchesNeverSubmit() {
+        val enabled = mutableStateOf(true)
+        val checked = mutableStateOf(false)
+        var clicks = 0
+        var shared = false
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Paper) {
+                GlassBottomSheet(visible = true, title = "选项", onDismiss = {}) {
+                    val isolated = !LocalGlassBlurEnabled.current && LocalHazeState.current == null &&
+                        LocalSheetHazeState.current == null
+                    SideEffect { shared = isolated }
+                    PwaButton("执行", onClick = { clicks++ }, kind = PwaBtnKind.Primary, enabled = enabled.value)
+                    TfSwitch(checked.value, { checked.value = it }, Modifier.testTag("toggle"), enabled.value)
+                }
+            }
+        }
+        val action = rule.onNodeWithText("执行")
+        val toggle = rule.onNodeWithTag("toggle")
+        action.performTouchInput { down(center); cancel() }
+        toggle.performTouchInput { down(center); cancel() }
+        rule.runOnIdle {
+            assertTrue(shared)
+            assertEquals(0, clicks)
+        }
+        toggle.assertIsOff().performClick().assertIsOn()
+        action.performTouchInput { click() }
+        rule.runOnIdle {
+            assertEquals(1, clicks)
+            enabled.value = false
+        }
+        action.assertIsNotEnabled().performTouchInput { click() }
+        toggle.assertIsNotEnabled().performTouchInput { click() }
+        rule.runOnIdle {
+            assertTrue(checked.value)
+            assertEquals(1, clicks)
+        }
     }
 
     @Test fun sliderUsesLatestCallbackAndHonorsDisabledState() {

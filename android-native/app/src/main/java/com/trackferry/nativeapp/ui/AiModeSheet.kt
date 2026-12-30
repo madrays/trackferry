@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +47,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
+import com.trackferry.nativeapp.design.glassTextFieldColors
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LiquidGlassSurface
@@ -387,9 +390,8 @@ internal fun AiModeEntryCard(
                     .fillMaxWidth()
                     .height(DesignTokens.Layout.chipHeightDp)
                     .clip(entryBtnShape)
-                    .background(palette.teal.copy(alpha = 0.10f))
-                    .border(DesignTokens.Glass.borderWidth, palette.teal.copy(alpha = 0.24f), entryBtnShape)
-                    .clickable(onClick = onConfigure),
+                    .clickable(onClick = onConfigure)
+                    .glass(palette, GlassLayer.Control),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("配置 AI 问答", color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
@@ -845,13 +847,7 @@ internal fun AiModeConfigSheet(
         }.onFailure { detailError = it.message ?: "读取这轮详情失败" }
     }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = palette.stone,
-        unfocusedBorderColor = palette.line,
-        focusedTextColor = palette.inkBright,
-        unfocusedTextColor = palette.inkBright,
-        cursorColor = palette.stone,
-    )
+    val fieldColors = glassTextFieldColors()
 
     Dialog(
         onDismissRequest = { if (busyLabel.isEmpty()) onDismiss() },
@@ -1226,7 +1222,7 @@ internal fun AiModeConfigSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                                    .background(palette.ink.copy(alpha = 0.04f))
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(DesignTokens.Layout.dockBottomMarginDp),
                                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
                             ) {
@@ -1548,7 +1544,7 @@ internal fun AiModeConfigSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                                    .background(palette.ink.copy(alpha = 0.04f))
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(DesignTokens.Layout.dockBottomMarginDp),
                                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
                             ) {
@@ -1600,7 +1596,7 @@ internal fun AiModeConfigSheet(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                                            .background(palette.ink.copy(alpha = 0.04f))
+                                            .glass(palette, GlassLayer.Inset)
                                             .border(DesignTokens.Glass.borderWidth, palette.line, RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)),
                                     ) {
                                         Row(
@@ -1640,7 +1636,7 @@ internal fun AiModeConfigSheet(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                                            .background(palette.ink.copy(alpha = 0.035f))
+                                                            .glass(palette, GlassLayer.Inset)
                                                             .clickable {
                                                                 val nextOpen = !turnOpen
                                                                 expandedTurnId = if (nextOpen) turn.id else null
@@ -1731,7 +1727,7 @@ internal fun AiModeConfigSheet(
                             modifier = Modifier
                                 .size(DesignTokens.Layout.gutterDp + DesignTokens.Layout.dockCapsulePaddingDp / 2)
                                 .clip(cbShape)
-                                .background(if (draft.enabled) palette.teal else palette.sheetSolid)
+                                .background(if (draft.enabled) palette.teal else palette.glassColors(GlassLayer.Track).top)
                                 .border(
                                     DesignTokens.Glass.borderWidth * 1.4f,
                                     if (draft.enabled) palette.teal else palette.ink3,
@@ -1851,7 +1847,7 @@ private fun AiLabeledTextField(
             enabled = enabled,
             singleLine = singleLine,
             minLines = if (singleLine) 1 else 3,
-            placeholder = { Text(placeholder, color = palette.ink3, fontSize = DesignTokens.TypeSize.caption) },
+            placeholder = { Text(placeholder, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption) },
             visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             colors = colors,
             shape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp),

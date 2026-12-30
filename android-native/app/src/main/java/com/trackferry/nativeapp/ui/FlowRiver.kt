@@ -48,6 +48,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.trackferry.nativeapp.R
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.SvgPathIcon
@@ -304,7 +306,7 @@ internal fun FlowVerticalRiverStage(
                     .alpha(dim)
                     .widthIn(max = if (here) maxOf(laneWidth, layout.announceTileDp) else laneWidth)
                     .clip(RoundedCornerShape(layout.trackCoverRadiusDp))
-                    .background(palette.bg.copy(alpha = if (here) 0.86f else 0.6f))
+                    .glass(palette, if (here) GlassLayer.Notice else GlassLayer.Floating)
                     .padding(horizontal = layout.spaceSmDp, vertical = layout.hairlineDp),
             )
         }
@@ -318,7 +320,7 @@ internal fun FlowVerticalRiverStage(
             modifier = Modifier
                 .centered(map.gate)
                 .clip(RoundedCornerShape(layout.space3xlDp))
-                .background(palette.elevated2)
+                .glass(palette, GlassLayer.Card)
                 .border(layout.folderLineThinDp, if (step != null) gold.copy(alpha = 0.45f) else palette.lineSoft, RoundedCornerShape(layout.space3xlDp))
                 .padding(horizontal = layout.space3xlDp, vertical = layout.spaceSmDp)
                 .testTag("flow.gate"),
@@ -330,7 +332,7 @@ internal fun FlowVerticalRiverStage(
                 CoverArtwork(artwork = record.artwork, size = layout.flowSpeakerDp, cornerRadius = layout.flowSpeakerDp / 2, coverUrl = record.coverUrl)
             } else {
                 Box(
-                    Modifier.size(layout.flowSpeakerDp).clip(RoundedCornerShape(layout.flowSpeakerDp / 2)).background(palette.elevated2)
+                    Modifier.size(layout.flowSpeakerDp).clip(RoundedCornerShape(layout.flowSpeakerDp / 2)).glass(palette, GlassLayer.Card)
                         .border(layout.hairlineDp, if (answered) pale else palette.line, RoundedCornerShape(layout.flowSpeakerDp / 2)),
                     contentAlignment = Alignment.Center,
                 ) {

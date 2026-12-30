@@ -1,6 +1,5 @@
 package com.trackferry.nativeapp.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -9,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 
@@ -21,15 +22,15 @@ internal fun Modifier.actionSurface(
 ): Modifier {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
-    val fill = when {
-        !enabled -> palette.ink.copy(alpha = 0.045f)
-        primary -> palette.stone
-        else -> palette.ink.copy(alpha = if (palette.isDark) 0.10f else 0.07f)
+    val layer = when {
+        !enabled -> GlassLayer.Disabled
+        primary -> GlassLayer.Primary
+        else -> GlassLayer.Control
     }
     return heightIn(min = layout.chipHeightDp)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(vertical = layout.spaceXsDp)
         .clip(RoundedCornerShape(layout.space2xlDp))
-        .background(fill)
+        .glass(palette, layer)
         .padding(horizontal = layout.spaceXlDp, vertical = layout.spaceSmDp)
 }

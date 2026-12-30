@@ -1,7 +1,6 @@
 package com.trackferry.nativeapp.ui
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.core.BrandCatalog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.network.AdminApiHelper
@@ -100,10 +101,10 @@ internal fun BrandSettingContent(app: TrackFerryApp?) {
                         modifier = Modifier
                             .weight(1f)
                             .clip(shape)
-                            .background(if (active) palette.stone.copy(alpha = 0.14f) else palette.panel.copy(alpha = 0.45f))
+                            .glass(palette, if (active) GlassLayer.Selected else GlassLayer.Inset)
                             .border(
-                                width = if (active) DesignTokens.Layout.folderArtGapDp else DesignTokens.Glass.borderWidth,
-                                color = if (active) palette.stone else palette.line,
+                                width = DesignTokens.Glass.borderWidth,
+                                color = if (active) palette.stone else palette.lineSoft,
                                 shape = shape,
                             )
                             .clickable(enabled = !busy) { selectPreset(item.id) }
@@ -148,10 +149,10 @@ internal fun BrandSettingContent(app: TrackFerryApp?) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shape)
-                    .background(if (active) palette.stone.copy(alpha = 0.14f) else palette.panel.copy(alpha = 0.45f))
+                    .glass(palette, if (active) GlassLayer.Selected else GlassLayer.Inset)
                     .border(
-                        width = if (active) DesignTokens.Layout.folderArtGapDp else DesignTokens.Glass.borderWidth,
-                        color = if (active) palette.stone else palette.line,
+                        width = DesignTokens.Glass.borderWidth,
+                        color = if (active) palette.stone else palette.lineSoft,
                         shape = shape,
                     )
                     .clickable(enabled = !busy) { selectPreset("custom") }

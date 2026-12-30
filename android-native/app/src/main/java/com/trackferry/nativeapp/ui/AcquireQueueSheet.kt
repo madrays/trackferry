@@ -29,6 +29,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
+import com.trackferry.nativeapp.design.actionInk
 import com.trackferry.nativeapp.design.spec
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -236,7 +240,7 @@ internal fun AcquireTaskRowView(
             .fillMaxWidth()
             .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
             .heightIn(min = DesignTokens.Layout.searchBoxHeightDp)
-            .background(palette.ink.copy(alpha = 0.045f))
+            .glass(palette, GlassLayer.Inset)
             .clickable(role = Role.Button, onClickLabel = "看详情", onClick = onClick)
             .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceLgDp),
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -301,7 +305,7 @@ internal fun AcquireQueueSummarySection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                    .background(palette.bad.copy(alpha = 0.12f))
+                    .glass(palette, GlassLayer.Warning)
                     .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceMdDp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -423,11 +427,11 @@ internal fun AcquireQueueDialog(
                                 val bg = when {
                                     reached -> palette.ok.copy(alpha = 0.16f)
                                     current -> palette.stone.copy(alpha = 0.20f)
-                                    else -> palette.elevated.copy(alpha = 0.45f)
+                                    else -> palette.glassColors(GlassLayer.Inset).top
                                 }
                                 val fg = when {
                                     reached -> palette.ok
-                                    current -> palette.stone
+                                    current -> palette.actionInk()
                                     else -> palette.ink3
                                 }
                                 Text(
@@ -510,15 +514,10 @@ internal fun AcquireQueueDialog(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-                                .background(if (selected) palette.stone.copy(alpha = 0.22f) else palette.elevated.copy(alpha = 0.55f))
-                                .border(
-                                    DesignTokens.Glass.borderWidth,
-                                    if (selected) palette.stone else palette.lineSoft,
-                                    RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
-                                )
                                 .alpha(if (enabled || selected) 1f else 0.45f)
                                 .semantics { this.selected = selected }
                                 .clickable(enabled = enabled || selected, role = Role.Tab) { filter = id }
+                                .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
                                 .heightIn(min = DesignTokens.Layout.folderTouchDp)
                                 .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceMdDp),
                         ) {

@@ -52,7 +52,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,6 +72,10 @@ import com.trackferry.nativeapp.core.clockText
 import com.trackferry.nativeapp.core.dayText
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.SourceCatalog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
+import com.trackferry.nativeapp.design.glassTextFieldColors
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
 import com.trackferry.nativeapp.network.ListAbout
@@ -96,6 +99,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -187,19 +191,17 @@ enum class ThemeModeOption(val label: String) {
 internal data class ThemePresetCardMeta(
     val preset: ThemePreset,
     val note: String,
-    val swatches: List<Color>,
+    val swatches: List<Color> = with(DesignTokens.paletteFor(preset)) { listOf(bg, ink, stone) },
 )
 
 internal val LIGHT_THEME_CARDS = listOf(
     ThemePresetCardMeta(
         preset = ThemePreset.Mist,
         note = "清冷微青与琉璃海青",
-        swatches = listOf(Color(0xFFEFF4F3), Color(0xFF152328), Color(0xFF3C7C86)),
     ),
     ThemePresetCardMeta(
         preset = ThemePreset.Paper,
         note = "温润纸色与朱砂锦鲤橘",
-        swatches = listOf(Color(0xFFF7F3EB), Color(0xFF26211C), Color(0xFFA8613A)),
     ),
 )
 
@@ -207,12 +209,10 @@ internal val DARK_THEME_CARDS = listOf(
     ThemePresetCardMeta(
         preset = ThemePreset.Night,
         note = "深青夜水与琥珀灯火",
-        swatches = listOf(Color(0xFF0D1417), Color(0xFFF6F3EC), Color(0xFFF4C95D)),
     ),
     ThemePresetCardMeta(
         preset = ThemePreset.Obsidian,
         note = "暗室 OLED 极净黑底",
-        swatches = listOf(Color(0xFF040506), Color(0xFFF2F0EA), Color(0xFFF0C050)),
     ),
 )
 
@@ -229,7 +229,7 @@ internal fun formatHistoryMoment(playedAtMs: Long): String = "${dayText(playedAt
 /**
  * 统一弹窗选项行规范（1:1 对齐 `web/src/app.css:957-961` `.picks button`）：
  * - 未选中：完全透明无卡片背景、无边框；
- * - 选中态：圆角 24dp 柔亮悬浮胶囊底 + 极淡描边 + 文字保持主色 + 右侧 `stone` 色对勾。
+ * - 选中态：圆角 24dp 主题色胶囊底 + 文字保持主色 + 右侧 `stone` 色对勾。
  */
 @Composable
 internal fun SheetOptionRow(
@@ -242,29 +242,13 @@ internal fun SheetOptionRow(
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.controlSecondaryIconDp)
-    val bgColor = if (selected) {
-        if (palette.isDark) palette.ink.copy(alpha = 0.11f) else palette.sheetSolid.copy(alpha = 0.88f)
-    } else {
-        Color.Transparent
-    }
-    val borderMod = if (selected) {
-        Modifier.border(
-            width = DesignTokens.Glass.borderWidth,
-            color = palette.ink.copy(alpha = if (palette.isDark) 0.12f else 0.08f),
-            shape = shape,
-        )
-    } else {
-        Modifier
-    }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
             .clip(shape)
-            .background(bgColor)
-            .then(borderMod)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Quiet)
             .padding(horizontal = DesignTokens.Layout.space2xlDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -635,7 +619,7 @@ internal fun QueueSongRow(
             .fillMaxWidth()
             .padding(horizontal = DesignTokens.Layout.space2xsDp)
             .clip(shape)
-            .background(if (current) palette.ink.copy(alpha = 0.12f) else Color.Transparent),
+            .glass(palette, if (current) GlassLayer.Selected else GlassLayer.Quiet),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -729,8 +713,8 @@ private fun QueueTool(text: String, pressed: Boolean = false, onClick: () -> Uni
         modifier = Modifier
             .heightIn(min = DesignTokens.Layout.folderTouchDp)
             .clip(RoundedCornerShape(DesignTokens.Layout.folderTagRadiusDp))
-            .background(palette.ink.copy(alpha = if (pressed) 0.15f else 0.07f))
             .clickable(role = Role.Button, onClick = onClick)
+            .glass(palette, if (pressed) GlassLayer.Selected else GlassLayer.Control)
             .padding(horizontal = DesignTokens.Layout.folderIndentDp, vertical = DesignTokens.Layout.spaceSmDp),
     ) {
         Text(text = text, color = palette.ink, fontSize = DesignTokens.TypeSize.caption)
@@ -1246,8 +1230,7 @@ internal fun ThemeSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(palette.elevated.copy(alpha = 0.72f))
-                .border(1.dp, palette.lineSoft, RoundedCornerShape(20.dp))
+                .glass(palette, GlassLayer.Track)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1257,7 +1240,7 @@ internal fun ThemeSheetContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) palette.stone else Color.Transparent)
+                        .glass(palette, if (selected) GlassLayer.Primary else GlassLayer.Quiet)
                         .clickable {
                             val key = when (option) {
                                 ThemeModeOption.System -> "system"
@@ -1360,7 +1343,7 @@ internal fun ThemePresetCard(
         modifier = modifier
             .heightIn(min = DesignTokens.Layout.folderChildArtDp)
             .clip(shape)
-            .background(if (selected) palette.stone.copy(alpha = 0.12f) else palette.elevated.copy(alpha = 0.55f))
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
             .border(
                 width = if (selected) DesignTokens.Layout.folderGlyphStrokeDp else DesignTokens.Layout.hairlineDp,
                 color = if (selected) palette.stone else palette.lineSoft,
@@ -1621,8 +1604,7 @@ internal fun CommentsSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(palette.elevated.copy(alpha = 0.72f))
-                .border(1.dp, palette.lineSoft, RoundedCornerShape(18.dp))
+                .glass(palette, GlassLayer.Track)
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1632,7 +1614,7 @@ internal fun CommentsSheetContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(15.dp))
-                        .background(if (selected) palette.stone else Color.Transparent)
+                        .glass(palette, if (selected) GlassLayer.Primary else GlassLayer.Quiet)
                         .clickable { activeTab = key }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -2904,7 +2886,7 @@ internal fun RecordDetailSheetContent(
                 .fillMaxWidth()
                 .heightIn(min = 50.dp)
                 .clip(CircleShape)
-                .background(palette.ink)
+                .glass(palette, GlassLayer.Inverse)
                 .clickable(enabled = !busy) {
                     if (!canReplay) onSearchEntry?.invoke(entry)
                     else if (target == null) error = "设备已离线，请换个地方播放"
@@ -2921,7 +2903,7 @@ internal fun RecordDetailSheetContent(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (busy) PlaybackSpinner() else TfVectorIcon(
+            if (busy) PlaybackSpinner(palette.inkInv) else TfVectorIcon(
                 icon = if (canReplay) TfIcon.Play else TfIcon.Search,
                 tint = palette.inkInv,
                 size = DesignTokens.Layout.space3xlDp,
@@ -3009,7 +2991,7 @@ private fun PlaylistSourceChips(chips: List<PlaylistSource>, selected: String, b
                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (on) palette.ink.copy(alpha = 0.14f) else palette.ink.copy(alpha = 0.06f))
+                    .glass(palette, if (on) GlassLayer.Selected else GlassLayer.Control)
                     .clickable(enabled = !busy) { onSelect(src.id) }
                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp),
             )
@@ -3041,9 +3023,7 @@ internal fun NewPlaylistForm(
         OutlinedTextField(value = name, onValueChange = {
             if (it.length <= limit || it.length < name.length) { name = it; error = null }
         }, label = { Text("歌单名称") }, placeholder = { Text("输入歌单名称") }, singleLine = true, enabled = !busy,
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.inkBright, unfocusedTextColor = palette.ink,
-                focusedBorderColor = palette.stone, unfocusedBorderColor = palette.line, focusedLabelColor = palette.stone,
-                unfocusedLabelColor = palette.ink3, cursorColor = palette.stone),
+            colors = glassTextFieldColors(), shape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp),
             modifier = Modifier.fillMaxWidth().spec("lists.name").focusRequester(focus))
         if (creatable.size > 1) {
             Text("保存到", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
@@ -3201,7 +3181,7 @@ internal fun EqSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.05f))
+                .glass(palette, GlassLayer.Inset)
                 .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3250,7 +3230,7 @@ internal fun EqSheetContent(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(palette.stone)
+                            .glass(palette, GlassLayer.Primary)
                             .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp + 2.dp),
                     ) {
                         Text(
@@ -3264,8 +3244,8 @@ internal fun EqSheetContent(
             }
             keyedItems(EqPresets.presets, key = { it.id }, contentType = { "eq_preset" }) { preset ->
                 val selected = eqState.presetId == preset.id
-                val bgColor by animateColorAsState(
-                    targetValue = if (selected) palette.stone else palette.elevated2,
+                val bgColor = animateColorAsState(
+                    targetValue = palette.glassColors(if (selected) GlassLayer.Primary else GlassLayer.Control).top,
                     animationSpec = tween(180),
                     label = "EqPresetBg",
                 )
@@ -3277,8 +3257,8 @@ internal fun EqSheetContent(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(bgColor)
                         .clickable { onSelectPreset(preset.id) }
+                        .drawBehind { drawRect(bgColor.value) }
                         .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp + 2.dp),
                 ) {
                     Text(
@@ -3299,8 +3279,7 @@ internal fun EqSheetContent(
                 .fillMaxWidth()
                 .height(DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.sheetHandleWidthDp)
                 .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.055f else 0.045f))
-                .border(DesignTokens.Glass.borderWidth * 0.7f, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.gutterDp))
+                .glass(palette, GlassLayer.Inset)
                 .pointerInput(eqState.enabled, eqState.bands.size) {
                     fun updateAt(pos: Offset) {
                         if (!eqState.enabled || eqState.bands.isEmpty()) return
@@ -3476,8 +3455,7 @@ internal fun EqSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.05f else 0.04f))
-                .border(DesignTokens.Glass.borderWidth * 0.7f, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.gutterDp)),
+                .glass(palette, GlassLayer.Inset),
         ) {
             Row(
                 modifier = Modifier
@@ -3897,7 +3875,7 @@ internal fun QualitySheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.05f))
+                .glass(palette, GlassLayer.Inset)
                 .padding(DesignTokens.Layout.dockBottomMarginDp),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
         ) {

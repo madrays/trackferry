@@ -22,6 +22,9 @@ import androidx.compose.ui.window.Dialog
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.dialogBackdrop
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.DesignTokens.TypeSize as T
 import com.trackferry.nativeapp.design.LocalPalette
@@ -108,7 +111,8 @@ internal fun NeteaseLogin(app: TrackFerryApp?, close: () -> Unit, done: (JSONObj
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { if (session?.current() == true) playbackResult { session.request("DELETE", path) } }
     } }
     Dialog(onDismissRequest = close) {
-        Column(Modifier.background(p.elevated, RoundedCornerShape(L.playerCoverRadiusDp)).verticalScroll(rememberScrollState()).padding(L.gutterDp),
+        val blurred = dialogBackdrop(true)
+        Column(Modifier.glass(p, GlassLayer.Sheet, RoundedCornerShape(L.playerCoverRadiusDp), blurred).verticalScroll(rememberScrollState()).padding(L.gutterDp),
             verticalArrangement = Arrangement.spacedBy(L.spaceXlDp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("登录网易云音乐", color = p.inkBright, fontSize = T.sheetTitle)
             if (paste) {

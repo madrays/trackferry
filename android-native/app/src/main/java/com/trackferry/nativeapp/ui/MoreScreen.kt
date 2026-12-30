@@ -49,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -408,7 +410,7 @@ internal fun MoreHomeContent(
                     .fillMaxWidth()
                     .spec(id = "more.group", radius = groupRadius)
                     .clip(RoundedCornerShape(groupRadius))
-                    .background(palette.panel.copy(alpha = if (palette.isDark) 0.68f else 0.64f)),
+                    .glass(palette, GlassLayer.Card),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     rows.forEachIndexed { idx, row ->
@@ -513,7 +515,8 @@ private fun ThemePillButton(
     )
     LiquidGlassSurface(
         shape = RoundedCornerShape(pillRadius),
-        elevation = DesignTokens.Layout.dockCapsulePaddingDp,
+        layer = GlassLayer.Control,
+        elevation = 0.dp,
         modifier = Modifier
             .height(36.dp)
             .widthIn(min = 100.dp)

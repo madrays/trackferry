@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.core.DiagLog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
@@ -164,7 +166,7 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(DesignTokens.Layout.space2xlDp))
-                        .background(palette.bad.copy(alpha = 0.12f))
+                        .glass(palette, GlassLayer.Warning)
                         .clickable { crashOpen = !crashOpen }
                         .padding(DesignTokens.Layout.space2xlDp),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
@@ -215,8 +217,8 @@ private fun DiagButton(label: String, primary: Boolean = false, onClick: () -> U
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(DesignTokens.Layout.spaceXlDp))
-            .background(if (primary) palette.stone else palette.inkBright.copy(alpha = 0.08f))
             .clickable(onClick = onClick)
+            .glass(palette, if (primary) GlassLayer.Primary else GlassLayer.Control)
             .padding(horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.spaceLgDp),
     ) {
         Text(

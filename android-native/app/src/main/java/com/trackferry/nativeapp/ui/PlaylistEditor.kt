@@ -3,12 +3,12 @@ package com.trackferry.nativeapp.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import com.trackferry.nativeapp.design.glassCheckboxColors
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.DesignTokens.TypeSize as T
 import com.trackferry.nativeapp.design.LocalPalette
@@ -101,7 +101,7 @@ internal fun PlaylistEditDialog(
                                     picked = if (selected) picked + id else picked - id
                                 }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(L.spaceMdDp)) {
                                 Checkbox(checked, onCheckedChange = null, enabled = !saving,
-                                    colors = CheckboxDefaults.colors(checkedColor = palette.stone, checkmarkColor = palette.inkOnStone, uncheckedColor = palette.ink3))
+                                    colors = glassCheckboxColors())
                                 Text(label, color = palette.ink, fontSize = T.body)
                             }
                         }

@@ -164,7 +164,11 @@ import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfSlider
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.design.TfVectorIcon
-import com.trackferry.nativeapp.design.floatingFill
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
+import com.trackferry.nativeapp.design.dialogBackdrop
+import com.trackferry.nativeapp.design.actionInk
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
 import com.trackferry.nativeapp.model.ArtworkPalette
 import com.trackferry.nativeapp.model.DiscoveredServer
@@ -544,7 +548,7 @@ fun TVSubPage(onBack: () -> Unit) {
                         .widthIn(min = DesignTokens.Layout.auroraButtonDp)
                         .heightIn(min = DesignTokens.Layout.chipHeightDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
-                        .background(palette.stone)
+                        .glass(palette, GlassLayer.Primary)
                         .clickable {
                             app?.haptics?.lightTick()
                             showPairSheet = true
@@ -902,7 +906,7 @@ fun TVSubPage(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.78f))
+                        .glass(palette, GlassLayer.Field)
                         .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
                         .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
                 ) {
@@ -953,7 +957,7 @@ fun TVSubPage(onBack: () -> Unit) {
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.chipHeightDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-                        .background(if (canSubmitPair) palette.stone else palette.stone.copy(alpha = 0.35f))
+                        .glass(palette, if (canSubmitPair) GlassLayer.Primary else GlassLayer.Disabled)
                         .clickable(enabled = canSubmitPair) {
                             if (!AdminApiHelper.isLive(app)) {
                                 tvs.add(
@@ -1014,7 +1018,7 @@ fun TVSubPage(onBack: () -> Unit) {
                 ) {
                     Text(
                         text = if (pairBusy) "正在配对…" else "确认配对",
-                        color = palette.inkOnStone,
+                        color = if (canSubmitPair) palette.inkOnStone else palette.ink3,
                         fontSize = DesignTokens.TypeSize.body,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -1038,7 +1042,7 @@ fun TVSubPage(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.78f))
+                        .glass(palette, GlassLayer.Field)
                         .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
                         .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.dockBottomMarginDp),
                 ) {
@@ -1067,7 +1071,7 @@ fun TVSubPage(onBack: () -> Unit) {
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.chipHeightDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-                        .background(if (canSaveName) palette.stone else palette.stone.copy(alpha = 0.35f))
+                        .glass(palette, if (canSaveName) GlassLayer.Primary else GlassLayer.Disabled)
                         .clickable(enabled = canSaveName) {
                             val nextName = draftName.trim()
                             if (!AdminApiHelper.isLive(app)) {
@@ -1100,7 +1104,7 @@ fun TVSubPage(onBack: () -> Unit) {
                 ) {
                     Text(
                         text = if (renameBusy) "保存中…" else "保存",
-                        color = palette.inkOnStone,
+                        color = if (canSaveName) palette.inkOnStone else palette.ink3,
                         fontSize = DesignTokens.TypeSize.body,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -2216,7 +2220,7 @@ fun SaySubPage(
                                         .weight(1f)
                                         .height(DesignTokens.Layout.playerCoverDp * 2 + DesignTokens.Layout.gutterDp * 2)
                                         .clip(RoundedCornerShape(DesignTokens.Layout.dockCapsulePaddingDp))
-                                        .background(palette.elevated.copy(alpha = if (palette.isDark) 0.78f else 0.88f))
+                                        .glass(palette, GlassLayer.Control)
                                         .clickable {
                                             app?.haptics?.lightTick()
                                             keptIndices[key] = n + 1
@@ -2242,7 +2246,7 @@ fun SaySubPage(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(DesignTokens.Layout.dockCapsulePaddingDp))
-                                            .background(palette.elevated2.copy(alpha = if (palette.isDark) 0.92f else 0.72f))
+                                            .glass(palette, GlassLayer.Inset)
                                             .padding(
                                                 horizontal = DesignTokens.Layout.dockBottomMarginDp,
                                                 vertical = DesignTokens.Layout.trackCoverRadiusDp,
@@ -3203,12 +3207,8 @@ private fun FlowContent(onBack: () -> Unit, pick: String?, pickKey: Int) {
                         val selected = !row.open && row.songs.any { it.id == activeRecord?.id }
                         LiquidGlassSurface(
                             shape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp),
-                            elevation = if (selected) DesignTokens.Layout.dockCapsulePaddingDp else 1.dp,
-                            fillOverride = if (selected) {
-                                if (palette.isDark) palette.lensRest else Color.White.copy(alpha = 0.88f)
-                            } else {
-                                palette.elevated.copy(alpha = if (palette.isDark) 0.42f else 0.48f)
-                            },
+                            elevation = 0.dp,
+                            layer = if (selected) GlassLayer.Selected else GlassLayer.Card,
                             modifier = Modifier
                                 .height(DesignTokens.Layout.nowBarHeightDp)
                                 .clickable {
@@ -3308,7 +3308,7 @@ private fun FlowContent(onBack: () -> Unit, pick: String?, pickKey: Int) {
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.searchBoxHeightDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.searchBoxRadiusDp))
-                        .background(palette.elevated.copy(alpha = if (palette.isDark) 0.52f else 0.56f))
+                        .glass(palette, GlassLayer.Field)
                         .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.searchBoxRadiusDp))
                         .padding(start = DesignTokens.Layout.gutterDp, end = DesignTokens.Layout.dockBottomMarginDp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3382,12 +3382,8 @@ private fun EarFilterPill(
     val palette = LocalPalette.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(26.dp),
-        elevation = if (selected) 5.dp else 1.dp,
-        fillOverride = if (selected) {
-            if (palette.isDark) palette.lensRest else Color.White.copy(alpha = 0.84f)
-        } else {
-            palette.elevated.copy(alpha = if (palette.isDark) 0.45f else 0.46f)
-        },
+        elevation = 0.dp,
+        layer = if (selected) GlassLayer.Selected else GlassLayer.Control,
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Row(
@@ -3798,7 +3794,7 @@ internal fun ListeningAbout(back: () -> Unit) {
             modifier = Modifier.align(Alignment.TopCenter),
         )
     }
-    if (partners) Box(Modifier.fillMaxSize().background(palette.bg)) {
+    if (partners) Box(Modifier.fillMaxSize()) {
         PartnersFullScreen(funding, onBack = { partners = false }, backLabel = "关于")
     }
 }
@@ -3839,7 +3835,7 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
                 Download("电视盒子", "大屏看曲库", listOf("64 位" to "trackferry-tv-$version-android-arm64-v8a.apk", "32 位" to "trackferry-tv-$version-android-armeabi-v7a.apk")),
                 Download("飞牛 NAS", "应用中心直接装", listOf("x86" to "trackferry-$version-fnos-x86.fpk", "ARM" to "trackferry-$version-fnos-arm.fpk")),
             ).forEach { (title, note, files) ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(layout.dockBottomMarginDp)).background(palette.elevated.copy(alpha = 0.5f))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(layout.dockBottomMarginDp)).glass(palette, GlassLayer.Inset)
                     .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.playerCoverRadiusDp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title, color = palette.inkBright, fontSize = sizes.body, fontWeight = FontWeight.Medium)
@@ -3848,7 +3844,7 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
                     Row(horizontalArrangement = Arrangement.spacedBy(layout.sheetHandleHeightDp)) {
                         files.forEach { (label, file) ->
                             Text("↓ $label", color = palette.ink, fontSize = sizes.micro, fontWeight = FontWeight.Medium,
-                                modifier = Modifier.clip(RoundedCornerShape(layout.playerCoverRadiusDp)).background(palette.elevated2)
+                                modifier = Modifier.clip(RoundedCornerShape(layout.playerCoverRadiusDp)).glass(palette, GlassLayer.Control)
                                     .clickable { openExternalUrl(context, "$base/$file") }
                                     .padding(horizontal = layout.playerCoverRadiusDp, vertical = layout.sheetHandleHeightDp))
                         }
@@ -5583,6 +5579,9 @@ fun SettingsSubPage(
             }
         }
     }
+    val groupPinned by remember(listState, stickyGroupTopPx, defaultGroupTopPx) {
+        derivedStateOf { groupBarOffsetY <= stickyGroupTopPx }
+    }
     // 将分组筛选与各合并主卡的当前页签统一收拢进单个 Map，避免 LazyColumn 捕获过多局部状态突破 JVM 255 参数上限。
     val deckTabsState = remember { mutableStateMapOf<String, String>().apply { (if (linkXiaomi) "speaker" else startGroup)?.let { put("group", it) } } }
     val selectedGroup = deckTabsState["group"] ?: "all"
@@ -5691,7 +5690,7 @@ fun SettingsSubPage(
             bottom = subPageBottomClearance + navBarBottom(),
         ),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
-        modifier = Modifier.fillMaxSize().fadeUnderTopBar(),
+        modifier = Modifier.fillMaxSize().fadeUnderTopBar { groupPinned },
     ) {
         item(key = "settings_title") {
             Text(
@@ -6479,7 +6478,7 @@ FolderSettingCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                    .background(palette.elevated.copy(alpha = 0.52f))
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -6673,7 +6672,7 @@ FolderSettingCard(
             LiquidGlassSurface(
                 shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
                 elevation = DesignTokens.Layout.hairlineDp * 0,
-                fillOverride = settingCardFill(palette),
+                layer = GlassLayer.Card,
                 blurRadius = DesignTokens.Layout.hairlineDp * 0,
             ) {
                 ModeRow(listening = false) { app.openExperience() }
@@ -7751,7 +7750,7 @@ FolderSettingCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                .background(palette.elevated.copy(alpha = 0.48f))
+                                .glass(palette, GlassLayer.Inset)
                                 .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -8022,7 +8021,7 @@ FolderSettingCard(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                                    .background(palette.elevated.copy(alpha = 0.55f))
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.sheetHandleHeightDp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
@@ -8223,7 +8222,7 @@ FolderSettingCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.5f))
+                        .glass(palette, GlassLayer.Inset)
                         .padding(DesignTokens.Layout.dockBottomMarginDp),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                 ) {
@@ -8762,7 +8761,7 @@ FolderSettingCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                            .background(palette.elevated.copy(alpha = 0.65f))
+                            .glass(palette, GlassLayer.Inset)
                             .padding(DesignTokens.Layout.dockBottomMarginDp),
                     ) {
                         Text("只显示这一次，复制后填到 Home Assistant：", color = palette.ink2, fontSize = DesignTokens.TypeSize.micro)
@@ -8951,7 +8950,7 @@ FolderSettingCard(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                                    .background(if (picked) palette.stone else palette.elevated2)
+                                    .glass(palette, if (picked) GlassLayer.Primary else GlassLayer.Control)
                                     .clickable {
                                         if (picked) hookDraftEvents.remove(evKey) else hookDraftEvents.add(evKey)
                                     }
@@ -9094,7 +9093,7 @@ FolderSettingCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                    .background(palette.elevated.copy(alpha = 0.5f))
+                                    .glass(palette, GlassLayer.Inset)
                                     .padding(DesignTokens.Layout.dockBottomMarginDp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -9511,7 +9510,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.55f))
+                        .glass(palette, GlassLayer.Inset)
                         .border(DesignTokens.Glass.borderWidth, palette.line, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
                         .padding(DesignTokens.Layout.dockBottomMarginDp),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
@@ -9568,7 +9567,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.45f))
+                        .glass(palette, GlassLayer.Inset)
                         .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
                 ) {
                     Text(
@@ -9900,7 +9899,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
             LiquidGlassSurface(
                 shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
                 elevation = DesignTokens.Layout.hairlineDp * 0,
-                fillOverride = settingCardFill(palette),
+                layer = GlassLayer.Card,
                 blurRadius = DesignTokens.Layout.hairlineDp * 0,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -10070,7 +10069,6 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
     ) {
         SettingsGroupFilterBar(
             tabs = groupTabs,
-            overContent = topBarScrolled,
             selectedKey = selectedGroup,
             onSelect = { key ->
                 val next = if (selectedGroup == key && key != "all") "all" else key
@@ -10161,7 +10159,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                                 .weight(1.1f)
                                 .height(DesignTokens.Layout.chipHeightDp)
                                 .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                .background(palette.elevated.copy(alpha = 0.72f))
+                                .glass(palette, GlassLayer.Field)
                                 .border(DesignTokens.Glass.borderWidth, palette.line, RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
                                 .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
                             contentAlignment = Alignment.CenterStart,
@@ -10223,7 +10221,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                            .background(palette.elevated.copy(alpha = 0.65f))
+                            .glass(palette, GlassLayer.Inset)
                             .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)),
                     ) {
                         if (filteredLogs.isEmpty()) {
@@ -10377,9 +10375,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
         ) + fadeOut(tween(170)),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.bg),
+            modifier = Modifier.fillMaxSize(),
         ) {
             PartnersFullScreen(
                 funding = fundingData,
@@ -10393,10 +10389,6 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
 // ═════════════════════════════════════════════════════════════════════════════
 // 设置页私有辅助组件（严格对齐 settings.css 与 Setting.tsx）
 // ═════════════════════════════════════════════════════════════════════════════
-
-/** 分组卡保留水面色，面板内的设置项共用这一层底。 */
-private fun settingCardFill(palette: com.trackferry.nativeapp.design.TrackFerryPalette): Color =
-    palette.panel.copy(alpha = if (palette.isDark) 0.66f else 0.62f)
 
 @Composable
 private fun SettingGroupHeader(title: String) {
@@ -10450,7 +10442,6 @@ private data class SettingDeckTabSpec(
 @Composable
 private fun SettingsGroupFilterBar(
     tabs: List<SettingGroupTabSpec>,
-    overContent: Boolean,
     selectedKey: String,
     onSelect: (String) -> Unit,
 ) {
@@ -10482,15 +10473,14 @@ private fun SettingsGroupFilterBar(
     }
 
     val pillShape = RoundedCornerShape(DesignTokens.Layout.folderPanelRadiusDp)
+    val thumb = palette.glassColors(GlassLayer.Thumb).top
     val dockShape = RoundedCornerShape(DesignTokens.Layout.nowBarRadiusDp)
 
-    // 页面里没有实时模糊：卡片滚到背后时换成实底，字才不会叠在一起；没滚动时仍是通透的玻璃
-    val fill by animateColorAsState(if (overContent) floatingFill() else palette.glassFill, tween(200), label = "GroupBarFill")
+    // 固定后让列表在下面淡出，分组条始终保留水面的颜色。
     LiquidGlassSurface(
         shape = dockShape,
         elevation = DesignTokens.Layout.hairlineDp * 0,
-        fillOverride = fill,
-        blurRadius = DesignTokens.Layout.spaceXlDp,
+        layer = GlassLayer.Card,
         modifier = Modifier
             .fillMaxWidth()
             .height(DesignTokens.Layout.folderTouchDp),
@@ -10509,7 +10499,7 @@ private fun SettingsGroupFilterBar(
                 modifier = Modifier.drawBehind {
                     val width = indicatorWidthPx.coerceAtLeast(0f)
                     if (width > 1f) drawRoundRect(
-                        color = palette.lensRest,
+                        color = thumb,
                         topLeft = Offset(indicatorLeftPx, 0f),
                         size = Size(width, size.height),
                         cornerRadius = CornerRadius(size.height / 2f),
@@ -10523,7 +10513,7 @@ private fun SettingsGroupFilterBar(
                     tabs.forEach { tab ->
                         val selected = selectedKey == tab.key
                         val pillText by animateColorAsState(
-                            targetValue = if (selected) palette.stone else palette.ink2,
+                            targetValue = if (selected) palette.actionInk() else palette.ink2,
                             animationSpec = tween(200),
                             label = "GroupPillText",
                         )
@@ -10599,8 +10589,7 @@ private fun SettingDeckCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                    .background(palette.ink.copy(alpha = 0.06f))
-                    .border(DesignTokens.Glass.borderWidth, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
+                    .glass(palette, GlassLayer.Track)
                     .horizontalScroll(rememberScrollState())
                     .padding(DesignTokens.Layout.dockCapsulePaddingDp),
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockCapsulePaddingDp),
@@ -10608,8 +10597,8 @@ private fun SettingDeckCard(
             ) {
                 tabs.forEach { tab ->
                     val on = tab.id == effectiveId
-                    val bg by animateColorAsState(
-                        targetValue = if (on) palette.ink.copy(alpha = 0.14f) else Color.Transparent,
+                    val bg = animateColorAsState(
+                        targetValue = if (on) palette.glassColors(GlassLayer.Thumb).top else Color.Transparent,
                         animationSpec = tween(220),
                         label = "DeckTabBg",
                     )
@@ -10628,18 +10617,7 @@ private fun SettingDeckCard(
                         modifier = Modifier
                             .heightIn(min = DesignTokens.Layout.chipHeightDp)
                             .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                            .background(bg)
-                            .then(
-                                if (on) {
-                                    Modifier.border(
-                                        DesignTokens.Glass.borderWidth,
-                                        palette.ink.copy(alpha = 0.14f),
-                                        RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp),
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
+                            .drawBehind { drawRect(bg.value) }
                             .semantics { selected = on }
                             .clickable(role = Role.Tab) { onSelectTab(tab.id) }
                             .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
@@ -10696,7 +10674,7 @@ private fun FloatingBackToTopButton(
         LiquidGlassSurface(
             shape = CircleShape,
             elevation = DesignTokens.Layout.dockCapsulePaddingDp,
-            blurRadius = DesignTokens.Layout.dockBottomMarginDp,
+            layer = GlassLayer.Notice,
             modifier = Modifier
                 .size(DesignTokens.Layout.nowBarCoverSizeDp)
                 .clip(CircleShape)
@@ -10817,7 +10795,7 @@ internal fun SettingAccordionCard(
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
         elevation = DesignTokens.Layout.hairlineDp * 0,
-        fillOverride = settingCardFill(palette),
+        layer = GlassLayer.Card,
         blurRadius = DesignTokens.Layout.hairlineDp * 0,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -10834,7 +10812,7 @@ internal fun SettingAccordionCard(
                     modifier = Modifier
                         .size(DesignTokens.Layout.nowBarCoverSizeDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.65f)),
+                        .glass(palette, GlassLayer.Control),
                     contentAlignment = Alignment.Center,
                 ) {
                     icon()
@@ -11033,7 +11011,7 @@ internal fun SettingSwitchedCard(
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
         elevation = DesignTokens.Layout.hairlineDp * 0,
-        fillOverride = settingCardFill(palette),
+        layer = GlassLayer.Card,
         blurRadius = DesignTokens.Layout.hairlineDp * 0,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -11050,7 +11028,7 @@ internal fun SettingSwitchedCard(
                     modifier = Modifier
                         .size(DesignTokens.Layout.nowBarCoverSizeDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.65f)),
+                        .glass(palette, GlassLayer.Control),
                     contentAlignment = Alignment.Center,
                 ) {
                     icon()
@@ -11485,7 +11463,7 @@ private fun SettingQualityTile(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(palette.elevated.copy(alpha = 0.45f))
+            .glass(palette, GlassLayer.Inset)
             .padding(DesignTokens.Layout.dockBottomMarginDp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -11562,7 +11540,7 @@ internal fun SettingActionCard(
     LiquidGlassSurface(
         shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
         elevation = DesignTokens.Layout.hairlineDp * 0,
-        fillOverride = settingCardFill(palette),
+        layer = GlassLayer.Card,
         blurRadius = DesignTokens.Layout.hairlineDp * 0,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -11579,7 +11557,7 @@ internal fun SettingActionCard(
                     modifier = Modifier
                         .size(DesignTokens.Layout.nowBarCoverSizeDp)
                         .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                        .background(palette.elevated.copy(alpha = 0.65f)),
+                        .glass(palette, GlassLayer.Control),
                     contentAlignment = Alignment.Center,
                 ) {
                     icon()
@@ -11708,7 +11686,11 @@ private fun SettingPickCore(
                 .fillMaxWidth()
                 .heightIn(min = DesignTokens.Layout.chipHeightDp)
                 .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                .background(if (expanded) palette.elevated2 else palette.elevated2.copy(alpha = 0.85f))
+                .glass(palette, when {
+                    !enabled -> GlassLayer.Disabled
+                    expanded -> GlassLayer.Selected
+                    else -> GlassLayer.Field
+                })
                 .border(
                     width = if (expanded) 1.5.dp else DesignTokens.Glass.borderWidth,
                     color = borderColor,
@@ -11742,33 +11724,30 @@ private fun SettingPickCore(
                 anchorWidthPx.toDp().coerceAtLeast(DesignTokens.Layout.playerCoverDp * 2)
             }
             val yOffsetPx = anchorHeightPx + with(density) { DesignTokens.Layout.sheetHandleHeightDp.roundToPx() }
-            val menuFill = if (palette.isDark) {
-                palette.sheetSolid.copy(alpha = 0.90f)
-            } else {
-                Color.White.copy(alpha = 0.92f)
-            }
             Popup(
                 alignment = Alignment.TopStart,
                 offset = IntOffset(0, yOffsetPx),
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(focusable = true),
             ) {
-                val popupProgress = remember { Animatable(0f) }
+                val blurred = dialogBackdrop(true, popup = true)
+                val popupProgress = remember { Animatable(if (android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f) }
                 LaunchedEffect(Unit) {
                     popupProgress.animateTo(
                         targetValue = 1f,
                         animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
                     )
                 }
-                val pVal = popupProgress.value.coerceIn(0f, 1f)
                 LiquidGlassSurface(
                     shape = RoundedCornerShape(DesignTokens.Layout.gutterDp),
                     elevation = 0.dp,
-                    fillOverride = menuFill,
-                    blurRadius = DesignTokens.Glass.blurRadius,
+                    layer = GlassLayer.Notice,
+                    backdropBlurred = blurred,
+                    blurRadius = 0.dp,
                     modifier = Modifier
                         .width(menuWidthDp)
                         .graphicsLayer {
+                            val pVal = popupProgress.value.coerceIn(0f, 1f)
                             alpha = pVal
                             val sc = 0.94f + 0.06f * pVal
                             scaleX = sc
@@ -11791,7 +11770,7 @@ private fun SettingPickCore(
                                     .fillMaxWidth()
                                     .heightIn(min = DesignTokens.Layout.chipHeightDp)
                                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                                    .background(if (on) palette.stone.copy(alpha = 0.14f) else Color.Transparent)
+                                    .glass(palette, if (on) GlassLayer.Selected else GlassLayer.Quiet)
                                     .clickable {
                                         onSelectItem(idx, opt)
                                         expanded = false
@@ -11802,7 +11781,7 @@ private fun SettingPickCore(
                             ) {
                                 Text(
                                     text = opt,
-                                    color = if (on) palette.stone else palette.inkBright,
+                                    color = if (on) palette.actionInk() else palette.inkBright,
                                     fontSize = DesignTokens.TypeSize.body,
                                     fontWeight = if (on) FontWeight(560) else FontWeight.Normal,
                                     maxLines = 1,
@@ -11910,12 +11889,7 @@ private fun SettingRadioCardOption(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) palette.stone.copy(alpha = 0.14f) else palette.elevated.copy(alpha = 0.48f))
-            .border(
-                width = if (selected) 1.dp else 0.6.dp,
-                color = if (selected) palette.stone else palette.lineSoft,
-                shape = RoundedCornerShape(14.dp),
-            )
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
         verticalAlignment = Alignment.CenterVertically,
@@ -11946,14 +11920,11 @@ internal fun SettingConfirmBox(
     onCancel: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val bg = if (destructive) palette.danger.copy(alpha = 0.12f) else palette.elevated.copy(alpha = 0.65f)
-    val bd = if (destructive) palette.danger.copy(alpha = 0.32f) else palette.lineSoft
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(bg)
-            .border(0.6.dp, bd, RoundedCornerShape(14.dp))
+            .glass(palette, if (destructive) GlassLayer.Warning else GlassLayer.Inset)
             .padding(DesignTokens.Layout.dockBottomMarginDp),
     ) {
         Text(text, color = palette.ink, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.bodyLarge)
@@ -11962,8 +11933,8 @@ internal fun SettingConfirmBox(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                    .background(if (destructive) palette.danger else palette.stone)
                     .clickable(onClick = onConfirm)
+                    .glass(palette, if (destructive) GlassLayer.Danger else GlassLayer.Primary)
                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = 7.dp),
             ) {
                 Text(
@@ -12028,7 +11999,7 @@ private fun SettingStoragePartRow(
                 fontSize = DesignTokens.TypeSize.dockLabel,
                 modifier = Modifier
                     .clip(RoundedCornerShape(DesignTokens.Layout.dockCapsulePaddingDp))
-                    .background(palette.elevated2.copy(alpha = 0.7f))
+                    .glass(palette, GlassLayer.Track)
                     .padding(horizontal = DesignTokens.Layout.dockCapsulePaddingDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
             )
             Spacer(Modifier.weight(1f))
@@ -12064,8 +12035,8 @@ private fun SettingStoragePartRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                            .background(palette.danger)
                             .clickable(onClick = onConfirmClear)
+                            .glass(palette, GlassLayer.Danger)
                             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
                     ) {
                         Text("确定清空", color = Color.White, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.SemiBold)
@@ -12117,8 +12088,8 @@ internal fun SubMiniOrderButton(label: String, enabled: Boolean, modifier: Modif
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-            .background(if (enabled) palette.elevated2 else palette.elevated.copy(alpha = 0.35f))
             .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, if (enabled) GlassLayer.Control else GlassLayer.Disabled)
             .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
     ) {
         Text(
@@ -12145,7 +12116,7 @@ internal fun SubPasswordField(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                .background(palette.elevated.copy(alpha = 0.72f))
+                .glass(palette, GlassLayer.Field)
                 .border(0.6.dp, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
                 .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
         ) {
@@ -12175,19 +12146,13 @@ internal fun SegmentedRow(
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val trackShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
     val pillShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
-    val trackBg = palette.ink.copy(alpha = if (palette.isDark) 0.09f else 0.065f)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.55f)
             .height(DesignTokens.Layout.nowBarCoverSizeDp)
             .clip(trackShape)
-            .background(trackBg)
-            .border(
-                DesignTokens.Glass.borderWidth * 0.7f,
-                if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.ink.copy(alpha = 0.08f),
-                trackShape,
-            )
+            .glass(palette, GlassLayer.Track)
             .padding(DesignTokens.Layout.dockCapsulePaddingDp),
     ) {
         val count = options.size.coerceAtLeast(1)
@@ -12203,8 +12168,7 @@ internal fun SegmentedRow(
                 .width(itemWidth)
                 .fillMaxHeight()
                 .clip(pillShape)
-                .background(if (palette.isDark) palette.lensRest else palette.elevated)
-                .border(DesignTokens.Glass.borderWidth, palette.lineSoft, pillShape),
+                .glass(palette, GlassLayer.Thumb),
         )
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEach { opt ->
@@ -12287,7 +12251,7 @@ internal fun SubAddressField(label: String, value: String, onValueChange: (Strin
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                .background(palette.elevated.copy(alpha = 0.72f))
+                .glass(palette, GlassLayer.Field)
                 .border(0.6.dp, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
                 .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.playerCoverRadiusDp),
         ) {
@@ -12325,7 +12289,7 @@ private fun HookProviderLogo(
         modifier = Modifier
             .size(boxSize)
             .clip(RoundedCornerShape(radius))
-            .background(if (resId != null) Color.White else palette.elevated2)
+            .then(if (resId != null) Modifier.background(Color.White) else Modifier.glass(palette, GlassLayer.Inset))
             .border(
                 DesignTokens.Glass.borderWidth * 0.6f,
                 if (resId != null) palette.lineSoft else palette.line,
@@ -12364,8 +12328,8 @@ private fun HookPresetChip(
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-            .background(if (selected) palette.elevated2 else palette.elevated.copy(alpha = 0.45f))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control),
     ) {
         Row(
             modifier = Modifier
@@ -12460,7 +12424,7 @@ private fun AcquireSubdir(value: String, edit: (String) -> Unit, save: () -> Uni
     Text("放进子文件夹", color = palette.ink, fontSize = DesignTokens.TypeSize.body)
     Text("留空直接放在上面选的位置；最多三层，例如“TrackFerry/新歌”", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
     BasicTextField(value, edit, singleLine = true, textStyle = TextStyle(color = palette.ink, fontSize = DesignTokens.TypeSize.body),
-        modifier = Modifier.fillMaxWidth().background(palette.elevated, RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
+        modifier = Modifier.fillMaxWidth().glass(palette, GlassLayer.Field, RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
             .padding(DesignTokens.Layout.spaceXlDp).onFocusChanged {
                 if (focused && !it.isFocused) save()
                 focused = it.isFocused
