@@ -476,6 +476,24 @@ class SpecParityTest {
     }
 
     @Test
+    fun wmaPreferenceUsesTheSpeakerSwitchAndDisablesDuringSave() {
+        val checked = androidx.compose.runtime.mutableStateOf(false)
+        val layout = DesignTokens.Layout
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.SpeakerWmaSwitch(checked.value, busy = checked.value) { checked.value = it }
+            }
+        }
+        val height = layout.controlSecondaryIconDp + layout.dockCapsulePaddingDp
+        val toggle = rule.onNodeWithTag("speaker.wmaMp3")
+        toggle.assertIsDisplayed().assertWidthIsEqualTo(layout.searchBoxHeightDp).assertHeightIsEqualTo(height)
+        toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        assertTrue(toggle.fetchSemanticsNode().config.getOrNull(SpecRadius) == height.value / 2)
+        toggle.assertIsEnabled().performClick().assertIsNotEnabled()
+        rule.runOnIdle { assertTrue(checked.value) }
+    }
+
+    @Test
     fun preloadOptionsSwitchPolicyAndKeepThePlayingFileOutOfClear() {
         val options = androidx.compose.runtime.mutableStateOf(com.trackferry.nativeapp.data.PreloadSettings())
         val usage = androidx.compose.runtime.mutableStateOf(com.trackferry.nativeapp.data.PreloadUsage(1024L, 2048L))
