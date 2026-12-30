@@ -172,6 +172,8 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 			},
 		},
 	)
+	svc.SetEnabled("netease", false)
+	svc.SetEnabled("kuwo", false)
 	s.Router = &routing.Router{Library: s.Library, Online: svc}
 	h := s.Handler()
 
