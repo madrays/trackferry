@@ -1,6 +1,6 @@
 import type { AcquireTask, WriteTarget } from '../api';
 
-type TaskResult = Pick<AcquireTask, 'status' | 'track_id' | 'saved_path' | 'message'>;
+type TaskResult = Pick<AcquireTask, 'status' | 'track_id' | 'saved_path' | 'message' | 'want_favorites' | 'want_playlists'>;
 
 // 重试沿用原任务，旧的曲目编号可能还在。优先看这次明确的结果，再用编号和保存路径补足旧消息。
 function acquireOutcome(t: TaskResult) {
@@ -32,17 +32,33 @@ export const acquireMeta: Record<ReturnType<typeof acquireOutcome>, { label: str
   failed: { label: '未完成', tone: 'bad' },
 };
 
-export function acquireResult(t: TaskResult) {
+// 旧任务即使只写一张歌单也会说“收藏和歌单”。只有原任务的目标能说明要补哪一项。
+function syncReason(t: TaskResult, message: string, indexed: boolean) {
+  const favorites = t.want_favorites?.length ?? 0;
+  const playlists = t.want_playlists?.length ?? 0;
+  const target = favorites && playlists ? '收藏和歌单' : favorites ? '收藏' : playlists ? '歌单' : '';
+  const pending = indexed && favorites + playlists > 1 ? '未全部同步' : '未同步';
+  if (!message && target) return (indexed ? '已入库' : '已存好') + '，' + target + pending;
+  return message.replace(/(?:但)?收藏和歌单(?:有的)?没同步上?$/, target ? target + pending : '同步未完成');
+}
+
+export function acquireResult(t: TaskResult, retryHere = false) {
   const outcome = acquireOutcome(t);
   const meta = acquireMeta[outcome] ?? { label: t.status, tone: '' };
   let message = t.message?.trim() ?? '';
-  // 旧服务端有些任务只说“点重试”，补上应先检查的内容。
-  if ((outcome === 'unindexed' || outcome === 'unsynced') && !message.includes('扫描范围')) {
-    const reason = message.replace(/；点重试再同步$/, '') || meta.label;
-    const check = outcome === 'unindexed' ? '确认转存目录在目标曲库的扫描范围内' : '核对目标曲库的扫描范围和写入权限';
-    message = reason + '。请先' + check + (t.status === 'failed' ? '，再重试' : '');
+  let summary = '';
+  if (outcome === 'unindexed' || outcome === 'unsynced') {
+    const indexed = outcome === 'unsynced';
+    const reason = message.split('。请先')[0].replace(/；点重试再同步$/, '');
+    summary = indexed ? '先查写入权限' : '先查扫描范围';
+    const check = indexed ? '确认目标曲库有这首歌，并检查写入权限' : '确认转存目录在目标曲库的扫描范围内';
+    message = (syncReason(t, reason, indexed) || meta.label) + '。请先' + check;
+    if (t.status === 'failed') {
+      const where = retryHere ? '' : '在网页「设置 → 转存与热评 → 下载转存」打开原任务，';
+      message += (indexed ? '。' : '。入库后，') + where + '点「重试这首」';
+    }
   }
-  return { ...meta, outcome, message };
+  return { ...meta, outcome, message, summary };
 }
 
 /** 自动扫描关闭时，已写入的歌与排队转存的歌分开说。多处写入不能把同一首歌重复计数。 */

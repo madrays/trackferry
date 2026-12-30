@@ -271,6 +271,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         }
     }
     var favorite by remember(nas, nasKey) { mutableStateOf<Boolean?>(null) }
+    var acquire by remember(nas) { mutableStateOf<TvAcquire?>(null) }
     var writing by remember(nas, nasKey) { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var playlistSong by remember { mutableStateOf<PlaylistSong?>(null) }
@@ -308,7 +309,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     val bad = targets.firstOrNull { !it.ok }
                     notice = when {
                         bad != null -> bad.message.ifBlank { "「${bad.name}」那边没存上" }
-                        targets.any { it.status == "queued" } -> "已收藏，转存好后同步到曲库服务器"
+                        targets.any { it.status == "queued" } -> queuedFavoriteMessage(acquire?.autoScan)
                         saved -> "已收藏"
                         else -> "已取消收藏"
                     }
@@ -320,7 +321,6 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         }
     }
     // 转存到曲库：在线歌经 Subsonic 服务器下载落盘、扫描入库，和网页同一个队列；进行中时隔几秒看一眼到了哪一步
-    var acquire by remember(nas) { mutableStateOf<TvAcquire?>(null) }
     var acquireTask by remember(nas, onlineKey) { mutableStateOf<TvAcquireTask?>(null) }
     var acquiring by remember(nas, onlineKey) { mutableStateOf(false) }
     LaunchedEffect(nas, onlineKey, playback.title, playback.artist) {
@@ -587,7 +587,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         // 在线歌能下到曲库时才出现；下着的时候字换成到了哪一步
                         val task = acquireTask
                         if (onlineKey != null && (task != null || acquire?.let { it.on && it.ready } == true))
-                            TopTool(when { acquiring -> "加入中"; task == null -> "转存"; task.status == "failed" -> "重试转存"; else -> task.label },
+                            TopTool(if (acquiring) "加入中" else task?.shortActionLabel ?: "转存",
                                 TvGlyph.Download, accent = task?.status == "failed", onClick = ::download)
                         tech?.let { t -> if (t.label.isNotBlank()) TopTool("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
                         TopTool(if (preset == "off") "音效" else eqPreset(preset).label, TvGlyph.Volume, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }

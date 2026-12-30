@@ -40,9 +40,16 @@ internal data class PlaylistSong(val ref: SongRef, val title: String) {
     constructor(t: NasTrack) : this(SongRef.of(t), t.title)
 }
 
+private const val QUEUED_SYNC_HELP = "未同步先查转存目录是否在扫描范围内。若任务待处理，$RETRY_ACQUIRE_ON_WEB"
+
+internal fun queuedFavoriteMessage(autoScan: Boolean?): String = when (autoScan) {
+    false -> "已收藏，自动扫描已关闭，入库后请手动同步收藏"
+    else -> "已收藏，等目标曲库扫到后同步收藏。$QUEUED_SYNC_HELP"
+}
+
 internal fun queuedPlaylistMessage(name: String, autoScan: Boolean?): String = when (autoScan) {
     false -> "转存已排队，自动扫描已关闭。等曲库扫到后请手动加入「$name」"
-    else -> "转存已排队，加入「$name」需等目标曲库扫到。若迟迟未加入，请先核对转存目录是否在扫描范围内，再重试"
+    else -> "转存已排队，等目标曲库扫到后加入「$name」。$QUEUED_SYNC_HELP"
 }
 
 /**

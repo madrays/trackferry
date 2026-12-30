@@ -223,7 +223,7 @@ export function AcquireQueue({ tasks, onClear, onRetry }: { tasks: AcquireTask[]
 
 function TaskRow({ t, onOpen }: { t: AcquireTask; onOpen: () => void }) {
   const st = acquireResult(t);
-  const explain = t.status === 'failed' || st.outcome === 'unindexed' || st.outcome === 'saved';
+  const note = st.summary || (t.status === 'failed' || st.outcome === 'saved' ? st.message : '');
   const srcLabel = t.source ? sourceDisplayName(t.source, t.origin, t.key) : '';
   return (
     <li className={`acq-item is-${t.status}`}>
@@ -231,7 +231,9 @@ function TaskRow({ t, onOpen }: { t: AcquireTask; onOpen: () => void }) {
         <span className="acq-lead">{t.source ? <SourceIcon name={t.source} origin={t.origin} keyHint={t.key} /> : downloadIcon}</span>
         <span className="acq-main">
           <b>{t.title}{t.artist && <small> · {t.artist}</small>}</b>
-          <small>{explain && st.message ? st.message : [srcLabel, t.format?.toUpperCase(), t.bytes ? size(t.bytes) : ''].filter(Boolean).join(' · ') || timeAgo(new Date(t.updated_ms).toISOString())}</small>
+          <small style={st.summary ? { whiteSpace: 'normal' } : undefined}>
+            {note || [srcLabel, t.format?.toUpperCase(), t.bytes ? size(t.bytes) : ''].filter(Boolean).join(' · ') || timeAgo(new Date(t.updated_ms).toISOString())}
+          </small>
         </span>
         <span className={`tag ${st.tone ? `tag-${st.tone}` : ''}`}>{isTaskActive(t) && <span className="spinner spinner-tiny" />}{st.label}</span>
       </button>
@@ -267,7 +269,7 @@ function QueueSheet({ tasks, onClose, onOpen, onClear, onRetry }: { tasks: Acqui
 
 /** 第二层：一首歌从哪来、存到哪、走到哪一步、为什么没成。 */
 function TaskSheet({ t, onClose, onRetry }: { t: AcquireTask; onClose: () => void; onRetry?: (id: string) => void }) {
-  const st = acquireResult(t);
+  const st = acquireResult(t, !!onRetry);
   const at = (ms: number) => `${new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} · ${timeAgo(new Date(ms).toISOString())}`;
   const rows: [string, ReactNode][] = [];
   if (t.source) rows.push(['来源', <span className="acq-src"><SourceIcon name={t.source} origin={t.origin} keyHint={t.key} />{sourceTooltip(t.source, t.origin, t.key) || sourceDisplayName(t.source, t.origin, t.key)}</span>]);
