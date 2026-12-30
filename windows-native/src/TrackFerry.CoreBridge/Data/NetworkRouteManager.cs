@@ -33,6 +33,8 @@ public sealed class NetworkRouteManager
     public static readonly TimeSpan DefaultWanProbeTimeout = TimeSpan.FromMilliseconds(1800);
 
     private readonly EndpointPingDelegate _pingProbe;
+    private readonly object _gate = new();
+    private long _attempt;
     private ServerEndpointConfig? _config;
 
     public NetworkRouteKind CurrentRoute { get; private set; } = NetworkRouteKind.SandboxOffline;
@@ -51,19 +53,24 @@ public sealed class NetworkRouteManager
 
     public ServerEndpointConfig? CurrentConfig => _config;
 
-    public void Configure(ServerEndpointConfig config)
+    public void Configure(ServerEndpointConfig config, Probe? route = null)
     {
-        _config = config;
+        lock (_gate)
+        {
+            _config = config;
+            _attempt++;
+            if (route is not null) SetRoute(route);
+        }
     }
 
     public void EnterSandboxOfflineMode()
     {
-        CurrentRoute = NetworkRouteKind.SandboxOffline;
-        ActiveBaseUrl = string.Empty;
-        LastLatencyMs = 0;
-        MinClientProtocol = 1;
-        StatusSummary = "免登录演示模式 (离线同源)";
-        RouteChanged?.Invoke(this, CurrentRoute);
+        lock (_gate)
+        {
+            _attempt++;
+            _config = null;
+            SetRoute(new(NetworkRouteKind.SandboxOffline, "", 0, 1, "免登录演示模式 (离线同源)"));
+        }
     }
 
     /// <summary>这个地址现在连得上，而且就是同一台服务端。</summary>
@@ -73,47 +80,43 @@ public sealed class NetworkRouteManager
         return result.Reachable && ClientPolicy.MatchesServer(serverId, result.ServerId);
     }
 
-    /// <summary>
-    /// 执行内外网双地址选路。
-    /// </summary>
-    public async Task<NetworkRouteKind> EvaluateRouteAsync(bool forceWan = false, CancellationToken ct = default)
-    {
-        var config = _config;
-        if (config is null)
-        {
-            EnterSandboxOfflineMode();
-            return CurrentRoute;
-        }
+    public sealed record Probe(NetworkRouteKind Route, string Url, int LatencyMs, int Protocol, string Summary);
 
+    // 试连期间不改变正在使用的地址。登录并确认身份后才接管线路。
+    public async Task<Probe> ProbeAsync(ServerEndpointConfig config, bool forceWan = false, CancellationToken ct = default)
+    {
         var plan = ClientPolicy.Route(!string.IsNullOrWhiteSpace(config.LanUrl), !string.IsNullOrWhiteSpace(config.WanUrl), forceWan);
         if (plan.Lan && config.LanUrl is { } lan)
         {
-            var lanResult = await SafeProbeAsync(lan, DefaultLanProbeTimeout, ct).ConfigureAwait(false);
-            if (!ReferenceEquals(_config, config)) return CurrentRoute;
-            if (lanResult.Reachable && ClientPolicy.MatchesServer(config.ServerId, lanResult.ServerId))
-            {
-                MinClientProtocol = lanResult.MinClientProtocol;
-                SetRoute(NetworkRouteKind.LanDirect, lan, lanResult.LatencyMs,
-                    $"在家 · {lanResult.LatencyMs}ms");
-                return CurrentRoute;
-            }
+            var result = await SafeProbeAsync(lan, DefaultLanProbeTimeout, ct).ConfigureAwait(false);
+            if (result.Reachable && ClientPolicy.MatchesServer(config.ServerId, result.ServerId))
+                return new(NetworkRouteKind.LanDirect, lan, result.LatencyMs, result.MinClientProtocol, $"在家 · {result.LatencyMs}ms");
         }
-
-        if (plan.Wan && config.WanUrl is { } wan)
+        if (!ct.IsCancellationRequested && plan.Wan && config.WanUrl is { } wan)
         {
-            var wanResult = await SafeProbeAsync(wan, DefaultWanProbeTimeout, ct).ConfigureAwait(false);
-            if (!ReferenceEquals(_config, config)) return CurrentRoute;
-            if (wanResult.Reachable && ClientPolicy.MatchesServer(config.ServerId, wanResult.ServerId))
-            {
-                MinClientProtocol = wanResult.MinClientProtocol;
-                SetRoute(NetworkRouteKind.WanHttps, wan, wanResult.LatencyMs,
-                    $"在外 · {wanResult.LatencyMs}ms");
-                return CurrentRoute;
-            }
+            var result = await SafeProbeAsync(wan, DefaultWanProbeTimeout, ct).ConfigureAwait(false);
+            if (result.Reachable && ClientPolicy.MatchesServer(config.ServerId, result.ServerId))
+                return new(NetworkRouteKind.WanHttps, wan, result.LatencyMs, result.MinClientProtocol, $"在外 · {result.LatencyMs}ms");
         }
+        return new(NetworkRouteKind.Disconnected, "", 0, 1, "服务器暂不可达");
+    }
 
-        SetRoute(NetworkRouteKind.Disconnected, string.Empty, 0, "服务器暂不可达");
-        return CurrentRoute;
+    public async Task<NetworkRouteKind> EvaluateRouteAsync(bool forceWan = false, CancellationToken ct = default)
+    {
+        long attempt;
+        ServerEndpointConfig config;
+        lock (_gate)
+        {
+            if (_config is null || ct.IsCancellationRequested) return CurrentRoute;
+            config = _config;
+            attempt = ++_attempt;
+        }
+        var probe = await ProbeAsync(config, forceWan, ct).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (attempt == _attempt && !ct.IsCancellationRequested) SetRoute(probe);
+            return CurrentRoute;
+        }
     }
 
     /// <summary>
@@ -171,17 +174,15 @@ public sealed class NetworkRouteManager
         _ => null,
     };
 
-    private void SetRoute(NetworkRouteKind route, string baseUrl, int latencyMs, string summary)
+    private void SetRoute(Probe probe)
     {
-        var changed = CurrentRoute != route || ActiveBaseUrl != baseUrl;
-        CurrentRoute = route;
-        ActiveBaseUrl = baseUrl;
-        LastLatencyMs = latencyMs;
-        StatusSummary = summary;
-        if (changed)
-        {
-            RouteChanged?.Invoke(this, route);
-        }
+        var changed = CurrentRoute != probe.Route || ActiveBaseUrl != probe.Url;
+        CurrentRoute = probe.Route;
+        ActiveBaseUrl = probe.Url;
+        LastLatencyMs = probe.LatencyMs;
+        MinClientProtocol = probe.Protocol;
+        StatusSummary = probe.Summary;
+        if (changed) RouteChanged?.Invoke(this, probe.Route);
     }
 
     private async Task<PingProbeResult> SafeProbeAsync(string url, TimeSpan timeout, CancellationToken ct)

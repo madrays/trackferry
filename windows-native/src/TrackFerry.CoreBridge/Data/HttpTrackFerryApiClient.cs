@@ -19,7 +19,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     private readonly HttpClient _http;
     private readonly HttpClient _sseHttp;
     private readonly SandboxTrackFerryApiClient _guideProvider;
+    private readonly object _sseGate = new();
     private CancellationTokenSource? _sseCts;
+    private bool _disposed;
     private string? _bearerToken;
     private Uri? _serverOrigin;
     private int _revocationNotified;
@@ -1874,10 +1876,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public Task StartLiveStreamAsync(CancellationToken ct = default)
     {
-        StopLiveStream();
-        if (!HomeControlAllowed) return Task.CompletedTask;
-        _sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var token = _sseCts.Token;
+        CancellationToken token;
+        lock (_sseGate)
+        {
+            StopLiveStream();
+            if (_disposed || !HomeControlAllowed || ct.IsCancellationRequested) return Task.CompletedTask;
+            _sseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            token = _sseCts.Token;
+        }
         _ = Task.Run(async () =>
         {
             while (!token.IsCancellationRequested)
@@ -1887,13 +1893,17 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var (req, sentToken) = CreateRequest(HttpMethod.Get, Url($"/api/client/v1/live?{NativeUpdateTarget}"));
                     using var _req = req;
                     req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-                    using var resp = await _sseHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token);
+                    // 服务端每 20 秒送心跳。断网后既不报错也不结束的连接要主动重建。
+                    using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    idle.CancelAfter(TimeSpan.FromSeconds(60));
+                    using var resp = await _sseHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, idle.Token);
+                    if (token.IsCancellationRequested) return;
                     CheckTokenRejection(resp, sentToken);
                     if (!resp.IsSuccessStatusCode)
                     {
                         if (resp.StatusCode == HttpStatusCode.Forbidden && ExperienceChanged is not null)
                         {
-                            CheckMode(resp, await resp.Content.ReadAsStringAsync(token));
+                            CheckMode(resp, await resp.Content.ReadAsStringAsync(idle.Token));
                             if (!HomeControlAllowed) return;
                         }
                         if (resp.StatusCode == HttpStatusCode.Unauthorized && Volatile.Read(ref _revocationNotified) == 1)
@@ -1908,7 +1918,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var currentEvent = "";
                     while (!token.IsCancellationRequested)
                     {
-                        var line = await reader.ReadLineAsync(token);
+                        idle.CancelAfter(TimeSpan.FromSeconds(60));
+                        var line = await reader.ReadLineAsync(idle.Token);
                         if (line is null) break;
                         if (line.Length == 0)
                         {
@@ -1929,28 +1940,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                             ExperienceChanged?.Invoke(this, EventArgs.Empty);
                             return;
                         }
-                        TryDispatchSseEvent(currentEvent, json);
+                        TryDispatchSseEvent(currentEvent, json, token);
                     }
                 }
-                catch when (!token.IsCancellationRequested)
+                catch (Exception) when (token.IsCancellationRequested) { return; }
+                catch (Exception)
                 {
-                    if (ExperienceChanged is not null)
-                    {
-                        ExperienceChanged.Invoke(this, EventArgs.Empty);
-                        return;
-                    }
-                    await Task.Delay(3000, token);
+                    // 断线只重连。切换模式由明确的 experience_changed 或 local_only 通知。
                 }
-                catch
-                {
-                    break;
-                }
+                // 正常 EOF 也稍等，避免代理反复返回空响应时空转。
+                await Task.Delay(3000, token);
             }
         }, token);
         return Task.CompletedTask;
     }
 
-    private void TryDispatchSseEvent(string eventName, string json)
+    private void TryDispatchSseEvent(string eventName, string json, CancellationToken token)
     {
         try
         {
@@ -1980,6 +1985,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 {
                     foreach (var flowEl in arr.EnumerateArray())
                     {
+                        if (token.IsCancellationRequested || !HomeControlAllowed) return;
                         if (flowEl.ValueKind == JsonValueKind.Object)
                         {
                             DispatchSingleFlow(flowEl);
@@ -2120,9 +2126,13 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public void StopLiveStream()
     {
-        _sseCts?.Cancel();
-        _sseCts?.Dispose();
-        _sseCts = null;
+        lock (_sseGate)
+        {
+            var previous = _sseCts;
+            _sseCts = null;
+            previous?.Cancel();
+            previous?.Dispose();
+        }
     }
 
     // ==================== 6. 电视与 DLNA / Chromecast 投放（修复 A9：合并 /api/tv/outputs 与 alias 改名） ====================
@@ -4830,7 +4840,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     public void Dispose()
     {
-        StopLiveStream();
+        lock (_sseGate)
+        {
+            _disposed = true;
+            StopLiveStream();
+        }
         _http.Dispose();
         _sseHttp.Dispose();
     }

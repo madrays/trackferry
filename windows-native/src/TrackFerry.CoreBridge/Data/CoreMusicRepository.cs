@@ -124,13 +124,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
     }
 
-    public bool ConfigureServer(ServerEndpointConfig config)
+    public bool ConfigureServer(ServerEndpointConfig config, NetworkRouteManager.Probe? route = null)
     {
         var prevServerKey = CurrentServerKey();
         _serverConfig = config;
         _deviceToken = string.IsNullOrWhiteSpace(config.DeviceToken) ? null : config.DeviceToken.Trim();
         Interlocked.Exchange(ref _revocationNotified, 0);
-        _routeManager.Configure(config);
+        _routeManager.Configure(config, route);
 
         var nextServerKey = CurrentServerKey();
         if (!string.Equals(prevServerKey, nextServerKey, StringComparison.OrdinalIgnoreCase))
