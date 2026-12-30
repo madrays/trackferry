@@ -39,6 +39,8 @@
 
 所有接口在服务端按角色表划分 `member`（成员可用）与 `admin`（仅管理员）；成员访问管理员接口统一返回 `403 forbidden`（「这需要管理员来做」）；歌单删改受管理者保护时返回 `403 list_locked`。错误统一返回 `{"error": "代号", "message": "给人看的说明"}`。
 
+受保护的接口查询设备或网页会话时，如果暂时读不到身份记录，返回 `503 auth_unavailable`。客户端保留登录，稍后重试。已撤销、已过期或不存在的凭据仍按未登录处理。公开的 `GET /api/session` 探测不提供这个错误区分。
+
 ## 原生客户端更新
 
 原生客户端通过 `/api/client/v1/update` 查看版本。安卓使用 `platform=android&arch=universal`，Windows 使用 `platform=windows&arch=x64`。状态分为 `server` 和 `app`。成员可更新自己的 App，只有管理员可通过 `POST /api/client/v1/update/server/check` 和 `POST /api/client/v1/update/server/install` 检查、安装服务端更新。
@@ -58,6 +60,8 @@
 
 ## 点歌与音箱
 
+全功能模式的管理员用 `PATCH /api/devices/{id}` 单独提交 `{"wma_mp3":true}` 或 `{"wma_mp3":false}`，返回更新后的音箱。列表和回执里的 `wma_mp3` 默认关闭，只管这台音箱的普通 WMA，与无损开关 `mp3` 独立。旧服务端缺少字段时隐藏选项。`/api/client/v1/devices` 管理配对客户端，不改音箱设置。
+
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/commands?limit=&before=` | 点歌记录 |
@@ -67,7 +71,7 @@
 | `GET /api/devices` · `POST /api/devices/sync` · `PATCH /api/devices/{id}` | 音箱列表、同步、改模式、别名，或压住小爱的方式 `{"hush":"normal\|strong\|wait"}`。`in_account` 为 `false` 的音箱，`presence` 固定为 `offline`、`mode` 固定为 `off`，原来的设置仍保存在服务端。`deletable` 为 `true` 时可以删除：已不在账号中，或最近一次同步时小米返回的列表是空的。同步没读到音箱时也回 200，结果看 `sync.outcome`：`ok`、`empty`、`relink_required`、`error` |
 | `DELETE /api/devices/{id}` | 删除一台已不在账号中的音箱，连同它的设置、闹钟和立体声组合，仅管理员。删除前会重新向小米核对一次。成功返回 204；没有这台返回 404 `no_device`；还在账号里返回 409 `in_account`；小米账号没登录或已失效时没法核对，早已不在账号中的照样删除，其余返回 409 `not_checked`；没读到列表返回 502 `not_checked`。不成功时什么都不改 |
 | `POST /api/devices/{id}/takeover-test` | 接管测试，会出声 |
-| `GET·POST /api/devices/{id}/control` | 播放状态与音量；控制：`{"action":"play\|pause\|stop\|next\|previous\|wake"}`、`{"action":"volume","volume":35}`、`{"action":"seek","position":毫秒,"run_id":播放记录ID}` 或 `{"action":"mode","mode":"loop\|shuffle\|one"}`。`run_id` 可选，控制端应传当前记录 ID；换歌后该定位返回 409。成功返回 204；播放中的定位要等音箱回读，暂停中的定位留到恢复播放时生效 |
+| `GET·POST /api/devices/{id}/control` | 播放状态与音量。控制用 `{"action":"play\|pause\|stop\|next\|previous\|wake"}`、`{"action":"volume","volume":35}`、`{"action":"seek","position":毫秒,"run_id":播放记录ID}` 或 `{"action":"mode","mode":"order\|loop\|shuffle\|one"}`。`order` 顺序放完就停，`loop` 顺序循环。`run_id` 可选，控制端应传当前记录 ID。换歌后该定位返回 409。成功返回 204。播放中的定位要等音箱回读，暂停中的定位留到恢复播放时生效 |
 | `GET·POST /api/devices/{id}/queue` | 播放列表；点一首放、移出。`GET` 的 `songs` 是“接下来”的一段，最多 60 首，`from` 指定从第几首（0 起）开始，`left` 是这段之后还有多少首 |
 | `POST /api/devices/{id}/play` | `source` 支持 `favorites`、`playlist`、`artist`、`album`、`folder`、`library`、`picks`、`track`、`online`、`songs`。`songs` 是一串在线歌按给的顺序放（搜索在线音源时按歌手、按专辑分出的一组）：`songs` 为 `[{key,title,artist}]`（最多 300 首），`list` 是列表名，`start` 是从第几首（0 起）开始，放完从头循环，不接随机。`id` 为歌单、专辑或线上歌曲，`name` 为歌手（专辑加 `order: "title"` 按歌名排，默认按曲目号），`track_ids` 为本次“随手翻到的”列表（最多 12 首）。`library` 是整个曲库，`order` 为 `added`（最近收录，默认）或 `name`。列表留在服务端，不限首数。列表可用 `track_id` 指定从哪首开始，`track` 用 `track_id` 指定单曲。单曲可用 `next: true` 排到下一首，曲库歌曲也可用 `last: true` 放到队尾。成功时若接替了另一台设备点的歌，返回里带 `took`（那台设备的名字）；队列里的 `by` 是点这首的设备名。 |
 | `GET·PUT /api/playing` `{"single":true,"pool":"library","hours":3}` | 连续播放的设置：`single` 点的歌放完是否随机接上，`pool` 为 `library` 或 `favorites`，`hours` 为 0 不限；没写的不变 |
@@ -124,9 +128,15 @@
 
 音乐文件夹的 CUE 单曲使用普通曲目的接口和鉴权。原音质、时长、长度、Range 和 media_version 对应独立单曲。配置转码时只将这首的音频送入已有转码器。扫描报告在 skipped_by 和 skipped_some 说明未分轨的原因和示例。
 
-飞牛 CUE 分轨、DTS 和 WMA 歌曲沿用现有曲目编号、鉴权和取流地址。同步报告的可选字段 `cue_pending` 表示待核验首数，多来源时飞牛的明细在 `parts`。核验失败的原因和例子仍在 `skipped_by`、`skipped_some`。
+音乐文件夹的实体 WMA 和飞牛普通 WMA 按原件同步。`format` 为 `wma`，`media_version` 对应原件 ETag 去掉引号后的值。播放、预取和下载共用可选查询参数 `wma=original|mp3`，不影响其他格式、STRM 和分轨。
 
-`/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 和 `wma: true` 分别表示飞牛转码的独立 DTS、WMA 歌曲。三者互斥。`from` 描述原文件，`missing_tail_ms` 只在缺尾时给出。曲库同步的大小和时长按实际单曲计算。网页、电视、音箱和原生客户端的播放与下载都返回同一份 MP3 320k，忽略其他有效音质档位。原生曲目的 `media_version` 与文件的 ETag 对应，Range 相对单曲开头计算。取不到完整单曲时返回 502。
+- **播放**用 `/api/here/audio?track=`、`/api/tv/v1/audio?track=` 或 `/api/client/v1/stream/{ref}`。只有显式传 `wma=original` 且没选压缩码率才返回原件（`audio/x-ms-wma`）。省略参数的旧客户端、`wma=mp3` 或选了压缩码率的请求都取 MP3 320k，即使选了 AAC。
+- **下载**用 `/api/client/v1/download/{ref}`。默认返回原件，原音质加 `wma=mp3` 返回 MP3 320k。指定 `quality=128|192|320` 时按该码率返回 MP3。原件和各码率副本的 ETag 分开，续传时 `If-Range` 不匹配就从头取。兼容转码失败返回 `502 no_audio`，不回退原件。
+- **音质**用 `/api/tech?track=`。不选档时按 `origin`（`folder` 或 `feiniu`）和 `format` 判断普通 WMA，排除 `strm`、`cue`、`dts`。请求兼容播放规格且已有副本时返回 MP3 320k，`from` 说明原件。
+
+飞牛 CUE 分轨（含 WMA 整轨）和独立 DTS 仍需核验。同步报告的可选字段 `cue_pending` 表示待核验首数，多来源时飞牛的明细在 `parts`。核验失败的原因和例子在 `skipped_by`、`skipped_some`。
+
+`/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 表示独立 DTS，两者互斥。`from` 描述原文件，`missing_tail_ms` 只在缺尾时给出。这两类歌曲播放与下载都返回核验过的 MP3 320k，忽略其他有效音质档位。大小、时长和 Range 以实际单曲为准，`media_version` 对应单曲 ETag。取不到完整单曲时返回 502。
 
 从残留 CUE 找回的单曲按完整文件播放。省流转码由本机 ffmpeg 完成。没有 ffmpeg 时，网页的 `/api/tech` 返回可选字段 `original_only: true`，表示只能播放原文件，无需轮询转码结果。
 
@@ -141,7 +151,7 @@
 | `DELETE /api/library/servers/{kind}` | 断开，删除保存的令牌，这家的歌从曲库清掉 |
 | `GET /api/library/shelf?seed=&from=` | 曲库页的新专辑、歌手和随手翻到的歌。带 `seed` 时 `picks` 是这一轮从第 `from` 首起的 12 首，`round` 是这一轮的总数，和播放会话的 `shelf` 来源同一个顺序；不带时每次随机抽 |
 | `GET /api/here` · `GET /api/here/audio?track=\|online=` | 在浏览器里放：要放的列表（`source=random` 是随机的 30 首），超过 20,000 首返回 400 `large_queue`；音频，`index=1` 时 FLAC 装进带索引的 MP4，不重新编码，给跳不准 FLAC 的浏览器；`kbps=320\|192\|128` 时转小再放，加 `codec=aac` 转成 AAC（.m4a，要 ffmpeg，没有时仍是 MP3）。在线音源超时或连不上时返回 503 `source_unavailable`，网页提示原因并跳过这首，连续 5 首（列表不足 5 首时为全部）都放不了才停下 |
-| `GET /api/here/audio?track=` · `?preload_online=` | 网页预取沿用成员登录，另带 `X-TrackFerry-Preload: <server_id>:<用户编号>` 和从零开始的有界 Range。曲库沿用正式播放的码率、编码和索引参数。在线只取已知且启用的原版本，不换源、不标记放不了。身份不一致或无法预备在线版本时可回 204。网页只接受带 `X-TrackFerry-Preload: 1` 且长度可核对的完整 200 或 206 音频，缺失时切歌走普通请求 |
+| `GET /api/here/audio?track=` · `?preload_online=` | 网页和 Windows 预取沿用成员登录，另带 `X-TrackFerry-Preload: <server_id>:<用户编号>` 和从零开始的有界 Range。曲库沿用正式播放的音质和 WMA 选择。在线只取已知且启用的原版本，不换源、不标记放不了。身份不一致或无法预备在线版本时可回 204。只接受带 `X-TrackFerry-Preload: 1` 且长度可核对的完整 200 或 206 音频，缺失时切歌走普通请求 |
 | `GET /api/library/search?q=` · `/shelf` · `/albums/{id}` · `/artist` | 搜索与浏览 |
 | `GET /api/library/artists` · `/api/library/albums` | 完整目录，每页 24 项。`page` 从 1 开始，超出范围时返回末页。`sort=name` 按名称，`tracks` 按歌曲数（歌手默认），`added` 按收录时间（专辑默认）。返回 `items`、`page`、`pages`、`total`。`GET /api/library/albums/{id}` 是一张专辑和它的歌：曲库服务器给了曲目号时按碟号、曲目号排，否则按文件名；`order=title` 按歌名排 |
 | `GET /api/library/favorites` · `/playlists` · `/playlists/{guid}` | 收藏、歌单、歌单详情。列表查询 `source` 可选 `local` 或具体曲库，`playlists?source=all` 读取全部。收藏条目的 `locations` 列出收藏位置，`unavailable` 列出未能读取的曲库 |
@@ -180,13 +190,15 @@
 | `PUT /api/sources/subsonic/{id}/badge` `{"badge":"data:image/png;base64,…"}` | 换上这台服务器的自选角标（正方形小图），空字符串恢复成服务器软件的徽标 |
 | `GET /api/acquire` · `PUT /api/acquire/settings` | 转存：能存的位置、已存多少、入库后扫描哪些曲库、任务列表；改设置（存到哪里、什么时候转存、音质、文件名排法、标签、封面、歌词等） |
 | `POST /api/acquire/tasks` `{"songs":[{"key":"","title":"","artist":"","album":""}],"favorite":false,"playlists":[]}` | 把歌加进转存队列；带 `favorite` 或 `playlists` 时入库后再点亮收藏、写进那些歌单 |
-| `POST /api/acquire/tasks/retry` `{"id":""}` · `POST /api/acquire/scan` · `POST /api/acquire/missing` `{"limit":0}` · `DELETE /api/acquire/tasks` | 重试一首（不带 `id` 重试全部没下成的）；通知曲库扫描；把缺歌清单排进转存队列；清掉已完成的 |
+| `POST /api/acquire/tasks/retry` `{"id":""}` · `POST /api/acquire/scan` · `POST /api/acquire/missing` `{"limit":0}` · `DELETE /api/acquire/tasks` | 重试原任务（不带 `id` 重试所有失败任务）、通知曲库扫描、把缺歌清单排进转存队列、清理已结束的任务 |
 | `POST /api/online/prepared` `{"songs":[{"key":"","title":"","artist":""}]}` | 一批在线歌的预载情况，最多 40 首：`state` 为 `ready`、`asking` 或 `dead`，`as` 是实际要用的那一份（`source`、`origin`、`key`） |
 | `GET /api/comments?title=&artist=\|online=&tab=&offset=` · `GET·PUT /api/comments/settings` `{"on":true,"covers":true}` | 一首歌的网易云热评，一页；热评开关，`covers` 为翻唱的歌找原唱的热评 |
 | `GET / POST / DELETE /api/sources/netease/account` | 网易云登录状态 / 用浏览器的 MUSIC_U 登录（`cookie`）/ 退出。返回里的 `prefer_vip` 是「会员优先」开关 |
 | `PUT /api/sources/netease/prefer` `{"prefer_vip":true}` | 会员优先，默认开启：网易云搜到可播版本时，最多多等 1 秒再用其他免费音源。返回同上 |
 | `POST / GET / DELETE /api/sources/netease/qr` | 取二维码内容 / 查扫码进度（waiting、scanned、expired、done）/ 取消 |
 | `GET·POST·DELETE /api/feiniu` · `GET /api/feiniu/discover` | 飞牛音乐登录与查找 |
+
+转存任务的 `status` 要结合本次 `message`、`saved_path` 和 `track_id` 判断。`done` 包括关闭自动扫描后只保存文件，`failed` 也可能是文件已保存、目标曲库尚未扫到，或已入库但收藏、歌单未全部同步。重试时只有在当前转存位置找到原文件，才从入库步骤接着处理。
 
 ### 文件夹里的 MV
 
@@ -427,6 +439,8 @@
 | `GET /api/cast` · `POST /api/cast/scan` · `PUT /api/cast/{id}` `{"on":true}` | 局域网里找到的 DLNA、Chromecast 设备；重新搜索；打开或关掉一台 |
 
 ## Android TV
+
+`GET /api/tv/v1/acquire` 的转存概览含 `auto_scan`，表示存好后是否通知曲库扫描，旧服务端缺此字段时视为未知。任务不含保存路径，按本次 `message`、`status` 和可选的 `track_id` 展示。电视可用 `POST /api/tv/v1/acquire/tasks` 排队，失败任务由管理员在网页原队列重试。
 
 电视服务启用后，网页端口也挂载 `/api/tv/v1/`，供 HTTPS 反代转发。探测响应中 `web` 为真时使用代理地址，媒体和控制请求仍须携带已配对电视的 Bearer 令牌。网页端口、非局域网或带转发标记的配对请求，须由全功能管理员向 `POST /api/tv/devices` 同时提交 `code` 和 `password`。未提供密码返回 `403 tv_password_required`，验证失败返回 `403 bad_password` 并计入限流。密码不会经过电视。局域网直连原有配对流程保留。
 
