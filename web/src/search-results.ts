@@ -1,4 +1,4 @@
-import type { OnlineSong } from '../api.ts';
+import type { OnlineSong } from './api.ts';
 
 export function searchMembersKey(serverId?: string, userId?: number, localScope?: string) {
   const scope = localScope ? 'local:' + localScope : (serverId ?? 'legacy') + ':' + (userId ?? 'guest');
@@ -24,7 +24,7 @@ export const onlineSongCategoryEnabled = (visibleCount: number, more: boolean) =
 export type OnlineSongPage = { songs: OnlineSong[]; page?: number; more?: boolean };
 
 /** Keep raw server pagination advancing even when a page adds no new visible rows. */
-export function appendOnlineSongPage(current: OnlineSongPage, incoming: OnlineSongPage, requestedPage: number): OnlineSongPage {
+export function appendOnlineSongPage<T extends OnlineSongPage>(current: T, incoming: OnlineSongPage, requestedPage: number) {
   const seen = new Set(current.songs.map((song) => song.key));
   const songs = [...current.songs];
   for (const song of incoming.songs) {
