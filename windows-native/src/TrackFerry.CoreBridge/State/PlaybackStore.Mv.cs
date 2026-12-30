@@ -8,6 +8,7 @@ namespace TrackFerry.CoreBridge.State;
 public sealed partial class PlaybackStore
 {
     private MvDeck? _mvDeck;
+    private int _mvHandoff;
     private volatile bool _mvHolds;  // 歌还在加载就打开了 MV：加载好以后也不出声
     private (string? Device, bool AutoRate)? _mvBorrowed; // 独占输出先让给 MV，记着原来怎么设的
     private bool _mvNeedsOutput;
@@ -99,7 +100,7 @@ public sealed partial class PlaybackStore
             if (track is null) return null;
             var count = local ? store.QueueTotalCount
                 : store._savedLibraryQueue is not null ? store._savedLibraryCount : store._savedLocalQueue?.Count ?? 0;
-            var key = $"{Volatile.Read(ref store._playRequestGeneration)}:{track.Id}";
+            var key = $"{Volatile.Read(ref store._playRequestGeneration)}:{Volatile.Read(ref store._mvHandoff)}:{track.Id}";
             var on = Volatile.Read(ref _resuming)?.Key == key || (local ? store.IsPlaying : store._savedLocalPlaying);
             return new(key, track.Id, on, count);
         }

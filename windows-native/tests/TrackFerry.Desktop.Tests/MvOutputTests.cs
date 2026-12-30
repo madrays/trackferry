@@ -1,3 +1,4 @@
+using System.Reflection;
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
@@ -110,6 +111,49 @@ public sealed class MvOutputTests
             second.Back();
             Assert.NotEqual(0, audio.ReadClockSnapshot().IsPlaying);
         }
+    }
+
+    [Theory]
+    [InlineData("view", false)]
+    [InlineData("rejected", false)]
+    [InlineData("confirmed", false)]
+    [InlineData("view", true)]
+    [InlineData("rejected", true)]
+    [InlineData("confirmed", true)]
+    public async Task OnlyConfirmedHandoffTakesTheSongAwayFromFolderVideo(string action, bool waitingForDevice)
+    {
+        using var audio = new DelayedAudio();
+        var repo = DispatchProxy.Create<IMusicRepository, PlaybackStoreTests.PlaybackStub>();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager());
+        var speaker = new OutputTarget("speaker", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        var local = store.ActiveOutputTarget;
+        var tracks = (await new SandboxMusicRepository().GetLibraryTracksAsync()).Take(2).ToArray();
+        await store.PlayQueueAsync(tracks);
+        await audio.ConfigureOutputAsync("dac", ExclusiveBitPerfect, false);
+        var handoff = action == "view" ? null : store.HandoffCurrentToTargetAsync(speaker);
+        if (handoff != null) Assert.False(handoff.IsCompleted);
+        var leave = new MvLeave(null, store.Mv, null, _ => { });
+        await store.BorrowOutputForMvAsync();
+        var release = audio.DelayNext();
+        var ui = new ResumeQueue();
+        if (waitingForDevice) ui.Close(leave);
+
+        if (handoff == null) await store.SelectOutputTargetAsync(speaker);
+        else
+        {
+            ((PlaybackStoreTests.PlaybackStub)repo).Push.SetResult(action == "confirmed");
+            Assert.Equal(action == "confirmed", await handoff);
+        }
+        if (!waitingForDevice) ui.Close(leave);
+        Assert.Equal(action != "confirmed", store.Mv.Song()!.On);
+        var returned = store.ReturnMvOutput();
+        release.SetResult(true);
+        await returned;
+        if (waitingForDevice || action != "confirmed") await ui.RunAsync();
+        await store.SelectOutputTargetAsync(local);
+        Assert.Equal(tracks[0].Id, store.CurrentTrack?.Id);
+        Assert.Equal(action != "confirmed", store.IsPlaying);
+        Assert.Equal(action != "confirmed", audio.ReadClockSnapshot().IsPlaying != 0);
     }
 
     [Theory]

@@ -1587,7 +1587,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         var releaseFailed = false;
         if (fromLocal)
+        {
+            // 远端确认接手后，本机仍保留同一首歌。先撤销 MV 的续播资格，再等本机停稳。
+            Interlocked.Increment(ref _mvHandoff);
             await _audioEngine.PauseAsync(ct).ConfigureAwait(false);
+        }
         else if (previous.Id != target.Id && _apiClient is not null)
         {
             var stopped = await _apiClient.PauseSourceAsync(previous, sourceSnapshot!, ct).ConfigureAwait(false);
