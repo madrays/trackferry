@@ -137,7 +137,7 @@ export function QualityCard() {
   );
 }
 
-function Row({ title, hint, children }: { title: ReactNode; hint: ReactNode; children: ReactNode }) {
+export function Row({ title, hint, children }: { title: ReactNode; hint: ReactNode; children: ReactNode }) {
   return (
     <div className="q-row">
       <span><b>{title}</b><small>{hint}</small></span>
@@ -146,7 +146,7 @@ function Row({ title, hint, children }: { title: ReactNode; hint: ReactNode; chi
   );
 }
 
-function Seg<T extends string | number | boolean>({ label, value, options, onPick, busy }: { label: string; value: T; options: { value: T; label: ReactNode; off?: boolean }[]; onPick: (v: T) => unknown; busy?: boolean }) {
+export function Seg<T extends string | number | boolean>({ label, value, options, onPick, busy }: { label: string; value: T; options: { value: T; label: ReactNode; off?: boolean }[]; onPick: (v: T) => unknown; busy?: boolean }) {
   return (
     <div className="q-seg" role="radiogroup" aria-label={label}>
       {options.map((o) => (

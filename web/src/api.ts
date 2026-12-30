@@ -1102,6 +1102,8 @@ export function setUnauthorizedHandler(f: () => void) {
   onUnauthorized = f;
 }
 
+export const audioSourcesChanged = 'trackferry:audio-sources-changed';
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'trackferry' };
   const version = experienceVersion();
@@ -1126,6 +1128,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new ApiError(0, 'offline', '连不上 TrackFerry，请确认 NAS 上的服务在运行');
   }
   if (version !== experienceVersion()) throw new DOMException('登录状态已变化', 'AbortError');
+  if (typeof window !== 'undefined' && res.ok && method !== 'GET' && /^\/api\/(?:sources|feiniu|library\/(?:sources|servers|folder))(?:[/?]|$)/.test(path) &&
+      !/\/(?:try|badge|qr)$/.test(path))
+    window.dispatchEvent(new Event(audioSourcesChanged));
   if (res.status === 204) return undefined as T;
   let data: any = null;
   try {
@@ -1139,6 +1144,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password') && !path.startsWith('/api/me/password') && !path.startsWith('/api/xiaomi/password') && !(path === '/api/feiniu' && method === 'POST')) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? (res.status >= 502 && res.status <= 504 ? 'TrackFerry 这会儿没回话，可能正在重启，稍后再试' : res.status >= 500 ? 'TrackFerry 出了点问题，稍后再试' : `没办成（${res.status}）`), data?.detail);
   }
+  if (typeof window !== 'undefined' && path === '/api/sources/netease/qr' && data?.state === 'done')
+    window.dispatchEvent(new Event(audioSourcesChanged));
   // 只认平台状态表和服务器列表：搜歌结果里的 sources 不带角标，拿它当「没角标」会把角标清掉。
   if (Array.isArray(data?.sources) && data.sources.every((x: { source?: unknown; ok?: unknown }) => typeof x?.source === 'string' && typeof x?.ok === 'number')) {
     learnSources(data.sources.map((x: { source: string; label?: string; brand?: string; badge?: string; enabled?: boolean }) => ({ ...x, badge: x.badge ?? '' })));

@@ -28,7 +28,9 @@ export const connected = (devices: Device[]) => devices.filter((d) => d.in_accou
 /** The pick of 流转's list: an output, or '' for all of them. */
 export const useChosen = () => useSyncExternalStore(subscribe, () => chosen);
 /** The output picked to play on and to show. Hooks that resolve it live in outputs.ts. */
-export const usePick = () => useSyncExternalStore(subscribe, () => localPlayer() ? HERE : aimed);
+export const currentPick = () => localPlayer() ? HERE : aimed;
+export const usePick = () => useSyncExternalStore(subscribe, currentPick);
+export { subscribe as watchPick };
 export { choose };
 
 function subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }

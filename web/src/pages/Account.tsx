@@ -33,6 +33,7 @@ import { ThisDevice } from '../components/ThisDevice';
 import { BrandSetting } from '../components/BrandSetting';
 import { Sources } from '../components/Sources';
 import { QualityCard } from '../components/QualityCard';
+import { PreloadCard } from '../components/PreloadCard';
 import { ServersCard } from '../components/Servers';
 import { AcquireCard } from '../components/AcquireCard';
 import { StorageCard } from '../components/Storage';
@@ -331,6 +332,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
         {modeOpen && <ModeSheet session={session} {...modeActions} close={() => setModeOpen(false)} />}
       </>}
       <QualityCard />
+      <PreloadCard />
       <ConnectionCard />
       </SettingGroup>
 

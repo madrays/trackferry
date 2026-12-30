@@ -145,6 +145,11 @@ export class PlaySession implements Hand<HereSong> {
   get partial() { return !this.id && !this.off && this.part; }
   get source() { return this.make && !this.edited ? JSON.stringify(this.make.source) : ''; }
   get migrating() { return this.key.startsWith('migrate:'); }
+  /** 手里这段的顺序已经确定。重建、改模式或补发操作时先不猜下一首。 */
+  get preloadVersion() {
+    if (!this.owns(this.id) || this.around || this.ops.length || this.syncedMode !== this.mode) return;
+    return `${this.id}/${this.rev}/${this.check}/${this.touched}`;
+  }
   /** 这页正独占着指定会话（非借用、未离开）。 */
   owns(id: string) { return !!id && this.id === id && !this.shared && !this.left && !this.gone; }
   /** 发现别的标签页正用着同一份：退回借用态，下次操作建自己的。 */

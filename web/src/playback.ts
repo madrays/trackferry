@@ -6,7 +6,7 @@ import { readPlace, type Place } from './nav';
 import { activeTV, commandTV, tvID } from './tv';
 import { setTook } from './took';
 import { QUEUE_PUSH_MOST } from './listRules';
-import { cancelPendingList, hereNow, listedHere, listHere, onlineHere, playbackSource, playHere, playSongsHere, type New } from './here';
+import { cancelPendingList, clearPreload, hereNow, listedHere, listHere, onlineHere, playbackSource, playHere, playSongsHere, type New } from './here';
 
 type Snapshot = { list: string; tracks: HereListed[]; playlistID?: string; ordered?: boolean };
 export type ListPlayback =
@@ -69,6 +69,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
     return 'started';
   }
 
+  if (how === 'now') clearPreload();
   if ('picks' in what && what.picks.all && listOnServer(output)) what = { collection: { source: 'library', order: what.picks.all }, start: what.start };
   if ('online' in what) { const w = windowed(what.online.songs, what.start); what = { online: { ...what.online, songs: w.songs }, start: w.start }; }
   if ('rows' in what) { const w = windowed(what.rows.songs, what.start); what = { rows: { ...what.rows, songs: w.songs }, start: w.start }; }
