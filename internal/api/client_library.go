@@ -97,6 +97,8 @@ func clientTrackFrom(t store.TrackRow) clientTrack {
 	version := ""
 	if t.Cue != nil {
 		version = t.Cue.Version
+	} else if feiniuWMA(t) {
+		version = strings.Trim(trackETag(t, "original", "wma"), `"`)
 	} else if t.MTimeMS > 0 {
 		version = fmt.Sprintf("%d:%d", t.Size, t.MTimeMS)
 	}
@@ -427,6 +429,10 @@ func trackETag(t store.TrackRow, quality, codec string) string {
 		return `"` + t.Cue.Version + `"`
 	}
 	raw := fmt.Sprintf("track:%d:%d:%d:%s:%s", t.ID, t.Size, t.MTimeMS, quality, codec)
+	if feiniuWMA(t) {
+		// 飞牛通常没有文件修改时间，换源和原件规格变动也要让旧分段失效。
+		raw += fmt.Sprintf(":%s:%d:%d:%d:%d", t.Path, t.AddedMS, t.DurationMS, t.SampleRate, t.Bits)
+	}
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + hex.EncodeToString(sum[:8]) + `"`
 }
@@ -454,6 +460,9 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 	if t.Cue != nil && (t.Cue.Local == nil || kbps == 0) {
 		return base + "." + t.Format
 	}
+	if kbps == 0 && feiniuWMA(t) {
+		return base + ".wma"
+	}
 	if kbps > 0 {
 		if aac {
 			ext = ".m4a"
@@ -478,6 +487,11 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 		}
 	}
 	return base + ext
+}
+
+func setTrackDownload(w http.ResponseWriter, t store.TrackRow, kbps int, aac bool) {
+	fname := safeDownloadFilename(t, kbps, aac)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fname, url.PathEscape(fname)))
 }
 
 // clientStream 提供在线播放流（/stream/{ref}）与离线下载（/download/{ref}），
@@ -568,6 +582,10 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
+		if feiniuWMA(t) {
+			s.serveWMA(w, r, t, kbps, download)
+			return
+		}
 
 		local := t.Cue != nil && t.Cue.Local != nil
 		recovered := s.Library.OriginalOnly(t.Path)
@@ -588,8 +606,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 		}
 
 		if download {
-			fname := safeDownloadFilename(t, kbps, aac && s.Stream.AAC())
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fname, url.PathEscape(fname)))
+			setTrackDownload(w, t, kbps, aac && s.Stream.AAC())
 		}
 
 		label := strings.Trim(t.Artist+" - "+t.Title, " -")
