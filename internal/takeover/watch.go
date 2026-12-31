@@ -227,6 +227,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				// A speaker reading the URL is not proof that its player started.
 				p, err := e.sp.PlayStatus(ctx, r.req.DeviceID)
 				if err == nil && p.Playing() && !r.foreign(p) {
+					r.sawAudioID = r.sawAudioID || p.AudioID != ""
 					r.player = &p
 					break
 				}

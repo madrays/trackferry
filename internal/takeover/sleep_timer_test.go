@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -961,4 +962,43 @@ func TestSleepTimerRevokeBeforePark(t *testing.T) {
 			})
 		})
 	}
+}
+func TestSleepTimerSeekLosesFirstID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		_, sp, st := setup(t)
+		timerDevices(t, st)
+		var once atomic.Bool
+		s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+			if len(sp.urls()) != 2 || !once.CompareAndSwap(false, true) {
+				p.AudioID = ""
+			}
+		}}
+		e, d := startTimerTest(t, ctx, st, s)
+		if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
+			t.Fatal(err)
+		}
+		r := resumableSleepSong(sp, time.Hour)
+		r.ForcePlayAPI = xiaomi.PlayAPIURL
+		r.Track.Resume = func(_ context.Context, at time.Duration) (Track, time.Duration, error) {
+			return Track{URL: "http://music.example.com/part", Fetched: sp.fetch, streaming: func() bool { return true }}, at, nil
+		}
+		run, err := e.Start(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Second)
+		if err = e.Seek(ctx, "d1", time.Minute, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !once.Load() {
+			t.Fatal("no ID at seek")
+		}
+		time.Sleep(time.Minute)
+		if p, err := e.SleepTimer(ctx, "d1"); err != nil || p.State != "failed" || s.paused {
+			t.Errorf("state=%+v paused=%v err=%v", p, s.paused, err)
+		}
+		e.CancelRun("d1", run.ID)
+		<-e.device("d1").runDone
+	})
 }

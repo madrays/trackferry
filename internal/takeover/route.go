@@ -37,15 +37,19 @@ func ResolveSpeakerRoute(dev store.Device, streams *stream.Server) (route, prima
 	return primary, streams.BaseFor(primary), alt, streams.BaseFor(alt)
 }
 
+func streamingAudio(h *stream.Handle) func() bool {
+	return func() bool {
+		s := h.Served()
+		return s.Open && s.Bytes > 0 && (s.Total <= 0 || s.Bytes < s.Total)
+	}
+}
+
 // ApplyTrackRoute 用音箱对应的主/备线路填充 Track 的取流地址。
 func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stream.Server) {
 	if t == nil || h == nil || streams == nil {
 		return
 	}
-	t.streaming = func() bool {
-		s := h.Served()
-		return s.Open && s.Bytes > 0 && (s.Total <= 0 || s.Bytes < s.Total)
-	}
+	t.streaming = streamingAudio(h)
 	route, primaryBase, altRoute, altBase := ResolveSpeakerRoute(dev, streams)
 	if primaryBase != "" {
 		t.URL = h.URLWithBase(primaryBase)
