@@ -668,7 +668,7 @@ public sealed class MvDanmakuTests
         public Task<IReadOnlyList<DownloadTaskItem>> GetDownloadTasksAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<DownloadTaskItem> EnqueueDownloadAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CachePoolStatus> GetCachePoolStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task UpdateCachePolicyAsync(long limitBytes, bool wifiOnlyLossless, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task UpdateCachePolicyAsync(long? limitBytes, bool? wifiOnlyLossless, CancellationToken ct = default) => throw new NotImplementedException();
         public Task ClearCachePoolAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<DiscoveredServer>> DiscoverLanServersAsync(CancellationToken ct = default) => throw new NotImplementedException();
     }

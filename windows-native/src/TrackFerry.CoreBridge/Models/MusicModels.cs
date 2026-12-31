@@ -386,7 +386,10 @@ public sealed record CachePoolStatus(
     long UsedBytes,
     long LimitBytes,
     int CachedTrackCount,
-    bool WifiOnlyLossless
+    bool WifiOnlyLossless,
+    long DownloadedBytes = 0,
+    int DownloadedTrackCount = 0,
+    bool CleanupFailed = false
 );
 
 /// <summary>

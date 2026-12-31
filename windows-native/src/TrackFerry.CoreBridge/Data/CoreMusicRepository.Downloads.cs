@@ -72,6 +72,12 @@ public sealed partial class CoreMusicRepository
         var type = headers.ContentType?.MediaType?.ToLowerInvariant();
         if (_wifiOnlyLossless && PlaybackCache.DownloadConnection != PreloadConnection.Unmetered &&
             type is not ("audio/mpeg" or "audio/mp3" or "audio/aac")) return false;
+        return CompleteResponse(response);
+    }
+
+    private static bool CompleteResponse(HttpResponseMessage response)
+    {
+        var headers = response.Content.Headers;
         if (headers.ContentLength is <= 1024 || headers.ContentEncoding.Any(x => x != "identity")) return false;
         return response.StatusCode switch
         {

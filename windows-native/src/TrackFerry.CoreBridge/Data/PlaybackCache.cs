@@ -20,7 +20,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private long _playingRouteVersion;
     private string? _playingKey;
     internal string? WmaMp3TrackId { get; private set; }
-    private string? _openingKey;
+    // 后来的播放请求会替换 _load，但较早的引擎调用可能还没有退出。
+    private readonly Dictionary<long, string> _openingKeys = [];
     private long _load;
     private Entry? _ready;
     private Entry? _playing;
@@ -154,7 +155,11 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         {
             if (expectedLoad is not null && _load != expectedLoad) return;
             _load++;
-            _openingKey = _playingKey = null;
+            if (_playingKey is not null)
+            {
+                _playingKey = null;
+                repository.RequestStreamTrim();
+            }
             WmaMp3TrackId = null;
             if (_playing is null) return;
             var previous = _playing;
@@ -210,27 +215,23 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         return scope + "/" + Key(scope, "", track, options);
     }
 
-    public void Evict(FileInfo file)
+    // 枚举、排序都在后台做。只在最后核对并删除单个文件时和开始打开文件互斥。
+    internal bool TryEvict(FileInfo file)
     {
-        if (!CoreMusicRepository.IsStreamCacheFile(file.Name)) return;
         var key = Path.GetFileNameWithoutExtension(file.Name);
         lock (_gate)
         {
-            if (key == _playingKey || key == _openingKey) return;
-            Delete(file.FullName);
+            if (_closed || string.Equals(key, _playingKey, StringComparison.OrdinalIgnoreCase) ||
+                _openingKeys.Values.Contains(key, StringComparer.OrdinalIgnoreCase)) return false;
+            if (!CoreMusicRepository.IsStreamCacheFile(file.Name) ||
+                file.DirectoryName != Path.GetFullPath(repository.StreamCacheDirectory) ||
+                !CoreMusicRepository.SafeCacheDirectory(file.Directory!)) throw new IOException();
+            var current = new FileInfo(file.FullName);
+            if (!CoreMusicRepository.CompleteFile(current) || current.IsReadOnly || current.Length != file.Length ||
+                current.LastWriteTimeUtc != file.LastWriteTimeUtc) throw new IOException();
+            current.Delete();
+            return true;
         }
-    }
-
-    public void TrimStreams()
-    {
-        try
-        {
-            foreach (var file in new DirectoryInfo(repository.StreamCacheDirectory).GetFiles()
-                .Where(f => CoreMusicRepository.IsStreamCacheFile(f.Name)).OrderByDescending(f => f.LastWriteTimeUtc).Skip(24))
-                Evict(file);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     private bool IsCached(TrackItem track, string uri)
@@ -271,14 +272,15 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             load = ++_load;
             routeVersion = _routeVersion;
             var http = ServerAuthGuard.TryParseOrigin(uri) is not null;
-            streamKey = _openingKey = http ? StreamKey(track, uri) : null;
-            if (wma && disconnected && Path.GetDirectoryName(uri) == repository.StreamCacheDirectory &&
+            streamKey = http ? StreamKey(track, uri) : null;
+            var openingKey = streamKey;
+            if (!http && Path.GetDirectoryName(uri) == repository.StreamCacheDirectory &&
                 CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(uri)))
-                _openingKey = Path.GetFileNameWithoutExtension(uri);
+                openingKey = Path.GetFileNameWithoutExtension(uri);
             // 断线时沿用已取完那一份的音质。期间若换过线路或改过音质，必须重新按实际地址核对。
             bool Matches(Entry entry)
             {
-                var key = _openingKey;
+                var key = openingKey;
                 if (disconnected && NativeAudioEngine.IsSandboxUri(uri) &&
                     (!wma || repository.MatchesOfflineWmaOptions(entry.MediaOptions, WmaAudio.Original(entry.Path))) &&
                     (entry == _ready || _playingRouteVersion == routeVersion))
@@ -294,6 +296,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             }
             else opening = _playing is { } playing && Matches(playing) ? playing : null;
             if (opening is not null) _opening.Add(opening);
+            if (openingKey is not null) _openingKeys.Add(load, openingKey);
             Reset();
             _cleared = false;
             CancelWma();
@@ -353,7 +356,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             lock (_gate)
             {
                 if (_load != load || !current() || ct.IsCancellationRequested) return;
-                _playingKey = _openingKey;
+                _playingKey = hit is null ? _openingKeys.GetValueOrDefault(load) : null;
                 WmaMp3TrackId = wma && !WmaAudio.Original(hit?.Path ?? uri) ? track.Id : null;
                 _playingRouteVersion = routeVersion;
                 var previous = _playing;
@@ -371,7 +374,9 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         {
             lock (_gate)
             {
-                if (_load == load) _openingKey = null;
+                // 失败、取消和被后一次点歌抢先完成的请求也必须释放保护。
+                _openingKeys.Remove(load);
+                repository.RequestStreamTrim();
                 if (_openingWma == openingWma) _openingWma = null;
                 openingWma?.Dispose();
                 if (opening is not null)
@@ -408,11 +413,12 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             long remaining = 0;
             try
             {
-                if (dir.Exists)
+                if (dir.Exists && CoreMusicRepository.SafeCacheDirectory(dir))
                 {
                     foreach (var file in dir.EnumerateFiles("next-*"))
                     {
-                        if (!IsTemporary(file.Name) || InUse(file.Name)) continue;
+                        if (!IsTemporary(file.Name) || InUse(file.Name) ||
+                            (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                         if ((manual || file.LastWriteTimeUtc <= cutoff) && Delete(file.FullName)) continue;
                         deferred = true;
                         remaining += file.Length;

@@ -110,7 +110,7 @@ public interface IMusicRepository
             (failed > 0 ? $"，失败或不可用 {failed} 首" : "");
     }
     Task<CachePoolStatus> GetCachePoolStatusAsync(CancellationToken ct = default);
-    Task UpdateCachePolicyAsync(long limitBytes, bool wifiOnlyLossless, CancellationToken ct = default);
+    Task UpdateCachePolicyAsync(long? limitBytes, bool? wifiOnlyLossless, CancellationToken ct = default);
     Task ClearCachePoolAsync(CancellationToken ct = default);
 
     Task<IReadOnlyList<DiscoveredServer>> DiscoverLanServersAsync(CancellationToken ct = default);

@@ -41,6 +41,7 @@ public sealed partial class PlaybackPreloadTests
     {
         public List<(string Query, string Owner, long? Last)> Requests { get; } = [];
         public int Streams;
+        public Func<HttpResponseMessage> StreamReply = Audio;
         public int Downloads;
         public int Lyrics;
         public Func<CancellationToken, Task<HttpResponseMessage>> Reply = _ => Task.FromResult(Audio());
@@ -66,7 +67,7 @@ public sealed partial class PlaybackPreloadTests
             if (uri.AbsolutePath.StartsWith("/api/client/v1/stream/"))
             {
                 Streams++;
-                return Task.FromResult(Audio());
+                return Task.FromResult(StreamReply());
             }
             if (uri.AbsolutePath.StartsWith("/api/client/v1/download/")) { Downloads++; return Task.FromResult(Audio()); }
             if (uri.AbsolutePath.EndsWith("/lyrics")) Lyrics++;
@@ -93,6 +94,7 @@ public sealed partial class PlaybackPreloadTests
         public bool HasCompleteSource { get; set; } = true;
         public bool RejectNextFile;
         public Func<Task>? OpeningFile;
+        public Func<Task>? OpeningStream;
         public Task? Stopping;
         public List<string> Opened { get; } = [];
         public int Starts;
@@ -120,6 +122,7 @@ public sealed partial class PlaybackPreloadTests
             {
                 var dest = Path.Combine(repo.StreamCacheDirectory, repo.PlaybackCache.StreamKey(track, streamUri));
                 if (!File.Exists(dest + ".flac")) await repo.DownloadAuthenticatedAudioToFileAsync(streamUri, dest, null, ct);
+                if (OpeningStream is { } wait) await wait();
             }
             At = 0;
         }

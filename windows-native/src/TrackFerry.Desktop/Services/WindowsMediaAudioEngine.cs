@@ -209,7 +209,6 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
         var hash = _cache.StreamKey(track, streamUri);
         var directory = CacheDirectory;
         var existing = FindCachedAudioByPrefix(directory, hash);
-        if (existing is null) TrimStreamCache();
         return (existing, Path.Combine(directory, hash + ".audio"));
     }
 
@@ -328,7 +327,6 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
             return null;
         }
 
-        TrimStreamCache();
         return savedPath;
     }
 
@@ -416,12 +414,6 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
             }
         }
         catch { }
-    }
-
-    private void TrimStreamCache()
-    {
-        CleanupOldPreviewFiles();
-        _cache.TrimStreams();
     }
 
     /// <summary>

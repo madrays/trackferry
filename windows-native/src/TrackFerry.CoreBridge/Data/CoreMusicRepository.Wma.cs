@@ -177,7 +177,6 @@ public sealed partial class CoreMusicRepository
         var saved = await SaveAudioAsync(uri, prefix, null, null, ct, extension).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (saved is null) throw new IOException("未取到完整的歌曲。");
-        PlaybackCache.TrimStreams();
         return saved;
     }
 

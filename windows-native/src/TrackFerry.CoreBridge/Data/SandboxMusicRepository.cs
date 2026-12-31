@@ -23,7 +23,7 @@ public sealed class SandboxMusicRepository : IMusicRepository
     private readonly Dictionary<string, (string RawLrc, string? TransLrc, int OffsetMs)> _lyricsByTrack;
     private readonly Dictionary<string, List<TrackComment>> _commentsByTrack;
 
-    private long _cacheLimitBytes = 8L * 1024 * 1024 * 1024; // 默认 8 GB
+    private long _cacheLimitBytes = PlaybackCacheLimit.Default;
     private long _cacheUsedBytes = 1_420_000_000L;           // 已用 1.42 GB
     private bool _wifiOnlyLossless = true;
 
@@ -554,7 +554,6 @@ public sealed class SandboxMusicRepository : IMusicRepository
                 "已缓存 (本地秒播)",
                 DateTimeOffset.UtcNow);
             _downloads.Insert(0, task);
-            _cacheUsedBytes = Math.Min(_cacheLimitBytes, _cacheUsedBytes + bytes);
 
             var idx = _tracks.FindIndex(t => t.Id == track.Id);
             if (idx >= 0)
@@ -569,17 +568,21 @@ public sealed class SandboxMusicRepository : IMusicRepository
     {
         lock (_sync)
         {
-            var cachedCount = _tracks.Count(t => t.IsCachedOffline);
-            return Task.FromResult(new CachePoolStatus(_cacheUsedBytes, _cacheLimitBytes, cachedCount, _wifiOnlyLossless));
+            var completed = _downloads.Where(d => d.DownloadedBytes > 0 && d.DownloadedBytes == d.TotalBytes).ToArray();
+            var cachedCount = _cacheUsedBytes == 0 ? 0 : _tracks.Count(t => t.IsCachedOffline && completed.All(d => d.TrackId != t.Id));
+            return Task.FromResult(new CachePoolStatus(_cacheUsedBytes, _cacheLimitBytes, cachedCount, _wifiOnlyLossless,
+                completed.Sum(d => d.DownloadedBytes), completed.Length));
         }
     }
 
-    public Task UpdateCachePolicyAsync(long limitBytes, bool wifiOnlyLossless, CancellationToken ct = default)
+    public Task UpdateCachePolicyAsync(long? limitBytes, bool? wifiOnlyLossless, CancellationToken ct = default)
     {
         lock (_sync)
         {
-            _cacheLimitBytes = Math.Max(512L * 1024 * 1024, limitBytes);
-            _wifiOnlyLossless = wifiOnlyLossless;
+            if (limitBytes is < PlaybackCacheLimit.Minimum) throw new ArgumentOutOfRangeException(nameof(limitBytes));
+            _cacheLimitBytes = limitBytes ?? _cacheLimitBytes;
+            _cacheUsedBytes = Math.Min(_cacheUsedBytes, _cacheLimitBytes);
+            _wifiOnlyLossless = wifiOnlyLossless ?? _wifiOnlyLossless;
         }
         return Task.CompletedTask;
     }
@@ -589,10 +592,10 @@ public sealed class SandboxMusicRepository : IMusicRepository
         lock (_sync)
         {
             _cacheUsedBytes = 0;
-            _downloads.Clear();
             for (var i = 0; i < _tracks.Count; i++)
             {
-                _tracks[i] = _tracks[i] with { IsCachedOffline = false };
+                var pinned = _downloads.Any(d => d.TrackId == _tracks[i].Id && d.DownloadedBytes > 0 && d.DownloadedBytes == d.TotalBytes);
+                _tracks[i] = _tracks[i] with { IsCachedOffline = pinned };
             }
         }
         return Task.CompletedTask;
