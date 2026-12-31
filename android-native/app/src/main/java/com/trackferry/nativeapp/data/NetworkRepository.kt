@@ -2302,8 +2302,12 @@ class NetworkRepository(
             check(current())
             val failure = result.exceptionOrNull()
             // 同一服务端换账号、线路或使用模式后，仍不能把缺失路由当成旧服。
-            if (body == null && failure is AdminApiException && failure.statusCode == 404 &&
-                failure.errorCode == "not_found" && serverId !in serversWithSpeakerTimers) return@withContext null
+            if (failure is AdminApiException) {
+                when (failure.statusCode to failure.errorCode) {
+                    409 to "device_off", 404 to "no_device" -> serversWithSpeakerTimers.add(serverId)
+                    404 to "not_found" -> if (body == null && serverId !in serversWithSpeakerTimers) return@withContext null
+                }
+            }
             val timer = SpeakerTimer.parse(result.getOrThrow())
             serversWithSpeakerTimers.add(serverId)
             if (minutes != null) {

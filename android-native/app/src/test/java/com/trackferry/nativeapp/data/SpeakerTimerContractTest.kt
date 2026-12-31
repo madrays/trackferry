@@ -150,6 +150,20 @@ class SpeakerTimerContractTest {
         assertEquals(3, requests.size)
     }
 
+    @Test fun firstDeviceOffProvesTimerSupport() = checkDeviceError(409, "device_off")
+
+    @Test fun firstMissingDeviceProvesTimerSupport() = checkDeviceError(404, "no_device")
+
+    private fun checkDeviceError(status: Int, code: String) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        reply = { status to """{"error":"$code"}""" }
+        val denied = runCatching { repository.SpeakerTimerSession(id).request() }.exceptionOrNull() as? AdminApiException
+        assertEquals(code, denied?.errorCode)
+        reply = { 404 to """{"error":"not_found"}""" }
+        val missing = runCatching { repository.SpeakerTimerSession(id).request() }.exceptionOrNull() as? AdminApiException
+        assertEquals("not_found", missing?.errorCode)
+    }
+
     @Test fun onlyAMissingGetRouteEnablesLegacyAndNeverAfterSupportWasConfirmed() = runBlocking {
         repository.refreshOutputs().getOrThrow()
         val session = repository.SpeakerTimerSession(id)
