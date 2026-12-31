@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.data
 
+import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.model.PlayMode
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.AdminApiException
@@ -85,17 +86,18 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
         queue
     }
 
-    /** 旧服务端只支持曲库页。按同一排序取到末页，编号重复或总数变化时不替换队列。 */
+    /** 整库下载和旧服务端连播都按「全部歌曲」的页长读取，编号重复或总数变化时中止。 */
     suspend fun legacyLibrary(sort: String, expected: Int): List<Track> = withContext(Dispatchers.IO) {
+        val pageSize = ListRules.LIBRARY_PAGE
         val tracks = ArrayList<Track>()
         val seen = hashSetOf<String>()
         do {
-            val page = tracks.size / 100 + 1
-            val result = owner.request("GET", "/api/library/tracks?page=$page&size=100&sort=$sort")
+            val page = tracks.size / pageSize + 1
+            val result = owner.request("GET", "/api/library/tracks?page=$page&size=$pageSize&sort=$sort")
             val count = result.getInt("total")
             val items = result.getJSONArray("items")
             check(count == expected && result.getInt("page") == page &&
-                items.length() == minOf(100, count - tracks.size) && items.length() > 0) { CHANGED }
+                items.length() == minOf(pageSize, count - tracks.size) && items.length() > 0) { CHANGED }
             val base = owner.catalogBase()
             for (i in 0 until items.length()) {
                 val track = ClientApiService.parseTrackObject(items.getJSONObject(i), base, "", "original").copy(streamUrl = null)

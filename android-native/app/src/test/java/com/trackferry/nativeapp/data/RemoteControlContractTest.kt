@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.data
 
 import com.sun.net.httpserver.HttpServer
+import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.QualityTier
@@ -89,23 +90,60 @@ class RemoteControlContractTest {
         assertFalse(random.has("track_id"))
     }
 
-    @Test fun legacyLibraryUsesTheTailAndRejectsRepeatedPages() = runBlocking {
-        var repeat = false
+    private fun serveLibraryPages(reply: (Int) -> JSONObject): List<Map<String, String>> {
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Map<String, String>>()
         server.createContext("/api/library/tracks") { exchange ->
-            val page = exchange.requestURI.query.substringAfter("page=").substringBefore("&").toInt()
-            val first = if (repeat) 0 else (page - 1) * 100
-            val rows = org.json.JSONArray()
-            for (id in first + 1..minOf(309, first + 100)) rows.put(JSONObject().put("id", id).put("title", "歌曲$id"))
-            val body = JSONObject().put("items", rows).put("total", 309).put("page", page).toString().toByteArray()
+            val query = exchange.requestURI.query.split('&').associate { it.substringBefore('=') to it.substringAfter('=') }
+            requests.add(query)
+            val body = reply(query.getValue("page").toInt()).toString().toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
+        return requests
+    }
+
+    private fun libraryPage(page: Int, total: Int, repeatFirst: Boolean = false): JSONObject {
+        val size = ListRules.LIBRARY_PAGE
+        val first = if (repeatFirst) 0 else (page - 1) * size
+        val rows = org.json.JSONArray()
+        for (id in first + 1..minOf(total, first + size)) rows.put(JSONObject().put("id", id).put("title", "歌曲$id"))
+        return JSONObject().put("items", rows).put("total", total).put("page", page)
+    }
+
+    @Test fun legacyLibraryStopsAtTheLastFullOrPartialPage() = runBlocking {
+        val size = ListRules.LIBRARY_PAGE
+        val total = java.util.concurrent.atomic.AtomicInteger()
+        val requests = serveLibraryPages { page -> libraryPage(page, total.get()) }
+        val api = PlaySessions(localRepository().ListSession())
+        for (count in listOf(size, size + 1, size * 2)) {
+            total.set(count)
+            val start = requests.size
+            val songs = api.legacyLibrary("name", count)
+            assertEquals((1..count).map { it.toString() }, songs.map { it.id })
+            val pages = requests.drop(start)
+            assertEquals(if (count == size) listOf("1") else listOf("1", "2"), pages.map { it["page"] })
+            assertTrue(pages.all { it["size"] == size.toString() && it["sort"] == "name" })
+        }
+    }
+
+    @Test fun legacyLibraryRejectsChangedTotalEvenWhenThePageIsFull() = runBlocking {
+        val total = ListRules.LIBRARY_PAGE * 2 + 1
+        val requests = serveLibraryPages { page -> libraryPage(page, if (page == 1) total else total + 1) }
+        val api = PlaySessions(localRepository().ListSession())
+        val failure = runCatching { api.legacyLibrary("added", total) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals(listOf("1", "2"), requests.map { it["page"] })
+    }
+
+    @Test fun legacyLibraryUsesTheTailAndRejectsRepeatedPages() = runBlocking {
+        val repeat = java.util.concurrent.atomic.AtomicBoolean()
+        serveLibraryPages { page -> libraryPage(page, 309, repeat.get()) }
         val api = PlaySessions(localRepository().ListSession())
         val songs = api.legacyLibrary("added", 309)
         assertEquals("309", songs.last().id)
         assertEquals(309, songs.size)
-        repeat = true
-        assertTrue(runCatching { api.legacyLibrary("added", 309) }.isFailure)
+        repeat.set(true)
+        assertTrue(runCatching { api.legacyLibrary("added", 309) }.exceptionOrNull() is IllegalStateException)
     }
 
     @Test fun sessionRestoresAPausedPositionAndEditsOnlySelectedSlots() = runBlocking {
