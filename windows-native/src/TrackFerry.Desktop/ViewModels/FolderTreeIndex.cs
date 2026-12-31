@@ -11,6 +11,7 @@ internal sealed class FolderTreeIndex(FolderTreePayload tree)
     private readonly ILookup<string, FolderNodeItem> _children = tree.Nodes
         .Where(n => !string.IsNullOrWhiteSpace(n.ParentId))
         .ToLookup(n => n.ParentId, StringComparer.Ordinal);
+    internal FolderNodeItem? Find(string id) => _nodes.GetValueOrDefault(id);
 
     internal void AddPath(string id, HashSet<string> path, bool includeSelf = true)
     {

@@ -1,0 +1,165 @@
+using System.Diagnostics;
+using System.Text.Json;
+using TrackFerry.CoreBridge.Audio;
+using TrackFerry.CoreBridge.Data;
+using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace TrackFerry.Desktop.Tests;
+
+public sealed partial class WindowsPlaybackRegressionTests
+{
+    private readonly ITestOutputHelper _output;
+    public WindowsPlaybackRegressionTests(ITestOutputHelper output) => _output = output;
+
+    [Fact]
+    public async Task OldServerAndMovedSongKeepThePreviousQueue()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var first = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "7" };
+        await store.PrepareQueueAsync([first]);
+        _reply = _ => (200, "{}");
+        await Assert.ThrowsAsync<FolderQueueLimitException>(() => store.PlayLargeFolderAsync(_repository, "demo", false, "", "8", null, false));
+        _reply = path => path.EndsWith("/ping") ? (200, """{"capabilities":{"play_sessions":true}}""") : (409, """{"error":"track_moved"}""");
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.PlayLargeFolderAsync(_repository, "demo", false, "", "8", null, false));
+        Assert.Equal("7", store.CurrentTrack?.Id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestartDiscardsTheExplicitResumeAndOrderedFolderOverridesShuffle(bool restart)
+    {
+        var resume = new FolderResumeInfo("", "29", "虚构", 9123, 8, true);
+        _reply = path => path.EndsWith("/ping") ? (200, """{"capabilities":{"play_sessions":true}}""") :
+            (200, JsonSerializer.Serialize(new { id = "test", index = restart ? 0 : 1, total = 2, mode = "order",
+                position_ms = restart ? 0 : 9123, window = new[] {
+                    new { index = 0, slot = 0, id = 11, playable = true }, new { index = 1, slot = 1, id = 29, playable = true } } }));
+        var queue = await _repository.ReadLargeFolderQueueAsync("demo", true, "added", null, resume, restart, "shuffle", default);
+        using var doc = JsonDocument.Parse(_bodies.Single(b => b.Contains("folder")));
+        var request = doc.RootElement;
+        Assert.Equal(restart, request.GetProperty("from_start").GetBoolean());
+        Assert.Equal(!restart, request.TryGetProperty("position_ms", out var position));
+        Assert.Equal(!restart, request.TryGetProperty("track_id", out var track));
+        if (!restart) { Assert.Equal(29, track.GetInt32()); Assert.Equal(9123, position.GetInt32()); }
+        Assert.Equal("libfolder:demo:recursive", queue.PlaylistId);
+        Assert.Equal(PlaybackMode.Sequential, queue.Mode);
+        Assert.Equal(restart ? "11" : "29", queue.TrackId);
+        Assert.Equal(restart ? 0 : 9.123, queue.Position);
+    }
+
+    [Fact]
+    public async Task LargeFolderAndLibraryKeepTheWholeRoundAcrossPlaybackAndRelay()
+    {
+        const int count = 170_000;
+        const string playlist = "libfolder:demo:recursive";
+        int at = 84_999, offset = 0;
+        bool shuffle = false;
+        int Slot(int index) => shuffle ? (index + 90_000) % count : index;
+        string Page(int length)
+        {
+            var rows = Enumerable.Range(offset, length).Select(index => new { index, slot = Slot(index), round = 0,
+                id = Slot(index) + 1, title = $"歌曲{Slot(index) + 1}", duration_ms = 180000, playable = true });
+            var body = JsonSerializer.Serialize(new { id = "round", rev = 4, total = count, index = at, at = Slot(at),
+                mode = shuffle ? "shuffle" : "order", position_ms = at == 19_999 ? 7200 : 0,
+                playlist_id = at == 84_999 ? "libfolder:demo" : playlist, check = "v1", round = 0, window = rows });
+            offset += length;
+            return body;
+        }
+        _reply = path =>
+        {
+            if (path.EndsWith("/ping")) return (200, """{"capabilities":{"play_sessions":true}}""");
+            if (path.EndsWith("/play-sessions")) { offset = 0; return (201, Page(0)); }
+            if (path.EndsWith("/window")) return (200, Page(500));
+            if (path.EndsWith("/handoff")) return (200, """
+                {"confirmed":true,"whole":false,"run_id":71,"index":0,"mode":"order","position_ms":7200,
+                 "playlist_id":"libfolder:demo:recursive","tracks":[{"id":20000,"title":"歌曲20000","duration_ms":180000}]}
+                """);
+            if (path.EndsWith("/queue")) return (200, """{"total":170000,"wishes":[],"songs":[]}""");
+            if (path.EndsWith("/control")) return (200, """{"phase":"playing"}""");
+            if (path.Contains("/download/")) return (200, "fLaC" + new string('a', 4096));
+            return (200, "{}");
+        };
+        using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route, api);
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "85000" };
+        foreach (var folder in new[] { false, true })
+        {
+            var before = GC.GetTotalMemory(true);
+            var timer = Stopwatch.StartNew();
+            if (folder) await store.PlayLargeFolderAsync(_repository, "demo", false, "title", song.Id, null, false);
+            else Assert.True(await store.PlayLibraryAsync(_repository, start: song, hint: at, catalogByName: true, onlineCatalog: true));
+            timer.Stop();
+            _output.WriteLine($"folder={folder} {timer.ElapsedMilliseconds} ms, retained {GC.GetTotalMemory(true) - before} bytes");
+            Assert.Equal(count, store.QueueTotalCount);
+            Assert.Equal(song.Id, store.CurrentTrack?.Id);
+            Assert.True(store.IsPlaying);
+            Assert.Equal(count, offset);
+            if (!folder) store.RetainCurrentQueueTrack();
+            else Assert.Equal("libfolder:demo", store.ActivePlaylistId);
+        }
+        using (var doc = JsonDocument.Parse(_bodies.Last(b => b.Contains("folder"))))
+        {
+            var source = doc.RootElement.GetProperty("source");
+            Assert.False(source.GetProperty("recursive").GetBoolean());
+            Assert.Equal("title", source.GetProperty("sort").GetString());
+            Assert.Equal(85000, doc.RootElement.GetProperty("track_id").GetInt32());
+        }
+        shuffle = true;
+        at = 0;
+        store.PlaybackMode = PlaybackMode.Shuffle;
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "", null, null, false);
+        Assert.Equal("90001", store.CurrentTrack?.Id);
+        Assert.Equal("90002", store.PeekUpcoming(1).Single().Track.Id);
+        Assert.Equal(0, store.CaptureSessionSnapshot()!.OriginalRanks![80000]);
+        shuffle = false;
+        at = 19_999;
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "", null, null, false);
+        using (var doc = JsonDocument.Parse(_bodies.Last(b => b.Contains("folder"))))
+        {
+            Assert.False(doc.RootElement.TryGetProperty("position_ms", out _));
+            Assert.True(doc.RootElement.GetProperty("source").GetProperty("recursive").GetBoolean());
+        }
+        Assert.Equal(PlaybackMode.Sequential, store.PlaybackMode);
+        Assert.Equal(7.2, store.PositionSeconds);
+        var saved = store.CaptureSessionSnapshot()!;
+        Assert.Equal(playlist, saved.PlaylistId);
+        var local = store.ActiveOutputTarget;
+        var speaker = new OutputTarget("desk", "测试音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        Assert.True(await store.HandoffCurrentToTargetAsync(speaker));
+        using (var doc = JsonDocument.Parse(_bodies.Last(b => b.Contains("dealt"))))
+        {
+            var items = doc.RootElement.GetProperty("source").GetProperty("songs");
+            Assert.Equal(count, items.GetArrayLength());
+            Assert.Equal(20000, items[19999].GetProperty("id").GetInt32());
+            Assert.Equal(count, items[count - 1].GetProperty("id").GetInt32());
+        }
+        await store.RefreshActiveRemoteSnapshotAsync();
+        Assert.True(await store.HandoffCurrentToTargetAsync(local), store.StatusBanner);
+        Assert.Equal(count, store.QueueTotalCount);
+        Assert.Equal("20000", store.CurrentTrack?.Id);
+        Assert.Equal(playlist, store.ActivePlaylistId);
+        using var nextAudio = new SynthFallbackAudioEngine();
+        using var reopened = new PlaybackStore(nextAudio, _repository, _route);
+        var file = Path.Combine(_root.FullName, "queue.json");
+        await using (var stream = File.Create(file)) await JsonSerializer.SerializeAsync(stream, saved);
+        await using (var stream = File.OpenRead(file)) await reopened.RestoreAfterUpdateAsync((await JsonSerializer.DeserializeAsync<PlaybackUpdateState>(stream))!);
+        Assert.Equal(7.2, reopened.PositionSeconds);
+        Assert.Equal(playlist, reopened.ActivePlaylistId);
+        var next = reopened.PeekUpcoming(1).Single().Track;
+        _repository.PlaybackCache.Configure(new(PreloadNetwork.Off), () => PreloadConnection.Unmetered);
+        await _repository.DownloadSelectionAsync([next]);
+        _route.Configure(_route.CurrentConfig!, new(NetworkRouteKind.Disconnected, "", 0, 1, "断开"));
+        Assert.True(File.Exists(await _repository.ResolveStreamUriAsync(next, AudioQuality.Original)));
+        await reopened.NextAsync(isManual: false);
+        Assert.Equal("20001", reopened.CurrentTrack?.Id);
+        Assert.True(reopened.IsPlaying);
+        reopened.RemoveQueueItem(reopened.CurrentQueueIndex + 1);
+        Assert.Equal(count - 1, reopened.QueueTotalCount);
+        Assert.Equal("20003", reopened.PeekUpcoming(1).Single().Track.Id);
+    }
+}

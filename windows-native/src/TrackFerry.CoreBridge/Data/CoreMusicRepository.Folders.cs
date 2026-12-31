@@ -3,6 +3,9 @@ using TrackFerry.CoreBridge.Models;
 
 namespace TrackFerry.CoreBridge.Data;
 
+public sealed class FolderQueueLimitException() : HttpRequestException(
+    "一次最多播放 20,000 首，请选择子目录或较小的歌单", null, System.Net.HttpStatusCode.BadRequest);
+
 public sealed partial class CoreMusicRepository
 {
     public async Task<FolderTreePayload> GetFoldersTreeAsync(CancellationToken ct = default, bool summary = false)
@@ -61,8 +64,14 @@ public sealed partial class CoreMusicRepository
             }
         }
 
+        return await ReadOfflineFolderAsync(folderId, childSort, sort, recursive, ct).ConfigureAwait(false);
+    }
+
+    private Task<FolderDetailPayload?> ReadOfflineFolderAsync(string folderId, string childSort, string sort,
+        bool? recursive, CancellationToken ct)
+    {
         var key = CurrentServerKey();
-        return await Task.Run(() =>
+        return Task.Run(() =>
         {
             var mirror = OpenMirror(key);
             if (mirror == null) return null;
@@ -71,8 +80,6 @@ public sealed partial class CoreMusicRepository
                 var data = MirrorCall(mirror, new { op = "folder_detail", id = folderId, child_sort = childSort, sort });
                 var detail = ParseFolderDetail(data, includeVideos: recursive == null, fromMirror: true);
                 if (recursive != true) return detail;
-                if (detail.Folder.TotalTracks > State.ListRules.MaxQueue)
-                    throw new InvalidOperationException("一次最多播放 20,000 首，请选择子目录或较小的歌单");
                 ct.ThrowIfCancellationRequested();
                 var rows = MirrorCall(mirror, new { op = "folder_tracks", id = folderId, recursive, sort });
                 return detail with
@@ -85,7 +92,7 @@ public sealed partial class CoreMusicRepository
             {
                 return null;
             }
-        }, ct).ConfigureAwait(false);
+        }, ct);
     }
 
     public Task<(bool Ok, string Error)> SetFolderListeningAsync(

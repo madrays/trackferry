@@ -5,6 +5,7 @@ import com.trackferry.nativeapp.model.PlayMode
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.ClientApiService
+import com.trackferry.nativeapp.network.FolderResumePayload
 import java.net.URLEncoder
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,15 @@ internal data class SavedSession(
     val id: String, val title: String, val current: String, val position: Long, val index: Int, val total: Int,
 )
 
+internal data class FolderPlayback(
+    val id: String, val recursive: Boolean, val sort: String, val trackId: String? = null,
+    val resume: FolderResumePayload? = null, val restart: Boolean = false,
+) {
+    val saved = resume?.takeIf { !restart && trackId == null && it.recursive == recursive }
+    val selected = trackId ?: saved?.trackId
+    val playbackId = "libfolder:$id" + if (recursive) ":recursive" else ""
+}
+
 internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
     suspend fun list(): List<SavedSession> {
         val items = owner.request("GET", SESSIONS).getJSONArray("sessions")
@@ -52,11 +62,13 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
     })
 
     suspend fun create(
-        source: JSONObject, mode: PlayMode, position: Long, start: Int? = null, trackId: Long? = null,
+        source: JSONObject, mode: PlayMode, position: Long?, start: Int? = null, trackId: Long? = null,
+        fromStart: Boolean = false,
     ): JSONObject {
         val body = JSONObject().put("key", UUID.randomUUID().toString()).put("source", source)
-            .put("mode", mode.wire).put("position_ms", position.coerceAtLeast(0))
+            .put("mode", mode.wire).put("position_ms", position?.coerceAtLeast(0))
             .put("start", start).put("track_id", trackId)
+        if (fromStart) body.put("from_start", true)
         return owner.request("POST", SESSIONS, body).also {
             check(it.optInt("skipped") == 0 && it.getInt("total") > 0 && it.getInt("at") >= 0) {
                 "部分歌曲已失效，保留原来的播放列表"
@@ -129,6 +141,24 @@ internal class PlaySessions(private val owner: NetworkRepository.ListSession) {
             .firstOrNull { it.getInt("slot") == view.getInt("at") && it.getInt("round") == view.getInt("round") }
         check(row != null && row.optLong("id") > 0L && row.optBoolean("playable")) { CHANGED }
         return ClientApiService.parseTrackObject(row, owner.catalogBase(), "", "original")
+    }
+
+    suspend fun folder(folder: FolderPlayback, mode: PlayMode): JSONObject = with(folder) {
+        val number = selected?.toLongOrNull()?.takeIf { it > 0 }
+        check(selected == null || number != null) { "曲目已移走，请刷新文件夹" }
+        val source = JSONObject().put("type", "folder").put("id", id).put("recursive", recursive).put("sort", sort)
+        val view = try {
+            create(source, mode, if (trackId != null) 0L else saved?.positionMs,
+                trackId = number, fromStart = restart)
+        } catch (e: AdminApiException) {
+            if (e.errorCode == "track_moved") error("曲目已移走，请刷新文件夹")
+            if ((e.statusCode in listOf(404, 405) || e.errorCode == "no_sessions") &&
+                e.errorCode !in listOf("empty", "no_folder", "no_track"))
+                error("一次最多播放 20,000 首，请选择子目录或较小的歌单")
+            throw e
+        }
+        check(selected == null || initialTrack(view).id == selected) { "曲目已移走，请刷新文件夹" }
+        view
     }
 
     suspend fun find(queue: SessionQueue, query: String): List<Int> {

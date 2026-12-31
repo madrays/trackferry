@@ -245,7 +245,37 @@ class NetworkRepository(
         if (online != null && online.exceptionOrNull() !is java.io.IOException) return@withContext online
         val tree = readMirror(JSONObject().put("op", "folder_tree")) { apiService.readFolderTree(it, conn?.first.orEmpty()) }
             ?: return@withContext online ?: Result.failure(IllegalStateException("离线状态下暂无本地目录树"))
+        // 空镜像不能把网络超时变成“目录不可用”，也不能撤销已显示的预览。
+        if (!tree.available && online != null) return@withContext online
         Result.success(tree)
+    }
+
+    /** 离线沿用镜像的目录顺序，逐批补资料，避免一次传递整夹的 JSON。 */
+    internal suspend fun offlineFolderTracks(folder: FolderPlayback): List<Track> = withContext(Dispatchers.IO) {
+        val owner = ListSession()
+        awaitMirror()
+        owner.checkCurrent()
+        val revision = library.value.catalogRevision
+        val request = JSONObject().put("op", "folder_tracks").put("id", folder.id)
+            .put("recursive", folder.recursive).put("sort", folder.sort).put("ids_only", true)
+        val ids = readMirror(request) { input ->
+            input.beginArray()
+            val result = buildList { while (input.hasNext()) add(input.nextString()) }
+            input.endArray()
+            result
+        } ?: error("离线目录暂不可用")
+        val rows = ArrayList<Track>(ids.size)
+        while (rows.size < ids.size) {
+            ensureActive()
+            owner.checkCurrent()
+            val batch = ids.subList(rows.size, minOf(rows.size + 500, ids.size))
+            val tracks = tracksForPlaylist(batch)
+            check(revision == library.value.catalogRevision && tracks.size == batch.size &&
+                tracks.indices.all { tracks[it].id == batch[it] }) { "文件夹已更新，请刷新后再试" }
+            rows.addAll(tracks)
+        }
+        owner.checkCurrent()
+        rows
     }
 
     internal suspend fun loadFolderDetail(
@@ -274,10 +304,6 @@ class NetworkRepository(
             apiService.readFolder(it, mirrorBaseUrl(), conn?.second.orEmpty(), quality, null, if (recursive == null) onPreview else null)
         } ?: return@withContext logRead(online ?: Result.failure(IllegalStateException("找不到这个文件夹")),
             if (online == null) "离线" else "在线")
-        val count = if (recursive == true) detail.folder.totalTracks else detail.folder.directTracks
-        if (recursive != null && count > com.trackferry.nativeapp.core.ListRules.MAX_QUEUE) {
-            return@withContext Result.failure(IllegalArgumentException("一次最多播放 20,000 首，请选择子目录或较小的歌单"))
-        }
         val tracks = if (recursive == true) {
             mirrorTracks(JSONObject().put("op", "folder_tracks").put("id", folderId).put("recursive", true).put("sort", sort))
                 ?: return@withContext Result.failure(IllegalStateException("离线目录暂不可用"))

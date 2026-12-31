@@ -81,6 +81,60 @@ public sealed partial class PlaybackStore
         return completed.Task;
     }
 
+    public async Task PlayLargeFolderAsync(CoreMusicRepository repository, string folderId, bool recursive, string sort,
+        string? trackId, FolderResumeInfo? resume, bool restart, CancellationToken ct = default)
+    {
+        var target = ActiveOutputTarget;
+        if (target.Kind == OutputTargetKind.AndroidTv) throw new InvalidDataException(TvQueueLimit);
+        var view = _view;
+        var account = repository.AccountGeneration;
+        var mode = PlaybackMode;
+        var request = Interlocked.Increment(ref _queueRequest);
+        var state = await Task.Run(() => repository.ReadLargeFolderQueueAsync(folderId, recursive, sort, trackId, resume,
+            restart, MapModeToApi(mode), ct), ct).ConfigureAwait(false);
+        bool Current() => !_disposed && !ct.IsCancellationRequested && view == _view && account == repository.AccountGeneration &&
+            ReferenceEquals(repository, _repository);
+        if (!Current() || request != Volatile.Read(ref _queueRequest) || mode != PlaybackMode) return;
+        if (!state.Tracks[state.Index].CanPlay) throw new InvalidDataException("这首歌暂时无法播放");
+        var position = TimeSpan.FromSeconds(state.Position);
+        if (target.Kind != OutputTargetKind.LocalDesktop)
+        {
+            await PushQueueToTargetAsync(target, state.Tracks, state.Index, playlistId: state.PlaylistId,
+                startPosition: position, ct: ct, ordered: state.Mode == PlaybackMode.Sequential).ConfigureAwait(false);
+            return;
+        }
+        var queue = new SelectionPlaybackQueue(state.Tracks, () => account == repository.AccountGeneration, state.OriginalRanks);
+        var installed = false;
+        try
+        {
+            var at = state.Mode == PlaybackMode.Shuffle && state.OriginalRanks == null
+                ? queue.Arrange(state.Index, true) : state.Index;
+            var selection = queue.Select(at, QueuePageSize, 0, false, null)
+                ?? throw new InvalidDataException("曲目已移走，请刷新文件夹");
+            await RunOnUiAsync(() =>
+            {
+                if (!Current() || request != Volatile.Read(ref _queueRequest) || mode != PlaybackMode) return;
+                PlaybackMode = state.Mode;
+                InstallLibraryQueue(queue, selection, state.PlaylistId);
+                installed = true;
+            }).ConfigureAwait(false);
+            if (installed) await PlayLibrarySelectionAsync(queue, selection, request, position, ct).ConfigureAwait(false);
+        }
+        finally { if (!installed) queue.Dispose(); }
+    }
+
+    private void InstallLibraryQueue(LibraryPlaybackQueue queue, LibraryPlaybackQueue.Selection selection, string? playlistId)
+    {
+        DiscardPrediction();
+        if (PauseAtEnd) CancelSleep();
+        CloseLibraryQueue();
+        _libraryQueue = queue;
+        _libraryIndex = selection.Index;
+        ActivePlaylistId = playlistId;
+        if (playlistId != null) _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
+        ApplyLibraryPage(selection.Page);
+    }
+
     public async Task<bool> PlayLibraryAsync(CoreMusicRepository repository, CancellationToken ct = default,
         TrackItem? start = null, int hint = -1, OutputTarget? output = null, string filter = "",
         Func<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? sort = null,
@@ -129,14 +183,8 @@ public sealed partial class PlaybackStore
             await RunOnUiAsync(() =>
             {
                 if (!Current()) return;
-                DiscardPrediction();
-                if (PauseAtEnd) CancelSleep();
-                CloseLibraryQueue();
-                _libraryQueue = candidate;
+                InstallLibraryQueue(candidate, selection, null);
                 queue = null;
-                _libraryIndex = selection.Index;
-                ActivePlaylistId = null;
-                ApplyLibraryPage(selection.Page);
             }).ConfigureAwait(false);
             if (!Current() || !ReferenceEquals(candidate, _libraryQueue)) return false;
             await PlayLibrarySelectionAsync(candidate, selection, request, null, ct).ConfigureAwait(false);
