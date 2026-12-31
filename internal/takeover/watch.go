@@ -31,6 +31,19 @@ const cutInWords = 18
 // startLag is from the speaker's first request to the first sound.
 const startLag = 500 * time.Millisecond
 
+func (r *runner) bindStream(t Track) {
+	if r.playback != nil && t.handle != nil {
+		t.handle.Bind(r.playback, r.run.ID)
+	}
+}
+
+func (r *runner) confirmPlayback(p xiaomi.PlayStatus, anchor time.Time, base, sliceStart time.Duration) {
+	if r.playback != nil && r.ctx.Err() == nil {
+		r.playback.Confirm(r.run.ID)
+	}
+	r.confirmSleep(p, anchor, base, sliceStart)
+}
+
 // watch follows our song until it is over. It keeps the song's clock, because speakers do not
 // report a position for pushed audio; it continues the song after someone talked to Xiao AI;
 // and it stops the speaker once the song has played through, so it does not repeat. A newer
@@ -197,6 +210,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			return false
 		}
 		n = n.via(r.route) // 这首换过线路时，接着用取得到的那条
+		r.bindStream(n)
 		api := r.curPlayAPI()
 		err := e.playURLWithAPI(ctx, r.req.DeviceID, r.req.Hardware, api, n.URL, r.req.AudioID)
 		for i := 0; !t.WMA && !seek && err != nil && i < 3 && e.sleep(ctx, time.Duration(i+1)*400*time.Millisecond) == nil; i++ {
@@ -251,7 +265,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		// for the fetch, so defer its proof until the normal status poll.
 		confirmed = seek
 		if seek && n.Fetched != nil {
-			r.confirmSleep(*r.player, anchor, base, sliceStart)
+			r.confirmPlayback(*r.player, anchor, base, sliceStart)
 		} else {
 			r.clearSleepProof()
 		}
@@ -271,7 +285,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		n, start, err := t.Resume(r.ctx, from)
 		if err != nil { // a format that only starts at its beginning
 			start = 0
-			n = Track{URL: t.URL, Route: t.Route, AltURL: t.AltURL, AltRoute: t.AltRoute, Lost: t.Lost, served: t.served}
+			n = Track{URL: t.URL, Route: t.Route, AltURL: t.AltURL, AltRoute: t.AltRoute, Lost: t.Lost, handle: t.handle}
 		}
 		if !put(r.ctx, n, start, false) {
 			return false
@@ -641,7 +655,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				r.step(StepContinued, true, "")
 			}
 			if !confirmed && sounding && !talking && !yield && !lost && track.Fetched != nil {
-				r.confirmSleep(p, anchor, base, sliceStart)
+				r.confirmPlayback(p, anchor, base, sliceStart)
 				confirmed = true
 			}
 			if !talkedUntil.IsZero() && now.After(talkedUntil.Add(2*time.Second)) {

@@ -61,7 +61,7 @@ type Track struct {
 	Length   time.Duration // the song's length; unlike Duration it ends nothing by the clock alone
 	Lost     func() bool   // the speaker hung up before it had everything; optional
 
-	served func() stream.Served // optional transfer evidence for the selected stream
+	handle *stream.Handle // selected audio stream, including resumed slices
 	// Resume prepares the same song from a point and says where it really starts; optional.
 	Resume func(ctx context.Context, at time.Duration) (Track, time.Duration, error)
 	// ResumeWait allows a cold cache to be rebuilt before seeking.
@@ -193,6 +193,7 @@ type Engine struct {
 }
 
 type device struct {
+	playback     stream.Playback
 	proofMu      sync.Mutex // serialize playback proof with timer writes, never held while awaiting watch
 	persistProof bool
 	alarm        *sleepAlarm
@@ -442,6 +443,7 @@ type runner struct {
 	player    *xiaomi.PlayStatus
 
 	sawAudioID bool
+	playback   *stream.Playback
 
 	saving   bool // a write of the progress is on its way
 	saveDone chan struct{}
@@ -768,7 +770,11 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		return
 	}
 
-	// 3. Push our stream.
+	// 3. Push our stream. Clips and test tones do not replace a song.
+	if req.Kind == "command" || req.Kind == "push" {
+		r.playback = &e.device(dev).playback
+		r.bindStream(req.Track)
+	}
 	confirmed := false
 	reportedStart := false
 	if req.Handoff {
@@ -912,6 +918,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		}
 		altPrepared = true
 		if prepared, ok := req.Track.AltPrepare(ctx); ok && prepared.URL != "" {
+			r.bindStream(prepared)
 			oldAlt := req.Track.AltURL
 			req.Track.AltURL = prepared.URL
 			for i := range fallbackCandidates {
@@ -1104,7 +1111,7 @@ guard:
 				continue
 			}
 			confirmed, r.phase = true, phasePlaying
-			r.confirmSleep(p, fetchedAt.Add(startLag), req.StartAt, req.StartAt)
+			r.confirmPlayback(p, fetchedAt.Add(startLag), req.StartAt, req.StartAt)
 			e.setWatching(dev, heard, true) // buttons work from here on
 			r.step(StepConfirmed, true, fmt.Sprintf("播放中，进度 %d ms", p.Position))
 			restore()

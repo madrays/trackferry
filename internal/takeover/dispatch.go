@@ -513,7 +513,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 	h.HoldReplays() // what follows is put on while the speaker waits, not after it began this one again
 	// No Duration: a song the user paused must not be cut off by the clock. Its end is the
 	// speaker asking for the first byte again.
-	track := Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
+	track := Track{handle: h, URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
 		Length: length, Lost: h.Lost, Resume: d.resumerFor(dev, h, tr), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: converted, WMA: wma,
 		onStart: func(fetched <-chan struct{}) {
 			d.mu.Lock()
@@ -558,7 +558,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 							Release:   mh.Release,
 							Length:    length,
 							Lost:      mh.Lost,
-							served:    mh.Served,
+							handle:    mh,
 							Resume:    d.resumerFor(dev, mh, tr),
 							Seekable:  mh.Seekable(),
 							MP3:       true,
@@ -665,7 +665,7 @@ func RoutedResumer(h *stream.Handle, tr *live.Trace, st *store.Store, dev string
 		}
 		Follow(n, tr)
 		n.HoldReplays()
-		track := Track{URL: n.URL, Label: n.Label, Fetched: n.Fetched(), Restarted: n.Restarted(), Release: n.Release, Lost: n.Lost}
+		track := Track{handle: n, URL: n.URL, Label: n.Label, Fetched: n.Fetched(), Restarted: n.Restarted(), Release: n.Release, Lost: n.Lost}
 		if st != nil && streams != nil {
 			if d, err := st.Device(ctx, dev); err == nil {
 				ApplyTrackRoute(&track, n, d, streams)
@@ -1132,7 +1132,7 @@ func (d *Dispatcher) PlayLink(ctx context.Context, dev store.Device, title strin
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: dev.DeviceID, Device: d.name(dev.DeviceID), Said: title})
 	Follow(h, tr)
 	h.HoldReplays()
-	t := Track{URL: h.URL, Label: title, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
+	t := Track{handle: h, URL: h.URL, Label: title, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
 		Length: h.Duration, Lost: h.Lost, Resume: d.resumerFor(dev.DeviceID, h, tr), Seekable: h.Seekable(), Endless: h.Duration <= 0}
 	if srv, ok := d.Streams.(*stream.Server); ok {
 		ApplyTrackRoute(&t, h, dev, srv)

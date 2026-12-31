@@ -1008,8 +1008,30 @@ func TestSleepTimerSeekLosesFirstID(t *testing.T) {
 		}
 		r := resumableSleepSong(sp, time.Hour)
 		r.ForcePlayAPI = xiaomi.PlayAPIURL
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "part.mp3"), make([]byte, 128<<10), 0600); err != nil {
+			t.Fatal(err)
+		}
+		srv := stream.New("http://music.example.com", root)
+		h, err := srv.Song("part.mp3", "片段", time.Hour-time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		defer close(release)
+		// Have audio ready on the first seek status, the only one with an ID.
+		ready := make(chan struct{})
+		h.Watch(func(s stream.Served) {
+			if s.Body && s.Open && s.Bytes < s.Total {
+				h.Watch(nil)
+				close(ready)
+				<-release
+			}
+		})
 		r.Track.Resume = func(_ context.Context, at time.Duration) (Track, time.Duration, error) {
-			return Track{URL: "http://music.example.com/part", Fetched: sp.fetch, served: func() stream.Served { return stream.Served{Body: true, Open: true, Bytes: 1024} }}, at, nil
+			go srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", h.URL, nil))
+			<-ready
+			return Track{URL: h.URL, Fetched: h.Fetched(), handle: h}, at, nil
 		}
 		run, err := e.Start(ctx, r)
 		if err != nil {

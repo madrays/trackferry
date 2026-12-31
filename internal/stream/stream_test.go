@@ -207,6 +207,27 @@ func TestFailedSourceSaysWhyWithoutTheAddress(t *testing.T) {
 	}
 }
 
+func TestReplacementDuringDownload(t *testing.T) {
+	srv := New("http://music.example.com", t.TempDir())
+	h, err := srv.Tone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var speaker Playback
+	h.Bind(&speaker, 1)
+	speaker.Confirm(1)
+	h.Watch(func(s Served) {
+		if s.Open && s.Body {
+			speaker.Confirm(2)
+		}
+	})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest("GET", h.URL, nil))
+	if got := h.Served(); rec.Body.Len() == 0 || int64(rec.Body.Len()) >= got.Total || got.Open {
+		t.Fatalf("expected a partial download: %+v", got)
+	}
+}
+
 // A song that played through and is asked for from the start again is held back: the next one is
 // put on meanwhile. Release lets it through; a speaker that moved on gets nothing.
 func TestReplayIsHeldUntilReleased(t *testing.T) {
