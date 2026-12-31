@@ -435,7 +435,7 @@ func (t *Tracker) build(ctx context.Context, d store.Device, f live.Flow, on boo
 	if on {
 		t.song(ctx, &s, f, now)
 	} else {
-		other(&s, r, now)
+		other(&s, r, now, d.CoverAudioID)
 	}
 	if pending != nil {
 		s.Volume = pending
@@ -521,8 +521,27 @@ func (t *Tracker) song(ctx context.Context, s *Speaker, f live.Flow, now time.Ti
 	}
 }
 
+// PlayerState is the public state of a speaker read directly from Xiaomi. Some models
+// keep reporting the last song after stop, even with a native audio id and duration
+// at position zero (#87). A missing position (-1) is not a reported reset to zero.
+func PlayerState(p xiaomi.PlayStatus, coverID string, on bool) string {
+	switch p.Status {
+	case xiaomi.PlayPlaying:
+		return Playing
+	case xiaomi.PlayPaused:
+		if on || nativeAudio(p.AudioID, coverID) && !(p.Position == 0 && p.Duration > 0) {
+			return Paused
+		}
+	}
+	return Idle
+}
+
+func nativeAudio(id, coverID string) bool {
+	return id != "" && id != xiaomi.OurAudioID && id != xiaomi.EffectiveAudioID(coverID)
+}
+
 // other is a speaker that plays something else, or nothing.
-func other(s *Speaker, r reading, now time.Time) {
+func other(s *Speaker, r reading, now time.Time, coverID string) {
 	s.State = Idle
 	if !r.ok {
 		s.Stale = r.failed
@@ -533,16 +552,15 @@ func other(s *Speaker, r reading, now time.Time) {
 		v := r.p.Volume
 		s.Volume = &v
 	}
-	switch r.p.Status {
-	case xiaomi.PlayPlaying:
-		s.State, s.Rate = Playing, 1
-	case xiaomi.PlayPaused:
-		s.State = Paused
-	default:
+	s.State = PlayerState(r.p, coverID, false)
+	if s.State == Idle {
 		return
 	}
+	if s.State == Playing {
+		s.Rate = 1
+	}
 	kind := Unknown
-	if r.p.AudioID != "" && r.p.AudioID != xiaomi.OurAudioID {
+	if nativeAudio(r.p.AudioID, coverID) {
 		kind = XiaoAI
 	}
 	s.SourceKind = &kind

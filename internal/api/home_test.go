@@ -170,3 +170,40 @@ func TestControl(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestSpeakerPauseWithoutRun(t *testing.T) {
+	t.Parallel()
+	s, _, _, admin, key := haServer(t)
+	acct := linkAccount(t, s, "")
+	h := s.Handler()
+	for _, tc := range []struct {
+		id       string
+		position int64
+		want     string
+	}{
+		{"", 0, home.Idle},
+		{xiaomi.OurAudioID, 43000, home.Idle},
+		{"77", 0, home.Idle}, // #87: even a native ID can linger at the start after stop
+		{"77", 43000, home.Paused},
+	} {
+		detail := map[string]any{"duration": 268667, "position": tc.position}
+		if tc.id != "" {
+			detail["audio_id"] = tc.id
+		}
+		info, _ := json.Marshal(map[string]any{"status": xiaomi.PlayPaused, "volume": 30, "play_song_detail": detail})
+		data, _ := json.Marshal(map[string]string{"info": string(info)})
+		acct.list.Store(string(data))
+		s.Home = home.New(home.Source{Hub: s.Dispatcher.Live, Devices: s.Store.Devices, Pending: s.Store.PendingVolumes, Status: s.Xiaomi.PlayStatus}, s.Log, home.DefaultCadence)
+		rec, body := do(t, h, "/api/devices/d1/control", admin)
+		if rec.Code != 200 || body["state"] != tc.want || body["volume"] != float64(30) {
+			t.Errorf("control audio %q: HTTP %d %v", tc.id, rec.Code, body)
+		}
+		x := speakerOf(t, h, key, "d1")
+		if x.State != tc.want || x.Volume == nil || *x.Volume != 30 || x.PlayID != nil || x.TrackID != nil {
+			t.Errorf("HA audio %q: %+v", tc.id, x)
+		}
+		if tc.want == home.Idle && (x.DurationMS != nil || x.PositionMS != nil || x.PositionAt != nil) {
+			t.Error("idle speaker reported old progress")
+		}
+	}
+}

@@ -147,15 +147,9 @@ func (s *Server) controlState(w http.ResponseWriter, r *http.Request) {
 		Volume *int            `json:"volume"`
 		Mode   string          `json:"mode"`
 		Queue  *takeover.Queue `json:"queue"` // null: nothing to skip
-	}{State: home.Idle}
+	}{State: home.PlayerState(p, d.CoverAudioID, s.Engine.Playing(d.DeviceID))}
 	if s.Dispatcher != nil {
 		out.Mode, out.Queue = s.Dispatcher.PlayMode(r.Context(), d.DeviceID), s.Dispatcher.Queue(d.DeviceID)
-	}
-	switch p.Status {
-	case xiaomi.PlayPlaying:
-		out.State = home.Playing
-	case xiaomi.PlayPaused:
-		out.State = home.Paused
 	}
 	if p.Volume >= 0 {
 		out.Volume = &p.Volume

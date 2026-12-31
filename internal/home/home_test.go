@@ -141,6 +141,54 @@ func TestOursFromStartToEnd(t *testing.T) {
 	})
 }
 
+func TestStoppedTrackFerryAudioReportedAsPausedIsIdle(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"", xiaomi.OurAudioID, "12345"} {
+		tr, hub, w := start(t)
+		w.mu.Lock()
+		w.devs[0].CoverAudioID = "12345"
+		w.status = xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Volume: 20, AudioID: id, Duration: 268667}
+		w.mu.Unlock()
+		f := begin(hub, "试音", 7)
+		f.Player(live.Player{Phase: "paused", Elapsed: 61000, AtMS: time.Now().UnixMilli()})
+		s := tr.Snapshot(t.Context()).Speakers[0]
+		if s.State != Paused || s.PlayID == nil || *s.PlayID != 7 || s.PositionMS == nil || *s.PositionMS != 61000 {
+			t.Fatalf("resumable pause: %+v", s)
+		}
+		f.Done("")
+		s = tr.Snapshot(t.Context()).Speakers[0]
+		if s.State != Idle || s.PlayID != nil || s.TrackID != nil || s.Title != nil || s.SourceKind != nil || s.DurationMS != nil || s.PositionMS != nil || s.PositionAt != nil || s.Rate != 0 || s.Volume == nil || *s.Volume != 20 || s.Request == nil {
+			t.Errorf("after stop, audio id %q: %+v", id, s)
+		}
+	}
+}
+
+func TestPlayerStateKeepsLivePauseAndPlaying(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"", xiaomi.OurAudioID, "12345"} {
+		p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: id}
+		if got := PlayerState(p, "12345", true); got != Paused {
+			t.Errorf("active run, audio id %q: %s", id, got)
+		}
+		p.Status = xiaomi.PlayPlaying
+		if got := PlayerState(p, "12345", false); got != Playing {
+			t.Errorf("playing, audio id %q: %s", id, got)
+		}
+	}
+}
+
+func TestNativePauseWithoutPositionIsNotAReset(t *testing.T) {
+	t.Parallel()
+	p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "77", Duration: 268667, Position: -1}
+	if got := PlayerState(p, "", false); got != Paused {
+		t.Fatal(got)
+	}
+	p.Position = 0
+	if got := PlayerState(p, "", true); got != Paused {
+		t.Fatal(got)
+	}
+}
+
 func TestOthersAreNotGuessed(t *testing.T) {
 	t.Parallel()
 	tr, _, w := start(t)
@@ -151,9 +199,15 @@ func TestOthersAreNotGuessed(t *testing.T) {
 		return s.State == Playing && *s.SourceKind == XiaoAI && s.Title == nil && *s.DurationMS == 90000
 	})
 	w.mu.Lock()
+	w.status = xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Volume: 20, AudioID: "77", Position: 1000, Duration: 90000}
+	w.mu.Unlock()
+	next(t, ch, "speaker", func(s Speaker) bool {
+		return s.State == Paused && *s.SourceKind == XiaoAI && *s.PositionMS == 1000 && *s.DurationMS == 90000
+	})
+	w.mu.Lock()
 	w.status = xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Volume: 20}
 	w.mu.Unlock()
-	next(t, ch, "speaker", func(s Speaker) bool { return s.State == Paused && *s.SourceKind == Unknown && s.DurationMS == nil })
+	next(t, ch, "speaker", func(s Speaker) bool { return s.State == Idle && s.SourceKind == nil && s.DurationMS == nil })
 	w.mu.Lock()
 	w.devs[0].Mode = store.ModeOff
 	w.mu.Unlock()
