@@ -149,6 +149,10 @@ func (d *Dispatcher) previous(dev string) (routing.Previous, bool) {
 func (d *Dispatcher) Forget(dev string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.forgetLocked(dev)
+}
+
+func (d *Dispatcher) forgetLocked(dev string) {
 	delete(d.last, dev)
 	delete(d.sent, dev) // what it was given is not what it plays: nothing to keep
 }
@@ -705,13 +709,19 @@ func (d *Dispatcher) cancelPreparingLocked(dev string) {
 // OnOther handles utterances outside music intent parsing. A late stop or
 // native audio reply must not disturb a new song on either stereo speaker.
 func (d *Dispatcher) OnOther(ctx context.Context, dev string, recognizedMS int64, h Heard) {
-	unlock, err := d.LockPlayback(voicePlaybackRequest(ctx, recognizedMS), dev, nil)
-	if err != nil {
+	if ctx.Err() != nil {
 		return
 	}
-	defer unlock()
+	// Only a completed cutoff can precede a replacement song. Keep the
+	// check and Forget together with respect to Remember, without waiting
+	// for a start, a handoff or a timer's speaker reads.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e, ok := d.Engine.(*Engine); ok && recognizedMS > 0 && recognizedMS <= e.device(dev).cutoffMS.Load() {
+		return
+	}
 	if h.Audio {
-		d.Forget(dev)
+		d.forgetLocked(dev)
 	}
 	d.Engine.Hear(dev, h)
 }

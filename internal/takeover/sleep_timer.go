@@ -32,7 +32,7 @@ type sleepService struct {
 	linkedAt   func() time.Time
 }
 
-// The control mutex protects the alarm and cutoff.
+// The control mutex protects the alarm and serializes cutoff writes.
 type sleepAlarm struct {
 	revision string
 	deadline time.Time
@@ -167,7 +167,7 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 	// The observer dispatches asynchronously. Compare recognition time with
 	// successful writes on the lead, even when cancellation removed its row.
 	if voice, ok := ctx.Value(voiceSleepKey{}).(voiceSleepRequest); ok {
-		if voice.atMS <= max(d.sleepWriteMS, d.cutoffMS) {
+		if voice.atMS <= max(d.sleepWriteMS, d.cutoffMS.Load()) {
 			return SleepTimer{}, errSleepSuperseded
 		}
 		target, allowed := e.timers.dispatcher.voiceSleepTarget(ctx, voice.source, store.ModeTakeover)
@@ -278,7 +278,7 @@ func (e *Engine) checkPlayback(ctx context.Context, d *device, id string, start 
 		return store.ErrSleepConflict
 	}
 	at, _ := ctx.Value(playbackRequestTime{}).(time.Time)
-	if !at.IsZero() && at.UnixMilli() < d.cutoffMS {
+	if !at.IsZero() && at.UnixMilli() < d.cutoffMS.Load() {
 		return store.ErrSleepConflict
 	}
 	if d.alarm == nil || e.now().Before(d.alarm.deadline) {
@@ -302,7 +302,7 @@ func (e *Engine) checkPlayback(ctx context.Context, d *device, id string, start 
 	if err != nil && !errors.Is(err, store.ErrSleepConflict) {
 		return err
 	}
-	d.cutoffMS = d.alarm.deadline.UnixMilli()
+	d.cutoffMS.Store(d.alarm.deadline.UnixMilli())
 	d.disarm()
 	e.log.Warn("睡眠定时　未确认")
 	return nil
@@ -455,7 +455,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		if music {
 			d.playback.ExpirePending(runID)
 		}
-		d.cutoffMS = p.DeadlineMS
+		d.cutoffMS.Store(p.DeadlineMS)
 		d.pausedRun = 0
 		dispatcher.mu.Lock()
 		dispatcher.cancelPreparingLocked(id)

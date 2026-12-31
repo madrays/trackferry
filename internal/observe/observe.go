@@ -472,6 +472,9 @@ func (o *Observer) poll(ctx context.Context, id string, w *watch, dialogue bool)
 		w.watermark = r.Time
 		w.heard = started
 		o.handle(ctx, id, w, r, prevOK, started)
+		if o.watches[id] != w || !w.baseline {
+			return // switched off or paused during the callback
+		}
 	}
 	// Nothing heard for a while: read slower until someone talks to it again. A song asked for
 	// a moment ago keeps it quick, as "下一首" or "换个版本" may follow.
@@ -492,6 +495,10 @@ func (o *Observer) handle(ctx context.Context, id string, w *watch, r xiaomi.Rec
 	if !in.Music() || in.Follow && (o.Follows == nil || !o.Follows(id)) {
 		w.status.Ignored++
 		if o.OnOther != nil {
+			// Dismissing an alarm may contact Xiaomi. Keep this poll in
+			// order, but let the other speakers process their records.
+			o.mu.Unlock()
+			defer o.mu.Lock()
 			o.OnOther(id, r)
 		}
 		return

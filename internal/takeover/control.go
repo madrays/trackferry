@@ -185,7 +185,9 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 	if err != nil {
 		return err
 	}
-	defer d.control.Unlock()
+	// Ordinary buttons race the physical player just as they do on the speaker.
+	// Only admission needs to be ordered with sleep, never the network retries.
+	d.control.Unlock()
 	e.mu.Lock()
 	on, watching, cut, gen := d.cancel != nil, d.watching, d.cut, d.gen
 	e.mu.Unlock()

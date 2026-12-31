@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"trackferry/internal/live"
@@ -196,9 +197,9 @@ type device struct {
 	playback     stream.Playback
 	alarm        *sleepAlarm
 	failedSleep  string
-	cutoffMS     int64
-	pausedRun    int64 // a successful handoff pause still eligible for automatic return, under control
-	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
+	cutoffMS     atomic.Int64 // also read by the observer without waiting for device control
+	pausedRun    int64        // a successful handoff pause still eligible for automatic return, under control
+	sleepWriteMS int64        // last successful operation, including cancellation; protected by control
 	music        bool
 	audioID      string
 	holdSleep    chan sleepHold

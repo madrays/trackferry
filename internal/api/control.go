@@ -118,8 +118,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusConflict, "moved", lockErr.Error())
 				return
 			}
-			defer unlock()
 			s.Dispatcher.Halt(d.DeviceID)
+			unlock()
 		}
 		err = s.Engine.Press(r.Context(), d.DeviceID, req.Action)
 	}

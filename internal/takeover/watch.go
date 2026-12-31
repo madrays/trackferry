@@ -462,8 +462,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				over(StepStopped, "睡眠定时未确认暂停")
 				return
 			}
-			// All controllers wait behind the timer. Discard commands
-			// buffered before parking so they cannot undo the pause.
+			// Discard buffered events so they cannot undo the pause.
 			for range len(heard) {
 				<-heard
 			}
