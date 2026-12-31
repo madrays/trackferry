@@ -13,10 +13,8 @@ const ControlSleepTimer = "sleep_timer"
 var (
 	sleepPrefix = regexp.MustCompile(`^(?:小爱(?:同学)?[,，]?)?(?:请|麻烦)?(?:帮我|给我)?`)
 	sleepAction = regexp.MustCompile(`[以之]?后[,，]?请?(?:帮我|给我)?(?:停止播放(?:音乐|歌曲)?|暂停(?:播放)?(?:音乐|歌曲)?|停止音乐|关[掉闭]?音乐|把音乐关[掉了]?)(?:吧|啊|呀)?$`)
-	sleepCancel = regexp.MustCompile(`^(?:取消|关闭|关掉)(?:音乐)?睡眠定时(?:器)?(?:吧|啊|呀)?$`)
+	sleepCancel = regexp.MustCompile(`^(?:现在|立刻|立即|马上)?(?:取消|关闭|关掉)(?:音乐)?睡眠定时(?:器)?(?:吧|啊|呀)?$`)
 	sleepDigits = regexp.MustCompile(`[0-9] [0-9]`)
-	// Time expressions before the action are different from “暂停五分钟”.
-	deferredStop = regexp.MustCompile(`(?:分钟|小时|刻钟|秒钟?|点后|一会|待会|等会|定时|倒计时|提醒我).*(?:停|关音乐|关掉音乐|关闭音乐|关机)|(?:不要|别|不想)(?:暂停|停|关音乐|关掉音乐|关闭音乐)`)
 )
 
 // VoiceSleepMinutes accepts only a complete instruction. Zero is reserved for

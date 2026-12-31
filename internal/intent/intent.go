@@ -71,23 +71,23 @@ func Spoken(query string) Intent {
 	return Parse(query)
 }
 
+// OnOther 的两个兜底都能关铃。只去掉称呼、语气词和即时修饰，
+// 保留时间、否定和提醒等上下文，让后续按整句匹配。
+var immediatePrefix = regexp.MustCompile(`^(?:现在|立即|立刻|马上)?(?:帮我|给我)?先?`)
+
+func immediateCommand(text string) string {
+	return immediatePrefix.ReplaceAllString(strings.ReplaceAll(normalize(text), " ", ""), "")
+}
+
 // alarmDismissPhrases 仅在闹钟响铃窗口期内用于兜底识别“关闭闹钟”类习惯口令。
 var alarmDismissPhrases = []string{
-	"关闭闹钟", "关掉闹钟", "关闹钟", "取消闹钟", "停止闹钟", "停掉闹钟", "把闹钟关了", "闹钟关了", "别响了", "不要响了", "知道了", "起床了", "我起来了",
+	"关闭闹钟", "关掉闹钟", "关闹钟", "取消闹钟", "停止闹钟", "停掉闹钟", "把闹钟关了", "把闹钟关掉", "闹钟关了",
+	"别响了", "不要响了", "知道了", "我知道了", "起床了", "我起床了", "我起来了",
 }
 
 // IsAlarmDismiss 报告一句话是否属于闹钟响铃期间用户习惯说的关闭闹钟口令。
 func IsAlarmDismiss(text string) bool {
-	s := strings.TrimSpace(text)
-	if s == "" {
-		return false
-	}
-	for _, p := range alarmDismissPhrases {
-		if strings.Contains(s, p) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(alarmDismissPhrases, immediateCommand(text))
 }
 
 // Request verbs, longest first so "给我放" wins over "放".
