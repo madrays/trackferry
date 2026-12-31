@@ -902,6 +902,7 @@ func (s *Service) speak(ctx context.Context, d store.Device, text string) error 
 		SpeakTo(ctx context.Context, deviceID, hardware, did, text string) (string, error)
 	})
 	if !ok {
+		// Adapters without SpeakTo can only use the original API. The Xiaomi manager always has it.
 		return s.speaker.Speak(ctx, d.DeviceID, text)
 	}
 	began := time.Now()

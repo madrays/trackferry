@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -111,6 +112,43 @@ func TestSleepTimerPausesAcrossTrackChanges(t *testing.T) {
 				if how := <-ended; how != EndOther {
 					t.Fatalf("unexpected end: %v", how)
 				}
+			})
+		})
+	}
+}
+
+func TestSleepTimerReportsStopOnlyAfterConfirmation(t *testing.T) {
+	for _, confirmed := range []bool{true, false} {
+		t.Run(strconv.FormatBool(confirmed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				_, sp, st := setup(t)
+				timerDevices(t, st)
+				speaker := &sleepSpeaker{fakeSpeaker: sp}
+				if !confirmed {
+					sp.statusOK = false
+				} else {
+					sp.playing = xiaomi.OurAudioID
+				}
+				e, d := startTimerTest(t, ctx, st, speaker)
+				var stops atomic.Int32
+				d.OnStop = func(string, time.Time) { stops.Add(1) }
+				plan, err := e.SetSleepTimer(ctx, "d1", 1, "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute + 20*time.Second)
+				state, err := e.SleepTimer(ctx, "d1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if confirmed && (state.State != "idle" || stops.Load() != 1) {
+					t.Fatalf("confirmed stop state=%+v calls=%d", state, stops.Load())
+				}
+				if !confirmed && (state.State != "failed" || stops.Load() != 0) {
+					t.Fatalf("unconfirmed stop state=%+v calls=%d", state, stops.Load())
+				}
+				_ = plan
 			})
 		})
 	}

@@ -72,7 +72,9 @@ func (h *house) PlayURL(_ context.Context, id, _, url string) error {
 	}()
 	return nil
 }
-func (*house) Speak(context.Context, string, string) error { return nil }
+func (*house) SpeakTo(context.Context, string, string, string, string) (string, error) {
+	return "", nil
+}
 
 func announceServer(t *testing.T) (*Server, *house, http.Handler, string) {
 	t.Helper()

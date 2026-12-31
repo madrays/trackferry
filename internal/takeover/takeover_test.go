@@ -111,11 +111,11 @@ func (f *fakeSpeaker) SetVolume(_ context.Context, _ string, v int) error {
 	return nil
 }
 
-func (f *fakeSpeaker) Speak(_ context.Context, _ string, text string) error {
+func (f *fakeSpeaker) SpeakTo(_ context.Context, _, _, _, text string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log(fmt.Sprintf("speak@%d:%s", f.volume, text))
-	return f.speakErr
+	return "", f.speakErr
 }
 
 func (f *fakeSpeaker) PlayURL(_ context.Context, _, _, url string) error {

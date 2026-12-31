@@ -129,6 +129,13 @@ const (
 	startLag   = 500 * time.Millisecond  // from the first fetch to the first sound
 )
 
+// A speaker may report the same pause both before and after a stop.
+// Keep the last known transition separately from the short-lived status cache.
+type playback struct {
+	at      time.Time
+	stopped bool
+}
+
 type reading struct {
 	p      xiaomi.PlayStatus
 	ok     bool // ever answered
@@ -150,14 +157,15 @@ type Tracker struct {
 
 	updating sync.Mutex // one update at a time, taken before mu
 
-	mu     sync.Mutex
-	seq    int64
-	last   map[string]Speaker
-	order  []string
-	reads  map[string]*reading
-	said   map[string]Request
-	colors map[string][]string
-	subs   map[chan []byte]struct{}
+	mu       sync.Mutex
+	seq      int64
+	last     map[string]Speaker
+	order    []string
+	reads    map[string]*reading
+	playback map[string]playback
+	said     map[string]Request
+	colors   map[string][]string
+	subs     map[chan []byte]struct{}
 }
 
 // New returns a Tracker; Run makes it work.
@@ -165,7 +173,7 @@ func New(src Source, log *slog.Logger, cad Cadence) *Tracker {
 	id := make([]byte, 6)
 	rand.Read(id)
 	return &Tracker{src: src, log: log, cad: cad, now: time.Now, instance: hex.EncodeToString(id), wake: make(chan struct{}, 1),
-		last: map[string]Speaker{}, reads: map[string]*reading{}, said: map[string]Request{}, colors: map[string][]string{}, subs: map[chan []byte]struct{}{}}
+		last: map[string]Speaker{}, reads: map[string]*reading{}, playback: map[string]playback{}, said: map[string]Request{}, colors: map[string][]string{}, subs: map[chan []byte]struct{}{}}
 }
 
 // Run works until ctx ends. Without listeners it only remembers what was asked for.
@@ -208,6 +216,34 @@ func (t *Tracker) Listeners() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.subs)
+}
+
+// Stopped records a successful stop, a spoken stop or the end of the last song.
+func (t *Tracker) Stopped(id string, at time.Time) {
+	t.observe(id, playback{at: at, stopped: true})
+}
+
+// Playing records a fresh playing report, including one read outside HA.
+func (t *Tracker) Playing(id string, at time.Time) {
+	t.observe(id, playback{at: at})
+}
+
+// Voice records and player reads can arrive out of order.
+func (t *Tracker) observe(id string, next playback) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prev := t.playback[id]
+	if next.at.Before(prev.at) {
+		return
+	}
+	t.playback[id] = next
+	if next.stopped || prev.stopped {
+		delete(t.reads, id) // a reply already in flight cannot undo a stop
+		t.poke()
+	}
 }
 
 // Look has a speaker asked soon: somebody pressed a button.
@@ -281,6 +317,7 @@ func (t *Tracker) read(ctx context.Context, id string, r *reading) {
 	defer logx.Recover(t.log, "智能家居")
 	c, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	started := t.now()
 	p, err := t.src.Status(c, id)
 	t.mu.Lock()
 	r.busy = false
@@ -288,6 +325,9 @@ func (t *Tracker) read(ctx context.Context, id string, r *reading) {
 	every := t.cad.Idle
 	if err == nil {
 		r.p, r.ok, r.at = p, true, t.now()
+		if p.Playing() && t.reads[id] == r && !started.Before(t.playback[id].at) {
+			t.playback[id] = playback{at: started}
+		}
 		if p.Status == xiaomi.PlayPlaying || p.Status == xiaomi.PlayPaused {
 			every = t.cad.Busy
 		}
@@ -427,15 +467,22 @@ func (t *Tracker) build(ctx context.Context, d store.Device, f live.Flow, on boo
 	if r, ok := t.said[d.DeviceID]; ok {
 		s.Request = &r
 	}
+	lastPlayback := t.playback[d.DeviceID]
 	var r reading
 	if p := t.reads[d.DeviceID]; p != nil {
 		r = *p
 	}
+	// A fresh status is still on its way. Keep the last published state
+	// until we hear back: an ignored stop must not trigger idle automations.
+	last := t.last[d.DeviceID]
 	t.mu.Unlock()
+	if !on && !r.ok && !r.failed && last.State == Playing && last.Mode == d.Mode {
+		return last
+	}
 	if on {
 		t.song(ctx, &s, f, now)
 	} else {
-		other(&s, r, now)
+		other(&s, r, now, d.CoverAudioID, lastPlayback)
 	}
 	if pending != nil {
 		s.Volume = pending
@@ -521,8 +568,43 @@ func (t *Tracker) song(ctx context.Context, s *Speaker, f live.Flow, now time.Ti
 	}
 }
 
+// PlayerState applies the same pause rule to a direct control read as to HA.
+func (t *Tracker) PlayerState(d store.Device, p xiaomi.PlayStatus, on bool, started time.Time) string {
+	if p.Playing() {
+		t.Playing(d.DeviceID, started)
+		return Playing
+	}
+	var last playback
+	if t != nil {
+		t.mu.Lock()
+		last = t.playback[d.DeviceID]
+		t.mu.Unlock()
+	}
+	return playerState(p, d.CoverAudioID, on, last)
+}
+
+func playerState(p xiaomi.PlayStatus, coverID string, on bool, last playback) string {
+	switch p.Status {
+	case xiaomi.PlayPlaying:
+		return Playing
+	case xiaomi.PlayPaused:
+		// Cover ids also identify real songs in Xiaomi's library. Only
+		// use one as a fallback before we have seen any playback.
+		orphan := last.at.IsZero() && ourAudio(p.AudioID, coverID)
+		if !on && (last.stopped || orphan) {
+			return Idle
+		}
+		return Paused
+	}
+	return Idle
+}
+
+func ourAudio(id, coverID string) bool {
+	return id == xiaomi.OurAudioID || id == xiaomi.EffectiveAudioID(coverID)
+}
+
 // other is a speaker that plays something else, or nothing.
-func other(s *Speaker, r reading, now time.Time) {
+func other(s *Speaker, r reading, now time.Time, coverID string, last playback) {
 	s.State = Idle
 	if !r.ok {
 		s.Stale = r.failed
@@ -533,16 +615,15 @@ func other(s *Speaker, r reading, now time.Time) {
 		v := r.p.Volume
 		s.Volume = &v
 	}
-	switch r.p.Status {
-	case xiaomi.PlayPlaying:
-		s.State, s.Rate = Playing, 1
-	case xiaomi.PlayPaused:
-		s.State = Paused
-	default:
+	s.State = playerState(r.p, coverID, false, last)
+	if s.State == Idle {
 		return
 	}
+	if s.State == Playing {
+		s.Rate = 1
+	}
 	kind := Unknown
-	if r.p.AudioID != "" && r.p.AudioID != xiaomi.OurAudioID {
+	if r.p.AudioID != "" && !ourAudio(r.p.AudioID, coverID) {
 		kind = XiaoAI
 	}
 	s.SourceKind = &kind

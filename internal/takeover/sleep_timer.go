@@ -373,6 +373,9 @@ func (e *Engine) fireSleep(parent context.Context, id, revision string) {
 		e.sleepWriteFailed(parent, d, p)
 		return
 	}
+	if msg == "" && dispatcher.OnStop != nil {
+		dispatcher.OnStop(id, e.now())
+	}
 	if msg != "" {
 		e.log.Warn("睡眠定时　未确认")
 	} else {

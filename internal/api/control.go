@@ -141,7 +141,12 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "not_done", takeover.Describe(err))
 		return
 	}
-	s.Home.Look(d.DeviceID)
+	if req.Action == takeover.ControlStop && s.Home != nil {
+		s.Home.Stopped(d.DeviceID, time.Now())
+	}
+	if s.Home != nil {
+		s.Home.Look(d.DeviceID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -156,6 +161,7 @@ func (s *Server) controlState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "device_off", "这台音箱没有接入")
 		return
 	}
+	started := time.Now()
 	p, err := s.Xiaomi.PlayStatus(r.Context(), d.DeviceID)
 	if err != nil {
 		s.Log.Warn("音箱　读不到状态", "音箱", firstNonEmpty(d.Alias, d.Name), "原因", takeover.Describe(err))
@@ -168,14 +174,15 @@ func (s *Server) controlState(w http.ResponseWriter, r *http.Request) {
 		Mode   string          `json:"mode"`
 		Queue  *takeover.Queue `json:"queue"` // null: nothing to skip
 	}{State: home.Idle}
+	if s.Home != nil {
+		out.State = s.Home.PlayerState(d, p, s.Engine != nil && s.Engine.Playing(d.DeviceID), started)
+	} else if p.Playing() {
+		out.State = home.Playing
+	} else if p.Status == xiaomi.PlayPaused {
+		out.State = home.Paused
+	}
 	if s.Dispatcher != nil {
 		out.Mode, out.Queue = s.Dispatcher.PlayMode(r.Context(), d.DeviceID), s.Dispatcher.Queue(d.DeviceID)
-	}
-	switch p.Status {
-	case xiaomi.PlayPlaying:
-		out.State = home.Playing
-	case xiaomi.PlayPaused:
-		out.State = home.Paused
 	}
 	if p.Volume >= 0 {
 		out.Volume = &p.Volume

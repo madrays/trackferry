@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -329,22 +330,32 @@ func TestAIPlaybackUsesSpeechRecognitionTime(t *testing.T) {
 	}
 }
 
-type aiTakeoverSpeaker struct{ playing bool }
+type aiTakeoverSpeaker struct {
+	mu      sync.Mutex
+	playing bool
+}
 
 func (s *aiTakeoverSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.playing {
 		return xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: "native"}, nil
 	}
 	return xiaomi.PlayStatus{Status: xiaomi.PlayStopped}, nil
 }
 func (s *aiTakeoverSpeaker) PlayerOp(_ context.Context, _ string, action string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.playing = action == "play"
 	return nil
 }
 func (*aiTakeoverSpeaker) SetVolume(context.Context, string, int) error          { return nil }
 func (*aiTakeoverSpeaker) PlayURL(context.Context, string, string, string) error { return nil }
 func (*aiTakeoverSpeaker) Speak(context.Context, string, string) error           { return nil }
-func (*aiTakeoverSpeaker) Wake(context.Context, string, string) error            { return nil }
+func (*aiTakeoverSpeaker) SpeakTo(context.Context, string, string, string, string) (string, error) {
+	return "fixture", nil
+}
+func (*aiTakeoverSpeaker) Wake(context.Context, string, string) error { return nil }
 func (*aiTakeoverSpeaker) PlaySpeechURL(context.Context, string, string, string, string) error {
 	return nil
 }

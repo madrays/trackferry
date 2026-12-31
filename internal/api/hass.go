@@ -524,7 +524,7 @@ func (s *Server) haSay(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.Engine.Say(ctx, d.DeviceID, func() string { return text }); err != nil {
+	if err := s.Engine.SayText(ctx, d.DeviceID, text); err != nil {
 		s.Log.Warn("智能家居　没念出来", "音箱", firstNonEmpty(d.Alias, d.Name), "原因", takeover.Describe(err))
 		writeError(w, http.StatusBadGateway, "not_done", takeover.Describe(err))
 		return

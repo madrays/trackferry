@@ -243,7 +243,7 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 func (e *Engine) pause(ctx context.Context, dev string, d *device, gen int, ours bool) error {
 	e.Hear(dev, Heard{Control: "pause", Button: true})
 	before := int64(-1)
-	if p, serr := e.sp.PlayStatus(ctx, dev); serr == nil && p.Playing() {
+	if p, serr := e.SpeakerStatus(ctx, dev); serr == nil && p.Playing() {
 		before = p.Position
 	}
 	var err error
