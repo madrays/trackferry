@@ -69,6 +69,10 @@ import com.trackferry.nativeapp.ui.MoreHomeContent
 import com.trackferry.nativeapp.ui.LocalListening
 import com.trackferry.nativeapp.ui.LocalFoldersEntry
 import com.trackferry.nativeapp.ui.SheetRoute
+import com.trackferry.nativeapp.ui.SleepButton
+import com.trackferry.nativeapp.ui.SpeakerSleepOptions
+import com.trackferry.nativeapp.ui.TimerReading
+import com.trackferry.nativeapp.data.SpeakerTimer
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
@@ -741,6 +745,61 @@ class SpecParityTest {
             assertTrue(options.value.network == com.trackferry.nativeapp.data.PreloadNetwork.All)
             assertTrue(options.value.weakNetwork && options.value.limitMb == 32 && usage.value.usedBytes == 2048L)
         }
+    }
+
+    @Test
+    fun homeControlMoreOpensPlayerSettingsForMembers() {
+        var chosen: SheetRoute? = null
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Mist) {
+                MoreHomeContent(ThemePreset.Mist, canSettings = false, canManageAnyAlarm = false,
+                    onOpenThemeSheet = {}, onOpenSubPage = { error("误入管理页") }, onPlayerPanel = { chosen = it })
+            }
+        }
+        rule.onNodeWithTag("listen.more.settings").performScrollTo().assertIsDisplayed().performClick()
+        rule.runOnIdle { assertTrue(chosen == SheetRoute.PlayerSettings) }
+    }
+
+    @Test
+    fun speakerTimerOpensAndOnlyOffersActionsForTheShownState() {
+        val name = "虚构的客厅音箱".repeat(5)
+        val opened = androidx.compose.runtime.mutableStateOf(false)
+        val timer = SpeakerTimer("active", 200_000L, 1_100_000L, "one")
+        val reading = androidx.compose.runtime.mutableStateOf(TimerReading(timer.copy(sampledAt = android.os.SystemClock.elapsedRealtime())))
+        val writes = mutableListOf<Int>()
+        val phone = mutableListOf<Int>()
+        var refreshed = false
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                Column(Modifier.width(DesignTokens.Layout.folderListMinDp).verticalScroll(rememberScrollState())) {
+                    SleepButton(name, active = true, failed = false) { opened.value = true }
+                    if (opened.value) SpeakerSleepOptions(name, reading.value, null, true,
+                        refresh = { refreshed = true }, write = { writes.add(it) }, onPhone = { phone.add(it) })
+                }
+            }
+        }
+        rule.onNodeWithTag("speaker.sleep-timer.open").assertHeightIsEqualTo(DesignTokens.Layout.chipHeightDp)
+            .assertIsDisplayed().performClick()
+        fun option(key: String) = rule.onNodeWithTag("player.sleep.$key").performScrollTo().assertIsDisplayed()
+        option("song").assertIsNotEnabled()
+        listOf(15, 30, 45, 60).forEach { option(it.toString()).performClick() }
+        option("cancel").performClick()
+        rule.runOnIdle {
+            assertTrue(writes == listOf(15, 30, 45, 60, 0) && phone.isEmpty())
+            reading.value = TimerReading(timer.copy(state = "stopping"))
+        }
+        option("15").assertIsNotEnabled()
+        option("cancel").assertIsNotEnabled()
+        rule.runOnIdle { reading.value = TimerReading(error = "未确认") }
+        rule.onNodeWithTag("player.sleep.cancel").assertDoesNotExist()
+        option("refresh").performClick()
+        rule.runOnIdle {
+            assertTrue(refreshed)
+            reading.value = TimerReading(legacy = true)
+        }
+        option("30").performClick()
+        option("song").performClick()
+        rule.runOnIdle { assertTrue(phone == listOf(30, -1) && writes.size == 5) }
     }
 
     @Test

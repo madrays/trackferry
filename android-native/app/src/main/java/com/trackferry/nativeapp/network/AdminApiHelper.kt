@@ -3,6 +3,9 @@ package com.trackferry.nativeapp.network
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.model.RouteKind
 import com.trackferry.nativeapp.model.ServerConfig
@@ -15,9 +18,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.StringReader
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,6 +44,34 @@ internal fun parseAdminApiException(statusCode: Int, bodyText: String): AdminApi
         errorCode = errorCode,
         message = msg.ifBlank { "请求失败（HTTP $statusCode）" },
     )
+}
+
+/** 定时接口需要严格 JSON，尤其不能把代理返回的错误页认作旧服。 */
+internal fun parseSpeakerTimerReply(status: Int, text: String, contentType: String?): JSONObject {
+    val json = runCatching {
+        check(contentType?.trimStart()?.startsWith("text/html", ignoreCase = true) != true)
+        JsonReader(StringReader(text)).use { reader ->
+            reader.strictness = Strictness.STRICT
+            check(reader.peek() == JsonToken.BEGIN_OBJECT)
+            reader.skipValue()
+            check(reader.peek() == JsonToken.END_DOCUMENT)
+        }
+        JSONObject(text)
+    }.getOrNull()
+    if (status == 200) return checkNotNull(json) { "定时响应格式无效" }
+    val code = (json?.opt("error") as? String).orEmpty()
+    val message = (json?.opt("message") as? String).orEmpty()
+    throw AdminApiException(status, code, message.ifBlank { "定时请求失败（HTTP $status）" })
+}
+
+internal fun RequestBody.oneShot(): RequestBody {
+    val payload = this
+    return object : RequestBody() {
+        override fun isOneShot() = true
+        override fun contentType() = payload.contentType()
+        override fun contentLength() = payload.contentLength()
+        override fun writeTo(sink: BufferedSink) = payload.writeTo(sink)
+    }
 }
 
 /**

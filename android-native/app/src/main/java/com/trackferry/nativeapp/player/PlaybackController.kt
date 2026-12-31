@@ -2352,7 +2352,7 @@ class PlaybackController(
         catalogJob?.cancel()
         boundSession = null
         if (keep) localNow()?.let { shelve(it, room = 3) }
-        listening.sleep(0)
+        listening.clearPhoneTimer()
         handoffEpoch++
         driftJob?.cancel()
         remoteSyncJob?.cancel()
@@ -2377,7 +2377,7 @@ class PlaybackController(
     }
 
     fun release() {
-        listening.sleep(0)
+        listening.clearPhoneTimer()
         catalogJob?.cancel()
         reportJob?.cancel()
         handoffEpoch++
