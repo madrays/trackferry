@@ -100,6 +100,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task ResetAccountAsync()
     {
+        ForgetSpeakerSleepView();
+        _speakerSleepSupportedBy = null;
         CancelSleep();
         LocalCache?.Bind("");
         SourceNames.Clear(); // 换了账号或服务器：上一家的服务器名称和角标不能留着
@@ -142,6 +144,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     public void SetHomeControlAllowed(bool allowed)
     {
         if (_homeAllowed == allowed) return;
+        ForgetSpeakerSleepView();
         if (allowed)
         {
             _remoteOperations = new CancellationTokenSource();
@@ -262,6 +265,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         DiscardPrediction();
         if (!ReferenceEquals(_repository, repository))
         {
+            ForgetSpeakerSleepView();
             CancelSleep();
             Interlocked.Increment(ref _queueRequest);
             RunOnUi(() =>
@@ -276,6 +280,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _routeManager = routeManager;
         if (apiClient is not null && !ReferenceEquals(_apiClient, apiClient))
         {
+            ForgetSpeakerSleepView();
+            _speakerSleepSupportedBy = null;
+            if (_sleepTarget?.Kind == OutputTargetKind.XiaoAiSpeaker) CancelSleep();
             if (_apiClient is not null) _apiClient.LiveFlowReceived -= OnLiveFlowReceived;
             _view = new();
             _apiClient = apiClient;
@@ -2267,6 +2274,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (_disposed) return;
         if (!_engineStopped) _ = ReportProgressAsync(force: true);
         _disposed = true;
+        ForgetSpeakerSleepView();
         DiscardPrediction();
         CancelSeek();
         Interlocked.Increment(ref _playRequestGeneration);

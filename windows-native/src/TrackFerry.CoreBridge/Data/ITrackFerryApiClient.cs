@@ -43,6 +43,12 @@ public interface ITrackFerryApiClient : IDisposable
     Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default, long? positionMs = null);
     Task<ApiActionResult> PlayTrackOnSpeakerAsync(string deviceId, TrackItem track, CancellationToken ct = default);
 
+    Task<SpeakerSleepReply> GetSpeakerSleepAsync(string deviceId, CancellationToken ct = default)
+        => Task.FromResult(new SpeakerSleepReply(SpeakerSleepResult.Unconfirmed));
+
+    Task<SpeakerSleepReply> SetSpeakerSleepAsync(string deviceId, int minutes, string expectedRevision, CancellationToken ct = default)
+        => Task.FromResult(new SpeakerSleepReply(SpeakerSleepResult.Unconfirmed));
+
     // 3. 音乐闹钟
     Task<IReadOnlyList<SpeakerAlarm>> GetAlarmsAsync(CancellationToken ct = default);
     Task<ApiActionResult> ToggleAlarmAsync(long alarmId, bool enabled, CancellationToken ct = default);

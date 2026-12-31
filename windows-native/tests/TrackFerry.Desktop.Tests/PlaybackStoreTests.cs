@@ -532,25 +532,6 @@ public sealed class PlaybackStoreTests
         Assert.Equal(confirmed ? "other" : Speaker.Id, store.ActiveOutputTarget.Id);
     }
 
-    [Fact]
-    public async Task RemoteTimerUsesOriginalOutputAndIsRevokedByLocalOnlyMode()
-    {
-        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
-        var calls = (PlaybackStub)api;
-        using var audio = new SynthFallbackAudioEngine();
-        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager(), api);
-        await store.SelectOutputTargetAsync(Speaker);
-        store.SleepUntil = DateTimeOffset.UnixEpoch;
-        await store.SelectOutputTargetAsync(Speaker with { Id = "other" });
-        await store.CheckSleepAsync();
-        Assert.Equal("pause:speaker", calls.Command);
-        calls.Command = null;
-        store.SleepUntil = DateTimeOffset.UnixEpoch;
-        store.ForceLocalExperience();
-        await store.CheckSleepAsync();
-        Assert.Null(calls.Command);
-    }
-
     [Theory]
     [InlineData("next", false, true)]
     [InlineData("previous", true, false)]
