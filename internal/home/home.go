@@ -467,16 +467,22 @@ func (t *Tracker) build(ctx context.Context, d store.Device, f live.Flow, on boo
 	if r, ok := t.said[d.DeviceID]; ok {
 		s.Request = &r
 	}
-	stopped := t.playback[d.DeviceID].stopped
+	lastPlayback := t.playback[d.DeviceID]
 	var r reading
 	if p := t.reads[d.DeviceID]; p != nil {
 		r = *p
 	}
+	// A fresh status is still on its way. Keep the last published state
+	// until we hear back: an ignored stop must not trigger idle automations.
+	last := t.last[d.DeviceID]
 	t.mu.Unlock()
+	if !on && !r.ok && !r.failed && last.State == Playing && last.Mode == d.Mode {
+		return last
+	}
 	if on {
 		t.song(ctx, &s, f, now)
 	} else {
-		other(&s, r, now, d.CoverAudioID, stopped)
+		other(&s, r, now, d.CoverAudioID, lastPlayback)
 	}
 	if pending != nil {
 		s.Volume = pending
@@ -568,23 +574,27 @@ func (t *Tracker) PlayerState(d store.Device, p xiaomi.PlayStatus, on bool, star
 		t.Playing(d.DeviceID, started)
 		return Playing
 	}
-	stopped := false
+	var last playback
 	if t != nil {
 		t.mu.Lock()
-		stopped = t.playback[d.DeviceID].stopped
+		last = t.playback[d.DeviceID]
 		t.mu.Unlock()
 	}
-	return playerState(p, d.CoverAudioID, on, stopped)
+	return playerState(p, d.CoverAudioID, on, last)
 }
 
-func playerState(p xiaomi.PlayStatus, coverID string, on, stopped bool) string {
+func playerState(p xiaomi.PlayStatus, coverID string, on bool, last playback) string {
 	switch p.Status {
 	case xiaomi.PlayPlaying:
 		return Playing
 	case xiaomi.PlayPaused:
-		if on || !stopped && !ourAudio(p.AudioID, coverID) {
-			return Paused
+		// Cover ids also identify real songs in Xiaomi's library. Only
+		// use one as a fallback before we have seen any playback.
+		orphan := last.at.IsZero() && ourAudio(p.AudioID, coverID)
+		if !on && (last.stopped || orphan) {
+			return Idle
 		}
+		return Paused
 	}
 	return Idle
 }
@@ -594,7 +604,7 @@ func ourAudio(id, coverID string) bool {
 }
 
 // other is a speaker that plays something else, or nothing.
-func other(s *Speaker, r reading, now time.Time, coverID string, stopped bool) {
+func other(s *Speaker, r reading, now time.Time, coverID string, last playback) {
 	s.State = Idle
 	if !r.ok {
 		s.Stale = r.failed
@@ -605,7 +615,7 @@ func other(s *Speaker, r reading, now time.Time, coverID string, stopped bool) {
 		v := r.p.Volume
 		s.Volume = &v
 	}
-	s.State = playerState(r.p, coverID, false, stopped)
+	s.State = playerState(r.p, coverID, false, last)
 	if s.State == Idle {
 		return
 	}

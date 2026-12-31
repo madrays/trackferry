@@ -14,7 +14,7 @@ import (
 
 // This speaker gives the same report after stopping as it does on a real pause.
 func TestHomeAfterPlayback(t *testing.T) {
-	for _, scenario := range []string{"finished", "next", "pause", "yield", "timeout"} {
+	for _, scenario := range []string{"finished", "next", "next with cover", "pause", "yield", "timeout"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e, sp, _ := setup(t)
@@ -27,7 +27,11 @@ func TestHomeAfterPlayback(t *testing.T) {
 					},
 					Pending: func(context.Context) (map[string]int, error) { return nil, nil },
 					Status: func(context.Context, string) (xiaomi.PlayStatus, error) {
-						return xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Duration: 268667}, nil
+						p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Duration: 268667}
+						if scenario == "next with cover" {
+							p.AudioID = xiaomi.OurAudioID
+						}
+						return p, nil
 					},
 				}, e.log, home.DefaultCadence)
 				e.Playback = tr
@@ -52,7 +56,7 @@ func TestHomeAfterPlayback(t *testing.T) {
 				}
 				r := song()
 				switch scenario {
-				case "finished", "next":
+				case "finished", "next", "next with cover":
 					r.Track.Length = 20 * time.Second
 				case "pause":
 					r.Track.Resume = func(_ context.Context, at time.Duration) (Track, time.Duration, error) {
@@ -61,7 +65,7 @@ func TestHomeAfterPlayback(t *testing.T) {
 				case "timeout":
 					e.timing.MaxWatch = time.Minute
 				}
-				if scenario == "next" {
+				if scenario == "next" || scenario == "next with cover" {
 					r.Ended = func(how End) {
 						if how != EndPlayed {
 							t.Errorf("first song ended with %v", how)
@@ -101,7 +105,7 @@ func TestHomeAfterPlayback(t *testing.T) {
 						t.Fatal(err)
 					}
 					time.Sleep(16 * time.Minute)
-				case "next":
+				case "next", "next with cover":
 					time.Sleep(time.Minute)
 					check(home.Playing, true)
 					fallthrough
@@ -117,5 +121,18 @@ func TestHomeAfterPlayback(t *testing.T) {
 				check(home.Paused, false)
 			})
 		})
+	}
+}
+
+func TestNativePlaybackSeenWhileHAWasAway(t *testing.T) {
+	e, _, _ := setup(t)
+	tr := home.New(home.Source{}, e.log, home.DefaultCadence)
+	e.Playback = tr
+	d := store.Device{DeviceID: "d1"}
+	tr.Stopped(d.DeviceID, time.Now())
+	e.Prime(t.Context(), d.DeviceID) // the regular volume check sees Xiao AI playing
+	p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, Duration: 268667, Position: 43000}
+	if got := tr.PlayerState(d, p, false, time.Now()); got != home.Paused {
+		t.Fatalf("native pause after background playback: %s", got)
 	}
 }

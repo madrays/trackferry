@@ -469,15 +469,6 @@ func serve() error {
 			}
 		}
 	}()
-	go engine.Refresh(ctx, func() (out []string) {
-		devs, _ := st.Devices(ctx)
-		for _, d := range devs {
-			if d.InAccount && d.Mode == store.ModeTakeover {
-				out = append(out, d.DeviceID)
-			}
-		}
-		return out
-	})
 	go engine.RecoverVolumes(ctx) // a crash mid-takeover must not leave a speaker muted
 	packaged := os.Getenv("TRACKFERRY_PACKAGED") != ""
 	musicDir := cfg.MusicDir
@@ -814,6 +805,15 @@ func serve() error {
 		}}, log, home.DefaultCadence)
 	engine.Playback = atHome
 	dispatcher.OnStop = atHome.Stopped
+	go engine.Refresh(ctx, func() (out []string) {
+		devs, _ := st.Devices(ctx)
+		for _, d := range devs {
+			if d.InAccount && d.Mode == store.ModeTakeover {
+				out = append(out, d.DeviceID)
+			}
+		}
+		return out
+	})
 	alarmSvc := setupAlarms(ctx, cfg.DataDir, cfg.HolidayURL, st, xm, engine, dispatcher, router, lib, shelf, streams, hub, log)
 	obs.Follows = dispatcher.Follows
 	obs.OnCommand(func(ctx context.Context, c store.Command, hardware, mode string) {

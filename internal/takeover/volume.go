@@ -94,7 +94,7 @@ func (e *Engine) Prime(ctx context.Context, dev string) {
 	if _, pending, err := e.st.PendingVolume(ctx, dev); err != nil || pending {
 		return
 	}
-	if p, err := e.sp.PlayStatus(ctx, dev); err == nil && e.calm(dev) {
+	if p, err := e.SpeakerStatus(ctx, dev); err == nil && e.calm(dev) {
 		e.learn(dev, p.Volume)
 	}
 }
@@ -123,7 +123,7 @@ func (e *Engine) Turned(ctx context.Context, dev string) {
 	if e.sleep(ctx, settleAfter) != nil {
 		return
 	}
-	p, err := e.sp.PlayStatus(ctx, dev)
+	p, err := e.SpeakerStatus(ctx, dev)
 	if err != nil || e.held(dev) {
 		return
 	}
@@ -158,7 +158,7 @@ func (e *Engine) check(dev string, v int) {
 				return
 			}
 			c, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			p, err := e.sp.PlayStatus(c, dev)
+			p, err := e.SpeakerStatus(c, dev)
 			if err == nil && !e.held(dev) && !e.stale(d, mark, dev) && p.Volume <= e.floor(dev) {
 				err := e.sp.SetVolume(c, dev, v)
 				e.log.Warn("接管　音量没有回去，再设一次", "读到", p.Volume, "应为", v, "结果", describe(err))

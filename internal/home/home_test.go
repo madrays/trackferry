@@ -168,14 +168,14 @@ func TestPlayerStateKeepsLivePauseAndPlaying(t *testing.T) {
 	t.Parallel()
 	for _, id := range []string{"", xiaomi.OurAudioID, "12345"} {
 		p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: id}
-		if got := playerState(p, "12345", true, true); got != Paused {
+		if got := playerState(p, "12345", true, playback{stopped: true}); got != Paused {
 			t.Errorf("active run, audio id %q: %s", id, got)
 		}
-		if id != "" && playerState(p, "12345", false, false) != Idle {
+		if id != "" && playerState(p, "12345", false, playback{}) != Idle {
 			t.Errorf("orphaned audio id %q", id)
 		}
 		p.Status = xiaomi.PlayPlaying
-		if got := playerState(p, "12345", false, true); got != Playing {
+		if got := playerState(p, "12345", false, playback{stopped: true}); got != Playing {
 			t.Errorf("playing, audio id %q: %s", id, got)
 		}
 	}
@@ -184,11 +184,11 @@ func TestPlayerStateKeepsLivePauseAndPlaying(t *testing.T) {
 func TestNativePauseWithoutPositionIsNotAReset(t *testing.T) {
 	t.Parallel()
 	p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: "77", Duration: 268667, Position: -1}
-	if got := playerState(p, "", false, false); got != Paused {
+	if got := playerState(p, "", false, playback{}); got != Paused {
 		t.Fatal(got)
 	}
 	p.Position = 0
-	if got := playerState(p, "", true, false); got != Paused {
+	if got := playerState(p, "", true, playback{}); got != Paused {
 		t.Fatal(got)
 	}
 }
@@ -375,4 +375,50 @@ func TestPlayingReplyFromBeforeStopCannotClearIt(t *testing.T) {
 	if s := tr.Snapshot(t.Context()).Speakers[0]; s.State != Idle || s.PositionMS != nil {
 		t.Fatalf("late reply: %+v", s)
 	}
+}
+
+// The speaker may keep playing despite the spoken command. HA automations
+// must not see a stop between the command and the next status response.
+func TestIgnoredStopDoesNotPublishIdle(t *testing.T) {
+	t.Parallel()
+	tr, _, w := start(t)
+	w.status = xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, Volume: 30}
+	ch, stop := tr.Subscribe(t.Context())
+	defer stop()
+	next(t, ch, "snapshot", func(s Speaker) bool { return s.State == Playing })
+	w.mu.Lock()
+	w.status.Volume = 40
+	tr.Stopped("d1", time.Now())
+	w.mu.Unlock()
+	next(t, ch, "speaker", func(s Speaker) bool {
+		if s.State != Playing {
+			t.Fatalf("speaker never stopped: %+v", s)
+		}
+		return s.Volume != nil && *s.Volume == 40
+	})
+	w.mu.Lock()
+	w.status.Status = xiaomi.PlayPaused
+	w.mu.Unlock()
+	next(t, ch, "speaker", func(s Speaker) bool { return s.State == Paused })
+}
+
+func TestNativePauseAfterPlayingCoverSong(t *testing.T) {
+	t.Parallel()
+	tr, _, w := start(t)
+	// A custom cover is itself the id of a song in Xiaomi's library.
+	w.devs[0].CoverAudioID = "77"
+	w.status = xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: "77", Duration: 268667, Position: 43000}
+	tr.Stopped("d1", time.Now())
+	ch, stop := tr.Subscribe(t.Context())
+	defer stop()
+	next(t, ch, "snapshot", func(s Speaker) bool { return s.State == Playing })
+	w.mu.Lock()
+	w.status.Status = xiaomi.PlayPaused
+	w.mu.Unlock()
+	next(t, ch, "speaker", func(s Speaker) bool {
+		if s.State != Paused || s.PositionMS == nil || *s.PositionMS != 43000 {
+			t.Fatalf("native song with a shared cover: %+v", s)
+		}
+		return true
+	})
 }
