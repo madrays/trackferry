@@ -121,7 +121,7 @@ func TheGuide() Guide {
 }
 
 // “暂停五分钟”立即暂停。时长只能跟在动作后，不能把“五分钟后暂停”截成“暂停”。
-var quietNow = regexp.MustCompile(`^(?:安静|把(?:音乐|歌曲|歌)(?:暂停|停下?|停止|停掉)|(?:暂停|停|停止|停掉)(?:播放)?(?:音乐|歌曲|歌)?)` +
+var quietNow = regexp.MustCompile(`^(?:安静|把(?:音乐|歌曲|歌)(?:暂停|停(?:下来?)?|停止|停掉)|(?:暂停|停|停止|停掉)(?:播放)?(?:音乐|歌曲|歌)?)` +
 	`(?:了|一下|一会儿?|一阵子?|半(?:个?小时|分钟)|[0-9０-９零一二两三四五六七八九十百千]+(?:分钟|秒钟?|刻钟|(?:个半?)?小时))?$`)
 
 // Silences reports that the listener wants quiet, in words that are not a playback control.
