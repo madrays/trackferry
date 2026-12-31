@@ -857,6 +857,11 @@ const checks = {
       const before = sent('/control');
       assert.deepEqual(before, set.playDelay ? ['play'] : []);
       await tag(page, 1).click();
+      if (set.playDelay) {
+        // 重开正在等上次的恢复回执。音箱已接着放同一首，先报回播放状态。
+        await page.locator('.mv[data-phase=hushing]').waitFor();
+        await flow(page, 'playing');
+      }
       await on.waitFor();
       await video('!v.paused && v.currentTime > .1');
       assert.deepEqual([sent('/control'), pauses()], [before, set.playDelay ? 2 : 1]);

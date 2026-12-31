@@ -233,7 +233,7 @@ async function pendingSpeakerResume() {
   old.back();
   await settle();
   assert.deepEqual(calls, ['停', '接着放']);
-  return { old, far, calls, resumed(state: 'playing' | 'other' = 'playing') {
+  return { old, far, calls, resumed(state: 'playing' | 'held' | 'other' = 'playing') {
     setState(state);
     pending.resolve();
   } };
@@ -257,6 +257,15 @@ test('歌曲 MV 重开等待旧恢复时，远端换歌后不再发停歌命令'
   next.back();
   await settle();
   assert.deepEqual(calls, ['停', '接着放'], '新曲目没有被旧 MV 的延迟暂停碰到');
+});
+
+test('快速重开等到恢复回执时，同一首仍暂停就不重复请停', async () => {
+  const { old, calls, resumed } = await pendingSpeakerResume();
+  const next = leave(1, deck(null).player, null, say, () => null, recallForSongMV(true, old));
+  const hushed = next.hush();
+  resumed('held');
+  await hushed;
+  assert.deepEqual(calls, ['停', '接着放']);
 });
 
 test('旧 MV 恢复已发出且同一首仍在响时，快速重开仍暂停该首', async () => {
