@@ -81,6 +81,7 @@ type Served struct {
 	Total    int64
 	Requests int
 	Open     bool
+	Body     bool // at least one successful audio write on this handle, even after a later HEAD
 }
 
 // Watch has f called while the speaker fetches, a few times a second at most.
@@ -94,6 +95,7 @@ func (h *Handle) Watch(f func(Served)) {
 type counter struct {
 	http.ResponseWriter
 	h                                    *Handle
+	audio                                bool
 	last                                 time.Time
 	speechStart, speechSize, speechBytes int64
 }
@@ -101,6 +103,7 @@ type counter struct {
 func (c *counter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *counter) WriteHeader(code int) {
+	c.audio = c.audio && (code == http.StatusOK || code == http.StatusPartialContent)
 	h := c.h
 	h.mu.Lock()
 	var from, to, total int64
@@ -125,6 +128,9 @@ func (c *counter) add(n int64, done bool) {
 	h := c.h
 	h.mu.Lock()
 	h.served.Bytes += n
+	if n > 0 && c.audio {
+		h.served.Body = true
+	}
 	c.speechBytes += n
 	if h.it != nil && h.it.speech && c.speechSize > 0 && c.speechStart <= h.speechCovered {
 		h.speechCovered = max(h.speechCovered, c.speechStart+c.speechBytes)
@@ -933,7 +939,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Content-Type", it.ctype)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	c := &counter{ResponseWriter: w, h: h}
+	c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet}
 	defer c.add(0, true)
 	w = c
 	if it.media != nil {

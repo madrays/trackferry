@@ -37,11 +37,16 @@ func ResolveSpeakerRoute(dev store.Device, streams *stream.Server) (route, prima
 	return primary, streams.BaseFor(primary), alt, streams.BaseFor(alt)
 }
 
-func streamingAudio(h *stream.Handle) func() bool {
-	return func() bool {
-		s := h.Served()
-		return s.Open && s.Bytes > 0 && (s.Total <= 0 || s.Bytes < s.Total)
+// A HEAD can carry Content-Length or a nonzero range offset. Only a
+// successful body write distinguishes it from a download, even a finished one.
+func (t Track) hasAudio() bool { return t.served == nil || t.served().Body }
+
+func (t Track) streaming() bool {
+	if t.served == nil {
+		return false
 	}
+	s := t.served()
+	return s.Body && s.Open && s.Bytes > 0 && (s.Total <= 0 || s.Bytes < s.Total)
 }
 
 // ApplyTrackRoute 用音箱对应的主/备线路填充 Track 的取流地址。
@@ -49,7 +54,7 @@ func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stre
 	if t == nil || h == nil || streams == nil {
 		return
 	}
-	t.streaming = streamingAudio(h)
+	t.served = h.Served
 	route, primaryBase, altRoute, altBase := ResolveSpeakerRoute(dev, streams)
 	if primaryBase != "" {
 		t.URL = h.URLWithBase(primaryBase)
@@ -67,7 +72,7 @@ func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stre
 // startWith 让曲目先放 next 这一段；两条线路的地址一起换，换线路时不会回到整首的开头。
 func (t *Track) startWith(next Track) {
 	t.URL, t.Fetched, t.Restarted, t.Lost = next.URL, next.Fetched, next.Restarted, next.Lost
-	t.streaming = next.streaming
+	t.served = next.served
 	t.Route, t.AltURL, t.AltRoute = next.Route, next.AltURL, next.AltRoute
 }
 
@@ -102,7 +107,7 @@ func playingTrack(main Track, alt *Track, lastURL, route string) (Track, string)
 		return main, main.Route
 	}
 	main.Fetched, main.Restarted, main.Release, main.Lost = alt.Fetched, alt.Restarted, alt.Release, alt.Lost
-	main.streaming = alt.streaming
+	main.served = alt.served
 	main.MP3, main.Seekable = alt.MP3, alt.Seekable
 	if alt.Resume != nil {
 		main.Resume = alt.Resume

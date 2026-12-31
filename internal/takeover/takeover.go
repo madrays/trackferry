@@ -31,6 +31,7 @@ import (
 	"trackferry/internal/live"
 	"trackferry/internal/logx"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 	"trackferry/internal/xiaomi"
 )
 
@@ -60,8 +61,7 @@ type Track struct {
 	Length   time.Duration // the song's length; unlike Duration it ends nothing by the clock alone
 	Lost     func() bool   // the speaker hung up before it had everything; optional
 
-	// Current response is delivering audio, not just a request or a completed download.
-	streaming func() bool
+	served func() stream.Served // optional transfer evidence for the selected stream
 	// Resume prepares the same song from a point and says where it really starts; optional.
 	Resume func(ctx context.Context, at time.Duration) (Track, time.Duration, error)
 	// ResumeWait allows a cold cache to be rebuilt before seeking.
@@ -201,7 +201,6 @@ type device struct {
 	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
 	music        bool
 	audioID      string
-	playAPI      string
 	proof        store.SleepPlayback
 	holdSleep    chan sleepHold
 	runDone      chan struct{}
@@ -663,11 +662,6 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		primaryAPI, altAPI = ResolvePlayAPI(req.Hardware, playAPILearned)
 	}
 	r.setPlayAPI(primaryAPI)
-	e.mu.Lock()
-	if d := e.devs[dev]; d != nil {
-		d.playAPI = primaryAPI
-	}
-	e.mu.Unlock()
 	// 若主箱属于已确认的立体声组合（且非专项测试），顺手停掉副箱可能残留的旧接管，避免双机打架。
 	if stereoPeerID != "" && !forcedAPI {
 		e.Release(stereoPeerID)
@@ -1104,6 +1098,10 @@ guard:
 			continue
 		}
 		if err == nil && !confirmed && !fetchedAt.IsZero() && p.Playing() {
+			active, _ := playingTrack(req.Track, altTrack, curURL, r.route)
+			if !active.hasAudio() {
+				continue
+			}
 			confirmed, r.phase = true, phasePlaying
 			r.confirmSleep(p, fetchedAt.Add(startLag), req.StartAt, req.StartAt)
 			e.setWatching(dev, heard, true) // buttons work from here on

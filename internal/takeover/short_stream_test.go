@@ -1,9 +1,14 @@
 package takeover
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -98,4 +103,113 @@ func TestSleepTimerAlternateMP3(t *testing.T) {
 		e.CancelRun("d1", run.ID)
 		<-e.device("d1").runDone
 	})
+}
+
+// The receiver fetched an earlier song, then probes the next two-minute
+// episode while still reporting the old player's status.
+func TestShortPlaylistStaleStatus(t *testing.T) {
+	for _, kind := range []string{"head tail", "head timeout", "head seek", "head no ID", "head URL", "download", "no ID download"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				d, _, q, _ := queueSetup(t)
+				sp := newSpeaker()
+				s := &sleepSpeaker{fakeSpeaker: sp}
+				noID := kind == "head no ID" || kind == "no ID download"
+				e := New(&sleepReadSpeaker{s, func(p *xiaomi.PlayStatus) {
+					if noID {
+						p.AudioID = ""
+					}
+				}}, d.Store, d.Log, DefaultTiming)
+				e.checks = nil
+				d.Engine = e
+				root := t.TempDir()
+				srv := stream.New("http://music.example.com", root)
+				const length = 2 * time.Minute
+				song := func(path string) *stream.Handle {
+					if err := os.WriteFile(filepath.Join(root, path), make([]byte, 4096), 0600); err != nil {
+						t.Fatal(err)
+					}
+					h, err := srv.Song(path, path, length)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return h
+				}
+				fetch := func(method string, h *stream.Handle) {
+					w := httptest.NewRecorder()
+					srv.ServeHTTP(w, httptest.NewRequest(method, h.URL, nil))
+					if w.Code != 200 || (w.Body.Len() > 0) != (method == "GET") {
+						t.Fatal(method, w.Code, w.Body.Len())
+					}
+				}
+				fetch("GET", song("old.mp3"))
+				h := song("episode.mp3")
+				if kind == "head seek" {
+					// A proxy without Content-Length cannot report a lost connection.
+					var err error
+					h, err = srv.Proxy(func(context.Context, string) (*http.Response, error) {
+						return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("sample"))}, nil
+					}, "episode", length)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				r := resumableSleepSong(sp, length)
+				r.Follows = true
+				if noID || kind == "head URL" {
+					r.ForcePlayAPI = xiaomi.PlayAPIURL
+				}
+				r.Track.Fetched, r.Track.Lost = h.Fetched(), h.Lost
+				ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
+				var events []PlaybackEvent
+				r.PlaybackEvent = func(ev PlaybackEvent) { events = append(events, ev) }
+				var ends []End
+				advance := d.turn(q)
+				r.Ended = func(how End) { ends = append(ends, how); advance(how) }
+				run, err := e.Start(ctx, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				<-sp.fetch
+				fetch("HEAD", h)
+				download := kind == "download" || kind == "no ID download"
+				if download {
+					time.Sleep(time.Second)
+					fetch("GET", h)
+				}
+				if kind == "head seek" {
+					time.Sleep(10 * time.Second)
+					if err := e.Press(ctx, "d1", ControlPause); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(2 * time.Second)
+					if err := e.Seek(ctx, "d1", time.Minute, run.ID); err != nil {
+						t.Fatal(err)
+					}
+					s.mu.Lock()
+					s.paused = false
+					s.mu.Unlock()
+					time.Sleep(5 * time.Second)
+				} else {
+					time.Sleep(116 * time.Second)
+					if kind != "head timeout" {
+						sp.mu.Lock()
+						sp.playing = ""
+						sp.mu.Unlock()
+					}
+					time.Sleep(15 * time.Second)
+				}
+				synctest.Wait()
+				played := slices.Contains(ends, EndPlayed)
+				if slices.Contains(events, PlaybackConfirmed) != download || played != download || slices.Contains(events, PlaybackFinished) != download || !download && len(sp.urls()) != 1 {
+					t.Errorf("events=%v ends=%v pushes=%d", events, ends, len(sp.urls()))
+				}
+				if e.Playing(q.dev) {
+					e.CancelRun(q.dev, e.device(q.dev).runID)
+					<-e.device(q.dev).runDone
+				}
+			})
+		})
+	}
 }

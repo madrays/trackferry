@@ -232,8 +232,12 @@ func (r *runner) clearSleepProof() {
 	}
 }
 
-// Remember only a fetched, confirmed stream. The cover ID is shared by many
-// songs, so a restart also requires the same run and a plausible end time.
+// A bare default cover in older rows could have come from a HEAD probe or
+// a URL push. Only a music push confirmed with audio can persist that cover.
+// A URL push needs its live transfer, which never survives a restart.
+const confirmedMusicCover = "music:" + xiaomi.OurAudioID
+
+// Remember only a fetched, confirmed stream.
 func (r *runner) confirmSleep(p xiaomi.PlayStatus, anchor time.Time, base, sliceStart time.Duration) {
 	e := r.e
 	if e.timers == nil {
@@ -245,6 +249,12 @@ func (r *runner) confirmSleep(p xiaomi.PlayStatus, anchor time.Time, base, slice
 		proof.LengthMS = length.Milliseconds()
 		proof.SliceMS = (length - sliceStart).Milliseconds()
 		proof.AudioID = p.AudioID
+		if p.AudioID == xiaomi.OurAudioID {
+			proof.AudioID = ""
+			if r.usesMusicAPI() {
+				proof.AudioID = confirmedMusicCover
+			}
+		}
 		proof.UntilMS = anchor.Add(length - base).UnixMilli()
 		if sleepClockMismatch(proof, p, e.now()) {
 			// Contradictory telemetry cannot authorize a later restart.
@@ -369,9 +379,14 @@ func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) e
 type sleepHold struct {
 	deadlineMS int64
 	result     chan sleepResult
-	ready      chan func() bool
+	ready      chan sleepEvidence
 	applied    chan struct{}
 }
+type sleepEvidence struct {
+	confirmed, url, sawID bool
+	streaming             func() bool
+}
+
 type sleepResult struct{ apply, cut, confirmed bool }
 
 func (e *Engine) fireSleep(parent context.Context, id, revision string) {
@@ -500,7 +515,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	e.mu.Lock()
 	running, music, watching := d.cancel != nil, d.music, d.watching
 	hold, done, cancel := d.holdSleep, d.runDone, d.cancel
-	proof, expected, playAPI := d.proof, d.audioID, d.playAPI
+	proof, expected := d.proof, d.audioID
 	generation := d.gen
 	if running && music && watching {
 		d.handOver()
@@ -525,10 +540,10 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		}
 		dispatcher.mu.Unlock()
 	}
-	var streaming func() bool
+	var evidence sleepEvidence
 	parked := false
 	if running && watching {
-		h := sleepHold{deadlineMS: p.DeadlineMS, result: make(chan sleepResult, 1), ready: make(chan func() bool, 1), applied: make(chan struct{})}
+		h := sleepHold{deadlineMS: p.DeadlineMS, result: make(chan sleepResult, 1), ready: make(chan sleepEvidence, 1), applied: make(chan struct{})}
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
 		select {
@@ -548,7 +563,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				}
 			}()
 			select {
-			case streaming = <-h.ready:
+			case evidence = <-h.ready:
 				// A seek may have completed while we waited for watch to park.
 				e.mu.Lock()
 				proof = d.proof
@@ -567,6 +582,10 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	if !running && generation == 0 {
 		proof = p.SleepPlayback
 		expected = proof.AudioID
+		if expected == confirmedMusicCover {
+			expected = xiaomi.OurAudioID
+			evidence.confirmed = true
+		}
 	}
 	quiet, sent := false, 0
 	for attempt := 0; attempt < 6 && ctx.Err() == nil; attempt++ {
@@ -617,9 +636,14 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				return sleepUnknown
 			}
 		}
+		// A URL player may echo a shared cover while streaming. Once it
+		// reports any ID, losing that ID rules out the no-ID fallback.
+		shared := expected == xiaomi.OurAudioID
+		needsBody := status.AudioID == "" || shared && evidence.url
 		if status.AudioID != "" && status.AudioID != expected ||
-			(playAPI == xiaomi.PlayAPIURL && expected == xiaomi.OurAudioID && (streaming == nil || !streaming())) ||
-			status.AudioID == "" && (streaming == nil || !streaming()) ||
+			shared && !evidence.confirmed ||
+			status.AudioID == "" && (!evidence.url || evidence.sawID) ||
+			needsBody && (evidence.streaming == nil || !evidence.streaming()) ||
 			sleepClockMismatch(proof, status, e.now()) {
 			if sent > 0 {
 				return sleepUnconfirmed

@@ -679,6 +679,9 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 		{"URL HEAD only", xiaomi.PlayAPIURL, "head", 0, false},
 		{"URL downloaded", xiaomi.PlayAPIURL, "complete", 0, false},
 		{"URL still streaming", xiaomi.PlayAPIURL, "open", 0, true},
+		{"URL shared cover streaming", xiaomi.PlayAPIURL, "open", 2 * time.Minute, true},
+		{"URL shared cover complete", xiaomi.PlayAPIURL, "complete", 2 * time.Minute, false},
+		{"music HEAD shared cover", xiaomi.PlayAPIMusic, "head", 2 * time.Minute, false},
 		{"URL loses its ID", xiaomi.PlayAPIURL, "open", 58 * time.Second, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -963,6 +966,7 @@ func TestSleepTimerRevokeBeforePark(t *testing.T) {
 		})
 	}
 }
+
 func TestSleepTimerSeekLosesFirstID(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -981,7 +985,7 @@ func TestSleepTimerSeekLosesFirstID(t *testing.T) {
 		r := resumableSleepSong(sp, time.Hour)
 		r.ForcePlayAPI = xiaomi.PlayAPIURL
 		r.Track.Resume = func(_ context.Context, at time.Duration) (Track, time.Duration, error) {
-			return Track{URL: "http://music.example.com/part", Fetched: sp.fetch, streaming: func() bool { return true }}, at, nil
+			return Track{URL: "http://music.example.com/part", Fetched: sp.fetch, served: func() stream.Served { return stream.Served{Body: true, Open: true, Bytes: 1024} }}, at, nil
 		}
 		run, err := e.Start(ctx, r)
 		if err != nil {
@@ -1001,4 +1005,53 @@ func TestSleepTimerSeekLosesFirstID(t *testing.T) {
 		e.CancelRun("d1", run.ID)
 		<-e.device("d1").runDone
 	})
+}
+
+func TestSleepTimerSharedCover(t *testing.T) {
+	for _, stage := range []string{"old proof", "guard", "url guard"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				_, sp, st := setup(t)
+				timerDevices(t, st)
+				sp.pos = func() int64 { return 0 }
+				s := &sleepSpeaker{fakeSpeaker: sp}
+				first, shutdown := context.WithCancel(ctx)
+				defer shutdown()
+				e, d := startTimerTest(t, first, st, s)
+				if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
+					t.Fatal(err)
+				}
+				r := req(sp)
+				r.Kind, r.Track.Length, r.Follows = "push", time.Hour, true
+				if stage == "old proof" {
+					// A pre-upgrade process persisted a matching shared cover.
+					run := store.TakeoverRun{DeviceID: "d1", Kind: "push"}
+					if err := st.StartRun(ctx, &run); err != nil {
+						t.Fatal(err)
+					}
+					if err := st.ConfirmSleepPlayback(ctx, "d1", store.SleepPlayback{RunID: run.ID, AudioID: xiaomi.OurAudioID, UntilMS: time.Now().Add(time.Hour).UnixMilli(), LengthMS: 3600000, SliceMS: 3600000}); err != nil {
+						t.Fatal(err)
+					}
+					shutdown()
+					sp.playing = xiaomi.OurAudioID
+					e, _ = startTimerTest(t, ctx, st, s)
+				} else {
+					time.Sleep(59 * time.Second)
+					if stage == "url guard" {
+						r.ForcePlayAPI = xiaomi.PlayAPIURL
+					}
+					sp.fetchOK = false
+					if _, err := e.Start(ctx, r); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(67 * time.Second)
+				p, err := e.SleepTimer(ctx, "d1")
+				if err != nil || p.State != "failed" || s.paused {
+					t.Errorf("state=%+v paused=%v err=%v", p, s.paused, err)
+				}
+			})
+		})
+	}
 }
