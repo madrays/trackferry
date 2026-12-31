@@ -104,6 +104,13 @@ func (s *Store) SetNativeNote(ctx context.Context, id int64, note string) (Comma
 	return c, err
 }
 
+// CommandRouted lets repeated callbacks preserve a command's original result.
+func (s *Store) CommandRouted(ctx context.Context, id int64) (bool, error) {
+	var done bool
+	err := s.rd.QueryRowContext(ctx, "SELECT route <> '' FROM commands WHERE id = ?", id).Scan(&done)
+	return done, err
+}
+
 // SetCommandRoute stores how a command was routed (JSON).
 func (s *Store) SetCommandRoute(ctx context.Context, id int64, route []byte) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE commands SET route = ? WHERE id = ?", string(route), id)

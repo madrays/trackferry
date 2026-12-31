@@ -198,6 +198,7 @@ type device struct {
 	alarm        *sleepAlarm
 	failedSleep  string
 	cutoffMS     int64
+	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
 	music        bool
 	audioID      string
 	proof        store.SleepPlayback
@@ -1082,7 +1083,7 @@ guard:
 		}
 		if err == nil && !confirmed && !fetchedAt.IsZero() && p.Playing() {
 			confirmed, r.phase = true, phasePlaying
-			r.confirmSleep(p, fetchedAt)
+			r.confirmSleep(p, fetchedAt.Add(startLag), req.StartAt, req.StartAt)
 			e.setWatching(dev, heard, true) // buttons work from here on
 			r.step(StepConfirmed, true, fmt.Sprintf("播放中，进度 %d ms", p.Position))
 			restore()

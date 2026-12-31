@@ -844,7 +844,11 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		}
 		if take {
 			d.Engine.Release(c.DeviceID)
-			d.Engine.Hear(c.DeviceID, Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)})
+			h := Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)}
+			if in.Control == "resume" && c.UpstreamMS > 0 {
+				h.At = time.UnixMilli(c.UpstreamMS)
+			}
+			d.Engine.Hear(c.DeviceID, h)
 		}
 		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: controlReason}
 		rt.Because("听成", "%s", routing.Heard(c.Query, in))
@@ -978,6 +982,16 @@ type voiceSleepOrder struct {
 
 func (d *Dispatcher) onVoiceSleepTimer(ctx context.Context, c store.Command, mode string) {
 	dev, take := d.voiceSleepTarget(ctx, c.DeviceID, mode)
+	v, _ := d.voiceSleep.LoadOrStore(dev, &voiceSleepOrder{})
+	order := v.(*voiceSleepOrder)
+	order.mu.Lock()
+	defer order.mu.Unlock()
+	// A duplicate callback must not replace the original result with "skipped".
+	if c.ID > 0 {
+		if done, err := d.Store.CommandRouted(context.WithoutCancel(ctx), c.ID); err == nil && done {
+			return
+		}
+	}
 	in := intent.Intent{Kind: c.IntentKind, Control: c.IntentControl}
 	tr := d.Live.Begin(live.Flow{Kind: "command", DeviceID: dev, Device: d.name(dev), CommandID: c.ID,
 		Said: c.Query, UpstreamMS: c.UpstreamMS, SeenMS: c.SeenMS, Intent: in})
@@ -991,26 +1005,30 @@ func (d *Dispatcher) onVoiceSleepTimer(ctx context.Context, c store.Command, mod
 		rt.Reason = "只记录，没有更新睡眠定时"
 	case !valid:
 		rt.Reason = "没有听清睡眠定时"
+	case c.UpstreamMS <= 0:
+		rt.Reason = "无法确认口令时间，未更新睡眠定时"
 	default:
-		v, _ := d.voiceSleep.LoadOrStore(dev, &voiceSleepOrder{})
-		order := v.(*voiceSleepOrder)
-		order.mu.Lock()
-		defer order.mu.Unlock()
-		if c.UpstreamMS > 0 && c.UpstreamMS <= order.lastMS {
-			rt.Reason = "已有更新的睡眠定时口令"
+		if c.UpstreamMS <= order.lastMS {
+			rt.Reason = errSleepSuperseded.Error()
 			break
 		}
-		order.lastMS = max(order.lastMS, c.UpstreamMS)
-		// Say mutes and stops playback. Report through the command and live
-		// flow, and allow the watch to resume after Xiao AI's own reply.
-		if d.Engine != nil {
+		ctx = context.WithValue(ctx, voiceSleepKey{}, voiceSleepRequest{source: c.DeviceID, atMS: c.UpstreamMS})
+		err := d.SetVoiceSleepTimer(ctx, dev, minutes)
+		if errors.Is(err, errSleepSuperseded) {
+			rt.Reason = errSleepSuperseded.Error()
+			break
+		}
+		// Say would stop playback. Leave Xiao AI's reply to the ordinary
+		// conversation path and keep the result in the command and live flow.
+		if d.Engine != nil && !errors.Is(err, store.ErrSleepDevice) {
 			d.Engine.Hear(dev, Heard{Answer: utf8.RuneCountInString(c.Answer)})
 		}
-		rt.Preview = false
-		if err := d.SetVoiceSleepTimer(ctx, dev, minutes); err != nil {
-			rt.Reason = "睡眠定时更新失败"
+		if err != nil {
+			rt.Reason = "睡眠定时更新失败，请查看定时状态"
 			break
 		}
+		order.lastMS = c.UpstreamMS
+		rt.Preview = false
 		stage = store.StageNative
 		if minutes == 0 {
 			rt.Reason = "已取消睡眠定时"

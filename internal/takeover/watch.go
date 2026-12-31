@@ -50,6 +50,9 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		length = t.Duration
 	}
 	track := t
+	sliceStart := r.req.StartAt
+	var pendingProof bool
+	var sleepCutoffMS int64 // only a new resume may undo a completed sleep pause
 	var ended <-chan time.Time
 	if t.Duration > 0 {
 		x := time.NewTimer(time.Until(fetchedAt.Add(t.Duration + tm.EndSlack)))
@@ -106,6 +109,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			base = min(base, length)
 		}
 		sounding, pausedAt = false, e.now()
+		r.clearSleepProof()
 	}
 	play := func(from time.Duration, when time.Time) {
 		base, anchor, sounding, pausedAt = from, when, true, time.Time{}
@@ -235,13 +239,21 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				}
 			}
 		}
-		track = n
+		track, sliceStart = n, start
 		if t.WMA && !seek {
 			unconfirmed, sounding, pausedAt = true, false, e.now()
 			base, r.phase = start, ""
 		} else {
 			play(start, e.now().Add(startLag))
 			r.phase = phasePlaying
+		}
+		// Seeking already waited for playback. A re-push has only waited
+		// for the fetch, so defer its proof until the normal status poll.
+		pendingProof = !seek && n.Fetched != nil
+		if seek && n.Fetched != nil {
+			r.confirmSleep(*r.player, anchor, base, sliceStart)
+		} else {
+			r.clearSleepProof()
 		}
 		return true
 	}
@@ -452,6 +464,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				over(StepStopped, "睡眠定时未确认暂停")
 				return
 			}
+			sleepCutoffMS = h.deadlineMS
 			pause(heldAt)
 			byUser, deaf, talkedUntil = true, true, time.Time{}
 			r.phase, r.elapsed, r.held, r.elapsedAt = phasePaused, base, true, e.now()
@@ -473,6 +486,8 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				}
 				if !unconfirmed {
 					play(0, e.now().Add(startLag))
+					sliceStart, pendingProof = 0, true
+					r.clearSleepProof()
 				}
 				continue
 			}
@@ -495,6 +510,10 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 			continue
 		case h := <-heard:
+			// This may have queued while watch was parked for sleep readback.
+			if h.Control == "resume" && !h.Button && sleepCutoffMS > 0 && h.At.UnixMilli() <= sleepCutoffMS {
+				continue
+			}
 			soon, silently = h.Button, h.Button
 			switch {
 			case h.Woke:
@@ -618,9 +637,14 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 					unconfirmed, lastOK = false, now
 				}
 				play(base, lastOK.Add(now.Sub(lastOK)/2))
+				pendingProof = track.Fetched != nil
 				r.phase = phasePlaying
 				byUser = false
 				r.step(StepContinued, true, "")
+			}
+			if pendingProof && sounding && !talking && !yield && !lost {
+				r.confirmSleep(p, anchor, base, sliceStart)
+				pendingProof = false
 			}
 			if !talkedUntil.IsZero() && now.After(talkedUntil.Add(2*time.Second)) {
 				talkedUntil = time.Time{}
