@@ -134,6 +134,14 @@ class LargeFolderPlaybackTest {
         return phone
     }
 
+    // 播放器停止后仍可恢复上次列表。测试里模拟进程退出，额外释放队列和原生句柄。
+    private fun PlaybackController.shutdown() {
+        stopAndClear(keep = false)
+        store.closeQueue()
+        release()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     private suspend fun waitFor(done: () -> Boolean) = withTimeout(90_000L) {
         while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(2) }
     }
@@ -164,7 +172,10 @@ class LargeFolderPlaybackTest {
             assertEquals(downloaded.path, media.localConfiguration?.uri?.path)
             assertEquals("libfolder:fld:files:root:recursive", phone.playlist)
             assertEquals(0, creation.length())
-        } finally { phone.release() }
+        } finally {
+            phone.shutdown()
+            repo.clearLocalMirrorAndCaches()
+        }
     }
 
     @Test fun folderAndLibraryStartAtTheSameMiddleSong() = runBlocking {
@@ -194,7 +205,7 @@ class LargeFolderPlaybackTest {
                     assertEquals("title", source.getString("sort"))
                     assertEquals("libfolder:demo", phone.playlist)
                 }
-            } finally { phone.release() }
+            } finally { phone.shutdown() }
         }
     }
 
@@ -223,7 +234,7 @@ class LargeFolderPlaybackTest {
             assertEquals(count, phone.store.state.value.queue.size)
             assertEquals("20000", phone.store.state.value.currentTrack?.id)
             assertEquals(playlist, phone.playlist)
-        } finally { phone.release() }
+        } finally { phone.shutdown() }
         val other = phone()
         try {
             route = RouteStatus(RouteKind.Offline, serverId = "demo")
@@ -239,7 +250,7 @@ class LargeFolderPlaybackTest {
             other.store.removeFromQueue(next + 1)
             assertEquals(count - 1, other.store.state.value.queue.size)
             assertEquals("20003", other.store.state.value.queue[next + 1].id)
-        } finally { other.release() }
+        } finally { other.shutdown() }
     }
 
     @Test fun shuffleUsesTheWholeFolderAndOldOrMovedResultsKeepIt() = runBlocking {
@@ -247,16 +258,7 @@ class LargeFolderPlaybackTest {
         try {
             phone.store.setPlayMode(PlayMode.Shuffle)
             phone.startFolder(folder)
-            val state = phone.store.state.value
-            assertEquals("90001", state.currentTrack?.id)
-            assertEquals("90002", state.queue[phone.store.computeNextIndex()].id)
-            assertEquals(0, state.originalRanks[80000])
-            for (status in listOf(404, 409)) {
-                failure = status
-                phone.startFolder(folder.copy(trackId = "20001"))
-                assertSame(state.queue, phone.store.state.value.queue)
-                assertTrue(phone.store.state.value.notice?.failed == true)
-            }
+            checkShuffledQueue(phone)
             failure = 0
             phone.startFolder(folder.copy(restart = true, resume = FolderResumePayload(trackId = "20000", recursive = true)))
             assertTrue(creation.getBoolean("from_start"))
@@ -267,6 +269,19 @@ class LargeFolderPlaybackTest {
             phone.startFolder(folder.copy(resume = FolderResumePayload(trackId = "85000", recursive = true, positionMs = 4123)))
             assertEquals(85000, creation.getInt("track_id"))
             assertEquals(4123L, phone.store.currentPositionMs())
-        } finally { phone.release() }
+        } finally { phone.shutdown() }
+    }
+
+    private suspend fun checkShuffledQueue(phone: PlaybackController) {
+        val state = phone.store.state.value
+        assertEquals("90001", state.currentTrack?.id)
+        assertEquals("90002", state.queue[phone.store.computeNextIndex()].id)
+        assertEquals(0, state.originalRanks[80000])
+        for (status in listOf(404, 409)) {
+            failure = status
+            phone.startFolder(folder.copy(trackId = "20001"))
+            assertSame(state.queue, phone.store.state.value.queue)
+            assertTrue(phone.store.state.value.notice?.failed == true)
+        }
     }
 }
