@@ -1,7 +1,9 @@
 package takeover
 
 import (
+	"cmp"
 	"context"
+	"time"
 	"unicode/utf8"
 
 	"trackferry/internal/logx"
@@ -19,6 +21,17 @@ func (e *Engine) Playing(deviceID string) bool {
 // Xiao AI is saying, and the song goes on afterwards. ctx ends when something newer was said:
 // the work is still finished, but nothing is spoken any more.
 func (e *Engine) Say(ctx context.Context, deviceID string, work func() string) error {
+	// Do not hold up music any longer for voice feedback.
+	return e.say(ctx, deviceID, work, 8*time.Second)
+}
+
+// SayText gives HA time for a Mi Home login (5s), an action (8s) and a full
+// Mina call after a refusal (5s), within the handler's overall 20s deadline.
+func (e *Engine) SayText(ctx context.Context, deviceID, text string) error {
+	return e.say(ctx, deviceID, func() string { return text }, 19*time.Second)
+}
+
+func (e *Engine) say(ctx context.Context, deviceID string, work func() string, timeout time.Duration) error {
 	text := make(chan string, 1)
 	go func() {
 		said := ""
@@ -44,13 +57,30 @@ func (e *Engine) Say(ctx context.Context, deviceID string, work func() string) e
 	restore()
 	err := ctx.Err()
 	if err == nil && said != "" {
-		err = e.sp.Speak(ctx, deviceID, said)
+		err = e.speak(ctx, deviceID, said, timeout)
 	}
 	n := 0
 	if err == nil {
 		n = utf8.RuneCountInString(said)
 	}
 	e.Hear(deviceID, Heard{Answer: n})
+	return err
+}
+
+func (e *Engine) speak(ctx context.Context, deviceID, text string, timeout time.Duration) error {
+	d, err := e.st.Device(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	how, err := e.sp.SpeakTo(ctx, d.DeviceID, d.Hardware, d.MiotDID, text)
+	attrs := []any{"音箱", cmp.Or(d.Alias, d.Name), "方式", how}
+	if err != nil {
+		e.log.Warn("播报　没念成", append(attrs, "原因", describe(err))...)
+	} else {
+		e.log.Info("播报　已下发", attrs...)
+	}
 	return err
 }
 

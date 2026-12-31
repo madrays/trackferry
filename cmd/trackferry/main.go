@@ -469,15 +469,6 @@ func serve() error {
 			}
 		}
 	}()
-	go engine.Refresh(ctx, func() (out []string) {
-		devs, _ := st.Devices(ctx)
-		for _, d := range devs {
-			if d.InAccount && d.Mode == store.ModeTakeover {
-				out = append(out, d.DeviceID)
-			}
-		}
-		return out
-	})
 	go engine.RecoverVolumes(ctx) // a crash mid-takeover must not leave a speaker muted
 	packaged := os.Getenv("TRACKFERRY_PACKAGED") != ""
 	musicDir := cfg.MusicDir
@@ -799,6 +790,30 @@ func serve() error {
 		dispatcher.Drop(dev) // a song sent by hand ends a list
 		dispatcher.Remember(dev, title, artist, track, "")
 	}
+	atHome := home.New(home.Source{Hub: hub, Devices: st.Devices, Pending: st.PendingVolumes, Status: xm.PlayStatus, Queue: api.HomeQueue(dispatcher), Ready: streams.Ready,
+		Colors: func(ctx context.Context, id string) []string {
+			resp, err := lib.ServerCover(ctx, id, "160")
+			if err != nil {
+				return nil
+			}
+			defer resp.Body.Close()
+			pic, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+			if err != nil {
+				return nil
+			}
+			return home.Colors(pic)
+		}}, log, home.DefaultCadence)
+	engine.Playback = atHome
+	dispatcher.OnStop = atHome.Stopped
+	go engine.Refresh(ctx, func() (out []string) {
+		devs, _ := st.Devices(ctx)
+		for _, d := range devs {
+			if d.InAccount && d.Mode == store.ModeTakeover {
+				out = append(out, d.DeviceID)
+			}
+		}
+		return out
+	})
 	alarmSvc := setupAlarms(ctx, cfg.DataDir, cfg.HolidayURL, st, xm, engine, dispatcher, router, lib, shelf, streams, hub, log)
 	obs.Follows = dispatcher.Follows
 	obs.OnCommand(func(ctx context.Context, c store.Command, hardware, mode string) {
@@ -901,19 +916,6 @@ func serve() error {
 	checker.MigrateLegacyTVCache(filepath.Join(update.Dir(cfg.DataDir), "tv"))
 	go checker.Run(ctx)
 	fund := &funding.Keeper{Client: checker.Client, Enabled: cfg.UpdateCheck, File: filepath.Join(update.Dir(cfg.DataDir), "funding.json"), Log: log}
-	atHome := home.New(home.Source{Hub: hub, Devices: st.Devices, Pending: st.PendingVolumes, Status: xm.PlayStatus, Queue: api.HomeQueue(dispatcher), Ready: streams.Ready,
-		Colors: func(ctx context.Context, id string) []string {
-			resp, err := lib.ServerCover(ctx, id, "160")
-			if err != nil {
-				return nil
-			}
-			defer resp.Body.Close()
-			pic, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-			if err != nil {
-				return nil
-			}
-			return home.Colors(pic)
-		}}, log, home.DefaultCadence)
 	go atHome.Run(ctx)
 	tvEndpoint := listenTV(cfg.TVListen, private, st, log)
 	options := api.Options{

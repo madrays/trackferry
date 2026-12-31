@@ -41,7 +41,9 @@ func (s *apiSwitchSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatu
 
 func (s *apiSwitchSpeaker) PlayerOp(context.Context, string, string) error { return nil }
 func (s *apiSwitchSpeaker) SetVolume(context.Context, string, int) error   { return nil }
-func (s *apiSwitchSpeaker) Speak(context.Context, string, string) error    { return nil }
+func (s *apiSwitchSpeaker) SpeakTo(context.Context, string, string, string, string) (string, error) {
+	return "", nil
+}
 func (s *apiSwitchSpeaker) PlayURL(_ context.Context, dev, hw, u string) error {
 	return s.PlayURLWithAPI(context.Background(), dev, xiaomi.DefaultPlayAPI(hw), u, xiaomi.OurAudioID)
 }
