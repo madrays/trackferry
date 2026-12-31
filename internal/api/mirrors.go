@@ -62,7 +62,7 @@ type clientListEntry struct {
 
 func clientListTracks(es []lists.Entry) ([]*clientListEntry, []*clientListTrack) {
 	if es == nil {
-		return nil, nil
+		return nil, []*clientListTrack{}
 	}
 	entries := make([]*clientListEntry, 0, len(es))
 	tracks := make([]*clientListTrack, 0, len(es))

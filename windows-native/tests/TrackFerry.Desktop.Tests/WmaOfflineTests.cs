@@ -10,6 +10,41 @@ namespace TrackFerry.Desktop.Tests;
 
 public sealed partial class PlaybackPreloadTests
 {
+    [Fact]
+    public async Task PlaylistAndMirrorFlacDownloadsShareMediaVersionAndRejectChangedFileOffline()
+    {
+        using var s = new Scene();
+        s.Http.JsonReplies["/api/client/v1/playlists/demo"] = """
+            {"entries":[{"track":{"id":202,"title":"帆","artist":"林渡","format":"flac","added_ms":1700000000123,"size":4096,"media_version":"4096:1700000004567"}}]}
+            """;
+        var playlist = await s.Repo.GetPlaylistTracksAsync("demo");
+        var mirrored = s.Repo.ParseMirrorTrack(JsonSerializer.SerializeToElement(new
+        {
+            id = "202", title = "帆", artist = "林渡", format = "flac",
+            added_ms = 1700000000123L, size = 4096L, media_version = "4096:1700000004567"
+        }));
+        Assert.Equal("4096:1700000004567", Assert.Single(playlist).MediaRevision);
+        Assert.Equal(Assert.Single(playlist).MediaRevision, mirrored.MediaRevision);
+
+        await s.Repo.DownloadSelectionAsync(playlist);
+        await s.Repo.DownloadSelectionAsync([mirrored]);
+        var downloaded = Assert.Single(await s.Repo.GetDownloadTasksAsync());
+        Assert.Equal("202", downloaded.TrackId);
+        Assert.Equal(4096, downloaded.TotalBytes);
+        Assert.Equal(2, s.Http.Downloads);
+
+        await s.Routes.EvaluateRouteAsync();
+        var playlistFile = await s.Repo.ResolveStreamUriAsync(Assert.Single(playlist), AudioQuality.Original);
+        var mirrorFile = await s.Repo.ResolveStreamUriAsync(mirrored, AudioQuality.Original);
+        Assert.True(File.Exists(playlistFile));
+        Assert.Equal(playlistFile, mirrorFile);
+        await s.Store.PlayQueueAsync([mirrored]);
+        Assert.Equal(playlistFile, Assert.Single(s.Audio.Opened));
+
+        var changed = mirrored with { MediaRevision = "4096:1700000008901" };
+        Assert.Equal("", await s.Repo.ResolveStreamUriAsync(changed, AudioQuality.Original));
+    }
+
     [Theory]
     [InlineData("feiniu", "fn:demo", "", true, "original", ".wma")]
     [InlineData("feiniu", "fn:demo", "", false, "mp3", ".mp3")]
