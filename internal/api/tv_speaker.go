@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -209,13 +210,24 @@ func (s *Server) sessionItems(w http.ResponseWriter, r *http.Request, id string)
 	return items, index, true
 }
 
+// Null must not turn a conditional pause into an unconditional handoff.
+type sleepRevision struct{ value *string }
+
+func (v *sleepRevision) UnmarshalJSON(raw []byte) error {
+	if v.value != nil || json.Unmarshal(raw, &v.value) != nil || v.value == nil || *v.value == "" {
+		return errors.New("无效的定时版本")
+	}
+	return nil
+}
+
 func (s *Server) speakerPauseRun(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.target(w, r)
 	if !ok {
 		return
 	}
 	var req struct {
-		RunID int64 `json:"run_id"`
+		RunID         int64         `json:"run_id"`
+		ExpectedSleep sleepRevision `json:"expected_sleep_revision"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -225,7 +237,12 @@ func (s *Server) speakerPauseRun(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-	if err := s.Engine.PauseRun(ctx, d.DeviceID, d.Hardware, req.RunID); errors.Is(err, takeover.ErrSeekMoved) {
+	err := s.Engine.PauseRunIfSleepUnchanged(ctx, d.DeviceID, d.Hardware, req.RunID, req.ExpectedSleep.value)
+	if errors.Is(err, store.ErrSleepConflict) {
+		writeError(w, 409, "revision_conflict", err.Error())
+		return
+	}
+	if errors.Is(err, takeover.ErrSeekMoved) {
 		writeError(w, 409, "moved", "小爱已经换歌，保留当前播放")
 		return
 	} else if err != nil {

@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"io"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -47,8 +49,12 @@ func TestSpeakerSleepAPI(t *testing.T) {
 	if idle := call("GET", "", phone, nil, 200); idle.State != "idle" || idle.Revision != "0" || idle.DeadlineMS != 0 {
 		t.Fatal(idle)
 	}
+	before := time.Now()
 	first := call("POST", `{"minutes":1440,"expected_revision":"0"}`, phone, nil, 200)
-	if first.State != "active" || first.DeadlineMS-first.ServerNowMS != 86400000 {
+	// The deadline is chosen before SQLite commits and the server clock is
+	// sampled after commit. Both must fall within this request.
+	startMS := first.DeadlineMS - (24 * time.Hour).Milliseconds()
+	if first.State != "active" || startMS < before.UnixMilli() || startMS > first.ServerNowMS || first.ServerNowMS > time.Now().UnixMilli() {
 		t.Fatal(first)
 	}
 	for _, bad := range []string{`{}`, `{"minutes":null}`, `{"minutes":-1}`, `{"minutes":1441}`, `{"minutes":1.2}`, `{"minutes":"0"}`, `{"minutes":0,"expected_revision":null}`, `{"minutes":1,"minutes":0}`, `{"minutes":0}{}`, `{"minutes":0,"extra":1}`} {
@@ -90,5 +96,66 @@ func TestSpeakerSleepAPI(t *testing.T) {
 	}
 	if state := call("POST", `{"minutes":0}`, script, nil, 200); state.State != "idle" {
 		t.Fatal(state)
+	}
+}
+
+func TestSpeakerPauseSleepRevision(t *testing.T) {
+	s, _, _, admin := announceServer(t)
+	s.Live = s.Dispatcher.Live
+	h := s.Handler()
+	ctx := t.Context()
+	if _, err := s.Store.SetDeviceMode(ctx, "d1", store.ModeTakeover); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Engine.StartSleepTimers(ctx, s.Dispatcher, nil); err != nil {
+		t.Fatal(err)
+	}
+	const timer = "/api/devices/d1/sleep-timer"
+	const pause = "/api/devices/d1/handoff/pause"
+	snapshot := func(method, body string) takeover.SleepTimer {
+		t.Helper()
+		rec := call(h, method, timer, admin, body)
+		var p takeover.SleepTimer
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Revision == "" {
+			t.Fatal("bad timer response", rec.Code)
+		}
+		return p
+	}
+	check := func(rec *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		var out struct{ Error string }
+		if rec.Code != status || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Error != code {
+			t.Fatalf("got %d %q, want %d %q", rec.Code, out.Error, status, code)
+		}
+	}
+	idle := snapshot("GET", "")
+	// Deliver the final field only after a second controller has changed the
+	// timer. The handler must check the revision inside the device lock.
+	rd, wr := io.Pipe()
+	defer rd.Close()
+	defer wr.Close()
+	req := httptest.NewRequest("POST", pause, rd)
+	req.Header.Set("Authorization", "Bearer "+admin)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); h.ServeHTTP(rec, req); rd.Close() }()
+	if _, err := io.WriteString(wr, `{"run_id":1,`); err != nil {
+		t.Fatal(err)
+	}
+	first := snapshot("POST", `{"minutes":15}`)
+	next := snapshot("POST", `{"minutes":30,"expected_revision":"`+first.Revision+`"}`)
+	if _, err := io.WriteString(wr, `"expected_sleep_revision":"`+idle.Revision+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	wr.Close()
+	<-done
+	check(rec, 409, "revision_conflict")
+	check(call(h, "POST", pause, admin, `{"run_id":1,"expected_sleep_revision":"`+next.Revision+`"}`), 409, "revision_conflict")
+	for _, bad := range []string{`null`, `42`, `""`} {
+		check(call(h, "POST", pause, admin, `{"run_id":1,"expected_sleep_revision":`+bad+`}`), 400, "bad_json")
+	}
+	check(call(h, "POST", pause, admin, `{"run_id":1}`), 409, "moved")
+	if got := snapshot("GET", ""); got.Revision != next.Revision || got.State != "active" {
+		t.Fatal("pause modified timer")
 	}
 }

@@ -764,3 +764,110 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestSleepTimerDeadlineWins(t *testing.T) {
+	ctx := t.Context()
+	_, sp, st := setup(t)
+	timerDevices(t, st)
+	e, _ := startTimerTest(t, ctx, st, sp)
+	now := time.Now()
+	e.now = func() time.Time { return now }
+	p, err := e.SetSleepTimer(ctx, "d1", 1, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = time.UnixMilli(p.DeadlineMS)
+	for _, m := range []int{0, 15} {
+		for _, expected := range []*string{&p.Revision, nil} {
+			if _, err := e.SetSleepTimer(ctx, "d1", m, "", expected); !errors.Is(err, store.ErrSleepConflict) {
+				t.Errorf("overwrote due timer: %v", err)
+			}
+		}
+	}
+	if got, err := e.SleepTimer(ctx, "d1"); err != nil || got.Revision != p.Revision || got.State != "active" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestSleepTimerPauseRun(t *testing.T) {
+	for _, state := range []string{"idle", "active", "stopping", "failed", "ordinary handoff"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				_, sp, st := setup(t)
+				timerDevices(t, st)
+				e, _ := startTimerTest(t, ctx, st, &sleepSpeaker{fakeSpeaker: sp})
+				r := req(sp)
+				r.Kind, r.Track.Length = "push", time.Hour
+				run, err := e.Start(ctx, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { e.CancelRun("d1", run.ID); <-e.device("d1").runDone }()
+				time.Sleep(12 * time.Second)
+				if state != "idle" {
+					if _, err := e.SetSleepTimer(ctx, "d1", 15, "", nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				p, err := st.SpeakerSleep(ctx, "d1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if state == "failed" || state == "stopping" {
+					if err := st.MoveSleep(ctx, &p, state, ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				sp.mu.Lock()
+				sp.calls = nil
+				sp.mu.Unlock()
+				stale := "obsolete"
+				if err := e.PauseRunIfSleepUnchanged(ctx, "d1", "LX06", run.ID, &stale); !errors.Is(err, store.ErrSleepConflict) {
+					t.Fatal(err)
+				}
+				if len(sp.calls) != 0 {
+					t.Fatal("stale revision reached the speaker")
+				}
+				if state == "ordinary handoff" {
+					err = e.PauseRun(ctx, "d1", "LX06", run.ID)
+				} else {
+					err = e.PauseRunIfSleepUnchanged(ctx, "d1", "LX06", run.ID, &p.Revision)
+				}
+				sp.mu.Lock()
+				defer sp.mu.Unlock()
+				if state == "active" || state == "stopping" {
+					if !errors.Is(err, store.ErrSleepConflict) || len(sp.calls) != 0 {
+						t.Fatal("conflict reached speaker", err, sp.calls)
+					}
+				} else if err != nil || !slices.Contains(sp.calls, ControlPause) || slices.Contains(sp.calls, ControlStop) {
+					t.Fatal("handoff failed to pause", err, sp.calls)
+				}
+			})
+		})
+	}
+}
+
+func TestSleepTimerWriteClock(t *testing.T) {
+	ctx := t.Context()
+	_, sp, st := setup(t)
+	timerDevices(t, st)
+	e, _ := startTimerTest(t, ctx, st, sp)
+	start := time.Now().Truncate(time.Millisecond)
+	now := start
+	e.now = func() time.Time { return now }
+	// Binding lookup happens after the deadline has been computed. Advance
+	// the fake clock here to simulate work between admission and persistence.
+	e.timers.linkedAt = func() time.Time { now = now.Add(37 * time.Millisecond); return start }
+	first, err := e.SetSleepTimer(ctx, "d1", 1440, "", nil)
+	if err != nil || first.DeadlineMS != start.Add(24*time.Hour).UnixMilli() || first.ServerNowMS != now.UnixMilli() || first.ServerNowMS <= start.UnixMilli() {
+		t.Fatal(first, err)
+	}
+	now = time.UnixMilli(first.DeadlineMS - 1)
+	if _, err := e.SetSleepTimer(ctx, "d1", 15, "", &first.Revision); !errors.Is(err, store.ErrSleepConflict) {
+		t.Fatal("write crossed the old deadline", err)
+	}
+	if p, err := st.SpeakerSleep(ctx, "d1"); err != nil || p.Revision != first.Revision {
+		t.Fatal("old alarm lost", err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 var (
@@ -59,7 +60,7 @@ func (s *Store) PendingSleeps(ctx context.Context) ([]SpeakerSleep, error) {
 
 // WriteSleep serializes revision checks, member policy and device binding with
 // changes to those records. A cleared timer has the stable revision "0".
-func (s *Store) WriteSleep(ctx context.Context, dev Device, p SpeakerSleep, owner string, expected *string) error {
+func (s *Store) WriteSleep(ctx context.Context, dev Device, p SpeakerSleep, owner string, expected *string, now func() time.Time, retryRevision string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -82,13 +83,17 @@ func (s *Store) WriteSleep(ctx context.Context, dev Device, p SpeakerSleep, owne
 		}
 	}
 	var rev, state string
-	err = tx.QueryRowContext(ctx, "SELECT revision,state FROM speaker_sleep WHERE device_id=?", dev.DeviceID).Scan(&rev, &state)
+	var deadline int64
+	err = tx.QueryRowContext(ctx, "SELECT revision,state,deadline_ms FROM speaker_sleep WHERE device_id=?", dev.DeviceID).Scan(&rev, &state, &deadline)
 	if errors.Is(err, sql.ErrNoRows) {
 		rev = "0"
 	} else if err != nil {
 		return err
 	}
-	if state == "stopping" || expected != nil && *expected != rev {
+	// Check after obtaining the SQLite writer, even if the request started
+	// before expiry and the callback is still waiting for the device lock.
+	due := state == "active" && deadline <= now().UnixMilli() && rev != retryRevision
+	if due || state == "stopping" || expected != nil && *expected != rev {
 		return ErrSleepConflict
 	}
 	if p.State == "idle" {

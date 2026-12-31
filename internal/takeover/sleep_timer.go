@@ -143,6 +143,7 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 	if minutes < 0 || minutes > 1440 {
 		return SleepTimer{}, ErrSleepMinutes
 	}
+	requested := e.now()
 	dev, err := e.sleepTarget(ctx, id)
 	if err != nil {
 		return SleepTimer{}, err
@@ -175,7 +176,13 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 		}
 		e.mu.Unlock()
 	}
-	if err := e.st.WriteSleep(ctx, dev, p, owner, expected); err != nil {
+	// A fresh voice command can still supersede a failed SQLite claim in
+	// backoff. Never let an older request or an expired UI snapshot do so.
+	var retryRevision string
+	if a := d.alarm; a != nil && a.attempts > 0 && expected == nil && !requested.Before(a.deadline) {
+		retryRevision = a.revision
+	}
+	if err := e.st.WriteSleep(ctx, dev, p, owner, expected, e.now, retryRevision); err != nil {
 		return SleepTimer{}, err
 	}
 	d.persistProof = minutes > 0
@@ -185,7 +192,7 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 	} else {
 		e.log.Info("睡眠定时　取消")
 	}
-	return sleepSnapshot(p, now), nil
+	return sleepSnapshot(p, e.now()), nil
 }
 
 func (d *Dispatcher) SetVoiceSleepTimer(ctx context.Context, dev string, minutes int) error {

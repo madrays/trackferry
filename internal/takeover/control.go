@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"trackferry/internal/logx"
+	"trackferry/internal/store"
 	"trackferry/internal/xiaomi"
 )
 
@@ -123,10 +124,25 @@ func (e *Engine) InterruptVoice(ctx context.Context, dev string) (sent bool, res
 
 // PauseRun pauses the source of a handoff while holding off replacement runs on that speaker.
 func (e *Engine) PauseRun(ctx context.Context, dev, hardware string, id int64) error {
+	return e.PauseRunIfSleepUnchanged(ctx, dev, hardware, id, nil)
+}
+
+// PauseRunIfSleepUnchanged also serializes a client's end-of-track pause with
+// minute timer writes. Ordinary handoffs pass nil and need no timer service.
+func (e *Engine) PauseRunIfSleepUnchanged(ctx context.Context, dev, hardware string, id int64, expected *string) error {
 	d := e.device(dev)
 	d.control.Lock()
 	defer d.control.Unlock()
 
+	if expected != nil {
+		p, err := e.SleepTimer(ctx, dev)
+		if err != nil {
+			return err
+		}
+		if p.Revision != *expected || p.State != "idle" && p.State != "failed" {
+			return store.ErrSleepConflict
+		}
+	}
 	e.mu.Lock()
 	current, gen := id > 0 && d.cancel != nil && d.runID == id && d.watching, d.gen
 	e.mu.Unlock()
