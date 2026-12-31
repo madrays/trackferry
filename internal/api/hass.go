@@ -19,6 +19,7 @@ import (
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
 	"trackferry/internal/outside"
+	"trackferry/internal/routing"
 	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 )
@@ -305,6 +306,7 @@ func (s *Server) haSearch(w http.ResponseWriter, r *http.Request) {
 
 // haPlay plays a row of the library (id), what a sentence asks for (text), or an address (url).
 func (s *Server) haPlay(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	var req struct {
 		ID    string `json:"id"`
 		Text  string `json:"text"`
@@ -378,8 +380,70 @@ func (s *Server) haPlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_source", "这一项不能播放")
 		return
 	}
-	s.playOn(w, r, d, p)
+	if p.Next != p.Last && (p.Source == "track" || p.Next && p.Source == "online") {
+		s.haEnqueue(w, r, d, p)
+	} else {
+		s.playOn(w, r, d, p)
+	}
 	s.Home.Look(d.DeviceID)
+}
+
+// A queue edit bypasses Engine.Start. Resolve the library file before taking
+// the sleep lock, then hold it only for the edit, never for a fallback push.
+func (s *Server) haEnqueue(w http.ResponseWriter, r *http.Request, d store.Device, p playRequest) {
+	ctx := r.Context()
+	var rt *routing.Route
+	var wish takeover.Wish
+	if p.Source == "track" {
+		var ok bool
+		rt, ok = s.Dispatcher.SpeakerRouter(ctx, d.DeviceID, s.Router).Next(p.Track, "")
+		if !ok {
+			writeError(w, http.StatusNotFound, "no_track", "这首歌暂时读不到")
+			return
+		}
+	} else {
+		if len(p.Title) <= 300 {
+			wish.Title = p.Title
+		}
+		if len(p.Artist) <= 300 {
+			wish.Artist = p.Artist
+		}
+		wish.Route = func(ctx context.Context) (*routing.Route, error) {
+			f, err := s.Router.TakeOnline(ctx, p.ID, p.Title, p.Artist)
+			if err != nil {
+				return nil, err
+			}
+			return routing.FromOnline(f), nil
+		}
+	}
+	unlock, err := s.Dispatcher.LockPlayback(ctx, d.DeviceID, nil)
+	if err != nil {
+		writeError(w, http.StatusConflict, "no_audio", err.Error())
+		return
+	}
+	var queued bool
+	if rt != nil {
+		queued = s.Dispatcher.QueueTrack(d.DeviceID, p.Track, p.Next)
+	} else {
+		queued, err = s.Dispatcher.Want(d.DeviceID, wish)
+	}
+	unlock()
+	if err != nil {
+		writeError(w, http.StatusConflict, "full", err.Error())
+		return
+	}
+	if queued {
+		writeJSON(w, http.StatusOK, map[string]bool{"queued": true})
+		return
+	}
+	if rt == nil {
+		rt, err = wish.Route(ctx)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
+			return
+		}
+	}
+	s.answerRun(w, r, d)(s.Dispatcher.Push(ctx, d, rt))
 }
 
 // haQueued names the song of a list that is to be queued on its own.
