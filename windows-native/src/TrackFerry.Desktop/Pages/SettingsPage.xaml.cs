@@ -3782,9 +3782,9 @@ public sealed partial class SettingsPage : Page
     {
         if (AcquireTasksStack is null || AcquireQueueTitleText is null) return;
         var tasks = await _services.ApiClient.GetAcquireTasksAsync();
-        var failedCount = tasks.Count(t => string.Equals(t.State, "failed", StringComparison.OrdinalIgnoreCase));
+        var failedCount = tasks.Count(t => t.CanRetry);
         AcquireQueueTitleText.Text = failedCount > 0
-            ? $"转存任务队列（{tasks.Count} 条 · {failedCount} 条失败）"
+            ? $"转存任务队列（{tasks.Count} 条 · {failedCount} 条待处理）"
             : $"转存任务队列（{tasks.Count} 条）";
         AcquireTasksStack.Children.Clear();
         var p = _services.ThemeManager.CurrentPalette;
@@ -3800,15 +3800,32 @@ public sealed partial class SettingsPage : Page
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var info = new StackPanel { Spacing = 1 };
-            var failed = string.Equals(item.State, "failed", StringComparison.OrdinalIgnoreCase);
-            var head = string.IsNullOrWhiteSpace(item.Artist) ? item.Title : $"{item.Title} · {item.Artist}";
-            info.Children.Add(new TextBlock { Text = $"{head}　{AcquireStatusLabel(item.State)}", FontSize = 12, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-            if (!string.IsNullOrWhiteSpace(item.Error))
+            var (label, tone) = item.Status;
+            var color = tone switch
             {
-                info.Children.Add(new TextBlock { Text = failed ? $"原因：{item.Error}" : item.Error, FontSize = 11, Foreground = new SolidColorBrush(failed ? p.Bad : p.Ink3), TextWrapping = TextWrapping.Wrap });
+                AcquireTone.Error => p.Bad,
+                AcquireTone.Attention => p.Stone,
+                AcquireTone.Success => p.Ok,
+                _ => p.Ink2
+            };
+            // 长歌名只截歌名，结果和重试按钮始终可见。
+            var heading = new Grid { ColumnSpacing = 8 };
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var head = string.IsNullOrWhiteSpace(item.Artist) ? item.Title : $"{item.Title} · {item.Artist}";
+            heading.Children.Add(new TextBlock { Text = head, FontSize = 12, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
+            var status = new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(color) };
+            Grid.SetColumn(status, 1);
+            heading.Children.Add(status);
+            info.Children.Add(heading);
+            var message = item.Explanation(retryHere: true);
+            if (message.Length > 0)
+            {
+                info.Children.Add(new TextBlock { Text = message, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(tone == AcquireTone.Error ? p.Bad : p.Ink2) });
             }
             row.Children.Add(info);
-            if (string.Equals(item.State, "failed", StringComparison.OrdinalIgnoreCase))
+            if (item.CanRetry)
             {
                 var retryBtn = new Button { Content = "重试", CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
                 retryBtn.Click += async (_, _) =>
@@ -3822,19 +3839,6 @@ public sealed partial class SettingsPage : Page
             AcquireTasksStack.Children.Add(row);
         }
     }
-
-    /// <summary>转存状态的中文，和网页一致。</summary>
-    private static string AcquireStatusLabel(string? status) => status switch
-    {
-        "queued" => "排队中",
-        "downloading" => "转存中",
-        "tagging" => "写标签",
-        "scanning" => "同步曲库",
-        "done" => "已入库",
-        "existed" => "曲库已有",
-        "failed" => "没下成",
-        _ => status ?? "",
-    };
 
     private async void OnRetryAllAcquireTasksClick(object sender, RoutedEventArgs e)
     {

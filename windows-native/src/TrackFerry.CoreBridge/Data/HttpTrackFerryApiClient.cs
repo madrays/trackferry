@@ -2426,24 +2426,43 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     }
 
     public Task<ApiActionResult> AcquireTrackToLibraryAsync(string title, string artist, string? onlineKey = null, CancellationToken ct = default)
-        => SendJsonAsync(
-            HttpMethod.Post,
-            "/api/acquire/tasks",
+        => SubmitAcquireAsync(
             new { songs = new[] { new { title, artist, key = onlineKey ?? "" } } },
-            $"已提交《{title}》转存到曲库。",
+            title,
             ct);
 
     public Task<ApiActionResult> AcquireTrackForPlaylistsAsync(TrackItem track, IReadOnlyList<string> playlistIds, CancellationToken ct = default)
-        => SendJsonAsync(
-            HttpMethod.Post,
-            "/api/acquire/tasks",
+        => SubmitAcquireAsync(
             new
             {
                 songs = new[] { new { key = track.Id, title = track.Title, artist = track.ArtistName, album = track.AlbumTitle } },
                 playlists = playlistIds
             },
-            $"已提交《{track.Title}》转存任务，入库后将自动写入所选歌单。",
+            track.Title,
             ct);
+
+    private async Task<ApiActionResult> SubmitAcquireAsync(object payload, string title, CancellationToken ct)
+    {
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/acquire/tasks", payload, ct);
+        using var response = doc;
+        if (!ok) return new(false, $"转存请求失败。{error}");
+        if (response?.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("tasks", out var tasks) &&
+            tasks.ValueKind == JsonValueKind.Array && tasks.GetArrayLength() > 0 && tasks[0].ValueKind == JsonValueKind.Object)
+        {
+            var task = ParseAcquireTask(tasks[0]);
+            if (task.Outcome == AcquireOutcome.Existed) return new(true, $"《{title}》曲库里已经有了");
+            if (task.CanRetry || task.State.Equals("done", StringComparison.OrdinalIgnoreCase))
+            {
+                var message = task.Explanation(retryHere: false);
+                var (label, tone) = task.Status;
+                if (message.Length == 0) message = label;
+                else if (tone == AcquireTone.Error && !message.StartsWith(label, StringComparison.Ordinal))
+                    message = label + "。" + message;
+                return new(!task.CanRetry, $"《{title}》{message}");
+            }
+        }
+        return new(true, $"已提交《{title}》转存任务。");
+    }
 
     public async Task<(bool Ok, PlaylistItem? Created, string Message)> CreateServerPlaylistAsync(string name, string source = "local", CancellationToken ct = default)
     {
@@ -2515,7 +2534,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 return new(false, $"已确认 {confirmed} 首，剩余 {pending.Count - confirmed} 首请核对队列后重试。{error}");
             foreach (var task in tasks.EnumerateArray())
             {
-                switch (GetString(task, "status"))
+                switch (GetString(task, "status") ?? GetString(task, "state"))
                 {
                     case "existed": existing++; break;
                     case "failed": failed++; break;
@@ -2523,7 +2542,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             }
             confirmed += chunk.Length;
         }
-        return new(failed == 0, $"队列中 {confirmed - existing - failed} 首，曲库已有 {existing} 首，失败 {failed} 首");
+        return new(failed == 0, $"队列中 {confirmed - existing - failed} 首，曲库已有 {existing} 首" +
+            (failed > 0 ? $"，待处理 {failed} 首" : ""));
     }
 
     public async Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
@@ -3953,6 +3973,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public Task<ApiActionResult> TriggerAcquireScanAsync(CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Post, "/api/acquire/scan", new { }, "已通知曲库服务器扫描新转存的歌曲。", ct);
 
+    private static AcquireTaskItemModel ParseAcquireTask(JsonElement task) => new(
+        task.TryGetProperty("id", out var id) ? id.ToString() : Guid.NewGuid().ToString("N"),
+        GetString(task, "title") ?? "未知曲目", GetString(task, "artist") ?? "",
+        GetString(task, "status") ?? GetString(task, "state") ?? "queued",
+        GetString(task, "message") ?? GetString(task, "error"),
+        GetLong(task, "track_id"), GetString(task, "saved_path"),
+        GetStringArray(task, "want_favorites"), GetStringArray(task, "want_playlists"));
+
     public async Task<IReadOnlyList<AcquireTaskItemModel>> GetAcquireTasksAsync(CancellationToken ct = default)
     {
         try
@@ -3961,18 +3989,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             using var doc = await GetJsonAsync("/api/acquire", ct);
             if (doc is null || !doc.RootElement.TryGetProperty("tasks", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return Array.Empty<AcquireTaskItemModel>();
-            var list = new List<AcquireTaskItemModel>();
-            foreach (var t in arr.EnumerateArray())
-            {
-                list.Add(new AcquireTaskItemModel(
-                    t.TryGetProperty("id", out var idEl) ? idEl.ToString() : Guid.NewGuid().ToString("N"),
-                    GetString(t, "title") ?? "未知曲目",
-                    GetString(t, "artist") ?? "",
-                    // 服务端字段是 status / message（老写法 state / error 读不到，失败原因永远是空的）
-                    GetString(t, "status") ?? GetString(t, "state") ?? "queued",
-                    GetString(t, "message") ?? GetString(t, "error")));
-            }
-            return list;
+            return arr.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object).Select(ParseAcquireTask).ToArray();
         }
         catch { return Array.Empty<AcquireTaskItemModel>(); }
     }
@@ -3982,7 +3999,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             HttpMethod.Post,
             "/api/acquire/tasks/retry",
             string.IsNullOrWhiteSpace(taskId) ? new { } : new { id = taskId },
-            string.IsNullOrWhiteSpace(taskId) ? "已重试全部失败转存任务。" : "已重试该转存任务。",
+            string.IsNullOrWhiteSpace(taskId) ? "已重试全部待处理的转存任务。" : "已重试该转存任务。",
             ct);
 
     public Task<ApiActionResult> ClearAcquireTasksAsync(CancellationToken ct = default)

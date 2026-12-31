@@ -1498,6 +1498,6 @@ public sealed partial class NowPlayingImmersivePage : Page
             return;
         }
         var res = await _services.ApiClient.AcquireTrackToLibraryAsync(track.Title, track.ArtistName, track.Id);
-        _services.MainWindow?.ShowToast(res.Ok ? $"已提交转存：《{track.Title}》" : $"转存失败：{res.Message}");
+        _services.MainWindow?.ShowToast(res.Message);
     }
 }
