@@ -179,5 +179,10 @@ func (e *Engine) stale(d *device, mark int, dev string) bool {
 
 // SpeakerStatus reads what a speaker is doing, through the same speaker the engine drives.
 func (e *Engine) SpeakerStatus(ctx context.Context, dev string) (xiaomi.PlayStatus, error) {
-	return e.sp.PlayStatus(ctx, dev)
+	started := e.now()
+	p, err := e.sp.PlayStatus(ctx, dev)
+	if err == nil && p.Playing() && e.Playback != nil {
+		e.Playback.Playing(dev, started)
+	}
+	return p, err
 }

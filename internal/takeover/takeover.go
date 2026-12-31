@@ -178,6 +178,11 @@ type Engine struct {
 	Style func(deviceID string) string
 	// Floor is the least volume of a speaker, which 0 leads to; optional.
 	Floor func(deviceID string) int
+	// Playback tells home automation about observations made while we own the speaker.
+	Playback interface {
+		Playing(id string, at time.Time)
+		Stopped(id string, at time.Time)
+	}
 	// BeforeStart cancels pending announcements when music claims the speaker.
 	BeforeStart func(deviceID string)
 
@@ -265,10 +270,22 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	own := run // the goroutine's copy; the caller gets the snapshot below
 	go func() {
 		how := EndOther
-		if req.Ended != nil {
+		superseded := func() bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return d.gen != gen
+		}
+		if req.Ended != nil || e.Playback != nil {
 			defer func() {
 				defer logx.Recover(e.log, "连播")
-				req.Ended(how)
+				at := e.now()
+				if req.Ended != nil {
+					req.Ended(how)
+				}
+				// Only a played-through song with no successor ends playback.
+				if how == EndPlayed && e.Playback != nil && !superseded() {
+					e.Playback.Stopped(req.DeviceID, at)
+				}
 			}()
 		}
 		defer cancel(nil)
@@ -296,11 +313,7 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				req.AudioID = dev.CoverAudioID
 			}
 		}
-		how = e.execute(runCtx, req, &own, released, heard, hands, seeks, func() bool {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			return d.gen != gen
-		}, letGo)
+		how = e.execute(runCtx, req, &own, released, heard, hands, seeks, superseded, letGo)
 	}()
 	return run, nil
 }
@@ -469,7 +482,7 @@ func (r *runner) tell() {
 
 // status reads the player, for the decision at hand and for whoever is watching.
 func (r *runner) status() (xiaomi.PlayStatus, error) {
-	p, err := r.e.sp.PlayStatus(r.ctx, r.req.DeviceID)
+	p, err := r.e.SpeakerStatus(r.ctx, r.req.DeviceID)
 	if err == nil {
 		if r.e.calm(r.req.DeviceID) {
 			r.e.learn(r.req.DeviceID, p.Volume)

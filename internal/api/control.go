@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"trackferry/internal/home"
 	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 	"trackferry/internal/xiaomi"
@@ -121,6 +120,9 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "not_done", takeover.Describe(err))
 		return
 	}
+	if req.Action == takeover.ControlStop {
+		s.Home.Stopped(d.DeviceID, time.Now())
+	}
 	s.Home.Look(d.DeviceID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -136,6 +138,7 @@ func (s *Server) controlState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "device_off", "这台音箱没有接入")
 		return
 	}
+	started := time.Now()
 	p, err := s.Xiaomi.PlayStatus(r.Context(), d.DeviceID)
 	if err != nil {
 		s.Log.Warn("音箱　读不到状态", "音箱", firstNonEmpty(d.Alias, d.Name), "原因", takeover.Describe(err))
@@ -147,7 +150,7 @@ func (s *Server) controlState(w http.ResponseWriter, r *http.Request) {
 		Volume *int            `json:"volume"`
 		Mode   string          `json:"mode"`
 		Queue  *takeover.Queue `json:"queue"` // null: nothing to skip
-	}{State: home.PlayerState(p, d.CoverAudioID, s.Engine.Playing(d.DeviceID))}
+	}{State: s.Home.PlayerState(d, p, s.Engine.Playing(d.DeviceID), started)}
 	if s.Dispatcher != nil {
 		out.Mode, out.Queue = s.Dispatcher.PlayMode(r.Context(), d.DeviceID), s.Dispatcher.Queue(d.DeviceID)
 	}

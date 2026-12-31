@@ -73,6 +73,8 @@ type Dispatcher struct {
 	Open           func(*routing.Route, online.Player) stream.Opener // online audio, in a form the player takes
 	// Online gets an online song ready by its key; optional.
 	Online func(ctx context.Context, key string) (*routing.Route, error)
+	// OnStop hears a current spoken stop, even in observe mode.
+	OnStop func(deviceID string, at time.Time)
 	// Started hears of every song that starts on a speaker, with the list it plays from; optional.
 	Started       func(deviceID string, rt *routing.Route, list string)
 	PlaybackEvent func(deviceID string, rt *routing.Route, list string, event PlaybackEvent)
@@ -832,6 +834,13 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			d.Drop(c.DeviceID)
 		}
 		if in.Control == "stop" {
+			if d.OnStop != nil {
+				at := time.Now()
+				if c.UpstreamMS > 0 && c.UpstreamMS < at.UnixMilli() {
+					at = time.UnixMilli(c.UpstreamMS)
+				}
+				d.OnStop(c.DeviceID, at)
+			}
 			d.mu.Lock()
 			delete(d.sent, c.DeviceID)
 			d.mu.Unlock()
