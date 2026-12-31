@@ -30,7 +30,7 @@ type Intent struct {
 	Kind    string `json:"kind"`
 	Title   string `json:"title,omitempty"`
 	Artist  string `json:"artist,omitempty"`
-	Control string `json:"control,omitempty"` // pause | resume | next | previous | stop; add | remove | list_add | list_remove; favorites | playlist | album
+	Control string `json:"control,omitempty"` // pause | resume | next | previous | stop | sleep_timer; add | remove | list_add | list_remove; favorites | playlist | album
 	// Follow: only means something right after a song.
 	Follow bool `json:"follow,omitempty"`
 	// InOrder: a folder asked for with 顺序播放 or 循环播放, so not mixed whatever the speaker is set to.
@@ -60,8 +60,11 @@ var enough = map[string]bool{
 // Enough reports a request to stop in words Xiao AI may answer without stopping the song.
 func Enough(query string) bool { return enough[normalize(query)] }
 
-// Spoken 解析对音箱说的话，比 Parse 多认「不想再听」的说法。打字点歌用 Parse：「安静」「晚安」也是歌名。
+// Spoken 解析对音箱说的话，比 Parse 多认睡眠定时和「不想再听」的说法。打字点歌用 Parse：「安静」「晚安」也是歌名。
 func Spoken(query string) Intent {
+	if _, ok := VoiceSleepMinutes(query); ok {
+		return Intent{Kind: KindControl, Control: ControlSleepTimer}
+	}
 	if Enough(query) {
 		return Intent{Kind: KindControl, Control: "stop"}
 	}

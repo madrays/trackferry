@@ -518,7 +518,9 @@ func (o *Observer) handle(ctx context.Context, id string, w *watch, r xiaomi.Rec
 	}
 	if ok {
 		w.status.Recorded++
-		o.log.Info("点歌　听到", "音箱", w.status.Name, "种类", in.Kind, "延迟ms", lag, "过时", c.Stale)
+		if in.Control != intent.ControlSleepTimer {
+			o.log.Info("点歌　听到", "音箱", w.status.Name, "种类", in.Kind, "延迟ms", lag, "过时", c.Stale)
+		}
 		if o.onCommand != nil {
 			o.wg.Add(1)
 			go func(hardware, mode string) {
