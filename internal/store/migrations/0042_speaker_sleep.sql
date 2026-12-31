@@ -6,10 +6,7 @@ CREATE TABLE speaker_sleep (
     deadline_ms INTEGER NOT NULL,
     message TEXT NOT NULL DEFAULT '',
     owner INTEGER,
-    linked_ms INTEGER NOT NULL,
-    run_id INTEGER NOT NULL DEFAULT 0,
-    audio_id TEXT NOT NULL DEFAULT '',
-    until_ms INTEGER NOT NULL DEFAULT 0
+    linked_ms INTEGER NOT NULL
 );
 
 -- Losing access even temporarily must not revive the old plan on rejoin.
@@ -30,12 +27,4 @@ CREATE TRIGGER speaker_sleep_remove AFTER DELETE ON users
 BEGIN
     UPDATE speaker_sleep SET state='failed', message='家庭控制权限已收回', revision=hex(randomblob(16)), owner=NULL
         WHERE owner=OLD.id;
-END;
-
--- A new run (including an alarm or test) invalidates earlier playback evidence
--- in the same transaction, even if the process dies before the first push.
-CREATE TRIGGER speaker_sleep_new_run AFTER INSERT ON takeover_runs
-BEGIN
-    UPDATE speaker_sleep SET run_id=NEW.id, audio_id='', until_ms=0
-        WHERE device_id=NEW.device_id AND state='active';
 END;
