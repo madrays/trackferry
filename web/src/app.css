@@ -1679,6 +1679,19 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
   .scene .words > .ctls > :not(.ctl-play):not(.deck-foot) { grid-column: 1 / -1; }
 }
 
+/* 音箱的辅助按钮最多有七个。主控和两侧放不下时沿用双行布局。 */
+.speaker-sleep:is([data-state=active], [data-state=stopping]) { color: var(--stone); background: rgb(var(--stone-rgb) / .16); }
+.speaker-sleep[data-state=failed] { color: var(--bad); }
+.speaker-sleep-sheet .sheet-body { overflow-wrap: anywhere; }
+.speaker-sleep-sheet [role=timer] { color: var(--stone); }
+.scene .words > .ctls:has(.speaker-sleep) { container-type: inline-size; }
+@container (width < 56rem) {
+  .scene .words > .ctls:has(.speaker-sleep) > .ctl-play { grid-column: 1 / -1; }
+  .scene .words > .ctls > .deck-foot:has(.speaker-sleep) { display: flex; grid-column: 1 / -1; }
+  .deck-foot .foot-acts:has(.speaker-sleep) { max-width: calc(100% - 6em); }
+  .deck-foot .foot-acts:has(.speaker-sleep) .foot-btn { flex-shrink: 1; padding-inline: 0; }
+}
+
 /* ---- the speakers: one row each; a row opens that speaker's settings ---- */
 .spk-list { display: grid; border-top: 1px solid var(--line); }
 .spk-row > button { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 10px; align-items: center; gap: 18px; width: 100%; min-height: 84px; padding: 14px 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; text-align: left; cursor: pointer; transition: background .2s; }
