@@ -2164,10 +2164,13 @@ paths:
                     type: array
                     items:
                       type: object
+                      properties:
+                        track:
+                          $ref: '#/components/schemas/ClientTrack'
                   tracks:
                     type: array
                     items:
-                      type: object
+                      $ref: '#/components/schemas/ClientTrack'
                   total:
                     type: integer
                   listening:

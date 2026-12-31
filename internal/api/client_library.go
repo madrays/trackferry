@@ -94,14 +94,7 @@ func clientAlbumID(t store.TrackRow) string {
 }
 
 func clientTrackFrom(t store.TrackRow) clientTrack {
-	version := ""
-	if t.Cue != nil {
-		version = t.Cue.Version
-	} else if plainWMA(t) {
-		version = strings.Trim(trackETag(t, "original", "wma"), `"`)
-	} else if t.MTimeMS > 0 {
-		version = fmt.Sprintf("%d:%d", t.Size, t.MTimeMS)
-	}
+	version := clientMediaVersion(t)
 	return clientTrack{
 		ID:           t.ID,
 		Title:        t.Title,
@@ -120,6 +113,19 @@ func clientTrackFrom(t store.TrackRow) clientTrack {
 		DiscNo:       t.DiscNo,
 		MediaVersion: version,
 	}
+}
+
+func clientMediaVersion(t store.TrackRow) string {
+	if t.Cue != nil {
+		return t.Cue.Version
+	}
+	if plainWMA(t) {
+		return strings.Trim(trackETag(t, "original", "wma"), `"`)
+	}
+	if t.MTimeMS > 0 {
+		return fmt.Sprintf("%d:%d", t.Size, t.MTimeMS)
+	}
+	return ""
 }
 
 func (s *Server) clientTrackFrom(t store.TrackRow) clientTrack {

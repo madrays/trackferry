@@ -11,6 +11,62 @@ namespace TrackFerry.Desktop.Tests;
 public sealed partial class PlaybackPreloadTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PlaylistAndMirrorFlacDownloadsShareMediaVersionAndRejectChangedFileOffline(bool fromPlaylist)
+    {
+        using var s = new Scene();
+        s.Http.JsonReplies["/api/client/v1/playlists/demo"] = """
+            {"entries":[{"track":{"id":202,"title":"帆","artist":"林渡","path":"虚构/帆.flac","format":"flac","added_ms":1700000000123,"size":4096,"media_version":"4096:1700000004567"}}]}
+            """;
+        var playlist = Assert.Single(await s.Repo.GetPlaylistTracksAsync("demo"));
+        var mirrored = s.Repo.ParseMirrorTrack(JsonSerializer.SerializeToElement(new
+        {
+            id = "202", title = "帆", artist = "林渡", codec = "flac", source_kind = "files",
+            folder_rel = "虚构/帆.flac", added_ms = 1700000000123L, size = 4096L, media_version = "4096:1700000004567"
+        }));
+        Assert.Equal("4096:1700000004567", playlist.MediaRevision);
+        Assert.Equal(playlist.MediaRevision, mirrored.MediaRevision);
+
+        var source = fromPlaylist ? playlist : mirrored;
+        var target = fromPlaylist ? mirrored : playlist;
+        await s.Repo.DownloadSelectionAsync([source]);
+        var downloaded = Assert.Single(await s.Repo.GetDownloadTasksAsync());
+        Assert.Equal("Completed", downloaded.Status);
+        Assert.Equal("202", downloaded.TrackId);
+        Assert.Equal(4096L, downloaded.TotalBytes);
+        Assert.Equal(1, s.Http.Downloads);
+
+        await s.Routes.EvaluateRouteAsync();
+        Assert.Equal(NetworkRouteKind.Disconnected, s.Routes.CurrentRoute);
+        var file = await s.Repo.ResolveStreamUriAsync(source, AudioQuality.Original);
+        Assert.True(File.Exists(file));
+        Assert.Equal(Bytes(), File.ReadAllBytes(file));
+        Assert.Equal(file, await s.Repo.ResolveStreamUriAsync(target, AudioQuality.Original));
+        await s.Store.PlayQueueAsync([target]);
+        Assert.True(s.Store.IsPlaying);
+        Assert.Equal(file, Assert.Single(s.Audio.Opened));
+
+        var changed = target with { MediaRevision = "4096:1700000008901" };
+        // 普通曲目离线未命中时返回占位地址，不能把旧版下载交给播放器。
+        var missing = await s.Repo.ResolveStreamUriAsync(changed, AudioQuality.Original);
+        Assert.True(NativeAudioEngine.IsSandboxUri(missing));
+        Assert.False(File.Exists(missing));
+        await s.Store.StopAsync();
+        await s.Store.PlayQueueAsync([changed]);
+        Assert.Collection(s.Audio.Opened,
+            opened => Assert.Equal(file, opened),
+            opened =>
+            {
+                Assert.NotEqual(file, opened);
+                Assert.True(NativeAudioEngine.IsSandboxUri(opened));
+                Assert.False(File.Exists(opened));
+            });
+        Assert.Equal(1, s.Http.Downloads);
+        Assert.Equal(0, s.Http.Streams);
+    }
+
+    [Theory]
     [InlineData("feiniu", "fn:demo", "", true, "original", ".wma")]
     [InlineData("feiniu", "fn:demo", "", false, "mp3", ".mp3")]
     [InlineData("files", "虚构/帆.WMA", "虚构/帆.WMA", false, "mp3", ".mp3")]

@@ -33,8 +33,6 @@ func (s *Server) writeListDetail(w http.ResponseWriter, r *http.Request, include
 	dl := s.decorateList(ctx, principalOrFamily(r.Context()), l)
 	detail := map[string]any{
 		"list":            dl,
-		"entries":         es,
-		"tracks":          tracksOf(es),
 		"summary":         lists.Count(es),
 		"random_excluded": s.Lists.RandomExcluded(ctx, l.ID),
 		"can_manage":      dl.CanManage,
@@ -42,11 +40,42 @@ func (s *Server) writeListDetail(w http.ResponseWriter, r *http.Request, include
 		"about":           s.listAbout(ctx, l, es, dl.Managers),
 	}
 	if includeProgress {
+		detail["entries"], detail["tracks"] = clientListTracks(es)
 		detail["total"] = len(es)
 		detail["listening"] = s.Lists.PlaylistListening(ctx, l.ID)
 		detail["resume"] = s.Lists.ResumePlaylist(ctx, l.ID, es)
+	} else {
+		detail["entries"], detail["tracks"] = es, tracksOf(es)
 	}
 	writeListJSON(w, r, len(es), detail)
+}
+
+type clientListTrack struct {
+	*store.TrackRow
+	MediaVersion string `json:"media_version,omitempty"`
+}
+
+type clientListEntry struct {
+	*lists.Entry
+	Track *clientListTrack `json:"track,omitempty"`
+}
+
+func clientListTracks(es []lists.Entry) ([]*clientListEntry, []*clientListTrack) {
+	if es == nil {
+		return nil, []*clientListTrack{}
+	}
+	entries := make([]*clientListEntry, 0, len(es))
+	tracks := make([]*clientListTrack, 0, len(es))
+	for i := range es {
+		entry := &clientListEntry{Entry: &es[i]}
+		if es[i].Track != nil {
+			track := &clientListTrack{TrackRow: es[i].Track, MediaVersion: clientMediaVersion(*es[i].Track)}
+			entry.Track = track
+			tracks = append(tracks, track)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, tracks
 }
 
 func (s *Server) listOf(ctx context.Context, w http.ResponseWriter, id string) (lists.List, []lists.Entry, bool) {
