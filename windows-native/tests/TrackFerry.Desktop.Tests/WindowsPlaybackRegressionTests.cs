@@ -127,6 +127,25 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
+    public void SpeakerQueueRelayRejectsSessionThatMergedDuplicateEntries()
+    {
+        var tracks = Enumerable.Range(1, 20_001).Select(id => new TrackItem(
+            id == 20_001 ? "1" : id.ToString(), "曲目", "artist", "歌手", "album", "专辑",
+            TimeSpan.FromMinutes(3), "flac", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "")).ToArray();
+        var snapshot = new RemotePlaybackSnapshotModel(true, "曲目", "歌手", true, 20_000, 180_000, 30,
+            [tracks[^1]], 0, RunId: 1, Total: 20_000, HandoffQueue: tracks, HandoffIndex: 20_000);
+        using var state = System.Text.Json.JsonDocument.Parse("{\"total\":20000,\"index\":0}");
+
+        var error = Assert.Throws<InvalidDataException>(() => CoreMusicRepository.ValidateReceivedOutputQueue(
+            OutputTargetKind.XiaoAiSpeaker, snapshot, state.RootElement));
+        Assert.Contains("数量或当前位置", error.Message);
+
+        using var compatible = System.Text.Json.JsonDocument.Parse("{\"total\":20001,\"index\":20000}");
+        CoreMusicRepository.ValidateReceivedOutputQueue(OutputTargetKind.XiaoAiSpeaker, snapshot, compatible.RootElement);
+        CoreMusicRepository.ValidateReceivedOutputQueue(OutputTargetKind.AndroidTv, snapshot, state.RootElement);
+    }
+
+    [Fact]
     public async Task FixedListKeepsFailedSongsVisibleButOutOfPlayback()
     {
         _reply = _ => (200, """
