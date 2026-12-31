@@ -24,6 +24,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.FolderPlayback
 import com.trackferry.nativeapp.data.PlaySessions
 import com.trackferry.nativeapp.data.SessionQueue
 import com.trackferry.nativeapp.data.songRef
@@ -1380,6 +1381,16 @@ class PlaybackController(
 
     internal fun playLibrary(
         track: Track?, sort: String, online: Boolean, total: Int? = null, onPhone: Boolean = false,
+    ) = playCatalog(track, sort, online, total, onPhone, null)
+
+    internal suspend fun playLargeFolder(folder: FolderPlayback) {
+        playCatalog(null, folder.sort, true, null, false, folder)
+        val task = catalogJob ?: return
+        try { task.join() } catch (e: CancellationException) { task.cancel(); throw e }
+    }
+
+    private fun playCatalog(
+        track: Track?, sort: String, online: Boolean, total: Int?, onPhone: Boolean, folder: FolderPlayback?,
     ) {
         val network = activeNetworkRepository() ?: return
         if (track != null && (track.libraryNumber() == null || !track.canStart())) {
@@ -1389,6 +1400,7 @@ class PlaybackController(
         val owner = network.ListSession()
         val before = store.state.value
         val mode = when {
+            folder != null -> if (folder.restart) PlayMode.Sequential else before.playMode
             track == null -> PlayMode.Shuffle
             onPhone && before.outputTargetId != "local" -> PlayMode.Sequential
             else -> before.playMode
@@ -1405,23 +1417,35 @@ class PlaybackController(
                 val useServer = online && !network.isOffline && (track == null || total != null)
                 val target = if (!onPhone) activeRemoteTarget() else null
                 check(onPhone || before.outputTargetId == "local" || target != null) { "找不到目标播放设备" }
-                if (target?.kind == OutputKind.Tv && (total ?: 0) > ListRules.MAX_QUEUE) {
+                if (target?.kind == OutputKind.Tv && (folder != null || (total ?: 0) > ListRules.MAX_QUEUE)) {
                     error("电视最多接收 20,000 首")
                 }
-                val view = if (useServer) api.library(sort, track, mode, total) else null
+                val view = when {
+                    !useServer -> null
+                    folder == null -> api.library(sort, track, mode, total)
+                    else -> try { api.folder(folder, mode) } catch (_: java.io.IOException) { null }
+                }
                 if (!current()) return@launch
                 if (target?.kind == OutputKind.Tv && (view?.optInt("total") ?: 0) > ListRules.MAX_QUEUE)
                     error("电视最多接收 20,000 首")
                 if (view != null && target != null && target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast)) {
                     val from = JSONObject().put("session", view.getString("id"))
-                    network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), 0, 0L, view.getString("mode"),
+                    network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), 0,
+                        if (folder == null) 0L else view.getLong("position_ms"), view.getString("mode"),
+                        playlistId = folder?.let { view.optString("playlist_id").ifBlank { it.playbackId } },
+                        sessionMs = if (folder == null) 0L else System.currentTimeMillis(),
                         listName = view.optString("list"), drift = false, from = from).getOrThrow()
                     if (current()) store.showSuccess("已送往 ${target.name}")
                     return@launch
                 }
-                val session = view?.let { api.read(it) }
+                val session = try { view?.let { api.read(it) } } catch (e: java.io.IOException) {
+                    if (folder == null) throw e
+                    null
+                }
+                if (!current()) return@launch
                 val tracks = when {
                     session != null -> session.tracks
+                    folder != null -> network.offlineFolderTracks(folder)
                     track == null && useServer -> network.fetchHereRandomList(before.qualityTier.key, libraryRandom = true).getOrThrow().second
                     track == null -> withContext(Dispatchers.IO) {
                         val ids = network.library.value.downloadedTrackIds
@@ -1431,16 +1455,19 @@ class PlaybackController(
                     else -> network.catalogSlice(byName = sort == "name")
                 }
                 check(tracks.isNotEmpty()) { if (network.isOffline) "没有可离线播放的歌曲" else "没有可播放的歌曲" }
-                val index = session?.index ?: if (track == null) 0 else
-                    withContext(Dispatchers.Default) { tracks.indexOfFirst { it.id == track.id } }
+                val selected = folder?.selected ?: track?.id
+                val index = session?.index ?: if (selected == null) 0 else
+                    withContext(Dispatchers.Default) { tracks.indexOfFirst { it.id == selected } }
+                if (folder != null && selected != null) check(tracks.getOrNull(index)?.id == selected) { "曲目已移走，请刷新文件夹" }
                 check(index in tracks.indices && (total == null || tracks.size == total)) { "曲库已更新，请刷新后再试" }
                 if (!current()) return@launch
                 val ranks = if (session?.mode == PlayMode.Shuffle) session.slots.asList() else emptyList()
-                prepareQueue(tracks, index, ranks, shuffle = track != null && session == null && mode == PlayMode.Shuffle) { ready ->
+                prepareQueue(tracks, index, ranks, shuffle = (track != null || folder != null) && session == null && mode == PlayMode.Shuffle) { ready ->
                     if (!current()) return@prepareQueue
                     if (onPhone && before.outputTargetId != "local") selectOutputForControl("local")
                     boundSession = session
-                    startQueue(tracks, index, 0, null, session?.mode ?: mode, ready)
+                    val position = if (folder == null) 0L else session?.position ?: folder.saved?.positionMs ?: 0L
+                    startQueue(tracks, index, position, folder?.let { session?.playlist ?: it.playbackId }, session?.mode ?: mode, ready)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {

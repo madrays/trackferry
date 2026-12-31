@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.trackferry.nativeapp.data.FolderPlayback
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.glass
@@ -569,24 +570,38 @@ fun FolderBrowseScreen(
         }
     }
 
-    fun playFolder(id: String, recursive: Boolean, resume: com.trackferry.nativeapp.network.FolderResumePayload? = null, restart: Boolean = false) {
+    fun playFolder(
+        node: FolderNodePayload, recursive: Boolean, resume: com.trackferry.nativeapp.network.FolderResumePayload? = null,
+        restart: Boolean = false, selected: String? = null,
+    ) {
         if (playing.isNotBlank() || !active) return
+        val id = node.id
         playing = "$id:$recursive:$restart"
         playJob?.cancel()
         val sort = if (id == detail?.folder?.id) trackSort else ""
         val read = detailJob?.takeIf { !recursive && id == detail?.folder?.id && detail?.preview == true }
+        suspend fun playLarge() {
+            app?.playbackController?.playLargeFolder(FolderPlayback(id, recursive, sort, selected, resume, restart))
+        }
         playJob = scope.launch {
             try {
+                val count = if (recursive) node.totalTracks else node.directTracks
+                if (selected != null || count > ListRules.MAX_QUEUE) {
+                    playLarge()
+                    return@launch
+                }
                 val queue = if (read != null) {
                     awaitDetail(read)?.takeIf { it.folder.id == id } ?: return@launch
                 } else {
                     repository?.loadFolderDetail(id, sort = sort, recursive = recursive)?.getOrElse {
-                        failed(it.message ?: "无法读取播放队列")
+                        if ((it as? com.trackferry.nativeapp.network.AdminApiException)?.errorCode == "large_queue")
+                            playLarge()
+                        else failed(it.message ?: "无法读取播放队列")
                         return@launch
                     } ?: return@launch
                 }
                 if (queue.tracks.size > ListRules.MAX_QUEUE) {
-                    failed("一次最多播放 20,000 首，请选择子目录或较小的歌单")
+                    playLarge()
                     return@launch
                 }
                 val saved = if (restart) null else resume ?: queue.resume?.takeIf { queue.listening.remember && it.recursive == recursive }
@@ -751,7 +766,7 @@ fun FolderBrowseScreen(
                             FolderTreeList(
                                 tree = currentTree,
                                 activeId = activeFolderId.ifBlank { detail?.folder?.id ?: currentTree.rootId },
-                                onSelect = navigateFolder, onPlay = { playFolder(it.id, it.directTracks == 0) },
+                                onSelect = navigateFolder, onPlay = { playFolder(it, it.directTracks == 0) },
                             )
                         }
                     }
@@ -931,16 +946,16 @@ fun FolderBrowseScreen(
                                                         else -> "播放文件夹"
                                                     }, primary = true, withPlayIcon = true,
                                                     busy = playing == "${folder.id}:$recursive:false",
-                                                    onClick = { playFolder(folder.id, recursive) },
+                                                    onClick = { playFolder(folder, recursive) },
                                                 )
                                                 if (d.listening.ordered || d.resume != null) FolderActionButton(
                                                     "按顺序从头放", false, busy = playing == "${folder.id}:$recursive:true",
-                                                    onClick = { playFolder(folder.id, recursive, restart = true) })
+                                                    onClick = { playFolder(folder, recursive, restart = true) })
                                                 if (isMixed) {
                                                     FolderActionButton("含子目录（${grouped(folder.totalTracks)} 首）", false,
-                                                        busy = playing == "${folder.id}:true:false", onClick = { playFolder(folder.id, true) })
+                                                        busy = playing == "${folder.id}:true:false", onClick = { playFolder(folder, true) })
                                                     if (d.resume?.recursive == true) FolderActionButton("按顺序从头放", false,
-                                                        busy = playing == "${folder.id}:true:true", onClick = { playFolder(folder.id, true, restart = true) })
+                                                        busy = playing == "${folder.id}:true:true", onClick = { playFolder(folder, true, restart = true) })
                                                 }
                                                 FolderAddAll(folder.id, folder.totalTracks, enabled = !preview)
                                             }
@@ -965,7 +980,7 @@ fun FolderBrowseScreen(
                                                 .fillMaxWidth()
                                                 .padding(bottom = DesignTokens.Layout.spaceXlDp)
                                                 .clickable {
-                                                    playFolder(folder.id, isPureCategory || resume.recursive, resume)
+                                                    playFolder(folder, isPureCategory || resume.recursive, resume)
                                                 },
                                         ) {
                                             Row(
@@ -1200,7 +1215,7 @@ fun FolderBrowseScreen(
                                                         child = child,
                                                         modifier = Modifier.weight(1f),
                                                         onOpen = { navigateFolder(child.id) },
-                                                        onPlay = { playFolder(child.id, child.directTracks == 0) },
+                                                        onPlay = { playFolder(child, child.directTracks == 0) },
                                                     )
                                                 }
                                                 repeat(galleryCols - rowItems.size) {
@@ -1250,7 +1265,7 @@ fun FolderBrowseScreen(
                                                         FluidPlayCircleButton(
                                                             size = DesignTokens.Layout.folderRowIconDp,
                                                             darkGlass = false,
-                                                            onClick = { playFolder(child.id, child.directTracks == 0) },
+                                                            onClick = { playFolder(child, child.directTracks == 0) },
                                                         )
                                                     }
                                                 }
@@ -1333,21 +1348,24 @@ fun FolderBrowseScreen(
                                         DetailTrackRow(selection, song, (idx + 1).takeIf { effSort == "source" }, showAlbum = true,
                                             isCurrent = track.id == currentTrackId, showDivider = idx < filteredTracks.lastIndex,
                                             onClick = {
-                                                playJob?.cancel()
                                                 val start = rows.sourceIndex(idx)
                                                 if (maxOf(folder.directTracks, d.tracks.size) > ListRules.MAX_QUEUE) {
-                                                    failed("一次最多播放 20,000 首，请选择较小的歌单")
+                                                    playFolder(folder, false, selected = track.id)
                                                 } else if (preview) {
+                                                    playJob?.cancel()
                                                     val read = detailJob
                                                     playJob = scope.launch {
                                                         val full = awaitDetail(read) ?: return@launch
                                                         val index = if (full.tracks.getOrNull(start)?.id == track.id) start
                                                             else full.tracks.indexOfFirst { it.id == track.id }
                                                         if (index < 0) failed("曲目已移走，请刷新文件夹")
-                                                        else if (full.tracks.size > ListRules.MAX_QUEUE) failed("一次最多播放 20,000 首，请选择较小的歌单")
+                                                        else if (full.tracks.size > ListRules.MAX_QUEUE) app?.playbackController?.playLargeFolder(FolderPlayback(folder.id, false, trackSort, track.id))
                                                         else onPlayFolderQueue(full.tracks, index, 0L, full.listId, full.listening.ordered)
                                                     }
-                                                } else onPlayFolderQueue(d.tracks, start, 0L, d.listId, d.listening.ordered)
+                                                } else {
+                                                    playJob?.cancel()
+                                                    onPlayFolderQueue(d.tracks, start, 0L, d.listId, d.listening.ordered)
+                                                }
                                             }, onToggleFavorite = { favoriteAction?.invoke(song) }, onOpenMenu = { onOpenTrackMenu(song) })
                                     }
                                 }
@@ -1371,7 +1389,7 @@ fun FolderBrowseScreen(
             activeId = activeFolderId.ifBlank { detail?.folder?.id.orEmpty() },
             onDismiss = { treeSheetOpen = false },
             onSelect = navigateFolder,
-            onPlay = { playFolder(it.id, it.directTracks == 0) },
+            onPlay = { playFolder(it, it.directTracks == 0) },
         )
     }
 }

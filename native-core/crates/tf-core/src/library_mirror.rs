@@ -182,6 +182,8 @@ enum LibraryCommand {
     },
     FolderTracks {
         #[serde(default)]
+        ids_only: bool,
+        #[serde(default)]
         id: String,
         #[serde(default)]
         recursive: bool,
@@ -360,11 +362,18 @@ impl LibraryMirror {
                 Ok(to_raw_value(&detail)?)
             }
             LibraryCommand::FolderTracks {
+                ids_only,
                 id,
                 recursive,
                 sort,
             } => {
                 let tree = self.folders()?;
+                if ids_only {
+                    let ids = tree
+                        .track_ids(&id, recursive, &sort)
+                        .ok_or_else(|| TfError::InvalidArgument("找不到这个文件夹".to_owned()))?;
+                    return Ok(to_raw_value(&ids)?);
+                }
                 let list = tree
                     .tracks_in(&id, recursive, &sort)
                     .ok_or_else(|| TfError::InvalidArgument("找不到这个文件夹".to_owned()))?;

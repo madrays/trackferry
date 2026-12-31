@@ -25,6 +25,8 @@
   {"name":"folder tree","request":{"op":"folder_tree"},"expected":{"available":true,"root_id":"fld:files:root"}},
   {"name":"folder detail","request":{"op":"folder_detail","id":"fld:files:root"},"expected":{"folder":{"id":"fld:files:root","child_count":1,"total_tracks":2}}},
   {"name":"folder tracks","request":{"op":"folder_tracks","id":"fld:files:root","recursive":true},"expected":[{"id":"1"},{"id":"2"}]},
+  {"name":"recursive folder order","request":{"op":"folder_tracks","id":"fld:files:root","recursive":true,"ids_only":true},"expected":["1","2"]},
+  {"name":"explicit direct empty folder","request":{"op":"folder_tracks","id":"fld:files:root","recursive":false,"ids_only":true},"expected":[]},
   {"name":"missing folder","request":{"op":"folder_detail","id":"fld:missing"},"error":true},
   {"name":"folder empty sync begin","request":{"op":"begin"},"expected":{"since":7}},
   {"name":"folder empty sync","request":{"op":"apply","page":{"version":7,"tracks":[]}},"expected":null},

@@ -266,7 +266,7 @@ Go 单进程：对话轮询、路由、接管、音频服务和管理接口都�
 
 `internal/sessions` 把播放列表存在服务端，客户端按窗口读取。接口见[播放会话](api.md#播放会话)。`ping` 通过 `play_sessions` 报告是否支持。
 
-- **安卓手机和 Windows** 通过 `PlaySessions.kt` 和 `CoreMusicRepository.Sessions.cs` 读取整库顺序、播放存档和接力列表。Windows 对超过 20,000 首的文件夹用同一套窗口读取，随后交给本机分页队列。各页需属于同一轮和同一版本，歌曲位置按条目号核对。旧服务端没有播放会话时仍能使用本机队列。电视端自行维护队列。
+- **安卓手机和 Windows** 通过 `PlaySessions.kt` 和 `CoreMusicRepository.Sessions.cs` 读取整库顺序、播放存档和接力列表。超过 20,000 首的文件夹用同一套窗口读取，收齐后交给手机的整库队列或 Windows 的分页队列。各页需属于同一轮和同一版本，歌曲位置按条目号核对。文件夹按本层和含子目录分别记进度。整夹播放省略 `position_ms`，点歌用 `track_id`，从头放用 `from_start`。断网时从曲库镜像读取，手机通过 `folder_tracks` 的 `ids_only` 获取顺序，再按每批 500 首补齐资料。在线旧服仍提示超限。电视端自行维护队列。
 
 - **网页**：`web/src/playSession.ts` 管一份会话，先改手里的、声音先走，再把操作排队发出去；断网时照样往下放，连上后补发，位置只报最新的。插播、重排等操作前会带上当时放的是哪首，补发时服务端才插得到同一处。`web/src/playlist.ts` 只算手里这一段的上一首、下一首和预先的改动。`web/src/here.ts` 管出声和存盘：每个标签页在 `sessionStorage` 存自己那段，最近出声的另存一份在 `localStorage` 给新开的页面。
 - **来源**：`internal/api/play_sources.go` 把歌单、文件夹、随机等展开成编号，和 `/api/here`、音箱用同一套函数。随机的一整轮在 `internal/library/random.go`，「随手翻到的」在 `round.go`。

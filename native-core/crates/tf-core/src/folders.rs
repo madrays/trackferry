@@ -669,9 +669,25 @@ impl FolderTree {
         let node = self.nodes.get(target)?;
         let effective_recursive =
             recursive || (node.node.direct_tracks == 0 && node.node.total_tracks > 0);
+        let indices = self.track_indices(target, effective_recursive, track_sort)?;
+        Some(indices.into_iter().map(|i| self.track(i)).collect())
+    }
+
+    // 显式请求本层时不能套用纯分类目录的默认递归规则。
+    pub(crate) fn track_ids(&self, id: &str, recursive: bool, sort: &str) -> Option<Vec<&str>> {
+        let indices = self.track_indices(id, recursive, sort)?;
+        Some(
+            indices
+                .into_iter()
+                .map(|i| self.tracks[i].id.as_str())
+                .collect(),
+        )
+    }
+
+    fn track_indices(&self, id: &str, recursive: bool, sort: &str) -> Option<Vec<usize>> {
+        self.nodes.get(id)?;
         let mut out = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        self.collect_tracks(target, effective_recursive, track_sort, &mut seen, &mut out);
+        self.collect_tracks(id, recursive, sort, &mut HashSet::new(), &mut out);
         Some(out)
     }
 
@@ -681,7 +697,7 @@ impl FolderTree {
         recursive: bool,
         track_sort: &str,
         seen: &mut HashSet<String>,
-        out: &mut Vec<Track>,
+        out: &mut Vec<usize>,
     ) {
         let Some(n) = self.nodes.get(id) else {
             return;
@@ -693,7 +709,7 @@ impl FolderTree {
         for e in entries {
             let t = &self.tracks[e.track_idx];
             if seen.insert(t.id.clone()) {
-                out.push(self.track(e.track_idx));
+                out.push(e.track_idx);
             }
         }
         if !recursive {
