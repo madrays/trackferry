@@ -163,6 +163,8 @@ scripts/build-windows-client.sh --trial <目录>    # 试编当前工作区，�
 3. `scripts/publish.sh`：先确认 Docker、GitHub 登录和 Windows 构建机可用，再构建各端安装包和镜像、打标签、创建 Release。中断后可以直接重跑，已发布的不会动。四个安装包同时构建，日志在 `dist/.logs`。
 4. 飞牛应用中心：在[开发者中心](https://developer.fnnas.com/console)提交 `dist/` 里的两个 `.fpk`，审核通过后再点“发布上线”，见 [fnos-app/README.md](fnos-app/README.md#上架)。
 
+内存有限时，在 `scripts/release.sh` 和 `scripts/publish.sh` 命令前分别加 `TRACKFERRY_SERIAL_BUILDS=1`。两者都会逐项验证并复核完整清单，打包时依次构建电视、安卓、Windows 和飞牛。只构建用 `TRACKFERRY_SERIAL_BUILDS=1 scripts/publish.sh --build`。其他值或不设置时保留默认并行方式。
+
 ### 可选的下载镜像同步
 
 在发版机的仓库本地 Git 配置中，将 `trackferry.afterPublish` 设为一个可信可执行脚本的绝对路径，可含空格，不附加参数。未设置时跳过同步。新建正式版成功，或重跑时补齐附件并更新说明成功后，`scripts/publish.sh` 调用一次脚本。只构建不会触发同步。遇到同名草稿、预发布或状态不明的 Release 时，发版脚本会在上传附件和编辑说明前停止。

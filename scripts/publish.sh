@@ -88,7 +88,7 @@ bash scripts/build-windows-client.sh --check
 step 测试
 rm -f "$built"
 # 只跑还没对这份内容跑过的检查。网页照样重新构建，程序要把它嵌进去。
-if [ "${1:-}" = --rebuild ]; then scripts/verify.sh --force; else scripts/verify.sh; fi
+if [ "${1:-}" = --rebuild ]; then scripts/verify-release.sh --force; else scripts/verify-release.sh; fi
 (cd web && npm ci --no-audit --no-fund && npm run build)
 
 step 构建
@@ -143,28 +143,39 @@ fpk() {
   fnos-app/build.sh ${sign[@]+"${sign[@]}"}
 }
 
-# 四个包互不依赖，同时构建；各自的输出写进 dist/.logs，哪个失败就打出它的日志。
-step "电视、安卓、Windows、飞牛同时构建"
+# 四个包默认同时构建。串行时也保留独立子进程、日志和失败汇总。
+if [ "${TRACKFERRY_SERIAL_BUILDS:-}" = 1 ]; then
+  step "电视、安卓、Windows、飞牛依次构建"
+else
+  step "电视、安卓、Windows、飞牛同时构建"
+fi
 mkdir -p dist/.logs
-names=(); pids=(); started=$SECONDS
+names=(); pids=(); started=$SECONDS; failed=0
+wait_build() {
+  local name=$1
+  if wait "$2"; then
+    echo "  ✓ $name（开始构建后 $((SECONDS - started)) 秒时确认完成）"
+  else
+    failed=1
+    echo "  ✗ $name，日志末尾：" >&2
+    tail -40 "dist/.logs/$name.log" >&2
+  fi
+}
 build_bg() {
   local name=$1; shift
   ( "$@" ) > "dist/.logs/$name.log" 2>&1 &
-  names+=("$name"); pids+=($!)
+  if [ "${TRACKFERRY_SERIAL_BUILDS:-}" = 1 ]; then
+    wait_build "$name" "$!"
+  else
+    names+=("$name"); pids+=($!)
+  fi
 }
 build_bg 电视应用 tv
 build_bg 安卓应用 app
 build_bg "Windows 安装包" bash scripts/build-windows-client.sh
 build_bg 飞牛应用包 fpk
-failed=0
 for i in "${!pids[@]}"; do
-  if wait "${pids[$i]}"; then
-    echo "  ✓ ${names[$i]}（开始构建后 $((SECONDS - started)) 秒时确认完成）"
-  else
-    failed=1
-    echo "  ✗ ${names[$i]}，日志末尾：" >&2
-    tail -40 "dist/.logs/${names[$i]}.log" >&2
-  fi
+  wait_build "${names[$i]}" "${pids[$i]}"
 done
 grep -h "没有飞牛开发者证书" dist/.logs/飞牛应用包.log || true
 [ $failed = 0 ] || exit 1
