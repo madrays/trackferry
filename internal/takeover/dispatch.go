@@ -985,6 +985,7 @@ func (d *Dispatcher) playbackEvents(dev string, rt *routing.Route, list string) 
 
 // PlayLink plays remote audio that is no song of the library or a platform. Nothing follows it.
 func (d *Dispatcher) PlayLink(ctx context.Context, dev store.Device, title string, h *stream.Handle) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: dev.DeviceID, Device: d.name(dev.DeviceID), Said: title})
 	Follow(h, tr)
 	h.HoldReplays()
@@ -993,12 +994,11 @@ func (d *Dispatcher) PlayLink(ctx context.Context, dev store.Device, title strin
 	if srv, ok := d.Streams.(*stream.Server); ok {
 		ApplyTrackRoute(&t, h, dev, srv)
 	}
-	unlock := d.lockStart(dev.DeviceID)
-	defer unlock()
-	if err := ctx.Err(); err != nil {
-		tr.Done("有了更新的播放请求")
+	unlock, err := d.LockPlayback(ctx, dev.DeviceID, tr)
+	if err != nil {
 		return store.TakeoverRun{}, err
 	}
+	defer unlock()
 	d.Halt(dev.DeviceID)
 	run, err := d.Engine.Start(ctx, Request{DeviceID: dev.DeviceID, Hardware: dev.Hardware, Kind: "push", Track: t, Trace: tr,
 		Song: &store.Song{Title: title, DurationMS: h.Duration.Milliseconds()}})
