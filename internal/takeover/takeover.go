@@ -242,22 +242,11 @@ func New(sp Speaker, st *store.Store, log *slog.Logger, timing Timing) *Engine {
 // Start begins a takeover in the background, cancelling any run in progress on the same
 // speaker, and returns the stored run (state running).
 func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, error) {
-	return e.start(ctx, req, nil)
-}
-
-// Commit a prepared selection only after the final deadline check under
-// the same control lock that registers this run.
-func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) error) (store.TakeoverRun, error) {
 	d, err := e.lockPlayback(ctx, req.DeviceID, &req)
 	if err != nil {
 		return store.TakeoverRun{}, err
 	}
 	defer d.control.Unlock()
-	if commit != nil {
-		if err := commit(&req); err != nil {
-			return store.TakeoverRun{}, err
-		}
-	}
 	run := store.TakeoverRun{DeviceID: req.DeviceID, CommandID: req.CommandID, Kind: req.Kind, Source: req.Track.Label,
 		StartedMS: e.now().UnixMilli(), UpstreamMS: req.UpstreamMS, Steps: []store.Step{}, Song: req.Song}
 	if err := e.st.StartRun(ctx, &run); err != nil {
@@ -428,10 +417,9 @@ type runner struct {
 
 	playback *stream.Playback
 
-	saving   bool // a write of the progress is on its way
-	saveDone chan struct{}
-	dirty    bool // and there is more to write
-	closed   bool // the final write has been made
+	saving bool // a write of the progress is on its way
+	dirty  bool // and there is more to write
+	closed bool // the final write has been made
 }
 
 func (r *runner) setPlayAPI(api string) {
@@ -462,7 +450,6 @@ func (r *runner) step(name string, ok bool, detail string) {
 	r.dirty = true
 	if !r.saving && !r.closed {
 		r.saving = true
-		r.saveDone = make(chan struct{})
 		go r.save()
 	}
 	r.mu.Unlock()
@@ -474,8 +461,6 @@ func (r *runner) save() {
 		r.mu.Lock()
 		if !r.dirty || r.closed {
 			r.saving = false
-			close(r.saveDone)
-			r.saveDone = nil
 			r.mu.Unlock()
 			return
 		}
@@ -492,20 +477,19 @@ func (r *runner) settle() {
 	for {
 		r.mu.Lock()
 		if !r.saving {
-			break
+			r.closed = true
+			c := *r.run
+			c.Steps = slices.Clone(c.Steps)
+			r.mu.Unlock()
+			r.e.st.SaveRun(context.WithoutCancel(r.ctx), &c)
+			r.mu.Lock()
+			r.closed, r.dirty = false, false
+			r.mu.Unlock()
+			return
 		}
-		done := r.saveDone
 		r.mu.Unlock()
-		<-done
+		time.Sleep(5 * time.Millisecond)
 	}
-	r.closed = true
-	c := *r.run
-	c.Steps = slices.Clone(c.Steps)
-	r.mu.Unlock()
-	r.e.st.SaveRun(context.WithoutCancel(r.ctx), &c)
-	r.mu.Lock()
-	r.closed, r.dirty = false, false
-	r.mu.Unlock()
 }
 
 // tell hands the web UI a copy of the run. Call with r.mu held or before steps are shared.

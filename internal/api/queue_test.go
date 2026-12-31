@@ -87,7 +87,7 @@ func TestSpeakerQueueShowsOnlineSongsBeforePlayingThem(t *testing.T) {
 	if err := s.Dispatcher.Jump(ctx, "d1", queue.Songs[0].Pick); err != nil || len(resolved) != 2 || resolved[1] != "netease:2" {
 		t.Fatalf("could not play the listed online song: %v, resolved %v", err, resolved)
 	}
-	if err := s.Dispatcher.Remove(t.Context(), "d1", queue.Songs[2].Pick); err != nil {
+	if err := s.Dispatcher.Remove("d1", queue.Songs[2].Pick); err != nil {
 		t.Fatalf("could not remove the listed online song: %v", err)
 	}
 }

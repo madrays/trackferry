@@ -33,17 +33,17 @@ func TestListingJumpAndRemove(t *testing.T) {
 		t.Fatal(got)
 	}
 	// One that came before: the song that is on stays the same.
-	if err := d.Remove(t.Context(), "d1", Pick{Slot: Slot{0, 1}}); err != nil || q.ids[q.pos] != 2 || !slices.Equal(q.order, []int64{2, 4, 5}) {
+	if err := d.Remove("d1", Pick{Slot: Slot{0, 1}}); err != nil || q.ids[q.pos] != 2 || !slices.Equal(q.order, []int64{2, 4, 5}) {
 		t.Fatal(err, q.ids, q.pos, q.order)
 	}
 	// What the page knows is out of date by one place.
-	if err := d.Remove(t.Context(), "d1", Pick{Slot: Slot{3, 4}}); err != nil || !slices.Equal(q.ids, []int64{2, 5}) {
+	if err := d.Remove("d1", Pick{Slot: Slot{3, 4}}); err != nil || !slices.Equal(q.ids, []int64{2, 5}) {
 		t.Fatal(err, q.ids)
 	}
-	if err := d.Remove(t.Context(), "d1", Pick{Slot: Slot{1, 4}}); !errors.Is(err, ErrMoved) {
+	if err := d.Remove("d1", Pick{Slot: Slot{1, 4}}); !errors.Is(err, ErrMoved) {
 		t.Fatal(err)
 	}
-	if err := d.Remove(t.Context(), "d1", Pick{Slot: Slot{0, 2}}); err == nil {
+	if err := d.Remove("d1", Pick{Slot: Slot{0, 2}}); err == nil {
 		t.Fatal("took off the song that is on")
 	}
 	if err := d.Jump(ctx, "d1", Pick{Slot: Slot{1, 5}}); err != nil || q.pos != 1 || (*asked)[len(*asked)-1] != 5 || len(sp.started) != 1 {
@@ -79,10 +79,10 @@ func TestWishesCanBePickedAndTakenBack(t *testing.T) {
 	if len(l.Wishes) != 3 || l.Wishes[0].ID == l.Wishes[1].ID || l.Aside {
 		t.Fatalf("%+v", l)
 	}
-	if err := d.Remove(t.Context(), "d1", Pick{Wish: l.Wishes[0].ID}); err != nil {
+	if err := d.Remove("d1", Pick{Wish: l.Wishes[0].ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Remove(t.Context(), "d1", Pick{Wish: l.Wishes[0].ID}); !errors.Is(err, ErrMoved) {
+	if err := d.Remove("d1", Pick{Wish: l.Wishes[0].ID}); !errors.Is(err, ErrMoved) {
 		t.Fatal(err)
 	}
 	if err := d.Jump(ctx, "d1", Pick{Wish: l.Wishes[2].ID}); err != nil || !slices.Equal(took, []string{"丙"}) || !q.aside || q.pos != 0 || len(sp.started) != 1 {

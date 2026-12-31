@@ -130,7 +130,9 @@ func (s *Server) queueChange(w http.ResponseWriter, r *http.Request) {
 		}
 		err = s.Dispatcher.RemoveCurrent(r.Context(), d.DeviceID)
 	case req.Action == "remove":
-		err = s.Dispatcher.Remove(r.Context(), dev, req.Pick)
+		if err = s.Dispatcher.CheckPlayback(r.Context(), dev); err == nil {
+			err = s.Dispatcher.Remove(dev, req.Pick)
+		}
 	default:
 		writeError(w, http.StatusBadRequest, "bad_action", "action 只能是 play 或 remove")
 		return

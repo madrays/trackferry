@@ -80,6 +80,7 @@ func TestPlaylistReplacedStream(t *testing.T) {
 				ApplyTrackRoute(&part, slice, store.Device{}, srv)
 				return part, at, nil
 			}
+			finishSleepRun(e, dev)
 			run, err := e.Start(ctx, r)
 			if err != nil {
 				t.Fatal(err)

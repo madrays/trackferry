@@ -688,8 +688,12 @@ func Follow(h *stream.Handle, tr *live.Trace) {
 func (d *Dispatcher) Halt(dev string) {
 	d.Drop(dev)
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	delete(d.sent, dev) // stopped before keepAfter: not heard enough to keep
+	d.cancelPreparingLocked(dev)
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) cancelPreparingLocked(dev string) {
 	if g := d.gens[dev]; g != nil {
 		g.n++
 		if g.cancel != nil {
@@ -732,6 +736,21 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		mode = lead.Mode
 		stereoRelayed = true
 	}
+	unlock, err := d.LockPlayback(ctx, c.DeviceID, nil)
+	if err != nil {
+		if mode == store.ModeTakeover {
+			d.Store.SetCommandStage(context.WithoutCancel(ctx), c.ID, store.StageSkipped)
+		}
+		return
+	}
+	ctx, current, done := d.begin(ctx, c.DeviceID)
+	defer done()
+	var list *queue
+	if !c.Stale && c.IntentKind != intent.KindControl && c.IntentKind != intent.KindFavorite {
+		// An old lookup must not detach a list started after sleep.
+		list = d.unqueue(c.DeviceID)
+	}
+	unlock()
 	bg := context.WithoutCancel(ctx)
 	take := mode == store.ModeTakeover && d.Allowed(c.DeviceID)
 	// Why it sounds, or does not.
@@ -767,22 +786,6 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		tr.Done(rt.Reason)
 		stage(store.StageSkipped, "record arrived too late")
 		return
-	}
-	// Admission must precede even begin: a late callback could otherwise
-	// cancel a newer lookup or detach the list it just installed.
-	unlock, err := d.LockPlayback(ctx, c.DeviceID, tr)
-	if err != nil {
-		stage(store.StageSkipped, err.Error())
-		return
-	}
-	ctx, current, done := d.begin(ctx, c.DeviceID)
-	defer done()
-	var list *queue
-	if in.Kind != intent.KindControl && in.Kind != intent.KindFavorite {
-		list = d.unqueue(c.DeviceID)
-	}
-	if in.Kind != intent.KindControl {
-		unlock()
 	}
 	if in.Kind == intent.KindFavorite {
 		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: "只记录，没有收藏"}
@@ -833,47 +836,45 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		return
 	}
 	controlReason := "播放控制由小爱处理"
-	if q := d.queued(c.DeviceID); in.Kind == intent.KindControl && take && q != nil && (in.Control == "next" || in.Control == "previous") {
-		unlock() // never hold the start lock across lookup or while waiting for q.move
-		q.move.Lock()
-		defer q.move.Unlock()
-		rt, track, choice := d.skip(ctx, q, c, tr)
-		unlock, err = d.LockPlayback(ctx, q.dev, tr)
+	if in.Kind == intent.KindControl {
+		q := d.queued(c.DeviceID)
+		var rt *routing.Route
+		var req Request
+		var ok bool
+		if take && q != nil && (in.Control == "next" || in.Control == "previous") {
+			rt, req, ok = d.skip(ctx, q, c, hardware, tr)
+		}
+		unlock, err := d.LockPlayback(ctx, c.DeviceID, tr)
 		if err != nil {
 			stage(store.StageSkipped, err.Error())
 			return
 		}
-		if !current() || d.queued(q.dev) != q {
-			unlock()
+		defer unlock()
+		if !current() {
 			tr.Done("同一台音箱有了更新的口令")
 			stage(store.StageSkipped, "superseded while preparing")
 			return
 		}
-		if choice != nil {
-			defer unlock()
+		if ok && d.queued(c.DeviceID) == q {
 			rt.Basis = nil
 			rt.Because("听成", "%s", routing.Heard(c.Query, in))
 			rt.Because("选它", "%s", skipped(q))
 			rt.Because("出声", "%s", act())
+			d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 			d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
 			tr.Route(*rt)
-			req := Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: track, Trace: tr}
-			if _, err := d.startQueued(ctx, req, q, rt, choice, 0, 0, false); err != nil {
-				stage(store.StageSkipped, err.Error())
+			req.Ended = d.turn(q)
+			if _, err := d.Engine.Start(ctx, req); err != nil {
+				d.Drop(c.DeviceID)
+				tr.Done("没能开始接管")
+				stage(store.StageNative, "could not start takeover")
 				return
 			}
 			stage(store.StageTakenOver, rt.Source)
 			return
 		}
-		if rt != nil {
+		if !ok && rt != nil {
 			controlReason = rt.Reason
-		}
-	}
-	if in.Kind == intent.KindControl {
-		defer unlock()
-		if !current() {
-			tr.Done("同一台音箱有了更新的口令")
-			return
 		}
 		if in.Control == "next" || in.Control == "previous" {
 			d.Forget(c.DeviceID)
@@ -886,10 +887,9 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		}
 		if take {
 			d.Engine.Release(c.DeviceID)
-			h := Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)}
-			d.Engine.Hear(c.DeviceID, h)
+			d.Engine.Hear(c.DeviceID, Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)})
 		}
-		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: controlReason}
+		rt = &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: controlReason}
 		rt.Because("听成", "%s", routing.Heard(c.Query, in))
 		rt.Because("交给小爱", "暂停、继续、停止、切歌由小爱自己做")
 		d.Store.SetCommandRoute(bg, c.ID, rt.JSON())

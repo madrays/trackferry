@@ -242,6 +242,20 @@ func voicePlaybackRequest(ctx context.Context, recognizedMS int64) context.Conte
 	return ctx
 }
 
+// CheckPlayback rejects old requests before they edit the queue. The start
+// path checks again after the potentially slow lookup or conversion.
+func (d *Dispatcher) CheckPlayback(ctx context.Context, dev string) error {
+	e, ok := d.Engine.(*Engine)
+	if !ok {
+		return nil
+	}
+	device, err := e.lockPlayback(ctx, dev, nil)
+	if err == nil {
+		device.control.Unlock()
+	}
+	return err
+}
+
 // lockPlayback admits every queue edit and player action under the device
 // control lock. Only a new start may supersede a due timer. Check again after
 // preparation because the deadline can pass while looking up a track.
@@ -444,12 +458,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		d.cutoffMS = p.DeadlineMS
 		d.pausedRun = 0
 		dispatcher.mu.Lock()
-		if g := dispatcher.gens[id]; g != nil {
-			g.n++
-			if g.cancel != nil {
-				g.cancel()
-			}
-		}
+		dispatcher.cancelPreparingLocked(id)
 		dispatcher.mu.Unlock()
 	}
 	parked := false

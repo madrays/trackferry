@@ -80,7 +80,7 @@ func (p *speakerPlayer) Do(s sessiontest.Step) sessiontest.Got {
 		if x := pick(s.Song); x.At == p.q.pos {
 			err = p.d.RemoveCurrent(ctx, "d1")
 		} else {
-			err = p.d.Remove(p.t.Context(), "d1", x)
+			err = p.d.Remove("d1", x)
 		}
 	case "mode":
 		err = p.d.SetPlayMode(ctx, "d1", s.Mode)
