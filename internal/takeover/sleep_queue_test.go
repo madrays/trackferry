@@ -180,7 +180,7 @@ func TestSkipCommitsOnlyItsOwnSelection(t *testing.T) {
 }
 
 func TestSleepTimerLatePlaybackLeavesNewQueue(t *testing.T) {
-	for _, kind := range []string{"ask", "link", "voice skip", "skip"} {
+	for _, kind := range []string{"ask", "link", "voice skip", "voice song", "skip"} {
 		t.Run(kind, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d, q, sp := sleepQueuePlaying(t)
@@ -213,12 +213,16 @@ func TestSleepTimerLatePlaybackLeavesNewQueue(t *testing.T) {
 						t.Fatal(e)
 					}
 					_, err = d.PlayLink(old, dev, "电台", h)
+				case "voice song":
+					heard := time.Now().UnixMilli()
+					replace()
+					d.OnCommand(ctx, store.Command{DeviceID: q.dev, Query: "播放晚潮", IntentKind: intent.KindSong, IntentTitle: "晚潮", UpstreamMS: heard}, q.hardware, store.ModeTakeover)
 				case "voice skip":
 					heard := time.Now().UnixMilli()
 					replace()
 					d.OnCommand(ctx, store.Command{DeviceID: q.dev, Query: "下一首", IntentKind: intent.KindControl, IntentControl: "next", UpstreamMS: heard}, q.hardware, store.ModeTakeover)
 				}
-				if kind != "voice skip" && !errors.Is(err, store.ErrSleepConflict) {
+				if kind != "voice skip" && kind != "voice song" && !errors.Is(err, store.ErrSleepConflict) {
 					t.Fatal(err)
 				}
 				if last, ok := d.previous(q.dev); !ok || last.Track != 8 || fresh == nil || d.queued(q.dev) != fresh || fresh.pos != 0 || len(sp.urls()) != 1 {

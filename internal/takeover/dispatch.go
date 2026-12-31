@@ -705,6 +705,11 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		d.onVoiceSleepTimer(ctx, c, mode)
 		return
 	}
+	ctx = PlaybackRequest(ctx)
+	// Recognition in the cutoff millisecond is also superseded.
+	if at, ok := ctx.Value(playbackRequestTime{}).(time.Time); ok && c.UpstreamMS > 0 && c.UpstreamMS <= at.UnixMilli() {
+		ctx = context.WithValue(ctx, playbackRequestTime{}, time.UnixMilli(c.UpstreamMS).Add(-time.Nanosecond))
+	}
 	// 若说话的音箱本身已开启并放行接管，且是已实测确认的立体声副箱，将口令无缝归并到主推音箱执行，
 	// 同时在点歌时压住副箱的小爱抢答；若副箱处于观察模式或未放行，则只保留观察记录，绝不触发播放或静音。
 	heardFrom := c.DeviceID
@@ -717,8 +722,6 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		mode = lead.Mode
 		stereoRelayed = true
 	}
-	ctx, current, done := d.begin(ctx, c.DeviceID)
-	defer done()
 	bg := context.WithoutCancel(ctx)
 	take := mode == store.ModeTakeover && d.Allowed(c.DeviceID)
 	// Why it sounds, or does not.
@@ -755,6 +758,26 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		stage(store.StageSkipped, "record arrived too late")
 		return
 	}
+	// Admission must precede even begin: a late callback could otherwise
+	// cancel a newer lookup or detach the list it just installed.
+	// Plain voice controls go straight to watch, even during sleep readback.
+	unlock := func() {}
+	changesList := in.Kind != intent.KindControl && in.Kind != intent.KindFavorite
+	if changesList || in.Control == "next" || in.Control == "previous" {
+		var err error
+		unlock, err = d.LockPlayback(ctx, c.DeviceID, tr)
+		if err != nil {
+			stage(store.StageSkipped, err.Error())
+			return
+		}
+	}
+	ctx, current, done := d.begin(ctx, c.DeviceID)
+	defer done()
+	var list *queue
+	if changesList {
+		list = d.unqueue(c.DeviceID)
+	}
+	unlock()
 	if in.Kind == intent.KindFavorite {
 		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: "只记录，没有收藏"}
 		rt.Because("听成", "%s", routing.Heard(c.Query, in))
@@ -805,11 +828,6 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	}
 	controlReason := "播放控制由小爱处理"
 	if q := d.queued(c.DeviceID); take && q != nil && (in.Control == "next" || in.Control == "previous") {
-		ctx = PlaybackRequest(ctx)
-		// Recognition in the cutoff millisecond is also superseded.
-		if at, ok := ctx.Value(playbackRequestTime{}).(time.Time); ok && c.UpstreamMS > 0 && c.UpstreamMS <= at.UnixMilli() {
-			ctx = context.WithValue(ctx, playbackRequestTime{}, time.UnixMilli(c.UpstreamMS).Add(-time.Nanosecond))
-		}
 		q.move.Lock()
 		defer q.move.Unlock()
 		rt, track, choice := d.skip(ctx, q, c, tr)
@@ -840,6 +858,10 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		}
 	}
 	if in.Kind == intent.KindControl {
+		if !current() {
+			tr.Done("同一台音箱有了更新的口令")
+			return
+		}
 		if in.Control == "next" || in.Control == "previous" {
 			d.Forget(c.DeviceID)
 			d.Drop(c.DeviceID)
@@ -877,8 +899,6 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			defer unquietPeer(true)
 		}
 	}
-	// Whatever is asked for now, the list is over.
-	list := d.unqueue(c.DeviceID)
 	if p, ok := d.previous(c.DeviceID); ok {
 		ctx = routing.After(ctx, p)
 	}
@@ -962,6 +982,16 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		} else {
 			d.Log.Info("歌单　无法在音箱定位，从单集开头播放", "歌单", rt.List)
 		}
+	}
+	unlock, err = d.LockPlayback(ctx, c.DeviceID, tr)
+	if err != nil {
+		stage(store.StageSkipped, err.Error())
+		return
+	}
+	defer unlock()
+	if !current() {
+		tr.Done("同一台音箱有了更新的口令")
+		return
 	}
 	// 和网页送歌一样记下是哪首：切换输出、电视跟随、接着放都要从这里读，语音点的歌缺了它就当成不是我们的。
 	req := Request{DeviceID: c.DeviceID, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, StartAt: offset, Trace: tr, Answer: utf8.RuneCountInString(c.Answer), Song: songOf(rt, t), PlaybackEvent: d.playbackEvents(c.DeviceID, rt, rt.List)}
