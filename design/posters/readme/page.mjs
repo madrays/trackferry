@@ -5,14 +5,15 @@ import { panels, height, topology } from './panels.mjs'
 import { notice, draw } from './notice.mjs'
 
 const REPO = 'https://github.com/madrays/trackferry'
+const SITE = 'https://trackferry.iuio.de/'
 const DIR = 'docs/images/readme'
 
 // ── 首屏 ─────────────────────────────────────────
 const nav = [
-  ['start', '快速开始', '#快速开始', '跳到本页「快速开始」，飞牛应用中心或 Docker 三条命令'],
-  ['docs', '文档', 'docs/README.md', '打开文档目录，部署、使用和排查'],
-  ['download', '下载', REPO + '/releases/latest', '打开最新发布页，安卓、Windows 和电视安装包'],
-  ['star', '点个星标', REPO, '打开 GitHub 仓库，右上角点 Star'],
+  { id: 'website', name: '官网首页', icon: 'ship', path: '', alt: 'TrackFerry 官网首页', width: 140 },
+  { id: 'download', name: '下载', icon: 'download', path: '#download', alt: '下载：官网正式版与安装包', width: 96 },
+  { id: 'docs', name: '文档', icon: 'docs', path: 'docs/', alt: '文档：官网安装和使用说明', width: 96 },
+  { id: 'companions', name: '同路人', icon: 'heart', path: 'companions/', alt: '同路人：官网感谢名单', width: 110 },
 ]
 const stack = [
   ['go', 'go', 'Go', 'internal/', '服务端', 21], ['sqlite', 'sqlite', 'SQLite', 'docs/architecture.md', '曲库索引与数据'],
@@ -143,10 +144,14 @@ const caption = (c, p, m) => { const w = m ? 358 : 824, [b, end] = words(c, m ? 
 
 export function images() {
   const f = trio('notice', notice.title, draw)
-  for (const [id, name, , to] of nav) Object.assign(f, trio('nav-' + id, `${name}：${to}`, (p, m) => {
-    const opt = m ? { main: id === 'start', top: 8, w: 164, fs: 16, p } : { main: id === 'start', p }
-    return id === 'star' ? starButton(name, opt) : button(name, id, opt)
+  for (const { id, name, icon, alt, width } of nav) Object.assign(f, trio('nav-' + id, alt, (p, m) => {
+    const main = id === 'website'
+    const colors = main ? { ...p, gold: p.siteBlue, on: p.onSiteBlue }
+      : id === 'companions' ? { ...p, fill: p.sitePink, ink: p.onSitePink, sub: p.onSitePink } : p
+    return button(name, icon, { main, h: m ? 44 : 40, w: m ? 128 : width, fs: m ? 16 : 15, p: colors })
   }))
+  Object.assign(f, trio('nav-star', '点个星标：打开 GitHub 仓库，右上角点 Star', p =>
+    starButton('点个星标', { h: 40, w: 132, fs: 14, p })))
   for (const [id, mk, name, , where, size = 18] of stack) Object.assign(f, trio('stack-' + id, `${name}：${where}`, (p, m) => {
     const ls = m ? name.split(id === 'ha' ? ' ' : ' · ') : [name], w = m ? 82 : Math.ceil(M(name, 12, 420)) + 30
     return [w, m ? 62 : 46, `<path transform="translate(${n(w / 2 - size / 2)} ${n(11 - size / 2)}) scale(${n(size / 24)})" fill="${p.mark}" d="${marks[mk]}"/>` + ls.map((l, k) => T(l, w / 2, 38 + k * 14, m ? 11.5 : 12, 420, p.sub, 'middle')).join('')]
@@ -251,8 +256,9 @@ function badges() {
 }
 
 const hero = () => [
+  nav.map(({ id, path, alt }) => link(SITE + path, pic('nav-' + id, alt))).join(' '),
   '<img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="816">',
-  nav.map(([id, name, href, to]) => link(href, pic('nav-' + id, `${name}：${to}`))).join(''),
+  link(REPO, pic('nav-star', '点个星标：打开 GitHub 仓库，右上角点 Star', { m: false })),
   badges(),
   stack.map(([id, , name, href, where]) => link(href, pic('stack-' + id, `${name}：${where}，点开看 ${href}`))).join(''),
   `<b>${TAGLINE}</b>`,
