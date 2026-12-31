@@ -267,6 +267,9 @@ test('未接管、设备不存在和纯听权限分别处理，失权即清除�
   assert.equal(f.notifications.length, 2);
   holdRemote(true);
   await watch.refresh();
+  await assert.rejects(api.speakerHandoffPause(id, 42), { code: 'local_only' });
+  await assert.rejects(api.press(id, 'play', { run_id: 42 }), { code: 'local_only' });
+  await assert.rejects(api.press(id, 'next', { run_id: 42 }), { code: 'local_only' });
   assert.equal(f.calls.length, 9);
 });
 

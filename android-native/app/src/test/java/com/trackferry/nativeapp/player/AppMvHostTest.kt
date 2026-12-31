@@ -24,6 +24,8 @@ class AppMvHostTest {
         assertTrue("小爱说完话还会接着放", AppMvHost.plays(flow("talking"), 7))
         assertFalse(AppMvHost.plays(flow("playing", track = 8), 7))
         assertFalse(AppMvHost.plays(flow("paused"), 7))
+        assertFalse(AppMvHost.plays(flow("playing", run = 0), 7))
+        assertFalse(AppMvHost.plays(flow("playing", run = -1), 7))
         assertTrue(AppMvHost.plays(tv("playing"), 7))
         assertFalse(AppMvHost.plays(tv("playing", id = "8"), 7))
         assertFalse(AppMvHost.plays(tv("paused"), 7))

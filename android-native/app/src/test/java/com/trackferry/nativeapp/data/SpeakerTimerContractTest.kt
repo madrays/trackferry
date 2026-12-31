@@ -64,6 +64,11 @@ class SpeakerTimerContractTest {
         assertEquals(listOf("play", "next", "play"), bodies.map { it.getString("action") })
         assertEquals(listOf(42L, 42L), bodies.take(2).map { it.getLong("run_id") })
         assertFalse(bodies.last().has("run_id"))
+        repository.setHomeControlAllowed(false)
+        assertTrue(runCatching { far.stop() }.isFailure)
+        assertTrue(runCatching { far.resume() }.isFailure)
+        assertTrue(runCatching { far.next() }.isFailure)
+        assertEquals(bodies.size, requests.size)
     }
 
     @After fun clean() { files.deleteRecursively() }
