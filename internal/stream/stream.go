@@ -81,7 +81,7 @@ type Served struct {
 	Total    int64
 	Requests int
 	Open     bool
-	Body     bool // at least one successful audio write on this handle, even after a later HEAD
+	Body     bool // successful audio transfer on this handle, excluding probes
 }
 
 // Watch has f called while the speaker fetches, a few times a second at most.
@@ -893,12 +893,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	h := it.h
 	rng := r.Header.Get("Range")
 	now := time.Now()
+	// Metadata probes still signal reachability, but must not overwrite
+	// the current transfer or look like a replay near the end.
+	probe := !it.speech && (r.Method == http.MethodHead || strings.ReplaceAll(rng, " ", "") == "bytes=0-0")
 	var replay chan struct{}
 	h.mu.Lock()
 	if h.count == 0 {
 		h.first = Fetch{At: now, Remote: remoteIP(r), Range: rng}
 		close(h.fetched)
-	} else if fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() && (!it.speech || (h.speechDelivered && !h.speechProbePending)) {
+	} else if !probe && (it.speech || h.served.Body) && fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() && (!it.speech || (h.speechDelivered && !h.speechProbePending)) {
 		select {
 		case <-h.restarted:
 		default:
@@ -939,9 +942,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Content-Type", it.ctype)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet}
-	defer c.add(0, true)
-	w = c
+	if !probe {
+		c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet}
+		defer c.add(0, true)
+		w = c
+	}
 	if it.media != nil {
 		s.serveMedia(w, r, it)
 		return

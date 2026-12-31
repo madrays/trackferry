@@ -108,7 +108,7 @@ func TestSleepTimerAlternateMP3(t *testing.T) {
 // The receiver fetched an earlier song, then probes the next two-minute
 // episode while still reporting the old player's status.
 func TestShortPlaylistStaleStatus(t *testing.T) {
-	for _, kind := range []string{"head tail", "head timeout", "head seek", "head no ID", "head URL", "download", "no ID download"} {
+	for _, kind := range []string{"byte probe", "late HEAD", "late byte", "head tail", "head timeout", "head seek", "head no ID", "head URL", "download", "no ID download"} {
 		t.Run(kind, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
@@ -160,7 +160,7 @@ func TestShortPlaylistStaleStatus(t *testing.T) {
 				if noID || kind == "head URL" {
 					r.ForcePlayAPI = xiaomi.PlayAPIURL
 				}
-				r.Track.Fetched, r.Track.Lost = h.Fetched(), h.Lost
+				r.Track.Fetched, r.Track.Lost, r.Track.Restarted = h.Fetched(), h.Lost, h.Restarted()
 				ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
 				var events []PlaybackEvent
 				r.PlaybackEvent = func(ev PlaybackEvent) { events = append(events, ev) }
@@ -172,8 +172,22 @@ func TestShortPlaylistStaleStatus(t *testing.T) {
 					t.Fatal(err)
 				}
 				<-sp.fetch
-				fetch("HEAD", h)
-				download := kind == "download" || kind == "no ID download"
+				probe := func() {
+					w := httptest.NewRecorder()
+					request := httptest.NewRequest("GET", h.URL, nil)
+					request.Header.Set("Range", "bytes=0-0")
+					srv.ServeHTTP(w, request)
+					if w.Code != 206 || w.Body.Len() != 1 {
+						t.Fatal(w.Code, w.Body.Len())
+					}
+				}
+				if kind == "byte probe" {
+					probe()
+				} else {
+					fetch("HEAD", h)
+				}
+				late := strings.HasPrefix(kind, "late ")
+				download := late || kind == "download" || kind == "no ID download"
 				if download {
 					time.Sleep(time.Second)
 					fetch("GET", h)
@@ -192,7 +206,21 @@ func TestShortPlaylistStaleStatus(t *testing.T) {
 					s.mu.Unlock()
 					time.Sleep(5 * time.Second)
 				} else {
-					time.Sleep(116 * time.Second)
+					if late {
+						time.Sleep(108 * time.Second)
+						if kind == "late HEAD" {
+							fetch("HEAD", h)
+						} else {
+							probe()
+						}
+						time.Sleep(7 * time.Second)
+						synctest.Wait()
+						if len(ends) > 0 || len(sp.urls()) != 1 {
+							t.Errorf("probe advanced before end: %v", ends)
+						}
+					} else {
+						time.Sleep(116 * time.Second)
+					}
 					if kind != "head timeout" {
 						sp.mu.Lock()
 						sp.playing = ""
