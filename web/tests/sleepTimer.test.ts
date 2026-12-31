@@ -95,6 +95,29 @@ test('另一端设置和取消时同步，后台暂停读取，回前台重读',
   assert.ok(f.calls.every(([url, method]) => url === path && method === 'GET'));
 });
 
+test('按往返中点校准，到期回读未完成时也不能改时或取消', async (t) => {
+  const f = fixture(t), watch = f.select();
+  const initial = Promise.withResolvers<Response>(), check = Promise.withResolvers<Response>();
+  f.replies.push(initial.promise, check.promise);
+  const reading = watch.refresh();
+  await f.tick(800);
+  initial.resolve(Response.json({ ...active, deadline_ms: 102_000 }));
+  await reading;
+  assert.equal(f.view.due! - Date.now(), 1600);
+  await f.tick(1599);
+  assert.equal(f.calls.length, 1);
+  await f.tick(1);
+  await watch.save(15, active.revision);
+  await watch.save(0, active.revision);
+  assert.equal(f.signals[1].aborted, false);
+  check.resolve(Response.json({ ...active, server_now_ms: active.deadline_ms + 1 }));
+  await f.tick(0);
+  await watch.save(15, active.revision);
+  await watch.save(0, active.revision);
+  await f.tick(11_999);
+  assert.deepEqual(f.calls.map((c) => c[1]), ['GET', 'GET']);
+});
+
 test('到点只回读，一直等到服务端返回执行结果，不密集轮询或重复停止', async (t) => {
   const f = fixture(t), watch = f.select();
   const ending = { ...active, deadline_ms: 102_000 };
@@ -166,18 +189,65 @@ test('迟到的读取不能覆盖写入，写入期间不重复提交，切目�
   assert.deepEqual(f.calls.at(-1), ['/api/devices/other/sleep-timer', 'GET', undefined]);
 });
 
-test('旧接口、HTML、空包和缺字段的回包都不能用于写入', async (t) => {
+test('旧版接口缺失、代理错误和网络故障都不会启用客户端定时', async (t) => {
+  const f = fixture(t);
+  const session = { authenticated: true, server_id: 'demo', user: { id: 1, name: '测试', role: 'member' },
+    setup_required: false, build: { version: 'test', commit: '' } } as const;
+  bindIdentityScope(session);
+  const watch = f.select();
+  f.reply({ error: 'not_found' }, 404);
+  await watch.refresh();
+  const upgrade = f.view.error;
+  assert.ok(upgrade && !f.view.timer);
+  await watch.save(15, '0');
+  for (const answer of [new Response('', { status: 404 }), new Response('', { status: 405 }),
+    Response.json({ error: 'proxy_error' }, { status: 404 }), null]) {
+    f.replies.push(answer ?? Promise.reject(new TypeError('offline')));
+    await watch.refresh();
+    assert.ok(f.view.error && !f.view.timer);
+    assert.notEqual(f.view.error, upgrade);
+    await watch.save(15, '0');
+  }
+  f.reply(active);
+  await watch.refresh();
+  watch.close();
+  const reopened = f.select();
+  f.reply({ error: 'not_found' }, 404);
+  await reopened.refresh();
+  assert.ok(f.view.error && !f.view.timer);
+  assert.notEqual(f.view.error, upgrade);
+  await reopened.save(15, active.revision);
+  bindIdentityScope({ ...session, server_id: 'other' });
+  f.reply({ error: 'not_found' }, 404);
+  await f.select().refresh();
+  assert.equal(f.view.error, upgrade);
+  assert.deepEqual(f.calls.map((c) => c[1]), Array(8).fill('GET'));
+});
+
+test('非 200、HTML、空包和字段不合法的回包都不能用于写入', async (t) => {
   const f = fixture(t), watch = f.select();
-  for (const reply of [new Response('', { status: 404 }), new Response('', { status: 405 }),
+  for (const reply of [Response.json(active, { status: 202 }), Response.json(idle, { status: 201 }),
     new Response('<html>旧版</html>'), new Response(null, { status: 204 }), ...[{}, { ...active, state: 'other' },
       { ...active, deadline_ms: 0 }, { ...active, server_now_ms: 1.5 }, { ...active, revision: '' },
-      { ...idle, deadline_ms: 1 }].map((data) => Response.json(data))]) {
+      { ...active, server_now_ms: -1 }, { ...active, deadline_ms: 1.1 }, { ...active, message: null },
+      { ...active, deadline_ms: Number.MAX_SAFE_INTEGER + 1 }, { ...active, revision: ' \t ' },
+      { ...active, revision: 12 }, { ...idle, deadline_ms: 1 }, { ...idle, revision: active.revision },
+      ...['active', 'stopping', 'failed'].map((state) => ({ ...active, state, revision: '0' })),
+    ].map((data) => Response.json(data))]) {
     f.replies.push(reply);
     await watch.refresh();
     assert.ok(f.view.error && !f.view.timer);
     await watch.save(15, '0');
   }
   assert.ok(f.calls.every(([, method]) => method === 'GET'));
+});
+
+test('其他接口仍接受正常的 202 和 204', async (t) => {
+  const result = { devices: [], now_ms: 100_000 };
+  const replies = [Response.json(result, { status: 202 }), new Response(null, { status: 204 })];
+  t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  assert.deepEqual(await api.tvOutputs(), result);
+  assert.equal(await api.tvCancel('demo', 'test'), undefined);
 });
 
 test('未接管、设备不存在和纯听权限分别处理，失权即清除计时信息', async (t) => {
@@ -226,6 +296,53 @@ test('写入断网或收到不一致回包都不报告成功，后续只重读',
   await watch.refresh();
   assert.deepEqual(f.view.timer, active);
   assert.deepEqual(f.calls.map((c) => c[1]), ['GET', 'POST', 'GET', 'POST', 'GET', 'POST', 'GET']);
+});
+
+test('改时和取消只接受对应的确认，异常或明确失败后按原节奏只读', async (t) => {
+  const f = fixture(t), watch = f.select();
+  const changed = { ...active, revision: 'next' };
+  const failed = { ...changed, state: 'failed', message: '音箱未响应' };
+  f.reply(active);
+  await watch.refresh();
+  for (const [minutes, answer] of [
+    [30, Response.json(changed, { status: 202 })], [0, Response.json(idle, { status: 202 })],
+    [30, Response.json(active)], [30, Response.json(idle)], [0, Response.json(changed)],
+    [30, Response.json({ ...changed, state: 'stopping' })], [0, Response.json({ ...idle, revision: 'next' })],
+    [30, Response.json(failed)], [0, Response.json(failed)], [30, Response.json({ error: 'not_found' }, { status: 404 })],
+  ] as const) {
+    const before = f.calls.length;
+    f.replies.push(answer);
+    await watch.save(minutes, active.revision);
+    assert.ok(f.view.error && !f.view.timer && !f.view.writing);
+    await watch.save(minutes, active.revision);
+    await f.tick(11_999);
+    assert.deepEqual(f.calls.slice(before), [[path, 'POST', { minutes, expected_revision: active.revision }]]);
+    f.reply(active);
+    await f.tick(1);
+    assert.deepEqual(f.view.timer, active);
+    assert.deepEqual(f.calls.slice(before + 1), [[path, 'GET', undefined]]);
+  }
+});
+
+test('写入明确失败先显示原因，重读到失败状态后才可手动重设', async (t) => {
+  const f = fixture(t), watch = f.select();
+  const failed = { ...active, state: 'failed', message: '音箱没有响应' };
+  f.reply(idle);
+  await watch.refresh();
+  f.reply(failed);
+  await watch.save(15, '0');
+  assert.ok(f.view.error?.includes(failed.message) && !f.view.timer);
+  await watch.save(30, failed.revision);
+  f.reply(failed);
+  await watch.refresh();
+  assert.deepEqual(f.view.timer, failed);
+  assert.ok(!f.view.error);
+  const replacement = { ...active, revision: 'retry', deadline_ms: 1_900_000 };
+  f.reply(replacement);
+  await watch.save(30, failed.revision);
+  assert.deepEqual(f.view.timer, replacement);
+  assert.deepEqual(f.calls.map((c) => c[1]), ['GET', 'POST', 'GET', 'POST']);
+  assert.deepEqual(f.calls.at(-1)?.[2], { minutes: 30, expected_revision: failed.revision });
 });
 
 test('设置超时不补写，恢复后只能通过读取确认计划', async (t) => {

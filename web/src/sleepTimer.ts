@@ -9,13 +9,18 @@ export interface TimerView {
   error?: string;
 }
 
-function problem(error: unknown) {
+const pollMs = 12_000;
+// 切换音箱或重新打开弹层时仍是同一服务端，换登录身份后重新判断。
+let confirmedOwner: number | undefined;
+
+function problem(error: unknown, mayBeLegacy: boolean) {
   if (!(error instanceof ApiError)) return '暂时读不到音箱定时，请重新读取。';
   if (error.code === 'no_device') return '找不到这台音箱，请重新选择播放设备。';
   if (error.code === 'device_off') return '这台音箱还没有接管。';
   if (error.code === 'local_only') return '纯听模式下无法管理音箱定时。';
   if (error.status === 403) return '当前账号没有这台音箱的控制权限。';
-  if (error.status === 404 || error.status === 405) return '未找到音箱定时接口，请确认 TrackFerry 服务端已升级。';
+  if (mayBeLegacy && error.status === 404 && error.code === 'not_found') return '未找到音箱定时接口，请确认 TrackFerry 服务端已升级。';
+  if (error.status === 404 || error.status === 405) return '暂时读不到音箱定时，请重新读取。';
   return error.message || '暂时读不到音箱定时，请重新读取。';
 }
 
@@ -46,7 +51,13 @@ export function watchSleepTimer(id: string, show: (view: TimerView) => void, now
         : await api.speakerSleepTimer(id, job.signal);
       if (!current() || request !== job) return;
       if (job.signal.aborted) throw new Error();
-      if (change && timer.state !== 'failed' && (change.minutes
+      confirmedOwner = owner;
+      if (change && timer.state === 'failed') {
+        update({ error: timer.message ? '定时操作失败，' + timer.message : '定时操作失败，请重新读取。' });
+        next = setTimeout(refresh, pollMs);
+        return;
+      }
+      if (change && (change.minutes
         ? timer.state !== 'active' || timer.revision === change.revision
         : timer.state !== 'idle'))
         throw new ApiError(502, 'bad_answer', '服务端未确认操作，请重新读取。');
@@ -54,11 +65,11 @@ export function watchSleepTimer(id: string, show: (view: TimerView) => void, now
       const due = timer.state === 'active' ? (start + end) / 2 + timer.deadline_ms - timer.server_now_ms : undefined;
       update({ timer, due, conflict: view.conflict });
       // 同一时刻只留一次回读。若到点仍在执行，恢复常规同步，避免连续请求。
-      const atDeadline = due !== undefined && due > end && due - end < 12_000 && checkedDeadline !== timer.revision;
+      const atDeadline = due !== undefined && due > end && due - end < pollMs && checkedDeadline !== timer.revision;
       next = setTimeout(() => {
         if (atDeadline) checkedDeadline = timer.revision;
         void refresh();
-      }, atDeadline ? Math.ceil(due - end) : 12_000);
+      }, atDeadline ? Math.ceil(due - end) : pollMs);
     } catch (error) {
       if (!current() || request !== job) return;
       if (change && error instanceof ApiError && error.status === 409 && error.code === 'revision_conflict') {
@@ -66,10 +77,12 @@ export function watchSleepTimer(id: string, show: (view: TimerView) => void, now
         update({ conflict: true });
         return sync();
       }
-      const unknown = change && (!(error instanceof ApiError) || !error.status || error.status >= 500);
-      update({ conflict: view.conflict, error: unknown ? '未确认定时是否已更改，请重新读取后再操作。' : problem(error) });
-      if (job.signal.aborted || (error instanceof ApiError && (error.status === 0 || (error.status >= 500 && error.code !== 'bad_answer'))))
-        next = setTimeout(refresh, 12_000);
+      const unconfirmed = change && (!(error instanceof ApiError) || !error.status || error.status >= 500 ||
+        (error.status === 404 && error.code !== 'no_device') || error.status === 405);
+      const message = unconfirmed ? '未确认定时是否已更改，请重新读取后再操作。' : problem(error, !change && confirmedOwner !== owner);
+      update({ conflict: view.conflict, error: message });
+      const transient = error instanceof ApiError && (error.status === 0 || (error.status >= 500 && error.code !== 'bad_answer'));
+      if (unconfirmed || job.signal.aborted || transient) next = setTimeout(refresh, pollMs);
     } finally {
       clearTimeout(timeout);
       if (request === job) request = undefined;
