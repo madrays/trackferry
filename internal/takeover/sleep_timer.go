@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"strings"
 	"time"
 
 	"trackferry/internal/logx"
@@ -232,10 +233,19 @@ func (r *runner) clearSleepProof() {
 	}
 }
 
-// A bare default cover in older rows could have come from a HEAD probe or
-// a URL push. Only a music push confirmed with audio can persist that cover.
-// A URL push needs its live transfer, which never survives a restart.
-const confirmedMusicCover = "music:" + xiaomi.OurAudioID
+// Both default and custom covers are shared. Only confirmed music
+// pushes survive a restart. A URL push needs a live body transfer.
+const confirmedMusicPrefix = "music:"
+
+func (ev sleepEvidence) owns(actual, expected string) bool {
+	if !ev.confirmed || actual != "" && actual != expected {
+		return false
+	}
+	if !ev.url {
+		return actual != ""
+	}
+	return (actual != "" || !ev.sawID) && ev.streaming != nil && ev.streaming()
+}
 
 // Remember only a fetched, confirmed stream.
 func (r *runner) confirmSleep(p xiaomi.PlayStatus, anchor time.Time, base, sliceStart time.Duration) {
@@ -248,12 +258,8 @@ func (r *runner) confirmSleep(p xiaomi.PlayStatus, anchor time.Time, base, slice
 	if p.Playing() && p.AudioID == xiaomi.EffectiveAudioID(r.req.AudioID) && length > base && base >= sliceStart {
 		proof.LengthMS = length.Milliseconds()
 		proof.SliceMS = (length - sliceStart).Milliseconds()
-		proof.AudioID = p.AudioID
-		if p.AudioID == xiaomi.OurAudioID {
-			proof.AudioID = ""
-			if r.usesMusicAPI() {
-				proof.AudioID = confirmedMusicCover
-			}
+		if r.usesMusicAPI() {
+			proof.AudioID = confirmedMusicPrefix + p.AudioID
 		}
 		proof.UntilMS = anchor.Add(length - base).UnixMilli()
 		if sleepClockMismatch(proof, p, e.now()) {
@@ -581,11 +587,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	}
 	if !running && generation == 0 {
 		proof = p.SleepPlayback
-		expected = proof.AudioID
-		if expected == confirmedMusicCover {
-			expected = xiaomi.OurAudioID
-			evidence.confirmed = true
-		}
+		expected, evidence.confirmed = strings.CutPrefix(proof.AudioID, confirmedMusicPrefix)
 	}
 	quiet, sent := false, 0
 	for attempt := 0; attempt < 6 && ctx.Err() == nil; attempt++ {
@@ -636,15 +638,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				return sleepUnknown
 			}
 		}
-		// A URL player may echo a shared cover while streaming. Once it
-		// reports any ID, losing that ID rules out the no-ID fallback.
-		shared := expected == xiaomi.OurAudioID
-		needsBody := status.AudioID == "" || shared && evidence.url
-		if status.AudioID != "" && status.AudioID != expected ||
-			shared && !evidence.confirmed ||
-			status.AudioID == "" && (!evidence.url || evidence.sawID) ||
-			needsBody && (evidence.streaming == nil || !evidence.streaming()) ||
-			sleepClockMismatch(proof, status, e.now()) {
+		if !evidence.owns(status.AudioID, expected) || sleepClockMismatch(proof, status, e.now()) {
 			if sent > 0 {
 				return sleepUnconfirmed
 			}

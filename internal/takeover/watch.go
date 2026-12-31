@@ -51,7 +51,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 	}
 	track := t
 	sliceStart := r.req.StartAt
-	var pendingProof bool
 	var sleepCutoffMS int64 // only a new resume may undo a completed sleep pause
 	var ended <-chan time.Time
 	if t.Duration > 0 {
@@ -250,7 +249,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		}
 		// Seeking already waited for playback. A re-push has only waited
 		// for the fetch, so defer its proof until the normal status poll.
-		pendingProof = !seek && n.Fetched != nil
+		confirmed = seek
 		if seek && n.Fetched != nil {
 			r.confirmSleep(*r.player, anchor, base, sliceStart)
 		} else {
@@ -443,7 +442,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		case h := <-r.req.holdSleep:
 			// Park between actions without changing the clock or user intent.
 			heldAt := e.now()
-			proof := sleepEvidence{confirmed: confirmed && !unconfirmed, url: !r.usesMusicAPI(), sawID: r.sawAudioID}
+			proof := sleepEvidence{confirmed: confirmed, url: !r.usesMusicAPI(), sawID: r.sawAudioID}
 			if proof.confirmed && proof.url && !yield && sounding && talkedUntil.IsZero() {
 				proof.streaming = track.streaming
 			}
@@ -485,7 +484,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				}
 				if !unconfirmed {
 					play(0, e.now().Add(startLag))
-					sliceStart, pendingProof = 0, true
+					sliceStart, confirmed = 0, false
 					r.clearSleepProof()
 				}
 				continue
@@ -633,17 +632,17 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 			if !sounding && !talking {
 				if unconfirmed {
-					confirmed, unconfirmed, lastOK = true, false, now
+					unconfirmed, lastOK = false, now
 				}
 				play(base, lastOK.Add(now.Sub(lastOK)/2))
-				pendingProof = track.Fetched != nil
+				confirmed = false
 				r.phase = phasePlaying
 				byUser = false
 				r.step(StepContinued, true, "")
 			}
-			if pendingProof && sounding && !talking && !yield && !lost {
+			if !confirmed && sounding && !talking && !yield && !lost && track.Fetched != nil {
 				r.confirmSleep(p, anchor, base, sliceStart)
-				pendingProof = false
+				confirmed = true
 			}
 			if !talkedUntil.IsZero() && now.After(talkedUntil.Add(2*time.Second)) {
 				talkedUntil = time.Time{}

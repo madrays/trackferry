@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -674,6 +675,10 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 		blankAfter          time.Duration
 		pause               bool
 	}{
+		{"slow start", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
+		{"custom cover HEAD", xiaomi.PlayAPIMusic, "head", 2 * time.Minute, false},
+		{"custom cover URL complete", xiaomi.PlayAPIURL, "complete", 2 * time.Minute, false},
+		{"custom cover music", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
 		{"music loses its ID", xiaomi.PlayAPIMusic, "open", 58 * time.Second, false},
 		{"music retains its ID", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
 		{"URL HEAD only", xiaomi.PlayAPIURL, "head", 0, false},
@@ -689,8 +694,16 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 				ctx := t.Context()
 				_, sp, st := setup(t)
 				timerDevices(t, st)
-				blank := time.Now().Add(tc.blankAfter)
+				start := time.Now()
+				custom := strings.HasPrefix(tc.name, "custom")
+				blank := start.Add(tc.blankAfter)
 				s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+					if tc.name == "slow start" && time.Since(start) < 9*time.Second {
+						p.Status = xiaomi.PlayStopped
+					}
+					if custom && p.Playing() {
+						p.AudioID = "12345"
+					}
 					if !time.Now().Before(blank) {
 						p.AudioID = ""
 					}
@@ -701,6 +714,9 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 				}
 				r := req(sp)
 				r.Kind, r.Track.Length, r.ForcePlayAPI = "push", time.Hour, tc.api
+				if custom {
+					r.AudioID = "12345"
+				}
 				root := t.TempDir()
 				if err := os.WriteFile(filepath.Join(root, "sample.mp3"), make([]byte, 128<<10), 0600); err != nil {
 					t.Fatal(err)
@@ -735,11 +751,19 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 						t.Error("unexpected audio response")
 					}
 				}()
+				if custom && method == "HEAD" {
+					time.Sleep(50 * time.Second)
+				}
 				run, err := e.Start(ctx, r)
 				if err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(59 * time.Second)
+				time.Sleep(time.Until(start.Add(59 * time.Second)))
+				if tc.name == "slow start" {
+					if plan, err := st.SpeakerSleep(ctx, "d1"); err != nil || plan.AudioID == "" || plan.UntilMS == 0 {
+						t.Errorf("no playback proof: %+v %v", plan, err)
+					}
+				}
 				sp.mu.Lock()
 				sp.calls = nil
 				sp.mu.Unlock()
