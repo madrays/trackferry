@@ -159,7 +159,7 @@ func TestWholeLibraryPanel(t *testing.T) {
 		t.Fatal("插播的歌应紧跟当前这首，原位的挪走", l.Songs[0], l.Total)
 	}
 	gone := l.Songs[5]
-	if err := d.Remove("d1", Pick{Slot: gone.Slot}); err != nil {
+	if err := d.Remove(t.Context(), "d1", Pick{Slot: gone.Slot}); err != nil {
 		t.Fatal(err)
 	}
 	if slices.Contains(q.ids, gone.ID) || slices.Contains(q.order, gone.ID) || len(q.ids) != wholeLibrary-1 {

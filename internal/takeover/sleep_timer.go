@@ -233,45 +233,44 @@ func PlaybackRequest(ctx context.Context) context.Context {
 	return context.WithValue(ctx, playbackRequestTime{}, time.Now())
 }
 
-// Called with the dispatcher's start lock, before committing the prepared
-// queue. Rejecting at Engine.Start alone would already have erased a new list.
-func (d *Dispatcher) sleepOvertook(ctx context.Context, id string) bool {
-	e, ok := d.Engine.(*Engine)
-	if !ok || e.timers == nil {
-		return false
+func voicePlaybackRequest(ctx context.Context, recognizedMS int64) context.Context {
+	ctx = PlaybackRequest(ctx)
+	// The speaker clock only resolves milliseconds. A tie belongs to the old command.
+	if at := ctx.Value(playbackRequestTime{}).(time.Time); recognizedMS > 0 && recognizedMS <= at.UnixMilli() {
+		return context.WithValue(ctx, playbackRequestTime{}, time.UnixMilli(recognizedMS).Add(-time.Nanosecond))
 	}
-	at, ok := ctx.Value(playbackRequestTime{}).(time.Time)
-	if !ok {
-		return false
-	}
-	dev := e.device(id)
-	dev.control.Lock()
-	defer dev.control.Unlock()
-	if at.UnixMilli() < dev.cutoffMS {
-		return true
-	}
-	if a := dev.alarm; a != nil && at.Before(a.deadline) && !e.now().Before(a.deadline) {
-		p, err := e.st.SpeakerSleep(ctx, id)
-		return err != nil || p.Revision == a.revision && p.LinkedMS == e.linkEpoch()
-	}
-	return false
+	return ctx
 }
 
-// A user action that got the speaker before a late callback wins. An automatic
-// advance, on the other hand, must never enter the next guard past the deadline.
-func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) error {
+// lockPlayback admits every queue edit and player action under the device
+// control lock. Only a new start may supersede a due timer. Check again after
+// preparation because the deadline can pass while looking up a track.
+func (e *Engine) lockPlayback(ctx context.Context, id string, start *Request) (*device, error) {
+	d := e.device(id)
+	d.control.Lock()
+	if err := e.checkPlayback(ctx, d, id, start); err != nil {
+		d.control.Unlock()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (e *Engine) checkPlayback(ctx context.Context, d *device, id string, start *Request) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	run, automatic := ctx.Value(mvReturnRun{}).(int64)
-	if automatic && (run <= 0 || d.pausedRun != run || !e.IsRun(req.DeviceID, run)) {
+	if automatic && (run <= 0 || d.pausedRun != run || !e.IsRun(id, run)) {
 		return store.ErrSleepConflict
 	}
 	at, _ := ctx.Value(playbackRequestTime{}).(time.Time)
-	if d.cutoffMS > 0 && (!at.IsZero() && at.UnixMilli() < d.cutoffMS || req.UpstreamMS > 0 && req.UpstreamMS <= d.cutoffMS) {
+	if !at.IsZero() && at.UnixMilli() < d.cutoffMS {
 		return store.ErrSleepConflict
 	}
 	if d.alarm == nil || e.now().Before(d.alarm.deadline) {
 		return nil
 	}
-	current, err := e.st.SpeakerSleep(ctx, req.DeviceID)
+	current, err := e.st.SpeakerSleep(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -279,11 +278,13 @@ func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) e
 		d.disarm()
 		return nil
 	}
-	if automatic || req.Follows || !at.IsZero() && at.Before(d.alarm.deadline) || req.UpstreamMS > 0 && req.UpstreamMS <= d.alarm.deadline.UnixMilli() {
+	if automatic || start != nil && start.Follows || !at.IsZero() && at.Before(d.alarm.deadline) {
 		return store.ErrSleepConflict
 	}
-	p := store.SpeakerSleep{DeviceID: req.DeviceID, State: "active", Revision: d.alarm.revision}
-	err = e.st.MoveSleep(ctx, &p, "failed", "到点后已有新操作，未执行暂停")
+	if start == nil {
+		return nil
+	}
+	err = e.st.MoveSleep(ctx, &current, "failed", "到点后已有新操作，未执行暂停")
 	if err != nil && !errors.Is(err, store.ErrSleepConflict) {
 		return err
 	}
@@ -296,9 +297,8 @@ func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) e
 // sleepHold rendezvous with watch between actions. Receiving a hold means
 // neither a seek nor an automatic re-push can be in flight on that runner.
 type sleepHold struct {
-	deadlineMS int64
-	result     chan sleepResult
-	applied    chan struct{}
+	result  chan sleepResult
+	applied chan struct{}
 }
 type sleepResult struct{ apply, cut, confirmed bool }
 
@@ -451,7 +451,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	}
 	parked := false
 	if running && watching {
-		h := sleepHold{deadlineMS: p.DeadlineMS, result: make(chan sleepResult, 1), applied: make(chan struct{})}
+		h := sleepHold{result: make(chan sleepResult, 1), applied: make(chan struct{})}
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
 		select {

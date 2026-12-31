@@ -157,11 +157,11 @@ func TestSkipCommitsOnlyItsOwnSelection(t *testing.T) {
 					if len(q.wishes) != 1 {
 						t.Fatal("wish already consumed")
 					}
-					if err := d.Remove(q.dev, Pick{Wish: q.wishes[0].ID}); err != nil {
+					if err := d.Remove(t.Context(), q.dev, Pick{Wish: q.wishes[0].ID}); err != nil {
 						t.Fatal(err)
 					}
 				case "remove slot":
-					if err := d.Remove(q.dev, Pick{Slot: Slot{1, 2}}); err != nil {
+					if err := d.Remove(t.Context(), q.dev, Pick{Slot: Slot{1, 2}}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -228,6 +228,12 @@ func TestSleepTimerLatePlaybackLeavesNewQueue(t *testing.T) {
 				if last, ok := d.previous(q.dev); !ok || last.Track != 8 || fresh == nil || d.queued(q.dev) != fresh || fresh.pos != 0 || len(sp.urls()) != 1 {
 					t.Fatalf("late request changed playback: %+v queue=%+v", last, d.Queue(q.dev))
 				}
+				if kind == "voice skip" {
+					d.OnCommand(ctx, store.Command{DeviceID: q.dev, Query: "下一首", IntentKind: intent.KindControl, IntentControl: "next", UpstreamMS: time.Now().UnixMilli()}, q.hardware, store.ModeTakeover)
+					if fresh.pos != 1 || d.queued(q.dev) != fresh {
+						t.Fatal("fresh voice skip failed", d.Queue(q.dev))
+					}
+				}
 				if kind == "ask" {
 					d.Open = func(*routing.Route, online.Player) stream.Opener { return nil }
 					if _, err := d.Ask(ctx, dev, "播放晚潮"); err != nil || d.queued(q.dev) == fresh {
@@ -276,4 +282,38 @@ func TestSleepTimerSkipAtCommit(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSleepTimerVoiceStopUsesRecognitionTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, q, sp := sleepQueuePlaying(t)
+		e := d.Engine.(*Engine)
+		ctx := t.Context()
+		old := time.Now().UnixMilli()
+		time.Sleep(6 * time.Second)
+		r := resumableSleepSong(sp.fakeSpeaker, time.Hour)
+		r.Ended = d.After(q.dev, q.hardware, 8, nil, true)
+		run, err := e.Start(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Second)
+		stop := func(at int64) {
+			d.OnCommand(ctx, store.Command{DeviceID: q.dev, Query: "别唱了", IntentKind: intent.KindControl, IntentControl: "stop", UpstreamMS: at}, q.hardware, store.ModeTakeover)
+			time.Sleep(3 * time.Second)
+		}
+		d.Remember(q.dev, "新曲", "歌手", 8, "")
+		d.OnOther(ctx, q.dev, old, Heard{Audio: true})
+		if last, ok := d.previous(q.dev); !ok || last.Track != 8 {
+			t.Fatal("late native audio displaced new song")
+		}
+		stop(old)
+		if !e.IsRun(q.dev, run.ID) || d.Queue(q.dev) == nil {
+			t.Fatal("late stop cleared new song")
+		}
+		stop(time.Now().UnixMilli())
+		if e.Playing(q.dev) || d.Queue(q.dev) != nil {
+			t.Fatal("fresh stop ignored")
+		}
+	})
 }

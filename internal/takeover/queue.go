@@ -246,6 +246,11 @@ func (d *Dispatcher) savedMode(ctx context.Context, dev string) string {
 
 // SetPlayMode changes it. The song that plays goes on.
 func (d *Dispatcher) SetPlayMode(ctx context.Context, dev, mode string) error {
+	unlock, err := d.LockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := d.Store.SetSetting(ctx, settingMode+dev, mode); err != nil {
 		return err
 	}
@@ -469,7 +474,12 @@ func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
 	} else if rt, ok = d.song(q, p.ID); !ok {
 		return errors.New("这首歌暂时读不到")
 	}
+	unlock, err := d.LockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
 	q.jump++
+	unlock()
 	return d.play(ctx, q, rt, &selection{pick: &p})
 }
 
@@ -501,7 +511,12 @@ func (d *Dispatcher) selectPick(q *queue, choice *selection, turn, jump int) err
 
 // Remove takes one of the songs that come off the list a speaker plays. Playlists and
 // favourites keep it.
-func (d *Dispatcher) Remove(dev string, p Pick) error {
+func (d *Dispatcher) Remove(ctx context.Context, dev string, p Pick) error {
+	unlock, err := d.LockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
@@ -846,10 +861,10 @@ func (d *Dispatcher) Push(ctx context.Context, dev store.Device, rt *routing.Rou
 }
 
 func (d *Dispatcher) lockStart(dev string) func() {
-	lock, _ := d.startLocks.LoadOrStore(dev, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	lock, _ := d.startLocks.LoadOrStore(dev, make(chan struct{}, 1))
+	ch := lock.(chan struct{})
+	ch <- struct{}{}
+	return func() { <-ch }
 }
 
 // LockPlayback serializes the final queue update and start with sleep. The
@@ -861,10 +876,14 @@ func (d *Dispatcher) LockPlayback(ctx context.Context, dev string, tr *live.Trac
 		tr.Done("有了更新的播放请求")
 		return nil, err
 	}
-	if d.sleepOvertook(ctx, dev) {
-		unlock()
-		tr.Done("睡眠定时已到")
-		return nil, store.ErrSleepConflict
+	if e, ok := d.Engine.(*Engine); ok {
+		device, err := e.lockPlayback(ctx, dev, nil)
+		if err != nil {
+			unlock()
+			tr.Done(err.Error())
+			return nil, err
+		}
+		device.control.Unlock()
 	}
 	return unlock, nil
 }

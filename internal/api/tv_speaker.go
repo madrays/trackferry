@@ -221,6 +221,7 @@ func (v *sleepRevision) UnmarshalJSON(raw []byte) error {
 }
 
 func (s *Server) speakerPauseRun(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	d, ok := s.target(w, r)
 	if !ok {
 		return

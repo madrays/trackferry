@@ -53,7 +53,7 @@ func (s *Server) randomSpeakerTestSong() (store.TrackRow, error) {
 // loop a real takeover uses. It works while the
 // takeover mode itself is still locked; it only needs the speaker to be enabled.
 func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
-	requested := takeover.PlaybackRequest(r.Context())
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	if s.Engine == nil || s.Stream == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "这个版本没有接管功能")
 		return
@@ -64,9 +64,6 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 	}
 	if !readJSON(w, r, &req) {
 		return
-	}
-	if req.Source == "track" {
-		r = r.WithContext(requested)
 	}
 	if req.Source != "tone" && req.Source != "library" && req.Source != "track" {
 		writeError(w, http.StatusBadRequest, "bad_source", "source 只能是 tone、library 或 track")

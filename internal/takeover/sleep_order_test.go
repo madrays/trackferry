@@ -63,7 +63,8 @@ func TestSleepTimerVoiceResumeDuringReadback(t *testing.T) {
 					close(release)
 					t.Fatal("no pause readback")
 				}
-				resume(deadline.UnixMilli() - 1)
+				go resume(deadline.UnixMilli() - 1)
+				synctest.Wait() // the callback now waits behind the timer's device lock
 				close(release)
 				time.Sleep(8 * time.Second)
 				resume(deadline.UnixMilli())

@@ -248,15 +248,11 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 // Commit a prepared selection only after the final deadline check under
 // the same control lock that registers this run.
 func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) error) (store.TakeoverRun, error) {
-	d := e.device(req.DeviceID)
-	d.control.Lock()
+	d, err := e.lockPlayback(ctx, req.DeviceID, &req)
+	if err != nil {
+		return store.TakeoverRun{}, err
+	}
 	defer d.control.Unlock()
-	if err := ctx.Err(); err != nil {
-		return store.TakeoverRun{}, err
-	}
-	if err := e.beforeSleepStart(ctx, d, req); err != nil {
-		return store.TakeoverRun{}, err
-	}
 	if commit != nil {
 		if err := commit(&req); err != nil {
 			return store.TakeoverRun{}, err

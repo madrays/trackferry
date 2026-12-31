@@ -31,9 +31,9 @@ func (b *delayedPlaybackBody) Read(p []byte) (int, error) {
 }
 
 func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
-	for _, kind := range []string{"stop", "control", "handoff", "push", "ha", "track", "next", "last", "online", "play-next", "play-last", "play-online"} {
+	for _, kind := range []string{"queue", "remove-current", "remove-next", "pause", "song", "stop", "control", "handoff", "push", "ha", "track", "next", "last", "online", "play-next", "play-last", "play-online"} {
 		t.Run(kind, func(t *testing.T) {
-			s, _, h, tok, _ := haServer(t)
+			s, sp, h, tok, _ := haServer(t)
 			var url string
 			if kind == "push" {
 				l, err := net.Listen("tcp", net.JoinHostPort(lan(t), "0"))
@@ -53,10 +53,13 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 			if _, err := s.Store.SetDeviceMode(t.Context(), "d1", store.ModeTakeover); err != nil {
 				t.Fatal(err)
 			}
-			song := s.Library.AllTracks()[0]
+			tracks := s.Library.AllTracks()
+			song, next := tracks[2], tracks[1]
 			synctest.Test(t, func(t *testing.T) {
 				ctx := withPrincipal(t.Context(), Principal{Kind: PrincipalSystem})
 				d := s.Dispatcher
+				s.Engine = takeover.New(mvReceiver{sp}, s.Store, s.Log, takeover.DefaultTiming)
+				d.Engine = s.Engine
 				if err := s.Engine.StartSleepTimers(ctx, d, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -67,6 +70,16 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 				s.Played = func(string, string, string, int64) { played = true }
 				body, handle := `{"text":"灯塔"}`, s.haPlay
 				switch kind {
+				case "queue":
+					body, handle = fmt.Sprintf(`{"action":"play","at":1,"id":%d}`, next.ID), s.queueChange
+				case "remove-current":
+					body, handle = `{"action":"remove","now":true}`, s.queueChange
+				case "remove-next":
+					body, handle = fmt.Sprintf(`{"action":"remove","at":1,"id":%d}`, next.ID), s.queueChange
+				case "pause":
+					body, handle = `{"action":"pause"}`, s.control
+				case "song":
+					body, handle = fmt.Sprintf(`{"source":"track","track_id":%d}`, next.ID), s.play
 				case "stop":
 					body, handle = `{"action":"stop"}`, s.control
 				case "control":
@@ -91,8 +104,11 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 					if state, err := s.Engine.SleepTimer(ctx, "d1"); err != nil || state.State != "idle" {
 						t.Fatal(state, err)
 					}
-					d.After("d1", "LX06", 77, nil, true)
-					if !d.QueueTrack("d1", 78, true) {
+					d.After("d1", "LX06", tracks[0].ID, nil, true)
+					if kind == "pause" {
+						_ = sp.PlayerOp(ctx, "d1", "play")
+					}
+					if !d.QueueTrack("d1", next.ID, true) {
 						t.Fatal("missing new queue")
 					}
 				}}
@@ -113,19 +129,40 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 				if q := d.Queue("d1"); rec.Code != http.StatusConflict || played || q == nil || q.Total != 2 || q.At != 1 || len(q.Next) != 0 || s.Engine.Playing("d1") {
 					t.Fatalf("status=%d played=%v queue=%+v", rec.Code, played, q)
 				}
-				if kind == "control" {
-					fresh := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
-					fresh.SetPathValue("id", "d1")
-					rec = httptest.NewRecorder()
-					handle(rec, fresh)
-					if rec.Code != http.StatusNoContent {
-						t.Fatal(rec.Code, rec.Body)
+				fresh := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
+				fresh.SetPathValue("id", "d1")
+				rec = httptest.NewRecorder()
+				switch kind {
+				case "control", "pause", "queue", "remove-current", "remove-next", "song":
+					if kind == "pause" {
+						if p, _ := sp.PlayStatus(ctx, "d1"); !p.Playing() {
+							t.Fatal("late pause reached player")
+						}
 					}
-				}
-				if kind == "next" || kind == "last" || kind == "online" || strings.HasPrefix(kind, "play-") {
-					fresh := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
-					fresh.SetPathValue("id", "d1")
-					rec = httptest.NewRecorder()
+					handle(rec, fresh)
+					q := d.Queue("d1")
+					want := http.StatusNoContent
+					if kind == "song" {
+						want = http.StatusAccepted
+					}
+					if rec.Code != want || q == nil {
+						t.Fatal(rec.Code, rec.Body, q)
+					}
+					switch kind {
+					case "control", "pause":
+						if p, _ := sp.PlayStatus(ctx, "d1"); p.Playing() != (kind == "control") {
+							t.Fatal(p)
+						}
+					case "queue", "song", "remove-current", "remove-next":
+						if s.Engine.Playing("d1") != (kind != "remove-next") || kind == "queue" && q.At != 2 || kind != "queue" && q.Total != 1 {
+							t.Fatal(kind, q)
+						}
+						if _, err := s.Engine.Yield(ctx, "d1"); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(12 * time.Second) // finish volume readback before leaving the virtual clock
+					}
+				case "next", "last", "online", "play-next", "play-last", "play-online":
 					handle(rec, fresh)
 					if q := d.Queue("d1"); rec.Code != http.StatusOK || q == nil || q.Total+len(q.Next) != 3 || q.At != 1 {
 						t.Fatalf("fresh edit: status=%d queue=%+v", rec.Code, q)

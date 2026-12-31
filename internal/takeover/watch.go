@@ -62,7 +62,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		length = t.Duration
 	}
 	track := t
-	var sleepCutoffMS int64 // only a new resume may undo a completed sleep pause
 	var ended <-chan time.Time
 	if t.Duration > 0 {
 		x := time.NewTimer(time.Until(fetchedAt.Add(t.Duration + tm.EndSlack)))
@@ -463,7 +462,11 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				over(StepStopped, "睡眠定时未确认暂停")
 				return
 			}
-			sleepCutoffMS = h.deadlineMS
+			// All controllers wait behind the timer. Discard commands
+			// buffered before parking so they cannot undo the pause.
+			for range len(heard) {
+				<-heard
+			}
 			pause(heldAt)
 			byUser, deaf, talkedUntil = true, true, time.Time{}
 			r.phase, r.elapsed, r.held, r.elapsedAt = phasePaused, base, true, e.now()
@@ -507,10 +510,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 			continue
 		case h := <-heard:
-			// This may have queued while watch was parked for sleep readback.
-			if h.Control == "resume" && !h.Button && sleepCutoffMS > 0 && h.At.UnixMilli() <= sleepCutoffMS {
-				continue
-			}
 			soon, silently = h.Button, h.Button
 			switch {
 			case h.Woke:
