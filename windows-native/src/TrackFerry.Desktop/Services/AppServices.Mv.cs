@@ -14,6 +14,7 @@ public sealed partial class AppServices
     private DateTimeOffset _mvFarAsked;
     private bool _windowShown = true;
     private bool _sessionLocked;
+    internal bool CanShowSleepTimer => _windowShown && !_sessionLocked && !IsExiting;
 
     /// <summary>哪些歌有 MV。</summary>
     public MvIndex MvTracks { get; }
@@ -103,6 +104,7 @@ public sealed partial class AppServices
             or Microsoft.Win32.SessionSwitchReason.RemoteConnect) _sessionLocked = false;
         else return;
         Mv.SetVisible(_windowShown && !_sessionLocked);
+        MainWindow?.UpdateSleepTimerVisibility();
     });
 
     /// <summary>这个视频在这台电脑上能不能放。</summary>

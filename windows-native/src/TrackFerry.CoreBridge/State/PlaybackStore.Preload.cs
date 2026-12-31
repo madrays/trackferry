@@ -45,7 +45,11 @@ public sealed partial class PlaybackStore
     }
 
     partial void OnPlaybackModeChanged(PlaybackMode value) => DiscardPrediction();
-    partial void OnActiveOutputTargetChanged(OutputTarget value) => DiscardPrediction();
+    partial void OnActiveOutputTargetChanged(OutputTarget value)
+    {
+        ForgetSpeakerSleepView();
+        DiscardPrediction();
+    }
     partial void OnIsPlayingChanged(bool value)
     {
         if (!value) YieldPreload();

@@ -1690,7 +1690,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                         GetStr(s, "kind") ?? "speaker",
                         GetBool(s, "online"),
                         true,
-                        GetStr(s, "current_title")));
+                        GetStr(s, "current_title"))
+                    {
+                        CanTakeOverSpeaker = GetStr(s, "mode") == "takeover" && GetBool(s, "takeover_allowed")
+                    });
                 }
             }
             if (r.TryGetProperty("tvs", out var tvArr) && tvArr.ValueKind == JsonValueKind.Array)

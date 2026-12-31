@@ -492,9 +492,10 @@ public sealed partial class DiscoverHomePage : Page
         foreach (var spk in speakers.Take(3))
         {
             var s = spk;
-            var target = targets.FirstOrDefault(t => t.Id == s.DeviceId)
-                ?? targets.FirstOrDefault(t => string.Equals(t.Name, s.Name, StringComparison.OrdinalIgnoreCase))
-                ?? new OutputTarget(s.DeviceId, s.Name, OutputTargetKind.XiaoAiSpeaker, s.Model, s.Presence == "online", true, s.CurrentTrackTitle);
+            // 家中可以有同名音箱，控制目标按设备 ID 匹配。
+            var target = targets.FirstOrDefault(t => t.Kind == OutputTargetKind.XiaoAiSpeaker && t.Id == s.DeviceId)
+                ?? new OutputTarget(s.DeviceId, s.Name, OutputTargetKind.XiaoAiSpeaker, s.Model, s.Presence == "online", true, s.CurrentTrackTitle)
+                { CanTakeOverSpeaker = s.InAccount && s.Mode == "takeover" && s.TakeoverAllowed };
             var isOnline = s.Presence == "online";
             var playing = isOnline && s.IsPlaying && !string.IsNullOrWhiteSpace(s.CurrentTrackTitle);
 

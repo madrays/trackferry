@@ -341,7 +341,7 @@
                                     <TextBlock Text="EQ" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                                 </Button>
 
-                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarTimerBtn" Click="OnOpenSleepTimerMenuClick" Padding="6" ToolTipService.ToolTip="睡眠定时关闭">
+                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarTimerBtn" Click="OnOpenSleepTimerMenuClick" Padding="6" AutomationProperties.Name="睡眠定时" ToolTipService.ToolTip="睡眠定时">
                                     <StackPanel Orientation="Horizontal" Spacing="3">
                                         <controls:MorphIcon Kind="Clock" Size="13" />
                                         <TextBlock x:Name="BarTimerLabel" Text="" FontSize="10.5" Foreground="{ThemeResource TfStoneBrush}" Visibility="Collapsed" />
