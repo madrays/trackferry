@@ -1271,7 +1271,7 @@ export interface SpeakerSleepTimer {
 function sleepTimerReply(value: unknown): SpeakerSleepTimer {
   const timer = value as SpeakerSleepTimer | null;
   if (!timer || !['idle', 'active', 'stopping', 'failed'].includes(timer.state) ||
-      !Number.isSafeInteger(timer.server_now_ms) || timer.server_now_ms < 0 ||
+      !Number.isSafeInteger(timer.server_now_ms) || timer.server_now_ms <= 0 ||
       !Number.isSafeInteger(timer.deadline_ms) || typeof timer.revision !== 'string' || !timer.revision.trim() ||
       (timer.state === 'idle' ? timer.deadline_ms !== 0 || timer.revision !== '0' : timer.deadline_ms <= 0 || timer.revision === '0') ||
       (timer.message !== undefined && typeof timer.message !== 'string'))
