@@ -78,8 +78,8 @@ type Handle struct {
 }
 
 // Playback belongs to one speaker. A run can have several URLs (routes,
-// seeks and resumes). Only confirmation of a later run retires them all.
-type Playback struct{ confirmed atomic.Int64 }
+// seeks and resumes). Keep the previous confirmed run for late retries.
+type Playback struct{ confirmed, previous atomic.Int64 }
 
 type playbackBinding struct {
 	speaker *Playback
@@ -87,11 +87,17 @@ type playbackBinding struct {
 }
 
 func (b playbackBinding) replaced() bool {
-	return b.speaker != nil && b.speaker.confirmed.Load() > b.runID
+	return b.speaker != nil && b.speaker.previous.Load() > b.runID
 }
 
 // Confirm runs in the speaker's serial playback loop.
-func (p *Playback) Confirm(runID int64) { p.confirmed.Store(runID) }
+func (p *Playback) Confirm(runID int64) {
+	// Run IDs are shared across speakers, so adjacent IDs can be far apart.
+	if last := p.confirmed.Load(); runID > last {
+		p.previous.Store(last)
+		p.confirmed.Store(runID)
+	}
+}
 
 // Bind associates an issued address with a push, never a library preload.
 func (h *Handle) Bind(p *Playback, runID int64) {
@@ -119,28 +125,23 @@ func (h *Handle) Watch(f func(Served)) {
 // counter reports what passes through a response.
 type counter struct {
 	http.ResponseWriter
-	h                                    *Handle
-	audio                                bool
-	binding                              playbackBinding
-	last                                 time.Time
-	speechStart, speechSize, speechBytes int64
+	h                    *Handle
+	audio                bool
+	binding              playbackBinding
+	last                 time.Time
+	start, size, written int64
 }
 
 func (c *counter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *counter) WriteHeader(code int) {
 	c.audio = c.audio && (code == http.StatusOK || code == http.StatusPartialContent)
-	h := c.h
-	h.mu.Lock()
 	var from, to, total int64
 	if _, err := fmt.Sscanf(c.Header().Get("Content-Range"), "bytes %d-%d/%d", &from, &to, &total); err == nil {
-		h.served.Bytes, h.served.Total = from, total
-		c.speechStart, c.speechSize = from, total
-	} else if n, err := strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64); err == nil && code == http.StatusOK {
-		h.served.Bytes, h.served.Total = 0, n
-		c.speechSize = n
+		c.start, c.size = from, total
+	} else if code == http.StatusOK {
+		c.size, _ = strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64)
 	}
-	h.mu.Unlock()
 	c.ResponseWriter.WriteHeader(code)
 }
 
@@ -155,15 +156,21 @@ func (c *counter) Write(b []byte) (int, error) {
 
 func (c *counter) add(n int64, done bool) {
 	h := c.h
+	c.written += n
+	// Some sources ignore bytes=0-0 and send the whole song. A real probe
+	// must leave the last transfer intact, even if the first write was split.
+	speech := h.it != nil && h.it.speech
+	if !speech && (!c.audio || c.written <= 1) {
+		return
+	}
 	h.mu.Lock()
-	h.served.Bytes += n
+	h.served.Bytes, h.served.Total = c.start+c.written, c.size
 	if n > 0 && c.audio {
 		h.served.Body = true
 	}
-	c.speechBytes += n
-	if h.it != nil && h.it.speech && c.speechSize > 0 && c.speechStart <= h.speechCovered {
-		h.speechCovered = max(h.speechCovered, c.speechStart+c.speechBytes)
-		if h.speechCovered >= c.speechSize {
+	if speech && c.size > 0 && c.start <= h.speechCovered {
+		h.speechCovered = max(h.speechCovered, c.start+c.written)
+		if h.speechCovered >= c.size {
 			h.speechDelivered = true
 			if h.speechEnding {
 				h.it.data = nil
@@ -990,7 +997,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Content-Type", it.ctype)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if !probe {
+	if it.speech || r.Method != http.MethodHead {
 		c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet, binding: binding}
 		defer c.add(0, true)
 		w = c

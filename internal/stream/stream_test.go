@@ -207,6 +207,24 @@ func TestFailedSourceSaysWhyWithoutTheAddress(t *testing.T) {
 	}
 }
 
+func TestProxyProbeCountsActualBody(t *testing.T) {
+	srv := New("http://music.example.com", t.TempDir())
+	data := bytes.Repeat([]byte("a"), 128<<10)
+	h, err := srv.Proxy(func(context.Context, string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	}, "歌曲", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", h.URL, nil)
+	req.Header.Set("Range", "bytes=0-0")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if got := h.Served(); !got.Body || got.Bytes != int64(len(data)) || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatal(got)
+	}
+}
+
 func TestReplacementDuringDownload(t *testing.T) {
 	srv := New("http://music.example.com", t.TempDir())
 	h, err := srv.Tone()
@@ -218,10 +236,22 @@ func TestReplacementDuringDownload(t *testing.T) {
 	speaker.Confirm(1)
 	h.Watch(func(s Served) {
 		if s.Open && s.Body {
-			speaker.Confirm(2)
+			speaker.Confirm(17)
+			speaker.Confirm(17)
+			speaker.Confirm(1)
 		}
 	})
 	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest("GET", h.URL, nil))
+	if got := h.Served(); rec.Body.Len() == 0 || int64(rec.Body.Len()) != got.Total || got.Open {
+		t.Fatalf("previous download interrupted: %+v", got)
+	}
+	h.Watch(func(s Served) {
+		if s.Open && s.Body {
+			speaker.Confirm(24)
+		}
+	})
+	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest("GET", h.URL, nil))
 	if got := h.Served(); rec.Body.Len() == 0 || int64(rec.Body.Len()) >= got.Total || got.Open {
 		t.Fatalf("expected a partial download: %+v", got)

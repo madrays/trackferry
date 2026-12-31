@@ -3,6 +3,7 @@ package takeover
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -14,14 +15,26 @@ import (
 
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
+	"trackferry/internal/xiaomi"
 )
+
+type interruptedDownload struct{ *httptest.ResponseRecorder }
+
+func (w interruptedDownload) Write(b []byte) (int, error) {
+	n, _ := w.ResponseRecorder.Write(b[:min(len(b), 1024)])
+	return n, io.ErrClosedPipe
+}
 
 func TestPlaylistReplacedStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		e, sp, st := setup(t)
 		e.timing, e.checks = DefaultTiming, nil
-		e.sp = prompt{&sleepSpeaker{fakeSpeaker: sp}}
+		e.sp = prompt{&sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+			if len(sp.urls()) == 3 { // B was pushed but the player still reports the end of A
+				p.Duration, p.Position = 120000, 110000
+			}
+		}}}
 		root := t.TempDir()
 		srv := stream.New("http://music.example.com", root)
 		var log bytes.Buffer
@@ -49,7 +62,7 @@ func TestPlaylistReplacedStream(t *testing.T) {
 		}
 		check := func(h *stream.Handle, rng string, n int) {
 			w := get(h, rng)
-			if w.Body.Len() != n || w.Code != 200 && w.Code != 206 {
+			if !bytes.Equal(w.Body.Bytes(), bytes.Repeat([]byte{h.Label[0]}, n)) || w.Code != 200 && w.Code != 206 {
 				t.Fatalf("expected %d bytes, got %d HTTP %d", n, w.Body.Len(), w.Code)
 			}
 		}
@@ -87,6 +100,8 @@ func TestPlaylistReplacedStream(t *testing.T) {
 		second := start("d2", "other", other)
 		check(other, "", size)
 		time.Sleep(10 * time.Second)
+		e.CancelRun("d2", second)
+		<-e.device("d2").runDone
 		first := start("d1", "A", a)
 		check(a, "", size)
 		time.Sleep(110 * time.Second)
@@ -99,11 +114,14 @@ func TestPlaylistReplacedStream(t *testing.T) {
 		waiting := make(chan *httptest.ResponseRecorder, 1)
 		go func() { waiting <- get(a, "") }()
 		<-a.Restarted()
-		time.Sleep(9 * time.Second) // B confirms after the guard
-		check(b, "", size)
+		short := interruptedDownload{httptest.NewRecorder()}
+		srv.ServeHTTP(short, httptest.NewRequest("GET", b.URL, nil))
+		if short.Body.Len() != 1024 || !b.Lost() {
+			t.Fatal("expected interrupted B")
+		}
 		time.Sleep(10 * time.Second)
 		before := runs()
-		if len(before) != 2 || before[0].ID != current || before[0].Song.List != "B" {
+		if len(before) != 2 || before[0].ID != current || before[0].Song.List != "B" || before[0].Outcome != store.OutcomeConfirmed {
 			t.Fatal("missing B")
 		}
 		rejected := func(w *httptest.ResponseRecorder) {
@@ -111,13 +129,9 @@ func TestPlaylistReplacedStream(t *testing.T) {
 				t.Errorf("replaced URL: HTTP %d, %d bytes", w.Code, w.Body.Len())
 			}
 		}
-		rejected(<-waiting)
-		log.Reset()
-		rejected(get(a, ""))
-		rejected(get(a, "bytes=128-"))
-		token, _, _ := strings.Cut(strings.TrimPrefix(a.Path, "/stream/"), ".")
-		if strings.Contains(log.String(), token) || !strings.Contains(log.String(), "已替换") {
-			t.Error("missing or unsafe stale request log")
+		check(a, "bytes=128-", size-128)
+		if w := <-waiting; w.Code != 200 || w.Body.Len() != size {
+			t.Fatal("previous replay lost", w.Code, w.Body.Len())
 		}
 		if after := runs(); len(after) != len(before) || after[0].ID != current || !e.IsRun("d1", current) {
 			t.Error("old fetch changed playback history")
@@ -147,6 +161,7 @@ func TestPlaylistReplacedStream(t *testing.T) {
 		if err := e.Press(ctx, "d1", ControlPause); err != nil {
 			t.Fatal(err)
 		}
+		time.Sleep(10 * time.Minute)
 		check(slice, "bytes=512-", size-512)
 		if err := e.Press(ctx, "d1", ControlPlay); err != nil {
 			t.Fatal(err)
@@ -158,17 +173,37 @@ func TestPlaylistReplacedStream(t *testing.T) {
 			t.Fatal("did not resume after clip", result, err)
 		}
 		check(slice, "bytes=32-", size-32)
+		check(a, "bytes=256-", size-256)
+		// The second song of B retires A but keeps both URLs of B's first song.
+		start("d1", "B", next)
+		check(next, "bytes=32-", size-32)
+		time.Sleep(10 * time.Second)
+		log.Reset()
+		rejected(get(a, ""))
+		rejected(get(a, "bytes=128-"))
+		token, _, _ := strings.Cut(strings.TrimPrefix(a.Path, "/stream/"), ".")
+		if strings.Contains(log.String(), token) || !strings.Contains(log.String(), "已替换") {
+			t.Error("missing or unsafe stale request log")
+		}
+		check(b, "bytes=64-", size-64)
+		check(slice, "bytes=64-", size-64)
+		check(other, "bytes=128-", size-128)
 		// Same song with a fresh URL is still playable.
-		again := song("b.mp3")
+		go func() { waiting <- get(b, "") }()
+		<-b.Restarted()
+		again := song("c.mp3")
 		repeated := start("d1", "B", again)
+		srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("HEAD", again.URL, nil))
+		time.Sleep(9 * time.Second) // first real fetch after the guard
+		check(b, "bytes=16-", size-16)
 		check(again, "", size)
 		time.Sleep(10 * time.Second)
+		rejected(<-waiting)
 		rejected(get(b, ""))
 		rejected(get(slice, "bytes=32-"))
 		check(again, "bytes=0-", size)
 		e.CancelRun("d1", repeated)
-		e.CancelRun("d2", second)
+		check(next, "bytes=64-", size-64)
 		<-e.device("d1").runDone
-		<-e.device("d2").runDone
 	})
 }

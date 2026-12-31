@@ -220,10 +220,9 @@ func TestCommandsDedupAndNote(t *testing.T) {
 func TestTakeoverRunsAndPendingVolume(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "t.db")
+	s, err := Open(ctx, path)
+	must(t, err)
 	defer s.Close()
 	now := time.Now()
 	s.SyncDevices(ctx, []DiscoveredDevice{{DeviceID: "d1", Name: "LX06", Alias: "书房"}}, now)
@@ -237,7 +236,14 @@ func TestTakeoverRunsAndPendingVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	r2 := TakeoverRun{DeviceID: "d1", Kind: "test", Source: "x", StartedMS: now.UnixMilli()}
-	s.StartRun(ctx, &r2)
+	must(t, s.Close())
+	s, err = Open(ctx, path)
+	must(t, err)
+	defer s.Close()
+	must(t, s.StartRun(ctx, &r2))
+	if r2.ID <= r.ID {
+		t.Fatalf("run after restart: %d <= %d", r2.ID, r.ID)
+	}
 	if err := s.FailRunningRuns(ctx, now); err != nil {
 		t.Fatal(err)
 	}
