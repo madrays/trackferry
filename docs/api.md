@@ -47,6 +47,8 @@
 
 `POST /api/client/v1/update/app` 准备服务端当前版本的安装包，`GET /api/client/v1/update/app/file` 下载。安装包就绪时返回 SHA-256 和签名，下载响应支持 `Range`、`If-Range`，`ETag` 为包的 SHA-256。已登录的网页也可以准备和下载安装包。实时连接携带平台参数时，状态变化通过 `update` 事件发送。细节见 [原生客户端 API](openapi-client-v1.yaml)。
 
+`GET /api/client/v1/playlists/{id}` 的 `entries[].track` 与 `tracks[]` 都使用 `ClientTrack`。曲库歌曲带可选的 `media_version`，在线和暂不可播条目保持原有字段与顺序。
+
 ## 无需登录
 
 | 接口 | 说明 |

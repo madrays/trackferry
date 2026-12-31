@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -373,6 +374,85 @@ func issueTestClientToken(t *testing.T, h http.Handler) string {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return out.Token
+}
+
+func TestClientPlaylistDetailIncludesLibraryMediaVersionInBothCollections(t *testing.T) {
+	t.Parallel()
+	s, _, root := setupClientTestServer(t)
+	h := s.Handler()
+	tok := issueTestClientToken(t, h)
+	ctx := t.Context()
+	playlist, err := s.Lists.Create(ctx, "版本回归")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Lists.Add(ctx, playlist.ID, []shelf.Song{{Track: 1}, {Title: "不存在的曲目", Artist: "虚构歌手"}}); err != nil {
+		t.Fatal(err)
+	}
+	audio, err := os.ReadFile(filepath.Join(root, "虚构专辑", "song1.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len(audio))
+
+	getDetail := func() map[string]json.RawMessage {
+		rec := clientCall(h, http.MethodGet, clientAPI+"/playlists/"+playlist.ID, tok, "", nil, "192.168.1.99:12345")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("playlist detail = %d: %s", rec.Code, rec.Body.String())
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	version := func(raw json.RawMessage) string {
+		var track map[string]any
+		if err := json.Unmarshal(raw, &track); err != nil {
+			t.Fatal(err)
+		}
+		return track["media_version"].(string)
+	}
+	first := getDetail()
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(first["entries"], &entries); err != nil {
+		t.Fatal(err)
+	}
+	var tracks []json.RawMessage
+	if err := json.Unmarshal(first["tracks"], &tracks); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || len(tracks) != 1 {
+		t.Fatalf("entries=%d tracks=%d", len(entries), len(tracks))
+	}
+	if entries[1]["track"] != nil || string(entries[1]["state"]) == "library" {
+		t.Fatalf("non-library entry = %s", entries[1])
+	}
+	entryTrack := entries[0]["track"]
+	if string(entries[0]["title"]) != "晨雾序曲" || string(entryTrack) == "" ||
+		version(entryTrack) != version(tracks[0]) || version(tracks[0]) != fmt.Sprintf("%d:1700000000000", size) {
+		t.Fatalf("entry=%s tracks=%s", entryTrack, tracks[0])
+	}
+	var oldTrack struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(entryTrack, &oldTrack); err != nil || oldTrack.Path != "虚构专辑/song1.wav" {
+		t.Fatalf("old track fields changed: %+v", oldTrack)
+	}
+
+	if err := s.Store.SaveTracks(ctx, 2, []store.TrackRow{{Path: "虚构专辑/song1.wav", Size: size, MTimeMS: 1700000008901, Title: "晨雾序曲", Artist: "虚拟歌手甲", Album: "晨雾集", AlbumID: "alb-1", DurationMS: 180000, Format: "wav", Cover: library.LocalCover + base64.RawURLEncoding.EncodeToString([]byte("虚构专辑/cover.png"))}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	updated := getDetail()
+	if err := json.Unmarshal(updated["tracks"], &tracks); err != nil {
+		t.Fatal(err)
+	}
+	if got := version(tracks[0]); got != fmt.Sprintf("%d:1700000008901", size) {
+		t.Fatalf("updated media_version = %q", got)
+	}
 }
 
 func TestClientLibrarySyncFullIncrementalAndStale(t *testing.T) {
