@@ -5,7 +5,7 @@ import { flat } from '../flat';
 import { useSession } from '../session';
 
 const foldKey = 'trackferry.apps-dl.open';
-const betaPage = 'https://github.com/madrays/trackferry/releases/tag/apple-beta';
+export const betaPage = 'https://github.com/madrays/trackferry/releases/tag/apple-beta';
 const androidVersion = /Android\s+(\d+)/i.exec(navigator.userAgent);
 const supportedAndroid = !androidVersion || Number(androidVersion[1]) >= 8;
 
@@ -104,15 +104,18 @@ export function LegacyNativeAppNotice({ onOpenProxy }: { onOpenProxy: () => void
   );
 }
 
-export function AppsDownload({ className = '' }: { className?: string }) {
-  const [version, setVersion] = useState('');
+export function useAppsDownload() {
   const [open, setOpen] = useState(() => localStorage.getItem(foldKey) === '1');
-  const listId = useId();
   const toggle = () => setOpen((o) => {
     try { localStorage.setItem(foldKey, o ? '0' : '1'); } catch { /* 存不下就只在这次生效 */ }
     return !o;
   });
+  return { open, toggle };
+}
 
+export function AppsDownload({ className = '', open, toggle }: { className?: string; open: boolean; toggle: () => void }) {
+  const [version, setVersion] = useState('');
+  const listId = useId();
   useEffect(() => {
     api.session().then((s) => setVersion(s.build?.version ?? '')).catch(() => {});
   }, []);

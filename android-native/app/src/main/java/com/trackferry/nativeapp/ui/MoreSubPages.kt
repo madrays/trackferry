@@ -93,6 +93,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -3807,9 +3808,10 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
     val layout = DesignTokens.Layout
     val sizes = DesignTokens.TypeSize
     val version = serverVersion.removePrefix("v").ifBlank { BuildConfig.VERSION_NAME }
-    AboutDownloads(version) { openExternalUrl(context, it) }
+    val downloadsOpen = remember { mutableStateOf(false) }
+    AboutDownloads(version, downloadsOpen) { openExternalUrl(context, it) }
     SettingThinDivider()
-    FundingAndCrewSection(funding = funding, onOpenPartners = openPartners)
+    FundingAndCrewSection(funding = funding, showBetaLink = !downloadsOpen.value, onOpenPartners = openPartners)
     SettingThinDivider()
     Row(Modifier.fillMaxWidth().clickable { openExternalUrl(context, GITHUB_AUTHOR_URL) }.padding(top = layout.dockCapsulePaddingDp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -3819,12 +3821,12 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
 }
 
 @Composable
-internal fun AboutDownloads(version: String, openUrl: (String) -> Unit) {
+internal fun AboutDownloads(version: String, expanded: MutableState<Boolean> = remember { mutableStateOf(false) }, openUrl: (String) -> Unit) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val sizes = DesignTokens.TypeSize
     val base = "https://github.com/madrays/trackferry/releases/download/v$version"
-    var open by remember { mutableStateOf(false) }
+    var open by expanded
     val angle by animateFloatAsState(if (open) 180f else 0f, label = "AppsDlChev")
     FlowRow(Modifier.fillMaxWidth().padding(vertical = layout.dockCapsulePaddingDp),
         horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {

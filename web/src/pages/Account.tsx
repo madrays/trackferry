@@ -40,7 +40,7 @@ import { StorageCard } from '../components/Storage';
 import { CommentsCard } from '../components/Comments';
 import { useBackdrop } from '../stage/Stage';
 import { LinkAccount } from '../components/LinkAccount';
-import { AppsDownload } from '../components/AppsDownload';
+import { AppsDownload, useAppsDownload } from '../components/AppsDownload';
 import { explainSync, qqGroup, timeAgo } from '../copy';
 import { useBrand } from '../brand';
 import word from '../assets/brand/wordmark.svg';
@@ -489,6 +489,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
 
 export function About({ build, onLight }: { build: { version: string; commit: string }; onLight?: (l: Light | null) => void }) {
   const install = useInstall();
+  const downloads = useAppsDownload();
   const { canSettings } = useSession(); // 检查和安装更新只有管理员能做，成员不发这个请求
   const [up, setUp] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -529,8 +530,8 @@ export function About({ build, onLight }: { build: { version: string; commit: st
         </div>
       )}
       {up?.packaged && <EarlySwitch up={up} onStatus={setUp} />}
-      <AppsDownload className="st-body apps-dl-in" />
-      <Funding crew={<Crew />} />
+      <AppsDownload className="st-body apps-dl-in" {...downloads} />
+      <Funding crew={<Crew />} showBetaLink={!downloads.open} />
       <div className="st-sig"><Signature /></div>
     </section>
   );

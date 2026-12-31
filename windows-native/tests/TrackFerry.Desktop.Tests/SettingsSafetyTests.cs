@@ -15,6 +15,24 @@ namespace TrackFerry.Desktop.Tests;
 public sealed class SettingsSafetyTests
 {
     [Fact]
+    public void ClientAvailabilityDoesNotDependOnFundingProgress()
+    {
+        var old = new FundingGoal(3210, "下一站：iOS 与 Mac", "还未开工", 1100, "调整了计划");
+        var shown = old.ForDisplay();
+        Assert.Equal(FundingGoals.Builtin[1].Title, shown.Title);
+        Assert.Equal(FundingGoals.Builtin[1].Detail, shown.Detail);
+        Assert.Equal((old.At, old.Was, old.Why), (shown.At, shown.Was, shown.Why));
+        Assert.Equal(FundingGoals.Builtin[0].Detail, (old with { Title = "安卓 + Windows" }).ForDisplay().Detail);
+        var updated = old with { Detail = "支持后台播放" };
+        Assert.Contains(updated.Detail!, updated.ForDisplay().Detail);
+        foreach (var name in new[] { "音箱", "Windows 桌面歌词", "Mac 另一功能", "iOS 原生客户端的新功能" })
+        {
+            var other = old with { Title = name };
+            Assert.Equal(other, other.ForDisplay());
+        }
+    }
+
+    [Fact]
     public async Task SavedGoalsKeepAmountsAndOriginalDetailWhenDisplayed()
     {
         using var api = new LocalApi(_ => (200, """
@@ -26,8 +44,8 @@ public sealed class SettingsSafetyTests
         var data = Assert.IsType<FundingInfo>(await api.Client.GetFundingAsync());
         Assert.Equal(75025, data.RaisedFen);
         var goals = data.Goals!;
-        Assert.Equal(goals[0].Detail, goals[0].DisplayDetail);
-        Assert.Equal("播放", goals[1].DisplayDetail);
+        Assert.Equal(goals[0].Detail, goals[0].ForDisplay().Detail);
+        Assert.Equal(goals[1], goals[1].ForDisplay());
         Assert.Equal("播放；Mac 桌面端同步开工", goals[1].Detail);
         Assert.Equal(3000, goals[1].At);
         Assert.Equal(1000, goals[1].Was);

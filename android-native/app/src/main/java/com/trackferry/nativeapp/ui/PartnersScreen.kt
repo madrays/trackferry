@@ -56,6 +56,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -92,13 +93,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
@@ -175,12 +179,12 @@ fun builtinFundingData(): FundingViewData = FundingViewData(
         FundingGoalData(
             at = 500.0,
             title = "安卓 + Windows 原生端",
-            detail = "原生播放、通知栏和锁屏控制、后台不掉线",
+            detail = "已推出 · 支持原生播放、通知栏和锁屏控制",
         ),
         FundingGoalData(
             at = 3000.0,
             title = "iOS + Mac 原生端",
-            detail = "原生播放、锁屏与灵动岛",
+            detail = "内测中 · 赞赏用于办理开发者账号，方便后续正式分发",
             was = 1000.0,
             why = "原定 ¥1,000 是做安卓前拍脑袋定的。真做起来：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅～",
         ),
@@ -383,13 +387,34 @@ internal fun openExternalUrl(context: android.content.Context, url: String) {
     }
 }
 
-/**
- * 下一程 · 原生客户端赞赏进度与加群聊聊（1:1 像素级复刻 Funding.tsx + funding.css 深浅双主题 + Account.tsx Crew + settings.css）。
- */
+private val oldPlan = Regex("下一站|攒到就|尚未推出|(?:未|没|再|才|就|同步|按赞赏)开工")
+private val oldDesktopPlan = Regex("；(?:Windows|Mac) 桌面端同步开工(?=。|$)")
+private val oldGoalLabel = Regex("^下一站[：:]?|(?:同步|尚未|还未)开工[。！]?$")
+private val betaClient = Regex("ios[+与和、]mac(原生端|原生客户端)?|ios原生客户端")
+private val releasedClient = Regex("(安卓|android)[+与和、]windows(原生端|原生客户端)?|android原生客户端")
+
+private fun currentFundingText(text: String) = text.replace(oldDesktopPlan, "")
+    .split('。').filterNot(oldPlan::containsMatchIn).joinToString("。")
+
+internal fun FundingGoalData.forDisplay(): FundingGoalData {
+    val name = title.filterNot(Char::isWhitespace).lowercase().replace(oldGoalLabel, "")
+    val beta = betaClient.matches(name)
+    if (!beta && !releasedClient.matches(name)) return this
+    val current = builtinFundingData().goals[if (beta) 1 else 0]
+    val status = if (beta) "内测中" else "已推出"
+    var description = currentFundingText(detail).ifBlank { current.detail }
+    if (!description.startsWith(status)) description = "$status · $description"
+    if (beta && !description.contains("开发者账号")) {
+        description = description.trimEnd('。') + "。赞赏用于办理开发者账号，方便后续正式分发"
+    }
+    return copy(title = current.title, detail = description, why = currentFundingText(why))
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FundingAndCrewSection(
     funding: FundingViewData,
+    showBetaLink: Boolean,
     onOpenPartners: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -404,7 +429,7 @@ fun FundingAndCrewSection(
         label = "CrewFoldChev",
     )
 
-    val goals = funding.goals
+    val goals = remember(funding.goals) { funding.goals.map { it.forDisplay() } }
     val top = goals.lastOrNull()?.at?.coerceAtLeast(1.0) ?: 1.0
     val progress = (funding.raised / top).toFloat().coerceIn(0f, 1f)
     val nextGoal = goals.firstOrNull { it.at > funding.raised }
@@ -460,7 +485,7 @@ fun FundingAndCrewSection(
                         .background(palette.stone),
                 )
                 Text(
-                    text = "下一程 · 原生客户端",
+                    text = "原生客户端 · 赞赏进度",
                     color = palette.stone,
                     fontSize = DesignTokens.TypeSize.caption,
                     fontWeight = FontWeight.Medium,
@@ -477,10 +502,18 @@ fun FundingAndCrewSection(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "有了大家的支持，安卓和 Windows 已经上船，iPhone、iPad 和 Mac 也开始内测了。",
+                text = buildAnnotatedString {
+                    append("安卓和 Windows 已可用，")
+                    val status = "iOS 与 Mac 已开放内测"
+                    if (showBetaLink) {
+                        val styles = TextLinkStyles(style = SpanStyle(color = palette.inkBright, textDecoration = TextDecoration.Underline))
+                        withLink(LinkAnnotation.Url(BETA_PAGE_URL, styles) { openExternalUrl(context, BETA_PAGE_URL) }) { append("$status ↗") }
+                    } else append(status)
+                    append("（仅限老祖）。")
+                },
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.body,
-                lineHeight = DesignTokens.TypeSize.bodyLarge,
+                lineHeight = DesignTokens.TypeSize.bodyLineHeight,
             )
 
             // .fund-sum（手机端 2 列网格：深色 inkBright→stone，浅色 ink→stone，funding.css:9 & 34）
@@ -490,29 +523,30 @@ fun FundingAndCrewSection(
                     .padding(top = DesignTokens.Layout.trackCoverRadiusDp),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
             ) {
-                Row(
+                val raised = formatYuan(funding.raised)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
+                    itemVerticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     if (waiting) WaitingBone(
                         Modifier.width(DesignTokens.Layout.playerCoverDp * 1.6f).height(DesignTokens.Layout.nowBarCoverSizeDp),
                         RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp),
                     ) else Text(
-                        text = formatYuan(funding.raised),
+                        text = raised,
                         style = TextStyle(
                             brush = Brush.verticalGradient(
                                 0.15f to (if (isDark) palette.inkBright else palette.ink),
                                 1.0f to palette.stone,
                             ),
-                            fontSize = DesignTokens.TypeSize.displayLarge * 1.4f,
+                            fontSize = if (raised.length > 6) DesignTokens.TypeSize.displayLarge else DesignTokens.TypeSize.displayLarge * 1.4f,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = DesignTokens.TypeSize.dockLabel * (-0.06f),
                         ),
                     )
                     if (nextGoal != null && !waiting) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("这一程", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
+                            Text("本档进度", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
                             Text(
                                 text = "${floor((funding.raised / nextGoal.at.coerceAtLeast(1.0)) * 100.0).toInt().coerceIn(0, 100)}%",
                                 color = palette.stone,
@@ -532,9 +566,9 @@ fun FundingAndCrewSection(
                         text = if (waiting) {
                             "正在读取最新进度…"
                         } else if (nextGoal != null) {
-                            "离「${nextGoal.title}」的目标还差 ${formatYuan((nextGoal.at - funding.raised).coerceAtLeast(0.0))}"
+                            "距赞赏目标还差 ${formatYuan((nextGoal.at - funding.raised).coerceAtLeast(0.0))}"
                         } else {
-                            "所有目标已达成"
+                            "赞赏目标已达成"
                         },
                         color = palette.stone,
                         fontSize = DesignTokens.TypeSize.body,
@@ -581,9 +615,9 @@ fun FundingAndCrewSection(
                     val reached = funding.raised >= g.at
                     val doing = !reached && g == nextGoal
                     val badgeLabel = when {
-                        reached -> "已达成"
-                        doing -> "还差 ${formatYuan((g.at - funding.raised).coerceAtLeast(0.0))}"
-                        else -> "目标 ${formatYuan(g.at)}"
+                        reached -> "赞赏目标已达成"
+                        doing -> "距赞赏目标还差 ${formatYuan((g.at - funding.raised).coerceAtLeast(0.0))}"
+                        else -> "赞赏目标 ${formatYuan(g.at)}"
                     }
                     val goalBg = when {
                         doing && isDark -> Brush.linearGradient(
@@ -630,7 +664,7 @@ fun FundingAndCrewSection(
                             )
                             if (g.detail.isNotBlank()) {
                                 Text(
-                                    text = g.detail.removeSuffix("；Windows 桌面端同步开工").removeSuffix("；Mac 桌面端同步开工"),
+                                    text = g.detail,
                                     color = palette.ink3,
                                     fontSize = DesignTokens.TypeSize.caption,
                                     lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
@@ -711,7 +745,7 @@ fun FundingAndCrewSection(
                 } else {
                     ""
                 }
-                val notePart = if (funding.note.isNotBlank()) " · ${funding.note}" else ""
+                val notePart = currentFundingText(funding.note).takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                 Text(
                     text = "${fundingSourceLabel(funding)}$updatedPart$notePart",
                     color = palette.ink3,

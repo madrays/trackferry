@@ -282,9 +282,11 @@ docker compose logs trackferry
 
 </div>
 
-<img src="https://tfapi.iuio.de/add55890/card.svg" alt="下一程 · 原生客户端：第一档 ¥500 已攒满，安卓 + Windows 原生端已经可以用了；下一档 iOS + Mac 原生端从 ¥1000 改成了 ¥3000；底下一栏是已经上船的同路人" width="100%">
+<img src="https://tfapi.iuio.de/add55890/card.svg" alt="原生客户端赞赏进度。安卓和 Windows 已推出，iOS 与 Mac 已开放内测。第一档 ¥500 已达成，第二档赞赏目标从 ¥1000 调整为 ¥3000。下方是同路人名单。" width="100%">
 
-第一档 ¥500 攒满了，谢谢每一位同路人：安卓和 Windows 原生端已经做出来，可以用了。下一档是 iOS + Mac，原定 ~~¥1000~~，现在是 **¥3000**——¥1000 是做安卓前拍脑袋定的，真做起来才知道：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅。已经攒下的每一分都算数。谢谢一百多位同路人一笔一笔撑到今天，[苹果端（iPhone / iPad / Mac）内测已经开放](https://github.com/madrays/trackferry/releases/tag/apple-beta)，暂以自签包分发、首次打开联网激活一次（赞赏过满 ¥20 的同路人凭微信交易单号激活，每个单号可激活 iPhone、iPad、Mac 各一台；赞赏记录是手动登记的，会有延迟，刚赞赏完查不到是正常的，登记好后用同一个单号再激活就行），攒满 ¥3000 办好开发者账号后改走 TestFlight 或上架并取消激活。进度是实时的，收到赞赏那一刻就变，设置页“关于”里看到的是同一份数字。
+谢谢每一位同路人。安卓和 Windows 原生端已经可以用了，[苹果端（iPhone / iPad / Mac）内测已经开放](https://github.com/madrays/trackferry/releases/tag/apple-beta)。内测仅限「老祖」，暂以自签包分发，首次打开需联网激活。凭单笔满 ¥20 的微信赞赏交易单号，可激活 iPhone、iPad、Mac 各一台。赞赏记录由人工登记，刚赞赏完查不到，等登记后用同一单号再试即可。
+
+第一档 ¥500 已达成。考虑到开发者年费、真机测试和多端维护，第二档赞赏目标从 ~~¥1000~~ 调整为 **¥3000**，已经攒下的每一分都算数。这笔赞赏将用于办理开发者账号，方便后续正式分发。设置页「关于」里可以看到同一份赞赏进度。
 
 问题和建议请提 [Issue](https://github.com/madrays/trackferry/issues)，改代码前看一下[贡献说明](CONTRIBUTING.md)。
 

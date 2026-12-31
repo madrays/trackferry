@@ -36,3 +36,27 @@ func TestYuan(t *testing.T) {
 		}
 	}
 }
+
+func TestCardDoesNotReviveOldPlansWhenAmountsChange(t *testing.T) {
+	p := funding.Builtin()
+	p.Goals[0].Title = "安卓 + Windows 同步开工"
+	p.Goals[1].Title = "下一站：iOS 与 Mac"
+	p.Goals[1].At = 3210
+	for _, raised := range []float64{700, 3210} {
+		p.Raised = raised
+		s := draw(p)
+		for _, g := range p.Goals {
+			if strings.Contains(s, g.Title) || !strings.Contains(s, yuan(g.At)) {
+				t.Fatalf("stale plan or missing amount: %+v", g)
+			}
+		}
+		if !strings.Contains(s, "已推出") || !strings.Contains(s, "内测中") {
+			t.Fatalf("missing client status at %v", p.Raised)
+		}
+	}
+	for _, other := range []string{"Windows 桌面歌词", "Mac 另一功能", "iOS 原生客户端的新功能"} {
+		if goalLabel(other) != other {
+			t.Errorf("unrelated goal was relabelled: %s", other)
+		}
+	}
+}

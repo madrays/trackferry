@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -376,8 +377,16 @@ class SpecParityTest {
             }
         }
         rule.onNodeWithTag("listen.about", useUnmergedTree = true).assertIsDisplayed()
+        fun statusLinks(): List<String> {
+            val status = rule.onNodeWithText("iOS 与 Mac", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            return status.getLinkAnnotations(0, status.length).mapNotNull { (it.item as? LinkAnnotation.Url)?.url }
+        }
+        assertTrue(statusLinks() == listOf("https://github.com/madrays/trackferry/releases/tag/apple-beta"))
         rule.onNodeWithText("下载客户端").performClick()
         rule.onNodeWithText("安卓手机").assertExists()
+        assertTrue(statusLinks().isEmpty())
+        rule.onNodeWithTag("about.beta").assertHasClickAction()
         rule.onNodeWithText("madrays ↗").assertExists()
     }
 

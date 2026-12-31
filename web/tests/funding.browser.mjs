@@ -7,9 +7,10 @@ import { launchBrowser } from './browser.mjs';
 const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
 const shots = process.argv[2];
 const partners = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: `船客${i + 1}`, amount: 5000 - i * 500, count: 1, first_at: '2026-10-01', last_at: '2026-10-01' }));
-const funding = { raised: 200, backers: 6, updated: '2026-10-01', from: 'self', goals: [
-  { at: 500, title: '演示目标' },
-  { at: 3000, was: 1000, title: 'iOS + Mac 原生端', detail: '原生播放、锁屏与灵动岛；Mac 桌面端同步开工' },
+const betaPage = 'https://github.com/madrays/trackferry/releases/tag/apple-beta';
+const funding = { raised: 1280.5, backers: 6, updated: '2026-10-01', from: 'self', note: '演示记录。攒到就开工', goals: [
+  { at: 500, title: '安卓 + Windows 原生端', detail: '原生播放；Windows 桌面端同步开工' },
+  { at: 3000, was: 1000, title: '下一站：iOS 与 Mac', detail: '锁屏控制；Mac 桌面端同步开工', why: '调整了预算' },
 ], partners };
 // 两页都测宽窄布局下的成功内容。首读失败走同一请求逻辑，但各有自己的回退界面。
 const partnersPage = ['partners', '.pt', '.pt-card', '.pt-empty'];
@@ -23,12 +24,20 @@ const cases = [
   [aboutPage, phone, 'light', true],
   [aboutPage, { width: 375, height: 812 }, 'light', true],
   [aboutPage, { width: 320, height: 800 }, 'dark', true],
+  [aboutPage, { width: 320, height: 800 }, 'light', true, 'reached'],
+  [aboutPage, desktop, 'light', true, 'custom'],
   [aboutPage, desktop, 'light', false],
+  [aboutPage, phone, 'dark', false],
 ];
 const browser = await launchBrowser();
 try {
-  for (const [[hash, box, loaded, fallback], viewport, theme, ok] of cases) {
+  for (const [[hash, box, loaded, fallback], viewport, theme, ok, variant] of cases) {
     const w = viewport.width;
+    const data = variant === 'reached' ? { ...funding, raised: 3000, from: 'saved' }
+      : variant === 'custom' ? { ...funding, goals: [
+        { at: 500, title: 'Windows 桌面歌词', detail: '歌词窗口' },
+        { at: 3000, was: 1000, title: 'Mac 另一功能', detail: '键盘快捷键' },
+      ] } : funding;
     const context = await browser.newContext({ viewport, colorScheme: theme, serviceWorkers: 'block' });
     const page = await context.newPage();
     const errors = [];
@@ -44,7 +53,7 @@ try {
         return route.abort();
       }
       if (!pathname.startsWith('/api/')) return route.fulfill({ path: assets + (pathname === '/' ? '/index.html' : pathname) });
-      if (pathname === '/api/about/funding') { await gate; return ok ? route.fulfill({ json: funding }) : route.fulfill({ status: 502, json: { message: '读不到' } }); }
+      if (pathname === '/api/about/funding') { await gate; return ok ? route.fulfill({ json: data }) : route.fulfill({ status: 502, json: { message: '读不到' } }); }
       const json = {
         '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'member' }, server_id: 'demo', experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: false, alarm_devices: [], manage_lists: 'own' }, build: { version: ok ? '1.2.3' : 'test', commit: 'test' } },
         '/api/me': { id: 1, name: '测试电脑' }, '/api/me/devices': { devices: [] },
@@ -79,12 +88,38 @@ try {
     if (hash === 'account/about') {
       const apps = page.locator('.apps-dl');
       const fold = apps.getByRole('button', { name: /iOS.*内测/ });
+      const fund = page.locator('.fund');
+      const beta = page.locator(`a[href="${betaPage}"]`);
+      assert.equal(await beta.count(), 1);
+      assert.equal(await fund.getByRole('link', { name: /iOS.*老祖/ }).getAttribute('href'), betaPage);
+      assert.match(await beta.getAttribute('rel'), /noreferrer/);
       if (ok) {
         await apps.locator('.apps-dl-all').waitFor();
         const goals = await page.locator('.fund-goals').innerText();
-        assert.doesNotMatch(goals, /同步开工/);
+        assert.doesNotMatch(await fund.innerText(), /下一站|开工/);
         assert.match(goals, /1,000/);
         assert.match(goals, /3,000/);
+        assert.equal(await fund.getByRole('progressbar').getAttribute('aria-valuenow'), String(data.raised));
+        assert.match(await fund.locator('.fund-sum em').innerText(), variant === 'reached' ? /赞赏目标已达成/ : /距赞赏目标还差.*1,719.50/);
+        const amount = fund.locator('.fund-sum > b');
+        await amount.scrollIntoViewIfNeeded();
+        await amount.filter({ hasText: data.raised === 3000 ? '¥3,000' : '¥1,280.50' }).waitFor();
+        assert.ok(await amount.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${at} 赞赏金额不能盖住进度`);
+        if (variant === 'custom') {
+          for (const goal of data.goals) assert.ok(goals.includes(goal.title) && goals.includes(goal.detail));
+        } else {
+          assert.match(goals, /已推出/);
+          assert.match(goals, /内测中.*锁屏控制.*开发者账号/);
+          assert.match(goals, /调整了预算/);
+        }
+      } else {
+        assert.equal(await fund.getByRole('progressbar').count(), 0);
+      }
+      if (shots) {
+        await page.setViewportSize({ width: w, height: Math.ceil((await fund.boundingBox()).height) + 450 });
+        await fund.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await fund.screenshot({ path: `${shots}/fund-${w}-${theme}-${ok ? variant ?? 'below' : 'failed'}.png`, animations: 'disabled' });
+        await page.setViewportSize(viewport);
       }
       const checkEntry = async (state) => {
         assert.ok(await apps.evaluate((el) => {
@@ -108,7 +143,7 @@ try {
         if (shots) {
           await page.setViewportSize({ width: w, height: 1600 });
           await apps.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-          await apps.screenshot({ path: `${shots}/apps-${w}-${theme}-${state}.png`, animations: 'disabled' });
+          await apps.screenshot({ path: `${shots}/apps-${w}-${theme}-${state}${ok ? '' : '-failed'}.png`, animations: 'disabled' });
           await page.setViewportSize(viewport);
         }
       };
@@ -116,7 +151,8 @@ try {
       await checkEntry('folded');
       await fold.click();
       const link = apps.getByRole('link', { name: /iOS/ });
-      assert.equal(await link.getAttribute('href'), 'https://github.com/madrays/trackferry/releases/tag/apple-beta');
+      assert.equal(await link.getAttribute('href'), betaPage);
+      assert.equal(await beta.count(), 1, '下载列表展开后只保留下载行入口');
       if (!ok) assert.equal(await apps.locator('li :is(a,button)').count(), 1, '非发行版本只显示独立内测页');
       await checkEntry('open');
       await link.focus();
