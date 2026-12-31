@@ -19,18 +19,29 @@ func TestExpiredPushStaysGoneAcrossRoutes(t *testing.T) {
 	old := route(1)
 	speaker.Confirm(1)
 	first, alt := route(2), route(2)
-	speaker.ExpirePending(2)
-	speaker.Confirm(2) // late status
-	next := route(3)
-	speaker.Confirm(3)
-	speaker.ExpirePending(3)
-	for h, want := range map[*Handle]int{old: 200, first: 410, alt: 410, next: 200} {
+	latest := route(7)
+	speaker.ExpirePending(7)
+	speaker.Confirm(2) // late status must not revive the earlier pending push
+	speaker.Confirm(7)
+	retry := route(7) // another route became ready late
+	check := func(h *Handle, want int) {
+		t.Helper()
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, httptest.NewRequest("GET", h.URL, nil))
 		if w.Code != want || (w.Body.Len() == 0) != (want == 410) {
 			t.Fatalf("want %d, got %d with %d bytes", want, w.Code, w.Body.Len())
 		}
 	}
+	for _, h := range []*Handle{first, alt, latest, retry} {
+		check(h, 410)
+	}
+	next := route(9)
+	speaker.Confirm(9)
+	speaker.ExpirePending(9)
+	check(old, 200)
+	check(next, 200)
+	check(first, 410)
+	check(latest, 410)
 }
 
 func TestReplacementDuringDownload(t *testing.T) {

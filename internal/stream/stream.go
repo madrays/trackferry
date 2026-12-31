@@ -29,7 +29,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"trackferry/internal/audio"
@@ -80,55 +79,47 @@ type Handle struct {
 // Playback belongs to one speaker. A run can have several URLs (routes,
 // seeks and resumes). Keep the previous confirmed run for late retries.
 type Playback struct {
-	confirmed, previous atomic.Int64
-	mu                  sync.Mutex
-	current             *playbackBinding
+	mu                                  sync.Mutex
+	confirmed, previous, expiredThrough int64
 }
 
 type playbackBinding struct {
 	speaker *Playback
 	runID   int64
-	expired atomic.Bool
 }
 
-func (b *playbackBinding) replaced() bool {
-	return b != nil && (b.expired.Load() || b.speaker.previous.Load() > b.runID)
-}
-
-// All routes and slices of one push share its lifetime. Called with mu held.
-func (p *Playback) binding(runID int64) *playbackBinding {
-	if p.current == nil || p.current.runID != runID {
-		p.current = &playbackBinding{speaker: p, runID: runID}
+func (b *playbackBinding) replaced() (int64, bool) {
+	if b == nil {
+		return 0, false
 	}
-	return p.current
-}
-
-// ExpirePending prevents a delayed fetch from starting playback after sleep.
-func (p *Playback) ExpirePending(runID int64) {
+	p := b.speaker
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if runID > p.confirmed.Load() {
-		p.binding(runID).expired.Store(true)
-	}
+	// Only confirmed pushes may resume across a sleep deadline.
+	return p.confirmed, b.runID < p.previous ||
+		b.runID <= p.expiredThrough && b.runID != p.confirmed && b.runID != p.previous
+}
+
+// ExpirePending also covers earlier unconfirmed pushes and routes bound late.
+func (p *Playback) ExpirePending(runID int64) {
+	p.mu.Lock()
+	p.expiredThrough = max(p.expiredThrough, runID)
+	p.mu.Unlock()
 }
 
 // Confirm and expiry must agree even if the last status read finishes late.
 func (p *Playback) Confirm(runID int64) {
-	// Run IDs are shared across speakers, so adjacent IDs can be far apart.
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if last := p.confirmed.Load(); runID > last && !p.binding(runID).expired.Load() {
-		p.previous.Store(last)
-		p.confirmed.Store(runID)
+	if runID > max(p.confirmed, p.expiredThrough) {
+		p.previous, p.confirmed = p.confirmed, runID
 	}
 }
 
 // Bind associates an issued address with a push, never a library preload.
 func (h *Handle) Bind(p *Playback, runID int64) {
 	h.mu.Lock()
-	p.mu.Lock()
-	h.binding = p.binding(runID)
-	p.mu.Unlock()
+	h.binding = &playbackBinding{p, runID}
 	h.mu.Unlock()
 }
 
@@ -174,7 +165,7 @@ func (c *counter) WriteHeader(code int) {
 }
 
 func (c *counter) Write(b []byte) (int, error) {
-	if c.binding.replaced() {
+	if _, replaced := c.binding.replaced(); replaced {
 		return 0, errors.New("音频已替换")
 	}
 	n, err := c.ResponseWriter.Write(b)
@@ -951,16 +942,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	var replay chan struct{}
 	h.mu.Lock()
 	binding := h.binding
-	gone := func() {
+	gone := func(current int64) {
 		if s.Log != nil {
-			s.Log.Info("音频　旧播放已替换", "原记录", binding.runID, "新记录", binding.speaker.confirmed.Load(), "方式", r.Method)
+			s.Log.Info("音频　旧播放已替换", "原记录", binding.runID, "新记录", current, "方式", r.Method)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusGone)
 	}
-	if binding.replaced() {
+	if current, replaced := binding.replaced(); replaced {
 		h.mu.Unlock()
-		gone()
+		gone(current)
 		return
 	}
 	if h.count == 0 {
@@ -995,8 +986,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 				s.Log.Info("音频　放完后又来取，没等到下一首，照常给", "音频", h.Label)
 			}
 		}
-		if binding.replaced() {
-			gone()
+		if current, replaced := binding.replaced(); replaced {
+			gone(current)
 			return
 		}
 	}
