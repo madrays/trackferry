@@ -163,6 +163,12 @@ scripts/build-windows-client.sh --trial <目录>    # 试编当前工作区，�
 3. `scripts/publish.sh`：先确认 Docker、GitHub 登录和 Windows 构建机可用，再构建各端安装包和镜像、打标签、创建 Release。中断后可以直接重跑，已发布的不会动。四个安装包同时构建，日志在 `dist/.logs`。
 4. 飞牛应用中心：在[开发者中心](https://developer.fnnas.com/console)提交 `dist/` 里的两个 `.fpk`，审核通过后再点“发布上线”，见 [fnos-app/README.md](fnos-app/README.md#上架)。
 
+### 可选的下载镜像同步
+
+在发版机的仓库本地 Git 配置中，将 `trackferry.afterPublish` 设为一个可信可执行脚本的绝对路径，可含空格，不附加参数。未设置时跳过同步。新建正式版成功，或重跑时补齐附件并更新说明成功后，`scripts/publish.sh` 调用一次脚本。只构建不会触发同步。遇到同名草稿、预发布或状态不明的 Release 时，发版脚本会在上传附件和编辑说明前停止。
+
+本机脚本在仓库根目录运行，只接收一个参数 `x.y.z`（不带 `v`），只继承 `HOME` 和 `PATH`。脚本应再次核对对应 Release 已正式发布，支持同版本重试，自行记录诊断信息，完成后返回 0。发布流程不转发脚本输出，非零退出码会原样返回。同步失败后用 `scripts/after-publish.sh x.y.z` 单独重试已发布的版本，不会重新构建或改动 Release。
+
 ## 版本
 
 采用[语义化版本](https://semver.org/lang/zh-CN/)。升级时需要手动处理的改动进大版本，新功能进小版本，修复进修订版。面向用户的改动请写进 `CHANGELOG.md` 的“未发布”。

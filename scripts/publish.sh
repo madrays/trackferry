@@ -7,8 +7,18 @@
 #   scripts/publish.sh --rebuild   tests and builds again even when this commit was built
 #   scripts/publish.sh
 set -euo pipefail
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --build && $1 != --rebuild ) ]]; then
+  echo '用法：scripts/publish.sh [--build|--rebuild]' >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
-v="$(tr -d '[:space:]' < VERSION)"; tag="v$v"; image=madrays/trackferry; repo=madrays/trackferry
+# Read up to EOF, rejecting NUL and allowing only the one trailing newline release.sh writes.
+v=
+if IFS= read -r -d '' v < VERSION; then v=; fi
+v=${v%$'\n'}
+[[ $v =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+  { echo 'VERSION 必须是 x.y.z，不带 v 或后缀' >&2; exit 2; }
+tag="v$v"; image=madrays/trackferry; repo=madrays/trackferry
 # Gradle wants JDK 17. A shell started outside a login profile often has no Java: look for it.
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
   for j in /opt/homebrew/opt/openjdk@17 /usr/local/opt/openjdk@17 "$(/usr/libexec/java_home -v 17 2>/dev/null || true)"; do
@@ -223,7 +233,13 @@ for abi in armeabi-v7a arm64-v8a; do
   f="dist/trackferry-tv-$v-android-$abi.apk"
   assets+=("$f" "$f.sig")
 done
-if have="$(gh release view "$tag" -R "$repo" --json assets --jq '.assets[].name' 2>/dev/null)"; then
+if have="$(gh release view "$tag" -R "$repo" --json assets,isDraft,isPrerelease \
+    --jq '"\(.isDraft) \(.isPrerelease)", .assets[]?.name' 2>/dev/null)"; then
+  # Both flags must be explicitly false before touching an existing Release.
+  if [[ ${have%%$'\n'*} != 'false false' ]]; then
+    echo "$tag 为草稿、预发布或状态不明，未修改该 Release，未同步下载镜像" >&2
+    exit 1
+  fi
   missing=0
   for f in "${assets[@]}"; do grep -qx "$(basename "$f")" <<< "$have" || missing=1; done
   if [ $missing = 1 ]; then retry gh release upload "$tag" -R "$repo" --clobber "${assets[@]}"; else echo "Release 已存在"; fi
@@ -232,3 +248,5 @@ else
   scripts/release-body.sh "$v" > dist/release-notes.md # a file: a retry reads it again
   retry gh release create "$tag" -R "$repo" --verify-tag --title "TrackFerry $v" --notes-file dist/release-notes.md "${assets[@]}"
 fi
+
+scripts/after-publish.sh "$v"
