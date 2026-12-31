@@ -871,3 +871,94 @@ func TestSleepTimerWriteClock(t *testing.T) {
 		t.Fatal("old alarm lost", err)
 	}
 }
+
+func TestSleepTimerRevokeBeforePark(t *testing.T) {
+	for _, stage := range []string{"starting", "seek", "watch"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				d, _, q, _ := queueSetup(t)
+				member, err := d.Store.CreateMember(ctx, "sleep", "成员", store.AdminCredential{Hash: []byte{1}, Salt: []byte{1}, Iterations: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(time.Minute)
+				sp := newSpeaker()
+				read, release := make(chan struct{}, 1), make(chan struct{})
+				s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+					if stage == "watch" && time.Until(deadline) < 3*time.Second && time.Now().Before(deadline.Add(2*time.Second)) {
+						select {
+						case <-release:
+						case <-time.After(6 * time.Second):
+						}
+					} else if !time.Now().Before(deadline) {
+						select {
+						case read <- struct{}{}:
+						default:
+						}
+						<-release
+					}
+				}}
+				e := New(s, d.Store, d.Log, DefaultTiming)
+				e.checks = nil
+				d.Engine = e
+				if err := e.StartSleepTimers(ctx, d, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = e.SetSleepTimer(ctx, "d1", 1, strconv.FormatInt(member.ID, 10), nil); err != nil {
+					t.Fatal(err)
+				}
+				r := resumableSleepSong(sp, time.Hour)
+				r.Ended = d.turn(q)
+				if stage == "starting" {
+					time.Sleep(59 * time.Second)
+					r.Follows, sp.fetchOK = true, false
+				}
+				if stage == "seek" {
+					resume := r.Track.Resume
+					r.Track.Resume = func(ctx context.Context, at time.Duration) (Track, time.Duration, error) {
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return Track{}, 0, ctx.Err()
+						}
+						return resume(ctx, at)
+					}
+				}
+				run, err := e.Start(ctx, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Until(deadline.Add(-500 * time.Millisecond)))
+				prep, current, cancel := d.begin(ctx, "d1")
+				defer cancel()
+				if stage == "seek" {
+					go e.Seek(ctx, "d1", time.Minute, run.ID)
+				}
+				select {
+				case <-read:
+				case <-time.After(8 * time.Second):
+					close(release)
+					t.Fatal("no timer read")
+				}
+				if p, err := e.SleepTimer(ctx, "d1"); err != nil || p.State != "stopping" {
+					close(release)
+					t.Fatal(p, err)
+				}
+				if _, err := d.Store.UpdateUserWithPolicy(ctx, member.ID, nil, nil, nil, store.LocalOnly); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if stage == "starting" {
+					close(sp.fetch)
+				}
+				time.Sleep(5 * time.Second)
+				if !current() || prep.Err() != nil || !e.Playing("d1") || d.queued("d1") != q || s.paused {
+					t.Errorf("current=%v playing=%v queue=%v paused=%v", current(), e.Playing("d1"), d.Queue("d1"), s.paused)
+				}
+				e.CancelRun("d1", run.ID)
+				<-e.device("d1").runDone
+			})
+		})
+	}
+}

@@ -564,22 +564,6 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 			return sleepUnconfirmed
 		}
 	}
-	if !parked {
-		if !e.sleepValid(ctx, p) {
-			return sleepUnknown
-		}
-		apply()
-		// Also invalidates a queue whose old Ended callback is already preparing a song.
-		dispatcher.Drop(id)
-		if running {
-			cancel(errStopped)
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return sleepUnconfirmed
-			}
-		}
-	}
 	if !running && generation == 0 {
 		proof = p.SleepPlayback
 		expected = proof.AudioID
@@ -590,11 +574,27 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 			break
 		}
 		status, err := e.sp.PlayStatus(ctx, id)
-		if err != nil {
-			continue
-		}
 		if !e.sleepValid(ctx, p) {
 			return sleepUnknown
+		}
+		if !parked && !result.apply {
+			// Startup or a slow seek can prevent parking. The first status
+			// read may outlive our authority, just as it can for a parked run.
+			apply()
+			dispatcher.Drop(id)
+			if running {
+				cancel(errStopped)
+				select {
+				case <-done:
+					// The in-flight push could have changed the player.
+					continue
+				case <-ctx.Done():
+					return sleepUnconfirmed
+				}
+			}
+		}
+		if err != nil {
+			continue
 		}
 		switch status.Status {
 		case xiaomi.PlayStopped, xiaomi.PlayPaused, xiaomi.PlayIdle3:
