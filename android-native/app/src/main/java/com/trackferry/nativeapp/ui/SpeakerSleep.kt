@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.SpeakerTimer
+import com.trackferry.nativeapp.data.SpeakerTimerWriteFailed
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.player.SleepTarget
@@ -26,24 +27,20 @@ import kotlinx.coroutines.launch
 
 internal val LocalSpeakerSleep = compositionLocalOf<SpeakerSleep?> { null }
 
-/** 手机时钟可能与服务端不同。只用单调时钟计算收到状态后经过的时间。 */
 internal class TimerReading(
-    val timer: SpeakerTimer? = null, val received: Long = 0, val legacy: Boolean = false,
+    val timer: SpeakerTimer? = null, val legacy: Boolean = false,
     val error: String? = null, val saving: Boolean = false, val conflict: Boolean = false,
+    val writeError: String? = null,
 ) {
-    fun remaining(now: Long): Long {
-        if (timer == null || timer.state != "active") return 0
-        return (timer.deadline - timer.serverNow - (now - received).coerceAtLeast(0)).coerceAtLeast(0)
-    }
+    fun remaining(now: Long) = timer?.remaining(now) ?: 0L
 
-    fun writable(now: Long) = !saving && error == null && (legacy || timer != null &&
-        timer.state != "stopping" && (timer.state != "active" || remaining(now) > 0))
+    fun writable(now: Long) = !saving && error == null && (legacy || timer?.writable(now) == true)
 }
 
 /** 同一目标的播放页、详情和弹层共享读数。每次写只采纳按下按钮时看到的版本。 */
 internal class SpeakerSleep(
     val id: String, private val scope: CoroutineScope, private val current: () -> Boolean,
-    private val request: suspend (Int?, String?) -> SpeakerTimer?,
+    private val request: suspend (Int?, SpeakerTimer?) -> SpeakerTimer?,
     private val reconcilePhone: (SpeakerTimer) -> Unit, private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val gate = LatestWriteGate()
@@ -57,16 +54,17 @@ internal class SpeakerSleep(
 
     suspend fun read(reopen: Boolean = false) {
         if (disposed || !current() || reading.saving) return
+        val previous = reading
         if (reopen) reading = TimerReading()
-        exchange(null, null, reading.conflict)
+        exchange(null, null, previous.conflict, previous.writeError.takeUnless { reopen })
     }
 
     fun write(shown: TimerReading, minutes: Int) {
-        val revision = shown.timer?.revision ?: return
-        if (!canUse(shown) || minutes == 0 && !shown.timer.running) return
+        val expected = shown.timer ?: return
+        if (!canUse(shown) || minutes == 0 && !expected.running) return
         gate.begin() // 已排队的读即使早于写协程返回，也不能覆盖提交中状态。
-        reading = TimerReading(shown.timer, shown.received, saving = true)
-        scope.launch { exchange(minutes, revision, false) }
+        reading = TimerReading(expected, saving = true)
+        scope.launch { exchange(minutes, expected, false) }
     }
 
     fun canUse(shown: TimerReading) = !disposed && shown === reading && current() && shown.writable(clock())
@@ -83,22 +81,29 @@ internal class SpeakerSleep(
         read()
     }
 
-    private suspend fun exchange(minutes: Int?, revision: String?, conflict: Boolean) {
+    private suspend fun exchange(minutes: Int?, expected: SpeakerTimer?, conflict: Boolean, writeError: String? = null) {
         val stamp = gate.begin()
         fun valid() = !disposed && gate.isCurrent(stamp) && current()
         if (!valid()) return
         try {
-            val timer = request(minutes, revision)
+            val timer = request(minutes, expected)
             if (!valid()) return
-            if (timer != null) reconcilePhone(timer)
-            reading = TimerReading(timer, clock(), legacy = timer == null, conflict = conflict)
+            val sampled = timer?.let { if (it.sampledAt == 0L) it.copy(sampledAt = clock()) else it }
+            if (sampled != null) reconcilePhone(sampled)
+            reading = TimerReading(sampled, legacy = timer == null, conflict = conflict, writeError = writeError)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!valid()) return
             val http = e as? AdminApiException
-            if (minutes != null && http?.statusCode == 409 && http.errorCode == "revision_conflict") {
-                exchange(null, null, true)
+            if (minutes != null) {
+                val changed = http?.statusCode == 409 && http.errorCode == "revision_conflict"
+                val message = when {
+                    changed -> null
+                    e is SpeakerTimerWriteFailed -> "服务端报告定时写入失败，请核对定时状态"
+                    else -> "写入结果未确认，请核对定时状态"
+                }
+                exchange(null, null, changed, message)
                 return
             }
             val message = when (http?.errorCode) {
@@ -107,12 +112,11 @@ internal class SpeakerSleep(
                 "local_only" -> "纯听模式不能控制音箱"
                 else -> when {
                     http?.statusCode == 401 || http?.statusCode == 403 -> "当前账号不能控制音箱"
-                    minutes != null -> "写入结果未确认，请重新读取"
                     e is java.io.IOException -> "读取失败，请检查连接"
                     else -> "无法读取定时，请检查连接和服务端版本"
                 }
             }
-            reading = TimerReading(error = message, conflict = conflict)
+            reading = TimerReading(error = message, conflict = conflict, writeError = writeError)
         }
     }
 }
@@ -170,7 +174,7 @@ internal fun SpeakerSleepSummary(name: String, reading: TimerReading) {
                     }
                 }
             }
-            val seconds = (left + 999L) / 1_000L
+            val seconds = left / 1_000L + if (left % 1_000L == 0L) 0 else 1
             if (seconds == 0L) "正在确认停止结果…" else "还剩 ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
         }
         else -> "未设置定时"
@@ -185,6 +189,7 @@ internal fun SpeakerSleepOptions(
 ) {
     SpeakerSleepSummary(name, reading)
     if (reading.conflict) QueueNote("定时已变化，请核对后再操作", failed = true)
+    reading.writeError?.let { QueueNote(it, failed = true) }
     if (reading.error != null) ListenOption("重新读取", tag = "player.sleep.refresh", action = refresh)
     val timer = reading.timer
     if (timer != null) QueueNote("分钟定时由 TrackFerry 服务端执行，手机关机也有效。")

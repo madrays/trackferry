@@ -1451,15 +1451,25 @@ class ClientApiService(
         token: String,
         deviceId: String,
         runId: Long,
+        expectedSleepRevision: String? = null,
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
-            val bodyJson = JSONObject().put("run_id", runId).toString()
+            val bodyJson = JSONObject().put("run_id", runId).apply {
+                if (expectedSleepRevision != null) put("expected_sleep_revision", expectedSleepRevision)
+            }.toString()
+            val payload = bodyJson.toRequestBody(jsonMediaType)
             val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/devices/${encodePath(deviceId)}/handoff/pause", token)
                 .header("X-Requested-With", "trackferry")
-                .post(bodyJson.toRequestBody(jsonMediaType))
+                .post(if (expectedSleepRevision == null) payload else payload.oneShot())
                 .build()
-            baseClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error(extractErrorMessage(resp.body?.string().orEmpty(), "暂停源音箱失败：HTTP ${resp.code}"))
+            val client = if (expectedSleepRevision == null) baseClient else
+                baseClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val body = resp.body?.string().orEmpty()
+                    if (expectedSleepRevision != null) throw parseAdminApiException(resp.code, body)
+                    error(extractErrorMessage(body, "暂停源音箱失败：HTTP ${resp.code}"))
+                }
                 true
             }
         }

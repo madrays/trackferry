@@ -77,9 +77,14 @@ internal suspend fun NetworkRepository.waitToPause(target: OutputTarget, plan: S
     if (speaker && plan.afterSong && !now.paused) {
         // 另一位成员可能在本首播放期间设置了分钟定时。
         owner.checkCurrent()
-        val timer = SpeakerTimerSession(target.id).request()
+        val session = SpeakerTimerSession(target.id)
+        val timer = session.request()
         check(timer?.running != true) { "服务端已有定时" }
         if (timer == null) refreshOutputs().getOrThrow()
+        currentCoroutineContext().ensureActive()
+        owner.checkCurrent()
+        session.pause(now.run, timer)
+        return
     }
     currentCoroutineContext().ensureActive()
     owner.checkCurrent()

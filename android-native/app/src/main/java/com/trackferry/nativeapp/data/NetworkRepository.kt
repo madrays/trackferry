@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.data
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.core.DiagLog
 import com.trackferry.nativeapp.core.LyricsParser
@@ -45,8 +46,11 @@ import com.trackferry.nativeapp.network.HandoffPayload
 import com.trackferry.nativeapp.network.HandoffRefItem
 import com.trackferry.nativeapp.network.LiveEventClient
 import com.trackferry.nativeapp.network.LiveSnapshot
+import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.network.baseUrlFor
+import com.trackferry.nativeapp.network.oneShot
+import com.trackferry.nativeapp.network.parseSpeakerTimerReply
 import com.trackferry.nativeapp.network.SongTech
 import com.trackferry.nativeapp.network.SpeakerControlState
 import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
@@ -1289,12 +1293,7 @@ class NetworkRepository(
             val sleepTimer = path.startsWith("/api/devices/") && path.endsWith("/sleep-timer")
             val reqBody = body?.toString()?.toRequestBody(media)?.let { payload ->
                 // 也禁止 OkHttp 按 503 Retry-After 自动重放改时或取消。
-                if (!sleepTimer) payload else object : okhttp3.RequestBody() {
-                    override fun isOneShot() = true
-                    override fun contentType() = payload.contentType()
-                    override fun contentLength() = payload.contentLength()
-                    override fun writeTo(sink: okio.BufferedSink) = payload.writeTo(sink)
-                }
+                if (sleepTimer) payload.oneShot() else payload
             }
             val builder = okhttp3.Request.Builder()
                 .url("${baseUrl.trimEnd('/')}$path")
@@ -1322,11 +1321,7 @@ class NetworkRepository(
             }
             transport.newCall(builder.build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty().trim()
-                if (sleepTimer) {
-                    // 反代也可能给出 404 的网页，不把登录页或错误页认作旧版接口。
-                    check(!text.startsWith("<") && !resp.header("Content-Type").orEmpty().startsWith("text/html", true))
-                    if (resp.isSuccessful) check(resp.code == 200 && text.startsWith("{") && text.endsWith("}"))
-                }
+                if (sleepTimer) return@use parseSpeakerTimerReply(resp.code, text, resp.header("Content-Type"))
                 if (!resp.isSuccessful) throw com.trackferry.nativeapp.network.AdminApiException(
                     resp.code, com.trackferry.nativeapp.network.parseAdminApiException(resp.code, text).errorCode,
                     ClientApiService.extractErrorMessage(text, "HTTP ${resp.code}"),
@@ -2278,40 +2273,52 @@ class NetworkRepository(
             it.id == id && it.kind == OutputKind.XiaoAi && it.speakerTimerAllowed
         }
 
-    @Volatile private var timerSupportEpoch = -1L
+    private val serversWithSpeakerTimers = ConcurrentHashMap.newKeySet<String>()
 
     /** 面板绑定一台音箱和一条已确认的线路。切网后需重新读取版本。 */
-    internal inner class SpeakerTimerSession(val id: String) {
+    internal inner class SpeakerTimerSession(val id: String, private val clock: () -> Long = SystemClock::elapsedRealtime) {
         private val owner = ListSession()
         private val epoch = homeGeneration.get()
-        private val base = resolveConnection()?.first
+        private val serverId = routeStatusProvider().serverId
+        private val connection = resolveConnection()
 
         fun current() = epoch == homeGeneration.get() && owner.current() && timerAllowed(id) &&
-            base == resolveConnection()?.first
+            serverId == routeStatusProvider().serverId && connection == resolveConnection()
 
-        suspend fun request(minutes: Int? = null, revision: String? = null): SpeakerTimer? = withContext(Dispatchers.IO) {
-            val body = minutes?.let {
-                require(it in 0..1440 && !revision.isNullOrBlank())
-                JSONObject().put("minutes", it).put("expected_revision", revision)
-            }
-            val (url, auth) = resolveConnection() ?: error("未连接到 TrackFerry 服务端")
-            check(url == base && current())
+        suspend fun request(minutes: Int? = null, expected: SpeakerTimer? = null): SpeakerTimer? = withContext(Dispatchers.IO) {
+            val (url, auth) = connection ?: error("未连接到 TrackFerry 服务端")
+            check(current())
             ensureActive()
+            val body = minutes?.let {
+                require(it in 0..1440 && expected != null)
+                check(expected.writable(clock())) { "请先重新读取定时" }
+                JSONObject().put("minutes", it).put("expected_revision", expected.revision)
+            }
+            val sent = clock()
             val result = postAdminJson(url, auth, if (body == null) "GET" else "POST",
                 "/api/devices/${encodePathSegment(id)}/sleep-timer", body)
+            val received = clock()
             ensureActive()
             check(current())
             val failure = result.exceptionOrNull()
-            // 只有旧版本明确缺少路由时兼容。设备不存在、无权、坏回包和写入失败都不能降级。
-            if (body == null && failure is com.trackferry.nativeapp.network.AdminApiException &&
-                failure.statusCode in listOf(404, 405) && failure.errorCode in listOf("", "not_found", "method_not_allowed") &&
-                timerSupportEpoch != epoch) return@withContext null
+            // 同一服务端换账号、线路或使用模式后，仍不能把缺失路由当成旧服。
+            if (body == null && failure is AdminApiException && failure.statusCode == 404 &&
+                failure.errorCode == "not_found" && serverId !in serversWithSpeakerTimers) return@withContext null
             val timer = SpeakerTimer.parse(result.getOrThrow())
-            timerSupportEpoch = epoch
-            if (minutes != null && timer.state != "failed") {
-                check(if (minutes == 0) timer.state == "idle" else timer.state == "active" && timer.revision != revision)
+            serversWithSpeakerTimers.add(serverId)
+            if (minutes != null) {
+                if (timer.state == "failed") throw SpeakerTimerWriteFailed()
+                check(if (minutes == 0) timer.state == "idle" else timer.state == "active" && timer.revision != expected?.revision)
             }
-            timer
+            timer.copy(sampledAt = sent + (received - sent) / 2)
+        }
+
+        suspend fun pause(runId: Long, expected: SpeakerTimer?) = withContext(Dispatchers.IO) {
+            val (url, auth) = connection ?: error("未连接到 TrackFerry 服务端")
+            check(current())
+            ensureActive()
+            check(if (expected == null) serverId !in serversWithSpeakerTimers else !expected.running) { "请重新确认服务端定时" }
+            apiService.pauseSpeakerHandoff(url, auth, id, runId, expectedSleepRevision = expected?.revision).getOrThrow()
         }
     }
 

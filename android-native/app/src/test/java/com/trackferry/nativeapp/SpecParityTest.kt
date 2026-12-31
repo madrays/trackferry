@@ -765,7 +765,7 @@ class SpecParityTest {
         val name = "虚构的客厅音箱".repeat(5)
         val opened = androidx.compose.runtime.mutableStateOf(false)
         val timer = SpeakerTimer("active", 200_000L, 1_100_000L, "one")
-        val reading = androidx.compose.runtime.mutableStateOf(TimerReading(timer, android.os.SystemClock.elapsedRealtime()))
+        val reading = androidx.compose.runtime.mutableStateOf(TimerReading(timer.copy(sampledAt = android.os.SystemClock.elapsedRealtime())))
         val writes = mutableListOf<Int>()
         val phone = mutableListOf<Int>()
         var refreshed = false

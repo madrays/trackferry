@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.SocketTimeoutException
@@ -22,8 +21,8 @@ class SpeakerSleepTest {
 
     @Test fun conflictRereadsWithoutReplayingAndOldClickCannotCancelNewPlan() = runTest {
         val calls = mutableListOf<Pair<Int?, String?>>()
-        val sleep = SpeakerSleep("one", this, { true }, { minutes, revision ->
-            calls.add(minutes to revision)
+        val sleep = SpeakerSleep("one", this, { true }, { minutes, expected ->
+            calls.add(minutes to expected?.revision)
             when (calls.size) {
                 1 -> active.copy(revision = "old")
                 2 -> throw AdminApiException(409, "revision_conflict", "")
@@ -39,7 +38,7 @@ class SpeakerSleepTest {
         runCurrent()
         assertEquals(listOf(null to null, 0 to "old", null to null), calls)
         assertTrue(sleep.reading.conflict)
-        assertEquals(active, sleep.reading.timer)
+        assertEquals(active.copy(sampledAt = 1_000L), sleep.reading.timer)
         sleep.write(old, 0)
         runCurrent()
         assertEquals(3, calls.size)
@@ -47,7 +46,7 @@ class SpeakerSleepTest {
         runCurrent()
         assertEquals(0 to "new", calls.last())
         assertFalse(sleep.reading.conflict)
-        assertEquals(idle, sleep.reading.timer)
+        assertEquals(idle.copy(sampledAt = 1_000L), sleep.reading.timer)
     }
 
     @Test fun slowReadsCannotOverwriteWritesOrAChangedOutput() = runTest {
@@ -55,12 +54,12 @@ class SpeakerSleepTest {
         var selected = true
         var reads = 0
         var reconciled = 0
-        val sleep = SpeakerSleep("one", this, { selected }, { minutes, rev ->
+        val sleep = SpeakerSleep("one", this, { selected }, { minutes, expected ->
             if (minutes == null) {
                 if (++reads == 1) idle else late.await()
             } else {
                 assertEquals(15, minutes)
-                assertEquals("0", rev)
+                assertEquals("0", expected?.revision)
                 active
             }
         }, { if (it.running) reconciled++ }, { 500L })
@@ -71,7 +70,7 @@ class SpeakerSleepTest {
         runCurrent()
         late.complete(idle)
         runCurrent()
-        assertEquals(active, sleep.reading.timer)
+        assertEquals(active.copy(sampledAt = 500L), sleep.reading.timer)
         assertEquals(2_100L, sleep.reading.remaining(13_500L))
         assertFalse(sleep.reading.writable(15_600L))
         assertEquals(1, reconciled)
@@ -113,7 +112,7 @@ class SpeakerSleepTest {
         old.write(old.reading, 30)
         runCurrent()
         assertEquals(2, calls)
-        assertEquals(idle, old.reading.timer)
+        assertEquals(idle.copy(sampledAt = 0L), old.reading.timer)
     }
 
     @Test fun timeoutNeedsFreshReadAndStoppingBlocksWrites() = runTest {
@@ -127,8 +126,8 @@ class SpeakerSleepTest {
         runCurrent()
         assertFalse(sleep.reading.legacy)
         assertFalse(sleep.reading.writable(0))
-        assertTrue(!sleep.reading.error.isNullOrBlank())
-        assertNull(sleep.reading.timer)
+        assertTrue(!sleep.reading.writeError.isNullOrBlank())
+        assertEquals(idle.copy(sampledAt = 0L), sleep.reading.timer)
         reply = active.copy(state = "stopping")
         sleep.read()
         sleep.write(sleep.reading, 0)
@@ -136,7 +135,7 @@ class SpeakerSleepTest {
         assertEquals(1, writes)
         reply = active.copy(state = "failed", message = "设备未确认")
         sleep.read()
-        assertEquals(reply, sleep.reading.timer)
+        assertEquals(reply.copy(sampledAt = 0L), sleep.reading.timer)
         assertTrue(sleep.reading.writable(0))
     }
 
