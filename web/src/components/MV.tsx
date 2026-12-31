@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { api, ApiError, type Device, type MVFolders, type MVItem } from '../api';
+import { api, ApiError, type Device, type FolderVideo, type MVFile, type MVFolders, type MVItem } from '../api';
 import { deviceTitle, length, singer } from '../copy';
 import { connected, HERE } from '../ear';
 import { here, hereNow, hereSong, setMVMediaKeys, useHere, useSleepUntil } from '../here';
 import { onDeck, songOf, useLive, type Flow, type Sounding } from '../live';
 import { mediaRanges, type MediaRange } from '../media-clock';
-import { autoCropMV, choose, leave, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
+import { autoCropMV, choose, folderVideoURL, leave, recallForSongMV, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
 import { useTarget } from '../outputs';
 import { useSession } from '../session';
 import { coverURL } from '../stage/art';
@@ -94,15 +94,17 @@ function peek(track: number) {
 // ---- 正在看的和正在改配的
 
 interface Showing {
-  song: MVSong;
+  /** 从目录点开的 MV 独立播放，配对只供展示。 */
+  song: MVSong | null;
+  folder?: string;
   video: HTMLVideoElement;
   /** 点的那个按钮，关掉后焦点回到它 */
   opener: HTMLElement | null;
   /** opening：等画面；hushing：等音箱停；held：音箱没停下来；blocked：放不了；failed：中途断了 */
   phase: 'opening' | 'hushing' | 'held' | 'on' | 'blocked' | 'failed';
   why: string;
-  items: MVItem[];
-  item: MVItem | null;
+  items: FolderVideo[];
+  item: FolderVideo | null;
   leave: Leave | null;
   closing: boolean;
 }
@@ -115,7 +117,9 @@ const patch = (of: Showing, x: Partial<Showing>) => { if (show?.video !== of.vid
 const now = (of: Showing) => show?.video === of.video && !show.closing ? show : null;
 
 const canOf = (v: HTMLVideoElement): Can => (type) => v.canPlayType(type);
-const streamOf = (track: number, id?: number) => `/api/mv/${track}/stream${id ? `?v=${id}` : ''}`;
+const streamOf = (s: Showing, id?: number) => s.song
+  ? `/api/mv/${s.song.id}/stream${id ? `?v=${id}` : ''}`
+  : folderVideoURL(id!);
 const player = {
   song: () => { const h = hereNow(), s = hereSong(h); return s && { key: s.key, track: s.track_id, on: h.on, count: h.count }; },
   toggle: () => here.toggle(),
@@ -124,16 +128,21 @@ const player = {
 
 function openPicker(song: MVSong | null) { picking = song; changed(); }
 
+export function openFolderVideo(name: string, items: FolderVideo[], item: FolderVideo) {
+  openMV(null, { name, items, item });
+}
+
 /** 在点击当中直接给地址并开始放，不等接口：iPhone 只认这一下，晚了就不许出声。 */
-function openMV(song: MVSong) {
+function openMV(song: MVSong | null, folder?: { name: string; items: FolderVideo[]; item: FolderVideo }) {
   if (show) return;
   const video = document.createElement('video');
   video.setAttribute('playsinline', '');
   video.preload = 'auto';
-  const items = infos.get(song.id) ?? [], item = choose(items, canOf(video));
-  const base: Showing = { song, video, items, item, opener: document.activeElement as HTMLElement | null, phase: 'opening', why: '', leave: null, closing: false };
-  if (items.length && !item) {
-    show = { ...base, phase: 'blocked', why: whyNot(items[0], canOf(video)) };
+  const items = folder?.items ?? infos.get(song!.id) ?? [];
+  const item = folder?.item ?? choose(items, canOf(video));
+  const base: Showing = { song, folder: folder?.name, video, items, item, opener: document.activeElement as HTMLElement | null, phase: 'opening', why: '', leave: null, closing: false };
+  if (items.length && (!item || verdict(item, canOf(video)).fit === 'no')) {
+    show = { ...base, phase: 'blocked', why: whyNot(item ?? items[0], canOf(video)) };
     changed();
     return;
   }
@@ -143,18 +152,18 @@ function openMV(song: MVSong) {
 
 let turn = 0; // 第几次开始放；换了一个或重试以后，前一次迟到的回复不算
 /** 放起来，再核对是不是该放这一个。已经知道是哪个时直接放它。 */
-function run(of: Showing, item: MVItem | null, at = 0) {
+function run(of: Showing, item: FolderVideo | null, at = 0) {
   const nth = ++turn, current = () => nth === turn ? now(of) : null;
   const { video, song } = of;
   if (!show!.leave || show!.leave.over) {
-    const look = () => farOf(song.id), carry = leaving?.recall() ?? null;
+    const look = () => song ? farOf(song.id) : null, carry = recallForSongMV(!!song, leaving);
     leaving = null;
-    show = { ...show!, leave: leave(song.id, player, look(), (text) => tell(text), look, carry) };
+    show = { ...show!, leave: leave(song?.id ?? 0, player, look(), (text) => tell(text), look, carry) };
   }
   const lv = show!.leave!, may = () => lv.wants && !lv.over; // 睡眠定时到了，或又按了暂停，就不再响
   lv.want(true);
   const load = (id?: number) => {
-    video.src = streamOf(song.id, id);
+    video.src = streamOf(of, id);
     if (at) video.addEventListener('loadedmetadata', () => { if (nth === turn) video.currentTime = at; }, { once: true });
     if (may()) video.play().catch(() => {}); // 被拦下时画面停着，按钮就是「播放」
     if (lv.far) video.pause();
@@ -162,8 +171,8 @@ function run(of: Showing, item: MVItem | null, at = 0) {
   load(item?.id);
   patch(of, { phase: 'opening', why: '', item });
   void (async () => {
-    let items = current()?.items ?? [];
-    if (!item) {
+    if (song && !item) {
+      let items: MVItem[];
       const missed = (why: string) => { fail(of, why); lv.back(); leaving = lv; }; // 还没放出来，歌接着放
       try { items = (await api.mvOf(song.id)).items; } catch (e) { if (current()) missed((e as ApiError).message); return; }
       if (!current()) return;
@@ -212,10 +221,10 @@ async function broken(of: Showing) {
   const s = now(of), code = of.video.error?.code, nth = turn;
   if (!s || !code || s.phase !== 'on') return;
   let status = 0;
-  try { status = (await fetch(streamOf(s.song.id, s.item?.id), { method: 'HEAD', credentials: 'same-origin' })).status; } catch { /* 连不上 */ }
+  try { status = (await fetch(streamOf(s, s.item?.id), { method: 'HEAD', credentials: 'same-origin' })).status; } catch { /* 连不上 */ }
   if (!now(of) || nth !== turn || of.video.error?.code !== code) return;
-  if (status === 401) { void api.mvOf(s.song.id).catch(() => {}); return; } // 登录没了，走统一的登录页
-  if (status === 404) { infos.delete(s.song.id); fail(of, '这个 MV 的文件不在了，可能被移走或删除。'); return; }
+  if (status === 401) { void api.mvList().catch(() => {}); return; } // 登录没了，走统一的登录页
+  if (status === 404) { if (s.song) infos.delete(s.song.id); fail(of, '这个 MV 的文件不在了，可能被移走或删除。'); return; }
   if (!status || status >= 500) { fail(of, '连不上 TrackFerry，MV 停在这里了。'); return; }
   if (code === MediaError.MEDIA_ERR_NETWORK) { fail(of, 'MV 放到一半断开了。'); return; }
   block(of, s.item ? whyNot(s.item, canOf(of.video)) : '这个浏览器放不了这个 MV。');
@@ -223,11 +232,11 @@ async function broken(of: Showing) {
 function retry() {
   if (!show) return;
   const s = show, at = s.video.currentTime || 0;
-  infos.delete(s.song.id);
-  run(s, s.phase === 'held' ? s.item : null, at);
+  if (s.song) infos.delete(s.song.id);
+  run(s, !s.song || s.phase === 'held' ? s.item : null, at);
 }
 /** 换成另一个视频，从头放。 */
-function play(item: MVItem, items = show?.items) {
+function play(item: FolderVideo, items = show?.items) {
   if (!show) return;
   show = { ...show, items: items ?? [] };
   run(show, item);
@@ -273,7 +282,7 @@ export function MVMenu({ song, close: shut }: { song: MVSong; close: () => void 
   </>;
 }
 
-const facts = (v: MVItem) => [sharpness(v.width, v.height), v.container.toUpperCase(), length(v.duration_ms)].filter(Boolean).join(' · ');
+const facts = (v: MVFile) => [sharpness(v.width, v.height), v.container.toUpperCase(), length(v.duration_ms)].filter(Boolean).join(' · ');
 
 /** 管理员给一首歌指定、取消或恢复自动配上的 MV。 */
 function Picker({ song, onDone }: { song: MVSong; onDone: (items?: MVItem[], text?: string) => void }) {
@@ -467,8 +476,15 @@ function useKeys(song: MVSong, video: HTMLVideoElement, playing: boolean, mine: 
     set('pause', pause);
     set('stop', pause); // 不能关掉 MV：关掉后歌会接着响
     set('seekto', (d) => { if (d.seekTime !== undefined) video.currentTime = d.seekTime; });
-    set('previoustrack', () => { video.currentTime = 0; });
+    const step = (by: number) => {
+      const s = show;
+      if (!s || s.closing || !s.item) return;
+      const next = s.items[s.items.findIndex((v) => v.id === s.item!.id) + by];
+      if (next && verdict(next, canOf(video)).fit !== 'no') play(next);
+    };
+    set('previoustrack', () => { if (show && !show.song) step(-1); else video.currentTime = 0; });
     set('nexttrack', () => { // 关掉 MV，放下一首
+      if (show && !show.song) { step(1); return; }
       const p = player.song();
       if (show?.leave?.far) { show.leave.want(true); close('end'); return; }
       close('away');
@@ -488,8 +504,9 @@ function useKeys(song: MVSong, video: HTMLVideoElement, playing: boolean, mine: 
 }
 
 function Screen({ s }: { s: Showing }) {
-  const { video, song, phase, item, closing } = s;
-  const { canSettings } = useSession();
+  const { video, phase, item, closing } = s;
+  const song = useMemo(() => s.song ?? { id: 0, title: item!.name, artist: s.folder ?? '', cover: item!.cover }, [s.song, s.folder, item]);
+  const canSettings = useSession().canSettings && !!s.song;
   const h = useHere();
   const box = useRef<HTMLDialogElement>(null), root = useRef<HTMLDivElement>(null), slot = useRef<HTMLDivElement>(null), cover = useRef<HTMLDivElement>(null), main = useRef<HTMLButtonElement>(null), first = useRef<HTMLButtonElement>(null);
   const [t, setT] = useState<{ at: number; total: number; loaded: MediaRange[] }>({ at: 0, total: 0, loaded: [] });
@@ -645,7 +662,7 @@ function Screen({ s }: { s: Showing }) {
   useLayoutEffect(() => { wake(); return () => clearTimeout(rest.current); }, [wake, playing, covered, wide]);
   const hidden = idle && playing && seen && !covered && !closing;
   const talkSong = useMemo(() => ({ title: song.title, artist: singer(song.artist) ?? '' }), [song.title, song.artist]);
-  const talkState = useTalkState(talkSong), talk = talkState.page, bubbles = useBubbles();
+  const talkState = useTalkState(s.song ? talkSong : null), talk = talkState.page, bubbles = useBubbles();
 
   const toggle = () => { if (phase !== 'on') return; s.leave?.want(video.paused); if (video.paused) void video.play().catch(() => {}); else video.pause(); };
   const jump = (by: number) => { if (on && total) { video.currentTime = Math.max(0, Math.min(total, video.currentTime + by)); setT((x) => ({ ...x, at: video.currentTime })); } };
@@ -798,7 +815,7 @@ function Screen({ s }: { s: Showing }) {
   const loading = on && (waiting && !video.paused || phase === 'hushing');
   const now: Sounding = { phase: playing ? 'playing' : 'paused', at: t.at * 1000, since: 0, read };
   const change = s.items.length > 1 ? () => setMore(true) : canSettings ? () => openPicker(song) : null;
-  const swap = s.items.length > 1 ? '换一个' : '更换 MV';
+  const swap = !s.song ? '选集' : s.items.length > 1 ? '换一个' : '更换 MV';
   const act = (label: string, icon: ReactNode, f: () => void, cls = '', text = label) => <button type="button" className={`foot-btn ${cls}`.trim()} aria-label={label} title={label} onClick={f}>{icon}<span className="mv-lab" aria-hidden="true">{text}</span></button>;
   const ten = (label: string, d: string, by: number) => <button type="button" className="ctl mv-ten" aria-label={label} title={label} onClick={() => jump(by)}>{draw(d)}<small aria-hidden="true">10</small></button>;
   const grow = lain && big ? '退出横屏' : big ? '退出全屏' : portrait && finger.matches && shown > 1 ? '横屏' : '全屏';
@@ -809,7 +826,7 @@ function Screen({ s }: { s: Showing }) {
     <b>{phase === 'blocked' ? '这里放不了这个 MV' : phase === 'held' ? 'MV 还没开始放' : 'MV 停下了'}</b>
     <p>{note}{back && (h.on ? '歌接着放，不受影响。' : '')}</p>
     <div>{phase !== 'blocked' && <button ref={first} type="button" className="btn btn-primary" onClick={retry}>重试</button>}
-      <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>回到歌曲</button></div>
+      <button ref={phase === 'blocked' ? first : undefined} type="button" className={`btn${phase === 'blocked' ? ' btn-primary' : ''}`} onClick={() => close()}>{s.song ? '回到歌曲' : '回到文件夹'}</button></div>
   </div>;
   const floats = !!talk && bubbles && on && seen && !closing, stopped = !playing || covered;
   const hasActs = !!(on || change);
@@ -819,12 +836,12 @@ function Screen({ s }: { s: Showing }) {
       <div ref={root} className={cls} style={{ '--ratio': shown } as CSSProperties} data-phase={phase} data-seen={seen && landed && on || undefined}
         onPointerMove={(e) => { if (e.pointerType === 'mouse') wake(); }} onPointerDownCapture={(e) => { touch.current = e.pointerType !== 'mouse'; if (!touch.current || (e.target as Element).closest('.mv-top, .mv-deck')) wake(); }}>
         <div ref={inner} className="mv-in">
-          <div className="mv-back" aria-hidden="true"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /><Glow video={video} /></div>
+          <div className="mv-back" aria-hidden="true"><Cover cover={song.cover} title={song.title} artist={song.artist} lookup={!!s.song} eager /><Glow video={video} /></div>
           <div className="mv-stage" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={(e) => { if (!(e.target as Element).closest('button, .mv-said')) tap(e); }}
             onDoubleClick={(e) => { if (!touch.current && !letGo.current && fillable && on && !(e.target as Element).closest('button')) fill(); }}>
             <div className="mv-frame">
               {!wide && <><Glow video={video} sky /><Glow video={video} water /></>}
-              <div ref={cover} className="mv-cover"><Cover cover={song.cover} title={song.title} artist={song.artist} size={600} eager /></div>
+              <div ref={cover} className="mv-cover"><Cover cover={song.cover} title={song.title} artist={song.artist} lookup={!!s.song} size={600} eager /></div>
               <div ref={slot} className="mv-video" />
             </div>
             {on && (loading || !seen && playing) && <span className="mv-wait" role="status" aria-label={note || '正在加载 MV'}><span className="spinner" />{note}</span>}
@@ -836,7 +853,7 @@ function Screen({ s }: { s: Showing }) {
           {wide && floats && <Drift page={talk} paused={stopped} onOpen={(id) => setReading({ at: id })} />}
           <header className={wide ? 'mv-top' : 'mv-top topbar'}>{!wide && <span className="brand" aria-hidden="true"><Brand /></span>}<button type="button" className="mv-x" aria-label="关闭 MV" title="关闭 MV" onClick={() => close()}>{draw('M6.5 6.5l11 11M17.5 6.5l-11 11', 20)}<svg className="mv-x-down" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5.5 9l6.5 6.5L18.5 9" /></svg></button></header>
           <footer className="mv-deck" onPointerDownCapture={hold}>
-            <div className="mv-name"><Cover cover={song.cover} title={song.title} artist={song.artist} eager /><span><h2>{song.title}</h2><p>{[singer(song.artist), ['MV', item && sharpness(item.width, item.height)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p></span></div>
+            <div className="mv-name"><Cover cover={song.cover} title={song.title} artist={song.artist} lookup={!!s.song} eager /><span><h2>{song.title}</h2><p>{[singer(song.artist), ['MV', item && sharpness(item.width, item.height)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p></span></div>
             <div className="mv-talk">{!wide && floats && <Bubbles page={talk} apart paused={stopped} onOpen={(id) => setReading({ at: id })} />}</div>
             {!wide && excuse}
             {on && <>
@@ -849,7 +866,7 @@ function Screen({ s }: { s: Showing }) {
             </>}
             {hasActs && <div className={`mv-acts${wide ? '' : ' glass'}`}>
               {on && wide && h.canVolume && <div className="ctl-vol mv-vol"><button type="button" className="foot-btn" aria-label={h.volume ? '静音' : '打开声音'} title={h.volume ? '静音' : '打开声音'} onClick={hush}>{h.volume ? icons.volume : icons.mute}</button><input type="range" min={0} max={100} value={h.volume} style={{ '--v': `${h.volume}%` } as CSSProperties} aria-label="音量" onChange={(e) => here.volume(Number(e.target.value))} /></div>}
-              {on && <TalkButton what={wide ? '热评弹幕' : undefined} status={talkState.status} off={talkState.off} onEmpty={hint} onRetry={talkState.retry}><span className="mv-lab" aria-hidden="true">{talkState.status === 'empty' ? (talkState.off ? '已关闭' : '无热评') : '热评'}</span></TalkButton>}
+              {on && s.song && <TalkButton what={wide ? '热评弹幕' : undefined} status={talkState.status} off={talkState.off} onEmpty={hint} onRetry={talkState.retry}><span className="mv-lab" aria-hidden="true">{talkState.status === 'empty' ? (talkState.off ? '已关闭' : '无热评') : '热评'}</span></TalkButton>}
               {change && act(swap, draw(swapSign), change)}
               {on && ours && act('小窗播放', draw('M4 5.5h16v13H4zM12 12h5.5v4H12z'), float, '', '小窗')}
               {on && phoneWide && <button type="button" className="foot-btn mv-fit" aria-label={cropped ? '完整画面' : '铺满画面'} title={cropped ? '完整画面' : '铺满画面'} onClick={toggleFit}>{draw(cropped ? fitSign : cropSign)}<span className="mv-lab" aria-hidden="true">{cropped ? '完整' : '铺满'}</span></button>}
@@ -860,7 +877,7 @@ function Screen({ s }: { s: Showing }) {
         </div>
       </div>
       {reading && talk && <TalkSheet song={talkSong} page={talk} start={reading.at} onClose={() => setReading(null)} />}
-      {more && <Sheet title="换一个 MV" className="mv-pick" onClose={() => setMore(false)}>
+      {more && <Sheet title={s.song ? '换一个 MV' : '本层 MV'} className="mv-pick" onClose={() => setMore(false)}>
         <div className="picks">{s.items.map((v) => {
           const bad = verdict(v, canOf(video)).fit === 'no';
           return <button key={v.id} type="button" disabled={bad} aria-pressed={v.id === item?.id} onClick={() => { setMore(false); if (v.id !== item?.id) play(v); }}><i>{draw(film)}</i><span><b title={v.name}>{v.name}</b><small>{[facts(v), bad && '这个浏览器放不了'].filter(Boolean).join(' · ')}</small></span></button>;
@@ -877,19 +894,21 @@ function farFrom(track: number, target: string, devices: Device[], flows: () => 
   if (tv) {
     const p = tv.playback, busy = (x: string) => x === 'playing' || x === 'buffering';
     if (p.current.id !== track || !busy(p.phase)) return null;
-    const send = (action: 'play' | 'pause' | 'next') => { const q = activeTV(target)?.playback ?? p; return commandTV(tv.id, { action, revision: q.revision, entry: q.entry }); };
-    return { name: tv.name, stop: () => send('pause'), resume: () => send('play'), next: async () => { if ((activeTV(target)?.playback ?? p).count > 1) await send('next'); }, state: () => {
+    const state = () => {
       const q = activeTV(target)?.playback;
-      return !q || q.phase === 'idle' || q.phase === 'ended' || q.phase === 'error' ? 'gone' : q.entry !== p.entry ? 'other' : busy(q.phase) ? 'playing' : 'held';
-    } };
+      return !q || q.phase === 'idle' || q.phase === 'ended' || q.phase === 'error' ? 'gone' : q.entry !== p.entry || q.revision !== p.revision || q.current.id !== track ? 'other' : busy(q.phase) ? 'playing' : 'held';
+    };
+    const send = (action: 'play' | 'pause' | 'next') => commandTV(tv.id, { action, revision: p.revision, entry: p.entry });
+    return { name: tv.name, stop: () => state() === 'playing' ? send('pause') : Promise.resolve(), resume: () => state() !== 'gone' && state() !== 'other' ? send('play') : Promise.resolve(), next: async () => { if (state() === 'held' && p.count > 1) await send('next'); }, state };
   }
   const d = tvID(target) || target === HERE ? undefined : connected(devices).find((x) => x.device_id === target);
   const f = d && onDeck(flows(), target), run = f?.run?.id;
   if (!d || !f || !run || songOf(f)?.track_id !== track || f.player?.phase === 'paused') return null;
-  return { name: deviceTitle(d), stop: () => api.speakerHandoffPause(target, run), resume: () => api.press(target, 'play'), next: () => api.press(target, 'next').catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }), state: () => {
+  const state = () => {
     const x = onDeck(flows(), target);
-    return !x ? 'gone' : x.run?.id !== run ? 'other' : x.player?.phase === 'playing' ? 'playing' : x.player?.phase === 'paused' ? 'held' : 'busy';
-  } };
+    return !x ? 'gone' : x.run?.id !== run || songOf(x)?.track_id !== track ? 'other' : x.player?.phase === 'playing' ? 'playing' : x.player?.phase === 'paused' ? 'held' : 'busy';
+  };
+  return { name: deviceTitle(d), stop: () => state() === 'playing' ? api.speakerHandoffPause(target, run) : Promise.resolve(), resume: () => state() !== 'gone' && state() !== 'other' ? api.press(target, 'play') : Promise.resolve(), next: () => (state() === 'held' || state() === 'playing') ? api.press(target, 'next').catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }) : Promise.resolve(), state };
 }
 
 /** 整个页面只放一个：清单、播放页、改配对话框和它们要说的话都在这里。 */
@@ -917,13 +936,13 @@ export function MVHost({ devices }: { devices: Device[] }) {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('online', ask); };
   }, [canSettings]);
   return <>
-    {s && <Screen key={`screen-${s.song.id}`} s={s} />}
+    {s && <Screen key={`screen-${s.song?.id ?? 'folder'}`} s={s} />}
     {pick && <Picker key={`picker-${pick.id}`} song={pick} onDone={(items, text) => {
       openPicker(null);
       if (!items) return;
       infos.set(pick.id, items);
       void refreshMVs(canSettings);
-      if (show?.song.id !== pick.id) { say({ tone: 'ok', text: text! }); return; }
+      if (show?.song?.id !== pick.id) { say({ tone: 'ok', text: text! }); return; }
       const next = choose(items, canOf(show.video));
       if (next) { if (next.id !== show.item?.id || show.phase !== 'on') play(next, items); else patch(show, { items }); }
       else if (items.length) { patch(show, { items, item: null }); block(show, whyNot(items[0], canOf(show.video))); }

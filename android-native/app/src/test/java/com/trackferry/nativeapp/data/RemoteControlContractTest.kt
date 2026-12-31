@@ -10,6 +10,8 @@ import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.player.PlaybackStore
+import com.trackferry.nativeapp.player.SleepTarget
+import com.trackferry.nativeapp.player.waitToPause
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -56,6 +58,109 @@ class RemoteControlContractTest {
         filesDir.deleteRecursively()
     }
 
+    private fun localRepository(): NetworkRepository {
+        val base = "http://127.0.0.1:${server.address.port}"
+        val service = ClientApiService()
+        return NetworkRepository(
+            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
+            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
+            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
+        )
+    }
+
+    @Test fun libraryCreationSelectsTheRealTrackAndRandomUsesTheWholePool() = runBlocking {
+        server.createContext("/api/client/v1/play-sessions") { exchange ->
+            lastBody.set(exchange.requestBody.bufferedReader().use { it.readText() })
+            val view = """{"id":"virtual","rev":2,"at":512,"index":512,"total":513,"round":0,
+                "window":[{"slot":512,"index":512,"round":0,"id":71,"title":"虚构歌曲","playable":true}]}""".toByteArray()
+            exchange.sendResponseHeaders(201, view.size.toLong())
+            exchange.responseBody.use { it.write(view) }
+        }
+        val api = PlaySessions(localRepository().ListSession())
+        val song = ClientApiService.parseTrackObject(JSONObject("""{"id":71,"title":"虚构歌曲"}"""), "", "", "original")
+        api.library("name", song, com.trackferry.nativeapp.model.PlayMode.Sequential, 513)
+        val request = JSONObject(lastBody.get())
+        assertEquals(71, request.getInt("track_id"))
+        assertEquals("name", request.getJSONObject("source").getString("sort"))
+        assertFalse(request.has("start"))
+        api.library("added", null, com.trackferry.nativeapp.model.PlayMode.Shuffle, null)
+        val random = JSONObject(lastBody.get())
+        assertEquals("random", random.getJSONObject("source").getString("type"))
+        assertFalse(random.has("track_id"))
+    }
+
+    @Test fun legacyLibraryUsesTheTailAndRejectsRepeatedPages() = runBlocking {
+        var repeat = false
+        server.createContext("/api/library/tracks") { exchange ->
+            val page = exchange.requestURI.query.substringAfter("page=").substringBefore("&").toInt()
+            val first = if (repeat) 0 else (page - 1) * 100
+            val rows = org.json.JSONArray()
+            for (id in first + 1..minOf(309, first + 100)) rows.put(JSONObject().put("id", id).put("title", "歌曲$id"))
+            val body = JSONObject().put("items", rows).put("total", 309).put("page", page).toString().toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val api = PlaySessions(localRepository().ListSession())
+        val songs = api.legacyLibrary("added", 309)
+        assertEquals("309", songs.last().id)
+        assertEquals(309, songs.size)
+        repeat = true
+        assertTrue(runCatching { api.legacyLibrary("added", 309) }.isFailure)
+    }
+
+    @Test fun sessionRestoresAPausedPositionAndEditsOnlySelectedSlots() = runBlocking {
+        val repository = localRepository()
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val replies = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        val path = "/api/client/v1/play-sessions"
+        val view = JSONObject("""{"id":"set-a","rev":4,"check":"same","index":1,"at":11,"mode":"loop",
+            "seq":6,"round":3,"total":3,"list":"虚构列表","position_ms":450}""")
+        val rows = org.json.JSONArray().apply {
+            for (n in 0 until 3) put(JSONObject().put("id", n + 1).put("title", "曲目$n")
+                .put("index", n).put("slot", n + 10).put("round", 3).put("playable", true))
+        }
+        server.createContext(path) { exchange ->
+            val route = exchange.requestURI.path.removePrefix(path)
+            calls.add(exchange.requestMethod + route)
+            val result = when (route) {
+                "" -> JSONObject().put("sessions", org.json.JSONArray().put(view))
+                "/set-a/restore" -> view
+                "/set-a/window" -> JSONObject(view.toString()).put("window", rows)
+                "/set-a/find" -> JSONObject().put("rev", 4).put("songs", org.json.JSONArray().put(rows.get(2)))
+                "/set-a/ops" -> {
+                    val body = JSONObject(exchange.requestBody.bufferedReader().use { it.readText() })
+                    replies.add(body)
+                    val ops = body.getJSONArray("ops")
+                    JSONObject(view.toString()).put("seq", ops.getJSONObject(0).getLong("seq"))
+                        .put("rev", if (ops.length() > 1) 5 else 4).put("total", 4 - ops.length())
+                }
+                else -> JSONObject()
+            }
+            val bytes = result.toString().toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val sessions = PlaySessions(repository.ListSession())
+        val entry = sessions.list().single()
+        val restored = sessions.restore(entry.id)
+        assertEquals(1, restored.index)
+        assertEquals(450L, restored.position)
+        assertEquals("2", restored.tracks[restored.index].id)
+        assertEquals(listOf(2), sessions.find(restored, "曲目2"))
+        sessions.report(restored, 1, 460, true)
+        val edited = sessions.removeSlots(restored, 1, 480, true, setOf(0, 2), listOf(restored.tracks[1]), 0)
+        assertEquals(listOf(11), edited.slots.toList())
+        assertEquals(5L, edited.revision)
+        val commands = replies.last().getJSONArray("ops")
+        assertEquals(8L, commands.getJSONObject(0).getLong("seq"))
+        assertTrue(commands.getJSONObject(0).getBoolean("paused"))
+        assertEquals(listOf(10, 12), (1..2).map { commands.getJSONObject(it).getInt("slot") })
+        assertTrue(commands.getJSONObject(1).getString("key") != commands.getJSONObject(2).getString("key"))
+        sessions.remove(entry.id)
+        assertEquals("DELETE/set-a", calls.last())
+        assertTrue(calls.contains("POST/set-a/restore") && calls.contains("GET/set-a/window"))
+    }
+
     @Test
     fun longCastListIsShownButNotMoved() = runBlocking {
         server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
@@ -64,15 +169,73 @@ class RemoteControlContractTest {
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
-        val base = "http://127.0.0.1:${server.address.port}"
-        val service = ClientApiService()
-        val repository = NetworkRepository(
-            filesDir = filesDir, apiService = service, routeSelector = RouteSelector(service),
-            serverConfigProvider = { ServerConfig(lanUrl = base, serverId = "srv", deviceToken = "demo") },
-            routeStatusProvider = { RouteStatus(RouteKind.Lan, base, serverId = "srv") },
-        )
+        val repository = localRepository()
         assertEquals("甲", repository.tvSnapshot("tv-1").getOrThrow().tracks.single().title)
         assertTrue(repository.takeTvSnapshot("tv-1").exceptionOrNull()?.message.orEmpty().contains("20,000"))
+    }
+
+    @Test fun songTimerUsesTheCapturedDeviceAndRejectsAChangedTrack() = runBlocking {
+        val repository = localRepository()
+        server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
+            val body = """{"playback":{"revision":"first","entry":"second","index":0,"count":1,
+                "position_ms":5000,"phase":"playing"},"items":[{"id":17,"title":"虚构歌曲","duration_ms":5000}]}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val target = OutputTarget("tv-1", "虚构设备", "", OutputKind.Tv)
+        val end = SleepTarget("tv-1", target.name, 0, 0, "17")
+        assertTrue(runCatching { repository.waitToPause(target.copy(id = "tv-2"), end) }.isFailure)
+        assertTrue(runCatching { repository.waitToPause(target, end.copy(trackId = "18")) }.isFailure)
+        assertEquals("", lastBody.get())
+        repository.waitToPause(target, end)
+        val body = JSONObject(lastBody.get())
+        assertEquals("pause", body.getString("action"))
+        assertEquals("first", body.getString("revision"))
+        assertEquals("second", body.getString("entry"))
+    }
+
+    @Test fun castLastWindowJumpsByAbsoluteIndexAndRejectsChangedRevision() = runBlocking {
+        val repository = localRepository()
+        var revision = "rev"
+        server.createContext("/api/client/v1/outputs/tv-1/snapshot") { exchange ->
+            val body = """{"from":22000,"playback":{"count":22001,"revision":"$revision","entry":"entry"},
+                "items":[{"id":177,"title":"末首"}]}""".toByteArray()
+            exchange.sendResponseHeaders(if (exchange.requestURI.query == "from=22000") 200 else 400, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val state = NetworkRepository.TvSnapshot("tv-1", "rev", "entry", emptyList(), 0, 0,
+            "playing", "order", null, "", null, false, whole = false, total = 22001)
+        val owner = repository.ListSession()
+        assertEquals("177", repository.tvWindow(owner, state, 22000).single().id)
+        repository.tvQueueCommand(state, "jump", 22000).getOrThrow()
+        assertEquals(22000, JSONObject(lastBody.get()).getInt("index"))
+        revision = "changed"
+        assertTrue(runCatching { repository.tvWindow(owner, state, 22000) }.isFailure)
+    }
+
+    @Test fun relayUsesTheDeviceCommandAndNeverSendsOneSongAsTheWholeList() = runBlocking {
+        val repository = localRepository()
+        server.createContext("/api/client/v1/outputs/source/snapshot") { exchange ->
+            val body = """{"playback":{"revision":"r4","entry":"e3","index":22000,"count":22001,"phase":"playing"},
+                "items":[{"id":9,"title":"虚构末首"}],"whole":false}""".toByteArray()
+            exchange.sendResponseHeaders(if (exchange.requestURI.query == "relay=1") 200 else 400, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        val source = repository.takeTvSnapshot("source").getOrThrow()
+        assertFalse(source.whole)
+        assertEquals(22001, source.total)
+        assertEquals("9", source.tracks[source.index].id)
+        val cast = OutputTarget("tv-1", "虚构设备", "", OutputKind.Cast)
+        val from = JSONObject().put("output", "tv:source").put("revision", source.revision).put("entry", source.entry)
+        repository.handoffToRemote(cast, source.tracks, 0, 80L, from = from).getOrThrow()
+        val body = JSONObject(lastBody.get())
+        assertEquals("load", body.getString("action"))
+        assertEquals("e3", body.getJSONObject("from").getString("entry"))
+        assertFalse(body.has("items"))
+        assertTrue(body.getBoolean("wait_for_confirmation"))
+        lastBody.set("")
+        assertTrue(repository.handoffToRemote(cast.copy(kind = OutputKind.Tv), source.tracks, 0, 80L, from = from).isFailure)
+        assertEquals("", lastBody.get())
     }
 
     @Test

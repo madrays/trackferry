@@ -54,6 +54,11 @@ const tiles: Record<string, TileSpec> = {
     to: '#e08a3c',
     glyph: <path fillRule="evenodd" d="M5 8.2A1.7 1.7 0 0 1 6.7 6.5h3.1c.45 0 .88.18 1.2.5l1 1h5.3A1.7 1.7 0 0 1 19 9.7v6.6a1.7 1.7 0 0 1-1.7 1.7H6.7A1.7 1.7 0 0 1 5 16.3zm8.4 2.3v3.05a1.55 1.55 0 1 0 1.1 1.48V12.1l1.5.45v-1.1z" />,
   },
+  mv: {
+    from: 'var(--stone)',
+    to: 'var(--ink2)',
+    glyph: <path fillRule="evenodd" d="M3.5 7A2 2 0 0 1 5.5 5h4l2 2H18.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zm7 2.7v6.6L16 13z" />,
+  },
   link: {
     from: '#8fb4e8',
     to: '#3f62a8',

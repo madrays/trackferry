@@ -65,8 +65,10 @@ type Track struct {
 	ResumeWait time.Duration
 	// Seekable: its format can be started in the middle.
 	Seekable bool
-	// MP3: a lossless song that reaches the speaker converted to 320k MP3.
+	// MP3: the song reaches the speaker converted to 320k MP3.
 	MP3 bool
+	// WMA identifies an ordinary WMA song, including its explicitly requested MP3.
+	WMA bool
 	// AltPrepare 在首次从在家无损切到在外线路时按需准备 320k MP3 省流版本；可选。
 	AltPrepare func(ctx context.Context) (Track, bool)
 	// onStart 在接管真正启动（旧队列已停、StartRun 已成功）后调用，用于登记当前流并启动线上缓存计时。
@@ -581,6 +583,9 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 			stereoPeerID = pair.PeerDeviceID
 		}
 	}
+	if req.Track.WMA {
+		devMP3 = req.Track.MP3
+	}
 	forcedAPI := xiaomi.ValidPlayAPI(req.ForcePlayAPI)
 	var primaryAPI, altAPI string
 	switch {
@@ -730,14 +735,17 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	curAPI := primaryAPI
 	switchedAPI := false
 	hardRefusal := false
-	canSwitchAPI := e.canSwitchAPI() && !forcedAPI && altAPI != ""
+	// WMA has no decoder acknowledgement. Neither a refusal nor silence warrants
+	// another play command, a change of representation or a learned preference.
+	retry := !req.Track.WMA
+	canSwitchAPI := retry && e.canSwitchAPI() && !forcedAPI && altAPI != ""
 	type playCandidate struct {
 		api   string
 		url   string
 		route string
 	}
 	var fallbackCandidates []playCandidate
-	if req.Track.AltURL != "" {
+	if retry && req.Track.AltURL != "" {
 		fallbackCandidates = append(fallbackCandidates, playCandidate{api: primaryAPI, url: req.Track.AltURL, route: req.Track.AltRoute})
 	}
 	if canSwitchAPI {
@@ -788,7 +796,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 				recordAttempt(curAPI, curRoute, prof, err)
 			}
 		}
-		for i := 0; err != nil && ctx.Err() == nil && i < 2 && deviceErrorCode(err) == 0; i++ {
+		for i := 0; retry && err != nil && ctx.Err() == nil && i < 2 && deviceErrorCode(err) == 0; i++ {
 			r.step(name, false, describe(err)+"，再试")
 			if e.sleep(ctx, 300*time.Millisecond) != nil {
 				break
@@ -814,6 +822,9 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 			"接口", xiaomi.PlayAPIMethod(curAPI),
 			"原因", describe(err))
 		finish(store.OutcomeFailed, fmt.Sprintf("推送播放失败（%s）：%s", xiaomi.PlayAPIMethod(curAPI), describe(err)))
+		if !retry {
+			return EndOther // a single-song queue would otherwise try the same song again
+		}
 		return EndUnplayed
 	}
 
@@ -875,8 +886,11 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		} else {
 			r.step(StepFetched, true, "")
 		}
+		r.route = curRoute
+		if !retry {
+			return
+		}
 		if curRoute != "" {
-			r.route = curRoute
 			routeUsed := curRoute
 			wasSwitched := req.Track.Route != "" && curRoute != req.Track.Route
 			go recordSpeakerRouteOutcome(bg, e.st, dev, routeUsed, wasSwitched)
@@ -957,6 +971,11 @@ guard:
 			expectedAudioID := xiaomi.EffectiveAudioID(req.AudioID)
 			foreign := p.Playing() && r.usesMusicAPI() && p.AudioID != "" && p.AudioID != expectedAudioID
 			if foreign {
+				if !retry {
+					r.step(StepForeign, false, "音箱正在放别的内容，未重复投放")
+					finish(store.OutcomeFailed, "音箱正在放别的内容")
+					return EndOther
+				}
 				if replays >= e.timing.MaxReplays {
 					r.step(StepForeign, false, "小爱反复抢回播放，放弃")
 					if cancelled() {
@@ -978,7 +997,7 @@ guard:
 		}
 		// Accepted, but the speaker neither came for it nor plays anything: try remaining (API, route) combinations first.
 		cand, hasCand := nextCandidate()
-		canRetry := hasCand || replays < e.timing.MaxReplays
+		canRetry := retry && (hasCand || replays < e.timing.MaxReplays)
 		if fetched != nil && (err != nil || !p.Playing()) && canRetry && e.now().Sub(pushed) >= e.timing.Guard*3/8 {
 			replays++
 			if hasCand {
@@ -1082,13 +1101,16 @@ guard:
 			return EndOther
 		}
 		report(PlaybackFailed)
+		if !retry {
+			return EndOther
+		}
 		return EndUnplayed
 	}
 	e.setWatching(dev, heard, true)
 	r.mu.Lock()
 	r.req.Track, r.route = playingTrack(req.Track, altTrack, curURL, r.route)
 	r.mu.Unlock()
-	how = r.watch(fetchedAt, heard, seeks)
+	how = r.watch(fetchedAt, confirmed, heard, seeks)
 	if how == EndPlayed {
 		report(PlaybackFinished)
 		if r.req.Progress != nil {

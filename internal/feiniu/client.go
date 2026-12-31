@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -69,17 +70,21 @@ func IsParamError(err error) bool {
 	return errors.As(err, &he) && (he.Status == http.StatusBadRequest || he.Status == http.StatusUnprocessableEntity)
 }
 
+// IsAccessError also covers access refusals that do not expire a saved login.
+func IsAccessError(err error) bool {
+	var he *HTTPError
+	return errors.Is(err, ErrAuth) || errors.Is(err, ErrNotLinked) ||
+		errors.Is(err, errForbidden) || errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, ErrGate) || errors.Is(err, ErrGateCode) ||
+		errors.As(err, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
+}
+
 // CanFallbackPageSize reports whether a page-1 error with a large page size should be retried
 // once with the default smaller page size. Auth, certificate, gate, cancellation, and
 // non-timeout transport failures must not be retried; timeouts may be caused by an oversized
 // page and are allowed to fall back (callers check ctx.Err() == nil before retrying).
 func CanFallbackPageSize(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, ErrAuth) || errors.Is(err, ErrCert) || errors.Is(err, ErrNotLinked) ||
-		errors.Is(err, ErrGate) || errors.Is(err, ErrGateCode) ||
-		errors.Is(err, context.Canceled) {
+	if err == nil || IsAccessError(err) || errors.Is(err, ErrCert) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -366,7 +371,28 @@ type Song struct {
 
 // A WAV container can hold DTS instead of PCM.
 func (s Song) DTS() bool {
-	return strings.Contains(strings.ToLower(s.Audio.Codec), "dts") || strings.EqualFold(s.Audio.Format, "dts") || strings.EqualFold(s.Audio.Container, "dts")
+	return strings.Contains(strings.ToLower(s.Audio.Codec), "dts") ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Format), "dts") ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "dts")
+}
+
+// WMAPath also works for older index rows without the server's audio tags.
+func WMAPath(file string) bool {
+	return strings.EqualFold(path.Ext(strings.TrimSpace(file)), ".wma")
+}
+
+// ASF alone does not identify the audio codec.
+func (s Song) WMA() bool {
+	if WMAPath(s.Audio.Path) ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Format), "wma") ||
+		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "wma") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Audio.Codec)) {
+	case "wma", "wmav1", "wmav2", "wmapro", "wmalossless", "wmavoice":
+		return true
+	}
+	return false
 }
 
 type songPage struct {

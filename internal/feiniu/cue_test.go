@@ -328,7 +328,7 @@ func TestCueCancelledQueuedJobDoesNotBlockNext(t *testing.T) {
 	}
 }
 
-// 10. 重新列举到同一 GUID 已不是整轨时，markCue 应去掉整轨标记。
+// 10. 完整同步确认同一 GUID 已不是整轨时才去掉标记。
 func TestFeiniuMarkCueClearsWhenNoLongerCue(t *testing.T) {
 	f := &converter{rate: 44100, pieces: []int{77}}
 	m := f.serve(t)
@@ -340,6 +340,10 @@ func TestFeiniuMarkCueClearsWhenNoLongerCue(t *testing.T) {
 		t.Fatalf("expected ErrCue, got %v", err)
 	}
 	m.markCue(m.cl, []Song{{GUID: "g1", Cue: false}})
+	if !m.isCue("g1") {
+		t.Fatal("the first page alone released the original")
+	}
+	m.ConfirmOriginals(func(guid string) bool { return guid == "g1" })
 	if m.isCue("g1") {
 		t.Fatal("expected g1 cue mark cleared")
 	}

@@ -4,7 +4,6 @@ import com.trackferry.nativeapp.stage.WaterPicture
 import com.trackferry.nativeapp.stage.WaterBackdrop
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -15,8 +14,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,6 +81,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.actionInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LiquidGlassSurface
@@ -93,6 +92,7 @@ import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
+import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.ArtworkPalette
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.Track
@@ -102,12 +102,13 @@ import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.grouped
 import com.trackferry.nativeapp.network.FolderNodePayload
 import com.trackferry.nativeapp.network.FolderTreePayload
+import com.trackferry.nativeapp.player.MvItem
 import com.trackferry.nativeapp.stage.CoverArtwork
 import com.trackferry.nativeapp.stage.formatDuration
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-private val FolderFallbackArt = ArtworkPalette(DesignTokens.FolderArt.fallbackTop, DesignTokens.FolderArt.fallbackBottom, DesignTokens.FolderArt.fallbackAccent, styleId = 0)
+internal val FolderFallbackArt = ArtworkPalette(DesignTokens.FolderArt.fallbackTop, DesignTokens.FolderArt.fallbackBottom, DesignTokens.FolderArt.fallbackAccent, styleId = 0)
 
 @Composable
 internal fun FolderGlyphIcon(
@@ -320,43 +321,16 @@ private fun FluidPlayCircleButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.89f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 560f),
-        label = "fluidPlayScale",
-    )
-    val bgColor = if (darkGlass) DesignTokens.FolderArt.darkGlass else palette.ink.copy(alpha = 0.10f)
     val iconTint = if (darkGlass) Color.White else palette.inkBright
     Box(
         modifier = modifier
             .size(size)
-            .scale(scale)
             .clip(CircleShape)
-            .background(bgColor)
-            .border(
-                width = DesignTokens.Layout.folderStrokeDp,
-                color = Color.White.copy(alpha = if (darkGlass) 0.26f else if (palette.isDark) 0.14f else 0.55f),
-                shape = CircleShape,
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+            .clickable(onClick = onClick)
+            .then(if (darkGlass) Modifier.background(DesignTokens.FolderArt.darkGlass)
+                else Modifier.glass(palette, GlassLayer.Control)),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (darkGlass) 0.22f else 0.14f),
-                        0.45f to Color.Transparent,
-                    ),
-                ),
-        )
         TfVectorIcon(icon = TfIcon.Play, tint = iconTint, size = size * 0.48f)
     }
 }
@@ -393,21 +367,36 @@ private fun FolderArtContent(
             modifier = Modifier.fillMaxSize(),
         )
     } else {
-        FolderGlyphIcon(tint = palette.ink2, size = (side * 0.36f).coerceIn(DesignTokens.Layout.folderPanelRadiusDp, DesignTokens.Layout.folderSearchHeightDp), open = true)
+        val size = (side * 0.36f).coerceIn(DesignTokens.Layout.folderPanelRadiusDp, DesignTokens.Layout.folderSearchHeightDp)
+        if (node.videoOnly) TfVectorIcon(TfIcon.Film, palette.ink2, size = size)
+        else FolderGlyphIcon(tint = palette.ink2, size = size, open = true)
     }
 }
 
 /** 点过滤后的行也按本层原序播放，重新加载等值曲目或有重复歌曲时不依赖对象身份。 */
-internal class FolderRows(tracks: List<Track>, filter: String = "") {
-    private val indices = filter.trim().lowercase().takeIf { it.isNotEmpty() }?.let { k ->
+internal class FolderRows(tracks: List<Track>, val filter: String = "", videos: List<MvItem> = emptyList()) {
+    private val term = filter.trim().lowercase()
+    private val indices = term.takeIf { it.isNotEmpty() }?.let { k ->
         tracks.indices.filter { index ->
             val track = tracks[index]
             "${track.title} ${track.artist} ${track.album}".lowercase().contains(k)
         }
     }
     val shown = indices?.map(tracks::get) ?: tracks
+    val shownVideos = if (term.isEmpty()) videos else videos.filter { it.name.lowercase().contains(term) }
     fun sourceIndex(row: Int) = indices?.get(row) ?: row
 }
+
+private val FolderNodePayload.videoOnly get() = totalTracks == 0 && totalMvs > 0
+private val FolderNodePayload.showExclusion get() = totalTracks > 0 && (randomExcluded || inheritedExcluded)
+
+private fun FolderNodePayload.mediaCounts() = buildList {
+    if (!videoOnly) add("${grouped(totalTracks)} 首")
+    if (totalMvs > 0) add("${grouped(totalMvs)} 个 MV")
+}.joinToString(" · ")
+
+private fun FolderNodePayload.summary() =
+    (if (childCount > 0) "${grouped(childCount)} 个目录 · " else "") + mediaCounts()
 
 private data class FlatFolderTreeRow(
     val node: FolderNodePayload,
@@ -437,6 +426,7 @@ fun FolderBrowseScreen(
     onBack: () -> Unit,
     onPlayFolderQueue: (tracks: List<Track>, startIndex: Int, startFromMs: Long, listId: String?, ordered: Boolean) -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
+    onOpenVideo: (String, List<MvItem>, MvItem) -> Unit,
 ) {
     val palette = LocalPalette.current
     val active = LocalTabActive.current
@@ -451,9 +441,9 @@ fun FolderBrowseScreen(
         DesignTokens.Layout.folderWideDp.roundToPx()
     }
     var detailJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var detail by remember(repository) { mutableStateOf<FolderDetailPayload?>(null, androidx.compose.runtime.referentialEqualityPolicy()) }
-    var loading by remember(repository) { mutableStateOf(true) }
-    var error by remember(repository) { mutableStateOf<String?>(null) }
+    var detail by remember(repository, activeFolderId) { mutableStateOf<FolderDetailPayload?>(null, androidx.compose.runtime.referentialEqualityPolicy()) }
+    var loading by remember(repository, activeFolderId) { mutableStateOf(true) }
+    var error by remember(repository, activeFolderId) { mutableStateOf<String?>(null) }
     var childSort by remember { mutableStateOf("name") }
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.trackferry.nativeapp.TrackFerryApp
     val preferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("folder_view", android.content.Context.MODE_PRIVATE)
@@ -463,7 +453,7 @@ fun FolderBrowseScreen(
         preferences.edit().putBoolean("gallery", value).apply()
     }
     var trackSort by remember { mutableStateOf("") }
-    var trackFilter by remember { mutableStateOf("") }
+    var fileFilter by remember(activeFolderId) { mutableStateOf("") }
     var rulesOpen by remember { mutableStateOf(false) }
     var policyBusy by remember(activeFolderId, active) { mutableStateOf(false) }
     var policyError by remember { mutableStateOf<String?>(null) }
@@ -482,6 +472,8 @@ fun FolderBrowseScreen(
     val navigateFolder: (String) -> Unit = { nextId ->
         playJob?.cancel()
         if (nextId != activeFolderId) {
+            detailJob?.cancel()
+            detailJob = null
             detail = null
             error = null
             loading = true
@@ -489,7 +481,7 @@ fun FolderBrowseScreen(
             rulesOpen = false
         }
         activeFolderId = nextId
-        trackFilter = ""
+        fileFilter = ""
         trackSort = ""
         treeSheetOpen = false
     }
@@ -525,11 +517,13 @@ fun FolderBrowseScreen(
         detailJob = job
         val showPreview = detail == null || detail?.preview == true
         if (showPreview) detail = null
-        repository.loadFolderDetail(target, childSort, trackSort, onPreview = { first ->
+        val result = repository.loadFolderDetail(target, childSort, trackSort, onPreview = { first ->
             if (showPreview) launch {
                 if (job === detailJob && loading && detail == null) detail = first
             }
-        }).onSuccess { loaded ->
+        })
+        if (job !== detailJob || !job.isActive) return@LaunchedEffect
+        result.onSuccess { loaded ->
             if (!showPreview) favorites.clear()
             detail = loaded
         }.onFailure { err ->
@@ -674,7 +668,9 @@ fun FolderBrowseScreen(
                             }
                         }
                     }
-                    OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
+                    if ((detail?.folder?.totalTracks ?: 0) > 0) {
+                        OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
+                    }
                 }
             }
 
@@ -727,13 +723,15 @@ fun FolderBrowseScreen(
                     if (currentTree.missingSources.isNotEmpty()) {
                         "当前来源（${currentTree.missingSources.joinToString("、")}）尚未返回文件路径。如果刚升级服务端，请到设置里手动同步一次曲库；" +
                             "若使用 Jellyfin / Emby 普通账号，部分版本会隐藏文件路径，可改用管理员账号或 API Key 连接。"
-                    } else "接入音乐文件夹或音乐服务器并完成同步后，即可按目录树浏览。",
+                    } else "添加音乐文件夹、MV 文件夹或音乐服务器并完成同步后，即可按目录树浏览。",
                 ) { FolderActionButton(label = "重新检查", primary = false, onClick = { revision++ }) }
                 return@Column
             }
 
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val isWide = maxWidth >= DesignTokens.Layout.folderWideDp
+                val videoCols = if (maxWidth >= DesignTokens.Layout.folderSideWidthDp +
+                    (DesignTokens.Layout.dockCapsuleMaxWidthDp + DesignTokens.Layout.gutterDp) * 2) 2 else 1
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (isWide && currentTree != null && treeError != null) {
                         Box(Modifier.width(DesignTokens.Layout.folderSideWidthDp)) {
@@ -761,18 +759,20 @@ fun FolderBrowseScreen(
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         // 预览中断后详情会暂时清空。让已恢复的多选一直留在同一个位置，等完整列表再核对。
                         val tracks = detail?.tracks.orEmpty()
-                        val all = remember(tracks) { FolderRows(tracks) }
+                        val videos = detail?.videos.orEmpty()
+                        val all = remember(tracks, videos) { FolderRows(tracks, videos = videos) }
                         // 用包装对象作 key，避免每次重组计算整张列表的 hashCode。
                         val rows = androidx.compose.runtime.key(all) {
-                            androidx.compose.runtime.produceState(all, trackFilter) {
-                                val filter = trackFilter
+                            androidx.compose.runtime.produceState(all, fileFilter) {
+                                val filter = fileFilter
                                 value = if (filter.isBlank()) all else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                    FolderRows(tracks, filter)
+                                    FolderRows(tracks, filter, videos)
                                 }
                             }
                         }.value
                         val filteredTracks = rows.shown
-                        val selection = rememberTrackSelection("folder:" + activeFolderId, filteredTracks, ready = detail?.preview == false)
+                        val selection = rememberTrackSelection("folder:" + activeFolderId, filteredTracks,
+                            ready = detail?.preview == false && tracks.isNotEmpty())
                         if (detail == null && (if (currentTree == null) treeError == null else loading)) {
                             FolderSkeleton()
                         } else if (missing && detail == null) {
@@ -808,7 +808,7 @@ fun FolderBrowseScreen(
                             val d = detail!!
                             val folder = d.folder
                             val isPureCategory = folder.directTracks == 0 && folder.totalTracks > 0
-                            val isMixed = folder.directTracks > 0 && folder.childCount > 0
+                            val isMixed = folder.directTracks > 0 && folder.totalTracks > folder.directTracks
                             val effSort = trackSort.ifBlank { if (d.listening.byTitle) "title" else "source" }
                             val preview = d.preview
                             val bottomPad = contentBottomClearance(hasNowBar = currentTrackId != null || selection.active)
@@ -865,7 +865,9 @@ fun FolderBrowseScreen(
                                                             verticalAlignment = Alignment.CenterVertically,
                                                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
                                                         ) {
-                                                            SourceBadgeIcon(
+                                                            if (folder.source == "mv") TfVectorIcon(
+                                                                TfIcon.Film, palette.ink2, size = DesignTokens.Layout.space3xlDp,
+                                                            ) else SourceBadgeIcon(
                                                                 source = if (folder.source == "files") "folder" else folder.source,
                                                                 size = DesignTokens.Layout.space3xlDp,
                                                             )
@@ -894,10 +896,16 @@ fun FolderBrowseScreen(
                                                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.folderBarDp),
                                                     ) {
                                                         if (folder.childCount > 0) FolderMeta("", folder.childCount, " 个子目录")
-                                                        if (folder.directTracks > 0) FolderMeta("", folder.directTracks, " 首本层歌曲")
-                                                        if (folder.totalTracks > folder.directTracks) FolderMeta("共 ", folder.totalTracks, " 首")
+                                                        val moreSongs = folder.totalTracks > folder.directTracks
+                                                        if (folder.directTracks > 0 && (moreSongs || folder.totalMvs == 0)) {
+                                                            FolderMeta("", folder.directTracks, " 首本层歌曲")
+                                                        }
+                                                        if (folder.totalMvs > 0) {
+                                                            val prefix = if (moreSongs || folder.totalMvs > folder.directMvs) "共 " else ""
+                                                            FolderMeta(prefix + folder.mediaCounts(), maxLines = 2)
+                                                        } else if (moreSongs) FolderMeta("共 ", folder.totalTracks, " 首")
                                                         if (folder.directTracks <= 512 && duration.isNotEmpty()) FolderMeta(duration)
-                                                        if (d.randomExcluded || d.inheritedFrom != null) {
+                                                        if (folder.totalTracks > 0 && (d.randomExcluded || d.inheritedFrom != null)) {
                                                             FolderMeta(
                                                                 if (d.randomExcluded) "不参与随机" else "继承排除：${d.inheritedFrom?.name}",
                                                                 color = palette.stone,
@@ -906,39 +914,35 @@ fun FolderBrowseScreen(
                                                     }
                                                     // 大目录的时长独占一行，读完后不会挤动其他信息或歌曲。
                                                     if (folder.directTracks > 512) FolderMeta(if (preview) "正在统计时长…" else duration)
-                                                    ListAboutBlock(d.about, Modifier.padding(top = DesignTokens.Layout.spaceSmDp))
+                                                    if (folder.totalTracks > 0) ListAboutBlock(d.about, Modifier.padding(top = DesignTokens.Layout.spaceSmDp))
                                                 }
                                             }
 
-                                            FlowRow(
+                                            if (folder.totalTracks > 0) FlowRow(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                                                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                                             ) {
                                                 val recursive = isPureCategory
-                                                if (folder.totalTracks > 0) {
-                                                    FolderActionButton(
-                                                        label = when {
-                                                            isPureCategory -> "播放全部（${grouped(folder.totalTracks)} 首）"
-                                                            isMixed -> "播放当前（${grouped(folder.directTracks)} 首）"
-                                                            else -> "播放文件夹"
-                                                        }, primary = true, withPlayIcon = true,
-                                                        busy = playing == "${folder.id}:$recursive:false",
-                                                        onClick = { playFolder(folder.id, recursive) },
-                                                    )
-                                                    if (d.listening.ordered || d.resume != null) FolderActionButton(
-                                                        "按顺序从头放", false, busy = playing == "${folder.id}:$recursive:true",
-                                                        onClick = { playFolder(folder.id, recursive, restart = true) })
-                                                }
+                                                FolderActionButton(
+                                                    label = when {
+                                                        isPureCategory -> "播放全部（${grouped(folder.totalTracks)} 首）"
+                                                        isMixed -> "播放当前（${grouped(folder.directTracks)} 首）"
+                                                        else -> "播放文件夹"
+                                                    }, primary = true, withPlayIcon = true,
+                                                    busy = playing == "${folder.id}:$recursive:false",
+                                                    onClick = { playFolder(folder.id, recursive) },
+                                                )
+                                                if (d.listening.ordered || d.resume != null) FolderActionButton(
+                                                    "按顺序从头放", false, busy = playing == "${folder.id}:$recursive:true",
+                                                    onClick = { playFolder(folder.id, recursive, restart = true) })
                                                 if (isMixed) {
                                                     FolderActionButton("含子目录（${grouped(folder.totalTracks)} 首）", false,
                                                         busy = playing == "${folder.id}:true:false", onClick = { playFolder(folder.id, true) })
                                                     if (d.resume?.recursive == true) FolderActionButton("按顺序从头放", false,
                                                         busy = playing == "${folder.id}:true:true", onClick = { playFolder(folder.id, true, restart = true) })
                                                 }
-                                                if (folder.totalTracks > 0) {
-                                                    FolderAddAll(folder.id, folder.totalTracks, enabled = !preview)
-                                                }
+                                                FolderAddAll(folder.id, folder.totalTracks, enabled = !preview)
                                             }
                                         }
                                     }
@@ -1016,7 +1020,7 @@ fun FolderBrowseScreen(
                                                     modifier = Modifier
                                                         .height(DesignTokens.Layout.folderResumeHeightDp)
                                                         .clip(RoundedCornerShape(DesignTokens.Layout.space3xlDp))
-                                                        .background(palette.stone)
+                                                        .glass(palette, GlassLayer.Primary)
                                                         .padding(horizontal = DesignTokens.Layout.folderGlyphSmallDp),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -1028,7 +1032,7 @@ fun FolderBrowseScreen(
                                 }
 
                                 // 规则折叠条（克制单行，无营销副标题，原生 TfSwitch）
-                                item(key = "rules_${folder.id}") {
+                                if (folder.totalTracks > 0) item(key = "rules_${folder.id}") {
                                     LiquidGlassSurface(
                                         shape = RoundedCornerShape(DesignTokens.Layout.space3xlDp),
                                         elevation = 0.dp,
@@ -1180,7 +1184,7 @@ fun FolderBrowseScreen(
 
                                 if (d.children.isNotEmpty()) {
                                     item(key = "sub_head") {
-                                        ChildFolderHeading(d.children.size, folder.id != "fld:all", childSort, childGallery,
+                                        ChildFolderHeading(d.children.size, folder.id != "fld:all" && folder.totalTracks > 0, childSort, childGallery,
                                             onSort = { childSort = it }, gallery = ::gallery)
                                     }
 
@@ -1236,13 +1240,10 @@ fun FolderBrowseScreen(
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
-                                                        val sub = buildString {
-                                                            if (child.childCount > 0) append("${grouped(child.childCount)} 个目录 · ")
-                                                            append("${grouped(child.totalTracks)} 首")
-                                                        }
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(sub, color = palette.ink2, fontSize = DesignTokens.TypeSize.micro, maxLines = 1, modifier = Modifier.weight(1f, false))
-                                                            if (child.randomExcluded || child.inheritedExcluded) ExcludedIcon()
+                                                            Text(child.summary(), color = palette.ink2, fontSize = DesignTokens.TypeSize.micro,
+                                                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                                                            if (child.showExclusion) ExcludedIcon()
                                                         }
                                                     }
                                                     if (child.totalTracks > 0) {
@@ -1258,8 +1259,7 @@ fun FolderBrowseScreen(
                                     }
                                 }
 
-                                // 本层歌曲列表
-                                if (d.children.isEmpty() && d.tracks.isEmpty()) {
+                                if (d.children.isEmpty() && d.tracks.isEmpty() && videos.isEmpty()) {
                                     item(key = "folder_empty") {
                                         Column(
                                             modifier = Modifier.fillMaxWidth().padding(vertical = DesignTokens.Layout.space6xlDp),
@@ -1271,54 +1271,61 @@ fun FolderBrowseScreen(
                                         }
                                     }
                                 }
-                                if (d.tracks.isNotEmpty()) {
+                                if (videos.isNotEmpty()) {
+                                    val matches = rows.shownVideos
+                                    item(key = "videos_head") {
+                                        Column(Modifier.padding(bottom = DesignTokens.Layout.spaceLgDp)) {
+                                            FolderSectionHead("MV", matches.size) {}
+                                            val label = if (tracks.isEmpty()) "筛选本层 MV" else "筛选本层歌曲和 MV"
+                                            FolderFilter(fileFilter, label) { fileFilter = it }
+                                        }
+                                    }
+                                    if (matches.isEmpty() && filteredTracks.isEmpty() && !preview) item(key = "videos_none") {
+                                        Text(if (tracks.isEmpty()) "本层没有匹配的 MV。" else "本层没有匹配的歌曲或 MV。",
+                                            color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
+                                    }
+                                    catalogRows(matches, videoCols, "video_${folder.id}", { it.id.toString() }) { row ->
+                                        Row(Modifier.fillMaxWidth().padding(bottom = DesignTokens.Layout.spaceLgDp),
+                                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xlDp)) {
+                                            row.forEach { video ->
+                                                FolderVideoRow(video, Modifier.weight(1f)) {
+                                                    if (active && detail === d && rows.filter.trim() == fileFilter.trim()) {
+                                                        // 先前点的歌曲可能仍在等尾批，不能在视频开始后突然起播。
+                                                        playJob?.cancel()
+                                                        onOpenVideo(folder.name, matches, video)
+                                                    }
+                                                }
+                                            }
+                                            if (row.size < videoCols) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                                if (tracks.isNotEmpty() && (videos.isEmpty() || filteredTracks.isNotEmpty() || selection.active)) {
                                     item(key = "tracks_head") {
                                         Column(Modifier.padding(bottom = DesignTokens.Layout.spaceSmDp)) {
-                                            FolderSectionHead("本层歌曲", if (preview) folder.directTracks else filteredTracks.size) {
+                                            FolderSectionHead("本层歌曲", if (preview && fileFilter.isBlank()) folder.directTracks else filteredTracks.size) {
                                                 FolderSortPick(trackSorts, effSort) {
                                                     if (it == effSort) return@FolderSortPick
                                                     if (preview) {
                                                         playJob?.cancel()
+                                                        detailJob?.cancel()
+                                                        detailJob = null
                                                         detail = null
                                                     }
                                                     trackSort = it
                                                 }
                                                 BatchSelectButton(selection, filteredTracks, radius = DesignTokens.Layout.dockBottomMarginDp, enabled = !preview)
                                             }
-                                            if (preview) {
-                                                Spacer(Modifier.height(DesignTokens.Layout.folderSearchHeightDp))
-                                            } else if (d.tracks.size > 8) {
-                                                LiquidGlassSurface(
-                                                    shape = RoundedCornerShape(DesignTokens.Layout.spaceXlDp),
-                                                    elevation = 0.dp,
-                                                    modifier = Modifier.fillMaxWidth().height(DesignTokens.Layout.folderSearchHeightDp),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxSize().padding(horizontal = DesignTokens.Layout.spaceXlDp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
-                                                    ) {
-                                                        TfVectorIcon(icon = TfIcon.Search, tint = palette.ink2, size = DesignTokens.Layout.folderGlyphDp)
-                                                        BasicTextField(
-                                                            value = trackFilter,
-                                                            onValueChange = { trackFilter = it },
-                                                            singleLine = true,
-                                                            textStyle = TextStyle(color = palette.ink, fontSize = DesignTokens.TypeSize.folderBody),
-                                                            cursorBrush = SolidColor(palette.stone),
-                                                            modifier = Modifier.weight(1f),
-                                                            decorationBox = { inner ->
-                                                                if (trackFilter.isEmpty()) {
-                                                                    Text("定位歌曲，按本层顺序连播", color = palette.ink3, fontSize = DesignTokens.TypeSize.folderBody)
-                                                                }
-                                                                inner()
-                                                            },
-                                                        )
-                                                    }
+                                            if (!preview) DownloadCollection(filteredTracks, label = if (fileFilter.isBlank()) "下载本层歌曲" else "下载筛选结果")
+                                            if (videos.isEmpty()) {
+                                                if (preview) Spacer(Modifier.height(DesignTokens.Layout.folderSearchHeightDp))
+                                                else if (tracks.size > 8 || fileFilter.isNotEmpty()) {
+                                                    FolderFilter(fileFilter, "定位歌曲，按本层顺序连播") { fileFilter = it }
                                                 }
                                             }
                                         }
                                     }
-                                    if (filteredTracks.isEmpty()) item(key = "tracks_none") {
+                                    if (videos.isEmpty() && filteredTracks.isEmpty()) item(key = "tracks_none") {
                                         Text("当前目录下没有匹配的歌曲。", color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
                                     }
                                     keyedItemsIndexed(filteredTracks, "folder", Track::id) { idx, track ->
@@ -1343,11 +1350,11 @@ fun FolderBrowseScreen(
                                                 } else onPlayFolderQueue(d.tracks, start, 0L, d.listId, d.listening.ordered)
                                             }, onToggleFavorite = { favoriteAction?.invoke(song) }, onOpenMenu = { onOpenTrackMenu(song) })
                                     }
-                                    if (preview) item(key = "reading") {
-                                        Text("正在读取其余 ${grouped(folder.directTracks - d.tracks.size)} 首…",
-                                            color = palette.ink2, fontSize = DesignTokens.TypeSize.folderNote,
-                                            modifier = Modifier.padding(vertical = DesignTokens.Layout.spaceXlDp))
-                                    }
+                                }
+                                if (preview) item(key = "reading") {
+                                    Text("正在读取其余 ${grouped(folder.directTracks - d.tracks.size)} 首…",
+                                        color = palette.ink2, fontSize = DesignTokens.TypeSize.folderNote,
+                                        modifier = Modifier.padding(vertical = DesignTokens.Layout.spaceXlDp))
                                 }
                             }
                         }
@@ -1448,17 +1455,13 @@ private fun FolderGalleryCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val sub = buildString {
-                if (child.childCount > 0) append("${grouped(child.childCount)} 个目录 · ")
-                append("${grouped(child.totalTracks)} 首")
-            }
-            if (child.randomExcluded || child.inheritedExcluded) ExcludedIcon()
+            if (child.showExclusion) ExcludedIcon()
             Text(
-                text = sub,
+                text = child.summary(),
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.micro,
                 lineHeight = DesignTokens.TypeSize.microLineHeight,
-                maxLines = 1,
+                maxLines = if (child.totalMvs > 0) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -1481,7 +1484,7 @@ internal fun totalDurationText(ms: Long): String {
 
 /** 封面右边的一小段信息：数字加粗，段与段之间只留空。 */
 @Composable
-private fun FolderMeta(before: String, count: Int? = null, after: String = "", color: Color = LocalPalette.current.ink2) {
+private fun FolderMeta(before: String, count: Int? = null, after: String = "", color: Color = LocalPalette.current.ink2, maxLines: Int = 1) {
     val bright = LocalPalette.current.ink
     Text(
         text = buildAnnotatedString {
@@ -1491,12 +1494,44 @@ private fun FolderMeta(before: String, count: Int? = null, after: String = "", c
         },
         color = color,
         fontSize = DesignTokens.TypeSize.folderSmall,
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )
 }
 
-/** 「子文件夹」「本层歌曲」的标题行；放不下时右边的工具换到下一行。 */
+@Composable
+private fun FolderFilter(value: String, hint: String, onChange: (String) -> Unit) {
+    val palette = LocalPalette.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(DesignTokens.Layout.spaceXlDp),
+        layer = GlassLayer.Field,
+        elevation = 0.dp,
+        modifier = Modifier.fillMaxWidth().height(DesignTokens.Layout.folderSearchHeightDp)
+            .spec("folder.filter", radius = DesignTokens.Layout.spaceXlDp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = DesignTokens.Layout.spaceXlDp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
+        ) {
+            TfVectorIcon(icon = TfIcon.Search, tint = palette.ink2, size = DesignTokens.Layout.folderGlyphDp)
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = TextStyle(color = palette.ink, fontSize = DesignTokens.TypeSize.folderBody),
+                cursorBrush = SolidColor(palette.stone),
+                modifier = Modifier.weight(1f).semantics { contentDescription = hint },
+                decorationBox = { inner ->
+                    if (value.isEmpty()) Text(hint, color = palette.ink3, fontSize = DesignTokens.TypeSize.folderBody)
+                    inner()
+                },
+            )
+        }
+    }
+}
+
+/** 子文件夹、MV 和歌曲的标题行，放不下时右边的工具换到下一行。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FolderSectionHead(title: String, count: Int, tools: @Composable () -> Unit) {
@@ -1602,7 +1637,7 @@ private fun LayoutToggleIcon(
             .size(width = DesignTokens.Layout.folderTouchDp, height = DesignTokens.Layout.folderToolbarHeightDp)
             .semantics { contentDescription = if (isGrid) "画廊视图" else "列表视图" }
             .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
-            .background(if (selected) palette.ink.copy(alpha = 0.14f) else Color.Transparent)
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Quiet)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1638,13 +1673,13 @@ private fun FolderActionButton(
         modifier = Modifier
             .height(DesignTokens.Layout.folderToolbarHeightDp)
             .clip(RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp))
-            .background(if (primary) palette.stone else palette.ink.copy(alpha = 0.10f))
             .clickable(enabled = !busy, onClick = onClick)
+            .glass(palette, if (primary) GlassLayer.Primary else GlassLayer.Control)
             .padding(horizontal = if (primary) DesignTokens.Layout.gutterDp else DesignTokens.Layout.folderGlyphDp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
     ) {
-        if (busy) PlaybackSpinner() else if (withPlayIcon) {
+        if (busy) PlaybackSpinner(if (primary) palette.inkOnStone else palette.actionInk()) else if (withPlayIcon) {
             TfVectorIcon(
                 icon = TfIcon.Play,
                 tint = if (primary) palette.inkOnStone else palette.inkBright,
@@ -1798,7 +1833,7 @@ private fun FolderTreeList(
                     .fillMaxWidth()
                     .height(DesignTokens.Layout.folderGlyphLargeDp)
                     .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
-                    .background(palette.ink.copy(alpha = 0.07f))
+                    .glass(palette, GlassLayer.Field)
                     .padding(horizontal = DesignTokens.Layout.spaceLgDp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -1873,24 +1908,7 @@ private fun FolderTreeList(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(pillShape)
-                            .then(
-                                if (isActive) {
-                                    Modifier
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    palette.stone.copy(alpha = 0.14f),
-                                                    palette.ink.copy(alpha = 0.08f),
-                                                ),
-                                            ),
-                                        )
-                                        .border(
-                                            width = DesignTokens.Layout.folderStrokeDp,
-                                            color = Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.65f),
-                                            shape = pillShape,
-                                        )
-                                } else Modifier,
-                            ),
+                            .glass(palette, if (isActive) GlassLayer.Selected else GlassLayer.Quiet),
                     ) {
                         Row(
                             modifier = Modifier
@@ -1920,6 +1938,8 @@ private fun FolderTreeList(
                             }
                             when {
                                 row.node.id == "fld:all" -> LayoutToggleIcon(true, true) { onSelect(row.node.id) }
+                                row.node.videoOnly || row.node.source == "mv" ->
+                                    TfVectorIcon(TfIcon.Film, palette.ink2, size = DesignTokens.Layout.gutterDp)
                                 row.node.relPath.isBlank() && row.node.source.isNotBlank() -> SourceBadgeIcon(
                                     if (row.node.source == "files") "folder" else row.node.source, size = DesignTokens.Layout.gutterDp)
                                 else -> FolderGlyphIcon(palette.ink2, open = isActive || row.hasChildren && row.expanded)
@@ -1939,23 +1959,25 @@ private fun FolderTreeList(
                                     }
                                 }
                             }
-                            Text(
-                                text = displayName,
-                                color = if (isActive) palette.inkBright else palette.ink,
-                                fontSize = DesignTokens.TypeSize.folderBody,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (row.node.randomExcluded || row.node.inheritedExcluded) {
+                            val countColor = if (isActive) palette.ink2 else palette.ink3
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    color = if (isActive) palette.inkBright else palette.ink,
+                                    fontSize = DesignTokens.TypeSize.folderBody,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                // 侧栏和深层目录横向空间有限，两种数量放到名字下方。
+                                if (row.node.totalMvs > 0) Text(row.node.mediaCounts(), color = countColor,
+                                    fontSize = DesignTokens.TypeSize.folderTiny, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (row.node.showExclusion) {
                                 TfVectorIcon(icon = TfIcon.Mute, tint = palette.ink3, size = DesignTokens.Layout.spaceXlDp)
                             }
-                            Text(
-                                text = row.node.totalTracks.toString(),
-                                color = if (isActive) palette.ink2 else palette.ink3,
-                                fontSize = DesignTokens.TypeSize.folderTiny,
-                            )
+                            if (row.node.totalMvs == 0) Text(row.node.mediaCounts(), color = countColor,
+                                fontSize = DesignTokens.TypeSize.folderTiny)
                             if (row.node.totalTracks > 0) tool("播放 ${row.node.name}", TfIcon.Play) { onPlay(row.node) }
                         }
                     }

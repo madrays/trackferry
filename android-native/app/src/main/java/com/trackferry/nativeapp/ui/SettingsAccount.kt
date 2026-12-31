@@ -1,6 +1,5 @@
 package com.trackferry.nativeapp.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +18,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.SvgPathIcon
@@ -199,7 +200,7 @@ internal fun MyAccountCard(
                                         color = palette.ink2,
                                         fontSize = DesignTokens.TypeSize.micro,
                                         maxLines = 1,
-                                        modifier = Modifier.clip(CircleShape).background(palette.ink.copy(alpha = 0.08f))
+                                        modifier = Modifier.clip(CircleShape).glass(palette, GlassLayer.Inset)
                                             .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceXsDp),
                                     )
                                 }

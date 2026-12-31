@@ -133,6 +133,8 @@ public sealed partial class DetachedQueueWindow : Window
         }
     }
 
+    private void OnQueueActions(object sender, RoutedEventArgs e) => Controls.QueueActions.Open((Button)sender);
+
     private void RenderQueueList()
     {
         var p = _services.ThemeManager.CurrentPalette;
@@ -160,6 +162,7 @@ public sealed partial class DetachedQueueWindow : Window
 
         var tracks = store.Queue.ToArray();
         var current = store.CurrentQueueIndex;
+        var revision = store.QueueRevision;
         if (tracks.Length == 0) return;
         Controls.VirtualRows.AddTo(QueueItemsStack, tracks.Length, idx =>
         {
@@ -226,6 +229,7 @@ public sealed partial class DetachedQueueWindow : Window
                 ToolTipService.SetToolTip(removeBtn, $"从队列移出《{t.Title}》");
                 removeBtn.Click += async (_, _) =>
                 {
+                    if (store.QueueRevision != revision) return;
                     var result = await store.RemoveAsync(idx);
                     if (!result.Ok) _services.MainWindow?.ShowToast(result.Message);
                     RenderQueueList();
@@ -250,13 +254,17 @@ public sealed partial class DetachedQueueWindow : Window
             {
                 if (!isCurrent) rowCard.Background = new SolidColorBrush(Colors.Transparent);
             };
-            rowCard.Tapped += async (_, _) =>
+            var play = new Button { Content = rowCard, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(play, $"播放第 {idx + store.QueuePageOffset + 1} 首 {t.Title}");
+            play.Click += async (_, _) =>
             {
+                if (store.QueueRevision != revision || isCurrent || !t.CanPlay) return;
                 await store.PlayQueueIndexAsync(idx);
                 RenderQueueList();
             };
 
-            return rowCard;
+            return play;
         });
     }
 

@@ -267,6 +267,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.TV != nil {
 		mux.Handle(tvAPI+"/", s.tvHandler(true))
+		s.tvFolderRoutes(mux, "/api/tv")
 		admin("GET /api/tv/devices", s.tvDevices)
 		admin("POST /api/tv/devices", s.tvApprove)
 		admin("PUT /api/tv/devices/{id}", s.tvRename)
@@ -459,6 +460,7 @@ func (s *Server) Handler() http.Handler {
 		member("GET /api/mv", s.mvList)
 		member("GET /api/mv/{track}", s.mvOf)
 		member("GET /api/mv/{track}/stream", s.mvStream)
+		member("GET /api/mv/video/{id}/stream", s.videoStream)
 		admin("PUT /api/mv/{track}", s.mvSave)
 		admin("GET /api/mv/pool", s.mvPool)
 		admin("GET /api/mv/folders", s.mvFolders)
@@ -1170,6 +1172,7 @@ func (s *Server) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 		Mode         string  `json:"mode"`
 		Hush         *string `json:"hush"`
 		MP3          *bool   `json:"mp3"`
+		WMAMP3       *bool   `json:"wma_mp3"`
 		CoverAudioID *string `json:"cover_audio_id"`
 		RoutePin     *string `json:"route_pin"`
 	}
@@ -1182,6 +1185,22 @@ func (s *Server) deviceUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MP3 != nil {
 		s.deviceMP3(w, r, *req.MP3)
+		return
+	}
+	if req.WMAMP3 != nil {
+		id := r.PathValue("id")
+		err := s.Store.SetDeviceWMAMP3(r.Context(), id, *req.WMAMP3)
+		var d store.Device
+		if err == nil {
+			d, err = s.Store.Device(r.Context(), id)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "no_device", "没有这台音箱")
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		} else {
+			writeJSON(w, http.StatusOK, s.deviceView(d))
+		}
 		return
 	}
 	if req.CoverAudioID != nil {
@@ -1442,7 +1461,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 		next.ServeHTTP(w, r)
 	})
 }

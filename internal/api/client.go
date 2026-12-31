@@ -110,6 +110,7 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("GET "+clientAPI+"/mv", s.mvList)
 	dev("GET "+clientAPI+"/mv/{track}", s.mvOf)
 	dev("GET "+clientAPI+"/mv/{track}/stream", s.mvStream)
+	dev("GET "+clientAPI+"/mv/video/{id}/stream", s.videoStream)
 	// 管理 MV 文件夹和改配：复用网页的处理函数和管理员权限检查，普通成员 403。
 	clientAdmin := func(pattern string, h http.HandlerFunc) {
 		s.recordRoute(pattern, RouteClient)
@@ -272,6 +273,10 @@ func (s *Server) clientAuthCore(next http.Handler, allowQuery bool) http.Handler
 		}
 		sum := sha256.Sum256([]byte(token))
 		dev, u, err := s.Store.ClientUserByToken(r.Context(), sum[:])
+		if isAuthStoreError(err) {
+			writeAuthUnavailable(w)
+			return
+		}
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="trackferry-client"`)
 			writeError(w, http.StatusUnauthorized, "client_unauthorized", "设备令牌无效或已被吊销")

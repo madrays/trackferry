@@ -3,7 +3,9 @@ package takeover
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"trackferry/internal/intent"
+	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/live"
 	"trackferry/internal/names"
@@ -339,6 +342,94 @@ func (d *Dispatcher) begin(ctx context.Context, dev string) (context.Context, fu
 	return ctx, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return g.n == n }, cancel
 }
 
+// PlainWMA 只认音乐文件夹的实体文件和飞牛独立歌曲。STRM 也可能推断出 wma。
+func PlainWMA(t store.TrackRow) bool {
+	if t.Cue != nil || t.Format != "wma" || t.StreamGUID != "" {
+		return false
+	}
+	if t.GUID != "" {
+		return t.Path == library.RemotePrefix+t.GUID
+	}
+	return !strings.HasPrefix(t.Path, library.RemotePrefix) && filepath.IsLocal(filepath.FromSlash(t.Path)) &&
+		strings.EqualFold(filepath.Ext(t.Path), ".wma")
+}
+
+var errWMAMP3 = errors.New("WMA 转 MP3 失败，未向音箱发送原件")
+
+func preparationNote(err error) string {
+	if errors.Is(err, errWMAMP3) {
+		return errWMAMP3.Error()
+	}
+	return "准备音频失败"
+}
+
+// WMAAsMP3 is an explicit choice. A failed conversion must not send the original.
+func WMAAsMP3(ctx context.Context, streams Streams, rel, label string, length time.Duration) (*stream.Handle, error) {
+	ctx, cancel := context.WithTimeout(ctx, mp3Wait)
+	defer cancel()
+	h, err := streams.SongMP3(ctx, rel, label, length)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%w", errWMAMP3, err)
+	}
+	if h == nil {
+		return nil, errWMAMP3
+	}
+	return h, nil
+}
+
+func (d *Dispatcher) wmaMP3(ctx context.Context, dev string) (bool, error) {
+	if d.Store == nil {
+		return false, nil
+	}
+	dv, err := d.Store.Device(ctx, dev)
+	if err != nil {
+		return false, fmt.Errorf("读取音箱 WMA 设置失败：%w", err)
+	}
+	return dv.WMAMP3, nil
+}
+
+// SpeakerRouter checks the exact copy SongMP3 would use for this speaker.
+// A miss leaves the normal readability check in place, including for songs
+// only being queued. trackOf still prepares the audio when its turn comes.
+func (d *Dispatcher) SpeakerRouter(ctx context.Context, dev string, r *routing.Router) *routing.Router {
+	cache, ok := d.Streams.(interface{ HasAt(string, int, bool) bool })
+	if !ok || r.Openable == nil {
+		return r
+	}
+	return r.WithReadyCopy(func(t store.TrackRow) bool {
+		if !PlainWMA(t) || t.StreamGUID != "" {
+			return false
+		}
+		// A pointer can also have format=wma. It has no WMA file cache.
+		if t.GUID != "" {
+			if t.Path != library.RemotePrefix+t.GUID {
+				return false
+			}
+		} else if strings.HasPrefix(t.Path, library.RemotePrefix) || !filepath.IsLocal(filepath.FromSlash(t.Path)) ||
+			!strings.EqualFold(filepath.Ext(t.Path), ".wma") {
+			return false
+		}
+		on, err := d.wmaMP3(ctx, dev)
+		return err == nil && on && cache.HasAt(t.Path, stream.Rates[0], false)
+	})
+}
+
+func (d *Dispatcher) decider(ctx context.Context, dev string) Decider {
+	if r, ok := d.Router.(*routing.Router); ok {
+		return d.SpeakerRouter(ctx, dev, r)
+	}
+	return d.Router
+}
+
+func (d *Dispatcher) nextTrack(ctx context.Context, dev string, id int64, list string) (*routing.Route, bool) {
+	if r, ok := d.Router.(*routing.Router); ok && r.Library != nil && r.Openable != nil {
+		if t, found := r.Library.Track(id); found && PlainWMA(t) {
+			return d.SpeakerRouter(ctx, dev, r).Next(id, list)
+		}
+	}
+	return d.Next(id, list)
+}
+
 // TrackOf prepares a route's audio. ok is false when Xiao AI keeps the request.
 func (d *Dispatcher) TrackOf(dev string, rt *routing.Route, tr *live.Trace) (Track, bool, error) {
 	return d.trackOf(context.Background(), dev, rt, tr)
@@ -350,9 +441,23 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 	converted := false
 	keepOnline := false
 	length := time.Duration(rt.DurationMS) * time.Millisecond
+	m := rt.Match()
+	wma := m != nil && PlainWMA(m.TrackRow)
 	switch {
-	case rt.Match() != nil:
-		if (rt.Match().Cue == nil || rt.Match().Cue.Local != nil) && d.MP3 != nil && d.MP3(dev) {
+	case m != nil:
+		if wma {
+			converted, err = d.wmaMP3(ctx, dev)
+			if err != nil {
+				return Track{}, false, err
+			}
+			if converted {
+				h, err = WMAAsMP3(ctx, d.Streams, rt.Path, rt.Label(), length)
+				if err != nil {
+					return Track{}, false, err
+				}
+				rt.Because("转码", "按这台音箱的设置把 WMA 转成 320k MP3")
+			}
+		} else if (m.Cue == nil || m.Cue.Local != nil) && d.MP3 != nil && d.MP3(dev) {
 			ctx, cancel := context.WithTimeout(context.Background(), mp3Wait)
 			start := time.Now()
 			h, err = d.Streams.SongMP3(ctx, rt.Path, rt.Label(), length)
@@ -382,7 +487,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 				h, err = d.Streams.Song(rt.Path, rt.Label(), length)
 			}
 		}
-		if h != nil && h.Lossless() && d.Store != nil {
+		if !wma && h != nil && h.Lossless() && d.Store != nil {
 			if dv, e := d.Store.Device(context.Background(), dev); e == nil && xiaomi.NoFLAC(dv.Hardware) {
 				if dv.MP3Off {
 					rt.Because("格式", "这个型号据说放不了无损原文件，你关了“无损转 MP3”：不出声就在音箱页打开它")
@@ -408,7 +513,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 	// No Duration: a song the user paused must not be cut off by the clock. Its end is the
 	// speaker asking for the first byte again.
 	track := Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
-		Length: length, Lost: h.Lost, Resume: d.resumerFor(dev, h, tr), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: converted,
+		Length: length, Lost: h.Lost, Resume: d.resumerFor(dev, h, tr), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: converted, WMA: wma,
 		onStart: func(fetched <-chan struct{}) {
 			d.mu.Lock()
 			if d.sent == nil {
@@ -428,7 +533,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 			if dv, e := d.Store.Device(context.Background(), dev); e == nil {
 				ApplyTrackRoute(&track, h, dv, srv)
 				// 若主线路是在家无损、备选线路是在外，且用户未显式关闭转码，首次切在外时按需快速准备 320k MP3 省流版本。
-				if rt.Match() != nil && !converted && h.Lossless() && !dv.MP3Off && track.AltRoute == store.RouteAway {
+				if m != nil && !wma && !converted && h.Lossless() && !dv.MP3Off && track.AltRoute == store.RouteAway {
 					rel, lbl, awayBase := rt.Path, rt.Label(), srv.AwayBase()
 					track.AltPrepare = func(pctx context.Context) (Track, bool) {
 						if awayBase == "" {
@@ -469,8 +574,7 @@ func (d *Dispatcher) resumerFor(dev string, h *stream.Handle, tr *live.Trace) fu
 	return RoutedResumer(h, tr, d.Store, dev, srv)
 }
 
-// mp3Wait is the longest a speaker waits for a conversion before it gets the original file.
-// The conversion goes on and is kept for the next time.
+// mp3Wait limits how long the speaker waits. Only lossless songs fall back to originals.
 var mp3Wait = 90 * time.Second
 
 // warm converts the song after the current one of q while it plays.
@@ -486,6 +590,15 @@ func (d *Dispatcher) warm(q *queue) {
 	if id <= 0 || d.Next == nil {
 		return
 	}
+	// Check the index first so WMA-only conversion never probes unrelated songs.
+	if router, ok := d.Router.(*routing.Router); ok && router.Library != nil {
+		if t, found := router.Library.Track(id); found && PlainWMA(t) {
+			if on, _ := d.wmaMP3(context.Background(), q.dev); on {
+				d.Streams.WarmMP3(t.Path)
+			}
+			return
+		}
+	}
 	if d.MP3 == nil || !d.MP3(q.dev) {
 		if d.WarmCue != nil {
 			d.WarmCue(id)
@@ -493,6 +606,11 @@ func (d *Dispatcher) warm(q *queue) {
 		return
 	}
 	if rt, ok := d.song(q, id); ok && rt.Match() != nil {
+		if PlainWMA(rt.Match().TrackRow) {
+			if on, _ := d.wmaMP3(context.Background(), q.dev); !on {
+				return
+			}
+		}
 		d.Streams.WarmMP3(rt.Path)
 	}
 }
@@ -678,6 +796,7 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		stage(store.StageNative, rt.Reason)
 		return
 	}
+	controlReason := "播放控制由小爱处理"
 	if q := d.queued(c.DeviceID); take && q != nil && (in.Control == "next" || in.Control == "previous") {
 		rt, req, ok := d.skip(ctx, q, c, hardware, tr)
 		if !current() {
@@ -703,6 +822,9 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			stage(store.StageTakenOver, rt.Source)
 			return
 		}
+		if !ok && rt != nil {
+			controlReason = rt.Reason
+		}
 	}
 	if in.Kind == intent.KindControl {
 		if in.Control == "next" || in.Control == "previous" {
@@ -718,7 +840,7 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			d.Engine.Release(c.DeviceID)
 			d.Engine.Hear(c.DeviceID, Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)})
 		}
-		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: "播放控制由小爱处理"}
+		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: controlReason}
 		rt.Because("听成", "%s", routing.Heard(c.Query, in))
 		rt.Because("交给小爱", "暂停、继续、停止、切歌由小爱自己做")
 		d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
@@ -746,7 +868,7 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	if d.MP3 != nil && d.MP3(c.DeviceID) {
 		ctx = routing.PreferMP3(ctx)
 	}
-	rt := d.Router.Decide(ctx, in, c.Query)
+	rt := d.decider(ctx, c.DeviceID).Decide(ctx, in, c.Query)
 	rt.Preview = !take
 	if rt.Decision != routing.Native {
 		if stereoRelayed {

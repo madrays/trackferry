@@ -11,19 +11,36 @@ import androidx.compose.runtime.Composable
 /** 把 [key] 算出的 key 去重：第一次出现的原样保留，之后重复的依次追加 `#1`、`#2`…… */
 fun <T> distinctKeys(items: List<T>, key: (index: Int, item: T) -> Any): List<Any> {
     val used = HashSet<Any>(items.size * 2)
+    val nextSuffix = HashMap<Any, Int>()
     return items.mapIndexed { index, item ->
         val base = key(index, item)
         if (used.add(base)) {
             base
         } else {
-            var n = 1
+            var n = nextSuffix[base] ?: 1
             var next: Any = "$base#$n"
             while (!used.add(next)) {
                 n++
                 next = "$base#$n"
             }
+            nextSuffix[base] = n + 1
             next
         }
+    }
+}
+
+/** 目录随滚动取行。行号区分重复编号，只为需要展示的行创建切片。 */
+internal fun <T> LazyListScope.catalogRows(
+    entries: List<T>,
+    columns: Int,
+    type: String,
+    id: (T) -> String,
+    content: @Composable LazyItemScope.(List<T>) -> Unit,
+) {
+    val count = (entries.size + columns - 1) / columns
+    items(count, key = { "$type:$it:${id(entries[it * columns])}" }, contentType = { type }) { row ->
+        val start = row * columns
+        content(entries.subList(start, minOf(start + columns, entries.size)))
     }
 }
 

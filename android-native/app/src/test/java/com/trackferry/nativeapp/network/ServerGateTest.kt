@@ -44,7 +44,7 @@ class ServerGateTest {
     private val rejected = CopyOnWriteArrayList<String>()
 
     private fun client(cfg: ServerConfig, active: String = "") =
-        OkHttpClient.Builder().addInterceptor(ServerGate({ cfg }, { active }, { rejected += it })).build()
+        OkHttpClient.Builder().addInterceptor(ServerGate({ cfg }, { active }, { token, _ -> rejected += token })).build()
 
     private fun get(client: OkHttpClient, url: String, token: String? = null): Int {
         val req = Request.Builder().url(url).apply { if (token != null) header("Authorization", "Bearer $token") }.build()
@@ -55,7 +55,7 @@ class ServerGateTest {
     fun listeningModeOnlySendsMusicIdentityAndOwnDeviceRequests() {
         val service = fake()
         val config = ServerConfig(lanUrl = service.base, deviceToken = "fictional")
-        val client = OkHttpClient.Builder().addInterceptor(ServerGate({ config }, { service.base }, {}, { false })).build()
+        val client = OkHttpClient.Builder().addInterceptor(ServerGate({ config }, { service.base }, { _, _ -> }, { false })).build()
         val blocked = listOf("live", "devices", "devices/1/play", "alarms", "library/missing", "acquire", "sources", "users",
             "tv/outputs", "client/v1/live", "client/v1/outputs", "client/v1/handoff", "client/v1/update/server/install")
         blocked.forEach { route ->
@@ -110,6 +110,42 @@ class ServerGateTest {
     }
 
     @Test
+    fun anOfflineMediaAddressDoesNotConfirmOrRejectAnAccount() {
+        val old = fake { Triple(401, mapOf("WWW-Authenticate" to "Bearer realm=\"trackferry-client\""), "{}") }
+        val config = ServerConfig(lanUrl = old.base, serverId = "mine", deviceToken = "fictional")
+        val c = client(config, active = "")
+        val result = runCatching { get(c, "${old.base}/api/client/v1/cover/7", config.deviceToken) }
+        assertTrue(result.exceptionOrNull() is java.io.IOException)
+        assertTrue(old.seen.isEmpty())
+        assertTrue(rejected.isEmpty())
+    }
+
+    @Test
+    fun aQueuedRequestCannotSendTheLoginToThePreviousRoute() {
+        val lan = fake()
+        val wan = fake()
+        val cfg = ServerConfig(lanUrl = lan.base, wanUrl = wan.base, deviceToken = "fictional")
+        val c = client(cfg, active = wan.base)
+        val result = runCatching { get(c, "${lan.base}/api/client/v1/library/sync", cfg.deviceToken) }
+        assertTrue(result.exceptionOrNull() is java.io.IOException)
+        assertTrue(lan.seen.isEmpty())
+        assertTrue(wan.seen.isEmpty())
+        assertTrue(rejected.isEmpty())
+    }
+
+    @Test
+    fun aConfirmedPermissionChangeStillRequestsNewPermissions() {
+        val own = fake { Triple(403, emptyMap(), """{"error":"local_only"}""") }
+        val cfg = ServerConfig(lanUrl = own.base, deviceToken = "fictional")
+        val changed = mutableListOf<String>()
+        val c = OkHttpClient.Builder().addInterceptor(ServerGate({ cfg }, { own.base }, { token, _ -> rejected += token },
+            onExperienceChanged = { changed += it })).build()
+        assertEquals(403, get(c, "${own.base}/api/devices", cfg.deviceToken))
+        assertEquals(listOf(cfg.deviceToken), changed)
+        assertTrue(rejected.isEmpty())
+    }
+
+    @Test
     fun onlyATokenRejectionSignsOut() {
         val server = fake { path ->
             if (path == "/api/password") Triple(401, emptyMap(), "{}")
@@ -135,6 +171,23 @@ class ServerGateTest {
         assertEquals(listOf("http://[fd12::1]:18561", "http://[fd12::1]"), ServerAddress.candidates("http://[fd12::1]"))
         assertTrue(ServerAddress.candidates("").isEmpty())
         assertTrue(ServerAddress.candidates("my nas").isEmpty())
+    }
+
+    @Test
+    fun savedAddressesMustFindTheOriginalServerButAnExplicitChoiceMayChangeIt() = runTest {
+        fun instance(id: String) = fake { path ->
+            val body = if (path == "/api/session") """{"setup_required":false}""" else """{"server_id":"$id"}"""
+            Triple(200, emptyMap(), body)
+        }
+        val lan = instance("other")
+        val wan = instance("mine")
+        val saved = ServerConfig(lanUrl = lan.base, wanUrl = wan.base, serverId = "mine")
+        val api = ClientApiService(client(saved))
+        assertEquals(wan.base, (api.checkSavedServer(saved) as ServerCheck.Ready).baseUrl)
+        assertTrue(api.checkSavedServer(saved.copy(serverId = "missing")) is ServerCheck.Failed)
+        assertEquals("other", (api.checkServer(lan.base) as ServerCheck.Ready).serverId)
+        assertEquals(lan.base, (api.checkSavedServer(saved.copy(serverId = "")) as ServerCheck.Ready).baseUrl)
+        assertTrue((lan.seen + wan.seen).all { it.auth == null && it.path in listOf("/api/session", "/api/client/v1/ping") })
     }
 
     @Test

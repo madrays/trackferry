@@ -1,4 +1,5 @@
 using TrackFerry.Desktop.Controls;
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -56,6 +57,7 @@ public sealed partial class SpeakersPage : Page
 
     private readonly AppServices _services = AppServices.Instance;
     private IReadOnlyList<SpeakerDevice> _speakers = Array.Empty<SpeakerDevice>();
+    private readonly SpeakerWmaOptions _wmaOptions = new();
     private IReadOnlyList<SpeakerDevice> _alarmSpeakers = Array.Empty<SpeakerDevice>();
     private IReadOnlyList<StereoPairModel> _stereoPairs = Array.Empty<StereoPairModel>();
     private bool _stereoStreamReady = true;
@@ -80,6 +82,8 @@ public sealed partial class SpeakersPage : Page
     public SpeakersPage()
     {
         InitializeComponent();
+        AlarmOnlineOptions.ResultsChanged += BindAlarmHits;
+        ConfigureAlarmRefresh();
         AlarmQueryBox.TextChanging += (_, _) => ResetAlarmSearch();
         foreach (var field in new[] { AiBaseUrlBox, AiModelBox, AiTriggerBox, AiOpenersBox, AiIdentityBox, AiPromptBox,
                                       AiVoiceUrlBox, AiVoiceModelBox, AiVoiceNameBox, AiVoiceStyleBox })
@@ -124,7 +128,7 @@ public sealed partial class SpeakersPage : Page
 
     private async Task RefreshAllAsync()
     {
-        _speakers = await _services.ApiClient.GetSpeakersAsync();
+        _speakers = await _wmaOptions.ReadAsync(_services);
         var previousDevice = _alarmSpeakers.ElementAtOrDefault(AlarmDeviceCombo.SelectedIndex)?.DeviceId;
         _alarmSpeakers = _speakers.Where(s => s.InAccount && _services.CanManageSpeakerAlarm(s.DeviceId)).ToList();
         AlarmDeviceCombo.ItemsSource = _alarmSpeakers.Select(s => s.Name).ToList();
@@ -158,6 +162,7 @@ public sealed partial class SpeakersPage : Page
 
         SpeakersPanel.Visibility = tab == "speakers" ? Visibility.Visible : Visibility.Collapsed;
         AlarmsPanel.Visibility = tab == "alarms" ? Visibility.Visible : Visibility.Collapsed;
+        SetAlarmRefresh(tab == "alarms");
         AiPanel.Visibility = tab == "ai" ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -541,6 +546,23 @@ public sealed partial class SpeakersPage : Page
             Content = controlsRow
         });
 
+        if (_wmaOptions.Create(_services, spk, result => SpeakerFeedbackText.Text = result.Message) is { } option)
+        {
+            var wmaRow = new Grid { ColumnSpacing = 12 };
+            wmaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            wmaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            wmaRow.Children.Add(option);
+            var hint = new TextBlock
+            {
+                Text = "默认直接播放原件。这台音箱放不了 WMA 时再开启。",
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(palette.Ink2)
+            };
+            Grid.SetColumn(hint, 1);
+            wmaRow.Children.Add(hint);
+            stack.Children.Add(wmaRow);
+        }
+
         // 带屏音箱默认封面 audio_id（UsesMusicApi 时显示）
         if (spk.UsesMusicApi)
         {
@@ -635,7 +657,25 @@ public sealed partial class SpeakersPage : Page
 
     private async Task RenderAlarmsAsync()
     {
-        var alarms = await _services.ApiClient.GetAlarmsAsync();
+        if (!IsLoaded || !_services.CanUseHomeControl) return;
+        var api = _services.ApiClient;
+        int request = ++_alarmRead;
+        var ct = _alarmLife?.Token ?? CancellationToken.None;
+        var alarms = api is TrackFerry.CoreBridge.Data.HttpTrackFerryApiClient client
+            ? await client.ReadAlarmsAsync(ct) : await api.GetAlarmsAsync(ct);
+        if (!IsLoaded || ct.IsCancellationRequested || request != _alarmRead || api != _services.ApiClient ||
+            !_services.CanUseHomeControl) return;
+        AlarmRefreshHint.Visibility = alarms == null ? Visibility.Visible : Visibility.Collapsed;
+        if (alarms == null)
+        {
+            AlarmRefreshHint.Text = "未能刷新闹钟，正在重试。";
+            AlarmsListStack.Children.Clear();
+            _displayedAlarms = null;
+            return;
+        }
+        if (_displayedAlarms != null && _displayedAlarms.SequenceEqual(alarms) && _alarmOwner == api) return;
+        _displayedAlarms = alarms;
+        _alarmOwner = api;
         TabAlarmsBtn.Content = alarms.Count > 0 ? $"音乐闹钟 {alarms.Count}" : "音乐闹钟";
         AlarmsListStack.Children.Clear();
         var palette = _services.ThemeManager.CurrentPalette;
@@ -694,10 +734,21 @@ public sealed partial class SpeakersPage : Page
             var stopBtn = new Button { Content = "停止", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
             async Task ActAsync(bool stop)
             {
+                if (api != _services.ApiClient || !_services.CanUseHomeControl || _alarmActing ||
+                    !(stop ? alarm.CanStop : alarm.CanSnooze)) return;
+                _alarmActing = true;
                 snoozeBtn.IsEnabled = stopBtn.IsEnabled = false;
-                var result = stop ? await _services.ApiClient.StopAlarmAsync(alarm.Id) : await _services.ApiClient.SnoozeAlarmAsync(alarm.Id);
-                SpeakerFeedbackText.Text = result.Message;
-                await RenderAlarmsAsync();
+                try
+                {
+                    var result = stop ? await api.StopAlarmAsync(alarm.Id, ct) : await api.SnoozeAlarmAsync(alarm.Id, ct);
+                    if (api == _services.ApiClient && !ct.IsCancellationRequested) SpeakerFeedbackText.Text = result.Message;
+                }
+                finally
+                {
+                    _alarmActing = false;
+                    snoozeBtn.IsEnabled = stopBtn.IsEnabled = true;
+                    if (api == _services.ApiClient && !ct.IsCancellationRequested) await RenderAlarmsAsync();
+                }
             }
             snoozeBtn.Click += async (_, _) => await ActAsync(false);
             stopBtn.Click += async (_, _) => await ActAsync(true);
@@ -734,15 +785,15 @@ public sealed partial class SpeakersPage : Page
 
                 right.Children.Add(editBtn);
                 right.Children.Add(testBtn);
-                right.Children.Add(snoozeBtn);
-                right.Children.Add(stopBtn);
+                if (alarm.CanSnooze) right.Children.Add(snoozeBtn);
+                if (alarm.CanStop) right.Children.Add(stopBtn);
                 right.Children.Add(toggle);
                 right.Children.Add(delBtn);
             }
             else
             {
-                right.Children.Add(snoozeBtn);
-                right.Children.Add(stopBtn);
+                if (alarm.CanSnooze) right.Children.Add(snoozeBtn);
+                if (alarm.CanStop) right.Children.Add(stopBtn);
                 right.Children.Add(new TextBlock
                 {
                     Text = alarm.Enabled ? "已开启 · 只读" : "已关闭 · 只读",
@@ -983,7 +1034,7 @@ public sealed partial class SpeakersPage : Page
         if (DayThuCheck.IsChecked == true) mask |= 1 << 4;
         if (DayFriCheck.IsChecked == true) mask |= 1 << 5;
         if (DaySatCheck.IsChecked == true) mask |= 1 << 6;
-        return mask == 0 ? 0b0111110 : mask;
+        return mask;
     }
 
     private void OnAlarmRepeatChanged(object sender, SelectionChangedEventArgs e)
@@ -1077,9 +1128,30 @@ public sealed partial class SpeakersPage : Page
         }
     }
 
+    private void OnAlarmSearchLoaded(object sender, RoutedEventArgs e)
+    {
+        _services.RepositoryModeChanged += OnAlarmSearchOwnerChanged;
+        if (AlarmOnlineOptions.Request.IsCancellationRequested) ResetAlarmSearch();
+    }
+
+    private void OnAlarmSearchUnloaded(object sender, RoutedEventArgs e)
+    {
+        _services.RepositoryModeChanged -= OnAlarmSearchOwnerChanged;
+        AlarmOnlineOptions.Cancel();
+    }
+
+    private void OnAlarmSearchOwnerChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!AlarmSongPanel.IsLoaded || AlarmOnlineOptions.SameOwner) return;
+        _alarmSong.Reset(null);
+        AlarmQueryBox.Text = "";
+        ResetAlarmSearch();
+    });
+
     private int ResetAlarmSearch()
     {
         var version = _alarmSong.BeginSearch();
+        AlarmOnlineOptions.BeginSearch();
         AlarmHits.ItemsSource = null;
         AlarmSearchStatus.Visibility = Visibility.Collapsed;
         AlarmSearchBtn.IsEnabled = !string.IsNullOrWhiteSpace(AlarmQueryBox.Text);
@@ -1102,30 +1174,47 @@ public sealed partial class SpeakersPage : Page
         var query = AlarmQueryBox.Text.Trim();
         if (query.Length == 0 || !AlarmSearchBtn.IsEnabled) return;
         var version = ResetAlarmSearch();
+        var request = AlarmOnlineOptions.Request;
         AlarmSearchBtn.IsEnabled = false;
         AlarmSearchStatus.Text = "正在搜索…";
         AlarmSearchStatus.Visibility = Visibility.Visible;
         try
         {
-            var result = await _services.ActiveRepository.SearchAsync(query);
-            if (!_alarmSong.IsCurrent(version)) return;
-            var hits = result.LocalTracks.Where(t => t.CanPlay).Select(t => AlarmSourceOption.FromSong(t, online: false))
-                .Concat(result.OnlineTracks.Where(t => t.CanPlay).Select(t => AlarmSourceOption.FromSong(t, online: true))).ToList();
-            AlarmHits.ItemsSource = hits;
-            var errors = string.Join(" · ", new[] { result.LibraryError, result.OnlineError }.Where(x => !string.IsNullOrWhiteSpace(x)));
-            AlarmSearchStatus.Text = errors.Length > 0 ? errors : hits.Count == 0 ? "没找到歌曲，请换个关键词" : "";
-            AlarmSearchStatus.Visibility = AlarmSearchStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var result = await _services.ActiveRepository.SearchAsync(query, request);
+            if (_alarmSong.IsCurrent(version) && AlarmOnlineOptions.IsCurrent(request)) AlarmOnlineOptions.Bind(result);
         }
         catch (Exception ex)
         {
-            if (_alarmSong.IsCurrent(version)) AlarmSearchStatus.Text = $"搜索失败：{ex.Message}";
+            if (_alarmSong.IsCurrent(version) && AlarmOnlineOptions.IsCurrent(request)) AlarmSearchStatus.Text = $"搜索失败：{ex.Message}";
         }
-        finally { if (_alarmSong.IsCurrent(version)) AlarmSearchBtn.IsEnabled = true; }
+        finally { if (_alarmSong.IsCurrent(version) && AlarmOnlineOptions.IsCurrent(request)) AlarmSearchBtn.IsEnabled = true; }
+    }
+
+    private void BindAlarmHits(OnlineSearchResults results, IReadOnlyList<TrackItem> tracks)
+    {
+        var result = results.First;
+        var hits = AlarmSearchHit.ForResults(result.LocalTracks, tracks);
+        if (AlarmHits.ItemsSource is ObservableCollection<AlarmSearchHit> previous &&
+            hits.Count >= previous.Count && previous.SequenceEqual(hits.Take(previous.Count)))
+        {
+            for (var i = previous.Count; i < hits.Count; i++) previous.Add(hits[i]);
+        }
+        else AlarmHits.ItemsSource = new ObservableCollection<AlarmSearchHit>(hits);
+        var errors = string.Join(" · ", new[] { result.LibraryError, result.OnlineError }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var empty = hits.Count == 0 && results.NoMatches;
+        AlarmSearchStatus.Text = errors.Length > 0 ? errors : empty ? "没找到歌曲，请换个关键词" : "";
+        AlarmSearchStatus.Visibility = AlarmSearchStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnAlarmHitChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue) args.ItemContainer.IsEnabled = args.Item is AlarmSearchHit { Song: not null };
     }
 
     private async void OnAlarmHitClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not AlarmSourceOption song || !AlarmHits.Items.Contains(song)) return;
+        if (e.ClickedItem is not AlarmSearchHit { Song: { } song } hit ||
+            !AlarmOnlineOptions.SameOwner || !AlarmHits.Items.Contains(hit)) return;
         var selection = _alarmSong.SelectAsync(song, json => _services.ApiClient.PrepareAlarmAsync(json));
         UpdateAlarmSaveButton();
         if (!selection.IsCompleted) AlarmSongStatus.Text = $"已选：{song.Label} · 正在核验并缓存在线音源…";
@@ -1151,9 +1240,11 @@ public sealed partial class SpeakersPage : Page
             return;
         }
         var deviceId = _alarmSpeakers[idx].DeviceId;
-        var hour = int.TryParse(AlarmHourBox.Text, out var h) ? Math.Clamp(h, 0, 23) : 7;
-        var min = int.TryParse(AlarmMinBox.Text, out var m) ? Math.Clamp(m, 0, 59) : 30;
-        var repeat = (AlarmRepeatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "cn_workday";
+        if (!ReadSchedule(out var hour, out var min, out var serverRepeat, out var mask))
+        {
+            AlarmPreviewText.Text = "请填写有效的时间并选择重复日";
+            return;
+        }
         var sourceKind = (AlarmSourceKindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "favorites";
         // T1：严格按 Go internal/alarm/service.go SourceRef JSON 序列化生成 source_ref
         var sourceRef = "{}";
@@ -1187,8 +1278,6 @@ public sealed partial class SpeakersPage : Page
         var endMode = endParts[0];
         var conflict = (AlarmConflictCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "interrupt";
         var vol = (int)Math.Round(AlarmVolumeSlider.Value);
-        var mask = repeat == "daily" ? 0b1111111 : ComputeWeekdaysMask();
-        var serverRepeat = repeat == "daily" ? "weekdays" : repeat;
 
         _savingAlarm = true;
         UpdateAlarmSaveButton();

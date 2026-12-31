@@ -40,6 +40,18 @@ internal data class PlaylistSong(val ref: SongRef, val title: String) {
     constructor(t: NasTrack) : this(SongRef.of(t), t.title)
 }
 
+private const val QUEUED_SYNC_HELP = "未同步先查转存目录是否在扫描范围内。若任务待处理，$RETRY_ACQUIRE_ON_WEB"
+
+internal fun queuedFavoriteMessage(autoScan: Boolean?): String = when (autoScan) {
+    false -> "已收藏，自动扫描已关闭，入库后请手动同步收藏"
+    else -> "已收藏，等目标曲库扫到后同步收藏。$QUEUED_SYNC_HELP"
+}
+
+internal fun queuedPlaylistMessage(name: String, autoScan: Boolean?): String = when (autoScan) {
+    false -> "转存已排队，自动扫描已关闭。等曲库扫到后请手动加入「$name」"
+    else -> "转存已排队，等目标曲库扫到后加入「$name」。$QUEUED_SYNC_HELP"
+}
+
 /**
  * 选一张歌单把歌加进去，和网页「加入歌单」同一套规矩：
  * 曲库的歌哪张都能加；在线歌只有转存开着并允许自动加歌单时，才能加进飞牛等曲库服务器的歌单（先转存再加），否则只列本地歌单。
@@ -49,6 +61,7 @@ internal data class PlaylistSong(val ref: SongRef, val title: String) {
 internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: List<Long>? = null, onSaving: (Boolean) -> Unit = {}, onResult: (String) -> Unit) {
     var lists by remember(nas) { mutableStateOf<List<Collection>?>(null) }
     var remoteOK by remember(nas) { mutableStateOf(false) }
+    var autoScan by remember(nas) { mutableStateOf<Boolean?>(null) }
     var error by remember(nas) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -58,7 +71,11 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
         error = ""
         try {
             val all = withContext(Dispatchers.IO) { nas.playlists() }
-            if (song.ref.online) remoteOK = orNull { withContext(Dispatchers.IO) { nas.acquire() } }?.let { it.ready && it.autoPlaylist } == true
+            if (song.ref.online) {
+                val overview = orNull { withContext(Dispatchers.IO) { nas.acquire() } }
+                remoteOK = overview?.let { it.ready && it.autoPlaylist } == true
+                autoScan = overview?.autoScan
+            }
             lists = all.filter { !it.readOnly && (!song.ref.online || remoteOK || it.local) }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.tvMessage("无法读取歌单") }
@@ -86,7 +103,7 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
                 when {
                     bad != null -> error = bad.message.ifBlank { "没能加入「${item.title}」" }
                     batch != null -> onResult("「${item.title}」：${targets.first().message}")
-                    targets.any { it.status == "queued" } -> onResult("正在转存《${song.title}》到曲库，入库后自动加入「${item.title}」")
+                    targets.any { it.status == "queued" } -> onResult(queuedPlaylistMessage(item.title, autoScan))
                     targets.any { it.status == "changed" } -> onResult("已加入「${item.title}」")
                     else -> onResult("「${item.title}」里已经有这首歌")
                 }
@@ -99,7 +116,7 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
         Text("加入歌单", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         FitText(song.title, color = Muted, fontSize = 16.sp)
         if (song.ref.online && lists != null && !remoteOK) Text("在线歌只能加进本地歌单", color = Muted, fontSize = 13.sp)
-        if (saving) Text("正在写入歌单…", color = Teal, fontSize = 15.sp)
+        if (saving) Text(if (song.ref.online) "正在提交，等待歌单返回结果…" else "正在写入歌单…", color = Teal, fontSize = 15.sp)
         if (error.isNotBlank()) Text(error, color = Accent, fontSize = 15.sp)
         when (val loaded = lists) {
             null -> if (error.isBlank()) Text("正在读取歌单…", color = Muted) else TvButton("重试", Modifier.focusRequester(first)) { retry++ }
@@ -121,7 +138,6 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
                 }
             }
         }
-        if (saving) Text("正在加入…", color = Muted, fontSize = 14.sp)
     }
 }
 

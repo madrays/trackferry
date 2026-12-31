@@ -21,6 +21,7 @@ import { HereQueue } from '../components/Queue';
 import { Sheet } from '../components/Sheet';
 import { MyAccountCard } from '../components/MyAccount';
 import { EQPicker } from '../components/Speaker';
+import { PreloadOptions } from '../components/PreloadCard';
 import { Recent, icon } from './PlayerTools';
 import '../pages/settings.css';
 import './listen.css';
@@ -29,12 +30,12 @@ const devices: Device[] = [];
 const tabs = [['home', '此刻'], ['search', '搜索'], ['library', '曲库'], ['charts', '榜单'], ['more', '更多']] as const;
 const settings = [
   ['history', '最近播放', '在这台设备上听过的歌', 'M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5'],
-  ['player', '播放设置', '睡眠定时、歌词大小', 'M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0'],
+  ['player', '播放设置', '睡眠定时、预加载与缓存、歌词大小', 'M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0'],
   ['quality', '音质与音效', '播放音质、均衡器', 'M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4'],
   ['account', '我的账号', '个人资料、登录设备', 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0'],
   ['about', '关于', 'TrackFerry', 'M12 11v6M12 7v.5M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'],
 ] as const;
-type Panel = typeof settings[number][0] | 'timer' | 'queue' | 'mode';
+type Panel = typeof settings[number][0] | 'timer' | 'queue' | 'mode' | 'preload';
 const about: Place = { page: 'more', id: 'about' };
 const musicHref = (place: Place) => place.page === 'more' && place.id === 'about' ? '#/more/about' : href(place);
 
@@ -120,11 +121,12 @@ function DeviceName({ reload }: { reload: () => void }) {
   </>;
 }
 
-function PlayerSettings({ timer, mode }: { timer: () => void; mode?: () => void }) {
+function PlayerSettings({ timer, preload, mode }: { timer: () => void; preload: () => void; mode?: () => void }) {
   const [size, setSize] = useState(() => localStorage.getItem('trackferry.lyrics.size') ?? '');
   return <div className="picks">
     {mode && <ModeRow listening onClick={mode} />}
     <button onClick={timer}><b>睡眠定时</b></button>
+    <button onClick={preload}><b>预加载与缓存</b></button>
     {[['small','小'], ['','中'], ['large','大']].map(([value, text]) => <button key={value} aria-pressed={size === value}
       onClick={() => { setSize(value); localStorage.setItem('trackferry.lyrics.size', value); }}><b>歌词大小 · {text}</b></button>)}
   </div>;
@@ -205,10 +207,11 @@ export default function LocalPlayer({ session, logout, modeActions }: { session:
     <DeskBar page={place.page} devices={devices} navigate={navigate} />
     {panel === 'mode' ? mode && <ModeSheet session={session} close={close} {...modeActions} />
       : panel === 'queue' ? <HereQueue onClose={close} /> : panel && <Sheet key={panel} className="listen-sheet"
-      title={settings.find(([key]) => key === panel)?.[1] ?? '睡眠定时'} onClose={close}>
+      title={panel === 'preload' ? '预加载与缓存' : settings.find(([key]) => key === panel)?.[1] ?? '睡眠定时'} onClose={close}>
       {panel === 'history' && <Recent navigate={navigate} close={close} />}
       {panel === 'timer' && <Timer close={close} />}
-      {panel === 'player' && <PlayerSettings timer={() => show('timer')} mode={mode} />}
+      {panel === 'player' && <PlayerSettings timer={() => show('timer')} preload={() => show('preload')} mode={mode} />}
+      {panel === 'preload' && <PreloadOptions />}
       {panel === 'quality' && <Quality />}
       {panel === 'account' && <MyAccountCard onLogout={logout} playerOptions={(reload) => <>
         {mode && <ModeRow listening onClick={mode} />}

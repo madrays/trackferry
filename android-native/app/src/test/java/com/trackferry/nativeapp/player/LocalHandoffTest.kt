@@ -26,6 +26,8 @@ import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PlayMode
+import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
@@ -63,6 +65,7 @@ class LocalHandoffTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val me = ClientMeInfo(serverId = "demo")
     private val base = "http://127.0.0.1:1"
+    @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
     private val writes = ConcurrentLinkedQueue<JSONObject>()
     private val handoffs = ConcurrentLinkedQueue<JSONObject>()
     @Volatile private var tvPhase = "playing"
@@ -71,15 +74,24 @@ class LocalHandoffTest {
     /** 关着时 POST handoff 暂停等待，模拟目标音箱/电视确认过程。 */
     @Volatile private var handoffGate = CountDownLatch(0)
     @Volatile private var handoffSent = CountDownLatch(0)
+    @Volatile private var controlStatus: (JSONObject) -> Int = { 200 }
+    @Volatile private var sourcePauseStatus: () -> Int = { 200 }
     private val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
+        var status = 200
         val body = when (chain.request().url.pathSegments.last()) {
             "outputs" -> """{"tvs":[{"id":"tv","online":true}],"speakers":[{"id":"speaker","online":true}]}"""
             "commands", "progress", "control" -> {
                 if (chain.request().method == "GET") """{"state":"playing"}""" else {
                     val buffer = Buffer().also { chain.request().body!!.writeTo(it) }
-                    writes.add(JSONObject(buffer.readUtf8()))
+                    val command = JSONObject(buffer.readUtf8())
+                    writes.add(command)
+                    status = controlStatus(command)
                     """{"confirmed":true}"""
                 }
+            }
+            "pause" -> {
+                status = sourcePauseStatus()
+                """{"confirmed":true}"""
             }
             "snapshot" -> """{"playback":{"count":2,"index":0,"position_ms":81000,"phase":"$tvPhase",
                 "mode":"loop","playlist_id":"tv-list","revision":"r"},
@@ -97,12 +109,13 @@ class LocalHandoffTest {
             }
             else -> """{"confirmed":true}"""
         }
-        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("OK")
             .body(body.toResponseBody()).build()
     }.build())
     // 不启动后台实时流，电视快照和命令全部在本地应答。
     private val repository = NetworkRepository(context, api, RouteSelector(api),
-        { ServerConfig(lanUrl = base, deviceToken = "demo") }, scope = CoroutineScope(Job().apply { cancel() }))
+        { ServerConfig(lanUrl = base, deviceToken = "demo", serverId = "demo") },
+        { route }, scope = CoroutineScope(Job().apply { cancel() }))
 
     private fun controller() = PlaybackController(context, PlaybackStore(), AudioDspController(), repository,
         SandboxAudioGenerator(context.cacheDir))
@@ -179,6 +192,58 @@ class LocalHandoffTest {
         assertEquals(0, session.mediaItemCount)
         assertFalse(phone.store.state.value.isPlaying)
         assertFalse(phone.store.state.value.isBuffering)
+    }
+
+    @Test @Config(application = TrackFerryApp::class)
+    fun unplugWhileResolvingNeedsExplicitPlayAndKeepsTheSeek() = withSession { phone, session ->
+        repository.updateSimulation { it.copy(slowNetworkMs = 500L) }
+        phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song", durationMs = 180_000L)))
+        assertTrue(phone.store.state.value.isPlaying)
+        assertFalse(phone.store.clock.value.isPlaying)
+        session.seekTo(42_000L)
+        phone.onAudioOutputRemoved()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(session.playWhenReady)
+        assertFalse(phone.store.state.value.isPlaying)
+        assertFalse(phone.store.state.value.isBuffering)
+        assertEquals(42_000L, phone.store.currentPositionMs())
+
+        session.play()
+        session.seekTo(64_000L)
+        waitForPlayer { session.isPlaying }
+        assertTrue(phone.store.clock.value.isPlaying)
+        assertTrue(session.currentPosition in 64_000L..66_000L)
+    }
+
+    @Test @Config(application = TrackFerryApp::class)
+    fun recordingOnlyResumesTheSameUninterruptedPlayback() = withSession { phone, session ->
+        phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song")))
+        waitForPlayer { session.isPlaying }
+        val resume = checkNotNull(phone.pauseForAnnouncement())
+        assertFalse(session.playWhenReady)
+        resume()
+        waitForPlayer { session.isPlaying }
+
+        val unplugged = checkNotNull(phone.pauseForAnnouncement())
+        phone.onAudioOutputRemoved()
+        unplugged()
+        assertFalse(session.playWhenReady)
+
+        session.play()
+        waitForPlayer { session.isPlaying }
+        val cancelled = checkNotNull(phone.pauseForAnnouncement())
+        session.pause()
+        cancelled()
+        assertFalse(session.playWhenReady)
+    }
+
+    @Test @Config(application = TrackFerryApp::class)
+    fun indexedSessionSeekChangesTheRecoveryPosition() = withSession { phone, session ->
+        phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/missing", durationMs = 180_000L)))
+        waitForPlayer { session.playerError != null }
+        session.seekTo(session.currentMediaItemIndex, 37_000L)
+        phone.resumeAfterRoute()
+        assertEquals(37_000L, session.currentPosition)
     }
 
     @Test @Config(application = TrackFerryApp::class)
@@ -326,6 +391,52 @@ class LocalHandoffTest {
         } finally { phone.release() }
     }
 
+    @Test fun failedNextAfterSessionPauseReleasesTheOldTitle() = failedSkip("next")
+    @Test fun failedPreviousAfterButtonPauseReleasesTheOldTitle() = failedSkip("previous")
+    @Test fun lateSkipFailureLeavesTheNewSkipBuffering() = failedSkip("next", repeat = true)
+
+    private fun failedSkip(action: String, repeat: Boolean = false) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val gate = CountDownLatch(1)
+        controlStatus = { command ->
+            if (command.optString("action") == action) {
+                gate.await()
+                409
+            } else 200
+        }
+        try {
+            phone.selectOutputForControl("speaker")
+            waitForPlayer { phone.store.state.value.isPlaying }
+            val track = FakeMvHost.track()
+            phone.store.setQueue(listOf(track))
+            // 等到旧回调确实处理完再断言，避免仅等到假网络返回。
+            val scope = PlaybackController::class.java.getDeclaredField("scope").apply { isAccessible = true }
+                .get(phone) as CoroutineScope
+            val parent = checkNotNull(scope.coroutineContext[Job])
+            val before = parent.children.toSet()
+            if (action == "next") phone.nextTrack() else phone.prevTrack()
+            val skip = parent.children.filterNot { it in before }.toList()
+            assertTrue(skip.isNotEmpty())
+            waitForPlayer { writes.any { it.optString("action") == action } }
+            if (repeat) phone.prevTrack()
+            if (action == "next") phone.pauseFromSession() else phone.togglePlayPause()
+            waitForPlayer { writes.any { it.optString("action") == "pause" } }
+            gate.countDown()
+            waitForPlayer { skip.all { it.isCompleted } }
+            assertEquals(repeat, phone.store.state.value.isBuffering)
+            assertFalse(phone.store.state.value.isPlaying)
+            assertEquals(null, phone.store.state.value.notice)
+            repository.liveClient.handleEvent("flow", """{"id":1,"device_id":"speaker",
+                "run":{"song":{"title":"${track.title}"}},"player":{"phase":"paused","elapsed":12000}}""")
+            if (!repeat) waitForPlayer { phone.store.currentPositionMs() == 12_000L }
+            else assertTrue(phone.store.state.value.isBuffering)
+        } finally {
+            gate.countDown()
+            phone.release()
+        }
+    }
+
     @Test fun localChangeDuringRemoteHandoffCancelsTakeoverAndPausesTarget() = runBlocking {
         repository.refreshOutputs().getOrThrow()
         val phone = controller()
@@ -375,6 +486,91 @@ class LocalHandoffTest {
         } finally {
             handoffGate.countDown()
             fetching.countDown()
+            phone.release()
+        }
+    }
+
+    @Test fun localPauseKeepsSourceWarning() = sourceReply("local")
+    @Test fun tvPauseKeepsSourceWarning() = sourceReply("tv")
+    @Test fun reselectingOutputDiscardsOldWarning() = sourceReply("local", reselect = true)
+    @Test fun lateConfirmationKeepsNewError() = sourceReply("tv", confirmed = true, newerError = true)
+    @Test fun lateFailureKeepsNewError() = sourceReply("local", newerError = true)
+
+    @Test fun sourceWarningReplacesEarlierError() = tvSourceFailure(repeatError = false)
+    @Test fun sourceWarningKeepsRepeatedErrorDuringHandoff() = tvSourceFailure(repeatError = true)
+
+    private fun tvSourceFailure(repeatError: Boolean) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val gate = CountDownLatch(1)
+        controlStatus = { gate.await(); 409 }
+        try {
+            phone.selectOutputForControl("tv")
+            waitForPlayer { phone.store.state.value.currentTrack?.id == "99" }
+            phone.store.setErrorMessage("操作失败")
+            val old = checkNotNull(phone.store.state.value.notice)
+            val move = async { phone.switchOutputTo("speaker") }
+            waitForPlayer { writes.any { it.optString("action") == "pause" } }
+            assertEquals("speaker", phone.store.state.value.outputTargetId)
+            assertTrue(phone.store.state.value.notice === old)
+            if (repeatError) phone.store.setErrorMessage(old.text)
+            val beforeReply = phone.store.state.value.notice
+            gate.countDown()
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isSuccess)
+            val notice = phone.store.state.value.notice
+            assertTrue(notice?.failed == true)
+            assertTrue(notice !== old)
+            assertEquals(repeatError, notice === beforeReply)
+        } finally {
+            gate.countDown()
+            phone.release()
+        }
+    }
+
+    private fun sourceReply(
+        target: String, reselect: Boolean = false, confirmed: Boolean = false, newerError: Boolean = false,
+    ) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        val gate = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        sourcePauseStatus = {
+            calls.incrementAndGet()
+            gate.await()
+            if (confirmed) 200 else 409
+        }
+        try {
+            phone.selectOutputForControl("speaker")
+            val move = async { phone.switchOutputTo(target) }
+            waitForPlayer { calls.get() == 1 && phone.store.state.value.currentTrack?.id == "99" }
+            assertEquals(target, phone.store.state.value.outputTargetId)
+            if (reselect) {
+                phone.selectOutputForControl("speaker")
+                phone.selectOutputForControl(target)
+            } else if (!newerError) {
+                phone.pauseFromSession()
+                if (target == "tv") waitForPlayer { writes.any { it.optString("action") == "pause" } }
+            }
+            if (newerError) phone.store.setErrorMessage("新操作失败")
+            val before = phone.store.state.value.notice
+            gate.countDown()
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isSuccess)
+            assertEquals(1, calls.get())
+            val state = phone.store.state.value
+            assertEquals(target, state.outputTargetId)
+            if (reselect || newerError) assertTrue(before === state.notice)
+            else {
+                assertFalse(state.isPlaying)
+                assertFalse(state.isBuffering)
+                assertFalse(exo.playWhenReady)
+                assertTrue(state.notice?.failed == true)
+            }
+        } finally {
+            gate.countDown()
             phone.release()
         }
     }
@@ -576,6 +772,103 @@ class LocalHandoffTest {
         } finally { phone.release() }
     }
 
+    @Test fun onlyConfirmedSearchStartsEnterRecentTracks() = runBlocking {
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        try {
+            phone.listening.bind(me, base) { true }
+            val bad = FakeMvHost.track("21").copy(streamUrl = "$base/missing")
+            val good = FakeMvHost.track("22").copy(streamUrl = "$base/song")
+            phone.playSearch(listOf(bad), 0)
+            waitForPlayer { exo.playerError != null }
+            assertEquals(0L, phone.sentRevision.value)
+            assertTrue(repository.playHistory.value.isEmpty())
+            phone.playSearch(listOf(good), 0)
+            waitForPlayer { exo.isPlaying && phone.sentRevision.value == 1L }
+            phone.pauseFromSession()
+            phone.playFromSession()
+            waitForPlayer { exo.isPlaying }
+            assertEquals(1L, phone.sentRevision.value)
+            assertEquals(listOf("22"), repository.playHistory.value.map { it.trackId })
+        } finally { phone.release() }
+    }
+
+    @Test fun offlineTimerRequiresTheBoundAccountAndCannotControlOtherOutputsInListenMode() = runBlocking {
+        val phone = controller()
+        try {
+            route = RouteStatus(RouteKind.Offline)
+            phone.store.setQueue(listOf(FakeMvHost.track("11")), autoPlay = false)
+            assertFalse(phone.listening.sleep(15))
+            assertTrue(phone.store.state.value.notice?.failed == true)
+            assertEquals(null, phone.listening.sleepPlan.value)
+            phone.listening.bind(me.copy(experienceMode = "local_player"), base) { true }
+            assertTrue(phone.listening.sleep(15))
+            val deadline = phone.listening.until.value
+            assertTrue(deadline > System.currentTimeMillis())
+            phone.store.setOutputTarget("speaker")
+            assertFalse(phone.listening.sleep(-1))
+            assertEquals(deadline, phone.listening.until.value)
+            assertTrue(writes.isEmpty())
+            phone.store.setOutputTarget("local")
+            assertTrue(phone.listening.sleep(-1))
+            assertEquals(0L, phone.listening.until.value)
+            assertTrue(phone.listening.takeEnd())
+            assertFalse(phone.listening.takeEnd())
+        } finally { phone.release() }
+    }
+
+    @Test fun sleepAtEndSurvivesPauseAndStopsBeforeRepeatOne() = runBlocking {
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        try {
+            phone.listening.bind(me, base) { true }
+            phone.playQueue(listOf(FakeMvHost.track("11"), FakeMvHost.track("12")))
+            waitForPlayer { exo.isPlaying }
+            phone.store.setPlayMode(com.trackferry.nativeapp.model.PlayMode.RepeatOne)
+            phone.listening.sleep(-1)
+            phone.pauseFromSession()
+            phone.playFromSession()
+            waitForPlayer { exo.isPlaying }
+            assertTrue(phone.listening.sleepPlan.value?.afterSong == true)
+            exo.seekTo(exo.duration)
+            waitForPlayer { !exo.playWhenReady }
+            assertEquals("11", phone.store.state.value.currentTrack?.id)
+            assertEquals(0L, phone.store.currentPositionMs())
+            assertEquals(null, phone.listening.sleepPlan.value)
+        } finally { phone.release() }
+    }
+
+    @Test fun manualSwitchRetiresOnlyTheSongTimerAndAccountSwitchCancelsTheDeadline() = runBlocking {
+        val phone = controller()
+        phone.attachExternalPlayer(player())
+        try {
+            phone.listening.bind(me, base) { true }
+            phone.playQueue(listOf(FakeMvHost.track("11"), FakeMvHost.track("11")))
+            phone.listening.sleep(-1)
+            val plan = checkNotNull(phone.listening.sleepPlan.value)
+            assertFalse(plan.matchesEnd("speaker", phone.occurrence))
+            phone.nextTrack()
+            assertFalse(plan.matchesEnd("local", phone.occurrence))
+            assertEquals(null, phone.listening.sleepPlan.value)
+            phone.listening.sleep(15)
+            phone.selectQueueIndex(0)
+            assertTrue(phone.listening.until.value > 0)
+            phone.listening.bind(me.copy(serverId = "another"), base) { true }
+            assertEquals(0L, phone.listening.until.value)
+            assertEquals(null, phone.listening.sleepPlan.value)
+        } finally { phone.release() }
+    }
+
+    @Test fun devicePauseIsGuardedAgainstAnotherRunAndEntry() {
+        val first = RemoteMoment(1, "r", "a", "song", 100, false) {}
+        assertTrue(first.same(first.copy(left = 0)))
+        assertFalse(first.same(first.copy(run = 2)))
+        assertFalse(first.same(first.copy(entry = "b")))
+        assertFalse(first.same(first.copy(revision = "changed")))
+    }
+
     @Test fun endOfListParksAtStartUntilPlay() = runBlocking {
         val phone = controller()
         val exo = player()
@@ -651,6 +944,8 @@ class LocalHandoffTest {
             waitForPlayer { exo.playerError != null }
             assertEquals(Player.STATE_IDLE, exo.playbackState)
             assertEquals(23_000L, phone.store.currentPositionMs())
+            // 模拟选路确认断网，重试时才能使用同曲其他音质的完整下载。
+            route = RouteStatus(RouteKind.Offline, serverId = "demo")
             val downloaded = cache.putLocalFile("11", byteArrayOf(1), "192", isPinned = true)
             if (session) phone.playFromSession() else phone.togglePlayPause()
             assertEquals(Player.STATE_BUFFERING, exo.playbackState)

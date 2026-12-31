@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/fill"
 	"trackferry/internal/library"
 	"trackferry/internal/online"
@@ -172,6 +174,8 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 			},
 		},
 	)
+	svc.SetEnabled("netease", false)
+	svc.SetEnabled("kuwo", false)
 	s.Router = &routing.Router{Library: s.Library, Online: svc}
 	h := s.Handler()
 
@@ -252,6 +256,67 @@ func TestLyricsPickerCandidatesAndChoice(t *testing.T) {
 	}
 }
 
+func TestEmbeddedWordLyricsPreviewAndChoice(t *testing.T) {
+	t.Parallel()
+	// 后一句本身有逐字时间，即使首句整理错了，整份歌词也能被标为逐字。
+	const raw = "[offset:+100]\n[00:08]甲[00:10.48]乙[00:10.88]丙[00:14.42]\n" +
+		"[00:08]译甲\n[00:08]译乙\n[00:13.28]<00:13.28>丁<00:13.50>戊"
+	const want = "[00:07.900]<00:07.900>甲<00:10.380>乙<00:10.780>丙<00:13.180>\n" +
+		"[00:07.900]译甲\n[00:07.900]译乙\n[00:13.180]<00:13.180>丁<00:13.400>戊"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "demo.mp3")
+	if err := os.WriteFile(path, []byte("demo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := audio.WriteTags(path, ".mp3", audio.TagData{Lyrics: raw}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, admin := newServer(t)
+	s.Library = library.New(dir, s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library}
+	if err := s.Store.SaveTracks(t.Context(), 1, []store.TrackRow{{Path: "demo.mp3", Title: "示例"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	const base = "/api/library/tracks/1/lyrics"
+	rec, _ := do(t, h, base+"/candidates", admin)
+	var list struct{ Candidates []LyricCandidate }
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK || len(list.Candidates) == 0 {
+		t.Fatalf("读取候选失败 %d %s", rec.Code, rec.Body)
+	}
+	c := list.Candidates[0]
+	if c.Origin != "builtin" || c.Format != "yrc" || !c.HasTranslation || c.Preview != "甲乙丙\n译甲" || c.Lyrics != want {
+		t.Fatalf("内置候选预览或正文有误 %+v", c)
+	}
+	choice, err := json.Marshal(map[string]string{"mode": "builtin", "lyrics": c.Lyrics})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []struct {
+		method, path, choice string
+		body                 []byte
+	}{
+		{"GET", base, "auto", nil},
+		{"PUT", base + "/choice", "builtin", choice},
+		{"GET", base, "builtin", nil},
+	} {
+		code, v := ask(t, h, req.method, req.path, admin, req.body)
+		if code != http.StatusOK || v["lyrics"] != want || v["origin"] != "builtin" || v["choice"] != req.choice || v["offset_ms"] != float64(0) {
+			t.Fatalf("%s %s %d %+v", req.method, req.path, code, v)
+		}
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("读取或选用内置歌词改动了原文件 %v", err)
+	}
+}
+
 func TestOnlineLyricsChoiceKeepsOriginal(t *testing.T) {
 	t.Parallel()
 	s, admin := newServer(t)
@@ -271,6 +336,82 @@ func TestOnlineLyricsChoiceKeepsOriginal(t *testing.T) {
 	}
 	if raw, _, _, _, err := s.Store.OnlineLyrics(t.Context(), "demo:1"); err != nil || raw != "[0:2,05]海" {
 		t.Error(raw, err)
+	}
+}
+
+type playableLyricProvider struct{ fakeLyricProvider }
+
+func (playableLyricProvider) Resolve(context.Context, online.Candidate) (string, error) {
+	return "fake", nil
+}
+func (playableLyricProvider) Trust(context.Context, string, online.Candidate) (online.Stream, bool) {
+	return online.Stream{URL: "fake"}, true
+}
+
+func TestOnlineLyricsDisabledPlatform(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, admin := newServer(t)
+	src := playableLyricProvider{fakeLyricProvider{
+		name:    "demo",
+		results: []online.Candidate{{Source: "demo", ID: "1", Title: "山海", Artist: "示例歌手"}},
+		lyrics:  map[string]string{"1": "原版歌词"},
+	}}
+	svc := online.New(s.Log, nil, src)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library, Online: svc}
+	s.Fill = fill.New(s.Library, s.Store, svc, s.Log)
+	svc.Search(ctx, "山海")
+	played := online.NameKey("山海", "示例歌手")
+	if _, err := svc.TakeOr(ctx, played, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetEnabled("demo", false)
+	// 刚刚查空的歌也要先问实际播放版本。
+	if err := s.Store.KeepOnlineLyrics(ctx, played, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	for _, tc := range []struct{ key, from string }{{"demo:1", ""}, {played, "demo"}} {
+		rec, got := do(t, h, "/api/online/lyrics?key="+url.QueryEscape(tc.key), admin)
+		if rec.Code != http.StatusOK || got["lyrics"] != "原版歌词" || got["from"] != tc.from {
+			t.Fatalf("%s: %d %+v", tc.key, rec.Code, got)
+		}
+		if raw, from, _, _, err := s.Store.OnlineLyrics(ctx, tc.key); err != nil || raw != "原版歌词" || from != "demo" {
+			t.Fatalf("%s: %q %q %v", tc.key, raw, from, err)
+		}
+	}
+	if _, err := svc.Take(ctx, "demo:1"); err != online.ErrSourceOff {
+		t.Fatalf("补词后仍应禁止播放：%v", err)
+	}
+}
+
+func TestOnlineLyricsRespectsFillAndServerSwitches(t *testing.T) {
+	t.Parallel()
+	s, admin := newServer(t)
+	src := fakeLyricProvider{name: "demo", lyrics: map[string]string{"1": "平台歌词"}}
+	own := fakeSubsonicLyricProvider{name: "own", lyrics: map[string]string{"1": "自建歌词"}}
+	svc := online.New(s.Log, nil, src, own)
+	svc.Recall = func(key string) (online.Saved, bool) {
+		source, id, ok := strings.Cut(key, ":")
+		return online.Saved{Source: source, ID: id, Title: "山海", Artist: "示例歌手"}, ok
+	}
+	svc.SetEnabled("demo", false)
+	svc.SetEnabled("own", false)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Router = &routing.Router{Library: s.Library, Online: svc}
+	s.Fill = fill.New(s.Library, s.Store, svc, s.Log)
+	h := s.Handler()
+	for _, tc := range []struct {
+		key string
+		on  bool
+	}{{"demo:1", false}, {"own:1", true}} {
+		if err := s.Fill.SetOn(t.Context(), tc.on); err != nil {
+			t.Fatal(err)
+		}
+		if rec, got := do(t, h, "/api/online/lyrics?key="+tc.key, admin); rec.Code != http.StatusOK || got["lyrics"] != "" {
+			t.Fatalf("%s: %d %+v", tc.key, rec.Code, got)
+		}
 	}
 }
 

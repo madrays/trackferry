@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.ui
 
 import androidx.compose.ui.platform.LocalDensity
+import com.trackferry.nativeapp.data.downloadable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -21,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -41,6 +43,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,7 +55,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,10 +75,16 @@ import com.trackferry.nativeapp.core.clockText
 import com.trackferry.nativeapp.core.dayText
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.SourceCatalog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glassEdge
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
+import com.trackferry.nativeapp.design.glassTextFieldColors
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
 import com.trackferry.nativeapp.network.ListAbout
 import com.trackferry.nativeapp.data.inLibrary
+import com.trackferry.nativeapp.data.isLibraryWma
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.LiveSnapshot
@@ -95,6 +103,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -186,19 +195,17 @@ enum class ThemeModeOption(val label: String) {
 internal data class ThemePresetCardMeta(
     val preset: ThemePreset,
     val note: String,
-    val swatches: List<Color>,
+    val swatches: List<Color> = with(DesignTokens.paletteFor(preset)) { listOf(bg, ink, stone) },
 )
 
 internal val LIGHT_THEME_CARDS = listOf(
     ThemePresetCardMeta(
         preset = ThemePreset.Mist,
         note = "清冷微青与琉璃海青",
-        swatches = listOf(Color(0xFFEFF4F3), Color(0xFF152328), Color(0xFF3C7C86)),
     ),
     ThemePresetCardMeta(
         preset = ThemePreset.Paper,
         note = "温润纸色与朱砂锦鲤橘",
-        swatches = listOf(Color(0xFFF7F3EB), Color(0xFF26211C), Color(0xFFA8613A)),
     ),
 )
 
@@ -206,12 +213,10 @@ internal val DARK_THEME_CARDS = listOf(
     ThemePresetCardMeta(
         preset = ThemePreset.Night,
         note = "深青夜水与琥珀灯火",
-        swatches = listOf(Color(0xFF0D1417), Color(0xFFF6F3EC), Color(0xFFF4C95D)),
     ),
     ThemePresetCardMeta(
         preset = ThemePreset.Obsidian,
         note = "暗室 OLED 极净黑底",
-        swatches = listOf(Color(0xFF040506), Color(0xFFF2F0EA), Color(0xFFF0C050)),
     ),
 )
 
@@ -220,7 +225,16 @@ internal fun formatTrackDurationText(ms: Long): String {
     val totalSec = (ms / 1000L).toInt()
     val min = totalSec / 60
     val sec = totalSec % 60
-    return String.format(Locale.US, "%d:%02d", min, sec)
+    return "$min:" + (if (sec < 10) "0" else "") + sec
+}
+
+private fun queueSongNote(track: Track): String {
+    val time = formatTrackDurationText(track.durationMs)
+    return when {
+        track.artist.isBlank() -> time
+        time.isEmpty() -> track.artist
+        else -> "${track.artist}　$time"
+    }
 }
 
 internal fun formatHistoryMoment(playedAtMs: Long): String = "${dayText(playedAtMs)} ${clockText(playedAtMs)}"
@@ -228,7 +242,7 @@ internal fun formatHistoryMoment(playedAtMs: Long): String = "${dayText(playedAt
 /**
  * 统一弹窗选项行规范（1:1 对齐 `web/src/app.css:957-961` `.picks button`）：
  * - 未选中：完全透明无卡片背景、无边框；
- * - 选中态：圆角 24dp 柔亮悬浮胶囊底 + 极淡描边 + 文字保持主色 + 右侧 `stone` 色对勾。
+ * - 选中态：圆角 24dp 主题色胶囊底 + 文字保持主色 + 右侧 `stone` 色对勾。
  */
 @Composable
 internal fun SheetOptionRow(
@@ -236,33 +250,18 @@ internal fun SheetOptionRow(
     showCheckWhenSelected: Boolean = true,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    minHeight: androidx.compose.ui.unit.Dp = DesignTokens.Layout.listenOptionHeightDp,
     content: @Composable RowScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.controlSecondaryIconDp)
-    val bgColor = if (selected) {
-        if (palette.isDark) palette.ink.copy(alpha = 0.11f) else palette.sheetSolid.copy(alpha = 0.88f)
-    } else {
-        Color.Transparent
-    }
-    val borderMod = if (selected) {
-        Modifier.border(
-            width = DesignTokens.Glass.borderWidth,
-            color = palette.ink.copy(alpha = if (palette.isDark) 0.12f else 0.08f),
-            shape = shape,
-        )
-    } else {
-        Modifier
-    }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = DesignTokens.Layout.listenOptionHeightDp)
+            .heightIn(min = minHeight)
             .clip(shape)
-            .background(bgColor)
-            .then(borderMod)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Quiet)
             .padding(horizontal = DesignTokens.Layout.space2xlDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -341,11 +340,10 @@ internal fun Track.prepKey(): String {
 private fun Track.prepSong() = PrepSong(prepKey(), title, artist)
 
 @Composable
-private fun rememberQueuePrep(app: TrackFerryApp?, rows: Sequence<PrepSong>): Map<String, QueuePrep?> {
-    val asked = rows.filter { it.key.isNotBlank() }.take(12).toList()
+private fun rememberQueuePrep(app: TrackFerryApp?, asked: List<PrepSong>): Map<String, QueuePrep?> {
+    if (app == null || asked.isEmpty()) return emptyMap()
     var prep by remember(asked) { mutableStateOf<Map<String, QueuePrep?>>(emptyMap()) }
     LaunchedEffect(app, asked) {
-        if (app == null || asked.isEmpty()) return@LaunchedEffect
         val songs = JSONArray()
         for (song in asked) songs.put(JSONObject().put("key", song.key).put("title", song.title).put("artist", song.artist))
         val body = JSONObject().put("songs", songs)
@@ -358,6 +356,8 @@ private fun rememberQueuePrep(app: TrackFerryApp?, rows: Sequence<PrepSong>): Ma
     }
     return prep
 }
+
+private fun Sequence<PrepSong>.firstOnline() = filter { it.key.isNotBlank() }.take(12).toList()
 
 private data class RemoteQueueRow(
     val key: String,
@@ -392,6 +392,11 @@ internal fun QueueSheetContent(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val isLive = AdminApiHelper.rememberIsLive(app)
+    var manager by remember(resetKey, playback.outputTargetId) { mutableStateOf(false) }
+    if (manager && app != null) {
+        QueueManager(app, playback, close = { manager = false }, onSelectIndex)
+        return
+    }
     if (outputTarget != null && outputTarget.kind == OutputKind.XiaoAi && isLive && app != null) {
         SpeakerQueueSheetContent(
             app = app,
@@ -412,22 +417,31 @@ internal fun QueueSheetContent(
     val currentTrack = playback.currentTrack
     // 「接下来」按 ListRules 排（各端同一份规则），一次显示 ListRules.PAGE 首，滑到底再加；调整顺序时只列当前之后的
     var shown by remember(resetKey) { mutableIntStateOf(ListRules.PAGE) }
-    val reorderableIndices = remember(playback.queue.size, playback.currentIndex) {
-        reorderableQueueIndices(playback.queue.size, playback.currentIndex)
-    }
-    val comingAll = remember(playback.queue, playback.currentIndex, playback.playMode, editingOrder, reorderableIndices) {
-        val order = if (editingOrder) reorderableIndices
+    // 只缓存原队列下标，歌曲、封面和操作均按需取对应行，不为整队列分配二元组。
+    val order = remember(playback.queue.size, playback.currentIndex, playback.playMode, editingOrder) {
+        if (editingOrder) reorderableQueueIndices(playback.queue.size, playback.currentIndex)
         else ListRules.upcoming(playback.queue.size, playback.currentIndex, playback.playMode.wire)
-        order.map { it to playback.queue[it] }
     }
-    val tvEdit = app?.playbackController?.tvQueueEdit?.collectAsState()?.value
+    val tvEdit = if (playback.outputTargetId == "local") null else app?.playbackController?.tvQueueEdit?.collectAsState()?.value
         ?.takeIf { it.first == playback.outputTargetId }?.second
-    val upcomingEntries = comingAll.take(shown)
-    val prepared = rememberQueuePrep(app.takeIf { isLive },
-        listOfNotNull(currentTrack).asSequence().map { it.prepSong() } + upcomingEntries.asSequence().map { it.second.prepSong() })
+    val upcomingEntries = remember(order, shown) { order.subList(0, minOf(shown, order.size)) }
+    val asked = remember(isLive, playback.queue, currentTrack, upcomingEntries) {
+        if (!isLive) emptyList() else (listOfNotNull(currentTrack).asSequence() +
+            upcomingEntries.asSequence().map { playback.queue[it] }).map { it.prepSong() }.firstOnline()
+    }
+    val prepared = rememberQueuePrep(app.takeIf { isLive }, asked)
+    // 矮屏或大字时头尾也随歌曲滚动，以免说明和工具占满抽屉后没有地方点歌。
+    val scrollAll = LocalConfiguration.current.screenHeightDp.dp < DesignTokens.Layout.folderListMaxDp ||
+        LocalDensity.current.fontScale > 1.3f
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    @Composable
+    fun QueueInfo() {
         QueueHead(outputName, playlistName, playback.playMode.label, playback.queue.size)
+        if (app != null && (playback.outputTargetId == "local" || playback.queue.isNotEmpty())) {
+            Box(Modifier.padding(horizontal = DesignTokens.Layout.space3xlDp)) {
+                QueueTool(if (playback.outputTargetId == "local") "查找、管理与存档" else "查找歌曲") { manager = true }
+            }
+        }
         if (playback.outputTargetId == "local" && playback.queue.isNotEmpty()) {
             ListAboutBlock(
                 remember(outputName, playlistName, playback.playMode) { hereAbout(outputName, playlistName, playback.playMode.wire) },
@@ -435,7 +449,7 @@ internal fun QueueSheetContent(
             )
         }
 
-        // 工具栏（1:1 复刻 app.css:1115-1119 .q-tools：7dp 微圆角浅底无边框按钮，不用垃圾药丸胶囊）
+        // 队列工具靠左排列，窄屏和大字时换行。
         val showReorder = showQueueReorderButton(playback.queue.size, playback.currentIndex, editingOrder)
         if ((playback.queue.size > 1 || showReorder || kept.isNotEmpty() && currentTrack != null) && playback.outputTargetId == "local") {
             Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
@@ -453,13 +467,28 @@ internal fun QueueSheetContent(
             }
             Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
         }
+    }
 
+    @Composable
+    fun QueueEnd() {
+        if (playback.queue.isNotEmpty()) {
+            QueueStopButton {
+                onStopPlayback()
+                onDismiss()
+            }
+        }
+        if (upcomingEntries.isNotEmpty()) QueueTip()
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (!scrollAll) QueueInfo()
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
                 .heightIn(max = DesignTokens.Layout.controlPlayMaxWidthDp + DesignTokens.Layout.chipHeightDp),
         ) {
+            if (scrollAll) item(key = "queue-header") { Column { QueueInfo() } }
             // 没有在放的时候直接列出来，同网页
             if (kept.isNotEmpty() && (showKept || currentTrack == null)) {
                 item(key = "section-kept") { QueueHeading("原来的列表") }
@@ -490,7 +519,7 @@ internal fun QueueSheetContent(
                         note = currentTrack.artist,
                         source = currentTrack.sourceKey.trim().takeUnless { it == "library" || it == "missing" }.orEmpty(),
                         origin = currentTrack.origin,
-                        prep = prepared[currentTrack.prepKey()],
+                        prep = if (prepared.isEmpty()) null else prepared[currentTrack.prepKey()],
                         busy = tvEdit == playback.currentIndex,
                         enabled = tvEdit == null,
                         current = true,
@@ -502,42 +531,37 @@ internal fun QueueSheetContent(
 
             if (upcomingEntries.isNotEmpty()) {
                 item(key = "section-next") { QueueHeading("接下来") }
-                keyedItemsIndexed(upcomingEntries, key = { pos, (origIdx, t) -> "${t.id}_${origIdx}_$pos" }) { pos, (origIdx, track) ->
+                keyedItemsIndexed(upcomingEntries, prefix = "upcoming", id = { "$it:${playback.queue[it].id}" }) { pos, origIdx ->
+                    val track = playback.queue[origIdx]
                     QueueSongRow(
                         artwork = track.artwork,
                         coverUrl = track.coverUrl,
                         title = track.title,
-                        note = listOf(track.artist, formatTrackDurationText(track.durationMs)).filter { it.isNotBlank() }.joinToString("　"),
+                        note = queueSongNote(track),
                         source = track.sourceKey.trim().takeUnless { it == "library" || it == "missing" }.orEmpty(),
                         origin = track.origin,
-                        prep = prepared[track.prepKey()],
+                        prep = if (prepared.isEmpty()) null else prepared[track.prepKey()],
                         busy = tvEdit == origIdx,
                         enabled = tvEdit == null,
                         onPlay = { onSelectIndex(origIdx) },
                         onRemove = { onRemoveItem(origIdx) },
                     ) {
                         if (editingOrder) {
-                            QueueMoveButton("↑", "上移${track.title}", pos > 0) { onMoveItem(origIdx, upcomingEntries[pos - 1].first) }
+                            QueueMoveButton("↑", "上移${track.title}", pos > 0) { onMoveItem(origIdx, upcomingEntries[pos - 1]) }
                             Spacer(Modifier.width(DesignTokens.Layout.folderBarDp))
-                            QueueMoveButton("↓", "下移${track.title}", pos < upcomingEntries.lastIndex) { onMoveItem(origIdx, upcomingEntries[pos + 1].first) }
+                            QueueMoveButton("↓", "下移${track.title}", pos < upcomingEntries.lastIndex) { onMoveItem(origIdx, upcomingEntries[pos + 1]) }
                         }
                     }
                 }
-                if (comingAll.size > shown) item(key = "more-$shown") {
+                if (order.size > shown) item(key = "more-$shown") {
                     LaunchedEffect(Unit) { shown += ListRules.PAGE }
                 }
             } else {
-                item(key = "empty-queue") { QueueNone(if (currentTrack != null) "后面没有歌了" else "没有在放的歌") }
+                item(key = "empty-queue") { EmptyState(if (currentTrack != null) "后面没有歌了" else "没有在放的歌") }
             }
+            if (scrollAll) item(key = "queue-footer") { Column { QueueEnd() } }
         }
-
-        if (playback.queue.isNotEmpty()) {
-            QueueStopButton {
-                onStopPlayback()
-                onDismiss()
-            }
-        }
-        if (upcomingEntries.isNotEmpty()) QueueTip()
+        if (!scrollAll) QueueEnd()
     }
 }
 
@@ -609,6 +633,7 @@ internal fun QueueSongRow(
     onPlay: (() -> Unit)? = null,
     playLabel: String = "现在放$title",
     onRemove: (() -> Unit)? = null,
+    checked: Boolean? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
@@ -617,16 +642,19 @@ internal fun QueueSongRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = DesignTokens.Layout.space2xsDp)
-            .clip(shape)
-            .background(if (current) palette.ink.copy(alpha = 0.12f) else Color.Transparent),
+            // 只给选中行画圆角底，避免每行多建一层覆盖整行的裁切图层。
+            .glass(palette, if (current || checked == true) GlassLayer.Selected else GlassLayer.Quiet, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = DesignTokens.Layout.announceRowDp)
-                .clip(shape)
-                .then(if (onPlay != null) Modifier.clickable(enabled = enabled, onClickLabel = playLabel, role = Role.Button, onClick = onPlay) else Modifier)
+                .then(when {
+                    onPlay == null -> Modifier
+                    checked != null -> Modifier.clip(shape).toggleable(checked, enabled, Role.Checkbox) { onPlay() }
+                    else -> Modifier.clip(shape).clickable(enabled = enabled, onClickLabel = playLabel, role = Role.Button, onClick = onPlay)
+                })
                 .padding(start = DesignTokens.Layout.spaceXlDp, top = DesignTokens.Layout.spaceSmDp, bottom = DesignTokens.Layout.spaceSmDp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -705,18 +733,25 @@ internal fun QueueSongRow(
 
 /** 播放列表顶上的小按钮（网页 `.q-tools button`）。 */
 @Composable
-private fun QueueTool(text: String, pressed: Boolean = false, onClick: () -> Unit) {
+internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val layout = DesignTokens.Layout
+    val layer = when {
+        !enabled -> GlassLayer.Disabled
+        pressed -> GlassLayer.Selected
+        else -> GlassLayer.Control
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .heightIn(min = DesignTokens.Layout.folderTouchDp)
-            .clip(RoundedCornerShape(DesignTokens.Layout.folderTagRadiusDp))
-            .background(palette.ink.copy(alpha = if (pressed) 0.15f else 0.07f))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = DesignTokens.Layout.folderIndentDp, vertical = DesignTokens.Layout.spaceSmDp),
+            .sizeIn(minWidth = layout.folderTouchDp, minHeight = layout.folderTouchDp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = layout.spaceXsDp),
     ) {
-        Text(text = text, color = palette.ink, fontSize = DesignTokens.TypeSize.caption)
+        Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
+            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            modifier = Modifier.clip(CircleShape).glass(palette, layer).glassEdge(CircleShape, palette, layer)
+                .padding(horizontal = layout.spaceLgDp, vertical = layout.spaceSmDp))
     }
 }
 
@@ -735,34 +770,14 @@ private fun QueueMoveButton(mark: String, label: String, enabled: Boolean, onCli
     }
 }
 
-/** 列表空着时居中的一句话（网页 `.q-none`）。 */
-@Composable
-private fun QueueNone(text: String) {
-    Text(
-        text = text,
-        color = LocalPalette.current.ink2,
-        fontSize = DesignTokens.TypeSize.body,
-        lineHeight = DesignTokens.TypeSize.bodyLineHeight,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = DesignTokens.Layout.space3xlDp)
-            .padding(top = DesignTokens.Layout.sheetHandleWidthDp, bottom = DesignTokens.Layout.space5xlDp),
-    )
-}
-
 @Composable
 private fun QueueStopButton(onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(DesignTokens.Layout.deviceIconDp)
     Row(
         modifier = Modifier
-            .padding(top = DesignTokens.Layout.spaceXlDp, start = DesignTokens.Layout.space2xsDp, end = DesignTokens.Layout.space2xsDp)
+            .padding(top = DesignTokens.Layout.spaceMdDp)
             .fillMaxWidth()
-            .heightIn(min = DesignTokens.Layout.trackCoverSizeDp + DesignTokens.Layout.space2xsDp)
-            .clip(shape)
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.14f else 0.08f))
-            .clickable(role = Role.Button, onClick = onClick),
+            .actionSurface(primary = false, onClick = onClick),
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -772,7 +787,7 @@ private fun QueueStopButton(onClick: () -> Unit) {
                 .clip(RoundedCornerShape(DesignTokens.Layout.space2xsDp))
                 .background(palette.ink),
         )
-        Text("停止播放", color = palette.ink, fontSize = DesignTokens.TypeSize.pickTitle, fontWeight = FontWeight(560))
+        Text("停止播放", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -799,7 +814,12 @@ private fun QueueEqBars(tint: Color) {
     Canvas(modifier = Modifier.size(width = 12.dp, height = 13.dp)) {
         val bw = 2.dp.toPx()
         val gap = 2.dp.toPx()
-        listOf(b1, b2, b3).forEachIndexed { idx, frac ->
+        repeat(3) { idx ->
+            val frac = when (idx) {
+                0 -> b1
+                1 -> b2
+                else -> b3
+            }
             val x = idx * (bw + gap) + bw / 2f
             drawLine(
                 color = tint,
@@ -815,8 +835,7 @@ private fun QueueEqBars(tint: Color) {
 /**
  * 2. 曲目更多操作抽屉（严格对齐 `TrackMenu.tsx` & `app.css:1041-1045`）：
  * - 输出选择行「播放到 本机 ▾」可原地展开，不再压入二级 `Output` 弹窗；
- * - 双并排大按钮最小高度 52dp、圆角 20dp（左：反色 `ink` 底 + `inkInv` 字，右：液态玻璃高亮底）；
- * - 下方列表项统一最小高度 58dp、圆角 20dp、内边距 14dp/10dp。
+ * - 播放和下一首并排，保持等高和完整触区，下面是逐项操作。
  */
 @Composable
 fun TrackMenuBottomSheet(
@@ -916,9 +935,6 @@ internal fun TrackMenuSheetContent(
         }
     }
     val artists = remember(track.artist) { artistCredits(track.artist).second }
-    val glassHiBg = if (palette.isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.80f)
-    val glassHiRim = if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.95f)
-
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         if (entryMenu) {
             var favorite by remember(track, session) { mutableStateOf(track.isFavorite) }
@@ -975,68 +991,44 @@ internal fun TrackMenuSheetContent(
             Spacer(Modifier.height(DesignTokens.Layout.spaceXlDp))
         }
 
-        // 网页两键同高。默认 52，大字换行时让两边一起长高。
-        if (!missing) Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = DesignTokens.Layout.searchBoxHeightDp).height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // 左按钮：高对比反色 palette.ink 底 + palette.inkInv 字
+        if (!missing) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(palette.ink)
-                    .clickable {
-                        onPlayNow(track)
-                        onDismiss()
-                    },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = DesignTokens.Layout.searchBoxHeightDp).height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp),
             ) {
-                TfVectorIcon(icon = TfIcon.Play, tint = palette.inkInv, size = 17.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (searchOnline != null) "现在放" else "从这首开始",
-                    textAlign = TextAlign.Center,
-                    style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
-                    color = palette.inkInv,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                @Composable
+                fun PlayAction(label: String, icon: TfIcon, primary: Boolean, action: (Track) -> Unit) {
+                    val ink = if (primary) palette.inkOnStone else palette.ink
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                            .heightIn(min = DesignTokens.Layout.searchBoxHeightDp)
+                            .spec(if (primary) "track.play" else "track.next", radius = DesignTokens.Layout.space2xlDp)
+                            .actionSurface(primary) {
+                                action(track)
+                                onDismiss()
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TfVectorIcon(icon = icon, tint = ink, size = DesignTokens.Layout.gutterDp)
+                        Text(
+                            text = label,
+                            textAlign = TextAlign.Center,
+                            style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
+                            color = ink,
+                            fontSize = DesignTokens.TypeSize.body,
+                            lineHeight = DesignTokens.TypeSize.bodyLineHeight,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                PlayAction(if (searchOnline != null) "现在放" else "从这首开始", TfIcon.Play, true, onPlayNow)
+                PlayAction("下一首放", TfIcon.Queue, false, onPlayNext)
             }
-            // 右按钮：液态玻璃高亮底
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(glassHiBg)
-                    .border(1.dp, glassHiRim, RoundedCornerShape(20.dp))
-                    .clickable {
-                        onPlayNext(track)
-                        onDismiss()
-                    },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TfVectorIcon(icon = TfIcon.Queue, tint = palette.ink, size = 17.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "下一首放",
-                    textAlign = TextAlign.Center,
-                    style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
-                    color = palette.ink,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
         }
 
-        if (!missing) Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
-
-        // 下方列表：「放到队尾」「加入歌单」「看专辑」「看歌手」
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column {
             if (!missing && searchOnline != true) TrackMenuActionRow(
                 icon = TfIcon.Queue,
                 label = "放到队尾",
@@ -1099,8 +1091,7 @@ internal fun TrackMenuSheetContent(
                                 val body = JSONObject().put("songs", JSONArray().put(songObj))
                                 AdminApiHelper.requestJson(app, "POST", "/api/acquire/tasks", body)
                                     .onSuccess { res ->
-                                        val firstStatus = res.optJSONArray("tasks")?.optJSONObject(0)?.optString("status").orEmpty()
-                                        acquireNote = if (firstStatus == "existed") "曲库里已经有了" else "已加入转存队列"
+                                        acquireNote = acquireSubmission(track.title, res.optJSONArray("tasks")?.optJSONObject(0)).second
                                     }
                                     .onFailure { acquireNote = it.message ?: "转存提交失败" }
                                 acquireBusy = false
@@ -1158,10 +1149,29 @@ internal fun TrackMenuSheetContent(
                     },
                 )
             }
-            if (!missing && searchOnline != true && LocalListening.current && app != null && track.id.toLongOrNull() != null) {
-                val downloaded = app.repository.library.collectAsState().value.downloadedTrackIds.contains(track.id)
-                TrackMenuActionRow(icon = TfIcon.Download, label = if (downloaded) "移除下载" else "下载",
-                    onClick = { app.repository.toggleDownload(track.id); onDismiss() })
+            if (!missing && searchOnline != true && app != null && track.downloadable && (listen || isLive && session != null)) {
+                val downloaded = track.id in app.repository.library.collectAsState().value.downloadedTrackIds
+                val downloads = app.networkRepository.offlineDownloads
+                val status by downloads.state.collectAsState()
+                val downloading = remember(status, track.id) { downloads.contains(track.id) }
+                val failed = status.failed.firstOrNull { it.track.id == track.id }
+                var confirm by remember(track.id) { mutableStateOf(false) }
+                TrackMenuActionRow(icon = TfIcon.Download, label = when {
+                    downloading -> "取消下载"
+                    downloaded -> if (confirm) "确认移除下载" else "移除下载"
+                    failed != null -> "重新下载"
+                    listen -> "下载"
+                    else -> "下载到本机"
+                }, detail = failed?.reason, onClick = {
+                    when {
+                        downloading -> downloads.cancel(track.id)
+                        downloaded && !confirm -> { confirm = true; return@TrackMenuActionRow }
+                        session == null || !isLive -> app.repository.toggleDownload(track.id)
+                        downloaded -> app.networkRepository.removeDownload(track.id)
+                        else -> app.saveOffline(listOf(track), session)
+                    }
+                    onDismiss()
+                })
             }
 
         }
@@ -1178,24 +1188,24 @@ private fun TrackMenuActionRow(
 ) {
     val palette = LocalPalette.current
     SheetOptionRow(
-        selected = false,
+        minHeight = DesignTokens.Layout.searchBoxHeightDp,
         onClick = onClick,
     ) {
-        TfVectorIcon(icon = icon, tint = if (danger) palette.bad else palette.ink2, size = 19.dp)
-        Spacer(Modifier.width(12.dp))
+        TfVectorIcon(icon = icon, tint = if (danger) palette.bad else palette.ink2, size = DesignTokens.Layout.deviceIconDp)
+        Spacer(Modifier.width(DesignTokens.Layout.spaceXlDp))
         Text(
             text = label,
-            maxLines = 1,
+            maxLines = if (detail.isNullOrBlank()) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
             color = if (danger) palette.bad else palette.ink,
             fontSize = DesignTokens.TypeSize.body,
             fontWeight = FontWeight.Medium,
         )
         if (!detail.isNullOrBlank()) {
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(DesignTokens.Layout.spaceXlDp))
             Text(
                 text = detail,
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.caption,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1262,8 +1272,7 @@ internal fun ThemeSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(palette.elevated.copy(alpha = 0.72f))
-                .border(1.dp, palette.lineSoft, RoundedCornerShape(20.dp))
+                .glass(palette, GlassLayer.Track)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1273,7 +1282,7 @@ internal fun ThemeSheetContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) palette.stone else Color.Transparent)
+                        .glass(palette, if (selected) GlassLayer.Primary else GlassLayer.Quiet)
                         .clickable {
                             val key = when (option) {
                                 ThemeModeOption.System -> "system"
@@ -1376,7 +1385,7 @@ internal fun ThemePresetCard(
         modifier = modifier
             .heightIn(min = DesignTokens.Layout.folderChildArtDp)
             .clip(shape)
-            .background(if (selected) palette.stone.copy(alpha = 0.12f) else palette.elevated.copy(alpha = 0.55f))
+            .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
             .border(
                 width = if (selected) DesignTokens.Layout.folderGlyphStrokeDp else DesignTokens.Layout.hairlineDp,
                 color = if (selected) palette.stone else palette.lineSoft,
@@ -1637,8 +1646,7 @@ internal fun CommentsSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(palette.elevated.copy(alpha = 0.72f))
-                .border(1.dp, palette.lineSoft, RoundedCornerShape(18.dp))
+                .glass(palette, GlassLayer.Track)
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1648,7 +1656,7 @@ internal fun CommentsSheetContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(15.dp))
-                        .background(if (selected) palette.stone else Color.Transparent)
+                        .glass(palette, if (selected) GlassLayer.Primary else GlassLayer.Quiet)
                         .clickable { activeTab = key }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -1885,6 +1893,8 @@ private fun SpeakerQueueSheetContent(
     var busyKey by remember(deviceId) { mutableStateOf("") }
     var sending by remember(deviceId) { mutableStateOf(false) }
     var keepError by remember(deviceId) { mutableStateOf(false) }
+    var searching by remember(deviceId) { mutableStateOf(false) }
+    var query by remember(deviceId) { mutableStateOf("") }
     val wishes = remember(deviceId) { mutableStateListOf<RemoteQueueRow>() }
     val songs = remember(deviceId) { mutableStateListOf<RemoteQueueRow>() }
 
@@ -1984,8 +1994,16 @@ private fun SpeakerQueueSheetContent(
     }
 
     val currentTrack = playback.currentTrack
-    val prepared = rememberQueuePrep(app, listOfNotNull(currentTrack?.prepSong()).asSequence() +
-        (wishes.asSequence() + songs.asSequence()).map { PrepSong(it.online, it.title, it.artist) })
+    val prepared = rememberQueuePrep(app, (listOfNotNull(currentTrack?.prepSong()).asSequence() +
+        (wishes.asSequence() + songs.asSequence()).map { PrepSong(it.online, it.title, it.artist) }).firstOnline())
+    val shownSongs = remember(songs.size, query, refresh, loading, searching, playback.currentTrack?.id) {
+        if (!searching || query.isBlank()) songs else songs.filter {
+            it.title.contains(query.trim(), true) || it.artist.contains(query.trim(), true)
+        }
+    }
+    val shownWishes = if (!searching || query.isBlank()) wishes else wishes.filter {
+        it.title.contains(query.trim(), true) || it.artist.contains(query.trim(), true)
+    }
     val available = !loading && busyKey.isEmpty()
     Column(modifier = Modifier.fillMaxWidth()) {
         QueueHead(deviceName, listName, modeLabel, total)
@@ -2008,6 +2026,17 @@ private fun SpeakerQueueSheetContent(
                 .weight(1f, fill = false)
                 .heightIn(max = DesignTokens.Layout.controlPlayMaxWidthDp + DesignTokens.Layout.chipHeightDp),
         ) {
+            item(key = "speaker-search") {
+                Column {
+                    QueueTool(if (searching) "收起查找" else "查找歌曲") { searching = !searching }
+                    if (searching) {
+                        QueueQuery(query) { query = it }
+                        QueueNote(if (left > 0) "还有 $left 首未加载，滑到底继续查找" else "音箱列表支持逐首跳转和移除")
+                        if (!loading && query.isNotBlank() && left == 0 && shownSongs.isEmpty() && shownWishes.isEmpty())
+                            QueueNote("后面没有匹配的歌曲")
+                    }
+                }
+            }
             if (currentTrack != null) {
                 item(key = "remote-now") {
                     QueueSongRow(
@@ -2026,9 +2055,9 @@ private fun SpeakerQueueSheetContent(
                     )
                 }
             }
-            if (wishes.isNotEmpty()) {
+            if (shownWishes.isNotEmpty()) {
                 item(key = "remote-wishes-title") { QueueHeading("下一首放") }
-                keyedItems(wishes, key = { "w-${it.key}" }) { row ->
+                keyedItems(shownWishes, key = { "w-${it.key}" }) { row ->
                     RemoteQueueSongRow(
                         row = row,
                         busy = busyKey == row.key,
@@ -2043,9 +2072,9 @@ private fun SpeakerQueueSheetContent(
                     )
                 }
             }
-            if (songs.isNotEmpty()) {
+            if (shownSongs.isNotEmpty()) {
                 item(key = "remote-next-title") { QueueHeading("接下来") }
-                keyedItems(songs, key = { "s-${it.key}" }) { row ->
+                keyedItems(shownSongs, key = { "s-${it.key}" }) { row ->
                     RemoteQueueSongRow(
                         row = row,
                         busy = busyKey == row.key,
@@ -2069,7 +2098,8 @@ private fun SpeakerQueueSheetContent(
                             playbackResult {
                                 val root = page(from)
                                 val rows = parseRows(root.optJSONArray("songs"), app.activeBaseUrl())
-                                left = if (rows.isEmpty()) 0 else root.optInt("left")
+                                check(rows.isNotEmpty() && root.optInt("left") < left) { "队列已变化，请重新读取" }
+                                left = root.optInt("left")
                                 songs.addAll(rows)
                             }.onFailure { moreError = it.message ?: "读取播放列表失败" }
                         }
@@ -2090,7 +2120,7 @@ private fun SpeakerQueueSheetContent(
                 }
             } else if (!loading && errorMsg == null && songs.isEmpty() && wishes.isEmpty()) {
                 item(key = "remote-empty") {
-                    QueueNone(if (currentTrack != null) "后面没有歌了" else "没有在放的歌")
+                    EmptyState(if (currentTrack != null) "后面没有歌了" else "没有在放的歌")
                 }
             }
         }
@@ -2920,7 +2950,7 @@ internal fun RecordDetailSheetContent(
                 .fillMaxWidth()
                 .heightIn(min = 50.dp)
                 .clip(CircleShape)
-                .background(palette.ink)
+                .glass(palette, GlassLayer.Inverse)
                 .clickable(enabled = !busy) {
                     if (!canReplay) onSearchEntry?.invoke(entry)
                     else if (target == null) error = "设备已离线，请换个地方播放"
@@ -2937,7 +2967,7 @@ internal fun RecordDetailSheetContent(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (busy) PlaybackSpinner() else TfVectorIcon(
+            if (busy) PlaybackSpinner(palette.inkInv) else TfVectorIcon(
                 icon = if (canReplay) TfIcon.Play else TfIcon.Search,
                 tint = palette.inkInv,
                 size = DesignTokens.Layout.space3xlDp,
@@ -3025,7 +3055,7 @@ private fun PlaylistSourceChips(chips: List<PlaylistSource>, selected: String, b
                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (on) palette.ink.copy(alpha = 0.14f) else palette.ink.copy(alpha = 0.06f))
+                    .glass(palette, if (on) GlassLayer.Selected else GlassLayer.Control)
                     .clickable(enabled = !busy) { onSelect(src.id) }
                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp),
             )
@@ -3057,9 +3087,7 @@ internal fun NewPlaylistForm(
         OutlinedTextField(value = name, onValueChange = {
             if (it.length <= limit || it.length < name.length) { name = it; error = null }
         }, label = { Text("歌单名称") }, placeholder = { Text("输入歌单名称") }, singleLine = true, enabled = !busy,
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.inkBright, unfocusedTextColor = palette.ink,
-                focusedBorderColor = palette.stone, unfocusedBorderColor = palette.line, focusedLabelColor = palette.stone,
-                unfocusedLabelColor = palette.ink3, cursorColor = palette.stone),
+            colors = glassTextFieldColors(), shape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp),
             modifier = Modifier.fillMaxWidth().spec("lists.name").focusRequester(focus))
         if (creatable.size > 1) {
             Text("保存到", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
@@ -3217,7 +3245,7 @@ internal fun EqSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.05f))
+                .glass(palette, GlassLayer.Inset)
                 .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3266,7 +3294,7 @@ internal fun EqSheetContent(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(palette.stone)
+                            .glass(palette, GlassLayer.Primary)
                             .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp + 2.dp),
                     ) {
                         Text(
@@ -3280,8 +3308,8 @@ internal fun EqSheetContent(
             }
             keyedItems(EqPresets.presets, key = { it.id }, contentType = { "eq_preset" }) { preset ->
                 val selected = eqState.presetId == preset.id
-                val bgColor by animateColorAsState(
-                    targetValue = if (selected) palette.stone else palette.elevated2,
+                val bgColor = animateColorAsState(
+                    targetValue = palette.glassColors(if (selected) GlassLayer.Primary else GlassLayer.Control).top,
                     animationSpec = tween(180),
                     label = "EqPresetBg",
                 )
@@ -3293,8 +3321,8 @@ internal fun EqSheetContent(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(bgColor)
                         .clickable { onSelectPreset(preset.id) }
+                        .drawBehind { drawRect(bgColor.value) }
                         .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = DesignTokens.Layout.sheetHandleHeightDp + 2.dp),
                 ) {
                     Text(
@@ -3315,8 +3343,7 @@ internal fun EqSheetContent(
                 .fillMaxWidth()
                 .height(DesignTokens.Layout.playerCoverDp + DesignTokens.Layout.sheetHandleWidthDp)
                 .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.055f else 0.045f))
-                .border(DesignTokens.Glass.borderWidth * 0.7f, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.gutterDp))
+                .glass(palette, GlassLayer.Inset)
                 .pointerInput(eqState.enabled, eqState.bands.size) {
                     fun updateAt(pos: Offset) {
                         if (!eqState.enabled || eqState.bands.isEmpty()) return
@@ -3492,8 +3519,7 @@ internal fun EqSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.05f else 0.04f))
-                .border(DesignTokens.Glass.borderWidth * 0.7f, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.gutterDp)),
+                .glass(palette, GlassLayer.Inset),
         ) {
             Row(
                 modifier = Modifier
@@ -3744,7 +3770,9 @@ private fun EqProSliderRow(
         }
         TfSlider(
             value = value,
-            onValueChange = { if (enabled) onValueChange(it) },
+            onValueChange = onValueChange,
+            enabled = enabled,
+            label = label,
             valueRange = range,
             activeColor = if (enabled) palette.stone else palette.ink3,
             trackColor = palette.line,
@@ -3911,7 +3939,7 @@ internal fun QualitySheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(DesignTokens.Layout.gutterDp))
-                .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.05f))
+                .glass(palette, GlassLayer.Inset)
                 .padding(DesignTokens.Layout.dockBottomMarginDp),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
         ) {
@@ -3948,7 +3976,9 @@ internal fun QualitySheetContent(
                 },
             )
             Text(
-                text = if (currentTier == QualityTier.Original) {
+                text = if (currentTrack?.isLibraryWma == true) {
+                    "这首 WMA 在手机上用 MP3 320k 播放和离线保存。上面的音质选择对其他歌曲生效。"
+                } else if (currentTier == QualityTier.Original) {
                     "照原文件放，无损就是无损。在外网、流量或网速不够时，选个小一点的码率，同一首歌接着放不断。"
                 } else {
                     "曲库里比 ${currentTier.bitrateKbps}k 大的歌，转成 ${currentTier.bitrateKbps}k $codecLabel 再放，第一次要等几秒；在线的歌照原样放。"
@@ -4346,7 +4376,8 @@ internal fun SwitchOutputSheetContent(
                         selected = isBusyRow || isDoneRow,
                         showCheckWhenSelected = false,
                         onClick = if (isClickable) {
-                            {
+                            choose@{
+                                if (busyTargetId.isNotEmpty() || doneTargetId.isNotEmpty()) return@choose
                                 busyTargetId = target.id
                                 stageText = if (target.kind == OutputKind.Local) "正在切回本机…" else "正在读取进度…"
                                 scope.launch {
@@ -4600,8 +4631,9 @@ internal fun AddToPlaylistSheetContent(
     val isLive = AdminApiHelper.rememberIsLive(app)
     val session = LocalListSession.current
 
-    val isOnlineTrack = remember(track?.id) {
-        track != null && (track.id.contains(':') || track.id.toLongOrNull() == null)
+    val isOnlineTrack = remember(track?.id, batchTracks) {
+        if (batchTracks != null) batchTracks.any { it.id.toLongOrNull() == null }
+        else track != null && (track.id.contains(':') || track.id.toLongOrNull() == null)
     }
     var loading by remember(track?.id, isLive) { mutableStateOf(isLive) }
     var busy by write.busy

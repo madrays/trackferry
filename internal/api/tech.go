@@ -20,10 +20,11 @@ type techView struct {
 	Tier  string `json:"tier"`  // hires | lossless | high | standard | ""
 	Label string `json:"label"` // "FLAC 24bit 96kHz", "MP3 320k"
 	Known bool   `json:"known"` // read from the audio; false: only the format is known
-	// From is the original's label when this is a smaller copy made of it.
+	// From is the original's label when playing a converted copy.
 	From          string `json:"from,omitempty"`
 	DTS           bool   `json:"dts,omitempty"`
 	Cue           bool   `json:"cue,omitempty"`
+	STRM          bool   `json:"strm,omitempty"`
 	OriginalOnly  bool   `json:"original_only,omitempty"`
 	MissingTailMS int64  `json:"missing_tail_ms,omitempty"`
 	// Where a library song is kept: folder | feiniu | server; Brand is the server's software.
@@ -91,13 +92,25 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 		v := s.trackTech(t)
 		v.OriginalOnly = s.Library.OriginalOnly(t.Path) && (s.Stream == nil || !s.Stream.FFmpeg())
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
+		kbps, _ := strconv.Atoi(q.Get("kbps"))
 		aac := q.Get("codec") == "aac"
-		if kbps, _ := strconv.Atoi(q.Get("kbps")); kbps > 0 && s.smaller(t, kbps) && s.Stream.HasAt(t.Path, kbps, aac) {
+		if plainWMA(t) {
+			if q.Get("kbps") == "" {
+				kbps, _, _ = parseClientQuality(q.Get("quality"))
+			}
+			kbps = wmaMP3Rate(q.Get("wma"), kbps, true)
+			if kbps > 0 && s.Stream != nil && s.Stream.HasAt(t.Path, kbps, false) {
+				converted := viewOf(online.Tech{Format: "mp3", Kbps: kbps}, true)
+				converted.From = v.Label
+				v = converted
+			}
+		} else if kbps > 0 && s.smaller(t, kbps) && s.Stream.HasAt(t.Path, kbps, aac) {
 			made := onlineTech(kbps, 44100)
 			if aac && s.Stream.AAC() {
 				made.Format = "aac"
 			}
 			c := viewOf(made, true)
+			c.STRM = v.STRM
 			c.From = v.Label
 			if c.From == "" {
 				c.From = "原文件"
@@ -163,11 +176,11 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 		v := viewOf(tt, true)
 		src := t.Cue.Source
 		v.Cue, v.DTS, v.MissingTailMS = !src.DTS, src.DTS, t.Cue.MissingMS
-		v.From = viewOf(online.Tech{Format: src.Format, SampleRate: src.Rate, Bits: src.Bits}, true).Label
 		if src.DTS {
-			v.Label += " · DTS 转码"
 			v.From = "DTS"
+			v.Label += " · DTS 转码"
 		} else {
+			v.From = viewOf(online.Tech{Format: src.Format, SampleRate: src.Rate, Bits: src.Bits}, true).Label
 			v.Label += " · CUE 仅转码"
 			v.From = strings.TrimSpace(v.From + " 整轨")
 		}
@@ -179,6 +192,10 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 	if !t.Remote() && t.Cue == nil && !strings.HasPrefix(t.Path, library.RemotePrefix) {
 		// The folder's own file: read its frames for the real bit rate.
 		ext := strings.ToLower(filepath.Ext(t.Path))
+		if ext == ".strm" && t.Format == "wma" {
+			// 换版本也会直接使用这里的规格。指向文件的后缀只能提示目标格式。
+			return techView{Tech: tt, STRM: true, Label: "STRM · WMA"}
+		}
 		if !filepath.IsLocal(filepath.FromSlash(t.Path)) {
 			return viewOf(tt, false)
 		}

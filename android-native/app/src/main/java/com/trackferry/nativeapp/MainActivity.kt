@@ -36,6 +36,7 @@ import com.trackferry.nativeapp.ui.AppUpdateSheetHost
 import com.trackferry.nativeapp.ui.RequiredUpdatePage
 import com.trackferry.nativeapp.network.NativeUpdates
 import com.trackferry.nativeapp.player.MvPipPolicy
+import com.trackferry.nativeapp.player.playMediaSearch
 import com.trackferry.nativeapp.core.TfCoreBridge
 import kotlin.math.roundToInt
 
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        if (savedInstanceState == null) handleMediaSearch(intent)
         if (intent.action == NativeUpdates.OPEN_ACTION) app.nativeUpdates.open()
         if (intent.action == "com.trackferry.nativeapp.OPEN_EXPERIENCE") app.openExperience()
         requestNotificationPermissionOnceIfNeeded()
@@ -212,8 +214,19 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(false)
     }
 
+    private fun handleMediaSearch(intent: Intent) {
+        if (intent.action != android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        val text = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().ifBlank {
+            intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_TITLE).orEmpty().ifBlank {
+                intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_ARTIST).orEmpty()
+            }
+        }
+        (application as TrackFerryApp).playMediaSearch(text)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleMediaSearch(intent)
         if (intent.action == NativeUpdates.OPEN_ACTION) (application as TrackFerryApp).nativeUpdates.open()
         if (intent.action == "com.trackferry.nativeapp.OPEN_EXPERIENCE") (application as TrackFerryApp).openExperience()
     }

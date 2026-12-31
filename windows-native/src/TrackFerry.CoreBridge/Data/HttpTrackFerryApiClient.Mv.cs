@@ -10,21 +10,27 @@ namespace TrackFerry.CoreBridge.Data;
 // 歌曲的 MV
 public sealed partial class HttpTrackFerryApiClient
 {
-    private bool? _mvAdminSupported;
-    private DateTimeOffset _mvAdminCheckedAt = DateTimeOffset.MinValue;
+    private sealed record MvAdminState(long Request, bool? Supported, DateTimeOffset CheckedAt);
+    private long _mvRequest;
+    private MvAdminState _mvAdmin = new(0, null, DateTimeOffset.MinValue);
 
     /// <summary>测试里可以换成本地时钟。</summary>
     internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>当前服务端是否支持 MV 管理接口；null 表示还没问过。</summary>
-    public bool? MvAdminSupported => _mvAdminSupported;
+    public bool? MvAdminSupported => Volatile.Read(ref _mvAdmin).Supported;
 
     private static readonly TimeSpan MvAdminRecheck = TimeSpan.FromMinutes(5);
 
-    private void SetMvAdminSupported(bool supported, DateTimeOffset? checkedAt = null)
+    // 能力和探测时间一起发布，旧服务端的慢响应不能覆盖换服后的判断。
+    private void SetMvAdminSupported(long request, bool? supported, DateTimeOffset? checkedAt = null)
     {
-        _mvAdminSupported = supported;
-        _mvAdminCheckedAt = supported ? DateTimeOffset.MinValue : checkedAt ?? UtcNow();
+        var next = new MvAdminState(request, supported, supported == false ? checkedAt ?? UtcNow() : DateTimeOffset.MinValue);
+        while (true)
+        {
+            var current = Volatile.Read(ref _mvAdmin);
+            if (request < current.Request || ReferenceEquals(Interlocked.CompareExchange(ref _mvAdmin, next, current), current)) return;
+        }
     }
 
     private static bool IsZeroMvTag(string tag) => tag is "0" or "\"0\"" or "W/\"0\"";
@@ -32,49 +38,56 @@ public sealed partial class HttpTrackFerryApiClient
     /// <summary>哪些歌有 MV。旧服务端没有这个接口，当作一首都没有。</summary>
     public async Task<MvListAnswer> GetMvListAsync(string tag, CancellationToken ct = default, bool canAdmin = false)
     {
+        var requestId = Interlocked.Increment(ref _mvRequest);
         var started = UtcNow();
-        var recheck = canAdmin && _mvAdminSupported == false && started - _mvAdminCheckedAt >= MvAdminRecheck;
+        var state = Volatile.Read(ref _mvAdmin);
+        var recheck = canAdmin && state.Supported == false && started - state.CheckedAt >= MvAdminRecheck;
         var (request, sent) = CreateRequest(HttpMethod.Get, Url("/api/client/v1/mv"));
         using (request)
         {
-            if (tag.Length > 0 && !(canAdmin && !IsZeroMvTag(tag) && (_mvAdminSupported is null || recheck)))
+            if (tag.Length > 0 && !(canAdmin && !IsZeroMvTag(tag) && (state.Supported is null || recheck)))
                 request.Headers.TryAddWithoutValidation("If-None-Match", tag);
             using var response = await _http.SendAsync(request, ct);
             CheckTokenRejection(response, sent);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                SetMvAdminSupported(false, started);
+                SetMvAdminSupported(requestId, false, started);
                 return new("", [], false, false);
             }
-            if (response.StatusCode != HttpStatusCode.OK) return new(tag, null, AdminSupported: _mvAdminSupported);
+            if (response.StatusCode != HttpStatusCode.OK) return new(tag, null, AdminSupported: MvAdminSupported);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 !document.RootElement.TryGetProperty("tracks", out var tracks) || tracks.ValueKind != JsonValueKind.Array) return new(tag, null);
-            var ids = tracks.EnumerateArray().Select(x => x.ToString()).ToHashSet(StringComparer.Ordinal);
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in tracks.EnumerateArray())
+            {
+                if (id.ValueKind is not (JsonValueKind.Number or JsonValueKind.String) ||
+                    !long.TryParse(id.ToString(), out var number) || number <= 0) return new(tag, null);
+                ids.Add(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
             var rev = GetString(document.RootElement, "rev");
             var nextTag = response.Headers.ETag?.ToString() ?? "";
             var hasRev = !string.IsNullOrEmpty(rev) && rev != "0";
             var hasVideos = ids.Count > 0;
             // 纯听模式查不了视频池。空清单不代表没有视频，切回管理员时要能重查。
             if (!canAdmin && ids.Count == 0 && hasRev) nextTag = "";
-            if (canAdmin && (recheck || _mvAdminSupported != false && (ids.Count == 0 && hasRev || ids.Count > 0 && _mvAdminSupported is null)))
+            if (canAdmin && (recheck || state.Supported != false && (ids.Count == 0 && hasRev || ids.Count > 0 && state.Supported is null)))
             {
-                if (recheck) _mvAdminCheckedAt = started;
                 var (poolStatus, poolDoc, _) = await SendMvAdminAsync(HttpMethod.Get, "/api/client/v1/mv/pool", null, ct);
                 using (poolDoc)
                 {
                     if (poolStatus == HttpStatusCode.NotFound)
-                        SetMvAdminSupported(false, started);
+                        SetMvAdminSupported(requestId, false, started);
                     else if (poolStatus == HttpStatusCode.OK && poolDoc is not null)
                     {
-                        SetMvAdminSupported(true);
+                        SetMvAdminSupported(requestId, true);
                         if (ids.Count == 0) hasVideos = GetInt(poolDoc.RootElement, "total") > 0;
                     }
                     else if (ids.Count == 0)
                         nextTag = "";
                 }
             }
-            return new(nextTag, ids, hasVideos, _mvAdminSupported);
+            return new(nextTag, ids, hasVideos, MvAdminSupported);
         }
     }
 
@@ -119,40 +132,43 @@ public sealed partial class HttpTrackFerryApiClient
     /// <summary>管理 MV 的接口：读文件夹、保存文件夹、按文件名找视频、指定/不要/恢复自动。旧服务端没有这些接口。</summary>
     public async Task<MvFoldersAnswer> GetMvFoldersAsync(CancellationToken ct = default)
     {
+        var requestId = Interlocked.Increment(ref _mvRequest);
         var (status, doc, error) = await SendMvAdminAsync(HttpMethod.Get, "/api/client/v1/mv/folders", null, ct);
         using (doc)
         {
             if (status == HttpStatusCode.NotFound)
             {
-                SetMvAdminSupported(false);
+                SetMvAdminSupported(requestId, false);
                 return MvFoldersAnswer.Unsupported;
             }
             if (doc is null) return new(null, true, error);
-            SetMvAdminSupported(true);
+            SetMvAdminSupported(requestId, true);
             return new(ReadMvFolders(doc.RootElement), true, "");
         }
     }
 
     public async Task<(bool Ok, MvFoldersState? State, string Error)> SaveMvFoldersAsync(IReadOnlyList<string> folders, CancellationToken ct = default)
     {
+        var requestId = Interlocked.Increment(ref _mvRequest);
         var (status, doc, error) = await SendMvAdminAsync(HttpMethod.Put, "/api/client/v1/mv/folders", new { folders }, ct);
         using (doc)
         {
             if (doc is null || status != HttpStatusCode.OK) return (false, null, error);
-            SetMvAdminSupported(true);
+            SetMvAdminSupported(requestId, true);
             return (true, ReadMvFolders(doc.RootElement), "");
         }
     }
 
     public async Task<(IReadOnlyList<MvItem> Items, int Total, string Error)> GetMvPoolAsync(string q, CancellationToken ct = default)
     {
+        var requestId = Interlocked.Increment(ref _mvRequest);
         var query = q.Length == 0 ? "" : "?q=" + Uri.EscapeDataString(q);
         var (status, doc, error) = await SendMvAdminAsync(HttpMethod.Get, "/api/client/v1/mv/pool" + query, null, ct);
         using (doc)
         {
-            if (status == HttpStatusCode.NotFound) SetMvAdminSupported(false);
+            if (status == HttpStatusCode.NotFound) SetMvAdminSupported(requestId, false);
             if (doc is null || status != HttpStatusCode.OK) return ([], 0, error);
-            SetMvAdminSupported(true);
+            SetMvAdminSupported(requestId, true);
             return (ReadMvItems(doc.RootElement, "items"), GetInt(doc.RootElement, "total"), "");
         }
     }
@@ -187,7 +203,13 @@ public sealed partial class HttpTrackFerryApiClient
                 {
                     try { doc = JsonDocument.Parse(text); } catch { }
                 }
-                if (response.IsSuccessStatusCode) return (response.StatusCode, doc, "");
+                if (doc is not null && doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    doc.Dispose();
+                    doc = null;
+                }
+                if (response.IsSuccessStatusCode)
+                    return (response.StatusCode, doc, doc is null ? "未收到有效的 MV 数据，请重试。" : "");
                 var message = doc is not null
                     ? GetString(doc.RootElement, "message") ?? GetString(doc.RootElement, "error")
                     : null;

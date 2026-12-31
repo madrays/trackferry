@@ -5,7 +5,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.ServerConfig
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -59,7 +64,8 @@ internal object AdminApiHelper {
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
-        streamClient = jsonClient.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+        // 流转和日志分别每 20、25 秒发心跳。连续错过两次后仍没收到字节就重新连接。
+        streamClient = jsonClient.newBuilder().readTimeout(65, TimeUnit.SECONDS).build()
         owner = app
     }
 
@@ -85,7 +91,7 @@ internal object AdminApiHelper {
     ) = withContext(Dispatchers.IO) {
         var backoffMs = 1_500L
         val normalizedPath = if (path.startsWith("/")) path else "/$path"
-        while (kotlinx.coroutines.currentCoroutineContext().let { kotlinx.coroutines.Job::class.java; true }) {
+        while (isActive) {
             val cfg = app?.serverConfig?.value
             val base = activeBaseUrl(app)
             if (cfg == null || cfg.isSandboxMode || base.isBlank() || cfg.deviceToken.isBlank()) return@withContext
@@ -98,18 +104,17 @@ internal object AdminApiHelper {
                 .get()
                 .build()
             val call = sseClient(app).newCall(req)
+            // readUtf8Line 阻塞期间不会检查协程状态，离开页面时从另一个协程关闭连接。
+            val cancelReader = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { awaitCancellation() } finally { call.cancel() }
+            }
             try {
                 call.execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        kotlinx.coroutines.delay(backoffMs)
-                        backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
-                        return@use
-                    }
-                    backoffMs = 1_500L
+                    if (!resp.isSuccessful) return@use
                     val source = resp.body?.source() ?: return@use
                     var curEvent = "message"
                     val dataBuf = StringBuilder()
-                    while (!source.exhausted()) {
+                    while (isActive) {
                         val line = source.readUtf8Line() ?: break
                         when {
                             line.isEmpty() -> {
@@ -118,6 +123,7 @@ internal object AdminApiHelper {
                                     val evName = curEvent
                                     dataBuf.setLength(0)
                                     curEvent = "message"
+                                    backoffMs = 1_500L
                                     onEvent(evName, payload)
                                 } else {
                                     curEvent = "message"
@@ -132,46 +138,32 @@ internal object AdminApiHelper {
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
-                call.cancel()
                 throw ce
-            } catch (_: Throwable) {
-                call.cancel()
-                kotlinx.coroutines.delay(backoffMs)
-                backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
+            } catch (_: Exception) {
+                // 与正常读到流末尾共用退避，避免服务端反复返回空流时空转。
+            } finally {
+                cancelReader.cancel()
             }
+            kotlinx.coroutines.delay(backoffMs)
+            backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
         }
     }
 
-    fun activeBaseUrl(app: TrackFerryApp?): String {
-        if (app == null) return ""
-        val cfg = app.serverConfig.value
-        if (cfg.isSandboxMode) return ""
-        val route = app.routeStatus.value
-        if ((route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) && route.activeUrl.startsWith("http")) {
-            return route.activeUrl.trimEnd('/')
-        }
-        return app.activeBaseUrl()
-    }
+    fun activeBaseUrl(app: TrackFerryApp?): String = app?.activeBaseUrl().orEmpty()
 
-    fun isLive(app: TrackFerryApp?): Boolean {
-        val cfg = app?.serverConfig?.value ?: return false
-        if (cfg.isSandboxMode) return false
-        val base = activeBaseUrl(app)
-        return base.isNotBlank() && cfg.deviceToken.isNotBlank()
-    }
+    // 页面用它区分真实账号和演示数据。离线时仍显示原账号，实际请求另取已确认的线路。
+    private fun ServerConfig.hasAccount() = !isSandboxMode && deviceToken.isNotBlank() &&
+        (lanUrl.isNotBlank() || wanUrl.isNotBlank())
 
-    /** 响应式在线态判断：订阅 serverConfig 与 routeStatus，防止登录/切服后页面仍锁死沙盒。 */
+    fun isLive(app: TrackFerryApp?): Boolean = app?.serverConfig?.value?.hasAccount() == true
+
     @Composable
     fun rememberIsLive(app: TrackFerryApp?): Boolean {
         if (app == null) return false
         val cfg by app.serverConfig.collectAsState()
+        // 保留对线路的订阅，切网时页面里用当前地址生成的链接也要刷新。
         val route by app.routeStatus.collectAsState()
-        if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) return false
-        val activeUrl = when {
-            (route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) && route.activeUrl.startsWith("http") -> route.activeUrl
-            else -> app.activeBaseUrl()
-        }
-        return activeUrl.isNotBlank()
+        return cfg.hasAccount() && route.kind != RouteKind.Sandbox
     }
 
     suspend fun requestJson(

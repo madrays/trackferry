@@ -1,16 +1,12 @@
 package com.trackferry.nativeapp.design
 
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -36,7 +31,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -47,44 +41,44 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -93,231 +87,179 @@ import dev.chrisbanes.haze.hazeEffect
 import kotlin.math.roundToInt
 
 /** 全局实时背景模糊采样源状态，由根容器通过 `Modifier.hazeSource` 挂载并提供。 */
-val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
+val LocalHazeState = compositionLocalOf<HazeState?> { null }
 
 /** 弹窗专用整屏模糊采样源（包含底部 Dock 与迷你播放条，仅弹窗打开时生效，平时零开销）。 */
-val LocalSheetHazeState = staticCompositionLocalOf<HazeState?> { null }
+val LocalSheetHazeState = compositionLocalOf<HazeState?> { null }
 val LocalDialogDepth = staticCompositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
+internal val LocalWindowBlurEnabled = compositionLocalOf { false }
 
+internal enum class BackdropTarget { None, Page, Sheet, Window }
+
+/** 同一时刻最多录制一层。视频有自己的画面，不能取下一页的背景。 */
+internal fun visibleBackdrop(enabled: Boolean, dialogs: Int, sheet: Boolean, video: Boolean): BackdropTarget = when {
+    !enabled || video -> BackdropTarget.None
+    dialogs > 0 -> BackdropTarget.Window
+    sheet -> BackdropTarget.Sheet
+    else -> BackdropTarget.Page
+}
+
+/** 页面内关掉卡片模糊不影响单独窗口。第二个窗口隔着第一个窗口，不能借用主窗口的模糊。 */
 @Composable
-internal fun dialogBackdrop(visible: Boolean): Boolean {
-    val depth = LocalDialogDepth.current
-    val dialog = (LocalView.current.parent as? DialogWindowProvider)?.window
-    if (!visible || dialog == null || depth == null) return false
-    DisposableEffect(dialog, depth) {
+internal fun dialogBackdrop(visible: Boolean, popup: Boolean = false, ownScrim: Boolean = false): Boolean {
+    val view = LocalView.current
+    val window = (view.parent as? DialogWindowProvider)?.window
+    if (ownScrim && window != null) {
+        DisposableEffect(window) {
+            val dim = window.attributes.dimAmount
+            window.setDimAmount(0f)
+            onDispose { window.setDimAmount(dim) }
+        }
+    }
+    val depth = LocalDialogDepth.current ?: return false
+    if (!visible || (!popup && window == null)) return false
+    DisposableEffect(view, depth) {
         depth.intValue++
         onDispose { depth.intValue-- }
     }
-    return true
+    return depth.intValue == 1 && LocalWindowBlurEnabled.current
 }
 
-/** 是否启用实时液态玻璃背景模糊（中/高画质档开启，省电档或低版本自动降级）。 */
+/** 页面内容和弹层的子控件只用轻量色层。 */
 val LocalGlassBlurEnabled = staticCompositionLocalOf { true }
 
-/**
- * 浮在列表上面的底栏、搜索圆钮和迷你播放条用的底色。能模糊时用通透的 [glass]；
- * 省电档、旧系统没有模糊，透明的底会让列表的字叠上来，就用抽屉的实底，同网页“减少透明度”。
- */
-@Composable
-internal fun floatingFill(glass: Color = LocalPalette.current.glassFill): Color =
-    if (LocalHazeState.current != null && LocalGlassBlurEnabled.current) glass
-    else glass.compositeOver(LocalPalette.current.sheetSolid)
+internal fun canSampleGlass(api: Int, enabled: Boolean, hardware: Boolean, highContrast: Boolean): Boolean =
+    api >= Build.VERSION_CODES.S && enabled && hardware && !highContrast
 
-/**
- * 液态玻璃容器：
- * - `refraction = true`（API 33+）：启用原生 AGSL 柔光玻璃凸透镜折射着色器（背景独立层：低雾高透 + 球面边缘折射 + RGB 色散 + 1.48x 饱和度 + 费涅尔柔和内光带，前景文字图标 100% 锐利不变形）；
- * - `refraction = false`：轻量柔雾玻璃，兼顾大列表与折叠卡 120Hz 满帧流畅度。
- */
 @Composable
-fun LiquidGlassSurface(
+internal fun floatingFill(blurred: Boolean = LocalHazeState.current != null && LocalGlassBlurEnabled.current) =
+    LocalPalette.current.glassColors(GlassLayer.Floating, blurred)
+
+/** 折射只在独立的背景层进行。底栏可传入 [dock]，让同一次背景采样跟随手指。 */
+@Composable
+internal fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(DesignTokens.Layout.dockCapsuleRadiusDp),
-    elevation: Dp = 10.dp,
-    fillOverride: Color? = null,
+    elevation: Dp = DesignTokens.Layout.spaceLgDp,
+    layer: GlassLayer = GlassLayer.Card,
+    backdropBlurred: Boolean = false,
     blurRadius: Dp = DesignTokens.Glass.blurRadius,
     refraction: Boolean = false,
     refractionRadius: Dp = DesignTokens.Layout.dockCapsuleRadiusDp,
     refractionTintAlpha: Float? = null,
+    dock: DockGlass? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val p = LocalPalette.current
-    val fill = fillOverride ?: p.glassFill
-    val hazeState = LocalHazeState.current
-    val blurEnabled = LocalGlassBlurEnabled.current
-    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        hazeState != null &&
-        blurEnabled &&
-        blurRadius > 0.dp
-    val useRefraction = refraction && useRealBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    // 绝不跨窗口或从卡片内部采样。外部窗口已经在主窗口统一处理过背景。
+    val hazeState = when {
+        backdropBlurred || LocalView.current.parent is DialogWindowProvider -> null
+        layer == GlassLayer.Sheet -> LocalSheetHazeState.current
+        layer == GlassLayer.Floating || layer == GlassLayer.Notice || layer == GlassLayer.Error -> LocalHazeState.current
+        else -> null
+    }
+    val eligible = blurRadius > 0.dp && (hazeState != null || refraction) && canSampleGlass(
+        Build.VERSION.SDK_INT, LocalGlassBlurEnabled.current, LocalView.current.isHardwareAccelerated, LocalHighContrast.current,
+    )
+    val useRealBlur = eligible && hazeState != null
+    val colors = if (layer == GlassLayer.Floating) floatingFill(useRealBlur)
+        else p.glassColors(layer, useRealBlur || backdropBlurred)
 
-    val shadowModifier = if (elevation > 0.dp) {
+    val shell = if (elevation > 0.dp) {
         Modifier.shadow(
             elevation = elevation,
             shape = shape,
+            clip = true,
             ambientColor = Color.Black.copy(alpha = if (p.isDark) 0.24f else 0.08f),
             spotColor = Color.Black.copy(alpha = if (p.isDark) 0.30f else 0.10f),
         )
-    } else {
-        Modifier
-    }
+    } else Modifier.clip(shape)
 
-    if (useRefraction) {
-        val density = LocalDensity.current
-        var boxSize by remember { mutableStateOf(IntSize.Zero) }
-        val cornerPx = with(density) { refractionRadius.toPx() }
-        val surfaceColor = fill.copy(alpha = 1f)
+    // 抽屉盖住时保留小范围着色器，返回时不用重新编译。
+    val lens = refraction && layer == GlassLayer.Floating && eligible
+    var measure: Modifier = Modifier
+    val optics = if (lens && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val cornerPx = with(LocalDensity.current) { refractionRadius.toPx() }
+        val surfaceColor = (if (!p.isDark && dock == null) p.waterTop else p.glassFill).copy(alpha = 1f)
         val resolvedTintAlpha = refractionTintAlpha ?: if (p.isDark) 0.14f else 0.20f
-        val lensBlur = if (blurRadius > 12.dp) 9.dp else 3.5.dp
-        val lensHazeStyle = remember(lensBlur) {
+        if (dock != null) {
+            val filter = remember(cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
+                runCatching { DockRefraction(cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) }.getOrNull()
+            }
+            if (!useRealBlur || filter == null || filter.failed) null else Modifier.graphicsLayer {
+                // 折叠时直接取本图层当帧尺寸，运动时只更新背景层的效果。
+                renderEffect = filter.effect(size, if (dock.opacity > 0f) dock.frame(size, this) else null)
+            }
+        } else {
+            var boxSize by remember { mutableStateOf(IntSize.Zero) }
+            measure = Modifier.onSizeChanged { boxSize = it }
+            val shader = remember { LiquidGlassRefraction.createShader() }
+            val effect = remember(boxSize, cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
+                LiquidGlassRefraction.createEffect(
+                    holder = shader,
+                    widthPx = boxSize.width.toFloat(),
+                    heightPx = boxSize.height.toFloat(),
+                    cornerRadiusPx = cornerPx,
+                    isDark = p.isDark,
+                    tintAlpha = resolvedTintAlpha,
+                    surfaceColor = surfaceColor,
+                )
+            }
+            if (!useRealBlur || effect == null) null else Modifier.graphicsLayer { renderEffect = effect }
+        }
+    } else null
+
+    // 保持内容在同一个组合位置。首帧测量、遮挡、降档和着色器失败只切换背景。
+    val backdrop = if (useRealBlur) {
+        val radius = if (optics == null) blurRadius
+            else if (blurRadius > DesignTokens.Layout.spaceXlDp) DesignTokens.Glass.blurRadius / 2
+            else DesignTokens.Layout.dockCapsulePaddingDp - DesignTokens.Layout.hairlineDp / 2
+        val style = remember(p.bg, radius) {
             HazeStyle(
-                backgroundColor = Color.Transparent,
-                blurRadius = lensBlur,
+                backgroundColor = p.bg,
+                blurRadius = radius,
                 tint = HazeTint(Color.Transparent),
                 noiseFactor = 0f,
             )
         }
-        @Suppress("NewApi")
-        val lensRenderEffect = remember(boxSize, cornerPx, p.isDark, resolvedTintAlpha, surfaceColor) {
-            LiquidGlassRefraction.createEffect(
-                widthPx = boxSize.width.toFloat(),
-                heightPx = boxSize.height.toFloat(),
-                cornerRadiusPx = cornerPx,
-                isDark = p.isDark,
-                tintAlpha = resolvedTintAlpha,
-                surfaceColor = surfaceColor,
-            )
-        }
-
-        Box(
-            modifier = modifier
-                .then(shadowModifier)
-                .clip(shape)
-                .background(surfaceColor)
-                .onSizeChanged { boxSize = it },
-        ) {
-            // 纯背景光学折射层：仅作用于实时采样的背景纹理，绝不影响前景文字与图标清晰度
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        renderEffect = lensRenderEffect
-                    }
-                    .hazeEffect(state = hazeState!!, style = lensHazeStyle),
-            )
-            // 前景内容层
-            content()
-        }
-        return
-    }
-
-    val surfaceBackdropModifier = if (useRealBlur) {
-        val hazeStyle = remember(p.isDark, blurRadius, fill) {
-            HazeStyle(
-                backgroundColor = Color.Transparent,
-                blurRadius = blurRadius,
-                tint = HazeTint(fill),
-                noiseFactor = 0f,
-            )
-        }
-        Modifier.hazeEffect(state = hazeState!!, style = hazeStyle)
-    } else {
-        Modifier.background(fill)
-    }
-
+        Modifier.hazeEffect(state = hazeState!!, style = style)
+    } else Modifier
+    val surface = if (optics == null) backdrop.glass(colors).glassEdge(shape, p, layer) else Modifier
     Box(
-        modifier = modifier
-            .then(shadowModifier)
-            .clip(shape)
-            .then(surfaceBackdropModifier)
-            .drawWithContent {
-                // 内部顶部微弱镜面反光层：柔和温润，杜绝硬切横线与塑料亮带
-                val sheenHeight = minOf(size.height * 0.42f, DesignTokens.Layout.playerCoverDp.toPx())
-                if (sheenHeight > 1f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to p.glassTopHighlight.copy(alpha = if (p.isDark) 0.065f else 0.26f),
-                            0.45f to p.glassTopHighlight.copy(alpha = if (p.isDark) 0.018f else 0.07f),
-                            1.0f to Color.Transparent,
-                            startY = 0f,
-                            endY = sheenHeight,
-                        ),
-                        size = size.copy(height = sheenHeight),
-                    )
-                }
-                drawContent()
+        modifier = modifier.then(measure).then(shell).then(surface),
+    ) {
+        if (optics != null) Box(Modifier.matchParentSize().then(optics).then(backdrop))
+        content()
+    }
+}
 
-                // 温润极细发丝玻璃边（对角微光，贴合边缘不生硬、无锯齿毛刺）
-                val strokePx = (DesignTokens.Glass.borderWidth.toPx() * 0.85f).coerceAtLeast(1f)
-                val insetPx = strokePx * 0.5f
-                val rimStops = if (p.isDark) {
-                    arrayOf(
-                        0.00f to Color.White.copy(alpha = 0.22f),
-                        0.16f to Color.White.copy(alpha = 0.10f),
-                        0.36f to Color.White.copy(alpha = 0.04f),
-                        0.56f to Color.White.copy(alpha = 0.025f),
-                        0.76f to Color.White.copy(alpha = 0.055f),
-                        1.00f to Color.White.copy(alpha = 0.14f),
-                    )
-                } else {
-                    arrayOf(
-                        0.00f to Color.White.copy(alpha = 0.72f),
-                        0.18f to Color.White.copy(alpha = 0.38f),
-                        0.40f to Color.White.copy(alpha = 0.08f),
-                        0.60f to Color.White.copy(alpha = 0.05f),
-                        0.82f to Color.White.copy(alpha = 0.30f),
-                        1.00f to Color.White.copy(alpha = 0.60f),
-                    )
-                }
-                val rimBrush = Brush.linearGradient(
-                    colorStops = rimStops,
-                    start = Offset(size.width * 0.12f, 0f),
-                    end = Offset(size.width * 0.88f, size.height),
-                )
-                val innerSize = Size(
-                    width = (size.width - insetPx * 2f).coerceAtLeast(1f),
-                    height = (size.height - insetPx * 2f).coerceAtLeast(1f),
-                )
-                inset(horizontal = insetPx, vertical = insetPx) {
-                    val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
-                    when (innerOutline) {
-                        is Outline.Rounded -> {
-                            val rr = innerOutline.roundRect
-                            if (!p.isDark) {
-                                drawRoundRect(
-                                    color = p.line.copy(alpha = 0.20f),
-                                    topLeft = Offset(rr.left, rr.top),
-                                    size = Size(rr.width, rr.height),
-                                    cornerRadius = CornerRadius(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                            drawRoundRect(
-                                brush = rimBrush,
-                                topLeft = Offset(rr.left, rr.top),
-                                size = Size(rr.width, rr.height),
-                                cornerRadius = CornerRadius(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                        else -> {
-                            if (!p.isDark) {
-                                drawOutline(
-                                    outline = innerOutline,
-                                    color = p.line.copy(alpha = 0.20f),
-                                    style = Stroke(width = strokePx),
-                                )
-                            }
-                            drawOutline(
-                                outline = innerOutline,
-                                brush = rimBrush,
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                    }
-                }
-            },
-        content = content,
+/** 只给外侧轮廓一道随光线变化的边，内层沿用父面的柔光。 */
+internal fun Modifier.glassEdge(shape: Shape, p: TrackFerryPalette, layer: GlassLayer): Modifier = drawWithCache {
+    val outer = layer == GlassLayer.Sheet || layer == GlassLayer.Floating ||
+        layer == GlassLayer.Notice || layer == GlassLayer.Error
+    val strength = if (!outer) 0.52f else if (p.isDark) 1f else 0.62f
+    val sheenHeight = minOf(size.height * 0.42f, DesignTokens.Layout.playerCoverDp.toPx()).coerceAtLeast(1f)
+    val sheen = Brush.verticalGradient(
+        0f to p.glassTopHighlight.copy(alpha = p.glassTopHighlight.alpha * 0.38f * strength),
+        1f to p.glassTopHighlight.copy(alpha = 0f),
+        endY = sheenHeight,
     )
+    val rim = Brush.linearGradient(
+        0f to p.glassRimStart.copy(alpha = p.glassRimStart.alpha * 0.51f * strength),
+        0.48f to p.glassRimMid.copy(alpha = p.glassRimMid.alpha * 0.52f * strength),
+        1f to p.glassRimEnd.copy(alpha = p.glassRimEnd.alpha * 0.45f * strength),
+    )
+    val width = DesignTokens.Glass.borderWidth.toPx().coerceAtLeast(1f)
+    val inner = Size((size.width - width).coerceAtLeast(0f), (size.height - width).coerceAtLeast(0f))
+    val outline = shape.createOutline(inner, layoutDirection, this)
+    val stroke = Stroke(width)
+    onDrawWithContent {
+        drawRect(brush = sheen, size = size.copy(height = sheenHeight))
+        drawContent()
+        if (inner.minDimension > 0f) inset(width / 2f, width / 2f) {
+            drawOutline(outline, brush = rim, style = stroke)
+        }
+    }
 }
 
 /**
@@ -328,28 +270,44 @@ fun LiquidGlassSurface(
 fun BottomGlassScrim(
     modifier: Modifier = Modifier,
     height: Dp = 186.dp,
+    occupiedHeightPx: (() -> Int)? = null,
 ) {
     val p = LocalPalette.current
-    val base = if (p.isDark) p.bg else p.waterBot
+    val base = p.waterBot
+    val isolate = !LocalGlassBlurEnabled.current || LocalHazeState.current == null
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height + navBottom)
-            .background(
-                Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    0.45f to base.copy(alpha = if (p.isDark) 0.18f else 0.22f),
-                    0.80f to base.copy(alpha = if (p.isDark) 0.42f else 0.48f),
-                    1.00f to base.copy(alpha = if (p.isDark) 0.62f else 0.66f),
+            .drawWithCache {
+                // 单行、折叠和两行底栏按实际覆盖范围遮字，不让浓色留在空出来的列表上。
+                val nav = navBottom.toPx()
+                val bottom = (size.height - nav).coerceAtLeast(1f)
+                val fade = DesignTokens.Layout.trackCoverSizeDp.toPx()
+                val floor = base.copy(alpha = if (isolate) 0.91f else 0.62f)
+                val brush = Brush.verticalGradient(
+                    0f to base.copy(alpha = 0f),
+                    0.16f to base.copy(alpha = if (isolate) 0.24f else 0.06f),
+                    0.32f to base.copy(alpha = if (isolate) 0.80f else 0.15f),
+                    0.66f to base.copy(alpha = if (isolate) 0.86f else 0.36f),
+                    1f to floor,
+                    endY = bottom,
                 )
-            ),
+                onDrawBehind {
+                    val occupied = occupiedHeightPx?.invoke()?.takeIf { it > 0 }?.toFloat() ?: size.height
+                    val span = (occupied - nav + fade).coerceIn(1f, bottom)
+                    scale(1f, span / bottom, Offset(0f, bottom)) {
+                        drawRect(brush, size = Size(size.width, bottom))
+                    }
+                    if (size.height > bottom) drawRect(floor, Offset(0f, bottom), Size(size.width, size.height - bottom))
+                }
+            },
     )
 }
 
 /**
- * 液态玻璃底部抽屉：四周 8dp 悬空、圆角 34dp、顶部 38dp×5dp 拖拽条、
- * 支持多级导航返回按钮与下拉手势关闭，内容区限制最大高度为 76% 屏幕高度（上限 580dp）。
+ * 多级底部抽屉。滚动内容优先处理拖动，抽屉只接手未被消费的纵向手势。
  */
 @Composable
 fun GlassBottomSheet(
@@ -371,33 +329,34 @@ fun GlassBottomSheet(
     val maxSheetHeight = remember(configuration.screenHeightDp) {
         (configuration.screenHeightDp * 0.86f).dp.coerceAtMost(740.dp)
     }
-    val dragOffsetY = remember { Animatable(0f) }
-    val dragScope = rememberCoroutineScope()
+    val drag = rememberDragOffset()
     val dismissOnDrag by rememberUpdatedState(onDismiss)
     LaunchedEffect(visible) {
-        if (!visible) dragOffsetY.snapTo(0f)
+        drag.move(if (visible) 0f else drag.px)
     }
 
     com.trackferry.nativeapp.ui.EndTypingWithKeyboard()
 
-    // 若位于 Dialog 窗口内，关闭 Android 系统默认深黑 dim，仅保留下方轻柔玻璃遮罩
-    (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
-
-    val external = dialogBackdrop(visible)
-    val hazeState = if (external) null else LocalSheetHazeState.current
-    val hasRealBlur = external && LocalDialogDepth.current?.intValue == 1 ||
-        hazeState != null && LocalGlassBlurEnabled.current
-    val sheetTint = p.sheetSolid.copy(alpha = if (!hasRealBlur) 1f else if (p.isDark) 0.72f else 0.66f)
+    val externalBlur = dialogBackdrop(visible, ownScrim = true)
+    val sampled = externalBlur || (LocalView.current.parent !is DialogWindowProvider &&
+        LocalSheetHazeState.current != null && LocalGlassBlurEnabled.current)
+    val scrim = if (sampled) (if (p.isDark) 0.29f else 0.15f) else (if (p.isDark) 0.48f else 0.32f)
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
-        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+        enter = fadeIn(tween(165, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(145, easing = FastOutSlowInEasing)),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (p.isDark) 0.36f else 0.18f))
+                .background(Color.Black.copy(alpha = scrim))
+                // 退场时只保留画面，不让第二次点击重复提交或穿透到下方。
+                .then(if (visible) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                    }
+                })
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -405,64 +364,54 @@ fun GlassBottomSheet(
                 ),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            val sheetShape = RoundedCornerShape(DesignTokens.Layout.sheetHandleWidthDp)
-            androidx.compose.runtime.CompositionLocalProvider(LocalHazeState provides hazeState) {
+            val sheetShape = RoundedCornerShape(DesignTokens.Layout.sheetRadiusDp)
+            CompositionLocalProvider(LocalHazeState provides null) {
                 LiquidGlassSurface(
                     shape = sheetShape,
                     elevation = 0.dp,
-                    fillOverride = sheetTint,
+                    layer = GlassLayer.Sheet,
+                    backdropBlurred = externalBlur,
                     blurRadius = DesignTokens.Glass.sheetBlurRadius,
                     modifier = Modifier
                         .animateEnterExit(
                             enter = slideInVertically(
                                 animationSpec = spring(
-                                    dampingRatio = 0.84f,
-                                    stiffness = Spring.StiffnessMediumLow,
+                                    dampingRatio = DesignTokens.Motion.springSheetDamping,
+                                    stiffness = DesignTokens.Motion.springSnapStiffness,
                                 ),
-                                initialOffsetY = { (it * 0.45f).roundToInt() },
-                            ) + fadeIn(tween(180)),
+                                initialOffsetY = { (it * 0.28f).roundToInt() },
+                            ),
                             exit = slideOutVertically(
-                                animationSpec = tween(200, easing = FastOutSlowInEasing),
-                                targetOffsetY = { (it * 0.5f).roundToInt() },
-                            ) + fadeOut(tween(150)),
+                                animationSpec = tween(150, easing = FastOutSlowInEasing),
+                                targetOffsetY = { (it * 0.32f).roundToInt() },
+                            ),
                         )
                         .widthIn(max = DesignTokens.Layout.updateGateMaxWidthDp + DesignTokens.Layout.updateGateRingDp)
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp)
                         .heightIn(max = maxSheetHeight)
-                        .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
+                        .semantics { paneTitle = title }
+                        .pointerInput(visible, drag) {
+                            if (!visible) return@pointerInput
+                            val dismissDistance = (DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.controlSecondaryIconDp).toPx()
+                            detectVerticalDragGestures(
+                                onDragStart = { drag.move(drag.px.coerceAtLeast(0f)) },
+                                onDragEnd = {
+                                    if (drag.px > dismissDistance) dismissOnDrag()
+                                    // 写入中不让关时仍需回弹。
+                                    drag.release()
+                                },
+                                onDragCancel = drag::release,
+                                onVerticalDrag = { _, delta -> drag.pullBy(delta) },
+                            )
+                        }
+                        .graphicsLayer { translationY = drag.px.coerceAtLeast(0f) }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {},
-                        )
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    if (dragOffsetY.value > 140f) dismissOnDrag()
-                                    // 写入中不让关时也要弹回原位，真关掉时下面的 visible 会直接归零
-                                    dragScope.launch {
-                                        dragOffsetY.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-                                        )
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragScope.launch {
-                                        dragOffsetY.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
-                                        )
-                                    }
-                                },
-                                onVerticalDrag = { _, dragAmount ->
-                                    val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                    dragScope.launch { dragOffsetY.snapTo(next) }
-                                },
-                            )
-                        },
+                        ),
                 ) {
                     Column(
                         modifier = Modifier
@@ -497,9 +446,9 @@ fun GlassBottomSheet(
                                     modifier = Modifier
                                         .size(DesignTokens.Layout.sheetCloseDp)
                                         .clip(CircleShape)
-                                        .background(p.ink.copy(alpha = 0.11f))
                                         .semantics { contentDescription = "返回" }
-                                        .clickable(role = Role.Button) { (onBack ?: onDismiss).invoke() },
+                                        .clickable(role = Role.Button) { (onBack ?: onDismiss).invoke() }
+                                        .glass(p, GlassLayer.Control),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     TfVectorIcon(icon = TfIcon.Back, tint = p.ink, size = 16.dp)
@@ -538,9 +487,9 @@ fun GlassBottomSheet(
                                 modifier = Modifier
                                     .size(DesignTokens.Layout.sheetCloseDp)
                                     .clip(CircleShape)
-                                    .background(p.ink.copy(alpha = 0.11f))
                                     .semantics { contentDescription = "关闭" }
-                                    .clickable(role = Role.Button, onClick = onDismiss),
+                                    .clickable(role = Role.Button, onClick = onDismiss)
+                                    .glass(p, GlassLayer.Control),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 TfVectorIcon(icon = TfIcon.Close, tint = p.ink2, size = 15.dp)
@@ -553,28 +502,14 @@ fun GlassBottomSheet(
                                 .weight(1f, fill = false)
                                 .padding(horizontal = bodyPadding),
                         ) {
-                            content()
+                            CompositionLocalProvider(
+                                LocalGlassBlurEnabled provides false,
+                                LocalSheetHazeState provides null,
+                            ) { content() }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-/** 轻量物理按压微缩放反馈（纯 graphicsLayer 零重组）：用于按钮、卡片入口、播控键。 */
-fun Modifier.pressScale(
-    interactionSource: MutableInteractionSource,
-    scaleDown: Float = 0.965f,
-): Modifier = composed {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
-        label = "PressScale",
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
     }
 }

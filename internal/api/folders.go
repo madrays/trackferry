@@ -23,6 +23,12 @@ type folderTreeNodeView struct {
 	InheritedExcluded bool `json:"inherited_excluded,omitempty"`
 }
 
+type folderVideoView struct {
+	videoView
+	TrackID int64  `json:"track_id,omitempty"`
+	Cover   string `json:"cover,omitempty"`
+}
+
 func (s *Server) foldersVisible(r *http.Request) (enabled, available bool) {
 	if s.Library == nil {
 		return false, false
@@ -173,12 +179,28 @@ func (s *Server) writeFolderDetail(w http.ResponseWriter, r *http.Request, mapTr
 		"resume":                         resume,
 		"about":                          s.listAbout(ctx, lists.List{ID: listID}, nil, nil),
 	}
+	if only == "" && len(detail.VideoIDs) > 0 {
+		videos, err := s.Library.FolderVideos(ctx, detail.VideoIDs)
+		if err != nil {
+			s.mvError(w, err)
+			return
+		}
+		items := make([]folderVideoView, 0, len(videos))
+		for _, v := range videos {
+			item := folderVideoView{videoView: videoInfo(v.MV)}
+			if track, ok := view.Track(v.TrackID); ok {
+				item.TrackID, item.Cover = v.TrackID, track.Cover
+			}
+			items = append(items, item)
+		}
+		fields["videos"] = items
+	}
 	if len(detail.Tracks) <= folderBatchSize {
 		fields["tracks"] = mapTracks(view, detail.Tracks)
 		writeFolderJSON(w, r, fields)
 		return
 	}
-	// 整层只取一次快照。tracks 是原来按键名排序的最后一项，分批编码后仍与旧响应逐字节相同。
+	// 整层只取一次快照。视频随头部一次写入，歌曲仍在末尾分批编码。
 	sendList(w, r, func(dst io.Writer, flush func() error) error {
 		return writeFolderBatches(ctx, dst, flush, fields, detail.Tracks, func(rows []store.TrackRow) any { return mapTracks(view, rows) })
 	})
@@ -222,7 +244,15 @@ func writeFolderBatches(ctx context.Context, w io.Writer, flush func() error, fi
 }
 
 func (s *Server) libraryFolderDetail(w http.ResponseWriter, r *http.Request) {
-	s.writeFolderDetail(w, r, func(_ library.SyncSnapshot, ts []store.TrackRow) any { return ts })
+	s.writeFolderDetail(w, r, func(_ library.SyncSnapshot, ts []store.TrackRow) any {
+		// 网页会连同曲目返回 root，不让未确认的目录名从这里露出。
+		for i, t := range ts {
+			if t.Remote() && strings.HasPrefix(t.Path, library.RemotePrefix) {
+				ts[i].Root = library.FeiniuShareName(t)
+			}
+		}
+		return ts
+	})
 }
 
 func (s *Server) tvFolderDetail(w http.ResponseWriter, r *http.Request) {

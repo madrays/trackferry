@@ -78,12 +78,18 @@ data class Track(
     val trackNo: Int = 0,
     val discNo: Int = 0,
     val origin: String = "",
+    /** 沿用旧版的播放限制，包含 optBoolean 能识别的字符串 "true"。 */
     val restricted: Boolean = false,
+    /** 放不了的原因（试听、过期等），不是会员标记；保留原来的锁定与播放保护。 */
     val dead: String = "",
     val note: String = "",
     /** 外文歌的中文译名，只在搜索结果里显示。 */
     val also: String = "",
-)
+    /** 非布尔值被旧版判为受限时，仍禁播，但不按会员歌曲隐藏。 */
+    val restrictedByCoercion: Boolean = false,
+) {
+    val explicitlyRestricted: Boolean get() = restricted && !restrictedByCoercion
+}
 
 @Immutable
 data class PlayHistoryEntry(

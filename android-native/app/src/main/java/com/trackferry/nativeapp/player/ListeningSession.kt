@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.player
 
-import com.trackferry.nativeapp.core.ListRules
+import com.trackferry.nativeapp.network.libraryJson
+import com.trackferry.nativeapp.network.rows
 import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.model.PlayMode
 import com.trackferry.nativeapp.model.PlaybackSnapshot
@@ -61,13 +62,15 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
             .put("album", track.album).put("album_id", track.albumId).put("duration_ms", track.durationMs)
             .put("source", track.sourceKey).put("origin", track.origin).put("cover", cover)
             .put("format", fmt).put("sample_rate", track.sampleRateHz).put("bits", track.bitDepth)
-            .put("is_favorite", track.isFavorite)
+            .put("is_favorite", track.isFavorite).put("restricted", track.restricted).put("dead", track.dead)
     }
 
-    private fun write(target: File, content: String) {
+    private fun write(target: File, content: String) = writeFile(target) { it.write(content) }
+
+    private fun writeFile(target: File, fill: (java.io.BufferedWriter) -> Unit) {
         directory.mkdirs()
         val temporary = File(directory, "${target.name}.new")
-        temporary.writeText(content)
+        temporary.bufferedWriter().use(fill)
         Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
@@ -110,18 +113,21 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
             else state.queue.indices.filter { isPersistable(state.queue[it]) }
         val size = filtered?.size ?: state.queue.size
         val rawIdx = filtered?.indexOf(state.currentIndex) ?: state.currentIndex
-        val start = (rawIdx - 30).coerceIn(0, (size - ListRules.MAX_QUEUE).coerceAtLeast(0))
-        val tracks = JSONArray()
-        val ranks = if (state.originalRanks.isEmpty()) null else JSONArray()
-        for (at in start until minOf(size, start + ListRules.MAX_QUEUE)) {
-            val i = filtered?.get(at) ?: at
-            tracks.put(encode(state.queue[i]))
-            ranks?.put(state.originalRanks[i])
+        // 逐行读写原来的数组格式，避免整份队列和 JSON 树同时驻留内存。
+        writeFile(File(directory, "$name.json")) { out ->
+            out.write("[")
+            for (at in 0 until size) {
+                val i = filtered?.get(at) ?: at
+                if (at > 0) out.write(",")
+                val item = encode(state.queue[i])
+                if (at == 0 && state.originalRanks.size == state.queue.size) {
+                    item.put("ranks", JSONArray(filtered?.map(state.originalRanks::get) ?: state.originalRanks))
+                }
+                out.write(item.toString())
+            }
+            out.write("]")
         }
-        // 旧版要求顶层是歌曲数组。借首条存整列序号，免得每首重复写字段名。
-        if (ranks != null) tracks.getJSONObject(0).put("ranks", ranks)
-        write(File(directory, "$name.json"), tracks.toString())
-        return rawIdx - start to tracks.length()
+        return rawIdx to size
     }
 
     /**
@@ -154,6 +160,7 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
     }
 
     fun forgetKept() = putKept(emptyList())
+    fun forgetKept(id: String) = putKept(kept.filterNot { it.id == id })
 
     fun readKept(base: String) {
         this.base = base
@@ -186,11 +193,17 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
     }
 
     private fun readQueue(name: String): Pair<List<Track>, List<Int>> {
-        val tracks = JSONArray(File(directory, "$name.json").readText())
-        require(tracks.length() in 1..ListRules.MAX_QUEUE)
-        val queue = List(tracks.length()) { decode(tracks.getJSONObject(it), base) }
-        val ranks = tracks.getJSONObject(0).optJSONArray("ranks")?.takeIf { it.length() == queue.size }
-            ?.let { order -> List(queue.size) { order.optInt(it, -1) } }
+        val queue = ArrayList<Track>()
+        var order: JSONArray? = null
+        File(directory, "$name.json").bufferedReader().libraryJson { input ->
+            input.rows { row ->
+                if (queue.isEmpty()) order = row.optJSONArray("ranks")
+                queue.add(decode(row, base))
+            }
+        }
+        require(queue.isNotEmpty())
+        val ranks = order?.takeIf { it.length() == queue.size }
+            ?.let { values -> List(queue.size) { values.optInt(it, -1) } }
             ?.takeIf { values -> values.all { it >= 0 } }.orEmpty()
         return queue to ranks
     }
@@ -236,7 +249,7 @@ internal class ListeningArchive(root: File, server: String, user: Long) {
         fun worthKeeping(old: PlaybackSnapshot, playlist: String?, next: List<Track>?): Boolean {
             if (old.currentTrack?.let(::isPersistable) != true || old.queue.size == 1 && playlist.isNullOrBlank()) return false
             return next == null || old.queue.size != next.size ||
-                old.queue.mapTo(HashSet()) { it.id } != next.mapTo(HashSet()) { it.id }
+                old.queue.groupingBy(Track::id).eachCount() != next.groupingBy(Track::id).eachCount()
         }
     }
 }
@@ -246,7 +259,7 @@ private const val KEPT_FOR_MS = 30L * 24 * 60 * 60 * 1000 // 同服务端，30 �
 internal class ListeningSession(private val root: File, private val controller: PlaybackController, private val scope: CoroutineScope) {
     private val store = controller.store
     private val io = Mutex()
-    private var owner = ""
+    @Volatile private var owner = ""
     private var localOnly = false
     private var archive: ListeningArchive? = null
     private val _recent = MutableStateFlow<List<HeardTrack>>(emptyList())
@@ -257,6 +270,8 @@ internal class ListeningSession(private val root: File, private val controller: 
     private val _until = MutableStateFlow(0L)
     val until = _until.asStateFlow()
     private var timer: Job? = null
+    private val _sleepPlan = MutableStateFlow<SleepTarget?>(null)
+    val sleepPlan = _sleepPlan.asStateFlow()
     private var observer: Job? = null
     private var warned = false
     private var lastSave = 0L
@@ -287,8 +302,8 @@ internal class ListeningSession(private val root: File, private val controller: 
     suspend fun bind(me: ClientMeInfo, base: String, valid: () -> Boolean) {
         val key = if (me.serverId.isNotBlank() && me.userId > 0L) "${me.serverId}:${me.userId}" else ""
         if (owner == key && archive != null) {
+            if (localOnly != me.isLocalPlayer) sleep(0)
             localOnly = me.isLocalPlayer
-            if (!localOnly) sleep(0)
             return
         }
         detach()
@@ -307,11 +322,18 @@ internal class ListeningSession(private val root: File, private val controller: 
         restored.onSuccess { saved ->
             _recent.value = saved.recent
             if (store.state.value.currentTrack == null && saved.queue.isNotEmpty()) {
-                store.setQueue(saved.queue, saved.index, false, saved.originalRanks)
-                store.setPlayMode(saved.mode)
-                store.setQualityTier(saved.quality)
-                store.reconcileClock(saved.positionMs, isPlaying = false)
-                controller.restorePlaylist(saved.playlist)
+                val ready = PlaybackStore()
+                try {
+                    withContext(Dispatchers.Default) { ready.setQueue(saved.queue, saved.index, false, saved.originalRanks) }
+                    if (!valid() || owner != key) return
+                    if (store.state.value.currentTrack == null && store.state.value.outputTargetId == "local") {
+                        store.adopt(ready, false)
+                        store.setPlayMode(saved.mode)
+                        store.setQualityTier(saved.quality)
+                        store.reconcileClock(saved.positionMs, isPlaying = false)
+                        controller.restorePlaylist(saved.playlist)
+                    }
+                } finally { ready.closeQueue() }
             }
         }.onFailure { warn() }
         archive = file
@@ -377,7 +399,8 @@ internal class ListeningSession(private val root: File, private val controller: 
         return id.takeIf { old?.currentTrack != null }
     }
 
-    fun forgetKept() = changeKept(ListeningArchive::forgetKept)
+    fun forgetKept() = changeKept { it.forgetKept() }
+    fun forgetKept(id: String) = changeKept { it.forgetKept(id) }
 
     /** 排在已有写盘之后读，刚换下就点放回也读得到。 */
     suspend fun openKept(id: String): ListeningArchive.Snapshot {
@@ -418,23 +441,82 @@ internal class ListeningSession(private val root: File, private val controller: 
         save()
     }
 
-    fun sleep(minutes: Int) {
+    private fun cancelSleep() {
         timer?.cancel()
+        timer = null
         _until.value = 0L
-        if (!active || minutes !in listOf(15, 30, 45, 60)) return
-        val end = System.currentTimeMillis() + minutes * 60_000L
-        _until.value = end
-        timer = scope.launch {
-            delay((end - System.currentTimeMillis()).coerceAtLeast(0L))
-            checkDeadline()
+        _sleepPlan.value = null
+    }
+
+    fun sleep(minutes: Int): Boolean {
+        if (minutes == 0) {
+            cancelSleep()
+            return true
         }
+        if (minutes !in listOf(-1, 15, 30, 45, 60)) return false
+        val state = store.state.value
+        // 虚构曲库没有账号存档，只在内存里为本机计时。真实账号离线后仍沿用原来的绑定。
+        if (controller.isSandboxMode()) {
+            if (state.outputTargetId != "local") {
+                store.setErrorMessage("演示模式只能给本机设置定时")
+                return false
+            }
+        } else if (archive == null) {
+            store.setErrorMessage("正在确认播放账号，请稍后重试")
+            return false
+        }
+        val remote = controller.sleepOutput()
+        if (state.outputTargetId != "local" && (remote == null || localOnly)) {
+            store.setErrorMessage("设备不可用，请重新选择")
+            return false
+        }
+        if (minutes == -1 && state.currentTrack == null) {
+            store.setErrorMessage("请先选择要播放的歌曲")
+            return false
+        }
+        cancelSleep()
+        val end = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        val plan = SleepTarget(state.outputTargetId, remote?.name ?: "本机", end, controller.occurrence, state.currentTrack?.id)
+        _sleepPlan.value = plan
+        if (remote == null) {
+            // 预取和 MV 只关心本机定时。
+            _until.value = end
+            if (!plan.afterSong) timer = scope.launch {
+                delay((end - System.currentTimeMillis()).coerceAtLeast(0L))
+                if (_sleepPlan.value === plan) checkDeadline()
+            }
+        } else timer = scope.launch {
+            try {
+                controller.waitForRemotePause(remote, plan)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (_sleepPlan.value === plan) store.setErrorMessage("${plan.name} 未确认暂停，${e.message.orEmpty()}")
+            } finally {
+                if (_sleepPlan.value === plan) _sleepPlan.value = null
+            }
+        }
+        return _sleepPlan.value === plan
+    }
+
+    fun songChanged(replaced: Boolean = false) {
+        val plan = _sleepPlan.value ?: return
+        if (plan.local && (plan.afterSong || replaced)) sleep(0)
+    }
+
+    fun takeEnd(): Boolean {
+        val plan = _sleepPlan.value ?: return false
+        if (!plan.matchesEnd(store.state.value.outputTargetId, controller.occurrence)) return false
+        sleep(0)
+        return true
     }
 
     fun checkDeadline(): Boolean {
         if (_until.value <= 0L || System.currentTimeMillis() < _until.value) return false
         _until.value = 0L
+        _sleepPlan.value = null
+        if (store.state.value.outputTargetId != "local") return false
         controller.cancelPendingRecovery()
-        if (active && store.state.value.let { it.outputTargetId == "local" && it.isPlaying }) controller.pauseFromSession()
+        if (store.state.value.isPlaying) controller.pauseFromSession()
         return true
     }
 }

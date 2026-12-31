@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Lyrics;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Native;
@@ -23,16 +24,18 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     private readonly SandboxMusicRepository _fallback;
     private readonly NetworkRouteManager _routeManager;
     private readonly string _dataDirectory;
-    private string _mediaRoot;
+    private volatile string _mediaRoot;
     public string MediaRoot => _mediaRoot;
     public string StreamCacheDirectory => Path.Combine(_mediaRoot, "stream-cache");
     private string LocationFile => Path.Combine(_dataDirectory, "media-location.txt");
     private readonly string _deviceName;
     private readonly HttpClient _http;
     private readonly HttpClient _mediaHttp;
+    private readonly HttpClient _preloadHttp;
+    public PlaybackCache PlaybackCache { get; }
     private ITrackFerryApiClient? _apiClient;
     private ServerEndpointConfig? _serverConfig;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     // 增量分页同步状态与持久化快照（失败时完整保留原曲库，不留下残缺数据）
     private readonly SemaphoreSlim _syncGate = new(1, 1);
@@ -95,7 +98,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         string deviceName,
         NetworkRouteManager routeManager,
         SandboxMusicRepository? fallback = null)
+        : this(dataDirectory, deviceName, routeManager, fallback, null) { }
+
+    internal CoreMusicRepository(string dataDirectory, string deviceName, NetworkRouteManager routeManager,
+        SandboxMusicRepository? fallback, HttpMessageHandler? handler, TimeProvider? timeProvider = null)
     {
+        PlaybackCache = new(this, timeProvider);
         _dataDirectory = string.IsNullOrWhiteSpace(dataDirectory) ? AppContext.BaseDirectory : dataDirectory;
         _mediaRoot = _dataDirectory;
         try
@@ -110,11 +118,21 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         catch (UnauthorizedAccessException) { }
         _deviceName = string.IsNullOrWhiteSpace(deviceName) ? Environment.MachineName : deviceName;
         _routeManager = routeManager;
+        _routeManager.RouteChanged += OnPlaybackRouteChanged;
         _fallback = fallback ?? new SandboxMusicRepository();
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        _mediaHttp = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        _http = handler is null ? new HttpClient() : new HttpClient(handler, false);
+        _http.Timeout = TimeSpan.FromSeconds(15);
+        _mediaHttp = handler is null ? new HttpClient() : new HttpClient(handler, false);
+        _mediaHttp.Timeout = Timeout.InfiniteTimeSpan;
+        // 预取带成员核对头，不跟随重定向。拒收超限响应时也不继续排空响应体。
+        _preloadHttp = new HttpClient(handler ?? new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, MaxResponseDrainSize = 0
+        }, handler is null) { Timeout = Timeout.InfiniteTimeSpan };
+        PlaybackCache.RemoveOrphans();
+        RequestStreamTrim();
 
-        if (TfCoreNative.IsAvailable)
+        if (handler is null && TfCoreNative.IsAvailable)
         {
             var ptr = TfCoreNative.tf_core_create(dataDirectory);
             if (ptr != IntPtr.Zero)
@@ -124,18 +142,25 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
     }
 
-    public bool ConfigureServer(ServerEndpointConfig config)
+    public bool ConfigureServer(ServerEndpointConfig config, NetworkRouteManager.Probe? route = null)
     {
         var prevServerKey = CurrentServerKey();
+        if (_serverConfig?.ServerId != config.ServerId || _serverConfig?.DeviceToken != config.DeviceToken)
+        {
+            Interlocked.Increment(ref _accountGeneration);
+            PlaybackCache.Bind("");
+        }
+        else if (_serverConfig != config) PlaybackCache.Reset(routeChanged: true);
         _serverConfig = config;
         _deviceToken = string.IsNullOrWhiteSpace(config.DeviceToken) ? null : config.DeviceToken.Trim();
         Interlocked.Exchange(ref _revocationNotified, 0);
-        _routeManager.Configure(config);
+        _routeManager.Configure(config, route);
 
         var nextServerKey = CurrentServerKey();
         if (!string.Equals(prevServerKey, nextServerKey, StringComparison.OrdinalIgnoreCase))
         {
             _lastSyncAt = DateTimeOffset.MinValue;
+            _offlineTrackCursors = new();
             _syncVersion = 0;
             _mirrorTrackCount = 0;
             _catalogTag = string.Empty;
@@ -770,6 +795,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 var ok = await EnsureLibrarySyncedInternalAsync(forceFull: false, CancellationToken.None).ConfigureAwait(false);
                 if (ok && before != (_syncVersion, _catalogTag, CachedLibraryCount))
                 {
+                    PlaybackCache.Reset();
                     LibraryChanged?.Invoke(this, EventArgs.Empty);
                 }
             }
@@ -785,7 +811,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         if (IsSandboxMode) return await _fallback.GetLibraryTracksAsync(ct).ConfigureAwait(false);
         await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
-        if (await ReadMirrorListAsync("tracks", ParseClientTracks, ct).ConfigureAwait(false) is { } stored)
+        if (await ReadMirrorListAsync("tracks", ParseMirrorTracks, ct).ConfigureAwait(false) is { } stored)
             return stored;
         return _cachedTracks.ToList();
     }
@@ -841,7 +867,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
         if (await ReadMirrorAsync(new { op = "album_tracks", id = albumId }, ct).ConfigureAwait(false) is { } known)
-            return ParseClientTracks(known);
+            return ParseMirrorTracks(known);
         var tracks = IsSandboxMode ? await _fallback.GetLibraryTracksAsync(ct).ConfigureAwait(false) : _cachedTracks;
         return tracks.Where(t => t.AlbumId == albumId || string.Equals(t.AlbumTitle, albumId, StringComparison.OrdinalIgnoreCase)).ToList();
     }
@@ -1271,12 +1297,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     }
 
     /// <summary>「全部歌曲」的一页：服务端已排好序，每页 50 首，可直接跳页。</summary>
-    public sealed record TrackCatalogPage(IReadOnlyList<TrackItem> Items, int Page, int Pages, int Total);
+    public sealed record TrackCatalogPage(IReadOnlyList<TrackItem> Items, int Page, int Pages, int Total, bool FromMirror = false);
 
-    /// <summary>
-    /// 全部歌曲按页取：sort 为 name 按歌名，否则按收录时间从新到旧。
-    /// 几万首歌时只传这一页；连不上服务器时退回本地已同步的曲库（只能按收录时间）。
-    /// </summary>
     /// <summary>
     /// 曲库首页的随机抽取，与网页、安卓同一份：Picks 是「随手翻到的」（有封面、原版、一位歌手一首、
     /// 避开不参与随机的歌单），Wall 是从全部有封面的专辑里随机抽的一批。连不上服务器时返回 null，
@@ -1299,12 +1321,18 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return (picks, wall);
     }
 
+    /// <summary>按收录时间或歌名分页；离线用同一排序的镜像。</summary>
     public async Task<TrackCatalogPage> GetAllTracksPageAsync(int page, string sort, CancellationToken ct = default)
     {
+        var scope = LibraryScope;
+        var account = AccountGeneration;
+        bool Current() => account == AccountGeneration && LibraryScope == scope;
         page = Math.Max(1, page);
         using (var doc = await GetClientV1Async(
             $"/api/library/tracks?page={page}&sort={(sort == "name" ? "name" : "added")}", ct).ConfigureAwait(false))
         {
+            ct.ThrowIfCancellationRequested();
+            if (!Current()) throw new OperationCanceledException();
             if (doc is not null && doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
             {
                 var root = doc.RootElement;
@@ -1312,33 +1340,56 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     Math.Max(1, GetInt(root, "pages", 1)), GetInt(root, "total"));
             }
         }
-        const int size = 50;
-        var total = CachedLibraryCount;
-        var pages = Math.Max(1, (total + size - 1) / size);
-        page = Math.Min(page, pages);
-        // 本地镜像是游标分页：记下每页起点，跳页时从最近一个已知页往后走，不从头扫
-        var known = _offlineTrackCursors.Keys.Where(k => k <= page).DefaultIfEmpty(1).Max();
-        var after = known == 1 ? null : _offlineTrackCursors[known];
-        var restarted = false;
-        for (var at = known; ; at++)
+        const int size = State.ListRules.LibraryPage;
+        await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
+        if (!Current()) throw new OperationCanceledException();
+        if (sort == "name")
         {
-            var rows = await GetLibraryPageAsync(after, size, ct).ConfigureAwait(false);
-            if (rows.Reset && !restarted)
-            {
-                // 曲库刚变过：旧游标作废，从第一页重新走
-                _offlineTrackCursors.Clear();
-                restarted = true;
-                after = null;
-                at = 0;
-                continue;
-            }
-            if (at == page || rows.Next is null) return new TrackCatalogPage(rows.Rows, at, pages, total);
-            after = rows.Next;
-            _offlineTrackCursors[at + 1] = after;
+            using var sorted = await Task.Run(() => OpenSelectionAsync(scope, "", TitleOrder, ct), ct).ConfigureAwait(false);
+            var count = sorted.Read(0, 1).Count;
+            var last = Math.Max(1, (count + size - 1) / size);
+            var selected = Math.Min(last, page);
+            return new(sorted.Read((selected - 1) * size, size).Rows.OfType<TrackItem>().ToArray(), selected, last, count, true);
         }
+        // 游标只在同一台服务器、同一版曲库上复用。并发跳页时旧请求不能写进新一轮。
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var version = SyncVersion;
+            var total = CachedLibraryCount;
+            var pages = Math.Max(1, (total + size - 1) / size);
+            var target = Math.Min(page, pages);
+            var cursors = _offlineTrackCursors;
+            var known = cursors.Where(pair => pair.Key.Account == account && pair.Key.Version == version &&
+                pair.Key.Page <= target).DefaultIfEmpty().MaxBy(pair => pair.Key.Page);
+            var after = known.Value;
+            for (var at = Math.Max(1, known.Key.Page); ; at++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Current()) throw new OperationCanceledException();
+                var rows = await GetLibraryPageAsync(after, size, ct).ConfigureAwait(false);
+                if (!Current()) throw new OperationCanceledException();
+                if (rows.Reset || version != SyncVersion)
+                {
+                    Interlocked.CompareExchange(ref _offlineTrackCursors, new(), cursors);
+                    break;
+                }
+                if (at == target || rows.Next == null) return new(rows.Rows, at, pages, total, true);
+                if (rows.Rows.Count == 0 || after?.GetRawText() == rows.Next?.GetRawText()) break;
+                after = rows.Next;
+                cursors[(account, version, at + 1)] = after;
+            }
+        }
+        throw new InvalidDataException("曲库正在更新，请重新打开");
     }
 
-    private readonly Dictionary<int, JsonElement?> _offlineTrackCursors = new();
+    private System.Collections.Concurrent.ConcurrentDictionary<(long Account, long Version, int Page), JsonElement?> _offlineTrackCursors = new();
+
+    internal static IReadOnlyList<TrackItem> TitleOrder(IReadOnlyList<TrackItem> tracks)
+    {
+        var comparer = StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("zh-CN"), true);
+        return tracks.OrderBy(song => System.Text.RegularExpressions.Regex.Replace(song.Title, "[0-9]+",
+            match => match.Value.PadLeft(20, '0')), comparer).ThenBy(song => long.TryParse(song.Id, out var id) ? id : 0).ToArray();
+    }
 
     /// <summary>只读列表详情（album:… / artist:… / chart:…），曲库有的放曲库的。</summary>
     public async Task<FixedListDetail?> GetFixedListAsync(string listId, CancellationToken ct = default)
@@ -1447,7 +1498,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         // 聚合搜索不带各平台的失败原因，也不标记近期播放失败的歌。在线部分与网页使用同一接口。
         var q = Uri.EscapeDataString(query);
         var library = GetRequiredObjectAsync($"/api/client/v1/search?q={q}&scope=library", ct);
-        var online = GetRequiredObjectAsync($"/api/library/online?q={q}", ct);
+        var online = SearchOnlineSongsAsync(query, 1, ct);
         var result = new SearchResultBundle(query, [], [], [], [], []);
         try
         {
@@ -1464,23 +1515,37 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
         try
         {
-            using var doc = await online.ConfigureAwait(false);
-            var r = doc.RootElement;
-            if (!r.TryGetProperty("songs", out var songs) || songs.ValueKind != JsonValueKind.Array)
-                throw new InvalidOperationException("服务器未返回在线歌曲");
-            string? reason = null;
-            if (r.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var source in sources.EnumerateArray())
-                {
-                    if (GetStr(source, "state") is not ("error" or "open" or "timeout")) continue;
-                    reason = GetStr(source, "detail") is { Length: > 0 } detail ? detail : "部分在线平台没有回应";
-                    break;
-                }
-            }
-            return result with { OnlineTracks = ParseOnlineSongs(songs), OnlineError = reason };
+            var page = await online.ConfigureAwait(false);
+            return result with { OnlineTracks = page.Tracks, OnlineError = page.Error, NextOnlinePage = page.NextPage };
         }
         catch (InvalidOperationException error) { return result with { OnlineError = error.Message }; }
+    }
+
+    public async Task<OnlineSearchPage> SearchOnlineSongsAsync(string query, int page, CancellationToken ct = default)
+    {
+        using var doc = await GetRequiredObjectAsync(
+            $"/api/library/online?q={Uri.EscapeDataString(query)}&page={page}", ct).ConfigureAwait(false);
+        return ParseOnlineSearchPage(doc.RootElement, page, NormalizeCover);
+    }
+
+    internal static OnlineSearchPage ParseOnlineSearchPage(JsonElement root, int requested, Func<string?, string?> normalizeCover)
+    {
+        if (!root.TryGetProperty("songs", out var songs) || songs.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("服务器未返回在线歌曲");
+        string? reason = null;
+        if (root.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var source in sources.EnumerateArray())
+            {
+                if (GetStr(source, "state") is not ("error" or "open" or "timeout")) continue;
+                reason = GetStr(source, "detail") is { Length: > 0 } detail ? detail : "部分在线平台没有回应";
+                break;
+            }
+        }
+        var page = root.TryGetProperty("page", out _) ? GetInt(root, "page") : requested;
+        int? next = GetBool(root, "more") && requested > 0 && page >= requested && page < OnlineSearchResults.MaxPage
+            ? page + 1 : null;
+        return new OnlineSearchPage(ParseOnlineSongs(songs, normalizeCover), next, reason);
     }
 
     // ==================== 歌词与偏移（±60s） ====================
@@ -1488,9 +1553,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     public async Task<LyricDocument> GetLyricsAsync(string trackId, CancellationToken ct = default)
     {
         if (IsSandboxMode) return await _fallback.GetLyricsAsync(trackId, ct).ConfigureAwait(false);
+        var online = trackId.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? trackId[7..] : trackId;
         var path = long.TryParse(trackId, out _)
             ? $"/api/client/v1/tracks/{Uri.EscapeDataString(trackId)}/lyrics"
-            : $"/api/client/v1/lyrics?online={Uri.EscapeDataString(trackId)}";
+            : $"/api/client/v1/lyrics?online={Uri.EscapeDataString(online)}";
         using var doc = await GetClientV1Async(path, ct).ConfigureAwait(false);
         if (doc is not null)
         {
@@ -1674,10 +1740,16 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             return true;
         }
 
+        if (queue.Count > State.ListRules.MaxQueue)
+        {
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct).ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
+        }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
         var items = queue.Select(t => long.TryParse(t.Id, out var numId)
-            ? (object)new { id = numId, title = t.Title, artist = t.ArtistName }
-            : new { online = t.Id, title = t.Title, artist = t.ArtistName }).ToArray();
+            ? queue.Count > 2000 ? (object)new { id = numId } : new { id = numId, title = t.Title, artist = t.ArtistName }
+            : new { online = t.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? t.Id[7..] : t.Id,
+                title = t.Title, artist = t.ArtistName }).ToArray();
 
         var body = new Dictionary<string, object?>
         {
@@ -1735,55 +1807,92 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// 按响应首块魔数与 Content-Type 自动写入真实扩展名（.flac / .mp3 / .m4a / .wav / .ogg），
     /// 彻底避免 15s 超时与大无损 FLAC 内存峰值。
     /// </summary>
-    public async Task<string?> DownloadAuthenticatedAudioToFileAsync(
-        string url,
-        string destinationWithoutExt,
-        string? fallbackExt,
-        CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            return null;
+    public Task<string?> DownloadAuthenticatedAudioToFileAsync(
+        string url, string destinationWithoutExt, string? fallbackExt, CancellationToken ct = default)
+        => SaveAudioAsync(url, destinationWithoutExt, fallbackExt, null, ct);
 
+    private async Task<string?> SaveAudioAsync(string url, string destinationWithoutExt,
+        string? fallbackExt, PreloadTransfer? preload, CancellationToken ct, string? wmaExtension = null,
+        string? downloadScope = null, bool permanent = false)
+    {
+        if (ServerAuthGuard.TryParseOrigin(url) is null) return null;
         string? tmpPath = null;
         try
         {
-            var (req, sentToken) = CreateAuthorizedRequest(HttpMethod.Get, url);
-            using (req)
-            using (var resp = await _mediaHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            ct.ThrowIfCancellationRequested();
+            var (request, sentToken) = CreateAuthorizedRequest(HttpMethod.Get, url);
+            using var req = request;
+            if (downloadScope is not null && downloadScope != PlaybackCache.WmaScope) return null;
+            if (preload is not null)
             {
-                CheckTokenRejection(resp, sentToken);
-                if (!resp.IsSuccessStatusCode) return null;
+                if (sentToken is null) return null;
+                req.Headers.Add(PreloadTransfer.Header, preload.Owner);
+                req.Headers.Add("Priority", "u=7, i");
+                req.Headers.Range = new RangeHeaderValue(0, preload.Limit - 1);
+                req.Headers.AcceptEncoding.ParseAdd("identity");
+            }
+            var client = preload is null ? _mediaHttp : _preloadHttp;
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            CheckTokenRejection(resp, sentToken);
+            if (!resp.IsSuccessStatusCode || preload is not null && !preload.Accepts(resp)) return null;
+            if (wmaExtension is not null && !AcceptsWmaResponse(resp, wmaExtension)) return null;
+            if (permanent && !AcceptDownload(resp)) return null;
+            var stream = preload is null && downloadScope is null;
+            if (stream && wmaExtension is null && !CompleteResponse(resp)) return null;
 
-                var dir = Path.GetDirectoryName(destinationWithoutExt);
-                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-
-                var contentType = resp.Content.Headers.ContentType?.MediaType;
-                await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                var firstBuf = new byte[8192];
-                var firstRead = await input.ReadAsync(firstBuf.AsMemory(0, firstBuf.Length), ct).ConfigureAwait(false);
-                if (firstRead <= 0) return null;
-
-                var ext = DetectAudioExtension(firstBuf.AsSpan(0, firstRead), contentType, fallbackExt);
-                var finalPath = destinationWithoutExt + ext;
-                tmpPath = finalPath + ".tmp";
-
-                await using (var output = File.Create(tmpPath))
+            var dir = Path.GetDirectoryName(destinationWithoutExt);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                var directory = Directory.CreateDirectory(dir);
+                if (stream && !SafeCacheDirectory(directory)) return null;
+            }
+            await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024];
+            var expected = resp.Content.Headers.ContentLength;
+            var initial = (int)Math.Min(expected ?? buffer.Length, buffer.Length);
+            var count = await input.ReadAtLeastAsync(buffer.AsMemory(0, initial), wmaExtension is null ? 12 : 16,
+                throwOnEndOfStream: false, cancellationToken: ct).ConfigureAwait(false);
+            if (count <= 0) return null;
+            var ext = preload is null && wmaExtension is null && !permanent
+                ? DetectAudioExtension(buffer.AsSpan(0, count), resp.Content.Headers.ContentType?.MediaType, fallbackExt)
+                : PreloadTransfer.AudioExtension(buffer.AsSpan(0, count));
+            if (wmaExtension is not null && ext != wmaExtension) return null;
+            if (ext is null || preload is { LossyOnly: true } && ext is not (".mp3" or ".aac")) return null;
+            if (preload is not null && ext == ".wma" && wmaExtension is null) return null;
+            var finalPath = destinationWithoutExt + ext;
+            var staging = preload is null ? finalPath + "." + Guid.NewGuid().ToString("N") + ".tmp" : finalPath + ".tmp";
+            await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                tmpPath = staging;
+                long written = 0;
+                while (count > 0)
                 {
-                    await output.WriteAsync(firstBuf.AsMemory(0, firstRead), ct).ConfigureAwait(false);
-                    await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (permanent && (!AllowedFile(ext) || downloadScope != PlaybackCache.WmaScope)) return null;
+                    written += count;
+                    if (expected is long length && written > length) return null;
+                    await output.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
+                    preload?.Progress(written);
+                    var read = expected is long size ? (int)Math.Min(size - written + 1, buffer.Length) : buffer.Length;
+                    count = await input.ReadAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 }
-
-                File.Move(tmpPath, finalPath, overwrite: true);
-                return finalPath;
+                if (expected is long total && written != total) return null;
+                if ((stream || permanent || wmaExtension is not null) && written <= 1024) return null;
             }
+            ct.ThrowIfCancellationRequested();
+            if (downloadScope is not null && downloadScope != PlaybackCache.WmaScope) return null;
+            File.Move(tmpPath, finalPath, overwrite: true);
+            tmpPath = null;
+            if (stream && IsStreamCacheFile(Path.GetFileName(finalPath))) RequestStreamTrim();
+            return finalPath;
         }
-        catch
+        catch { return null; }
+        finally
         {
-            if (!string.IsNullOrWhiteSpace(tmpPath))
-            {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-            }
-            return null;
+            if (tmpPath is not null)
+                try { File.Delete(tmpPath); } catch { }
         }
     }
 
@@ -1791,6 +1900,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         if (head.Length >= 12)
         {
+            if (WmaAudio.IsAsf(head)) return ".wma";
             if (head[0] == (byte)'f' && head[1] == (byte)'L' && head[2] == (byte)'a' && head[3] == (byte)'C') return ".flac";
             if (head[0] == (byte)'R' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'F') return ".wav";
             if (head[0] == (byte)'O' && head[1] == (byte)'g' && head[2] == (byte)'g' && head[3] == (byte)'S') return ".ogg";
@@ -1798,6 +1908,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             if ((head[0] == (byte)'I' && head[1] == (byte)'D' && head[2] == (byte)'3') || (head[0] == 0xFF && (head[1] & 0xE0) == 0xE0)) return ".mp3";
         }
         var ct = (contentType ?? string.Empty).ToLowerInvariant();
+        if (ct == "audio/x-ms-wma") return ".wma";
         if (ct.Contains("flac")) return ".flac";
         if (ct.Contains("wav")) return ".wav";
         if (ct.Contains("ogg") || ct.Contains("opus")) return ".ogg";
@@ -1806,26 +1917,27 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return string.IsNullOrWhiteSpace(fallbackExt) ? ".mp3" : fallbackExt;
     }
 
+    private static string QualityParameter(AudioQuality quality) => quality switch
+    {
+        AudioQuality.Original => "original",
+        AudioQuality.High320 => "320",
+        AudioQuality.Standard192 => "192",
+        _ => "128"
+    };
+
     public async Task<string> ResolveStreamUriAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default)
     {
         var effectiveQuality = _routeManager.ResolveEffectiveQuality(quality);
+        if (track.IsLibraryWma())
+            return (await ResolveWmaAsync(track, effectiveQuality, ct).ConfigureAwait(false)).Uri;
+        if (!track.CanPlay) throw new InvalidOperationException("这首歌不可播放");
+        var localOffline = PinnedFile(track, effectiveQuality);
+        if (localOffline != null) return localOffline;
         var baseUrl = ActiveBaseUrl;
         if (!string.IsNullOrWhiteSpace(baseUrl) && !IsSandboxMode)
         {
-            // 若已下载离线文件，优先直接播放本地离线文件
-            var localOffline = TryGetCompletedOfflineFile(track.Id);
-            if (!string.IsNullOrWhiteSpace(localOffline))
-            {
-                return localOffline;
-            }
 
-            var q = effectiveQuality switch
-            {
-                AudioQuality.Original => "original",
-                AudioQuality.High320 => "320",
-                AudioQuality.Standard192 => "192",
-                _ => "128",
-            };
+            var q = QualityParameter(effectiveQuality);
 
             if (long.TryParse(track.Id, out _))
             {
@@ -1844,8 +1956,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     // ==================== P11: 真实本地离线下载与缓存池管理 + 局域网探测 ====================
 
     private readonly List<DownloadTaskItem> _localDownloads = new();
-    private long _cacheLimitBytes = 4L * 1024 * 1024 * 1024;
-    private bool _wifiOnlyLossless = true;
+    private long _cacheLimitBytes = PlaybackCacheLimit.Default;
+    private volatile bool _wifiOnlyLossless = true;
     private bool _downloadsLoaded;
 
     private string DownloadsDir => Path.Combine(_mediaRoot, "downloads");
@@ -1858,39 +1970,51 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         foreach (var folder in new[] { "downloads", "stream-cache" })
         {
             var directory = Directory.CreateDirectory(Path.Combine(root, folder));
+            if (!SafeCacheDirectory(directory)) throw new IOException("保存位置不能使用目录链接。");
             using var probe = new FileStream(Path.Combine(directory.FullName, Path.GetRandomFileName()),
                 FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
         }
-        File.WriteAllText(LocationFile + ".tmp", root);
-        File.Move(LocationFile + ".tmp", LocationFile, overwrite: true);
-        _mediaRoot = root;
+        lock (_cacheIO)
+        {
+            File.WriteAllText(LocationFile + ".tmp", root);
+            File.Move(LocationFile + ".tmp", LocationFile, overwrite: true);
+            PlaybackCache.Reset();
+            _mediaRoot = root;
+            PlaybackCache.RemoveOrphans();
+            ResetStreamWatcher();
+        }
+        RequestStreamTrim();
     }
     private string DownloadsManifestPath => Path.Combine(_dataDirectory, "downloads-manifest.json");
 
     private void EnsureDownloadsLoaded()
     {
-        if (_downloadsLoaded) return;
-        _downloadsLoaded = true;
+        lock (_localDownloads)
+        {
+            if (!_downloadsLoaded) LoadDownloadsManifest();
+        }
+    }
+
+    private void LoadDownloadsManifest()
+    {
         Directory.CreateDirectory(DownloadsDir);
         try
         {
-            if (!File.Exists(DownloadsManifestPath)) return;
-            using var doc = JsonDocument.Parse(File.ReadAllText(DownloadsManifestPath));
-            var r = doc.RootElement;
-            if (r.TryGetProperty("limit_bytes", out var lim) && lim.ValueKind == JsonValueKind.Number)
-                _cacheLimitBytes = Math.Max(256L * 1024 * 1024, lim.GetInt64());
-            if (r.TryGetProperty("wifi_only_lossless", out var wf) && wf.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                _wifiOnlyLossless = wf.GetBoolean();
+            var r = ReadDownloadsManifest();
+            ReadCachePolicy(r);
             var migratedAny = false;
             if (r.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var el in arr.EnumerateArray())
                 {
                     var tid = GetStr(el, "track_id") ?? "";
+                    var wmaKey = GetStr(el, "wma_key");
+                    var downloadKey = GetStr(el, "download_key");
+                    var fileKey = wmaKey ?? downloadKey ?? tid;
                     var file = GetStr(el, "file_path");
                     if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
                     {
-                        var found = TryFindOfflineFile(tid, persistIfMigrated: false);
+                        var found = TryFindOfflineFile(fileKey, persistIfMigrated: false);
                         if (!string.IsNullOrWhiteSpace(found))
                         {
                             file = found;
@@ -1899,7 +2023,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     }
                     else if (file.EndsWith(".audio", StringComparison.OrdinalIgnoreCase))
                     {
-                        var migrated = TryFindOfflineFile(tid, persistIfMigrated: false);
+                        var migrated = TryFindOfflineFile(fileKey, persistIfMigrated: false);
                         if (!string.IsNullOrWhiteSpace(migrated) && !string.Equals(migrated, file, StringComparison.OrdinalIgnoreCase))
                         {
                             file = migrated;
@@ -1907,8 +2031,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                         }
                     }
                     var exists = !string.IsNullOrWhiteSpace(file) && File.Exists(file);
-                    if (exists) _offlinePaths[tid] = file!;
-                    var bytes = exists ? new FileInfo(file!).Length : GetLong(el, "bytes");
+                    var bytes = GetLong(el, "bytes");
+                    if (exists && (wmaKey ?? downloadKey) is not null)
+                        exists = bytes > 1024 && new FileInfo(file!).Length == bytes &&
+                            Path.GetFileNameWithoutExtension(file) == Path.GetFileName(GetOfflineFilePrefix(fileKey));
+                    if (exists) _offlinePaths[fileKey] = file!;
+                    if (exists && wmaKey is null) bytes = new FileInfo(file!).Length;
                     _localDownloads.Add(new DownloadTaskItem(
                         GetStr(el, "task_id") ?? Guid.NewGuid().ToString("N"),
                         tid,
@@ -1918,40 +2046,49 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                         bytes > 0 ? bytes : 1,
                         exists ? bytes : 0,
                         exists ? "Completed" : "Failed",
-                        DateTimeOffset.UtcNow));
+                        DateTimeOffset.UtcNow) { DownloadKey = downloadKey, WmaDownloadKey = wmaKey, WmaMp3 = wmaKey is not null &&
+                            file?.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) == true });
                 }
             }
-            if (migratedAny)
-            {
-                SaveDownloadsManifest();
-            }
+            _downloadsLoaded = true;
+            if (migratedAny) SaveDownloadsManifest();
         }
-        catch { }
+        catch
+        {
+            // 不把读到一半的旧清单当成完整清单写回。
+            _offlinePaths.Clear();
+            _localDownloads.Clear();
+        }
     }
 
     private void SaveDownloadsManifest()
     {
-        try
+        lock (_localDownloads)
         {
-            Directory.CreateDirectory(_dataDirectory);
-            var payload = new
+            try
             {
-                limit_bytes = _cacheLimitBytes,
-                wifi_only_lossless = _wifiOnlyLossless,
-                items = _localDownloads.Select(d => new
+                if (!_downloadsLoaded) return;
+                var payload = new
                 {
-                    task_id = d.Id,
-                    track_id = d.TrackId,
-                    title = d.Title,
-                    artist = d.ArtistName,
-                    quality = d.Quality.ToString(),
-                    bytes = d.DownloadedBytes,
-                    file_path = TryFindOfflineFile(d.TrackId) ?? (GetOfflineFilePrefix(d.TrackId) + ".flac")
-                })
-            };
-            File.WriteAllText(DownloadsManifestPath, JsonSerializer.Serialize(payload));
+                    limit_bytes = _cacheLimitBytes,
+                    wifi_only_lossless = _wifiOnlyLossless,
+                    items = _localDownloads.Select(d => new
+                    {
+                        task_id = d.Id,
+                        track_id = d.TrackId,
+                        title = d.Title,
+                        artist = d.ArtistName,
+                        quality = d.Quality.ToString(),
+                        bytes = d.DownloadedBytes,
+                        wma_key = d.WmaDownloadKey,
+                        download_key = d.DownloadKey,
+                        file_path = _offlinePaths.GetValueOrDefault(d.FileKey) ?? TryFindOfflineFile(d.FileKey, persistIfMigrated: false) ?? (GetOfflineFilePrefix(d.FileKey) + ".flac")
+                    })
+                };
+                WriteDownloadsManifest(payload);
+            }
+            catch { }
         }
-        catch { }
     }
 
     private string GetOfflineFilePrefix(string trackId)
@@ -2008,172 +2145,20 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     public async Task<IReadOnlyList<DownloadTaskItem>> GetDownloadTasksAsync(CancellationToken ct = default)
     {
         if (IsSandboxMode) return await _fallback.GetDownloadTasksAsync(ct).ConfigureAwait(false);
-        EnsureDownloadsLoaded();
-        lock (_localDownloads) { return _localDownloads.ToList(); }
-    }
-
-    public async Task<DownloadTaskItem> EnqueueDownloadAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default)
-    {
-        if (IsSandboxMode) return await _fallback.EnqueueDownloadAsync(track, quality, ct).ConfigureAwait(false);
-        EnsureDownloadsLoaded();
-        var baseUrl = ActiveBaseUrl;
-        if (string.IsNullOrWhiteSpace(baseUrl))
-        {
-            return new DownloadTaskItem(Guid.NewGuid().ToString("N"), track.Id, track.Title, track.ArtistName, quality, 0, 0, "Failed: 未连接服务器", DateTimeOffset.UtcNow);
-        }
-
-        var q = quality switch
-        {
-            AudioQuality.Original => "original",
-            AudioQuality.High320 => "320",
-            AudioQuality.Standard192 => "192",
-            _ => "128"
-        };
-        var refVal = long.TryParse(track.Id, out _)
-            ? track.Id
-            : (track.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? track.Id : $"online:{track.Id}");
-        var url = $"{baseUrl}/api/client/v1/download/{Uri.EscapeDataString(refVal)}?quality={q}&title={Uri.EscapeDataString(track.Title)}&artist={Uri.EscapeDataString(track.ArtistName)}";
-        var taskId = $"dl-{Guid.NewGuid():N}"[..12];
-        var outPrefix = GetOfflineFilePrefix(track.Id);
-        var downloadFolder = Path.GetDirectoryName(outPrefix)!;
-        var fallbackExt = quality == AudioQuality.Original && track.Format.Contains("FLAC", StringComparison.OrdinalIgnoreCase)
-            ? ".flac"
-            : ".mp3";
-
-        try
-        {
-            var (dlReq, sentToken) = CreateAuthorizedRequest(HttpMethod.Get, url);
-            using var _dlReq = dlReq;
-            using var resp = await _mediaHttp.SendAsync(dlReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            CheckTokenRejection(resp, sentToken);
-            if (!resp.IsSuccessStatusCode)
-            {
-                var failed = new DownloadTaskItem(taskId, track.Id, track.Title, track.ArtistName, quality, 0, 0, $"Failed ({(int)resp.StatusCode})", DateTimeOffset.UtcNow);
-                lock (_localDownloads)
-                {
-                    _localDownloads.RemoveAll(x => x.TrackId == track.Id);
-                    _localDownloads.Insert(0, failed);
-                }
-                return failed;
-            }
-
-            Directory.CreateDirectory(downloadFolder);
-            var contentType = resp.Content.Headers.ContentType?.MediaType;
-            var total = resp.Content.Headers.ContentLength ?? 0;
-            await using var input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            var firstBuf = new byte[8192];
-            var firstRead = await input.ReadAsync(firstBuf.AsMemory(0, firstBuf.Length), ct).ConfigureAwait(false);
-            if (firstRead <= 0)
-            {
-                return new DownloadTaskItem(taskId, track.Id, track.Title, track.ArtistName, quality, 0, 0, "Failed: 空音频响应", DateTimeOffset.UtcNow);
-            }
-
-            var realExt = DetectAudioExtension(firstBuf.AsSpan(0, firstRead), contentType, fallbackExt);
-            var outPath = outPrefix + realExt;
-            var tmpPath = outPath + ".part";
-            await using (var output = File.Create(tmpPath))
-            {
-                await output.WriteAsync(firstBuf.AsMemory(0, firstRead), ct).ConfigureAwait(false);
-                await input.CopyToAsync(output, ct).ConfigureAwait(false);
-            }
-            // 删除同曲旧残留不同扩展名文件，避免重复占盘
-            foreach (var old in Directory.EnumerateFiles(downloadFolder, $"{Path.GetFileName(outPrefix)}.*"))
-            {
-                if (!string.Equals(old, tmpPath, StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(old, outPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    try { File.Delete(old); } catch { }
-                }
-            }
-            File.Move(tmpPath, outPath, overwrite: true);
-            var finalBytes = new FileInfo(outPath).Length;
-            var done = new DownloadTaskItem(taskId, track.Id, track.Title, track.ArtistName, quality, Math.Max(finalBytes, total), finalBytes, "Completed", DateTimeOffset.UtcNow);
-            lock (_localDownloads)
-            {
-                _offlinePaths[track.Id] = outPath;
-                _localDownloads.RemoveAll(x => x.TrackId == track.Id);
-                _localDownloads.Insert(0, done);
-            }
-            SaveDownloadsManifest();
-            return done;
-        }
-        catch (Exception ex)
-        {
-            return new DownloadTaskItem(taskId, track.Id, track.Title, track.ArtistName, quality, 0, 0, $"Failed: {ex.Message}", DateTimeOffset.UtcNow);
-        }
-    }
-
-    public async Task<CachePoolStatus> GetCachePoolStatusAsync(CancellationToken ct = default)
-    {
-        if (IsSandboxMode) return await _fallback.GetCachePoolStatusAsync(ct).ConfigureAwait(false);
-        EnsureDownloadsLoaded();
-        long pinned = 0;
-        int pinnedCount = 0;
-        if (Directory.Exists(DownloadsDir))
-        {
-            foreach (var f in new DirectoryInfo(DownloadsDir).GetFiles())
-            {
-                if (f.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
-                    f.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                pinned += f.Length;
-                pinnedCount++;
-            }
-        }
-        var streamCacheDir = StreamCacheDirectory;
-        long autoCache = 0;
-        int autoCount = 0;
-        if (Directory.Exists(streamCacheDir))
-        {
-            foreach (var f in new DirectoryInfo(streamCacheDir).GetFiles())
-            {
-                if (!IsStreamCacheFile(f.Name)) continue;
-                autoCache += f.Length;
-                autoCount++;
-            }
-        }
-        return new CachePoolStatus(pinned + autoCache, _cacheLimitBytes, pinnedCount + autoCount, _wifiOnlyLossless);
-    }
-
-    public async Task UpdateCachePolicyAsync(long limitBytes, bool wifiOnlyLossless, CancellationToken ct = default)
-    {
-        if (IsSandboxMode)
-        {
-            await _fallback.UpdateCachePolicyAsync(limitBytes, wifiOnlyLossless, ct).ConfigureAwait(false);
-            return;
-        }
-        EnsureDownloadsLoaded();
-        _cacheLimitBytes = Math.Max(256L * 1024 * 1024, limitBytes);
-        _wifiOnlyLossless = wifiOnlyLossless;
-        SaveDownloadsManifest();
+        await Task.Run(EnsureDownloadsLoaded, ct).ConfigureAwait(false);
+        var scope = PlaybackCache.WmaScope + "/";
+        lock (_localDownloads)
+            return _localDownloads.Where(d => (d.WmaDownloadKey ?? d.DownloadKey) is not { } key || key.StartsWith(scope, StringComparison.Ordinal)).ToList();
     }
 
     public static bool IsStreamCacheFile(string name)
     {
         var stem = Path.GetFileNameWithoutExtension(name);
-        return stem.Length == 24 && stem.All(Uri.IsHexDigit) &&
-            Path.GetExtension(name).ToLowerInvariant() is ".flac" or ".mp3" or ".wav" or ".ogg" or ".opus" or ".aac" or ".m4a" or ".mp4" or ".audio";
+        return stem.Length == 24 && stem.All(Uri.IsHexDigit) && AudioExtension(name);
     }
 
-    public async Task ClearCachePoolAsync(CancellationToken ct = default)
-    {
-        if (IsSandboxMode)
-        {
-            await _fallback.ClearCachePoolAsync(ct).ConfigureAwait(false);
-            return;
-        }
-        var streamCacheDir = StreamCacheDirectory;
-        if (Directory.Exists(streamCacheDir))
-        {
-            foreach (var f in new DirectoryInfo(streamCacheDir).GetFiles())
-            {
-                if (!IsStreamCacheFile(f.Name)) continue;
-                try { f.Delete(); } catch { }
-            }
-        }
-    }
+    private static bool AudioExtension(string name) =>
+            Path.GetExtension(name).ToLowerInvariant() is ".flac" or ".mp3" or ".wav" or ".ogg" or ".opus" or ".aac" or ".m4a" or ".mp4" or ".audio" or ".wma";
 
     public async Task<IReadOnlyList<DiscoveredServer>> DiscoverLanServersAsync(CancellationToken ct = default)
     {
@@ -2264,13 +2249,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return list;
     }
 
-    private TrackItem ParseClientTrack(JsonElement el)
+    private TrackItem ParseClientTrack(JsonElement el, bool fromMirror = false)
     {
         var id = el.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
         var title = GetStr(el, "title") ?? "未知曲目";
         var artist = GetStr(el, "artist") ?? "未知歌手";
         var album = GetStr(el, "album") ?? "";
-        return new TrackItem(
+        var track = new TrackItem(
             id, title, artist, artist, GetStr(el, "album_id") ?? album, album,
             TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
             GetStr(el, "format") ?? GetStr(el, "codec") ?? "",
@@ -2282,12 +2267,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             GetBool(el, "favorite") || GetBool(el, "is_favorite"), false,
             GetBool(el, "is_instrumental"), "曲库", title,
             GetInt(el, "track_no", GetInt(el, "track_number", 1)),
-            MediaRevision: GetStr(el, "media_version") is { Length: > 0 } version
-                ? version : $"{GetLong(el, "added_ms")}:{GetLong(el, "size")}",
-            SourceKey: "library");
+            MediaRevision: MediaRevision(el),
+            SourceKey: "library", Restricted: GetBool(el, "restricted") || GetBool(el, "vip"),
+            Dead: GetStr(el, "dead") ?? "");
+        return WithWmaMetadata(track, el, fromMirror);
     }
 
-    private List<TrackItem> ParseOnlineSongs(JsonElement arr)
+    private static List<TrackItem> ParseOnlineSongs(JsonElement arr, Func<string?, string?> normalizeCover)
     {
         var list = new List<TrackItem>();
         foreach (var el in arr.EnumerateArray())
@@ -2304,7 +2290,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 key, title, artist, artist, album, album,
                 TimeSpan.FromMilliseconds(GetLong(el, "duration_ms")),
                 GetStr(el, "format") ?? GetStr(el, "codec") ?? "", GetInt(el, "sample_rate"), GetInt(el, "bits"), GetInt(el, "bitrate_kbps"),
-                NormalizeCover(GetStr(el, "cover")),
+                normalizeCover(GetStr(el, "cover")),
                 0x1A4E5E, 0xF4C95D,
                 false, false, false, src, title,
                 SourceKey: rawSrc, Origin: rawOrigin, Also: GetStr(el, "also") ?? "",
@@ -2422,9 +2408,13 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _routeManager.RouteChanged -= OnPlaybackRouteChanged;
         CloseMirrors();
         _coreHandle?.Dispose();
         _http.Dispose();
+        PlaybackCache.Close();
+        CloseStreamMaintenance();
+        _preloadHttp.Dispose();
         _mediaHttp.Dispose();
         _syncGate.Dispose();
     }

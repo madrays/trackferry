@@ -1,7 +1,17 @@
-import type { MVFolders, MVItem } from './api.ts';
+import type { MVFile, MVFolders, MVItem } from './api.ts';
 
 // 歌曲的 MV：这个浏览器放不放得了、选哪一个，以及看的时候原来的歌怎么停、看完怎么接。
 // 这里不碰页面和播放器，真正的暂停、继续由调用的人给进来，方便测试。
+
+/** 文件夹的播放地址始终使用视频编号，有配对也不经过歌曲清单。 */
+export const folderVideoURL = (id: number) => `/api/mv/video/${id}/stream`;
+
+export function folderCounts(tracks: number, videos = 0): string {
+  const parts = [];
+  if (tracks || !videos) parts.push(`${tracks.toLocaleString('zh-CN')} 首`);
+  if (videos) parts.push(`${videos.toLocaleString('zh-CN')} 个 MV`);
+  return parts.join(' · ');
+}
 
 /** 浏览器对一种格式的说法，就是 canPlayType；空字符串是放不了。 */
 export type Can = (type: string) => string;
@@ -50,7 +60,7 @@ export function verdict(v: Pick<MVItem, 'container' | 'video' | 'audio'>, can: C
 
 const rank = { yes: 0, try: 1, no: 2 };
 /** 先选放得了的，再选清晰的；一样时听服务端的，它把默认的排在第一个。 */
-export function choose(items: MVItem[], can: Can): MVItem | null {
+export function choose<T extends MVFile>(items: T[], can: Can): T | null {
   const fits = items.map((v) => ({ v, r: rank[verdict(v, can).fit] })).filter((x) => x.r < 2);
   fits.sort((a, b) => a.r - b.r || b.v.width * b.v.height - a.v.width * a.v.height);
   return fits[0]?.v ?? null;
@@ -117,6 +127,10 @@ export interface Leave {
 }
 /** 上一次交过来的：哪台设备、它放的是哪首、请它停到哪一步；sent 是已经发出去的「接着放」，要等它办完再停。 */
 export interface Carry { far: Far; track: number; quiet: Promise<void> | null; sent: Promise<void> | null }
+/** 只有歌曲 MV 能接手歌曲 MV 的远端恢复；目录视频不会收回旧控制。 */
+export function recallForSongMV(song: boolean, previous: Leave | null): Carry | null {
+  return song ? previous?.recall() ?? null : null;
+}
 
 /** 让正在放的歌停下，给 MV 让出声音，并记住怎么回去。必须在点击当中调用。 */
 export function leave(track: number, player: Player, far: Far | null, tell: (text: string) => void, again: () => Far | null = () => null, carry: Carry | null = null): Leave {
@@ -126,6 +140,7 @@ export function leave(track: number, player: Player, far: Far | null, tell: (tex
   let refused = false; // 上次没请停
   const asked = (p: Promise<void>) => p.catch((e) => { quiet = null; refused = true; throw e; });
   let quiet: Promise<void> | null = null; // 没请它停过，就不用管它
+  let resuming: Promise<void> | null = null; // 重开后还在等上一次恢复，尚未再次请停
   let farTrack = track, sent: Promise<void> | null = null, waiting = false; // waiting：等它停稳，还没请它接着放
   if (carry) {
     ({ far, track: farTrack } = carry);
@@ -137,7 +152,7 @@ export function leave(track: number, player: Player, far: Far | null, tell: (tex
   const same = () => { const now = player.song(); return !!now && !!song && now.key === song.key && !now.on; };
   const resume = () => { if (was && wants && same()) player.toggle(); };
   const farGoes = (f: Far, how: 'resume' | 'next') => { waiting = !!quiet; void quiet?.then(async () => {
-    if (!waiting) return; // 又重开了，不接
+    if (!waiting || !wants) { waiting = false; return; } // 又重开或主动暂停了，不接
     waiting = false;
     const state = f.state();
     if (state === 'gone') tell(`${f.name}上的歌已经停了，要听就重新点一次`);
@@ -153,17 +168,34 @@ export function leave(track: number, player: Player, far: Far | null, tell: (tex
       if (quiet) return quiet;
       const state = refused ? far?.state() : undefined; // 再试时可能已经有人把它停了，或换了别的歌
       if (state === 'gone' || state === 'other') { far = again(); farTrack = track; }
-      const f = far, before = carry?.sent;
-      return quiet = asked(!f || state === 'held' ? Promise.resolve() : before ? before.then(() => f.stop()) : f.stop());
+      const f = far;
+      const stop = async () => {
+        if (!f || over || !wants) return;
+        if (carry?.sent) {
+          resuming = carry.sent;
+          await resuming;
+          resuming = sent = null;
+        }
+        if (over || !wants) return;
+        const current = f.state();
+        if (current === 'gone' || current === 'other') { far = null; return; }
+        if (current !== 'held') await f.stop();
+      };
+      return quiet = asked(!f || state === 'held' ? Promise.resolve() : stop());
     },
-    back: once(() => { resume(); if (far && wants) farGoes(far, 'resume'); }),
+    back: once(() => {
+      resume();
+      if (!far || !wants) return;
+      if (resuming) sent = resuming; // 不重复恢复，再重开时仍交给下一次等
+      else farGoes(far, 'resume');
+    }),
     done: once(() => {
       if (!wants) return;
       if (far && quiet) { farGoes(far, farTrack === track ? 'next' : 'resume'); if (!mine) resume(); return; }
       if (!mine) resume();
       else if (was && same() && player.song()!.count > 1) player.next(); // 只有这一首时没有下一首，就停在这里
     }),
-    drop: once(() => {}),
+    drop: once(() => { waiting = false; }),
     want(on) { wants = on; },
     get wants() { return wants; },
     recall() {

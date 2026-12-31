@@ -1,6 +1,5 @@
 package com.trackferry.nativeapp.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.DesignTokens.TypeSize as T
 import com.trackferry.nativeapp.design.LocalPalette
@@ -104,7 +105,7 @@ internal fun MusicServerRows(app: TrackFerryApp?, rows: MutableList<SubsonicServ
                 }.onFailure { error = it.message }
             }
         }
-        Column(Modifier.fillMaxWidth().background(p.elevated, RoundedCornerShape(L.spaceXlDp)).padding(L.spaceXlDp),
+        Column(Modifier.fillMaxWidth().glass(p, GlassLayer.Card, RoundedCornerShape(L.spaceXlDp)).padding(L.spaceXlDp),
             verticalArrangement = Arrangement.spacedBy(L.spaceLgDp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(L.spaceMdDp)) {
                 SourceBadgeIcon(source = src, brand = srv.type, size = L.nowBarCoverSizeDp,

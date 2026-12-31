@@ -57,6 +57,11 @@ internal fun DrawScope.drawSweep(
     layout: TextLayoutResult, rows: List<SweepRow>, progress: Float,
     sung: Color, front: Color, unsung: Color, behind: Float, ahead: Float,
 ) {
+    // 首尾直接画整段，原文、音译和译文长度不同也不会留下渐变色。
+    if (progress <= 0.001f || progress >= 0.999f) {
+        drawText(layout, if (progress <= 0.001f) unsung else sung)
+        return
+    }
     rows.forEachIndexed { i, row ->
         val way = if (row.rtl) -1f else 1f
         val at = row.frontAt(progress)

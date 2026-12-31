@@ -77,6 +77,19 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    internal fun loadPreloadSettings() = PreloadSettings(
+        network = PreloadNetwork.entries.find { it.name == prefs.getString("preload_network", null) }
+            ?: PreloadNetwork.Unmetered,
+        weakNetwork = prefs.getBoolean("preload_weak", false),
+        limitMb = prefs.getInt("preload_mb", 64).takeIf { it in PreloadSettings.limits } ?: 64,
+    )
+
+    internal fun savePreloadSettings(settings: PreloadSettings) {
+        prefs.edit().putString("preload_network", settings.network.name)
+            .putBoolean("preload_weak", settings.weakNetwork)
+            .putInt("preload_mb", settings.limitMb).apply()
+    }
+
     fun loadWebBitrate(): Int = prefs.getInt("web_bitrate", 0)
 
     fun saveWebBitrate(bitrate: Int) {
@@ -205,6 +218,19 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putLong("lyric_offset_ms", offsetMs.coerceIn(-60_000L, 60_000L)).apply()
     }
 
+    val keepPlayerAwake = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("player_keep_awake", false))
+
+    fun saveKeepPlayerAwake(enabled: Boolean) {
+        prefs.edit().putBoolean("player_keep_awake", enabled).apply()
+        keepPlayerAwake.value = enabled
+    }
+
+    fun loadCommentBubbles() = prefs.getBoolean("comment_bubbles", true)
+
+    fun saveCommentBubbles(enabled: Boolean) {
+        prefs.edit().putBoolean("comment_bubbles", enabled).apply()
+    }
+
     fun loadShowTranslation(): Boolean = prefs.getBoolean("show_translation", true)
 
     fun saveShowTranslation(show: Boolean) {
@@ -247,6 +273,17 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putString(historyKey(owner), items.take(12).joinToString("\u001F")).apply()
     }
 
+    private fun searchShowRestrictedKey(owner: String) =
+        if (owner.isEmpty()) "search_show_restricted" else "search_show_restricted.$owner"
+
+    /** 搜索在线音源时是否显示需要会员或付费的歌曲，默认关闭；按账号和服务器分别记。 */
+    fun loadSearchShowRestricted(owner: String = ""): Boolean =
+        prefs.getBoolean(searchShowRestrictedKey(owner), false)
+
+    fun saveSearchShowRestricted(show: Boolean, owner: String = "") {
+        prefs.edit().putBoolean(searchShowRestrictedKey(owner), show).apply()
+    }
+
     fun loadRecentSentTracks(owner: String): List<com.trackferry.nativeapp.model.Track> {
         if (owner.isBlank()) return emptyList()
         val raw = prefs.getString("search_sent_tracks.$owner", "").orEmpty()
@@ -260,6 +297,7 @@ class AppPreferences(private val context: Context) {
                     val title = o.optString("title").ifBlank { continue }
                     val artist = o.optString("artist")
                     val album = o.optString("album")
+                    val restricted = o.optBoolean("restricted")
                     add(
                         com.trackferry.nativeapp.model.Track(
                             id = id,
@@ -269,13 +307,15 @@ class AppPreferences(private val context: Context) {
                             album = album,
                             albumId = o.optString("album_id"),
                             durationMs = o.optLong("duration_ms", 180_000L).coerceAtLeast(1_000L),
+                            qualityLabel = o.optString("quality_label"),
                             coverUrl = o.optString("cover_url").ifBlank { null },
                             artwork = com.trackferry.nativeapp.network.ClientApiService.paletteForSeed("$id-$album-$title"),
                             streamUrl = o.optString("stream_url").ifBlank { null },
                             sourcePlatform = o.optString("source_platform", "曲库"),
                             sourceKey = o.optString("source_key", "library"),
                             origin = o.optString("origin"), note = o.optString("note"), also = o.optString("also"),
-                            restricted = o.optBoolean("restricted"), dead = o.optString("dead"),
+                            restricted = restricted, dead = o.optString("dead"),
+                            restrictedByCoercion = restricted && o.opt("restricted") != true,
                         ),
                     )
                 }
@@ -296,11 +336,13 @@ class AppPreferences(private val context: Context) {
                     .put("album", t.album)
                     .put("album_id", t.albumId)
                     .put("duration_ms", t.durationMs)
+                    .put("quality_label", t.qualityLabel)
                     .put("cover_url", t.coverUrl.orEmpty())
                     .put("stream_url", t.streamUrl.orEmpty())
                     .put("source_platform", t.sourcePlatform)
                     .put("origin", t.origin).put("note", t.note).put("also", t.also)
-                    .put("restricted", t.restricted).put("dead", t.dead).put("source_key", t.sourceKey),
+                    .put("restricted", if (t.restrictedByCoercion) "true" else t.restricted)
+                    .put("dead", t.dead).put("source_key", t.sourceKey),
             )
         }
         prefs.edit().putString("search_sent_tracks.$owner", arr.toString()).apply()

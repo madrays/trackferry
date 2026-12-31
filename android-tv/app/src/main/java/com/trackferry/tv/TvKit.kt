@@ -135,7 +135,10 @@ internal fun FishSeekBar(
     // 手指按在条上（只有车机模式会），松手才真的跳
     var pressed by remember { mutableStateOf(false) }
     LaunchedEffect(aim, pressed) { if (aim != null && !pressed) { delay(900); aim = null } }
-    val hand = Modifier.dragToSeek(duration, drag, { pressed = it }) { aim = it }
+    val hand = Modifier.dragToSeek(duration, drag, {
+        pressed = it
+        if (!video) NasPlayback.dragging.value = it
+    }) { aim = it }
     val grow by animateFloatAsState(if (focused || lit || pressed) 1f else 0f, tween(220), label = "fish focus")
     val shimmerClock = rememberClock(buffering, video = video)
     val calm = !LocalGlassEffects.current

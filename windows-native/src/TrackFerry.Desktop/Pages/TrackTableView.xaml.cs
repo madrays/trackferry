@@ -19,13 +19,14 @@ public sealed partial class TrackTableView : UserControl
     private JsonElement? _nextPage;
     private int _pageGeneration;
     private int _loadingGeneration = -1;
+    private CancellationTokenSource? _opening;
     private string _query = "";
     public LibraryViewModel ViewModel { get; } = new();
 
     public string? SourcePlaylistId { get; set; }
     private bool _sourceOrdered;
 
-    public event EventHandler<TrackItem>? CommentsRequested;
+    internal bool IsSearchResults { get; set; }
 
     public TrackTableView()
     {
@@ -38,7 +39,19 @@ public sealed partial class TrackTableView : UserControl
             _services.MvTracks.Changed += MarkMvs;
             MarkMvs();
         };
-        Unloaded += (_, _) => _services.MvTracks.Changed -= MarkMvs;
+        Unloaded += (_, _) =>
+        {
+            _services.MvTracks.Changed -= MarkMvs;
+            _opening?.Cancel();
+        };
+        TracksListView.KeyDown += async (_, e) =>
+        {
+            if (_searchRevision != 0 || e.Key != global::Windows.System.VirtualKey.Enter || e.Handled || _picking ||
+                e.KeyStatus.WasKeyDown || e.OriginalSource is not ListViewItem item || !item.IsEnabled ||
+                ViewModel.PlayableSearchRow(TracksListView.IndexFromContainer(item), item.Content) is not { } row) return;
+            e.Handled = true;
+            await PlayRowAsync(row);
+        };
     }
 
     private bool _picking;
@@ -77,6 +90,7 @@ public sealed partial class TrackTableView : UserControl
 
     public void BindTracks(IReadOnlyList<TrackItem> tracks, string? playlistId = null, bool ordered = false)
     {
+        _opening?.Cancel();
         _pageGeneration++;
         _pagedRepository = null;
         _nextPage = null;
@@ -105,6 +119,7 @@ public sealed partial class TrackTableView : UserControl
     {
         var repository = _pagedRepository;
         if (repository is null) return;
+        _opening?.Cancel();
         var generation = ++_pageGeneration;
         _nextPage = null;
         ViewModel.Clear();
@@ -201,6 +216,7 @@ public sealed partial class TrackTableView : UserControl
 
     private async void ToggleSort(TrackSortColumn col)
     {
+        _opening?.Cancel();
         var task = ViewModel.ToggleSort(col);
         UpdateSortHeaders();
         await task;
@@ -232,8 +248,9 @@ public sealed partial class TrackTableView : UserControl
     private async void OnRowAddToPlaylistClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.DataContext is not TrackItem { CanPlay: true } track || _services.MainWindow is not { } window) return;
+        var searchRevision = _searchRevision;
         var playlists = await WritablePlaylistsAsync([track]);
-        if (!IsLoaded || fe.XamlRoot is null || !ReferenceEquals(fe.DataContext, track)) return;
+        if (!IsLoaded || fe.XamlRoot is null || !ReferenceEquals(fe.DataContext, track) || searchRevision != _searchRevision) return;
         if (playlists.Count == 0)
         {
             await window.OpenAddToPlaylistSheetAsync(track);
@@ -247,6 +264,7 @@ public sealed partial class TrackTableView : UserControl
             item.Click += async (_, _) => await window.AddSelectedTracksAsync([track], target);
             flyout.Items.Add(item);
         }
+        if (searchRevision != 0) _searchMenu = flyout;
         flyout.ShowAt(fe);
     }
 
@@ -259,25 +277,7 @@ public sealed partial class TrackTableView : UserControl
         {
             var t = target;
             var item = new MenuFlyoutItem { Text = t.Kind == OutputTargetKind.LocalDesktop ? $"在本机播放" : $"推送到 {t.Name}" };
-            item.Click += async (_, _) =>
-            {
-                if (t.Kind == OutputTargetKind.LocalDesktop)
-                {
-                    await _services.PlaybackStore.SelectOutputTargetAsync(t);
-                    var idx = ViewModel.DisplayedTracks.IndexOf(track);
-                    if (idx >= 0) await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId, ordered: _sourceOrdered);
-                }
-                else
-                {
-                    // 和网页一样：从这首开始，把整个列表推过去，放完接着放下一首
-                    var list = ViewModel.DisplayedTracks.ToList();
-                    var at = list.IndexOf(track);
-                    var ok = at >= 0
-                        ? await _services.PlaybackStore.PushQueueToTargetAsync(t, list, at, null, SourcePlaylistId, ordered: _sourceOrdered)
-                        : await _services.PlaybackStore.PushQueueToTargetAsync(t, new[] { track }, 0);
-                    _services.MainWindow?.ShowToast(ok ? $"已将《{track.Title}》推送至 {t.Name}" : $"推送至 {t.Name} 失败");
-                }
-            };
+            item.Click += async (_, _) => await PlayRowAsync(track, t);
             flyout.Items.Add(item);
         }
         flyout.ShowAt(fe);
@@ -288,12 +288,46 @@ public sealed partial class TrackTableView : UserControl
         if (MvMark.FromButton(e.OriginalSource, TracksListView)) return;
         // 禁用行不会改变旧选区，必须以实际双击的行决定播哪一首。
         if (e.OriginalSource is FrameworkElement { DataContext: TrackItem { CanPlay: true } selected })
+            await PlayRowAsync(selected);
+    }
+
+    internal async Task PlayRowAsync(TrackItem? track, OutputTarget? target = null)
+    {
+        int at = -1;
+        if (track != null)
+            for (int i = 0; i < ViewModel.DisplayedTracks.Count; i++)
+                if (ReferenceEquals(ViewModel.DisplayedTracks[i], track)) { at = i; break; }
+        if (track != null && at < 0) return;
+        var store = _services.PlaybackStore;
+        if (_pagedRepository is { } repository)
         {
-            var idx = ViewModel.DisplayedTracks.IndexOf(selected);
-            if (idx >= 0)
+            var column = ViewModel.SortColumn;
+            var descending = ViewModel.SortDescending;
+            _opening?.Cancel();
+            using var request = _opening = new CancellationTokenSource();
+            try
             {
-                await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId, ordered: _sourceOrdered);
+                var ok = await store.PlayLibraryAsync(repository, request.Token, track, at, target, _query,
+                    column == TrackSortColumn.Default ? null : rows => LibraryViewModel.Sort(rows, column, descending));
+                if (!request.IsCancellationRequested && (!ok || target != null))
+                    _services.MainWindow?.ShowToast(ok ? $"已在「{target!.Name}」播放" : store.StatusBanner);
             }
+            finally { if (ReferenceEquals(_opening, request)) _opening = null; }
+            return;
+        }
+        var tracks = ViewModel.DisplayedTracks.ToList();
+        var record = IsSearchResults ? _services.RecordSearchChoice() : null;
+        if (target == null || target.Kind == OutputTargetKind.LocalDesktop)
+        {
+            if (target != null) await store.SelectOutputTargetAsync(target);
+            await store.PlayQueueAsync(tracks, Math.Max(0, at), SourcePlaylistId, ordered: _sourceOrdered, onConfirmed: record);
+        }
+        else
+        {
+            var ok = await store.PushQueueToTargetAsync(target, tracks, Math.Max(0, at), null, SourcePlaylistId, ordered: _sourceOrdered);
+            if (ok && track != null) record?.Invoke(track);
+            if (target.Kind != OutputTargetKind.LocalDesktop)
+                _services.MainWindow?.ShowToast(ok ? $"已推送至 {target.Name}" : store.StatusBanner);
         }
     }
 
@@ -311,6 +345,8 @@ public sealed partial class TrackTableView : UserControl
     private async void OnListRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (e.OriginalSource is not FrameworkElement { DataContext: TrackItem { CanPlay: true } clicked }) return;
+        var searchRevision = _searchRevision;
+        if (searchRevision != 0 && !ViewModel.DisplayedTracks.Contains(clicked, ReferenceEqualityComparer.Instance)) return;
         if (!TracksListView.SelectedItems.Contains(clicked))
         {
             TracksListView.SelectedItem = clicked;
@@ -325,7 +361,12 @@ public sealed partial class TrackTableView : UserControl
         var flyout = new MenuFlyout();
 
         var playNow = new MenuFlyoutItem { Text = selected.Count > 1 ? $"立即播放已选 {selected.Count} 首" : "立即播放" };
-        playNow.Click += async (_, _) => await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId, ordered: _sourceOrdered);
+        playNow.Click += async (_, _) =>
+        {
+            if (_pagedRepository != null && selected.Count == 1) await PlayRowAsync(primary);
+            else await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId, ordered: _sourceOrdered,
+                onConfirmed: IsSearchResults ? _services.RecordSearchChoice() : null);
+        };
         flyout.Items.Add(playNow);
 
         if (selected.Count == 1) MvMark.AddMenuItems(flyout, primary, _services, TracksListView.XamlRoot);
@@ -386,6 +427,7 @@ public sealed partial class TrackTableView : UserControl
             flyout.Items.Add(choose);
         }
         var playlists = await WritablePlaylistsAsync(selected);
+        if (searchRevision != _searchRevision || searchRevision != 0 && !SelectedSearchTracks().SetEquals(selected)) return;
         if (playlists.Count > 0 && _services.MainWindow is not null)
         {
             var addSub = new MenuFlyoutSubItem
@@ -407,22 +449,37 @@ public sealed partial class TrackTableView : UserControl
         var commentsItem = new MenuFlyoutItem { Text = "查看热评" };
         commentsItem.Click += async (_, _) =>
         {
-            var idx = ViewModel.DisplayedTracks.IndexOf(primary);
-            if (idx >= 0) await _services.PlaybackStore.PlayQueueAsync(ViewModel.DisplayedTracks.ToList(), idx, SourcePlaylistId, ordered: _sourceOrdered);
-            _services.MainWindow?.OpenImmersiveOverlay("comments");
-            CommentsRequested?.Invoke(this, primary);
+            if (_services.MainWindow is { } window) await window.OpenCommentsDrawerAsync(clicked);
         };
         flyout.Items.Add(commentsItem);
 
-        var downloadItem = new MenuFlyoutItem { Text = "离线缓存无损音频" };
+        var downloadItem = new MenuFlyoutItem { Text = "离线缓存" };
         downloadItem.Click += async (_, _) =>
         {
             var result = await _services.ActiveRepository.DownloadSelectionAsync(selected);
             _services.MainWindow?.ShowToast(result);
         };
         flyout.Items.Add(downloadItem);
+        if (selected.Count == 1 && !primary.IsOnlineSource && _services.ActiveRepository is CoreMusicRepository downloads)
+        {
+            var scope = _services.SearchScope;
+            var original = new MenuFlyoutItem { Text = "下载原件" };
+            original.Click += async (_, _) =>
+            {
+                if (scope != _services.SearchScope || downloads != _services.ActiveRepository) return;
+                try
+                {
+                    var task = await downloads.EnqueueDownloadAsync(primary, AudioQuality.Original);
+                    if (scope == _services.SearchScope)
+                        _services.MainWindow?.ShowToast(task.Status == "Completed" ? task.StatusLabel : "未能下载，请在本机下载页查看并重试");
+                }
+                catch (Exception) { _services.MainWindow?.ShowToast("下载未完成，请重试"); }
+            };
+            flyout.Items.Add(original);
+        }
 
         if (!IsLoaded || TracksListView.XamlRoot is null) return;
+        if (searchRevision != 0) _searchMenu = flyout;
         flyout.ShowAt(TracksListView, e.GetPosition(TracksListView));
     }
 }

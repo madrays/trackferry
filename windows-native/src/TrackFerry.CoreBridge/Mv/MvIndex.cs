@@ -20,13 +20,16 @@ public sealed class MvIndex(Func<string, Task<MvListAnswer>> ask, Func<DateTimeO
     public static readonly TimeSpan AtLeast = TimeSpan.FromSeconds(30);
 
     private readonly Func<DateTimeOffset> _now = now ?? (() => DateTimeOffset.UtcNow);
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Task<IReadOnlyList<MvItem>>> _reads = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<MvItem>> _items = new(StringComparer.Ordinal);
-    private HashSet<string> _tracks = new(StringComparer.Ordinal);
+    private volatile HashSet<string> _tracks = new(StringComparer.Ordinal);
     private string _tag = "";
     private DateTimeOffset _asked = DateTimeOffset.MinValue;
     private int _revision; // 换账号或改配后，之前读取的清单和视频不能再写回缓存
     private readonly Dictionary<string, int> _saving = new(StringComparer.Ordinal);
-    private bool _anyVideo;
+    private volatile bool _anyVideo;
+    private int _adminRevision;
     private bool? _adminSupported;
 
     public event Action? Changed;
@@ -35,7 +38,7 @@ public sealed class MvIndex(Func<string, Task<MvListAnswer>> ask, Func<DateTimeO
     /// <summary>扫到过视频（哪怕一首都没配上），管理员菜单才显示「指定 MV」。</summary>
     public bool AnyVideo => _anyVideo;
     /// <summary>当前服务端是否支持 MV 管理接口（1.31.0 这类旧服务端不支持）。</summary>
-    public bool AdminSupported => _adminSupported == true;
+    public bool AdminSupported { get { lock (_gate) return _adminSupported == true; } }
 
     /// <summary>只有曲库里编号为正整数的歌才能指定或更换 MV，在线歌不显示管理项。</summary>
     public static bool CanManageTrack(TrackItem? track) =>
@@ -57,95 +60,150 @@ public sealed class MvIndex(Func<string, Task<MvListAnswer>> ask, Func<DateTimeO
     /// <summary>记录当前服务端是否支持 MV 管理接口（例如设置页读 mv/folders 拿到 200 或 404 时）。</summary>
     public void SetAdminSupported(bool supported)
     {
-        if (_adminSupported == supported) return;
-        _adminSupported = supported;
+        lock (_gate)
+        {
+            _adminRevision++;
+            if (_adminSupported == supported) return;
+            _adminSupported = supported;
+        }
         Changed?.Invoke();
     }
 
-    /// <summary>离上次问过了多久才再问；窗口激活时间隔短，平时五分钟一次。</summary>
-    public Task RefreshAsync(TimeSpan atLeast) => _now() - _asked < atLeast ? Task.CompletedTask : RefreshAsync();
+    /// <summary>窗口激活和定期检查共用节流，主动改配始终刷新。</summary>
+    public Task RefreshAsync(TimeSpan atLeast) => RefreshCoreAsync(atLeast);
+    public Task RefreshAsync() => RefreshCoreAsync(null);
 
-    public async Task RefreshAsync()
+    private async Task RefreshCoreAsync(TimeSpan? atLeast)
     {
-        var revision = _revision;
-        _asked = _now();
-        // 没有配上的歌、但之前视频池里还有视频时，不带 ETag，避免清光 MV 文件夹后命中空列表的 304 而漏掉重查视频池。
-        var sendTag = _tracks.Count == 0 && _anyVideo ? "" : _tag;
+        int revision, adminRevision;
+        string sendTag;
+        lock (_gate)
+        {
+            var now = _now();
+            if (atLeast is { } interval && now >= _asked && now - _asked < interval) return;
+            _asked = now;
+            revision = ++_revision;
+            adminRevision = _adminRevision;
+            // 无配对时视频池可能已变，清单的 ETag 不会跟着变。
+            sendTag = _tracks.Count == 0 && _anyVideo ? "" : _tag;
+        }
         MvListAnswer answer;
         try { answer = await ask(sendTag); }
-        catch { return; } // 暂时连不上：保持原样
-        if (revision != _revision) return;
-        var adminSupported = answer.AdminSupported ?? _adminSupported;
-        if (answer.Tracks is null)
+        catch { return; }
+        lock (_gate)
         {
-            if (_adminSupported == adminSupported) return;
-            _adminSupported = adminSupported;
-            Changed?.Invoke();
-            return;
+            if (revision != _revision) return;
+            var admin = adminRevision == _adminRevision ? answer.AdminSupported ?? _adminSupported : _adminSupported;
+            var changed = _adminSupported != admin;
+            _adminSupported = admin;
+            if (answer.Tracks is { } tracks)
+            {
+                var any = answer.HasVideos || tracks.Count > 0;
+                var same = _tracks.SetEquals(tracks);
+                if (!same || answer.Tag.Length == 0 || answer.Tag != _tag)
+                {
+                    _items.Clear();
+                    _reads.Clear();
+                }
+                _tag = answer.Tag;
+                changed |= !same || any != _anyVideo;
+                if (!same) _tracks = new(tracks, StringComparer.Ordinal);
+                _anyVideo = any;
+            }
+            if (!changed) return;
         }
-        _tag = answer.Tag;
-        _items.Clear();
-        var anyVideo = answer.HasVideos || answer.Tracks.Count > 0;
-        if (_tracks.SetEquals(answer.Tracks) && _anyVideo == anyVideo && _adminSupported == adminSupported) return;
-        _tracks = new(answer.Tracks, StringComparer.Ordinal);
-        _anyVideo = anyVideo;
-        _adminSupported = adminSupported;
         Changed?.Invoke();
     }
 
     /// <summary>换了账号或服务器：上一家的不能留着，正在问的也不算。</summary>
     public void Reset()
     {
-        _revision++;
-        _saving.Clear();
-        _tag = "";
-        _asked = DateTimeOffset.MinValue;
-        _items.Clear();
-        var had = _tracks.Count > 0 || _anyVideo || _adminSupported is not null;
-        _tracks = new(StringComparer.Ordinal);
-        _anyVideo = false;
-        _adminSupported = null;
+        bool had;
+        lock (_gate)
+        {
+            _revision++;
+            _saving.Clear();
+            _tag = "";
+            _asked = DateTimeOffset.MinValue;
+            _items.Clear();
+            _reads.Clear();
+            had = _tracks.Count > 0 || _anyVideo || _adminSupported is not null;
+            _tracks = new(StringComparer.Ordinal);
+            _anyVideo = false;
+            _adminSupported = null;
+        }
         if (had) Changed?.Invoke();
     }
 
-    /// <summary>一首歌的视频，清单没变就不重问。</summary>
+    /// <summary>同一首共用在途读取。换服、换版或指定视频后，旧请求不得再填回缓存。</summary>
     public async Task<IReadOnlyList<MvItem>> ItemsAsync(string track, Func<string, Task<IReadOnlyList<MvItem>>> read)
     {
-        if (_items.TryGetValue(track, out var known)) return known;
-        var revision = _revision;
-        var items = await read(track);
-        if (revision == _revision && items.Count > 0) _items[track] = items;
-        return items;
+        Task<IReadOnlyList<MvItem>> pending;
+        lock (_gate)
+        {
+            if (_items.TryGetValue(track, out var known)) return known;
+            if (!_reads.TryGetValue(track, out pending!)) _reads[track] = pending = read(track);
+        }
+        try
+        {
+            var items = await pending;
+            lock (_gate)
+            {
+                if (_reads.GetValueOrDefault(track) != pending) return _items.GetValueOrDefault(track) ?? [];
+                if (items.Count > 0) _items[track] = items;
+                return items;
+            }
+        }
+        finally
+        {
+            lock (_gate)
+                if (_reads.GetValueOrDefault(track) == pending) _reads.Remove(track);
+        }
     }
 
     /// <summary>这首的视频打不开或断过：下次重新读。</summary>
-    public void Forget(string track) => _items.Remove(track);
+    public void Forget(string track) => Remember(track, []);
 
     /// <summary>刚保存了这首的 MV，把服务端返回的结果记下，省得打开时再问一次。</summary>
     public void Remember(string track, IReadOnlyList<MvItem> items)
     {
-        if (items.Count == 0) _items.Remove(track);
-        else _items[track] = items;
+        lock (_gate)
+        {
+            _reads.Remove(track);
+            if (items.Count == 0) _items.Remove(track);
+            else _items[track] = items;
+        }
     }
 
     /// <summary>保存成功后弹窗就关闭了；刷新清单和检查解码能力期间，同一首歌可能又改配过。</summary>
     public async Task<bool> ApplySavedAsync(string track, IReadOnlyList<MvItem> items, MvController mv, Func<bool> connected)
     {
-        var save = _saving[track] = ++_revision;
+        int save;
+        lock (_gate)
+        {
+            save = _saving[track] = ++_revision;
+            Forget(track);
+        }
         bool Latest() => _saving.TryGetValue(track, out var last) && last == save;
-        bool Current() => Latest() && connected();
+        bool Current()
+        {
+            lock (_gate) return Latest() && connected();
+        }
         try
         {
-            Forget(track);
             await RefreshAsync();
-            if (!Current()) return false;
-            Remember(track, items);
-            if (mv.Show?.Track.Id == track) await mv.ApplyItemsAsync(items, Current);
+            lock (_gate)
+            {
+                if (!Current()) return false;
+                Remember(track, items);
+            }
+            if (mv.Show?.Track?.Id == track) await mv.ApplyItemsAsync(items, Current);
             return Current();
         }
         finally
         {
-            if (Latest()) _saving.Remove(track);
+            lock (_gate)
+                if (Latest()) _saving.Remove(track);
         }
     }
 }

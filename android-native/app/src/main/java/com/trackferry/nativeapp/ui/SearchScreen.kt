@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -66,12 +66,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,11 +86,14 @@ import androidx.compose.ui.unit.sp
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.core.PinyinSearch
 import com.trackferry.nativeapp.core.SourceCatalog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfMotion
+import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
 import com.trackferry.nativeapp.design.spec
@@ -117,6 +124,7 @@ fun SearchScreen(
     val palette = LocalPalette.current
     val app = LocalContext.current.applicationContext as? TrackFerryApp
     val listen = LocalListening.current
+    val (showRestricted, setShowRestricted) = rememberSearchRestrictedPreference(app)
     val owner = if (listen) app?.playbackController?.listening?.partition.orEmpty() else ""
     val recent = if (listen) app?.playbackController?.listening?.recent?.collectAsState()?.value.orEmpty() else emptyList()
     var query by rememberSaveable { mutableStateOf("") }
@@ -130,8 +138,9 @@ fun SearchScreen(
     var sending by remember(searchScope) { mutableStateOf("") }
     val feedback = rememberEntryPlayback("search:$scopeTab:$query", app?.playbackStore?.state)
     val busy = sending.isNotEmpty() || feedback.waiting != null
-    var localReady by remember(query.trim()) { mutableStateOf(false) }
-    var localError by remember(query.trim()) { mutableStateOf<String?>(null) }
+    var localReady by remember(query.trim(), session) { mutableStateOf(false) }
+    var localError by remember(query.trim(), session) { mutableStateOf<String?>(null) }
+    var localRetry by remember { mutableIntStateOf(0) }
     var down by remember(query.trim()) { mutableStateOf("") }
     var artistError by remember(query.trim()) { mutableStateOf<String?>(null) }
     var albumError by remember(query.trim()) { mutableStateOf<String?>(null) }
@@ -140,8 +149,8 @@ fun SearchScreen(
     var answered by remember(query.trim()) { mutableStateOf(false) }
     var localSearchNear by remember { mutableStateOf(false) }
     var onlineExtraTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var onlinePage by remember { mutableIntStateOf(1) }
-    var onlineHasMore by remember { mutableStateOf(false) }
+    var nextOnlinePage by remember { mutableStateOf<Int?>(null) }
+    val onlineHasMore = nextOnlinePage != null
     var onlinePaging by remember(searchScope) { mutableStateOf(false) }
     var onlineArtistsTotal by remember { mutableIntStateOf(0) }
     var onlineArtistsPage by remember { mutableIntStateOf(1) }
@@ -157,14 +166,15 @@ fun SearchScreen(
     val sourceCatalog by SourceCatalog.state.collectAsState()
     val singers = rememberCommonSingers(app, library.artists)
     var onlineSearchError by remember { mutableStateOf<String?>(null) }
-    val history = remember(app) {
+    val history = remember(app, session, owner, listen) {
         mutableStateListOf<String>().apply {
-            addAll(app?.preferences?.loadSearchHistory(owner).orEmpty())
+            if (!listen || owner.isNotBlank()) addAll(app?.preferences?.loadSearchHistory(owner).orEmpty())
         }
     }
     // 歌曲编号只在自己的服务器和账号里有意义。身份未确认时不读写历史。
     val sentOwner = app?.playbackController?.listening?.partition.orEmpty()
-    val recentSent = remember(app, session, sentOwner, listen) {
+    val sentRevision = app?.playbackController?.sentRevision?.collectAsState()?.value
+    val recentSent = remember(app, session, sentOwner, listen, sentRevision) {
         mutableStateListOf<Track>().apply {
             if (!listen) addAll(app?.preferences?.loadRecentSentTracks(sentOwner).orEmpty())
         }
@@ -186,7 +196,7 @@ fun SearchScreen(
     val localSearchState by produceState(
         initialValue = Triple(emptyList<Track>(), emptyList<Artist>(), emptyList<Album>()),
         key1 = trimmed,
-        key2 = isLive,
+        key2 = Triple(session, isLive, localRetry),
         key3 = library.catalogRevision to library.tracks,
     ) {
         if (trimmed.isEmpty()) {
@@ -195,6 +205,9 @@ fun SearchScreen(
             return@produceState
         }
         localSearchNear = false
+        localError = null
+        // 快速连续输入时，连本地拼音和目录扫描也只做最后一次。
+        delay(100L)
         val indexed = withContext(Dispatchers.Default) {
             val tracks = if (app != null && (isLive || library.trackCount != null)) {
                 app.networkRepository.searchLocalTracks(trimmed, limit = 200)
@@ -213,7 +226,9 @@ fun SearchScreen(
         }
         value = indexed
         if (isLive && app != null) {
-            delay(160L)
+            // 先展示本地命中，空结果仍等服务端确认，避免短暂闪出「在线找」。
+            if (indexed.first.isNotEmpty()) localReady = true
+            delay(60L)
             val baseUrl = app.activeBaseUrl()
             val qualityKey = app.playbackStore.state.value.qualityTier.key
             val qEnc = URLEncoder.encode(trimmed, "UTF-8")
@@ -254,6 +269,7 @@ fun SearchScreen(
                     }
                 }
                 val albumsArr = root.optJSONArray("albums")
+                val tracksByAlbum = tracks.groupBy({ it.album }, { it.id })
                 val albums = buildList {
                     if (albumsArr != null) {
                         for (i in 0 until albumsArr.length()) {
@@ -269,7 +285,7 @@ fun SearchScreen(
                                     artist = artist,
                                     artistId = "art-${abs(artist.hashCode())}",
                                     year = 0,
-                                    trackIds = tracks.filter { it.album == name }.map { it.id },
+                                    trackIds = tracksByAlbum[name].orEmpty(),
                                     artwork = ClientApiService.paletteForSeed(aid + name),
                                     coverUrl = if (cov.isNotBlank() && baseUrl.isNotBlank()) app.apiService.coverUrl(baseUrl, cov) else null,
                                 ),
@@ -296,8 +312,7 @@ fun SearchScreen(
     ) {
         if (trimmed.isEmpty() || trimmed != asked) {
                 onlineExtraTracks = emptyList()
-                onlinePage = 1
-                onlineHasMore = false
+                nextOnlinePage = null
                 onlineExtraArtists = emptyList()
                 onlineArtistsTotal = 0
                 onlineArtistsPage = 1
@@ -307,13 +322,14 @@ fun SearchScreen(
                 onlineAlbumsPage = 1
                 onlineAlbumsMore = false
                 onlineSearching = false
+                fetchingArtists = false
+                fetchingAlbums = false
                 onlineSearchError = null
                 value = Triple(emptyList(), emptyList(), emptyList())
             return@produceState
         }
         onlineExtraTracks = emptyList()
-        onlinePage = 1
-        onlineHasMore = false
+        nextOnlinePage = null
         onlineExtraArtists = emptyList()
         onlineArtistsTotal = 0
         onlineArtistsPage = 1
@@ -349,11 +365,11 @@ fun SearchScreen(
                     var songError: String? = null
                     val oTracks: List<Track> = if (onlineJsonRes.isSuccess) {
                         val root = onlineJsonRes.getOrThrow()
-                        onlinePage = root.optInt("page", 1).coerceAtLeast(1)
-                        onlineHasMore = root.optBoolean("more", false)
                         val parsed = ClientApiService.parseSearchJson(root.toString(), baseUrl = baseUrl, qualityKey = qualityKey)
-                            down = unansweredSources(root.optJSONArray("sources"))
-                        parsed
+                        val first = nextOnlineSearchPage(emptySet(), parsed, requestedPage = 1, response = root)
+                        nextOnlinePage = first.nextPage
+                        down = unansweredSources(root.optJSONArray("sources"))
+                        first.fresh
                     } else {
                         val primaryErr = onlineJsonRes.exceptionOrNull()?.message
                         val fallbackRes = app.apiService.search(baseUrl, token, trimmed, scope = "online", qualityKey = qualityKey)
@@ -480,26 +496,28 @@ fun SearchScreen(
             }
             answered = true
         } finally {
-            onlineSearching = false
-            fetchingArtists = false
-            fetchingAlbums = false
+            if (isActive) {
+                onlineSearching = false
+                fetchingArtists = false
+                fetchingAlbums = false
+            }
         }
     }
 
     val localTracks = if (localReady) localSearchState.first else emptyList()
     val localArtists = if (localReady) localSearchState.second else emptyList()
     val localAlbums = if (localReady) localSearchState.third else emptyList()
-    val onlineTracks = remember(onlineSearchState.first, onlineExtraTracks, trimmed, asked) {
+    val onlineRawTracks = remember(onlineSearchState.first, onlineExtraTracks, trimmed, asked) {
         if (asked != trimmed) return@remember emptyList()
-        if (onlineExtraTracks.isEmpty()) onlineSearchState.first
-        else {
-            val seen = HashSet<String>(onlineSearchState.first.size + onlineExtraTracks.size)
-            buildList {
-                onlineSearchState.first.forEach { if (seen.add(it.id)) add(it) }
-                onlineExtraTracks.forEach { if (seen.add(it.id)) add(it) }
-            }
-        }
+        mergeOnlineSearchTracks(onlineSearchState.first, onlineExtraTracks)
     }
+    val onlineTracks = remember(onlineRawTracks, showRestricted) {
+        filterOnlineSearchTracks(onlineRawTracks, showRestricted)
+    }
+    val hiddenRestrictedCount = remember(onlineRawTracks, showRestricted) {
+        hiddenOnlineRestrictedCount(onlineRawTracks, showRestricted)
+    }
+    val allOnlineSongsHidden = onlineRawTracks.isNotEmpty() && onlineTracks.isEmpty()
     val onlineArtists = remember(onlineSearchState.second, onlineExtraArtists) {
         if (onlineExtraArtists.isEmpty()) onlineSearchState.second
         else (onlineSearchState.second + onlineExtraArtists).distinctBy { "${it.sourceKey}:${it.id}:${it.name}" }
@@ -515,19 +533,12 @@ fun SearchScreen(
 
     val recordHistory: (String) -> Unit = { word ->
         val w = word.trim()
-        if (w.isNotEmpty()) {
+        if (w.isNotEmpty() && (!listen || owner.isNotBlank())) {
             history.remove(w)
             history.add(0, w)
             if (history.size > 12) history.removeAt(history.lastIndex)
             app?.preferences?.saveSearchHistory(history.toList(), owner)
         }
-    }
-    val recordSent: (Track) -> Unit = record@{ track ->
-        if (listen) return@record
-        recentSent.removeAll { it.id == track.id }
-        recentSent.add(0, track)
-        if (recentSent.size > 12) recentSent.removeAt(recentSent.lastIndex)
-        app?.preferences?.saveRecentSentTracks(sentOwner, recentSent.toList())
     }
     fun ask(word: String = trimmed) {
         if (word.isBlank()) return
@@ -539,11 +550,10 @@ fun SearchScreen(
         if (busy) return
         val (queue, at) = searchQueue(trimmed, track, all)
         feedback.play(track.id, track.id) {
-            if (queue.size > 1 && app != null) {
+            if (app != null) {
                 app.haptics.lightTick()
-                app.playbackController.playQueue(queue, at)
+                app.playbackController.playSearch(queue, at)
             } else onPlayTrack(track)
-            recordSent(track)
             recordHistory(trimmed)
         }
     }
@@ -563,7 +573,7 @@ fun SearchScreen(
                     check(tracks.isNotEmpty()) { "没有可以播放的歌曲" }
                     feedback.play(id, tracks.first().id) {
                         app?.haptics?.mediumClick()
-                        app?.playbackController?.playQueue(tracks, 0) ?: onPlayTrack(tracks.first())
+                        app?.playbackController?.playSearch(tracks, 0) ?: onPlayTrack(tracks.first())
                     }
                     recordHistory(trimmed)
                 }.onFailure { app?.playbackStore?.setErrorMessage(it.message ?: "播放失败") }
@@ -571,10 +581,10 @@ fun SearchScreen(
         }
     }
     val loadMoreOnlineSongs: () -> Unit = {
-        if (isLive && app != null && trimmed.isNotEmpty() && onlineHasMore && !onlinePaging) {
+        val nextPage = nextOnlinePage
+        if (isLive && app != null && trimmed.isNotEmpty() && nextPage != null && !onlinePaging) {
             onlineSearchError = null
             onlinePaging = true
-            val nextPage = onlinePage + 1
             val currentQ = trimmed
             searchScope.launch {
                 val baseUrl = app.activeBaseUrl()
@@ -584,11 +594,14 @@ fun SearchScreen(
                     .onSuccess { root ->
                         if (query.trim() == currentQ) {
                             val pageTracks = ClientApiService.parseSearchJson(root.toString(), baseUrl = baseUrl, qualityKey = qualityKey)
-                            val existingIds = onlineTracks.map { it.id }.toSet()
-                            val fresh = pageTracks.filterNot { it.id in existingIds }
-                            onlineExtraTracks = onlineExtraTracks + fresh
-                            onlinePage = root.optInt("page", nextPage)
-                            onlineHasMore = root.optBoolean("more", false) && fresh.isNotEmpty()
+                            val next = nextOnlineSearchPage(
+                                rawSeenIds = onlineRawTracks.map { it.id }.toSet(),
+                                pageTracks = pageTracks,
+                                requestedPage = nextPage,
+                                response = root,
+                            )
+                            onlineExtraTracks = onlineExtraTracks + next.fresh
+                            nextOnlinePage = next.nextPage
                         }
                     }.onFailure { onlineSearchError = it.message }
                 onlinePaging = false
@@ -700,6 +713,7 @@ fun SearchScreen(
     // 键盘的高度由外层页面统一让出
     val bottomClearance = contentBottomClearance(hasNowBar = currentTrackId != null)
     val keyboard = LocalSoftwareKeyboardController.current
+    val inputFocus = remember { FocusRequester() }
     val inputStyle = TextStyle(color = palette.inkBright, fontSize = DesignTokens.TypeSize.bodyLarge)
     val sectionTitleStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
 
@@ -741,6 +755,7 @@ fun SearchScreen(
 
             // 圆角液态玻璃搜索框（x=18, y=82, w=376, h=52, r=26）
             LiquidGlassSurface(
+                layer = GlassLayer.Field,
                 shape = RoundedCornerShape(DesignTokens.Layout.searchBoxRadiusDp),
                 elevation = DesignTokens.Layout.dockCapsulePaddingDp * 0,
                 modifier = Modifier
@@ -755,7 +770,11 @@ fun SearchScreen(
                     Box(
                         modifier = Modifier
                             .width(DesignTokens.Layout.trackCoverSizeDp)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .iconButton("输入搜索内容") {
+                                inputFocus.requestFocus()
+                                keyboard?.show()
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         TfVectorIcon(icon = TfIcon.Search, tint = palette.ink2, size = 19.dp)
@@ -776,7 +795,7 @@ fun SearchScreen(
                         }
                         BasicTextField(
                             value = query,
-                                    onValueChange = { query = it.take(100) },
+                            onValueChange = { query = it.take(100) },
                             singleLine = true,
                             textStyle = inputStyle,
                             cursorBrush = SolidColor(palette.stone),
@@ -784,11 +803,12 @@ fun SearchScreen(
                             keyboardActions = KeyboardActions(
                                 onSearch = {
                                     keyboard?.hide()
-                                            ask()
-                                            if (localReady && localTracks.isEmpty()) scopeTab = 1
+                                    ask()
+                                    if (localReady && localTracks.isEmpty()) scopeTab = 1
                                 }
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.focusRequester(inputFocus).fillMaxSize(),
+                            decorationBox = { input -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { input() } },
                         )
                     }
                     if (query.isNotEmpty()) {
@@ -861,7 +881,7 @@ fun SearchScreen(
                                             modifier = Modifier
                                                 .heightIn(min = DesignTokens.Layout.folderTouchDp)
                                                 .clip(CircleShape)
-                                                .background(palette.ink.copy(alpha = 0.13f))
+                                                .glass(palette, GlassLayer.Control)
                                             .clickable { keyboard?.hide(); query = item; ask(item) }
                                                 .padding(horizontal = DesignTokens.Layout.gutterDp),
                                             contentAlignment = Alignment.Center,
@@ -985,26 +1005,14 @@ fun SearchScreen(
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(14.dp))
-                // 浮雕二段滑动胶囊：曲库 N | 在线音源 M（浅色纯白微投影，深色顶光液态玻璃）
                 val scopeTrackShape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
                 val scopeThumbShape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
-                val scopeTrackBg = if (palette.isDark) Color.Black.copy(alpha = 0.24f) else palette.ink.copy(alpha = 0.065f)
-                val scopeThumbBrush = if (palette.isDark) {
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.11f)))
-                } else {
-                    Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = 0.94f)))
-                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(DesignTokens.Layout.folderTouchDp)
                         .clip(scopeTrackShape)
-                        .background(scopeTrackBg)
-                        .border(
-                            DesignTokens.Glass.borderWidth * 0.7f,
-                            if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.ink.copy(alpha = 0.08f),
-                            scopeTrackShape,
-                        ),
+                        .glass(palette, GlassLayer.Track),
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
@@ -1022,19 +1030,8 @@ fun SearchScreen(
                                 .offset { IntOffset(lensXState.value.roundToPx(), 0) }
                                 .width(halfW)
                                 .fillMaxHeight()
-                                .shadow(
-                                    elevation = if (palette.isDark) 4.dp else 3.dp,
-                                    shape = scopeThumbShape,
-                                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.09f),
-                                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.34f else 0.12f),
-                                )
                                 .clip(scopeThumbShape)
-                                .background(scopeThumbBrush)
-                                .border(
-                                    DesignTokens.Glass.borderWidth * 0.7f,
-                                    if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White,
-                                    scopeThumbShape,
-                                ),
+                                .glass(palette, GlassLayer.Thumb),
                         )
                         Row(modifier = Modifier.fillMaxSize()) {
                             val localCountLabel = if (localReady) "${localTracks.size}${if (localTracks.size >= 200) "+" else ""}" else ""
@@ -1048,8 +1045,9 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(19.dp))
-                                        .clickable {
+                                        .clip(scopeThumbShape)
+                                        .semantics { this.selected = selected }
+                                        .clickable(role = Role.Tab) {
                                             scopeTab = idx
                                             if (idx == 1 && !answered && !onlineSearching) ask()
                                         },
@@ -1102,23 +1100,17 @@ fun SearchScreen(
                         val disabled = !selected && known && countText == "0"
                         Row(
                             modifier = Modifier
-                                .clickable(enabled = !disabled) { filterTab = idx }
+                                .semantics { this.selected = selected }
+                                .clickable(enabled = !disabled, role = Role.Tab) { filterTab = idx }
                                 .padding(vertical = DesignTokens.Layout.spaceSmDp)
                                 .heightIn(min = DesignTokens.Layout.folderResumeHeightDp)
                                 .alpha(if (disabled) 0.45f else 1f)
                                 .clip(CircleShape)
-                                .background(
-                                    when {
-                                        selected -> palette.ink.copy(alpha = 0.16f)
-                                        disabled -> palette.elevated.copy(alpha = 0.25f)
-                                        else -> palette.elevated.copy(alpha = 0.55f)
-                                    }
-                                )
-                                .border(
-                                    width = 0.6.dp,
-                                    color = if (selected) palette.glassRimStart.copy(alpha = 0.35f) else palette.lineSoft,
-                                    shape = CircleShape,
-                                )
+                                .glass(palette, when {
+                                    selected -> GlassLayer.Selected
+                                    disabled -> GlassLayer.Disabled
+                                    else -> GlassLayer.Control
+                                })
                                 .padding(horizontal = DesignTokens.Layout.folderGlyphSmallDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1140,11 +1132,21 @@ fun SearchScreen(
                     }
                 }
 
+                if (scopeTab == 1) {
+                    SearchRestrictedSwitch(showRestricted, setShowRestricted)
+                }
+
                 Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
 
                 val showArtists = (filterTab == 0 || filterTab == 2) && activeArtists.isNotEmpty()
                 val showAlbums = (filterTab == 0 || filterTab == 3) && activeAlbums.isNotEmpty()
                 val showSongs = (filterTab == 0 || filterTab == 1) && activeTracks.isNotEmpty()
+                val showOnlineLoadMore = onlineLoadMoreVisible(
+                    onlineScope = scopeTab == 1,
+                    filterTab = filterTab,
+                    visibleTracks = onlineTracks,
+                    hasMore = onlineHasMore,
+                )
 
                     val resultListState = rememberLazyListState()
                     LaunchedEffect(scopeTab, filterTab, trimmed) {
@@ -1165,10 +1167,16 @@ fun SearchScreen(
                             SearchOnlineButton(if (onlineSearchError != null) "再搜一次" else "在线搜“$trimmed”", onClick = { ask(); keyboard?.hide() })
                         }
                         val message = if (scopeTab == 0) localError else onlineSearchError
-                        if (message != null) item { Text(message, color = palette.bad) }
+                        if (message != null) item {
+                            Text(message, color = palette.bad)
+                            if (scopeTab == 0) PwaButton("重试", kind = PwaBtnKind.Quiet, small = true, onClick = {
+                                localError = null
+                                localRetry++
+                            })
+                        }
                         if (showArtists) {
                             val list = if (filterTab == 0) activeArtists.take(3) else activeArtists
-                            keyedItemsIndexed(list, key = { idx, it -> "art_${scopeTab}_${it.id}_$idx" }) { idx, artist ->
+                            keyedItemsIndexed(list, "art_$scopeTab", Artist::id) { idx, artist ->
                                 val srcName = if (scopeTab == 1 && artist.sourceKey.isNotBlank()) {
                                     SourceCatalog.sourceDisplayName(artist.sourceKey, artist.origin, sourceCatalog)
                                 } else ""
@@ -1230,7 +1238,7 @@ fun SearchScreen(
                         // 专辑结果行（1:1 复刻 Search.tsx:68：专辑 [歌手] [来源图标+来源名] [N 首] [年份]）
                         if (showAlbums) {
                             val list = if (filterTab == 0) activeAlbums.take(4) else activeAlbums
-                            keyedItemsIndexed(list, key = { idx, it -> "alb_${scopeTab}_${it.id}_$idx" }) { idx, album ->
+                            keyedItemsIndexed(list, "alb_$scopeTab", Album::id) { idx, album ->
                                 val srcName = if (scopeTab == 1 && album.sourceKey.isNotBlank()) {
                                     SourceCatalog.sourceDisplayName(album.sourceKey, album.origin, sourceCatalog)
                                 } else ""
@@ -1304,16 +1312,22 @@ fun SearchScreen(
                                 Text(error, color = palette.bad)
                                 PwaButton("再搜一次", onClick = { ask() })
                             } else if (error == null && !showArtists && !showAlbums && (if (scopeTab == 0) localReady else asked == trimmed)) item {
-                                Text("${if (scopeTab == 0) "曲库里" else "在线"}没有名字带“$trimmed”的${if (artist) "歌手" else "专辑"}。", modifier = Modifier.fillMaxWidth(), color = palette.ink2, textAlign = TextAlign.Center)
+                                EmptyState("${if (scopeTab == 0) "曲库里" else "在线"}没有名字带“$trimmed”的${if (artist) "歌手" else "专辑"}。")
                             }
                         } else if (!showSongs) item {
                             when {
                                 scopeTab == 0 && !localReady || scopeTab == 1 && onlineSearching -> PlaybackSpinner()
                                 scopeTab == 0 && localError == null -> Column {
-                                    Text("曲库里没有“$trimmed”", modifier = Modifier.fillMaxWidth(), color = palette.ink2, textAlign = TextAlign.Center)
+                                    EmptyState("曲库里没有“$trimmed”")
                                     SearchOnlineButton("在线找", onClick = { scopeTab = 1; if (!answered && !onlineSearching) ask() })
                                 }
-                                scopeTab == 1 && answered -> Text(if (listen) "换个歌名或歌手试试" else "在线音源也没有找到。", modifier = Modifier.fillMaxWidth(), color = palette.ink2, textAlign = TextAlign.Center)
+                                scopeTab == 1 && answered && allOnlineSongsHidden -> Text(
+                                    "已隐藏 $hiddenRestrictedCount 首会员歌曲，打开「显示会员歌曲」即可查看。",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = palette.ink2,
+                                    textAlign = TextAlign.Center,
+                                )
+                                scopeTab == 1 && answered -> EmptyState(if (listen) "换个歌名或歌手试试" else "在线音源也没有找到。")
                             }
                         }
                         if (filterTab == 0 && activeTracks.size > 8) item {
@@ -1338,21 +1352,21 @@ fun SearchScreen(
                                 SearchHit(track, scopeTab == 1, track.id == currentTrackId, idx < shown.lastIndex,
                                     feedback.waiting == track.id, busy, onEnqueueNext) { playHit(track, activeTracks) }
                             }
-                            if (filterTab == 1 && scopeTab == 1 && onlineHasMore) {
-                                item(key = "online_load_more") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = DesignTokens.Layout.playerCoverRadiusDp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        PwaButton(
-                                            text = if (onlinePaging) "正在加载…" else "加载更多",
-                                            kind = PwaBtnKind.Quiet,
-                                            enabled = !onlinePaging,
-                                            onClick = loadMoreOnlineSongs,
-                                        )
-                                    }
+                        }
+                        if (showOnlineLoadMore) {
+                            item(key = "online_load_more") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = DesignTokens.Layout.playerCoverRadiusDp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PwaButton(
+                                        text = if (onlinePaging) "正在加载…" else "加载更多",
+                                        kind = PwaBtnKind.Quiet,
+                                        enabled = !onlinePaging,
+                                        onClick = loadMoreOnlineSongs,
+                                    )
                                 }
                             }
                         }
@@ -1372,14 +1386,52 @@ fun SearchScreen(
 private fun SearchOnlineButton(label: String, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Box(Modifier.fillMaxWidth().padding(top = DesignTokens.Layout.spaceXlDp), contentAlignment = Alignment.Center) {
-        Box(Modifier.heightIn(min = DesignTokens.Layout.folderTouchDp)
-            .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.11f else 0.08f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.spaceSmDp),
-            contentAlignment = Alignment.Center) {
+        Box(Modifier.actionSurface(primary = false, onClick = onClick), contentAlignment = Alignment.Center) {
             Text(label, color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, textAlign = TextAlign.Center)
         }
+    }
+}
+
+@Composable
+internal fun rememberSearchRestrictedPreference(app: TrackFerryApp?): Pair<Boolean, (Boolean) -> Unit> {
+    val server = app?.serverConfig?.collectAsState()?.value
+    val me = app?.currentMe?.collectAsState()?.value
+    val owner = if (server == null) "" else searchPreferenceOwner(
+        server.serverId, server.lanUrl, me?.userId ?: 0L, server.isSandboxMode,
+    )
+    // 搜索和闹钟所在的标签页都会常驻，切回来时重读另一处保存的偏好。
+    var checked by remember(app, owner, LocalTabActive.current) {
+        mutableStateOf(app?.preferences?.loadSearchShowRestricted(owner) ?: false)
+    }
+    return checked to { next: Boolean ->
+        app?.preferences?.saveSearchShowRestricted(next, owner)
+        checked = next
+    }
+}
+
+@Composable
+internal fun SearchRestrictedSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, specId: String = "search.showRestricted") {
+    val palette = LocalPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = DesignTokens.Layout.folderTouchDp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "显示会员歌曲",
+            color = palette.ink2,
+            fontSize = DesignTokens.TypeSize.folderBody,
+            modifier = Modifier.clickable { onCheckedChange(!checked) },
+        )
+        TfSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier
+                .spec(id = specId)
+                .semantics { contentDescription = "显示会员歌曲" },
+        )
     }
 }
 
@@ -1474,9 +1526,8 @@ private fun SearchGroupRow(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(palette.elevated2.copy(alpha = 0.85f))
-                    .border(0.6.dp, palette.lineSoft, CircleShape)
-                    .iconButton("播放$title", enabled = !busy, onClick = onPlay),
+                    .iconButton("播放$title", enabled = !busy, onClick = onPlay)
+                    .glass(palette, GlassLayer.Control),
                 contentAlignment = Alignment.Center,
             ) {
                 if (waiting) PlaybackSpinner() else TfVectorIcon(icon = TfIcon.Play, tint = palette.inkBright, size = 15.dp)
@@ -1500,12 +1551,8 @@ private fun SearchHit(track: Track, online: Boolean, isPlaying: Boolean, divider
     val actions = LocalTrackFerryActions.current
     val palette = LocalPalette.current
     val sourceCatalog by SourceCatalog.state.collectAsState()
-    val isUnavailable = online && (track.restricted || track.dead.isNotBlank())
-    val noteText = when {
-        track.dead.isNotBlank() -> "放不了"
-        track.restricted -> "要会员"
-        else -> track.note
-    }
+    val isUnavailable = searchTrackUnavailable(online, track)
+    val noteText = if (isUnavailable) searchUnavailableReason(track) else track.note
     val displaySourceName = if (online) {
         SourceCatalog.sourceDisplayName(track.sourceKey, track.origin, sourceCatalog)
             .ifBlank { track.sourcePlatform }
@@ -1645,6 +1692,60 @@ internal fun searchQueue(query: String, chosen: Track, rows: List<Track>): Pair<
     val at = queue.indexOfFirst { it.id == chosen.id }
     return if (at < 0) listOf(chosen) to 0 else queue to at
 }
+
+/** 和榜单一致：按服务器、账号和沙盒分开记，切服或换号不串。 */
+internal fun searchPreferenceOwner(serverId: String, lanUrl: String, userId: Long, sandbox: Boolean): String =
+    "${serverId.ifBlank { lanUrl.hashCode().toString() }}:$userId:$sandbox"
+
+/**
+ * 在线搜索结果只在显示层筛选。只有 restricted=true（会员或付费）才隐藏；
+ * dead、note、过期或试听都不是会员标记，不能按文案猜。打开开关只恢复显示，不解除原来的锁定。
+ */
+internal fun filterOnlineSearchTracks(raw: List<Track>, showRestricted: Boolean): List<Track> =
+    if (showRestricted) raw else raw.filterNot { it.explicitlyRestricted }
+
+internal fun hiddenOnlineRestrictedCount(raw: List<Track>, showRestricted: Boolean): Int =
+    if (showRestricted) 0 else raw.count { it.explicitlyRestricted }
+
+internal fun searchTrackUnavailable(online: Boolean, track: Track): Boolean =
+    online && (track.restricted || track.dead.isNotBlank())
+
+internal fun searchUnavailableReason(track: Track): String =
+    if (track.explicitlyRestricted && track.dead.isBlank()) "要会员" else "放不了"
+
+/** 原始返回结果先按 id 去重并保持平台顺序；显示筛选不改动原始列表。 */
+internal fun mergeOnlineSearchTracks(base: List<Track>, extra: List<Track>): List<Track> {
+    if (extra.isEmpty()) return base
+    val seen = HashSet<String>(base.size + extra.size)
+    return buildList(base.size + extra.size) {
+        base.forEach { if (seen.add(it.id)) add(it) }
+        extra.forEach { if (seen.add(it.id)) add(it) }
+    }
+}
+
+internal data class OnlineSearchPageAppend(val fresh: List<Track>, val nextPage: Int?)
+
+/** 去重只影响追加的歌曲。即使本页全重复，页码前进且服务端还有结果就能继续，最多到第 10 页。 */
+internal fun nextOnlineSearchPage(
+    rawSeenIds: Set<String>,
+    pageTracks: List<Track>,
+    requestedPage: Int,
+    response: org.json.JSONObject,
+): OnlineSearchPageAppend {
+    val seen = HashSet(rawSeenIds)
+    val fresh = pageTracks.filter { seen.add(it.id) }
+    val page = if (response.isNull("page")) requestedPage else response.optInt("page", 0)
+    val nextPage = if (response.optBoolean("more") && requestedPage in 1..page && page < 10) page + 1 else null
+    return OnlineSearchPageAppend(fresh, nextPage)
+}
+
+/** 歌曲页照旧只在大列表显示加载更多；全隐藏时在综合预览也留一个继续翻页的入口。 */
+internal fun onlineLoadMoreVisible(
+    onlineScope: Boolean,
+    filterTab: Int,
+    visibleTracks: List<Track>,
+    hasMore: Boolean,
+): Boolean = onlineScope && hasMore && (filterTab == 1 || (filterTab == 0 && visibleTracks.isEmpty()))
 
 internal fun unansweredSources(sources: org.json.JSONArray?) = buildList {
     if (sources != null) for (i in 0 until sources.length()) {

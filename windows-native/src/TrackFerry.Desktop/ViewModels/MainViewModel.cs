@@ -24,7 +24,12 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel()
     {
         RefreshRouteStatus();
-        _services.RouteManager.RouteChanged += (_, _) => RefreshRouteStatus();
+        _services.RouteManager.RouteChanged += (_, _) =>
+        {
+            if (_services.MainWindow?.DispatcherQueue is { HasThreadAccess: false } queue)
+                queue.TryEnqueue(RefreshRouteStatus);
+            else RefreshRouteStatus();
+        };
         _services.ThemeManager.ThemeChanged += (_, preset) =>
         {
             ThemeLabel = DesignTokens.ForPreset(preset).Label;

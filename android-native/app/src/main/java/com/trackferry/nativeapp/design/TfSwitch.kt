@@ -1,17 +1,14 @@
 package com.trackferry.nativeapp.design
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
@@ -31,42 +28,36 @@ private val SwitchOutEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 @Composable
 fun TfSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
     val p = LocalPalette.current
     val trackOff = p.ink.copy(alpha = if (p.isDark) 0.20f else 0.18f)
     val trackColor by animateColorAsState(
-        targetValue = if (checked) p.stone else trackOff,
-        animationSpec = tween(durationMillis = 250),
+        targetValue = if (checked) p.glassColors(GlassLayer.Primary).bottom else trackOff,
+        animationSpec = tween(durationMillis = DesignTokens.Motion.easeOutMs / 2),
         label = "tfSwitchTrack",
     )
     val thumbProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = tween(durationMillis = DesignTokens.Motion.easeOutMs, easing = SwitchOutEasing),
+        animationSpec = tween(durationMillis = DesignTokens.Motion.easeOutMs * 2 / 3, easing = SwitchOutEasing),
         label = "tfSwitchThumb",
     )
-    val knobColor = if (p.isDark) p.ink else Color.White
-    val interactionSource = remember { MutableInteractionSource() }
+    val knobColor = if (p.isDark) p.ink else p.inkOnStone
 
     val width = DesignTokens.Layout.searchBoxHeightDp // 52dp
     val height = DesignTokens.Layout.controlSecondaryIconDp + DesignTokens.Layout.dockCapsulePaddingDp // 30dp
 
+    // 整行已可切换时只绘制，避免读屏和触摸各出现两个操作入口。
+    val input = if (onCheckedChange == null) Modifier else Modifier
+        .semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off }
+        .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
     Canvas(
         modifier = modifier
             .size(width = width, height = height)
             .alpha(if (enabled) 1f else 0.55f)
-            .semantics {
-                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-            }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                role = Role.Switch,
-                onClick = { onCheckedChange(!checked) },
-            ),
+            .then(input),
     ) {
         val radius = size.height / 2f
         drawRoundRect(
@@ -82,7 +73,7 @@ fun TfSwitch(
 
         if (!p.isDark) {
             drawCircle(
-                color = p.inkInv.copy(alpha = 0.14f),
+                color = p.ink.copy(alpha = 0.15f),
                 radius = knobRadius + 1f,
                 center = Offset(cx, cy + 1.5f),
             )

@@ -1,7 +1,7 @@
 package media
 
-// CueSource is the identity available from the server's listing. It has
-// no cut points. Size and rate here belong to the album, not the song.
+// CueSource describes the listed source file before conversion. For CUE
+// tracks, size and rate belong to the album and no cut points are available.
 type CueSource struct {
 	Scope      string
 	Format     string

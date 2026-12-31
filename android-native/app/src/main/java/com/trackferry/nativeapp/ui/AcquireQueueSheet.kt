@@ -7,6 +7,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +22,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.glassColors
+import com.trackferry.nativeapp.design.actionInk
+import com.trackferry.nativeapp.design.spec
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,15 +81,48 @@ internal data class AcquireTaskItem(
         get() = status == "failed"
 }
 
-internal fun acquireStatusLabel(status: String): String = when (status) {
+internal enum class AcquireOutcome(val label: String) {
+    Saved("已保存"), Unindexed("已存未入库"), Indexed("已入库"), Unsynced("已入库未同步"),
+    DownloadFailed("下载失败"), Failed("未完成"), Existed("曲库已有"),
+}
+
+// 重试复用任务编号，旧的曲目和路径可能还在。与网页 acquireResult 一样，先认本次结果。
+internal fun AcquireTaskItem.outcome(): AcquireOutcome? {
+    if (status == "existed") return AcquireOutcome.Existed
+    if (status != "done" && !isFailed) return null
+    val note = message.trim()
+    return when {
+        isFailed && note.startsWith("下载失败") -> AcquireOutcome.DownloadFailed
+        note.startsWith("已存好") || note.startsWith("已存进文件夹") ->
+            if (isFailed || "还没扫到" in note) AcquireOutcome.Unindexed else AcquireOutcome.Saved
+        trackId > 0L || note.startsWith("已入库") || note.startsWith("曲库里已经有了") ->
+            if (isFailed) AcquireOutcome.Unsynced else AcquireOutcome.Indexed
+        status == "done" -> AcquireOutcome.Saved
+        savedPath.isNotBlank() -> AcquireOutcome.Unindexed
+        note.isNotEmpty() -> AcquireOutcome.DownloadFailed
+        else -> AcquireOutcome.Failed
+    }
+}
+
+private fun acquireStatusLabel(status: String): String = when (status) {
     "queued" -> "排队中"
     "downloading" -> "转存中"
     "tagging" -> "写标签"
-    "scanning" -> "同步曲库"
+    "scanning" -> "等待入库"
     "done" -> "已入库"
-    "existed" -> "曲库已有"
-    "failed" -> "没下成"
     else -> status
+}
+
+internal fun acquireSubmission(title: String, task: JSONObject?): Pair<Boolean, String> {
+    val status = task?.optString("status").orEmpty()
+    val message = task?.optString("message").orEmpty().ifBlank { task?.optString("error").orEmpty() }
+    return when (status) {
+        "failed" -> false to message.ifBlank { "《$title》转存未完成" }
+        "existed" -> true to "《$title》曲库里已经有了"
+        "done" -> true to message.ifBlank { "《$title》已完成转存" }
+        "queued", "downloading", "tagging", "scanning" -> true to "《$title》已加入转存队列"
+        else -> false to "未确认《$title》的转存结果，请查看转存队列"
+    }
 }
 
 internal fun sortAcquireTasks(tasks: List<AcquireTaskItem>): List<AcquireTaskItem> =
@@ -143,23 +192,25 @@ internal fun formatAcquireBytes(bytes: Long): String {
 }
 
 @Composable
-internal fun AcquireStatusPill(status: String) {
+private fun AcquireStatusPill(task: AcquireTaskItem) {
     val palette = LocalPalette.current
-    val (bg, fg) = when (status) {
-        "downloading", "tagging", "scanning" -> palette.stone.copy(alpha = 0.18f) to palette.stone
-        "done", "existed" -> palette.ok.copy(alpha = 0.16f) to palette.ok
-        "failed" -> palette.bad.copy(alpha = 0.16f) to palette.bad
-        else -> palette.elevated2 to palette.ink2
+    val outcome = task.outcome()
+    val fg = when {
+        outcome == AcquireOutcome.Unsynced || outcome == AcquireOutcome.Unindexed -> palette.stone
+        task.isDone -> palette.ok
+        task.isFailed -> palette.bad
+        task.isActive && task.status != "queued" -> palette.stone
+        else -> palette.ink2
     }
     Text(
-        text = acquireStatusLabel(status),
+        text = outcome?.label ?: acquireStatusLabel(task.status),
         color = fg,
         fontSize = DesignTokens.TypeSize.micro,
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         modifier = Modifier
             .clip(RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
-            .background(bg)
+            .background(fg.copy(alpha = 0.10f))
             .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceXsDp),
     )
 }
@@ -171,9 +222,12 @@ internal fun AcquireTaskRowView(
 ) {
     val palette = LocalPalette.current
     val titleLine = if (task.artist.isNotBlank()) "${task.title} · ${task.artist}" else task.title
-    val metaLine = if (task.isFailed && task.message.isNotBlank()) {
-        task.message
-    } else {
+    val metaLine = when (task.outcome()) {
+        AcquireOutcome.Unindexed -> "先查扫描范围"
+        AcquireOutcome.Unsynced -> "先查写入权限"
+        AcquireOutcome.DownloadFailed, AcquireOutcome.Failed, AcquireOutcome.Saved -> task.message
+        else -> ""
+    }.ifBlank {
         listOf(
             acquireSourceDisplay(task),
             task.format.uppercase(),
@@ -185,8 +239,9 @@ internal fun AcquireTaskRowView(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-            .background(palette.elevated.copy(alpha = 0.55f))
-            .clickable(onClick = onClick)
+            .heightIn(min = DesignTokens.Layout.searchBoxHeightDp)
+            .glass(palette, GlassLayer.Inset)
+            .clickable(role = Role.Button, onClickLabel = "看详情", onClick = onClick)
             .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceLgDp),
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
         verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +254,7 @@ internal fun AcquireTaskRowView(
             Text(
                 text = titleLine,
                 color = palette.inkBright,
-                fontSize = DesignTokens.TypeSize.caption,
+                fontSize = DesignTokens.TypeSize.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -207,7 +262,7 @@ internal fun AcquireTaskRowView(
             if (metaLine.isNotBlank()) {
                 Text(
                     text = metaLine,
-                    color = if (task.isFailed) palette.bad else palette.ink3,
+                    color = if (task.isFailed) palette.bad else palette.ink2,
                     fontSize = DesignTokens.TypeSize.micro,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -215,7 +270,7 @@ internal fun AcquireTaskRowView(
             }
         }
         if (task.isActive) PlaybackSpinner()
-        AcquireStatusPill(status = task.status)
+        AcquireStatusPill(task)
         TfVectorIcon(
             icon = TfIcon.ChevronRight,
             tint = palette.ink3,
@@ -225,6 +280,7 @@ internal fun AcquireTaskRowView(
 }
 
 /** 转存队列卡片摘要（设置页与缺歌清单页共用，对齐 Acquire.tsx AcquireQueue）。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun AcquireQueueSummarySection(
     tasks: List<AcquireTaskItem>,
@@ -249,12 +305,12 @@ internal fun AcquireQueueSummarySection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                    .background(palette.bad.copy(alpha = 0.12f))
+                    .glass(palette, GlassLayer.Warning)
                     .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceMdDp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("$failedCount 首没下成", color = palette.bad, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium)
+                Text("$failedCount 首待处理", color = palette.bad, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium)
                 SubActionPill(if (busy) "重试中…" else "全部重试", enabled = !busy, onClick = onRetryAllFailed)
             }
         }
@@ -264,10 +320,10 @@ internal fun AcquireQueueSummarySection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("转存队列", color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
                 if (activeCount > 0) Text("$activeCount 处理中", color = palette.stone, fontSize = DesignTokens.TypeSize.micro)
-                if (failedCount > 0) Text("$failedCount 没下成", color = palette.bad, fontSize = DesignTokens.TypeSize.micro)
-                if (doneCount > 0) Text("$doneCount 已入库", color = palette.ok, fontSize = DesignTokens.TypeSize.micro)
+                if (failedCount > 0) Text("$failedCount 待处理", color = palette.bad, fontSize = DesignTokens.TypeSize.micro)
+                if (doneCount > 0) Text("$doneCount 已完成", color = palette.ok, fontSize = DesignTokens.TypeSize.micro)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
@@ -297,19 +353,26 @@ internal fun AcquireQueueDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    var filter by remember { mutableStateOf("all") } // all | active | failed | done
-    var confirmClearFailed by remember { mutableStateOf(false) }
-    val selectedTask = selectedTaskId?.let { id -> tasks.firstOrNull { it.id == id } }
-    val activeCount = tasks.count { it.isActive }
-    val failedCount = tasks.count { it.isFailed }
-    val doneCount = tasks.count { it.isDone }
-    val finishedCount = tasks.count { !it.isActive }
-    val filteredTasks = when (filter) {
-        "active" -> tasks.filter { it.isActive }
-        "failed" -> tasks.filter { it.isFailed }
-        "done" -> tasks.filter { it.isDone }
-        else -> tasks
+    var filter by rememberSaveable { mutableStateOf("all") }
+    var confirmClearFailed by remember(selectedTaskId, filter) { mutableStateOf(false) }
+    val selectedTask = remember(tasks, selectedTaskId) {
+        selectedTaskId?.let { id -> tasks.firstOrNull { it.id == id } }
     }
+    val activeCount = remember(tasks) { tasks.count { it.isActive } }
+    val failedCount = remember(tasks) { tasks.count { it.isFailed } }
+    val doneCount = remember(tasks) { tasks.count { it.isDone } }
+    val finishedCount = tasks.size - activeCount
+    val filteredTasks = remember(tasks, filter) {
+        when (filter) {
+            "active" -> tasks.filter { it.isActive }
+            "failed" -> tasks.filter { it.isFailed }
+            "done" -> tasks.filter { it.isDone }
+            else -> tasks
+        }
+    }
+    // 下钻单首时保留两个方向的位置，切筛选才回到第一首。
+    val filterScroll = rememberScrollState()
+    val taskScroll = key(filter) { rememberLazyListState() }
 
     Dialog(
         onDismissRequest = {
@@ -345,10 +408,10 @@ internal fun AcquireQueueDialog(
                             Text(text = sub, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
                         }
                         Spacer(Modifier.height(DesignTokens.Layout.space2xsDp))
-                        AcquireStatusPill(status = selectedTask.status)
+                        AcquireStatusPill(selectedTask)
                     }
 
-                    if (!selectedTask.isFailed && selectedTask.status != "existed") {
+                    if (selectedTask.isActive || selectedTask.outcome() == AcquireOutcome.Indexed) {
                         val steps = listOf("queued", "downloading", "tagging", "scanning", "done")
                         val nowIdx = steps.indexOf(selectedTask.status)
                         Row(
@@ -364,11 +427,11 @@ internal fun AcquireQueueDialog(
                                 val bg = when {
                                     reached -> palette.ok.copy(alpha = 0.16f)
                                     current -> palette.stone.copy(alpha = 0.20f)
-                                    else -> palette.elevated.copy(alpha = 0.45f)
+                                    else -> palette.glassColors(GlassLayer.Inset).top
                                 }
                                 val fg = when {
                                     reached -> palette.ok
-                                    current -> palette.stone
+                                    current -> palette.actionInk()
                                     else -> palette.ink3
                                 }
                                 Text(
@@ -397,12 +460,17 @@ internal fun AcquireQueueDialog(
                         if (selectedTask.message.isNotBlank()) {
                             AcquireFactRow(if (selectedTask.isFailed) "原因" else "说明", selectedTask.message)
                         }
-                        if (selectedTask.trackId > 0L) AcquireFactRow("曲库", "已经是曲库里的歌")
+                        when (selectedTask.outcome()) {
+                            AcquireOutcome.Indexed, AcquireOutcome.Existed, AcquireOutcome.Unsynced ->
+                                AcquireFactRow("曲库", "已经是曲库里的歌")
+                            AcquireOutcome.Unindexed -> AcquireFactRow("曲库", "确认转存目录在目标曲库的扫描范围内")
+                            else -> Unit
+                        }
                         val afterNotes = listOfNotNull(
                             if (selectedTask.wantFavorites > 0) "点亮 ${selectedTask.wantFavorites} 处收藏" else null,
                             if (selectedTask.wantPlaylists > 0) "写进 ${selectedTask.wantPlaylists} 个歌单" else null,
                         ).joinToString("，")
-                        if (afterNotes.isNotBlank()) AcquireFactRow("入库后", afterNotes)
+                        if (afterNotes.isNotBlank()) AcquireFactRow("同步目标", afterNotes)
                         if (selectedTask.createdMs > 0L) AcquireFactRow("加入", formatAcquireTime(selectedTask.createdMs))
                         if (selectedTask.updatedMs > 0L && selectedTask.updatedMs != selectedTask.createdMs) {
                             AcquireFactRow("最近变动", formatAcquireTime(selectedTask.updatedMs))
@@ -412,7 +480,8 @@ internal fun AcquireQueueDialog(
 
                 if (!message.isNullOrBlank()) {
                     Spacer(Modifier.height(DesignTokens.Layout.spaceMdDp))
-                    Text(message, color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
+                    Text(message, color = palette.ink, fontSize = DesignTokens.TypeSize.caption,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 if (selectedTask.isFailed) {
                     AcquireThinDivider()
@@ -429,29 +498,27 @@ internal fun AcquireQueueDialog(
                 val filterSpecs = listOf(
                     Triple("all", "全部", tasks.size),
                     Triple("active", "处理中", activeCount),
-                    Triple("failed", "没下成", failedCount),
-                    Triple("done", "已入库", doneCount),
+                    Triple("failed", "待处理", failedCount),
+                    Triple("done", "已完成", doneCount),
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(filterScroll),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
                 ) {
                     filterSpecs.forEach { (id, label, count) ->
                         val selected = filter == id
                         val enabled = id == "all" || count > 0
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
-                                .background(if (selected) palette.stone.copy(alpha = 0.22f) else palette.elevated.copy(alpha = 0.55f))
-                                .border(
-                                    DesignTokens.Glass.borderWidth,
-                                    if (selected) palette.stone else palette.lineSoft,
-                                    RoundedCornerShape(DesignTokens.Layout.chipRadiusDp),
-                                )
                                 .alpha(if (enabled || selected) 1f else 0.45f)
-                                .clickable(enabled = enabled || selected) { filter = id }
+                                .semantics { this.selected = selected }
+                                .clickable(enabled = enabled || selected, role = Role.Tab) { filter = id }
+                                .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
+                                .heightIn(min = DesignTokens.Layout.folderTouchDp)
                                 .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceMdDp),
                         ) {
                             Text(
@@ -466,33 +533,24 @@ internal fun AcquireQueueDialog(
 
                 Spacer(Modifier.height(DesignTokens.Layout.spaceXlDp))
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
+                LazyColumn(
+                    state = taskScroll,
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).spec("acquire.tasks"),
+                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
                 ) {
                     if (filteredTasks.isEmpty()) {
-                        Text(
-                            text = if (tasks.isEmpty()) "当前没有转存任务。" else "这里没有歌",
-                            color = palette.ink3,
-                            fontSize = DesignTokens.TypeSize.body,
-                            modifier = Modifier.padding(vertical = DesignTokens.Layout.spaceXlDp),
-                        )
+                        item { EmptyState(if (tasks.isEmpty()) "当前没有转存任务。" else "这里没有歌") }
                     } else {
-                        filteredTasks.forEach { task ->
-                            AcquireTaskRowView(
-                                task = task,
-                                onClick = { onSelectTask(task.id) },
-                            )
+                        keyedItems(filteredTasks, key = { it.id }, contentType = { "task" }) { task ->
+                            AcquireTaskRowView(task, onClick = { onSelectTask(task.id) })
                         }
                     }
                 }
 
                 if (!message.isNullOrBlank()) {
                     Spacer(Modifier.height(DesignTokens.Layout.spaceMdDp))
-                    Text(message, color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
+                    Text(message, color = palette.ink, fontSize = DesignTokens.TypeSize.caption,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
 
                 AcquireThinDivider()
@@ -545,7 +603,7 @@ internal fun AcquireQueueDialog(
                 ) {
                     if (failedCount > 0) {
                         SubActionPill(
-                            label = if (busy) "重试中…" else "重试 $failedCount 首没下成的",
+                            label = if (busy) "重试中…" else "重试 $failedCount 首",
                             accent = true,
                             enabled = !busy,
                             modifier = Modifier.weight(1f),

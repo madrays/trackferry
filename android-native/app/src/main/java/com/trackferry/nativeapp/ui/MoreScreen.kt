@@ -41,12 +41,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -116,7 +120,7 @@ internal fun visibleMoreRows(
 
 private val listeningRows = listOf(
     MoreRowSpec(label = "最近播放", note = "在这台设备上听过的歌", iconPath = "M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5", listen = SheetRoute.History),
-    MoreRowSpec(label = "播放设置", note = "睡眠定时、歌词大小", iconPath = "M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0", listen = SheetRoute.PlayerSettings),
+    MoreRowSpec(label = "播放设置", note = "睡眠定时、歌词大小", iconPath = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM10 8.5l5.5 3.5-5.5 3.5z", listen = SheetRoute.PlayerSettings),
     MoreRowSpec(label = "音质与音效", note = "播放音质、均衡器", iconPath = "M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4", listen = SheetRoute.Sound),
     MoreRowSpec(label = "我的下载", note = "已下载的歌曲", iconPath = "M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4", listen = SheetRoute.Downloads),
     MoreRowSpec(label = "我的账号", note = "个人资料、登录设备", iconPath = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0", listen = SheetRoute.Account),
@@ -204,8 +208,8 @@ fun MoreScreen(
     val currentMe by (app?.currentMe ?: remember { MutableStateFlow(ClientMeInfo()) }).collectAsState()
     val canSettings = currentMe.canSettings
     val canManageAnyAlarm = currentMe.canManageAnyAlarm
-    var activeSubPage by remember { mutableStateOf<MoreSubPage?>(null) }
-    var settingsGroup by remember { mutableStateOf<String?>(null) }
+    var activeSubPage by rememberSaveable { mutableStateOf<MoreSubPage?>(null) }
+    var settingsGroup by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(activeSubPage == null) {
         if (activeSubPage == null) settingsGroup = null
         if (activeSubPage == null && pendingSubPage == null) {
@@ -278,6 +282,7 @@ fun MoreScreen(
                         },
                         needsAttention = needsAttention,
                         onListen = if (localPlayerMode) actions?.openPlayerPanel else null,
+                        onPlayerPanel = actions?.openPlayerPanel,
                     )
 
                 MoreSubPage.Speakers -> SpeakersAlarmsPage(
@@ -345,8 +350,11 @@ internal fun MoreHomeContent(
     onOpenSubPage: (MoreSubPage) -> Unit,
     needsAttention: Boolean = false,
     onListen: ((SheetRoute) -> Unit)? = null,
+    onPlayerPanel: ((SheetRoute) -> Unit)? = null,
 ) {
-    val rows = if (onListen == null) visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) else listeningRows
+    val rows = if (onListen != null) listeningRows else
+        visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) +
+            listeningRows.filter { onPlayerPanel != null && it.listen in listOf(SheetRoute.Downloads, SheetRoute.PlayerSettings) }
     val palette = LocalPalette.current
     val fling = rememberIosFlingBehavior()
     val bottomClearance = contentBottomClearance(hasNowBar = true)
@@ -399,16 +407,14 @@ internal fun MoreHomeContent(
             }
         }
 
-        // 极简圆角列表卡片：仅 5 项（与 More.tsx 一字不差）
         item {
             val groupRadius = DesignTokens.Layout.chipRadiusDp
-            // 网页这里是一块深底 `--panel`，不是玻璃
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .spec(id = "more.group", radius = groupRadius)
                     .clip(RoundedCornerShape(groupRadius))
-                    .background(palette.panel),
+                    .glass(palette, GlassLayer.Card),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     rows.forEachIndexed { idx, row ->
@@ -419,13 +425,13 @@ internal fun MoreHomeContent(
                                 .heightIn(min = rowHeight)
                                 .then(if (row.listen == SheetRoute.PlayerSettings) Modifier.spec("listen.more.settings",
                                     padLeft = DesignTokens.Layout.gutterDp, padRight = DesignTokens.Layout.gutterDp) else Modifier)
-                                .clickable { row.page?.let(onOpenSubPage) ?: row.listen?.let { onListen?.invoke(it) } }
+                                .clickable(role = Role.Button) { row.page?.let(onOpenSubPage) ?: row.listen?.let { (onListen ?: onPlayerPanel)?.invoke(it) } }
                                 .padding(horizontal = DesignTokens.Layout.deviceIconDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             SvgPathIcon(
                                 pathData = row.iconPath,
-                                tint = palette.ink,
+                                tint = palette.stone,
                                 size = DesignTokens.Layout.space5xlDp,
                                 strokeWidthDp = 1.65.dp,
                             )
@@ -445,7 +451,7 @@ internal fun MoreHomeContent(
                                 }
                                 Text(
                                     text = row.note,
-                                    color = palette.ink3,
+                                    color = palette.ink2,
                                     fontSize = DesignTokens.TypeSize.caption,
                                     lineHeight = DesignTokens.TypeSize.captionLineHeight,
                                 )
@@ -462,7 +468,8 @@ internal fun MoreHomeContent(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(0.5.dp)
+                                    .padding(start = DesignTokens.Layout.deviceIconDp + DesignTokens.Layout.space5xlDp + DesignTokens.Layout.space3xlDp)
+                                    .height(DesignTokens.Layout.folderDividerDp)
                                     .background(palette.lineSoft),
                             )
                         }
@@ -512,7 +519,8 @@ private fun ThemePillButton(
     )
     LiquidGlassSurface(
         shape = RoundedCornerShape(pillRadius),
-        elevation = DesignTokens.Layout.dockCapsulePaddingDp,
+        layer = GlassLayer.Control,
+        elevation = 0.dp,
         modifier = Modifier
             .height(36.dp)
             .widthIn(min = 100.dp)

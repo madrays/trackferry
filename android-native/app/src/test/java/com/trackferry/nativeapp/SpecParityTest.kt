@@ -1,7 +1,12 @@
 package com.trackferry.nativeapp
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,6 +19,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -28,6 +34,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.data.SandboxRepository
@@ -44,9 +57,11 @@ import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PerformanceTier
 import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.model.CommentItem
 import com.trackferry.nativeapp.model.LyricLine
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.ui.FloatingLiquidDock
+import com.trackferry.nativeapp.ui.AboutDownloads
 import com.trackferry.nativeapp.ui.FamilyDialog
 import com.trackferry.nativeapp.ui.HomeScreen
 import com.trackferry.nativeapp.ui.LibraryScreen
@@ -54,6 +69,7 @@ import com.trackferry.nativeapp.ui.MoreHomeContent
 import com.trackferry.nativeapp.ui.LocalListening
 import com.trackferry.nativeapp.ui.LocalFoldersEntry
 import com.trackferry.nativeapp.ui.SheetRoute
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import com.trackferry.nativeapp.ui.RootTab
@@ -65,6 +81,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import kotlin.math.abs
 
@@ -102,6 +119,59 @@ class SpecParityTest {
         "padLeft" to 1f,
         "padRight" to 1f,
     )
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun betaOpensOnlyOnRequestAndDoesNotUseTheServerVersion() {
+        val opened = mutableListOf<String>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.4f)) {
+                    Column(Modifier.width(DesignTokens.Layout.dockCapsuleMaxWidthDp).verticalScroll(rememberScrollState())) {
+                        AboutDownloads("1.2.3") { opened.add(it) }
+                    }
+                }
+            }
+        }
+        val fold = rule.onNodeWithTag("about.downloads")
+        fold.assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithText("iOS", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("about.beta").assertDoesNotExist()
+        fold.performClick()
+        for (requirement in listOf("Android 8.0", "19041", "老祖", "Android 6.0", "1.2.0401")) {
+            val note = rule.onNodeWithText(requirement, substring = true)
+            val lines = mutableListOf<TextLayoutResult>()
+            note.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+            assertTrue(requirement, !lines.single().hasVisualOverflow)
+        }
+        assertTrue(opened.isEmpty())
+        rule.onNodeWithTag("about.beta").performScrollTo().assertIsDisplayed().performClick()
+        rule.onNodeWithText("↓ APK").performScrollTo().performClick()
+        rule.onNodeWithText("↓ 64 位").performScrollTo().performClick()
+        rule.onNodeWithText("↓ 32 位").performScrollTo().performClick()
+        rule.onNodeWithText("↓ x86-64").performScrollTo().performClick()
+        rule.onNodeWithText("↓ ARM64").performScrollTo().performClick()
+        assertTrue(opened == listOf(
+            "https://github.com/madrays/trackferry/releases/tag/apple-beta",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-android-1.2.3.apk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-tv-1.2.3-android-arm64-v8a.apk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-tv-1.2.3-android-armeabi-v7a.apk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-1.2.3-fnos-x86.fpk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-1.2.3-fnos-arm.fpk",
+        ))
+    }
+
+    @Test fun queueSearchAcceptsSongAndArtist() {
+        var query = ""
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.QueueQuery(query) { query = it }
+            }
+        }
+        rule.onNodeWithTag("queue.find").assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("虚构歌手")
+        rule.runOnIdle { assertTrue(query == "虚构歌手") }
+    }
 
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
@@ -233,6 +303,26 @@ class SpecParityTest {
     }
 
     @Test
+    fun folderVideoUsesTheFolderSpacingAndKeepsTheWholeRowClickable() {
+        val layout = DesignTokens.Layout
+        val item = com.trackferry.nativeapp.player.MvItem(71, "清晨的湖面", width = 1920, height = 1080)
+        var opened = false
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.FolderVideoRow(item, Modifier.width(layout.dockCapsuleMaxWidthDp)) { opened = true }
+            }
+        }
+        val row = rule.onNodeWithTag("folder.video.71").assertIsDisplayed().assertHasClickAction()
+        val attributes = row.fetchSemanticsNode().config
+        assertTrue(attributes.getOrNull(SpecRadius) == layout.folderGlyphDp.value)
+        assertTrue(attributes.getOrNull(SpecPadLeft) == layout.spaceMdDp.value)
+        assertTrue(attributes.getOrNull(SpecPadRight) == layout.spaceMdDp.value)
+        assertTrue(attributes.getOrNull(SpecFont)?.first == DesignTokens.TypeSize.folderNote.value)
+        row.performClick()
+        rule.runOnIdle { assertTrue(opened) }
+    }
+
+    @Test
     fun familyPanelUsesSharedSpacingAndRadius() {
         rule.setContent {
             TrackFerryTheme(preset = ThemePreset.Night) {
@@ -297,8 +387,16 @@ class SpecParityTest {
             }
         }
         rule.onNodeWithTag("listen.about", useUnmergedTree = true).assertIsDisplayed()
+        fun statusLinks(): List<String> {
+            val status = rule.onNodeWithText("iOS 与 Mac", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            return status.getLinkAnnotations(0, status.length).mapNotNull { (it.item as? LinkAnnotation.Url)?.url }
+        }
+        assertTrue(statusLinks() == listOf("https://github.com/madrays/trackferry/releases/tag/apple-beta"))
         rule.onNodeWithText("下载客户端").performClick()
         rule.onNodeWithText("安卓手机").assertExists()
+        assertTrue(statusLinks().isEmpty())
+        rule.onNodeWithTag("about.beta").assertHasClickAction()
         rule.onNodeWithText("madrays ↗").assertExists()
     }
 
@@ -326,6 +424,85 @@ class SpecParityTest {
         rule.runOnIdle { assertTrue(opened && dismissed) }
     }
 
+
+    @Test @Config(application = android.app.Application::class, qualifiers = "w412dp-h915dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pausedCommentSharesThePhoneStageDrag() = dragFromComment()
+
+    @Test @Config(application = android.app.Application::class, qualifiers = "w720dp-h424dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pausedCommentSharesTheLandscapeStageDrag() = dragFromComment()
+
+    @Test @Config(application = android.app.Application::class, qualifiers = "w1024dp-h768dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pausedCommentOnTabletCoverMovesTheLyricsPane() = dragFromComment()
+
+    private fun dragFromComment() {
+        val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        val lines = List(24) { LyricLine(it * 3000L, (it + 1) * 3000L, "测试歌词 $it") }
+        val comment = CommentItem("sample", "虚构听众", "刚亮起的灯", 1, "")
+        val playing = androidx.compose.runtime.mutableStateOf(true)
+        val opened = mutableListOf<String?>()
+        val seeks = mutableListOf<Long>()
+        // 气泡在播放中逐帧上浮，先手动推进时钟，暂停后再等待界面空闲。
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(track), isPlaying = playing.value,
+                durationMs = track.durationMs), lines, comments = listOf(comment),
+                openComments = { opened += it }, seek = { seeks += it })
+        }
+        // 让真实气泡升进舞台，再暂停。触点从气泡节点取，不依赖固定屏幕坐标。
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.runOnUiThread { playing.value = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.autoAdvance = true
+        val bubble = rule.onNodeWithText(comment.content).assertIsDisplayed().assertHasClickAction()
+        val start = bubble.fetchSemanticsNode().boundsInRoot.center
+        val lyrics = rule.onNodeWithTag("home.lyrics", useUnmergedTree = true)
+        val original = lyrics.fetchSemanticsNode().boundsInRoot
+        val end = start - Offset(original.width * 0.40f, -original.height * 0.02f)
+        val root = rule.onRoot()
+        root.performTouchInput { down(start); moveTo(end) }
+        rule.waitForIdle()
+        assertTrue(lyrics.fetchSemanticsNode().boundsInRoot.width < original.width * 0.8f)
+        root.performTouchInput { cancel() }
+        rule.waitForIdle()
+        assertTrue(abs(lyrics.fetchSemanticsNode().boundsInRoot.width - original.width) < 1f)
+        rule.onNodeWithText("全部热评").assertDoesNotExist()
+        assertTrue((bubble.fetchSemanticsNode().boundsInRoot.center - start).getDistance() < 1f)
+        root.performTouchInput { click(start) }
+        rule.onNodeWithText("全部热评").assertIsDisplayed().performTouchInput { click() }
+        rule.runOnIdle { assertTrue(opened == listOf(comment.id) && seeks.isEmpty()) }
+        root.performTouchInput { swipe(start, end) }
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("歌词").performClick()
+        lyrics.assertIsDisplayed()
+        rule.onNodeWithTag("home.lyrics.active", useUnmergedTree = true)
+            .performTouchInput { click(Offset(width * 0.08f, centerY)) }
+        rule.runOnIdle { assertTrue(seeks == listOf(0L) && opened == listOf(comment.id)) }
+        val axis = rule.onNode(hasScrollToIndexAction()).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val before = axis.value()
+        lyrics.performTouchInput { swipe(Offset(width * 0.1f, height * 0.8f), Offset(width * 0.1f, height * 0.2f)) }
+        rule.runOnIdle { assertTrue(axis.value() > before) }
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun swipeBetweenArtworkLyricsAndDetailsKeepsControlsReachable() {
+        val song = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        rule.setContent {
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(song)), emptyList())
+        }
+        val stage = rule.onNodeWithTag("home.pages", useUnmergedTree = true)
+        stage.performTouchInput { swipeRight() }
+        rule.onNodeWithTag("home.largeCover", useUnmergedTree = true).assertIsDisplayed().performClick()
+        stage.performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("home.songDetails", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("沉浸播放").performClick()
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("退出沉浸").performClick()
+        rule.onNodeWithTag("topbar.fish", useUnmergedTree = true).assertIsDisplayed()
+    }
 
     @Test
     fun activeLyricCentersAndControlsClearNavigation() {
@@ -382,6 +559,73 @@ class SpecParityTest {
             .assertHasClickAction()
     }
 
+    @Test
+    @Config(application = android.app.Application::class)
+    fun lyricToolsKeepCloseVisibleWhileScrollingAndRespondToBack() {
+        val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        val lines = listOf(LyricLine(0, 20_000, "示例", "译文"))
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        rule.setContent {
+            back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            HomeFixture(false, PlaybackSnapshot(queue = listOf(track), durationMs = track.durationMs), lines)
+        }
+        rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("调整歌词").performClick()
+        rule.onNodeWithText("源").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("收起歌词调整").assertWidthIsAtLeast(DesignTokens.Layout.chipHeightDp)
+        rule.runOnIdle { back.onBackPressed() }
+        rule.onNodeWithContentDescription("调整歌词").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(application = android.app.Application::class)
+    fun trackActionsAreAlignedAndDispatchOnce() {
+        val track = SandboxRepository().library.value.tracks.first().copy(coverUrl = null)
+        val calls = mutableListOf<String>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.TrackMenuSheetContent(
+                    track, emptyList(), PlaybackSnapshot(), onDismiss = { calls.add("close") },
+                    onSelectTarget = {}, onPlayNow = { calls.add("play") }, onPlayNext = { calls.add("next") },
+                    onAddToTail = {}, onAddToPlaylist = {}, onViewAlbum = {}, onViewArtist = {},
+                )
+            }
+        }
+        val now = rule.onNodeWithTag("track.play")
+        val next = rule.onNodeWithTag("track.next")
+        val first = now.fetchSemanticsNode()
+        val second = next.fetchSemanticsNode()
+        assertTrue(first.boundsInRoot.height == second.boundsInRoot.height)
+        assertTrue(first.boundsInRoot.height >= with(rule.density) { DesignTokens.Layout.chipHeightDp.toPx() })
+        assertTrue(first.config.getOrNull(SpecRadius) == DesignTokens.Layout.space2xlDp.value)
+        now.performClick()
+        next.performClick()
+        assertTrue(calls == listOf("play", "close", "next", "close"))
+    }
+
+    @Test
+    @Config(application = android.app.Application::class)
+    fun albumArtworkStaysSquareAndLongBackLabelLeavesTheOutputReachable() {
+        val library = SandboxRepository().library.value
+        val album = library.albums.first().copy(coverUrl = null)
+        val output = OutputTarget("local", "本机", "", OutputKind.Local)
+        var opened = false
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Paper) {
+                CompositionLocalProvider(com.trackferry.nativeapp.ui.LocalLibraryBackLabel provides "示例歌手".repeat(20)) {
+                    com.trackferry.nativeapp.ui.AlbumDetailScreen(album, emptyList(), null, output,
+                        onOpenOutputSheet = { opened = true }, onBack = {}, onPlayFromIndex = { _, _ -> },
+                        onToggleFavorite = {}, onOpenTrackMenu = {})
+                }
+            }
+        }
+        val cover = rule.onNodeWithTag("album.cover").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(cover.boundsInRoot.width == cover.boundsInRoot.height)
+        assertTrue(cover.config.getOrNull(SpecRadius) == DesignTokens.Layout.folderPanelRadiusDp.value)
+        rule.onNodeWithContentDescription("播放到：${output.name}").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertTrue(opened) }
+    }
+
     private fun renderHome(listen: Boolean) {
         // 基准截图里网页顶上有一条“还没有关联小米账号”，这里也摆上
         val notices = com.trackferry.nativeapp.ui.homeNotices(com.trackferry.nativeapp.ui.VoiceStatus(paused = "unlinked"), hidden = false)
@@ -391,7 +635,11 @@ class SpecParityTest {
     }
 
     @Composable
-    private fun HomeFixture(listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>, notices: @Composable () -> Unit = {}, topBarEnd: @Composable () -> Unit = {}) {
+    private fun HomeFixture(
+        listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>,
+        comments: List<CommentItem> = emptyList(), openComments: (String?) -> Unit = {}, seek: (Long) -> Unit = {},
+        notices: @Composable () -> Unit = {}, topBarEnd: @Composable () -> Unit = {},
+    ) {
         val output = OutputTarget(
             id = "local",
             name = "本机",
@@ -408,8 +656,7 @@ class SpecParityTest {
                         HomeScreen(
                             playback = playback,
                             lyrics = lyrics,
-                            comments = emptyList(),
-                            spectrum = FloatArray(32),
+                            comments = comments,
                             activeOutput = output,
                             simulation = SandboxSimulationState(),
                             performanceTier = PerformanceTier.High,
@@ -421,7 +668,7 @@ class SpecParityTest {
                             onOpenQueueSheet = {},
                             onOpenEqSheet = {},
                             onOpenOutputSheet = {},
-                            onOpenCommentsSheet = {},
+                            onOpenCommentsSheet = openComments,
                             onToggleCommentBubbles = {},
                             onOpenHistorySheet = {},
                             onCyclePlayMode = {},
@@ -431,7 +678,7 @@ class SpecParityTest {
                             onBeginScrub = {},
                             onUpdateScrub = {},
                             onCommitScrub = {},
-                            onSeekToLyric = {},
+                            onSeekToLyric = seek,
                             notices = notices,
                             topBarEnd = topBarEnd,
                         )
@@ -453,6 +700,47 @@ class SpecParityTest {
                     }
                 }
             }
+    }
+
+    @Test
+    fun wmaPreferenceUsesTheSpeakerSwitchAndDisablesDuringSave() {
+        val checked = androidx.compose.runtime.mutableStateOf(false)
+        val layout = DesignTokens.Layout
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.SpeakerWmaSwitch(checked.value, busy = checked.value) { checked.value = it }
+            }
+        }
+        val height = layout.controlSecondaryIconDp + layout.dockCapsulePaddingDp
+        val toggle = rule.onNodeWithTag("speaker.wmaMp3")
+        toggle.assertIsDisplayed().assertWidthIsEqualTo(layout.searchBoxHeightDp).assertHeightIsEqualTo(height)
+        toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        assertTrue(toggle.fetchSemanticsNode().config.getOrNull(SpecRadius) == height.value / 2)
+        toggle.assertIsEnabled().performClick().assertIsNotEnabled()
+        rule.runOnIdle { assertTrue(checked.value) }
+    }
+
+    @Test
+    fun preloadOptionsSwitchPolicyAndKeepThePlayingFileOutOfClear() {
+        val options = androidx.compose.runtime.mutableStateOf(com.trackferry.nativeapp.data.PreloadSettings())
+        val usage = androidx.compose.runtime.mutableStateOf(com.trackferry.nativeapp.data.PreloadUsage(1024L, 2048L))
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.PreloadOptions(options.value, usage.value, true,
+                    update = { options.value = it }, clear = { usage.value = usage.value.copy(waitingBytes = 0L) })
+            }
+        }
+        val default = rule.onNodeWithTag("preload.Unmetered", useUnmergedTree = true)
+        default.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        assertTrue(default.fetchSemanticsNode().config.getOrNull(SpecRadius) == DesignTokens.Layout.chipRadiusDp.value)
+        rule.onNodeWithTag("preload.All", useUnmergedTree = true).performClick()
+        rule.onNodeWithText("弱网").performClick()
+        rule.onNodeWithText("32 MB").performClick()
+        rule.onNodeWithTag("preload.clear", useUnmergedTree = true).performClick().assertIsNotEnabled()
+        rule.runOnIdle {
+            assertTrue(options.value.network == com.trackferry.nativeapp.data.PreloadNetwork.All)
+            assertTrue(options.value.weakNetwork && options.value.limitMb == 32 && usage.value.usedBytes == 2048L)
+        }
     }
 
     @Test

@@ -32,8 +32,14 @@ public enum MvTrouble
     Undecodable,
 }
 
-public sealed record MvShow(TrackItem Track, MvPhase Phase = MvPhase.Opening)
+public sealed record MvShow(TrackItem? Track, MvPhase Phase = MvPhase.Opening)
 {
+    // 从文件夹打开的 MV 不造歌曲，标题、封面跟着当前选集走。
+    public string FolderName { get; init; } = "";
+    public string DisplayKey => Track?.Id ?? $"video:{Item?.Id}";
+    public string Title => Track?.Title ?? Item?.Name ?? "";
+    public string Subtitle => Track?.ArtistName ?? FolderName;
+    public string? CoverUri => Track?.CoverUri ?? (Item as FolderVideoItem)?.CoverUri;
     public string Why { get; init; } = "";
     /// <summary>正在请它停下的那台设备</summary>
     public string Far { get; init; } = "";
@@ -85,7 +91,7 @@ public interface IMvHost
     /// <summary>选中的那台设备正在放这首时才有；没问到又说不准时抛出 <see cref="MvFarException"/>。</summary>
     Task<IMvFar?> FarOfAsync(string track);
     /// <summary>建好播放器，从 <paramref name="at"/> 秒开始，先不放；打不开时抛出 <see cref="MvException"/>。</summary>
-    Task<IMvPlayer> PlayerAsync(TrackItem track, MvItem item, double at, IMvEars ears);
+    Task<IMvPlayer> PlayerAsync(TrackItem? track, MvItem item, double at, IMvEars ears);
     void Tell(string text);
 }
 
@@ -113,6 +119,7 @@ public sealed class MvController(IMvHost host)
     public event Action? Changed;
 
     public MvShow? Show => _show;
+    public int RunId => _run;
     public IMvPlayer? Player => _player;
     public bool Visible => _visible;
     public bool Playing => _player?.Playing ?? (_show?.Phase == MvPhase.Hushing && _wants);
@@ -124,10 +131,18 @@ public sealed class MvController(IMvHost host)
     /// <summary>播放、暂停和媒体键现在归 MV；还没打开、放不了、断开，或窗口看不见时归歌曲。</summary>
     public bool OwnsKeys => _visible && _show?.Phase is MvPhase.On or MvPhase.Hushing;
 
-    public void Open(TrackItem track)
+    public void Open(TrackItem track) => Open(new MvShow(track));
+
+    public void OpenFolder(string name, IReadOnlyList<FolderVideoItem> videos, FolderVideoItem video)
+    {
+        if (video.Id <= 0 || !videos.Contains(video)) return;
+        Open(new MvShow(Track: null) { FolderName = name, Items = videos, Item = video });
+    }
+
+    private void Open(MvShow show)
     {
         if (_show is not null) return;
-        _show = new MvShow(track);
+        _show = show;
         _at = 0;
         _wants = true;
         _ = StartAsync(0);
@@ -138,7 +153,7 @@ public sealed class MvController(IMvHost host)
     {
         var run = ++_run;
         DropPlayer();
-        if (_leaving?.Recall() == true) // 刚关掉就重开，或放不了时又换了一个：上一次的「接着放」作废
+        if (_show?.Track != null && _leaving?.Recall() == true) // 只有歌曲 MV 可以接过上一次请停的设备
         {
             _carried = _leaving;
             _leaving = null;
@@ -150,7 +165,7 @@ public sealed class MvController(IMvHost host)
         {
             var track = _show!.Track;
             var kept = _show.Item;
-            var items = await host.ItemsAsync(track.Id);
+            var items = track is null ? _show.Items : await host.ItemsAsync(track.Id);
             if (run != _run) return;
             if (items.Count == 0)
             {
@@ -159,16 +174,18 @@ public sealed class MvController(IMvHost host)
             }
             var can = await host.AbilityAsync();
             if (run != _run) return;
-            var item = items.FirstOrDefault(x => x.Id == kept?.Id) is { } same && MvRules.Verdict(same, can).Fit != MvFit.No
-                ? same : MvRules.Choose(items, can);
+            // 目录里每个文件都是独立作品，不能因为解码失败自动改放另一条。
+            var item = track is null ? kept :
+                items.FirstOrDefault(x => x.Id == kept?.Id) is { } same && MvRules.Verdict(same, can).Fit != MvFit.No
+                    ? same : MvRules.Choose(items, can);
             Patch(s => s with { Items = items, Item = item });
-            if (item is null)
+            if (item is null || track is null && MvRules.Verdict(item, can).Fit == MvFit.No)
             {
-                Block(MvRules.WhyNot(MvRules.Verdict(items[0], can)));
+                Block(MvRules.WhyNot(MvRules.Verdict(item ?? items[0], can)));
                 return;
             }
             if (item.Id != kept?.Id) _at = 0;
-            if (!await HushAsync(run, track)) return;
+            if (run != _run || !await HushAsync(run, track) || run != _run) return;
             var player = await host.PlayerAsync(track, item, _at, new Ears(this, run));
             if (run == _run) Watch(); // 等播放器时可能已经切歌，赶在下一次定时检查前让开
             if (run != _run)
@@ -195,8 +212,16 @@ public sealed class MvController(IMvHost host)
     }
 
     /// <summary>每次都重新问一次音箱，不用上回的状态。返回 false 就不往下放。</summary>
-    private async Task<bool> HushAsync(int run, TrackItem track)
+    private async Task<bool> HushAsync(int run, TrackItem? track)
     {
+        // 文件夹视频只借本机的声音。上一首歌退出后对原设备的收尾独立完成。
+        if (track is null)
+        {
+            Watch(); // 等解码能力期间可能已从别处切歌，切换选集时也要检查。
+            if (run != _run) return false;
+            if (_leave is null || _leave.Over) _leave = new MvLeave(null, host.Deck, null, host.Tell);
+            return true;
+        }
         if (_leaving is { } last)
         {
             await last.Settled; // 上一次的「接着放」已经发出去了，等它生效再问，才停得住
@@ -264,6 +289,7 @@ public sealed class MvController(IMvHost host)
     public void Swap(MvItem item)
     {
         if (_show is null || item.Id == _show.Item?.Id && _show.Phase == MvPhase.On) return;
+        if (_show.Track is null && (item is not FolderVideoItem || !_show.Items.Contains(item))) return;
         Want(true);
         Patch(s => s with { Item = item });
         _ = StartAsync(0);
@@ -272,16 +298,16 @@ public sealed class MvController(IMvHost host)
     /// <summary>管理员改了这首歌的 MV：用新的列表接着放；不要了或空了就关掉。</summary>
     public async Task ApplyItemsAsync(IReadOnlyList<MvItem> items, Func<bool>? currentSave = null)
     {
-        if (_show is not { } before) return;
+        if (_show?.Track is not { } track) return;
         if (items.Count == 0)
         {
             Close(Exit.Back);
             return;
         }
-        var trackId = before.Track.Id;
+        var trackId = track.Id;
         var run = _run;
         var can = await host.AbilityAsync();
-        if (run != _run || _show is null || _show.Track.Id != trackId || currentSave?.Invoke() == false) return;
+        if (run != _run || _show?.Track?.Id != trackId || currentSave?.Invoke() == false) return;
         var current = _show.Item;
         var same = current is not null ? items.FirstOrDefault(x => x.Id == current.Id) : null;
         var next = same is not null && MvRules.Verdict(same, can).Fit != MvFit.No ? same : MvRules.Choose(items, can);
@@ -304,7 +330,8 @@ public sealed class MvController(IMvHost host)
     /// <summary>停止键取消尚未完成的打开。已经在看时仍当暂停，不让原来的歌接着响。</summary>
     public void Stop()
     {
-        if (_show?.Phase is MvPhase.Opening or MvPhase.Hushing) Abandon();
+        if (_show is { Track: null, Phase: MvPhase.Opening }) Close(Exit.Away);
+        else if (_show?.Phase is MvPhase.Opening or MvPhase.Hushing) Abandon();
         else if (OwnsKeys) Pause();
         else SongKey(play: false);
     }
@@ -324,7 +351,17 @@ public sealed class MvController(IMvHost host)
 
     public void Pause()
     {
-        if (!OwnsKeys) return;
+        if (!OwnsKeys)
+        {
+            // 正看着远端时，文件夹视频断开或隐藏后的暂停仍只管本机。
+            if (_show is { Track: null })
+            {
+                SongKey(play: false);
+                // 首帧前失败可能已经把歌还回去，或正在等声卡归还。
+                if (host.Deck.Song()?.On == true) host.Deck.Pause();
+            }
+            return;
+        }
         Want(false);
         _player?.Pause();
         Changed?.Invoke();
@@ -364,10 +401,34 @@ public sealed class MvController(IMvHost host)
 
     public void Jump(double by) => SeekTo(Position + by);
 
-    /// <summary>「下一首」：关掉 MV，放下一首。</summary>
+    public void Previous()
+    {
+        if (!OwnsKeys) return;
+        if (!StepFolder(-1)) SeekTo(0);
+    }
+
+    private bool StepFolder(int by)
+    {
+        if (_show is not { Track: null, Item: { } item } show) return false;
+        for (var i = 0; i < show.Items.Count; i++)
+        {
+            if (show.Items[i].Id != item.Id) continue;
+            if (i + by < 0 || i + by >= show.Items.Count) return false;
+            Swap(show.Items[i + by]);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>文件夹内只换选集，歌曲 MV 仍按下一首处理。</summary>
     public void Skip()
     {
         if (!OwnsKeys) return;
+        if (_show?.Track is null)
+        {
+            if (!StepFolder(1)) Close();
+            return;
+        }
         if (_leave is { } waiting) waiting.Rest = false; // 自己按的下一首，前面暂停过也照放
         if (_leave is not { Over: false } leave) Close(Exit.Away);
         else if (leave.Far is not null || host.Deck.Song() is not { Count: > 1 }) Close(Exit.End);
@@ -439,6 +500,7 @@ public sealed class MvController(IMvHost host)
     private void Close(Exit how)
     {
         if (_show is null) return;
+        if (how == Exit.End && _show.Track is null) how = Exit.Back;
         _run++;
         var leave = TakeLeave();
         DropPlayer(); // 先放开声音，再让歌接着放
@@ -446,10 +508,11 @@ public sealed class MvController(IMvHost host)
         _at = 0;
         switch (how)
         {
-            case Exit.Back: leave?.Back(); _leaving = leave ?? _leaving; break;
-            case Exit.End: leave?.Done(); _leaving = leave ?? _leaving; break;
+            case Exit.Back: leave?.Back(); break;
+            case Exit.End: leave?.Done(); break;
             default: leave?.Drop(); break;
         }
+        if (how != Exit.Away && leave?.Far != null) _leaving = leave;
         Changed?.Invoke();
     }
 
@@ -474,6 +537,7 @@ public sealed class MvController(IMvHost host)
         _run++; // 还在路上的结果不算了
         if (_player is { } player) _at = player.Position;
         DropPlayer();
+        if (_show is { Track: null, Seen: false }) GiveSongBack();
         Patch(s => s with { Phase = MvPhase.Failed, Why = why });
     }
 
@@ -482,10 +546,15 @@ public sealed class MvController(IMvHost host)
     {
         _run++;
         DropPlayer();
-        var leave = TakeLeave();
-        _leaving = leave ?? _leaving;
-        leave?.Back(); // 先接上歌再说明，界面才知道歌有没有在放
+        GiveSongBack();
         Patch(s => s with { Phase = MvPhase.Blocked, Why = why, Seen = false });
+    }
+
+    private void GiveSongBack()
+    {
+        var leave = TakeLeave();
+        if (leave?.Far != null) _leaving = leave;
+        leave?.Back(); // 先接上歌再说明，界面才知道歌有没有在放
     }
 
     private void Undecodable() => Block(MvRules.WhyNot(new MvVerdict(MvFit.Try)));

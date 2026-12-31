@@ -119,7 +119,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                             val bad = targets.firstOrNull { !it.ok }
                             when {
                                 bad != null -> bad.message.ifBlank { "「${bad.name}」那边没存上" }
-                                targets.any { it.status == "queued" } -> "已收藏，转存好后同步到曲库服务器"
+                                targets.any { it.status == "queued" } -> queuedFavoriteMessage(acquire?.autoScan)
                                 saved -> "已收藏"
                                 else -> "已取消收藏"
                             }
@@ -142,19 +142,20 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 }
                 val t = task
                 val canGet = acquire?.let { it.on && it.ready } == true
-                if (online && (canGet || t != null)) ActionRow(when {
-                    t == null -> "转存到曲库"
-                    t.status == "failed" -> "没转存成，重试"
-                    else -> "转存到曲库 · ${t.label}"
-                }, TvGlyph.Download, mod(), enabled = !busy, note = acquire?.via?.takeIf { it.isNotEmpty() && t == null }?.let { "经$it" } ?: "") {
+                if (online && (canGet || t != null)) ActionRow(t?.actionLabel ?: "转存到曲库",
+                    TvGlyph.Download, mod(), enabled = !busy, note = acquire?.via?.takeIf { it.isNotEmpty() && t == null }?.let { "经$it" } ?: "") {
                     if (t != null && t.status != "failed") { said = "《${track.title}》${t.label}"; return@ActionRow }
                     act {
                         val (added, a) = withContext(Dispatchers.IO) { nas.enqueueAcquire(track) }
                         acquire = a
                         task = added
                         poll++
-                        if (added?.status == "existed") "《${track.title}》曲库里已经有了" else "《${track.title}》已加入转存队列"
+                        if (added != null && !added.active) "《${track.title}》${added.label}" else "《${track.title}》已加入转存队列"
                     }
+                }
+                if (online && t != null && (t.hint.warning || t.hint == AcquireHint.Saved)) {
+                    val detail = t.detail
+                    if (detail.isNotBlank()) Text(detail, color = if (t.hint.warning) Accent else Muted, fontSize = 14.sp)
                 }
             }
             if (look != null) ActionRow("去搜一下", TvGlyph.Search, mod()) { onDismiss(); look("${track.title} ${track.artist}".trim()) }
@@ -163,6 +164,17 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
         }
         }
     } }
+}
+
+@Composable
+internal fun AcquireRowAction(hint: AcquireHint, onClick: () -> Unit) {
+    RowActionIcon(
+        label = hint.text.ifEmpty { "转存到曲库" },
+        glyph = TvGlyph.Download,
+        tint = if (hint.warning) Accent else Teal,
+        text = hint.text,
+        onClick = onClick,
+    )
 }
 
 @Composable

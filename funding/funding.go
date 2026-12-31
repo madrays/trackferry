@@ -23,7 +23,7 @@ import (
 	"unicode/utf8"
 )
 
-// Goal is one milestone: what opens when the tips reach At yuan.
+// Goal is one funding milestone. Its amount is independent of client availability.
 type Goal struct {
 	At     float64 `json:"at"`
 	Title  string  `json:"title"`
@@ -149,8 +149,8 @@ func Parse(b []byte) (Progress, error) {
 func Builtin() Progress {
 	return Progress{
 		Goals: []Goal{
-			{At: 500, Title: "安卓 + Windows 原生端", Detail: "原生播放、通知栏和锁屏控制、后台不掉线；Windows 桌面端同步开工"},
-			{At: 3000, Title: "iOS + Mac 原生端", Detail: "原生播放、锁屏与灵动岛；Mac 桌面端同步开工", Was: 1000,
+			{At: 500, Title: "安卓 + Windows 原生端", Detail: "已推出 · 支持原生播放、通知栏和锁屏控制"},
+			{At: 3000, Title: "iOS + Mac 原生端", Detail: "内测中 · 赞赏用于办理开发者账号，方便后续正式分发", Was: 1000,
 				Why: "原定 ¥1,000 是做安卓前拍脑袋定的。真做起来：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅～"},
 		},
 	}

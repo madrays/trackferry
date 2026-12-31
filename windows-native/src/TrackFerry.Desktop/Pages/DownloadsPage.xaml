@@ -8,55 +8,93 @@
     <Grid Padding="32,10,32,0" RowSpacing="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid>
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
             <StackPanel Spacing="4">
                 <TextBlock Text="本机下载与缓存" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                <TextBlock Text="清理播放缓存会保留已下载的歌曲" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
+                <TextBlock Text="超出上限时先清理最早的播放缓存，已下载的歌曲会保留。" TextWrapping="Wrap" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
-            <Button HorizontalAlignment="Right" VerticalAlignment="Center" Content="清理播放缓存" Click="OnClearCacheClick" />
+            <Button Grid.Column="1" x:Name="ClearCacheButton" IsEnabled="False" VerticalAlignment="Center" Content="清理播放缓存" Click="OnClearCacheClick" />
         </Grid>
 
-        <!-- 缓存池容量状态卡 -->
-        <Border
-            Grid.Row="1"
-            Padding="18"
-            CornerRadius="14"
-            Background="{ThemeResource TfElevatedBrush}"
-            BorderBrush="{ThemeResource TfLineBrush}"
-            BorderThickness="1">
-            <StackPanel Spacing="10">
-                <Grid>
-                    <TextBlock x:Name="CacheUsageText" Text="已使用 1.42 GB / 8.0 GB · 共 6 首已缓存" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                    <ToggleSwitch
-                        x:Name="WifiOnlySwitch"
-                        HorizontalAlignment="Right"
-                        Header=""
-                        OnContent="仅局域网/Wi-Fi 下载无损"
-                        OffContent="允许任意网络下载无损"
-                        Toggled="OnWifiOnlyToggled" />
-                </Grid>
-                <ProgressBar x:Name="CacheUsageBar" Minimum="0" Maximum="100" Value="18" Height="6" Foreground="{ThemeResource TfStoneBrush}" />
-                <TextBlock Text="保存位置" FontWeight="SemiBold" />
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="MediaPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
-                    <Button Grid.Column="1" Content="更改位置" Click="OnChooseFolder" />
-                    <Button Grid.Column="2" Content="恢复默认" Click="OnResetFolder" />
-                </Grid>
-                <TextBlock Text="更改后，新下载和播放缓存放在所选目录的 TrackFerry 文件夹中。原有下载留在原处，仍可播放。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
-            </StackPanel>
-        </Border>
-
-        <!-- 下载任务列表 -->
-        <ListView x:Name="DownloadsListView" Grid.Row="2" SelectionMode="None">
+        <ListView x:Name="DownloadsListView" Grid.Row="1" SelectionMode="None">
+            <ListView.Header>
+                <StackPanel Spacing="12" Margin="0,0,0,10">
+                    <Border Padding="18" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}"
+                            BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
+                        <StackPanel Spacing="10">
+                            <TextBlock x:Name="CacheUsageText" Text="正在读取播放缓存…" TextWrapping="Wrap" FontSize="14"
+                                       FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <ProgressBar x:Name="CacheUsageBar" Minimum="0" Maximum="100" Height="6" Foreground="{ThemeResource TfStoneBrush}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="播放缓存上限" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                    <TextBlock Text="最小 0.25 GB，默认 4 GB" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                                </StackPanel>
+                                <TextBox Grid.Column="1" x:Name="LimitInput" Width="104" MinWidth="0" IsEnabled="False"
+                                         InputScope="Number" TextAlignment="Right" KeyDown="OnLimitKeyDown"
+                                         AutomationProperties.Name="播放缓存上限，单位 GB，最小 0.25" />
+                                <TextBlock Grid.Column="2" Text="GB" VerticalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                                <DropDownButton Grid.Column="3" x:Name="LimitPresets" IsEnabled="False" Content="常用" AutomationProperties.Name="常用缓存上限">
+                                    <DropDownButton.Flyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem Text="0.5 GB" Tag="0.5" Click="OnPresetClick" />
+                                            <MenuFlyoutItem Text="1 GB" Tag="1" Click="OnPresetClick" />
+                                            <MenuFlyoutItem Text="2 GB" Tag="2" Click="OnPresetClick" />
+                                            <MenuFlyoutItem Text="4 GB · 默认" Tag="4" Click="OnPresetClick" />
+                                            <MenuFlyoutItem Text="8 GB" Tag="8" Click="OnPresetClick" />
+                                            <MenuFlyoutItem Text="16 GB" Tag="16" Click="OnPresetClick" />
+                                        </MenuFlyout>
+                                    </DropDownButton.Flyout>
+                                </DropDownButton>
+                                <Button Grid.Column="4" x:Name="SaveLimitButton" IsEnabled="False" Content="保存" Click="OnSaveLimitClick" />
+                            </Grid>
+                            <TextBlock x:Name="LimitError" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfHeartBrush}" />
+                            <TextBlock x:Name="CacheNotice" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                            <Border Height="1" Background="{ThemeResource TfLineBrush}" />
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="DownloadUsageText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                                <ToggleSwitch Grid.Column="1" x:Name="WifiOnlySwitch" IsEnabled="False" HorizontalAlignment="Right"
+                                              OnContent="仅非计费网络下载无损" OffContent="允许任意网络下载无损" Toggled="OnWifiOnlyToggled" />
+                            </Grid>
+                            <TextBlock Text="保存位置" FontWeight="SemiBold" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="MediaPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                                <Button Grid.Column="1" Content="更改位置" Click="OnChooseFolder" />
+                                <Button Grid.Column="2" Content="恢复默认" Click="OnResetFolder" />
+                            </Grid>
+                            <TextBlock Text="更改后，新下载和播放缓存放在所选目录的 TrackFerry 文件夹中。原有下载留在原处，仍可播放。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="RetryPanel" Spacing="6" Visibility="Collapsed">
+                        <TextBlock Text="本次未完成 · 选择后按原方式重试" TextWrapping="Wrap" />
+                        <ComboBox x:Name="FailedItems" DisplayMemberPath="Description" HorizontalAlignment="Stretch" />
+                        <Button Content="重试所选下载" Click="OnRetryDownload" />
+                    </StackPanel>
+                </StackPanel>
+            </ListView.Header>
             <ListView.Footer>
                 <Border Height="116" />
             </ListView.Footer>

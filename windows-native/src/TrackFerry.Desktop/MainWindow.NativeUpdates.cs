@@ -95,7 +95,8 @@ public sealed partial class MainWindow
         kicker.Children.Add(new TextBlock { Text = "新版到港", FontSize = 12.5, Foreground = new SolidColorBrush(palette.Ink3), VerticalAlignment = VerticalAlignment.Center });
         headText.Children.Add(kicker);
         var version = new TextBlock { FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = -10, Foreground = new SolidColorBrush(palette.Ink) };
-        var size = new TextBlock { FontSize = 12.5, Foreground = new SolidColorBrush(palette.Ink3) };
+        var size = new TextBlock { FontSize = 12.5, Foreground = new SolidColorBrush(palette.Ink3), TextWrapping = TextWrapping.Wrap };
+        var requirements = (string)Application.Current.Resources["TfDesktopRequirements"];
         headText.Children.Add(version);
         headText.Children.Add(size);
         Grid.SetColumn(headText, 1);
@@ -170,7 +171,7 @@ public sealed partial class MainWindow
             version.Text = string.IsNullOrWhiteSpace(target)
                 ? $"v{NativeAppUpdater.InstalledVersion}"
                 : $"v{NativeAppUpdater.InstalledVersion}  →  v{target.TrimStart('v')}";
-            size.Text = asset?.Size > 0 ? $"安装包 {NativeAppUpdater.Megabytes(asset.Size)} · 下载完再装，不打断播放" : "下载完再装，不打断播放";
+            size.Text = requirements + "\n" + (asset?.Size > 0 ? $"安装包 {NativeAppUpdater.Megabytes(asset.Size)} · " : "") + "下载完再装，不打断播放";
             state.Text = NativeAppUpdater.TransferText(transfer);
             var releaseUnavailable = transfer.ErrorCode == "release_unreachable";
             proxy.Visibility = releaseUnavailable && _services.CanSettings ? Visibility.Visible : Visibility.Collapsed;
@@ -246,7 +247,7 @@ public sealed partial class MainWindow
         {
             var order = File.Exists(NativeAppUpdater.PendingOrder) ? NativeAppUpdater.PendingOrder : null;
             try { await _services.PlaybackStore.RestoreAfterUpdateAsync(state.Playback, order); }
-            catch (IOException) { ShowToast("新版已安装，播放队列暂时无法恢复。"); }
+            catch (Exception e) when (e is IOException or InvalidDataException) { ShowToast("新版已安装，播放队列暂时无法恢复。"); }
         }
         NativeAppUpdater.CompleteRestore();
         ShowToast($"已更新到 {state.Version}");

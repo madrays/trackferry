@@ -10,7 +10,7 @@
 .st-group-bar-wrap { display: none; }
 .st-group[hidden], .st-about-wrap[hidden] { display: none; }
 .st-group-box { display: grid; gap: 10px; min-width: 0; }
-.st-about-wrap { display: grid; min-width: 0; }
+.st-about-wrap { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .st-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; } .st-list > .notice { margin: 0; }
 .st { scroll-margin-top: 108px; border-radius: 6px; background: var(--panel); }
 .st-pane { scroll-margin-top: 112px; }
@@ -677,6 +677,11 @@
 .q-seg button:hover:not(:disabled):not(.on) { color: var(--ink); }
 .q-seg button.on { background: var(--seg-on); color: var(--ink); font-weight: 580; box-shadow: var(--seg-on-shadow); }
 .q-seg button:disabled:not(.on) { color: var(--ink3); opacity: .4; cursor: not-allowed; }
+.q-preload { grid-template-columns: minmax(0, 1fr); }
+.q-preload .q-row { flex-wrap: wrap; }
+.q-preload .q-row > span { flex-basis: min(100%, 14em); }
+.q-preload .q-seg { max-width: 100%; }
+.q-preload .q-seg button { flex-basis: auto; padding-inline: .65em; white-space: normal; text-wrap: balance; }
 
 /* 设置里折起来的补充说明：同一种小箭头，展开后是一块浅底。 */
 .st-more { color: var(--ink3); font-size: 13px; line-height: 1.65; }

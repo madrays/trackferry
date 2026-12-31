@@ -5,7 +5,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.trackferry.nativeapp.stage.CoverArtwork
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -55,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import com.trackferry.nativeapp.core.SourceCatalog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.TfIcon
@@ -108,8 +109,7 @@ internal fun FlowHead(record: FlowRecord?, phase: String, listening: List<String
                 horizontalArrangement = Arrangement.spacedBy(layout.spaceSmDp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(palette.ink.copy(alpha = 0.07f))
-                    .border(layout.hairlineDp, palette.ink.copy(alpha = 0.12f), CircleShape)
+                    .glass(palette, GlassLayer.Inset)
                     .padding(start = layout.spaceSmDp, end = layout.spaceLgDp, top = layout.space2xsDp, bottom = layout.space2xsDp),
             ) {
                 SourceBadgeIcon(source = record.hitSourceKey, origin = record.hitOrigin.ifBlank { null }, size = layout.gutterDp)
@@ -151,9 +151,9 @@ internal fun FlowTimelineScrub(
             modifier = Modifier
                 .size(layout.trackCoverSizeDp)
                 .clip(CircleShape)
-                .background(palette.lensRest)
                 .semantics { contentDescription = if (playing) "暂停" else "重放" }
-                .clickable(onClick = onTogglePlay),
+                .clickable(onClick = onTogglePlay)
+                .glass(palette, GlassLayer.Thumb),
         ) {
             TfVectorIcon(icon = if (playing) TfIcon.Pause else TfIcon.Play, tint = palette.ink, size = layout.folderTreeToggleDp)
         }
@@ -355,7 +355,7 @@ private fun FlowRun(record: FlowRecord) {
                 .padding(top = layout.spaceXsDp, bottom = layout.spaceXlDp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(layout.spaceSmDp))
-                .background(palette.ink.copy(alpha = 0.06f))
+                .glass(palette, GlassLayer.Inset)
                 .drawBehind { drawRect(edge, size = Size(layout.folderBarDp.toPx(), size.height)) }
                 .padding(horizontal = layout.space3xlDp, vertical = layout.spaceXlDp),
         ) {
@@ -388,7 +388,7 @@ internal fun FlowPulses(list: List<Pair<String, FlowPulse>>) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(layout.chipRadiusDp))
-                    .background(palette.ink.copy(alpha = 0.06f))
+                    .glass(palette, GlassLayer.Inset)
                     .padding(horizontal = layout.gutterDp, vertical = layout.space2xlDp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.spaceMdDp)) {
@@ -423,7 +423,7 @@ private fun FlowSongActions(record: FlowRecord) {
     var canAcquire by remember { mutableStateOf(false) }
     var queued by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    val playback by app.playbackStore.state.collectAsState()
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
     val outputs by app.repository.outputTargets.collectAsState()
     val playing = rememberEntryPlayback(record.id, app.playbackStore.state)
     LaunchedEffect(session) {

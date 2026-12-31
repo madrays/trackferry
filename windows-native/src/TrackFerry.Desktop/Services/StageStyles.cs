@@ -36,14 +36,27 @@ internal static class StageStyles
     internal static (int Start, int End, double Part) SweepAt((int End, double Width)[] stops, double progress)
     {
         if (stops.Length == 0 || !double.IsFinite(progress) || progress <= 0) return default;
-        var sung = stops[^1].Width * progress - 1e-6; // 刚好唱完一个字时，不提前点亮下一个
-        var (start, before) = (0, 0.0);
-        foreach (var (end, width) in stops)
+        var sung = stops[^1].Width * Math.Min(1, progress) - 1e-6; // 唱完一个字时，不提前点亮下一个
+        var low = 0;
+        var high = stops.Length - 1;
+        while (low < high)
         {
-            if (width >= sung) return (start, end, Math.Clamp((sung - before) / (width - before), 0, 1));
-            (start, before) = (end, width);
+            var mid = low + (high - low) / 2;
+            if (stops[mid].Width < sung) low = mid + 1;
+            else high = mid;
         }
-        return (start, start, 1);
+        var (start, before) = low == 0 ? (0, 0d) : stops[low - 1];
+        var (end, width) = stops[low];
+        return (start, end, Math.Clamp((sung - before) / (width - before), 0, 1));
+    }
+
+    /// <summary>保留副屏负坐标。工作区小于窗口时保持工具条居中，顶边可见。</summary>
+    internal static (int X, int Y) LyricsPosition(int x, int y, int width, int height,
+        int left, int top, int right, int bottom)
+    {
+        var maxX = right - width;
+        return (maxX < left ? left + (maxX - left) / 2 : Math.Clamp(x, left, maxX),
+            Math.Clamp(y, top, Math.Max(top, bottom - height)));
     }
 
     /// <summary>该点亮到第几个字符：正在唱的字一开口就整个点亮，不会切开表情或组合字符。</summary>

@@ -12,7 +12,13 @@
         </Grid.RowDefinitions>
 
         <StackPanel Spacing="12">
-            <TextBlock Text="搜索" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+            <Grid>
+                <TextBlock Text="搜索" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                    <Button Content="最近搜索" Click="OnRecentSearches" />
+                    <Button Content="最近送播" Click="OnRecentPlays" />
+                </StackPanel>
+            </Grid>
             <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -51,7 +57,16 @@
                 <pages:TrackTableView x:Name="LocalResultsTable" Margin="0,10,0,0" />
             </PivotItem>
             <PivotItem x:Name="OnlinePivotItem" Header="在线聚合 (0)">
-                <pages:TrackTableView x:Name="OnlineResultsTable" Margin="0,10,0,0" />
+                <Grid RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <pages:OnlineSearchBar x:Name="OnlineOptions" />
+                    <TextBlock x:Name="OnlineEmpty" Grid.Row="1" Margin="0,10,0,0" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TfInk2Brush}" />
+                    <pages:TrackTableView x:Name="OnlineResultsTable" Grid.Row="1" Visibility="Collapsed" />
+                </Grid>
             </PivotItem>
             <PivotItem x:Name="AlbumsPivotItem" Header="专辑 (0)">
                 <ScrollViewer Margin="0,10,0,0">

@@ -8,11 +8,18 @@
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
         <StackPanel HorizontalAlignment="Stretch" Spacing="20" Padding="32,8,32,116">
             <!-- 1. 音箱筛选条（对应 Web FlowPage Ears） -->
-            <Grid>
-                <StackPanel x:Name="EarsFilterPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" />
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="EarsFilterPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" />
+                </ScrollViewer>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="{ThemeResource TfStoneBrush}" />
-                    <TextBlock x:Name="LivePulseSummaryText" Text="实时监听中" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
+                    <TextBlock x:Name="LivePulseSummaryText" Text="正在读取监听状态…" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                 </StackPanel>
             </Grid>
 
@@ -59,7 +66,19 @@
                     <!-- 分段耗时比例时间轴（听到 / 查找 / 接管 / 出声） -->
                     <StackPanel Spacing="8">
                         <Grid x:Name="ScrubBarGrid" Height="10" CornerRadius="5" Background="{ThemeResource TfBgBrush}" />
-                        <StackPanel x:Name="ScrubLegendPanel" Orientation="Horizontal" Spacing="16" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="ReviewSlider" Minimum="0" Maximum="1000" StepFrequency="1"
+                                AutomationProperties.Name="拖动回看流转过程" ValueChanged="OnReviewPosition" />
+                            <Button Grid.Column="1" Content="跟随最新" Click="OnResumeFlow" />
+                        </Grid>
+                        <TextBlock x:Name="ReviewLabel" Visibility="Collapsed" TextWrapping="Wrap" />
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="ScrubLegendPanel" Orientation="Horizontal" Spacing="16" />
+                        </ScrollViewer>
                     </StackPanel>
 
                     <!-- 渡河节点步骤明细 -->
@@ -82,6 +101,8 @@
             <!-- 4. 最近流转记录列表 -->
             <StackPanel Spacing="10">
                 <TextBlock Text="最近记录" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                <TextBlock x:Name="HistoryHint" Text="正在读取记录…" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
+                <Button x:Name="HistoryRetry" Content="重新读取" Click="OnHistoryRetry" Visibility="Collapsed" />
                 <!-- 只画看得见的行，展开几百首也不卡 -->
                 <ItemsRepeater x:Name="HistoryList">
                     <ItemsRepeater.Layout>

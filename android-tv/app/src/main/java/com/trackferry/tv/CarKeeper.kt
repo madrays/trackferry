@@ -113,6 +113,9 @@ internal object CarKeeper {
     }
     fun checked(nas: NasConnection) { if (rejected === nas) rejected = null; wake() }
 
+    fun needsConsent(nas: NasConnection, now: Network) =
+        nas.link.server.web && !CarMode.keepMetered.value && confirmed != now
+
     /** 用户主动读取列表，一次请求。网络或权限出错不改原来的勾选。 */
     suspend fun read(item: Collection): KeepListing = withContext(Dispatchers.IO) {
         val nas = current()
@@ -340,7 +343,7 @@ internal object CarKeeper {
 
         private fun allowed() = foreground && !yielding && canRead()
 
-        private fun needsConsent(now: Network) = nas.link.server.web && !CarMode.keepMetered.value && confirmed != now
+        private fun needsConsent(now: Network) = CarKeeper.needsConsent(nas, now)
 
         private fun updateNetwork() {
             val now = net?.activeNetwork

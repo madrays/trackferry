@@ -16,7 +16,7 @@ import okhttp3.Response
 class ServerGate(
     private val config: () -> ServerConfig,
     private val activeBaseUrl: () -> String,
-    private val onTokenRejected: (token: String) -> Unit,
+    private val onTokenRejected: (token: String, base: HttpUrl) -> Unit,
     private val allowHome: () -> Boolean = { true },
     private val onExperienceChanged: (String) -> Unit = {},
 ) : Interceptor {
@@ -24,32 +24,39 @@ class ServerGate(
     override fun intercept(chain: Interceptor.Chain): Response {
         val cfg = config()
         val original = chain.request()
-        val url = followRoute(original.url, cfg)
-
         val ownToken = cfg.deviceToken
         val carriesOwnToken = ownToken.isNotBlank() && original.header("Authorization") == "Bearer $ownToken"
-        val toOwnServer = serverBases(cfg).any { suffixUnder(url, it) != null }
+        val bases = serverBases(cfg)
+        val url = followRoute(original.url, bases, carriesOwnToken)
+        val base = bases.firstOrNull { suffixUnder(url, it) != null }
         val request = original.newBuilder().url(url).apply {
-            if (carriesOwnToken && !toOwnServer) removeHeader("Authorization")
+            if (carriesOwnToken && base == null) removeHeader("Authorization")
         }.build()
 
-        if (toOwnServer && !allowHome() && homePath(url.encodedPath))
+        if (base != null && !allowHome() && homePath(url.encodedPath))
             throw java.io.IOException("当前无法使用家庭控制")
+        // 请求排队期间可能已经切线。普通接口不能把写操作改投到另一个地址。
+        if (carriesOwnToken && base != null && !isCurrentBase(base, cfg, activeBaseUrl()))
+            throw java.io.IOException("服务端地址已切换")
         val response = chain.proceed(request)
-        if (carriesOwnToken && toOwnServer && isTokenRejection(response.code, response.header("WWW-Authenticate"))) {
-            onTokenRejected(ownToken)
-        } else if (carriesOwnToken && toOwnServer && response.code == 403 && allowHome() &&
+        if (!carriesOwnToken || base == null || (response.code != 401 && response.code != 403)) return response
+        if (!isCurrentBase(base, config(), activeBaseUrl())) return response
+        if (isTokenRejection(response.code, response.header("WWW-Authenticate"))) {
+            onTokenRejected(ownToken, base)
+        } else if (response.code == 403 && allowHome() &&
             runCatching { org.json.JSONObject(response.peekBody(2048).string()).optString("error") == "local_only" }.getOrDefault(false)) {
             onExperienceChanged(ownToken)
         }
         return response
     }
 
-    private fun followRoute(url: HttpUrl, cfg: ServerConfig): HttpUrl {
+    private fun followRoute(url: HttpUrl, bases: List<HttpUrl>, carriesOwnToken: Boolean): HttpUrl {
         if (MEDIA_PATHS.none { url.encodedPath.contains(it) }) return url
+        val base = bases.firstOrNull { suffixUnder(url, it) != null } ?: return url
         val active = activeBaseUrl().trimEnd('/')
+        // 离线镜像里的旧地址可以定位缓存，不能拿它代替选路发起带身份的取流。
+        if (active.isBlank() && carriesOwnToken) throw java.io.IOException("未连接到 TrackFerry 服务端")
         if (active.isBlank()) return url
-        val base = serverBases(cfg).firstOrNull { suffixUnder(url, it) != null } ?: return url
         return "$active${suffixUnder(url, base)}".toHttpUrlOrNull() ?: url
     }
 
@@ -61,6 +68,13 @@ class ServerGate(
 
         private fun serverBases(cfg: ServerConfig): List<HttpUrl> =
             listOf(cfg.lanUrl, cfg.wanUrl).mapNotNull { it.trim().trimEnd('/').toHttpUrlOrNull() }
+                .sortedByDescending { it.encodedPath.length }
+
+        // 离线手动同步会自行探测。只有已换到另一条线路或原地址已移除，旧请求才失效。
+        internal fun isCurrentBase(base: HttpUrl, cfg: ServerConfig, activeUrl: String): Boolean {
+            val active = activeUrl.trimEnd('/').toHttpUrlOrNull()
+            return if (active != null) base == active else base in serverBases(cfg)
+        }
 
         /** [url] 属于 [base] 时返回去掉地址前缀后的部分（含查询），否则 null。反代放在子路径下也能认。 */
         private fun suffixUnder(url: HttpUrl, base: HttpUrl): String? {

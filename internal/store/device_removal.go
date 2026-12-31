@@ -200,7 +200,7 @@ func earlier(ctx context.Context, tx *sql.Tx, found DiscoveredDevice) (string, e
 
 // setUp reports whether somebody chose anything for a speaker. What was learned does not count.
 func setUp(ctx context.Context, tx *sql.Tx, d Device) (bool, error) {
-	if d.Mode != ModeOff || d.Hush != "" || d.MP3 || d.MP3Off || d.CoverAudioID != "" || d.RoutePin != "" {
+	if d.Mode != ModeOff || d.Hush != "" || d.MP3 || d.MP3Off || d.WMAMP3 || d.CoverAudioID != "" || d.RoutePin != "" {
 		return true, nil
 	}
 	_, speakers, err := pushSpeakers(ctx, tx)
@@ -218,8 +218,8 @@ func setUp(ctx context.Context, tx *sql.Tx, d Device) (bool, error) {
 // stay on or off as they were. Alarm grants are not moved: they ended when the speaker left the account.
 func moveDevice(ctx context.Context, tx *sql.Tx, old, id string, now time.Time) error {
 	if err := execAll(ctx, tx, [][]any{
-		{`UPDATE devices SET (mode, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak) =
-			(SELECT mode, hush, mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak FROM devices WHERE device_id = ?)
+		{`UPDATE devices SET (mode, hush, mp3, wma_mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak) =
+			(SELECT mode, hush, mp3, wma_mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak FROM devices WHERE device_id = ?)
 			WHERE device_id = ?`, old, id},
 		{"UPDATE alarms SET device_id = ? WHERE device_id = ?", id, old},
 		{"UPDATE stereo_pairs SET lead_device_id = ? WHERE lead_device_id = ?", id, old},

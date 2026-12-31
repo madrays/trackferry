@@ -16,6 +16,22 @@ import (
 	"time"
 )
 
+func TestHerePreloadLeavesPlaybackTailAlone(t *testing.T) {
+	t.Parallel()
+	s := New("", t.TempDir())
+	s.tails.remember("online:k", 99, 100)
+	r := httptest.NewRequest("GET", "/api/here/audio?preload_online=k", nil)
+	r.Header.Set("Range", "bytes=0-99")
+	w := httptest.NewRecorder()
+	w.Header().Set("X-TrackFerry-Preload", "1")
+	s.ProxyHere(w, r, func(context.Context, string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, ContentLength: 3, Body: io.NopCloser(strings.NewReader("abc"))}, nil
+	}, "k", "虚构")
+	if _, ok := s.tails.take("online:k", "bytes=99-"); !ok || w.Body.String() != "abc" {
+		t.Fatal("preload consumed the playback retry")
+	}
+}
+
 // 播放器收到的数据比声明的短时，会从断点再要一次。416 给出的总长正好等于请求的起点，
 // Media3、浏览器和桌面端都当作播完。
 func TestSongEndsWhereItsSourceHasNoMore(t *testing.T) {

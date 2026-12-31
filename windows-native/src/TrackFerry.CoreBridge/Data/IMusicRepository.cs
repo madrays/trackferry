@@ -88,15 +88,20 @@ public interface IMusicRepository
     Task<IReadOnlyList<DownloadTaskItem>> GetDownloadTasksAsync(CancellationToken ct = default);
     Task<DownloadTaskItem> EnqueueDownloadAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default);
 
-    async Task<string> DownloadSelectionAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+    Task<string> DownloadSelectionAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default) =>
+        SaveSelectionAsync(tracks, track => EnqueueDownloadAsync(track, AudioQuality.Original, ct), ct);
+
+    internal static async Task<string> SaveSelectionAsync(IReadOnlyList<TrackItem> tracks,
+        Func<TrackItem, Task<DownloadTaskItem>> save, CancellationToken ct, Func<bool>? current = null)
     {
         var completed = 0;
         var pending = 0;
         foreach (var track in tracks)
         {
             ct.ThrowIfCancellationRequested();
+            if (current is not null && !current()) break;
             if (track.IsMissing) continue;
-            var task = await EnqueueDownloadAsync(track, AudioQuality.Original, ct).ConfigureAwait(false);
+            var task = await save(track).ConfigureAwait(false);
             if (task.Status == "Completed") completed++;
             else if (!task.Status.StartsWith("Failed", StringComparison.OrdinalIgnoreCase)) pending++;
         }
@@ -105,7 +110,7 @@ public interface IMusicRepository
             (failed > 0 ? $"，失败或不可用 {failed} 首" : "");
     }
     Task<CachePoolStatus> GetCachePoolStatusAsync(CancellationToken ct = default);
-    Task UpdateCachePolicyAsync(long limitBytes, bool wifiOnlyLossless, CancellationToken ct = default);
+    Task UpdateCachePolicyAsync(long? limitBytes, bool? wifiOnlyLossless, CancellationToken ct = default);
     Task ClearCachePoolAsync(CancellationToken ct = default);
 
     Task<IReadOnlyList<DiscoveredServer>> DiscoverLanServersAsync(CancellationToken ct = default);

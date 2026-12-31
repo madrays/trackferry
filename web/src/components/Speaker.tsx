@@ -81,24 +81,36 @@ function HushPick({ device, onChange }: { device: Device; onChange: (d: Device) 
   );
 }
 
-/** Lossless songs converted to MP3 on the NAS, for models that cannot play them. Models known
- *  to stay silent on them start switched on; it can always be switched off. */
-function MP3Switch({ device, noFLAC, onChange }: { device: Device; noFLAC: boolean; onChange: (d: Device) => void }) {
+function MP3Switches({ device, noFLAC, onChange }: { device: Device; noFLAC: boolean; onChange: (d: Device) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const set = async (on: boolean) => {
+  const set = async (save: typeof api.setMP3, on: boolean) => {
     setBusy(true);
-    try { onChange(await api.setMP3(device.device_id, on)); setError(null); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
+    setError(null);
+    try { onChange(await save(device.device_id, on)); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   };
   return (
-    <div className="hush spk-mp3">
-      <span>无损转 MP3</span>
-      <label className="switch"><input type="checkbox" role="switch" checked={device.mp3} disabled={busy} onChange={(e) => void set(e.target.checked)} aria-label={`${deviceTitle(device)}无损转 MP3`} /><span /></label>
-      <small>{device.mp3
-        ? `无损歌先转成 320k MP3 再放（曲库服务器的歌由服务器自己转${device.can_mp3 ? '' : '；没装 ffmpeg，音乐文件夹的歌不转'}），转不成就放原文件`
-        : noFLAC ? '关着：无损歌照原文件放。这个型号据说放不了无损，不出声就打开' : '音箱放无损不出声时打开'}</small>
+    <>
+      {(device.can_mp3 || device.server_mp3 || device.mp3 || noFLAC) && (
+        <section className="spk-part"><div className="hush spk-mp3">
+          <span>无损转 MP3</span>
+          <label className="switch"><input type="checkbox" role="switch" checked={device.mp3} disabled={busy} onChange={(e) => void set(api.setMP3, e.target.checked)} aria-label={`${deviceTitle(device)}无损转 MP3`} /><span /></label>
+          <small>{device.mp3
+            ? `无损歌先转成 320k MP3 再放（曲库服务器的歌由服务器自己转${device.can_mp3 ? '' : '；没装 ffmpeg，音乐文件夹的歌不转'}），转不成就放原文件`
+            : noFLAC ? '关着：无损歌照原文件放。这个型号据说放不了无损，不出声就打开' : '音箱放无损不出声时打开'}</small>
+        </div></section>
+      )}
+      {device.wma_mp3 !== undefined && (
+        <section className="spk-part"><div className="hush spk-mp3">
+          <span>WMA 转 MP3</span>
+          <label className="switch"><input type="checkbox" role="switch" checked={device.wma_mp3} disabled={busy} onChange={(e) => void set(api.setWMAMP3, e.target.checked)} aria-label={`${deviceTitle(device)}WMA 转 MP3`} /><span /></label>
+          <small>{device.wma_mp3
+            ? '只给这台音箱转成 320k MP3，转换失败会提示。关闭后播放原件。'
+            : 'WMA 默认播放原件。如果这台音箱播放 WMA 没声音，再单独打开。'}</small>
+        </div></section>
+      )}
       {error && <p className="field-error" role="alert">{error}</p>}
-    </div>
+    </>
   );
 }
 
@@ -294,7 +306,7 @@ function SpeakerSettings({ device, watch, onChange, onDeleted, tests, onClose, o
       </section>
       {on && device.mode === 'takeover' && device.takeover_allowed && <section className="spk-part"><HushPick device={device} onChange={onChange} /></section>}
       {on && device.has_both_routes && <section className="spk-part"><RoutePinPick device={device} onChange={onChange} /></section>}
-      {on && (device.can_mp3 || device.server_mp3 || device.mp3 || noFLAC) && <section className="spk-part"><MP3Switch device={device} noFLAC={noFLAC} onChange={onChange} /></section>}
+      {on && <MP3Switches device={device} noFLAC={noFLAC} onChange={onChange} />}
       {on && device.uses_music_api && <section className="spk-part"><CoverAudioPick device={device} onChange={onChange} /></section>}
       {on && device.notes?.length > 0 && <ul className="spk-notes">{device.notes.map((n) => <li key={n.kind}>{n.text}{n.kind === 'flac' && (!device.mp3 ? '“无损转 MP3”已关，无损歌照原文件放。' : device.can_mp3 ? '无损歌会自动转成 MP3 再放。' : '曲库服务器（飞牛、Navidrome、Jellyfin、Emby）里的无损歌会请服务器转成 MP3 再放；音乐文件夹里的无损歌，换“换个版本”里的在线 MP3。')}</li>)}</ul>}
       {onAI && <section className="spk-part"><button className="btn btn-small" type="button" onClick={onAI}>配置这台音箱的 AI 问答</button></section>}

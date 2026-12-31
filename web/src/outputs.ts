@@ -1,6 +1,7 @@
+import { useLayoutEffect } from 'react';
 import type { Device } from './api';
 import { deviceTitle } from './copy';
-import { choose, connected, HERE, lookAt, useChosen, usePick } from './ear';
+import { choose, connected, HERE, lookAt, syncTarget, useChosen, usePick } from './ear';
 import { hereName, hereSong, useHere } from './here';
 import { onDeck, songOf, useLive } from './live';
 import { alsoPlaying, barOutput, heardSpeaker, shownOutput, type OutputNow } from './output-rule';
@@ -43,7 +44,9 @@ export function useOutputs(devices: Device[]) {
 export function useTarget(devices: Device[]): [string, (id: string) => void] {
   const pick = usePick();
   const outputs = useOutputs(devices);
-  return [shownOutput(pick, new Set(outputs.map((o) => o.id)), outputs), lookAt];
+  const shown = shownOutput(pick, new Set(outputs.map((o) => o.id)), outputs);
+  useLayoutEffect(() => syncTarget(pick, shown), [pick, shown]);
+  return [shown, lookAt];
 }
 
 /** The shown output, the outputs that play besides it, and what the small bar shows. */

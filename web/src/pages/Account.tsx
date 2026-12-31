@@ -33,13 +33,14 @@ import { ThisDevice } from '../components/ThisDevice';
 import { BrandSetting } from '../components/BrandSetting';
 import { Sources } from '../components/Sources';
 import { QualityCard } from '../components/QualityCard';
+import { PreloadCard } from '../components/PreloadCard';
 import { ServersCard } from '../components/Servers';
 import { AcquireCard } from '../components/AcquireCard';
 import { StorageCard } from '../components/Storage';
 import { CommentsCard } from '../components/Comments';
 import { useBackdrop } from '../stage/Stage';
 import { LinkAccount } from '../components/LinkAccount';
-import { AppsDownload } from '../components/AppsDownload';
+import { AppsDownload, fnosRequirements, useAppsDownload } from '../components/AppsDownload';
 import { explainSync, qqGroup, timeAgo } from '../copy';
 import { useBrand } from '../brand';
 import word from '../assets/brand/wordmark.svg';
@@ -331,6 +332,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
         {modeOpen && <ModeSheet session={session} {...modeActions} close={() => setModeOpen(false)} />}
       </>}
       <QualityCard />
+      <PreloadCard />
       <ConnectionCard />
       </SettingGroup>
 
@@ -487,6 +489,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
 
 export function About({ build, onLight }: { build: { version: string; commit: string }; onLight?: (l: Light | null) => void }) {
   const install = useInstall();
+  const downloads = useAppsDownload();
   const { canSettings } = useSession(); // 检查和安装更新只有管理员能做，成员不发这个请求
   const [up, setUp] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -527,8 +530,8 @@ export function About({ build, onLight }: { build: { version: string; commit: st
         </div>
       )}
       {up?.packaged && <EarlySwitch up={up} onStatus={setUp} />}
-      <AppsDownload className="st-body apps-dl-in" />
-      <Funding crew={<Crew />} />
+      <AppsDownload className="st-body apps-dl-in" {...downloads} />
+      <Funding crew={<Crew />} showBetaLink={!downloads.open} />
       <div className="st-sig"><Signature /></div>
     </section>
   );
@@ -665,10 +668,10 @@ function PackagedWays({ latest }: { latest: string }) {
       <ol>
         <li>
           <b>下载安装包，在应用中心手动安装</b>
-          <small>按 NAS 的处理器选一个下载，再到应用中心用「手动安装」选这个文件。和应用中心更新一样，版本号也会对上。</small>
+          <small>{fnosRequirements}。下载后到应用中心用「手动安装」选这个文件。和应用中心更新一样，版本号也会对上。</small>
           {ok && <span className="app-get">
-            <a href={`${base}/trackferry-${latest}-fnos-x86.fpk`} target="_blank" rel="noreferrer" title="Intel、AMD 处理器，绝大多数飞牛">x86</a>
-            <a href={`${base}/trackferry-${latest}-fnos-arm.fpk`} target="_blank" rel="noreferrer" title="ARM64 处理器的飞牛">ARM</a>
+            <a href={`${base}/trackferry-${latest}-fnos-x86.fpk`} target="_blank" rel="noreferrer" title="Intel / AMD 的 64 位处理器">x86-64</a>
+            <a href={`${base}/trackferry-${latest}-fnos-arm.fpk`} target="_blank" rel="noreferrer" title="ARM64 处理器的飞牛">ARM64</a>
           </span>}
         </li>
         <li>

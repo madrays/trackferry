@@ -138,7 +138,8 @@ func (s *Server) listAbout(ctx context.Context, l lists.List, es []lists.Entry, 
 
 // folderAbout tells which source a folder is in and the path to it.
 func (s *Server) folderAbout(id string) (string, []string) {
-	node, ok := s.Library.Snapshot().FolderNode(id)
+	view := s.Library.Snapshot()
+	node, ok := view.FolderNode(id)
 	if !ok {
 		return "曲库里的文件夹", nil
 	}
@@ -148,8 +149,18 @@ func (s *Server) folderAbout(id string) (string, []string) {
 	}
 	summary := where + "里的文件夹，照着真实的目录排"
 	var points []string
-	if node.RelPath != "" {
-		points = append(points, "位置："+where+" / "+node.RelPath)
+	if display := view.FolderDisplayPath(node); display != "" {
+		label := "位置"
+		if node.RelPath == "" && node.DirectTracks > 0 {
+			label = "本层歌曲位置"
+		}
+		points = append(points, label+"："+where+" / "+display)
+	}
+	if node.TotalMVs > 0 {
+		points = append(points, "MV 按文件名排列，单独播放，不加入歌曲列表")
+		if node.TotalTracks == 0 {
+			return summary, points
+		}
 	}
 	points = append(points,
 		"目录来自音乐文件夹里的路径，或曲库服务器上报的文件位置",

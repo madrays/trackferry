@@ -110,6 +110,32 @@ func TestBrokenSourceThatCannotSeekEndsWithAnError(t *testing.T) {
 	}
 }
 
+func TestPreloadRejectsErrorPageOnResume(t *testing.T) {
+	quick(t)
+	s := New("", t.TempDir())
+	r := httptest.NewRequest(http.MethodGet, "/api/here/audio?preload_online=test:1", nil)
+	r.Header.Set("Range", "bytes=0-99")
+	w := httptest.NewRecorder()
+	w.Header().Set("X-TrackFerry-Preload", "1")
+	var ranges []string
+	s.ProxyHere(w, r, func(_ context.Context, rng string) (*http.Response, error) {
+		ranges = append(ranges, rng)
+		if len(ranges) == 1 {
+			return &http.Response{
+				StatusCode: 200, ContentLength: 9, Body: io.NopCloser(strings.NewReader("ID3")),
+				Header: http.Header{"Content-Type": {"audio/mpeg"}, "Content-Length": {"9"}},
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: 206, ContentLength: 6, Body: io.NopCloser(strings.NewReader("<html>")),
+			Header: http.Header{"Content-Type": {"text/html"}, "Content-Range": {"bytes 3-8/9"}},
+		}, nil
+	}, "test:1", "虚构")
+	if strings.Join(ranges, ",") != "bytes=0-99,bytes=3-8" || w.Body.String() != "ID3" || w.Header().Get("Content-Length") != "9" {
+		t.Fatalf("ranges %v, returned %q with headers %v", ranges, w.Body, w.Header())
+	}
+}
+
 func TestDeadSourceGivesUp(t *testing.T) {
 	quick(t)
 	data := song()

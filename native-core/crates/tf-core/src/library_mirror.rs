@@ -225,8 +225,10 @@ impl LibraryMirror {
         if let Some(tree) = cached.as_ref() {
             return Ok(Arc::clone(tree));
         }
-        let tracks = self.reader()?.list_tracks()?;
-        let tree = Arc::new(FolderTree::build(tracks));
+        let (tracks, names) = self.reader()?.folder_snapshot()?;
+        let mut tree = FolderTree::build(tracks);
+        tree.apply_feiniu_names(names);
+        let tree = Arc::new(tree);
         *cached = Some(Arc::clone(&tree));
         Ok(tree)
     }
@@ -254,11 +256,17 @@ impl LibraryMirror {
                 let Some(sync) = writer.sync.as_ref().filter(|s| s.request().is_none()) else {
                     return Err(TfError::InvalidArgument("曲库分页尚未完成".to_owned()));
                 };
-                let changed = sync.tracks_changed;
+                // 提交前读连接仍是上一版，写连接是待发布的版本。
+                // 仅歌单等变化推进版本号时，不重建已有目录。
+                let mut cached = lock(&self.folders)?;
+                let changed = sync.tracks_changed
+                    || (cached.is_some()
+                        && writer.store.folder_names()? != self.reader()?.folder_names()?);
                 writer.store.finish_sync(true)?;
                 if changed {
-                    *lock(&self.folders)? = None;
+                    *cached = None;
                 }
+                drop(cached);
                 writer.sync = None;
                 Ok(to_raw_value(&self.reader()?.stats()?)?)
             }
@@ -405,6 +413,87 @@ mod tests {
             call(&mirror, r#"{"op":"folder_tracks","recursive":true}"#)[0]["is_favorite"],
             true
         );
+    }
+
+    #[test]
+    fn feiniu_names_follow_the_committed_mirror_even_without_track_updates() {
+        use crate::folders::folder_id;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("first.sqlite3");
+        let mirror = LibraryMirror::open(&path).unwrap();
+        let other = LibraryMirror::open(&dir.path().join("second.sqlite3")).unwrap();
+        let id = folder_id("feiniu", "媒体库 2");
+        let name = |m: &LibraryMirror| {
+            m.folders()
+                .unwrap()
+                .detail(&id, "", "")
+                .unwrap()
+                .folder
+                .name
+        };
+        let apply = |m: &LibraryMirror, page: serde_json::Value| {
+            call(m, &json!({"op":"apply", "page":page}).to_string())
+        };
+        for m in [&mirror, &other] {
+            call(m, r#"{"op":"begin"}"#);
+            apply(
+                m,
+                json!({
+                    "version":7, "full_sync":true,
+                    "tracks":[{"id":1, "source_kind":"feiniu", "folder_rel":"媒体库 2/虚构.mp3"}]
+                }),
+            );
+            call(m, r#"{"op":"commit"}"#);
+            assert_eq!(name(m), "媒体库 2");
+        }
+
+        let page = |v| {
+            json!({
+                "version":v, "latest_version":v, "tracks":[],
+                "feiniu_folder_names":{(id.clone()):"海风"}
+            })
+        };
+        assert_eq!(call(&mirror, r#"{"op":"begin"}"#)["since"], 7);
+        apply(&mirror, page(7));
+        assert_eq!(name(&mirror), "媒体库 2");
+        call(&mirror, r#"{"op":"commit"}"#);
+        assert_eq!(name(&mirror), "海风");
+        assert_eq!(name(&other), "媒体库 2");
+        let tree = mirror.folders().unwrap();
+        call(&mirror, r#"{"op":"begin"}"#);
+        let mut update = page(8);
+        update["deleted_playlist_ids"] = json!(["local:3"]);
+        apply(&mirror, update);
+        call(&mirror, r#"{"op":"commit"}"#);
+        assert!(Arc::ptr_eq(&tree, &mirror.folders().unwrap()));
+
+        call(&mirror, r#"{"op":"begin"}"#);
+        apply(
+            &mirror,
+            json!({
+                "version":9, "latest_version":9, "full_sync":true, "has_more":true, "next_cursor":1
+            }),
+        );
+        call(&mirror, r#"{"op":"abort"}"#);
+        drop(mirror);
+        let mirror = LibraryMirror::open(&path).unwrap();
+        assert_eq!(name(&mirror), "海风");
+        for invalid in [
+            json!({"version":8, "latest_version":8}),
+            json!({"version":8, "latest_version":9, "feiniu_folder_names":{(id.clone()):"错误版本"}}),
+            json!({"version":8, "latest_version":8, "feiniu_folder_names":[1]}),
+        ] {
+            call(&mirror, r#"{"op":"begin"}"#);
+            apply(&mirror, invalid);
+            call(&mirror, r#"{"op":"commit"}"#);
+            assert_eq!(name(&mirror), "媒体库 2");
+            call(&mirror, r#"{"op":"begin"}"#);
+            apply(&mirror, page(8));
+            call(&mirror, r#"{"op":"commit"}"#);
+            assert_eq!(name(&mirror), "海风");
+        }
     }
 
     #[test]

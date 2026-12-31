@@ -32,7 +32,7 @@
                     </MenuFlyout>
                 </DropDownButton.Flyout>
             </DropDownButton>
-            <TextBlock x:Name="StatusFeedbackText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" />
+            <TextBlock x:Name="StatusFeedbackText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TfInkBrush}" />
             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="3" x:Name="AdminReloginBtn" Content="管理员登录" Click="OnAdminLoginDialogClick" Visibility="Collapsed" FontSize="12" />
         </Grid>
 
@@ -475,10 +475,10 @@
                         </Grid>
                         <TextBlock Text="每首歌实际的格式和码率，在“此刻”页歌名下面。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
 
-                        <!-- 各台音箱独立无损转 MP3 汇总 -->
+                        <!-- 各台音箱独立的转码选项 -->
                         <StackPanel x:Name="SpeakerMp3Section" Spacing="6" Visibility="Collapsed">
                             <Border Height="1" Background="{ThemeResource TfLineBrush}" />
-                            <TextBlock Text="各台音箱无损转 MP3" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="各台音箱的转码设置" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                             <StackPanel x:Name="SpeakerMp3SummaryStack" Spacing="6" />
                         </StackPanel>
 
@@ -515,6 +515,53 @@
                                 <TextBlock x:Name="CrossfadeLabel" Text="切歌淡化：关闭" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                                 <Slider x:Name="CrossfadeSlider" Minimum="0" Maximum="8000" StepFrequency="500" Foreground="{ThemeResource TfStoneBrush}" ValueChanged="OnCrossfadeChanged" />
                             </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="12" Padding="0,6">
+                            <controls:MorphIcon Kind="Next" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="预加载与缓存" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock x:Name="PreloadSummary" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="12" Padding="4,4">
+                        <ComboBox x:Name="PreloadNetworkCombo" Header="提前准备下一首" HorizontalAlignment="Stretch" SelectionChanged="OnPreloadChanged">
+                            <ComboBoxItem Content="关闭" />
+                            <ComboBoxItem Content="仅非计费网络" />
+                            <ComboBoxItem Content="允许移动数据" />
+                        </ComboBox>
+                        <TextBlock Text="仅这台电脑生效。无法判断是否计费时默认不预加载。选择「允许移动数据」可用所有网络，仍遵守系统省流量和无损下载限制。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="PreloadProfileCombo" Header="网络状况" HorizontalAlignment="Stretch" SelectionChanged="OnPreloadChanged">
+                                <ComboBoxItem Content="常规" />
+                                <ComboBoxItem Content="弱网" />
+                            </ComboBox>
+                            <ComboBox x:Name="PreloadLimitCombo" Grid.Column="1" Header="临时预缓存上限" HorizontalAlignment="Stretch" SelectionChanged="OnPreloadChanged">
+                                <ComboBoxItem Content="32 MB" />
+                                <ComboBoxItem Content="64 MB" />
+                                <ComboBoxItem Content="128 MB" />
+                            </ComboBox>
+                        </Grid>
+                        <TextBlock Text="本首缓冲完整、播放稳定后，常规在剩余 60 秒内准备下一首，弱网提前到 120 秒。关闭不影响正常缓冲和离线播放。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Spacing="3">
+                                <TextBlock x:Name="PreloadUsage" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                                <TextBlock Text="清理会停止本次预加载，保留正在播放的文件和永久下载。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="清理预缓存" Click="OnClearPreload" VerticalAlignment="Center" CornerRadius="10" />
                         </Grid>
                     </StackPanel>
                 </Expander>
@@ -632,7 +679,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="保存并试一下" Click="OnSavePublicUrlClick" />
                             <Button Grid.Column="2" Content="恢复安装地址" Click="OnClearPublicUrlClick" CornerRadius="10" Padding="12,6" />
                         </Grid>
-                        <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Border Height="1" Background="{ThemeResource TfLineBrush}" Margin="0,4" />
                         <TextBlock Text="在外面也想听？" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                         <TextBlock Text="填一个在外面能打开 TrackFerry 的网址（例如 https://music.example.com），在家听原文件，在外自动切换并省流量。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
@@ -646,7 +693,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="检测并保存" Click="OnSaveAwayUrlClick" />
                             <Button x:Name="DeleteAwayUrlBtn" Grid.Column="2" Content="删除在外地址" Click="OnDeleteAwayUrlClick" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
                         </Grid>
-                        <TextBlock x:Name="AwayUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="AwayUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <TextBlock x:Name="AwayStateText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <TextBlock Text="127.0.0.1 和 localhost 指的是音箱自己，要填这台 NAS 在局域网里的地址。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -1469,13 +1516,14 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="12" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <controls:MorphIcon Kind="House" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
-                                <StackPanel Spacing="1">
+                                <StackPanel Grid.Column="1" Spacing="1">
                                     <TextBlock Text="Home Assistant" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="把音箱正在放的歌、歌词和封面实时给它，也能从它那里点歌、播报和控制音箱" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="把音箱正在放的歌、歌词和封面实时给它，也能从它那里点歌、播报和控制音箱。TrackFerry 官方集成需 Home Assistant Core 2026.11.1 或更新。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                             <TextBlock x:Name="HaSummaryText" Grid.Column="1" Text="已关闭" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" Margin="0,0,8,0" />
                         </Grid>
                     </Expander.Header>
@@ -1797,6 +1845,7 @@
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                         <TextBlock Text="这台电脑" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                                         <TextBlock x:Name="NativeAppVersionText" FontSize="20" FontWeight="Bold" CharacterSpacing="-10" Foreground="{ThemeResource TfInkBrush}" />
+                                        <TextBlock Text="{StaticResource TfDesktopRequirements}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Grid>
                                 <Grid Grid.Row="1" ColumnSpacing="10">
@@ -1867,6 +1916,21 @@
                         <TextBox x:Name="UpdateProxyBox" Header="连不上 GitHub 时可以设置代理，只用于检查和下载更新" PlaceholderText="http://192.168.1.2:7890" />
                         <Button Grid.Column="1" Content="不用代理" Click="OnClearUpdateProxyClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="12,7" />
                         <Button Grid.Column="2" Content="保存并测试" Click="OnSaveUpdateProxyClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="iOS 内测已开放" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="{StaticResource TfBetaRequirements}" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
+                            <TextBlock Text="仅限老祖，凭满 ¥20 的微信赞赏单号激活" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
+                        </StackPanel>
+                        <HyperlinkButton Grid.Column="1" Content="查看内测 ↗" NavigateUri="https://github.com/madrays/trackferry/releases/tag/apple-beta"
+                                         AutomationProperties.Name="查看 iOS 内测说明与下载页，在浏览器打开" VerticalAlignment="Center"
+                                         Foreground="{ThemeResource TfStoneBrush}" FontSize="12.5" Padding="10,6" />
                     </Grid>
 
                     <Grid ColumnSpacing="16">

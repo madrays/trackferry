@@ -182,7 +182,7 @@ func (f *Filler) pass(ctx context.Context) {
 // cover is a platform's picture for the song's album, or "".
 func (f *Filler) cover(ctx context.Context, t store.TrackRow) string {
 	album := names.Norm(t.Album)
-	c, ok := f.Online.Lookup(ctx, t.Title, t.Artist, t.DurationMS, nil, func(c online.Candidate) bool {
+	c, ok := f.Online.MetadataLookup(ctx, t.Title, t.Artist, t.DurationMS, nil, func(c online.Candidate) bool {
 		return c.Cover != "" && (album == "" || names.Norm(c.Album) == album)
 	})
 	if !ok {
@@ -212,26 +212,39 @@ func (f *Filler) Lyrics(ctx context.Context, t store.TrackRow) (text, from strin
 // LookLyrics asks the platforms, one at a time, for the same song's lyrics: same title and
 // singer, about as long. not is a platform already asked. from is the platform that had them.
 func (f *Filler) LookLyrics(ctx context.Context, title, artist string, durationMS int64, not string) (text, from string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	// Platform by platform: one that has the song may still have no lyrics for it.
 	asked := map[string]bool{not: not != ""}
-	for range 4 {
-		c, ok := f.Online.Lookup(ctx, title, artist, durationMS, func(s string) bool { return asked[s] }, func(online.Candidate) bool { return true })
+	type fallback struct {
+		song online.Candidate
+		text string
+	}
+	var plain []fallback
+	for ctx.Err() == nil {
+		c, ok := f.Online.MetadataLookup(ctx, title, artist, durationMS, func(s string) bool { return asked[s] }, func(online.Candidate) bool { return true })
 		if !ok {
 			break
 		}
+		if c.Source == "" || asked[c.Source] {
+			break
+		}
 		asked[c.Source] = true
-		candidate, _ := f.Online.LyricsOf(ctx, c)
+		candidate, _ := f.Online.MetadataLyricsOf(ctx, c)
 		if audio.HasTimedLyrics(candidate) {
 			return candidate, c.Source
 		}
-		if text == "" && strings.TrimSpace(candidate) != "" {
-			text, from = candidate, c.Source
-		}
-		if ctx.Err() != nil {
-			break
+		if strings.TrimSpace(candidate) != "" {
+			plain = append(plain, fallback{c, candidate})
 		}
 	}
-	return text, from
+	// A server may have been removed or replaced while we looked for timed lyrics.
+	for _, p := range plain {
+		if f.Online.MetadataCurrent(p.song) {
+			return p.text, p.song.Source
+		}
+	}
+	return "", ""
 }
 
 // SongCover is the cover a song shows everywhere when where it came from has none: the
@@ -253,7 +266,7 @@ func (f *Filler) SongCover(ctx context.Context, title, artist, album string, dur
 		return ""
 	}
 	want := names.Norm(album)
-	c, ok := f.Online.Lookup(ctx, title, artist, durationMS, nil, func(c online.Candidate) bool {
+	c, ok := f.Online.MetadataLookup(ctx, title, artist, durationMS, nil, func(c online.Candidate) bool {
 		return c.Cover != "" && (want == "" || names.Norm(c.Album) == want)
 	})
 	if !ok && ctx.Err() != nil {

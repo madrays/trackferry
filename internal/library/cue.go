@@ -1,12 +1,12 @@
 package library
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,11 +53,13 @@ func currentCueReason(reason string) string {
 	return reason
 }
 
-// Include the same listing fields as a verified cache hit. A repair, a new
-// import or a different account must not inherit the earlier failure.
-func cueFingerprint(t store.TrackRow) string {
-	raw, _ := json.Marshal([]any{t.GUID, t.Cue.Source, t.FilePath, t.AddedMS})
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
+const (
+	cueRetryDelay = 24 * time.Hour
+	cueRetryLimit = 32
+)
+
+func cueLengthMismatch(reason string) bool {
+	return reason == cueBadLength || reason == dtsBadLength
 }
 
 type cueBatch struct {
@@ -65,9 +67,114 @@ type cueBatch struct {
 	generation   uint64
 	report, part *Report
 	tracks       []store.TrackRow
+	retries      map[string]store.CueRejection // GUID -> rejection kept until verification
 	// Only the single verification worker touches these results. A five-minute
 	// rescan can supersede a batch just before its five-minute publication.
 	pending []cueCheck
+}
+
+type cueRetry struct {
+	track   *store.TrackRow
+	prior   store.CueRejection
+	attempt uint64
+}
+
+type cueAttempt struct {
+	key   string
+	order uint64
+}
+
+// A timeout can return after the next scan has already replaced this batch.
+// Remember only the order, never publish a stale result or cache a network error.
+func (l *Library) deferCue(t store.TrackRow) {
+	key := t.CueFingerprint()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cueAttempts == nil {
+		l.cueAttempts = make(map[string]cueAttempt)
+	}
+	l.cueAttemptSeq++
+	l.cueAttempts[t.GUID] = cueAttempt{key, l.cueAttemptSeq}
+}
+
+// Called under mu. Limit the history to this listing's candidates, including
+// retries beyond the cap. Untried songs with the oldest deadlines go first.
+func (l *Library) queueCues(b *cueBatch, rep *Report, due []cueRetry) {
+	if len(l.cueAttempts) > 0 {
+		keep := make(map[string]cueAttempt)
+		retain := func(t store.TrackRow) uint64 {
+			if a, ok := l.cueAttempts[t.GUID]; ok && a.key == t.CueFingerprint() {
+				keep[t.GUID] = a
+				return a.order
+			}
+			return 0
+		}
+		for _, t := range b.tracks {
+			retain(t)
+		}
+		for i := range due {
+			due[i].attempt = retain(*due[i].track)
+		}
+		l.cueAttempts = keep
+	}
+	if len(due) == 0 {
+		return
+	}
+	slices.SortStableFunc(due, func(a, b cueRetry) int {
+		if a.attempt != b.attempt {
+			return cmp.Compare(a.attempt, b.attempt)
+		}
+		return cmp.Compare(a.prior.RetryAfterMS, b.prior.RetryAfterMS)
+	})
+	n := min(len(due), cueRetryLimit)
+	for _, r := range due[n:] {
+		rep.skip(currentCueReason(r.prior.Reason), r.track.Title)
+	}
+	b.part = rep
+	rep.CuePending += n
+	b.retries = make(map[string]store.CueRejection, n)
+	for _, r := range due[:n] {
+		b.retries[r.track.GUID] = r.prior
+		b.tracks = append(b.tracks, *r.track)
+	}
+}
+
+// An in-flight check may have timed out since the listing was read. Order
+// each group just before starting, then alternate which queue goes first.
+func (l *Library) orderCues(b *cueBatch) {
+	n := len(b.tracks) - len(b.retries)
+	fresh, retries := b.tracks[:n], b.tracks[n:]
+	var order map[string]uint64
+	l.mu.RLock()
+	if len(l.cueAttempts) > 0 {
+		order = make(map[string]uint64, min(len(l.cueAttempts), len(b.tracks)))
+		for _, t := range b.tracks {
+			if a, ok := l.cueAttempts[t.GUID]; ok && a.key == t.CueFingerprint() {
+				order[t.GUID] = a.order
+			}
+		}
+	}
+	l.mu.RUnlock()
+	if len(order) > 0 {
+		byAttempt := func(a, b store.TrackRow) int { return cmp.Compare(order[a.GUID], order[b.GUID]) }
+		slices.SortStableFunc(fresh, byAttempt)
+		slices.SortStableFunc(retries, byAttempt)
+	}
+	if len(retries) == 0 || len(fresh) == 0 {
+		return
+	}
+	k := min(len(fresh), len(retries))
+	first := fresh[:k]
+	front := make([]store.TrackRow, 0, k+len(retries))
+	for i, t := range retries {
+		if len(first) > 0 && (i > 0 || b.scanID%2 == 1) {
+			front = append(front, first[0])
+			first = first[1:]
+		}
+		front = append(front, t)
+	}
+	front = append(front, first...)
+	b.tracks = slices.Replace(fresh, 0, k, front...)
 }
 
 func (r *Report) skip(why, name string) {
@@ -112,6 +219,7 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		b.pending = nil
 		return nil
 	}
+	l.orderCues(b)
 	// Reuse only the measured audio. IDs, titles and other metadata come
 	// from the new listing. Transient failures always get a fresh attempt.
 	prior := make(map[string]cueCheck, len(b.pending))
@@ -121,9 +229,9 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		}
 	}
 	b.pending = nil
-	todo := make([]store.TrackRow, 0, len(b.tracks))
+	todo := b.tracks[:0]
 	for _, t := range b.tracks {
-		if old, ok := prior[t.GUID]; ok && cueFingerprint(old.track) == cueFingerprint(t) {
+		if old, ok := prior[t.GUID]; ok && old.track.CueFingerprint() == t.CueFingerprint() {
 			t.Cue, t.Size, t.DurationMS, t.SampleRate = old.track.Cue, old.track.Size, old.track.DurationMS, old.track.SampleRate
 			b.pending = append(b.pending, cueCheck{t, old.why})
 		} else {
@@ -159,6 +267,8 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case l.CueCache.Scope() != t.Cue.Source.Scope:
+			return feiniu.ErrNotLinked
 		case t.Cue.Source.DTS && errors.Is(err, feiniu.ErrCueLength):
 			why = dtsBadLength
 		case t.Cue.Source.DTS && err != nil:
@@ -172,6 +282,9 @@ func (l *Library) verifyCues(ctx context.Context, b *cueBatch) error {
 			why = cueUnavailable
 		default:
 			t.Cue, t.Size, t.DurationMS, t.SampleRate = cue, size, got.Duration.Round(time.Millisecond).Milliseconds(), got.SampleRate
+		}
+		if why == unavailableReason(t) {
+			l.deferCue(t)
 		}
 		b.pending = append(b.pending, cueCheck{t, why})
 		if i == 0 || i == len(todo)-1 || len(b.pending) >= 256 || time.Since(last) >= 5*time.Minute {
@@ -191,36 +304,53 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 	checks := b.pending
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if l.cueGeneration.Load() != b.generation || b.tracks[0].Cue.Source.Scope != l.CueCache.Scope() {
 		return nil
 	}
-	var good []store.TrackRow
-	var gone []int64
-	rejected := map[string]string{}
+	now := time.Now()
+	changes := store.CueChecks{Reject: map[string]store.CueRejection{}, Forget: map[string]store.CueRejection{}}
 	for _, c := range checks {
-		if c.why == "" {
-			good = append(good, c.track)
-		} else if c.why != unavailableReason(c.track) {
-			rejected[cueFingerprint(c.track)] = c.why
+		prior, retry := b.retries[c.track.GUID]
+		switch {
+		case c.why == "":
+			changes.Verified = append(changes.Verified, c.track)
+			if retry {
+				changes.Forget[c.track.CueFingerprint()] = prior
+			}
+		case c.why == unavailableReason(c.track):
+			if retry {
+				// Keep the last definite reason. Try again next scan, behind
+				// songs already waiting, without memorizing a network failure.
+				prior.RetryAfterMS = now.UnixMilli()
+				changes.Reject[c.track.CueFingerprint()] = prior
+			}
+		default:
+			key := c.track.CueFingerprint()
+			r := store.CueRejection{Reason: c.why, Scope: c.track.Cue.Source.Scope}
+			if cueLengthMismatch(c.why) {
+				if retry {
+					r.Reason, r.TrackID = prior.Reason, prior.TrackID
+				} else if c.track.ID > 0 {
+					// A new file under the same GUID must not inherit the old alarm.
+					if old, ok := l.cueAt(c.track.Path); ok && old.ID == c.track.ID && old.CueFingerprint() == key {
+						r.TrackID = old.ID
+					}
+				}
+				r.RetryAfterMS = now.Add(cueRetryDelay).UnixMilli()
+			}
+			changes.Reject[key] = r
 			if c.track.ID != 0 {
-				gone = append(gone, c.track.ID)
+				changes.Drop = append(changes.Drop, c.track.ID)
 			}
 		}
 	}
-	if len(good) > 0 {
-		if err := l.st.SaveTracks(ctx, b.scanID, good, nil); err != nil {
-			return err
-		}
-	}
-	if len(gone) > 0 {
-		if err := l.st.DropTracks(ctx, gone); err != nil {
-			return err
-		}
-	}
-	if err := l.st.UpdateCueRejections(ctx, rejected, nil); err != nil {
+	if err := l.st.SaveCueChecks(ctx, b.scanID, changes); err != nil {
 		return err
 	}
-	if len(good) > 0 || len(gone) > 0 {
+	if len(changes.Verified) > 0 || len(changes.Drop) > 0 {
 		if err := l.Load(ctx); err != nil {
 			l.mu.Lock()
 			l.loaded = false
@@ -231,8 +361,8 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 	l.mu.Lock()
 	update := func(rep *Report) {
 		rep.CuePending -= len(checks)
-		rep.Added += len(good)
-		rep.Removed += int64(len(gone))
+		rep.Added += len(changes.Verified)
+		rep.Removed += int64(len(changes.Drop))
 		for _, c := range checks {
 			if c.why != "" {
 				rep.skip(c.why, c.track.Title)
@@ -243,7 +373,7 @@ func (l *Library) publishCues(ctx context.Context, b *cueBatch) error {
 	if b.report != b.part {
 		update(b.report)
 	}
-	for _, t := range good {
+	for _, t := range changes.Verified {
 		for i := range b.part.Roots {
 			if b.part.Roots[i].Name == t.Root {
 				b.part.Roots[i].Tracks++
@@ -292,6 +422,9 @@ func (l *Library) cueAt(rel string) (store.TrackRow, bool) {
 
 func (l *Library) IsCue(guid string) bool {
 	x := l.index()
+	if x.feiniu.hidden[guid] {
+		return true
+	}
 	if _, cut := x.feiniu.refs[RemotePrefix+guid]; cut {
 		return x.feiniu.singles[guid] == ""
 	}

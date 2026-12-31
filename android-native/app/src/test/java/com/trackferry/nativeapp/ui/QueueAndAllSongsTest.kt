@@ -3,6 +3,9 @@ package com.trackferry.nativeapp.ui
 import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.playlistSongs
+import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.player.withoutSelected
 import com.trackferry.nativeapp.model.ArtworkPalette
 import com.trackferry.nativeapp.model.LibrarySnapshot
 import com.trackferry.nativeapp.network.ClientApiService
@@ -21,6 +24,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class QueueAndAllSongsTest {
+    @Test fun filteredQueueKeepsDuplicateOccurrencesAndThePlayingClock() {
+        val song = tracks(1).single().copy(title = "虚构歌", artist = "甲")
+        val other = song.copy(id = "other", title = "另一首")
+        val queue = listOf(song, other, song, other, song)
+        val state = PlaybackSnapshot(queue, currentIndex = 2, isPlaying = true, positionMs = 2400,
+            originalRanks = listOf(1, 4, 0, 2, 3))
+        val found = queueMatches(queue, "甲 虚构")
+        assertEquals(listOf(0, 2, 4), found)
+        val edited = withoutSelected(state, setOf(found.first(), found.last()))
+        assertEquals(listOf(other, song, other), edited.queue)
+        assertEquals(1, edited.currentIndex)
+        assertEquals(2400L, edited.positionMs)
+        assertTrue(edited.isPlaying)
+        assertEquals(listOf(4, 0, 2), edited.originalRanks)
+        assertTrue(runCatching { withoutSelected(state, found.toSet()) }.isFailure)
+    }
+
+    @Test fun fullPlaylistKeepsMixedIdentitiesAndRejectsTruncation() {
+        val first = tracks(1).single().copy(id = "17")
+        val second = first.copy(id = "music:17", sourceKey = "music")
+        val list = List(701) { first.copy(id = (it + 1).toString()) } + second + first
+        val entries = playlistSongs(list)
+        assertEquals(702, entries.length())
+        assertEquals(701, entries.getJSONObject(700).getInt("track_id"))
+        assertEquals("music:17", entries.getJSONObject(701).getString("key"))
+        assertTrue(runCatching { playlistSongs(list + second.copy(id = "music:333", restricted = true)) }.isFailure)
+        assertTrue(runCatching { playlistSongs(List(2001) { first.copy(id = (it + 1).toString()) }) }.isFailure)
+    }
+
     @Test fun folderRowsKeepTheOriginalIndexAcrossReloadAndFiltering() {
         val song = tracks(1).single().copy(title = "甲")
         val source = listOf(song, song.copy(id = "other", title = "乙"), song)
@@ -29,6 +61,17 @@ class QueueAndAllSongsTest {
         assertEquals(listOf(0, 2), rows.shown.indices.map(rows::sourceIndex))
         assertEquals(2, FolderRows(refreshed, "甲").sourceIndex(1))
         assertEquals(2, FolderRows(refreshed).sourceIndex(2))
+    }
+
+    @Test fun filteredPlaylistMapsTheSameObjectToTwoPlayableOccurrences() {
+        val song = tracks(1).single().copy(title = "甲")
+        val blocked = song.copy(id = "locked", restricted = true)
+        val source = listOf(song, blocked, song.copy(id = "second", title = "乙"), song)
+        val view = playlistView(source, "甲", 3) { true }
+        assertEquals(listOf(0, null, 2), view.positions)
+        assertEquals(listOf(song, source[2], song), view.playable)
+        assertEquals(2, view.resumePosition)
+        assertEquals(null, playlistView(source, "", 1) { true }.resumePosition)
     }
 
     @Test fun playlistResumeUsesTheSavedOccurrenceBeforeLookingUpTheSong() {
@@ -247,7 +290,7 @@ class QueueAndAllSongsTest {
     }
 
     @Test
-    fun offlineMirrorAllSongsPagesFullLibraryAndDisablesNameSort() = runBlocking {
+    fun offlineMirrorAllSongsPagesFullLibraryInBothOrders() = runBlocking {
         val totalTracks = 5030
         val allTracks = tracks(totalTracks)
         // 模拟 publishMirror 只放前 60 首到内存快照，trackCount 为完整总数
@@ -267,28 +310,22 @@ class QueueAndAllSongsTest {
         }
 
         val state = AllSongsState(pageSize = 50)
-        // 假设之前在线选了按名称排序，断网后加载应回退到最近收录，标记名称排序不可用，且能完整翻到第 101 页
         state.sortBy("name")
-        val small = LibrarySnapshot(tracks = allTracks.take(150))
-        state.load(null, null, small, true)
-        state.go(3)
-        state.load(null, null, small, true)
-        assertEquals(3, state.page)
-        state.load(app = null, mirror = null, library = snapshot, live = false, fetchMirrorPage = fetcher)
-
-        assertEquals(1, state.page)
-        assertFalse(state.nameSortAvailable)
-        assertEquals("added", state.sort)
+        state.load(null, null, snapshot, false, fetcher)
+        assertEquals("name", state.sort)
         assertEquals(totalTracks, state.total)
         assertEquals(101, state.pages)
-        assertEquals(50, state.items.size)
-        assertEquals("t-1", state.items.first().id)
+        assertEquals("t-5030", state.items.first().id)
+        state.go(101)
+        state.load(null, null, snapshot, false, fetcher)
+        assertEquals(30, state.items.size)
+        val collator = java.text.Collator.getInstance(java.util.Locale.CHINA)
+        assertEquals(allTracks.sortedWith { a, b -> collator.compare(a.title, b.title) }.takeLast(30), state.items)
 
-        // 断网下再次点击按名称排序应被忽略
-        val reqBefore = state.request
-        state.sortBy("name")
-        assertEquals("added", state.sort)
-        assertEquals(reqBefore, state.request)
+        state.sortBy("added")
+        state.load(null, null, snapshot, false, fetcher)
+        assertEquals(1, state.page)
+        assertEquals("t-1", state.items.first().id)
 
         // 翻到最后一页（超过 60 首预览，验证不截断、逐页游标直达）
         state.go(101)
@@ -359,7 +396,6 @@ class QueueAndAllSongsTest {
             NetworkRepository.CatalogPage(rows, if (read == source.size) null else JSONObject().put("n", read), false)
         }
         assertEquals(5000, read)
-        assertTrue(state.nameSortAvailable)
         assertEquals(50, state.items.size)
         assertEquals("阿", state.items.first().title)
         val before = state.items
@@ -368,7 +404,7 @@ class QueueAndAllSongsTest {
             read += size
             NetworkRepository.CatalogPage(source.take(size), JSONObject().put("n", read), false)
         }
-        assertEquals(5000, read)
+        assertEquals(2000, read) // 第二页重复，立即停止
         assertTrue(state.error != null)
         assertEquals(before, state.items)
     }
@@ -377,8 +413,7 @@ class QueueAndAllSongsTest {
         val state = AllSongsState()
         val snapshot = LibrarySnapshot(tracks = tracks(60), trackCount = 5001)
         state.sortBy("name")
-        state.load(null, null, snapshot, true) { _, _ -> error("不能用收录时间冒充歌名顺序") }
-        assertTrue(state.nameSortAvailable)
+        state.load(null, null, snapshot, true) { _, _ -> null }
         assertEquals("name", state.sort)
         assertTrue(state.items.isEmpty())
         assertEquals(5001, state.total)
@@ -386,7 +421,8 @@ class QueueAndAllSongsTest {
         state.sortBy("name")
         assertTrue(state.request > prev)
         state.load(null, null, snapshot, false) { _, size -> NetworkRepository.CatalogPage(snapshot.tracks.take(size), JSONObject(), false) }
-        assertEquals("added", state.sort)
+        assertEquals("name", state.sort)
+        assertTrue(state.error != null)
         state.load(null, null, snapshot, true)
         assertEquals("name", state.sort)
     }

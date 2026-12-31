@@ -27,13 +27,18 @@ import (
 	"trackferry/internal/takeover"
 )
 
-func TestFeiniuCuePlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, false) }
-func TestFeiniuDTSPlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, true) }
+func TestFeiniuCuePlayback(t *testing.T)    { testFeiniuVerifiedPlayback(t, "cue") }
+func TestFeiniuDTSPlayback(t *testing.T)    { testFeiniuVerifiedPlayback(t, "dts") }
+func TestFeiniuWMACuePlayback(t *testing.T) { testFeiniuVerifiedPlayback(t, "wma-cue") }
 
-func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
-	// The original would serve an entire album. No playback path may ask for it.
+func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
+	// Neither an entire album nor an unsupported original may reach a player.
 	var originals, starts atomic.Int32
 	var broken, changed atomic.Bool
+	ffmpeg, missingMS := "unused", int64(960)
+	if kind == "wma-cue" {
+		ffmpeg, missingMS = "", 0
+	}
 	frame := make([]byte, 960)
 	copy(frame, []byte{0xff, 0xfb, 0xe4, 0x64})
 	audio := bytes.Repeat(frame, 80)
@@ -48,9 +53,13 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 		case "/track/list":
 			song := feiniu.Song{GUID: "cue", Cue: true, Title: "第十首", TrackNo: 10, Duration: 2880}
 			song.Audio.Path, song.Audio.Size, song.Audio.SampleRate, song.Audio.Bits = "disc.flac", 500000000, 48000, 24
-			if dts {
+			switch kind {
+			case "dts":
 				song.Title, song.Cue = "远山飞鸟", false
 				song.Audio.Path, song.Audio.Codec = "音轨.wav", "DTS"
+			case "wma-cue":
+				song.Duration = 2000
+				song.Audio.Path, song.Audio.Format, song.Audio.Codec = "disc.WMA", "wma", "wmav2"
 			}
 			reply(map[string]any{"list": []feiniu.Song{song}, "total": 1})
 		case "/track/transcode":
@@ -61,7 +70,11 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 			}
 			reply(map[string]any{"status": "success", "url": "/music/api/v1/track/hls/cue/index.m3u8"})
 		case "/track/hls/cue/index.m3u8":
-			fmt.Fprint(w, "#EXTM3U\n#EXTINF:1.92,\n1.m4s\n#EXTINF:0.96,\n2.m4s\n#EXT-X-ENDLIST\n")
+			fmt.Fprint(w, "#EXTM3U\n#EXTINF:1.92,\n1.m4s\n")
+			if missingMS != 0 {
+				fmt.Fprint(w, "#EXTINF:0.96,\n2.m4s\n")
+			}
+			fmt.Fprint(w, "#EXT-X-ENDLIST\n")
 		case "/track/hls/cue/1.m4s":
 			if changed.Load() {
 				other := bytes.Clone(segment)
@@ -97,7 +110,7 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 	lib := s.Library
 	lib.Servers = []library.Server{library.Feiniu{FeiniuAPI: fn}}
 	s.Stream.SetBase("http://music.example.com")
-	s.Stream.MP3 = stream.NewMP3("unused", t.TempDir(), 1<<20)
+	s.Stream.MP3 = stream.NewMP3(ffmpeg, t.TempDir(), 1<<20)
 	lib.CueCache = &feiniu.CueCache{Manager: fn, MP3: s.Stream.MP3}
 	fn.IndexedCue = lib.IsCue
 	s.Stream.Media = lib.Media
@@ -141,6 +154,9 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 	if _, err := restarted.Open(ctx, song.GUID, ""); !errors.Is(err, feiniu.ErrCue) {
 		t.Fatal(err)
 	}
+	if lyric, err := restarted.Lyrics(ctx, song.GUID); err != nil || lyric != "本首歌词" {
+		t.Fatal(lyric, err)
+	}
 	m := reopened.Media(song.Path)
 	if m == nil {
 		t.Fatal("lost media on restart")
@@ -177,6 +193,9 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 	}
 	for _, choice := range choices {
 		query := "?quality=" + choice.Quality + "&codec=" + choice.Codec
+		if kind == "wma-cue" || kind == "dts" {
+			query += "&wma=original"
+		}
 		for _, action := range []string{"/download/", "/stream/"} {
 			path := clientAPI + action + id + query
 			w := clientCall(h, "GET", path, token, "", map[string]string{"Range": "bytes=123-456", "If-Range": etag}, "")
@@ -202,10 +221,15 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 			}
 		}
 		w := httptest.NewRecorder()
-		s.tech(w, httptest.NewRequest("GET", "/api/tech?track="+id+"&kbps="+choice.Quality+"&codec="+choice.Codec, nil))
+		s.tech(w, httptest.NewRequest("GET", "/api/tech"+query+"&track="+id+"&kbps="+choice.Quality, nil))
 		var v techView
-		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Format != choice.Format || v.Kbps != choice.Kbps || v.Cue == dts || v.DTS != dts || !v.Known || v.From == "" || v.Origin != "feiniu" || v.MissingTailMS != 960 {
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Format != choice.Format || v.Kbps != choice.Kbps ||
+			v.Cue != (kind != "dts") || v.DTS != (kind == "dts") ||
+			!v.Known || v.From == "" || v.Origin != "feiniu" || v.MissingTailMS != missingMS {
 			t.Fatal(v, err)
+		}
+		if kind == "dts" && v.From != "DTS" || kind == "wma-cue" && !strings.Contains(v.From, "WMA") {
+			t.Fatal(v)
 		}
 	}
 	d := takeover.Dispatcher{Streams: s.Stream, Log: s.Log, MP3: func(string) bool { return true }}
@@ -257,7 +281,7 @@ func testFeiniuVerifiedPlayback(t *testing.T, dts bool) {
 	if w.Code != 502 {
 		t.Fatal("old speaker token served new audio", w.Code)
 	}
-	// Eviction followed by failure must not reach a fallback even with ffmpeg configured.
+	// Eviction followed by failure must not reach a fallback with or without ffmpeg.
 	broken.Store(true)
 	s.Stream.MP3.SetDir(t.TempDir())
 	w = clientCall(h, "GET", clientAPI+"/download/"+id+"?quality=128&codec=aac", token, "", nil, "")

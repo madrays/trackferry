@@ -52,7 +52,11 @@ public sealed class GlobalHotkeyManager : IDisposable
         if (_disposed || _enabled == enabled) return;
         _enabled = enabled;
         if (enabled) RegisterAll();
-        else UnregisterAll();
+        else
+        {
+            UnregisterAll();
+            _conflicts.Clear();
+        }
     }
 
     /// <summary>被别的程序占掉、没注册上的组合；设置页据此提示。</summary>
@@ -101,7 +105,9 @@ public sealed class GlobalHotkeyManager : IDisposable
         if (uMsg == Win32Interop.WM_HOTKEY)
         {
             var id = wParam.ToInt32();
-            _ = HandleHotkeyAsync(id);
+            if (id is < HotkeyPlayPause or > HotkeyToggleLyricsLock)
+                return Win32Interop.DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            if (_enabled && !_disposed) _ = HandleHotkeyAsync(id);
             return IntPtr.Zero;
         }
         return Win32Interop.DefSubclassProc(hWnd, uMsg, wParam, lParam);

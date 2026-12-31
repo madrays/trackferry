@@ -14,6 +14,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.compose.ui.graphics.toArgb
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -28,6 +29,11 @@ import coil.imageLoader
 import coil.memory.MemoryCache
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.SettableFuture
+import com.trackferry.nativeapp.data.catalogSlice
+import com.trackferry.nativeapp.data.libraryNumber
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
@@ -71,7 +77,8 @@ class TrackFerryPlaybackService : MediaLibraryService() {
         // 直接复用 PlaybackController 持有的全进程唯一 ExoPlayer，杜绝双实例幽灵声道
         val exo = app.playbackController.getOrCreatePlayer()
         player = exo
-        val sessionPlayer = SessionForwardingPlayer(exo, app)
+        val catalog = LibraryCallback(app)
+        val sessionPlayer = SessionForwardingPlayer(exo, app, catalog)
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -83,7 +90,7 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, sessionPlayer, LibraryCallback(app))
+        mediaLibrarySession = MediaLibrarySession.Builder(this, sessionPlayer, catalog)
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(TrackFerryArtworkBitmapLoader(app, bitmapExecutor))
             .build()
@@ -120,7 +127,21 @@ class TrackFerryPlaybackService : MediaLibraryService() {
     private class SessionForwardingPlayer(
         exo: ExoPlayer,
         private val app: TrackFerryApp,
+        private val catalog: LibraryCallback,
     ) : ForwardingPlayer(exo) {
+        private fun select(items: List<MediaItem>, index: Int = 0) {
+            val track = catalog.resolve(items.getOrNull(index.coerceAtLeast(0))?.mediaId) ?: return
+            app.playbackController.playLibrary(track, "added", online = false, onPhone = true)
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>) = select(mediaItems)
+        override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) = select(mediaItems)
+        override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) =
+            select(mediaItems, startIndex)
+        override fun setMediaItem(mediaItem: MediaItem) = select(listOf(mediaItem))
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) = select(listOf(mediaItem))
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) = select(listOf(mediaItem))
+
 
         override fun getAvailableCommands(): Player.Commands {
             val base = super.getAvailableCommands()
@@ -177,7 +198,17 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             app.playbackController.seekTo(positionMs)
         }
 
+        override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+            // 系统控制器也会用带下标的重载。播放器只装当前一首，断线续播也要记住定位。
+            if (mediaItemIndex == currentMediaItemIndex && positionMs != C.TIME_UNSET) {
+                seekTo(positionMs)
+            } else {
+                super.seekTo(mediaItemIndex, positionMs)
+            }
+        }
+
         override fun play() {
+            if (app.playbackController.loadingLibrary) return
             app.mv.onPress(true)
             app.playbackController.playFromSession()
         }
@@ -203,6 +234,7 @@ class TrackFerryPlaybackService : MediaLibraryService() {
         override fun setPlayWhenReady(playWhenReady: Boolean) {
             app.mv.onPress(playWhenReady)
             if (playWhenReady) {
+                if (app.playbackController.loadingLibrary) return
                 app.playbackController.playFromSession()
             } else {
                 app.playbackController.pauseFromSession()
@@ -419,25 +451,112 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            val tracks = app.repository.library.value.tracks
-            val items = tracks.map { t ->
-                MediaItem.Builder()
-                    .setMediaId(t.id)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(t.title)
-                            .setDisplayTitle(t.title)
-                            .setArtist(t.artist)
-                            .setSubtitle(t.artist)
-                            .setAlbumTitle(t.album)
-                            .setArtworkUri(t.sessionArtworkUri())
-                            .setIsBrowsable(false)
-                            .setIsPlayable(true)
-                            .build()
-                    )
-                    .build()
+            val empty = LibraryResult.ofItemList(ImmutableList.copyOf(emptyList<MediaItem>()), params)
+            val config = app.serverConfig.value
+            if (config.isSandboxMode || config.deviceToken.isBlank()) return Futures.immediateFuture(empty)
+            val reply = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            val job = app.writeScope.launch {
+                try {
+                    if (!app.hasMediaLibrary()) kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        app.currentMe.first { it.userId > 0 }
+                    }
+                    val repo = app.networkRepository
+                    if (config.deviceToken != app.serverConfig.value.deviceToken || config.serverId != app.serverConfig.value.serverId)
+                        return@launch
+                    val owner = repo.ListSession()
+                    repo.awaitMirror()
+                    if (!owner.current() || !app.hasMediaLibrary()) return@launch
+                    val snapshot = repo.library.value
+                    val count = snapshot.trackCount ?: snapshot.tracks.size
+                    if (binding?.current() != true || revision != snapshot.catalogRevision) {
+                        binding = owner
+                        revision = snapshot.catalogRevision
+                        prefix = java.util.UUID.randomUUID().toString() + "/"
+                        shown.clear()
+                    }
+                    // 有的车机请求一次列完。先分目录，再按请求的页码取歌，避免超出 Binder 限额。
+                    val group = parentId.removePrefix(prefix + "group/").toIntOrNull()
+                    val items = when {
+                        parentId == "root" && pageSize == Int.MAX_VALUE && count > GROUP -> {
+                            mediaRange(page, pageSize, (count - 1) / GROUP + 1).map { n ->
+                                MediaItem.Builder().setMediaId(prefix + "group/" + n)
+                                    .setMediaMetadata(MediaMetadata.Builder()
+                                        .setTitle("第 ${n * GROUP + 1} 至 ${minOf(count, (n + 1) * GROUP)} 首")
+                                        .setIsBrowsable(true).setIsPlayable(false).build()).build()
+                            }
+                        }
+                        parentId == "root" || parentId.startsWith(prefix + "group/") &&
+                            group != null && group >= 0 && group.toLong() * GROUP < count -> {
+                            val offset = (group ?: 0) * GROUP
+                            val range = mediaRange(page, pageSize, if (group == null) count else minOf(GROUP, count - offset))
+                            if (range.isEmpty()) emptyList() else {
+                                val tracks = repo.catalogSlice(offset + range.first, range.last - range.first + 1)
+                                if (!owner.current() || revision != snapshot.catalogRevision || !app.hasMediaLibrary()) return@launch
+                                tracks.filter { it.libraryNumber() != null }.map { track ->
+                                    val id = prefix + track.id
+                                    shown[id] = track
+                                    MediaItem.Builder().setMediaId(id).setMediaMetadata(MediaMetadata.Builder()
+                                        .setTitle(track.title).setDisplayTitle(track.title).setArtist(track.artist)
+                                        .setSubtitle(track.artist).setAlbumTitle(track.album).setArtworkUri(track.sessionArtworkUri())
+                                        .setIsBrowsable(false).setIsPlayable(track.canStart()).build()).build()
+                                }
+                            }
+                        }
+                        else -> emptyList()
+                    }
+                    reply.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                } catch (e: Exception) {
+                    if (app.serverConfig.value.deviceToken == config.deviceToken && !reply.isCancelled)
+                        app.playbackStore.setErrorMessage("曲库读取失败，请重新打开")
+                } finally { reply.set(empty) }
             }
-            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+            reply.addListener({ if (reply.isCancelled) job.cancel() }, MoreExecutors.directExecutor())
+            return reply
         }
+
+        private var binding: com.trackferry.nativeapp.data.NetworkRepository.ListSession? = null
+        private var revision = -1L
+        private var prefix = ""
+        private val shown = object : LinkedHashMap<String, Track>(GROUP, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Track>?) = size > GROUP * 10
+        }
+
+        fun resolve(id: String?): Track? = shown[id]?.takeIf {
+            binding?.current() == true && app.hasMediaLibrary() &&
+                app.networkRepository.library.value.catalogRevision == revision && it.canStart()
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>,
+            startIndex: Int, startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val id = mediaItems.getOrNull(startIndex.coerceAtLeast(0))?.mediaId
+            if (id == null || !id.startsWith(prefix) || binding?.current() != true || !app.hasMediaLibrary()) {
+                return Futures.immediateFailedFuture(IllegalArgumentException("请重新打开曲库"))
+            }
+            val answer = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val owner = binding
+            val job = app.writeScope.launch {
+                try {
+                    if (resolve(id) == null) {
+                        val number = id.removePrefix(prefix).toLongOrNull()
+                        check(number != null && number > 0) { "请选择曲库歌曲" }
+                        val track = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            app.networkRepository.getTrack(number.toString())
+                        }
+                        check(owner === binding && owner?.current() == true && track != null &&
+                            track.libraryNumber() == number && track.canStart()) { "这首歌已不可用" }
+                        shown[id] = track
+                    }
+                    check(resolve(id) != null) { "曲库已更新，请重新打开" }
+                    val item = MediaItem.Builder().setMediaId(id).build()
+                    answer.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, 0L))
+                } catch (e: Exception) { answer.setException(e) }
+            }
+            answer.addListener({ if (answer.isCancelled) job.cancel() }, MoreExecutors.directExecutor())
+            return answer
+        }
+
+        private companion object { const val GROUP = 100 }
     }
 }

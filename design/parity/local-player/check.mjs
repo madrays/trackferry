@@ -247,6 +247,32 @@ async function interactions() {
   await button('关闭').click();
   await page.getByText('关于', { exact: true }).click();
   for (const selector of ['.st-about', '.apps-dl', '.fund-door', '.st-sig']) await page.waitForSelector(selector);
+  const downloads = page.locator('.apps-dl');
+  const fold = downloads.getByRole('button', { name: /iOS.*内测/ });
+  const beta = downloads.getByRole('link', { name: /iOS/ });
+  await downloads.locator('.apps-dl-all').waitFor();
+  assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+  assert.equal(await beta.count(), 0);
+  await fold.press('Enter');
+  assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+  assert.equal(await beta.getAttribute('href'), 'https://github.com/madrays/trackferry/releases/tag/apple-beta');
+  assert.equal(await beta.getAttribute('target'), '_blank');
+  assert.match(await beta.getAttribute('rel'), /noreferrer/);
+  assert.match(await beta.evaluate((link) => document.getElementById(link.getAttribute('aria-describedby')).innerText), /老祖.*¥20.*微信.*单号/);
+  assert.equal(await downloads.getByRole('button', { name: 'APK' }).isEnabled(), true);
+  assert.equal(await downloads.getByRole('button', { name: '安装包' }).isEnabled(), true);
+  assert.equal(await downloads.getByRole('link', { name: '电视盒子 64 位' }).getAttribute('href'),
+    'https://github.com/madrays/trackferry/releases/download/v1.0.0/trackferry-tv-1.0.0-android-arm64-v8a.apk');
+  for (const width of [320, 375, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await downloads.evaluate((el) => el.getBoundingClientRect().right <= innerWidth &&
+      [...el.querySelectorAll('header, button, li, .app-name > *, .app-get, a')].every((n) => n.scrollWidth <= n.clientWidth + 1)),
+      `下载入口不能挤掉说明或操作 ${width}`);
+  }
+  await fold.press('Space');
+  await page.locator('.fund-toggle').click();
+  assert.equal(await page.locator('.crew-join-wx').getAttribute('href'), 'https://tfapi.iuio.de/claim');
+  await page.locator('.fund-toggle').click();
   await page.locator('.fund-door').click();
   await page.locator('.pt-back').click();
   await page.waitForSelector('.st-about');

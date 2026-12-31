@@ -86,7 +86,7 @@ public sealed partial class PartnersPage : Page
     {
         _mates.Clear();
         var funding = await _services.ApiClient.GetFundingAsync();
-        _goals = funding?.Goals is { Count: > 0 } g ? g : TrackFerry.CoreBridge.Models.FundingGoals.Builtin;
+        _goals = funding?.Goals is { Count: > 0 } g ? g.Select(goal => goal.ForDisplay()).ToArray() : FundingGoals.Builtin;
         _raisedFen = funding?.RaisedFen ?? 0;
         if (funding is null || funding.Partners.Count == 0)
         {
@@ -216,7 +216,7 @@ public sealed partial class PartnersPage : Page
     }
 
     /// <summary>
-    /// 「下一程」：一条金色航线从左往右，走到已攒的位置；每一档是一个码头，到了就点亮。
+    /// 一条金色航线从左往右，走到已攒的位置，每一档是一个码头，到了就点亮。
     /// 下面每档一张卡，改过金额的档位把原定金额划掉，后面跟一句为什么。
     /// </summary>
     private void RenderVoyage()
@@ -228,8 +228,8 @@ public sealed partial class PartnersPage : Page
         var top = Math.Max(1, _goals[^1].At);
         var next = _goals.FirstOrDefault(g => g.At > raised);
         VoyageLead.Text = next is null
-            ? $"已经攒下 {FormatFen(_raisedFen)}，所有档位都解锁了，谢谢每一位同路人。"
-            : $"已经攒下 {FormatFen(_raisedFen)}，离「{next.Title}」还差 {FormatFen((int)Math.Round((next.At - raised) * 100))}。第一档已经攒满，谢谢每一位同路人。";
+            ? $"已收到 {FormatFen(_raisedFen)}，赞赏目标已达成。"
+            : $"已收到 {FormatFen(_raisedFen)}，距赞赏目标还差 {FormatFen((int)Math.Round((next.At - raised) * 100))}。";
 
         static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         string Yuan(double v) => FormatFen((int)Math.Round(v * 100));
@@ -347,7 +347,7 @@ public sealed partial class PartnersPage : Page
                 }
                 body.Children.Add(new Border { Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(A(p.Ink, 0x0C)), Child = note });
             }
-            var status = reached ? "已解锁" : doing ? $"还差 {FormatFen((int)Math.Round((g.At - raised) * 100))}" : $"{Yuan(g.At)} 开启";
+            var status = reached ? "赞赏目标已达成" : doing ? $"距赞赏目标还差 {FormatFen((int)Math.Round((g.At - raised) * 100))}" : $"赞赏目标 {Yuan(g.At)}";
             body.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -355,7 +355,7 @@ public sealed partial class PartnersPage : Page
                 Padding = new Thickness(10, 3, 10, 3),
                 CornerRadius = new CornerRadius(10),
                 Background = new SolidColorBrush(reached ? p.Ok : doing ? p.Stone : A(p.Ink, 0x10)),
-                Child = new TextBlock { Text = status, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(reached || doing ? p.Bg : p.Ink2) },
+                Child = new TextBlock { Text = status, FontSize = 12, TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(reached || doing ? p.Bg : p.Ink2) },
             });
 
             var card = new Border

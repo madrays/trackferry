@@ -71,4 +71,64 @@ public sealed class NetworkRouteManagerTests
         Assert.True(await manager.ReachesAsync(next.Home, "srv"));
         Assert.False(await manager.ReachesAsync(next.Home, "another"));
     }
+
+    [Fact]
+    public async Task LateProbeCannotOverrideNewerRouteOrExitSandbox()
+    {
+        var slow = new TaskCompletionSource<PingProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manager = new NetworkRouteManager((url, _, _) => url == Mine().LanUrl
+            ? slow.Task : Task.FromResult(new PingProbeResult(true, "srv", null, 50, 2)));
+        manager.Configure(Mine());
+        var first = manager.EvaluateRouteAsync();
+        await manager.EvaluateRouteAsync(forceWan: true);
+        slow.SetResult(new(true, "srv", null, 1));
+        await first;
+        Assert.Equal(Mine().WanUrl, manager.ActiveBaseUrl);
+        Assert.Equal(2, manager.MinClientProtocol);
+
+        slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = manager.EvaluateRouteAsync();
+        manager.EnterSandboxOfflineMode();
+        slow.SetResult(new(true, "srv", null, 1));
+        await next;
+        Assert.Equal(NetworkRouteKind.SandboxOffline, manager.CurrentRoute);
+        Assert.Empty(manager.ActiveBaseUrl);
+    }
+
+    [Fact]
+    public async Task CancelledRecheckKeepsWorkingRouteAndDoesNotTryFallback()
+    {
+        var calls = 0;
+        using var cancel = new CancellationTokenSource();
+        var manager = new NetworkRouteManager((_, _, ct) =>
+        {
+            if (++calls == 1) return Task.FromResult(new PingProbeResult(true, "srv", null, 10));
+            cancel.Cancel();
+            return Task.FromCanceled<PingProbeResult>(ct);
+        });
+        manager.Configure(Mine());
+        await manager.EvaluateRouteAsync();
+        await manager.EvaluateRouteAsync(ct: cancel.Token);
+        Assert.Equal(2, calls);
+        Assert.Equal(Mine().LanUrl, manager.ActiveBaseUrl);
+    }
+
+    [Fact]
+    public async Task TryingAnotherServerOnlyReplacesConnectionWhenAccepted()
+    {
+        var manager = new NetworkRouteManager((url, _, _) =>
+            Task.FromResult(new PingProbeResult(true, url == Mine().LanUrl ? "srv" : "new", null, 4)));
+        manager.Configure(Mine());
+        await manager.EvaluateRouteAsync();
+        var changes = 0;
+        manager.RouteChanged += (_, _) => changes++;
+        var other = Mine() with { LanUrl = "http://other.example.com", ServerId = "new", DeviceToken = null };
+        var probe = await manager.ProbeAsync(other);
+        Assert.Equal(Mine(), manager.CurrentConfig);
+        Assert.Equal(Mine().LanUrl, manager.ActiveBaseUrl);
+        Assert.Equal(0, changes);
+        manager.Configure(other, probe);
+        Assert.Equal(other.LanUrl, manager.ActiveBaseUrl);
+        Assert.Equal(1, changes);
+    }
 }

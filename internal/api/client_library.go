@@ -97,6 +97,8 @@ func clientTrackFrom(t store.TrackRow) clientTrack {
 	version := ""
 	if t.Cue != nil {
 		version = t.Cue.Version
+	} else if plainWMA(t) {
+		version = strings.Trim(trackETag(t, "original", "wma"), `"`)
 	} else if t.MTimeMS > 0 {
 		version = fmt.Sprintf("%d:%d", t.Size, t.MTimeMS)
 	}
@@ -268,6 +270,17 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "sync_pending", "曲库正在切换，请稍后重试")
 		return
 	}
+	// 末页给出这份快照的全部挂载名。即使没有曲目变更，旧镜像也能补名或撤名。
+	writePage := func(hasMore bool, count int, page map[string]any) {
+		page["has_more"] = hasMore
+		if !hasMore {
+			if names := view.FeiniuFolderNames(); len(names) != 0 && s.Library.FoldersEnabled(ctx) {
+				page["feiniu_folder_names"] = names
+				count += len(names)
+			}
+		}
+		writeListJSON(w, r, count, page)
+	}
 	needFull := since == 0 || cursor > 0 || since < minVersion || since > latestVersion
 	if needFull {
 		rows, hasMore := view.Page(cursor, limit)
@@ -288,11 +301,10 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 			albums, artists, catalogTag = clientCatalog(view)
 			playlists = s.clientPlaylistSummaries(ctx)
 		}
-		writeListJSON(w, r, len(albums)+len(artists)+len(playlists), map[string]any{
+		writePage(hasMore, len(albums)+len(artists)+len(playlists), map[string]any{
 			"version":              latestVersion,
 			"latest_version":       latestVersion,
 			"full_sync":            true,
-			"has_more":             hasMore,
 			"next_cursor":          nextCursor,
 			"tracks":               page,
 			"deleted_track_ids":    []int64{},
@@ -381,11 +393,10 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.Sort(deletedPlaylistIDs)
 
-	writeListJSON(w, r, len(albums)+len(artists)+len(playlists), map[string]any{
+	writePage(hasMore, len(albums)+len(artists)+len(playlists), map[string]any{
 		"version":              pageVersion,
 		"latest_version":       latestVersion,
 		"full_sync":            false,
-		"has_more":             hasMore,
 		"next_cursor":          int64(0),
 		"tracks":               tracks,
 		"deleted_track_ids":    deletedTrackIDs,
@@ -418,6 +429,10 @@ func trackETag(t store.TrackRow, quality, codec string) string {
 		return `"` + t.Cue.Version + `"`
 	}
 	raw := fmt.Sprintf("track:%d:%d:%d:%s:%s", t.ID, t.Size, t.MTimeMS, quality, codec)
+	if plainWMA(t) {
+		// 换音乐目录、切来源或改变原件规格时，旧分段都要失效。
+		raw += fmt.Sprintf(":%s:%d:%d:%d:%d", t.ListPath(), t.AddedMS, t.DurationMS, t.SampleRate, t.Bits)
+	}
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + hex.EncodeToString(sum[:8]) + `"`
 }
@@ -445,6 +460,9 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 	if t.Cue != nil && (t.Cue.Local == nil || kbps == 0) {
 		return base + "." + t.Format
 	}
+	if kbps == 0 && plainWMA(t) {
+		return base + ".wma"
+	}
 	if kbps > 0 {
 		if aac {
 			ext = ".m4a"
@@ -469,6 +487,11 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 		}
 	}
 	return base + ext
+}
+
+func setTrackDownload(w http.ResponseWriter, t store.TrackRow, kbps int, aac bool) {
+	fname := safeDownloadFilename(t, kbps, aac)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fname, url.PathEscape(fname)))
 }
 
 // clientStream 提供在线播放流（/stream/{ref}）与离线下载（/download/{ref}），
@@ -559,6 +582,10 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
+		if plainWMA(t) {
+			s.serveWMA(w, r, t, kbps, download)
+			return
+		}
 
 		local := t.Cue != nil && t.Cue.Local != nil
 		recovered := s.Library.OriginalOnly(t.Path)
@@ -579,8 +606,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 		}
 
 		if download {
-			fname := safeDownloadFilename(t, kbps, aac && s.Stream.AAC())
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fname, url.PathEscape(fname)))
+			setTrackDownload(w, t, kbps, aac && s.Stream.AAC())
 		}
 
 		label := strings.Trim(t.Artist+" - "+t.Title, " -")

@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -167,7 +169,7 @@ func (s *Store) ServerTracks(ctx context.Context, prefix string) (map[string]Tra
 }
 
 // SaveTracks upserts a batch (changed files) and marks the unchanged paths as seen, in one
-// short transaction.
+// short transaction. Recent imports use scanID zero and cannot replace a verified cut or DTS song.
 func (s *Store) SaveTracks(ctx context.Context, scanID int64, changed []TrackRow, seen []int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -181,6 +183,8 @@ func (s *Store) SaveTracks(ctx context.Context, scanID int64, changed []TrackRow
 }
 func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRow, seen []int64, cueIDs map[string]int64) error {
 	if len(changed) > 0 {
+		// Recent imports (scan ID zero) can race publication of a verified
+		// track. Check the stored cue in the upsert, even if the index was stale.
 		upsert, err := tx.PrepareContext(ctx, `INSERT INTO tracks(id, path, root, size, mtime_ms, title, artist, album, duration_ms, format, sample_rate, bits, tagged, scan_id, guid, cover, album_id, favorite, added_ms, track_no, disc_no, file_path, cue)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(path) DO UPDATE SET root=excluded.root, size=excluded.size, mtime_ms=excluded.mtime_ms, title=excluded.title,
@@ -188,6 +192,7 @@ func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRo
 			sample_rate=excluded.sample_rate, bits=excluded.bits, tagged=excluded.tagged, scan_id=excluded.scan_id, guid=excluded.guid,
 			cover=excluded.cover, album_id=excluded.album_id, favorite=excluded.favorite, added_ms=excluded.added_ms,
 			track_no=excluded.track_no, disc_no=excluded.disc_no, file_path=excluded.file_path, cue=excluded.cue
+			WHERE excluded.scan_id <> 0 OR tracks.cue = '' OR excluded.cue <> '' OR substr(tracks.path, 1, 3) <> 'fn:'
 			RETURNING id`)
 		if err != nil {
 			return err
@@ -226,6 +231,9 @@ func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRo
 			}
 			if err := upsert.QueryRowContext(ctx,
 				restore, t.Path, t.Root, t.Size, t.MTimeMS, t.Title, t.Artist, t.Album, t.DurationMS, t.Format, t.SampleRate, t.Bits, b2i(t.Tagged), scanID, t.AudioGUID(), t.Cover, t.AlbumID, b2i(t.Favorite), t.AddedMS, t.TrackNo, t.DiscNo, t.FilePath, cue).Scan(&id); err != nil {
+				if scanID == 0 && errors.Is(err, sql.ErrNoRows) {
+					continue // protected original, no change to publish
+				}
 				return err
 			}
 			if cueIDs != nil {
@@ -410,6 +418,13 @@ func (s *Store) DropTracks(ctx context.Context, ids []int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := dropTracks(ctx, tx, ids); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func dropTracks(ctx context.Context, tx *sql.Tx, ids []int64) error {
 	delStmt, err := tx.PrepareContext(ctx, `DELETE FROM tracks WHERE id = ?`)
 	if err != nil {
 		return err
@@ -445,7 +460,7 @@ func (s *Store) DropTracks(ctx context.Context, ids []int64) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DropServer removes the tracks of a music server: those whose path starts with its prefix.
@@ -619,27 +634,63 @@ func (s *Store) SetSettings(ctx context.Context, kv map[string]string) error {
 	return tx.Commit()
 }
 
+type CueRejection struct {
+	Reason       string
+	RetryAfterMS int64
+	Scope        string
+	TrackID      int64 // removed verified track, never a live ID to delete
+}
+
+// CueFingerprint identifies the listed source, including the account. Keep
+// the pre-upgrade encoding, independent of the measured audio and display tags.
+func (t TrackRow) CueFingerprint() string {
+	if t.Cue == nil {
+		return ""
+	}
+	raw, _ := json.Marshal([]any{t.GUID, t.Cue.Source, t.FilePath, t.AddedMS})
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
 // CueRejections only includes definite failures, never network errors.
-func (s *Store) CueRejections(ctx context.Context) (map[string]string, error) {
-	rows, err := s.rd.QueryContext(ctx, "SELECT fingerprint, reason FROM cue_rejections")
+func (s *Store) CueRejections(ctx context.Context) (map[string]CueRejection, error) {
+	return s.CueRejectionsForScope(ctx, "")
+}
+
+// Pre-upgrade rows belong to an unknown source until their fingerprint matches.
+func (s *Store) CueRejectionsForScope(ctx context.Context, scope string) (map[string]CueRejection, error) {
+	query := "SELECT fingerprint, reason, retry_after_ms, scope, track_id FROM cue_rejections"
+	var args []any
+	if scope != "" {
+		query += " WHERE scope IN ('', ?)"
+		args = append(args, scope)
+	}
+	rows, err := s.rd.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make(map[string]string)
+	out := make(map[string]CueRejection)
 	for rows.Next() {
-		var key, reason string
-		if err := rows.Scan(&key, &reason); err != nil {
+		var key string
+		var r CueRejection
+		if err := rows.Scan(&key, &r.Reason, &r.RetryAfterMS, &r.Scope, &r.TrackID); err != nil {
 			return nil, err
 		}
-		out[key] = reason
+		out[key] = r
 	}
 	return out, rows.Err()
 }
 
-// A complete scan forgets failures whose source version disappeared.
-func (s *Store) UpdateCueRejections(ctx context.Context, add, forget map[string]string) error {
-	if len(add)+len(forget) == 0 {
+type CueChecks struct {
+	Verified       []TrackRow
+	Drop           []int64
+	Reject, Forget map[string]CueRejection
+}
+
+// Commit the song and its rejection together, even if the worker is stopped
+// mid-batch. A complete listing also forgets source versions that disappeared.
+func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) error {
+	if len(c.Verified)+len(c.Drop)+len(c.Reject)+len(c.Forget) == 0 {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -647,13 +698,48 @@ func (s *Store) UpdateCueRejections(ctx context.Context, add, forget map[string]
 		return err
 	}
 	defer tx.Rollback()
-	for key, reason := range add {
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO cue_rejections(fingerprint,reason) VALUES(?,?)", key, reason); err != nil {
+	var ids map[string]int64
+	if len(c.Forget) > 0 && len(c.Verified) > 0 {
+		ids = make(map[string]int64)
+		for _, t := range c.Verified {
+			if t.ID != 0 || t.Cue == nil || t.Cue.Source.Scope == "" {
+				continue
+			}
+			key := t.CueFingerprint()
+			r := c.Forget[key]
+			if r.TrackID <= 0 || r.Scope != t.Cue.Source.Scope {
+				continue
+			}
+			// Only a unique, still-current reservation is usable. saveTracks
+			// separately checks whether a live row has taken the number.
+			var owned bool
+			if err := tx.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE fingerprint=? AND scope=?)=1
+				FROM cue_rejections WHERE track_id=?`, key, r.Scope, r.TrackID).Scan(&owned); err != nil {
+				return err
+			}
+			if owned {
+				ids[t.Path] = r.TrackID
+			}
+		}
+	}
+	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, ids); err != nil {
+		return err
+	}
+	if len(c.Drop) > 0 {
+		if err := dropTracks(ctx, tx, c.Drop); err != nil {
 			return err
 		}
 	}
-	for key := range forget {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=?", key); err != nil {
+	for key, r := range c.Reject {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO cue_rejections(fingerprint,reason,retry_after_ms,scope,track_id) VALUES(?,?,?,?,?)
+			ON CONFLICT(fingerprint) DO UPDATE SET reason=excluded.reason, retry_after_ms=excluded.retry_after_ms,
+			scope=excluded.scope, track_id=excluded.track_id WHERE cue_rejections.scope IN ('', excluded.scope)`,
+			key, r.Reason, r.RetryAfterMS, r.Scope, r.TrackID); err != nil {
+			return err
+		}
+	}
+	for key, r := range c.Forget {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=? AND scope=?", key, r.Scope); err != nil {
 			return err
 		}
 	}

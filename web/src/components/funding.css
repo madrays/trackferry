@@ -26,7 +26,10 @@
 .fund-kicker { display: inline-flex; align-items: center; gap: 8px; color: var(--fund-gold); font-size: 13px; letter-spacing: .14em; }
 .fund-kicker::before { content: ''; width: 18px; height: 1.5px; background: currentColor; }
 .fund-head h3 { margin: 12px 0 10px; font: 700 clamp(24px, 2.6vw, 34px)/1.25 var(--sans); letter-spacing: .01em; }
-.fund-head p { max-width: 560px; margin: 0; color: var(--ink2); font-size: 15px; line-height: 1.75; }
+.fund-head p { max-width: 560px; margin: 0; color: var(--ink2); font-size: 15px; line-height: 1.75; text-wrap: balance; }
+.fund-head a { color: var(--ink); text-decoration-color: var(--stone); text-underline-offset: .2em; }
+.fund-head a:hover { color: var(--stone); }
+.fund-head a:focus-visible { outline: 2px solid var(--stone); outline-offset: 2px; }
 
 .fund-sum { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 18px; margin: 30px 0 18px; }
 .fund-sum > b { flex: none; white-space: nowrap; }
@@ -86,16 +89,18 @@
 .fund-cta:hover { transform: translateY(-2px); box-shadow: 0 16px 36px -10px rgb(var(--stone-rgb) / .9), inset 0 1px 0 rgb(var(--rim-rgb) / .6); }
 .fund-cta svg { animation: fund-beat 1.6s ease-in-out infinite; } @keyframes fund-beat { 12% { transform: scale(1.18); } 24% { transform: scale(1); } }
 
-.fund-goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
+.fund-goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
 .fund-goals li { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; gap: 4px 14px; padding: 18px 18px 16px; border-radius: 14px; background: rgb(var(--ink-rgb) / .035); box-shadow: inset 0 0 0 1px var(--line); transition: transform .3s var(--out), box-shadow .3s; }
 .fund-goals li:hover { transform: translateY(-2px); box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / .26); }
 .fund-step { grid-row: 1 / 3; font-size: 13px; color: var(--ink3); padding-top: 3px; }
-.fund-goals b { font-size: 17px; } .fund-goals p { margin: 4px 0 0; color: var(--ink3); font-size: 13px; line-height: 1.6; }
+.fund-goals b { font-size: 17px; text-wrap: balance; } .fund-goals p { margin: 4px 0 0; color: var(--ink3); font-size: 13px; line-height: 1.6; }
 .fund-dock b s { font-size: 12px; font-weight: 600; opacity: .55; text-decoration-thickness: 1.5px; }
 /* 改过的目标：划掉的原金额打头，后面一句为什么，像在便签上改的 */
 .fund-goals .fund-moved { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: rgb(var(--ink-rgb) / .04); font-size: 12.5px; }
-.fund-moved s { margin-right: 8px; color: var(--ink2); font-weight: 700; text-decoration-color: var(--fund-gold); text-decoration-thickness: 2px; }
-.fund-goals em { grid-column: 2; justify-self: start; align-self: end; white-space: nowrap; margin-top: 8px; padding: 3px 10px; border-radius: 99px; font-style: normal; font-size: 12px; color: var(--ink2); background: rgb(var(--ink-rgb) / .06); }
+.fund-moved s { color: var(--ink2); font-weight: 700; text-decoration-color: var(--fund-gold); text-decoration-thickness: 2px; }
+.fund-moved b { font-size: inherit; }
+.fund-moved span { display: block; margin-top: 4px; }
+.fund-goals em { grid-column: 2; justify-self: start; align-self: end; max-width: 100%; text-wrap: balance; margin-top: 8px; padding: 3px 10px; border-radius: 99px; font-style: normal; font-size: 12px; color: var(--ink2); background: rgb(var(--ink-rgb) / .06); }
 .fund-goals li[data-state='next'] { background: linear-gradient(135deg, rgb(var(--stone-rgb) / .10), rgb(var(--teal-rgb) / .05)); box-shadow: inset 0 0 0 1px rgb(var(--stone-rgb) / .38); }
 .fund-goals li[data-state='next'] em { color: var(--ink-on-stone); background: var(--fund-gold); font-weight: 600; }
 .fund-goals li[data-state='open'] em { color: var(--ink-on-stone); background: var(--ok); font-weight: 600; }
@@ -143,7 +148,9 @@
 @media (max-width: 560px) {
   .fund-door { --notch: 9px; }
   .fund-door-main { flex-direction: column; align-items: flex-start; gap: 14px; padding: 18px 18px 18px 16px; }
-  .fund-door-faces .pf-face { width: 36px; height: 36px; }
+  .fund-door-faces { max-width: 100%; }
+  .fund-door-faces > span { min-width: 0; flex-basis: 36px; }
+  .fund-door-faces .pf-face { width: 100%; height: auto; aspect-ratio: 1; }
   .fund-door-text em { white-space: normal; }
   .fund-door-stub { width: 104px; padding: 14px 12px; }
   .fund-door-stub > b { font-size: 36px; }
@@ -167,11 +174,11 @@
 .fund-fold > div { min-height: 0; overflow: hidden; }
 .fund-crew[data-open] .fund-fold { grid-template-rows: 1fr; }
 .fund-fold .crew { margin-top: 0; }
-.fund[data-bare] { padding-top: 0; } .fund[data-bare] .fund-crew { margin-top: 0; border-top: 0; }
 
 @media (max-width: 760px) {
   .fund { margin: 6px 12px 18px; padding: 24px 18px 16px; border-radius: 14px; }
-  .fund-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px 14px; margin-top: 22px; }
+  .fund-sum { display: grid; container-type: inline-size; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px 14px; margin-top: 22px; }
+  .fund-sum[data-wide] > b { font-size: min(46px, 13cqw); }
   .fund-sum > span:not(.fund-pct) { grid-column: 1 / -1; grid-row: 2; padding: 0; }
   .fund-pct { grid-column: 2; grid-row: 1; align-self: end; padding-bottom: 4px; } .fund-pct b { font-size: 24px; }
   .fund-cta { grid-column: 1 / -1; width: 100%; justify-content: center; }
@@ -191,6 +198,10 @@
 .fund-wait-door { display: flex; align-items: center; gap: 22px; margin-top: 26px; padding: 20px 26px; border-radius: 16px; background: rgb(var(--ink-rgb) / .045); }
 .fund-wait-door > span { display: flex; padding-left: 10px; } .fund-wait-door .fund-bone-face { width: 44px; height: 44px; margin-left: -10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--solid); }
 .fund-wait-door > div { flex: 1; display: grid; gap: 10px; min-width: 0; } .fund-wait-door b { font-size: 21px; } .fund-wait-door .fund-bone { max-width: 320px; }
+@media (max-width: 560px) {
+  .fund-wait-door { flex-direction: column; align-items: stretch; padding: 18px 16px; gap: 14px; }
+  .fund-wait-door .fund-bone-face { width: 36px; height: auto; aspect-ratio: 1; }
+}
 .fund[data-loading] .fund-swimmer { animation: fund-cruise 6s ease-in-out infinite; }
 @keyframes fund-cruise { 0%, 100% { left: 64px; } 50% { left: 92%; } }
 @media (prefers-reduced-motion: reduce) { .fund-bone, .fund[data-loading] .fund-swimmer { animation: none; } }

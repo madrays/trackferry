@@ -104,6 +104,72 @@ func TestModeChangesKeepTheSong(t *testing.T) {
 	}
 }
 
+func TestLeavingOrderRestoresTimeLimit(t *testing.T) {
+	for _, mode := range []string{ModeLoop, ModeOne, ModeShuffle} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			d, sp, _, asked := queueSetup(t)
+			dev, err := d.Store.Device(ctx, "d1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := []Item{{ID: 1}, {ID: 2}, {ID: 4}}
+			if _, err := d.PlayCollection(ctx, dev, "故事", items, 1, 0, Continuation{Mode: ModeOrder}); err != nil {
+				t.Fatal(err)
+			}
+			q := d.queued("d1")
+			if !q.until.IsZero() {
+				t.Fatal("按顺序播放一次应当能播完列表")
+			}
+			// 开播后改了时限，退出顺序播放时用新设置。
+			if err := d.Store.SetSetting(ctx, SettingHours, "2"); err != nil {
+				t.Fatal(err)
+			}
+			earliest := time.Now().Add(2 * time.Hour)
+			if err := d.SetPlayMode(ctx, "d1", mode); err != nil {
+				t.Fatal(err)
+			}
+			until := q.until
+			if until.Before(earliest) || until.After(time.Now().Add(2*time.Hour)) {
+				t.Fatal("没有按当前设置恢复两小时时限", until)
+			}
+			for _, next := range []string{ModeOne, ModeShuffle, ModeOrder, ModeLoop} {
+				if err := d.SetPlayMode(ctx, "d1", next); err != nil {
+					t.Fatal(err)
+				}
+				if !q.until.Equal(until) {
+					t.Fatal("切换播放方式重置了时限", next, q.until)
+				}
+			}
+			if q.ids[q.pos] != 2 || !slices.Equal(*asked, []int64{2}) || len(sp.started) != 1 || sp.released != 0 {
+				t.Fatal("切换播放方式打断了当前歌")
+			}
+			q.until = time.Now().Add(-time.Second)
+			sp.last().Ended(EndPlayed)
+			if d.queued("d1") != nil || len(sp.started) != 1 {
+				t.Fatal("到了时限还在续播")
+			}
+		})
+	}
+}
+
+func TestLeavingOrderKeepsUnlimitedPlayback(t *testing.T) {
+	ctx := t.Context()
+	d, sp, q, asked := queueSetup(t)
+	q.mode, q.pos = ModeOrder, len(q.ids)-1
+	end := d.follow(q)
+	if err := d.Store.SetSetting(ctx, SettingHours, "0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetPlayMode(ctx, "d1", ModeLoop); err != nil {
+		t.Fatal(err)
+	}
+	end(EndPlayed)
+	if !q.until.IsZero() || len(sp.started) != 1 || !slices.Equal(*asked, []int64{1}) {
+		t.Fatal("不限时应从末曲循环到第一首", q.until, *asked)
+	}
+}
+
 func TestRandomPlayOverridesSingleRepeat(t *testing.T) {
 	d, sp, _, asked := queueSetup(t)
 	ctx := context.Background()

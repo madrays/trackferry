@@ -353,6 +353,43 @@ class CarSettingsTest {
         shows("和电视上一样"); hides("存歌上车"); hides("存歌音质"); hides("占用和清理")
     }
 
+    @Test fun aboutCodeIsFullyVisibleWithoutMovingFocusIntoThePane() {
+        state.section = TvSection.Mine
+        for ((w, h, car) in listOf(Triple(960, 540, false), Triple(800, 360, false), Triple(1280, 480, true))) {
+            RuntimeEnvironment.setQualifiers("w${w}dp-h${h}dp-land-mdpi")
+            CarMode.choose(app, car)
+            if (car) CarMode.choose(app, CarSize.Huge)
+            if (h < 540) player.setMediaItem(CarPageKit.song(1).mediaItem(true))
+            open(car)
+            input.requestInputMode(InputMode.Keyboard)
+            repeat(10) {
+                if (!focused().startsWith("关于")) {
+                    focus.moveFocus(FocusDirection.Down)
+                    host.advance(4)
+                }
+            }
+            settle()
+            assertTrue(focused(), focused().startsWith("关于"))
+            val window = CarPageKit.window(host)
+            CarPageKit.shoot(window, "about-$w-$h")
+            val nodes = CarPageKit.nodes(window)
+            val code = nodes.single { it.text.contains("二维码") }
+            assertTrue("$w×$h ${code.bounds}", code.bounds.width >= 80 && code.bounds.width == code.bounds.height)
+            assertTrue(code.clickable == null)
+            if (h < 540) shows("歌 1")
+            shows("Android 6.0")
+            shows("ARM")
+            shows("iOS 18+")
+            shows("iPadOS 18+")
+            shows("macOS 15+")
+            shows("Apple 芯片")
+            shows("老祖")
+            shows("¥20")
+            if (car) shows("停车")
+            host.close()
+        }
+    }
+
     /** 四种屏、两档大小都看一遍，图在 build/car-pages。 */
     @Test fun fitsEveryScreen() {
         fill()

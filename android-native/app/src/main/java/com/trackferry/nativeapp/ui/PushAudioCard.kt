@@ -60,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.SvgPathIcon
@@ -127,9 +130,17 @@ internal fun clockAt(fraction: Float): Int = ((fraction.coerceIn(0f, 1f) * DAY /
 /** 推送音频：让别的程序把一个音频网址推到音箱上播（1:1 对齐 PushAudio.tsx）。改一处存一处，没有保存按钮。 */
 @Composable
 internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Boolean) -> Unit, onReport: (SettingReport) -> Unit = {}) {
+    androidx.compose.runtime.key(LocalListSession.current) {
+        PushAudioForm(app, expanded, onExpand, onReport)
+    }
+}
+
+@Composable
+private fun PushAudioForm(app: TrackFerryApp?, expanded: Boolean, onExpand: (Boolean) -> Unit, onReport: (SettingReport) -> Unit) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val live = AdminApiHelper.isLive(app)
+    val session = LocalListSession.current
+    val live = AdminApiHelper.rememberIsLive(app)
 
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -144,6 +155,9 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
     var busy by remember { mutableStateOf(false) }
     var old by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var readAttempt by remember { mutableIntStateOf(0) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var retryWrite by remember { mutableStateOf<(() -> Unit)?>(null) }
     var saving by remember { mutableStateOf<Job?>(null) }
     val writing = remember { Mutex() } // 一次只写一个，后改的一定后落库
     var turn by remember { mutableIntStateOf(0) }
@@ -152,9 +166,14 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
         status = c
         form = c
     }
-    LaunchedEffect(live) {
-        if (!live) take(PushConfig()) else AdminApiHelper.requestJson(app, "GET", "/api/push/settings").onSuccess { take(PushConfig.of(it)) }.onFailure {
-            if (it.message == "没有这个接口") old = true else error = it.message.orEmpty()
+    LaunchedEffect(live, readAttempt) {
+        if (status != null) return@LaunchedEffect
+        old = false
+        error = ""
+        if (app == null || app.serverConfig.value.isSandboxMode) take(PushConfig())
+        else AdminApiHelper.requestJson(app, "GET", "/api/push/settings", session = session).onSuccess { take(PushConfig.of(it)) }.onFailure {
+            if (it.message == "没有这个接口") old = true
+            else error = it.message?.takeIf(String::isNotBlank) ?: "读取推送设置失败"
         }
         runCatching { announceServer(app).targets() }.onSuccess { speakers = it.speakers }
     }
@@ -172,10 +191,13 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
 
     /** 滑块和时间条等手停下来再存；新的改动会顶掉还没发出去的。 */
     fun change(next: PushConfig, wait: Long = 0, done: () -> Unit = {}) {
+        if (status == null || (next == form && saving?.isActive == true)) return
         form = next
         error = ""
+        saveError = null
+        retryWrite = null
         saving?.cancel()
-        if (!live) {
+        if (app == null || app.serverConfig.value.isSandboxMode) {
             take(next)
             return done()
         }
@@ -183,16 +205,19 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
         saving = pushSaves.launch {
             delay(wait)
             writing.withLock {
-                if (mine != turn) return@withLock
-                AdminApiHelper.requestJson(app, "PUT", "/api/push/settings", next.json()).onSuccess {
-                    // 存成功的都是服务端现在的样子：后面那次失败要退回这里
-                    if (mine == turn) take(PushConfig.of(it)) else status = PushConfig.of(it)
-                    done()
+                if (mine != turn || session?.current() == false) return@withLock
+                AdminApiHelper.requestJson(app, "PUT", "/api/push/settings", next.json(), session = session).onSuccess {
+                    if (mine == turn && session?.current() != false) {
+                        take(PushConfig.of(it))
+                        done()
+                    }
                 }.onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
-                    if (mine == turn) {
-                        error = it.message.orEmpty()
-                        status?.let { s -> form = s }
+                    if (mine == turn && session?.current() != false) {
+                        // 开关只反映已确认状态。地址、音量和免打扰时段保留在草稿里。
+                        form = form.copy(enabled = status?.enabled == true)
+                        saveError = it.message?.takeIf(String::isNotBlank) ?: "推送设置没有保存"
+                        retryWrite = { if (mine == turn) change(next, done = done) }
                     }
                 }
             }
@@ -208,10 +233,14 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
         }
         if (busy) return
         error = ""
+        if (!live && app != null && !app.serverConfig.value.isSandboxMode) {
+            error = "暂时连不上服务器"
+            return
+        }
         if (!live) return got("tfpush_demo_${(100000..999999).random()}")
         busy = true
         scope.launch {
-            AdminApiHelper.requestJson(app, "POST", "/api/push/settings/token").onSuccess { got(it.optString("token")) }.onFailure { error = it.message.orEmpty() }
+            AdminApiHelper.requestJson(app, "POST", "/api/push/settings/token", session = session).onSuccess { got(it.optString("token")) }.onFailure { error = it.message.orEmpty() }
             busy = false
         }
     }
@@ -333,7 +362,11 @@ internal fun PushAudioCard(app: TrackFerryApp?, expanded: Boolean, onExpand: (Bo
             }
         }
     }
-    if (!on && error.isNotBlank()) Text(error, color = palette.bad, fontSize = DesignTokens.TypeSize.caption, modifier = Modifier.padding(DesignTokens.Layout.spaceMdDp))
+    if (st == null && error.isNotBlank()) SettingUnread(error) {
+        error = ""
+        readAttempt++
+    }
+    retryWrite?.let { retry -> SettingUnread(saveError, retry) }
 }
 
 /** 一天的时间条，免打扰那段亮着，两头都能拖。 */
@@ -422,7 +455,7 @@ private fun Says(text: String) = Text(text, color = LocalPalette.current.ink2, f
 
 @Composable
 private fun Group(inner: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)).background(LocalPalette.current.ink.copy(alpha = 0.055f)).then(inner), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)).glass(LocalPalette.current, GlassLayer.Inset).then(inner), content = content)
 
 @Composable
 private fun Hair() = Box(Modifier.fillMaxWidth().height(DesignTokens.Layout.hairlineDp).background(LocalPalette.current.ink.copy(alpha = 0.07f)))
@@ -448,11 +481,17 @@ private fun Act(label: String, main: Boolean = false, bad: Boolean = false, quie
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     Box(
-        Modifier.height(layout.controlMainIconDp).clip(RoundedCornerShape(layout.chipRadiusDp)).background(if (main) palette.ink else palette.ink.copy(alpha = if (quiet) 0f else 0.09f))
-            .clickable(onClick = onClick).padding(horizontal = layout.space2xlDp),
+        Modifier.heightIn(min = layout.controlMainIconDp).clip(RoundedCornerShape(layout.chipRadiusDp))
+            .clickable(onClick = onClick)
+            .glass(palette, when {
+                main -> GlassLayer.Inverse
+                quiet -> GlassLayer.Quiet
+                bad -> GlassLayer.Warning
+                else -> GlassLayer.Control
+            }).padding(horizontal = layout.space2xlDp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (main) palette.inkInv else if (bad) palette.bad else if (quiet) palette.ink2 else palette.ink, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = if (main) palette.inkInv else if (bad) palette.errorInk() else if (quiet) palette.ink2 else palette.ink, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -461,11 +500,11 @@ private fun Choice(names: List<String>, at: Int, onPick: (Int) -> Unit) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val shape = RoundedCornerShape(layout.chipRadiusDp)
-    Row(Modifier.fillMaxWidth().clip(shape).background(palette.ink.copy(alpha = 0.08f)).padding(layout.spaceXsDp)) {
+    Row(Modifier.fillMaxWidth().clip(shape).glass(palette, GlassLayer.Track).padding(layout.spaceXsDp)) {
         names.forEachIndexed { i, name ->
             Box(
-                Modifier.weight(1f).height(layout.updateBadgeFishDp).clip(shape)
-                    .background(if (i != at) Color.Transparent else if (palette.isDark) palette.ink.copy(alpha = 0.18f) else Color.White).clickable { onPick(i) },
+                Modifier.weight(1f).heightIn(min = layout.updateBadgeFishDp).clip(shape)
+                    .clickable { onPick(i) }.glass(palette, if (i == at) GlassLayer.Thumb else GlassLayer.Quiet),
                 contentAlignment = Alignment.Center,
             ) { Text(name, color = if (i == at) palette.ink else palette.ink2, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.Medium) }
         }

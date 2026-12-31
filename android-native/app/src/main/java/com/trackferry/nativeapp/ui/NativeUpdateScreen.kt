@@ -53,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.window.Dialog
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,8 @@ import com.trackferry.nativeapp.network.NativeUpdates
 import com.trackferry.nativeapp.network.AdminApiHelper
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+
+internal const val PHONE_REQUIREMENTS = "Android 8.0 起 · ARM 32/64 位同包"
 
 /**
  * 设置里的「版本与更新」：这台手机、服务端各一块小卡，版本号做大，状态用一颗点说话；
@@ -113,6 +117,7 @@ internal fun VersionUpdatesCard(
         val appBusy = transfer.phase != NativeUpdates.Phase.Idle
         VersionTile(
             label = "这台手机",
+            requirements = PHONE_REQUIREMENTS,
             version = "v${BuildConfig.VERSION_NAME}",
             status = when {
                 newerApp || appBusy -> NativeUpdates.transferText(transfer).ifBlank {
@@ -210,7 +215,7 @@ internal fun AppUpdateSheetHost(app: TrackFerryApp, request: Int, required: Bool
         VersionJump(
             from = BuildConfig.VERSION_NAME,
             to = if (transfer.phase == NativeUpdates.Phase.Complete) "" else target,
-            caption = (if (status.asset.size > 0) "安装包 ${NativeUpdates.mb(status.asset.size)} · " else "") + "下载完再装，不打断播放",
+            caption = "$PHONE_REQUIREMENTS\n" + (if (status.asset.size > 0) "安装包 ${NativeUpdates.mb(status.asset.size)} · " else "") + "下载完再装，不打断播放",
         )
         if (status.server.notes.isNotBlank()) {
             NotesBox(status.server.notes, expanded = expanded, onToggle = { expanded = !expanded })
@@ -323,7 +328,7 @@ internal fun UpdatePill(text: String, dot: Color, modifier: Modifier = Modifier,
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.spec(id = "home.updateReminder", radius = DesignTokens.Layout.chipRadiusDp)
-            .clip(shape).background(palette.panel.copy(alpha = 0.86f)).border(DesignTokens.Layout.hairlineDp, palette.line, shape),
+            .clip(shape).glass(palette, GlassLayer.Notice),
     ) {
         Row(
             modifier = Modifier.weight(1f, fill = false).clickable(onClick = onOpen)
@@ -436,12 +441,12 @@ private fun VersionJump(from: String, to: String, caption: String) {
 }
 
 @Composable
-private fun VersionTile(label: String, version: String, status: String, attention: Boolean, action: Pair<String, () -> Unit>?) {
+private fun VersionTile(label: String, version: String, status: String, attention: Boolean, action: Pair<String, () -> Unit>?, requirements: String? = null) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
     Column(
         modifier = Modifier.fillMaxWidth().clip(shape)
-            .background(if (attention) palette.stone.copy(alpha = 0.08f) else palette.elevated2)
+            .glass(palette, if (attention) GlassLayer.Selected else GlassLayer.Card)
             .border(DesignTokens.Glass.borderWidth, if (attention) palette.stone.copy(alpha = 0.5f) else palette.lineSoft, shape)
             .padding(horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.space2xlDp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -453,13 +458,14 @@ private fun VersionTile(label: String, version: String, status: String, attentio
             }
             if (action != null) {
                 Box(
-                    modifier = Modifier.clip(CircleShape).background(palette.stone).clickable(onClick = action.second)
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = action.second).glass(palette, GlassLayer.Primary)
                         .padding(horizontal = DesignTokens.Layout.space3xlDp, vertical = DesignTokens.Layout.spaceSmDp),
                 ) {
                     Text(action.first, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.caption, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
+        if (requirements != null) Text(requirements, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.microLineHeight)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
             Box(Modifier.size(DesignTokens.Layout.spaceMdDp).background(if (attention) palette.stone else palette.ok, CircleShape))
             Text(status, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
@@ -496,7 +502,7 @@ private fun UpdatePrimaryButton(label: String, modifier: Modifier, onClick: () -
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.heightIn(min = DesignTokens.Layout.chipHeightDp).clip(CircleShape)
-            .background(palette.stone).clickable(onClick = onClick).padding(horizontal = DesignTokens.Layout.gutterDp),
+            .clickable(onClick = onClick).glass(palette, GlassLayer.Primary).padding(horizontal = DesignTokens.Layout.gutterDp),
     ) {
         Text(label, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -508,8 +514,7 @@ private fun UpdateSecondaryButton(label: String, modifier: Modifier, onClick: ()
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.heightIn(min = DesignTokens.Layout.chipHeightDp).clip(CircleShape)
-            .border(DesignTokens.Glass.borderWidth, palette.line, CircleShape)
-            .clickable(onClick = onClick).padding(horizontal = DesignTokens.Layout.gutterDp),
+            .clickable(onClick = onClick).glass(palette, GlassLayer.Control).padding(horizontal = DesignTokens.Layout.gutterDp),
     ) {
         Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, maxLines = 1)
     }

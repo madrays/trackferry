@@ -1,3 +1,5 @@
+using TrackFerry.CoreBridge.Mv;
+
 namespace TrackFerry.CoreBridge.Models;
 
 public sealed record FolderNodeItem(
@@ -14,7 +16,26 @@ public sealed record FolderNodeItem(
     int ChildCount,
     long AddedMs,
     bool RandomExcluded,
-    bool InheritedExcluded);
+    bool InheritedExcluded,
+    int DirectMvs = 0,
+    int TotalMvs = 0)
+{
+    public bool HasSongs => TotalTracks > 0;
+    public string TotalLabel => Counts(TotalTracks, TotalMvs);
+    public string DirectLabel => Counts(DirectTracks, DirectMvs);
+
+    private static string Counts(int songs, int videos) =>
+        videos <= 0 ? $"{songs:N0} 首" : songs <= 0 ? $"{videos:N0} 个 MV" : $"{songs:N0} 首 · {videos:N0} 个 MV";
+}
+
+/// <summary>按视频编号播放。配对仅供展示，不参与歌曲队列或设备控制。</summary>
+public sealed record FolderVideoItem(
+    long Id, string Name, string Container, string Video, string Audio,
+    int Width, int Height, long DurationMs, long Size, long? TrackId = null, string? CoverUri = null)
+    : MvItem(Id, Name, Container, Video, Audio, Width, Height, DurationMs, Size, Auto: false)
+{
+    public string Facts => MvRules.Facts(this);
+}
 
 public sealed record FolderBreadcrumbItem(string Id, string Name);
 
@@ -52,6 +73,8 @@ public sealed record FolderDetailPayload(
     string PlaybackId = "",
     ListAboutModel? About = null)
 {
+    public IReadOnlyList<FolderVideoItem> Videos { get; init; } = [];
+
     public int IndexFor(FolderResumeInfo? saved)
     {
         if (saved == null) return Tracks.Count == 0 ? -1 : 0;
@@ -61,3 +84,6 @@ public sealed record FolderDetailPayload(
         return -1;
     }
 }
+
+/// <summary>首批带只读预览，后续只更新已读数量。完整列表由原请求返回。</summary>
+public sealed record FolderReadProgress(int TracksRead, FolderDetailPayload? Preview);

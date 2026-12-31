@@ -125,7 +125,7 @@ func FormatCategory(t store.TrackRow) string {
 			return FormatHiRes
 		}
 		return FormatLossless
-	case "m4a", "aac", "ogg":
+	case "m4a", "aac", "ogg", "wma":
 		return FormatAACOGG
 	default:
 		if t.SampleRate > 48000 || t.Bits > 16 {

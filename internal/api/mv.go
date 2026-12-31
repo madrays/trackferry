@@ -14,7 +14,7 @@ import (
 
 // 歌曲的 MV。歌曲数据里不加字段：客户端先取一份「哪些歌有 MV」的编号清单，点开时再问那一首。
 
-type mvView struct {
+type videoView struct {
 	ID         int64  `json:"id"`
 	Name       string `json:"name"` // 文件名，不含目录和后缀
 	Container  string `json:"container"`
@@ -24,13 +24,21 @@ type mvView struct {
 	Height     int    `json:"height"`
 	DurationMS int64  `json:"duration_ms"`
 	Size       int64  `json:"size"`
-	Auto       bool   `json:"auto"` // 自动配上的；管理员指定的为 false
+}
+
+func videoInfo(v library.MV) videoView {
+	return videoView{v.ID, v.Name(), v.Container, v.Video, v.Audio, v.Width, v.Height, v.DurationMS, v.Size}
+}
+
+type mvView struct {
+	videoView
+	Auto bool `json:"auto"` // 自动配上的；管理员指定的为 false
 }
 
 func mvViews(mvs []library.MV) []mvView {
 	out := []mvView{}
 	for _, v := range mvs {
-		out = append(out, mvView{v.ID, v.Name(), v.Container, v.Video, v.Audio, v.Width, v.Height, v.DurationMS, v.Size, v.Auto})
+		out = append(out, mvView{videoInfo(v), v.Auto})
 	}
 	return out
 }
@@ -190,6 +198,20 @@ func (s *Server) mvStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f, mv, err := s.Library.OpenMV(r.Context(), track, id)
+	s.serveVideo(w, r, f, mv, err)
+}
+
+func (s *Server) videoStream(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 || s.Library == nil {
+		s.mvError(w, library.ErrNoMV)
+		return
+	}
+	f, mv, err := s.Library.OpenVideo(r.Context(), id)
+	s.serveVideo(w, r, f, mv, err)
+}
+
+func (s *Server) serveVideo(w http.ResponseWriter, r *http.Request, f *os.File, mv library.MV, err error) {
 	if err != nil {
 		s.mvError(w, err)
 		return

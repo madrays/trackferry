@@ -122,7 +122,6 @@ class Android9CompatTest {
                                 ),
                                 lyrics = repo.getLyrics(track.id),
                                 comments = repo.getComments(track.id),
-                                spectrum = FloatArray(32) { 0.1f },
                                 activeOutput = output,
                                 simulation = SandboxSimulationState(),
                                 performanceTier = PerformanceTier.Low,

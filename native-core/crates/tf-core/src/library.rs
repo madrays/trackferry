@@ -1,6 +1,6 @@
 //! 基于 `rusqlite`（bundled SQLite + FTS5）的本地曲库镜像与离线拼音秒搜引擎。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -526,6 +526,22 @@ impl LibraryStore {
             )?;
         }
 
+        // 展示名和曲目同批发布。旧服务端、未完成页或版本不符时不能沿用上次的名字。
+        if !delta.has_more
+            && delta.library_version > 0
+            && delta.library_version == delta.latest_version
+            && !delta.feiniu_folder_names.is_empty()
+        {
+            let value =
+                serde_json::to_string(&(delta.library_version, &delta.feiniu_folder_names))?;
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES ('feiniu_folder_names', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [value],
+            )?;
+        } else {
+            tx.execute("DELETE FROM meta WHERE key = 'feiniu_folder_names'", [])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -736,6 +752,32 @@ impl LibraryStore {
             }
         }
         Ok(tracks)
+    }
+
+    pub(crate) fn folder_names(&self) -> TfResult<BTreeMap<String, String>> {
+        let version = self.library_version()?;
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'feiniu_folder_names'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(value
+            .and_then(|s| serde_json::from_str::<(u64, BTreeMap<String, String>)>(&s).ok())
+            .filter(|(v, _)| *v == version && version > 0)
+            .map(|(_, names)| names)
+            .unwrap_or_default())
+    }
+
+    /// 用同一份 SQLite 快照读曲目和展示名，兼容没有展示名的历史镜像。
+    pub(crate) fn folder_snapshot(&self) -> TfResult<(Vec<Track>, BTreeMap<String, String>)> {
+        let snapshot = self.conn.unchecked_transaction()?;
+        let names = self.folder_names()?;
+        let tracks = self.list_tracks()?;
+        snapshot.commit()?;
+        Ok((tracks, names))
     }
 
     /// 获取全部本地镜像曲目。
@@ -1302,6 +1344,7 @@ mod tests {
             has_more: false,
             next_cursor: 0,
             catalog_tag: "cat-v1".to_string(),
+            feiniu_folder_names: BTreeMap::new(),
             upsert_tracks: vec![
                 sample_track("t1", "夜曲", "周杰伦", "十一月的萧邦"),
                 sample_track("t2", "晴天", "周杰伦", "叶惠美"),
@@ -1343,6 +1386,7 @@ mod tests {
             has_more: false,
             next_cursor: 0,
             catalog_tag: String::new(),
+            feiniu_folder_names: BTreeMap::new(),
             upsert_tracks: vec![],
             delete_track_ids: vec!["t2".to_string()],
             upsert_albums: vec![],

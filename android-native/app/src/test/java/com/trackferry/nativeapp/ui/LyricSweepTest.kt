@@ -79,6 +79,13 @@ class LyricSweepTest {
     }
 
     @Test
+    fun shortAndLongParagraphsStartAndFinishTogether() {
+        val layout = layout("风\n远处灯火映在河面上")
+        assertTrue(paint(layout, 0f).all { it.first == 0 && it.second > 0 })
+        assertTrue(paint(layout, 1f).all { it.second == 0 && it.first > 0 })
+    }
+
+    @Test
     fun wrappedLineSweepsRowByRow() = assertOneRowAtATime(layout("晚风把 little boat 轻轻推向远处还没有亮灯的码头"))
 
     @Test

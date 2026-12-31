@@ -1,15 +1,15 @@
 package library
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"strings"
 	"unicode"
 )
 
-// FindFolders finds folders by what was said, for 「播放 XX 文件夹」. Names equal to it come
-// first, then names containing it; among those, the shallower folder, then the larger one.
-// Empty folders and the source roots are left out: a root is not what anyone calls by name.
+// FindFolders 为「播放 XX 文件夹」找有歌的非根目录。先精确匹配原目录名或
+// 「媒体库 N」，再精确匹配共享名，最后看包含。每档仍优先层级浅、曲目多的目录。
 func (v SyncSnapshot) FindFolders(name string) []FolderNode {
 	want := folderSpoken(name)
 	if want == "" {
@@ -19,9 +19,14 @@ func (v SyncSnapshot) FindFolders(name string) []FolderNode {
 	if !ft.available {
 		return nil
 	}
+	const (
+		exactOriginal = iota
+		exactShare
+		partial
+	)
 	type hit struct {
 		node  FolderNode
-		exact bool
+		rank  int
 		depth int
 	}
 	var hits []hit
@@ -30,24 +35,25 @@ func (v SyncSnapshot) FindFolders(name string) []FolderNode {
 		if n.TotalTracks == 0 || n.RelPath == "" {
 			continue
 		}
-		got := folderSpoken(n.Name)
-		exact := got == want
-		if !exact && !strings.Contains(got, want) {
+		original, share := folderSpoken(n.Name), ""
+		if n.Source == KindFeiniu && ft.feiniuRoots[n.RelPath] != "" {
+			original, share = folderSpoken(n.RelPath), original
+		}
+		var rank int
+		switch {
+		case original == want:
+			rank = exactOriginal
+		case share == want:
+			rank = exactShare
+		case strings.Contains(original, want) || strings.Contains(share, want):
+			rank = partial
+		default:
 			continue
 		}
-		hits = append(hits, hit{n, exact, strings.Count(n.RelPath, "/")})
+		hits = append(hits, hit{n, rank, strings.Count(n.RelPath, "/")})
 	}
 	slices.SortStableFunc(hits, func(a, b hit) int {
-		switch {
-		case a.exact != b.exact:
-			if a.exact {
-				return -1
-			}
-			return 1
-		case a.depth != b.depth:
-			return a.depth - b.depth
-		}
-		return b.node.TotalTracks - a.node.TotalTracks
+		return cmp.Or(a.rank-b.rank, a.depth-b.depth, b.node.TotalTracks-a.node.TotalTracks)
 	})
 	out := make([]FolderNode, len(hits))
 	for i, h := range hits {

@@ -58,8 +58,8 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	mux.Handle("POST "+tvAPI+"/sync", s.tvAuth(http.HandlerFunc(s.tvSync)))
 	mux.Handle("POST "+tvAPI+"/resolve", s.tvAuth(http.HandlerFunc(s.tvResolve)))
 	read("/playlists", s.libraryPlaylists)
-	read("/folders/tree", s.tvFoldersTree)
-	read("/folders/{id}", s.tvFolderDetail)
+	s.tvFolderRoutes(mux, tvAPI)
+	s.tvFolderRoutes(mux, "/api/tv")
 	read("/tracks", s.tvAllTracks) // 全部歌曲，与网页同一份分页
 	read("/tracks/{id}/favorite", s.isFavorite)
 	mux.Handle("PUT "+tvAPI+"/tracks/{id}/favorite", s.tvAuth(http.HandlerFunc(s.favorite)))
@@ -97,6 +97,13 @@ func (s *Server) tvHandler(web bool) http.Handler {
 	mux.Handle("POST "+tvAPI+"/charts/{platform}/{key}/save", s.tvAuth(http.HandlerFunc(s.chartSave)))
 	s.tvListRoutes(mux)
 	return securityHeaders(mux)
+}
+
+// 文件夹和按视频编号播放在两个入口都只接受已配对的电视。
+func (s *Server) tvFolderRoutes(mux *http.ServeMux, prefix string) {
+	mux.Handle("GET "+prefix+"/folders/tree", s.tvAuth(http.HandlerFunc(s.tvFoldersTree)))
+	mux.Handle("GET "+prefix+"/folders/{id}", s.tvAuth(http.HandlerFunc(s.tvFolderDetail)))
+	mux.Handle("GET "+prefix+"/mv/video/{id}/stream", s.tvAuth(http.HandlerFunc(s.videoStream)))
 }
 
 func (s *Server) tvPairStart(w http.ResponseWriter, r *http.Request, web bool) {

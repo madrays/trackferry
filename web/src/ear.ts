@@ -27,8 +27,17 @@ export const connected = (devices: Device[]) => devices.filter((d) => d.in_accou
 
 /** The pick of 流转's list: an output, or '' for all of them. */
 export const useChosen = () => useSyncExternalStore(subscribe, () => chosen);
-/** The output picked to play on and to show. Hooks that resolve it live in outputs.ts. */
-export const usePick = () => useSyncExternalStore(subscribe, () => localPlayer() ? HERE : aimed);
+/** 选中的设备离线时，页面临时显示别处，仍记住原来的选择等它回来。 */
+const preferred = () => localPlayer() ? HERE : aimed;
+export const usePick = () => useSyncExternalStore(subscribe, preferred);
+let fallback: string | undefined;
+export const currentPick = () => localPlayer() ? HERE : fallback ?? aimed;
+export function syncTarget(pick: string, shown: string) {
+  if (pick !== preferred() || shown === currentPick()) return;
+  fallback = shown === pick ? undefined : shown;
+  subs.forEach((f) => f());
+}
+export { subscribe as watchPick };
 export { choose };
 
 function subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }
@@ -40,6 +49,7 @@ let aimed = (() => {
 })();
 const aim = (id: string) => {
   aimed = id;
+  fallback = undefined;
   try { localStorage.setItem(TARGET, id); } catch { /* for this visit only */ }
   subs.forEach((f) => f());
 };

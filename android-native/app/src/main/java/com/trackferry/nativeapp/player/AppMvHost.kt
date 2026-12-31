@@ -5,11 +5,17 @@ import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.libraryNumber
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
-import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.LiveFlow
 import com.trackferry.nativeapp.network.MvList
 import com.trackferry.nativeapp.network.MvPoolResult
+
+internal fun PlaybackStore.mvSong(): MvDeck.Song? {
+    val s = state.value
+    if (s.outputTargetId != "local") return null
+    val track = s.currentTrack ?: return null
+    return MvDeck.Song(track.id, track.libraryNumber(), s.isPlaying, s.queue.size, list = s.queue, origin = playOrigin)
+}
 
 /** 把 MV 接到这个应用的播放器、服务端和设置上。 */
 internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
@@ -21,14 +27,11 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
     override val canAdmin: Boolean get() = live && app.currentMe.value.canSettings
 
     override val deck = object : MvDeck {
-        override fun song(): MvDeck.Song? {
-            val s = app.playbackStore.state.value
-            if (s.outputTargetId != "local") return null
-            val track = s.currentTrack ?: return null
-            return MvDeck.Song(track.id, track.libraryNumber(), s.isPlaying, s.queue.size, s.queue)
-        }
+        override fun song() = app.playbackStore.mvSong()
         override fun toggle() = app.playbackController.togglePlayPause()
         override fun next() = app.playbackController.nextTrack()
+        // 复用传声的本机暂停记录，后续播控、切换设备、拔耳机和睡眠定时均能作废恢复。
+        override fun pauseForVideo() = app.playbackController.pauseForAnnouncement()
     }
 
     override suspend fun list(etag: String): MvList? = list(etag, canAdmin, null, false)
@@ -75,25 +78,27 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
     }
 
     override fun stream(track: Long, video: Long) = app.apiService.mvStreamUrl(app.activeBaseUrl(), track, video)
+    override fun folderStream(video: Long) = app.apiService.folderVideoStreamUrl(app.activeBaseUrl(), video)
 
     override fun mustAsk() = app.isAwayQualityContext() && !app.preferences.mvAwayAgreed()
     override fun agree() = app.preferences.saveMvAwayAgreed()
     override fun sleepUntil() = app.playbackController.listening.until.value
     override fun tell(text: String) = app.playbackStore.setErrorMessage(text)
 
-    override fun player(track: Track, listener: MvPlayer.Listener, mayPlay: () -> Boolean): MvPlayer =
-        ExoMvPlayer(app, app.apiService.okHttpClient(), { token }, track, listener, mayPlay)
+    override fun player(title: String, artist: String, listener: MvPlayer.Listener, mayPlay: () -> Boolean): MvPlayer =
+        ExoMvPlayer(app, app.apiService.okHttpClient(), { token }, title, artist, listener, mayPlay)
 
     /** 只管选中的那台，而且它正在放的就是这首；纯听模式碰不到音箱。 */
     override fun farOf(track: Long): MvFar? {
         val net = app.networkRepository
         val id = app.playbackStore.state.value.outputTargetId
         if (!live || !net.canUseHomeControl || id == "local") return null
+        fun selected() = live && net.canUseHomeControl && app.playbackStore.state.value.outputTargetId == id
         val target = app.repository.outputTargets.value.firstOrNull { it.id == id } ?: return null
         return when (target.kind) {
             OutputKind.XiaoAi -> {
                 val flow = net.liveState.value.onDeck(id) ?: return null
-                if (!plays(flow, track)) null else SpeakerFar(net, target, flow.runId)
+                if (!plays(flow, track)) null else SpeakerFar(net, target, flow.runId, track, ::selected)
             }
             OutputKind.Tv, OutputKind.Cast -> {
                 val now = app.playbackController.tvNow?.takeIf { it.device == id } ?: return null
@@ -104,20 +109,31 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
                     latest = { app.playbackController.tvNow?.takeIf { it.device == id } },
                     fetch = { net.tvSnapshot(target.id).getOrThrow() },
                     command = { snap, action, idx -> net.tvQueueCommand(snap, action, idx).getOrThrow() },
+                    selected = ::selected,
                 )
             }
             OutputKind.Local -> null
         }
     }
 
-    private class SpeakerFar(private val net: NetworkRepository, private val target: OutputTarget, private val run: Long) : MvFar {
+    private class SpeakerFar(
+        private val net: NetworkRepository, private val target: OutputTarget,
+        private val run: Long, private val track: Long, private val selected: () -> Boolean,
+    ) : MvFar {
         override val name = target.name
-        override suspend fun stop() { net.pauseSpeakerHandoff(target.id, run).getOrThrow() }
+        override suspend fun stop() {
+            check(state() != MvFar.State.OTHER) { "播放已切换" }
+            net.pauseSpeakerHandoff(target.id, run).getOrThrow()
+        }
         override suspend fun resume() { net.sendRemoteControl(target, "play").getOrThrow() }
         override suspend fun next() {
             net.sendRemoteControl(target, "next").onFailure { if (!nothingNext(it)) throw it }
         }
-        override fun state() = stateOf(net.liveState.value.onDeck(target.id), run)
+        override fun state(): MvFar.State {
+            val flow = net.liveState.value.onDeck(target.id)
+            if (!selected() || flow != null && flow.trackId > 0 && flow.trackId != track) return MvFar.State.OTHER
+            return stateOf(flow, run)
+        }
     }
 
     internal class TvFar(
@@ -126,6 +142,7 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         private val latest: () -> NetworkRepository.TvSnapshot?,
         private val fetch: suspend () -> NetworkRepository.TvSnapshot,
         private val command: suspend (NetworkRepository.TvSnapshot, String, Int) -> Unit,
+        private val selected: () -> Boolean = { true },
     ) : MvFar {
         private var seen: NetworkRepository.TvSnapshot? = null
         private var base: NetworkRepository.TvSnapshot? = null
@@ -134,14 +151,18 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         override suspend fun resume() = send("play")
         override suspend fun next() = send("next", ::hasNext)
         override fun state(): MvFar.State {
+            if (!selected()) return MvFar.State.OTHER
             val cur = latest()
             return stateOf(if (seen != null && cur === base) seen else cur, entry)
         }
 
         /** 先取最新的队列版本再发，免得队列改过以后电视不认。 */
         private suspend fun send(action: String, wanted: (NetworkRepository.TvSnapshot) -> Boolean = { true }) {
+            check(selected()) { "播放设备已切换" }
             val now = fetch()
+            seen = null
             base = latest()
+            check(selected() && base?.entry == entry) { "播放已切换" }
             seen = now
             check(now.entry == entry) { "已经换了别的歌" }
             if (wanted(now)) command(now, action, now.index)

@@ -112,6 +112,11 @@ public sealed record TrackItem(
     string Dead = ""
 )
 {
+    // 未带媒体版本的歌单行，用这两项和本机曲库核对后才能沿用镜像版本。
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    internal string? WmaFileStamp { get; init; }
+
     public bool CanPlay => !IsMissing && !Restricted && string.IsNullOrEmpty(Dead);
 
     /// <summary>显示用的歌名：外文歌带中文译名，原名（译名）。</summary>
@@ -341,7 +346,10 @@ public sealed record SearchResultBundle(
     IReadOnlyList<PlaylistItem> Playlists,
     string? OnlineError = null,
     string? LibraryError = null
-);
+)
+{
+    public int? NextOnlinePage { get; init; }
+}
 
 /// <summary>
 /// 离线下载任务。
@@ -358,9 +366,14 @@ public sealed record DownloadTaskItem(
     DateTimeOffset EnqueuedAt
 )
 {
+    internal string? WmaDownloadKey { get; init; }
+    internal bool WmaMp3 { get; init; }
+    internal string? DownloadKey { get; init; }
+    internal string FileKey => WmaDownloadKey ?? DownloadKey ?? TrackId;
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)DownloadedBytes / TotalBytes, 0, 1);
     public string StatusLabel => Status switch
     {
+        "Completed" when WmaDownloadKey is not null => WmaMp3 ? "已下载 · MP3" : "已下载 · WMA 原件",
         "Completed" => "已下载", "Downloading" => "下载中", "Queued" => "等待下载",
         "Paused" => "已暂停", _ when Status.StartsWith("Failed") => "下载失败", _ => "等待更新"
     };
@@ -373,7 +386,10 @@ public sealed record CachePoolStatus(
     long UsedBytes,
     long LimitBytes,
     int CachedTrackCount,
-    bool WifiOnlyLossless
+    bool WifiOnlyLossless,
+    long DownloadedBytes = 0,
+    int DownloadedTrackCount = 0,
+    bool CleanupFailed = false
 );
 
 /// <summary>

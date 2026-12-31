@@ -16,138 +16,124 @@ public sealed record PlaybackUpdateState(
 
 public sealed partial class PlaybackStore
 {
-    public async Task<PlaybackUpdateState> CaptureForUpdateAsync(string orderPath)
+    public Task<PlaybackUpdateState> CaptureForUpdateAsync(string orderPath) =>
+        Task.Run(() => Capture(orderPath, forUpdate: true));
+
+    // 镜像只落一份顺序表。显式列表保留全部条目和绝对位置，重复曲目不合并。
+    public PlaybackUpdateState? CaptureSessionSnapshot(string? orderPath = null)
     {
-        var showRemote = ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _savedLocalQueue is not null;
-        var library = showRemote ? _savedLibraryQueue : _libraryQueue;
-        var index = showRemote
-            ? (library is null ? _savedLocalQueueIndex : _savedLibraryIndex)
-            : (library is null ? CurrentQueueIndex : _libraryIndex);
-        IReadOnlyList<TrackItem> tracks = library is null ? (showRemote ? _savedLocalQueue! : _queue.ToList()) : [];
-        var state = new PlaybackUpdateState(tracks, index, ActivePlaylistId, library is not null,
-            (showRemote ? _savedLocalTrack : CurrentTrack)?.Id, showRemote ? _savedLocalPlaying : IsPlaying,
-            showRemote ? _audioEngine.ReadClockSnapshot().PositionSeconds : DisplayedPositionSeconds,
-            PlaybackMode, showRemote ? _savedShuffleSeed : _shuffleSeed);
-        if (library is not null)
-        {
-            await Task.Run(() =>
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(orderPath)!);
-                var temp = orderPath + ".new";
-                File.Delete(temp);
-                library.SaveOrder(temp);
-                File.Move(temp, orderPath, overwrite: true);
-            });
-        }
-        return state;
+        var state = Capture(orderPath, forUpdate: false);
+        return state.AllLibrary || state.Tracks.Count > 0 ? state : null;
     }
 
-    /// <summary>
-    /// 同步截取本机待播会话快照（最多保留围绕当前曲目的 maxTracks 首），用于正常退出后冷启动恢复关闭前那首歌与进度。
-    /// </summary>
-    public PlaybackUpdateState? CaptureSessionSnapshot(int maxTracks = 300)
+    private PlaybackUpdateState Capture(string? orderPath, bool forUpdate)
     {
-        var showRemote = ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _savedLocalQueue is not null;
-        var currentTrack = showRemote ? _savedLocalTrack : CurrentTrack;
-        IReadOnlyList<TrackItem>? sourceList = showRemote ? _savedLocalQueue : _queue;
-        if (currentTrack is null && (sourceList is null || sourceList.Count == 0)) return null;
-
-        var rawList = sourceList is { Count: > 0 } ? sourceList.ToList() : new List<TrackItem>();
-        var rawIndex = showRemote ? _savedLocalQueueIndex : CurrentQueueIndex;
-
-        if (currentTrack is not null)
+        var remote = !ViewingLocal && _savedLocalQueue != null;
+        var library = remote ? _savedLibraryQueue : _libraryQueue;
+        var current = remote ? _savedLocalTrack : CurrentTrack;
+        var index = remote
+            ? library == null ? _savedLocalQueueIndex : _savedLibraryIndex
+            : library == null ? CurrentQueueIndex : _libraryIndex;
+        var position = remote ? SavedLocalPosition : DisplayedPositionSeconds;
+        var mirror = library as MirrorPlaybackQueue;
+        bool saveOrder = mirror != null && orderPath != null;
+        var state = new PlaybackUpdateState([], index, remote ? _savedPlaylistId : ActivePlaylistId,
+            saveOrder, current?.Id, forUpdate && (remote ? _savedLocalPlaying : IsPlaying),
+            double.IsFinite(position) ? Math.Max(0, position) : 0,
+            remote ? _savedMode : PlaybackMode, remote ? _savedShuffleSeed : _shuffleSeed);
+        if (saveOrder)
         {
-            if (rawIndex < 0 || rawIndex >= rawList.Count || rawList[rawIndex].Id != currentTrack.Id)
+            Directory.CreateDirectory(Path.GetDirectoryName(orderPath!)!);
+            var temp = orderPath + ".new";
+            File.Delete(temp);
+            try
             {
-                var found = rawList.FindIndex(t => t.Id == currentTrack.Id);
-                if (found >= 0) rawIndex = found;
-                else
-                {
-                    rawList.Insert(0, currentTrack);
-                    rawIndex = 0;
-                }
+                mirror!.SaveOrder(temp);
+                File.Move(temp, orderPath!, overwrite: true);
             }
+            finally { File.Delete(temp); }
+            return state;
         }
-        if (rawList.Count == 0) return null;
-        rawIndex = Math.Clamp(rawIndex, 0, rawList.Count - 1);
-
-        var cap = Math.Max(1, maxTracks);
-        var start = 0;
-        if (rawList.Count > cap)
+        var rows = library != null
+            ? library.Entries(default).Select(row => row.Track ?? UnavailableTrack).ToList()
+            : remote ? _savedLocalQueue!.ToList() : _queue.ToList();
+        if (current != null && (index < 0 || index >= rows.Count || rows[index].Id != current.Id))
         {
-            start = Math.Clamp(rawIndex - 30, 0, rawList.Count - cap);
-            rawList = rawList.Skip(start).Take(cap).ToList();
-            rawIndex -= start;
+            index = rows.FindIndex(t => t.Id == current.Id);
+            if (index < 0) { rows.Insert(0, current); index = 0; }
         }
-
-        var pos = showRemote ? _audioEngine.ReadClockSnapshot().PositionSeconds : DisplayedPositionSeconds;
-        if (double.IsNaN(pos) || double.IsInfinity(pos) || pos < 0) pos = 0;
-
-        return new PlaybackUpdateState(
-            Tracks: rawList,
-            Index: rawIndex,
-            PlaylistId: ActivePlaylistId,
-            AllLibrary: false,
-            TrackId: rawList[rawIndex].Id,
-            Playing: false,
-            Position: pos,
-            Mode: PlaybackMode,
-            ShuffleSeed: showRemote ? _savedShuffleSeed : _shuffleSeed);
+        return state with { Tracks = rows, Index = Math.Max(0, index) };
     }
 
     public async Task RestoreAfterUpdateAsync(PlaybackUpdateState state, string? savedOrder = null, CancellationToken ct = default)
     {
-        PlaybackMode = state.Mode;
-        var position = TimeSpan.FromSeconds(Math.Max(0, state.Position));
-        if (!state.AllLibrary)
+        if (!ViewingLocal || _disposed) return;
+        var request = Interlocked.Increment(ref _queueRequest);
+        var view = _view;
+        bool Current() => !_disposed && !ct.IsCancellationRequested && view == _view &&
+            request == Volatile.Read(ref _queueRequest);
+        var position = TimeSpan.FromSeconds(double.IsFinite(state.Position) ? Math.Clamp(state.Position, 0, 604800) : 0);
+        if (!state.AllLibrary && state.Tracks.Count <= QueuePageSize)
         {
-            if (state.Tracks.Count == 0) return;
+            if (!state.Tracks.Any(t => t.CanPlay)) throw new InvalidDataException("存档没有可播放的歌曲");
             var requested = state.Tracks[QueueRules.Start(state.Tracks.Count, state.Index)];
             var sameTrack = requested.CanPlay && requested.Id == state.TrackId;
-            if (state.Playing)
-                await PlayQueueAsync(state.Tracks, state.Index, state.PlaylistId, sameTrack ? position : null, ct).ConfigureAwait(false);
-            else
+            if (!Current()) return;
+            PlaybackMode = state.Mode;
+            await PrepareQueueAsync(state.Tracks, state.Index, state.PlaylistId, ct).ConfigureAwait(false);
+            if (view != _view || request + 1 != Volatile.Read(ref _queueRequest) || ct.IsCancellationRequested) return;
+            await RunOnUiAsync(() =>
             {
-                await PrepareQueueAsync(state.Tracks, state.Index, state.PlaylistId, ct).ConfigureAwait(false);
-                await RunOnUiAsync(() =>
-                {
-                    if (sameTrack && CurrentTrack?.Id == state.TrackId) PositionSeconds = Math.Min(position.TotalSeconds, DurationSeconds);
-                });
-            }
+                if (sameTrack && CurrentTrack?.Id == state.TrackId) PositionSeconds = Math.Min(position.TotalSeconds, DurationSeconds);
+                UpdateLyricTracking(TimeSpan.FromSeconds(PositionSeconds));
+            }).ConfigureAwait(false);
+            if (state.Playing && view == _view && request + 1 == Volatile.Read(ref _queueRequest))
+                await PlayQueueIndexAsync(CurrentQueueIndex, sameTrack ? position : null, ct).ConfigureAwait(false);
             return;
         }
-        if (_repository is not CoreMusicRepository repository) return;
-        var library = await repository.OpenLibraryPlaybackQueueAsync(ct, savedOrder).ConfigureAwait(false);
-        if (library is null) return;
+        LibraryPlaybackQueue? library;
+        if (state.AllLibrary)
+        {
+            if (_repository is not CoreMusicRepository repository || savedOrder == null || !File.Exists(savedOrder))
+                throw new InvalidDataException("缺少存档的队列顺序");
+            library = await repository.OpenLibraryPlaybackQueueAsync(ct, savedOrder).ConfigureAwait(false);
+        }
+        else library = await Task.Run(() => new SelectionPlaybackQueue(state.Tracks), ct).ConfigureAwait(false);
+        if (library is null) throw new InvalidDataException("暂时无法读取存档的曲库顺序");
         var applied = false;
         try
         {
             var selected = await Task.Run(() => library.Select(Math.Max(0, state.Index), QueuePageSize, 1, true, null), ct).ConfigureAwait(false);
-            if (selected is null) return;
-            if (state.TrackId != selected.Track.Id) position = TimeSpan.Zero;
-            var request = Interlocked.Increment(ref _queueRequest);
+            if (selected is null) throw new InvalidDataException("存档没有可播放的歌曲");
+            if (state.TrackId != selected.Track.Id || state.Index != selected.Index) position = TimeSpan.Zero;
             await RunOnUiAsync(() =>
             {
-                if (_disposed || request != Volatile.Read(ref _queueRequest)) return;
+                if (!Current()) return;
+                Interlocked.Increment(ref _playRequestGeneration);
+                CancelSeek();
+                if (PauseAtEnd) CancelSleep();
                 CloseLibraryQueue();
+                PlaybackMode = state.Mode;
                 _libraryQueue = library;
                 _libraryIndex = selected.Index;
                 _shuffleSeed = state.ShuffleSeed;
                 ActivePlaylistId = state.PlaylistId;
-                ApplyLibraryPage(selected.Page);
+                _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
                 CurrentTrack = selected.Track;
                 DurationSeconds = Math.Max(1, selected.Track.Duration.TotalSeconds);
                 PositionSeconds = Math.Min(position.TotalSeconds, DurationSeconds);
+                BufferedSeconds = 0;
+                IsPlaying = IsBuffering = IsSwitchingTrack = false;
                 _engineStopped = true;
+                ApplyLibraryPage(selected.Page);
                 CurrentTrackChanged?.Invoke(this, CurrentTrack);
+                PlaybackStateChanged?.Invoke(this, false);
+                ReloadLyricsFor(selected.Track);
                 applied = true;
             }).ConfigureAwait(false);
-            if (applied && state.Playing)
+            if (applied && state.Playing && Current())
                 await PlayLibrarySelectionAsync(library, selected, request, position, ct).ConfigureAwait(false);
         }
-        finally
-        {
-            if (!applied) library.Dispose();
-        }
+        finally { if (!applied) library.Dispose(); }
     }
 }

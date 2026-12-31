@@ -36,8 +36,9 @@ enum class MvPhase {
 }
 
 data class MvShow(
-    val id: Long,
-    val track: Track,
+    /** 只有歌曲入口才有曲库歌曲和歌曲编号。 */
+    val id: Long?,
+    val track: Track?,
     val phase: MvPhase = MvPhase.OPENING,
     val why: String = "",
     val far: String = "",
@@ -50,7 +51,13 @@ data class MvShow(
     val ratio: Float = 0f,
     /** 没能放出来、原歌曲仍继续放着 */
     val songResumed: Boolean = false,
-)
+    val folderName: String = "",
+) {
+    val fromFolder get() = id == null
+    val title get() = track?.title ?: item?.name.orEmpty()
+    val artist get() = track?.artist ?: folderName
+    val coverUrl get() = if (fromFolder) item?.coverUrl else track?.coverUrl
+}
 
 data class MvClock(val atMs: Long = 0, val totalMs: Long = 0, val loadedMs: Long = 0)
 
@@ -75,6 +82,7 @@ interface MvPlayer {
         fun onPress(play: Boolean)
         /** 耳机或蓝牙上的「下一首」 */
         fun onSkip()
+        fun onPrevious() = Unit
     }
 
     val playing: Boolean
@@ -111,6 +119,7 @@ interface MvHost {
     suspend fun pool(query: String): MvPoolResult = MvPoolResult(emptyList(), 0, supported = false)
     suspend fun setMv(track: Long, video: Long?): List<MvItem> = error("当前连接不支持管理 MV。")
     fun stream(track: Long, video: Long): String
+    fun folderStream(video: Long): String
     fun farOf(track: Long): MvFar?
     /** 在外面、还没同意过用流量看 */
     fun mustAsk(): Boolean
@@ -118,7 +127,7 @@ interface MvHost {
     /** 睡眠定时到什么时候，没定是 0 */
     fun sleepUntil(): Long
     fun now(): Long = System.currentTimeMillis()
-    fun player(track: Track, listener: MvPlayer.Listener, mayPlay: () -> Boolean): MvPlayer
+    fun player(title: String, artist: String, listener: MvPlayer.Listener, mayPlay: () -> Boolean): MvPlayer
     fun tell(text: String)
 }
 
@@ -171,7 +180,7 @@ class MvController(
     private var leaving: MvLeave? = null
     private var carried: MvLeave? = null
     private var player: MvPlayer? = null
-    private val ears = Ears()
+    private var ears: Ears? = null
     private var surface: SurfaceView? = null
     private var job: Job? = null
     private var watcher: Job? = null
@@ -353,7 +362,7 @@ class MvController(
         _owned.value = emptySet()
         _anyVideo.value = false
         _adminSupported.value = false
-        leaving?.cancelResume()
+        leaving?.cancelRemote()
         leaving = null
         end(How.AWAY)
     }
@@ -420,15 +429,28 @@ class MvController(
     // ---- 播放
 
     fun open(track: Track, id: Long) {
+        open(MvShow(id, track, items = infos[id].orEmpty()))
+    }
+
+    /** 选集就是点下这一行时的本层筛选结果，不查配歌清单。 */
+    fun openFolder(name: String, items: List<MvItem>, item: MvItem) {
+        if (item.id <= 0 || item !in items) return
+        open(MvShow(null, null, items = items, item = item, folderName = name))
+    }
+
+    private fun open(initial: MvShow) {
         if (_show.value != null) return
-        carried = leaving?.takeIf { it.cancelResume() }
+        carried = if (initial.fromFolder) {
+            leaving?.cancelRemote()
+            null
+        } else leaving?.takeIf { it.cancelResume() }
         leaving = null
         slept = false
         held = false
         before = host.deck.song()
         until = host.sleepUntil()
         _clock.value = MvClock()
-        _show.value = MvShow(id, track, items = infos[id].orEmpty())
+        _show.value = initial
         watch()
         start(0)
     }
@@ -446,12 +468,23 @@ class MvController(
     /** 问清楚有哪些视频、放哪一个，再停歌、开始放。 */
     private fun start(atMs: Long) {
         val s = _show.value ?: return
-        slept = false
-        held = false
-        before = host.deck.song()
+        // 流量确认仍是同一次打开，不能把等候时新点的歌当成原来的歌。
+        if (!s.fromFolder || s.phase != MvPhase.ASKING) {
+            slept = false
+            held = false
+            before = host.deck.song()
+        }
         drop()
         patch { it.copy(phase = MvPhase.OPENING, why = "", seen = false, playing = false, waiting = false, songResumed = false) }
         job = scope.launch {
+            if (s.id == null) {
+                // 文件夹点名哪一个就放哪一个，无法解码也不能擅自改放另一集。
+                val item = checkNotNull(s.item)
+                val verdict = withContext(work) { MvRules.verdict(item, host.ability) }
+                ensureActive()
+                if (verdict.fit == MvFit.NO) return@launch block(MvRules.whyNot(verdict))
+                return@launch begin(item, atMs)
+            }
             val items = try {
                 infos[s.id] ?: host.items(s.id)
             } catch (e: CancellationException) {
@@ -482,15 +515,22 @@ class MvController(
     private suspend fun begin(item: MvItem, atMs: Long) {
         val s = _show.value ?: return
         val kept = leave?.takeIf { !it.over }
-        if (kept == null && newcomer()) return end(How.AWAY)
+        if (kept == null) {
+            val now = host.deck.song()
+            if (newcomer(now)) return end(How.AWAY)
+            // 桌面小组件的暂停不经过 onPress。在 MV 自己停歌之前认这次暂停。
+            if (s.fromFolder && before?.on == true && now?.on == false &&
+                (now.origin == null || now.origin !== before?.origin)) held = true
+        }
         if (host.mustAsk()) {
             pendingAt = atMs
             patch { it.copy(phase = MvPhase.ASKING) }
             return
         }
         val carry = carried.also { carried = null }
+        fun remote() = s.id?.let(host::farOf)
         val lv = kept ?: MvLeave(
-            s.id, host.deck, carry?.far ?: host.farOf(s.id), scope, { host.farOf(s.id) }, carry, host::tell
+            s.id, host.deck, carry?.far ?: remote(), scope, ::remote, carry, host::tell
         ).also {
             leave = it
             farHeld = false
@@ -513,11 +553,14 @@ class MvController(
         }
         if (host.deck.song()?.on == true) return end(How.AWAY) // 等的时候本机又放起了别的
         doze() // 等它停下的时候定时可能到了
-        val p = host.player(s.track, ears) { visible }
+        val listener = Ears()
+        ears = listener
+        val p = host.player(s.title, s.artist, listener) { visible && ears === listener }
         player = p
         surface?.let(p::attach)
         patch { it.copy(phase = MvPhase.ON) }
-        p.load(host.stream(s.id, item.id), atMs, visible && !slept && !held)
+        val url = if (s.id == null) host.folderStream(item.id) else host.stream(s.id, item.id)
+        p.load(url, atMs, visible && !slept && !held)
     }
 
     /** 同意用流量看，以后不再问。 */
@@ -530,13 +573,14 @@ class MvController(
     fun retry() {
         val s = _show.value ?: return
         if (s.phase != MvPhase.HELD && s.phase != MvPhase.FAILED) return
-        if (s.phase == MvPhase.FAILED) infos.remove(s.id)
+        if (s.phase == MvPhase.FAILED && s.id != null) infos.remove(s.id)
         start(_clock.value.atMs)
     }
 
     /** 换成另一个视频，从头放。 */
     fun swap(item: MvItem) {
         val s = _show.value ?: return
+        if (s.fromFolder && item !in s.items) return
         if (item.id == s.item?.id && s.phase == MvPhase.ON) return
         _clock.value = MvClock()
         patch { it.copy(item = item, ratio = 0f) }
@@ -575,8 +619,8 @@ class MvController(
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> if (down) toggle()
             KeyEvent.KEYCODE_MEDIA_PLAY -> if (down) { held = false; p.play() }
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (down) { held = true; p.pause() }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> if (down) ears.onSkip()
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) seekTo(0)
+            KeyEvent.KEYCODE_MEDIA_NEXT -> if (down) ears?.onSkip()
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (down) ears?.onPrevious()
             else -> return false
         }
         return true
@@ -633,39 +677,56 @@ class MvController(
         leaving = when (how) {
             How.BACK -> if (held) { lv?.drop(); null } else lv?.also { it.back() }
             How.END -> if (held) { lv?.drop(); null } else lv?.also { it.done() }
-            How.AWAY -> { lv?.drop(); null }
-        }
+            How.AWAY -> { lv?.cancelRemote(); lv?.drop(); null }
+        }?.takeIf { it.far != null }
     }
 
     private fun drop() {
         job?.cancel()
-        player?.release()
+        releasePlayer()
+    }
+
+    private fun releasePlayer() {
+        // 每次打开、重试或切集都有自己的监听器，释放后忽略晚到的结束、报错和媒体键。
+        ears = null
+        val old = player
         player = null
+        old?.release()
     }
 
     private fun fail(why: String) {
         player?.let { _clock.value = _clock.value.copy(atMs = it.clock.atMs) }
-        player?.release()
-        player = null
+        releasePlayer()
+        // 文件夹直读没有歌曲清单预检，取流失败时可能一直没出画面。先还回本机声音，重试再借。
+        if (_show.value?.let { it.fromFolder && !it.seen } == true) {
+            val lv = leave
+            leave = null
+            if (held) lv?.drop() else lv?.back()
+        }
         val resumed = (leave == null || leave?.over == true) && host.deck.song()?.on == true
         patch { it.copy(phase = MvPhase.FAILED, why = why, playing = false, waiting = false, songResumed = resumed) }
     }
 
     /** 放不了：说清原因，歌接着放。 */
     private fun block(why: String) {
-        player?.release()
-        player = null
+        releasePlayer()
         val lv = leave ?: carried.also { carried = null }
-        leaving = if (held) { lv?.drop(); null } else lv?.also { it.back() }
+        if (_show.value?.fromFolder == true) leave = null
+        leaving = if (held) { lv?.drop(); null } else lv?.also { it.back() }?.takeIf { it.far != null }
         val resumed = host.deck.song()?.on == true
         patch { it.copy(phase = MvPhase.BLOCKED, why = why, playing = false, waiting = false, seen = false, songResumed = resumed) }
     }
 
     /** 点了 MV 以后，别处送来新列表并放了起来。原来那份列表自己放到下一首不算。 */
-    private fun newcomer(): Boolean {
-        val now = host.deck.song()?.takeIf { it.on } ?: return false
-        val was = before ?: return true
-        return !was.on || now.key != was.key && now.list !== was.list
+    private fun newcomer(now: MvDeck.Song? = host.deck.song()): Boolean {
+        if (now?.on != true) return false
+        val was = before?.takeIf { it.on } ?: return true
+        if (_show.value?.fromFolder == true) {
+            // 续接会换列表对象，自动下一首会换曲目。只有播控能确认它们仍属于原来的点播。
+            if (was.origin != null || now.origin != null) return now.origin !== was.origin
+            return now.key != was.key || now.list !== was.list
+        }
+        return now.key != was.key && now.list !== was.list
     }
 
     fun check() {
@@ -702,26 +763,38 @@ class MvController(
 
     private inner class Ears : MvPlayer.Listener {
         override fun onChanged() {
+            if (ears !== this) return
             val p = player ?: return
             _clock.value = p.clock
             patch { it.copy(playing = p.playing, waiting = p.waiting, ratio = if (p.ratio > 0) p.ratio else it.ratio) }
         }
 
-        override fun onPress(play: Boolean) = this@MvController.onPress(play)
+        override fun onPress(play: Boolean) {
+            if (ears === this) this@MvController.onPress(play)
+        }
 
-        override fun onFrame() = patch { it.copy(seen = true) }
+        override fun onFrame() {
+            if (ears === this) patch { it.copy(seen = true) }
+        }
 
-        override fun onUnplayable(verdict: MvVerdict) = block(MvRules.whyNot(verdict))
+        override fun onUnplayable(verdict: MvVerdict) {
+            if (ears === this) block(MvRules.whyNot(verdict))
+        }
 
-        override fun onEnded() = end(How.END)
+        override fun onEnded() {
+            if (ears === this) end(How.END)
+        }
 
         override fun onTrouble(trouble: MvTrouble) {
+            if (ears !== this) return
             val s = _show.value ?: return
             when (trouble) {
                 MvTrouble.GONE -> {
-                    infos.remove(s.id)
-                    refresh()
-                    patch { it.copy(item = null) }
+                    if (s.id != null) {
+                        infos.remove(s.id)
+                        refresh()
+                        patch { it.copy(item = null) }
+                    }
                     fail("这个 MV 的文件不在了，可能被移走或删除。")
                 }
                 MvTrouble.OFFLINE -> fail(OFFLINE)
@@ -731,13 +804,28 @@ class MvController(
             }
         }
 
-        /** 关掉 MV，放下一首。 */
-        override fun onSkip() {
+        private fun step(s: MvShow, by: Int) {
+            val index = s.items.indexOfFirst { it.id == s.item?.id }
+            if (index < 0) return
+            val next = s.items.getOrNull(index + by) ?: return
+            if (playable(next)) swap(next)
+        }
+
+        override fun onPrevious() {
+            if (ears !== this) return
             val s = _show.value ?: return
+            if (s.fromFolder) step(s, -1) else seekTo(0)
+        }
+
+        override fun onSkip() {
+            if (ears !== this) return
+            val s = _show.value ?: return
+            if (s.fromFolder) return step(s, 1)
             held = false
             if (leave?.far != null) return end(How.END)
             end(How.AWAY)
             val song = host.deck.song() ?: return
+            if (song.on || song.key != before?.key) return
             if (song.track != s.id || song.count > 1) host.deck.next()
         }
     }

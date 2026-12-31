@@ -6,6 +6,7 @@ namespace TrackFerry.Desktop.ViewModels;
 internal sealed class FolderTreeIndex(FolderTreePayload tree)
 {
     internal FolderTreePayload Tree { get; } = tree;
+    internal bool IsSourceList(string id) => Tree.MultiSource && id == Tree.RootId;
     private readonly Dictionary<string, FolderNodeItem> _nodes = tree.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
     private readonly ILookup<string, FolderNodeItem> _children = tree.Nodes
         .Where(n => !string.IsNullOrWhiteSpace(n.ParentId))
@@ -51,5 +52,44 @@ internal sealed class FolderTreeIndex(FolderTreePayload tree)
         }
         if (!string.IsNullOrWhiteSpace(Tree.RootId) && _nodes.TryGetValue(Tree.RootId, out var root)) Collect(root, 0);
         return rows;
+    }
+}
+
+// 定位歌曲仍按整份歌曲列表连播。视频选集只包含本层当前筛选出的文件，顺序沿用服务端。
+internal readonly record struct FolderMatches(IReadOnlyList<TrackItem> Tracks, IReadOnlyList<FolderVideoItem> Videos)
+{
+    internal static FolderMatches Filter(FolderDetailPayload detail, string? query)
+    {
+        var term = query?.Trim();
+        if (string.IsNullOrEmpty(term)) return new(detail.Tracks, detail.Videos);
+        return new(
+            detail.Tracks.Where(t => t.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || t.ArtistName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || t.AlbumTitle.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList(),
+            detail.Videos.Where(v => v.Name.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList());
+    }
+}
+
+// 返回最初点开的文件。目录刷新和列表虚拟化都可能让目标行暂时不可用。
+internal sealed class FolderVideoReturn(string folderId, long videoId, string filter)
+{
+    public long VideoId => videoId;
+    private int? _run;
+    private object? _focus;
+
+    public void Begin(int run, object? focus) => (_run, _focus) = (run, focus);
+
+    public bool Waiting => _run.HasValue;
+
+    public void Restore(int run, string folder, string query, object? focus,
+        IReadOnlyList<FolderVideoItem>? videos, Func<FolderVideoItem?, bool> tryFocus)
+    {
+        if (!Waiting) return;
+        if (run == _run && folder == folderId && query == filter && ReferenceEquals(_focus, focus))
+        {
+            if (videos is null || !tryFocus(videos.FirstOrDefault(v => v.Id == videoId))) return;
+        }
+        _run = null;
+        _focus = null;
     }
 }

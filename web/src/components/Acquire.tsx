@@ -7,6 +7,7 @@ import { useToast } from './Toast';
 import { Sheet } from './Sheet';
 import { size } from './Storage';
 import { timeAgo } from '../copy';
+import { acquireMeta, acquireResult } from './acquireResult';
 
 export const ACQUIRE_CHANGED = 'trackferry:acquire-changed';
 export const acquireChanged = () => dispatchEvent(new Event(ACQUIRE_CHANGED));
@@ -103,7 +104,7 @@ export function AcquireAll({ entries }: { entries: ListEntry[] }) {
         existing += r.tasks.filter((t) => t.status === 'existed').length;
         failed += r.tasks.filter((t) => t.status === 'failed').length;
       }
-      say({ tone: failed ? 'bad' : 'ok', text: `队列中 ${confirmed - existing - failed} 首，曲库已有 ${existing} 首${failed ? `，失败 ${failed} 首` : ''}` });
+      say({ tone: failed ? 'bad' : 'ok', text: `队列中 ${confirmed - existing - failed} 首，曲库已有 ${existing} 首${failed ? `，待处理 ${failed} 首` : ''}` });
     } catch (e) {
       say({ tone: 'bad', text: `已确认 ${confirmed} 首，剩余 ${pending.length - confirmed} 首请核对队列后重试。${(e as Error).message}` });
     } finally {
@@ -137,10 +138,13 @@ export function AcquireButton({ song }: { song: AcquireSongReq }) {
     setBusy(true);
     try {
       const r = await api.enqueueAcquire([song]);
-      setDone(true);
       acquireChanged();
       const first = r.tasks[0];
-      if (first?.status === 'existed') {
+      setDone(first?.status !== 'failed');
+      if (first?.status === 'failed' || first?.status === 'done') {
+        const result = acquireResult(first);
+        say({ tone: first.status === 'failed' ? 'bad' : 'ok', text: result.message || result.label });
+      } else if (first?.status === 'existed') {
         say({ tone: 'ok', text: `《${song.title || '这首歌'}》曲库里已经有了` });
       } else {
         say({ tone: 'ok', text: `《${song.title || '这首歌'}》已加入转存队列` });
@@ -173,22 +177,12 @@ export function AcquireButton({ song }: { song: AcquireSongReq }) {
   );
 }
 
-const statusMeta: Record<AcquireTask['status'], { label: string; tone: string }> = {
-  queued: { label: '排队中', tone: '' },
-  downloading: { label: '转存中', tone: 'warn' },
-  tagging: { label: '写标签', tone: 'warn' },
-  scanning: { label: '同步曲库', tone: 'warn' },
-  done: { label: '已入库', tone: 'ok' },
-  existed: { label: '曲库已有', tone: 'ok' },
-  failed: { label: '没下成', tone: 'bad' },
-};
-
 type Filter = 'all' | 'active' | 'failed' | 'done';
 const filters: { id: Filter; label: string; has: (t: AcquireTask) => boolean }[] = [
   { id: 'all', label: '全部', has: () => true },
   { id: 'active', label: '处理中', has: isTaskActive },
-  { id: 'failed', label: '没下成', has: (t) => t.status === 'failed' },
-  { id: 'done', label: '已入库', has: (t) => t.status === 'done' || t.status === 'existed' },
+  { id: 'failed', label: '待处理', has: (t) => t.status === 'failed' },
+  { id: 'done', label: '已完成', has: (t) => t.status === 'done' || t.status === 'existed' },
 ];
 
 /** 正在处理的排在前面，其余按最近变动。 */
@@ -213,8 +207,8 @@ export function AcquireQueue({ tasks, onClear, onRetry }: { tasks: AcquireTask[]
         <b>转存队列</b>
         <span className="acq-counts num">
           {active > 0 && <em className="is-active"><span className="spinner spinner-tiny" />{active} 处理中</em>}
-          {failed > 0 && <em className="is-failed">{failed} 没下成</em>}
-          {done > 0 && <em className="is-done">{done} 已入库</em>}
+          {failed > 0 && <em className="is-failed">{failed} 待处理</em>}
+          {done > 0 && <em className="is-done">{done} 已完成</em>}
         </span>
       </header>
       <ul className="acq-list">
@@ -228,7 +222,8 @@ export function AcquireQueue({ tasks, onClear, onRetry }: { tasks: AcquireTask[]
 }
 
 function TaskRow({ t, onOpen }: { t: AcquireTask; onOpen: () => void }) {
-  const st = statusMeta[t.status] ?? { label: t.status, tone: '' };
+  const st = acquireResult(t);
+  const note = st.summary || (t.status === 'failed' || st.outcome === 'saved' ? st.message : '');
   const srcLabel = t.source ? sourceDisplayName(t.source, t.origin, t.key) : '';
   return (
     <li className={`acq-item is-${t.status}`}>
@@ -236,7 +231,9 @@ function TaskRow({ t, onOpen }: { t: AcquireTask; onOpen: () => void }) {
         <span className="acq-lead">{t.source ? <SourceIcon name={t.source} origin={t.origin} keyHint={t.key} /> : downloadIcon}</span>
         <span className="acq-main">
           <b>{t.title}{t.artist && <small> · {t.artist}</small>}</b>
-          <small>{t.status === 'failed' && t.message ? t.message : [srcLabel, t.format?.toUpperCase(), t.bytes ? size(t.bytes) : ''].filter(Boolean).join(' · ') || timeAgo(new Date(t.updated_ms).toISOString())}</small>
+          <small style={st.summary ? { whiteSpace: 'normal' } : undefined}>
+            {note || [srcLabel, t.format?.toUpperCase(), t.bytes ? size(t.bytes) : ''].filter(Boolean).join(' · ') || timeAgo(new Date(t.updated_ms).toISOString())}
+          </small>
         </span>
         <span className={`tag ${st.tone ? `tag-${st.tone}` : ''}`}>{isTaskActive(t) && <span className="spinner spinner-tiny" />}{st.label}</span>
       </button>
@@ -255,8 +252,8 @@ function QueueSheet({ tasks, onClose, onOpen, onClear, onRetry }: { tasks: Acqui
     <Sheet title={`转存队列 · ${tasks.length} 首`} className="acq-sheet" onClose={onClose}
       footer={(finished > 0 && onClear) || (failed.length > 0 && onRetry) ? (
         <div className="acq-sheet-foot">
-          {failed.length > 0 && onRetry && <button type="button" className="btn btn-small" onClick={() => onRetry('')}>重试 {failed.length} 首没下成的</button>}
-          {finished > 0 && onClear && <button type="button" className="btn btn-small btn-quiet" onClick={onClear}>清理已完成</button>}
+          {failed.length > 0 && onRetry && <button type="button" className="btn btn-small" onClick={() => onRetry('')}>重试 {failed.length} 首</button>}
+          {finished > 0 && onClear && <button type="button" className="btn btn-small btn-quiet" onClick={onClear}>{failed.length ? '清理已完成和待处理' : '清理已完成'}</button>}
         </div>
       ) : undefined}>
       <div className="acq-filters" role="tablist" aria-label="按状态看">
@@ -272,20 +269,20 @@ function QueueSheet({ tasks, onClose, onOpen, onClear, onRetry }: { tasks: Acqui
 
 /** 第二层：一首歌从哪来、存到哪、走到哪一步、为什么没成。 */
 function TaskSheet({ t, onClose, onRetry }: { t: AcquireTask; onClose: () => void; onRetry?: (id: string) => void }) {
-  const st = statusMeta[t.status] ?? { label: t.status, tone: '' };
+  const st = acquireResult(t, !!onRetry);
   const at = (ms: number) => `${new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} · ${timeAgo(new Date(ms).toISOString())}`;
   const rows: [string, ReactNode][] = [];
   if (t.source) rows.push(['来源', <span className="acq-src"><SourceIcon name={t.source} origin={t.origin} keyHint={t.key} />{sourceTooltip(t.source, t.origin, t.key) || sourceDisplayName(t.source, t.origin, t.key)}</span>]);
   if (t.format || t.bytes) rows.push(['文件', [t.format?.toUpperCase(), t.bytes ? size(t.bytes) : ''].filter(Boolean).join(' · ')]);
   if (t.saved_path) rows.push(['存在', <code>{t.saved_path}</code>]);
-  if (t.message) rows.push([t.status === 'failed' ? '原因' : '说明', t.message]);
-  if (t.track_id) rows.push(['曲库', '已经是曲库里的歌']);
+  if (st.message) rows.push([t.status === 'failed' ? '原因' : '说明', st.message]);
+  if (t.track_id && (st.outcome === 'done' || st.outcome === 'existed' || st.outcome === 'unsynced')) rows.push(['曲库', '已经是曲库里的歌']);
   const after = [t.want_favorites?.length ? `点亮 ${t.want_favorites.length} 处收藏` : '', t.want_playlists?.length ? `写进 ${t.want_playlists.length} 个歌单` : ''].filter(Boolean);
-  if (after.length) rows.push(['入库后', after.join('，')]);
+  if (after.length) rows.push(['同步目标', after.join('，')]);
   rows.push(['加入', at(t.created_ms)]);
   if (t.updated_ms !== t.created_ms) rows.push(['最近变动', at(t.updated_ms)]);
   const steps: AcquireTask['status'][] = ['queued', 'downloading', 'tagging', 'scanning', 'done'];
-  const now = t.status === 'existed' ? steps.length : t.status === 'failed' ? -1 : steps.indexOf(t.status);
+  const now = steps.indexOf(t.status);
   return (
     <Sheet title="转存详情" className="acq-sheet" onClose={onClose}
       footer={t.status === 'failed' && onRetry ? <div className="acq-sheet-foot"><button type="button" className="btn btn-primary" onClick={() => { onRetry(t.id); onClose(); }}>重试这首</button></div> : undefined}>
@@ -294,9 +291,9 @@ function TaskSheet({ t, onClose, onRetry }: { t: AcquireTask; onClose: () => voi
         <small>{[t.artist, t.album].filter(Boolean).join(' · ')}</small>
         <span className={`tag ${st.tone ? `tag-${st.tone}` : ''}`}>{isTaskActive(t) && <span className="spinner spinner-tiny" />}{st.label}</span>
       </div>
-      {t.status !== 'failed' && t.status !== 'existed' && (
+      {(isTaskActive(t) || st.outcome === 'done') && (
         <ol className="acq-steps" aria-label="进度">
-          {steps.map((s, i) => <li key={s} className={i < now || t.status === 'done' ? 'ok' : i === now ? 'now' : ''}>{statusMeta[s].label}</li>)}
+          {steps.map((s, i) => <li key={s} className={i < now || t.status === 'done' ? 'ok' : i === now ? 'now' : ''}>{acquireMeta[s].label}</li>)}
         </ol>
       )}
       <dl className="acq-facts">

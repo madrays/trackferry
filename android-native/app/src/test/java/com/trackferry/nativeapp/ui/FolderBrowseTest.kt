@@ -20,11 +20,17 @@ import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.player.FakeMvHost
+import com.trackferry.nativeapp.player.MvController
 import java.io.ByteArrayInputStream
 import java.io.SequenceInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -43,6 +49,88 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi", application = android.app.Application::class)
 class FolderBrowseTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val movie = FakeMvHost()
+    private val videoScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mv = MvController(movie, videoScope, Dispatchers.Main.immediate)
+    private val config = ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo", serverId = "fake")
+    private val route = RouteStatus(RouteKind.Lan, config.lanUrl, serverId = config.serverId)
+
+    private fun repository(api: ClientApiService) =
+        NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), { config }, { route })
+
+    private fun browse(pages: Map<String, String>) {
+        val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.pathSegments.last()
+            val body = if (path == "tree") """{"available":true,"enabled":true}""" else pages.getValue(path)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("OK").body(body.toResponseBody()).build()
+        }.build())
+        val repo = repository(api)
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                CompositionLocalProvider(LocalMv provides MvEntry(setOf(7L), mv::open)) {
+                    FolderBrowseScreen(repo, null, null, OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
+                        { queue, index, _, _, _ -> played = queue to index }, {}, mv::openFolder)
+                }
+            }
+        }
+    }
+
+    @Test fun videoOnlyChildIsBrowsableAndDoesNotOfferSongActions() {
+        val child = """{"id":"returned:9","name":"MV 文件夹","source":"mv","direct_mvs":1,"total_mvs":1,"random_excluded":true}"""
+        browse(mapOf(
+            "root" to """{"folder":{"id":"all","name":"全部","child_count":1,"total_mvs":1},"children":[$child],"tracks":[]}""",
+            "returned:9" to """{"folder":$child,"tracks":[],"videos":[{"id":17,"name":"灯塔现场"}],
+                "random_excluded":true,"listening":{"ordered":true,"remember":true},"resume":{"track_id":7,"title":"旧歌"}}""",
+        ))
+        waitFor("MV 文件夹")
+        rule.onNodeWithTag("folder.filter").assertDoesNotExist()
+        rule.onNodeWithText("1 个 MV").assertExists()
+        rule.onNodeWithText("MV 文件夹").performClick()
+        waitFor("灯塔现场")
+        rule.onNodeWithText("0 首", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("随机", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("播放文件夹").assertDoesNotExist()
+        rule.onNodeWithText("按顺序从头放").assertDoesNotExist()
+        rule.onNodeWithText("继续播放").assertDoesNotExist()
+        rule.onNodeWithText("灯塔现场").performClick()
+        rule.runOnIdle {
+            assertEquals("http://demo.invalid/mv/video/17/stream", movie.player.url)
+            assertNull(played)
+            assertEquals(0, movie.asks)
+        }
+    }
+
+    @Test fun oneFilterSelectsVideosButSongBadgeAndSongOrderStayIndependent() {
+        browse(mapOf("root" to """{"folder":{"id":"files","source":"files","name":"现场","direct_tracks":2,"total_tracks":2,
+            "direct_mvs":3,"total_mvs":3},"videos":[{"id":7,"name":"Live 甲","track_id":7},{"id":8,"name":"片花"},
+            {"id":9,"name":"LIVE 乙"}],"tracks":[{"id":3,"title":"序曲"},{"id":7,"title":"Live 单曲"}]}"""))
+        waitFor("Live 甲")
+        rule.onNodeWithText("2 首 · 3 个 MV").assertExists()
+        rule.onNode(hasSetTextAction()).performTextInput("live")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("片花").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Live 甲").performClick()
+        rule.runOnIdle {
+            assertEquals("http://demo.invalid/mv/video/7/stream", movie.player.url)
+            assertEquals(listOf(7L, 9L), mv.show.value?.items?.map { it.id })
+            assertEquals(0, movie.asks)
+            assertNull(played)
+            mv.close()
+        }
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Live 单曲"))
+        rule.onNodeWithText("序曲").assertDoesNotExist()
+        rule.onNodeWithContentDescription("看《Live 单曲》的 MV").performClick()
+        rule.runOnIdle {
+            assertEquals("http://demo.invalid/7/1", movie.player.url)
+            mv.close()
+        }
+        rule.onNodeWithText("Live 单曲").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("3", "7"), played?.first?.map { it.id })
+            assertEquals(1, played?.second)
+        }
+    }
 
     @Test fun tappingBeforeEofWaitsForTheWholeFolderInOriginalOrder() {
         val rest = CountDownLatch(1)
@@ -69,14 +157,12 @@ class FolderBrowseTest {
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         var played: Pair<List<Track>, Int>? = null
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
                 FolderBrowseScreen(repo, null, "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                    { queue, index, _, _, _ -> played = queue to index }, {})
+                    { queue, index, _, _, _ -> played = queue to index }, {}, mv::openFolder)
             }
         }
         fun waitFor(text: String) = rule.waitUntil(5000) {
@@ -120,13 +206,11 @@ class FolderBrowseTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body.toResponseBody()).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
                 FolderBrowseScreen(repo, "child", "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                    { _, _, _, _, _ -> }, {})
+                    { _, _, _, _, _ -> }, {}, mv::openFolder)
             }
         }
         rule.waitUntil(5000) { rule.onAllNodesWithText("重试").fetchSemanticsNodes().isNotEmpty() }
@@ -141,15 +225,21 @@ class FolderBrowseTest {
     private val trees = AtomicInteger()
     private var played: Pair<List<Track>, Int>? = null
     private val wide = androidx.compose.runtime.mutableStateOf(false)
+    private val targetFolder = mutableStateOf("child")
 
-    @org.junit.After fun release() { rest.countDown() }
+    @org.junit.After fun release() {
+        rest.countDown()
+        videoScope.cancel()
+    }
 
     private val host = mutableStateOf<TrackSelection?>(null)
 
     private fun openLarge(failWide: Boolean = false, replaceTracks: Boolean = false, count: Int = 600,
-                          restore: StateRestorationTester? = null) {
+                          restore: StateRestorationTester? = null, withVideo: Boolean = false) {
         val songs = (1..count).map { """{"id":$it,"title":"星光第${it}首","duration_ms":180000}""" }
-        val prefix = """{"folder":{"id":"child","name":"星河","direct_tracks":$count,"total_tracks":$count},"tracks":[""" +
+        val counts = if (withVideo) ""","direct_mvs":1,"total_mvs":1""" else ""
+        val videos = if (withVideo) """"videos":[{"id":10,"name":"星河现场"}],""" else ""
+        val prefix = """{"folder":{"id":"child","name":"星河","direct_tracks":$count,"total_tracks":$count$counts},${videos}"tracks":[""" +
             songs.take(200).joinToString(",") + ","
         val tail = songs.drop(200).joinToString(",") + "]" +
             (if (replaceTracks) ""","tracks":[${songs.reversed().joinToString(",")}]""" else "") + "}"
@@ -159,6 +249,9 @@ class FolderBrowseTest {
                 if (trees.incrementAndGet() > 1 && failWide) throw java.net.SocketTimeoutException()
                 if (request.url.queryParameter("summary") != null) """{"available":true,"enabled":true}""".toResponseBody()
                 else """{"available":true,"enabled":true,"root_id":"r","nodes":[{"id":"r"}]}""".toResponseBody()
+            } else if (request.url.pathSegments.last() == "other") {
+                """{"folder":{"id":"other","name":"海边","direct_mvs":1,"total_mvs":1},
+                    "videos":[{"id":23,"name":"潮汐"}],"tracks":[]}""".toResponseBody()
             } else {
                 val attempt = calls.incrementAndGet()
                 val suffix = object : ByteArrayInputStream(tail.toByteArray()) {
@@ -173,9 +266,7 @@ class FolderBrowseTest {
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
         }.build())
-        val repo = NetworkRepository(rule.activity.filesDir, api, RouteSelector(api), {
-            ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo")
-        })
+        val repo = repository(api)
         val content: @androidx.compose.runtime.Composable () -> Unit = {
             val actual = androidx.compose.ui.platform.LocalWindowInfo.current
             val window = object : androidx.compose.ui.platform.WindowInfo by actual {
@@ -183,8 +274,8 @@ class FolderBrowseTest {
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalWindowInfo provides window) {
                 TrackFerryTheme(ThemePreset.Mist) {
-                    FolderBrowseScreen(repo, "child", "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                        { queue, index, _, _, _ -> played = queue to index }, {})
+                    FolderBrowseScreen(repo, targetFolder.value, "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
+                        { queue, index, _, _, _ -> played = queue to index }, {}, mv::openFolder)
                 }
             }
         }
@@ -196,8 +287,8 @@ class FolderBrowseTest {
                 @Suppress("UNCHECKED_CAST")
                 (field.get(app) as MutableStateFlow<T>).value = value
             }
-            setFlow("_serverConfig", ServerConfig(lanUrl = "http://127.0.0.1", deviceToken = "demo"))
-            setFlow("_routeStatus", RouteStatus(RouteKind.Lan, "http://127.0.0.1"))
+            setFlow("_serverConfig", config)
+            setFlow("_routeStatus", route)
             val context = object : android.content.ContextWrapper(rule.activity) {
                 override fun getApplicationContext() = app
             }
@@ -206,6 +297,35 @@ class FolderBrowseTest {
             }
         }
         waitFor("本层歌曲")
+    }
+
+    @Test fun videoInTheHeaderCanCancelSongPlaybackWaitingForEof() {
+        openLarge(withVideo = true)
+        rule.onNodeWithText("播放文件夹").performClick()
+        rule.onNodeWithText("星河现场").performClick()
+        rule.runOnIdle { assertEquals("http://demo.invalid/mv/video/10/stream", movie.player.url) }
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("正在读取其余 536 首…"))
+        rest.countDown()
+        waitFor("星光第65首")
+        rule.runOnIdle {
+            assertNull(played)
+            assertTrue(movie.player.playing)
+            assertEquals(1, calls.get())
+        }
+    }
+
+    @Test fun lateSongBatchCannotReplaceTheNextFoldersSelection() {
+        openLarge(withVideo = true)
+        rule.onNodeWithText("播放文件夹").performClick()
+        rule.runOnIdle { targetFolder.value = "other" }
+        waitFor("潮汐")
+        rest.countDown()
+        rule.onNodeWithText("星河现场").assertDoesNotExist()
+        rule.onNodeWithText("潮汐").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(23L), mv.show.value?.items?.map { it.id })
+            assertNull(played)
+        }
     }
 
     @Test fun selectingCurrentOrderKeepsPreviewAndPendingPlay() {

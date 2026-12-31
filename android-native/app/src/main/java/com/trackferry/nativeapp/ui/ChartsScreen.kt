@@ -58,8 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -89,6 +87,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LiquidGlassSurface
 import com.trackferry.nativeapp.design.LocalPalette
@@ -113,7 +113,7 @@ private data class ChartPlatformSpec(
  * 1. 顶部平台切换栏 `.bd-plats`（未选中图标灰度降透明、选中全彩高亮 + 平滑弹簧滑块）；
  * 2. 榜单 Tab `.bd-charts`（大号粗字 + 圆胶囊曲库命中数徽章 + 琥珀金 3dp 下划线）；
  * 3. 统计数字行 `.bd-stats`（在榜 / 曲库有 / 平台有）；
- * 4. 主操作行 `.bd-acts`（实心高对比「播放全榜 N 首 / 播放这 N 首」+ 描边「存成歌单」）；
+ * 4. 主操作行 `.bd-acts`（主操作「播放全榜 N 首 / 播放这 N 首」与次操作「存成歌单」）；
  * 5. 更新时间与说明 `.bd-when`（含 QQ 音乐提示与存成歌单成功反馈）；
  * 6. 纯文字底划线过滤 Tab `.bd-filter`（「全榜」/「只看曲库有的」）+ 榜单歌曲行 `.bd-row`。
  */
@@ -141,7 +141,7 @@ fun ChartsScreen(
     val shuffling = rememberShuffling(app)
     val libraryState = app?.repository?.library?.collectAsState()
     val libraryTrackIds = remember(libraryState?.value?.tracks) {
-        libraryState?.value?.tracks?.map { it.id }?.toSet().orEmpty()
+        libraryState?.value?.tracks?.mapTo(HashSet<String>()) { it.id }.orEmpty()
     }
 
     val platforms = remember {
@@ -333,12 +333,6 @@ fun ChartsScreen(
             val selectedPlatformIdx = platforms.indexOfFirst { it.key == activePlatform.key }.coerceAtLeast(0)
             val platBarShape = RoundedCornerShape(DesignTokens.Layout.folderGlyphDp)
             val platPillShape = RoundedCornerShape(DesignTokens.Layout.nowBarCoverRadiusDp)
-            val trackBg = if (palette.isDark) Color.Black.copy(alpha = 0.24f) else palette.ink.copy(alpha = 0.065f)
-            val thumbBrush = if (palette.isDark) {
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.11f)))
-            } else {
-                Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = 0.94f)))
-            }
             val platMeasurer = rememberTextMeasurer()
             val platDensity = LocalDensity.current
             Box(
@@ -346,12 +340,7 @@ fun ChartsScreen(
                     .fillMaxWidth()
                     .height(DesignTokens.Layout.chipHeightDp)
                     .clip(platBarShape)
-                    .background(trackBg)
-                    .border(
-                        DesignTokens.Glass.borderWidth * 0.7f,
-                        if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.ink.copy(alpha = 0.08f),
-                        platBarShape,
-                    ),
+                    .glass(palette, GlassLayer.Track),
             ) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -432,21 +421,13 @@ fun ChartsScreen(
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(sliderOffsetState.value.roundToPx(), 0) }
-                            .width(sliderWidthState.value)
+                            .layout { measurable, constraints ->
+                                val width = sliderWidthState.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                                val pill = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                                this.layout(width, pill.height) { pill.place(0, 0) }
+                            }
                             .fillMaxHeight()
-                            .shadow(
-                                elevation = if (palette.isDark) DesignTokens.Layout.spaceXsDp else DesignTokens.Layout.folderBarDp,
-                                shape = platPillShape,
-                                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.30f else 0.09f),
-                                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.12f),
-                            )
-                            .clip(platPillShape)
-                            .background(thumbBrush)
-                            .border(
-                                DesignTokens.Glass.borderWidth * 0.7f,
-                                if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White,
-                                platPillShape,
-                            ),
+                            .glass(palette, GlassLayer.Thumb, platPillShape),
                     )
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -507,9 +488,11 @@ fun ChartsScreen(
             // 2. 榜单 Tab `.bd-charts`
             ChartTabs(
                 boards = boards,
-                hits = boards.map { board ->
-                    board.summary?.library
-                        ?: board.items.count { it.state != "missing" && (it.state == "library" || it.track.id in libraryTrackIds || it.track.sourceKey == "library") }
+                hits = remember(boards, libraryTrackIds) {
+                    boards.map { board ->
+                        board.summary?.library
+                            ?: board.items.count { it.state != "missing" && (it.state == "library" || it.track.id in libraryTrackIds || it.track.sourceKey == "library") }
+                    }
                 },
                 selectedIdx = boardIndex,
                 onSelect = { idx ->
@@ -546,8 +529,7 @@ fun ChartsScreen(
 
                 Spacer(Modifier.height(DesignTokens.Layout.spaceXlDp))
 
-                // 4. 主操作按钮行 `.bd-acts`（严格对齐 app.css .btn border-radius: 6px 圆角方块）
-                val btnShape = RoundedCornerShape(6.dp)
+                // 4. 主操作按钮行 `.bd-acts`，沿用曲库的播放和次要操作。
                 val deadCount = remember(activeBoard) { activeBoard.items.count { !it.why.isNullOrBlank() } }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -560,34 +542,17 @@ fun ChartsScreen(
                         else -> "播放全榜 ${playableVisible.size} 首"
                     }
                     // 一首能放的都没有时不摆播放键，同网页
-                    if (playableVisible.isNotEmpty()) Row(
-                        modifier = Modifier
-                            .heightIn(min = DesignTokens.Layout.nowBarCoverSizeDp)
-                            .clip(btnShape)
-                            .background(palette.ink)
-                            .clickable {
-                                val tracks = playableTracks
-                                if (tracks.isNotEmpty()) {
-                                    app?.playbackController?.playQueue(tracks, 0) ?: onPlayTrack(tracks.first())
-                                }
+                    if (playableVisible.isNotEmpty()) PwaButton(
+                        text = playLabel,
+                        kind = PwaBtnKind.Primary,
+                        icon = TfIcon.Play,
+                        small = true,
+                        onClick = {
+                            if (playableTracks.isNotEmpty()) {
+                                app?.playbackController?.playQueue(playableTracks, 0) ?: onPlayTrack(playableTracks.first())
                             }
-                            .padding(horizontal = DesignTokens.Layout.space3xlDp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TfVectorIcon(
-                            icon = TfIcon.Play,
-                            tint = palette.bg,
-                            size = DesignTokens.Layout.folderGlyphDp,
-                        )
-                        Spacer(Modifier.width(DesignTokens.Layout.spaceLgDp))
-                        Text(
-                            text = playLabel,
-                            color = palette.bg,
-                            fontSize = DesignTokens.TypeSize.folderNote,
-                            fontWeight = FontWeight(520),
-                            maxLines = 1,
-                        )
-                    }
+                        },
+                    )
 
                     // 选中的设备在随机放时才摆：照榜上的名次从头放，同网页
                     if (shuffling && playableVisible.isNotEmpty()) PwaButton(
@@ -605,56 +570,44 @@ fun ChartsScreen(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = DesignTokens.Layout.nowBarCoverSizeDp)
-                            .clip(btnShape)
-                            .border(DesignTokens.Glass.borderWidth, palette.ink.copy(alpha = 0.22f), btnShape)
-                            .alpha(if (saving) 0.42f else 1f)
-                            .clickable(enabled = !saving) {
-                                if (saving || !active) return@clickable
-                                savedList = null
-                                savedNotice = null
-                                saving = true
-                                val platform = selectedPlatformKey
-                                scope.launch {
-                                    try {
-                                        playbackResult {
-                                            checkNotNull(app) { "未能连接榜单，无法保存" }
-                                            if (isLive && session != null && activeBoard.key.isNotBlank()) {
-                                                val res = session.request("POST", "/api/charts/$platform/${activeBoard.key}/save")
-                                                val row = res.optJSONObject("list") ?: res
-                                                check(row.optString("guid").isNotBlank() || row.optString("id").isNotBlank()) { "没有收到新歌单" }
-                                                val created = com.trackferry.nativeapp.network.ClientApiService.parsePlaylistObject(row, app.activeBaseUrl())
-                                                app.networkRepository.invalidatePlaylistTracks(setOf(created.guid, created.id))
-                                                created to res.optInt("added", activeBoard.items.size)
-                                            } else {
-                                                check(app.switchingRepository.isSandboxMode()) { "未能连接榜单，无法保存" }
-                                                val repo = app.repository
-                                                val created = repo.createPlaylist("${activeBoard.platform}·${activeBoard.boardName}", "")
-                                                activeBoard.items.forEach { repo.addTrackToPlaylist(created.id, it.track.id) }
-                                                created to activeBoard.items.size
-                                            }
-                                        }.onSuccess { (created, added) ->
-                                            val message = "存好了：歌单“${created.name}”，$added 首"
-                                            savedList = message to created
-                                            savedNotice = message
-                                            if (isLive) app?.networkRepository?.refreshPlaylists()
-                                        }.onFailure { savedNotice = it.message ?: "保存歌单失败" }
-                                    } finally { saving = false }
-                                }
+                    PwaButton(
+                        text = if (saving) "正在存…" else "存成歌单",
+                        small = true,
+                        enabled = !saving,
+                        onClick = {
+                            if (saving || !active) return@PwaButton
+                            savedList = null
+                            savedNotice = null
+                            saving = true
+                            val platform = selectedPlatformKey
+                            scope.launch {
+                                try {
+                                    playbackResult {
+                                        checkNotNull(app) { "未能连接榜单，无法保存" }
+                                        if (isLive && session != null && activeBoard.key.isNotBlank()) {
+                                            val res = session.request("POST", "/api/charts/$platform/${activeBoard.key}/save")
+                                            val row = res.optJSONObject("list") ?: res
+                                            check(row.optString("guid").isNotBlank() || row.optString("id").isNotBlank()) { "没有收到新歌单" }
+                                            val created = com.trackferry.nativeapp.network.ClientApiService.parsePlaylistObject(row, app.activeBaseUrl())
+                                            app.networkRepository.invalidatePlaylistTracks(setOf(created.guid, created.id))
+                                            created to res.optInt("added", activeBoard.items.size)
+                                        } else {
+                                            check(app.switchingRepository.isSandboxMode()) { "未能连接榜单，无法保存" }
+                                            val repo = app.repository
+                                            val created = repo.createPlaylist("${activeBoard.platform}·${activeBoard.boardName}", "")
+                                            activeBoard.items.forEach { repo.addTrackToPlaylist(created.id, it.track.id) }
+                                            created to activeBoard.items.size
+                                        }
+                                    }.onSuccess { (created, added) ->
+                                        val message = "存好了：歌单“${created.name}”，$added 首"
+                                        savedList = message to created
+                                        savedNotice = message
+                                        if (isLive) app?.networkRepository?.refreshPlaylists()
+                                    }.onFailure { savedNotice = it.message ?: "保存歌单失败" }
+                                } finally { saving = false }
                             }
-                            .padding(horizontal = DesignTokens.Layout.space3xlDp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (saving) "正在存…" else "存成歌单",
-                            color = palette.ink2,
-                            fontSize = DesignTokens.TypeSize.folderNote,
-                            fontWeight = FontWeight(520),
-                            maxLines = 1,
-                        )
-                    }
+                        },
+                    )
                 }
 
                 // 5. 更新时间与平台说明 `.bd-when`
@@ -1207,7 +1160,7 @@ private fun ChartTabs(boards: List<ChartBoard>, hits: List<Int>, selectedIdx: In
                             softWrap = false,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (selected) palette.stone.copy(alpha = 0.18f) else palette.ink.copy(alpha = 0.10f))
+                                .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Inset)
                                 .padding(horizontal = DesignTokens.Layout.spaceSmDp),
                         )
                     }

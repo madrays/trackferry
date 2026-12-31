@@ -13,7 +13,6 @@ namespace TrackFerry.Desktop.Pages;
 public sealed partial class SearchPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
-    private CancellationTokenSource? _search;
     private string _shelfQuery = "";
     private readonly Dictionary<string, ShelfState> _shelves = new()
     {
@@ -35,11 +34,14 @@ public sealed partial class SearchPage : Page
     public SearchPage()
     {
         InitializeComponent();
+        LocalResultsTable.IsSearchResults = OnlineResultsTable.IsSearchResults = true;
+        OnlineOptions.ResultsChanged += BindOnline;
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _services.RepositoryModeChanged += OnRepositoryChanged;
         var query = e.Parameter as string ?? string.Empty;
         SearchInputBox.Text = query;
         await ExecuteSearchAsync(query);
@@ -47,64 +49,101 @@ public sealed partial class SearchPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
-        _search?.Cancel();
+        _services.RepositoryModeChanged -= OnRepositoryChanged;
+        OnlineOptions.Cancel();
         base.OnNavigatedFrom(e);
+    }
+
+    private void OnRepositoryChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (OnlineOptions.Request.IsCancellationRequested || OnlineOptions.SameOwner) return;
+        SearchInputBox.Text = "";
+        _ = ExecuteSearchAsync("");
+    });
+
+    private void OnRecentSearches(object sender, RoutedEventArgs e) => OpenJournal((Button)sender, false);
+    private void OnRecentPlays(object sender, RoutedEventArgs e) => OpenJournal((Button)sender, true);
+
+    private void OpenJournal(Button sender, bool songs)
+    {
+        var scope = _services.SearchScope;
+        var recent = _services.Searches.Read(scope);
+        var menu = new MenuFlyout();
+        void Add(string title, string query)
+        {
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += async (_, _) =>
+            {
+                if (scope != _services.SearchScope) return;
+                SearchInputBox.Text = query;
+                await ExecuteSearchAsync(query);
+            };
+            menu.Items.Add(item);
+        }
+        if (songs) foreach (var entry in recent.Songs) Add(entry.Label, entry.Query);
+        else foreach (var query in recent.Queries) Add(query, query);
+        if (menu.Items.Count == 0)
+            menu.Items.Add(new MenuFlyoutItem { Text = songs ? "还没有从搜索结果播放的歌" : "还没有搜索记录", IsEnabled = false });
+        else
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var clear = new MenuFlyoutItem { Text = songs ? "清空送播记录" : "清空最近搜索" };
+            clear.Click += (_, _) => { if (scope == _services.SearchScope) _services.Searches.Clear(scope, songs); };
+            menu.Items.Add(clear);
+        }
+        menu.ShowAt(sender);
     }
 
     private async Task ExecuteSearchAsync(string query)
     {
-        _search?.Cancel();
-        using var request = new CancellationTokenSource();
-        _search = request;
+        var request = OnlineOptions.BeginSearch();
         var repository = _services.ActiveRepository;
-        bool IsCurrent() => !request.IsCancellationRequested && ReferenceEquals(repository, _services.ActiveRepository);
         var normalized = query.Trim();
         SearchFailure.Visibility = Visibility.Collapsed;
         BindLocal([]);
-        BindRemaining([], [], []);
+        OnlinePivotItem.Header = "在线聚合 (0)";
+        OnlineResultsTable.BindSearchTracks([]);
+        OnlineResultsTable.Visibility = Visibility.Collapsed;
+        OnlineEmpty.Text = normalized.Length == 0 ? "" : "正在搜索在线歌曲…";
+        BindGroups([], []);
         _shelfQuery = normalized;
         foreach (var kind in _shelves.Keys) ResetShelf(kind);
         try
         {
             if (normalized.Length == 0) return;
+            _services.Searches.Search(_services.SearchScope, normalized);
             if (repository is CoreMusicRepository { IsSandboxMode: false } core)
             {
-                _ = LoadShelvesAsync(core, "album", normalized, 1, request.Token);
-                _ = LoadShelvesAsync(core, "artist", normalized, 1, request.Token);
-                var remote = core.SearchServerAsync(normalized, request.Token);
-                var local = await core.SearchLocalLibraryAsync(normalized, request.Token);
-                if (IsCurrent()) BindLocal(local);
+                _ = LoadShelvesAsync(core, "album", normalized, 1, request);
+                _ = LoadShelvesAsync(core, "artist", normalized, 1, request);
+                var remote = core.SearchServerAsync(normalized, request);
+                var local = await core.SearchLocalLibraryAsync(normalized, request);
+                if (OnlineOptions.IsCurrent(request)) BindLocal(local);
                 var result = await remote;
-                if (!IsCurrent()) return;
+                if (!OnlineOptions.IsCurrent(request)) return;
                 var merged = CoreMusicRepository.MergeSearchTracks(local, result.LocalTracks);
                 if (!local.SequenceEqual(merged)) BindLocal(merged);
-                BindRemaining(result.OnlineTracks, result.Albums, result.Artists);
+                OnlineOptions.Bind(result);
+                BindGroups(result.Albums, result.Artists);
                 if (result.OnlineError is not null || result.LibraryError is not null)
                 {
                     var errors = new List<string>();
                     if (result.LibraryError is not null) errors.Add($"曲库搜索失败，{result.LibraryError}");
-                    if (result.OnlineError is not null)
-                    {
-                        errors.Add($"在线搜索未完成，{result.OnlineError}");
-                        if (result.OnlineTracks.Count == 0) OnlinePivotItem.Header = "在线聚合（搜索失败）";
-                    }
+                    if (result.OnlineError is not null) errors.Add($"在线搜索未完成，{result.OnlineError}");
                     SearchErrorText.Text = string.Join("　", errors);
                     SearchFailure.Visibility = Visibility.Visible;
                 }
             }
             else
             {
-                var result = await repository.SearchAsync(normalized, request.Token);
-                if (!IsCurrent()) return;
+                var result = await repository.SearchAsync(normalized, request);
+                if (!OnlineOptions.IsCurrent(request)) return;
                 BindLocal(result.LocalTracks);
-                BindRemaining(result.OnlineTracks, result.Albums, result.Artists);
+                OnlineOptions.Bind(result);
+                BindGroups(result.Albums, result.Artists);
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        finally
-        {
-            if (ReferenceEquals(_search, request)) _search = null;
-        }
     }
 
     private void ResetShelf(string kind)
@@ -116,14 +155,14 @@ public sealed partial class SearchPage : Page
     private async Task LoadShelvesAsync(CoreMusicRepository core, string kind, string query, int page, CancellationToken ct)
     {
         var state = _shelves[kind];
-        if (state.Busy) return;
+        if (state.Busy || !OnlineOptions.IsCurrent(ct)) return;
         state.Busy = true;
         state.Error = null;
         RenderShelves(kind);
         try
         {
             var got = await core.SearchOnlineShelvesAsync(kind, query, page, ct);
-            if (ct.IsCancellationRequested || query != _shelfQuery || !ReferenceEquals(state, _shelves[kind])) return;
+            if (!OnlineOptions.IsCurrent(ct) || query != _shelfQuery || !ReferenceEquals(state, _shelves[kind])) return;
             state.Items = page > 1
                 ? state.Items.Concat(got.Items.Where(x => state.Items.All(y => y.ListId != x.ListId))).ToList()
                 : got.Items.ToList();
@@ -137,7 +176,7 @@ public sealed partial class SearchPage : Page
         {
             state.Busy = false;
             state.Searched = true;
-            if (!ct.IsCancellationRequested && ReferenceEquals(state, _shelves[kind])) RenderShelves(kind);
+            if (OnlineOptions.IsCurrent(ct) && ReferenceEquals(state, _shelves[kind])) RenderShelves(kind);
         }
     }
 
@@ -159,7 +198,7 @@ public sealed partial class SearchPage : Page
             retry.Click += async (_, _) =>
             {
                 if (_services.ActiveRepository is CoreMusicRepository core && ReferenceEquals(state, _shelves[kind]))
-                    await LoadShelvesAsync(core, kind, _shelfQuery, state.Items.Count == 0 ? 1 : state.Page + 1, CancellationToken.None);
+                    await LoadShelvesAsync(core, kind, _shelfQuery, state.Items.Count == 0 ? 1 : state.Page + 1, OnlineOptions.Request);
             };
             panel.Children.Add(retry);
             if (state.Items.Count == 0) return;
@@ -186,8 +225,8 @@ public sealed partial class SearchPage : Page
             };
             more.Click += async (_, _) =>
             {
-                if (_services.ActiveRepository is CoreMusicRepository core)
-                    await LoadShelvesAsync(core, kind, _shelfQuery, state.Page + 1, CancellationToken.None);
+                if (_services.ActiveRepository is CoreMusicRepository core && ReferenceEquals(state, _shelves[kind]))
+                    await LoadShelvesAsync(core, kind, _shelfQuery, state.Page + 1, OnlineOptions.Request);
             };
             panel.Children.Add(more);
         }
@@ -263,16 +302,18 @@ public sealed partial class SearchPage : Page
     {
         if (_services.ActiveRepository is not CoreMusicRepository core) return;
         sender.IsEnabled = false;
+        var scope = _services.SearchScope;
         try
         {
             var detail = await core.GetFixedListAsync(x.ListId);
+            if (!IsLoaded || scope != _services.SearchScope) return;
             var tracks = detail?.Entries.Where(e => e.State != "missing" || e.Why is not null).Select(e => e.Track).ToList() ?? new();
             if (tracks.Count == 0)
             {
                 _services.MainWindow?.ShowToast(detail is null ? "没读到曲目，稍后再试" : $"《{x.Name}》里暂时没有能放的歌");
                 return;
             }
-            await _services.PlaybackStore.PlayQueueAsync(tracks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(tracks, 0, onConfirmed: _services.RecordSearchChoice());
         }
         finally
         {
@@ -283,15 +324,24 @@ public sealed partial class SearchPage : Page
     private void BindLocal(IReadOnlyList<TrackItem> tracks)
     {
         LocalPivotItem.Header = $"本地曲库 ({tracks.Count})";
-        LocalResultsTable.BindTracks(tracks);
+        LocalResultsTable.BindSearchTracks(tracks);
     }
 
-    private void BindRemaining(IReadOnlyList<TrackItem> tracks, IReadOnlyList<AlbumItem> albums, IReadOnlyList<ArtistItem> artists)
+    private void BindOnline(OnlineSearchResults results, IReadOnlyList<TrackItem> tracks)
     {
-        OnlinePivotItem.Header = $"在线聚合 ({tracks.Count})";
+        var more = results.NextPage.HasValue;
+        OnlinePivotItem.Header = results.RawCount == 0 && results.First.OnlineError is not null
+            ? "在线聚合（搜索失败）"
+            : $"在线聚合 ({tracks.Count}{(more ? "+" : "")})";
+        OnlineEmpty.Text = results.NoMatches ? "未找到匹配的在线歌曲。" : "";
+        OnlineResultsTable.BindSearchTracks(tracks);
+        OnlineResultsTable.Visibility = tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BindGroups(IReadOnlyList<AlbumItem> albums, IReadOnlyList<ArtistItem> artists)
+    {
         AlbumsPivotItem.Header = $"专辑 ({albums.Count})";
         ArtistsPivotItem.Header = $"歌手 ({artists.Count})";
-        OnlineResultsTable.BindTracks(tracks);
         RenderAlbums(albums);
         RenderArtists(artists);
     }
@@ -397,6 +447,8 @@ public sealed partial class SearchPage : Page
     {
         if (e.Key == VirtualKey.Enter)
         {
+            e.Handled = true;
+            if (e.KeyStatus.WasKeyDown) return;
             await ExecuteSearchAsync(SearchInputBox.Text);
         }
     }

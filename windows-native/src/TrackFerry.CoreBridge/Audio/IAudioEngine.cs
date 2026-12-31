@@ -13,6 +13,9 @@ public interface IAudioEngine : IDisposable
     /// </summary>
     bool IsNativeBackend { get; }
 
+    /// <summary>本首已完整在本机，额外取流不会和它争抢网络。只在线程池查询。</summary>
+    bool HasCompleteSource => false;
+
     /// <summary>
     /// 当前是否处于 WASAPI 独占位完美输出状态。
     /// </summary>

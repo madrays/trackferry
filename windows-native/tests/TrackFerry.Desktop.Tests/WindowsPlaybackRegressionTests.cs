@@ -63,6 +63,69 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
         _root.Delete(true);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SessionWindowsMustBelongToSameRevision(bool changed)
+    {
+        int read = 0;
+        _reply = path =>
+        {
+            int offset = path.EndsWith("/restore") ? -1 : read++ * 500;
+            var rows = Enumerable.Range(Math.Max(offset, 0), offset < 0 ? 0 : Math.Min(500, 503 - offset))
+                .Select(i => new { slot = 1000 + i, index = i, round = 0, id = i + 1, title = $"虚构{i}", playable = true });
+            return (200, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                id = "saved", rev = 5, total = 503, index = 501, mode = "order", position_ms = 8400,
+                check = changed && offset == 500 ? "new" : "old", window = rows
+            }));
+        };
+        if (changed)
+            await Assert.ThrowsAsync<InvalidDataException>(() => _repository.ReadSavedQueueAsync("saved", default));
+        else
+        {
+            var state = await _repository.ReadSavedQueueAsync("saved", default);
+            Assert.Equal(503, state.Tracks.Count);
+            Assert.Equal("502", state.TrackId);
+            Assert.Equal(8.4, state.Position);
+        }
+    }
+
+    [Fact]
+    public async Task VersionIdentityComesFromTrackOrOnlineAndOnlyPlayableChoicesAreShown()
+    {
+        _reply = path => path == "/api/versions" ? (200, """
+            {"versions":[{"track_id":11,"title":"甲","artist":"乙","source":"library"},
+            {"online":"demo:2","source":"demo","title":"甲","artist":"乙"},
+            {"online":"demo:3","source":"demo","error":"paid"},
+            {"online":"demo:4","source":"demo","restricted":true}]}
+            """) : (404, "{}");
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "12" };
+        var choices = await _repository.VersionsAsync(song, default);
+        Assert.Equal(new[] { "11", "demo:2" }, choices.Select(x => x.Track.Id));
+    }
+
+    [Fact]
+    public async Task LongRelayNeverSendsPartialListToTvOrClaimsAnUnconfirmedSpeaker()
+    {
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync()).First();
+        var rows = Enumerable.Range(1, ListRules.MaxQueue + 1).Select(id => song with { Id = id.ToString() }).ToList();
+        _reply = path => path switch
+        {
+            "/api/client/v1/ping" => (200, """{"capabilities":{"play_sessions":true}}"""),
+            "/api/client/v1/play-sessions" => (201, """{"id":"full","total":20001,"index":20000}"""),
+            "/api/devices/desk/handoff" => (200, """{"confirmed":false}"""),
+            _ => (500, "{}")
+        };
+        Assert.False(await _repository.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv", rows, 20000, TimeSpan.Zero));
+        Assert.Empty(_calls);
+        Assert.False(await _repository.HandoffToRemoteAsync(OutputTargetKind.XiaoAiSpeaker, "desk", rows, 20000, TimeSpan.Zero));
+        Assert.Contains("POST /api/devices/desk/handoff", _calls);
+        using var body = System.Text.Json.JsonDocument.Parse(_bodies.Last());
+        Assert.Equal("full", body.RootElement.GetProperty("from").GetProperty("session").GetString());
+        Assert.False(body.RootElement.TryGetProperty("items", out _));
+    }
+
     [Fact]
     public async Task FixedListKeepsFailedSongsVisibleButOutOfPlayback()
     {
@@ -155,7 +218,7 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task OnlineOffsetOnlyChangesCurrentLyrics()
+    public async Task OnlineOffsetIsLocalToSongSourceAndAccount()
     {
         _reply = _ => (200, """{"lyrics":"[00:00.00]A"}""");
         using var audio = new SynthFallbackAudioEngine();
@@ -164,6 +227,11 @@ public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
         await store.PrepareQueueAsync([song]);
         await store.AdjustLyricOffsetAsync(500);
         Assert.Equal(500, store.CurrentLyrics?.OffsetMs);
+        await store.PrepareQueueAsync([song]);
+        Assert.Equal(500, store.CurrentLyrics?.OffsetMs);
+        await store.PrepareQueueAsync([song with { Origin = "other" }]);
+        Assert.Equal(0, store.CurrentLyrics?.OffsetMs);
+        _repository.PlaybackCache.Bind("demo:other");
         await store.PrepareQueueAsync([song]);
         Assert.Equal(0, store.CurrentLyrics?.OffsetMs);
         Assert.DoesNotContain(_calls, call => call.StartsWith("PUT "));

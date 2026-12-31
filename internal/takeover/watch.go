@@ -35,7 +35,7 @@ const startLag = 500 * time.Millisecond
 // report a position for pushed audio; it continues the song after someone talked to Xiao AI;
 // and it stops the speaker once the song has played through, so it does not repeat. A newer
 // run on the speaker cancels the watch (and owns the speaker).
-func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan seek) (how End) {
+func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, seeks <-chan seek) (how End) {
 	e, t := r.e, r.req.Track
 	tm := e.timing
 	cutIn := tm.CutIn
@@ -65,7 +65,10 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 
 	base := r.req.StartAt             // played before anchor
 	anchor := fetchedAt.Add(startLag) // sounding since
-	sounding := true
+	// HEAD and range probes also signal Fetched. Wait for this WMA to play
+	// before running its clock, even if the first status comes after the guard.
+	unconfirmed := t.WMA && !confirmed
+	sounding := !unconfirmed
 	at := func() time.Duration {
 		if !sounding {
 			return base
@@ -91,6 +94,9 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		moved       bool        // its position was seen moving: it reports one worth believing
 		still       int         // readings in a row at the same position
 	)
+	if unconfirmed {
+		pausedAt = lastOK
+	}
 	pause := func(when time.Time) {
 		if !sounding {
 			return
@@ -142,13 +148,16 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		return false
 	}
 	finish := func(why string) {
+		if unconfirmed {
+			return
+		}
 		p, err := r.status()
 		if err == nil && r.foreign(p) {
 			r.step(StepEnded, true, why+"，音箱在放别的，不动它")
 			return
 		}
 		defer func() {
-			if rest() {
+			if (!t.WMA || err == nil) && rest() {
 				how = EndPlayed
 			}
 		}()
@@ -187,7 +196,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 		n = n.via(r.route) // 这首换过线路时，接着用取得到的那条
 		api := r.curPlayAPI()
 		err := e.playURLWithAPI(ctx, r.req.DeviceID, r.req.Hardware, api, n.URL, r.req.AudioID)
-		for i := 0; !seek && err != nil && i < 3 && e.sleep(ctx, time.Duration(i+1)*400*time.Millisecond) == nil; i++ {
+		for i := 0; !t.WMA && !seek && err != nil && i < 3 && e.sleep(ctx, time.Duration(i+1)*400*time.Millisecond) == nil; i++ {
 			err = e.playURLWithAPI(ctx, r.req.DeviceID, r.req.Hardware, api, n.URL, r.req.AudioID)
 		}
 		if err != nil && !seek {
@@ -227,8 +236,13 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 			}
 		}
 		track = n
-		play(start, e.now().Add(startLag))
-		r.phase = phasePlaying
+		if t.WMA && !seek {
+			unconfirmed, sounding, pausedAt = true, false, e.now()
+			base, r.phase = start, ""
+		} else {
+			play(start, e.now().Add(startLag))
+			r.phase = phasePlaying
+		}
 		return true
 	}
 	// again pushes the song from where it stopped.
@@ -359,7 +373,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 			stay()
 		case later.Control != "" && later.Control != "resume", later.Audio:
 			yield = true
-		case was || waiting:
+		case (was || waiting) && !unconfirmed:
 			if !again() {
 				x.done <- aired{res, err}
 				if r.ctx.Err() == nil {
@@ -382,7 +396,9 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 
 	timer := time.NewTimer(tm.Look)
 	defer timer.Stop()
-	r.phase = phasePlaying
+	if !unconfirmed {
+		r.phase = phasePlaying
+	}
 	for {
 		close := !talkedUntil.IsZero() || (!sounding && e.now().Sub(pausedAt) < 20*time.Second)
 		if close {
@@ -417,12 +433,14 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 			finish("播完了")
 			return
 		case <-track.Restarted:
-			if length > 0 && at() < length*8/10 {
+			if unconfirmed || length > 0 && at() < length*8/10 {
 				track.Restarted = nil // it went back to the beginning; the song is not over
 				if track.Release != nil {
 					track.Release()
 				}
-				play(0, e.now().Add(startLag))
+				if !unconfirmed {
+					play(0, e.now().Add(startLag))
+				}
 				continue
 			}
 			finish("音箱又从头放了")
@@ -512,6 +530,8 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 
 		talking := !talkedUntil.IsZero() && e.now().Before(talkedUntil)
 		switch {
+		case unconfirmed:
+			r.phase = ""
 		case talking && !silently:
 			r.phase = phaseTalking
 		case sounding:
@@ -558,6 +578,9 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 				}
 			}
 			if !sounding && !talking {
+				if unconfirmed {
+					unconfirmed, lastOK = false, now
+				}
 				play(base, lastOK.Add(now.Sub(lastOK)/2))
 				r.phase = phasePlaying
 				byUser = false
@@ -595,7 +618,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 				// Soon after the start, a stop nobody asked for is Xiao AI cutting in: she
 				// heard the song as words she did not understand, and says so without a
 				// record we could read. The song goes on once she is done, one time.
-				if !rescued && !byUser && !yield && !deaf && !cut && talkedUntil.IsZero() && !p.Playing() &&
+				if !t.WMA && !rescued && !byUser && !yield && !deaf && !cut && talkedUntil.IsZero() && !p.Playing() &&
 					now.Sub(fetchedAt) < cutIn {
 					rescued, talkedUntil = true, now.Add(tm.Pause+cutInWords*tm.Speak)
 					r.step(StepTalked, true, "没听到原因就停了，当作小爱插话，说完接着放")
@@ -608,7 +631,7 @@ func (r *runner) watch(fetchedAt time.Time, heard <-chan Heard, seeks <-chan see
 			case foreign >= 12:
 				over(StepStopped, "音箱在放别的")
 				return
-			case byUser || talkedUntil.IsZero():
+			case unconfirmed || byUser || talkedUntil.IsZero():
 				if now.Sub(pausedAt) > maxPause {
 					over(StepStopped, "停了很久，不再等")
 					return

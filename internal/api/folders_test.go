@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,6 +233,98 @@ func TestFoldersAPIAndInheritanceAndPlayback(t *testing.T) {
 	}
 }
 
+func TestFeiniuFolderDisplayKeepsRulesAndProgress(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, _ := newServer(t)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: &tvTestLists{}}}
+	s.Lists = &lists.Service{St: s.Store, Lib: s.Library, Log: s.Log}
+	rows := []store.TrackRow{
+		{Path: "fn:a", GUID: "a", Title: "清晨", Root: "晨间", FilePath: "/vol1/1000/晨间/01.mp3"},
+		{Path: "fn:b", GUID: "b", Title: "晚风", Root: "夜间", FilePath: "/vol20000000077/demo-user/夜间/小集/02.mp3"},
+		{Path: "fn:c", GUID: "c", Title: "星光", Root: "", FilePath: "/vol20000000077/demo-user/夜间/小集/03.mp3"},
+		{Path: "fn:d", GUID: "d", Title: "远山", Root: "private-user", FilePath: "/vol3/homes/private-user/04.mp3"},
+	}
+	publish := func(scan int64, rows []store.TrackRow) {
+		t.Helper()
+		if err := s.Store.SaveTracks(ctx, scan, rows, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Library.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(1, rows)
+	parent := library.FolderID(library.KindFeiniu, "媒体库 2")
+	child := library.FolderID(library.KindFeiniu, "媒体库 2/小集")
+	before := s.Library.Snapshot()
+	if node, ok := before.FolderNode(parent); !ok || node.Name != "媒体库 2" {
+		t.Fatal("ambiguous mount", node)
+	}
+	if err := s.Lists.SetRandomExcluded(ctx, lists.FolderKey(parent), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Lists.SetPlaylistListening(ctx, lists.FolderKey(child), lists.Listening{Remember: true}); err != nil {
+		t.Fatal(err)
+	}
+	track, _ := s.Library.ByPath("fn:c")
+	key := lists.FolderPlaybackKey(child, false)
+	now := time.Now().UnixMilli()
+	if err := s.Lists.RecordPlaylistProgress(ctx, key, store.PlaylistProgress{
+		TrackID: track.ID, Position: 1234, SessionMS: now, SampleMS: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 只补齐缺失的共享名，已经打开的快照与书签仍能使用。
+	rows[2].Root = "夜间"
+	publish(2, rows[2:3])
+	if old, _ := before.FolderNode(parent); old.Name != "媒体库 2" || len(s.Library.RandomIDs(10)) != 2 {
+		t.Fatal("snapshot or random exclusion changed", old)
+	}
+	read := func(handler http.HandlerFunc, id string) []byte {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/folders/"+id, nil)
+		req.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "private-user") || strings.Contains(w.Body.String(), "demo-user") ||
+			strings.Contains(w.Body.String(), "vol200") || strings.Contains(w.Body.String(), "/homes/") {
+			t.Fatalf("unsafe or unavailable folder %s (%d)", id, w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	for _, handler := range []http.HandlerFunc{s.libraryFolderDetail, s.tvFolderDetail, s.clientFolderDetail} {
+		var root struct {
+			About    listAbout
+			Children []library.FolderNode
+		}
+		if err := json.Unmarshal(read(handler, "root"), &root); err != nil || !strings.Contains(strings.Join(root.About.Points, "\n"), "晨间") ||
+			len(root.Children) != 2 || root.Children[0].Name != "夜间" || root.Children[0].ID != parent {
+			t.Fatal(root, err)
+		}
+		var d struct {
+			Folder      folderTreeNodeView         `json:"folder"`
+			Breadcrumbs []library.FolderBreadcrumb `json:"breadcrumbs"`
+			From        *library.FolderBreadcrumb  `json:"inherited_random_excluded_from"`
+			About       listAbout                  `json:"about"`
+			PlaybackID  string                     `json:"playback_id"`
+			Resume      *lists.Resume              `json:"resume"`
+		}
+		if err := json.Unmarshal(read(handler, child), &d); err != nil || d.Folder.ID != child || d.Folder.RelPath != "媒体库 2/小集" ||
+			len(d.Breadcrumbs) != 3 || d.Breadcrumbs[1].Name != "夜间" || d.From == nil || *d.From != d.Breadcrumbs[1] ||
+			!strings.Contains(strings.Join(d.About.Points, "\n"), "夜间/小集") || d.PlaybackID != key ||
+			d.Resume == nil || d.Resume.TrackID != track.ID || d.Resume.Position != 1234 {
+			t.Fatalf("display or saved rules changed: %+v, %v", d, err)
+		}
+		var untrusted struct{ Folder library.FolderNode }
+		if err := json.Unmarshal(read(handler, library.FolderID(library.KindFeiniu, "媒体库 3")), &untrusted); err != nil || untrusted.Folder.Name != "媒体库 3" {
+			t.Fatal(untrusted, err)
+		}
+	}
+}
+
 func TestFolderSwitchRoundTrip(t *testing.T) {
 	t.Parallel()
 	s, _, _ := setupClientTestServer(t)
@@ -367,6 +461,80 @@ func TestFolderSettingsRequireExplicitValues(t *testing.T) {
 	put("folder/dir", `{"dir":""}`, 200)
 	if s.Library.FoldersEnabled(ctx) || s.Library.Dir() != s.Config.MusicDir {
 		t.Fatal("explicit reset failed")
+	}
+}
+
+func TestFolderSyncPublishesFeiniuNamesOnLastPage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, _ := newServer(t)
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: &tvTestLists{}}}
+	rows := []store.TrackRow{
+		{Path: "fn:a", GUID: "a", Title: "清晨", Root: "唱片", FilePath: "/vol9/demo-a/唱片/回声/1.mp3"},
+		{Path: "fn:b", GUID: "b", Title: "潮汐", Root: "回声", FilePath: "/vol9/demo-b/回声/2.mp3"},
+		{Path: "fn:c", GUID: "c", Title: "海风", Root: "回声", FilePath: "/vol9/demo-c/回声/3.mp3"},
+		{Path: "fn:d", GUID: "d", Title: "晚霞", Root: "未知挂载", FilePath: "/mnt/demo-d/未知挂载/4.mp3"},
+	}
+	publish := func(scan int64, tracks []store.TrackRow) {
+		t.Helper()
+		if err := s.Store.SaveTracks(ctx, scan, tracks, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Library.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type page struct {
+		Version int64             `json:"version"`
+		Latest  int64             `json:"latest_version"`
+		Cursor  int64             `json:"next_cursor"`
+		More    bool              `json:"has_more"`
+		Full    bool              `json:"full_sync"`
+		Tracks  []clientTrack     `json:"tracks"`
+		Names   map[string]string `json:"feiniu_folder_names"`
+	}
+	read := func(query string) page {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.clientLibrarySync(w, httptest.NewRequest("GET", clientAPI+"/library/sync?"+query, nil))
+		var p page
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || w.Code != 200 {
+			t.Fatal(w.Code, err)
+		}
+		for _, hidden := range []string{"vol9", "demo-", "唱片", "未知挂载"} {
+			if strings.Contains(w.Body.String(), hidden) {
+				t.Fatal("unexpected root in sync", hidden)
+			}
+		}
+		return p
+	}
+	publish(1, rows)
+	first := read("limit=2")
+	if !first.More || first.Names != nil || len(first.Tracks) != 2 || first.Tracks[1].FolderRel != "媒体库 2/2.mp3" {
+		t.Fatal(first)
+	}
+	second := library.FolderID(library.KindFeiniu, "媒体库 2")
+	third := library.FolderID(library.KindFeiniu, "媒体库 3")
+	want := map[string]string{second: "回声（2）", third: "回声（3）"}
+	last := read(fmt.Sprintf("cursor=%d", first.Cursor))
+	if last.More || last.Latest != last.Version || !maps.Equal(last.Names, want) {
+		t.Fatal(last)
+	}
+	since := fmt.Sprintf("since=%d", last.Version)
+	if p := read(since); p.Full || len(p.Tracks) != 0 || !maps.Equal(p.Names, want) {
+		t.Fatal("unchanged mirror cannot pick up the names", p)
+	}
+	// 同一挂载有一首缺少来源信息，只撤下该挂载的名称。
+	publish(2, []store.TrackRow{{Path: "fn:e", GUID: "e", Title: "星光", FilePath: "/vol9/demo-b/回声/5.mp3"}})
+	if p := read(since); p.Full || len(p.Names) != 1 || p.Names[third] != "回声（2）" {
+		t.Fatal(p)
+	}
+	if err := s.Library.SetFoldersEnabled(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if p := read(since); len(p.Names) != 0 {
+		t.Fatal("hidden folders exposed mount names", p)
 	}
 }
 
@@ -527,5 +695,110 @@ func TestLargeFolderSendsFirstTracksBeforeMappingTheRest(t *testing.T) {
 	}
 	if !bytes.Equal(w.Body.Bytes(), old.Bytes()) {
 		t.Fatal("分段写出的内容与原接口不同")
+	}
+}
+
+func TestFolderDetailVideos(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newMV(t)
+	f.Router = &routing.Router{Library: f.Library}
+	track, _ := f.Library.Track(f.song)
+	track.Cover = "cover-demo"
+	if err := f.Store.SaveTracks(ctx, 2, []store.TrackRow{track}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Store.SaveVideos(ctx, []store.VideoRow{
+		{Path: "录像10.mp4", Container: "mp4", Size: 123},
+		{Path: "录像2.mp4", Container: "mp4", Size: 456},
+		{Path: "子目录/下一场.mp4", Root: "子目录", Container: "mp4", Size: 789},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h := f.Handler()
+	doors := f.doors()
+	for _, d := range []mvDoor{
+		{"网页", "/api/library/folders/", doors[0].auth},
+		{"原生端", clientAPI + "/folders/", doors[1].auth},
+		{"电视", tvAPI + "/folders/", doors[2].auth},
+		{"电视短路径", "/api/tv/folders/", doors[2].auth},
+	} {
+		w := mvCall(h, "GET", d.base+"tree", d.auth, "")
+		var tree library.FolderTreeView
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &tree) != nil || len(tree.Nodes) != 2 || tree.Nodes[0].DirectMVs != 4 || tree.Nodes[0].TotalMVs != 5 || tree.Nodes[0].TotalTracks != 2 {
+			t.Fatal(d.name, w.Code, w.Body)
+		}
+		w = mvCall(h, "GET", d.base+"root?sort=title", d.auth, "")
+		var out struct {
+			Videos []folderVideoView `json:"videos"`
+			Tracks []json.RawMessage `json:"tracks"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Tracks) != 2 || len(out.Videos) != 4 || bytes.Contains(w.Body.Bytes(), []byte(f.root)) {
+			t.Fatal(d.name, w.Code, w.Body)
+		}
+		var names []string
+		for _, video := range out.Videos {
+			if video.ID == f.video {
+				if video.TrackID != f.song || video.Cover != track.Cover || video.Size != mvSize {
+					t.Fatal(d.name, video)
+				}
+			} else if video.TrackID != 0 || video.Cover != "" {
+				t.Fatal(d.name, video)
+			}
+			if video.Name == "录像2" || video.Name == "录像10" {
+				names = append(names, video.Name)
+			}
+		}
+		if len(names) != 2 || names[0] != "录像2" || names[1] != "录像10" || bytes.Contains(w.Body.Bytes(), []byte("下一场")) {
+			t.Fatal(d.name, out.Videos)
+		}
+		for _, only := range []string{"direct", "recursive"} {
+			w = mvCall(h, "GET", d.base+"root?only="+only, d.auth, "")
+			if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(`"videos"`)) || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Tracks) != 2 {
+				t.Fatal(d.name, only, w.Code, w.Body)
+			}
+			w = mvCall(h, "GET", d.base+tree.Nodes[1].ID+"?only="+only, d.auth, "")
+			if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(`"videos"`)) || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Tracks) != 0 {
+				t.Fatal(d.name, only, w.Code, w.Body)
+			}
+		}
+	}
+}
+
+func TestFolderBatchesKeepVideosInHeader(t *testing.T) {
+	s, _ := newServer(t)
+	ctx := t.Context()
+	rows := make([]store.TrackRow, folderBatchSize+1)
+	for i := range rows {
+		title := fmt.Sprintf("曲目%d", i+1)
+		rows[i] = store.TrackRow{Title: title, Path: title + ".mp3", Format: "mp3"}
+	}
+	if err := s.Store.SaveTracks(ctx, 1, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SaveVideos(ctx, []store.VideoRow{{Path: "预告.mp4", Container: "mp4", Size: 123}}); err != nil {
+		t.Fatal(err)
+	}
+	s.Library = library.New(t.TempDir(), s.Store, s.Log)
+	if err := s.Library.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/folders/root", nil)
+	w := httptest.NewRecorder()
+	s.writeFolderDetail(w, r, func(_ library.SyncSnapshot, batch []store.TrackRow) any {
+		if !bytes.Contains(w.Body.Bytes(), []byte("预告")) || !bytes.Contains(w.Body.Bytes(), []byte(`"tracks":[`)) {
+			t.Fatal("映射歌曲前没有写入视频")
+		}
+		return tvTracks(batch)
+	})
+	var res struct {
+		Videos []folderVideoView `json:"videos"`
+		Tracks []tvTrack         `json:"tracks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || !w.Flushed || len(res.Videos) != 1 || len(res.Tracks) != len(rows) {
+		t.Fatal(err, w.Code, len(res.Videos), len(res.Tracks))
 	}
 }

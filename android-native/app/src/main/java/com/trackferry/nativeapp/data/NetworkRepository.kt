@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import com.trackferry.nativeapp.core.DiagLog
 import com.trackferry.nativeapp.core.LyricsParser
+import com.trackferry.nativeapp.core.ListRules
 import com.trackferry.nativeapp.core.PinyinSearch
 import com.trackferry.nativeapp.core.SourceCatalog
 import com.trackferry.nativeapp.core.TfCoreBridge
@@ -45,6 +46,7 @@ import com.trackferry.nativeapp.network.HandoffRefItem
 import com.trackferry.nativeapp.network.LiveEventClient
 import com.trackferry.nativeapp.network.LiveSnapshot
 import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.network.baseUrlFor
 import com.trackferry.nativeapp.network.SongTech
 import com.trackferry.nativeapp.network.SpeakerControlState
 import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
@@ -63,6 +65,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,7 +89,7 @@ class NetworkRepository(
     private val routeSelector: RouteSelector,
     private val serverConfigProvider: () -> ServerConfig,
     private val routeStatusProvider: () -> RouteStatus = { RouteStatus() },
-    private val onUpdateServerConfig: (ServerConfig) -> Unit = {},
+    private val onAuthenticated: (ServerConfig, RouteStatus) -> Unit = { _, _ -> },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val isOnWifiProvider: () -> Boolean = { true },
     private val audioCacheManagerProvider: () -> AudioCacheManager? = { null },
@@ -100,7 +103,7 @@ class NetworkRepository(
         routeSelector: RouteSelector,
         serverConfigProvider: () -> ServerConfig,
         routeStatusProvider: () -> RouteStatus = { RouteStatus() },
-        onUpdateServerConfig: (ServerConfig) -> Unit = {},
+        onAuthenticated: (ServerConfig, RouteStatus) -> Unit = { _, _ -> },
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         isOnWifiProvider: () -> Boolean = { true },
         audioCacheManagerProvider: () -> AudioCacheManager? = { null },
@@ -112,7 +115,7 @@ class NetworkRepository(
         routeSelector = routeSelector,
         serverConfigProvider = serverConfigProvider,
         routeStatusProvider = routeStatusProvider,
-        onUpdateServerConfig = onUpdateServerConfig,
+        onAuthenticated = onAuthenticated,
         scope = scope,
         isOnWifiProvider = isOnWifiProvider,
         audioCacheManagerProvider = audioCacheManagerProvider,
@@ -447,6 +450,7 @@ class NetworkRepository(
     @Volatile private var homeAllowed = true
     val canUseHomeControl get() = homeAllowed
     internal val isOffline get() = routeStatusProvider().kind == RouteKind.Offline
+    internal val unmeteredLosslessOnly get() = serverConfigProvider().wifiOnlyLosslessDownload
     private val homeGeneration = AtomicLong()
     val liveClient = LiveEventClient(scope = scope) { if (homeAllowed) resolveConnection() else null }
     val liveState: StateFlow<LiveSnapshot> = liveClient.state
@@ -857,6 +861,15 @@ class NetworkRepository(
             response.getOrThrow()
         }
 
+        fun catalogBase(): String = connection().first
+
+        /** 会话里的曲库歌缺少文件格式。按批补齐对应镜像的字段，后续播放仍取当前线路。 */
+        suspend fun trackMetadata(ids: List<String>): Map<String, Track> {
+            checkCurrent()
+            if (ids.isEmpty() || sqliteMirror == 0L) return emptyMap()
+            return tracksForPlaylist(ids).associateBy(Track::id).also { checkCurrent() }
+        }
+
         suspend fun downloadPlaylistZip(file: java.io.File) = withContext(Dispatchers.IO) {
             val (base, token) = connection()
             val request = okhttp3.Request.Builder().url("$base/api/client/v1/playlists/export.zip")
@@ -977,9 +990,7 @@ class NetworkRepository(
                 }
             })
         } else {
-            val numbers = tracks.map { it.id.toLongOrNull()?.takeIf { id -> id > 0 } ?: error("请选择曲库歌曲") }.distinct()
-            require(numbers.size in 1..2000) { "一次请选择 1 到 2,000 首" }
-            val songs = JSONArray().apply { numbers.forEach { put(JSONObject().put("track_id", it)) } }
+            val songs = withContext(Dispatchers.Default) { playlistSongs(tracks) }
             WriteResults.parse(session.request("POST", "/api/lists/playlist-writes/batch", body.put("songs", songs)), ids)
         }
         session.checkCurrent()
@@ -1290,7 +1301,7 @@ class NetworkRepository(
             val client = apiService.okHttpClient()
             val timeout = when {
                 path == "/api/lists/playlist-writes/batch" -> 105L
-                body?.optBoolean("wait_for_confirmation") == true -> 30L
+                body?.optBoolean("wait_for_confirmation") == true || path.endsWith("/handoff") -> 30L
                 path.endsWith("/sync") || path == "/api/lists/netease" -> 65L
                 else -> 0L
             }
@@ -1331,6 +1342,9 @@ class NetworkRepository(
     @Synchronized
     fun clearLocalMirrorAndCaches() {
         syncGeneration.incrementAndGet()
+        audioCacheManagerProvider()?.preloads?.clear()
+        offlineDownloads.cancel(reset = true)
+        audioCacheManagerProvider()?.cancelDownloads()
         mirrorVersion = 0L
         catalogTag = ""
         lyricsCache.clear()
@@ -1379,55 +1393,86 @@ class NetworkRepository(
         runCatching { if (libraryStateFile.exists()) libraryStateFile.delete() }
     }
 
-    override fun toggleDownload(trackId: String) {
-        val cacheMgr = audioCacheManagerProvider()
-        val exists = trackId in _library.value.downloadedTrackIds
-        if (exists) {
-            cacheMgr?.removeTrack(trackId)
-            _library.update { snap ->
-                val nextSet = snap.downloadedTrackIds - trackId
-                snap.copy(
-                    downloadedTrackIds = nextSet,
-                    tracks = snap.tracks.map { t ->
-                        if (t.id == trackId) t.copy(isOfflineCached = false) else t
-                    },
-                    cacheUsedMb = cacheMgr?.cacheStats?.value?.usedMb ?: snap.cacheUsedMb,
-                )
-            }
-            persistMirrorAsync()
-            return
+    internal var downloadCodec: () -> String = { "" }
+    internal val offlineDownloads = OfflineDownloads(scope, ::downloadOne)
+
+    internal suspend fun queueDownloads(tracks: List<Track>, session: ListSession): Int = withContext(Dispatchers.IO) {
+        val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
+        check(resolveConnection() != null) { "当前离线，连接后可下载" }
+        val pinned = cache.getPinnedTrackIds()
+        val allowed = tracks.filter(Track::downloadable)
+        check(allowed.isNotEmpty()) { "只能下载可播放的曲库歌曲" }
+        synchronized(this@NetworkRepository) {
+            session.checkCurrent()
+            check(!serverConfigProvider().isSandboxMode) { "演示模式不能下载" }
+            offlineDownloads.enqueue(allowed, pinned)
         }
-        val track = getTrack(trackId)
-        val conn = resolveConnection()
-        if (cacheMgr != null && track != null && conn != null) {
-            val (baseUrl, token) = conn
-            val qualityKey = activeQualityKey()
-            val streamRef = if (track.id.toLongOrNull() != null) track.id else "online:${track.id.removePrefix("online:")}"
-            val url = apiService.downloadUrl(baseUrl, streamRef, qualityKey, track.title, track.artist)
-            val cfg = serverConfigProvider()
-            scope.launch {
-                val res = cacheMgr.downloadTrack(
-                    trackId = trackId,
-                    url = url,
-                    quality = qualityKey,
-                    isPinned = true,
-                    authToken = token,
-                    wifiOnlyLossless = cfg.wifiOnlyLosslessDownload,
-                )
-                if (res.isSuccess) {
-                    _library.update { snap ->
-                        val nextSet = snap.downloadedTrackIds + trackId
-                        snap.copy(
-                            downloadedTrackIds = nextSet,
-                            tracks = snap.tracks.map { t ->
-                                if (t.id == trackId) t.copy(isOfflineCached = true) else t
-                            },
-                            cacheUsedMb = cacheMgr.cacheStats.value.usedMb,
-                        )
-                    }
-                    persistMirrorAsync()
-                }
+    }
+
+    internal fun refreshDownloads() {
+        val generation = syncGeneration.get()
+        val cache = audioCacheManagerProvider() ?: return
+        val pinned = cache.getPinnedTrackIds()
+        _library.update { snapshot ->
+            if (generation != syncGeneration.get()) return@update snapshot
+            snapshot.copy(downloadedTrackIds = pinned, cacheUsedMb = cache.cacheStats.value.usedMb,
+                tracks = snapshot.tracks.map { it.copy(isOfflineCached = it.id in pinned) })
+        }
+    }
+
+    private suspend fun downloadOne(track: Track) {
+        val owner = ListSession()
+        val generation = syncGeneration.get()
+        val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
+        val id = track.id
+        val song = getTrack(id) ?: track
+        check(song.downloadable && track.downloadable && song.id == id) { "只能下载可播放的曲库歌曲" }
+        val (base, auth) = resolveConnection() ?: error("网络不可用，连接后重试")
+        val audio = checkNotNull(libraryAudio(song, activeQualityKey(), downloadCodec())) { "歌曲来源不支持离线保存" }
+        val url = apiService.downloadUrl(base, id, audio.quality, song.title, song.artist)
+        owner.checkCurrent()
+        cache.downloadTrack(id, audio.url(url).toString(), audio.quality, isPinned = true, authToken = auth,
+            wifiOnlyLossless = unmeteredLosslessOnly, stillCurrent = { owner.current() && generation == syncGeneration.get() })
+            .getOrThrow()
+        owner.checkCurrent()
+        updateDownload(id, true, generation)
+    }
+
+    private fun updateDownload(id: String, pinned: Boolean, generation: Long) {
+        val cache = audioCacheManagerProvider() ?: return
+        _library.update { snap ->
+            if (generation != syncGeneration.get()) return@update snap
+            snap.copy(
+                downloadedTrackIds = if (pinned) snap.downloadedTrackIds + id else snap.downloadedTrackIds - id,
+                tracks = snap.tracks.map { if (it.id == id) it.copy(isOfflineCached = pinned) else it },
+                cacheUsedMb = cache.cacheStats.value.usedMb,
+            )
+        }
+        if (generation == syncGeneration.get() && offlineDownloads.state.value.waiting == 0) persistMirrorAsync()
+    }
+
+    internal fun removeDownload(id: String) {
+        val session = ListSession()
+        val generation = syncGeneration.get()
+        scope.launch(Dispatchers.IO) {
+            synchronized(this@NetworkRepository) {
+                if (!session.current() || generation != syncGeneration.get()) return@launch
+                offlineDownloads.cancel(id)
+                audioCacheManagerProvider()?.removeTrack(id)
+                updateDownload(id, false, generation)
             }
+        }
+    }
+
+    override fun toggleDownload(trackId: String) {
+        if (trackId in _library.value.downloadedTrackIds) return removeDownload(trackId)
+        val session = ListSession()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val track = checkNotNull(getTrack(trackId)) { "这首歌已不在曲库里" }
+                queueDownloads(listOf(track), session)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { if (session.current()) onWriteError(e.message ?: "下载失败") }
         }
     }
 
@@ -1463,20 +1508,28 @@ class NetworkRepository(
         _simulation.update(transform)
     }
 
-    override suspend fun syncLibrary(): Result<Int> {
+    /** 选路时就记下是哪次登录，排队期间重新登录了就交给新账号自己同步。 */
+    internal fun syncAfterRoute() {
+        val gen = syncGeneration.get()
+        scope.launch { syncLibrary(gen) }
+    }
+
+    override suspend fun syncLibrary(): Result<Int> = syncLibrary(syncGeneration.get())
+
+    private suspend fun syncLibrary(gen: Long): Result<Int> {
         // 歌单列表独立并发拉取，不阻塞在几万首曲目的同步锁里，进曲库秒显飞牛/远程/本地歌单
-        scope.launch { refreshPlaylists() }
+        scope.launch { if (gen == syncGeneration.get()) refreshPlaylists() }
         return syncMutex.withLock {
             mirrorLoad.join()
-            val gen = syncGeneration.get()
-            _library.update { it.copy(isSyncing = true) }
+            if (gen != syncGeneration.get()) return@withLock Result.success(0)
+            _library.update { if (gen == syncGeneration.get()) it.copy(isSyncing = true) else it }
             var error: String? = null
             try {
                 // 几万首的合并不能占着主线程
                 withContext(Dispatchers.Default) { syncLibraryPages(gen) }
                     .onFailure { error = it.message ?: "同步曲库失败" }
             } finally {
-                _library.update { it.copy(isSyncing = false, syncError = error) }
+                _library.update { if (gen == syncGeneration.get()) it.copy(isSyncing = false, syncError = error) else it }
             }
         }
     }
@@ -1526,19 +1579,27 @@ class NetworkRepository(
         }
     }
 
-    private suspend fun fetchSyncPage(baseUrl: String, token: String, since: Long, cursor: Long, qualityKey: String) =
-        apiService.syncLibrary(baseUrl, token, since = since, limit = 1000, cursor = cursor, qualityKey = qualityKey, catalogTag = catalogTag)
-
     private suspend fun syncLibraryPages(gen: Long): Result<Int> {
         val cfg = serverConfigProvider()
         val token = cfg.deviceToken
         if (token.isBlank()) {
             return Result.failure(IllegalStateException("尚未登录或配对，缺少设备令牌"))
         }
-        val baseUrl = resolveActiveBaseUrl(cfg)
+        // 离线手动同步只自行探测一次。应用选出线路后，每页和重试都跟随当前地址，保留原游标。
+        val initial = routeStatusProvider()
+        var probed = if (initial.baseUrlFor(cfg) == null) routeSelector.selectRoute(cfg, isOnWifiProvider()).first else null
+        val serverId = probed?.serverId ?: initial.serverId
+        fun pageBase(): String? {
+            val now = serverConfigProvider()
+            if (gen != syncGeneration.get() || now.deviceToken != token || now.serverId != cfg.serverId) return null
+            val active = routeStatusProvider()
+            if (active != initial) probed = null
+            return (probed ?: active).takeIf { it.serverId == serverId }?.baseUrlFor(now)
+        }
+        val firstBase = pageBase()
             ?: return Result.failure(IllegalStateException("服务端地址不可达，已保持本地曲库镜像"))
         val handle = ensureSqliteMirror()
-        if (handle != 0L) return syncSqlitePages(handle, gen, baseUrl, token)
+        if (handle != 0L) return syncSqlitePages(handle, gen, token, ::pageBase)
 
         val qualityKey = activeQualityKey()
         var cursor = 0L
@@ -1552,17 +1613,24 @@ class NetworkRepository(
         var newestVersion = mirrorVersion
         var completedAllPages = false
 
+        suspend fun fetchPage(): Result<LibrarySyncPayload> {
+            val base = pageBase() ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
+            return apiService.syncLibrary(base, token, since = currentSince, limit = 1000, cursor = cursor,
+                qualityKey = qualityKey, catalogTag = catalogTag)
+        }
+
         // 单页 1000 首，安全上限 200 页（支持 20 万首大型曲库），消除原 4000 首截断丢曲
         for (page in 0 until 200) {
             if (gen != syncGeneration.get()) return Result.success(0)
-            var res = fetchSyncPage(baseUrl, token, currentSince, cursor, qualityKey)
+            var res = fetchPage()
             // 大曲库要取几十页，偶尔一页失败不该让整次同步作废
             for (retry in 1..2) {
                 if (res.isSuccess || gen != syncGeneration.get()) break
                 delay(retry * 1_000L)
-                res = fetchSyncPage(baseUrl, token, currentSince, cursor, qualityKey)
+                res = fetchPage()
             }
             val payload = res.getOrElse { return Result.failure(it) }
+            if (gen != syncGeneration.get()) return Result.success(0)
             if (page > 0 && (payload.fullSync != isFull || isFull && payload.version != newestVersion)) {
                 return Result.failure(IllegalStateException("同步期间曲库已更新，请重新同步"))
             }
@@ -1606,6 +1674,7 @@ class NetworkRepository(
         }
         deletedTrackIds.forEach { mergedTrackMap.remove(it) }
 
+        val baseUrl = pageBase() ?: firstBase
         val mergedTracks = mergedTrackMap.values.map { t ->
             if (t.sourceKey == "missing") {
                 t.copy(streamUrl = null)
@@ -1647,19 +1716,23 @@ class NetworkRepository(
         )
         saveMirrorToDisk()
 
-        refreshLibrarySideData(gen, baseUrl, token)
+        pageBase()?.let { refreshLibrarySideData(gen, it, token) }
         return Result.success(mergedTracks.size)
     }
 
-    private suspend fun syncSqlitePages(handle: Long, gen: Long, baseUrl: String, token: String): Result<Int> {
+    private suspend fun syncSqlitePages(handle: Long, gen: Long, token: String, pageBase: () -> String?): Result<Int> {
         var begun = false
         return try {
             var next = mirrorResult(handle, """{"op":"begin"}""") as JSONObject
             begun = true
+            suspend fun fetchPage(): Result<String> {
+                val base = pageBase() ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
+                return apiService.syncLibraryRaw(base, token, next.optLong("since"), 1000,
+                    next.optLong("cursor"), next.optString("catalog_tag"))
+            }
             while (true) {
                 if (gen != syncGeneration.get()) return Result.success(0)
-                var response = apiService.syncLibraryRaw(baseUrl, token, next.optLong("since"), 1000,
-                    next.optLong("cursor"), next.optString("catalog_tag"))
+                var response = fetchPage()
                 var failedAttempts = 0
                 while (response.isFailure && gen == syncGeneration.get()) {
                     failedAttempts++
@@ -1669,8 +1742,7 @@ class NetworkRepository(
                     if (retryDelay < 0) break
                     delay(retryDelay)
                     if (gen != syncGeneration.get()) return Result.success(0)
-                    response = apiService.syncLibraryRaw(baseUrl, token, next.optLong("since"), 1000,
-                        next.optLong("cursor"), next.optString("catalog_tag"))
+                    response = fetchPage()
                 }
                 if (gen != syncGeneration.get()) return Result.success(0)
                 val raw = response.getOrThrow()
@@ -1682,7 +1754,7 @@ class NetworkRepository(
             if (gen != syncGeneration.get()) return Result.success(0)
             publishMirror(stats)
             saveMirrorToDisk()
-            scope.launch { refreshLibrarySideData(gen, baseUrl, token) }
+            scope.launch { pageBase()?.let { refreshLibrarySideData(gen, it, token) } }
             Result.success(stats.optInt("track_count"))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1830,8 +1902,9 @@ class NetworkRepository(
         deviceName: String,
         username: String?,
     ): AuthResult {
+        val generation = syncGeneration.get()
         val result = apiService.loginWithPassword(baseUrl, password, deviceName, username = username)
-        if (result.ok && result.token.isNotBlank()) {
+        if (result.ok && result.token.isNotBlank() && generation == syncGeneration.get()) {
             applyAuthCredentials(
                 baseUrl = baseUrl,
                 token = result.token,
@@ -1848,8 +1921,9 @@ class NetworkRepository(
     }
 
     override suspend fun pollPairing(baseUrl: String, pairId: String): PairingSession {
+        val generation = syncGeneration.get()
         val session = apiService.pollPairing(baseUrl, pairId)
-        if (session.status == "approved" && session.token.isNotBlank()) {
+        if (session.status == "approved" && session.token.isNotBlank() && generation == syncGeneration.get()) {
             applyAuthCredentials(
                 baseUrl = baseUrl,
                 token = session.token,
@@ -1902,10 +1976,10 @@ class NetworkRepository(
         return apiService.getSpeakerHandoffSnapshot(baseUrl, token, deviceId, qualityKey)
     }
 
-    suspend fun fetchHereRandomList(qualityKey: String = "original"): Result<Pair<String, List<Track>>> {
+    suspend fun fetchHereRandomList(qualityKey: String = "original", libraryRandom: Boolean = false): Result<Pair<String, List<Track>>> {
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
-        return apiService.getHereRandomList(baseUrl, token, qualityKey)
+        return apiService.getHereRandomList(baseUrl, token, qualityKey, libraryRandom)
     }
 
     suspend fun fetchSpeakerControlState(deviceId: String): Result<SpeakerControlState> {
@@ -1927,6 +2001,61 @@ class NetworkRepository(
         if (rawCover.isBlank()) return null
         val (baseUrl, _) = resolveConnection() ?: return null
         return apiService.coverUrl(baseUrl, rawCover)
+    }
+
+    /** 正式播放与预取共用。非标准曲库地址返回 null，空编码沿用服务端默认值。 */
+    internal fun libraryAudio(track: Track, quality: String, codecPreference: String): LibraryAudio? {
+        val id = track.libraryNumber()?.toString() ?: return null
+        // 接力和播放记录有时只给编号，优先沿用本地曲库里的格式。
+        val wma = track.isLibraryWma || track.qualityLabel.isBlank() && getTrack(id)?.isLibraryWma == true
+        val raw = track.streamUrl
+        if (!raw.isNullOrBlank()) {
+            val cfg = serverConfigProvider()
+            val url = raw.toHttpUrlOrNull() ?: return null
+            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" && !(wma && it == "wma") } ||
+                url.queryParameterValues("quality").size > 1 || url.queryParameterValues("codec").size > 1) return null
+            val path = url.newBuilder().query(null).build()
+            if (listOf(cfg.lanUrl, cfg.wanUrl).none { base ->
+                    base.isNotBlank() && apiService.streamUrl(base, id, quality).substringBefore('?').toHttpUrlOrNull() == path
+                }) return null
+            if (!wma && "codec" in url.queryParameterNames) {
+                val codec = url.queryParameter("codec").orEmpty().takeIf { it in listOf("", "aac", "mp3") } ?: return null
+                return LibraryAudio(quality, codec)
+            }
+        }
+        if (wma) return LibraryAudio.WmaMp3
+        // 只在转小的档位请求 AAC。无法转 AAC 时由服务端按原有规则回退。
+        val codec = if (quality != "original" && quality.isNotBlank() && codecPreference == "aac") "aac" else ""
+        return LibraryAudio(quality, codec)
+    }
+
+    /** 在线取流会换源和记录不可播，只预取确定的曲库版本。自定义流、额外参数均走原播放路径。 */
+    internal fun preloadKey(track: Track, quality: String, owner: String, codecPreference: String): PreloadKey? {
+        val id = track.libraryNumber()?.toString() ?: return null
+        val cfg = serverConfigProvider()
+        val routeServer = routeStatusProvider().serverId
+        if (track.restricted || track.dead.isNotBlank() || cfg.isSandboxMode || cfg.deviceToken.isBlank() ||
+            cfg.serverId.isBlank() || owner.substringBeforeLast(':', "") != cfg.serverId ||
+            routeServer.isNotBlank() && routeServer != cfg.serverId) return null
+        val audio = libraryAudio(track, quality, codecPreference) ?: return null
+        return PreloadKey(owner, syncGeneration.get(), mirrorVersion, id, track.sourceKey, track.origin,
+            track.addedMs, track.qualityLabel, audio, if (audio.wmaMp3) audio.codec else codecPreference)
+    }
+
+    /** 两个入口共用曲库转码。完整文件入口不读写播放器的尾部重试记录。 */
+    internal fun preloadRequest(key: PreloadKey): Request? {
+        val cfg = serverConfigProvider()
+        val base = routeStatusProvider().baseUrlFor(cfg) ?: return null
+        if (cfg.deviceToken.isBlank() || cfg.serverId.isBlank() ||
+            key.owner.substringBeforeLast(':', "") != cfg.serverId || syncGeneration.get() != key.generation ||
+            key.libraryVersion != mirrorVersion) return null
+        val url = apiService.downloadUrl(base, key.trackId, key.audio.quality)
+        return Request.Builder().url(key.audio.url(url))
+            .header("Authorization", "Bearer ${cfg.deviceToken}")
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-store")
+            .header("Priority", "u=7, i")
+            .build()
     }
 
     /** 按当前连接与音质档位实时补算曲目播放流地址，防止接力或 SSE 同步出的曲目缺少 streamUrl 导致本机无法起播。 */
@@ -1975,8 +2104,34 @@ class NetworkRepository(
         drift: Boolean? = null,
         sessionMs: Long = 0L,
         explicitItems: List<HandoffRefItem>? = null,
+        from: JSONObject? = null,
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
+        if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
+            return Result.failure(IllegalArgumentException("队列已变化，请重新选择"))
+        }
+        if (from != null || queue.size > ListRules.MAX_QUEUE) {
+            val owner = ListSession()
+            return runCatching {
+                check(target.kind == OutputKind.XiaoAi || target.kind == OutputKind.Cast) {
+                    "电视最多接收 20,000 首，无法完整接力，原设备继续播放"
+                }
+                val source = from ?: JSONObject().put("session", PlaySessions(owner).save(
+                    queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
+                ))
+                owner.checkCurrent()
+                check(homeAllowed) { "当前使用纯听模式" }
+                val body = JSONObject().put("from", source).put("mode", mode).put("position_ms", positionMs.coerceAtLeast(0))
+                    .put("playlist_id", playlistId).put("list", listName).put("drift", drift).put("session_ms", sessionMs)
+                val id = encodePathSegment(target.id)
+                val path = if (target.kind == OutputKind.XiaoAi) "/api/devices/$id/handoff" else {
+                    body.put("action", "load").put("wait_for_confirmation", true)
+                    "/api/client/v1/outputs/$id/commands"
+                }
+                check(owner.request("POST", path, body).optBoolean("confirmed")) { "设备未确认完整接力，原设备继续播放" }
+                true
+            }
+        }
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         val targetType = when (target.kind) {
@@ -1985,14 +2140,14 @@ class NetworkRepository(
             OutputKind.Local -> return Result.success(true)
         }
         // 使用 items 同时承载曲库曲目与在线曲目，严格区分曲库数字 ID 与在线键，彻底避免 404/400
-        val refItems = explicitItems ?: queue.map { track ->
+        val refItems = explicitItems ?: withContext(Dispatchers.Default) { queue.map { track ->
             val numId = track.id.toLongOrNull()
             if (numId != null && numId > 0L && isLibraryTrack(track)) {
                 HandoffRefItem(id = numId, title = track.title, artist = track.artist)
             } else {
                 HandoffRefItem(online = resolveOnlineKeyForTrack(track), title = track.title, artist = track.artist)
             }
-        }
+        } }
         if (refItems.isEmpty()) {
             return Result.failure(IllegalStateException("当前没有可接力的曲目"))
         }
@@ -2024,37 +2179,56 @@ class NetworkRepository(
         /** false：列表太长，[tracks] 只是正在放的那首附近的一段 */
         val whole: Boolean = true,
         val seekable: Boolean? = null,
+        val total: Int = tracks.size,
     )
 
-    /** 接力前取整份；给不了整份就说清楚，不能只接过来一段。 */
-    suspend fun takeTvSnapshot(id: String): Result<TvSnapshot> = tvSnapshot(id).mapCatching {
-        check(it.whole) { "列表超过 20,000 首，不能从这里接力，原设备继续播放" }
-        it
-    }
+    suspend fun takeTvSnapshot(id: String): Result<TvSnapshot> = tvSnapshot(id, relay = true)
 
-    suspend fun tvSnapshot(id: String): Result<TvSnapshot> = withContext(Dispatchers.IO) {
+    suspend fun tvSnapshot(id: String, relay: Boolean = false): Result<TvSnapshot> = withContext(Dispatchers.IO) {
         if (!homeAllowed) return@withContext Result.failure(IllegalStateException("当前使用纯听模式"))
         val (base, token) = resolveConnection()
             ?: return@withContext Result.failure(IllegalStateException("未连接服务器"))
-        postAdminJson(base, token, "GET", "/api/client/v1/outputs/${encodePathSegment(id)}/snapshot", null).mapCatching { response ->
+        val suffix = if (relay) "?relay=1" else ""
+        postAdminJson(base, token, "GET", "/api/client/v1/outputs/${encodePathSegment(id)}/snapshot$suffix", null).mapCatching { response ->
             val state = response.getJSONObject("playback")
             val items = response.getJSONArray("items")
             val quality = activeQualityKey()
             val tracks = List(items.length()) { index ->
                 ClientApiService.parseTrackObject(items.getJSONObject(index), base, token, quality)
             }
-            check(state.optInt("count") == tracks.size) { "正在等待电视同步队列" }
-            TvSnapshot(id, state.optString("revision"), state.optString("entry"), tracks, state.optInt("index"),
+            val total = state.optInt("count")
+            val partial = relay && !response.optBoolean("whole", true)
+            if (partial) check(total > ListRules.MAX_QUEUE && tracks.size == 1 && state.optInt("index", -1) in 0 until total &&
+                state.optString("revision").isNotBlank() && state.optString("entry").isNotBlank()) {
+                "列表超过 20,000 首，缺少完整接力信息，原设备继续播放"
+            } else check(total == tracks.size) { "正在等待电视同步队列" }
+            TvSnapshot(id, state.optString("revision"), state.optString("entry"), tracks, if (partial) 0 else state.optInt("index"),
                 state.optLong("position_ms"), state.optString("phase"), state.optString("mode"),
                 state.optInt("volume", -1).takeIf { it in 0..100 }, state.optString("list"),
                 state.optString("playlist_id").ifBlank { null }, state.optBoolean("drift"),
-                response.optBoolean("whole", true), state.takeIf { it.has("seekable") }?.optBoolean("seekable"))
+                response.optBoolean("whole", true), state.takeIf { it.has("seekable") }?.optBoolean("seekable"), total)
         }
+    }
+
+    /** 投屏长列表按原始位置取页。不能拿给旧客户端的相对下标与带偏移的版本号拼接。 */
+    internal suspend fun tvWindow(owner: ListSession, snapshot: TvSnapshot, from: Int): List<Track> = withContext(Dispatchers.IO) {
+        check(homeAllowed && !snapshot.whole && from in 0 until snapshot.total) { "设备队列不可用" }
+        val path = "/api/client/v1/outputs/${encodePathSegment(snapshot.device)}/snapshot?from=$from"
+        val reply = owner.request("GET", path)
+        val now = reply.getJSONObject("playback")
+        val items = reply.getJSONArray("items")
+        check(now.getString("revision") == snapshot.revision && now.getString("entry") == snapshot.entry &&
+            now.getInt("count") == snapshot.total && reply.getInt("from") == from &&
+            items.length() == minOf(ListRules.PAGE, snapshot.total - from)) { "设备队列已更新，请返回重试" }
+        val base = owner.catalogBase()
+        List(items.length()) { ClientApiService.parseTrackObject(items.getJSONObject(it), base, "", activeQualityKey()) }
     }
 
     suspend fun tvQueueCommand(snapshot: TvSnapshot, action: String, index: Int): Result<Unit> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
-        if (snapshot.revision.isBlank() || index !in snapshot.tracks.indices)
+        val count = if (action == "jump" && !snapshot.whole && snapshot.total > ListRules.MAX_QUEUE)
+            snapshot.total else snapshot.tracks.size
+        if (snapshot.revision.isBlank() || index !in 0 until count)
             return Result.failure(IllegalStateException("队列已更新，请刷新"))
         val body = JSONObject().put("action", action).put("index", index).put("revision", snapshot.revision)
             .put("entry", snapshot.entry).put("wait_for_confirmation", true)
@@ -2144,40 +2318,19 @@ class NetworkRepository(
             serverName = serverName.ifBlank { current.serverName },
             isSandboxMode = false,
         )
-        onUpdateServerConfig(updated)
-    }
-
-    private suspend fun resolveActiveBaseUrl(cfg: ServerConfig): String? {
-        val route = routeStatusProvider()
-        if (route.kind == RouteKind.Lan || route.kind == RouteKind.Wan) {
-            if (route.activeUrl.startsWith("http://") || route.activeUrl.startsWith("https://")) {
-                return route.activeUrl.trimEnd('/')
-            }
-        }
-        val (selected, _) = routeSelector.selectRoute(cfg.copy(isSandboxMode = false), isOnWifi = isOnWifiProvider())
-        if (selected.activeUrl.startsWith("http://") || selected.activeUrl.startsWith("https://")) {
-            return selected.activeUrl.trimEnd('/')
-        }
-        val preferred = if (isOnWifiProvider()) {
-            cfg.lanUrl.takeIf { it.isNotBlank() } ?: cfg.wanUrl.takeIf { it.isNotBlank() }
-        } else {
-            cfg.wanUrl.takeIf { it.isNotBlank() } ?: cfg.lanUrl.takeIf { it.isNotBlank() }
-        }
-        return preferred?.trimEnd('/')
+        // 两个地址可能都没变，不能从新旧配置的差异推断这次登录用了哪一个。
+        onAuthenticated(updated, RouteStatus(
+            kind = if (isHttpsWan) RouteKind.Wan else RouteKind.Lan,
+            activeUrl = cleanUrl,
+            serverId = serverId,
+        ))
     }
 
     private fun resolveConnection(): Pair<String, String>? {
         val cfg = serverConfigProvider()
         val token = cfg.deviceToken
         if (token.isBlank()) return null
-        val routeUrl = routeStatusProvider().activeUrl
-        val baseUrl = when {
-            routeUrl.startsWith("http://") || routeUrl.startsWith("https://") -> routeUrl.trimEnd('/')
-            !isOnWifiProvider() && cfg.wanUrl.isNotBlank() -> cfg.wanUrl.trimEnd('/')
-            cfg.lanUrl.isNotBlank() -> cfg.lanUrl.trimEnd('/')
-            cfg.wanUrl.isNotBlank() -> cfg.wanUrl.trimEnd('/')
-            else -> return null
-        }
+        val baseUrl = routeStatusProvider().baseUrlFor(cfg) ?: return null
         return baseUrl to token
     }
 
@@ -2601,3 +2754,21 @@ internal fun Track.inLibrary(): Boolean {
 
 /** 曲库里的编号；在线的歌没有。 */
 internal fun Track.libraryNumber(): Long? = if (inLibrary()) id.toLongOrNull()?.takeIf { it > 0 } else null
+
+/** 歌单按歌曲身份去重；播放队列仍然保留每次出现的位置。 */
+internal fun playlistSongs(tracks: List<Track>): JSONArray {
+    val songs = JSONArray()
+    val seen = hashSetOf<String>()
+    tracks.forEach { track ->
+        val number = track.libraryNumber()
+        val song = if (number != null) JSONObject().put("track_id", number)
+        else {
+            val ref = track.songRef()
+            JSONObject().put("key", ref.getString("online")).put("title", track.title)
+                .put("artist", track.artist).put("album", track.album).put("duration_ms", track.durationMs)
+        }
+        if (seen.add(track.id.removePrefix("online:"))) songs.put(song)
+    }
+    require(songs.length() in 1..2000) { "一次请选择 1 到 2,000 首" }
+    return songs
+}

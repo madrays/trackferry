@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace TrackFerry.CoreBridge.Models;
 
 /// <summary>
@@ -74,7 +76,8 @@ public sealed record SpeakerDevice(
     IReadOnlyList<string>? Notes = null,
     string? WatchState = null,
     int WatchRecorded = 0,
-    bool Deletable = false);
+    bool Deletable = false,
+    bool? WmaToMp3 = null);
 
 /// <summary>
 /// 立体声组合模型（对应 GET /api/stereo）。
@@ -155,6 +158,8 @@ public sealed record SpeakerAlarm(
 {
     public bool IsRinging => ActiveStatus == "ringing";
     public bool IsSnoozed => ActiveStatus == "snoozed";
+    public bool CanSnooze => Id > 0 && IsRinging;
+    public bool CanStop => Id > 0 && (IsRinging || IsSnoozed);
 }
 
 /// <summary>
@@ -786,7 +791,10 @@ public sealed record RemotePlaybackSnapshotModel(
     /// <summary>这串歌怎么来的（/queue 的 about）：谁在哪放起来的、为什么这个顺序。</summary>
     ListAboutModel? About = null,
     /// <summary>false：音箱的列表太长，这里只有其中一段，不能拿它当整份接到别处。</summary>
-    bool Whole = true);
+    bool Whole = true,
+    IReadOnlyList<TrackItem>? HandoffQueue = null,
+    int HandoffIndex = -1,
+    string? Mode = null);
 
 /// <summary>音箱队列里的一格（GET /api/devices/{id}/queue 的 wish / at / id）。</summary>
 public sealed record RemoteQueuePick(long Wish, int At, long Id);
@@ -964,15 +972,50 @@ public sealed record FundingGoal(
     string Title,
     string? Detail,
     double Was = 0,
-    string? Why = null);
+    string? Why = null)
+{
+    // 进度快照没有档位 ID，只认原有的两组完整名称，其他目标照原样显示。
+    public FundingGoal ForDisplay()
+    {
+        var name = Regex.Replace(Title, @"\s+", "").ToLowerInvariant();
+        name = Regex.Replace(name, "^下一站[：:]?|(?:同步|尚未|还未)开工[。！]?$", "");
+        var beta = Regex.IsMatch(name, "^(ios[+与和、]mac(原生端|原生客户端)?|ios原生客户端)$");
+        if (!beta && !Regex.IsMatch(name, "^((安卓|android)[+与和、]windows(原生端|原生客户端)?|android原生客户端)$"))
+            return this;
+
+        var current = FundingGoals.Builtin[beta ? 1 : 0];
+        var status = beta ? "内测中" : "已推出";
+        var detail = CurrentText(Detail);
+        if (string.IsNullOrWhiteSpace(detail)) detail = current.Detail;
+        else
+        {
+            if (!detail.StartsWith(status, StringComparison.Ordinal)) detail = $"{status} · {detail}";
+            if (beta && !detail.Contains("开发者账号")) detail = detail.TrimEnd('。') + "。赞赏用于办理开发者账号，方便后续正式分发";
+        }
+        return this with
+        {
+            Title = current.Title,
+            Detail = detail,
+            Why = CurrentText(Why)
+        };
+    }
+
+    private static string? CurrentText(string? text)
+    {
+        if (text is null) return null;
+        text = Regex.Replace(text, "；(?:Windows|Mac) 桌面端同步开工(?=。|$)", "");
+        return string.Join("。", text.Split('。').Where(part =>
+            !Regex.IsMatch(part, "下一站|攒到就|尚未推出|(?:未|没|再|才|就|同步|按赞赏)开工")));
+    }
+}
 
 /// <summary>和 funding/funding.go 的 Builtin() 一致：服务端从没读到过进度时显示的档位。</summary>
 public static class FundingGoals
 {
     public static readonly IReadOnlyList<FundingGoal> Builtin = new[]
     {
-        new FundingGoal(500, "安卓 + Windows 原生端", "原生播放、通知栏和锁屏控制、后台不掉线；Windows 桌面端同步开工"),
-        new FundingGoal(3000, "iOS + Mac 原生端", "原生播放、锁屏与灵动岛；Mac 桌面端同步开工", 1000,
+        new FundingGoal(500, "安卓 + Windows 原生端", "已推出 · 支持原生播放、通知栏和锁屏控制"),
+        new FundingGoal(3000, "iOS + Mac 原生端", "内测中 · 赞赏用于办理开发者账号，方便后续正式分发", 1000,
             "原定 ¥1,000 是做安卓前拍脑袋定的。真做起来：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅～"),
     };
 }

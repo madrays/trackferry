@@ -553,6 +553,7 @@
 }
 
 .folders-tree-count {
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--ink3);
   transition: opacity .13s ease;
@@ -578,8 +579,8 @@
   color: var(--ink-inv);
 }
 
-.folders-tree-item:hover .folders-tree-count,
-.folders-tree-item:focus-within .folders-tree-count {
+.folders-tree-item:hover .folders-tree-count:has(+ .folders-tree-quickplay),
+.folders-tree-item:focus-within .folders-tree-count:has(+ .folders-tree-quickplay) {
   opacity: 0;
 }
 
@@ -1374,6 +1375,130 @@
   line-height: 1.3;
 }
 
+/* 纯视频目录没有第二行歌曲操作。 */
+.folder-hero.is-video-only {
+  grid-template-rows: auto;
+}
+
+.folder-hero.is-video-only .folder-art {
+  grid-row: 1;
+}
+
+.folder-hero.is-video-only .folder-hero-body {
+  align-self: center;
+}
+
+.folder-video-section .filter {
+  margin: 0;
+  flex: 0 1 248px;
+  min-width: 0;
+  min-height: 38px;
+}
+
+.folder-video-section .filter input {
+  height: 38px;
+}
+
+.folder-videos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: 10px 14px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.folder-videos li {
+  min-width: 0;
+}
+
+.folder-video {
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 15px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  color: var(--ink);
+  background: rgb(var(--glass-rgb) / .4);
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-video:hover,
+.folder-video:focus-visible {
+  background: rgb(var(--glass-rgb) / .76);
+  border-color: rgb(var(--stone-rgb) / .38);
+}
+
+.folder-video-art {
+  flex: 0 0 34%;
+  min-width: 0;
+  max-width: 128px;
+  aspect-ratio: 16 / 10;
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 10px;
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at top left, rgb(var(--stone-rgb) / .42), transparent 75%),
+    linear-gradient(145deg, rgb(var(--glass-rgb) / .5), rgb(var(--ink-rgb) / .18));
+}
+
+.folder-video-art:not(:has(img))::before {
+  content: '';
+  position: absolute;
+  inset: 5px 7px;
+  background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 10px);
+  opacity: .26;
+  mask: linear-gradient(black 3px, transparent 3px calc(100% - 3px), black 0);
+}
+
+.folder-video-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  filter: brightness(.68);
+}
+
+.folder-video-art img + svg {
+  position: relative;
+  color: white;
+  filter: drop-shadow(0 1px 3px rgb(var(--shadow-rgb) / .4));
+}
+
+.folder-video-info {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  line-height: 1.35;
+}
+
+.folder-video-info b {
+  font-size: 14px;
+  font-weight: 560;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.folder-video-info small {
+  color: var(--ink2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.folder-video-info .folder-video-pair {
+  color: var(--stone);
+}
+
 /* ---- 空态、404 与骨架屏 ---- */
 
 .folder-notfound,
@@ -1670,7 +1795,7 @@
     display: none;
   }
 
-  .folders-tree-item:hover .folders-tree-count {
+  .folders-tree-item:hover .folders-tree-count:has(+ .folders-tree-quickplay) {
     opacity: 1;
   }
 }

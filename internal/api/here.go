@@ -69,9 +69,59 @@ func (h *here) drop(key string, x *heard) {
 	}
 }
 
+// 预取只尝试已知、启用且可播的原版本。正式取歌的 TakeOnline 还会换源、记下
+// 放不了的歌和继续找后两首，不能借它做预取，也不往跨请求复用的 here 里放。
+func (s *Server) preloadOnline(w http.ResponseWriter, r *http.Request, key string) {
+	sources := s.Router.Online
+	if len(key) > maxOnlineKey || sources == nil || s.Dispatcher == nil || s.Dispatcher.Open == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	c, ok := sources.Song(key)
+	_, _, byName := online.ByName(key)
+	if !ok || byName || c.Restricted || !sources.Enabled(c.Source) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if _, dead := sources.Dead(key, c.Title, c.Artist); dead {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var f *online.Found
+	if s.Router.CachedKey != nil {
+		f = s.Router.CachedKey(key)
+	}
+	if f == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		f, _ = sources.Take(ctx, key)
+	}
+	if f == nil || f.Candidate.Restricted || f.Candidate.Source != c.Source || f.Candidate.ID != c.ID || !sources.Enabled(c.Source) || r.Context().Err() != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	rt := routing.FromOnline(f)
+	s.Stream.ProxyHere(w, r, s.Dispatcher.Open(rt, online.Player{Browser: true}), key, rt.Label())
+}
+
 // hereAudio sends a song to the browser: ?track= one of the library, ?online= one a search has
 // shown. index=1 gives a browser that cannot find its way in FLAC one that says where what is.
 func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
+	// 同一浏览器的其他标签页可能已切换账号。额外核对网页看到的服务和用户，
+	// 不用它们代替成员鉴权。单列预取参数，让旧服务也不会误进正式在线取歌。
+	if owner := r.Header.Get("X-TrackFerry-Preload"); owner != "" && r.URL.Path == "/api/here/audio" {
+		p, _ := principalFromContext(r.Context())
+		server, err := s.Store.ServerID(r.Context())
+		if err != nil || server == "" || p.Kind != PrincipalUser || owner != server+":"+strconv.FormatInt(p.UserID, 10) || r.URL.Query().Has("online") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("X-TrackFerry-Preload", "1")
+		if key := r.URL.Query().Get("preload_online"); key != "" {
+			s.preloadOnline(w, r, key)
+			return
+		}
+	}
 	if key := r.URL.Query().Get("online"); key != "" {
 		if len(key) > maxOnlineKey || s.Dispatcher == nil || s.Dispatcher.Open == nil {
 			writeError(w, http.StatusNotFound, "no_audio", "这首放不了")
@@ -116,8 +166,13 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 		return
 	}
+	kbps, _ := strconv.Atoi(r.URL.Query().Get("kbps"))
+	if plainWMA(t) {
+		s.serveWMA(w, r, t, kbps, false)
+		return
+	}
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
-	if kbps, _ := strconv.Atoi(r.URL.Query().Get("kbps")); kbps > 0 && s.smaller(t, kbps) {
+	if kbps > 0 && s.smaller(t, kbps) {
 		// A smaller copy, for a slow connection. Not made: the original, rather than nothing.
 		aac := r.URL.Query().Get("codec") == "aac"
 		made := s.Stream.HasAt(t.Path, kbps, aac)

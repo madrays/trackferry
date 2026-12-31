@@ -14,6 +14,44 @@ namespace TrackFerry.Desktop.Tests;
 
 public sealed class SettingsSafetyTests
 {
+    [Fact]
+    public void ClientAvailabilityDoesNotDependOnFundingProgress()
+    {
+        var old = new FundingGoal(3210, "下一站：iOS 与 Mac", "还未开工", 1100, "调整了计划");
+        var shown = old.ForDisplay();
+        Assert.Equal(FundingGoals.Builtin[1].Title, shown.Title);
+        Assert.Equal(FundingGoals.Builtin[1].Detail, shown.Detail);
+        Assert.Equal((old.At, old.Was, old.Why), (shown.At, shown.Was, shown.Why));
+        Assert.Equal(FundingGoals.Builtin[0].Detail, (old with { Title = "安卓 + Windows" }).ForDisplay().Detail);
+        var updated = old with { Detail = "支持后台播放" };
+        Assert.Contains(updated.Detail!, updated.ForDisplay().Detail);
+        foreach (var name in new[] { "音箱", "Windows 桌面歌词", "Mac 另一功能", "iOS 原生客户端的新功能" })
+        {
+            var other = old with { Title = name };
+            Assert.Equal(other, other.ForDisplay());
+        }
+    }
+
+    [Fact]
+    public async Task SavedGoalsKeepAmountsAndOriginalDetailWhenDisplayed()
+    {
+        using var api = new LocalApi(_ => (200, """
+            {"from":"saved","raised":750.25,"goals":[
+              {"at":500,"title":"演示一","detail":"播放；锁屏控制"},
+              {"at":3000,"was":1000,"title":"演示二","detail":"播放；Mac 桌面端同步开工","why":"原计划调整"}
+            ]}
+            """));
+        var data = Assert.IsType<FundingInfo>(await api.Client.GetFundingAsync());
+        Assert.Equal(75025, data.RaisedFen);
+        var goals = data.Goals!;
+        Assert.Equal(goals[0].Detail, goals[0].ForDisplay().Detail);
+        Assert.Equal(goals[1], goals[1].ForDisplay());
+        Assert.Equal("播放；Mac 桌面端同步开工", goals[1].Detail);
+        Assert.Equal(3000, goals[1].At);
+        Assert.Equal(1000, goals[1].Was);
+        Assert.Equal("原计划调整", goals[1].Why);
+    }
+
     private sealed class LocalApi : IDisposable
     {
         private readonly HttpListener _listener = new();
@@ -160,6 +198,78 @@ public sealed class SettingsSafetyTests
     }
 
     [Fact]
+    public async Task SpeakerWmaFlagRequiresAnActualBooleanAndIsIndependentOfLossless()
+    {
+        using var api = new LocalApi(path => (200, path == "/api/devices" ? """
+            {"devices":[
+                {"device_id":"one","in_account":true,"mp3":true,"wma_mp3":false},
+                {"device_id":"two","in_account":true,"mp3":false,"wma_mp3":true},
+                {"device_id":"old","in_account":true,"mp3":true},
+                {"device_id":"bad","in_account":true,"wma_mp3":"false"}
+            ]}
+            """ : "{}"));
+        var devices = await api.Client.GetSpeakersAsync();
+        Assert.False(devices[0].WmaToMp3);
+        Assert.True(devices[0].LosslessToMp3);
+        Assert.True(devices[1].WmaToMp3);
+        Assert.False(devices[1].LosslessToMp3);
+        Assert.Null(devices[2].WmaToMp3);
+        Assert.Null(devices[3].WmaToMp3);
+    }
+
+    [Theory]
+    [InlineData(true, 200, """{"device_id":"d","wma_mp3":true,"mp3":false}""", true)]
+    [InlineData(false, 200, """{"device_id":"d","wma_mp3":false,"mp3":true}""", true)]
+    [InlineData(true, 200, """{"device_id":"other","wma_mp3":true}""", false)]
+    [InlineData(true, 200, """{"device_id":"d","ok":false,"wma_mp3":true}""", false)]
+    [InlineData(true, 200, """{"device_id":"d","wma_mp3":false}""", false)]
+    [InlineData(false, 200, """{"device_id":"d","mp3":false}""", false)]
+    [InlineData(true, 403, """{"error":"forbidden"}""", false)]
+    [InlineData(true, 409, """{"error":"unavailable"}""", false)]
+    public async Task WmaChangeOnlySendsRequestedFieldAndChecksDeviceReply(bool requested, int status, string body, bool accepted)
+    {
+        using var api = new LocalApi(_ => (status, body));
+        Assert.Equal(accepted, (await api.Client.UpdateSpeakerWmaMp3Async("d", requested)).Ok);
+        var request = Assert.Single(api.Requests);
+        Assert.Equal(("PATCH", "/api/devices/d"), (request.Method, request.Path));
+        var option = Assert.Single(request.Body.EnumerateObject());
+        Assert.Equal("wma_mp3", option.Name);
+        Assert.Equal(requested, option.Value.GetBoolean());
+        api.Client.HomeControlAllowed = false;
+        Assert.False((await api.Client.UpdateSpeakerWmaMp3Async("d", !requested)).Ok);
+        Assert.Single(api.Requests);
+    }
+
+    [Fact]
+    public async Task OnlySelectedSpeakerChangesWmaPlayback()
+    {
+        using var api = new SandboxTrackFerryApiClient();
+        var before = await api.GetSpeakersAsync();
+        var first = before.First();
+        Assert.True((await api.UpdateSpeakerWmaMp3Async(first.DeviceId, true)).Ok);
+        var after = await api.GetSpeakersAsync();
+        Assert.Equal(first with { WmaToMp3 = true }, after.First());
+        Assert.Equal(before.Skip(1), after.Skip(1));
+    }
+
+    [Fact]
+    public async Task ChartWmaNeedsPublishedFormatAndCannotExposeCueOrDtsOriginals()
+    {
+        using var api = new LocalApi(_ => (200, """
+            {"entries":[
+                {"track":{"id":41,"format":"WMA","source_kind":"feiniu","media_version":"new"}},
+                {"track":{"id":42,"format":"mp3","codec":"wma"}},
+                {"track":{"id":43,"format":"wma","cue":{"index":1}}},
+                {"track":{"id":44,"format":"wma","dts":true}},
+                {"track":{"id":45,"codec":"wma"}}
+            ]}
+            """));
+        var tracks = await api.Client.GetChartTracksAsync("demo", "music");
+        var wma = Assert.Single(tracks, item => item.IsLibraryWma());
+        Assert.Equal(("41", "feiniu", "new"), (wma.Id, wma.Origin, wma.MediaRevision));
+    }
+
+    [Fact]
     public async Task SandboxDistinguishesOmittedAndEmptyTemplates()
     {
         var client = new SandboxTrackFerryApiClient();
@@ -256,6 +366,11 @@ public sealed class SettingsSafetyTests
         var snapshot = await api.Client.GetRemotePlaybackSnapshotAsync(OutputTargetKind.DlnaRenderer, "cast-1");
         Assert.Equal("正在放", snapshot?.Title);
         Assert.False(snapshot!.Whole);
+        var cast = new OutputTarget("cast-1", "投放", OutputTargetKind.DlnaRenderer, "", true, false);
+        var source = CoreMusicRepository.OutputSource(cast, snapshot);
+        Assert.Equal("r0", source["revision"]);
+        Assert.Equal("e", source["entry"]);
+        Assert.Equal("r0@5", snapshot.Revision);
     }
 
     [Fact]
@@ -502,6 +617,21 @@ public sealed class SettingsSafetyTests
         Assert.Equal(2, adds);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(20)]
+    [InlineData(10)]
+    public void EmptyOrRepeatedCommentPageStopsPaging(int? next)
+    {
+        var paging = new CommentPaging();
+        var first = new CommentPage("a", 1, 20, 60, true, [], 20);
+        Assert.True(paging.Complete(paging.Begin()!.Value, first));
+        Assert.True(paging.HasMore);
+        Assert.True(paging.Complete(paging.Begin()!.Value, first with { NextOffset = next }));
+        Assert.False(paging.HasMore);
+        Assert.Equal(20, paging.Offset);
+    }
+
     [Fact]
     public void FailedCommentsRetrySameOffsetAndIgnoreReplacedOrClosedRequests()
     {
@@ -529,6 +659,28 @@ public sealed class SettingsSafetyTests
     }
 
     [Fact]
+    public async Task AlarmPreviewUsesScheduleOnlyAndReportsCalendarWarning()
+    {
+        using var api = new LocalApi(path => path == "/api/alarms/preview" ? (200, """
+            {"items":[{"date":"2030-01-07","time":"07:40","weekday":"周一","note":"调休"}],"warning":"日历待更新"}
+            """) : (503, "{}"));
+        Assert.False((await api.Client.PreviewAlarmAsync(7, 40, "weekdays", 0)).Ok);
+        Assert.Empty(api.Requests);
+        var preview = await api.Client.PreviewAlarmAsync(7, 40, "weekdays", 2);
+        Assert.True(preview.Ok);
+        Assert.Contains("2030-01-07", preview.Message);
+        Assert.Contains("日历待更新", preview.Message);
+        var request = Assert.Single(api.Requests);
+        Assert.Equal("POST", request.Method);
+        Assert.Equal(2, request.Body.GetProperty("weekdays_mask").GetInt32());
+        Assert.Equal(4, request.Body.EnumerateObject().Count());
+        Assert.Null(await api.Client.ReadAlarmsAsync());
+        api.Client.HomeControlAllowed = false;
+        Assert.False((await api.Client.PreviewAlarmAsync(7, 40, "weekdays", 2)).Ok);
+        Assert.Equal(2, api.Requests.Count);
+    }
+
+    [Fact]
     public async Task RingingAndSnoozedAlarmsHaveDistinctStates()
     {
         using var api = new LocalApi(_ => (200, """
@@ -537,6 +689,8 @@ public sealed class SettingsSafetyTests
         var alarms = await api.Client.GetAlarmsAsync();
         Assert.Equal(3, Assert.Single(alarms, alarm => alarm.IsRinging).Id);
         Assert.Equal(2, Assert.Single(alarms, alarm => alarm.IsSnoozed).Id);
+        Assert.Equal(3, Assert.Single(alarms, alarm => alarm.CanSnooze).Id);
+        Assert.Equal(new long[] { 2, 3 }, alarms.Where(a => a.CanStop).Select(a => a.Id));
     }
 
     [Fact]

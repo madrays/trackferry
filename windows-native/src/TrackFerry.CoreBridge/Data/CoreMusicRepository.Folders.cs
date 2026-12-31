@@ -38,15 +38,22 @@ public sealed partial class CoreMusicRepository
         string childSort = "name",
         string sort = "",
         CancellationToken ct = default,
-        bool? recursive = null)
+        bool? recursive = null,
+        IProgress<FolderReadProgress>? progress = null)
     {
         if (!IsSandboxMode && _apiClient is HttpTrackFerryApiClient http)
         {
             try
             {
-                using var doc = await http.GetFolderDetailJsonAsync(folderId, childSort, sort, ct, recursive).ConfigureAwait(false);
+                void Report(JsonElement? first, int count)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress!.Report(new FolderReadProgress(count, first is { } header ? ParseFolderDetail(header) : null));
+                }
+                using var doc = await http.GetFolderDetailJsonAsync(folderId, childSort, sort, ct, recursive,
+                    recursive == null && progress != null ? Report : null).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                if (doc != null) return ParseFolderDetail(doc.RootElement);
+                if (doc != null) return ParseFolderDetail(doc.RootElement, includeVideos: recursive == null);
             }
             catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
@@ -62,7 +69,7 @@ public sealed partial class CoreMusicRepository
             try
             {
                 var data = MirrorCall(mirror, new { op = "folder_detail", id = folderId, child_sort = childSort, sort });
-                var detail = ParseFolderDetail(data);
+                var detail = ParseFolderDetail(data, includeVideos: recursive == null, fromMirror: true);
                 if (recursive != true) return detail;
                 if (detail.Folder.TotalTracks > State.ListRules.MaxQueue)
                     throw new InvalidOperationException("一次最多播放 20,000 首，请选择子目录或较小的歌单");
@@ -70,7 +77,7 @@ public sealed partial class CoreMusicRepository
                 var rows = MirrorCall(mirror, new { op = "folder_tracks", id = folderId, recursive, sort });
                 return detail with
                 {
-                    Tracks = rows.EnumerateArray().Select(ParseClientTrack).ToList(),
+                    Tracks = ParseMirrorTracks(rows),
                     PlaybackId = detail.ListId + ":recursive",
                 };
             }
@@ -132,7 +139,9 @@ public sealed partial class CoreMusicRepository
             ChildCount: GetInt(el, "child_count"),
             AddedMs: GetLong(el, "added_ms"),
             RandomExcluded: GetBool(el, "random_excluded"),
-            InheritedExcluded: GetBool(el, "inherited_excluded"));
+            InheritedExcluded: GetBool(el, "inherited_excluded"),
+            DirectMvs: GetInt(el, "direct_mvs"),
+            TotalMvs: GetInt(el, "total_mvs"));
     }
 
     private FolderTreePayload ParseFolderTree(JsonElement root)
@@ -163,7 +172,26 @@ public sealed partial class CoreMusicRepository
             MissingSources: missing);
     }
 
-    private FolderDetailPayload ParseFolderDetail(JsonElement root)
+    private IReadOnlyList<FolderVideoItem> ParseFolderVideos(JsonElement root)
+    {
+        if (!root.TryGetProperty("videos", out var videos) || videos.ValueKind != JsonValueKind.Array) return [];
+        var result = new List<FolderVideoItem>(videos.GetArrayLength());
+        foreach (var v in videos.EnumerateArray())
+        {
+            if (v.ValueKind != JsonValueKind.Object) continue;
+            var id = GetLong(v, "id");
+            if (id <= 0) continue;
+            var cover = GetStr(v, "cover");
+            var track = GetLong(v, "track_id");
+            result.Add(new FolderVideoItem(id, GetStr(v, "name") ?? "", GetStr(v, "container") ?? "",
+                GetStr(v, "video") ?? "", GetStr(v, "audio") ?? "", GetInt(v, "width"), GetInt(v, "height"),
+                GetLong(v, "duration_ms"), GetLong(v, "size"), track > 0 ? track : null,
+                string.IsNullOrWhiteSpace(cover) ? null : ResolveCoverUri(cover)));
+        }
+        return result;
+    }
+
+    private FolderDetailPayload ParseFolderDetail(JsonElement root, bool includeVideos = true, bool fromMirror = false)
     {
         var folder = root.TryGetProperty("folder", out var fEl) ? ParseFolderNode(fEl)
             : new FolderNodeItem("", "", "", "", "", "", null, Array.Empty<string>(), 0, 0, 0, 0, false, false);
@@ -185,7 +213,7 @@ public sealed partial class CoreMusicRepository
         {
             tracks.Capacity = tArr.GetArrayLength();
             foreach (var t in tArr.EnumerateArray())
-                tracks.Add(ParseClientTrack(t));
+                tracks.Add(ParseClientTrack(t, fromMirror));
         }
         var listening = new FolderListeningPolicy(false, false, false);
         if (root.TryGetProperty("listening", out var lEl) && lEl.ValueKind == JsonValueKind.Object)
@@ -231,7 +259,10 @@ public sealed partial class CoreMusicRepository
             InheritedFrom: inherited,
             Resume: resume,
             PlaybackId: GetStr(root, "playback_id") ?? listId,
-            About: ListAboutModel.From(root));
+            About: ListAboutModel.From(root))
+        {
+            Videos = includeVideos ? ParseFolderVideos(root) : [],
+        };
     }
 
     private string ResolveCoverUri(string raw)

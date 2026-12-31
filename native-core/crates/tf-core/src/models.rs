@@ -1,5 +1,7 @@
 //! 全端共享的 TrackFerry 领域模型。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 fn de_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -894,6 +896,15 @@ pub struct DownloadTask {
     pub updated_at_ms: u64,
 }
 
+// 可选展示信息损坏时仍可正常同步歌曲。
+fn de_folder_names<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// 曲库增量同步数据包。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct LibrarySyncDelta {
@@ -909,6 +920,13 @@ pub struct LibrarySyncDelta {
     pub next_cursor: i64,
     #[serde(default)]
     pub catalog_tag: String,
+    /// 末页按飞牛挂载目录 ID 给出的完整展示名表。
+    #[serde(
+        default,
+        deserialize_with = "de_folder_names",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub feiniu_folder_names: BTreeMap<String, String>,
     #[serde(alias = "tracks", default)]
     pub upsert_tracks: Vec<Track>,
     #[serde(

@@ -2,6 +2,7 @@ import { scrollBehavior } from '../nav';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Funding as FundingData, Partner } from '../api';
 import { useBrand } from '../brand';
+import { betaPage, betaRequirements } from './AppsDownload';
 import { PartnerFace } from './PartnerFace';
 import { useFunding } from './useFunding';
 import './funding.css';
@@ -89,34 +90,60 @@ function source(f: FundingData) {
   }
 }
 
-/** How far the tips have carried the native apps, with the QQ group and the tip jar folded below. */
-export function Funding({ crew }: { crew: ReactNode }) {
+// 进度快照可能比客户端状态旧。保留原金额、调整记录及其他目标。
+const oldPlan = /下一站|攒到就|尚未推出|(?:未|没|再|才|就|同步|按赞赏)开工/;
+function currentText(text?: string) {
+  return text?.replace(/；(?:Windows|Mac) 桌面端同步开工(?=。|$)/g, '').split('。').filter((part) => !oldPlan.test(part)).join('。');
+}
+
+function displayGoal(goal: FundingData['goals'][number]) {
+  const name = goal.title.replace(/\s+/g, '').toLowerCase().replace(/^下一站[：:]?|(?:同步|尚未|还未)开工[。！]?$/g, '');
+  const beta = /^(ios[+与和、]mac(原生端|原生客户端)?|ios原生客户端)$/.test(name);
+  if (!beta && !/^((安卓|android)[+与和、]windows(原生端|原生客户端)?|android原生客户端)$/.test(name)) return goal;
+  const status = beta ? '内测中' : '已推出';
+  const distribution = '赞赏用于办理开发者账号，方便后续正式分发';
+  let detail = currentText(goal.detail) || (beta ? distribution : '支持原生播放、通知栏和锁屏控制');
+  if (!detail.startsWith(status)) detail = `${status} · ${detail}`;
+  if (beta && !detail.includes('开发者账号')) detail = `${detail.replace(/。$/, '')}。${distribution}`;
+  return {
+    ...goal,
+    title: beta ? 'iOS + Mac 原生端' : '安卓 + Windows 原生端',
+    detail,
+    why: currentText(goal.why),
+  };
+}
+
+export function Funding({ crew, showBetaLink }: { crew: ReactNode; showBetaLink: boolean }) {
   const { markUrl } = useBrand();
   const { f, failed } = useFunding();
   const [open, setOpen] = useState(false);
   const [shown, numRef] = useCount(f?.raised ?? 0);
-  const goals = f?.goals ?? [];
+  const goals = (f?.goals ?? []).map(displayGoal);
+  const note = currentText(f?.note);
+  const beta = 'iOS 与 Mac 已开放内测';
   const waiting = !f && !failed;
   const top = goals.at(-1)?.at ?? 1;
   const p = f ? Math.min(1, f.raised / top) : 0;
   const next = goals.find((g) => g.at > (f?.raised ?? 0));
   return (
     <section className="fund" data-bare={failed || undefined} data-loading={waiting || undefined} aria-busy={waiting || undefined} aria-label="原生客户端赞赏进度">
-      {!failed && <>
       <div className="fund-head">
-        <span className="fund-kicker">下一程 · 原生客户端</span>
-        <h3>安卓和 Windows 已经上船，<br />下一站：iOS 与 Mac。</h3>
-        <p>第一档攒满了，谢谢每一位同路人。安卓和 Windows 原生端已经做出来，可以用了；iOS 和 Mac 接着按赞赏开工，攒到就开。</p>
+        <span className="fund-kicker">{failed ? '原生客户端' : '原生客户端 · 赞赏进度'}</span>
+        <h3>谢谢每一位同路人</h3>
+        <p>安卓和 Windows 已可用，{showBetaLink
+          ? <a href={betaPage} target="_blank" rel="noopener noreferrer" aria-label="iOS 与 Mac 已开放内测，仅限老祖，查看内测说明与下载页">{beta} <span aria-hidden="true">↗</span></a>
+          : beta}（仅限老祖）。{showBetaLink && betaRequirements}</p>
       </div>
 
-      <div className="fund-sum">
+      {!failed && <>
+      <div className="fund-sum" data-wide={f && yuan(f.raised).length > 6 || undefined}>
         <b className="num" ref={numRef}>{waiting ? <i className="fund-bone fund-bone-sum" /> : yuan(shown, !!f && !Number.isInteger(f.raised))}</b>
         <span>
           <small>已经攒下{f?.backers ? `，来自 ${f.backers} 位朋友` : ''}</small>
           {waiting && <em role="status">正在读取最新进度…</em>}
-          {f && (next ? <em>离「{next.title}」还差 <b className="num">{yuan(next.at - f.raised)}</b></em> : <em>全部解锁，开工！</em>)}
+          {f && (next ? <em>距赞赏目标还差 <b className="num">{yuan(next.at - f.raised)}</b></em> : <em>赞赏目标已达成</em>)}
         </span>
-        {f && next && <span className="fund-pct" title={`「${next.title}」的进度`}><small>这一程</small><b className="num">{Math.floor((f.raised / next.at) * 100)}%</b></span>}
+        {f && next && <span className="fund-pct" title={`「${next.title}」的赞赏进度`}><small>本档进度</small><b className="num">{Math.floor((f.raised / next.at) * 100)}%</b></span>}
         <button type="button" className="fund-cta" onClick={() => { setOpen(true); setTimeout(() => document.querySelector('.fund-crew')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' }), 60); }}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 20.5s-7.5-4.4-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.2-7.5 10.2z" /></svg>
           赞赏一程
@@ -156,9 +183,9 @@ export function Funding({ crew }: { crew: ReactNode }) {
               <div>
                 <b>{g.title}</b>
                 {g.detail && <p>{g.detail}</p>}
-                {g.was ? <p className="fund-moved"><s className="num">{yuan(g.was)}</s>{g.why && <span>{g.why}</span>}</p> : null}
+                {g.was ? <p className="fund-moved"><s className="num">{yuan(g.was)}</s> → <b className="num">{yuan(g.at)}</b>{g.why && <span>{g.why}</span>}</p> : null}
               </div>
-              <em>{reached ? '已解锁' : doing && f ? `还差 ${yuan(g.at - f.raised)}` : `${yuan(g.at)} 开启`}</em>
+              <em>{reached ? '赞赏目标已达成' : doing && f ? `距赞赏目标还差 ${yuan(g.at - f.raised)}` : `赞赏目标 ${yuan(g.at)}`}</em>
             </li>
           );
         })}
@@ -172,7 +199,7 @@ export function Funding({ crew }: { crew: ReactNode }) {
       )}
       {!!f?.partners?.length && <PartnersDoor list={f.partners} backers={f.backers ?? 0} />}
 
-      {f && <p className="fund-src"><span className="fund-dot" data-live={f.from === 'self' || f.from === 'github' || f.from === 'mirror' || undefined} />{source(f)}{f.updated && (f.from === 'self' ? ` · 最近一笔 ${f.updated}` : ` · 作者 ${f.updated} 更新`)}{f.note && ` · ${f.note}`}</p>}
+      {f && <p className="fund-src"><span className="fund-dot" data-live={f.from === 'self' || f.from === 'github' || f.from === 'mirror' || undefined} />{source(f)}{f.updated && (f.from === 'self' ? ` · 最近一笔 ${f.updated}` : ` · 作者 ${f.updated} 更新`)}{note && ` · ${note}`}</p>}
       </>}
 
       <div className="fund-crew" data-open={open || undefined}>

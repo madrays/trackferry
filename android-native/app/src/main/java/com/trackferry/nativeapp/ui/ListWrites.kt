@@ -1,6 +1,5 @@
 package com.trackferry.nativeapp.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.DesignTokens.TypeSize as T
 import com.trackferry.nativeapp.design.LocalPalette
@@ -31,12 +33,12 @@ internal fun WriteResultsPanel(results: WriteResults, busy: Boolean, error: Stri
         results.targets.forEach { target ->
             Column(
                 Modifier.fillMaxWidth().spec("lists.result", radius = L.spaceXlDp)
-                    .background(palette.ink.copy(alpha = 0.07f), RoundedCornerShape(L.spaceXlDp))
+                    .glass(palette, if (target.status == "failed") GlassLayer.Warning else GlassLayer.Inset, RoundedCornerShape(L.spaceXlDp))
                     .padding(horizontal = L.spaceXlDp, vertical = L.spaceLgDp),
                 verticalArrangement = Arrangement.spacedBy(L.spaceXsDp),
             ) {
                 Text(target.name, color = palette.ink, fontSize = T.body, fontWeight = FontWeight.SemiBold)
-                Text(target.detail, color = if (target.status == "failed") palette.bad else palette.ink2, fontSize = T.caption)
+                Text(target.detail, color = if (target.status == "failed") palette.errorInk() else palette.ink2, fontSize = T.caption)
             }
         }
         if (error != null) Text(error, color = palette.bad, fontSize = T.caption)
@@ -156,7 +158,9 @@ internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository
                     session.request("POST", "/api/acquire/tasks", JSONObject().put("songs", JSONArray().put(item)))
                         .getJSONArray("tasks").getJSONObject(0)
                 }.onSuccess {
-                    app.playbackStore.showSuccess(if (it.optString("status") == "existed") "《${track.title}》曲库里已经有了" else "《${track.title}》已加入转存队列")
+                    if (!session.current()) return@onSuccess
+                    val (ok, message) = acquireSubmission(track.title, it)
+                    if (ok) app.playbackStore.showSuccess(message) else app.playbackStore.setErrorMessage(message)
                 }.onFailure { if (session.current()) app.playbackStore.setErrorMessage(it.message ?: "转存提交失败") }
             } finally { sending.remove(song) }
         }

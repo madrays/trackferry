@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"trackferry/internal/store"
 )
@@ -70,7 +72,7 @@ findRoot:
 
 // Stable per-source aliases keep equal album names on different mounts
 // distinct. Persist only fingerprints, including when a mount goes offline.
-func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourcePaths map[string]bool) (map[string]string, map[string]string, error) {
+func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourcePaths map[string]bool, feiniu *feiniuMounts) (map[string]string, map[string]string, error) {
 	const key = "library.folder_roots"
 	var paths map[string]string
 	settings := map[string]string{}
@@ -99,6 +101,7 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 		if paths == nil {
 			paths = make(map[string]string, len(rows))
 		}
+		n := 1
 		if root != "" {
 			if aliases == nil {
 				aliases = map[string]map[string]int{}
@@ -120,9 +123,13 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 				mounts[root] = len(mounts) + 1
 				changed = true
 			}
-			if n := mounts[root]; n > 1 {
+			n = mounts[root]
+			if n > 1 {
 				rel = fmt.Sprintf("媒体库 %d/%s", n, rel)
 			}
+		}
+		if src == KindFeiniu {
+			feiniu.note(n, t, rel)
 		}
 		sourcePaths[src] = true
 		paths[t.Path] = rel
@@ -135,6 +142,120 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 		settings[key] = string(v)
 	}
 	return paths, settings, nil
+}
+
+// FeiniuShareName 只认同步报告中的共享目录名。libraryOf 在不认识的布局下
+// 也可能返回来源名，或把用户主目录当成共享目录，展示前再核对完整位置。
+func FeiniuShareName(t store.TrackRow) string {
+	p, ok := strings.CutPrefix(t.FilePath, "/vol")
+	if !ok || !fs.ValidPath(p) || strings.ContainsAny(p, "\\:") {
+		return ""
+	}
+	volume, rest, _ := strings.Cut(p, "/")
+	user, rest, _ := strings.Cut(rest, "/")
+	name, _, hasFile := strings.Cut(rest, "/")
+	if volume == "" || strings.Trim(volume, "0123456789") != "" || !hasFile || name != t.Root ||
+		strings.TrimSpace(user) != user || strings.EqualFold(name, user) {
+		return ""
+	}
+	for _, part := range []string{user, name} {
+		switch strings.ToLower(part) {
+		case "home", "homes", "users", "root", "mnt", "volumes":
+			return ""
+		}
+	}
+	if strings.TrimSpace(name) != name || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "@?#%") ||
+		strings.Trim(name, "0123456789") == "" || hiddenTop[strings.ToLower(name)] {
+		return ""
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	if n, ok := strings.CutPrefix(strings.ToLower(name), "vol"); ok && strings.Trim(n, "0123456789") == "" {
+		return ""
+	}
+	return t.Root
+}
+
+// 在合并孪生副本前按各自的挂载核对名称。同步页和目录树共用结果，
+// 不必为了取名构建整棵树。
+type feiniuMounts struct {
+	base  map[int]string
+	taken map[string]bool
+}
+
+func (m *feiniuMounts) note(n int, t store.TrackRow, rel string) {
+	if m.base == nil {
+		m.base = map[int]string{}
+		m.taken = map[string]bool{}
+	}
+	if child, _, ok := strings.Cut(rel, "/"); ok {
+		m.taken[strings.ToLower(strings.TrimSpace(child))] = true
+	}
+	name := FeiniuShareName(t)
+	if prev, seen := m.base[n]; seen && prev != name {
+		name = "" // 同一挂载的记录不一致，整组保留原标签
+	}
+	m.base[n] = name
+}
+
+func (m *feiniuMounts) displayNames() map[string]string {
+	if len(m.base) == 0 {
+		return nil
+	}
+	names := make(map[string]string, len(m.base))
+	if first, ok := m.base[1]; ok {
+		names[""] = first
+		m.taken[strings.ToLower(first)] = true
+	}
+	// 数字顺序就是原逻辑标签的自然序。无法确认的挂载也要计入位置说明。
+	for _, n := range slices.Sorted(maps.Keys(m.base)) {
+		if n <= 1 {
+			continue
+		}
+		base := m.base[n]
+		name := base
+		for i := 2; base != "" && m.taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s（%d）", base, i)
+		}
+		names[fmt.Sprintf("媒体库 %d", n)] = name
+		m.taken[strings.ToLower(name)] = true
+	}
+	return names
+}
+
+// FeiniuFolderNames 只同步有独立节点且已核实的挂载，首个挂载仍铺在来源下。
+func (v SyncSnapshot) FeiniuFolderNames() map[string]string {
+	names := map[string]string{}
+	for rel, name := range v.x.feiniuRoots {
+		if rel != "" && name != "" {
+			names[FolderID(KindFeiniu, rel)] = name
+		}
+	}
+	return names
+}
+
+// FolderDisplayPath 只供位置说明使用。RelPath 和曲目同步路径仍是原来的逻辑键。
+func (v SyncSnapshot) FolderDisplayPath(node FolderNode) string {
+	if node.Source != KindFeiniu {
+		return node.RelPath
+	}
+	roots := v.x.feiniuRoots
+	if node.RelPath == "" {
+		if len(roots) == 1 || node.DirectTracks > 0 {
+			return roots[""] // 多挂载时仅说明本层直属歌曲的位置
+		}
+		return ""
+	}
+	first, _, _ := strings.Cut(node.RelPath, "/")
+	if strings.HasPrefix(first, "媒体库 ") {
+		if name := roots[first]; name != "" {
+			return name + node.RelPath[len(first):]
+		}
+	} else if name := roots[""]; name != "" {
+		return name + "/" + node.RelPath
+	}
+	return node.RelPath
 }
 
 const settingFolderScope = "library.folder_scope"

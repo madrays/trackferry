@@ -21,7 +21,7 @@ import { monitorTV, tvTarget } from './tv';
 import { seedPublicURL } from './publicurl';
 import { changed, experienceVersion, holdRemote, localPlayer, modePage, readExperience } from './experience';
 import { setRemoteLiveEnabled } from './live';
-import { bindPlayer, here } from './here';
+import { bindPlayer, here, invalidatePreloadOwner } from './here';
 import { cancelRemotePlay } from './playback';
 
 const ExperiencePage = lazy(() => import('./pages/Experience'));
@@ -188,8 +188,9 @@ function Inner() {
     const onPage = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
     const onVisible = () => { if (!document.hidden && localPlayer()) refresh(); };
     const channel = 'BroadcastChannel' in window ? new BroadcastChannel(identitySignal) : null;
-    const onStorage = (event: StorageEvent) => { if (event.key === identitySignal) refresh(); };
-    if (channel) channel.onmessage = refresh;
+    const identityChanged = () => { invalidatePreloadOwner(); refresh(); };
+    const onStorage = (event: StorageEvent) => { if (event.key === identitySignal) identityChanged(); };
+    if (channel) channel.onmessage = identityChanged;
     window.addEventListener('popstate', onPop);
     window.addEventListener('hashchange', onHash);
     window.addEventListener(changed, refresh);
@@ -274,6 +275,7 @@ function Inner() {
   if (session.setup_required) return <Setup onDone={loadSession} />;
   if (!session.authenticated) return <Login onDone={loadSession} multiUser={!!session.multi_user} />;
   const logout = async () => {
+    invalidatePreloadOwner();
     await api.logout().catch(() => {});
     checking.current++;
     active.current = null;

@@ -38,6 +38,7 @@ public sealed class FlowRiverControl : UserControl
     private IReadOnlyList<string> _enabled = [];
     private IReadOnlyList<string> _listening = [];
     private FlowMap? _map;
+    private FlowReach[] _reaches = [];
     private TrackFerryPalette _palette;
     private (bool Arrived, bool Landed) _labelled;
     private Vector2? _fishAt;
@@ -71,15 +72,32 @@ public sealed class FlowRiverControl : UserControl
     /// <summary>换一条记录就从头走；同一条有了新进展就接着走。</summary>
     public void Show(CommandFlowRecord? flow)
     {
+        if (ReferenceEquals(flow, _flow) && _map is not null) return;
         var same = flow is not null && _flow is not null && (flow.Id == _flow.Id || flow.Replaces.Length > 0 && flow.Replaces == _flow.Id);
         _flow = flow;
-        if (!same) _motion.Reset();
+        if (!same) { _scrub = null; _motion.Reset(); }
+        else if (_scrub is { } position) _motion.Seek(flow!, position);
         _settled = false;
         Arrange();
     }
 
+    private double? _scrub;
+
+    public void Seek(double fraction)
+    {
+        if (_flow == null) return;
+        _scrub = fraction;
+        _motion.Seek(_flow, fraction);
+        _settled = true;
+        if (_map == null) return;
+        RenderLabels();
+        PlaceFish(0);
+        _canvas.Invalidate();
+    }
+
     public void Replay()
     {
+        _scrub = null;
         _motion.Reset();
         _settled = false;
         Arrange();
@@ -127,7 +145,7 @@ public sealed class FlowRiverControl : UserControl
         _beds.Clear();
     }
 
-    private int Hit => _flow is null ? -1 : _lanes.ToList().IndexOf(FlowLanes.HitOf(_flow));
+    private int Hit { get; set; } = -1;
     private bool Native => _flow?.Decision == "native";
 
     // ---------- 图标和文字 ----------
@@ -135,14 +153,25 @@ public sealed class FlowRiverControl : UserControl
     private void Arrange()
     {
         var width = (float)ActualWidth;
-        if (width < 200) return;
+        if (width < 200)
+        {
+            _map = null;
+            _labels.Children.Clear();
+            _fish.Visibility = Visibility.Collapsed;
+            DropBeds();
+            _canvas.Invalidate();
+            return;
+        }
+        _fish.Visibility = Visibility.Visible;
         _lanes = FlowLanes.For(_enabled, _flow);
+        Hit = _flow is null ? -1 : _lanes.ToList().IndexOf(FlowLanes.HitOf(_flow));
         var tall = width < FlowMap.TallBelow;
         var height = tall ? 560f : Math.Max(340f, _lanes.Count * 58f);
         if (Math.Abs(Height - height) > .5 || double.IsNaN(Height)) Height = height;
         _map = new FlowMap(width, height, _lanes.Count);
+        _reaches = [.. _map.Into, .. _map.Out, _map.Hear, _map.Trunk];
         DropBeds();
-        if (_flow is not null && !_animate) while (!_motion.Step(_flow, 1)) { }
+        if (_flow is not null && !_animate && _scrub == null) while (!_motion.Step(_flow, 1)) { }
         RenderLabels();
         PlaceFish(0);
         _canvas.Invalidate();
@@ -163,7 +192,7 @@ public sealed class FlowRiverControl : UserControl
     private void Put(FrameworkElement element, Vector2 at, double x, double y)
     {
         element.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(element, at.X - element.DesiredSize.Width * x);
+        Canvas.SetLeft(element, Math.Clamp(at.X - element.DesiredSize.Width * x, 0, Math.Max(0, ActualWidth - element.DesiredSize.Width)));
         Canvas.SetTop(element, at.Y - element.DesiredSize.Height * y);
         _labels.Children.Add(element);
     }
@@ -195,8 +224,9 @@ public sealed class FlowRiverControl : UserControl
         var mind = flow is not null && _motion.Arrived && progress.LookupMs > 0 ? $"{progress.LookupMs:N0} ms 想好" : "TrackFerry";
         if (map.Upright)
         {
-            Put(Titled(ear.Item1, ear.Item2, side * .36, false), map.Ear + new Vector2(62, 0), 0, .5);
-            Put(Titled(mind, "", side * .36, false), map.Mind + new Vector2(62, 0), 0, .5);
+            var room = Math.Max(1, side / 2 - 62);
+            Put(Titled(ear.Item1, ear.Item2, Math.Min(room, side * .36), false), map.Ear + new Vector2(62, 0), 0, .5);
+            Put(Titled(mind, "", Math.Min(room, side * .36), false), map.Mind + new Vector2(62, 0), 0, .5);
         }
         else
         {
@@ -223,7 +253,7 @@ public sealed class FlowRiverControl : UserControl
 
             var name = Words(here ? SourceNames.DisplayName(key, flow?.MatchedOrigin) is { Length: > 0 } shown ? shown : SourceNames.Of(key) : SourceNames.Of(key),
                 13, stage?.Trouble == true && !here ? _palette.Bad : here ? _palette.Ink : _palette.Ink2, here,
-                map.Upright ? Math.Max(52, side * .88 / _lanes.Count - 4) : FlowMap.WideRail - 10);
+                map.Upright ? Math.Max(1, side * .88 / _lanes.Count - 4) : FlowMap.WideRail - 10);
             name.Opacity = fade;
             if (map.Upright)
             {
@@ -262,7 +292,7 @@ public sealed class FlowRiverControl : UserControl
             Child = new Image { Source = picture, Stretch = _motion.Landed ? Stretch.UniformToFill : Stretch.Uniform, Margin = new Thickness(_motion.Landed ? 0 : 12) }
         }, map.Speaker, .5, .5);
         var outcome = flow is null ? "" : Native ? "由小爱回答" : flow.Outcome;
-        var speaker = Titled(flow?.DeviceName ?? "音箱", outcome, map.Upright ? side * .34 : side * .17, !map.Upright);
+        var speaker = Titled(flow?.DeviceName ?? "音箱", outcome, map.Upright ? Math.Min(side * .34, (side - SpeakerSize) / 2 - 14) : side * .17, !map.Upright);
         if (map.Upright) Put(speaker, map.Speaker + new Vector2(SpeakerSize / 2 + 14, 0), 0, .5);
         else Put(speaker, map.Speaker + new Vector2(0, SpeakerSize / 2 + 14), .5, 0);
 
@@ -276,7 +306,7 @@ public sealed class FlowRiverControl : UserControl
         var now = Stopwatch.GetTimestamp();
         var due = _pacer.Step(Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds, out var step, _settled ? FramePacer.CalmStep : FramePacer.MinStep);
         _lastTick = now;
-        if (!due || XamlRoot?.IsHostVisible == false) return;
+        if (_scrub != null || !due || _map is null || XamlRoot?.IsHostVisible == false) return;
         var dt = (float)step;
         _seconds = (_seconds + dt) % 3600;
         if (_flow is not null)
@@ -331,7 +361,7 @@ public sealed class FlowRiverControl : UserControl
         if (_map is not { } map) return;
         var ds = args.DrawingSession;
         var pale = _palette.Teal;
-        var reaches = map.Into.Concat(map.Out).Append(map.Hear).Append(map.Trunk).ToArray();
+        var reaches = _reaches;
         if (_beds.Count == 0) _beds.AddRange(reaches.Select(reach => Trace(sender, reach, 1)));
 
         // 河床和两端的小口，水里慢慢漂着的微尘

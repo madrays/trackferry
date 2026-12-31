@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,8 @@ import (
 const NetCover = "net-"
 
 var coverHosts = []string{".kuwo.cn", ".kugou.com", ".migu.cn", ".126.net", ".gtimg.cn"} // .gtimg.cn: QQ 音乐's album pictures
+
+const metadataLookupBudget = 20 * time.Second
 
 func allowedArt(u string) bool {
 	p, err := url.Parse(u)
@@ -227,6 +230,25 @@ func (s *Service) source(name string) (Source, bool) {
 	return nil, false
 }
 
+// metadataState is empty while this exact registration can supply metadata. Put replaces
+// the entry even when the name stays the same. Only built-ins may be switched off.
+func (s *Service) metadataState(e *entry) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.srcs, e) || !e.enabled && isOwnSource(e.src) {
+		return StateDisabled
+	}
+	if time.Now().Before(e.open) {
+		return StateOpen
+	}
+	return ""
+}
+
+// MetadataCurrent checks a fill result kept while other sources were being asked.
+func (s *Service) MetadataCurrent(c Candidate) bool {
+	return c.metadata != nil && c.metadata.src.Name() == c.Source && s.metadataState(c.metadata) == ""
+}
+
 // Lyrics gets the lyrics of an online song a search showed. ErrNoLyrics: the platform has none.
 func (s *Service) Lyrics(ctx context.Context, key string) (string, error) {
 	c, ok := s.candidate(key)
@@ -247,6 +269,50 @@ func (s *Service) LyricsOf(ctx context.Context, c Candidate) (string, error) {
 		return "", err
 	}
 	return l.Lyrics(ctx, c)
+}
+
+// MetadataLyricsOf fetches lyrics for a metadata-fill or manual-picker candidate. It may use
+// a switched-off source, while still requiring that source to be registered and not open.
+func (s *Service) MetadataLyricsOf(ctx context.Context, c Candidate) (string, error) {
+	if c.Source == "" || c.ID == "" {
+		return "", ErrNoLyrics
+	}
+	if c.metadata == nil { // a previously played or remembered song
+		for _, e := range s.all() {
+			if e.src.Name() == c.Source {
+				c.metadata = e
+				break
+			}
+		}
+	}
+	if !s.MetadataCurrent(c) {
+		return "", ErrNoLyrics
+	}
+	l, can := c.metadata.src.(Lyricist)
+	if !can {
+		return "", ErrNoLyrics
+	}
+	if err := s.wait(ctx, c.Source); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if !s.MetadataCurrent(c) {
+		return "", ErrNoLyrics
+	}
+	var text string
+	var err error
+	lyricsCtx, done := context.WithTimeout(ctx, 5*time.Second)
+	defer done()
+	func() {
+		defer s.fault(&err)
+		text, err = l.Lyrics(lyricsCtx, c)
+	}()
+	if !s.MetadataCurrent(c) {
+		return "", ErrNoLyrics
+	}
+	return text, err
 }
 
 // Lookup finds a library song on the platforms, one at a time and paced, for its cover or
@@ -284,6 +350,183 @@ func (s *Service) Lookup(ctx context.Context, title, artist string, durationMS i
 		}
 	}
 	return Candidate{}, false
+}
+
+// metadataQuery shares a bounded pool between automatic fills and the lyric picker.
+// Wait for the platform's turn before taking a slot. Both waits can outlive a registration.
+func (s *Service) metadataQuery(ctx context.Context, e *entry, q string, budget time.Duration) ([]Candidate, Outcome) {
+	out := Outcome{Source: e.src.Name(), Candidates: []Candidate{}}
+	if out.State = s.metadataState(e); out.State != "" {
+		return nil, out
+	}
+	if err := s.wait(ctx, out.Source); err != nil {
+		out.State, out.Detail = StateError, describe(err)
+		return nil, out
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	select {
+	case s.metadataSem <- struct{}{}:
+		defer func() { <-s.metadataSem }()
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		out.State, out.Detail = StateTimeout, describe(err)
+		return nil, out
+	}
+	if out.State = s.metadataState(e); out.State != "" {
+		return nil, out
+	}
+	found, err := s.search(ctx, e.src, q)
+	if out.State = s.metadataState(e); out.State != "" {
+		return nil, out
+	}
+	if err != nil {
+		out.State, out.Detail = StateError, describe(err)
+		return nil, out
+	}
+	return found, out
+}
+
+// MetadataLookup finds a strict title, singer, and duration match for cover or lyric filling.
+// Enabled sources are tried first, then switched-off sources. It uses only currently
+// registered sources, respects circuit breakers and pacing, and does not record health or
+// offer candidates to playback.
+func (s *Service) MetadataLookup(ctx context.Context, title, artist string, durationMS int64, skip func(source string) bool, want func(Candidate) bool) (Candidate, bool) {
+	ctx, cancel := context.WithTimeout(ctx, metadataLookupBudget)
+	defer cancel()
+	if names.Norm(title) == "" || names.Norm(artist) == "" {
+		return Candidate{}, false
+	}
+	srcs := s.all()
+	enabledState := make(map[*entry]bool, len(srcs))
+	for _, e := range srcs {
+		s.mu.Lock()
+		enabledState[e] = e.enabled
+		s.mu.Unlock()
+	}
+	slices.SortStableFunc(srcs, func(a, b *entry) int {
+		aEnabled, bEnabled := enabledState[a], enabledState[b]
+		if aEnabled == bEnabled {
+			return 0
+		}
+		if aEnabled {
+			return -1
+		}
+		return 1
+	})
+	for _, e := range srcs {
+		if ctx.Err() != nil {
+			break
+		}
+		name := e.src.Name()
+		if skip != nil && skip(name) {
+			continue
+		}
+		found, _ := s.metadataQuery(ctx, e, title+" "+artist, 5*time.Second)
+		for _, f := range found {
+			if f.Source != name || f.ID == "" {
+				continue
+			}
+			if names.Norm(f.Title) != names.Norm(title) || !names.ArtistMatch(f.Artist, artist) {
+				continue
+			}
+			if durationMS > 0 && f.DurationMS > 0 && abs(durationMS-f.DurationMS) > 4000 {
+				continue
+			}
+			if names.VersionPenalty(f.Title, title) > 0 || want != nil && !want(f) {
+				continue
+			}
+			if s.metadataState(e) != "" {
+				break
+			}
+			f.Key, f.metadata = f.Source+":"+f.ID, e
+			return f, true
+		}
+	}
+	return Candidate{}, false
+}
+
+// MetadataSearch lists candidates for an explicit metadata workflow. A non-nil source filter
+// limits the registered source names, including switched-off sources. Results are not offered
+// for playback and source health is not changed.
+func (s *Service) MetadataSearch(ctx context.Context, q string, only map[string]bool) ([]Candidate, []Outcome) {
+	srcs := s.all()
+	enabledState := make(map[*entry]bool, len(srcs))
+	for _, e := range srcs {
+		s.mu.Lock()
+		enabledState[e] = e.enabled
+		s.mu.Unlock()
+	}
+	slices.SortStableFunc(srcs, func(a, b *entry) int {
+		if enabledState[a] == enabledState[b] {
+			return 0
+		}
+		if enabledState[a] {
+			return -1
+		}
+		return 1
+	})
+	type result struct {
+		candidates []Candidate
+		outcome    Outcome
+	}
+	results := make([]result, len(srcs))
+	var wg sync.WaitGroup
+	for i, e := range srcs {
+		name := e.src.Name()
+		if only != nil && !only[name] {
+			continue
+		}
+		if state := s.metadataState(e); state != "" {
+			results[i].outcome = Outcome{Source: name, State: state, Candidates: []Candidate{}}
+			continue
+		}
+		wg.Go(func() {
+			wait := 4 * time.Second
+			if slow, ok := e.src.(SlowSource); ok && slow.SearchBudget() >= wait {
+				wait = slow.SearchBudget() + 1500*time.Millisecond
+			}
+			found, outcome := s.metadataQuery(ctx, e, q, wait)
+			r := &results[i]
+			r.outcome = outcome
+			if outcome.State != "" {
+				return
+			}
+			r.outcome.State = StateMiss
+			for _, c := range found {
+				if c.Source != name || c.ID == "" {
+					continue
+				}
+				c.Key, c.metadata = c.Source+":"+c.ID, e
+				r.candidates = append(r.candidates, c)
+				r.outcome.State, r.outcome.Found = StateHit, len(r.candidates)
+				if len(r.candidates) == shownPerSource {
+					break
+				}
+			}
+		})
+	}
+	wg.Wait()
+	var out []Candidate
+	outs := make([]Outcome, 0, len(results))
+	for i, r := range results {
+		if r.outcome.Source == "" {
+			continue
+		}
+		// A faster source may have changed while a slower one was still answering.
+		// The overall deadline does not invalidate results that already arrived.
+		if state := s.metadataState(srcs[i]); state != "" {
+			r.outcome.State, r.outcome.Found, r.candidates = state, 0, nil
+		}
+		outs = append(outs, r.outcome)
+		out = append(out, r.candidates...)
+		if len(out) >= maxOffered {
+			out = out[:maxOffered]
+			break
+		}
+	}
+	return out, outs
 }
 
 func abs(n int64) int64 {

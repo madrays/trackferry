@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, reportOf, songsIn, type ExtraFolder, type FolderChange, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
+import { api, ApiError, reportOf, songsIn, sourceScan, type ExtraFolder, type FolderChange, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
 import { SOURCES_CHANGED, sourcesChanged } from './Feiniu';
 import { FolderList } from './FolderPick';
 import { Notice } from './Notice';
@@ -7,6 +7,7 @@ import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
 import { SourceIcon } from './SourceIcon';
 import { clock, day } from '../copy';
+import { folderCounts } from '../mv';
 
 const n = (value: number) => value.toLocaleString('zh-CN');
 const scanIntervals = [
@@ -34,6 +35,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const [configuredDir, setConfiguredDir] = useState('');
   const [envDir, setEnvDir] = useState('');
   const [mainDir, setMainDir] = useState('');
+  const [mvCounts, setMVCounts] = useState<Record<string, number>>({});
   const [extras, setExtras] = useState<ExtraFolder[]>([]);
   const [dirInput, setDirInput] = useState('');
   const [dirDirty, setDirDirty] = useState(false);
@@ -71,6 +73,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
       setConfiguredDir(saved);
       setMainDir(l.folder_main_dir ?? '');
       setExtras(l.folder_extra ?? []);
+      setMVCounts(l.folder_mvs ?? {});
       setEnvDir(fromEnv);
       setDirInput((cur) => {
         if (dirtyRef.current) return cur;
@@ -101,12 +104,12 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   const serving = !!use?.folder;
   const missing = !unconfigured && (!folder || folder.error === 'missing' || use?.folder_why === 'missing');
   const empty = !unconfigured && !missing && folder!.readable && folder!.top_level_entries === 0;
-  const last = reportOf(lib?.last, 'files');
-  const report = running && reportOf(lib?.progress, 'files') || last;
   const many = (use?.order.length ?? 0) > 1;
   // 没有主文件夹时服务端仍报默认的 /music，那不是用户的文件夹。
   const ownMain = mainDir === '/music' && (packaged || missing || folder?.path !== mainDir) ? '' : mainDir;
-  const own = many ? songsIn(last) : lib?.tracks ?? 0;
+  const { report, count } = sourceScan(lib, 'files', many);
+  // 空目录的保留提醒说的是库里已有的歌，和本轮读到多少无关。
+  const kept = empty && lib?.empty_since ? (many ? songsIn(reportOf(lib.last, 'files')) : lib.tracks) : 0;
   const roots = report?.roots ?? [];
   const affected = roots.filter((root) => root.unreadable > 0 || root.damaged > 0 || root.error).length;
   const light: Light | null = !lib || !use ? null
@@ -123,7 +126,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     try { await api.scanLibrary(); await load(); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   };
   const forget = async () => {
-    if (!confirm(`把曲库里来自文件夹的 ${n(own)} 首歌清掉？文件夹恢复后重新扫描会再读进来。`)) return;
+    if (!confirm(`把曲库里来自文件夹的 ${n(kept)} 首歌清掉？文件夹恢复后重新扫描会再读进来。`)) return;
     setBusy(true);
     try { await api.forgetEmpty(); await load(); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -212,16 +215,16 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
     : !folder!.readable ? '未授权读取'
     : empty ? '目录是空的'
     : running ? '正在扫描'
-    : `${n(own)} 首`;
+    : folderCounts(count, Object.values(mvCounts).reduce((sum, count) => sum + count, 0));
   const says = unconfigured ? '先在飞牛「应用设置 → 授权目录」授予只读权限，再在下方添加文件夹'
     : notDocker ? '音乐文件夹支持 Docker 挂载或飞牛商店版配置路径后打开'
     : missing ? (packaged ? '填写的音乐目录当前不存在，请核对路径，或在下方添加别的文件夹' : '在 compose.yaml 里挂上音乐文件夹后即可打开')
-    : !serving ? '打开后扫描音乐文件夹，读取标签、曲目序、封面与歌词，支持文件夹视图浏览'
+    : !serving ? '打开后扫描音乐文件夹，按目录浏览歌曲和 MV'
     : !folder!.readable ? (packaged ? '目录存在但没有读取权限，请到飞牛「应用设置 → 授权目录」添加该目录' : '目录在，但程序没有读取权限')
-    : empty ? '目录已连通，放进音频文件就会自动扫到'
+    : empty ? '目录已连通，放进歌曲或 MV 就会自动扫到'
     : undefined;
   const none = use.order.length === 0;
-  const skippedEntries = Object.entries(last?.skipped_by ?? {}).filter(([, count]) => count > 0);
+  const skippedEntries = running ? [] : Object.entries(report?.skipped_by ?? {}).filter(([, count]) => count > 0);
 
   return (
     <Setting id="folder" icon={<SourceIcon name="folder" />} title="音乐文件夹" light={light ?? 'off'} state={state} says={says}
@@ -303,8 +306,8 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
           </details>
         </div>
       )}
-      {serving && empty && own > 0 && lib.empty_since ? (
-        <Notice tone="warn" title={`曲库里还留着 ${n(own)} 首文件夹里的歌`}>
+      {serving && empty && kept > 0 && lib.empty_since ? (
+        <Notice tone="warn" title={`曲库里还留着 ${n(kept)} 首文件夹里的歌`}>
           <p>{day(lib.empty_since)} {clock(lib.empty_since).slice(0, 5)} 起这个文件夹就读不到歌了。可能是网络共享掉线，所以先不删；连续 24 小时都是空的才自动清掉。确实不要了可以现在清。</p>
           <div className="notice-actions"><button className="btn btn-small" disabled={busy || running} onClick={forget}>现在清掉</button></div>
         </Notice>
@@ -334,24 +337,24 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
               )}
             </div>
             <div className="folder-meta num">
-              {running && <span>已读 {n(many ? songsIn(report) : lib.seen)} 首</span>}
-              <span>{many ? '合并曲库共 ' : ''}{n(lib.artists)} 位歌手</span>
-              {!running && last?.finished_ms ? <span>最近扫描 {day(last.finished_ms)} {clock(last.finished_ms).slice(0, 5)}</span> : null}
-              {!running && last && last.added > 0 ? <span>新读到 {n(last.added)} 首</span> : null}
-              {!running && last && (last.skipped ?? 0) > 0 ? <span>跳过 {n(last.skipped!)} 个不支持文件</span> : null}
+              {running && <span>已读 {n(count)} 首</span>}
+              {!running && <span>{many ? '合并曲库共 ' : ''}{n(lib.artists)} 位歌手</span>}
+              {!running && report?.finished_ms ? <span>最近扫描 {day(report.finished_ms)} {clock(report.finished_ms).slice(0, 5)}</span> : null}
+              {!running && report && report.added > 0 ? <span>新读到 {n(report.added)} 首</span> : null}
+              {!running && report && (report.skipped ?? 0) > 0 ? <span>跳过 {n(report.skipped!)} 个不支持文件</span> : null}
             </div>
           </div>
-          {last?.error && <p className="field-error">{last.error}</p>}
+          {report?.error && <p className="field-error">{report.error}</p>}
           {skippedEntries.length > 0 && (
             <details className="st-more">
-              <summary><span>跳过的文件</span><small>{n(last?.skipped ?? 0)} 个</small></summary>
+              <summary><span>跳过的文件</span><small>{n(report?.skipped ?? 0)} 个</small></summary>
               <dl className="kv">
                 {skippedEntries.map(([why, count]) => (
                   <div key={why}>
                     <dt>{skipLabels[why] ?? why}</dt>
                     <dd>
                       <span className="num">{n(count)} 个</span>
-                      {!!last?.skipped_some?.[why]?.length && <small className="mono">（例：{last.skipped_some[why].join('、')}）</small>}
+                      {!!report?.skipped_some?.[why]?.length && <small className="mono">（例：{report.skipped_some[why].join('、')}）</small>}
                     </dd>
                   </div>
                 ))}
@@ -359,7 +362,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
             </details>
           )}
           <div className="folder-details">
-            {roots.length > 0 && <ScanDetails roots={roots} affected={affected} />}
+            {roots.length > 0 && <ScanDetails roots={roots} affected={affected} mvCounts={mvCounts} />}
             <details className="st-more">
               <summary>文件夹信息</summary>
               <dl className="kv">
@@ -377,7 +380,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
   );
 }
 
-function ScanDetails({ roots, affected }: { roots: RootReport[]; affected: number }) {
+function ScanDetails({ roots, affected, mvCounts }: { roots: RootReport[]; affected: number; mvCounts: Record<string, number> }) {
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
   const filtered = term ? roots.filter((root) => (root.name || '根目录').toLowerCase().includes(term)) : roots;
@@ -400,7 +403,7 @@ function ScanDetails({ roots, affected }: { roots: RootReport[]; affected: numbe
               <li key={root.name}>
                 <div className="folder-root">
                   <b>{root.name || '根目录'}</b>
-                  <span className="num">{n(root.tracks)} 首</span>
+                  <span className="num">{folderCounts(root.tracks, mvCounts[root.name])}</span>
                 </div>
                 {root.by_name > 0 && <small>{n(root.by_name)} 首没有标签，按文件名认</small>}
                 {root.unreadable > 0 && <small className="folder-warning">{n(root.unreadable)} 个没有读取权限</small>}

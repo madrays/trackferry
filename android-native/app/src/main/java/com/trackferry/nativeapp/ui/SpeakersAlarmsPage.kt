@@ -8,6 +8,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,6 +71,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.core.PinyinSearch
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.LocalPalette
@@ -76,6 +81,7 @@ import com.trackferry.nativeapp.design.TfIcon
 import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.design.TfVectorIcon
 import com.trackferry.nativeapp.design.rememberIosFlingBehavior
+import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.network.AdminApiHelper
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -114,6 +120,8 @@ internal data class SpeakerDeviceState(
     val routePin: String = "",
     val learned: String = "",
     val serverMp3: Boolean = false,
+    // 只有服务端明确提供布尔偏好时才可编辑。旧版没有这个字段。
+    val wmaMp3: Boolean? = null,
 )
 
 /** 不在账号里的音箱只剩保留的设置：不在线，也没有接入。旧服务端仍会带着原来的在线和模式。 */
@@ -393,6 +401,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
     val palette = LocalPalette.current
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
+    val speakerSession = remember(app) { app?.networkRepository?.ListSession() }
     val scope = rememberCoroutineScope()
     val currentMe by (app?.currentMe?.collectAsState() ?: remember { mutableStateOf(com.trackferry.nativeapp.model.ClientMeInfo()) })
     var activeTab by remember(currentMe.canSettings) { mutableStateOf(if (currentMe.canSettings) "speakers" else "alarms") } // "speakers" | "alarms"
@@ -575,6 +584,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                         mode = obj.optString("mode", "off"),
                         hush = obj.optString("hush").ifBlank { "normal" },
                         mp3 = obj.optBoolean("mp3", false),
+                        wmaMp3 = obj.opt("wma_mp3") as? Boolean,
                         usesMusicApi = obj.optBoolean("uses_music_api", false),
                         coverAudioId = obj.optString("cover_audio_id", ""),
                         watchState = prev?.watchState ?: if (obj.optString("mode", "off") == "off") "paused" else "starting",
@@ -1195,8 +1205,11 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
         // 1:1 音箱设置抽屉（Speaker.tsx:200-218）
         val activeSpeaker = speakers.firstOrNull { it.id == editingSpeakerId }
         if (activeSpeaker != null) {
+            val canEditWma = currentMe.canSettings && currentMe.canUseHomeControl &&
+                AdminApiHelper.rememberIsLive(app) && speakerSession?.current() == true
             SpeakerSettingsDialog(
                 speaker = activeSpeaker,
+                canEditWma = canEditWma,
                 busy = speakerPatchBusy,
                 errorText = speakerDialogError,
                 onDismiss = {
@@ -1210,18 +1223,36 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                         return@SpeakerSettingsDialog
                     }
                     val prev = speakers[idx]
-                    speakers[idx] = optimistic
+                    val wma = field == "wma_mp3"
+                    val live = AdminApiHelper.isLive(app)
+                    if (wma && (!live || !canEditWma || prev.wmaMp3 == null || !prev.inAccount || prev.mode == "off")) {
+                        return@SpeakerSettingsDialog
+                    }
+                    if (!wma) speakers[idx] = optimistic
                     speakerDialogError = null
-                    if (AdminApiHelper.isLive(app)) {
+                    if (live) {
                         speakerPatchBusy = true
                         scope.launch {
                             val body = JSONObject().put(field, value)
                             try {
-                                AdminApiHelper.requestJson(app, "PATCH", "/api/devices/${activeSpeaker.id}", body)
-                                    .onSuccess { onDone(true, "") }
+                                val path = "/api/devices/${android.net.Uri.encode(activeSpeaker.id)}"
+                                AdminApiHelper.requestJson(app, "PATCH", path, body, session = if (wma) speakerSession else null)
+                                    .mapCatching { saved ->
+                                        if (wma) check(saved.opt(field) == value && saved.optString("device_id", prev.id) == prev.id) {
+                                            "服务端没有确认这台音箱的 WMA 设置"
+                                        }
+                                        saved
+                                    }
+                                    .onSuccess { saved ->
+                                        if (wma) {
+                                            val ri = speakers.indexOfFirst { it.id == prev.id }
+                                            if (ri >= 0) speakers[ri] = speakers[ri].copy(wmaMp3 = saved.getBoolean(field))
+                                        }
+                                        onDone(true, "")
+                                    }
                                     .onFailure { err ->
                                         val ri = speakers.indexOfFirst { it.id == activeSpeaker.id }
-                                        if (ri >= 0) speakers[ri] = prev
+                                        if (!wma && ri >= 0) speakers[ri] = prev
                                         val msg = err.message?.takeIf { it.isNotBlank() } ?: "保存音箱设置失败"
                                         // 抽屉已经关了，或换成了另一台
                                         if (editingSpeakerId != activeSpeaker.id) say("「${activeSpeaker.name}」没有保存：$msg", "bad")
@@ -1488,8 +1519,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shape)
-                        .background(palette.elevated.copy(alpha = if (palette.isDark) 0.96f else 0.94f))
-                        .border(DesignTokens.Glass.borderWidth, toneColor.copy(alpha = 0.35f), shape)
+                        .glass(palette, if (toast.tone == "bad") GlassLayer.Error else GlassLayer.Notice)
                         .clickable(enabled = toast.tone != "busy") {
                             if (toast.tone != "busy") pageToast = null
                         }
@@ -1505,7 +1535,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                     )
                     Text(
                         text = toast.text,
-                        color = if (toast.tone == "bad") palette.bad else palette.inkBright,
+                        color = if (toast.tone == "bad") palette.errorInk() else palette.inkBright,
                         fontSize = DesignTokens.TypeSize.caption,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f),
@@ -1528,11 +1558,11 @@ private fun SpeakerSquareBtn(
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2)
-    val bg = when {
-        danger -> palette.heart
-        primary -> palette.stone
-        quiet -> Color.Transparent
-        else -> palette.ink.copy(alpha = if (palette.isDark) 0.11f else 0.08f)
+    val layer = when {
+        danger -> GlassLayer.Danger
+        primary -> GlassLayer.Primary
+        quiet -> GlassLayer.Quiet
+        else -> GlassLayer.Control
     }
     val fg = when {
         danger -> Color.White
@@ -1545,8 +1575,8 @@ private fun SpeakerSquareBtn(
             .heightIn(min = if (small) DesignTokens.Layout.sheetHandleWidthDp else DesignTokens.Layout.chipHeightDp)
             .alpha(if (enabled) 1f else 0.42f)
             .clip(shape)
-            .background(bg)
             .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, layer)
             .padding(horizontal = if (quiet) DesignTokens.Layout.playerCoverRadiusDp else DesignTokens.Layout.gutterDp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1609,7 +1639,7 @@ private fun SpeakerNoticeCard(notice: SpeakerNotice, onGo: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(layout.spaceSmDp))
-            .background(palette.panel)
+            .glass(palette, GlassLayer.Card)
             .padding(horizontal = layout.folderTreeToggleDp, vertical = layout.space3xlDp),
     ) {
         Text(
@@ -1772,7 +1802,7 @@ private fun AlarmFullCard(
             .fillMaxWidth()
             .alpha(if (alarm.enabled || alarm.active != null) 1f else 0.62f)
             .clip(cardShape)
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.065f else 0.05f))
+            .glass(palette, GlassLayer.Card)
             .border(
                 width = if (isRinging) DesignTokens.Glass.borderWidth * 1.5f else DesignTokens.Glass.borderWidth * 0.8f,
                 color = if (isRinging) palette.stone.copy(alpha = 0.55f) else palette.lineSoft,
@@ -1787,8 +1817,7 @@ private fun AlarmFullCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                    .background(palette.stone.copy(alpha = 0.12f))
-                    .border(DesignTokens.Glass.borderWidth, palette.stone.copy(alpha = 0.28f), RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
+                    .glass(palette, GlassLayer.Selected)
                     .padding(DesignTokens.Layout.playerCoverRadiusDp),
                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
             ) {
@@ -2083,7 +2112,7 @@ private fun AlarmEditorDialog(
                             .fillMaxWidth()
                             .heightIn(min = DesignTokens.Layout.chipHeightDp)
                             .clip(inputShape)
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                            .glass(palette, GlassLayer.Field)
                             .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                         contentAlignment = Alignment.CenterStart,
@@ -2148,8 +2177,7 @@ private fun AlarmEditorDialog(
                                 modifier = Modifier
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(CircleShape)
-                                    .background(if (on) palette.stone else palette.ink.copy(alpha = 0.055f))
-                                    .border(DesignTokens.Glass.borderWidth, if (on) palette.stone else palette.line, CircleShape)
+                                    .glass(palette, if (on) GlassLayer.Primary else GlassLayer.Control)
                                     .clickable { repeatKind = key }
                                     .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
                                 contentAlignment = Alignment.Center,
@@ -2175,8 +2203,7 @@ private fun AlarmEditorDialog(
                                     modifier = Modifier
                                         .size(DesignTokens.Layout.nowBarCoverSizeDp)
                                         .clip(CircleShape)
-                                        .background(if (on) palette.stone else palette.ink.copy(alpha = 0.055f))
-                                        .border(DesignTokens.Glass.borderWidth, if (on) palette.stone else palette.line, CircleShape)
+                                        .glass(palette, if (on) GlassLayer.Primary else GlassLayer.Control)
                                         .clickable { weekdaysMask = weekdaysMask xor bit },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -2196,7 +2223,7 @@ private fun AlarmEditorDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.045f))
+                            .glass(palette, GlassLayer.Inset)
                             .border(DesignTokens.Glass.borderWidth * 0.7f, palette.lineSoft, RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
                             .padding(DesignTokens.Layout.playerCoverRadiusDp),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
@@ -2249,8 +2276,7 @@ private fun AlarmEditorDialog(
                                 modifier = Modifier
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(CircleShape)
-                                    .background(if (on) palette.stone else palette.ink.copy(alpha = 0.055f))
-                                    .border(DesignTokens.Glass.borderWidth, if (on) palette.stone else palette.line, CircleShape)
+                                    .glass(palette, if (on) GlassLayer.Primary else GlassLayer.Control)
                                     .clickable {
                                         if (on) return@clickable
                                         formError = null
@@ -2417,7 +2443,7 @@ private fun AlarmEditorDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = DesignTokens.Layout.chipHeightDp)
                                 .clip(inputShape)
-                                .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                                .glass(palette, GlassLayer.Field)
                                 .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                                 .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                             contentAlignment = Alignment.CenterStart,
@@ -2442,7 +2468,7 @@ private fun AlarmEditorDialog(
                             .fillMaxWidth()
                             .heightIn(min = DesignTokens.Layout.chipHeightDp)
                             .clip(inputShape)
-                            .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                            .glass(palette, GlassLayer.Field)
                             .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                         contentAlignment = Alignment.CenterStart,
@@ -2590,6 +2616,8 @@ private fun AlarmSwitchCard(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    switchModifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp)
@@ -2597,7 +2625,7 @@ private fun AlarmSwitchCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.ink.copy(alpha = if (palette.isDark) 0.06f else 0.045f))
+            .glass(palette, GlassLayer.Inset)
             .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.trackCoverRadiusDp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2609,8 +2637,26 @@ private fun AlarmSwitchCard(
         TfSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = switchModifier,
+            enabled = enabled,
         )
     }
+}
+
+@Composable
+internal fun SpeakerWmaSwitch(checked: Boolean, busy: Boolean, onChange: (Boolean) -> Unit) {
+    val layout = DesignTokens.Layout
+    val title = "WMA 转 MP3"
+    AlarmSwitchCard(
+        title = title,
+        subtitle = if (checked) "只给这台音箱转成 MP3，转码失败时不会改放原文件"
+            else "这台音箱直接播放 WMA 原文件。放不出声时可以打开",
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = !busy,
+        switchModifier = Modifier.spec("speaker.wmaMp3", radius = (layout.controlSecondaryIconDp + layout.dockCapsulePaddingDp) / 2)
+            .semantics { contentDescription = title },
+    )
 }
 
 /**
@@ -2650,6 +2696,7 @@ private fun DeleteSpeakerPart(speakerId: String, inAccount: Boolean, busy: Boole
 @Composable
 private fun SpeakerSettingsDialog(
     speaker: SpeakerDeviceState,
+    canEditWma: Boolean,
     busy: Boolean = false,
     errorText: String? = null,
     onDismiss: () -> Unit,
@@ -2776,6 +2823,12 @@ private fun SpeakerSettingsDialog(
                     )
                 }
 
+                if (canEditWma && speaker.mode != "off" && speaker.wmaMp3 != null) {
+                    SpeakerWmaSwitch(speaker.wmaMp3, busy) { next ->
+                        onPatchField("wma_mp3", next, speaker.copy(wmaMp3 = next)) { _, _ -> }
+                    }
+                }
+
                 // 带屏默认封面（可选）（Speaker.tsx:104-145）
                 if (speaker.mode != "off" && speaker.usesMusicApi) {
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp)) {
@@ -2790,7 +2843,7 @@ private fun SpeakerSettingsDialog(
                                     .weight(1f)
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(inputShape)
-                                    .background(palette.ink.copy(alpha = if (palette.isDark) 0.08f else 0.055f))
+                                    .glass(palette, GlassLayer.Field)
                                     .border(DesignTokens.Glass.borderWidth, palette.line, inputShape)
                                     .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp),
                                 contentAlignment = Alignment.CenterStart,

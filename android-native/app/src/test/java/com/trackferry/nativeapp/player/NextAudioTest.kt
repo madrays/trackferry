@@ -1,0 +1,695 @@
+package com.trackferry.nativeapp.player
+
+import android.app.Application
+import android.content.ComponentName
+import android.net.ConnectivityManager
+import android.net.NetworkInfo
+import android.os.Looper
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.test.core.app.ApplicationProvider
+import com.trackferry.nativeapp.data.AppPreferences
+import com.trackferry.nativeapp.data.AudioCacheEntry
+import com.trackferry.nativeapp.data.AudioCacheManager
+import com.trackferry.nativeapp.data.CacheIndexStore
+import com.trackferry.nativeapp.data.InMemoryCacheIndexStore
+import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.PreloadNetwork
+import com.trackferry.nativeapp.data.PreloadSettings
+import com.trackferry.nativeapp.data.PreloadUsage
+import com.trackferry.nativeapp.data.SandboxAudioGenerator
+import com.trackferry.nativeapp.model.ClientMeInfo
+import com.trackferry.nativeapp.model.PlayMode
+import com.trackferry.nativeapp.model.QualityTier
+import com.trackferry.nativeapp.model.RouteKind
+import com.trackferry.nativeapp.model.RouteStatus
+import com.trackferry.nativeapp.model.ServerConfig
+import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.ClientApiService
+import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.network.ServerGate
+import java.io.File
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkInfo
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class NextAudioTest {
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val base = "http://127.0.0.1:1/music"
+    private val config = ServerConfig(lanUrl = base, serverId = "demo", deviceToken = "demo")
+    @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
+    private val requests = CopyOnWriteArrayList<Request>()
+    private var reply: () -> Unit = {}
+    private var responseType = "audio/mpeg"
+    private var responseBytes = "abcdef".toByteArray()
+    private val http = OkHttpClient.Builder()
+        .addInterceptor(ServerGate({ config }, { route.activeUrl }, { _, _ -> error("unexpected rejection") }))
+        .addInterceptor { chain ->
+            requests.add(chain.request())
+            reply()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type", responseType)
+                .body(responseBytes.toResponseBody(responseType.toMediaType())).build()
+        }.build()
+    private val api = ClientApiService(http)
+    private val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), http)
+    private val repo = NetworkRepository(context, api, RouteSelector(api), { config }, { route },
+        scope = CoroutineScope(Job().apply { cancel() }), audioCacheManagerProvider = { cache })
+    private val queue = listOf("11", "12", "13").map { FakeMvHost.track(it).copy(streamUrl = api.streamUrl(base, it, "original")) }
+    private val store = PlaybackStore().apply { setQualityTier(QualityTier.High320) }
+
+    @Before fun useExternalPlayer() {
+        // 测试直接挂接播放器，避免推进主时钟时收到没有组件名的模拟服务回调。
+        shadowOf(context).declareComponentUnbindable(ComponentName(context, TrackFerryPlaybackService::class.java))
+    }
+
+    private class RecordingPlayer(context: Application) : ExoPlayer by ExoPlayer.Builder(context).build() {
+        lateinit var listener: Player.Listener
+        var item = MediaItem.EMPTY
+        var position = 0L
+        override fun addListener(listener: Player.Listener) { this.listener = listener }
+        override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem; position = 0L }
+        override fun getCurrentMediaItem() = item
+        override fun getCurrentPosition() = position
+        override fun seekTo(positionMs: Long) { position = positionMs }
+        override fun prepare() = Unit
+        override fun play() = Unit
+    }
+
+    private fun withPlayer(test: suspend (PlaybackController, RecordingPlayer) -> Unit) = runBlocking {
+        val phone = PlaybackController(context, store, AudioDspController(), repo, SandboxAudioGenerator(context.cacheDir), cache, http)
+        val player = RecordingPlayer(context)
+        phone.attachExternalPlayer(player)
+        try {
+            phone.listening.bind(ClientMeInfo(serverId = "demo", experienceMode = "local_player"), base) { true }
+            test(phone, player)
+        } finally { phone.release() }
+    }
+
+    private suspend fun playPreloadedNext(phone: PlaybackController, player: RecordingPlayer): File {
+        phone.playQueue(queue)
+        val key = checkNotNull(repo.preloadKey(queue[1], "320", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 8) { true }
+        phone.nextTrack()
+        player.listener.onIsPlayingChanged(true)
+        val uri = checkNotNull(player.item.localConfiguration).uri
+        assertEquals("file", uri.scheme)
+        assertEquals("12@@320", player.item.localConfiguration?.customCacheKey)
+        return File(checkNotNull(uri.path)).also { assertEquals("abcdef", it.readText()) }
+    }
+
+    @Test fun reselectingTheCurrentSongFromRecentPlaysOfflineReopensItsPreload() = withPlayer { phone, player ->
+        val playing = playPreloadedNext(phone, player)
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        phone.playTrack(phone.listening.recent.value.first().track)
+        assertEquals(playing.path, player.item.localConfiguration?.uri?.path)
+        assertEquals("abcdef", playing.readText())
+        assertTrue(cache.getPinnedTrackIds().isEmpty())
+        phone.stopAndClear()
+        assertFalse(playing.exists())
+    }
+
+    @Test fun failedPreloadRetriesAtTheSamePositionWithAPinnedQualityOnlyWhenOffline() = withPlayer { phone, player ->
+        val pinned = cache.putLocalFile("12", "offline".toByteArray(), "192", isPinned = true)
+        val playing = playPreloadedNext(phone, player)
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        player.position = 18_000L
+        player.listener.onPlayerError(PlaybackException("decode", null, PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertFalse(playing.exists())
+        assertEquals(pinned.path, player.item.localConfiguration?.uri?.path)
+        assertEquals("12@@192", player.item.localConfiguration?.customCacheKey)
+        assertEquals(18_000L, player.position)
+        assertEquals(QualityTier.High320, store.state.value.qualityTier)
+        assertTrue(store.state.value.isPlaying)
+        assertEquals(PreloadUsage(), cache.preloads.usage.value)
+    }
+
+    @Test fun failedPreloadOnlineUsesTheRequestedStreamAndNeverReopensTheBadFile() = withPlayer { phone, player ->
+        AppPreferences(context).saveWebCodec("aac")
+        cache.putLocalFile("12", "offline".toByteArray(), "192", isPinned = true)
+        val playing = playPreloadedNext(phone, player)
+        player.listener.onPlayerError(PlaybackException("read", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        assertFalse(playing.exists())
+        val stream = checkNotNull(player.item.localConfiguration).uri
+        assertEquals("http", stream.scheme)
+        assertEquals("320", stream.getQueryParameter("quality"))
+        assertEquals("aac", requests.single().url.queryParameter("codec"))
+        assertEquals("aac", stream.getQueryParameter("codec"))
+        assertEquals(PreloadUsage(), cache.preloads.usage.value)
+    }
+
+    @Test fun libraryStreamAndPreloadUseTheSameCodecIncludingExplicitOverrides() = withPlayer { phone, player ->
+        val track = ClientApiService.parseTrackObject(JSONObject("""{"id":12,"format":"flac"}"""), base, "", "original")
+        val prefs = AppPreferences(context)
+        val sources = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache)
+        fun checkCodec(song: Track, preference: String, expected: String?, tier: QualityTier = QualityTier.High320) {
+            prefs.saveWebCodec(preference)
+            store.setQualityTier(tier, applyImmediately = false)
+            phone.playQueue(listOf(song))
+            val local = checkNotNull(player.item.localConfiguration)
+            val source = sources.createDataSource()
+            try {
+                source.open(DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).build())
+                val bytes = ByteArray(6)
+                assertEquals(6, source.read(bytes, 0, bytes.size))
+                assertEquals("abcdef", bytes.decodeToString())
+            } finally { source.close() }
+            val stream = requests.last().url
+            val key = checkNotNull(repo.preloadKey(song, tier.key, phone.listening.partition, prefs.loadWebCodec()))
+            val download = checkNotNull(repo.preloadRequest(key)).url
+            assertEquals("/music/api/client/v1/stream/12", stream.encodedPath)
+            assertEquals("/music/api/client/v1/download/12", download.encodedPath)
+            assertEquals(tier.key, stream.queryParameter("quality"))
+            assertEquals(tier.key, download.queryParameter("quality"))
+            assertEquals(listOfNotNull(expected), stream.queryParameterValues("codec"))
+            assertEquals(listOfNotNull(expected), download.queryParameterValues("codec"))
+            assertEquals(expected.orEmpty(), key.audio.codec)
+            assertNull(stream.queryParameter("wma"))
+            assertNull(download.queryParameter("wma"))
+        }
+        checkCodec(track, "aac", "aac")
+        checkCodec(track.copy(streamUrl = null), "aac", "aac", QualityTier.Standard192)
+        checkCodec(track, "mp3", null)
+        checkCodec(track, "aac", null, QualityTier.Original)
+        checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=mp3"), "aac", "mp3")
+        checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=aac"), "mp3", "aac")
+        checkCodec(track.copy(qualityLabel = "MP3 320k · CUE 分轨"), "aac", null, QualityTier.Original)
+        checkCodec(track.copy(qualityLabel = "MP3 320k · WMA 转码"), "aac", null, QualityTier.Original)
+    }
+
+    private fun wmaTrack() = ClientApiService.parseTrackObject(
+        JSONObject("""{"id":12,"format":"wma","source_kind":"feiniu","bits":16,"sample_rate":44100}"""),
+        base, "", "original",
+    )
+
+    @Test fun folderWmaAndPointersKeepTheirOwnPlaybackAndPreloadFormats() {
+        fun checkAudio(row: String, wma: Boolean) {
+            val track = ClientApiService.parseTrackObject(JSONObject(row), base, "", "192")
+            val audio = checkNotNull(repo.libraryAudio(track, "192", "aac"))
+            val key = checkNotNull(repo.preloadKey(track, "192", "demo:1", "aac"))
+            val preload = checkNotNull(repo.preloadRequest(key)).url
+            assertEquals(audio, key.audio)
+            assertEquals(if (wma) "mp3" else null, preload.queryParameter("wma"))
+            assertEquals(if (wma) "mp3" else "aac", preload.queryParameter("codec"))
+            assertEquals(if (wma) "320" else "192", preload.queryParameter("quality"))
+        }
+        checkAudio("""{"id":3,"format":"wma","source_kind":"files","folder_rel":"晨雾.WMA"}""", true)
+        checkAudio("""{"id":"3","codec":"wma","source_kind":"files","folder_rel":"晨雾.WMA","media_version":"v3"}""", true)
+        checkAudio("""{"id":"4","codec":"wma","source_kind":"files","folder_rel":"现场/溪水.wma.STRM"}""", false)
+        checkAudio("""{"id":4,"format":"wma","path":"溪水.strm"}""", false)
+        checkAudio("""{"id":5,"format":"wma","cue":{"index":1}}""", false)
+        checkAudio("""{"id":6,"format":"mp3","codec":"wma"}""", false)
+        val pointer = ClientApiService.parseSongTechJson("""{"format":"wma","origin":"folder","strm":true}""")
+        assertFalse(pointer.format.equals("wma", ignoreCase = true))
+    }
+
+    @Test fun wmaPlaysAndPreloadsTheSameMp3WithoutChangingAacOrUsingAnOldOriginal() = withPlayer { phone, player ->
+        val prefs = AppPreferences(context)
+        prefs.saveWebCodec("aac")
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val track = wmaTrack()
+        val song = track.copy(streamUrl = track.streamUrl + "&codec=aac&wma=original")
+        cache.putLocalFile(song.id, "raw".toByteArray(), "original", isPinned = true)
+        cache.putLocalFile(song.id, "old".toByteArray(), "320", isPinned = true)
+        phone.playQueue(listOf(song))
+        val local = checkNotNull(player.item.localConfiguration)
+        assertEquals("audio/mpeg", local.mimeType)
+        assertEquals("http", local.uri.scheme)
+        val source = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache).createDataSource()
+        try {
+            source.open(DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).build())
+            val bytes = ByteArray(6)
+            assertEquals(6, source.read(bytes, 0, bytes.size))
+            assertEquals("abcdef", bytes.decodeToString())
+        } finally { source.close() }
+        val stream = requests.single().url
+        val key = checkNotNull(repo.preloadKey(song, "original", phone.listening.partition, "aac"))
+        assertEquals(key, repo.preloadKey(song, "128", phone.listening.partition, "mp3"))
+        val request = checkNotNull(repo.preloadRequest(key))
+        assertEquals("/music/api/client/v1/stream/12", stream.encodedPath)
+        assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
+        for (url in listOf(stream, request.url)) {
+            assertEquals(listOf("mp3"), url.queryParameterValues("wma"))
+            assertEquals(listOf("mp3"), url.queryParameterValues("codec"))
+            assertEquals(listOf("320"), url.queryParameterValues("quality"))
+        }
+        assertNull(repo.preloadKey(song.copy(restricted = true), "original", phone.listening.partition, "aac"))
+        assertNull(repo.preloadKey(song.copy(dead = "expired"), "original", phone.listening.partition, "aac"))
+        assertNull(api.downloadUrl(base, song.id, "original").toHttpUrl().queryParameter("wma"))
+
+        phone.playQueue(listOf(queue.first(), song))
+        cache.preload(key, request, 8) { true }
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        phone.nextTrack()
+        val preloaded = checkNotNull(player.item.localConfiguration)
+        assertEquals("file", preloaded.uri.scheme)
+        assertEquals("abcdef", File(checkNotNull(preloaded.uri.path)).readText())
+        assertEquals("audio/mpeg", preloaded.mimeType)
+        assertEquals(local.customCacheKey, preloaded.customCacheKey)
+        assertEquals("aac", prefs.loadWebCodec())
+        assertEquals(QualityTier.Original, store.state.value.qualityTier)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun wmaStreamRejectsAnOriginalResponseWithoutRetryingAsOriginal() = withPlayer { phone, player ->
+        responseType = "audio/x-ms-wma"
+        phone.playQueue(listOf(wmaTrack()))
+        val local = checkNotNull(player.item.localConfiguration)
+        val source = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache).createDataSource()
+        try {
+            val spec = DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).build()
+            assertTrue(runCatching { source.open(spec) }.exceptionOrNull() is java.io.IOException)
+        } finally { source.close() }
+        assertEquals("mp3", requests.single().url.queryParameter("wma"))
+    }
+
+    @Test fun offlineDownloadAndHandoffUseTheSameWmaCopyAcrossQualityChanges() = withPlayer { phone, player ->
+        val scope = CoroutineScope(Job() + Dispatchers.IO)
+        try {
+            val downloads = NetworkRepository(context, api, RouteSelector(api), { config }, { route },
+                scope = scope, audioCacheManagerProvider = { cache })
+            downloads.awaitMirror()
+            val song = wmaTrack()
+            downloads.cachePlaylistTracks("list", listOf(song))
+            downloads.toggleDownload(song.id)
+            withTimeout(5_000) { downloads.library.first { song.id in it.downloadedTrackIds } }
+            val request = requests.single().url
+            assertEquals("/music/api/client/v1/download/12", request.encodedPath)
+            assertEquals("mp3", request.queryParameter("wma"))
+            assertEquals("mp3", request.queryParameter("codec"))
+            assertNull(cache.getCompleteFile(song.id, "original"))
+            val pinned = checkNotNull(cache.getCompleteFileByUri(request.toString()))
+            assertEquals("abcdef", pinned.readText())
+
+            repo.cachePlaylistTracks("list", listOf(song))
+            route = RouteStatus(RouteKind.Offline, serverId = "demo")
+            store.setQualityTier(QualityTier.Saver128, applyImmediately = false)
+            phone.playQueue(listOf(queue[1].copy(streamUrl = null)))
+            val local = checkNotNull(player.item.localConfiguration)
+            assertEquals(pinned.path, local.uri.path)
+            assertEquals("audio/mpeg", local.mimeType)
+            assertEquals(QualityTier.Saver128, store.state.value.qualityTier)
+            assertEquals(1, requests.size)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun oldNumericWmaDownloadBeatsPreloadOnlyForTheSameOfflineLibrarySong() = withPlayer { phone, player ->
+        // 旧客户端给下载地址和缓存都传数字档位。假服务返回 192 kbps、48 kHz 的 MP3 帧。
+        val frame = byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0xb4.toByte(), 0) + ByteArray(572)
+        responseBytes = frame + frame + frame + frame
+        val url = api.downloadUrl(base, "12", "192")
+        val pinned = cache.downloadTrack("12", url, "192", isPinned = true).getOrThrow()
+        assertNull(requests.single().url.queryParameter("wma"))
+        assertEquals("192", requests.single().url.queryParameter("quality"))
+        File(context.filesDir, "library_mirror.json").writeText(
+            """{"version":1,"catalog_tag":"demo","downloaded_ids":["12"]}
+               |{"id":"12","quality_label":"WMA","added_ms":1,"duration_ms":96,"stream_url":"${api.streamUrl(base, "12", "192")}"}""".trimMargin()
+        )
+        repo.loadMirrorFromDisk()
+        val song = checkNotNull(repo.getTrack("12"))
+        assertTrue(song.isOfflineCached)
+        phone.playQueue(listOf(song))
+        val online = checkNotNull(player.item.localConfiguration)
+        assertEquals("http", online.uri.scheme)
+        assertEquals("mp3", online.uri.getQueryParameter("wma"))
+        val key = checkNotNull(repo.preloadKey(song, "320", phone.listening.partition, "mp3"))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 4096) { true }
+        assertTrue(cache.preloads.usage.value.waitingBytes > 0)
+
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        phone.playQueue(listOf(song))
+        withTimeout(5_000) {
+            while (player.item.localConfiguration?.uri?.scheme != "file") {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(2)
+            }
+        }
+        val local = checkNotNull(player.item.localConfiguration)
+        assertEquals(pinned.path, local.uri.path)
+        assertEquals("12@@192", local.customCacheKey)
+        assertEquals("audio/mpeg", local.mimeType)
+        assertEquals(QualityTier.High320, store.state.value.qualityTier)
+        assertEquals(PreloadUsage(), cache.preloads.usage.value)
+        assertEquals(2, requests.size)
+
+        for (other in listOf(song.copy(addedMs = 2), song.copy(origin = "other"), song.copy(restricted = true))) {
+            phone.playQueue(listOf(other))
+            assertEquals("http", player.item.localConfiguration?.uri?.scheme)
+        }
+        route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
+        phone.playQueue(listOf(song))
+        assertEquals(online.uri, player.item.localConfiguration?.uri)
+        assertTrue(pinned.readBytes().contentEquals(responseBytes))
+    }
+
+    @Test fun libraryCodecPreferenceDoesNotRewriteOnlineHintsOrCustomStreams() = withPlayer { phone, player ->
+        AppPreferences(context).saveWebCodec("aac")
+        val online = queue[1].copy(id = "online:site:12", sourceKey = "site", qualityLabel = "WMA",
+            streamUrl = api.streamUrl(base, "online:site:12", "original", "灯塔", "雾港乐队"))
+        phone.playQueue(listOf(online))
+        val uri = checkNotNull(player.item.localConfiguration).uri
+        assertEquals("灯塔", uri.getQueryParameter("title"))
+        assertEquals("雾港乐队", uri.getQueryParameter("artist"))
+        assertNull(uri.getQueryParameter("codec"))
+        assertNull(uri.getQueryParameter("wma"))
+        val custom = queue[1].copy(streamUrl = base + "/custom/12")
+        phone.playQueue(listOf(custom))
+        assertEquals(custom.streamUrl, player.item.localConfiguration?.uri.toString())
+        assertNull(repo.preloadKey(custom, "320", phone.listening.partition, "aac"))
+    }
+
+    @Test fun preferencesAndSystemRestrictionsAreIndependentOfTheBufferChoice() {
+        val prefs = AppPreferences(context)
+        val initial = prefs.loadPreloadSettings()
+        assertEquals(PreloadSettings(PreloadNetwork.Unmetered, false, 64), initial)
+        assertFalse(initial.allows(PreloadAccess.Unknown, QualityTier.Standard192, false))
+        assertFalse(initial.allows(PreloadAccess.Metered, QualityTier.Standard192, false))
+        assertTrue(initial.allows(PreloadAccess.Unmetered, QualityTier.Original, true))
+        val all = PreloadSettings(PreloadNetwork.All, true, 128)
+        prefs.savePreloadSettings(all)
+        assertEquals(all, AppPreferences(context).loadPreloadSettings())
+        assertTrue(all.allows(PreloadAccess.Unknown, QualityTier.High320, true))
+        assertFalse(all.allows(PreloadAccess.Unknown, QualityTier.High320, true, losslessResponse = true))
+        assertTrue(all.allows(PreloadAccess.Metered, QualityTier.High320, false, losslessResponse = true))
+        assertFalse(all.allows(PreloadAccess.Blocked, QualityTier.High320, false))
+        assertFalse(all.allows(PreloadAccess.Metered, QualityTier.Original, true))
+        assertTrue(all.allows(PreloadAccess.Metered, QualityTier.Original, false))
+        assertFalse(all.copy(network = PreloadNetwork.Off).allows(PreloadAccess.Unmetered, QualityTier.High320, false))
+    }
+
+    // 等本次时钟触发的工作结束，包含未发出请求或没有发布文件的情况。
+    private suspend fun NextAudio.tickAndWait(parent: Job, position: Long) {
+        val existing = parent.children.toSet()
+        tick(position, 60_000L - position, 40_000L)
+        withTimeout(5_000L) { parent.children.filterNot { it in existing }.toList().joinAll() }
+    }
+
+    @Test fun wmaUsesTheMp3NetworkPolicyAndStillNeedsMobileDataPermission() = runBlocking {
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Main.immediate)
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) {
+            PreloadAccess.Metered
+        }
+        try {
+            val song = wmaTrack().copy(streamUrl = null)
+            store.setQualityTier(QualityTier.Original, false)
+            store.setQueue(listOf(queue.first(), song))
+            audio.tickAndWait(parent, 0)
+            audio.tickAndWait(parent, 5_000)
+            assertTrue(requests.isEmpty())
+            audio.update(PreloadSettings(network = PreloadNetwork.All))
+            audio.tickAndWait(parent, 10_000)
+            audio.tickAndWait(parent, 15_000)
+            assertEquals("mp3", requests.single().url.queryParameter("wma"))
+            assertEquals("abcdef", audio.startPlayback(song, "original")?.readText())
+        } finally { scope.cancel() }
+    }
+
+    @Test fun meteredLosslessFallbackIsNotRetriedAndSuccessfulTranscodesStillPreload() = runBlocking {
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Main.immediate)
+        var access = PreloadAccess.Metered
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) { access }
+        try {
+            store.setQueue(queue)
+            audio.update(PreloadSettings(network = PreloadNetwork.All))
+            responseType = "audio/flac"
+            audio.tickAndWait(parent, 0)
+            audio.tickAndWait(parent, 5_000)
+            audio.tickAndWait(parent, 10_000)
+            assertEquals("320", requests.single().url.queryParameter("quality"))
+            assertEquals(PreloadUsage(), audio.usage.value)
+
+            for (type in listOf("audio/mp4", "audio/mpeg", "audio/flac")) {
+                if (type == "audio/flac") access = PreloadAccess.Unmetered
+                responseType = type
+                audio.startPlayback(queue.first(), "320")
+                audio.tickAndWait(parent, 0)
+                audio.tickAndWait(parent, 5_000)
+                assertEquals("abcdef", audio.startPlayback(queue[1], "320")?.readText())
+            }
+        } finally { scope.cancel() }
+    }
+
+    @Test fun nextSongCanPreloadAfterYieldingBeforeTheFirstRequest() = runBlocking {
+        val parent = Job()
+        val scope = CoroutineScope(parent + Dispatchers.Main.immediate)
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val entries = InMemoryCacheIndexStore()
+        val index = object : CacheIndexStore by entries {
+            override fun get(trackId: String, quality: String): AudioCacheEntry? {
+                // 手动下载已占用通道，还在查本地文件，尚未报告进度。
+                if (trackId == "13") {
+                    started.countDown()
+                    check(finish.await(5, TimeUnit.SECONDS))
+                }
+                return entries.get(trackId, quality)
+            }
+        }
+        val files = AudioCacheManager(File(context.cacheDir, "busy"), index, http)
+        val audio = NextAudio(scope, store, files, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) {
+            PreloadAccess.Unmetered
+        }
+        try {
+            store.setQueue(queue)
+            audio.tickAndWait(parent, 0)
+            val manual = async(Dispatchers.IO) {
+                files.downloadTrack("13", api.downloadUrl(base, "13", "192"), "192").getOrThrow()
+            }
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                audio.tickAndWait(parent, 5_000)
+                assertTrue(requests.isEmpty())
+            } finally { finish.countDown() }
+            manual.await()
+            audio.tickAndWait(parent, 10_000)
+            audio.tickAndWait(parent, 15_000)
+            assertEquals(listOf("13", "12"), requests.map { it.url.pathSegments.last() })
+            assertEquals("abcdef", audio.startPlayback(queue[1], "320")?.readText())
+            assertEquals(setOf("13"), files.getPinnedTrackIds())
+        } finally { scope.cancel() }
+    }
+
+    @Test fun changingTheBufferProfileChangesTheCurrentPlayersLoadingDecision() {
+        var weak = false
+        val control = AudioLoadControl { weak }
+        val id = PlayerId.UNSET
+        val timeline = SinglePeriodTimeline(200_000_000, true, false, false, null, MediaItem.fromUri(base))
+        val period = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+        fun loading(bufferUs: Long) = control.shouldContinueLoading(LoadControl.Parameters(
+            id, timeline, period, 0, bufferUs, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET))
+        control.onPrepared(id)
+        try {
+            assertFalse(loading(55_000_000L))
+            weak = true
+            assertTrue(loading(55_000_000L))
+            assertFalse(loading(91_000_000L))
+            weak = false
+            assertFalse(loading(55_000_000L))
+        } finally {
+            control.onReleased(id)
+        }
+    }
+
+    @Test fun preloadRequiresAnAuthorizedLibrarySourceAndPreservesTheStreamCodec() {
+        val track = queue[1]
+        fun keyFor(song: Track) = repo.preloadKey(song, "320", "demo:1", "aac")
+        assertNull(repo.preloadKey(track, "320", "", "aac"))
+        assertNull(repo.preloadKey(track, "320", "other:1", "aac"))
+        assertNull(keyFor(track.copy(restricted = true)))
+        assertNull(keyFor(track.copy(dead = "expired")))
+        assertNull(keyFor(track.copy(sourceKey = "online")))
+        assertNull(keyFor(track.copy(id = "online:site:12")))
+        assertNull(keyFor(track.copy(streamUrl = api.streamUrl(base, "13", "320"))))
+        assertNull(keyFor(track.copy(streamUrl = api.streamUrl("http://127.0.0.1:2", "12", "320"))))
+        val key = checkNotNull(keyFor(track.copy(streamUrl = track.streamUrl + "&codec=aac")))
+        val request = checkNotNull(repo.preloadRequest(key))
+        assertEquals("aac", request.url.queryParameter("codec"))
+        assertEquals("320", request.url.queryParameter("quality"))
+        assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
+        val confirmed = route
+        route = confirmed.copy(serverId = "")
+        assertNull(repo.preloadRequest(key))
+        route = confirmed.copy(kind = RouteKind.Wan)
+        assertNull(repo.preloadRequest(key))
+        route = confirmed.copy(serverId = "changed")
+        assertNull(repo.preloadRequest(key))
+        assertNull(keyFor(track))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun clockPreparesOnlyNextAndRealSelectionAndSeeksUseItsBytesAfterNetworkLoss() = runBlocking {
+        AppPreferences(context).saveWebCodec("aac")
+        val cm = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
+        shadowOf(cm).setRestrictBackgroundStatus(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
+        shadowOf(cm).setActiveNetworkInfo(ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
+            ConnectivityManager.TYPE_WIFI, 0, true, true))
+        val phone = PlaybackController(context, store, AudioDspController(), repo, SandboxAudioGenerator(context.cacheDir), cache, http)
+        val audio = checkNotNull(phone.nextAudio)
+        audio.update(PreloadSettings(network = PreloadNetwork.All))
+        var item = MediaItem.EMPTY
+        var position = 150_000L
+        var prepared = 0
+        phone.attachExternalPlayer(object : ExoPlayer by ExoPlayer.Builder(context).build() {
+            override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem }
+            override fun getCurrentMediaItem() = item
+            override fun getCurrentPosition() = position
+            override fun getDuration() = 200_000L
+            override fun getTotalBufferedDuration() = 40_000L
+            override fun isPlaying() = true
+            override fun prepare() { prepared++ }
+            override fun play() = Unit
+        })
+        try {
+            phone.listening.bind(ClientMeInfo(serverId = "demo"), base) { true }
+            phone.playQueue(queue)
+            store.setBuffering(false)
+            val main = shadowOf(Looper.getMainLooper())
+            main.idleFor(Duration.ofMillis(550))
+            assertTrue(requests.isEmpty())
+            position += 5_000L
+            main.idleFor(Duration.ofMillis(550))
+            withTimeout(5_000) { audio.usage.first { !it.loading && it.waitingBytes > 0 } }
+            assertEquals(1, prepared)
+            assertEquals(listOf("11"), repo.playHistory.value.map { it.trackId })
+            val request = requests.single()
+            assertEquals("/music/api/client/v1/download/12", request.url.encodedPath)
+            assertEquals("320", request.url.queryParameter("quality"))
+            assertEquals("aac", request.url.queryParameter("codec"))
+            assertNotNull(request.header("Authorization"))
+            assertTrue(cache.getPinnedTrackIds().isEmpty())
+
+            route = RouteStatus(RouteKind.Offline, serverId = "demo")
+            audio.update(PreloadSettings(PreloadNetwork.Off))
+            phone.nextTrack()
+            assertEquals("12", item.mediaId)
+            val local = checkNotNull(item.localConfiguration)
+            assertEquals("file", local.uri.scheme)
+            val sources = CacheAwareDataSourceFactory(context, http, audioCacheManager = cache)
+            for (offset in listOf(0L, 3L)) {
+                audio.clear()
+                val source = sources.createDataSource()
+                try {
+                    source.open(DataSpec.Builder().setUri(local.uri).setKey(local.customCacheKey).setPosition(offset).build())
+                    val result = ByteArray(3)
+                    assertEquals(3, source.read(result, 0, 3))
+                    assertEquals(if (offset == 0L) "abc" else "def", result.decodeToString())
+                } finally { source.close() }
+            }
+            assertEquals(1, requests.size)
+            phone.stopAndClear()
+            assertEquals(PreloadUsage(), audio.usage.value)
+        } finally { phone.release() }
+    }
+
+    @Test fun weakNetworkWaitsForTheCurrentLoadAndClearStaysEmpty() = runBlocking {
+        val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, MutableStateFlow(0L)) {
+            PreloadAccess.Unmetered
+        }
+        try {
+            store.setQueue(queue)
+            audio.update(PreloadSettings(weakNetwork = true))
+            audio.tick(0, 90_000, 70_000)
+            audio.tick(5_000, 85_000, 20_000)
+            audio.tick(10_000, 80_000, 60_000)
+            audio.tick(15_000, 75_000, 60_000, loading = true)
+            assertTrue(requests.isEmpty())
+            audio.tick(20_000, 70_000, 60_000)
+            withTimeout(5_000) { audio.usage.first { !it.loading && it.waitingBytes > 0 } }
+            assertEquals(1, requests.size)
+            audio.clear()
+            audio.tick(25_000, 65_000, 60_000)
+            audio.tick(30_000, 60_000, 60_000)
+            assertEquals(PreloadUsage(), audio.usage.value)
+            assertEquals(1, requests.size)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun interruptionDuringReadCannotRepublishOrShowAPlaybackError() = runBlocking {
+        val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+        val deadline = MutableStateFlow(0L)
+        val audio = NextAudio(scope, store, cache, AppPreferences(context), { repo }, { "demo:1" }, deadline) {
+            PreloadAccess.Unmetered
+        }
+        val changes: List<() -> Unit> = listOf(
+            { store.beginScrub(5_000) }, { store.setBuffering(true) }, { store.setOptimisticPlaying(false) },
+            { store.setPlayMode(PlayMode.RepeatOne) }, { store.moveQueueItem(2, 1) },
+            { store.setOutputTarget("tv") }, { store.setQualityTier(QualityTier.Saver128, false) },
+            { deadline.value = System.currentTimeMillis() + 1_000L },
+            { audio.tick(8_000, 34_000, 1_000) }, { audio.clear() },
+            { audio.update(PreloadSettings(PreloadNetwork.Off)) },
+            { route = RouteStatus(RouteKind.Offline) }, { repo.clearLocalMirrorAndCaches() },
+        )
+        try {
+            for ((index, change) in changes.withIndex()) {
+                val started = CountDownLatch(1)
+                val finish = CountDownLatch(1)
+                reply = { started.countDown(); check(finish.await(5, TimeUnit.SECONDS)) }
+                deadline.value = 0L
+                route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
+                store.setOutputTarget("local")
+                store.setQueue(queue)
+                store.setBuffering(false)
+                store.setQualityTier(QualityTier.High320, false)
+                store.setPlayMode(PlayMode.Sequential)
+                audio.startPlayback(queue.first(), "320")
+                audio.update(PreloadSettings())
+                audio.tick(0, 50_000, 40_000)
+                audio.tick(5_000, 45_000, 35_000)
+                try {
+                    assertTrue("change $index", started.await(5, TimeUnit.SECONDS))
+                    change()
+                } finally { finish.countDown() }
+                withTimeout(5_000) { audio.usage.first { !it.loading } }
+                assertEquals("change $index", PreloadUsage(), audio.usage.value)
+                assertNull(store.state.value.notice)
+            }
+        } finally { scope.cancel() }
+    }
+}

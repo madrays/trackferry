@@ -162,6 +162,8 @@ class AmbientDrawingTest {
         lateinit var input: InputModeManager
         ScreenSettings.load(host.activity)
         assertEquals(GlowMode.Auto, ScreenSettings.glow.value)
+        // 从设置首项开始。其他用例显露的车机入口会保留在同一进程的菜单里。
+        CarMode.takeReturn()
         host.show {
             view = LocalView.current
             input = LocalInputModeManager.current
@@ -187,7 +189,8 @@ class AmbientDrawingTest {
         try {
             host.advance()
             input.requestInputMode(InputMode.Keyboard)
-            repeat(settingItems(false, false).indexOf(SettingItem.Screen)) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+            val items = settingItems(nas.link.hasBothRoutes, CarMode.offered.value)
+            repeat(items.indexOf(SettingItem.Screen)) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             // 播放常亮 → 按系统设置 → 画面动效 → 背景光影
             repeat(2 + MotionMode.entries.size) { press(KeyEvent.KEYCODE_DPAD_DOWN) }

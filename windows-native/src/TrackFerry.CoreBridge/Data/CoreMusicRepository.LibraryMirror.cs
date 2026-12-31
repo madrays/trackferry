@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Native;
 
@@ -13,6 +14,10 @@ public sealed partial class CoreMusicRepository
     private readonly Dictionary<string, SafeTfLibraryHandle?> _mirrors = new(StringComparer.OrdinalIgnoreCase);
     private int _mirrorTrackCount;
     private int CachedLibraryCount => Math.Max(_cachedTracks.Count, Volatile.Read(ref _mirrorTrackCount));
+
+    // 镜像的 Track 把同步接口的 format 序列化为 codec。只在本地读取时接受这个别名。
+    internal TrackItem ParseMirrorTrack(JsonElement row) => ParseClientTrack(row, fromMirror: true);
+    private List<TrackItem> ParseMirrorTracks(JsonElement rows) => rows.EnumerateArray().Select(ParseMirrorTrack).ToList();
 
     private SafeTfLibraryHandle? OpenMirror(string serverKey)
     {
@@ -48,8 +53,11 @@ public sealed partial class CoreMusicRepository
 
     internal async Task<LibraryPlaybackQueue?> OpenLibraryPlaybackQueueAsync(CancellationToken ct, string? savedOrder = null)
     {
-        await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
         var key = CurrentServerKey();
+        var account = AccountGeneration;
+        bool Current() => !_disposed && account == AccountGeneration && key == CurrentServerKey();
+        await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
+        if (!Current()) throw new OperationCanceledException();
         if (OpenMirror(key) is null) return null;
         return await Task.Run(() =>
         {
@@ -60,13 +68,51 @@ public sealed partial class CoreMusicRepository
                     ? TfCoreNative.tf_library_queue_open(database)
                     : TfCoreNative.tf_library_queue_restore(database, savedOrder);
                 var handle = new SafeTfLibraryQueueHandle(pointer);
-                if (!handle.IsInvalid && key == CurrentServerKey())
-                    return new LibraryPlaybackQueue(handle, ParseClientTrack, () => key == CurrentServerKey());
+                if (!handle.IsInvalid && Current())
+                    return new MirrorPlaybackQueue(handle, ParseMirrorTrack, Current);
                 handle.Dispose();
                 return null;
             }
             catch (EntryPointNotFoundException) { return null; }
         }, ct).ConfigureAwait(false);
+    }
+
+    internal string LibraryScope => CurrentServerKey();
+
+    internal async Task<LibraryPlaybackQueue> OpenSelectionAsync(string scope, string filter,
+        Func<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? sort, CancellationToken ct)
+    {
+        var account = AccountGeneration;
+        bool Current() => !_disposed && account == AccountGeneration && scope == CurrentServerKey();
+        await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var version = SyncVersion;
+            var tracks = new List<TrackItem>();
+            var seen = new HashSet<string>();
+            // 保留镜像搜索的拼音和繁简匹配，再补齐超过搜索预览的普通匹配。
+            if (filter.Length > 0)
+                foreach (var row in await SearchLocalLibraryAsync(filter, ct).ConfigureAwait(false))
+                    if (seen.Add(row.Id)) tracks.Add(row);
+            JsonElement? cursor = null;
+            var visited = new HashSet<string>();
+            do
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Current()) throw new InvalidDataException("服务器已切换");
+                var page = await GetLibraryPageAsync(cursor, 240, ct).ConfigureAwait(false);
+                if (page.Reset || version != SyncVersion) break;
+                if (page.Rows.Any(row => !visited.Add(row.Id))) break;
+                foreach (var row in page.Rows)
+                    if (seen.Add(row.Id) && (filter.Length == 0 || row.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.ArtistName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.AlbumTitle.Contains(filter, StringComparison.OrdinalIgnoreCase))) tracks.Add(row);
+                if (page.Next is null && Current()) return new SelectionPlaybackQueue(sort?.Invoke(tracks) ?? tracks, Current);
+                if (page.Rows.Count == 0 || cursor?.GetRawText() == page.Next?.GetRawText()) break;
+                cursor = page.Next;
+            } while (cursor != null);
+        }
+        throw new InvalidDataException("曲库正在更新，请稍后重试");
     }
 
     private void CloseMirrors()
@@ -124,6 +170,8 @@ public sealed partial class CoreMusicRepository
                     album = track.AlbumTitle, album_id = track.AlbumId,
                     duration_ms = (long)track.Duration.TotalMilliseconds,
                     format = track.Format, sample_rate = track.SampleRateHz, bits = track.BitDepth,
+                    media_version = track.IsLibraryWma() ? track.MediaRevision : "",
+                    source_kind = track.IsLibraryWma() ? track.Origin : "",
                     bitrate_kbps = track.BitrateKbps, cover = track.CoverUri,
                     favorite = track.IsFavorite, track_no = track.TrackNumber,
                 });
@@ -272,7 +320,7 @@ public sealed partial class CoreMusicRepository
         await EnsureLibrarySyncedAsync(ct).ConfigureAwait(false);
         var data = await ReadMirrorAsync(new { op = "page", kind = "tracks", after, limit }, ct).ConfigureAwait(false);
         if (data is { } page)
-            return new TrackPage(ParseClientTracks(page.GetProperty("rows")), MirrorNext(page), GetBool(page, "reset"));
+            return new TrackPage(ParseMirrorTracks(page.GetProperty("rows")), MirrorNext(page), GetBool(page, "reset"));
         var offset = after is { } old ? GetInt(old, "offset") : 0;
         var rows = _cachedTracks.Skip(offset).Take(limit).ToArray();
         var next = offset + rows.Length;
@@ -305,7 +353,7 @@ public sealed partial class CoreMusicRepository
         try
         {
             var data = await ReadMirrorAsync(new { op = "search", query, limit = 200 }, ct).ConfigureAwait(false);
-            if (data is { } rows) return ParseClientTracks(rows);
+            if (data is { } rows) return ParseMirrorTracks(rows);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or ObjectDisposedException) { }
         return _cachedTracks.Where(track =>
@@ -320,14 +368,14 @@ public sealed partial class CoreMusicRepository
         var data = await ReadMirrorAsync(new { op = "artist_tracks", name = artistName }, ct).ConfigureAwait(false);
         return data is null
             ? _cachedTracks.Where(track => track.ArtistName.Contains(artistName, StringComparison.OrdinalIgnoreCase)).ToArray()
-            : ParseClientTracks(data.Value);
+            : ParseMirrorTracks(data.Value);
     }
 
     public async Task<TrackItem?> GetLocalTrackAsync(string id, CancellationToken ct = default)
     {
         await _snapshotTask.ConfigureAwait(false);
         var data = await ReadMirrorAsync(new { op = "track", id }, ct).ConfigureAwait(false);
-        if (data is { ValueKind: JsonValueKind.Object } item) return ParseClientTrack(item);
+        if (data is { ValueKind: JsonValueKind.Object } item) return ParseMirrorTrack(item);
         return _cachedTracks.FirstOrDefault(track => track.Id == id);
     }
 
@@ -351,7 +399,7 @@ public sealed partial class CoreMusicRepository
         var tracks = await ReadMirrorAsync(new { op = "page", kind = "tracks", limit = 60 }, ct).ConfigureAwait(false);
         var albums = await ReadMirrorAsync(new { op = "page", kind = "albums", limit = 24 }, ct).ConfigureAwait(false);
         var artists = await ReadMirrorAsync(new { op = "page", kind = "artists", limit = 24 }, ct).ConfigureAwait(false);
-        return (tracks is { } tr ? ParseClientTracks(tr.GetProperty("rows")) : [],
+        return (tracks is { } tr ? ParseMirrorTracks(tr.GetProperty("rows")) : [],
             GetInt(stats.Value, "track_count"),
             albums is { } al ? ParseClientAlbums(al.GetProperty("rows")) : [],
             GetInt(stats.Value, "album_count"),

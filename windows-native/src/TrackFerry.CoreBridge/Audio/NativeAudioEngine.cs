@@ -7,7 +7,7 @@ namespace TrackFerry.CoreBridge.Audio;
 /// 原生 Rust `tf-audio-desktop` 音频引擎封装。
 /// 当原生 DLL 不可用时自动无缝委托至 <see cref="SynthFallbackAudioEngine"/>，确保零崩溃运行。
 /// </summary>
-public sealed class NativeAudioEngine : IAudioEngine
+public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
 {
     private readonly SafeTfAudioHandle? _nativeHandle;
     private readonly IAudioEngine _fallback;
@@ -15,7 +15,15 @@ public sealed class NativeAudioEngine : IAudioEngine
     private readonly Func<TrackItem, string, (string? CachedPath, string? CachePath, string? Bearer)>? _streamAccess;
     private readonly object _nativeStateLock = new();
     private readonly SemaphoreSlim _nativeLoadGate = new(1, 1);
+    private readonly SemaphoreSlim _outputGate = new(1, 1);
     private volatile bool _activeOnFallback = true;
+    private volatile string? _rangeDestination;
+    private volatile bool _localSource;
+
+    // 原生时钟的 BufferedSeconds 和总长相同。Range 读取器只在整首收齐后才发布缓存文件。
+    public bool HasCompleteSource => IsNativeActiveForCurrentTrack
+        ? _localSource || File.Exists(_rangeDestination)
+        : _fallback.HasCompleteSource;
     private long _loadGeneration;
     private CancellationTokenSource? _activeLoadCts;
     private bool _nativeWasPlaying;
@@ -92,9 +100,26 @@ public sealed class NativeAudioEngine : IAudioEngine
         return "ambient_teal";
     }
 
-    public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
+    // 原生解码器不能打开 WMA。系统播放器只在共享输出、能沿用所选声卡时接手原件。
+    private IWmaAudioEngine? SystemAudio => !_disposed && OutputMode == WasapiOutputMode.Shared &&
+        (SelectedDeviceId ?? "default") == (_fallback.SelectedDeviceId ?? "default")
+            ? _fallback as IWmaAudioEngine : null;
+
+    public Task<bool> CanPlayWmaAsync(CancellationToken ct) =>
+        SystemAudio?.CanPlayWmaAsync(ct) ?? Task.FromResult(false);
+
+    public Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct) =>
+        LoadCoreAsync(track, path, false, ct, failed);
+
+    public Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default) =>
+        LoadCoreAsync(track, streamUri, gaplessPreload, ct, null);
+
+    private async Task LoadCoreAsync(TrackItem track, string streamUri, bool gaplessPreload, CancellationToken ct,
+        Action<WmaFailure>? failed)
     {
         var isSandbox = IsSandboxUri(streamUri);
+        var originalWma = failed is not null && WmaAudio.Original(streamUri);
+        if (failed is not null && (isSandbox || !File.Exists(streamUri))) throw new FileNotFoundException();
 
         long myGen = 0;
         CancellationToken effectiveCt = ct;
@@ -102,17 +127,19 @@ public sealed class NativeAudioEngine : IAudioEngine
         if (!gaplessPreload)
         {
             myGen = Interlocked.Increment(ref _loadGeneration);
+            _localSource = false;
+            _rangeDestination = null;
             linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            effectiveCt = linkedCts.Token;
             var prev = Interlocked.Exchange(ref _activeLoadCts, linkedCts);
             if (prev is not null)
             {
                 try { prev.Cancel(); } catch { }
                 prev.Dispose();
             }
-            effectiveCt = linkedCts.Token;
         }
 
-        if (IsNativeBackend)
+        if (IsNativeBackend && !originalWma)
         {
             if (isSandbox)
             {
@@ -174,7 +201,7 @@ public sealed class NativeAudioEngine : IAudioEngine
                     if (ready is { IsInvalid: false } &&
                         await LoadNativeSourceAsync(
                             () => TfAudioNative.tf_audio_desktop_load_prepared(_nativeHandle!, ready, replayGain, nativePreload),
-                            myGen, gaplessPreload, effectiveCt).ConfigureAwait(false))
+                            myGen, gaplessPreload, effectiveCt, streaming: true, cachePath: access.CachePath).ConfigureAwait(false))
                     {
                         return;
                     }
@@ -214,6 +241,13 @@ public sealed class NativeAudioEngine : IAudioEngine
             }
         }
 
+        if (failed is not null)
+        {
+            if (SystemAudio is not { } system)
+                throw new IOException("无法在当前输出设备播放这首歌。");
+            await system.LoadWmaFileAsync(track, streamUri, failed, effectiveCt).ConfigureAwait(false);
+            return;
+        }
         await _fallback.LoadTrackAsync(track, streamUri, gaplessPreload, effectiveCt).ConfigureAwait(false);
     }
 
@@ -239,7 +273,8 @@ public sealed class NativeAudioEngine : IAudioEngine
         !_disposed && !ct.IsCancellationRequested && (preload || generation == Volatile.Read(ref _loadGeneration));
 
     private async Task<bool> LoadNativeSourceAsync(
-        Func<TfNativeStatus> load, long generation, bool preload, CancellationToken ct)
+        Func<TfNativeStatus> load, long generation, bool preload, CancellationToken ct,
+        bool streaming = false, string? cachePath = null)
     {
         if (!IsCurrentLoad(generation, preload, ct)) return false;
         await _nativeLoadGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -257,6 +292,8 @@ public sealed class NativeAudioEngine : IAudioEngine
         if (!IsCurrentLoad(generation, preload, ct) || status != TfNativeStatus.Ok) return false;
         if (!preload)
         {
+            _localSource = !streaming;
+            _rangeDestination = cachePath;
             _activeOnFallback = false;
             lock (_nativeStateLock)
             {
@@ -305,6 +342,10 @@ public sealed class NativeAudioEngine : IAudioEngine
 
     public Task StopAsync(CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _loadGeneration);
+        var pending = Interlocked.Exchange(ref _activeLoadCts, null);
+        pending?.Cancel();
+        pending?.Dispose();
         if (IsNativeBackend)
         {
             TfAudioNative.tf_audio_desktop_stop(_nativeHandle!);
@@ -348,34 +389,33 @@ public sealed class NativeAudioEngine : IAudioEngine
         bool autoSampleRateSwitch,
         CancellationToken ct = default)
     {
-        SelectedDeviceId = deviceId;
-        OutputMode = mode;
-        AutoSampleRateSwitch = autoSampleRateSwitch;
-
-        if (IsNativeBackend)
+        // 切换设备和 MV 临时借还输出不能交错，只有实际切换成功才更新设置。
+        await _outputGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            var status = await Task.Run(() => TfAudioNative.tf_audio_desktop_set_output_device(
-                _nativeHandle!,
-                deviceId,
-                (byte)(mode == WasapiOutputMode.ExclusiveBitPerfect ? 1 : 0),
-                (byte)(autoSampleRateSwitch ? 1 : 0)), CancellationToken.None).ConfigureAwait(false);
+            if (_disposed) return false;
+            var native = false;
+            if (IsNativeBackend)
+            {
+                var status = await Task.Run(() => TfAudioNative.tf_audio_desktop_set_output_device(
+                    _nativeHandle!, deviceId,
+                    (byte)(mode == WasapiOutputMode.ExclusiveBitPerfect ? 1 : 0),
+                    (byte)(autoSampleRateSwitch ? 1 : 0)), CancellationToken.None).ConfigureAwait(false);
+                if (_disposed || status == TfNativeStatus.ExclusiveModeDenied) return false;
+                native = status == TfNativeStatus.Ok;
+                if (!native && IsNativeActiveForCurrentTrack) return false;
+            }
 
-            if (status == TfNativeStatus.Ok)
-            {
-                IsExclusiveModeActive = mode == WasapiOutputMode.ExclusiveBitPerfect;
-                _ = await _fallback.ConfigureOutputAsync(deviceId, WasapiOutputMode.Shared, autoSampleRateSwitch, ct).ConfigureAwait(false);
-                return true;
-            }
-            if (status == TfNativeStatus.ExclusiveModeDenied)
-            {
-                IsExclusiveModeActive = false;
-                return false;
-            }
+            var fallback = await _fallback.ConfigureOutputAsync(deviceId, native ? WasapiOutputMode.Shared : mode,
+                autoSampleRateSwitch, ct).ConfigureAwait(false);
+            if (_disposed || !native && !fallback) return false;
+            IsExclusiveModeActive = native ? mode == WasapiOutputMode.ExclusiveBitPerfect : _fallback.IsExclusiveModeActive;
+            SelectedDeviceId = deviceId;
+            OutputMode = mode;
+            AutoSampleRateSwitch = autoSampleRateSwitch;
+            return true;
         }
-
-        var ok = await _fallback.ConfigureOutputAsync(deviceId, mode, autoSampleRateSwitch, ct).ConfigureAwait(false);
-        IsExclusiveModeActive = _fallback.IsExclusiveModeActive;
-        return ok;
+        finally { _outputGate.Release(); }
     }
 
     public IReadOnlyList<AudioDeviceInfo> EnumerateDevices()

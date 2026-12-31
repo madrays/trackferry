@@ -205,7 +205,16 @@ test('窄屏切换文件夹视图时排序仍在同一行，播放键边缘不�
   await assertTarget(views.last());
   const header = page.locator('.folder-section-head').first();
   await header.getByRole('combobox').tap();
+  // 排序会重读目录，刷新期间旧的按钮还在，但整块内容暂时不能点。
+  const sorted = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === `/api/library/folders/${root.id}` && url.searchParams.get('child_sort') === 'tracks';
+  });
   await header.getByRole('option').last().tap();
+  const response = await sorted;
+  assert.ok(response.ok());
+  await response.finished();
+  await page.locator('.folders-stage[aria-busy=false]:not([inert])').waitFor();
   const title = await header.locator('h2').boundingBox();
   const layout = await views.first().boundingBox();
   assert.ok(title.y < layout.y + layout.height && layout.y < title.y + title.height);

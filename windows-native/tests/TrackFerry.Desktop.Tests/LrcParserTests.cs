@@ -125,4 +125,17 @@ public sealed class LrcParserTests
         Assert.Equal(500, second.OffsetMs);
         Assert.Equal(TimeSpan.FromMilliseconds(1500), second.Lines[0].StartTime);
     }
+
+    [Fact]
+    public void ClickUsesTheInverseOfHighlightAndRejectsPlainOrStaleLines()
+    {
+        var lyrics = LrcParser.Parse("demo", "[offset:300]\n[00:02.000]甲\n[00:03.000]乙", null, 100);
+        var start = LrcParser.SeekPosition(lyrics, lyrics.Lines[0]);
+        Assert.Equal(TimeSpan.FromMilliseconds(1600), start);
+        Assert.Equal(0, LrcParser.FindActiveLineIndex(lyrics, start!.Value));
+        Assert.Equal(TimeSpan.Zero, LrcParser.SeekPosition(lyrics with { OffsetMs = 3000 }, lyrics.Lines[0]));
+        var text = LrcParser.Parse("demo", "纯文本歌词", null);
+        Assert.Null(LrcParser.SeekPosition(text, text.Lines[0]));
+        Assert.Null(LrcParser.SeekPosition(lyrics, text.Lines[0]));
+    }
 }

@@ -51,11 +51,14 @@
                     </Grid>
                 </Border>
 
-                <!-- 下一程：赞赏档位（和网页关于页「下一程」同一份数据） -->
+                <!-- 赞赏档位和网页关于页使用同一份数据。 -->
                 <StackPanel x:Name="VoyageSection" Spacing="16" Visibility="Collapsed">
                     <StackPanel Spacing="6">
-                        <TextBlock Text="下一程 · 原生客户端" FontSize="11.5" FontWeight="Bold" CharacterSpacing="120" Foreground="{ThemeResource TfStoneBrush}" />
-                        <TextBlock Text="安卓和 Windows 已经上船，下一站：iOS 与 Mac。" FontSize="22" FontWeight="Bold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock Text="原生客户端 · 赞赏进度" FontSize="11.5" FontWeight="Bold" CharacterSpacing="120" Foreground="{ThemeResource TfStoneBrush}" />
+                        <TextBlock Text="谢谢每一位同路人" FontSize="22" FontWeight="Bold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}">
+                            <Run Text="安卓和 Windows 已可用，" /><Hyperlink NavigateUri="https://github.com/madrays/trackferry/releases/tag/apple-beta" Foreground="{ThemeResource TfStoneBrush}"><Run Text="iOS 与 Mac 已开放内测 ↗" /></Hyperlink><Run Text="（仅限老祖）。" /><Run Text="{StaticResource TfBetaRequirements}" />
+                        </TextBlock>
                         <TextBlock x:Name="VoyageLead" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                     </StackPanel>
                     <Grid x:Name="VoyageRiver" Height="64" />

@@ -142,6 +142,19 @@ public sealed class FlowMotion
 
     public void Reset() => _hear = _into = _out = _trunk = 0;
 
+    public void Seek(CommandFlowRecord flow, double fraction)
+    {
+        Reset();
+        var p = flow.Progress ?? new FlowProgress();
+        var native = flow.Decision == "native";
+        float hear = p.Pushed ? 200 : Pace(p.HeardMs, 1200);
+        float lookup = p.Decided ? Pace(p.LookupMs, 1500) : 0;
+        float reach = native || p.Taking || p.Landed ? 380 : 190;
+        float trunk = native ? 0 : p.Landed ? Pace(p.TakeoverMs, 1800) : p.Taking && p.Open ? 1680 : 0;
+        var total = hear + lookup + (p.Decided ? reach + trunk : 0);
+        Step(flow, fraction >= 1 ? 10 : (float)Math.Clamp(fraction, 0, 1) * total / 1000);
+    }
+
     /// <summary>往前走 seconds 秒；返回线是不是已经走完。</summary>
     public bool Step(CommandFlowRecord flow, float seconds)
     {

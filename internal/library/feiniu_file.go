@@ -167,7 +167,9 @@ func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, f
 	for i := range rows {
 		loved[rows[i].GUID] = rows[i].Track.Cue != nil && rows[i].Track.Favorite
 		p := rows[i].Track.FilePath
-		if p == "" {
+		// A newly ordinary GUID can be a neighbour of a leftover sheet.
+		// It needs no sheet history of its own.
+		if p == "" || rows[i].Track.Cue == nil && files[p].SongPath == "" {
 			continue
 		}
 		if byPath[p] == nil {
@@ -185,7 +187,7 @@ func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, f
 		}
 	}
 	if len(dirs) > 0 {
-		if err := l.cueNeighbours(ctx, dirs, byPath, known, seen, fresh); err != nil {
+		if err := l.cueNeighbours(ctx, dirs, byPath, known, seen, fresh, rows); err != nil {
 			return change, err
 		}
 	}
@@ -260,7 +262,7 @@ func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, f
 
 // cueNeighbours gathers the plain files beside the leftover sheets. Rows saved by
 // this scan are read back by their paths; the rest are still in memory.
-func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.TrackRow, groups map[string]*cueGroup, known map[string]store.TrackRow, seen map[string]bool, fresh [][2]string) error {
+func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.TrackRow, groups map[string]*cueGroup, known map[string]store.TrackRow, seen map[string]bool, fresh [][2]string, rows []Row) error {
 	add := func(t store.TrackRow) {
 		dir := path.Dir(t.FilePath)
 		if _, ok := dirs[dir]; ok && t.Cue == nil && t.FilePath != "" {
@@ -299,10 +301,8 @@ func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.Tr
 			g.old.SongPath, g.old.SongID = p, t.ID
 		}
 	}
-	for _, g := range groups {
-		for _, r := range g.rows {
-			add(r.Track) // the sheet is gone, and the plain file has yet to be saved
-		}
+	for _, r := range rows {
+		add(r.Track) // plain files held until the listing was complete
 	}
 	for _, songs := range dirs {
 		slices.SortFunc(songs, func(a, b *store.TrackRow) int { return strings.Compare(a.Path, b.Path) })
@@ -430,6 +430,7 @@ type feiniuCues struct {
 	scope   string
 	singles map[string]string // stream GUID -> verified file key
 	refs    map[string]string // cut -> song or missing entry
+	hidden  map[string]bool   // verified GUIDs when the source is switched off
 }
 
 func feiniuSingles(rows []store.TrackRow, files map[string]store.FeiniuCueFile) (singles, refs map[string]string) {

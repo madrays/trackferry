@@ -243,6 +243,7 @@ func (h *Handle) First() (Fetch, int) {
 
 type item struct {
 	media     *media.Representation
+	wma       *wmaCopy // converted MP3 only
 	h         *Handle
 	path      string // file on disk, or
 	open      Opener // remote audio, or
@@ -255,6 +256,7 @@ type item struct {
 	off, total int64
 	expires    time.Time
 	here       bool   // heard in a browser, not on a speaker
+	preload    bool   // 网页预取已由服务端核对归属
 	tail       string // key in tails; empty for downloads and speakers
 	speech     bool   // short-lived AI reply
 	speechSize int64
@@ -292,6 +294,9 @@ type Server struct {
 	// has no such song.
 	Remote         func(rel string) (Opener, string)
 	RemotePrefixes []string
+	// WMAFile identifies the exact original, including the library account.
+	// An empty version from a configured resolver means it is no longer available.
+	WMAFile func(rel string) WMAFile
 	// MP3 converts lossless songs for speakers that ask for it, and keeps what it converted.
 	// Without ffmpeg (MP3.FFmpeg ""), only the music servers' songs convert, by Transcode.
 	MP3 *MP3
@@ -301,10 +306,11 @@ type Server struct {
 	// written to w.
 	Transcode func(ctx context.Context, rel string, kbps int, w io.Writer) error
 
-	mu      sync.Mutex
-	items   map[string]*item
-	indexes indexes
-	tails   tails
+	mu       sync.Mutex
+	items    map[string]*item
+	wmaScope string // instance-local when no library version resolver is installed
+	indexes  indexes
+	tails    tails
 
 	toneOnce       sync.Once
 	tone           []byte
@@ -630,6 +636,11 @@ func (s *Server) song(rel, label string, d time.Duration) (*item, string, error)
 		if open == nil {
 			return nil, "", errors.New("song is no longer in the library")
 		}
+		if strings.EqualFold(ext, ".wma") {
+			// Some servers label the original audio/mpeg. The URL and the
+			// Content-Type must describe the same bytes, including on ranges.
+			return &item{h: &Handle{Label: label, Duration: d}, open: open, ctype: wmaType, fixedType: true}, ".wma", nil
+		}
 		ctype := audioTypes[ext]
 		if ctype == "" {
 			ctype = "application/octet-stream"
@@ -667,8 +678,9 @@ func (s *Server) ProxyHere(w http.ResponseWriter, r *http.Request, open Opener, 
 }
 
 func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item, key string) {
-	// 下载要的是完整文件：短了就该报错，不能当成播完存下来。
-	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" {
+	it.preload = w.Header().Get("X-TrackFerry-Preload") == "1"
+	// 下载和网页预取要的是完整文件，不能消费或留下正式播放的尾部重试记录。
+	if r.Method == http.MethodGet && w.Header().Get("Content-Disposition") == "" && !it.preload {
 		it.tail = key
 	}
 	it.here, it.h.fetched, it.h.restarted = true, make(chan struct{}), make(chan struct{})
@@ -760,7 +772,9 @@ func (s *Server) file(rel, label string) (*item, string, error) {
 		return s.resolveSTRM(p, label)
 	}
 	ctype := mime.TypeByExtension(ext)
-	if ctype == "" {
+	if ext == ".wma" {
+		ctype = wmaType
+	} else if ctype == "" {
 		ctype = audioTypes[ext]
 	}
 	if label == "" {
@@ -769,9 +783,16 @@ func (s *Server) file(rel, label string) (*item, string, error) {
 	return &item{h: &Handle{Label: label}, path: p, ctype: ctype, name: filepath.Base(p)}, ext, nil
 }
 
+// A library original only. Keep it out of the online cast and test-file list.
+const wmaType = "audio/x-ms-wma"
+
 // TypeOf is the media type of a stream address, by its extension.
 func TypeOf(url string) string {
-	if t := audioTypes[strings.ToLower(filepath.Ext(url))]; t != "" {
+	ext := strings.ToLower(filepath.Ext(url))
+	if ext == ".wma" {
+		return wmaType
+	}
+	if t := audioTypes[ext]; t != "" {
 		return t
 	}
 	return "audio/mpeg"
@@ -937,6 +958,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer f.Close()
+	if it.wma != nil {
+		etag, err := it.wma.etag(f)
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		// Cache hits touch the mtime. Only the strong tag can validate a range.
+		http.ServeContent(w, r, it.name, time.Time{}, f)
+		return
+	}
 	fi, err := f.Stat()
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusNotFound)
@@ -957,6 +989,18 @@ func withoutAddress(err error) string {
 	return addressLike.ReplaceAllString(err.Error(), "…")
 }
 
+// .strm 跳转后可能拿到登录页。预取先看来源实际返回的类型，不能让文件名
+// 推断的音频类型盖过它。没标类型或只标了二进制的直链仍沿用原来的推断。
+func preloadAudioType(ctype string) bool {
+	t, _, _ := strings.Cut(ctype, ";")
+	t = strings.ToLower(strings.TrimSpace(t))
+	switch t {
+	case "", "application/octet-stream", "binary/octet-stream", "application/ogg", "application/x-flac", "application/mp4":
+		return true
+	}
+	return strings.HasPrefix(t, "audio/")
+}
+
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -969,7 +1013,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); !it.fixedType && strings.HasPrefix(strings.ToLower(ct), "audio/") {
+	ct := resp.Header.Get("Content-Type")
+	if it.preload && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) && !preloadAudioType(ct) {
+		w.Header().Del("Content-Type")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !it.fixedType && strings.HasPrefix(strings.ToLower(ct), "audio/") {
 		w.Header().Set("Content-Type", ct)
 	}
 	if it.tail != "" {
@@ -999,6 +1049,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 			w.Header().Set(k, v)
 		}
 	}
+	if it.ctype == wmaType && resp.ContentLength > 0 && resp.Header.Get("Content-Length") == "" {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
 		body := io.Reader(resp.Body)
@@ -1020,7 +1073,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 // steady wraps a response so it survives its source breaking off; nil when the response does
 // not say which bytes it holds.
 func (s *Server) steady(ctx context.Context, it *item, resp *http.Response, cancel context.CancelFunc) *steady {
-	st := &steady{ctx: ctx, open: it.open, body: resp.Body, cancel: cancel, note: s.reopened(it)}
+	st := &steady{ctx: ctx, open: it.open, body: resp.Body, cancel: cancel, note: s.reopened(it), preload: it.preload}
 	switch resp.StatusCode {
 	case http.StatusOK:
 		if resp.ContentLength <= 0 {

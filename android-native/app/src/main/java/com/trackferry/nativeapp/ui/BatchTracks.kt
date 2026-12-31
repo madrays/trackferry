@@ -46,6 +46,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.libraryNumber
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.GlassBottomSheet
@@ -93,7 +95,7 @@ internal fun BatchSelectButton(selection: TrackSelection, tracks: List<Track>, p
     val fill by animateColorAsState(if (active) palette.stone.copy(alpha = 0.1f) else Color.Transparent,
         if (ValueAnimator.areAnimatorsEnabled()) tween(200) else snap(), label = "BatchToggle")
     Box(Modifier.height(L.chipHeightDp).semantics { selected = active }
-        .clickable(enabled = enabled, role = Role.Button, indication = null, interactionSource = remember { MutableInteractionSource() }) {
+        .clickable(enabled = enabled, role = Role.Button) {
             if (active) selection.exit()
             else if (!selection.enter(tracks, paged)) Toast.makeText(context, "没有可加入的曲库歌曲", Toast.LENGTH_LONG).show()
         }, contentAlignment = Alignment.Center) {
@@ -165,7 +167,13 @@ internal fun BatchCheck(row: BatchRow, slot: Dp) {
 internal fun BatchActionBar(selection: TrackSelection) {
     val context = LocalContext.current
     var pending by remember(selection, LocalListSession.current) { mutableStateOf<List<Track>?>(null) }
-    BatchBar(selection.count, selection.full, selection.paged, onAll = {
+    val app = context.applicationContext as? TrackFerryApp
+    val owner = LocalListSession.current
+    val download: (() -> Unit)? = if (app == null || owner == null || !AdminApiHelper.rememberIsLive(app)) null else ({
+        app.saveOffline(selection.ordered(), owner)
+        selection.exit()
+    })
+    BatchBar(selection.count, selection.full, selection.paged, download, onAll = {
         if (!selection.toggleAll()) Toast.makeText(context, "一次最多选 2,000 首，先加入这些，再选剩下的", Toast.LENGTH_LONG).show()
     }, onCancel = selection::exit, onAdd = {
         val songs = selection.ordered()
@@ -177,13 +185,13 @@ internal fun BatchActionBar(selection: TrackSelection) {
 }
 
 @Composable
-private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Unit, onCancel: () -> Unit, onAdd: () -> Unit) {
+private fun BatchBar(count: Int, full: Boolean, paged: Boolean, download: (() -> Unit)?, onAll: () -> Unit, onCancel: () -> Unit, onAdd: () -> Unit) {
     val palette = LocalPalette.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // 按最长状态留空间，选中数变化时按钮不跳。十个按钮汉字，计数含四位数约六个字宽。
         val density = LocalDensity.current
         val normal = DesignTokens.TypeSize.folderNote
-        val letters = 16
+        val letters = if (download == null) 16 else 18
         val rounding = L.hairlineDp * 3
         val normalPadding = L.space3xlDp + L.spaceSmDp + L.spaceMdDp * 4 + L.space3xlDp * 2
         val compact = with(density) { normal.toDp() * letters + normalPadding + rounding > maxWidth }
@@ -191,7 +199,8 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Uni
         val left = if (compact) L.spaceLgDp else L.space3xlDp
         val right = if (compact) L.spaceXsDp else L.spaceSmDp
         val allPad = if (compact) L.spaceXsDp else L.spaceMdDp
-        val fixed = left + right + (allPad + L.spaceMdDp + left) * 2 + rounding
+        val fixed = left + right + (allPad + L.spaceMdDp + left) * 2 + rounding +
+            if (download == null) L.hairlineDp * 0 else allPad * 2
         val font = with(density) {
             val limit = ((maxWidth - fixed) / letters).coerceAtLeast(L.hairlineDp)
             if (normal.toDp() <= limit) normal else limit.toSp()
@@ -201,12 +210,13 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Uni
             // 点击计数或按钮之间的空白不能勾到底下的歌。
             .pointerInput(Unit) { detectTapGestures(onTap = {}) }
             .spec("library.batch", L.nowBarRadiusDp, style, left, right)) {
-            Row(Modifier.fillMaxSize().background(palette.bg.copy(alpha = 0.72f)).padding(start = left, end = right),
+            Row(Modifier.fillMaxSize().padding(start = left, end = right),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("已选 $count 首", style = style, color = palette.ink, maxLines = 1, softWrap = false,
                     modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                 BatchAction(if (full) "取消全选" else if (paged) "全选本页" else "全选", onAll, font, allPad)
                 BatchAction("取消", onCancel, font, L.spaceMdDp)
+                if (download != null) BatchAction("下载", download, font, allPad, enabled = count > 0)
                 BatchAction("加入歌单", onAdd, font, left, primary = true, enabled = count > 0)
             }
         }
@@ -217,7 +227,8 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, onAll: () -> Uni
 private fun BatchAction(label: String, onClick: () -> Unit, font: TextUnit, pad: Dp, primary: Boolean = false, enabled: Boolean = true) {
     val palette = LocalPalette.current
     Box(Modifier.height(L.chipHeightDp).alpha(if (enabled) 1f else 0.42f).clip(RoundedCornerShape(L.chipRadiusDp))
-        .background(if (primary) palette.stone else Color.Transparent).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .glass(palette, if (primary) GlassLayer.Primary else GlassLayer.Quiet)
         .padding(horizontal = pad), contentAlignment = Alignment.Center) {
         Text(
             label,
@@ -233,7 +244,7 @@ private fun BatchAction(label: String, onClick: () -> Unit, font: TextUnit, pad:
 }
 
 @Composable
-private fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
+internal fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val write = remember { PlaylistWriteState() }
     var minimized by remember { mutableStateOf(false) }
@@ -244,7 +255,7 @@ private fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () ->
     val close = { if (busy) minimized = true else onClose() }
     if (minimized) {
         NowBarSurface(Modifier.fillMaxWidth().height(L.nowBarHeightDp).clickable { minimized = false }) {
-            Box(Modifier.fillMaxSize().background(LocalPalette.current.sheetSolid), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(if (busy) "正在加入 ${songs.size} 首 · 查看进度" else "写入未完成 · 查看结果", color = LocalPalette.current.ink)
             }
         }

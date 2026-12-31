@@ -1876,11 +1876,12 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 
 /* 下载应用：和「更多」菜单同一张卡，一行一个平台，按钮靠右；任何宽度都是这一套，不靠断点变形 */
 .apps-dl { margin-top: 36px; }
-.apps-dl > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 0 4px; }
+.apps-dl > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 0 4px; }
 .apps-dl h3 { min-width: 0; margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .08em; color: var(--ink2); }
 .apps-dl-fold { flex: 1 1 auto; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 40px; margin: 0 0 0 -4px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .apps-dl-fold h3 { flex: none; white-space: nowrap; }
-.apps-dl-fold small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink3); }
+.apps-dl-summary { font-size: 12px; line-height: 1.5; color: var(--ink2); }
+.apps-dl-summary span { color: var(--ink3); }
 .apps-dl-chev { flex: none; color: var(--ink3); transition: transform .25s var(--out); }
 .apps-dl-fold[aria-expanded="true"] .apps-dl-chev { transform: rotate(180deg); }
 .apps-dl-fold:focus-visible { outline: 2px solid var(--stone); outline-offset: 2px; border-radius: 10px; }
@@ -1894,13 +1895,16 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 .apps-dl li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 76px; padding: 12px 16px 12px 18px; }
 .apps-dl li + li { border-top: 1px solid rgb(var(--ink-rgb) / .08); }
 .app-glyph { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; color: var(--ink); background: linear-gradient(160deg, rgb(var(--ink-rgb) / .13), rgb(var(--ink-rgb) / .04)); box-shadow: inset 0 1px 0 rgb(var(--rim-rgb) / .08); }
-.app-name { min-width: 0; } .app-name b, .app-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-name { min-width: 0; overflow-wrap: anywhere; }
+.app-name :is(b, small, span) { display: block; white-space: normal; }
 .app-name b { font-size: 16px; font-weight: 600; line-height: 1.4; }
- .app-name small { margin-top: 1px; font-size: 12.5px; line-height: 1.45; color: var(--ink3); }
+.app-name :is(small, span) { margin-top: 1px; font-size: 12.5px; line-height: 1.45; color: var(--ink3); text-wrap: balance; }
+.app-beta .app-name small { color: var(--ink2); }
 .app-get { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .app-get small { flex-basis: 100%; text-align: right; font-size: 11.5px; color: var(--ink3); }
 .app-get a, .app-get .app-get-btn { border: 0; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 52px; min-height: 36px; padding: 0 13px; border-radius: 99px; background: rgb(var(--ink-rgb) / .1); color: var(--ink); font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: background .2s, color .2s, transform .2s var(--out); }
-.app-get a:first-child, .app-get .app-get-btn:first-child { background: var(--ink); color: var(--ink-inv); }
+.app-get a:first-child:where(:not(.app-beta-link)), .app-get .app-get-btn:first-child { background: var(--ink); color: var(--ink-inv); }
+.app-beta-link:focus-visible { outline: 2px solid var(--stone); outline-offset: 2px; }
 .app-get a:active, .app-get .app-get-btn:active { transform: scale(.96); }
 .app-get .app-get-btn:disabled { opacity: .6; cursor: progress; }
 @media (hover: hover) { .app-get a:hover, .app-get .app-get-btn:enabled:hover { background: var(--stone); color: var(--ink-inv); } }
@@ -1910,12 +1914,15 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 /* 手机上名字和说明占满一行，下载按钮换到下面，文字不再被按钮挤掉 */
 @media (max-width: 560px) {
   .apps-dl li { grid-template-columns: 40px minmax(0, 1fr); row-gap: 10px; column-gap: 12px; padding: 14px 14px 14px 16px; }
-  .app-name b, .app-name small { white-space: normal; overflow: visible; }
   .app-get { grid-column: 2; flex-wrap: wrap; }
   .app-get { justify-content: flex-start; }
   .app-get small { text-align: left; }
   .app-get a, .app-get .app-get-btn { flex: 1 1 0; min-width: 0; max-width: 140px; }
-  .apps-dl-fold small { display: none; }
+  .apps-dl .app-get > :is(a, button) { min-width: min-content; }
+  .app-get a.app-beta-link { flex: none; }
+  .apps-dl-fold { display: grid; grid-template-columns: max-content auto; justify-content: start; gap: 2px 6px; }
+  .apps-dl-summary { grid-column: 1 / -1; grid-row: 2; }
+  .apps-dl-summary span { display: none; }
 }
 
 /* 搜索结果按类别看：全部 / 歌曲 / 歌手 / 专辑 */

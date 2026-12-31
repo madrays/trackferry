@@ -1,6 +1,6 @@
 // Thin client for the TrackFerry management API. Every mutating request carries the
 // CSRF header the server requires for cookie sessions.
-import { learnSources } from './route.ts';
+import { isServer, learnSources } from './route.ts';
 import { experienceVersion, notifyExperience, remoteEnabled, type Mode as ExperienceMode, type Experience } from './experience.ts';
 import { resolveURLList, resolveURLParts, type URLParts } from './publicurl-rules.ts';
 
@@ -200,6 +200,8 @@ export interface Device {
   hush: Hush;
   /** Lossless songs reach it as MP3. */
   mp3: boolean;
+  /** Ordinary WMA reaches this speaker as MP3 only when explicitly enabled. */
+  wma_mp3?: boolean;
   /** ffmpeg is there, so mp3 can be turned on. */
   can_mp3: boolean;
   /** A library server (飞牛音乐, Navidrome, Jellyfin, Emby) is linked: it converts its own songs, ffmpeg or not. */
@@ -415,7 +417,7 @@ export interface Layer {
 
 /** What a song really plays as, read from the file or the stream. */
 /** from: the original's label when this is a smaller copy made of it for the web player. */
-export interface SongTech { original_only?: boolean; cue?: boolean; dts?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
+export interface SongTech { original_only?: boolean; cue?: boolean; dts?: boolean; strm?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
 /** One copy of the song: a file of the library or one platform's. */
 export interface SongVersion { track_id?: number; online?: string; source: NonNullable<Route['source']>; origin?: string; title: string; artist: string; album?: string; cover?: string; duration_ms: number; tech: SongTech; error?: string }
 
@@ -510,6 +512,8 @@ export interface FolderNode {
   preview_covers?: string[];
   direct_tracks: number;
   total_tracks: number;
+  direct_mvs?: number;
+  total_mvs?: number;
   child_count: number;
   added_ms?: number;
   random_excluded?: boolean;
@@ -537,6 +541,7 @@ export interface FolderDetailResponse {
   breadcrumbs: FolderBreadcrumb[];
   children: FolderNode[];
   tracks: Track[];
+  videos?: FolderVideo[];
   list_id: string;
   listening: PlaylistListening;
   random_excluded: boolean;
@@ -673,10 +678,22 @@ export function reportOf(r: ScanReport | null | undefined, source: LibraryKind |
 /** 一份报告读进曲库的歌数（合并重复之前）。 */
 export const songsIn = (r: ScanReport | null | undefined) => (r?.roots ?? []).reduce((a, x) => a + x.tracks, 0);
 
+/** 同步中即使还没读到这个来源，也不能拿上轮的目录和错误填充。 */
+export function sourceScan(lib: LibraryStatus | null, source: LibraryKind | 'files', many: boolean) {
+  const scan = lib?.running ? lib.progress : lib?.last;
+  const report = reportOf(scan, source);
+  // 多来源的 seen 是总数，卡片只数本来源合并前的歌。
+  const perSource = many || (lib?.running && scan?.source === 'many');
+  const count = perSource ? songsIn(report) : lib?.running ? lib.seen : lib?.tracks ?? 0;
+  return { report, count };
+}
+
 /** A folder read besides the music folder; name is its top-level folder in the library. */
 export interface ExtraFolder { name: string; dir: string; readable: boolean; error?: string }
 /** 配给一首歌的视频。video、audio 是编码，空的是不知道。 */
-export interface MVItem { id: number; name: string; container: string; video: string; audio: string; width: number; height: number; duration_ms: number; size: number; auto: boolean }
+export interface MVFile { id: number; name: string; container: string; video: string; audio: string; width: number; height: number; duration_ms: number; size: number }
+export interface MVItem extends MVFile { auto: boolean }
+export interface FolderVideo extends MVFile { track_id?: number; cover?: string }
 export interface MVFolder { dir: string; videos: number; error?: string; deploy?: boolean }
 /** folders：另外指定的；auto：自动找的音乐文件夹；covered：刚才要加、其实已经会自动找的；scanning：后台还在扫文件夹或读视频信息 */
 export interface MVFolders { folders: MVFolder[]; auto?: MVFolder[]; covered?: string[]; scanning?: boolean }
@@ -1097,6 +1114,45 @@ export function setUnauthorizedHandler(f: () => void) {
   onUnauthorized = f;
 }
 
+export const audioSourcesChanged = 'trackferry:audio-sources-changed';
+export interface AudioChange { online: boolean; source?: string }
+function audioChanged(online: boolean, source?: string) {
+  window.dispatchEvent(new CustomEvent<AudioChange>(audioSourcesChanged, { detail: { online, source } }));
+}
+
+// 只比较已有答复中明确给出的播放设置。首次读到的音质、显示名和健康统计都不是换源。
+interface AudioSettings {
+  quality?: Quality;
+  order?: string[];
+  list?: { source: string; enabled?: boolean }[];
+  serversOnly?: boolean;
+}
+let observed: { version: number; quality?: Quality; order?: string; sources?: Map<string, boolean> } = { version: -1 };
+function observeAudio(version: number, { quality, order, list, serversOnly }: AudioSettings) {
+  if (observed.version !== version) observed = { version };
+  if (quality === 'standard' || quality === 'high') {
+    if (observed.quality && quality !== observed.quality) audioChanged(true);
+    observed.quality = quality;
+  }
+  if (Array.isArray(order) && order.every((s) => typeof s === 'string')) {
+    const next = JSON.stringify(order);
+    if (observed.order && next !== observed.order) audioChanged(false);
+    observed.order = next;
+  }
+  if (Array.isArray(list) && list.every((s) => typeof s?.source === 'string' && typeof s.enabled === 'boolean')) {
+    const next = new Map<string, boolean>();
+    for (const { source, enabled } of list) {
+      if (!enabled && observed.sources?.get(source) !== false) audioChanged(true, source);
+      next.set(source, !!enabled);
+    }
+    for (const [source, enabled] of observed.sources ?? []) {
+      if (serversOnly && !isServer(source)) next.set(source, enabled);
+      else if (enabled && !next.has(source)) audioChanged(true, source);
+    }
+    observed.sources = next;
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'trackferry' };
   const version = experienceVersion();
@@ -1121,6 +1177,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new ApiError(0, 'offline', '连不上 TrackFerry，请确认 NAS 上的服务在运行');
   }
   if (version !== experienceVersion()) throw new DOMException('登录状态已变化', 'AbortError');
+  if (typeof window !== 'undefined' && res.ok && method !== 'GET' && /^\/api\/(?:sources|feiniu|library\/(?:sources|servers|folder))(?:[/?]|$)/.test(path) &&
+      !/\/(?:try|badge|qr|keep)$/.test(path))
+    audioChanged(path.startsWith('/api/sources/'), method === 'PATCH' ? path.split('/').at(-1) : undefined);
   if (res.status === 204) return undefined as T;
   let data: any = null;
   try {
@@ -1134,13 +1193,22 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password') && !path.startsWith('/api/me/password') && !path.startsWith('/api/xiaomi/password') && !(path === '/api/feiniu' && method === 'POST')) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'http_' + res.status, data?.message ?? (res.status >= 502 && res.status <= 504 ? 'TrackFerry 这会儿没回话，可能正在重启，稍后再试' : res.status >= 500 ? 'TrackFerry 出了点问题，稍后再试' : `没办成（${res.status}）`), data?.detail);
   }
+  if (typeof window !== 'undefined') {
+    if (path === '/api/sources/netease/qr' && data?.state === 'done') audioChanged(true, 'netease');
+    if (path === '/api/library') observeAudio(version, { quality: data?.quality, order: data?.use?.order, list: data?.sources });
+    else if (path === '/api/sources' || method === 'PATCH' && path.startsWith('/api/sources/')) observeAudio(version, { list: data?.sources });
+    else if (path === '/api/sources/quality') observeAudio(version, { quality: data?.quality });
+    else if (path === '/api/library/sources' || path.startsWith('/api/library/servers')) observeAudio(version, { order: data?.sources?.order });
+  }
   // 只认平台状态表和服务器列表：搜歌结果里的 sources 不带角标，拿它当「没角标」会把角标清掉。
   if (Array.isArray(data?.sources) && data.sources.every((x: { source?: unknown; ok?: unknown }) => typeof x?.source === 'string' && typeof x?.ok === 'number')) {
     learnSources(data.sources.map((x: { source: string; label?: string; brand?: string; badge?: string; enabled?: boolean }) => ({ ...x, badge: x.badge ?? '' })));
   }
   if (Array.isArray(data?.servers) && typeof data?.max === 'number' && data.servers.every((x: { source?: unknown }) => typeof x?.source === 'string')) {
     const list = data.servers as { source: string; name?: string; type?: string; badge?: string; health?: { enabled?: boolean } }[];
-    learnSources(list.map((x) => ({ source: x.source, label: x.name, brand: x.type, badge: x.badge ?? '', enabled: x.health?.enabled })), true);
+    const servers = list.map((x) => ({ source: x.source, label: x.name, brand: x.type, badge: x.badge ?? '', enabled: x.health?.enabled }));
+    if (typeof window !== 'undefined') observeAudio(version, { list: servers, serversOnly: true });
+    learnSources(servers, true);
   }
   return data as T;
 }
@@ -1273,7 +1341,7 @@ export const api = {
   setNativeNote: (id: number, native_note: NativeNote) => request<Command>('PATCH', `/api/commands/${id}`, { native_note }),
   takeoverRuns: (limit = 10, extra: { device_id?: string; keep_requests?: '1' } = {}) => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?${new URLSearchParams({ limit: `${limit}`, ...extra })}`),
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
-  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
+  library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; total_mvs?: number; folder_mvs?: Record<string, number>; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),
   setFoldersEnabled: (enabled: boolean) => request<{ folders_enabled: boolean; folders_available: boolean }>('PUT', '/api/library/folders/setting', { enabled }),
   addFolder: (dir: string) => request<FolderChange>('POST', '/api/library/folder/extra', { dir }),
@@ -1428,6 +1496,7 @@ export const api = {
   homeToken: () => request<{ token: string }>('POST', '/api/home/token'),
   setHush: (id: string, hush: Hush) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { hush }),
   setMP3: (id: string, mp3: boolean) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mp3 }),
+  setWMAMP3: (id: string, wma_mp3: boolean) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { wma_mp3 }),
   setRoutePin: (id: string, route_pin: RoutePin) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { route_pin }),
   play: (id: string, what: Sendable, signal?: AbortSignal) => request<TakeoverRun & { took?: string }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, what, signal),
   queueSong: (id: string, what: Single, where: 'next' | 'last', signal?: AbortSignal) => request<{ queued?: boolean }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, { ...what, [where]: true }, signal),

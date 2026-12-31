@@ -378,7 +378,7 @@ public sealed class MvAdminTests : IDisposable
         mv.Open(Song("2"));
         abilityWait.SetResult((_, _) => true);
         await pending;
-        Assert.Equal("2", mv.Show!.Track.Id);
+        Assert.Equal("2", mv.Show!.Track!.Id);
         Assert.Equal(2, mv.Show.Item!.Id);
 
         // 关掉后又打开同一首歌：旧回调也不能改这一次的 MV
@@ -388,12 +388,12 @@ public sealed class MvAdminTests : IDisposable
         mv.Close();
         host.Ability = () => Task.FromResult<MvAbility>((_, _) => true);
         mv.Open(Song("1"));
-        Assert.Equal("1", mv.Show!.Track.Id);
+        Assert.Equal("1", mv.Show!.Track!.Id);
         Assert.Equal(2, mv.Show.Item!.Id);
         mv.Pause();
         abilityWait.SetResult((_, _) => true);
         await sameSong;
-        Assert.Equal("1", mv.Show!.Track.Id);
+        Assert.Equal("1", mv.Show!.Track!.Id);
         Assert.Equal(2, mv.Show.Item!.Id);
         Assert.False(mv.Playing);
     }
@@ -405,7 +405,7 @@ public sealed class MvAdminTests : IDisposable
         public Task<IReadOnlyList<MvItem>> ItemsAsync(string track) => Task.FromResult<IReadOnlyList<MvItem>>(items.ToList());
         public Task<MvAbility> AbilityAsync() => Ability();
         public Task<IMvFar?> FarOfAsync(string track) => Task.FromResult<IMvFar?>(null);
-        public Task<IMvPlayer> PlayerAsync(TrackItem track, MvItem item, double at, IMvEars ears) => Task.FromResult<IMvPlayer>(new FakePlayer());
+        public Task<IMvPlayer> PlayerAsync(TrackItem? track, MvItem item, double at, IMvEars ears) => Task.FromResult<IMvPlayer>(new FakePlayer());
         public void Tell(string text) { }
 
         private sealed class FakeDeck : IMvDeck

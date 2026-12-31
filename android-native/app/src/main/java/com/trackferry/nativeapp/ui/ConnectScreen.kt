@@ -53,6 +53,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import com.trackferry.nativeapp.BuildConfig
 import com.trackferry.nativeapp.R
 import com.trackferry.nativeapp.TrackFerryApp
+import com.trackferry.nativeapp.design.GlassLayer
+import com.trackferry.nativeapp.design.glass
+import com.trackferry.nativeapp.design.errorInk
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.network.ServerCheck
@@ -81,28 +84,23 @@ fun ConnectScreen(app: TrackFerryApp) {
         onDispose { app.serverDiscovery.stopDiscovery() }
     }
 
-    fun open(vararg targets: String) {
+    fun open(target: String? = null) {
         if (busy) return
         busy = true
         error = null
         scope.launch {
-            for (target in targets.filter { it.isNotBlank() }) {
-                when (val result = app.apiService.checkServer(target)) {
-                    is ServerCheck.Ready -> {
-                        server = result
-                        error = null
-                        break
-                    }
-                    is ServerCheck.Failed -> error = error ?: result.message
-                }
+            val result = if (target == null) app.apiService.checkSavedServer(config) else app.apiService.checkServer(target)
+            when (result) {
+                is ServerCheck.Ready -> server = result
+                is ServerCheck.Failed -> error = result.message
             }
             busy = false
         }
     }
 
-    // 以前连过就直接去输密码，内网不通再试公网
+    // 以前连过就直接去输密码，内网不通或连到别的服务端时再试公网
     LaunchedEffect(Unit) {
-        if (config.lanUrl.isNotBlank() || config.wanUrl.isNotBlank()) open(config.lanUrl, config.wanUrl)
+        if (config.lanUrl.isNotBlank() || config.wanUrl.isNotBlank()) open()
     }
 
     val current = server
@@ -263,7 +261,9 @@ private fun phoneName(): String {
 @Composable
 private fun ConnectShell(content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalPalette.current
-    Box(modifier = Modifier.fillMaxSize().background(palette.bg), contentAlignment = Alignment.BottomCenter) {
+    Box(modifier = Modifier.fillMaxSize().background(
+        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(palette.waterTop, palette.bg, palette.waterBot)),
+    ), contentAlignment = Alignment.BottomCenter) {
         Column(
             modifier = Modifier
                 .systemBarsPadding()
@@ -306,7 +306,7 @@ private fun ConnectHint(text: String, bad: Boolean = false) {
     val palette = LocalPalette.current
     Text(
         text,
-        color = if (bad) palette.bad else palette.ink3,
+        color = if (bad) palette.errorInk() else palette.ink2,
         fontSize = DesignTokens.TypeSize.caption,
         lineHeight = DesignTokens.TypeSize.captionLineHeight,
     )
@@ -320,9 +320,8 @@ private fun ConnectServerRow(name: String, address: String, enabled: Boolean, on
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.panel)
-            .border(DesignTokens.Glass.borderWidth, palette.lineSoft, shape)
             .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, GlassLayer.Card)
             .padding(horizontal = DesignTokens.Layout.gutterDp, vertical = DesignTokens.Layout.dockBottomMarginDp),
     ) {
         Text(name, color = palette.inkBright, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
@@ -351,13 +350,13 @@ private fun ConnectField(
                 .fillMaxWidth()
                 .heightIn(min = DesignTokens.Layout.searchBoxHeightDp)
                 .clip(shape)
-                .background(palette.panel)
+                .glass(palette, GlassLayer.Field)
                 .border(DesignTokens.Glass.borderWidth, palette.line, shape)
                 .padding(horizontal = DesignTokens.Layout.gutterDp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (value.isEmpty() && placeholder.isNotEmpty()) {
-                Text(placeholder, color = palette.ink3, fontSize = DesignTokens.TypeSize.body)
+                Text(placeholder, color = palette.ink2, fontSize = DesignTokens.TypeSize.body)
             }
             BasicTextField(
                 value = value,
@@ -387,11 +386,11 @@ private fun ConnectButton(text: String, enabled: Boolean, onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = DesignTokens.Layout.searchBoxHeightDp)
             .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-            .background(if (enabled) palette.stone else palette.stone.copy(alpha = 0.45f))
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick)
+            .glass(palette, if (enabled) GlassLayer.Primary else GlassLayer.Disabled),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold)
+        Text(text, color = if (enabled) palette.inkOnStone else palette.ink3, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold)
     }
 }
 

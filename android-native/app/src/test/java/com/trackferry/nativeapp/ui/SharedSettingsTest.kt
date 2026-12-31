@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.After
 import org.junit.Rule
@@ -42,7 +43,8 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w400dp-h900dp-xxhdpi")
 class SharedSettingsTest {
-    @get:Rule val rule = createComposeRule()
+    // 假服务在后台应答，回到测试主时钟再更新界面。
+    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
     private val app get() = ApplicationProvider.getApplicationContext<TrackFerryApp>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -56,7 +58,7 @@ class SharedSettingsTest {
     @Volatile private var readStatus = 200
     @Volatile private var folders = """{"folders":[{"dir":"/old"},{"dir":"/new"}]}"""
     @Volatile private var identify = true
-    @Volatile private var online = false
+    @Volatile private var online = true
 
     private fun login(admin: Boolean) {
         val role = if (admin) "admin" else "member"
@@ -241,6 +243,9 @@ class SharedSettingsTest {
 
     @Test fun routeRecoveryRestartsExhaustedFolderScan() {
         login(true)
+        online = false
+        kotlinx.coroutines.runBlocking { app.probeRoute(true) }
+        assertEquals(RouteKind.Offline, app.routeStatus.value.kind)
         var polls = 0
         app.mv.trackFolderScan(MvFolderSnapshot(true, 0, "start"), waitsMs = longArrayOf(1)) {
             if (++polls <= 3) error("offline")

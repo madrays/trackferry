@@ -9,13 +9,21 @@ import android.os.VibratorManager
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.trackferry.nativeapp.model.PerformanceTier
 import kotlin.math.abs
 
@@ -42,6 +50,44 @@ object TfMotion {
         dampingRatio = DesignTokens.Motion.springExpandDamping,
         stiffness = DesignTokens.Motion.springExpandStiffness,
     )
+}
+
+/** 手指移动时同步写入绘制位移，松手才启动一次回弹。新手势可随时接住正在回弹的控件。 */
+internal class DragOffset(
+    private val scope: CoroutineScope,
+    private val animationsEnabled: () -> Boolean = { android.animation.ValueAnimator.areAnimatorsEnabled() },
+) {
+    var px by mutableFloatStateOf(0f)
+        private set
+    private var settling: Job? = null
+
+    fun move(value: Float) {
+        settling?.cancel()
+        settling = null
+        px = value
+    }
+
+    /** 顶边不累计负位移，反向移动第一帧立即跟手。 */
+    fun pullBy(delta: Float) = move((px + delta).coerceAtLeast(0f))
+
+    fun release() {
+        if (px == 0f || settling?.isActive == true) return
+        if (!animationsEnabled()) {
+            move(0f)
+            return
+        }
+        settling = scope.launch {
+            animate(px, 0f, animationSpec = spring(
+                dampingRatio = 1f, stiffness = DesignTokens.Motion.springSnapStiffness,
+            )) { value, _ -> px = value }
+        }
+    }
+}
+
+@Composable
+internal fun rememberDragOffset(): DragOffset {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { DragOffset(scope) }
 }
 
 /**

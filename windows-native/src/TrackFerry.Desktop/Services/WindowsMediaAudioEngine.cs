@@ -1,6 +1,5 @@
-using System.Security.Cryptography;
-using System.Text;
 using TrackFerry.CoreBridge.Audio;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Native;
 using Windows.Devices.Enumeration;
@@ -18,12 +17,14 @@ namespace TrackFerry.Desktop.Services;
 /// - 沙盒虚拟流（sandbox://）自动回退至 SynthFallbackAudioEngine，零报错；
 /// - 额外提供 PlayOneShotBytesAsync 供 AI 语音本机试听直接出声。
 /// </summary>
-public sealed class WindowsMediaAudioEngine : IAudioEngine
+public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
 {
     private readonly Func<string, string, string?, CancellationToken, Task<string?>> _streamDownloader;
-    private readonly Func<string> _streamCacheNamespace;
+    private readonly PlaybackCache _cache;
     private readonly SynthFallbackAudioEngine _sandboxFallback = new();
     private readonly MediaPlayer _player;
+    private MediaPlayer? _wmaPlayer;
+    private MediaPlayer ActivePlayer => _wmaPlayer ?? _player;
     private readonly MediaPlayer _previewPlayer;
     private readonly Func<string> _cacheDirectory;
     private string CacheDirectory => _cacheDirectory();
@@ -44,8 +45,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     private double _durationSeconds;
     private uint _sampleRateHz = 48000;
     private uint _bitDepth = 24;
-    private string? _lastPreloadedUri;
-    private string? _lastPreloadedPath;
+    private volatile bool _completeSource;
+    public bool HasCompleteSource => _completeSource && !_usingSandbox;
     private CancellationTokenSource? _loadCts;
     private readonly float[] _eqGains = new float[EqPresets.BandCount];
     private bool _eqEnabled = true;
@@ -73,11 +74,11 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public WindowsMediaAudioEngine(
         Func<string, string, string?, CancellationToken, Task<string?>> streamDownloader,
-        Func<string> streamCacheNamespace,
+        PlaybackCache cache,
         Func<string> cacheDirectory)
     {
         _streamDownloader = streamDownloader;
-        _streamCacheNamespace = streamCacheNamespace;
+        _cache = cache;
         _cacheDirectory = cacheDirectory;
         Directory.CreateDirectory(CacheDirectory);
 
@@ -109,10 +110,91 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     private void OnMediaEnded(MediaPlayer sender, object args)
     {
-        if (!_usingSandbox)
+        if (!_usingSandbox && _wmaPlayer is null)
         {
             TrackEnded?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    public async Task<bool> CanPlayWmaAsync(CancellationToken ct)
+    {
+        if (_disposed) return false;
+        try
+        {
+            // MFAudioFormat_WMAudioV8。系统组件可能被裁掉，查询失败时保留 MP3 路径。
+            var decoders = await new CodecQuery().FindAllAsync(CodecKind.Audio, CodecCategory.Decoder,
+                "{00000161-0000-0010-8000-00AA00389B71}").AsTask(ct).ConfigureAwait(false);
+            return decoders.Count > 0;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    public async Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_disposed || !File.Exists(path)) throw new FileNotFoundException();
+        var original = path.EndsWith(".wma", StringComparison.OrdinalIgnoreCase);
+        var previous = Interlocked.Exchange(ref _loadCts, null);
+        previous?.Cancel();
+        previous?.Dispose();
+        _usingSandbox = false;
+        _completeSource = false;
+        _durationSeconds = track.Duration.TotalSeconds;
+        _sampleRateHz = (uint)Math.Max(track.SampleRateHz, 0);
+        _bitDepth = (uint)Math.Max(track.BitDepth, 0);
+        // 每次打开单独绑定回调，旧文件晚到的解码错误不能让新歌换流。
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var broken = 0;
+        var player = new MediaPlayer
+        {
+            AutoPlay = false, AudioCategory = MediaPlayerAudioCategory.Media,
+            AudioDevice = _player.AudioDevice, Volume = _userVolume
+        };
+        CloseWmaPlayer();
+        _wmaPlayer = player;
+        player.MediaEnded += (_, _) =>
+        {
+            if (_wmaPlayer == player && !ct.IsCancellationRequested && Volatile.Read(ref broken) == 0)
+                TrackEnded?.Invoke(this, EventArgs.Empty);
+        };
+        player.MediaOpened += (_, _) => opened.TrySetResult();
+        player.MediaFailed += (_, args) =>
+        {
+            if (_wmaPlayer != player || _disposed || ct.IsCancellationRequested || Interlocked.Exchange(ref broken, 1) != 0) return;
+            var decode = original && args.Error is MediaPlayerError.DecodingError or MediaPlayerError.SourceNotSupported;
+            if (opened.TrySetException(decode ? new WmaDecodeException() : new IOException("播放器无法打开这首歌。"))) return;
+            var position = TimeSpan.Zero;
+            try { position = player.PlaybackSession.Position; } catch { }
+            failed(new(decode, position));
+        };
+        try
+        {
+            player.Source = MediaSource.CreateFromUri(new Uri(path, UriKind.Absolute));
+            await opened.Task.WaitAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (_wmaPlayer != player) throw new OperationCanceledException();
+            _completeSource = true;
+        }
+        catch
+        {
+            CloseWmaPlayer(player);
+            throw;
+        }
+    }
+
+    private void CloseWmaPlayer(MediaPlayer? expected = null)
+    {
+        var player = expected ?? _wmaPlayer;
+        if (player is null || Interlocked.CompareExchange(ref _wmaPlayer, null, player) != player) return;
+        _completeSource = false;
+        try
+        {
+            var source = player.Source as MediaSource;
+            player.Source = null;
+            source?.Dispose();
+        }
+        catch (Exception) { }
+        player.Dispose();
     }
 
     /// <summary>
@@ -124,52 +206,31 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public (string? CachedPath, string CachePath) GetRangeCachePaths(TrackItem track, string streamUri)
     {
-        var hash = StreamCacheKey(track, streamUri);
+        var hash = _cache.StreamKey(track, streamUri);
         var directory = CacheDirectory;
         var existing = FindCachedAudioByPrefix(directory, hash);
-        if (existing is null) TrimStreamCache();
         return (existing, Path.Combine(directory, hash + ".audio"));
     }
 
     public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
     {
+        // 额外预取由播放队列统一管理，不能在这里另开无取消、无上限的下载。
+        if (gaplessPreload) return;
+        CloseWmaPlayer();
+        _completeSource = false;
         if (NativeAudioEngine.IsSandboxUri(streamUri))
         {
-            if (!gaplessPreload)
-            {
-                _usingSandbox = true;
-                SafePauseMediaPlayer();
-            }
-            await _sandboxFallback.LoadTrackAsync(track, streamUri, gaplessPreload, ct).ConfigureAwait(false);
+            _usingSandbox = true;
+            SafePauseMediaPlayer();
+            await _sandboxFallback.LoadTrackAsync(track, streamUri, false, ct).ConfigureAwait(false);
             return;
         }
 
-        if (gaplessPreload)
-        {
-            // 后台预热下一首流文件，不打断当前播放
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    var cached = await ResolvePlayableLocalPathAsync(track, streamUri, CancellationToken.None).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(cached))
-                    {
-                        lock (_sync)
-                        {
-                            _lastPreloadedUri = streamUri;
-                            _lastPreloadedPath = cached;
-                        }
-                    }
-                }
-                catch { }
-            }, CancellationToken.None);
-            return;
-        }
-
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
-        _loadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var loadToken = _loadCts.Token;
+        var loading = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var loadToken = loading.Token;
+        var prior = Interlocked.Exchange(ref _loadCts, loading);
+        prior?.Cancel();
+        prior?.Dispose();
 
         _usingSandbox = false;
         _ = _sandboxFallback.PauseAsync();
@@ -177,34 +238,37 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         _sampleRateHz = (uint)Math.Clamp(track.SampleRateHz > 0 ? track.SampleRateHz : 48000, 8000, 384000);
         _bitDepth = (uint)Math.Clamp(track.BitDepth > 0 ? track.BitDepth : 24, 16, 32);
 
-        string? localPath = null;
-        lock (_sync)
-        {
-            if (string.Equals(_lastPreloadedUri, streamUri, StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(_lastPreloadedPath) &&
-                File.Exists(_lastPreloadedPath))
-            {
-                localPath = _lastPreloadedPath;
-            }
-        }
-
-        localPath ??= await ResolvePlayableLocalPathAsync(track, streamUri, loadToken).ConfigureAwait(false);
+        var localPath = await ResolvePlayableLocalPathAsync(track, streamUri, loadToken).ConfigureAwait(false);
         if (loadToken.IsCancellationRequested) return;
 
         if (!string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
         {
             try
             {
-                SetPlayerSource(MediaSource.CreateFromUri(new Uri(localPath, UriKind.Absolute)));
+                var source = MediaSource.CreateFromUri(new Uri(localPath, UriKind.Absolute));
+                try
+                {
+                    if (PlaybackCache.IsTemporary(localPath))
+                    {
+                        await source.OpenAsync().AsTask(loadToken).ConfigureAwait(false);
+                        loadToken.ThrowIfCancellationRequested();
+                        if (source.State != MediaSourceState.Opened) throw new InvalidDataException();
+                    }
+                    SetPlayerSource(source);
+                    _completeSource = true;
+                }
+                catch { source.Dispose(); throw; }
                 ApplyEffectiveVolume();
                 return;
             }
             catch (Exception ex)
             {
+                if (PlaybackCache.IsTemporary(localPath)) throw;
                 TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放器", "本地缓存文件打不开", ex);
                 // 解码器异常时退回沙盒时钟避免崩溃
             }
         }
+        else if (PlaybackCache.IsTemporary(streamUri)) throw new FileNotFoundException();
         else if (Uri.TryCreate(streamUri, UriKind.Absolute, out var directUri) &&
                  !streamUri.Contains("/api/client/v1/", StringComparison.OrdinalIgnoreCase))
         {
@@ -246,7 +310,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             return null;
         }
 
-        var hash = StreamCacheKey(track, streamUri);
+        var hash = _cache.StreamKey(track, streamUri);
         // 通配匹配任意已知音频扩展名（.flac / .mp3 / .m4a / .wav / .ogg），彻底解决 FLAC 缓存未命中重复下载
         var directory = CacheDirectory;
         var existing = FindCachedAudioByPrefix(directory, hash);
@@ -263,19 +327,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             return null;
         }
 
-        TrimStreamCache();
         return savedPath;
-    }
-
-    private string StreamCacheKey(TrackItem track, string streamUri)
-    {
-        var mediaOptions = new Uri(streamUri).Query.TrimStart('?').Split('&')
-            .Where(option => option.StartsWith("quality=", StringComparison.OrdinalIgnoreCase) ||
-                             option.StartsWith("codec=", StringComparison.OrdinalIgnoreCase))
-            .Select(option => option.ToLowerInvariant())
-            .OrderBy(option => option, StringComparer.Ordinal);
-        var identity = string.Join('\n', _streamCacheNamespace(), track.Id, track.MediaRevision, string.Join('&', mediaOptions));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant()[..24];
     }
 
     private static string? FindCachedAudioByPrefix(string dir, string prefix)
@@ -285,11 +337,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             if (!Directory.Exists(dir)) return null;
             foreach (var f in Directory.EnumerateFiles(dir, $"{prefix}.*"))
             {
-                if (f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
-                    f.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                if (!CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(f))) continue;
                 if (new FileInfo(f).Length > 1024)
                 {
                     return EnsurePlayableFileExtension(f);
@@ -368,25 +416,6 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         catch { }
     }
 
-    private void TrimStreamCache()
-    {
-        try
-        {
-            CleanupOldPreviewFiles();
-            var files = new DirectoryInfo(CacheDirectory)
-                .GetFiles()
-                .Where(file => TrackFerry.CoreBridge.Data.CoreMusicRepository.IsStreamCacheFile(file.Name))
-                .OrderByDescending(f => f.LastWriteTimeUtc)
-                .Skip(24)
-                .ToList();
-            foreach (var f in files)
-            {
-                try { f.Delete(); } catch { }
-            }
-        }
-        catch { }
-    }
-
     /// <summary>
     /// 播放一次性短音频字节（专用于 AI 语音本机试听，返回是否成功出声）。
     /// </summary>
@@ -416,6 +445,11 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
     public Task PlayAsync(CancellationToken ct = default)
     {
         if (_usingSandbox) return _sandboxFallback.PlayAsync(ct);
+        if (_wmaPlayer is { } player)
+        {
+            player.Play();
+            return Task.CompletedTask;
+        }
         try { _player.Play(); } catch { }
         return Task.CompletedTask;
     }
@@ -429,11 +463,18 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     public Task StopAsync(CancellationToken ct = default)
     {
+        CloseWmaPlayer();
         if (_usingSandbox) return _sandboxFallback.StopAsync(ct);
         try
         {
             _player.Pause();
-            _player.PlaybackSession.Position = TimeSpan.Zero;
+            if (_currentMediaSource?.Uri is { IsFile: true } uri && PlaybackCache.IsTemporary(uri.LocalPath))
+            {
+                _player.Source = null;
+                Interlocked.Exchange(ref _currentMediaSource, null)?.Dispose();
+                _completeSource = false;
+            }
+            else _player.PlaybackSession.Position = TimeSpan.Zero;
         }
         catch { }
         return Task.CompletedTask;
@@ -450,7 +491,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             var clamped = position < TimeSpan.Zero ? TimeSpan.Zero : position;
-            _player.PlaybackSession.Position = clamped;
+            ActivePlayer.PlaybackSession.Position = clamped;
         }
         catch { }
         return Task.FromResult(gen);
@@ -468,6 +509,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         try
         {
             _player.Volume = Math.Clamp(_userVolume, 0.0, 1.0);
+            if (_wmaPlayer is { } player) player.Volume = _player.Volume;
         }
         catch { }
     }
@@ -478,35 +520,30 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
         bool autoSampleRateSwitch,
         CancellationToken ct = default)
     {
+        if (_disposed || mode == WasapiOutputMode.ExclusiveBitPerfect) return false;
+        try
+        {
+            DeviceInformation? device = null;
+            if (!string.IsNullOrWhiteSpace(deviceId) && !string.Equals(deviceId, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                device = await DeviceInformation.CreateFromIdAsync(deviceId).AsTask(ct).ConfigureAwait(false);
+                if (device is null) return false;
+            }
+            if (_disposed || ct.IsCancellationRequested) return false;
+            _player.AudioDevice = device;
+            if (_wmaPlayer is { } player) player.AudioDevice = device;
+        }
+        catch (Exception) { return false; }
+
         SelectedDeviceId = deviceId;
         AutoSampleRateSwitch = autoSampleRateSwitch;
-
-        if (!string.IsNullOrWhiteSpace(deviceId) && !string.Equals(deviceId, "default", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var info = await DeviceInformation.CreateFromIdAsync(deviceId).AsTask().ConfigureAwait(false);
-                if (info is not null)
-                {
-                    _player.AudioDevice = info;
-                }
-            }
-            catch { }
-        }
-        else
-        {
-            try { _player.AudioDevice = null; } catch { }
-        }
-
-        // Media Foundation 兜底引擎仅支持共享混音模式，不支持 WASAPI 独占，绝不谎报独占成功
         OutputMode = WasapiOutputMode.Shared;
-        await _sandboxFallback.ConfigureOutputAsync(deviceId, WasapiOutputMode.Shared, autoSampleRateSwitch, ct).ConfigureAwait(false);
-        return mode != WasapiOutputMode.ExclusiveBitPerfect;
+        return await _sandboxFallback.ConfigureOutputAsync(deviceId, WasapiOutputMode.Shared, autoSampleRateSwitch, ct).ConfigureAwait(false);
     }
 
     private void TriggerDeviceRefreshAsync()
     {
-        if (Interlocked.Exchange(ref _deviceRefreshRunning, 1) == 1) return;
+        if (_disposed || Interlocked.Exchange(ref _deviceRefreshRunning, 1) == 1) return;
         _ = Task.Run(async () =>
         {
             try
@@ -514,25 +551,23 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
                 var selector = MediaDevice.GetAudioRenderSelector();
                 var defaultId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
                 var devices = await DeviceInformation.FindAllAsync(selector).AsTask().ConfigureAwait(false);
-                if (devices.Count > 0)
+                var list = new List<AudioDeviceInfo>(devices.Count + 1)
                 {
-                    var list = new List<AudioDeviceInfo>(devices.Count + 1)
-                    {
-                        new("default", "系统默认输出设备（跟随 Windows 混音器）", true, false, 192000, 24)
-                    };
-                    foreach (var d in devices)
-                    {
-                        list.Add(new AudioDeviceInfo(
-                            d.Id,
-                            d.Name,
-                            string.Equals(d.Id, defaultId, StringComparison.OrdinalIgnoreCase),
-                            false,
-                            192000,
-                            24));
-                    }
-                    _cachedDevices = list;
-                    DevicesRefreshed?.Invoke(this, EventArgs.Empty);
+                    new("default", "系统默认输出设备（跟随 Windows 混音器）", true, false, 192000, 24)
+                };
+                foreach (var d in devices)
+                {
+                    list.Add(new AudioDeviceInfo(
+                        d.Id,
+                        d.Name,
+                        string.Equals(d.Id, defaultId, StringComparison.OrdinalIgnoreCase),
+                        false,
+                        192000,
+                        24));
                 }
+                if (_disposed || _cachedDevices.SequenceEqual(list)) return;
+                _cachedDevices = list;
+                DevicesRefreshed?.Invoke(this, EventArgs.Empty);
             }
             catch { }
             finally
@@ -541,6 +576,9 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
             }
         });
     }
+
+    // 刷新通知只读取缓存，避免重新发起一轮枚举。
+    internal IReadOnlyList<AudioDeviceInfo> CachedDevices => _cachedDevices;
 
     public IReadOnlyList<AudioDeviceInfo> EnumerateDevices()
     {
@@ -569,7 +607,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
         try
         {
-            var session = _player.PlaybackSession;
+            var session = ActivePlayer.PlaybackSession;
             var pos = session.Position.TotalSeconds;
             var dur = session.NaturalDuration.TotalSeconds;
             if (double.IsNaN(dur) || double.IsInfinity(dur) || dur <= 0.1) dur = _durationSeconds;
@@ -634,15 +672,17 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine
 
     private void SafePauseMediaPlayer()
     {
-        try { _player.Pause(); } catch { }
+        try { ActivePlayer.Pause(); } catch { }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
+        CloseWmaPlayer();
+        var loading = Interlocked.Exchange(ref _loadCts, null);
+        loading?.Cancel();
+        loading?.Dispose();
         _player.MediaEnded -= OnMediaEnded;
         try { _currentMediaSource?.Dispose(); } catch { }
         try { _previewMediaSource?.Dispose(); } catch { }

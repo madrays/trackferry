@@ -588,6 +588,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   useEffect(() => { keepNext = false; }, []);
   const [lib, setLib] = useState<LibraryStatus | null>(keptLib);
   const [foldersReady, setFoldersReady] = useState(false);
+  const [totalMVs, setTotalMVs] = useState(0);
   const [fn, setFn] = useState<FeiniuInfo | null>(localPlayer() ? null : keptFn);
   const [error, setError] = useState<string | null>(null);
   const lead = shelf?.newest?.find((a) => a.cover) ?? shelf?.wall?.[0];
@@ -608,6 +609,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
         if (!on) return;
         setLib(keptLib = l.library);
         setFoldersReady(!!l.folders_enabled && !!l.folders_available);
+        setTotalMVs(l.total_mvs ?? 0);
         setFn(keptFn = f);
         // Every draw differs; keep the one already on screen.
         if (!l.library.running && (fresh.current || !keptShelf || (await api.shelf()).albums !== keptShelf.albums)) {
@@ -649,7 +651,8 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
 
   if (!lib || (!localPlayer() && canSettings && !fn && !error)) return error ? <Notice tone="error" title={error} /> : <div className="boot"><span className="spinner" /></div>;
   const n = (v: number) => v.toLocaleString('zh-CN');
-  const title = <h1><span className="num">{n(running ? Math.max(lib.seen, lib.tracks) : lib.tracks)}</span> 首歌</h1>;
+  const videosOnly = !running && !lib.tracks && foldersReady && totalMVs > 0;
+  const title = videosOnly ? <h1><span className="num">{n(totalMVs)}</span> 个 MV</h1> : <h1><span className="num">{n(running ? Math.max(lib.seen, lib.tracks) : lib.tracks)}</span> 首歌</h1>;
   const artists = shelf?.artists ?? [];
   const newest = shelf?.newest ?? [];
   // Without the wall, 换一批 only redraws the picks, so it sits in their heading instead of floating alone.
@@ -669,7 +672,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
     <div className="library">
       <header className="lib-head">
         {localPlayer() ? <div className="listen-library-title">{title}{lib.tracks > 0 && <RandomButton />}</div> : title}
-        <p className="lib-sub">{running ? (localPlayer() ? '正在读取曲库' : syncing.length ? `正在从${pad(syncing.join('、'))}同步` : '正在扫描音乐文件夹') : <>{shelf && shelf.albums > 0 && <>{n(shelf.albums)} 张专辑，</>}{n(lib.artists)} 位歌手{from ? <>，来自{pad(from)}</> : !localPlayer() && lib.tracks > 0 && <>，来自音乐文件夹</>}</>}</p>
+        <p className="lib-sub">{videosOnly ? '在文件夹里选择视频播放' : running ? (localPlayer() ? '正在读取曲库' : syncing.length ? `正在从${pad(syncing.join('、'))}同步` : '正在扫描音乐文件夹') : <>{shelf && shelf.albums > 0 && <>{n(shelf.albums)} 张专辑，</>}{n(lib.artists)} 位歌手{from ? <>，来自{pad(from)}</> : !localPlayer() && lib.tracks > 0 && <>，来自音乐文件夹</>}</>}</p>
         <a className="lib-search glass" href="#/search" onClick={(e) => { e.preventDefault(); navigate({ page: 'search' }); }}>
           <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           <span>歌名、歌手、专辑</span>
@@ -693,7 +696,7 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
         <Notice tone="error" title="飞牛音乐的登录已失效">
           <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account' })}>重新登录</button></div>
         </Notice>
-      ) : !from && !running && lib.tracks === 0 && (
+      ) : !videosOnly && !from && !running && lib.tracks === 0 && (
         <Notice tone="warn" title="曲库还是空的">
           <p>{localPlayer() ? '曲库里还没有歌，可以去搜索已接入的音乐。' : canSettings ? '连接飞牛音乐、Navidrome、Jellyfin 或 Emby，或者把音乐文件夹只读挂载到容器的 /music。' : '请管理员在设置里连接曲库。'}</p>
           {!localPlayer() && canSettings && <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account' })}>去设置</button></div>}

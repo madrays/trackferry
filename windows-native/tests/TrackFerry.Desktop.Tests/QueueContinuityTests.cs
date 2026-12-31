@@ -1,0 +1,150 @@
+using TrackFerry.CoreBridge.Audio;
+using TrackFerry.CoreBridge.Data;
+using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
+using Xunit;
+
+namespace TrackFerry.Desktop.Tests;
+
+public sealed class QueueContinuityTests
+{
+    private static TrackItem Song(int id) => new(id.ToString(), $"虚构歌曲{id}", "", "蓝鸟", "", "小岛",
+        TimeSpan.FromMinutes(3), "flac", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
+
+    [Fact]
+    public async Task ArchiveRestoresLastPageAndKeepsDuplicatePositions()
+    {
+        var tracks = Enumerable.Range(1, 734).Select(Song).Append(Song(2)).ToArray();
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        await store.RestoreAfterUpdateAsync(new(tracks, 734, null, false, "2", false, 31, PlaybackMode.Shuffle, 0));
+        Assert.Equal(735, store.QueueTotalCount);
+        Assert.Equal(734, store.CurrentQueueIndex + store.QueuePageOffset);
+        Assert.Equal(31, store.PositionSeconds);
+        Assert.False(store.IsPlaying);
+        await store.BrowseQueuePageAsync(-1);
+        var snapshot = store.CaptureSessionSnapshot()!;
+        Assert.Equal(tracks, snapshot.Tracks);
+        Assert.Equal(734, snapshot.Index);
+        Assert.Equal(PlaybackMode.Shuffle, snapshot.Mode);
+        store.EnqueueNext(Song(9));
+        Assert.Equal("9", store.CaptureSessionSnapshot()!.Tracks[735].Id);
+    }
+
+    [Fact]
+    public void LocateRechecksIdentityAndInvalidatesWhenServerChanges()
+    {
+        var current = true;
+        using var queue = new SelectionPlaybackQueue(Enumerable.Range(1, 709).Select(Song), () => current);
+        Assert.Equal(708, queue.Locate("709", 1, default));
+        Assert.Equal(-1, queue.Locate("710", 1, default));
+        Assert.Throws<OperationCanceledException>(() => queue.Complete(new CancellationToken(true)));
+        current = false;
+        Assert.Throws<InvalidDataException>(() => queue.Read(0, 60));
+    }
+
+    [Fact]
+    public async Task LostLastSongStartsAtFirstPlayableWithoutBorrowingTime()
+    {
+        var rows = Enumerable.Range(1, 401).Select(Song).ToArray();
+        rows[0] = rows[0] with { Restricted = true };
+        rows[^1] = rows[^1] with { IsMissing = true };
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        await store.RestoreAfterUpdateAsync(new(rows, 400, null, false, "401", false, 42, PlaybackMode.RepeatOne, 0));
+        Assert.Equal("2", store.CurrentTrack?.Id);
+        Assert.Equal(0, store.PositionSeconds);
+    }
+
+    [Fact]
+    public async Task FilterAndRemoveByOccurrenceKeepCurrentAndAllOtherPages()
+    {
+        var rows = Enumerable.Range(1, 604).Select(Song).ToArray();
+        rows[80] = rows[482] = rows[603] = Song(9999);
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        await store.RestoreAfterUpdateAsync(new(rows, 482, null, false, "9999", false, 37, PlaybackMode.RepeatAll, 0));
+        var matches = await store.SearchQueueAsync("歌曲9999", default);
+        Assert.Equal(new[] { 80, 482, 603 }, matches.Select(m => m.Index));
+        Assert.False((await store.RemoveSelectedAsync(matches)).Ok);
+        Assert.True((await store.RemoveSelectedAsync([matches[0], matches[2]])).Ok);
+        Assert.False((await store.RemoveSelectedAsync([matches[0]])).Ok);
+        var saved = await store.PlaylistQueueAsync(default);
+        Assert.Equal(602, saved.Count);
+        Assert.Equal("9999", saved[481].Id);
+        Assert.Equal(37, store.PositionSeconds);
+        Assert.Single(await store.SearchQueueAsync("9999", default));
+    }
+
+    [Fact]
+    public async Task PausedVersionSwapOnlyChangesSelectedOccurrenceAndPreservesProgress()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        var songs = Enumerable.Range(1, 507).Select(Song).Append(Song(8)).ToArray();
+        await store.RestoreAfterUpdateAsync(new(songs, 507, null, false, "8", false, 23, PlaybackMode.RepeatOne, 0));
+        var before = store.QueueRevision;
+        Assert.True((await store.ChangeVersionAsync(songs[^1], Song(700), before)).Ok);
+        Assert.False(store.IsPlaying);
+        Assert.Equal(23, store.PositionSeconds);
+        var rows = await store.PlaylistQueueAsync(default);
+        Assert.Equal("8", rows[7].Id);
+        Assert.Equal("700", rows[507].Id);
+        Assert.False((await store.ChangeVersionAsync(songs[^1], Song(701), before)).Ok);
+    }
+
+    [Fact]
+    public async Task SearchesAndConfirmedPlaybackAreIndependentAndScoped()
+    {
+        var folder = Directory.CreateTempSubdirectory("tf-journal-");
+        try
+        {
+            var book = new SearchJournal(folder.FullName);
+            book.Search("one:7", "  岛 ");
+            using var audio = new SynthFallbackAudioEngine();
+            using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+            await store.PlayQueueAsync([Song(3) with { Restricted = true }], onConfirmed: t => book.Confirm("one:7", t));
+            Assert.Empty(book.Read("one:7").Songs);
+            await store.PlayQueueAsync([Song(3), Song(4)], 1, onConfirmed: t => book.Confirm("one:7", t));
+            store.SyncFromClock();
+            Assert.Equal("4", Assert.Single(book.Read("one:7").Songs).Id);
+            Assert.Empty(book.Read("one:8").Songs);
+            Assert.Empty(book.Read("two:7").Queries);
+            book.Clear("one:7", true);
+            Assert.Empty(book.Read("one:7").Songs);
+            Assert.Equal("岛", Assert.Single(book.Read("one:7").Queries));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void NewAutosaveDoesNotDeleteNamedOrdersOrAnotherAccount()
+    {
+        var dir = Directory.CreateTempSubdirectory("tf-archive-");
+        try
+        {
+            var auto = Path.Combine(dir.FullName, "account.json");
+            var named = auto + "." + Guid.NewGuid().ToString("N") + ".archive";
+            string Add(string file, string? id = null)
+            {
+                var path = PlaybackArchiveFiles.OrderPath(file, id ?? Guid.NewGuid().ToString("N"))!;
+                File.WriteAllText(path, "虚构顺序");
+                return path;
+            }
+            var old = Add(auto);
+            var manual = Add(named);
+            var other = Add(Path.Combine(dir.FullName, "other.json"));
+            var id = Guid.NewGuid().ToString("N");
+            var active = Add(auto, id);
+            PlaybackArchiveFiles.CleanOrders(auto, id);
+            Assert.False(File.Exists(old));
+            Assert.True(File.Exists(active));
+            Assert.True(File.Exists(manual));
+            PlaybackArchiveFiles.CleanOrders(named);
+            Assert.False(File.Exists(manual));
+            Assert.True(File.Exists(active));
+            Assert.True(File.Exists(other));
+        }
+        finally { dir.Delete(true); }
+    }
+}

@@ -9,15 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -58,35 +49,38 @@ class SecondOrderSpring(
         v = 0f
     }
 
+    /** 同向叠加位移时保留回落速度，避免高频触点每次都重置阻尼。 */
+    fun displace(delta: Float, limit: Float) {
+        if ((x - to) * delta < 0f) set(to)
+        x = (x + delta).coerceIn(to - limit, to + limit)
+    }
+
     val calm: Boolean
         get() = abs(x - to) < 0.002f && abs(v) < 0.02f
 }
 
 /**
- * 果冻透镜物理状态机（1:1 移植 `web/src/components/jelly.ts`）：
- * - 5 根独立二阶弹簧：`x(290, 0.86)`、`tall(300, 0.22, 1)`、`lift(300, 0.8)`、`px(320, 0.6)`、`py(260, 0.34)`；
- * - 4ms 固定子步积分，防止高刷/掉帧时的数值发散；
- * - 通过 `withFrameNanos` 按需唤醒，全部弹簧收敛后自动停帧，静止期零耗电。
+ * 横向以从左数的格为单位。折叠和改宽只改变一格有多宽，不再逐帧追赶旧的像素位置。
+ * 手指直接接管中心，拖动的伸展量独立回落；松手后才由位置弹簧吸到目标格。
  */
 @Stable
-class JellyPhysicsState(
+internal class JellyPhysicsState(
     private val scope: CoroutineScope,
+    initialSlot: Int,
+    private val animationsEnabled: () -> Boolean = { android.animation.ValueAnimator.areAnimatorsEnabled() },
 ) {
-    private val xSpring = SecondOrderSpring(290f, 0.86f)
-    private val tallSpring = SecondOrderSpring(300f, 0.22f, 1f)
-    private val liftSpring = SecondOrderSpring(300f, 0.8f)
+    private val xSpring = SecondOrderSpring(DesignTokens.Motion.springSnapStiffness, 0.78f, initialSlot.coerceAtLeast(0).toFloat())
+    private val stretchSpring = SecondOrderSpring(440f, 0.91f)
+    private val tallSpring = SecondOrderSpring(300f, 0.42f, 1f)
+    private val liftSpring = SecondOrderSpring(380f, 0.8f)
     private val pxSpring = SecondOrderSpring(320f, 0.6f)
-    private val pySpring = SecondOrderSpring(260f, 0.34f)
-    private val allSprings = arrayOf(xSpring, tallSpring, liftSpring, pxSpring, pySpring)
-
+    private val pySpring = SecondOrderSpring(260f, 0.46f)
+    private val springs = arrayOf(xSpring, stretchSpring, tallSpring, liftSpring, pxSpring, pySpring)
     private var frameJob: Job? = null
-    private var placed: Boolean = false
+    private var placed = initialSlot >= 0
+    private var held = false
 
-    var held: Boolean = false
-        private set
-
-    // 透镜实时渲染状态
-    var lensOffsetX by mutableFloatStateOf(0f)
+    var lensOffsetX by mutableFloatStateOf(xSpring.x)
         private set
     var lensOffsetY by mutableFloatStateOf(0f)
         private set
@@ -96,8 +90,9 @@ class JellyPhysicsState(
         private set
     var lift by mutableFloatStateOf(0f)
         private set
+    var stretch by mutableFloatStateOf(0f)
+        private set
 
-    // 胶囊整体形变实时渲染状态
     var boxOffsetX by mutableFloatStateOf(0f)
         private set
     var boxOffsetY by mutableFloatStateOf(0f)
@@ -107,130 +102,118 @@ class JellyPhysicsState(
     var boxScaleY by mutableFloatStateOf(1f)
         private set
 
-    // 内部同步缓存，供 Tab 图标临近形变读取
-    private var tallCurrent by mutableFloatStateOf(1f)
-    private var pyCurrent by mutableFloatStateOf(0f)
+    fun select(slot: Int) {
+        if (held) return
+        if (slot < 0) {
+            // 搜索在胶囊外。下次按下时直接出现在指下。
+            placed = false
+            settle()
+        } else if (!placed || xSpring.to != slot.toFloat()) {
+            aim(slot)
+            wake()
+        }
+    }
 
-    /** 速度归一化项：静止为 0，上限 0.1（严格对齐 jelly.ts:64）。 */
-    private val speed: Float
-        get() = min(0.1f, abs(xSpring.v) / 11000f)
-
-    /** 移动到目标左侧像素位置；首次布局直接瞬移到位。 */
-    fun go(leftPx: Float) {
+    private fun aim(slot: Int) {
         if (!placed) {
-            put(leftPx)
+            placed = true
+            xSpring.set(slot.toFloat())
+            publish()
+        } else {
+            if (xSpring.v * (slot - xSpring.x) < 0f) xSpring.set(xSpring.x)
+            xSpring.to = slot.toFloat()
+        }
+    }
+
+    fun press(slot: Int) {
+        held = true
+        aim(slot)
+        wake()
+    }
+
+    fun drag(slot: Float, overX: Float, dy: Float) {
+        // 直接定位会清除 x 的速度。单独积累指尖走过的距离，反向时丢掉上次的拉力。
+        stretchSpring.displace((slot - xSpring.to) * 1.6f, limit = 1f)
+        xSpring.set(slot)
+        pxSpring.to = softClamp(overX, 7f)
+        pySpring.to = softClamp(dy, 9f)
+        wake(followFinger = true)
+    }
+
+    fun release(slot: Int) {
+        held = false
+        pxSpring.to = 0f
+        pySpring.to = 0f
+        if (slot < 0) {
+            select(slot)
             return
         }
-        if (abs(leftPx - xSpring.to) < 0.5f) return
-        xSpring.to = leftPx
+        aim(slot)
         wake()
     }
 
-    /** 立即落位（用于首次布局或容器尺寸变化）。 */
-    fun put(leftPx: Float) {
-        placed = true
-        xSpring.set(leftPx)
-        publish()
-    }
-
-    /** 手指按住或松开胶囊。 */
-    fun hold(on: Boolean) {
-        held = on
-        if (!on) {
-            pxSpring.to = 0f
-            pySpring.to = 0f
-        }
-        wake()
-    }
-
-    /**
-     * 手指越界或偏离中心拖拽时的柔阻尼形变（tanh 柔限幅：`most * tanh(v / (most * 9))`）。
-     */
-    fun drag(dx: Float, dy: Float) {
-        pxSpring.to = softClamp(dx, 7f)
-        pySpring.to = softClamp(dy, 9f)
-        wake()
-    }
-
-    /** 停止物理帧循环并释放协程。 */
     fun stop() {
         frameJob?.cancel()
         frameJob = null
     }
 
-    /**
-     * 计算指定 Tab 图标的临近放大系数（横向），当透镜靠近该 Tab 时产生弹性放大。
-     *
-     * @param tabCenterPx Tab 中心相对于胶囊内容区左缘的像素坐标
-     * @param tabWidthPx 单个 Tab 的像素宽度
-     */
-    fun iconScale(tabCenterPx: Float, tabWidthPx: Float): Float {
-        val near = iconProximity(tabCenterPx, tabWidthPx)
-        return 1f + 0.13f * near
-    }
-
-    /**
-     * 计算指定 Tab 图标的纵向弹性缩放（叠合 `tall` 弹簧余震，对齐 jelly.ts:73）。
-     */
-    fun iconScaleY(tabCenterPx: Float, tabWidthPx: Float): Float {
-        val near = iconProximity(tabCenterPx, tabWidthPx)
-        return 1f + 0.13f * near + (tallCurrent - 1f) * 0.5f * near
-    }
-
-    /**
-     * 计算指定 Tab 图标随手指垂直拖拽产生的微幅上浮/下沉偏移。
-     */
-    fun iconOffsetY(tabCenterPx: Float, tabWidthPx: Float): Float {
-        val near = iconProximity(tabCenterPx, tabWidthPx)
-        return if (near > 0f) pyCurrent * 0.5f else 0f
-    }
-
-    private fun iconProximity(tabCenterPx: Float, tabWidthPx: Float): Float {
-        if (tabWidthPx <= 1f || lift <= 0.001f) return 0f
-        val lensCenterPx = lensOffsetX + tabWidthPx * 0.5f
-        val dist = abs(tabCenterPx - lensCenterPx)
-        return max(0f, 1f - dist / (tabWidthPx * 0.9f)) * lift
-    }
+    fun iconProximity(slot: Int): Float = max(0f, 1f - abs(slot - lensOffsetX) / 0.9f) * lift
 
     private fun softClamp(v: Float, most: Float): Float =
-        (most * tanh((v / (most * 9f)).toDouble())).toFloat()
+        most * tanh(v / (most * 9f))
 
-    private fun wake() {
+    private val pull: Float
+        get() = (stretchSpring.x + xSpring.v / 12f).coerceIn(-1f, 1f)
+
+    private val raisedHeight get() = 1f + 0.055f * liftSpring.to
+
+    private fun settle() {
+        stop()
+        xSpring.set(xSpring.to)
+        stretchSpring.set(0f)
+        tallSpring.set(1f)
+        liftSpring.set(0f)
+        pxSpring.set(0f)
+        pySpring.set(0f)
+        publish()
+    }
+
+    private fun wake(followFinger: Boolean = false) {
+        if (!animationsEnabled()) {
+            settle()
+            return
+        }
+        if (followFinger) publish()
         if (frameJob?.isActive == true) return
         frameJob = scope.launch {
-            var lastNanos = 0L
-            while (true) {
-                var shouldContinue = true
-                withFrameNanos { now ->
-                    if (lastNanos == 0L) {
-                        lastNanos = now
-                        return@withFrameNanos
-                    }
-                    var dt = min(0.034f, ((now - lastNanos) / 1_000_000_000.0).toFloat())
-                    lastNanos = now
-                    if (dt <= 0f) return@withFrameNanos
-
-                    liftSpring.to = if (held || abs(xSpring.x - xSpring.to) > 10f) 1f else 0f
+            var last = 0L
+            do {
+                val calm = withFrameNanos { now ->
+                    // 从静止接手的第一帧就开始响应，之后按实际帧间隔积分。
+                    var dt = if (last == 0L) 1f / 120f else min(0.034f, (now - last) / 1_000_000_000f)
+                    last = now
                     while (dt > 0f) {
-                        val stepDt = min(dt, 0.004f)
-                        tallSpring.to = 1f + 0.17f * liftSpring.to - speed * 1.1f
-                        for (s in allSprings) {
-                            s.step(stepDt)
+                        val step = min(dt, 0.004f)
+                        liftSpring.to = when {
+                            held -> 1f
+                            abs(xSpring.x - xSpring.to) > 0.1f -> 0.66f
+                            else -> 0f
                         }
-                        dt -= 0.004f
+                        tallSpring.to = raisedHeight - 0.075f * abs(pull)
+                        for (s in springs) s.step(step)
+                        dt -= step
                     }
-
-                    val calm = !held && allSprings.all { it.calm }
-                    if (calm) {
-                        for (s in allSprings) {
-                            s.set(s.to)
-                        }
+                    // 长按不动也能停帧。松开、继续拖或换向时才重新唤醒。
+                    val done = springs.all { it.calm }
+                    if (done) {
+                        for (s in springs) s.set(s.to)
+                        // 目标高度也受上一子步的速度影响，停帧时去掉残余伸展。
+                        tallSpring.set(raisedHeight)
                     }
                     publish()
-                    shouldContinue = !calm
+                    done
                 }
-                if (!shouldContinue) break
-            }
+            } while (!calm)
             frameJob = null
         }
     }
@@ -242,99 +225,24 @@ class JellyPhysicsState(
         val grow = 1f + 0.014f * l
 
         lift = l
-        tallCurrent = tallSpring.x
-        pyCurrent = y
-
+        stretch = pull
         lensOffsetX = xSpring.x
         lensOffsetY = y * 0.55f
-        lensScaleX = 1f + 0.05f * l + speed
-        lensScaleY = tallSpring.x + abs(y) * 0.008f
-
-        val activeBox = l > 0.001f || p != 0f || y != 0f
-        if (activeBox) {
-            boxOffsetX = p
-            boxOffsetY = y * 0.4f
-            boxScaleX = grow + abs(p) * 0.003f - abs(y) * 0.002f
-            boxScaleY = grow - abs(p) * 0.004f + abs(y) * 0.006f
-        } else {
-            boxOffsetX = 0f
-            boxOffsetY = 0f
-            boxScaleX = 1f
-            boxScaleY = 1f
-        }
+        lensScaleX = 1f + 0.024f * l + 0.15f * abs(stretch)
+        lensScaleY = tallSpring.x
+        boxOffsetX = p
+        boxOffsetY = y * 0.4f
+        boxScaleX = grow + abs(p) * 0.003f - abs(y) * 0.002f
+        boxScaleY = grow - abs(p) * 0.004f + abs(y) * 0.006f
     }
 }
 
 @Composable
-fun rememberJellyPhysicsState(): JellyPhysicsState {
+internal fun rememberJellyPhysicsState(initialSlot: Int, rtl: Boolean): JellyPhysicsState {
     val scope = rememberCoroutineScope()
-    val state = remember(scope) { JellyPhysicsState(scope) }
+    val state = remember(scope, rtl) { JellyPhysicsState(scope, initialSlot) }
     DisposableEffect(state) {
         onDispose { state.stop() }
     }
     return state
-}
-
-private val ChromaticCyan = Color(0xFF8FC9DC)
-private val ChromaticPeach = Color(0xFFFFC2A4)
-
-/**
- * 运动态果冻透镜光学色散边缘高光（致敬 `app.css` `--lens-move-shadow`）：
- * 左缘青色 `#8FC9DC` + 右缘蜜桃色 `#FFC2A4` + 顶缘水滴镜面高光，随 `lift` 进度平滑显隐。
- */
-fun Modifier.jellyLensChromaticRim(
-    liftProgress: Float,
-    cornerRadius: Dp,
-    isDark: Boolean,
-): Modifier = drawWithContent {
-    drawContent()
-    val l = liftProgress.coerceIn(0f, 1f)
-    if (l <= 0.01f) return@drawWithContent
-
-    val r = cornerRadius.toPx()
-    val cr = CornerRadius(r, r)
-
-    // 左青右桃色散外缘折射描边
-    val chromaticStroke = Brush.horizontalGradient(
-        colorStops = arrayOf(
-            0.00f to ChromaticCyan.copy(alpha = (if (isDark) 0.78f else 0.72f) * l),
-            0.26f to ChromaticCyan.copy(alpha = (if (isDark) 0.24f else 0.20f) * l),
-            0.50f to Color.White.copy(alpha = (if (isDark) 0.34f else 0.60f) * l),
-            0.74f to ChromaticPeach.copy(alpha = (if (isDark) 0.26f else 0.22f) * l),
-            1.00f to ChromaticPeach.copy(alpha = (if (isDark) 0.82f else 0.75f) * l),
-        ),
-        startX = 0f,
-        endX = size.width,
-    )
-    drawRoundRect(
-        brush = chromaticStroke,
-        cornerRadius = cr,
-        style = Stroke(width = 1.4.dp.toPx()),
-    )
-
-    // 左缘柔和青色内晕 + 右缘蜜桃色内晕
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colorStops = arrayOf(
-                0.00f to ChromaticCyan.copy(alpha = 0.20f * l),
-                0.22f to Color.Transparent,
-                0.78f to Color.Transparent,
-                1.00f to ChromaticPeach.copy(alpha = 0.22f * l),
-            ),
-            startX = 0f,
-            endX = size.width,
-        ),
-        cornerRadius = cr,
-    )
-
-    // 顶部水滴拱形镜面反光
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            0.00f to Color.White.copy(alpha = (if (isDark) 0.24f else 0.50f) * l),
-            0.42f to Color.Transparent,
-            startY = 0f,
-            endY = size.height * 0.55f,
-        ),
-        cornerRadius = cr,
-    )
 }

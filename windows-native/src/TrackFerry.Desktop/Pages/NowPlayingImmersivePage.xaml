@@ -99,8 +99,18 @@
 
                     </Viewbox>
                     <StackPanel Grid.Row="1" Spacing="5" MaxWidth="490">
-                        <TextBlock x:Name="TitleText" Text="未在播放" FontSize="26" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
-                        <TextBlock x:Name="SubtitleText" FontSize="15" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" Padding="3,0" HorizontalAlignment="Center" Click="OnSongDetails" ToolTipService.ToolTip="歌曲详情和版本">
+                            <TextBlock x:Name="TitleText" Text="未在播放" FontSize="26" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
+                        </Button>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+                            <Button x:Name="ArtistLink" Style="{StaticResource TfIconButtonStyle}" Click="OnArtistLink" Padding="3,0" ToolTipService.ToolTip="查看歌手">
+                                <TextBlock x:Name="ArtistLabel" MaxWidth="145" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
+                            </Button>
+                            <Button x:Name="AlbumLink" Style="{StaticResource TfIconButtonStyle}" Click="OnAlbumLink" Padding="3,0" ToolTipService.ToolTip="查看专辑">
+                                <TextBlock x:Name="AlbumLabel" MaxWidth="145" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
+                            </Button>
+                            <Button Style="{StaticResource TfIconButtonStyle}" Content="版本" Click="OnVersions" Padding="4,0" />
+                        </StackPanel>
                         <StackPanel x:Name="StageSpecRow" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <controls:SourceBadgeControl x:Name="StageSourceIcon" BadgeSize="15" VerticalAlignment="Center" Visibility="Collapsed" />
                             <TextBlock x:Name="StageSourceText" MaxWidth="200" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" Visibility="Collapsed" />
@@ -120,8 +130,12 @@
 
                     <!-- 仅纯词模式显示的居中精致歌名副标 -->
                     <StackPanel x:Name="PureLyricsHeader" Visibility="Collapsed" HorizontalAlignment="Center" Spacing="2" Margin="0,4,0,6">
-                        <TextBlock x:Name="PureTitleText" Text="未在播放" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
-                        <TextBlock x:Name="PureSubtitleText" FontSize="13" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" Padding="3,0" HorizontalAlignment="Center" Click="OnSongDetails" ToolTipService.ToolTip="歌曲详情和版本">
+                            <TextBlock x:Name="PureTitleText" Text="未在播放" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                        </Button>
+                        <Button Style="{StaticResource TfIconButtonStyle}" Padding="3,0" HorizontalAlignment="Center" Click="OnSongDetails" ToolTipService.ToolTip="歌曲详情和版本">
+                            <TextBlock x:Name="PureSubtitleText" FontSize="13" HorizontalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
+                        </Button>
                     </StackPanel>
 
                     <ListView
@@ -145,11 +159,12 @@
                         </ListView.ItemTemplate>
                     </ListView>
 
-                    <!-- 右下角极轻歌词微调（词源 / -0.5s / +0.5s / 译 / A- / A+） -->
+                    <!-- 歌词校准 -->
                     <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
                         <Button x:Name="LyricPickerBtn" Style="{StaticResource TfIconButtonStyle}" Content="词源" Click="OnOpenLyricsPickerClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="切换或重搜歌词来源" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="-0.5s" Click="OnLyricOffsetMinusClick" Padding="7,4" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词延后 0.5 秒（支持 ±60 秒）" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="+0.5s" Click="OnLyricOffsetPlusClick" Padding="7,4" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词提前 0.5 秒（支持 ±60 秒）" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" Content="-0.1s" Click="OnLyricOffsetMinusClick" Padding="7,4" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词延后 0.1 秒，按住 Shift 调整 0.5 秒" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" Content="+0.1s" Click="OnLyricOffsetPlusClick" Padding="7,4" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词提前 0.1 秒，按住 Shift 调整 0.5 秒" />
+                        <Button Style="{StaticResource TfIconButtonStyle}" Content="还原" Click="OnResetOffset" Padding="5,4" ToolTipService.ToolTip="将歌词校准还原为零" />
                         <Button Style="{StaticResource TfIconButtonStyle}" x:Name="LyricTransToggleBtn" Content="译" Click="OnToggleLyricTranslationClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="显示 / 隐藏双语翻译" />
                         <Button Style="{StaticResource TfIconButtonStyle}" Content="A-" Click="OnDecreaseLyricFontClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="减小歌词字号" />
                         <Button Style="{StaticResource TfIconButtonStyle}" Content="A+" Click="OnIncreaseLyricFontClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="增大歌词字号" />

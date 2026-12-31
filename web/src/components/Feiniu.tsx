@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, reportOf, songsIn, type FeiniuDiscovery, type FeiniuInfo, type LibraryStatus } from '../api';
+import { api, ApiError, sourceScan, type FeiniuDiscovery, type FeiniuInfo, type LibraryStatus } from '../api';
 import { Notice } from './Notice';
 import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
@@ -130,11 +130,7 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
     : found?.relay ? '通过中转也没找到飞牛音乐。可以试试填写 NAS 的局域网地址。'
     : '未自动找到飞牛音乐。确认应用已启动后，可以填写 NAS 的地址。';
   const n = (v: number) => v.toLocaleString('zh-CN');
-  const last = reportOf(lib.last, 'feiniu');
-  // 不止一个来源开着时，这张卡只数飞牛自己读进来的歌（几处都有的歌合并前的数）。
-  const many = (info.use?.order.length ?? 0) > 1;
-  const own = many ? songsIn(last) : lib.tracks;
-  const seen = many ? songsIn(reportOf(lib.progress, 'feiniu')) : lib.seen;
+  const { report, count } = sourceScan(lib, 'feiniu', (info.use?.order.length ?? 0) > 1);
   const toggle = async (next: boolean) => {
     setError(null);
     if (next && !f.linked) { setConnecting(true); return; } // 还没连：先连，连上就是开
@@ -158,7 +154,7 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
     : f.expired ? '登录已失效'
     : !serving ? '已关，账号还连着'
     : running ? '正在同步'
-    : `${n(own)} 首`;
+    : `${n(count)} 首`;
   const says = connecting && !f.linked ? '选一台飞牛或填写地址，再用飞牛音乐里的账号登录'
     : f.linked ? <>{f.server || '飞牛'} · {f.user}{!serving && '。关着时曲库不从这里读，再打开不用重新登录'}</>
     : '打开后它的歌、封面、歌词、收藏和歌单都进曲库；可以和别的曲库一起开';
@@ -177,17 +173,17 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
         {f.linked && serving && !wantsForm && (
           <>
             <dl className="tally">
-              <div><dd className="num">{n(running ? seen : own)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
-              <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>
-              {!running && last?.finished_ms ? <div><dd className="num">{clock(last.finished_ms).slice(0, 5)}</dd><dt>{day(last.finished_ms)}同步</dt></div> : null}
-              {!running && last?.skipped ? <div><dd className="num">{n(last.skipped)}</dd><dt>首音箱放不了</dt></div> : null}
+              <div><dd className="num">{n(count)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
+              {!running && <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>}
+              {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
+              {!running && report?.skipped ? <div><dd className="num">{n(report.skipped)}</dd><dt>首未收录</dt></div> : null}
             </dl>
-            {(last?.roots.length ?? 0) > 1 && <div className="shares" aria-label="目录">{last!.roots.map((x) => <span key={x.name} style={{ flexGrow: x.tracks }}><b>{x.name || '根目录'}</b><small className="num">{n(x.tracks)}</small></span>)}</div>}
+            {report && report.roots.length > 1 && <div className="shares" aria-label="目录">{report.roots.map((x) => <span key={x.name} style={{ flexGrow: x.tracks }}><b>{x.name || '根目录'}</b><small className="num">{n(x.tracks)}</small></span>)}</div>}
             <div className="kept"><div><b>自动同步</b><small>飞牛里新加的歌、收藏和歌单隔多久读一次，没变化时几乎不费资源</small></div>
               <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
-            {!running && !!last?.cue_pending && <p className="hint" role="status">正在核对 {n(last.cue_pending)} 首需要转码的歌，通过后会自动加入曲库。</p>}
-            {!running && last?.skipped_by && <Skipped by={last.skipped_by} some={last.skipped_some} />}
-            {last?.error && <p className="field-error">{last.error}</p>}
+            {!running && !!report?.cue_pending && <p className="hint" role="status">正在核对 {n(report.cue_pending)} 首 CUE 分轨或 DTS 歌曲的转码结果，通过后会自动加入曲库。</p>}
+            {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} />}
+            {report?.error && <p className="field-error">{report.error}</p>}
             <dl className="kv">
               <div><dt>地址</dt><dd className="mono">{f.base}</dd></div>
               {f.version && <div><dt>版本</dt><dd className="num">{f.version}</dd></div>}
@@ -235,6 +231,7 @@ const skipWhy: Record<string, string> = {
 };
 const feiniuSkipWhy: Record<string, string> = {
   ...skipWhy,
+  format: '格式暂不支持。可直接收录 MP3、FLAC、M4A、AAC、OGG、WAV 和普通 WMA。CUE 分轨和 DTS 歌曲会单独核对转码结果',
   cue: '上次同步跳过了 CUE 分轨。再同步一次，飞牛能提供完整单曲的歌会自动加入曲库',
   dts: '上次同步跳过了 DTS 歌曲。再同步一次，飞牛能转成完整 MP3 的歌会自动加入曲库',
 };

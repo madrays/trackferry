@@ -17,7 +17,7 @@
 
 ## 安装集成
 
-集成在仓库的 `custom_components/trackferry`，需要 Home Assistant 2026.11.1 或更新。
+集成在仓库的 `custom_components/trackferry`，需要 **Home Assistant Core 2026.11.1** 或更新。
 
 - **HACS**：右上角菜单 → 自定义存储库，填 `https://github.com/madrays/trackferry`，类别选“集成”，下载后重启 Home Assistant。
 - **手动**：下载 Release 里的 `trackferry-homeassistant.zip`，解压到 Home Assistant 的配置目录，使 `custom_components/trackferry` 就位，然后重启。

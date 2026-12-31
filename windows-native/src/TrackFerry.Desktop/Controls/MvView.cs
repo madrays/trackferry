@@ -115,9 +115,9 @@ public sealed class MvView : UserControl
 
     private ThemeSettings? _contrast;
     private XamlRoot? _rootXaml;
-    private MenuFlyout? _menu;
+    private FlyoutBase? _menu;
     private MvShow? _drawn;
-    private string? _track;
+    private string? _displayKey;
     private HotCommentsSnapshot? _hotComments;
     private CancellationTokenSource? _commentsCts;
     private int _commentsVersion;
@@ -216,9 +216,9 @@ public sealed class MvView : UserControl
 
         _danmaku.OpenAllRequested += commentId =>
         {
-            if (_services.Mv.Show is { } show)
+            if (_services.Mv.Show?.Track is { } track)
             {
-                _ = _services.MainWindow?.OpenCommentsDrawerAsync(show.Track, commentId);
+                _ = _services.MainWindow?.OpenCommentsDrawerAsync(track, commentId);
             }
         };
         _danmaku.CardOpenChanged += open =>
@@ -480,12 +480,17 @@ public sealed class MvView : UserControl
 
     private void OnHotCommentsCacheCleared() => DispatcherQueue.TryEnqueue(() =>
     {
-        if (!IsLoaded || _services.Mv.Show is not { } show) return;
-        _ = LoadHotCommentsAsync(show.Track);
+        if (!IsLoaded || _services.Mv.Show?.Track is not { } track) return;
+        _ = LoadHotCommentsAsync(track);
     });
 
     /// <summary>收起点开的那条热评卡片（给主窗口 Esc 优先消费）。</summary>
-    internal bool DismissPopup() => _danmaku.CloseOpenCard();
+    internal bool DismissPopup()
+    {
+        if (_menu == null) return _danmaku.CloseOpenCard();
+        _menu.Hide();
+        return true;
+    }
 
     /// <summary>外面的热评抽屉打开或收起时同步：抽屉开着时控件不淡出、弹幕暂停。</summary>
     internal void SetCommentsDrawerOpen(bool open)
@@ -661,10 +666,10 @@ public sealed class MvView : UserControl
         var height = ActualHeight;
         var on = _drawn is not null && _drawn.Phase is not (MvPhase.Held or MvPhase.Blocked or MvPhase.Failed);
         var hasComments = _hotComments?.HasComments == true;
-        var swapLabel = _drawn is { Items.Count: > 1 } ? "换一个" : "更换 MV";
+        var swapLabel = _drawn is { Track: null } ? "选集" : _drawn is { Items.Count: > 1 } ? "换一个" : "更换 MV";
         AutomationProperties.SetName(_swap, swapLabel);
         ToolTipService.SetToolTip(_swap, swapLabel);
-        var canManage = _drawn is not null && MvAdmin.CanManage(_drawn.Track, _services);
+        var canManage = _drawn?.Track is { } track && MvAdmin.CanManage(track, _services);
         var hasSwap = _drawn is not null && (_drawn.Items.Count > 1 || canManage);
         var layout = MvControlLayout.Compute(width, height, on, hasComments, hasSwap);
 
@@ -776,7 +781,7 @@ public sealed class MvView : UserControl
         if (_services.Mv.Show is not { } show)
         {
             _drawn = null;
-            _track = null;
+            _displayKey = null;
             _lastFrame = default;
             _scrubbing = false;
             _volumeDragging = false;
@@ -804,26 +809,30 @@ public sealed class MvView : UserControl
         var stuck = phase is MvPhase.Held or MvPhase.Blocked or MvPhase.Failed;
         var on = !stuck;
 
-        if (_track != show.Track.Id)
+        if (_displayKey != show.DisplayKey)
         {
-            _track = show.Track.Id;
-            _title.Text = show.Track.Title;
-            var coverSource = BrandAssets.CoverFor(show.Track.CoverUri, show.Track.AlbumTitle ?? show.Track.Title);
+            _displayKey = show.DisplayKey;
+            _title.Text = show.Title;
+            var coverSource = BrandAssets.CoverFor(show.CoverUri, show.Track?.AlbumTitle ?? show.Title);
             _cover.Source = coverSource;
             _coverSample.Source = coverSource;
             _thumb.Source = coverSource;
             _backdrop.ClearCover();
-            _ = LoadHotCommentsAsync(show.Track);
+            if (show.Track is { } track) _ = LoadHotCommentsAsync(track);
+            var leave = show.Track == null ? "回到文件夹" : "回到歌曲";
+            if (_leave.Content is TextBlock label) label.Text = leave;
+            AutomationProperties.SetName(_leave, leave);
         }
 
         if (!ReferenceEquals(_drawn, show))
         {
+            if (_drawn?.Item?.Id != show.Item?.Id) _tap.Stop();
             var changed = _drawn?.Phase != phase;
             var seenChanged = _drawn?.Seen != show.Seen;
             _drawn = show;
 
             var sharp = show.Item is { } item ? MvRules.Sharpness(item.Width, item.Height) : "";
-            _facts.Text = $"{show.Track.ArtistName} · MV{(sharp.Length > 0 ? " " + sharp : "")}";
+            _facts.Text = $"{show.Subtitle} · MV{(sharp.Length > 0 ? " " + sharp : "")}";
             _seekRow.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             _centerKeys.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
@@ -840,7 +849,7 @@ public sealed class MvView : UserControl
             _messageText.Text = phase == MvPhase.Blocked && _services.PlaybackStore.Mv.Song()?.On == true
                 ? show.Why + "歌接着放，不受影响。" : show.Why;
 
-            AutomationProperties.SetName(this, stuck ? $"《{show.Track.Title}》的 MV，{_messageTitle.Text}" : $"《{show.Track.Title}》的 MV");
+            AutomationProperties.SetName(this, stuck ? $"《{show.Title}》的 MV，{_messageTitle.Text}" : $"《{show.Title}》的 MV");
             UpdateLayoutMetrics();
 
             if (changed || seenChanged)
@@ -901,7 +910,7 @@ public sealed class MvView : UserControl
             return;
         }
 
-        if (version != _commentsVersion || _track != track.Id) return;
+        if (version != _commentsVersion || _displayKey != track.Id) return;
 
         _hotComments = snapshot;
         UpdateLayoutMetrics();
@@ -984,7 +993,7 @@ public sealed class MvView : UserControl
         _play.IsEnabled = mv.OwnsKeys;
 
         var waits = show.Phase is MvPhase.Opening or MvPhase.Hushing || show.Phase == MvPhase.On && mv.Waiting && (mv.Playing || !show.Seen);
-        _progress.SongKey = $"{show.Track.Id}:{show.Item?.Id}";
+        _progress.SongKey = $"{show.DisplayKey}:{show.Item?.Id}";
         _progress.IsWaiting = waits;
         _progress.UpdateProgress(at, mv.Loaded, total, mv.Playing);
 
@@ -1152,13 +1161,19 @@ public sealed class MvView : UserControl
     private void ShowMenu()
     {
         if (_services.Mv.Show is not { } show) return;
-        var canManage = MvAdmin.CanManage(show.Track, _services);
+        if (show.Track is not { } track)
+        {
+            ShowFolderVideos(show);
+            return;
+        }
+        var canManage = MvAdmin.CanManage(track, _services);
         if (show.Items.Count <= 1)
         {
-            if (canManage) _ = OpenPickerAsync(show.Track);
+            if (canManage) _ = OpenPickerAsync(track);
             return;
         }
         var menu = new MenuFlyout();
+        var run = _services.Mv.RunId;
         foreach (var item in show.Items)
         {
             var cannot = _services.MvVerdictOf(item).Fit == MvFit.No;
@@ -1169,7 +1184,7 @@ public sealed class MvView : UserControl
                 IsChecked = item.Id == show.Item?.Id,
                 IsEnabled = !cannot,
             };
-            row.Click += (_, _) => _services.Mv.Swap(item);
+            row.Click += (_, _) => { if (run == _services.Mv.RunId) _services.Mv.Swap(item); };
             menu.Items.Add(row);
         }
         if (canManage)
@@ -1180,10 +1195,53 @@ public sealed class MvView : UserControl
             admin.Click += (_, _) =>
             {
                 menu.Hide();
-                _ = OpenPickerAsync(show.Track);
+                _ = OpenPickerAsync(track);
             };
             menu.Items.Add(admin);
         }
+        ShowChoices(menu);
+    }
+
+    // 一个目录可能有几千条，选集和目录页一样只生成可见行。
+    private void ShowFolderVideos(MvShow show)
+    {
+        var run = _services.Mv.RunId;
+        var list = new ListView
+        {
+            Width = Math.Clamp(ActualWidth - 80, 160, 384),
+            MaxHeight = Math.Clamp(ActualHeight - 128, 96, 420),
+            DisplayMemberPath = nameof(MvItem.Name),
+            ItemsSource = show.Items,
+            SelectedItem = show.Item,
+            IsItemClickEnabled = true,
+        };
+        AutomationProperties.SetName(list, "本层 MV 选集");
+        var menu = new Flyout { Content = list };
+        list.ContainerContentChanging += (_, args) =>
+        {
+            if (args.InRecycleQueue || args.Item is not MvItem item) return;
+            var enabled = _services.MvVerdictOf(item).Fit != MvFit.No;
+            args.ItemContainer.IsEnabled = enabled;
+            var text = $"{item.Name}　{MvRules.Facts(item)}{(enabled ? "" : "　这台电脑放不了")}";
+            AutomationProperties.SetName(args.ItemContainer, text);
+            ToolTipService.SetToolTip(args.ItemContainer, text);
+        };
+        menu.Opened += (_, _) =>
+        {
+            if (show.Item != null) list.ScrollIntoView(show.Item);
+            list.Focus(FocusState.Programmatic);
+        };
+        list.ItemClick += (_, args) =>
+        {
+            menu.Hide();
+            if (args.ClickedItem is FolderVideoItem item && run == _services.Mv.RunId)
+                _services.Mv.Swap(item);
+        };
+        ShowChoices(menu);
+    }
+
+    private void ShowChoices(FlyoutBase menu)
+    {
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_menu, menu)) _menu = null;

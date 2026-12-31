@@ -161,6 +161,7 @@ func TestSameHardwareLinkedAgainTakesItsSettings(t *testing.T) {
 	peer := DiscoveredDevice{DeviceID: "peer", Name: "音箱", Hardware: "L05C", MiotDID: "12"}
 	syncOf(t, s, now, DiscoveredDevice{DeviceID: "old", Name: "音箱", Hardware: "L05C", MiotDID: "11"}, peer)
 	r := refer(t, s, "old", "peer")
+	must(t, s.SetDeviceWMAMP3(ctx, "old", true))
 	res := syncOf(t, s, now.Add(time.Hour), DiscoveredDevice{DeviceID: "new", Name: "音箱", Hardware: "L05C", MiotDID: "11"}, peer)
 	if res.Rejoined["old"] != "new" || res.Added != 1 {
 		t.Fatalf("%+v", res)
@@ -169,7 +170,7 @@ func TestSameHardwareLinkedAgainTakesItsSettings(t *testing.T) {
 		t.Fatalf("old still there: %v", err)
 	}
 	d, err := s.Device(ctx, "new")
-	if err != nil || d.Mode != ModeTakeover || d.Hush != "wait" || d.RouteLearned != RouteAway || d.PlayAPILearned != PlayAPIURL {
+	if err != nil || d.Mode != ModeTakeover || d.Hush != "wait" || !d.WMAMP3 || d.RouteLearned != RouteAway || d.PlayAPILearned != PlayAPIURL {
 		t.Fatalf("%+v %v", d, err)
 	}
 	if a, err := s.Alarm(ctx, r.alarm.ID); err != nil || a.DeviceID != "new" || !a.Enabled {
@@ -213,7 +214,8 @@ func TestIdentityArrivingLaterMovesOnlyOntoAnUntouchedSpeaker(t *testing.T) {
 			_, err := s.SetDeviceMode(t.Context(), "new", ModeObserve)
 			must(t, err)
 		},
-		"关了转码": func(t *testing.T, s *Store) { must(t, s.SetDeviceMP3(t.Context(), "new", false)) },
+		"关了转码":      func(t *testing.T, s *Store) { must(t, s.SetDeviceMP3(t.Context(), "new", false)) },
+		"选了 WMA 转码": func(t *testing.T, s *Store) { must(t, s.SetDeviceWMAMP3(t.Context(), "new", true)) },
 		"建了闹钟": func(t *testing.T, s *Store) {
 			_, err := s.CreateAlarm(t.Context(), Alarm{Name: "午睡", DeviceID: "new", RepeatKind: "once", SourceKind: "favorites", SourceRef: "{}"}, time.Now())
 			must(t, err)
@@ -255,7 +257,7 @@ func TestIdentityArrivingLaterMovesOnlyOntoAnUntouchedSpeaker(t *testing.T) {
 			if old, err := s.Device(ctx, "old"); err != nil || old.Mode != ModeTakeover {
 				t.Fatalf("old record: %+v %v", old, err)
 			}
-			if len(res.Rejoined) != 0 || d.Mode != before.Mode || d.Hush != "" || a.DeviceID != "old" || !a.Enabled {
+			if len(res.Rejoined) != 0 || d.Mode != before.Mode || d.WMAMP3 != before.WMAMP3 || d.Hush != "" || a.DeviceID != "old" || !a.Enabled {
 				t.Fatalf("%+v %+v %+v", res, d, a)
 			}
 		})
@@ -345,7 +347,40 @@ func TestDeleteDeviceFromAnEmptyAccount(t *testing.T) {
 	}
 }
 
-// 从第 32 号迁移的库升级：旧音箱、设置和历史都在，删除后历史仍有名字。
+func TestSpeakerWMASettingSurvivesReopenAndStaysWithDevice(t *testing.T) {
+	t.Parallel()
+	ctx, path, now := t.Context(), filepath.Join(t.TempDir(), "speakers.db"), time.Now()
+	s, err := Open(ctx, path)
+	must(t, err)
+	a := DiscoveredDevice{DeviceID: "a", Name: "音箱", Hardware: "L05C", MiotDID: "11"}
+	b := DiscoveredDevice{DeviceID: "b", Name: "音箱", Hardware: "L05C", MiotDID: "12"}
+	syncOf(t, s, now, a, b)
+	must(t, s.SetDeviceMP3(ctx, a.DeviceID, false))
+	must(t, s.SetDeviceMP3(ctx, b.DeviceID, true))
+	must(t, s.SetDeviceWMAMP3(ctx, a.DeviceID, true))
+	must(t, s.Close())
+
+	s, err = Open(ctx, path)
+	must(t, err)
+	defer s.Close()
+	syncOf(t, s, now.Add(time.Hour), b, a)
+	first, err := s.Device(ctx, a.DeviceID)
+	must(t, err)
+	second, err := s.Device(ctx, b.DeviceID)
+	must(t, err)
+	if !first.WMAMP3 || first.MP3 || !first.MP3Off || second.WMAMP3 || !second.MP3 || second.MP3Off {
+		t.Fatal(first, second)
+	}
+	replacement := DiscoveredDevice{DeviceID: "c", Name: a.Name, Hardware: a.Hardware, MiotDID: "13"}
+	syncOf(t, s, now.Add(2*time.Hour), b, replacement)
+	third, err := s.Device(ctx, replacement.DeviceID)
+	must(t, err)
+	if third.WMAMP3 || third.MP3 || third.MP3Off {
+		t.Fatal(third)
+	}
+}
+
+// 从第 32 号迁移的库升级后，旧音箱、设置和历史都在，删除后历史仍有名字。
 func TestUpgradeAddsRemovedDevices(t *testing.T) {
 	t.Parallel()
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "old.db")
@@ -362,7 +397,7 @@ func TestUpgradeAddsRemovedDevices(t *testing.T) {
 		}
 	}
 	at := ts(time.Now())
-	_, err = raw.Exec(`INSERT INTO devices(device_id, name, presence, mode, first_seen_at, last_seen_at, in_account) VALUES ('old', '旧音箱', 'online', 'takeover', ?, ?, 0)`, at, at)
+	_, err = raw.Exec(`INSERT INTO devices(device_id, name, presence, mode, first_seen_at, last_seen_at, in_account, mp3) VALUES ('old', '旧音箱', 'online', 'takeover', ?, ?, 0, 1)`, at, at)
 	must(t, err)
 	_, err = raw.Exec(`INSERT INTO takeover_runs(device_id, kind, source, started_ms) VALUES ('old', 'test', '提示音', 1)`)
 	must(t, err)
@@ -371,7 +406,7 @@ func TestUpgradeAddsRemovedDevices(t *testing.T) {
 	s, err := Open(ctx, path)
 	must(t, err)
 	defer s.Close()
-	if d, err := s.Device(ctx, "old"); err != nil || d.Mode != ModeTakeover || d.InAccount {
+	if d, err := s.Device(ctx, "old"); err != nil || d.Mode != ModeTakeover || d.InAccount || !d.MP3 || d.WMAMP3 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	must(t, s.DeleteDevice(ctx, "old", time.Time{}, time.Now(), nil))

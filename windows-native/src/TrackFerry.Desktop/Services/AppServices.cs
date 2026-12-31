@@ -7,6 +7,7 @@ using TrackFerry.CoreBridge.Native;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.SystemIntegration;
 using TrackFerry.Desktop.Windows;
+using Windows.Networking.Connectivity;
 
 namespace TrackFerry.Desktop.Services;
 
@@ -26,6 +27,8 @@ public sealed partial class AppServices : IDisposable
         public bool WaterStageEnabled { get; set; } = true;
         public string[]? LibraryKinds { get; set; }
         public string? LibraryServer { get; set; }
+        public OnlineSearchPreferences? OnlineSearch { get; set; }
+        public PreloadOptions? Preload { get; set; }
         // 以下四项是旧版 5 段配置，只在 Eq 为空时用来迁移
         public bool EqEnabled { get; set; } = true;
         public string? EqPresetId { get; set; }
@@ -225,6 +228,34 @@ public sealed partial class AppServices : IDisposable
 
     private bool _waterStageEnabled = true;
     private bool _hotCommentsEnabled = true;
+    private OnlineSearchPreferences _onlineSearch = new();
+    private PreloadOptions _preload = new();
+
+    internal void SetPreload(PreloadOptions options)
+    {
+        options = options.Sanitized();
+        if (options == _preload) return;
+        _preload = options;
+        CoreRepository.PlaybackCache.Configure(options, CurrentPreloadConnection);
+        SaveLocalPrefs();
+    }
+    internal SearchJournal Searches { get; }
+    internal Action<TrackItem> RecordSearchChoice()
+    {
+        var scope = SearchScope;
+        return song => { if (scope == SearchScope) Searches.Confirm(scope, song); };
+    }
+
+    internal string SearchScope => CurrentPlaybackScopeId;
+    internal bool ShowRestrictedSearchSongs
+    {
+        get => _onlineSearch.ShowsRestricted(SearchScope);
+        set
+        {
+            if (_onlineSearch.SetShowRestricted(SearchScope, value)) SaveLocalPrefs();
+        }
+    }
+
     private string[]? _libraryKinds;
     private string? _libraryServer;
     public string[]? LastLibraryKinds => _libraryServer == CoreRepository.StreamCacheNamespace ? _libraryKinds : null;
@@ -305,7 +336,7 @@ public sealed partial class AppServices : IDisposable
     {
         LoadLocalPrefs();
         RouteManager = new NetworkRouteManager();
-        RouteManager.RouteChanged += (_, _) => SyncLiveApiClientRoute();
+        RouteManager.RouteChanged += (_, _) => OnUi(SyncLiveApiClientRoute);
         SandboxRepository = new SandboxMusicRepository();
         SandboxApiClient = new SandboxTrackFerryApiClient();
         ApiClient = SandboxApiClient;
@@ -322,7 +353,9 @@ public sealed partial class AppServices : IDisposable
         // 启动默认以真实仓储起步，不静默切进演示假数据；演示模式仅由用户主动触发
         ActiveRepository = CoreRepository;
 
-        MediaAudioEngine = new WindowsMediaAudioEngine(DownloadAuthenticatedAudioToFileAsync, () => CoreRepository.StreamCacheNamespace, () => CoreRepository.StreamCacheDirectory);
+        CoreRepository.PlaybackCache.Configure(_preload, CurrentPreloadConnection);
+        MediaAudioEngine = new WindowsMediaAudioEngine(DownloadAuthenticatedAudioToFileAsync,
+            CoreRepository.PlaybackCache, () => CoreRepository.StreamCacheDirectory);
         AudioEngine = new NativeAudioEngine(
             MediaAudioEngine,
             MediaAudioEngine.PrepareLocalPlayableFileAsync,
@@ -340,6 +373,7 @@ public sealed partial class AppServices : IDisposable
             if (args.PropertyName is nameof(PlaybackStore.IsPlaying) or nameof(PlaybackStore.PlaybackMode) or nameof(PlaybackStore.QueueRevision))
                 SchedulePlaybackSessionSave();
         };
+        Searches = new SearchJournal(Path.Combine(dataDir, "searches"));
         Recent = new ListeningHistory(Path.Combine(dataDir, "listen"));
         PlaybackStore.LocalPlaybackStarted += track =>
         {
@@ -366,8 +400,34 @@ public sealed partial class AppServices : IDisposable
 
     private CancellationTokenSource? _routeRecheckCts;
 
+    internal static PreloadConnection CurrentPreloadConnection()
+    {
+        try
+        {
+            var profile = NetworkInformation.GetInternetConnectionProfile();
+            if (profile is null)
+                return System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()
+                    ? PreloadConnection.Unknown : PreloadConnection.Offline;
+            if (profile.GetNetworkConnectivityLevel() == NetworkConnectivityLevel.None) return PreloadConnection.Offline;
+            var cost = profile.GetConnectionCost();
+            if (cost.BackgroundDataUsageRestricted || cost.ApproachingDataLimit || cost.OverDataLimit || cost.Roaming)
+                return PreloadConnection.Restricted;
+            if (profile.IsWwanConnectionProfile) return PreloadConnection.Metered;
+            return cost.NetworkCostType switch
+            {
+                NetworkCostType.Unrestricted => PreloadConnection.Unmetered,
+                NetworkCostType.Fixed or NetworkCostType.Variable => PreloadConnection.Metered,
+                _ => PreloadConnection.Unknown
+            };
+        }
+        catch { return PreloadConnection.Unknown; }
+    }
+
+    private void OnNetworkCostChanged(object sender) => CoreRepository.PlaybackCache.Interrupt();
+
     private void RegisterSystemNetworkAndPowerHooks()
     {
+        try { NetworkInformation.NetworkStatusChanged += OnNetworkCostChanged; } catch { }
         try
         {
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnSystemNetworkOrPowerChanged;
@@ -388,11 +448,13 @@ public sealed partial class AppServices : IDisposable
 
     private void OnSystemNetworkOrPowerChanged(object? sender, EventArgs e)
     {
+        CoreRepository.PlaybackCache.Interrupt();
         ScheduleRouteRecheck(delayMs: 1000);
     }
 
     private void OnSystemPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
+        CoreRepository.PlaybackCache.Interrupt();
         if (e.Mode == Microsoft.Win32.PowerModes.Resume)
         {
             ScheduleRouteRecheck(delayMs: 1200);
@@ -404,21 +466,21 @@ public sealed partial class AppServices : IDisposable
     public void ScheduleRouteRecheck(int delayMs = 1000)
     {
         if (IsSandboxMode || RouteManager.CurrentConfig is null) return;
-        var prev = Interlocked.Exchange(ref _routeRecheckCts, new CancellationTokenSource());
-        try { prev?.Cancel(); prev?.Dispose(); } catch { }
-        var cts = _routeRecheckCts;
-        if (cts is null) return;
+        var next = new CancellationTokenSource();
+        var ct = next.Token;
+        var prev = Interlocked.Exchange(ref _routeRecheckCts, next);
+        prev?.Cancel();
+        prev?.Dispose();
         _ = Task.Run(async () =>
         {
             try
             {
-                if (delayMs > 0) await Task.Delay(delayMs, cts.Token).ConfigureAwait(false);
-                if (cts.Token.IsCancellationRequested || IsSandboxMode) return;
-                await RouteManager.EvaluateRouteAsync(forceWan: false, cts.Token).ConfigureAwait(false);
-                SyncLiveApiClientRoute();
+                if (delayMs > 0) await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || IsSandboxMode) return;
+                await RouteManager.EvaluateRouteAsync(forceWan: false, ct).ConfigureAwait(false);
             }
             catch { }
-        }, cts.Token);
+        }, ct);
     }
 
     /// <summary>
@@ -474,11 +536,14 @@ public sealed partial class AppServices : IDisposable
 
     public async Task EnterSandboxModeAsync()
     {
+        Interlocked.Increment(ref _connectionEpoch);
         StopReconnectLoop();
         LeaveMv();
-        LiveApiClient?.StopLiveStream();
+        LiveApiClient?.Dispose();
+        LiveApiClient = null;
         CoreRepository.AttachApiClient(null);
         ApiClient = SandboxApiClient;
+        CoreRepository.PlaybackCache.Bind("");
         ActiveRepository = SandboxRepository;
         CurrentMe = ClientMeInfo.DefaultAdmin;
         Recent.Bind(CurrentMe);
@@ -499,14 +564,21 @@ public sealed partial class AppServices : IDisposable
     /// 连接真实服务器：统一以客户端设备令牌（Bearer Token）同时驱动 /api/client/v1/* 与 /api/* 管理接口，
     /// 彻底修复重启后管理功能失效，不再执行多余的第二次 /api/login。
     /// </summary>
-    public async Task<(NetworkRouteKind Route, string Message, bool SetupRequired)> ConnectServerAsync(ServerEndpointConfig config, string? adminPassword = null, string? username = null)
+    public Task<(NetworkRouteKind Route, string Message, bool SetupRequired)> ConnectServerAsync(ServerEndpointConfig config, string? adminPassword = null, string? username = null)
+    {
+        StopReconnectLoop();
+        return ConnectAsync(config, adminPassword, username, CancellationToken.None);
+    }
+
+    private async Task<(NetworkRouteKind Route, string Message, bool SetupRequired)> ConnectAsync(
+        ServerEndpointConfig config, string? adminPassword, string? username, CancellationToken ct)
     {
         var epoch = Interlocked.Increment(ref _connectionEpoch);
-        StopReconnectLoop();
-        CoreRepository.ConfigureServer(config);
-        var route = await RouteManager.EvaluateRouteAsync(forceWan: false);
-        if (epoch != Volatile.Read(ref _connectionEpoch)) return (NetworkRouteKind.Disconnected, "连接已变化", false);
-        var targetUrl = RouteManager.ActiveBaseUrl;
+        bool Superseded() => ct.IsCancellationRequested || epoch != Volatile.Read(ref _connectionEpoch);
+        var probe = await RouteManager.ProbeAsync(config, ct: ct);
+        if (Superseded()) return (NetworkRouteKind.Disconnected, "连接已变化", false);
+        var route = probe.Route;
+        var targetUrl = probe.Url;
 
         if (string.IsNullOrWhiteSpace(targetUrl))
         {
@@ -539,36 +611,55 @@ public sealed partial class AppServices : IDisposable
             DeviceToken = effectiveToken
         };
 
-        if (epoch != Volatile.Read(ref _connectionEpoch)) return (NetworkRouteKind.Disconnected, "连接已变化", false);
-        var previous = CurrentMe;
-        NativeUpdates.Attach(null);
-        LeaveMv();
-        LiveApiClient?.Dispose();
-        CoreRepository.HomeControlAllowed = false;
-        PlaybackStore.SetHomeControlAllowed(false);
-        LiveApiClient = new HttpTrackFerryApiClient(targetUrl, bearerToken: effectiveToken, fallback: SandboxApiClient)
+        if (Superseded()) return (NetworkRouteKind.Disconnected, "连接已变化", false);
+        // 试连、登录、核验身份都不借用旧连接。失败时原账号、曲库和实时订阅照常工作。
+        var connectedClient = new HttpTrackFerryApiClient(targetUrl, bearerToken: effectiveToken, fallback: SandboxApiClient)
         {
             HomeControlAllowed = false,
             ExpectedServerId = effectiveServerId,
             ExperienceKnown = File.Exists(ExperienceMarker(effectiveServerId))
         };
+        string? rejection = null;
+        void Rejected(object? sender, string reason) => rejection = reason;
+        connectedClient.TokenRevoked += Rejected;
+        var permissions = await connectedClient.GetClientMeAsync(ct);
+        if (permissions.ExperienceMode == "unconfirmed" && !Superseded() && rejection is null)
+            permissions = await connectedClient.GetClientMeAsync(ct);
+        connectedClient.TokenRevoked -= Rejected;
+        if (Superseded() || rejection is not null || permissions.ExperienceMode == "unconfirmed")
+        {
+            connectedClient.Dispose();
+            if (Superseded()) return (NetworkRouteKind.Disconnected, "连接已变化", false);
+            if (rejection is not null && string.IsNullOrWhiteSpace(adminPassword)) HandleTokenRevoked(rejection);
+            return (NetworkRouteKind.Disconnected, rejection ?? "暂时无法确认播放权限", false);
+        }
+
+        var previous = CurrentMe;
+        SavePlaybackSessionNow();
+        NativeUpdates.Attach(null);
+        LeaveMv();
+        LiveApiClient?.Dispose();
+        CoreRepository.HomeControlAllowed = false;
+        PlaybackStore.SetHomeControlAllowed(false);
+        LiveApiClient = connectedClient;
         LiveApiClient.TokenRevoked += (sender, reason) => { if (ReferenceEquals(sender, ApiClient)) HandleTokenRevoked(reason); };
         LiveApiClient.ExperienceChanged += OnExperienceChanged;
         LiveApiClient.NetworkChanged += OnNetworkChanged;
+        LiveApiClient.PlaybackSourcesChanged += (sender, _) =>
+        {
+            if (ReferenceEquals(sender, LiveApiClient)) CoreRepository.PlaybackCache.SourcesChanged();
+        };
+        CoreRepository.PlaybackCache.Bind("");
 
         Interlocked.Exchange(ref _handlingTokenRevoked, 0);
-        CoreRepository.ConfigureServer(finalCfg);
+        CoreRepository.ConfigureServer(finalCfg, probe);
         CoreRepository.AttachApiClient(LiveApiClient);
         SaveServerConfig(finalCfg);
+        RememberExperience(connectedClient, permissions);
 
-        SavePlaybackSessionNow();
         ActiveRepository = CoreRepository;
         ApiClient = LiveApiClient;
         CurrentMe = ClientMeInfo.Unconfirmed;
-        var connectedClient = LiveApiClient;
-        var permissions = await ReadIdentityAsync(connectedClient);
-        if (epoch != Volatile.Read(ref _connectionEpoch) || !IsCurrent(connectedClient))
-            return (NetworkRouteKind.Disconnected, "账号已变化，请重新连接", false);
         if (previous.User.Id > 0 && (previous.User.Id != permissions.User.Id || previous.ServerId != permissions.ServerId))
             await PlaybackStore.ResetAccountAsync();
         if (!IsCurrent(connectedClient)) return (NetworkRouteKind.Disconnected, "账号已变化，请重新连接", false);
@@ -596,13 +687,18 @@ public sealed partial class AppServices : IDisposable
     {
         var identity = await client.GetClientMeAsync();
         if (identity.ExperienceMode == "unconfirmed" && IsCurrent(client)) identity = await client.GetClientMeAsync();
-        if (identity.ExperienceMode is "home_control" or "local_player" && IsCurrent(client))
+        if (IsCurrent(client)) RememberExperience(client, identity);
+        return identity;
+    }
+
+    private static void RememberExperience(HttpTrackFerryApiClient client, ClientMeInfo identity)
+    {
+        if (identity.ExperienceMode is "home_control" or "local_player")
         {
             client.ExpectedServerId = identity.ServerId;
             try { File.WriteAllText(ExperienceMarker(identity.ServerId), "1"); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        return identity;
     }
 
     private void SuspendHome(HttpTrackFerryApiClient client)
@@ -629,6 +725,7 @@ public sealed partial class AppServices : IDisposable
         var resume = !client.HomeControlAllowed;
         if (previous.User.Id != identity.User.Id || previous.IsLocalPlayer != identity.IsLocalPlayer) Mv.Abandon();
         CurrentMe = identity;
+        CoreRepository.PlaybackCache.Bind(identity.ExperienceMode == "unconfirmed" ? "" : CurrentPlaybackScopeId);
         Recent.Bind(identity);
         if (identity.User.Id > 0) SyncServerNetworkUrls(client, AddressesOf(identity));
         if (!identity.CanUseHomeControl)
@@ -730,9 +827,9 @@ public sealed partial class AppServices : IDisposable
         string setupCode,
         string adminPassword)
     {
-        CoreRepository.ConfigureServer(config);
-        var route = await RouteManager.EvaluateRouteAsync(forceWan: false);
-        var targetUrl = RouteManager.ActiveBaseUrl;
+        var probe = await RouteManager.ProbeAsync(config);
+        var route = probe.Route;
+        var targetUrl = probe.Url;
         if (string.IsNullOrWhiteSpace(targetUrl))
         {
             return (route, "局域网与公网地址均不可达，请检查服务器是否启动。");
@@ -840,7 +937,6 @@ public sealed partial class AppServices : IDisposable
     {
         if (saved == updated) return;
         SaveServerConfig(updated);
-        RouteManager.Configure(updated);
         CoreRepository.ConfigureServer(updated);
         // 正在用的地址已经不在了，重新选路；还在的话不打断
         var active = ServerAddresses.Clean(RouteManager.ActiveBaseUrl);
@@ -904,6 +1000,7 @@ public sealed partial class AppServices : IDisposable
         // 暂时连不上：保持真实数据的离线状态，绝不回落沙盒假数据，并定时尝试重连
         PlaybackStore.SwitchRepository(CoreRepository, RouteManager, ApiClient);
         RepositoryModeChanged?.Invoke(this, EventArgs.Empty);
+        if (Volatile.Read(ref _handlingTokenRevoked) != 0) return StartupResolution.NeedsConnection;
         StartReconnectLoop();
         return StartupResolution.OfflineReconnectScheduled;
     }
@@ -911,13 +1008,13 @@ public sealed partial class AppServices : IDisposable
     /// <summary>
     /// 尝试自动回连上次保存的服务器（使用保存的设备令牌）。
     /// </summary>
-    public async Task<bool> TryAutoReconnectAsync()
+    private async Task<bool> TryAutoReconnectAsync(CancellationToken ct = default)
     {
         var saved = LoadSavedServerConfig();
         if (saved is null || string.IsNullOrWhiteSpace(saved.DeviceToken)) return false;
         try
         {
-            var (route, _, _) = await ConnectServerAsync(saved, adminPassword: null);
+            var (route, _, _) = await ConnectAsync(saved, null, null, ct);
             return route is NetworkRouteKind.LanDirect or NetworkRouteKind.WanHttps;
         }
         catch
@@ -930,25 +1027,22 @@ public sealed partial class AppServices : IDisposable
     {
         StopReconnectLoop();
         _reconnectLoopCts = new CancellationTokenSource();
-        var ct = _reconnectLoopCts.Token;
-        _ = Task.Run(async () =>
+        _ = ReconnectUntilReadyAsync(_reconnectLoopCts.Token);
+    }
+
+    private async Task ReconnectUntilReadyAsync(CancellationToken ct)
+    {
+        try
         {
             while (!ct.IsCancellationRequested)
             {
-                try { await Task.Delay(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false); }
-                catch { break; }
-                if (ct.IsCancellationRequested) break;
-                var ok = await TryAutoReconnectAsync().ConfigureAwait(false);
-                if (ok)
-                {
-                    MainWindow?.DispatcherQueue.TryEnqueue(() =>
-                    {
-                        MainWindow?.ShowToast("已重新连接到 TrackFerry 服务器");
-                    });
-                    break;
-                }
+                await Task.Delay(TimeSpan.FromSeconds(12), ct);
+                if (!await TryAutoReconnectAsync(ct)) continue;
+                if (!ct.IsCancellationRequested) MainWindow?.ShowToast("已重新连接到 TrackFerry 服务器");
+                return;
             }
-        }, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private void StopReconnectLoop()
@@ -1030,6 +1124,8 @@ public sealed partial class AppServices : IDisposable
                     .ToDictionary(pair => pair.Key, pair => pair.Value);
             _libraryKinds = dto.LibraryKinds;
             _libraryServer = dto.LibraryServer;
+            _preload = dto.Preload?.Sanitized() ?? new();
+            _onlineSearch = dto.OnlineSearch is { ShowRestrictedFor: not null } search ? search : new();
             _waterStageEnabled = dto.WaterStageEnabled;
             Eq = dto.Eq is { } saved
                 ? (saved with { Bypassed = false }).Sanitized()
@@ -1064,6 +1160,8 @@ public sealed partial class AppServices : IDisposable
                 Shortcuts = _shortcuts,
                 LibraryKinds = _libraryKinds,
                 LibraryServer = _libraryServer,
+                OnlineSearch = _onlineSearch,
+                Preload = _preload,
                 WaterStageEnabled = _waterStageEnabled,
                 Eq = Eq with { Bypassed = false },
                 LyricsColorPresetId = LyricsColorPresetId,
@@ -1194,6 +1292,14 @@ public sealed partial class AppServices : IDisposable
 
     public void Dispose()
     {
+        Interlocked.Increment(ref _connectionEpoch);
+        try { NetworkInformation.NetworkStatusChanged -= OnNetworkCostChanged; } catch { }
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnSystemNetworkOrPowerChanged;
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkOrPowerChanged;
+        try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged; } catch { }
+        var recheck = Interlocked.Exchange(ref _routeRecheckCts, null);
+        recheck?.Cancel();
+        recheck?.Dispose();
         SavePlaybackSessionNow();
         _sessionSaveCts?.Cancel();
         _sessionSaveCts?.Dispose();

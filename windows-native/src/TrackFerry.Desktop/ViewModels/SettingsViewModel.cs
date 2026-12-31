@@ -37,10 +37,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         RefreshAudioDevices();
     }
 
-    public void RefreshAudioDevices()
+    public void RefreshAudioDevices(IReadOnlyList<AudioDeviceInfo>? devices = null)
     {
         AudioDevices.Clear();
-        foreach (var dev in _services.AudioEngine.EnumerateDevices())
+        foreach (var dev in devices ?? _services.AudioEngine.EnumerateDevices())
         {
             AudioDevices.Add(dev);
         }
@@ -49,21 +49,17 @@ public sealed partial class SettingsViewModel : ObservableObject
                          ?? AudioDevices.FirstOrDefault();
     }
 
-    public async Task ApplyAudioOutputAsync()
+    public async Task<bool> ApplyAudioOutputAsync()
     {
         var mode = IsExclusiveMode ? WasapiOutputMode.ExclusiveBitPerfect : WasapiOutputMode.Shared;
-        var ok = await _services.AudioEngine.ConfigureOutputAsync(
-            SelectedDevice?.DeviceId,
-            mode,
-            AutoSampleRateSwitch);
-
-        _services.AudioEngine.ReplayGainMode = ReplayGainMode;
-        _services.AudioEngine.CrossfadeMs = CrossfadeMs;
-
+        var device = SelectedDevice;
+        var engine = _services.AudioEngine;
+        var ok = false;
+        try { ok = await engine.ConfigureOutputAsync(device?.DeviceId, mode, AutoSampleRateSwitch); }
+        catch (Exception ex) { TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放", "切换输出设备失败", ex); }
         StatusFeedback = ok
-            ? (IsExclusiveMode
-                ? $"已启用 WASAPI 独占位完美输出 · {SelectedDevice?.FriendlyName ?? "默认设备"}"
-                : $"已切换至 WASAPI 共享模式 · {SelectedDevice?.FriendlyName ?? "默认设备"}")
-            : "独占模式被其他程序占用，已自动回退共享模式";
+            ? $"已切换至 WASAPI {(mode == WasapiOutputMode.ExclusiveBitPerfect ? "独占" : "共享")}模式 · {device?.FriendlyName ?? "默认设备"}"
+            : "无法切换音频输出，请检查设备连接和占用情况";
+        return ok;
     }
 }

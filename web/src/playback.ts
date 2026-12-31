@@ -6,7 +6,7 @@ import { readPlace, type Place } from './nav';
 import { activeTV, commandTV, tvID } from './tv';
 import { setTook } from './took';
 import { QUEUE_PUSH_MOST } from './listRules';
-import { cancelPendingList, hereNow, listedHere, listHere, onlineHere, playbackSource, playHere, playSongsHere, type New } from './here';
+import { cancelPendingList, hereNow, holdPreload, listedHere, listHere, onlineHere, playbackSource, playHere, playSongsHere, type New } from './here';
 
 type Snapshot = { list: string; tracks: HereListed[]; playlistID?: string; ordered?: boolean };
 export type ListPlayback =
@@ -74,6 +74,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
   if ('rows' in what) { const w = windowed(what.rows.songs, what.start); what = { rows: { ...what.rows, songs: w.songs }, start: w.start }; }
   const controller = new AbortController();
   sending = controller;
+  const release = how === 'now' ? holdPreload(controller.signal) : undefined;
   try {
     const tv = tvID(output);
     if (tv) {
@@ -118,6 +119,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {
+    release?.();
     if (sending === controller) sending = undefined;
   }
 }

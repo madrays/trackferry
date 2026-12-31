@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,24 @@ func wave(y, amp float64, n int) string {
 	return d.String()
 }
 
+var (
+	oldGoalLabel   = regexp.MustCompile(`^下一站[：:]?|(同步|尚未|还未)开工[。！]?$`)
+	betaClient     = regexp.MustCompile(`^(ios[+与和、]mac(原生端|原生客户端)?|ios原生客户端)$`)
+	releasedClient = regexp.MustCompile(`^((安卓|android)[+与和、]windows(原生端|原生客户端)?|android原生客户端)$`)
+)
+
+func goalLabel(title string) string {
+	name := oldGoalLabel.ReplaceAllString(strings.ToLower(strings.Join(strings.Fields(title), "")), "")
+	switch {
+	case betaClient.MatchString(name):
+		return "iOS + Mac 原生端 · 内测中"
+	case releasedClient.MatchString(name):
+		return "安卓 + Windows 原生端 · 已推出"
+	default:
+		return title
+	}
+}
+
 // draw writes the card. Everything that changes day to day sits in one short block at
 // the top of the file, so it can be edited by hand on GitHub next to progress.json;
 // the rest (where the fish is, which dock is lit, which goal is next) follows from
@@ -86,7 +105,7 @@ func draw(p funding.Progress) string {
 	var s strings.Builder
 	f := func(format string, a ...any) { fmt.Fprintf(&s, format, a...) }
 
-	f(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="TrackFerry 下一程：原生客户端的赞赏进度">
+	f(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="TrackFerry 原生客户端赞赏进度">
 `, w, h, w, h)
 	f(`<!-- ===== 每天改这里，和 funding/progress.json 一起改；下面的都不用动 ===== -->
 <style>svg{--raised:%s}</style>
@@ -145,16 +164,16 @@ svg{font-family:'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei','Noto Sans S
 	f(`<rect x=".5" y=".5" width="%d" height="%d" rx="27.5" fill="none" stroke="#f6f3ec" stroke-opacity=".14"/>`, w-1, h-1)
 
 	// Words.
-	f(`<path d="M64 62h22" stroke="#f4c95d" stroke-width="2"/><text x="96" y="67" fill="#f4c95d" font-size="16" letter-spacing="3">下一程 · 原生客户端</text>`)
+	f(`<path d="M64 62h22" stroke="#f4c95d" stroke-width="2"/><text x="96" y="67" fill="#f4c95d" font-size="16" letter-spacing="3">原生客户端 · 赞赏进度</text>`)
 	f(`<use href="#updated" xlink:href="#updated" x="%d" y="67" text-anchor="end" fill="#f6f3ec" fill-opacity=".42" font-size="15"/>`, w-64)
-	f(`<text x="64" y="122" fill="#f6f3ec" font-size="38" font-weight="700">安卓和 Windows 已经上船，下一站 iOS 与 Mac。</text>`)
-	f(`<text x="64" y="162" fill="#f6f3ec" fill-opacity=".62" font-size="18">第一档攒满了，两个原生端已经做出来，正在公测。iOS 和 Mac 接着按赞赏开工。</text>`)
+	f(`<text x="64" y="122" fill="#f6f3ec" font-size="38" font-weight="700">谢谢每一位同路人</text>`)
+	f(`<text x="64" y="162" fill="#f6f3ec" fill-opacity=".62" font-size="18">安卓和 Windows 已可用，iOS 与 Mac 已开放内测（仅限老祖）。赞赏用于办理开发者账号，方便后续正式分发。</text>`)
 	f(`<use class="num" href="#raised" xlink:href="#raised" x="60" y="252" fill="url(#num)" font-size="84" font-weight="800" letter-spacing="-2"/>`)
 	f(`<use href="#backers" xlink:href="#backers" x="64" y="290" fill="#f6f3ec" fill-opacity=".55" font-size="18"/>`)
 	for i, g := range p.Goals {
-		f(`<g class="next%d" text-anchor="end"><text x="%d" y="200" fill="#f6f3ec" fill-opacity=".5" font-size="17">下一档 · %s</text><text class="num" x="%d" y="252" fill="#f4c95d" font-size="50" font-weight="800">%s</text></g>`, i, w-64, esc(g.Title), w-64, yuan(g.At))
+		f(`<g class="next%d" text-anchor="end"><text x="%d" y="200" fill="#f6f3ec" fill-opacity=".5" font-size="17">赞赏目标</text><text class="num" x="%d" y="252" fill="#f4c95d" font-size="50" font-weight="800">%s</text></g>`, i, w-64, w-64, yuan(g.At))
 	}
-	f(`<g class="got%d"><text x="%d" y="250" text-anchor="end" fill="#9fe0b4" font-size="34" font-weight="700">全部解锁，开工！</text></g>`, len(p.Goals)-1, w-64)
+	f(`<g class="got%d"><text x="%d" y="250" text-anchor="end" fill="#9fe0b4" font-size="34" font-weight="700">赞赏目标已达成</text></g>`, len(p.Goals)-1, w-64)
 
 	// The river.
 	f(`<rect x="0" y="%.0f" width="%d" height="%.0f" fill="url(#sea)"/>`, surface-10, w, float64(h)-surface+10)
@@ -183,7 +202,7 @@ svg{font-family:'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei','Noto Sans S
 		}
 		f(`<g class="got%d"><rect x="%.0f" y="286" width="48" height="48" rx="14" fill="url(#cta)"/><path d="M%.0f 310l6 6 12-12" fill="none" stroke="#1b1404" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>`, i, bx, cx-9)
 		f(`<text class="num" x="%.0f" y="%.0f" text-anchor="%s" fill="#f6f3ec" font-size="22" font-weight="800">%s</text>`, gx, surface+66, anchor, yuan(g.At))
-		f(`<text x="%.0f" y="%.0f" text-anchor="%s" fill="#f6f3ec" fill-opacity=".65" font-size="17">%s</text>`, gx, surface+92, anchor, esc(g.Title))
+		f(`<text x="%.0f" y="%.0f" text-anchor="%s" fill="#f6f3ec" fill-opacity=".65" font-size="17">%s</text>`, gx, surface+92, anchor, esc(goalLabel(g.Title)))
 	}
 
 	// The fish and its light, moved along by --raised.

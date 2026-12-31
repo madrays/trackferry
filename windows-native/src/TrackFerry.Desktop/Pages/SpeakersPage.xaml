@@ -2,6 +2,7 @@
     x:Class="TrackFerry.Desktop.Pages.SpeakersPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:pages="using:TrackFerry.Desktop.Pages"
     Background="Transparent">
 
     <Grid Padding="32,8,32,0" RowSpacing="16" HorizontalAlignment="Stretch">
@@ -124,7 +125,8 @@
 
                         <!-- 选定歌单/榜单/单曲时的目标选择器（填充真实 source_ref） -->
                         <ComboBox x:Name="AlarmSourceTargetCombo" Header="选择具体歌单 / 榜单" HorizontalAlignment="Stretch" Visibility="Collapsed" />
-                        <StackPanel x:Name="AlarmSongPanel" Visibility="Collapsed" Spacing="6">
+                        <StackPanel x:Name="AlarmSongPanel" Visibility="Collapsed" Spacing="6"
+                                    Loaded="OnAlarmSearchLoaded" Unloaded="OnAlarmSearchUnloaded">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -133,10 +135,11 @@
                                 <TextBox x:Name="AlarmQueryBox" PlaceholderText="搜索曲库和在线歌曲" KeyDown="OnAlarmQueryKeyDown" />
                                 <Button x:Name="AlarmSearchBtn" Grid.Column="1" Content="搜索" Click="OnAlarmSearchClick" />
                             </Grid>
+                            <pages:OnlineSearchBar x:Name="AlarmOnlineOptions" />
                             <TextBlock x:Name="AlarmSongStatus" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
                             <TextBlock x:Name="AlarmSearchStatus" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" Visibility="Collapsed" />
                             <ListView x:Name="AlarmHits" MaxHeight="220" DisplayMemberPath="Display" SelectionMode="None"
-                                      IsItemClickEnabled="True" ItemClick="OnAlarmHitClick" />
+                                      ContainerContentChanging="OnAlarmHitChanging" IsItemClickEnabled="True" ItemClick="OnAlarmHitClick" />
                         </StackPanel>
 
                         <!-- 星期勾选器（bit 0=周日, bit 1..6=周一至周六） -->
@@ -151,6 +154,14 @@
                             <CheckBox x:Name="DaySunCheck" Content="日" IsChecked="False" MinWidth="46" />
                         </StackPanel>
 
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="AlarmPreviewText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button Grid.Column="1" Content="预览时间" Click="OnPreviewAlarm" />
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="24">
                             <CheckBox x:Name="AlarmShuffleCheck" Content="随机顺序播放" IsChecked="True" />
                             <CheckBox x:Name="AlarmRestoreVolCheck" Content="播完恢复音箱原音量" IsChecked="True" />
@@ -159,6 +170,7 @@
                     </StackPanel>
                 </Border>
 
+                <TextBlock x:Name="AlarmRefreshHint" Visibility="Collapsed" TextWrapping="Wrap" />
                 <StackPanel x:Name="AlarmsListStack" Spacing="10" />
             </StackPanel>
         </ScrollViewer>

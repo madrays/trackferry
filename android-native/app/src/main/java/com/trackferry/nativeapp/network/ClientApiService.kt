@@ -18,6 +18,7 @@ import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PairingSession
 import com.trackferry.nativeapp.model.Playlist
 import com.trackferry.nativeapp.model.PlaylistSource
+import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.model.SyncedPlaylistSummary
 import com.trackferry.nativeapp.model.Track
 import kotlinx.coroutines.CancellationException
@@ -115,6 +116,8 @@ data class FolderNodePayload(
     val addedMs: Long = 0L,
     val randomExcluded: Boolean = false,
     val inheritedExcluded: Boolean = false,
+    val directMvs: Int = 0,
+    val totalMvs: Int = 0,
 )
 
 data class FolderBreadcrumbPayload(
@@ -159,6 +162,7 @@ data class FolderDetailPayload(
     val playbackId: String = "",
     val about: ListAbout? = null,
     val preview: Boolean = false,
+    val videos: List<MvItem> = emptyList(),
 ) {
     val durationMs = tracks.sumOf { it.durationMs }
 
@@ -255,6 +259,7 @@ data class SpeakerHandoffSnapshot(
     val drift: Boolean,
     val playlistId: String?,
     val sessionMs: Long,
+    val whole: Boolean = true,
 )
 
 /** 有 MV 的歌，曲库编号。 */
@@ -351,8 +356,16 @@ class ClientApiService(
      * 登录前先确认对面是什么：能不能连、是不是 TrackFerry、有没有设过管理密码。
      * 依次尝试 [ServerAddress.candidates]，都不行时返回第一个有内容的原因。
      */
-    suspend fun checkServer(input: String, timeoutMs: Long = 4_000L): ServerCheck = withContext(Dispatchers.IO) {
-        val candidates = ServerAddress.candidates(input)
+    suspend fun checkServer(input: String, timeoutMs: Long = 4_000L): ServerCheck =
+        checkServers(ServerAddress.candidates(input), "", timeoutMs)
+
+    /** 自动重登只找上次那台。手填地址和点选发现的服务端仍可换到新实例。 */
+    internal suspend fun checkSavedServer(config: ServerConfig): ServerCheck {
+        val candidates = listOf(config.lanUrl, config.wanUrl).flatMap(ServerAddress::candidates).distinct()
+        return checkServers(candidates, config.serverId, 4_000L)
+    }
+
+    private suspend fun checkServers(candidates: List<String>, expectedServerId: String, timeoutMs: Long): ServerCheck = withContext(Dispatchers.IO) {
         if (candidates.isEmpty()) return@withContext ServerCheck.Failed("地址格式不对，例如 192.168.1.10:18561")
         val client = baseClient.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         var answered: String? = null
@@ -373,10 +386,15 @@ class ClientApiService(
                     answered = "服务端版本太旧，不支持手机客户端，请先更新服务端"
                     return@runCatching null
                 }
+                val serverId = ping.optString("server_id")
+                if (expectedServerId.isNotBlank() && serverId != expectedServerId) {
+                    answered = "这个地址指向另一台服务端，请确认地址"
+                    return@runCatching null
+                }
                 val caps = ping.optJSONObject("capabilities")
                 ServerCheck.Ready(
                     baseUrl = base,
-                    serverId = ping.optString("server_id"),
+                    serverId = serverId,
                     name = ping.optString("name").ifBlank { "TrackFerry" },
                     version = ping.optString("version"),
                     setupRequired = session.optBoolean("setup_required"),
@@ -554,6 +572,9 @@ class ClientApiService(
     /** 视频地址。登录放在请求头里，不写进地址。 */
     fun mvStreamUrl(baseUrl: String, track: Long, video: Long): String =
         "${baseUrl.trimEnd('/')}/api/client/v1/mv/$track/stream?v=$video"
+
+    fun folderVideoStreamUrl(baseUrl: String, video: Long): String =
+        "${baseUrl.trimEnd('/')}/api/client/v1/mv/video/$video/stream"
 
     /** 查询当前设备所属用户与权限能力（`GET /api/client/v1/me`）。 */
     suspend fun fetchMe(baseUrl: String, token: String, known: Boolean = false, expectedServer: String = ""): Result<com.trackferry.nativeapp.model.ClientMeInfo> = withContext(Dispatchers.IO) {
@@ -1086,6 +1107,8 @@ class ClientApiService(
             previewCoverUrls = previews,
             directTracks = obj.optInt("direct_tracks", 0),
             totalTracks = obj.optInt("total_tracks", 0),
+            directMvs = obj.optInt("direct_mvs", 0),
+            totalMvs = obj.optInt("total_mvs", 0),
             childCount = obj.optInt("child_count", 0),
             addedMs = obj.optLong("added_ms", 0L),
             randomExcluded = obj.optBoolean("random_excluded", false),
@@ -1128,11 +1151,22 @@ class ClientApiService(
     ): FolderDetailPayload {
         val tracks = ArrayList<Track>()
         val children = ArrayList<FolderNodePayload>()
+        var videos: List<MvItem> = emptyList()
         val obj = input.fields { key, header ->
             when (key) {
                 "children" -> {
                     children.clear()
                     input.rows { children.add(parseFolderNodeJson(it, baseUrl)) }
+                }
+                "videos" -> {
+                    if (recursive != null) input.skipValue() else videos = buildList {
+                        input.rows { row ->
+                            val cover = (row.opt("cover") as? String)?.trim()
+                                ?.takeIf { it.isNotEmpty() && baseUrl.isNotBlank() }
+                            val item = parseMvItem(row, cover?.let { coverUrl(baseUrl, it) })
+                            if (item.id > 0) add(item)
+                        }
+                    }
                 }
                 "tracks" -> {
                     tracks.clear()
@@ -1140,9 +1174,9 @@ class ClientApiService(
                     val count = folder?.optInt("direct_tracks") ?: 0
                     input.rows {
                         tracks.add(parseTrackObject(it, baseUrl, token, qualityKey))
-                        // 服务端按键名排序，tracks 在最后。其他字段顺序也能读完，只不提前展示。
+                        // 大目录先发头部（含本层视频），再分批发歌曲。首屏和完整详情共用已读完的视频。
                         if (tracks.size == 64 && count > 512 && folder?.isNull("id") == false && recursive == null && onPreview != null) {
-                            onPreview(folderDetail(header, baseUrl, children.toList(), tracks.toList()).copy(preview = true))
+                            onPreview(folderDetail(header, baseUrl, children.toList(), tracks.toList(), videos).copy(preview = true))
                         }
                     }
                 }
@@ -1155,11 +1189,11 @@ class ClientApiService(
         // 递归播放去重后可能少于各子目录之和。
         check(node != null && !node.isNull("id") && node.optString("id").isNotBlank() &&
             (recursive == true || expected < 0 || expected == tracks.size)) { "文件夹数据不完整" }
-        return folderDetail(obj, baseUrl, children, tracks)
+        return folderDetail(obj, baseUrl, children, tracks, videos)
     }
 
     private fun folderDetail(
-        obj: JSONObject, baseUrl: String, children: List<FolderNodePayload>, tracks: List<Track>,
+        obj: JSONObject, baseUrl: String, children: List<FolderNodePayload>, tracks: List<Track>, videos: List<MvItem>,
     ): FolderDetailPayload {
         val folder = parseFolderNodeJson(obj.getJSONObject("folder"), baseUrl)
         val bcArr = obj.optJSONArray("breadcrumbs")
@@ -1197,6 +1231,7 @@ class ClientApiService(
             breadcrumbs = breadcrumbs,
             children = children,
             tracks = tracks,
+            videos = videos,
             listId = obj.optString("list_id").ifBlank { "libfolder:${folder.id}" },
             playbackId = obj.optString("playback_id"),
             listening = listening,
@@ -1399,7 +1434,7 @@ class ClientApiService(
         qualityKey: String = "original",
     ): Result<SpeakerHandoffSnapshot> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/devices/${encodePath(deviceId)}/handoff", token)
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/devices/${encodePath(deviceId)}/handoff?relay=1", token)
                 .header("X-Requested-With", "trackferry")
                 .get()
                 .build()
@@ -1450,6 +1485,7 @@ class ClientApiService(
             handoffClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "音箱接力失败：HTTP ${resp.code}"))
+                check(resp.code == 200 && JSONObject(body).optBoolean("confirmed")) { "音箱未确认接力，原设备继续播放" }
                 true
             }
         }
@@ -1597,21 +1633,23 @@ class ClientApiService(
 
         internal fun parseMvItemsJson(body: String): List<MvItem> {
             val items = JSONObject(body).optJSONArray("items") ?: JSONArray()
-            return (0 until items.length()).mapNotNull { items.optJSONObject(it) }.map { v ->
-                MvItem(
-                    id = v.optLong("id"),
-                    name = v.optString("name"),
-                    container = v.optString("container"),
-                    video = v.optString("video"),
-                    audio = v.optString("audio"),
-                    width = v.optInt("width"),
-                    height = v.optInt("height"),
-                    durationMs = v.optLong("duration_ms"),
-                    size = v.optLong("size"),
-                    auto = v.optBoolean("auto", false),
-                )
-            }
+            return (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let { v -> parseMvItem(v) } }
         }
+
+        private fun parseMvItem(v: JSONObject, coverUrl: String? = null) = MvItem(
+            id = v.optLong("id"),
+            name = v.optString("name"),
+            container = v.optString("container"),
+            video = v.opt("video") as? String ?: "",
+            audio = v.opt("audio") as? String ?: "",
+            width = v.optInt("width"),
+            height = v.optInt("height"),
+            durationMs = v.optLong("duration_ms"),
+            size = v.optLong("size"),
+            auto = v.optBoolean("auto", false),
+            trackId = v.optLong("track_id").takeIf { it > 0 },
+            coverUrl = coverUrl,
+        )
 
         private val fallbackPalettes = listOf(
             ArtworkPalette(Color(0xFF1F4D53), Color(0xFF0E252B), Color(0xFF9AD9D8), styleId = 0),
@@ -2178,10 +2216,24 @@ class ClientApiService(
             }
         }
 
+        // 同步和本地镜像用 folder_rel，歌单用 path，取流规格只给 strm 标志。
+        internal fun trackFormat(obj: JSONObject): String {
+            val format = obj.optString("format").ifBlank { obj.optString("codec") }.trim()
+            if (!format.equals("wma", ignoreCase = true)) return format
+            val path = obj.optString("folder_rel").ifBlank { obj.optString("path") }
+            return when {
+                obj.optBoolean("strm") || path.endsWith(".strm", ignoreCase = true) -> "strm"
+                obj.optBoolean("dts") -> "dts"
+                obj.optBoolean("cue") || obj.optJSONObject("cue") != null || obj.optBoolean("is_cue") || obj.optBoolean("isCue") -> "cue"
+                else -> format
+            }
+        }
+
         fun parseSongTechJson(body: String): SongTech {
             val obj = JSONObject(body)
+            val format = obj.optString("format").trim()
             return SongTech(
-                format = obj.optString("format").trim(),
+                format = if (format.equals("wma", ignoreCase = true)) trackFormat(obj) else format,
                 kbps = obj.optInt("kbps", 0),
                 sampleRate = obj.optInt("sample_rate", 0),
                 bits = obj.optInt("bits", 0),
@@ -2204,8 +2256,11 @@ class ClientApiService(
             qualityKey: String = "original",
         ): SpeakerHandoffSnapshot {
             val obj = JSONObject(body)
-            // 列表太长时服务端不给整份：说清楚，不能只接过来一首
-            if (!obj.optBoolean("whole", true)) error("列表超过 20,000 首，不能从这里接力，音箱继续播放")
+            val whole = obj.optBoolean("whole", true)
+            if (!whole) check(obj.optLong("run_id") > 0 && obj.optJSONArray("tracks")?.length() == 1 &&
+                obj.optJSONArray("items")?.length() == 1 && obj.optInt("index", -1) == 0) {
+                "列表超过 20,000 首，缺少完整接力信息，音箱继续播放"
+            }
             val itemsArr = obj.optJSONArray("items") ?: JSONArray()
             val items = buildList(itemsArr.length()) {
                 for (i in 0 until itemsArr.length()) {
@@ -2227,7 +2282,9 @@ class ClientApiService(
                     add(parseTrackObject(t, baseUrl, token, qualityKey))
                 }
             }
+            check(items.size == tracks.size && tracks.size == tracksArr.length()) { "音箱列表不完整，原设备继续播放" }
             return SpeakerHandoffSnapshot(
+                whole = whole,
                 runId = obj.optLong("run_id", 0L),
                 items = items,
                 tracks = tracks,
@@ -2266,7 +2323,7 @@ class ClientApiService(
             val durationMs = obj.optLong("duration_ms", 0L).let {
                 if (it > 0L) it else obj.optLong("duration", 0L) * 1000L
             }.coerceAtLeast(0L)
-            val rawFormat = obj.optString("format").ifBlank { obj.optString("codec") }.trim().uppercase()
+            val rawFormat = trackFormat(obj).uppercase()
             val sampleRate = obj.optInt("sample_rate", 0)
             val bits = obj.optInt("bits", obj.optInt("bit_depth", 0))
             val qualityLabel = when {
@@ -2297,6 +2354,7 @@ class ClientApiService(
                 obj.optString("stream_url").ifBlank { null }
             }
 
+            val restricted = obj.optBoolean("restricted", false)
             return Track(
                 id = id,
                 title = title,
@@ -2321,7 +2379,8 @@ class ClientApiService(
                 trackNo = obj.optInt("track_no", obj.optInt("track_number", 0)),
                 discNo = obj.optInt("disc_no", obj.optInt("disc_number", 0)),
                 origin = origin,
-                restricted = obj.optBoolean("restricted", false),
+                restricted = restricted,
+                restrictedByCoercion = restricted && obj.opt("restricted") != true,
                 dead = obj.optString("dead"),
                 note = obj.optString("note"),
                 also = obj.optString("also"),

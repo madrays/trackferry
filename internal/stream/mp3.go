@@ -64,6 +64,7 @@ type MP3 struct {
 	moved   atomic.Pointer[string]
 	tmpSeq  atomic.Uint64
 	running map[string]*conversion
+	wma     map[string]*wmaCopy
 	slot    chan struct{} // one ffmpeg at a time: a small NAS is not to be swamped
 }
 
@@ -130,6 +131,14 @@ func (m *MP3) SetDir(dir string) {
 // Cached returns the converted file of key when there is one.
 func (m *MP3) Cached(key string) (string, bool) {
 	p := m.pathOf(key)
+	if strings.HasPrefix(key, wmaKeyPrefix) {
+		m.mu.Lock()
+		c := m.wma[key]
+		m.mu.Unlock()
+		if c != nil {
+			return c.cached(p)
+		}
+	}
 	if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
 		now := time.Now()
 		os.Chtimes(p, now, now) // recently used: kept longest
@@ -501,8 +510,8 @@ func (m *MP3) trim(keep string) {
 	}
 }
 
-// SongMP3 registers a lossless library song as MP3, converting it first (or taking the
-// converted file from before). ErrNotLossless: the song needs no converting.
+// SongMP3 registers a lossless song or an explicitly requested WMA compatibility
+// copy. The caller decides whether this speaker needs WMA converted.
 func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration) (*Handle, error) {
 	if err := s.Ready(); err != nil {
 		return nil, err
@@ -510,17 +519,20 @@ func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration
 	if m := s.representation(rel); m != nil && !m.Local {
 		return s.registerMedia(ctx, m, label)
 	}
-	out, err := s.mp3Of(ctx, rel)
-	if err != nil {
-		return nil, err
-	}
 	if label == "" {
 		label = filepath.Base(rel)
 	}
-	return s.register(&item{h: &Handle{Label: label, Duration: d}, path: out, ctype: "audio/mpeg", name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ".mp3"}, ".mp3")
+	it := &item{h: &Handle{Label: label, Duration: d}, ctype: "audio/mpeg", name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ".mp3"}
+	var err error
+	it.path, err = s.convertSong(ctx, rel, Rates[0], speakerMP3, false, it)
+	if err != nil {
+		return nil, err
+	}
+	return s.register(it, ".mp3")
 }
 
-// WarmMP3 converts a song ahead of its turn, so that it starts at once; errors are dropped.
+// WarmMP3 prepares the same copy as SongMP3. The dispatcher checks this
+// speaker's WMA preference before requesting a WMA song.
 func (s *Server) WarmMP3(rel string) {
 	if s.MP3 == nil {
 		return
@@ -534,7 +546,7 @@ func (s *Server) WarmMP3(rel string) {
 			}
 			return
 		}
-		if _, err := s.mp3Of(ctx, rel); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
+		if _, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false, nil); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
 			s.Log.Warn("转码　提前转下一首失败", "原因", err)
 		}
 	}()
@@ -561,10 +573,6 @@ func (s *Server) SongHereAt(w http.ResponseWriter, r *http.Request, rel, label s
 		return nil
 	}
 	aac = aac && s.AAC()
-	out, err := s.mp3At(r.Context(), rel, kbps, true, aac)
-	if err != nil {
-		return err
-	}
 	if label == "" {
 		label = filepath.Base(rel)
 	}
@@ -572,7 +580,13 @@ func (s *Server) SongHereAt(w http.ResponseWriter, r *http.Request, rel, label s
 	if aac {
 		ctype, ext = "audio/mp4", ".m4a"
 	}
-	s.heard(w, r, &item{h: &Handle{Label: label}, path: out, ctype: ctype, name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ext}, rel)
+	it := &item{h: &Handle{Label: label}, ctype: ctype, name: strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)) + ext}
+	var err error
+	it.path, err = s.convertSong(r.Context(), rel, kbps, browserCopy, aac, it)
+	if err != nil {
+		return err
+	}
+	s.heard(w, r, it, rel)
 	return nil
 }
 
@@ -591,8 +605,14 @@ func (s *Server) HasAt(rel string, kbps int, aac bool) bool {
 		return ok
 	}
 	if s.remote(rel) {
+		if open, ext := s.Remote(rel); strings.EqualFold(ext, ".wma") {
+			return open != nil && s.hasWMA(rel, kbps, aac)
+		}
 		_, ok := s.MP3.Cached(variantAs(rel, kbps, aac))
 		return ok
+	}
+	if strings.EqualFold(filepath.Ext(rel), ".wma") {
+		return s.hasWMA(rel, kbps, aac)
 	}
 	key, err := s.localKey(rel)
 	if err != nil {
@@ -727,10 +747,25 @@ func (s *Server) localKey(rel string) (string, error) {
 	return key, nil
 }
 
-// mp3At converts a song to MP3 at kbps, or to AAC when aac. any: whatever its format (a smaller
-// copy for a slow connection); otherwise only lossless songs convert and the rest are
-// ErrNotLossless.
+type conversionUse uint8
+
+const (
+	losslessOnly conversionUse = iota
+	speakerMP3
+	browserCopy
+)
+
+// mp3At converts any format on request, but only lossless songs for preloading.
 func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool) (string, error) {
+	use := losslessOnly
+	if any {
+		use = browserCopy
+	}
+	return s.convertSong(ctx, rel, kbps, use, aac, nil)
+}
+
+// When dst is supplied, attach the validator of the selected WMA copy.
+func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conversionUse, aac bool, dst *item) (string, error) {
 	if s.MP3 == nil {
 		return "", errors.New("没有 ffmpeg")
 	}
@@ -748,7 +783,10 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 		if open == nil {
 			return "", errors.New("song is no longer in the library")
 		}
-		if !any && !Lossless(ext) && ext != ".alac" {
+		if strings.EqualFold(ext, ".wma") && use != losslessOnly {
+			return s.wmaAt(ctx, rel, open, kbps, aac, dst)
+		}
+		if use != browserCopy && !Lossless(ext) && ext != ".alac" {
 			return "", ErrNotLossless
 		}
 		key := variantAs(rel, kbps, aac)
@@ -758,19 +796,7 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 		if s.Transcode != nil && !aac && (s.OriginalOnly == nil || !s.OriginalOnly(rel)) {
 			// The library server converts its own songs: no ffmpeg needed, and nothing to pull through here.
 			p, err := s.MP3.Make(ctx, key, func(ctx context.Context, tmp string) error {
-				f, err := os.Create(tmp)
-				if err != nil {
-					return err
-				}
-				err = s.Transcode(ctx, rel, kbps, f)
-				if cerr := f.Close(); err == nil {
-					err = cerr
-				}
-				if err == nil && !isMP3(tmp) {
-					// A server that cannot convert may hand back the file as it is: that is not kept as MP3.
-					err = errors.New("曲库服务器给回来的不是 MP3，它可能没装转码工具")
-				}
-				return err
+				return s.serverMP3(ctx, rel, kbps, tmp)
 			}, nil)
 			if err == nil || ctx.Err() != nil || s.MP3.FFmpeg == "" {
 				return p, err
@@ -794,11 +820,15 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 			return resp.Body, nil
 		}, kbps)
 	}
+	// Check the library path before resolving a .strm pointing at WMA.
+	if strings.EqualFold(filepath.Ext(rel), ".wma") && use != losslessOnly {
+		return s.wmaAt(ctx, rel, nil, kbps, aac, dst)
+	}
 	it, ext, err := s.file(rel, "")
 	if err != nil {
 		return "", err
 	}
-	if !any && !Lossless(ext) && !NeedsTranscode(ext) {
+	if use != browserCopy && !Lossless(ext) && !NeedsTranscode(ext) {
 		return "", ErrNotLossless
 	}
 	if s.MP3.FFmpeg == "" {
@@ -834,6 +864,22 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 		}, kbps)
 	}
 	return s.MP3.ConvertAt(ctx, cacheKey, it.path, nil, kbps)
+}
+
+func (s *Server) serverMP3(ctx context.Context, rel string, kbps int, tmp string) error {
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	err = s.Transcode(ctx, rel, kbps, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && !isMP3(tmp) {
+		// A server that cannot convert may hand back the file as it is: that is not kept as MP3.
+		err = errors.New("曲库服务器给回来的不是 MP3，它可能没装转码工具")
+	}
+	return err
 }
 
 // isMP3 is whether a file starts as an MP3 does: an ID3 tag or an MPEG audio frame.

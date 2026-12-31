@@ -11,8 +11,12 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.AudioCacheManager
+import com.trackferry.nativeapp.data.LibraryAudio
+import com.trackferry.nativeapp.data.acceptsPlaybackCopy
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
 
 /**
  * 统一缓存感知 Media3 DataSource：
@@ -103,7 +107,17 @@ private class CacheAwareDataSource(
             } else {
                 dataSpec
             }
-            upstream.open(upstreamSpec)
+            val length = upstream.open(upstreamSpec)
+            if ((scheme == "http" || scheme == "https") &&
+                dataSpec.key?.substringAfterLast("@@") == LibraryAudio.WMA_MP3_CACHE) {
+                val type = upstream.responseHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }
+                    ?.value?.firstOrNull()?.toMediaTypeOrNull()
+                if (!type.acceptsPlaybackCopy(wmaMp3 = true)) {
+                    close()
+                    throw IOException("服务端没有返回可播放的 MP3")
+                }
+            }
+            length
         }
     }
 

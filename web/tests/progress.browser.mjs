@@ -296,6 +296,36 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 const browser = await launchBrowser();
 
 try {
+  // 同一份内置逐字歌词在此刻、全文预览和手选回显中都要保留两行译文。
+  {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    await seedHereQueue(page, { song: { key: 't1', n: 1, track_id: 1, title: '示例', duration_ms: 30000 }, at: 9000 });
+    const lyrics = '[00:08.000]<00:08.000>甲<00:10.480>乙<00:10.880>丙<00:13.000>\n[00:08.000]译甲\n[00:08.000]译乙\n[00:13.000]丁';
+    const candidate = {
+      id: 'builtin', origin: 'builtin', source: 'local', source_label: '本地', format: 'yrc',
+      format_label: '逐字·含翻译', has_translation: true, line_count: 4, preview: '甲乙丙\n译甲', lyrics, selected: true,
+    };
+    const url = '**/api/library/tracks/1/lyrics';
+    await page.route(url, r => r.fulfill({ json: { lyrics, origin: 'builtin', choice: 'auto' } }));
+    await page.route(url + '/candidates', r => r.fulfill({ json: { selected: 'auto', candidates: [candidate] } }));
+    await page.route(url + '/choice', r => r.fulfill({ json: { lyrics, origin: 'builtin', choice: 'builtin' } }));
+    await page.goto(base + '/#/home');
+    const expected = ['甲乙丙', '译甲', '译乙', '丁'];
+    const words = page.locator('.sheet-words .w');
+    await words.first().waitFor({ timeout: 6000 });
+    assert.deepEqual(await words.allTextContents(), expected);
+    await page.getByRole('button', { name: /^选择歌词来源/ }).click();
+    await page.locator('.lp-expand-btn').click();
+    await page.locator('.lp-full').waitFor({ timeout: 6000 });
+    assert.deepEqual(await page.locator('.lp-full-line span').allTextContents(), expected);
+    assert.deepEqual(await page.locator('.lp-full-line em').allTextContents(), ['00:08', '00:08', '00:08', '00:13']);
+    await page.locator('.lp-row-hit').click();
+    await page.locator('.lyric-open.is-lit').waitFor({ timeout: 6000 });
+    assert.deepEqual(await words.allTextContents(), expected);
+    await ctx.close();
+  }
+
   // 没有本机转码器时，收回的单曲直接播原文件，不应一直查询省流副本。
   {
     const ctx = await browser.newContext({ serviceWorkers: 'block' });
@@ -315,11 +345,17 @@ try {
   }
 
   // 飞牛分轨和 DTS 有固定音质。窄屏仍看得清码率，展开后不会误选其他码率。
-  for (const dts of [false, true]) {
+  for (const kind of ['cue', 'dts']) {
     const ctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     const song = { key: 't1', n: 1, track_id: 1, title: '夜渡潮声', artist: '林渡舟', duration_ms: 30000 };
-    const tech = dts ? { dts: true, format: 'mp3', kbps: 320, tier: 'high', known: true, origin: 'feiniu', origin_name: '飞牛音乐', from: 'DTS', label: 'MP3 320k · DTS 转码' } : { cue: true, format: 'mp3', kbps: 320, tier: 'high', known: true, origin: 'feiniu', origin_name: '飞牛音乐', from: 'FLAC 48kHz 整轨', label: 'MP3 320k · CUE 仅转码 · 结尾缺约 1.2 秒', missing_tail_ms: 1200 };
+    const source = kind.toUpperCase();
+    const tech = {
+      [kind]: true, format: 'mp3', kbps: 320, tier: 'high', known: true, origin: 'feiniu', origin_name: '飞牛音乐',
+      ...(kind === 'cue'
+        ? { from: 'FLAC 48kHz 整轨', label: 'MP3 320k · CUE 仅转码 · 结尾缺约 1.2 秒', missing_tail_ms: 1200 }
+        : { from: source, label: `MP3 320k · ${source} 转码` }),
+    };
     await page.route('**/api/tech?*', (r) => r.fulfill({ json: tech }));
     await page.route('**/api/versions?*', (r) => r.fulfill({ json: { versions: [{ ...song, source: 'library', tech }] } }));
     await seedHereQueue(page, { song });
@@ -332,11 +368,48 @@ try {
     await quality.click();
     const sheet = page.getByRole('dialog');
     await sheet.getByRole('listitem').waitFor({ timeout: 4000 });
-    if (dts) {
-      assert.match(await sheet.innerText(), /DTS/);
-      assert.doesNotMatch(await sheet.innerText(), /CUE/);
+    if (kind !== 'cue') {
+      assert.match(await sheet.getByRole('listitem').innerText(), new RegExp(source));
+      assert.doesNotMatch(await sheet.innerText(), /CUE|WMA/);
     } else assert.match(await sheet.innerText(), /1[.]2/);
     assert.equal(await sheet.getByRole('radiogroup').count(), 0);
+    await ctx.close();
+  }
+
+  // 旧队列没有格式。只模拟音频元素接到的地址，音质标记跟随本机取流，版本列表保留原件规格。
+  for (const supports of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    const song = { key: 't1', n: 1, track_id: 1, title: '潮声', artist: '山雀', duration_ms: 30000 };
+    const tech = { format: 'wma', kbps: 192, tier: 'standard', label: 'WMA 192k', known: true, origin: 'feiniu', origin_name: '飞牛音乐' };
+    await seedHereQueue(page, { song });
+    await page.addInitScript((can) => {
+      const proto = HTMLAudioElement.prototype;
+      Object.defineProperty(proto, 'src', { writable: true, value: '' });
+      proto.canPlayType = (type) => type === 'audio/x-ms-wma' && can ? 'probably' : '';
+      proto.play = async () => {};
+    }, supports);
+    await page.route('**/api/tech?*', (r) => r.fulfill({ json: tech }));
+    await page.route('**/api/versions?*', (r) => r.fulfill({ json: { versions: [{ ...song, source: 'library', tech }] } }));
+    await page.goto(base + '/#/home');
+    const quality = page.locator('button.tech-pill');
+    await quality.waitFor({ timeout: 6000 });
+    await waitStable(page);
+    await page.locator('.ctl-main').click();
+    await page.waitForFunction((mode) => document.querySelector('audio')?.src.includes('wma=' + mode), supports ? 'original' : 'mp3');
+    assert.match(await quality.innerText(), supports ? /WMA 192k/ : /MP3 320k/);
+    assert.doesNotMatch(await quality.innerText(), /无损|高解析/);
+    await quality.click();
+    const sheet = page.getByRole('dialog');
+    await sheet.getByRole('listitem').waitFor({ timeout: 4000 });
+    assert.match(await sheet.getByRole('listitem').innerText(), /WMA 192k/);
+    assert.equal(await sheet.getByRole('radio').first().getAttribute('aria-checked'), 'true');
+    await sheet.getByRole('radio').last().click();
+    await page.waitForFunction(() => {
+      const src = document.querySelector('audio')?.src;
+      return src?.includes('kbps=128') && src.includes('wma=mp3');
+    });
+    assert.match(await quality.innerText(), /MP3 320k/);
     await ctx.close();
   }
 

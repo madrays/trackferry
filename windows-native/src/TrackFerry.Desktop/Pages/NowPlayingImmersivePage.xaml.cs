@@ -474,13 +474,31 @@ public sealed partial class NowPlayingImmersivePage : Page
             StageSpecSep.Visibility = Visibility.Collapsed;
         }
 
+        if (track is null && _lastTrackId is not null)
+        {
+            _lastTrackId = null;
+            _commentsLoadVersion++;
+            _commentsCts?.Cancel();
+            _comments.Clear();
+            ClearAllBubbles();
+            CommentsBadgeText.Visibility = Visibility.Collapsed;
+            TitleText.Text = PureTitleText.Text = "";
+            ArtistLabel.Text = AlbumLabel.Text = PureSubtitleText.Text = "";
+            AudioSpecBadge.Text = "";
+            AlbumArtImage.Source = null;
+            ReleaseSungLine();
+            _lastLyricIdx = -1;
+        }
         if (track is not null && (force || track.Id != _lastTrackId))
         {
             _lastTrackId = track.Id;
             TitleText.Text = track.Title;
-            SubtitleText.Text = string.Join("  ·  ", new[] { track.ArtistName, track.AlbumTitle }.Where(text => !string.IsNullOrWhiteSpace(text)));
+            ArtistLabel.Text = track.ArtistName;
+            AlbumLabel.Text = track.AlbumTitle;
+            ArtistLink.Visibility = track.ArtistName.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            AlbumLink.Visibility = track.AlbumTitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            PureSubtitleText.Text = string.Join("  ·  ", new[] { track.ArtistName, track.AlbumTitle }.Where(text => !string.IsNullOrWhiteSpace(text)));
             PureTitleText.Text = track.Title;
-            PureSubtitleText.Text = SubtitleText.Text;
 
             AlbumArtImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             if (!_mvOpen)
@@ -531,7 +549,7 @@ public sealed partial class NowPlayingImmersivePage : Page
             _isSyncingVolume = false;
         }
 
-        if (store.CurrentLyrics is { Lines.Count: > 0 } doc)
+        if (store.CurrentLyrics is { Lines.Count: > 0 } doc && doc.TrackId == track?.Id)
         {
             if (!ReferenceEquals(LyricsList.ItemsSource, doc.Lines))
             {
@@ -1393,22 +1411,25 @@ public sealed partial class NowPlayingImmersivePage : Page
             item.Click += async (_, _) =>
             {
                 var ok = await _services.PlaybackStore.HandoffCurrentToTargetAsync(t);
-                _services.MainWindow?.ShowToast(ok ? $"已接力推送至 {t.Name}" : _services.PlaybackStore.HandoffRefusal(t) ?? $"推送至 {t.Name} 失败");
+                _services.MainWindow?.ShowToast(_services.PlaybackStore.HandoffMessage(t, ok));
             };
             flyout.Items.Add(item);
         }
         flyout.ShowAt(ImmersiveHandoffBtn);
     }
 
+    private static int OffsetStep() => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(global::Windows.System.VirtualKey.Shift)
+        .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down) ? 500 : 100;
+
     private async void OnLyricOffsetMinusClick(object sender, RoutedEventArgs e)
     {
-        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-500);
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(-OffsetStep());
         _services.MainWindow?.ShowToast(result.Message);
     }
 
     private async void OnLyricOffsetPlusClick(object sender, RoutedEventArgs e)
     {
-        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(500);
+        var result = await _services.PlaybackStore.AdjustLyricOffsetAsync(OffsetStep());
         _services.MainWindow?.ShowToast(result.Message);
     }
 
@@ -1451,10 +1472,9 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private async void OnLyricLineClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is LyricLine line)
-        {
-            await _services.PlaybackStore.CommitSeekAsync(line.StartTime);
-        }
+        if (e.ClickedItem is LyricLine line && _services.PlaybackStore.CurrentLyrics is { } lyrics &&
+            TrackFerry.CoreBridge.Lyrics.LrcParser.SeekPosition(lyrics, line) is { } position)
+            await _services.PlaybackStore.CommitSeekAsync(position);
     }
 
     private async void OnImmersiveAddToPlaylistClick(object sender, RoutedEventArgs e)

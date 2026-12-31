@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.media.session.MediaSessionManager
 import android.view.KeyEvent
@@ -8,8 +9,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -36,6 +35,8 @@ class PlaybackService : MediaSessionService() {
             private set
         internal var stopPlayback: (() -> Unit)? = null
             private set
+        internal var clearPreload: (() -> Unit)? = null
+            private set
         /** 正在放的曲库歌，清空车机里的歌时先留着它。 */
         internal var playingTrack: (() -> Long?)? = null
             private set
@@ -46,6 +47,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private lateinit var player: ExoPlayer
+    private lateinit var ahead: NextAudio
     private var carReady = false
     private var session: MediaSession? = null
     private var remote: TvRemote? = null
@@ -56,7 +58,12 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         SoundSettings.load(this)
         CarMode.load(this) // 可能由系统的媒体键先叫起来，那时界面还没读过
+        ahead = NextAudio(applicationContext, scope)
         player = buildPlayer()
+        ahead.attach(player)
+        ahead.watch()
+        clearPreload = ahead::clear
+        scope.launch { ahead.used.collect { PreloadSettings.used.value = it } }
         scope.launch { NasPlayback.relocated.collect { player.refreshRates() } }
         scope.launch {
             var driving = if (CarMode.on.value) launch { drive(applicationContext, player) } else null
@@ -101,18 +108,16 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun buildPlayer(): ExoPlayer {
-        val sources = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(NasPlayback.calls))
         carReady = CarMode.offered.value
         val built = ExoPlayer.Builder(this, SoundRenderers(this))
             .apply {
                 val media = DefaultMediaSourceFactory(this@PlaybackService)
-                if (carReady) {
-                    // 能开车机模式的设备：每首歌开始取的时候看开关，关着就还是 sources
-                    media.setDataSourceFactory { sources.createDataSource().let { if (CarMode.on.value) CarStore.Source(it, applicationContext) else it } }
-                    media.setLoadErrorHandlingPolicy(CarRetry())
-                } else media.setDataSourceFactory(sources)
+                media.setDataSourceFactory { ahead.source() }
+                if (carReady) media.setLoadErrorHandlingPolicy(CarRetry())
                 setMediaSourceFactory(media)
-                if (carReady) setLoadControl(ModeLoadControl(carLoadControl(this@PlaybackService)))
+                val memory = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                setLoadControl(ModeLoadControl(carLoadControl(this@PlaybackService),
+                    weakLimit = bufferBytes(memory.memoryClass, memory.isLowRamDevice)))
             }
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -152,6 +157,7 @@ class PlaybackService : MediaSessionService() {
             if (old.mediaItemCount > 0) next.setMediaItems(List(old.mediaItemCount, old::getMediaItemAt), old.currentMediaItemIndex, old.currentPosition)
             next.playWhenReady = old.playWhenReady && !ended
             player = next
+            ahead.attach(next)
             remote?.replacePlayer(next)
             session?.player = next
             old.release()
@@ -185,6 +191,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         playCatalog = null
+        clearPreload = null
+        ahead.close()
+        PreloadSettings.used.value = 0
         switchServer = null
         stopPlayback = null
         playingTrack = null

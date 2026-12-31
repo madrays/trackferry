@@ -1,3 +1,4 @@
+using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 
@@ -11,9 +12,11 @@ public sealed partial class PlaybackStore
 {
     private long _qualityRequest;
     private string? _qualityTrackId;
+    private string? _sourceQuality;
 
     /// <summary>当前这首的音质简写（如 FLAC 24/96、MP3 320k）；没读到时为 null，界面用曲目自带的。</summary>
-    public string? CurrentQuality { get; private set; }
+    public string? CurrentQuality => ViewingLocal && LocalCache?.WmaMp3TrackId is { } id &&
+        CurrentTrack is { } track && track.Id == id && track.IsLibraryWma() ? "MP3" : _sourceQuality;
 
     /// <summary>当前这首的完整 /api/tech 信息（含曲库真实存放来源 origin/origin_name/brand 与在线 upstream/source）。</summary>
     public SongTech? CurrentTech { get; private set; }
@@ -95,9 +98,9 @@ public sealed partial class PlaybackStore
 
     private void SetQuality(string? label)
     {
-        if (CurrentQuality == label) return;
-        CurrentQuality = label;
-        CurrentQualityChanged?.Invoke(this, label);
+        if (_sourceQuality == label) return;
+        _sourceQuality = label;
+        CurrentQualityChanged?.Invoke(this, CurrentQuality);
     }
 
     private void SetTech(SongTech? tech)
