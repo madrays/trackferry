@@ -401,8 +401,20 @@ public sealed partial class PlaybackPreloadTests
             await s.Cache.LoadAsync(s.Audio, selected, uri, false, s.Now, () => true, CancellationToken.None);
         }
         else await s.Store.PlayQueueAsync([First, selected, Third], 1);
-        Assert.Equal(uri, s.Audio.Opened.Last());
-        Assert.Equal(reason == "quality-before-disconnect" ? 1 : 2, s.Http.Streams);
+        if (reason == "quality-before-disconnect")
+        {
+            // 改过音质的临时文件已失效，断网时也没有真实流可以接替它。
+            Assert.Empty(uri);
+            Assert.Equal(2, s.Audio.Opened.Count);
+            Assert.False(s.Audio.Running);
+            Assert.True(s.Store.ShowingOfflineHint);
+            Assert.Equal(1, s.Http.Streams);
+        }
+        else
+        {
+            Assert.Equal(uri, s.Audio.Opened.Last());
+            Assert.Equal(2, s.Http.Streams);
+        }
         Assert.Equal((0L, 0L), s.Cache.Usage);
         Assert.False(File.Exists(path));
     }

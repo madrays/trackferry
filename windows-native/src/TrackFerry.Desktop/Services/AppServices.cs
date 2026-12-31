@@ -368,6 +368,7 @@ public sealed partial class AppServices : IDisposable
         SpectrumReader = new AudioSpectrumReader(AudioEngine);
         PlaybackStore = new PlaybackStore(AudioEngine, ActiveRepository, RouteManager, ApiClient);
         PlaybackStore.CurrentTrackChanged += (_, _) => SchedulePlaybackSessionSave();
+        PlaybackStore.OfflinePlaybackUnavailable += message => MainWindow?.ShowToast(message);
         PlaybackStore.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(PlaybackStore.IsPlaying) or nameof(PlaybackStore.PlaybackMode) or nameof(PlaybackStore.QueueRevision))
@@ -538,8 +539,14 @@ public sealed partial class AppServices : IDisposable
 
     public async Task EnterSandboxModeAsync()
     {
-        Interlocked.Increment(ref _connectionEpoch);
+        var epoch = Interlocked.Increment(ref _connectionEpoch);
         StopReconnectLoop();
+        if (!IsSandboxMode)
+        {
+            SavePlaybackSessionNow();
+            await PlaybackStore.ResetAccountAsync();
+            if (epoch != Volatile.Read(ref _connectionEpoch)) return;
+        }
         LeaveMv();
         LiveApiClient?.Dispose();
         LiveApiClient = null;
@@ -554,7 +561,7 @@ public sealed partial class AppServices : IDisposable
         PlaybackStore.SwitchRepository(ActiveRepository, RouteManager, ApiClient);
 
         var tracks = await SandboxRepository.GetLibraryTracksAsync();
-        if (PlaybackStore.CurrentTrack is null && tracks.Count > 0)
+        if (epoch == Volatile.Read(ref _connectionEpoch) && PlaybackStore.CurrentTrack is null && tracks.Count > 0)
         {
             // 启动仅载入队列、封面与歌词保持暂停就绪，绝不未经用户点击自动发声
             await PlaybackStore.PrepareQueueAsync(tracks, 0);
@@ -666,7 +673,8 @@ public sealed partial class AppServices : IDisposable
         ActiveRepository = CoreRepository;
         ApiClient = LiveApiClient;
         CurrentMe = ClientMeInfo.Unconfirmed;
-        if (previous.User.Id > 0 && (previous.User.Id != permissions.User.Id || previous.ServerId != permissions.ServerId))
+        if (PlaybackStore.Repository.IsSandboxMode ||
+            previous.User.Id > 0 && (previous.User.Id != permissions.User.Id || previous.ServerId != permissions.ServerId))
             await PlaybackStore.ResetAccountAsync();
         if (!IsCurrent(connectedClient)) return (NetworkRouteKind.Disconnected, "账号已变化，请重新连接", false);
         PlaybackStore.SwitchRepository(ActiveRepository, RouteManager, ApiClient);

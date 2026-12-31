@@ -800,16 +800,6 @@ public sealed record RemotePlaybackSnapshotModel(
 public sealed record RemoteQueuePick(long Wish, int At, long Id);
 
 /// <summary>
-/// 转存任务队列条目（对应 GET /api/acquire/tasks）。
-/// </summary>
-public sealed record AcquireTaskItemModel(
-    string Id,
-    string Title,
-    string Artist,
-    string State,
-    string? Error = null);
-
-/// <summary>
 /// 音箱取歌地址回连测试结果（对应 POST /api/public-url/check）。
 /// </summary>
 public sealed record PublicUrlCheckResult(

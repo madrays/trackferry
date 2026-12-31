@@ -250,7 +250,7 @@ public sealed partial class MainWindow
             catch (Exception e) when (e is IOException or InvalidDataException) { ShowToast("新版已安装，播放队列暂时无法恢复。"); }
         }
         NativeAppUpdater.CompleteRestore();
-        ShowToast($"已更新到 {state.Version}");
+        if (!_services.PlaybackStore.ShowingOfflineHint) ShowToast($"已更新到 {state.Version}");
     }
 
     internal static void RenderUpdateMarkdown(TextBlock output, string source, int lineLimit = int.MaxValue)

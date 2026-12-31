@@ -83,10 +83,10 @@ public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
     }
 
     public static bool IsSandboxUri(string? streamUri) =>
-        string.IsNullOrWhiteSpace(streamUri) ||
-        streamUri.StartsWith("sandbox://", StringComparison.OrdinalIgnoreCase) ||
-        streamUri.StartsWith("sandbox-cache://", StringComparison.OrdinalIgnoreCase) ||
-        streamUri.StartsWith("sandbox-stream://", StringComparison.OrdinalIgnoreCase);
+        streamUri is not null &&
+        (streamUri.StartsWith("sandbox://", StringComparison.OrdinalIgnoreCase) ||
+         streamUri.StartsWith("sandbox-cache://", StringComparison.OrdinalIgnoreCase) ||
+         streamUri.StartsWith("sandbox-stream://", StringComparison.OrdinalIgnoreCase));
 
     private static string ResolveSandboxSynthStyle(TrackItem track)
     {
@@ -117,6 +117,7 @@ public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
     private async Task LoadCoreAsync(TrackItem track, string streamUri, bool gaplessPreload, CancellationToken ct,
         Action<WmaFailure>? failed)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamUri);
         var isSandbox = IsSandboxUri(streamUri);
         var originalWma = failed is not null && WmaAudio.Original(streamUri);
         if (failed is not null && (isSandbox || !File.Exists(streamUri))) throw new FileNotFoundException();

@@ -600,7 +600,8 @@ public sealed partial class LibraryPage : Page
                     var store = _services.PlaybackStore;
                     var ok = await store.PlayLibraryAsync(core, pending.Token, start: t, hint: first + idx,
                         catalogByName: _allSongsSort == "name", onlineCatalog: _onlineCatalog);
-                    if (!ok && !pending.IsCancellationRequested) _services.MainWindow?.ShowToast(store.StatusBanner);
+                    if (!ok && !pending.IsCancellationRequested && !store.ShowingOfflineHint)
+                        _services.MainWindow?.ShowToast(store.StatusBanner);
                 }
                 finally { if (_catalogPlay == pending) _catalogPlay = null; }
             };

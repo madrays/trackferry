@@ -208,7 +208,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
     {
         var hash = _cache.StreamKey(track, streamUri);
         var directory = CacheDirectory;
-        var existing = FindCachedAudioByPrefix(directory, hash);
+        var existing = FindCachedAudio(hash);
         return (existing, Path.Combine(directory, hash + ".audio"));
     }
 
@@ -216,6 +216,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
     {
         // 额外预取由播放队列统一管理，不能在这里另开无取消、无上限的下载。
         if (gaplessPreload) return;
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamUri);
         CloseWmaPlayer();
         _completeSource = false;
         if (NativeAudioEngine.IsSandboxUri(streamUri))
@@ -265,7 +266,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
             {
                 if (PlaybackCache.IsTemporary(localPath)) throw;
                 TrackFerry.CoreBridge.Diagnostics.DiagLog.W("播放器", "本地缓存文件打不开", ex);
-                // 解码器异常时退回沙盒时钟避免崩溃
+                SafePauseMediaPlayer();
+                throw;
             }
         }
         else if (PlaybackCache.IsTemporary(streamUri)) throw new FileNotFoundException();
@@ -281,9 +283,9 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
             catch { }
         }
 
-        // 若完全拉取失败，退回计时器并维持界面不崩溃
-        _usingSandbox = true;
-        await _sandboxFallback.LoadTrackAsync(track, streamUri, false, ct).ConfigureAwait(false);
+        loadToken.ThrowIfCancellationRequested();
+        SafePauseMediaPlayer();
+        throw new IOException("没有取到可播放的音频。");
     }
 
     private void SetPlayerSource(MediaSource nextSource)
@@ -313,7 +315,7 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
         var hash = _cache.StreamKey(track, streamUri);
         // 通配匹配任意已知音频扩展名（.flac / .mp3 / .m4a / .wav / .ogg），彻底解决 FLAC 缓存未命中重复下载
         var directory = CacheDirectory;
-        var existing = FindCachedAudioByPrefix(directory, hash);
+        var existing = FindCachedAudio(hash);
         if (!string.IsNullOrWhiteSpace(existing))
         {
             return existing;
@@ -330,23 +332,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
         return savedPath;
     }
 
-    private static string? FindCachedAudioByPrefix(string dir, string prefix)
-    {
-        try
-        {
-            if (!Directory.Exists(dir)) return null;
-            foreach (var f in Directory.EnumerateFiles(dir, $"{prefix}.*"))
-            {
-                if (!CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(f))) continue;
-                if (new FileInfo(f).Length > 1024)
-                {
-                    return EnsurePlayableFileExtension(f);
-                }
-            }
-        }
-        catch { }
-        return null;
-    }
+    private string? FindCachedAudio(string key) =>
+        _cache.FindStreamFile(key) is { } file ? EnsurePlayableFileExtension(file) : null;
 
     private static string EnsurePlayableFileExtension(string path)
     {

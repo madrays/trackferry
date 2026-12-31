@@ -12,7 +12,7 @@ using Xunit;
 
 namespace TrackFerry.Desktop.Tests;
 
-public sealed class SettingsSafetyTests
+public sealed partial class SettingsSafetyTests
 {
     [Fact]
     public void ClientAvailabilityDoesNotDependOnFundingProgress()

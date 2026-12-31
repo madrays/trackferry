@@ -1185,8 +1185,12 @@
                         <Border CornerRadius="10" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="12">
                             <StackPanel Spacing="8">
                                 <Grid>
-                                    <TextBlock x:Name="AcquireQueueTitleText" Text="转存任务队列（0 条）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="AcquireQueueTitleText" Text="转存任务队列（0 条）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                                         <Button Content="全部重试" Click="OnRetryAllAcquireTasksClick" CornerRadius="8" Padding="10,3" FontSize="11.5" />
                                         <Button Content="清空记录" Click="OnClearAcquireTasksClick" CornerRadius="8" Padding="10,3" FontSize="11.5" />
                                     </StackPanel>

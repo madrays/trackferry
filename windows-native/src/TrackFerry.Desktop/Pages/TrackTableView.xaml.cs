@@ -309,7 +309,7 @@ public sealed partial class TrackTableView : UserControl
             {
                 var ok = await store.PlayLibraryAsync(repository, request.Token, track, at, target, _query,
                     column == TrackSortColumn.Default ? null : rows => LibraryViewModel.Sort(rows, column, descending));
-                if (!request.IsCancellationRequested && (!ok || target != null))
+                if (!request.IsCancellationRequested && (ok ? target != null : !store.ShowingOfflineHint))
                     _services.MainWindow?.ShowToast(ok ? $"已在「{target!.Name}」播放" : store.StatusBanner);
             }
             finally { if (ReferenceEquals(_opening, request)) _opening = null; }
