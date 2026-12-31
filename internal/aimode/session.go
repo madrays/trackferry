@@ -316,6 +316,7 @@ func (s *Service) Accept(ctx context.Context, id string, r xiaomi.Record) bool {
 		s.missed("这句话读到时已超过 18 秒", c, r)
 		return false
 	}
+	ctx = takeover.PlaybackRequest(ctx, r.Time)
 	key := phrase(r.Query)
 	t := s.sessions[id]
 	if t != nil && !t.working && time.Now().After(t.until) {
@@ -508,6 +509,10 @@ func (s *Service) run(t *turn, id string, c Config, continuous bool, question st
 				}
 				_, _ = s.say(ctx, d, c.Speech, SpokenAnswer(text), nil, replaceNative, step)
 				finish("已提交到目标设备")
+				return
+			}
+			if errors.Is(err, store.ErrSleepConflict) {
+				finish("这条找歌口令早于睡眠定时，未提交")
 				return
 			}
 			if errors.Is(err, errMusicQueue) {

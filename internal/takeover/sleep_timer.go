@@ -226,20 +226,19 @@ func MVReturn(ctx context.Context, run int64) context.Context {
 
 // PlaybackRequest keeps the original request time through slow source lookup,
 // transcoding and handoff preparation. New operations after sleep are allowed.
-func PlaybackRequest(ctx context.Context) context.Context {
+func PlaybackRequest(ctx context.Context, recognizedMS ...int64) context.Context {
 	if ctx.Value(playbackRequestTime{}) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, playbackRequestTime{}, time.Now())
+	at := time.Now()
+	if len(recognizedMS) > 0 && recognizedMS[0] > 0 && recognizedMS[0] <= at.UnixMilli() {
+		at = time.UnixMilli(recognizedMS[0]).Add(-time.Nanosecond)
+	}
+	return context.WithValue(ctx, playbackRequestTime{}, at)
 }
 
 func voicePlaybackRequest(ctx context.Context, recognizedMS int64) context.Context {
-	ctx = PlaybackRequest(ctx)
-	// The speaker clock only resolves milliseconds. A tie belongs to the old command.
-	if at := ctx.Value(playbackRequestTime{}).(time.Time); recognizedMS > 0 && recognizedMS <= at.UnixMilli() {
-		return context.WithValue(ctx, playbackRequestTime{}, time.UnixMilli(recognizedMS).Add(-time.Nanosecond))
-	}
-	return ctx
+	return PlaybackRequest(ctx, recognizedMS)
 }
 
 // CheckPlayback rejects old requests before they edit the queue. The start

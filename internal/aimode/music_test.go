@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -19,6 +20,8 @@ import (
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
+	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
 	"trackferry/internal/xiaomi"
 )
@@ -256,6 +259,107 @@ func TestMusicSessionUsesLookupThenConfirmationAcrossSpokenTurns(t *testing.T) {
 	if fixture.lookupCount.Load() != 1 {
 		t.Fatal("did not use the verified song")
 	}
+}
+
+func TestAIPlaybackUsesSpeechRecognitionTime(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "sleep-ai.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.SyncDevices(ctx, []store.DiscoveredDevice{{DeviceID: "study", Name: "书房", Hardware: "LX06", Presence: "online"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetDeviceMode(ctx, "study", store.ModeTakeover); err != nil {
+		t.Fatal(err)
+	}
+	sp := &aiTakeoverSpeaker{playing: true}
+	e := takeover.New(sp, st, slog.New(slog.NewTextHandler(io.Discard, nil)), takeover.DefaultTiming)
+	d := &takeover.Dispatcher{Engine: e, Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := e.StartSleepTimers(ctx, d, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetVoiceSleepTimer(ctx, "study", 1); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	m, _ := musicCatalog(t)
+	m.Dispatcher, m.Streams = d, stream.New("http://127.0.0.1:18561", t.TempDir())
+	s, err := New(filepath.Join(t.TempDir(), "ai.json"), sp, nil, st.Device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnableMusic(m)
+	s.Idle = e.WhileIdle
+	s.InterruptVoice = e.InterruptVoice
+	cfg := s.View().Config
+	cfg.Enabled, cfg.WaitCue, cfg.Music = true, false, true
+	var models atomic.Int32
+	cfg.Chat = gatedMusicProvider(t, started, release, &models)
+	cfg.Devices = []DevicePrefs{{ID: "study"}}
+	if err := s.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	heard := time.Now().Add(-time.Second).UnixMilli()
+	if !s.Accept(ctx, "study", xiaomi.Record{Query: cfg.Phrase + "，帮我找一首歌", Time: heard}) {
+		t.Fatal("AI query ignored")
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("model never began song lookup")
+	}
+	time.Sleep(time.Minute + time.Second)
+	close(release)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if events := s.View().Events; events[len(events)-1].Stage == "结束" {
+			break
+		}
+	}
+	if runs, err := st.DeviceRuns(ctx, "study", 10); err != nil || len(runs) != 0 {
+		t.Fatalf("stale lookup created a run: %v %v", runs, err)
+	}
+	if models.Load() != 1 {
+		t.Fatalf("model calls=%d", models.Load())
+	}
+	if state, err := e.SleepTimer(ctx, "study"); err != nil || state.State != "idle" {
+		t.Fatalf("sleep=%+v err=%v", state, err)
+	}
+}
+
+type aiTakeoverSpeaker struct{ playing bool }
+
+func (s *aiTakeoverSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	if s.playing {
+		return xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: "native"}, nil
+	}
+	return xiaomi.PlayStatus{Status: xiaomi.PlayStopped}, nil
+}
+func (s *aiTakeoverSpeaker) PlayerOp(_ context.Context, _ string, action string) error {
+	s.playing = action == "play"
+	return nil
+}
+func (*aiTakeoverSpeaker) SetVolume(context.Context, string, int) error          { return nil }
+func (*aiTakeoverSpeaker) PlayURL(context.Context, string, string, string) error { return nil }
+func (*aiTakeoverSpeaker) Speak(context.Context, string, string) error           { return nil }
+func (*aiTakeoverSpeaker) Wake(context.Context, string, string) error            { return nil }
+func (*aiTakeoverSpeaker) PlaySpeechURL(context.Context, string, string, string, string) error {
+	return nil
+}
+func gatedMusicProvider(t *testing.T, started, release chan struct{}, calls *atomic.Int32) Provider {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		close(started)
+		<-release
+		params, _ := json.Marshal(musicRequest{Intent: "play", Candidates: []songGuess{{Title: "遇见", Artist: "孙燕姿"}}})
+		encoded, _ := json.Marshal(string(params))
+		fmt.Fprintf(w, "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"lookup_tracks\",\"arguments\":%s}}]}}]}", encoded)
+	}))
+	t.Cleanup(srv.Close)
+	return Provider{Kind: "chat", URL: srv.URL, Model: "fixture"}
 }
 
 func TestMusicDefaultNamedAndOfflineTargets(t *testing.T) {

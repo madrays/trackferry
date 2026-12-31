@@ -258,6 +258,9 @@ func (m *MusicTools) submit(ctx context.Context, a musicAction) error {
 			}
 		}
 		if a.next {
+			if err := m.Dispatcher.CheckPlayback(ctx, output.id); err != nil {
+				return err
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
