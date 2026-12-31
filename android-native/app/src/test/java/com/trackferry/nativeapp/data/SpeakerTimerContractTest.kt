@@ -6,6 +6,7 @@ import com.trackferry.nativeapp.model.ServerConfig
 import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
+import com.trackferry.nativeapp.network.parseSpeakerTimerReply
 import com.trackferry.nativeapp.player.SleepTarget
 import com.trackferry.nativeapp.player.waitToPause
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +22,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -160,7 +160,7 @@ class SpeakerTimerContractTest {
         reply = { 200 to idle }
         assertEquals("idle", session.request()?.state)
         reply = { 404 to """{"error":"not_found"}""" }
-        assertNull(session.request())
+        assertTrue(runCatching { session.request() }.isFailure)
         reply = { 200 to idle }
         assertEquals("idle", repository.SpeakerTimerSession(id).request()?.state)
         reply = { 404 to """{"error":"not_found"}""" }

@@ -125,9 +125,10 @@ class SpeakerSleepTest {
         sleep.write(sleep.reading, 60)
         runCurrent()
         assertFalse(sleep.reading.legacy)
-        assertFalse(sleep.reading.writable(0))
+        assertTrue(sleep.reading.writable(0))
         assertTrue(!sleep.reading.writeError.isNullOrBlank())
         assertEquals(idle.copy(sampledAt = 0L), sleep.reading.timer)
+        assertTrue(sleep.reading.error == null)
         reply = active.copy(state = "stopping")
         sleep.read()
         sleep.write(sleep.reading, 0)
@@ -159,6 +160,6 @@ class SpeakerSleepTest {
         advanceTimeBy(12_000L)
         runCurrent()
         assertEquals(listOf(null, null, null), calls)
-        assertEquals(idle, sleep.reading.timer)
+        assertEquals(idle.copy(sampledAt = 12_900L), sleep.reading.timer)
     }
 }

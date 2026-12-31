@@ -3,18 +3,20 @@ package com.trackferry.nativeapp.network
 import com.trackferry.nativeapp.model.titleWithAlso
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.ui.favoriteMeta
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClientApiServiceTest {
 
-    @Test fun pauseRunOnlyForOrdinaryHandoffAndRevisionOnlyForSongEndGuard() {
+    @Test fun pauseRunOnlyForOrdinaryHandoffAndRevisionOnlyForSongEndGuard() = runBlocking {
         val requests = mutableListOf<Request>()
         val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
             requests += chain.request()
