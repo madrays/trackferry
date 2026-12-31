@@ -38,14 +38,14 @@ func (m *Manager) SpeakTo(ctx context.Context, deviceID, hardware, did, text str
 	case time.Now().UnixNano() < m.homeRests.Load():
 		why = "米家登录刚失败过"
 	default:
-		sent, err := m.speakHome(ctx, did, at, text)
+		attempted, err := m.speakHome(ctx, did, at, text)
 		if err == nil {
 			return "米家命令", nil
 		}
 		if Unanswered(err) {
 			return "米家命令（没有回执，可能已播出）", nil
 		}
-		if sent || ctx.Err() != nil {
+		if attempted || ctx.Err() != nil {
 			return "米家命令", err
 		}
 		why = "米家命令没成：" + brief(err)
@@ -56,8 +56,9 @@ func (m *Manager) SpeakTo(ctx context.Context, deviceID, hardware, did, text str
 	return "原接口（" + why + "）", err
 }
 
-// speakHome reports, along with an error, whether the speaker may have got the text anyway.
-func (m *Manager) speakHome(ctx context.Context, did string, at [2]int, text string) (sent bool, err error) {
+// speakHome reports whether Mi Home may have handled the action. Fall back only when
+// login or connection failed. A rejection of the action itself goes to the caller.
+func (m *Manager) speakHome(ctx context.Context, did string, at [2]int, text string) (attempted bool, err error) {
 	// The action takes the text as a command line: at a space some models stop reading.
 	a := wakeAction{siid: at[0], aiid: at[1], text: true, say: strings.Join(strings.Fields(text), "，")}
 	refused := ""
@@ -74,7 +75,7 @@ func (m *Manager) speakHome(ctx context.Context, did string, at [2]int, text str
 			refused = s.ServiceToken
 			continue
 		}
-		return err != nil && !refusedOutright(err), err
+		return !errors.Is(err, ErrUnauthorized) && !errors.Is(err, errUnsent), err
 	}
 }
 
@@ -106,21 +107,6 @@ func (m *Manager) homeSession(ctx context.Context, refused string) (*Session, er
 
 // Mi Home's way of saying that the speaker did not answer in time.
 var miotTimeouts = map[int]bool{-704083036: true, -704053036: true}
-
-// refusedOutright reports an error after which the speaker has certainly said nothing.
-func refusedOutright(err error) bool {
-	var de *DeviceError
-	var e *Error
-	switch {
-	case errors.Is(err, ErrUnauthorized), errors.Is(err, errUnsent):
-		return true
-	case errors.As(err, &de):
-		return !miotTimeouts[de.Code]
-	case errors.As(err, &e):
-		return e.Code != 0 && !miotTimeouts[e.Code]
-	}
-	return false
-}
 
 // errUnsent marks a call that never reached Xiaomi.
 var errUnsent = errors.New("no connection")

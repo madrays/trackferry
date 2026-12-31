@@ -1,0 +1,109 @@
+package api
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"trackferry/internal/store"
+	"trackferry/internal/takeover"
+	"trackferry/internal/xiaomi"
+)
+
+func TestHomeAssistantSayUsesModelAction(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, model, did, homeReply, minaReply string
+		siid, want                             int
+	}{
+		{"OH2", "OH2", "9", `{"code":0,"result":{"code":0}}`, "", 5, 204},
+		{"L05B", "L05B", "9", `{"code":0,"result":{"code":0}}`, "", 5, 204},
+		{"L17A", "L17A", "9", `{"code":0,"result":{"code":0}}`, "", 7, 204},
+		{"refused", "OH2", "9", `{"code":0,"result":{"code":-704040005}}`, "", 5, 502},
+		{"cloud refused", "OH2", "9", `{"code":-8}`, "", 5, 502},
+		{"no receipt", "OH2", "9", `{"code":0,"result":{"code":-704083036}}`, "", 5, 204},
+		{"legacy without did", "L17A", "", "", `{"code":0}`, 0, 204},
+		{"legacy refused", "L17A", "", "", `{"code":0,"data":{"code":-32768}}`, 0, 502},
+		{"legacy no receipt", "L17A", "", "", `{"code":0,"data":{"code":3012}}`, 0, 204},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _, _, key := haServer(t)
+			ctx := t.Context()
+			if _, err := s.Store.SyncDevices(ctx, []store.DiscoveredDevice{{DeviceID: "d1", Name: "试音", Hardware: tc.model, MiotDID: tc.did}}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			calls := make(chan string, 12)
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls <- r.URL.Path
+				switch r.URL.Path {
+				case "/pass/serviceLogin":
+					fmt.Fprintf(w, `{"code":0,"location":%q,"ssecurity":%q,"nonce":"1"}`, "http://"+r.Host+"/sts", base64.StdEncoding.EncodeToString([]byte("fake test key")))
+				case "/sts":
+					http.SetCookie(w, &http.Cookie{Name: "serviceToken", Value: "fake-home"})
+				case "/miotspec/action":
+					var want struct {
+						Params struct {
+							DID        string
+							Siid, Aiid int
+							In         []string
+						}
+					}
+					if err := json.Unmarshal([]byte(r.FormValue("data")), &want); err != nil || want.Params.DID != tc.did || want.Params.Siid != tc.siid || want.Params.Aiid != 3 || !reflect.DeepEqual(want.Params.In, []string{"试音"}) {
+						t.Errorf("MIoT action %+v, %v", want, err)
+					}
+					io.WriteString(w, tc.homeReply)
+				case "/remote/ubus":
+					if r.FormValue("method") != "text_to_speech" || r.FormValue("deviceId") != "d1" {
+						t.Errorf("ubus form %v", r.Form)
+					}
+					// On affected speakers the old API can accept the call without making a sound.
+					fmt.Fprint(w, tc.minaReply)
+					if tc.minaReply == "" {
+						fmt.Fprint(w, `{"code":0}`)
+					}
+				default:
+					t.Errorf("unexpected call %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer fake.Close()
+			cred := filepath.Join(t.TempDir(), "xiaomi.json")
+			if err := os.WriteFile(cred, []byte(`{"user_id":"1","pass_token":"fake","service_token":"fake-mina","device_id":"x"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			s.Xiaomi, err = xiaomi.NewManager(xiaomi.NewClient(xiaomi.Endpoints{Account: fake.URL, Mina: fake.URL, Miot: fake.URL}), cred, nil, s.Log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Engine = takeover.New(s.Xiaomi, s.Store, s.Log, takeover.DefaultTiming)
+			h := s.Handler()
+			// Consecutive sentences should both be sent once, reusing the Mi Home login.
+			for range 2 {
+				if r := call(h, "POST", "/api/ha/speakers/d1/say", key, `{"text":"试音"}`); r.Code != tc.want {
+					t.Errorf("HTTP %d, want %d: %s", r.Code, tc.want, r.Body)
+				}
+			}
+			close(calls)
+			var got []string
+			for p := range calls {
+				got = append(got, p)
+			}
+			want := []string{"/remote/ubus", "/remote/ubus"}
+			if tc.siid != 0 {
+				want = []string{"/pass/serviceLogin", "/sts", "/miotspec/action", "/miotspec/action"}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("sent %v, want %v", got, want)
+			}
+		})
+	}
+}

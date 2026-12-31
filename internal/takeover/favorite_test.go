@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"trackferry/internal/intent"
 	"trackferry/internal/lists"
@@ -77,7 +78,10 @@ func TestFavoriteOfTheSongOnTheSpeaker(t *testing.T) {
 
 func TestSaySilencesThenSpeaksThenPutsTheVolumeBack(t *testing.T) {
 	e, sp, st := setup(t)
-	ctx := context.Background()
+	ctx := t.Context()
+	if _, err := st.SyncDevices(ctx, []store.DiscoveredDevice{{DeviceID: "d1", Hardware: "L17A", MiotDID: "1"}, {DeviceID: "d2"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	e.devs["d1"] = &device{cancel: func(error) {}, gen: 1, heard: make(chan Heard, 8), airing: make(chan struct{}, 1)}
 	err := e.Say(ctx, "d1", func() string { return "已收藏晴天" })
 	if err != nil {

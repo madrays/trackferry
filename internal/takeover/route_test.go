@@ -34,7 +34,9 @@ func (s *routeSwitchSpeaker) Volume(context.Context, string) (int, error)    { r
 func (s *routeSwitchSpeaker) SetVolume(context.Context, string, int) error   { return nil }
 func (s *routeSwitchSpeaker) Stop(context.Context, string) error             { return nil }
 func (s *routeSwitchSpeaker) PlayerOp(context.Context, string, string) error { return nil }
-func (s *routeSwitchSpeaker) Speak(context.Context, string, string) error    { return nil }
+func (s *routeSwitchSpeaker) SpeakTo(context.Context, string, string, string, string) (string, error) {
+	return "", nil
+}
 func (s *routeSwitchSpeaker) PlayURL(_ context.Context, _ string, _ string, u string) error {
 	s.mu.Lock()
 	s.pushedURLs = append(s.pushedURLs, u)

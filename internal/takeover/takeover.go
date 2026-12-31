@@ -40,7 +40,7 @@ type Speaker interface {
 	PlayerOp(ctx context.Context, deviceID, action string) error
 	SetVolume(ctx context.Context, deviceID string, volume int) error
 	PlayURL(ctx context.Context, deviceID, hardware, url string) error
-	Speak(ctx context.Context, deviceID, text string) error
+	SpeakTo(ctx context.Context, deviceID, hardware, did, text string) (string, error)
 }
 
 // Track is what to play.

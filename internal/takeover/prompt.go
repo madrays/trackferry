@@ -127,8 +127,8 @@ func (e *Engine) playURLWithAPI(ctx context.Context, dev, hardware, playAPI, url
 	return e.playURL(ctx, dev, hardware, url, audioID)
 }
 
-func (p prompt) Speak(ctx context.Context, dev, text string) error {
+func (p prompt) SpeakTo(ctx context.Context, dev, hardware, did, text string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	return p.sp.Speak(ctx, dev, text)
+	return p.sp.SpeakTo(ctx, dev, hardware, did, text)
 }
