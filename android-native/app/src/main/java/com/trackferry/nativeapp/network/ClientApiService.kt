@@ -2154,6 +2154,7 @@ class ClientApiService(
                         name = name,
                         subtitle = subtitle,
                         kind = OutputKind.XiaoAi,
+                        speakerTimerAllowed = obj.opt("mode") == "takeover" && obj.opt("takeover_allowed") == true,
                         isOnline = online,
                         volume = 0.65f,
                     )

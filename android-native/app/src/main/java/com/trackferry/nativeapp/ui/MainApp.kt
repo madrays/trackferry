@@ -157,6 +157,7 @@ import com.trackferry.nativeapp.model.PlaybackSnapshot
 import com.trackferry.nativeapp.model.TalkLoadStatus
 import com.trackferry.nativeapp.model.TalkUiState
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.baseUrlFor
 import com.trackferry.nativeapp.stage.CoverArtwork
 import com.trackferry.nativeapp.stage.LocalCoverAuthToken
 import com.trackferry.nativeapp.stage.WaterStageBackground
@@ -586,6 +587,15 @@ fun TrackFerryRoot(
         val mvOpen by remember { app.mv.show.map { it != null }.distinctUntilChanged() }.collectAsState(false)
         // 播放页重新打开或换到别的歌再回来时再取没取到的热评；停在同一首不动时不重复请求
         val playerPageVisible = isForeground && activeTab == RootTab.Home && !mvOpen
+        val speakerSleep = rememberSpeakerSleep(app, activeOutput, listSession, routeStatus.baseUrlFor(serverConfig),
+            allowed = currentMe.canUseHomeControl && currentMe.userId > 0 && !serverConfig.isSandboxMode &&
+                activeOutput.kind == OutputKind.XiaoAi && activeOutput.id == playback.outputTargetId)
+        val timerVisible = when (currentSheetRoute) {
+            SheetRoute.Sleep, SheetRoute.PlayerSettings -> isForeground && !mvOpen
+            null -> playerPageVisible && !sheetPresent
+            else -> false
+        }
+        SyncSpeakerSleep(speakerSleep, timerVisible, currentSheetRoute, liveSnapshot.connected)
         LaunchedEffect(playerPageVisible, currentTrack?.id) {
             val track = currentTrack ?: return@LaunchedEffect
             if (!playerPageVisible || serverConfig.isSandboxMode) return@LaunchedEffect
@@ -610,6 +620,7 @@ fun TrackFerryRoot(
         val showWater = remember { { picture: WaterPicture -> waterPicture = picture } }
         CompositionLocalProvider(
             LocalListSession provides listSession,
+            LocalSpeakerSleep provides speakerSleep,
             LocalBatchBar provides batchHost,
             LocalTrackFerryActions provides actions,
             LocalMv provides mvEntry,

@@ -284,7 +284,9 @@ fun HomeScreen(
     val track = playback.currentTrack
     val listen = LocalListening.current
     val library = if (listen) app?.repository?.library?.collectAsState()?.value else null
-    val timer = listen && app?.playbackController?.listening?.sleepPlan?.collectAsState()?.value != null
+    val speakerSleep = LocalSpeakerSleep.current
+    val timer = (listen || speakerSleep != null) &&
+        app?.playbackController?.listening?.sleepPlan?.collectAsState()?.value?.id == playback.outputTargetId
     val playlist = if (listen) app?.playbackController?.playlist else null
     val listenContext = if (listen) resolveListenContext(track, playlist, library?.playlists.orEmpty()) else null
     var randomContextBusy by remember { mutableStateOf(false) }
@@ -640,8 +642,11 @@ fun HomeScreen(
                         }
                     }
 
+                    // 音箱有额外的唤醒和定时按钮，窄屏给设备名留出空间，操作区可横滑。
+                    val foot = if (compactSpacing) Modifier else Modifier.offset(x = DesignTokens.Layout.nowBarCoverRadiusDp)
                     Row(
-                        modifier = if (compactSpacing) Modifier else Modifier.offset(x = DesignTokens.Layout.nowBarCoverRadiusDp),
+                        modifier = if (speakerSleep != null && track != null)
+                            foot.weight(3f, fill = false).horizontalScroll(rememberScrollState()) else foot,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (isLocalOutput) {
@@ -685,13 +690,12 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        if (listen) {
-                            Box(Modifier.size(DesignTokens.Layout.chipHeightDp).spec("listen.home.timer")
-                                .semantics { contentDescription = if (timer) "睡眠定时，已开启" else "睡眠定时" }
-                                .clip(CircleShape).clickable(onClick = onOpenSwitchOutputSheet), contentAlignment = Alignment.Center) {
-                                SvgPathIcon("M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5",
-                                    if (timer) palette.stone else palette.ink2, size = DesignTokens.Layout.chipRadiusDp)
-                            }
+                        if (listen) SleepButton(null, timer, false, onOpenSwitchOutputSheet)
+                        else if (speakerSleep != null) {
+                            val actions = LocalTrackFerryActions.current
+                            val reading = speakerSleep.reading
+                            SleepButton(activeOutput.name, timer || reading.timer?.running == true,
+                                reading.timer?.state == "failed" || reading.error != null) { actions?.openPlayerPanel(SheetRoute.Sleep) }
                         }
                         if (track != null) {
                             if (!listen) DeckFootIconButton(
@@ -1155,7 +1159,7 @@ fun HomeScreen(
                     when (stage) {
                         PlayerPage.Lyrics -> SongLyrics(forceStartAlign)
                         PlayerPage.Details -> PlayerDetails(
-                            app, track, songTech, currentQuality(compact = false), activeOutput.name, talk, playback.showCommentBubbles, immersive,
+                            app, track, songTech, currentQuality(compact = false), activeOutput.name, playback.outputTargetId, talk, playback.showCommentBubbles, immersive,
                             toggleImmersive = {
                                 immersive = !immersive
                                 changePage(PlayerPage.Lyrics)
@@ -2194,6 +2198,23 @@ internal fun MiniWaveBars(isPlaying: Boolean, tint: Color) {
                 cap = StrokeCap.Round,
             )
         }
+    }
+}
+
+@Composable
+internal fun SleepButton(speaker: String?, active: Boolean, failed: Boolean, open: () -> Unit) {
+    val palette = LocalPalette.current
+    val label = speaker?.let { "$it 睡眠定时" } ?: "睡眠定时"
+    Box(Modifier.size(DesignTokens.Layout.chipHeightDp)
+        .spec(if (speaker == null) "listen.home.timer" else "speaker.sleep-timer.open")
+        .semantics { contentDescription = when {
+            failed -> "$label，未确认"
+            active -> "$label，已开启"
+            else -> label
+        } }
+        .clip(CircleShape).clickable(role = Role.Button, onClick = open), contentAlignment = Alignment.Center) {
+        SvgPathIcon("M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5",
+            if (failed) palette.errorInk() else if (active) palette.stone else palette.ink2, size = DesignTokens.Layout.chipRadiusDp)
     }
 }
 

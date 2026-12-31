@@ -250,7 +250,7 @@ internal fun Modifier.detailEdges(scroll: ScrollState): Modifier = graphicsLayer
 
 @Composable
 internal fun PlayerDetails(
-    app: TrackFerryApp?, track: Track, tech: SongTech?, qualityText: String, output: String, talk: TalkUiState,
+    app: TrackFerryApp?, track: Track, tech: SongTech?, qualityText: String, output: String, outputId: String, talk: TalkUiState,
     bubbles: Boolean, immersive: Boolean, toggleImmersive: () -> Unit,
     showLyrics: () -> Unit, showCover: () -> Unit, quality: () -> Unit, search: (String) -> Unit,
     openComments: (String?) -> Unit, retry: () -> Unit, toggleBubbles: () -> Unit,
@@ -258,6 +258,8 @@ internal fun PlayerDetails(
     val palette = LocalPalette.current
     val actions = LocalTrackFerryActions.current
     val sleep = app?.playbackController?.listening?.sleepPlan?.collectAsState()?.value
+        ?.takeIf { it.id == outputId }
+    val speaker = LocalSpeakerSleep.current
     val layout = DesignTokens.Layout
     androidx.compose.runtime.key(track.id) {
         val scroll = rememberScrollState()
@@ -269,11 +271,14 @@ internal fun PlayerDetails(
                 QueueTool("歌词", onClick = showLyrics)
                 QueueTool("封面", onClick = showCover)
                 QueueTool(if (immersive) "退出沉浸" else "沉浸播放", immersive, onClick = toggleImmersive)
-                if (actions != null) QueueTool("睡眠定时", sleep != null) { actions.openPlayerPanel(SheetRoute.Sleep) }
+                if (actions != null) QueueTool("睡眠定时", sleep != null || speaker?.reading?.timer?.running == true) {
+                    actions.openPlayerPanel(SheetRoute.Sleep)
+                }
             }
             val source = tech?.originName?.takeIf { it.isNotBlank() } ?: track.sourcePlatform
             QueueNote(listOf(output, source, formatTrackDurationText(track.durationMs)).filter { it.isNotBlank() }.joinToString(" · "))
             sleep?.let { QueueNote(it.description()) }
+            if (speaker != null && sleep == null) SpeakerSleepSummary(output, speaker.reading)
             Column(Modifier.fillMaxWidth().glass(palette, GlassLayer.Inset, RoundedCornerShape(layout.chipRadiusDp))) {
                 if (track.artist.isNotBlank()) ListenOption("歌手", track.artist, forward = true) { search(track.artist) }
                 if (track.album.isNotBlank()) ListenOption("专辑", track.album, forward = true) { search(track.album) }
