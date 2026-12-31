@@ -260,7 +260,8 @@ const checks = {
   async 窄屏文件夹页返回不被压住() {
     for (const width of [360, 390]) {
       const { page, close } = await open({ ...plain, width }, inner);
-      await page.locator('.folders-shell').waitFor();
+      // 目录树可先于详情返回，确认文件夹里有歌后才显示播放设备。
+      await page.locator('.folders-topbar .chip b').waitFor();
       for (const name of ['本机', '名字特别特别长的虚构客厅音箱']) {
         const q = await page.evaluate((name) => {
           document.querySelector('.folders-topbar .chip b').textContent = name;
