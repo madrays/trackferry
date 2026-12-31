@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// 米家命令优先。明确被拒就报错，缺回执不再说第二遍。
+// 米家命令优先；确定没出声才退回原接口，可能已经出声就不再说第二遍。
 func TestSpeakToPrefersMiHomeAndNeverRepeats(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -25,8 +25,8 @@ func TestSpeakToPrefersMiHomeAndNeverRepeats(t *testing.T) {
 		fails                     bool
 	}{
 		{"works", "l05b", "9", `{"code":0,"result":{"code":0}}`, 200, 0, "米家命令", false},
-		{"speaker refuses", "L05B", "9", `{"code":0,"result":{"code":-704040005}}`, 200, 0, "米家命令", true},
-		{"Mi Home refuses", "L05B", "9", `{"code":-8,"message":"no"}`, 200, 0, "米家命令", true},
+		{"speaker refuses", "L05B", "9", `{"code":0,"result":{"code":-704040005}}`, 200, 1, "音箱拒收 -704040005", false},
+		{"Mi Home refuses", "L05B", "9", `{"code":-8,"message":"no"}`, 200, 1, "小米返回 -8", false},
 		{"no answer in time", "L05B", "9", `{"code":0,"result":{"code":-704083036}}`, 200, 0, "没有回执", false},
 		{"broken gateway", "L05B", "9", `oops`, 502, 0, "米家命令", true},
 		{"unknown model", "ZZZ", "9", ``, 200, 1, "型号", false},
