@@ -1,6 +1,6 @@
 # android-native 复刻约定
 
-> 先读仓库根目录的 `AGENTS.md`。设计一致性的完整说明见 `design/parity/README.md`。
+> 仓库通用规则在根目录 `AGENTS.md`。设计一致性的完整说明见 `design/parity/README.md`，用到再看。
 
 ## 硬约束
 

@@ -62,6 +62,18 @@ scripts/verify.sh
 
 测试只用本地假服务，不得连真实的小米、飞牛、Navidrome、Jellyfin、Emby、Subsonic、在线平台或音箱。测试写行为，不写文案、实现细节和演示数据的数量。
 
+## 改一处要一起改的地方
+
+| 改了什么 | 必须一起改 |
+| --- | --- |
+| 客户端接口 `/api/client/v1/*` | `docs/openapi-client-v1.yaml`、`docs/api.md`、`native-core`、安卓 `network/ClientApiService.kt`、Windows `Data/HttpTrackFerryApiClient.cs` |
+| 电视接口 | `docs/api.md`、`android-tv` 的 `TvClient.kt` |
+| 播放列表规则（随机、接下来、每页多少首） | 只改 `design/list-rules.json`，再运行 `python3 design/generate_list_rules.py` |
+| 颜色、尺寸、字号 | 只改 `design/tokens.json`，再运行 `python3 design/generate.py` |
+| 音源的名字、图标、归类 | 网页 `web/src/route.ts`、安卓 `core/SourceCatalog.kt`、电视 `TvSources.kt`、Windows `Models/SourceNames.cs` |
+| 选路、音质、权限、队列、歌词时间轴 | 先在 `native-core/testdata/` 加用例，再改 Rust 和各端调用 |
+| 网页布局或外观 | `scripts/verify.sh --accept-ui` 一次更新全部界面基准，逐张看过；安卓跟到 `SpecParityTest` 通过 |
+
 ## 跨端契约检查
 
 安卓和 Windows 共用 Rust 核心，`scripts/check-native.sh` 保证几边对得上：
