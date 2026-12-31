@@ -804,31 +804,37 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	}
 	controlReason := "播放控制由小爱处理"
 	if q := d.queued(c.DeviceID); take && q != nil && (in.Control == "next" || in.Control == "previous") {
-		rt, req, ok := d.skip(ctx, q, c, hardware, tr)
-		if !current() {
+		ctx = PlaybackRequest(ctx)
+		// Recognition in the cutoff millisecond is also superseded.
+		if at, ok := ctx.Value(playbackRequestTime{}).(time.Time); ok && c.UpstreamMS > 0 && c.UpstreamMS <= at.UnixMilli() {
+			ctx = context.WithValue(ctx, playbackRequestTime{}, time.UnixMilli(c.UpstreamMS).Add(-time.Nanosecond))
+		}
+		q.move.Lock()
+		defer q.move.Unlock()
+		rt, track, choice := d.skip(ctx, q, c, tr)
+		unlock := d.lockStart(q.dev)
+		defer unlock()
+		if !current() || ctx.Err() != nil || d.queued(q.dev) != q || d.sleepOvertook(ctx, q.dev) {
 			tr.Done("同一台音箱有了更新的口令")
 			stage(store.StageSkipped, "superseded while preparing")
 			return
 		}
-		if ok && d.queued(c.DeviceID) == q {
+		if choice != nil {
 			rt.Basis = nil
 			rt.Because("听成", "%s", routing.Heard(c.Query, in))
 			rt.Because("选它", "%s", skipped(q))
 			rt.Because("出声", "%s", act())
-			d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 			d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
 			tr.Route(*rt)
-			req.Ended = d.turn(q)
-			if _, err := d.Engine.Start(ctx, req); err != nil {
-				d.Drop(c.DeviceID)
-				tr.Done("没能开始接管")
-				stage(store.StageNative, "could not start takeover")
+			req := Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: track, Trace: tr}
+			if _, err := d.startQueued(ctx, req, q, rt, choice, 0, 0, false); err != nil {
+				stage(store.StageSkipped, err.Error())
 				return
 			}
 			stage(store.StageTakenOver, rt.Source)
 			return
 		}
-		if !ok && rt != nil {
+		if rt != nil {
 			controlReason = rt.Reason
 		}
 	}

@@ -19,7 +19,6 @@ import (
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
-	"trackferry/internal/live"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
@@ -457,7 +456,7 @@ func TestSnapshotDuringSkipKeepsTheListAndTheSoundingSong(t *testing.T) {
 }
 
 func TestSkipCarriesProgressCallback(t *testing.T) {
-	d, _, _, _ := queueSetup(t)
+	d, sp, _, _ := queueSetup(t)
 	d.Next = func(id int64, list string) (*routing.Route, bool) {
 		rt := routing.ForTest("歌", "人")
 		rt.TrackID = id
@@ -471,9 +470,14 @@ func TestSkipCarriesProgressCallback(t *testing.T) {
 		return nil
 	}
 	q := &queue{dev: "d1", list: "专辑“测试”", ids: []int64{1, 2, 4}, order: []int64{1, 2, 4}, pos: 0, playlistID: "libalbum:test", sessionMS: 12345}
-	rt, req, ok := d.skip(t.Context(), q, store.Command{ID: 9, IntentControl: "next"}, "L05C", d.Live.Begin(live.Flow{}))
-	if !ok || rt.TrackID != 2 || req.Progress == nil || req.Song == nil || req.Song.TrackID != 2 {
-		t.Fatalf("skip did not populate progress/song: ok=%v rt=%+v req.Song=%+v hasProgress=%v", ok, rt, req.Song, req.Progress != nil)
+	d.enqueue(q)
+	d.OnCommand(t.Context(), store.Command{DeviceID: q.dev, IntentKind: intent.KindControl, IntentControl: "next", Query: "下一首"}, "L05C", store.ModeTakeover)
+	if len(sp.started) != 1 {
+		t.Fatal("skip did not start")
+	}
+	req := sp.last()
+	if req.Progress == nil || req.Song == nil || req.Song.TrackID != 2 || q.ids[q.pos] != 2 {
+		t.Fatalf("skip did not populate progress/song: req.Song=%+v hasProgress=%v", req.Song, req.Progress != nil)
 	}
 	req.Progress(5000, false)
 	if gotID != "libalbum:test" || got.TrackID != 2 || got.Position != 5000 || got.SessionMS != 12345 {

@@ -244,6 +244,12 @@ func New(sp Speaker, st *store.Store, log *slog.Logger, timing Timing) *Engine {
 // Start begins a takeover in the background, cancelling any run in progress on the same
 // speaker, and returns the stored run (state running).
 func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, error) {
+	return e.start(ctx, req, nil)
+}
+
+// Commit a prepared selection only after the final deadline check under
+// the same control lock that registers this run.
+func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) error) (store.TakeoverRun, error) {
 	d := e.device(req.DeviceID)
 	d.control.Lock()
 	defer d.control.Unlock()
@@ -252,6 +258,11 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	}
 	if err := e.beforeSleepStart(ctx, d, req); err != nil {
 		return store.TakeoverRun{}, err
+	}
+	if commit != nil {
+		if err := commit(&req); err != nil {
+			return store.TakeoverRun{}, err
+		}
 	}
 	run := store.TakeoverRun{DeviceID: req.DeviceID, CommandID: req.CommandID, Kind: req.Kind, Source: req.Track.Label,
 		StartedMS: e.now().UnixMilli(), UpstreamMS: req.UpstreamMS, Steps: []store.Step{}, Song: req.Song}

@@ -1110,41 +1110,65 @@ func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, choi
 		return err
 	}
 	defer unlock()
-	if choice != nil {
-		if err := d.selectPick(q, choice, turn, jump); err != nil {
-			tr.Done(err.Error())
-			return err
-		}
-		d.lasts(q)
+	req := Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Trace: tr, Follows: over}
+	list, err := d.startQueued(ctx, req, q, rt, choice, turn, jump, auto)
+	if err != nil {
+		return err
 	}
-	if d.queued(q.dev) != q {
-		tr.Done("有了更新的口令")
-		return ErrNoQueue
-	}
-	ended := d.turn(q)
+	d.started(q.dev, rt, list)
+	d.warm(q)
+	return nil
+}
+
+// Both voice and button skips hold q.move and the device start lock.
+// Do not advance the cursor, consume a wish or retire the original callback
+// while the engine can still refuse the selection because sleep won.
+func (d *Dispatcher) startQueued(ctx context.Context, req Request, q *queue, rt *routing.Route, choice *selection, turn, jump int, auto bool) (string, error) {
 	list := q.list
-	d.mu.Lock()
-	if q.aside {
-		list = ""
+	var committed bool
+	commit := func(r *Request) error {
+		if choice != nil {
+			if err := d.selectPick(q, choice, turn, jump); err != nil {
+				return err
+			}
+		} else if d.queued(q.dev) != q {
+			return ErrNoQueue
+		}
+		d.mu.Lock()
+		if q.aside {
+			list = ""
+		}
+		d.mu.Unlock()
+		r.Ended = d.turn(q)
+		r.Song = &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: auto, MP3: r.Track.MP3}
+		r.PlaybackEvent = d.playbackEvents(q.dev, rt, list)
+		r.Progress = d.progressOf(q, rt)
+		d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
+		committed = true
+		return nil
 	}
-	d.mu.Unlock()
-	d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
-	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: auto, MP3: t.MP3}
-	_, err = d.Engine.Start(ctx, Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Song: song, Trace: tr, Follows: over, Ended: ended, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)})
-	if err == nil {
-		d.started(q.dev, rt, list)
+	var err error
+	if e, ok := d.Engine.(*Engine); ok {
+		_, err = e.start(ctx, req, commit)
+	} else if err = commit(&req); err == nil {
+		_, err = d.Engine.Start(ctx, req)
 	}
 	if err != nil {
+		req.Trace.Done(err.Error())
+		if !committed {
+			return "", err
+		}
 		d.mu.Lock()
 		if d.queues[q.dev] == q {
 			delete(d.queues, q.dev)
 		}
 		d.mu.Unlock()
-		tr.Done("没能开始")
-		return errors.New("没能开始：" + err.Error())
+		return "", fmt.Errorf("没能开始：%w", err)
 	}
-	d.warm(q)
-	return nil
+	if choice != nil && req.Kind == "push" {
+		d.lasts(q)
+	}
+	return list, nil
 }
 
 func (d *Dispatcher) name(dev string) string {
@@ -1154,70 +1178,26 @@ func (d *Dispatcher) name(dev string) string {
 	return d.Name(dev)
 }
 
-// skip answers "下一首" and "上一首" while a list plays.
-func (d *Dispatcher) skip(ctx context.Context, q *queue, c store.Command, hardware string, tr *live.Trace) (*routing.Route, Request, bool) {
-	ctx = PlaybackRequest(ctx)
-	// Keep an earlier recognition time, including Engine.Start's rejection
-	// of a command recognized in the cutoff millisecond.
-	if at, ok := ctx.Value(playbackRequestTime{}).(time.Time); ok && c.UpstreamMS > 0 && c.UpstreamMS <= at.UnixMilli() {
-		ctx = context.WithValue(ctx, playbackRequestTime{}, time.UnixMilli(c.UpstreamMS).Add(-time.Nanosecond))
-	}
+func (d *Dispatcher) skip(ctx context.Context, q *queue, c store.Command, tr *live.Trace) (*routing.Route, Track, *selection) {
 	by := 1
 	if c.IntentControl == "previous" {
 		by = -1
 	}
 	start := time.Now()
-	q.move.Lock()
-	defer q.move.Unlock()
 	rt, choice := d.choose(ctx, q, by)
-	var t Track
-	var ok bool
-	var err error
-	if choice != nil {
-		t, ok, err = d.trackOf(ctx, q.dev, rt, tr)
+	if choice == nil {
+		return nil, Track{}, nil
 	}
-	unlock := d.lockStart(q.dev)
-	defer unlock()
-	late := d.sleepOvertook(ctx, q.dev)
-	d.mu.Lock()
-	// Returning false normally lets OnCommand give up the list. Mark only
-	// this still-current command superseded when sleep or an edit won.
-	if ctx.Err() != nil {
-		d.mu.Unlock()
-		return nil, Request{}, false
+	t, ok, err := d.trackOf(ctx, q.dev, rt, tr)
+	if errors.Is(err, errWMAMP3) {
+		rt.Reason = preparationNote(err)
+		return rt, Track{}, nil
 	}
-	g := d.gens[q.dev]
-	if g != nil && d.queues[q.dev] != q {
-		late = true
-	}
-	if !late && ok && err == nil {
-		late = choice.commit(q) != nil
-	}
-	if late {
-		if g != nil {
-			g.n++
-		}
-		d.mu.Unlock()
-		return nil, Request{}, false
-	}
-	list := q.list
-	if q.aside {
-		list = ""
-	}
-	d.mu.Unlock()
-	if err != nil {
-		if errors.Is(err, errWMAMP3) {
-			rt.Reason = preparationNote(err)
-			return rt, Request{}, false
-		}
-		return nil, Request{}, false
-	}
-	if !ok {
-		return nil, Request{}, false
+	if err != nil || !ok {
+		return nil, Track{}, nil
 	}
 	rt.MS = time.Since(start).Milliseconds()
-	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, MP3: t.MP3}
-	return rt, Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, Song: song, Trace: tr, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)}, true
+	return rt, t, choice
 }
 
 // put adds the song on the speaker to a playlist, or takes it out, and says how it went.

@@ -86,6 +86,7 @@ type playRequest struct {
 
 // play sends a list, or an online song, to a speaker.
 func (s *Server) play(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	var req playRequest
 	// A row of up to maxSongs songs with their names: more than the 16 KiB of other requests.
 	if !readJSONLimit(w, r, &req, 256<<10) {
@@ -94,6 +95,64 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	if d, ok := s.target(w, r); ok {
 		s.playOn(w, r, d, req)
 	}
+}
+
+// A queue edit bypasses Engine.Start. Resolve the library file before taking
+// the sleep lock, then hold it only for the edit, never for a fallback push.
+func (s *Server) enqueueSpeaker(w http.ResponseWriter, r *http.Request, d store.Device, p playRequest) {
+	ctx := r.Context()
+	var rt *routing.Route
+	var wish takeover.Wish
+	if p.Source == "track" {
+		var ok bool
+		rt, ok = s.Dispatcher.SpeakerRouter(ctx, d.DeviceID, s.Router).Next(p.Track, "")
+		if !ok {
+			writeError(w, http.StatusNotFound, "no_track", "这首歌暂时读不到")
+			return
+		}
+	} else {
+		if len(p.Title) <= 300 {
+			wish.Title = p.Title
+		}
+		if len(p.Artist) <= 300 {
+			wish.Artist = p.Artist
+		}
+		wish.Route = func(ctx context.Context) (*routing.Route, error) {
+			f, err := s.Router.TakeOnline(ctx, p.ID, p.Title, p.Artist)
+			if err != nil {
+				return nil, err
+			}
+			return routing.FromOnline(f), nil
+		}
+	}
+	unlock, err := s.Dispatcher.LockPlayback(ctx, d.DeviceID, nil)
+	if err != nil {
+		writeError(w, http.StatusConflict, "no_audio", err.Error())
+		return
+	}
+	var queued bool
+	if rt != nil {
+		queued = s.Dispatcher.QueueTrack(d.DeviceID, p.Track, p.Next)
+	} else {
+		queued, err = s.Dispatcher.Want(d.DeviceID, wish)
+	}
+	unlock()
+	if err != nil {
+		writeError(w, http.StatusConflict, "full", err.Error())
+		return
+	}
+	if queued {
+		writeJSON(w, http.StatusOK, map[string]bool{"queued": true})
+		return
+	}
+	if rt == nil {
+		rt, err = wish.Route(ctx)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
+			return
+		}
+	}
+	s.answerRun(w, r, d)(s.Dispatcher.Push(ctx, d, rt))
 }
 
 func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, req playRequest) {
@@ -106,52 +165,18 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 		s.playSongs(w, r, d, req.List, req.Start, req.Songs)
 		return
 	}
+	if req.Next || req.Last {
+		if req.Source != "track" && req.Source != "online" {
+			writeError(w, http.StatusBadRequest, "bad_source", "只有单首歌可以排到下一首")
+			return
+		}
+		s.enqueueSpeaker(w, r, d, req)
+		return
+	}
 	if req.Source == "track" {
 		rt, ok := s.Dispatcher.SpeakerRouter(r.Context(), d.DeviceID, s.Router).Next(req.Track, "")
 		if !ok {
 			writeError(w, http.StatusNotFound, "no_track", "这首歌暂时读不到")
-			return
-		}
-		if (req.Next || req.Last) && s.Dispatcher.QueueTrack(d.DeviceID, req.Track, req.Next) {
-			writeJSON(w, http.StatusOK, map[string]bool{"queued": true})
-			return
-		}
-		s.answerRun(w, r, d)(s.Dispatcher.Push(r.Context(), d, rt))
-		return
-	}
-	if req.Next {
-		w0 := takeover.Wish{Title: req.Title, Artist: req.Artist}
-		switch req.Source {
-		case "online":
-			w0.Route = func(ctx context.Context) (*routing.Route, error) {
-				f, err := s.Router.TakeOnline(ctx, req.ID, req.Title, req.Artist)
-				if err != nil {
-					return nil, err
-				}
-				return routing.FromOnline(f), nil
-			}
-		default:
-			writeError(w, http.StatusBadRequest, "bad_source", "只有单首歌可以排到下一首")
-			return
-		}
-		if len(w0.Title) > 300 {
-			w0.Title = ""
-		}
-		if len(w0.Artist) > 300 {
-			w0.Artist = ""
-		}
-		queued, err := s.Dispatcher.Want(d.DeviceID, w0)
-		if err != nil {
-			writeError(w, http.StatusConflict, "full", err.Error())
-			return
-		}
-		if queued {
-			writeJSON(w, http.StatusOK, map[string]bool{"queued": true})
-			return
-		}
-		rt, err := w0.Route(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
 			return
 		}
 		s.answerRun(w, r, d)(s.Dispatcher.Push(r.Context(), d, rt))

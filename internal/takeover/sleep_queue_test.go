@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,11 +19,16 @@ import (
 
 // Leave a confirmed song on the speaker with one second until sleep.
 func sleepQueuePlaying(t *testing.T) (*Dispatcher, *queue, *sleepSpeaker) {
+	return sleepQueueWithClock(t, time.Now)
+}
+
+func sleepQueueWithClock(t *testing.T, now func() time.Time) (*Dispatcher, *queue, *sleepSpeaker) {
 	t.Helper()
 	d, _, q, _ := queueSetup(t)
 	q.order = slices.Clone(q.ids)
 	sp := &sleepSpeaker{fakeSpeaker: newSpeaker()}
 	e := New(sp, d.Store, d.Log, DefaultTiming)
+	e.now = now
 	e.checks = nil // volume retry timers are outside this queue and sleep-timer test
 	d.Engine = e
 	ctx := t.Context()
@@ -223,6 +229,45 @@ func TestSleepTimerLatePlaybackLeavesNewQueue(t *testing.T) {
 					if _, err := d.Ask(ctx, dev, "播放晚潮"); err != nil || d.queued(q.dev) == fresh {
 						t.Fatal("fresh request refused", err)
 					}
+				}
+			})
+		})
+	}
+}
+
+// The deadline can pass between the first check and the engine's final
+// admission, even with no other goroutine taking the start lock.
+func TestSleepTimerSkipAtCommit(t *testing.T) {
+	for _, kind := range []string{"next", "wish", "voice"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var reads atomic.Int32
+				d, q, sp := sleepQueueWithClock(t, func() time.Time {
+					now := time.Now()
+					if reads.Load() > 0 && reads.Add(1) > 2 {
+						return now.Add(2 * time.Second)
+					}
+					return now
+				})
+				if kind != "next" {
+					if ok, err := d.Want(q.dev, wishOf("插播", nil)); !ok || err != nil {
+						t.Fatal(err)
+					}
+				}
+				now := time.Now()
+				reads.Store(1)
+				if kind == "voice" {
+					d.OnCommand(t.Context(), store.Command{DeviceID: q.dev, Query: "下一首", IntentKind: intent.KindControl, IntentControl: "next", UpstreamMS: now.UnixMilli()}, q.hardware, store.ModeTakeover)
+				} else if err := d.Skip(t.Context(), q.dev, 1); !errors.Is(err, store.ErrSleepConflict) {
+					t.Errorf("skip: %v", err)
+				}
+				last, ok := d.previous(q.dev)
+				if !ok || last.Track != 1 || d.queued(q.dev) != q || q.pos != 0 || q.aside || kind != "next" && len(q.wishes) != 1 || len(sp.urls()) != 1 {
+					t.Fatalf("queue=%+v last=%+v wishes=%d pushes=%d", d.Queue(q.dev), last, len(q.wishes), len(sp.urls()))
+				}
+				time.Sleep(5 * time.Second)
+				if p, _ := sp.PlayStatus(t.Context(), q.dev); p.Status != xiaomi.PlayPaused {
+					t.Fatal(p)
 				}
 			})
 		})

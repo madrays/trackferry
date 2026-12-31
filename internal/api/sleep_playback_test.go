@@ -27,7 +27,7 @@ func (b *delayedPlaybackBody) Read(p []byte) (int, error) {
 }
 
 func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
-	for _, kind := range []string{"ha", "track", "next", "last", "online"} {
+	for _, kind := range []string{"ha", "track", "next", "last", "online", "play-next", "play-last", "play-online"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _, _, _, _ := haServer(t)
 			if _, err := s.Store.SetDeviceMode(t.Context(), "d1", store.ModeTakeover); err != nil {
@@ -51,6 +51,10 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 					body, handle = fmt.Sprintf(`{"source":"track","track_id":%d}`, song.ID), s.takeoverTest
 				case "next", "last":
 					body = fmt.Sprintf(`{"id":"track?track=%d","%s":true}`, song.ID, kind)
+				case "play-next", "play-last":
+					body, handle = fmt.Sprintf(`{"source":"track","track_id":%d,"%s":true}`, song.ID, strings.TrimPrefix(kind, "play-")), s.play
+				case "play-online":
+					body, handle = `{"source":"online","id":"demo","title":"interlude","next":true}`, s.play
 				case "online":
 					body = `{"id":"online:demo?title=interlude","next":true}`
 				}
@@ -75,7 +79,7 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 				if q := d.Queue("d1"); rec.Code != http.StatusConflict || played || q == nil || q.Total != 2 || q.At != 1 || len(q.Next) != 0 || s.Engine.Playing("d1") {
 					t.Fatalf("status=%d played=%v queue=%+v", rec.Code, played, q)
 				}
-				if kind == "next" || kind == "last" || kind == "online" {
+				if kind == "next" || kind == "last" || kind == "online" || strings.HasPrefix(kind, "play-") {
 					fresh := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
 					fresh.SetPathValue("id", "d1")
 					rec = httptest.NewRecorder()
