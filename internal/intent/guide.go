@@ -128,7 +128,7 @@ var quietNow = regexp.MustCompile(`^(?:安静|把(?:音乐|歌曲|歌)(?:暂停|
 func Silences(query string) bool {
 	q := immediateCommand(query)
 	switch q {
-	case "停一停", "我不听了", "我不想听", "我不想听了", "不要放", "别放音乐了", "别播音乐了", "不要放音乐了":
+	case "停一停", "我不听了", "我不想听", "我不想听了", "不要放", "不要放歌了", "别放音乐了", "别播音乐了", "不要放音乐了":
 		return true
 	}
 	return enough[q] || controls[q] == "stop" || controls[q] == "pause" || quietNow.MatchString(q)

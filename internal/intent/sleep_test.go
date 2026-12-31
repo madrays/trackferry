@@ -84,6 +84,8 @@ func TestVoiceSleepTimerRequiresExplicitAudioRequest(t *testing.T) {
 
 func TestOnOtherDoesNotActOnMentionedCommands(t *testing.T) {
 	for _, query := range []string{
+		"五分钟后把闹钟停了", "提醒我把闹钟停了", "不要把闹钟停了",
+		"五分钟后不要放歌了", "提醒我不要放歌了", "别说不要放歌了",
 		"五分钟后把闹钟关闭", "提醒我把闹钟关闭", "不要把闹钟关闭",
 		"五分钟后把音乐停下来", "提醒我把音乐停下来", "别把音乐停下来",
 		"五分钟后别放了", "十分钟后别播了", "半小时后不听了", "十五分钟后安静一点", "五分钟后关闭闹钟",
@@ -103,14 +105,14 @@ func TestOnOtherDoesNotActOnMentionedCommands(t *testing.T) {
 func TestOnOtherKeepsImmediateCommands(t *testing.T) {
 	for _, query := range []string{
 		"停一下", "暂停五分钟", "小爱同学，先暂停 5 分钟吧", "暂停一个半小时", "停一会儿",
-		"把音乐停下来", "把音乐停一下", "把音乐停了", "停掉音乐", "我不想听了",
+		"不要放歌了", "把音乐停下来", "把音乐停一下", "把音乐停了", "停掉音乐", "我不想听了",
 	} {
 		if in := Spoken(query); in.Music() || !Silences(query) || IsAlarmDismiss(query) {
 			t.Errorf("%q: want immediate quiet via OnOther, got %+v", query, in)
 		}
 	}
 	for _, query := range []string{
-		"把闹钟关闭", "小爱同学关闭闹钟", "麻烦帮我把闹钟关了吧", "现在停掉闹钟", "请把闹钟关掉好吗", "别响了", "不要响了", "我知道了", "我起床了", "我起来了",
+		"把闹钟停了", "把闹钟关闭", "小爱同学关闭闹钟", "麻烦帮我把闹钟关了吧", "现在停掉闹钟", "请把闹钟关掉好吗", "别响了", "不要响了", "我知道了", "我起床了", "我起来了",
 	} {
 		if in := Spoken(query); in.Music() || !IsAlarmDismiss(query) {
 			t.Errorf("%q: want immediate dismissal via OnOther, got %+v", query, in)
