@@ -23,6 +23,7 @@ func sleepQueuePlaying(t *testing.T) (*Dispatcher, *queue, *sleepSpeaker) {
 	q.order = slices.Clone(q.ids)
 	sp := &sleepSpeaker{fakeSpeaker: newSpeaker()}
 	e := New(sp, d.Store, d.Log, DefaultTiming)
+	e.checks = nil // volume retry timers are outside this queue and sleep-timer test
 	d.Engine = e
 	ctx := t.Context()
 	if err := e.StartSleepTimers(ctx, d, nil); err != nil {
@@ -95,6 +96,9 @@ func TestSleepTimerSkipKeepsPlayingSlot(t *testing.T) {
 					if err := d.Skip(ctx, q.dev, 1); err != nil || q.ids[q.pos] != 2 {
 						t.Fatalf("skip after resume: %v at %d", err, q.pos)
 					}
+					dev := d.Engine.(*Engine).device(q.dev)
+					d.Engine.(*Engine).CancelRun(q.dev, dev.runID)
+					<-dev.runDone
 				}
 			})
 		})

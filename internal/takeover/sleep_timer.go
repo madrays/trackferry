@@ -500,7 +500,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	e.mu.Lock()
 	running, music, watching := d.cancel != nil, d.music, d.watching
 	hold, done, cancel := d.holdSleep, d.runDone, d.cancel
-	proof, expected := d.proof, d.audioID
+	proof, expected, playAPI := d.proof, d.audioID, d.playAPI
 	generation := d.gen
 	if running && music && watching {
 		d.handOver()
@@ -617,10 +617,9 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				return sleepUnknown
 			}
 		}
-		if status.AudioID != "" {
-			streaming = nil // later retries must still match the ID
-		}
-		if status.AudioID != "" && status.AudioID != expected || status.AudioID == "" && (streaming == nil || !streaming()) ||
+		if status.AudioID != "" && status.AudioID != expected ||
+			(playAPI == xiaomi.PlayAPIURL && expected == xiaomi.OurAudioID && (streaming == nil || !streaming())) ||
+			status.AudioID == "" && (streaming == nil || !streaming()) ||
 			sleepClockMismatch(proof, status, e.now()) {
 			if sent > 0 {
 				return sleepUnconfirmed

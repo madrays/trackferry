@@ -201,6 +201,7 @@ type device struct {
 	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
 	music        bool
 	audioID      string
+	playAPI      string
 	proof        store.SleepPlayback
 	holdSleep    chan sleepHold
 	runDone      chan struct{}
@@ -431,9 +432,10 @@ type runner struct {
 
 	sawAudioID bool
 
-	saving bool // a write of the progress is on its way
-	dirty  bool // and there is more to write
-	closed bool // the final write has been made
+	saving   bool // a write of the progress is on its way
+	saveDone chan struct{}
+	dirty    bool // and there is more to write
+	closed   bool // the final write has been made
 }
 
 func (r *runner) setPlayAPI(api string) {
@@ -464,6 +466,7 @@ func (r *runner) step(name string, ok bool, detail string) {
 	r.dirty = true
 	if !r.saving && !r.closed {
 		r.saving = true
+		r.saveDone = make(chan struct{})
 		go r.save()
 	}
 	r.mu.Unlock()
@@ -475,6 +478,8 @@ func (r *runner) save() {
 		r.mu.Lock()
 		if !r.dirty || r.closed {
 			r.saving = false
+			close(r.saveDone)
+			r.saveDone = nil
 			r.mu.Unlock()
 			return
 		}
@@ -491,19 +496,20 @@ func (r *runner) settle() {
 	for {
 		r.mu.Lock()
 		if !r.saving {
-			r.closed = true
-			c := *r.run
-			c.Steps = slices.Clone(c.Steps)
-			r.mu.Unlock()
-			r.e.st.SaveRun(context.WithoutCancel(r.ctx), &c)
-			r.mu.Lock()
-			r.closed, r.dirty = false, false
-			r.mu.Unlock()
-			return
+			break
 		}
+		done := r.saveDone
 		r.mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
+		<-done
 	}
+	r.closed = true
+	c := *r.run
+	c.Steps = slices.Clone(c.Steps)
+	r.mu.Unlock()
+	r.e.st.SaveRun(context.WithoutCancel(r.ctx), &c)
+	r.mu.Lock()
+	r.closed, r.dirty = false, false
+	r.mu.Unlock()
 }
 
 // tell hands the web UI a copy of the run. Call with r.mu held or before steps are shared.
@@ -646,6 +652,11 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		primaryAPI, altAPI = ResolvePlayAPI(req.Hardware, playAPILearned)
 	}
 	r.setPlayAPI(primaryAPI)
+	e.mu.Lock()
+	if d := e.devs[dev]; d != nil {
+		d.playAPI = primaryAPI
+	}
+	e.mu.Unlock()
 	// 若主箱属于已确认的立体声组合（且非专项测试），顺手停掉副箱可能残留的旧接管，避免双机打架。
 	if stereoPeerID != "" && !forcedAPI {
 		e.Release(stereoPeerID)
