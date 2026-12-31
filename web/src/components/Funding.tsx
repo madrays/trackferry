@@ -105,8 +105,8 @@ export function Funding({ crew }: { crew: ReactNode }) {
       {!failed && <>
       <div className="fund-head">
         <span className="fund-kicker">下一程 · 原生客户端</span>
-        <h3>安卓和 Windows 已经上船，<br />下一站：iOS 与 Mac。</h3>
-        <p>第一档攒满了，谢谢每一位同路人。安卓和 Windows 原生端已经做出来，可以用了；iOS 和 Mac 接着按赞赏开工，攒到就开。</p>
+        <h3>谢谢每一位同路人</h3>
+        <p>有了大家的支持，安卓和 Windows 已经上船，iPhone、iPad 和 Mac 也开始内测了。</p>
       </div>
 
       <div className="fund-sum">
@@ -114,7 +114,7 @@ export function Funding({ crew }: { crew: ReactNode }) {
         <span>
           <small>已经攒下{f?.backers ? `，来自 ${f.backers} 位朋友` : ''}</small>
           {waiting && <em role="status">正在读取最新进度…</em>}
-          {f && (next ? <em>离「{next.title}」还差 <b className="num">{yuan(next.at - f.raised)}</b></em> : <em>全部解锁，开工！</em>)}
+          {f && (next ? <em>离「{next.title}」的目标还差 <b className="num">{yuan(next.at - f.raised)}</b></em> : <em>所有目标已达成</em>)}
         </span>
         {f && next && <span className="fund-pct" title={`「${next.title}」的进度`}><small>这一程</small><b className="num">{Math.floor((f.raised / next.at) * 100)}%</b></span>}
         <button type="button" className="fund-cta" onClick={() => { setOpen(true); setTimeout(() => document.querySelector('.fund-crew')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' }), 60); }}>
@@ -155,10 +155,10 @@ export function Funding({ crew }: { crew: ReactNode }) {
               <span className="fund-step num">{String(i + 1).padStart(2, '0')}</span>
               <div>
                 <b>{g.title}</b>
-                {g.detail && <p>{g.detail}</p>}
+                {g.detail && <p>{g.detail.replace(/；(?:Windows|Mac) 桌面端同步开工$/, '')}</p>}
                 {g.was ? <p className="fund-moved"><s className="num">{yuan(g.was)}</s>{g.why && <span>{g.why}</span>}</p> : null}
               </div>
-              <em>{reached ? '已解锁' : doing && f ? `还差 ${yuan(g.at - f.raised)}` : `${yuan(g.at)} 开启`}</em>
+              <em>{reached ? '已达成' : doing && f ? `还差 ${yuan(g.at - f.raised)}` : `目标 ${yuan(g.at)}`}</em>
             </li>
           );
         })}

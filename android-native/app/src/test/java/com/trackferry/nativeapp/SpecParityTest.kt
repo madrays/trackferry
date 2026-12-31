@@ -1,7 +1,12 @@
 package com.trackferry.nativeapp
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -55,6 +60,7 @@ import com.trackferry.nativeapp.model.CommentItem
 import com.trackferry.nativeapp.model.LyricLine
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.ui.FloatingLiquidDock
+import com.trackferry.nativeapp.ui.AboutDownloads
 import com.trackferry.nativeapp.ui.FamilyDialog
 import com.trackferry.nativeapp.ui.HomeScreen
 import com.trackferry.nativeapp.ui.LibraryScreen
@@ -112,6 +118,37 @@ class SpecParityTest {
         "padLeft" to 1f,
         "padRight" to 1f,
     )
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun betaOpensOnlyOnRequestAndDoesNotUseTheServerVersion() {
+        val opened = mutableListOf<String>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.4f)) {
+                    Column(Modifier.width(DesignTokens.Layout.dockCapsuleMaxWidthDp).verticalScroll(rememberScrollState())) {
+                        AboutDownloads("1.2.3") { opened.add(it) }
+                    }
+                }
+            }
+        }
+        val fold = rule.onNodeWithTag("about.downloads")
+        fold.assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithText("iOS", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("about.beta").assertDoesNotExist()
+        fold.performClick()
+        val note = rule.onNodeWithText("老祖", substring = true)
+        val lines = mutableListOf<TextLayoutResult>()
+        note.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+        assertTrue(!lines.single().hasVisualOverflow)
+        assertTrue(opened.isEmpty())
+        rule.onNodeWithTag("about.beta").performScrollTo().assertIsDisplayed().performClick()
+        rule.onNodeWithText("↓ APK").performScrollTo().performClick()
+        assertTrue(opened == listOf(
+            "https://github.com/madrays/trackferry/releases/tag/apple-beta",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-android-1.2.3.apk",
+        ))
+    }
 
     @Test fun queueSearchAcceptsSongAndArtist() {
         var query = ""

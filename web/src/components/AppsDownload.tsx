@@ -5,6 +5,7 @@ import { flat } from '../flat';
 import { useSession } from '../session';
 
 const foldKey = 'trackferry.apps-dl.open';
+const betaPage = 'https://github.com/madrays/trackferry/releases/tag/apple-beta';
 const androidVersion = /Android\s+(\d+)/i.exec(navigator.userAgent);
 const supportedAndroid = !androidVersion || Number(androidVersion[1]) >= 8;
 
@@ -116,7 +117,7 @@ export function AppsDownload({ className = '' }: { className?: string }) {
     api.session().then((s) => setVersion(s.build?.version ?? '')).catch(() => {});
   }, []);
 
-  if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+  const stable = /^\d+\.\d+\.\d+$/.test(version);
   const base = `https://github.com/madrays/trackferry/releases/download/v${version}`;
   const items: { title: string; note: string; icon: ReactNode; get: { label: string; file: string; tip: string }[] }[] = [
     {
@@ -143,24 +144,31 @@ export function AppsDownload({ className = '' }: { className?: string }) {
       <header>
         <button type="button" className="apps-dl-fold" aria-expanded={open} aria-controls={listId} onClick={toggle}>
           <h3>下载客户端</h3>
-          <small>安卓 · Windows · 电视 · 飞牛</small>
+          <small className="apps-dl-summary">{stable && <span>安卓 · Windows · 电视 · 飞牛 · </span>}iOS 已开放内测</small>
           <svg className="apps-dl-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </button>
-        <a className="apps-dl-all" href="https://github.com/madrays/trackferry/releases" target="_blank" rel="noreferrer"><b>v{version}</b>所有版本 ↗</a>
+        {stable && <a className="apps-dl-all" href="https://github.com/madrays/trackferry/releases" target="_blank" rel="noreferrer"><b>v{version}</b>所有版本 ↗</a>}
       </header>
       {open && <div id={listId} className="apps-dl-body">
       <ul>
-        {supportedAndroid && <li>
+        {stable && supportedAndroid && <li>
 <span className="app-glyph"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg></span>
           <div className="app-name"><b>安卓手机</b><small>Android 8.0 起 · 覆盖安装</small></div>
           <div className="app-get"><NativeAppButton platform="android" className="app-get-btn">{arrow}APK</NativeAppButton></div>
         </li>}
-        <li>
+        {stable && <li>
 <span className="app-glyph"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="4.5" width="16" height="11.5" rx="1.6" /><path d="M2 19.5h20" /></svg></span>
           <div className="app-name"><b>Windows</b><small>Windows 10 / 11 · x64</small></div>
           <div className="app-get"><NativeAppButton platform="windows" className="app-get-btn">{arrow}安装包</NativeAppButton></div>
+        </li>}
+        <li className="app-beta">
+          <span className="app-glyph"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3" /><path d="M10.5 5h3M10 19h4" /></svg></span>
+          <div className="app-name"><b>iOS 内测</b><small id={`${listId}-eligibility`}>仅限老祖，凭满 ¥20 的微信赞赏单号激活</small></div>
+          <div className="app-get">
+            <a className="app-beta-link" href={betaPage} target="_blank" rel="noopener noreferrer" aria-label="查看内测（iOS，在新窗口打开）" aria-describedby={`${listId}-eligibility`}>查看内测 <span aria-hidden="true">↗</span></a>
+          </div>
         </li>
-        {items.map((it) => (
+        {stable && items.map((it) => (
           <li key={it.title}>
             <span className="app-glyph"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{it.icon}</svg></span>
             <div className="app-name"><b>{it.title}</b><small>{it.note}</small></div>
@@ -172,7 +180,7 @@ export function AppsDownload({ className = '' }: { className?: string }) {
           </li>
         ))}
       </ul>
-      <p className="apps-dl-foot">升级服务端前建议先备份数据目录。Windows 首次安装若提示「已保护你的电脑」，核对来源后点「更多信息」→「仍要运行」。电视盒子拿不准就装 32 位。</p>
+      {stable && <p className="apps-dl-foot">升级服务端前建议先备份数据目录。Windows 首次安装若提示「已保护你的电脑」，核对来源后点「更多信息」→「仍要运行」。电视盒子拿不准就装 32 位。</p>}
       </div>}
     </section>
   );

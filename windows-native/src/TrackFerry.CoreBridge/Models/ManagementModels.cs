@@ -970,15 +970,27 @@ public sealed record FundingGoal(
     string Title,
     string? Detail,
     double Was = 0,
-    string? Why = null);
+    string? Why = null)
+{
+    public string? DisplayDetail
+    {
+        get
+        {
+            if (Detail is null) return null;
+            var split = Detail.LastIndexOf('；');
+            return split >= 0 && Detail[(split + 1)..] is "Windows 桌面端同步开工" or "Mac 桌面端同步开工"
+                ? Detail[..split] : Detail;
+        }
+    }
+}
 
 /// <summary>和 funding/funding.go 的 Builtin() 一致：服务端从没读到过进度时显示的档位。</summary>
 public static class FundingGoals
 {
     public static readonly IReadOnlyList<FundingGoal> Builtin = new[]
     {
-        new FundingGoal(500, "安卓 + Windows 原生端", "原生播放、通知栏和锁屏控制、后台不掉线；Windows 桌面端同步开工"),
-        new FundingGoal(3000, "iOS + Mac 原生端", "原生播放、锁屏与灵动岛；Mac 桌面端同步开工", 1000,
+        new FundingGoal(500, "安卓 + Windows 原生端", "原生播放、通知栏和锁屏控制、后台不掉线"),
+        new FundingGoal(3000, "iOS + Mac 原生端", "原生播放、锁屏与灵动岛", 1000,
             "原定 ¥1,000 是做安卓前拍脑袋定的。真做起来：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅～"),
     };
 }

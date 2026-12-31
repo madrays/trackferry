@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -3806,20 +3807,38 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
     val layout = DesignTokens.Layout
     val sizes = DesignTokens.TypeSize
     val version = serverVersion.removePrefix("v").ifBlank { BuildConfig.VERSION_NAME }
+    AboutDownloads(version) { openExternalUrl(context, it) }
+    SettingThinDivider()
+    FundingAndCrewSection(funding = funding, onOpenPartners = openPartners)
+    SettingThinDivider()
+    Row(Modifier.fillMaxWidth().clickable { openExternalUrl(context, GITHUB_AUTHOR_URL) }.padding(top = layout.dockCapsulePaddingDp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Text("Crafted by ", color = palette.ink3, fontSize = sizes.micro)
+        Text("madrays ↗", color = palette.ink2, fontSize = sizes.micro, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+internal fun AboutDownloads(version: String, openUrl: (String) -> Unit) {
+    val palette = LocalPalette.current
+    val layout = DesignTokens.Layout
+    val sizes = DesignTokens.TypeSize
     val base = "https://github.com/madrays/trackferry/releases/download/v$version"
     var open by remember { mutableStateOf(false) }
     val angle by animateFloatAsState(if (open) 180f else 0f, label = "AppsDlChev")
-    Row(Modifier.fillMaxWidth().padding(vertical = layout.dockCapsulePaddingDp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).clickable { open = !open }.padding(vertical = layout.dockCapsulePaddingDp),
+    FlowRow(Modifier.fillMaxWidth().padding(vertical = layout.dockCapsulePaddingDp),
+        horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.spec("about.downloads").semantics { stateDescription = if (open) "已展开" else "已收起" }
+            .clickable(role = Role.Button) { open = !open }.padding(vertical = layout.dockCapsulePaddingDp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.trackCoverRadiusDp)) {
             Column {
-                Text("下载客户端", color = palette.ink2, fontSize = sizes.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text("安卓 · Windows · 电视 · 飞牛", color = palette.ink3, fontSize = sizes.micro, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("下载客户端", color = palette.ink2, fontSize = sizes.caption, fontWeight = FontWeight.SemiBold)
+                Text("iOS 已开放内测", color = palette.ink2, fontSize = sizes.micro)
             }
             TfVectorIcon(TfIcon.ChevronDown, palette.ink3, size = layout.dockBottomMarginDp, modifier = Modifier.rotate(angle))
         }
         Row(Modifier.clip(CircleShape).background(palette.ink.copy(alpha = 0.06f))
-            .clickable { openExternalUrl(context, GITHUB_RELEASES_URL) }
+            .clickable(role = Role.Button) { openUrl(GITHUB_RELEASES_URL) }
             .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.trackCoverRadiusDp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.dockCapsulePaddingDp)) {
             Text("v$version", color = palette.inkBright, fontSize = sizes.micro, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -3828,24 +3847,31 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
     }
     AnimatedVisibility(visible = open) {
         Column(Modifier.fillMaxWidth().padding(top = layout.trackCoverRadiusDp), verticalArrangement = Arrangement.spacedBy(layout.trackCoverRadiusDp)) {
-            data class Download(val title: String, val note: String, val files: List<Pair<String, String>>)
+            data class Download(val title: String, val note: String, val links: List<Pair<String, String>>)
+            fun file(label: String, name: String) = "↓ $label" to "$base/$name"
             listOf(
-                Download("安卓手机", "Android 8.0 起 · 覆盖安装", listOf("APK" to "trackferry-android-$version.apk")),
-                Download("Windows", "Windows 10 / 11 · x64", listOf("安装包" to "trackferry-windows-$version-x64-setup.exe")),
-                Download("电视盒子", "大屏看曲库", listOf("64 位" to "trackferry-tv-$version-android-arm64-v8a.apk", "32 位" to "trackferry-tv-$version-android-armeabi-v7a.apk")),
-                Download("飞牛 NAS", "应用中心直接装", listOf("x86" to "trackferry-$version-fnos-x86.fpk", "ARM" to "trackferry-$version-fnos-arm.fpk")),
-            ).forEach { (title, note, files) ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(layout.dockBottomMarginDp)).glass(palette, GlassLayer.Inset)
-                    .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.playerCoverRadiusDp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Download("安卓手机", "Android 8.0 起 · 覆盖安装", listOf(file("APK", "trackferry-android-$version.apk"))),
+                Download("Windows", "Windows 10 / 11 · x64", listOf(file("安装包", "trackferry-windows-$version-x64-setup.exe"))),
+                Download("iOS 内测", "仅限老祖，凭满 ¥20 的微信赞赏单号激活", listOf("查看内测 ↗" to BETA_PAGE_URL)),
+                Download("电视盒子", "大屏看曲库", listOf(file("64 位", "trackferry-tv-$version-android-arm64-v8a.apk"), file("32 位", "trackferry-tv-$version-android-armeabi-v7a.apk"))),
+                Download("飞牛 NAS", "应用中心直接装", listOf(file("x86", "trackferry-$version-fnos-x86.fpk"), file("ARM", "trackferry-$version-fnos-arm.fpk"))),
+            ).forEach { (title, note, links) ->
+                FlowRow(Modifier.fillMaxWidth().clip(RoundedCornerShape(layout.dockBottomMarginDp)).glass(palette, GlassLayer.Inset)
+                    .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.playerCoverRadiusDp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(layout.spaceSmDp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    Column {
                         Text(title, color = palette.inkBright, fontSize = sizes.body, fontWeight = FontWeight.Medium)
                         Text(note, color = palette.ink3, fontSize = sizes.micro, lineHeight = sizes.microLineHeight)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(layout.sheetHandleHeightDp)) {
-                        files.forEach { (label, file) ->
-                            Text("↓ $label", color = palette.ink, fontSize = sizes.micro, fontWeight = FontWeight.Medium,
-                                modifier = Modifier.clip(RoundedCornerShape(layout.playerCoverRadiusDp)).glass(palette, GlassLayer.Control)
-                                    .clickable { openExternalUrl(context, "$base/$file") }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(layout.sheetHandleHeightDp)) {
+                        links.forEach { (label, url) ->
+                            val beta = url == BETA_PAGE_URL
+                            val action = if (beta) Modifier.spec("about.beta", layout.playerCoverRadiusDp)
+                                .semantics { contentDescription = "查看 iOS 内测，$note" } else Modifier
+                            Text(label, color = if (beta) palette.ink2 else palette.ink, fontSize = sizes.micro, fontWeight = FontWeight.Medium,
+                                modifier = action.clip(RoundedCornerShape(layout.playerCoverRadiusDp)).glass(palette, GlassLayer.Control)
+                                    .clickable(role = Role.Button) { openUrl(url) }
                                     .padding(horizontal = layout.playerCoverRadiusDp, vertical = layout.sheetHandleHeightDp))
                         }
                     }
@@ -3854,14 +3880,6 @@ private fun AboutDetails(serverVersion: String, funding: FundingViewData, openPa
             Text("升级服务端前建议先备份数据目录。Windows 首次安装若提示「已保护你的电脑」，核对来源后点「更多信息」→「仍要运行」。电视盒子拿不准就装 32 位。",
                 color = palette.ink3, fontSize = sizes.micro, lineHeight = sizes.captionLineHeight)
         }
-    }
-    SettingThinDivider()
-    FundingAndCrewSection(funding = funding, onOpenPartners = openPartners)
-    SettingThinDivider()
-    Row(Modifier.fillMaxWidth().clickable { openExternalUrl(context, GITHUB_AUTHOR_URL) }.padding(top = layout.dockCapsulePaddingDp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Text("Crafted by ", color = palette.ink3, fontSize = sizes.micro)
-        Text("madrays ↗", color = palette.ink2, fontSize = sizes.micro, fontWeight = FontWeight.Medium)
     }
 }
 

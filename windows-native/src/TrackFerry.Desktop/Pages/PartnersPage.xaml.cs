@@ -228,8 +228,8 @@ public sealed partial class PartnersPage : Page
         var top = Math.Max(1, _goals[^1].At);
         var next = _goals.FirstOrDefault(g => g.At > raised);
         VoyageLead.Text = next is null
-            ? $"已经攒下 {FormatFen(_raisedFen)}，所有档位都解锁了，谢谢每一位同路人。"
-            : $"已经攒下 {FormatFen(_raisedFen)}，离「{next.Title}」还差 {FormatFen((int)Math.Round((next.At - raised) * 100))}。第一档已经攒满，谢谢每一位同路人。";
+            ? $"已经攒下 {FormatFen(_raisedFen)}，所有目标已达成。"
+            : $"已经攒下 {FormatFen(_raisedFen)}，离「{next.Title}」的目标还差 {FormatFen((int)Math.Round((next.At - raised) * 100))}。";
 
         static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
         string Yuan(double v) => FormatFen((int)Math.Round(v * 100));
@@ -324,9 +324,9 @@ public sealed partial class PartnersPage : Page
             head.Children.Add(new TextBlock { Text = (i + 1).ToString("00"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(reached || doing ? p.Stone : p.Ink3), VerticalAlignment = VerticalAlignment.Center });
             head.Children.Add(new TextBlock { Text = g.Title, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             body.Children.Add(head);
-            if (!string.IsNullOrWhiteSpace(g.Detail))
+            if (!string.IsNullOrWhiteSpace(g.DisplayDetail))
             {
-                body.Children.Add(new TextBlock { Text = g.Detail, FontSize = 12.5, LineHeight = 19, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(p.Ink3) });
+                body.Children.Add(new TextBlock { Text = g.DisplayDetail, FontSize = 12.5, LineHeight = 19, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(p.Ink3) });
             }
             if (g.Was > 0)
             {
@@ -347,7 +347,7 @@ public sealed partial class PartnersPage : Page
                 }
                 body.Children.Add(new Border { Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(A(p.Ink, 0x0C)), Child = note });
             }
-            var status = reached ? "已解锁" : doing ? $"还差 {FormatFen((int)Math.Round((g.At - raised) * 100))}" : $"{Yuan(g.At)} 开启";
+            var status = reached ? "已达成" : doing ? $"还差 {FormatFen((int)Math.Round((g.At - raised) * 100))}" : $"目标 {Yuan(g.At)}";
             body.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Left,

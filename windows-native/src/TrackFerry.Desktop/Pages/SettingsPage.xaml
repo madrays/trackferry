@@ -1916,6 +1916,20 @@
                         <Button Grid.Column="2" Content="保存并测试" Click="OnSaveUpdateProxyClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" />
                     </Grid>
 
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="iOS 内测已开放" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="仅限老祖，凭满 ¥20 的微信赞赏单号激活" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
+                        </StackPanel>
+                        <HyperlinkButton Grid.Column="1" Content="查看内测 ↗" NavigateUri="https://github.com/madrays/trackferry/releases/tag/apple-beta"
+                                         AutomationProperties.Name="查看 iOS 内测说明与下载页，在浏览器打开" VerticalAlignment="Center"
+                                         Foreground="{ThemeResource TfStoneBrush}" FontSize="12.5" Padding="10,6" />
+                    </Grid>
+
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

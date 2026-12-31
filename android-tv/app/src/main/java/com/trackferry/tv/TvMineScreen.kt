@@ -865,6 +865,39 @@ private fun ThinProgressLine(fraction: Float?, pulsing: Boolean) {
 
 @Composable
 private fun AboutPane(serverName: String, version: String, short: Boolean) {
+    val car = LocalCarFrame.current != null
+    val docked = LocalDock.current.px > 0
+    val compact = short || docked
+    val gap = if (compact) 12.dp else 20.dp
+    @Composable fun BetaCode() {
+        Image(painterResource(R.drawable.beta_page), contentDescription = "iOS 内测说明与下载页二维码",
+            modifier = Modifier.size(if (compact) 82.dp else 96.dp))
+    }
+    @Composable fun BetaNote() {
+        Text("iOS 内测已开放", color = Ink, fontSize = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.Medium)
+        Text("仅限老祖，凭满 ¥20 的微信赞赏单号激活", color = Muted, fontSize = if (compact) 13.sp else 15.sp)
+        Text(if (car) "停车后扫码查看" else "扫码查看内测", color = Teal, fontSize = if (compact) 13.sp else 15.sp)
+    }
+    // 关于页不接收遥控焦点，矮屏的播放条不能把码挤到需要滚动的位置。
+    if (short && docked) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { AboutVersion(serverName, version, short) }
+            Column(Modifier.weight(.55f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                BetaCode()
+                BetaNote()
+            }
+        }
+    } else {
+        AboutVersion(serverName, version, compact)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            BetaCode()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)) { BetaNote() }
+        }
+    }
+}
+
+@Composable
+private fun AboutVersion(serverName: String, version: String, short: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(if (short) 12.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(rememberTvBrandPainter(), contentDescription = null, modifier = Modifier.size(if (short) 44.dp else 76.dp))
         PaneTitle("TrackFerry TV", short, "把家里的音乐，送到每一处")

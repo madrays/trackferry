@@ -14,6 +14,26 @@ namespace TrackFerry.Desktop.Tests;
 
 public sealed class SettingsSafetyTests
 {
+    [Fact]
+    public async Task SavedGoalsKeepAmountsAndOriginalDetailWhenDisplayed()
+    {
+        using var api = new LocalApi(_ => (200, """
+            {"from":"saved","raised":750.25,"goals":[
+              {"at":500,"title":"演示一","detail":"播放；锁屏控制"},
+              {"at":3000,"was":1000,"title":"演示二","detail":"播放；Mac 桌面端同步开工","why":"原计划调整"}
+            ]}
+            """));
+        var data = Assert.IsType<FundingInfo>(await api.Client.GetFundingAsync());
+        Assert.Equal(75025, data.RaisedFen);
+        var goals = data.Goals!;
+        Assert.Equal(goals[0].Detail, goals[0].DisplayDetail);
+        Assert.Equal("播放", goals[1].DisplayDetail);
+        Assert.Equal("播放；Mac 桌面端同步开工", goals[1].Detail);
+        Assert.Equal(3000, goals[1].At);
+        Assert.Equal(1000, goals[1].Was);
+        Assert.Equal("原计划调整", goals[1].Why);
+    }
+
     private sealed class LocalApi : IDisposable
     {
         private readonly HttpListener _listener = new();

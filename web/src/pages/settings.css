@@ -10,7 +10,7 @@
 .st-group-bar-wrap { display: none; }
 .st-group[hidden], .st-about-wrap[hidden] { display: none; }
 .st-group-box { display: grid; gap: 10px; min-width: 0; }
-.st-about-wrap { display: grid; min-width: 0; }
+.st-about-wrap { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .st-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; } .st-list > .notice { margin: 0; }
 .st { scroll-margin-top: 108px; border-radius: 6px; background: var(--panel); }
 .st-pane { scroll-margin-top: 112px; }

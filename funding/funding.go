@@ -149,8 +149,8 @@ func Parse(b []byte) (Progress, error) {
 func Builtin() Progress {
 	return Progress{
 		Goals: []Goal{
-			{At: 500, Title: "安卓 + Windows 原生端", Detail: "原生播放、通知栏和锁屏控制、后台不掉线；Windows 桌面端同步开工"},
-			{At: 3000, Title: "iOS + Mac 原生端", Detail: "原生播放、锁屏与灵动岛；Mac 桌面端同步开工", Was: 1000,
+			{At: 500, Title: "安卓 + Windows 原生端", Detail: "原生播放、通知栏和锁屏控制、后台不掉线"},
+			{At: 3000, Title: "iOS + Mac 原生端", Detail: "原生播放、锁屏与灵动岛", Was: 1000,
 				Why: "原定 ¥1,000 是做安卓前拍脑袋定的。真做起来：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅～"},
 		},
 	}

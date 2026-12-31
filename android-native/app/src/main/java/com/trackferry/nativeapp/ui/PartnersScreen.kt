@@ -132,6 +132,7 @@ const val QQ_GROUP_NUMBER = "126231567"
 const val PARTNERS_CLAIM_URL = "https://tfapi.iuio.de/claim"
 const val GITHUB_AUTHOR_URL = "https://github.com/madrays"
 const val GITHUB_RELEASES_URL = "https://github.com/madrays/trackferry/releases"
+internal const val BETA_PAGE_URL = "https://github.com/madrays/trackferry/releases/tag/apple-beta"
 
 data class FundingGoalData(
     val at: Double,
@@ -174,12 +175,12 @@ fun builtinFundingData(): FundingViewData = FundingViewData(
         FundingGoalData(
             at = 500.0,
             title = "安卓 + Windows 原生端",
-            detail = "原生播放、通知栏和锁屏控制、后台不掉线；Windows 桌面端同步开工",
+            detail = "原生播放、通知栏和锁屏控制、后台不掉线",
         ),
         FundingGoalData(
             at = 3000.0,
             title = "iOS + Mac 原生端",
-            detail = "原生播放、锁屏与灵动岛；Mac 桌面端同步开工",
+            detail = "原生播放、锁屏与灵动岛",
             was = 1000.0,
             why = "原定 ¥1,000 是做安卓前拍脑袋定的。真做起来：苹果年费、测试真机、四端一起维护，咖啡和头发都在超支。只好厚着脸皮改一改，见谅～",
         ),
@@ -469,14 +470,14 @@ fun FundingAndCrewSection(
 
             // .fund-head
             Text(
-                text = "安卓和 Windows 已经上船，\n下一站：iOS 与 Mac。",
+                text = "谢谢每一位同路人",
                 color = palette.inkBright,
                 fontSize = DesignTokens.TypeSize.displayLarge,
                 lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "第一档攒满了，谢谢每一位同路人。安卓和 Windows 原生端已经做出来，可以用了；iOS 和 Mac 接着按赞赏开工，攒到就开。",
+                text = "有了大家的支持，安卓和 Windows 已经上船，iPhone、iPad 和 Mac 也开始内测了。",
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.body,
                 lineHeight = DesignTokens.TypeSize.bodyLarge,
@@ -531,9 +532,9 @@ fun FundingAndCrewSection(
                         text = if (waiting) {
                             "正在读取最新进度…"
                         } else if (nextGoal != null) {
-                            "离「${nextGoal.title}」还差 ${formatYuan((nextGoal.at - funding.raised).coerceAtLeast(0.0))}"
+                            "离「${nextGoal.title}」的目标还差 ${formatYuan((nextGoal.at - funding.raised).coerceAtLeast(0.0))}"
                         } else {
-                            "全部解锁，开工！"
+                            "所有目标已达成"
                         },
                         color = palette.stone,
                         fontSize = DesignTokens.TypeSize.body,
@@ -580,9 +581,9 @@ fun FundingAndCrewSection(
                     val reached = funding.raised >= g.at
                     val doing = !reached && g == nextGoal
                     val badgeLabel = when {
-                        reached -> "已解锁"
+                        reached -> "已达成"
                         doing -> "还差 ${formatYuan((g.at - funding.raised).coerceAtLeast(0.0))}"
-                        else -> "${formatYuan(g.at)} 开启"
+                        else -> "目标 ${formatYuan(g.at)}"
                     }
                     val goalBg = when {
                         doing && isDark -> Brush.linearGradient(
@@ -629,7 +630,7 @@ fun FundingAndCrewSection(
                             )
                             if (g.detail.isNotBlank()) {
                                 Text(
-                                    text = g.detail,
+                                    text = g.detail.removeSuffix("；Windows 桌面端同步开工").removeSuffix("；Mac 桌面端同步开工"),
                                     color = palette.ink3,
                                     fontSize = DesignTokens.TypeSize.caption,
                                     lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
