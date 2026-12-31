@@ -153,10 +153,20 @@ public sealed partial class CoreMusicRepository
         var state = await SessionRequestAsync(account, HttpMethod.Post, Sessions,
             new { key = Guid.NewGuid().ToString("N"), source, mode = snapshot.Mode ?? "order",
                 position_ms = Math.Max(0, snapshot.PositionMs) }, ct).ConfigureAwait(false);
+        ValidateReceivedOutputQueue(output.Kind, snapshot, state);
         var result = await ReadWindowsAsync(account, state, ct).ConfigureAwait(false);
         if (!HomeControlAllowed || !result.Tracks[result.Index].CanPlay || result.Tracks.Any(t => !t.CanPlay))
             throw new InvalidDataException("设备列表包含失效的歌曲，原设备继续播放");
         return result;
+    }
+
+    internal static void ValidateReceivedOutputQueue(OutputTargetKind kind, RemotePlaybackSnapshotModel snapshot, JsonElement state)
+    {
+        var sourceCount = snapshot.HandoffQueue?.Count ?? snapshot.Total;
+        if (kind == OutputTargetKind.XiaoAiSpeaker && sourceCount >= 0 &&
+            (GetInt(state, "total", -1) != sourceCount ||
+             snapshot.HandoffIndex >= 0 && GetInt(state, "index", -1) != snapshot.HandoffIndex))
+            throw new InvalidDataException("设备队列数量或当前位置已变化，原设备继续播放");
     }
 
     private async Task<bool> SendLongQueueAsync(OutputTargetKind kind, string target, IReadOnlyList<TrackItem> queue,
