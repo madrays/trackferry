@@ -908,7 +908,7 @@ function farFrom(track: number, target: string, devices: Device[], flows: () => 
     const x = onDeck(flows(), target);
     return !x ? 'gone' : x.run?.id !== run || songOf(x)?.track_id !== track ? 'other' : x.player?.phase === 'playing' ? 'playing' : x.player?.phase === 'paused' ? 'held' : 'busy';
   };
-  return { name: deviceTitle(d), stop: () => state() === 'playing' ? api.speakerHandoffPause(target, run) : Promise.resolve(), resume: () => state() !== 'gone' && state() !== 'other' ? api.press(target, 'play') : Promise.resolve(), next: () => (state() === 'held' || state() === 'playing') ? api.press(target, 'next').catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }) : Promise.resolve(), state };
+  return { name: deviceTitle(d), stop: () => state() === 'playing' ? api.speakerHandoffPause(target, run) : Promise.resolve(), resume: () => state() !== 'gone' && state() !== 'other' ? api.press(target, 'play', { run_id: run }) : Promise.resolve(), next: () => (state() === 'held' || state() === 'playing') ? api.press(target, 'next', { run_id: run }).catch((e) => { if ((e as ApiError).code !== 'no_song') throw e; }) : Promise.resolve(), state };
 }
 
 /** 整个页面只放一个：清单、播放页、改配对话框和它们要说的话都在这里。 */

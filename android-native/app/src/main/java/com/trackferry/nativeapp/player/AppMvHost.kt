@@ -116,7 +116,7 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
         }
     }
 
-    private class SpeakerFar(
+    internal class SpeakerFar(
         private val net: NetworkRepository, private val target: OutputTarget,
         private val run: Long, private val track: Long, private val selected: () -> Boolean,
     ) : MvFar {
@@ -125,9 +125,9 @@ internal class AppMvHost(private val app: TrackFerryApp) : MvHost {
             check(state() != MvFar.State.OTHER) { "播放已切换" }
             net.pauseSpeakerHandoff(target.id, run).getOrThrow()
         }
-        override suspend fun resume() { net.sendRemoteControl(target, "play").getOrThrow() }
+        override suspend fun resume() { net.sendRemoteControl(target, "play", mvRun = run).getOrThrow() }
         override suspend fun next() {
-            net.sendRemoteControl(target, "next").onFailure { if (!nothingNext(it)) throw it }
+            net.sendRemoteControl(target, "next", mvRun = run).onFailure { if (!nothingNext(it)) throw it }
         }
         override fun state(): MvFar.State {
             val flow = net.liveState.value.onDeck(target.id)

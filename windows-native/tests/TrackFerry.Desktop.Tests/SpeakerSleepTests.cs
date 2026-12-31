@@ -20,6 +20,23 @@ public sealed class SpeakerSleepTests
     private static readonly SpeakerSleepReply Active = new(SpeakerSleepResult.Ok, new(SpeakerSleepPhase.Active, 500_000, 509_000, "rev-a"));
     private static readonly SpeakerSleepReply Old = new(SpeakerSleepResult.Unsupported);
 
+    [Theory]
+    [InlineData("play")]
+    [InlineData("next")]
+    public async Task MvReturnUsesPausedRun(string action)
+    {
+        using var server = new FakeServer();
+        using var api = new HttpTrackFerryApiClient(server.Url);
+        var send = api.PressMvFarAsync(A, action, new(true, false, "7", "42"));
+        var post = await server.NextAsync();
+        using var body = await JsonDocument.ParseAsync(post.Request.InputStream);
+        FakeServer.Answer(post, 200, "{}");
+        await send;
+        Assert.EndsWith("/control", post.Request.RawUrl);
+        Assert.Equal(action, body.RootElement.GetProperty("action").GetString());
+        Assert.Equal(42, body.RootElement.GetProperty("run_id").GetInt64());
+    }
+
     [Fact]
     public async Task HttpUsesMemberControlPathAndOpaqueRevisionForSetAndCancel()
     {

@@ -66,6 +66,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if !s.requireHomeControl(w, r) {
 		return
 	}
+	automatic := req.RunID != nil && (req.Action == takeover.ControlPlay || req.Action == takeover.ControlNext)
+	if automatic {
+		r = r.WithContext(takeover.MVReturn(r.Context(), *req.RunID))
+	}
 	switch req.Action {
 	case takeover.ControlVolume:
 		err = s.Engine.SetVolume(r.Context(), d.DeviceID, *req.Volume)
@@ -118,6 +122,11 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			s.Dispatcher.Halt(d.DeviceID)
 		}
 		err = s.Engine.Press(r.Context(), d.DeviceID, req.Action)
+	}
+	if errors.Is(err, store.ErrSleepConflict) && automatic {
+		// The MV is done. Leaving a sleeping or replaced run alone is intentional.
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	if errors.Is(err, store.ErrSleepConflict) {
 		writeError(w, http.StatusConflict, "moved", err.Error())

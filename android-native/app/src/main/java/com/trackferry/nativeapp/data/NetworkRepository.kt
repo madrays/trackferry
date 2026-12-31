@@ -2332,6 +2332,7 @@ class NetworkRepository(
         volume: Int? = null,
         mode: String? = null,
         positionMs: Long? = null,
+        mvRun: Long? = null,
     ): Result<JSONObject> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         val (baseUrl, token) = resolveConnection()
@@ -2339,6 +2340,7 @@ class NetworkRepository(
         if (target.kind == OutputKind.Local) return Result.success(JSONObject())
         val body = JSONObject().apply {
             put("action", action)
+            if (mvRun != null && target.kind == OutputKind.XiaoAi) put("run_id", mvRun)
             if (volume != null) put("volume", volume.coerceIn(0, 100))
             if (!mode.isNullOrBlank()) put("mode", mode)
             if (positionMs != null) {

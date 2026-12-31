@@ -330,7 +330,8 @@ public sealed partial class HttpTrackFerryApiClient
     public async Task PressMvFarAsync(OutputTarget target, string action, MvFarReading now, CancellationToken ct = default) =>
         MustDo(target.Kind != OutputTargetKind.XiaoAiSpeaker
             ? await TvQueueCommandAsync(target.Id, action, now.Index, now.Revision, now.Entry, ct)
-            : await SendSpeakerControlAsync(target.Id, action, null, ct));
+            : await SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(target.Id)}/control",
+                new { action, run_id = long.Parse(now.Entry) }, "", ct));
 
     private static void MustDo(ApiActionResult result)
     {

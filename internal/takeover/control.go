@@ -166,6 +166,9 @@ func (e *Engine) PauseRunIfSleepUnchanged(ctx context.Context, dev, hardware str
 	if err == nil && p.Playing() {
 		err = errors.New("小爱仍在播放")
 	}
+	if err == nil && expected == nil {
+		d.pausedRun = id
+	}
 	return err
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"trackferry/internal/store"
+	"trackferry/internal/takeover"
 )
 
 type delayedPlaybackBody struct {
@@ -129,6 +131,83 @@ func TestSleepTimerPlaybackUsesArrivalTime(t *testing.T) {
 						t.Fatalf("fresh edit: status=%d queue=%+v", rec.Code, q)
 					}
 				}
+			})
+		})
+	}
+}
+
+// Keep the virtual clock independent of sockets: the receiver reports a
+// fetched song, and the normal handoff pause leaves that same run on deck.
+type mvReceiver struct{ *house }
+
+func (m mvReceiver) PlayURL(ctx context.Context, id, hardware, url string) error {
+	return m.PlayerOp(ctx, id, "play")
+}
+
+func TestMVReturnAfterSleep(t *testing.T) {
+	for _, action := range []string{"play", "next"} {
+		t.Run(action, func(t *testing.T) {
+			s, sp, _, _, _ := haServer(t)
+			if _, err := s.Store.SetDeviceMode(t.Context(), "d1", store.ModeTakeover); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx := withPrincipal(t.Context(), Principal{Kind: PrincipalSystem})
+				d := s.Dispatcher
+				e := takeover.New(mvReceiver{sp}, s.Store, s.Log, takeover.DefaultTiming)
+				s.Engine, d.Engine = e, e
+				if err := e.StartSleepTimers(ctx, d, nil); err != nil {
+					t.Fatal(err)
+				}
+				tracks := s.Library.AllTracks()
+				fetched := make(chan struct{})
+				close(fetched)
+				run, err := e.Start(ctx, takeover.Request{DeviceID: "d1", Hardware: "LX06", Kind: "push", Track: takeover.Track{URL: "http://music.example.com/song", Length: time.Hour, Fetched: fetched},
+					Ended: d.After("d1", "LX06", tracks[0].ID, nil, true)})
+				if err != nil || !d.QueueTrack("d1", tracks[1].ID, true) {
+					t.Fatal(err)
+				}
+				time.Sleep(10 * time.Second)
+				if err := e.PauseRun(ctx, "d1", "LX06", run.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(65 * time.Second)
+				if state, err := e.SleepTimer(ctx, "d1"); err != nil || state.State != "idle" {
+					t.Fatal(state, err)
+				}
+				control := func(body string) {
+					r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
+					r.SetPathValue("id", "d1")
+					rec := httptest.NewRecorder()
+					s.control(rec, r)
+					if rec.Code != 204 {
+						t.Errorf("control %d %s", rec.Code, rec.Body)
+					}
+				}
+				control(fmt.Sprintf(`{"action":"%s","run_id":%d}`, action, run.ID))
+				time.Sleep(time.Second)
+				if p, _ := sp.PlayStatus(ctx, "d1"); p.Playing() || !e.IsRun("d1", run.ID) || d.Queue("d1").At != 1 {
+					t.Error("MV restarted the sleeping speaker")
+				}
+				control(`{"action":"play"}`)
+				if p, _ := sp.PlayStatus(ctx, "d1"); !p.Playing() {
+					t.Error("manual play refused")
+				}
+				time.Sleep(2 * time.Second)
+				if err := e.PauseRun(ctx, "d1", "LX06", run.ID); err != nil {
+					t.Fatal(err)
+				}
+				control(fmt.Sprintf(`{"action":"play","run_id":%d}`, run.ID))
+				if p, _ := sp.PlayStatus(ctx, "d1"); !p.Playing() {
+					t.Error("ordinary MV return refused")
+				}
+				if _, err := e.Yield(ctx, "d1"); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(10 * time.Second)
 			})
 		})
 	}

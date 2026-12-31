@@ -198,6 +198,7 @@ type device struct {
 	alarm        *sleepAlarm
 	failedSleep  string
 	cutoffMS     int64
+	pausedRun    int64 // a successful handoff pause still eligible for automatic return, under control
 	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
 	music        bool
 	audioID      string

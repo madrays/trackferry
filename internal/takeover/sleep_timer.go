@@ -314,6 +314,13 @@ func (e *Engine) recordSleepProof(id string, proof store.SleepPlayback) {
 }
 
 type playbackRequestTime struct{}
+type mvReturnRun struct{}
+
+// MVReturn ties automatic play/next to the pause that lent the MV the
+// speaker. The timer can start and finish between two identical idle reads.
+func MVReturn(ctx context.Context, run int64) context.Context {
+	return context.WithValue(ctx, mvReturnRun{}, run)
+}
 
 // PlaybackRequest keeps the original request time through slow source lookup,
 // transcoding and handoff preparation. New operations after sleep are allowed.
@@ -351,6 +358,10 @@ func (d *Dispatcher) sleepOvertook(ctx context.Context, id string) bool {
 // A user action that got the speaker before a late callback wins. An automatic
 // advance, on the other hand, must never enter the next guard past the deadline.
 func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) error {
+	run, automatic := ctx.Value(mvReturnRun{}).(int64)
+	if automatic && (run <= 0 || d.pausedRun != run || !e.IsRun(req.DeviceID, run)) {
+		return store.ErrSleepConflict
+	}
 	at, _ := ctx.Value(playbackRequestTime{}).(time.Time)
 	if d.cutoffMS > 0 && (!at.IsZero() && at.UnixMilli() < d.cutoffMS || req.UpstreamMS > 0 && req.UpstreamMS <= d.cutoffMS) {
 		return store.ErrSleepConflict
@@ -366,7 +377,7 @@ func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) e
 		d.disarm()
 		return nil
 	}
-	if req.Follows || !at.IsZero() && at.Before(d.alarm.deadline) || req.UpstreamMS > 0 && req.UpstreamMS <= d.alarm.deadline.UnixMilli() {
+	if automatic || req.Follows || !at.IsZero() && at.Before(d.alarm.deadline) || req.UpstreamMS > 0 && req.UpstreamMS <= d.alarm.deadline.UnixMilli() {
 		return store.ErrSleepConflict
 	}
 	p := store.SpeakerSleep{DeviceID: req.DeviceID, State: "active", Revision: d.alarm.revision}
@@ -537,6 +548,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	apply := func() {
 		result.apply = true
 		d.cutoffMS = p.DeadlineMS
+		d.pausedRun = 0
 		dispatcher.mu.Lock()
 		if g := dispatcher.gens[id]; g != nil {
 			g.n++

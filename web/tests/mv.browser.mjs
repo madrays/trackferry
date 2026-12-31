@@ -420,7 +420,7 @@ const checks = {
     await page.getByRole('button', { name: '关闭 MV' }).click();
     await closed(page);
     for (const end = Date.now() + 4000; !state.calls.some(([, p]) => p.endsWith('/control')) && Date.now() < end;) await page.waitForTimeout(30);
-    assert.deepEqual(state.calls.filter(([, p]) => p.endsWith('/control')).map(([, , b]) => b.action), ['play']);
+    assert.deepEqual(state.calls.filter(([, p]) => p.endsWith('/control')).map(([, , b]) => [b.action, b.run_id]), [['play', 10]]);
     await close();
   },
   async 管理员改配() {
@@ -735,6 +735,7 @@ const checks = {
     await closed(t.page);
     await t.page.waitForTimeout(400);
     assert.deepEqual(sent('/control'), ['next']);
+    assert.equal(state.calls.find(([, p]) => p.endsWith('/control'))[2].run_id, 10);
     assert.equal(await t.page.getByText(/没能接着放/).count(), 0);
     await t.close();
   },

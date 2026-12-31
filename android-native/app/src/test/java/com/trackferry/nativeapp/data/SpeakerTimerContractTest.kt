@@ -7,6 +7,7 @@ import com.trackferry.nativeapp.network.AdminApiException
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.RouteSelector
 import com.trackferry.nativeapp.network.parseSpeakerTimerReply
+import com.trackferry.nativeapp.player.AppMvHost
 import com.trackferry.nativeapp.player.SleepTarget
 import com.trackferry.nativeapp.player.waitToPause
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,19 @@ class SpeakerTimerContractTest {
     }.build())
     private val repository = NetworkRepository(files, api, RouteSelector(api), { config }, { route },
         scope = CoroutineScope(Job().apply { cancel() }), listeningProvider = { listen })
+
+    @Test fun mvReturnUsesPausedRunButManualPlayDoesNot() = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val target = repository.outputTargets.value.first { it.id == id }
+        val far = AppMvHost.SpeakerFar(repository, target, 42, 7) { true }
+        far.resume()
+        far.next()
+        repository.sendRemoteControl(target, "play").getOrThrow()
+        val bodies = requests.map { req -> JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8()) }
+        assertEquals(listOf("play", "next", "play"), bodies.map { it.getString("action") })
+        assertEquals(listOf(42L, 42L), bodies.take(2).map { it.getLong("run_id") })
+        assertFalse(bodies.last().has("run_id"))
+    }
 
     @After fun clean() { files.deleteRecursively() }
 
