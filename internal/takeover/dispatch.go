@@ -96,6 +96,7 @@ type Dispatcher struct {
 	sent       map[string]*stream.Handle // the song each speaker was given last, for keep
 	wished     int64                     // names wishes
 	startLocks sync.Map                  // device ID to mutex, for starting or advancing manual playback
+	voiceSleep sync.Map                  // target device ID to *voiceSleepOrder
 
 	// Random draws songs of the library to go on with; optional.
 	Random func(n int) []int64
@@ -698,6 +699,11 @@ func (d *Dispatcher) Halt(dev string) {
 
 // OnCommand is the observer callback.
 func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, mode string) {
+	// A timer changes neither the current song nor the generation preparing the next one.
+	if c.IntentKind == intent.KindControl && c.IntentControl == intent.ControlSleepTimer {
+		d.onVoiceSleepTimer(ctx, c, mode)
+		return
+	}
 	// 若说话的音箱本身已开启并放行接管，且是已实测确认的立体声副箱，将口令无缝归并到主推音箱执行，
 	// 同时在点歌时压住副箱的小爱抢答；若副箱处于观察模式或未放行，则只保留观察记录，绝不触发播放或静音。
 	heardFrom := c.DeviceID
@@ -961,6 +967,88 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	unquiet(false) // the run has it now
 	stage(store.StageTakenOver, rt.Source)
 	d.started(c.DeviceID, rt, rt.List)
+}
+
+// The observer starts a goroutine per record. A late callback must not restore
+// a timer cancelled by a newer utterance, including one on the other speaker.
+type voiceSleepOrder struct {
+	mu     sync.Mutex
+	lastMS int64
+}
+
+func (d *Dispatcher) onVoiceSleepTimer(ctx context.Context, c store.Command, mode string) {
+	dev, take := d.voiceSleepTarget(ctx, c.DeviceID, mode)
+	in := intent.Intent{Kind: c.IntentKind, Control: c.IntentControl}
+	tr := d.Live.Begin(live.Flow{Kind: "command", DeviceID: dev, Device: d.name(dev), CommandID: c.ID,
+		Said: c.Query, UpstreamMS: c.UpstreamMS, SeenMS: c.SeenMS, Intent: in})
+	rt := routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: true}
+	stage := store.StageSkipped
+	minutes, valid := intent.VoiceSleepMinutes(c.Query)
+	switch {
+	case c.Stale:
+		rt.Reason = "读到得太晚，没有处理"
+	case !take:
+		rt.Reason = "只记录，没有更新睡眠定时"
+	case !valid:
+		rt.Reason = "没有听清睡眠定时"
+	default:
+		v, _ := d.voiceSleep.LoadOrStore(dev, &voiceSleepOrder{})
+		order := v.(*voiceSleepOrder)
+		order.mu.Lock()
+		defer order.mu.Unlock()
+		if c.UpstreamMS > 0 && c.UpstreamMS <= order.lastMS {
+			rt.Reason = "已有更新的睡眠定时口令"
+			break
+		}
+		order.lastMS = max(order.lastMS, c.UpstreamMS)
+		// Say mutes and stops playback. Report through the command and live
+		// flow, and allow the watch to resume after Xiao AI's own reply.
+		if d.Engine != nil {
+			d.Engine.Hear(dev, Heard{Answer: utf8.RuneCountInString(c.Answer)})
+		}
+		rt.Preview = false
+		if err := d.SetVoiceSleepTimer(ctx, dev, minutes); err != nil {
+			rt.Reason = "睡眠定时更新失败"
+			break
+		}
+		stage = store.StageNative
+		if minutes == 0 {
+			rt.Reason = "已取消睡眠定时"
+		} else {
+			rt.Reason = fmt.Sprintf("已设睡眠定时，%d 分钟后停止播放", minutes)
+		}
+	}
+	rt.Because("睡眠定时", "%s", rt.Reason)
+	bg := context.WithoutCancel(ctx)
+	d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
+	if mode == store.ModeTakeover {
+		d.Store.SetCommandStage(bg, c.ID, stage)
+	}
+	tr.Route(rt)
+	tr.Done(rt.Reason)
+}
+
+// Recheck both speakers at dispatch. An active peer must never fall back to
+// setting an independent timer when its lead cannot be controlled.
+func (d *Dispatcher) voiceSleepTarget(ctx context.Context, dev, mode string) (string, bool) {
+	allowed := func(id string) bool {
+		dv, err := d.Store.Device(ctx, id)
+		return err == nil && dv.InAccount && dv.Mode == store.ModeTakeover && d.Allowed(id)
+	}
+	if mode != store.ModeTakeover || d.Allowed == nil || !allowed(dev) {
+		return dev, false
+	}
+	pair, ok, err := d.Store.StereoPairForDevice(ctx, dev)
+	if err != nil {
+		return dev, false
+	}
+	if ok && pair.Active() && pair.PeerDeviceID == dev {
+		if !allowed(pair.LeadDeviceID) {
+			return dev, false
+		}
+		return pair.LeadDeviceID, true
+	}
+	return dev, true
 }
 
 // once lets only the first call through.

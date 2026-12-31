@@ -120,6 +120,11 @@ func TheGuide() Guide {
 // Silences reports that the listener wants quiet, in words that are not a playback control.
 func Silences(query string) bool {
 	q := normalize(query)
+	// Unrecognised delays, reminders and negations still reach OnOther.
+	// Their “停” must not mark playback as paused or dismiss an alarm.
+	if deferredStop.MatchString(strings.ReplaceAll(q, " ", "")) {
+		return false
+	}
 	for _, w := range []string{"停", "闭嘴", "安静", "别唱", "别放", "别播", "不要放", "不听了", "不想听", "关掉音乐", "关音乐", "关闭音乐", "关掉歌", "关机", "晚安", "退出"} {
 		if strings.Contains(q, w) {
 			return true
