@@ -25,12 +25,14 @@ func TestVoiceSleepTimer(t *testing.T) {
 		"1440分钟后暂停":             1440,
 		"取消睡眠定时":                0,
 		"小爱同学，帮我取消睡眠定时器！":       0,
+		"立刻取消睡眠定时":              0,
+		"小爱，请帮我现在取消睡眠定时吧。":      0,
 	} {
 		if got, ok := VoiceSleepMinutes(query); !ok || got != want {
 			t.Errorf("%q: minutes=%d, ok=%v, want %d", query, got, ok, want)
 		}
 		in := Spoken(query)
-		if !in.Music() || in.Kind != KindControl || in.Control != ControlSleepTimer || in.Follow || Enough(query) || Silences(query) {
+		if !in.Music() || in.Kind != KindControl || in.Control != ControlSleepTimer || in.Follow || Enough(query) || Silences(query) || IsAlarmDismiss(query) {
 			t.Errorf("%q: unexpected control or immediate stop: %+v", query, in)
 		}
 		if Parse(query).Music() {
@@ -70,12 +72,46 @@ func TestVoiceSleepTimerRequiresExplicitAudioRequest(t *testing.T) {
 			t.Errorf("%q: %+v", query, got)
 		}
 	}
-	for _, title := range []string{"十五分钟后停止播放", "取消睡眠定时"} {
+	for _, title := range []string{"十五分钟后停止播放", "取消睡眠定时", "立刻取消睡眠定时", "晚安", "五分钟后别放了"} {
 		if got := Spoken("播放《" + title + "》"); got.Kind != KindSong || got.Title != title {
 			t.Errorf("song title %q: %+v", title, got)
 		}
 	}
 	if !IsAlarmDismiss("关闭闹钟") || !Silences("安静一点") || !Silences("暂停五分钟") {
 		t.Error("lost immediate alarm or quiet command")
+	}
+}
+
+func TestOnOtherDoesNotActOnMentionedCommands(t *testing.T) {
+	for _, query := range []string{
+		"五分钟后别放了", "十分钟后别播了", "半小时后不听了", "十五分钟后安静一点", "五分钟后关闭闹钟",
+		"小爱同学，５ 分钟以后，别唱了吧", "一刻钟之后不要放了", "十秒后闭嘴", "等会儿关掉歌", "明天再说晚安",
+		"到十点半再停", "22:30 停止播放", "一小时后停掉闹钟", "半个小时后把闹钟关了", "过一会儿别响了",
+		"别停", "不用暂停音乐", "不要把音乐关掉", "请不要关闭闹钟", "别停掉闹钟", "我不知道了",
+		"提醒我别放了", "五分钟后提醒我起床了", "提醒我关闭闹钟", "提醒我说晚安", "提醒我暂停五分钟",
+		"五分钟后取消睡眠定时", "不要立刻取消睡眠定时", "提醒我立刻取消睡眠定时",
+		"怎么关闭闹钟", "闹钟关了吗", "他说知道了", "停车场在哪", "晚安是什么意思", "这里好安静", "安静音乐",
+	} {
+		if in := Spoken(query); in.Music() || Silences(query) || IsAlarmDismiss(query) {
+			t.Errorf("%q: unexpected intent %+v, quiet=%v, dismiss=%v", query, in, Silences(query), IsAlarmDismiss(query))
+		}
+	}
+}
+
+func TestOnOtherKeepsImmediateCommands(t *testing.T) {
+	for _, query := range []string{
+		"停一下", "暂停五分钟", "小爱同学，先暂停 5 分钟吧", "暂停一个半小时", "停一会儿",
+		"把音乐停一下", "把音乐停了", "停掉音乐", "我不想听了",
+	} {
+		if in := Spoken(query); in.Music() || !Silences(query) || IsAlarmDismiss(query) {
+			t.Errorf("%q: want immediate quiet via OnOther, got %+v", query, in)
+		}
+	}
+	for _, query := range []string{
+		"小爱同学关闭闹钟", "麻烦帮我把闹钟关了吧", "现在停掉闹钟", "请把闹钟关掉好吗", "别响了", "不要响了", "我知道了", "我起床了", "我起来了",
+	} {
+		if in := Spoken(query); in.Music() || !IsAlarmDismiss(query) {
+			t.Errorf("%q: want immediate dismissal via OnOther, got %+v", query, in)
+		}
 	}
 }
