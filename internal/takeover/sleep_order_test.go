@@ -148,21 +148,20 @@ func TestSleepTimerVoiceOrderAcrossControllers(t *testing.T) {
 	}
 }
 
-func TestSleepTimerRestartPlaybackClock(t *testing.T) {
+func TestSleepTimerRestartIgnoresPlaybackClock(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		start, seek        time.Duration
 		pause              bool
 		duration, position time.Duration
-		wantPause          bool
 	}{
-		{name: "seek back", start: 3 * time.Minute, seek: 5 * time.Second, wantPause: true},
+		{name: "seek back", start: 3 * time.Minute, seek: 5 * time.Second},
 		{name: "seek forward past remaining time", seek: 230 * time.Second},
-		{name: "resume after five minutes", pause: true, wantPause: true},
+		{name: "resume after five minutes", pause: true},
 		{name: "same cover different duration", duration: time.Hour},
 		{name: "same cover impossible progress", position: 225 * time.Second},
 		{name: "same duration restarted elsewhere", duration: 4 * time.Minute, position: 12 * time.Second},
-		{name: "matching sliced stream", seek: time.Minute, duration: 3 * time.Minute, position: 105 * time.Second, wantPause: true},
+		{name: "matching sliced stream", seek: time.Minute, duration: 3 * time.Minute, position: 105 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -223,23 +222,14 @@ func TestSleepTimerRestartPlaybackClock(t *testing.T) {
 				got, err := e.SleepTimer(ctx, "d1")
 				sp.mu.Lock()
 				defer sp.mu.Unlock()
-				if err != nil || tc.wantPause && (got.State != "idle" || !s.paused) || !tc.wantPause && (got.State != "failed" || got.Message == "" || s.paused) {
+				if err != nil || got.State != "idle" || !s.paused {
 					t.Errorf("after restart: %+v err=%v calls=%v", got, err, sp.calls)
-				}
-				if !tc.wantPause {
-					for _, op := range sp.calls {
-						if op != "status" {
-							t.Errorf("interfered with other audio: %s", op)
-						}
-					}
 				}
 			})
 		})
 	}
 }
 
-// Conversation recovery remains automatic. Fetching a replacement slice
-// alone must not renew the old stream's restart evidence.
 func TestSleepTimerConversationRecovery(t *testing.T) {
 	for _, active := range []bool{false, true} {
 		t.Run(strconv.FormatBool(active), func(t *testing.T) {
@@ -273,7 +263,7 @@ func TestSleepTimerConversationRecovery(t *testing.T) {
 				sp.mu.Unlock()
 				e.Hear("d1", Heard{Answer: 2})
 				time.Sleep(8 * time.Second)
-				if p := read(); len(sp.urls()) != 2 || p.AudioID != "" || p.UntilMS != 0 {
+				if p := read(); len(sp.urls()) != 2 || p != before {
 					t.Errorf("unexpected recovery before confirmation: %+v pushes=%v", p, sp.urls())
 				}
 				sp.mu.Lock()
@@ -281,7 +271,7 @@ func TestSleepTimerConversationRecovery(t *testing.T) {
 				sp.mu.Unlock()
 				time.Sleep(5 * time.Second)
 				after := read()
-				if active && (before.AudioID == "" || after.AudioID != before.AudioID || after.UntilMS <= before.UntilMS || after.DeadlineMS != before.DeadlineMS || after.Revision != before.Revision) {
+				if after != before {
 					t.Errorf("conversation recovery: before=%+v after=%+v", before, after)
 				}
 				if !active && after.State != "idle" || len(sp.urls()) != 2 {

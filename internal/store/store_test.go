@@ -51,7 +51,7 @@ func TestOpenMigratesAndPersistsAcrossReopen(t *testing.T) {
 	}
 }
 
-func TestUpgradeSleepPlaybackClock(t *testing.T) {
+func TestUpgradeSleepKeepsDeadline(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "old.db")
 	raw, err := sql.Open("sqlite", path)
@@ -79,22 +79,13 @@ func TestUpgradeSleepPlaybackClock(t *testing.T) {
 	defer s.Close()
 	plan, err := s.SpeakerSleep(ctx, "room")
 	must(t, err)
-	if plan.Revision != "plan" || plan.State != "active" || plan.DeadlineMS != 900000 ||
-		plan.SleepPlayback != (SleepPlayback{RunID: 7, AudioID: "old", UntilMS: 800000}) {
+	if plan.Revision != "plan" || plan.State != "active" || plan.DeadlineMS != 900000 || plan.LinkedMS != 1 {
 		t.Fatal(plan)
-	}
-	proof := SleepPlayback{RunID: 7, AudioID: "new", UntilMS: 120000, LengthMS: 120000, SliceMS: 90000}
-	must(t, s.ConfirmSleepPlayback(ctx, "room", proof))
-	got, err := s.SpeakerSleep(ctx, "room")
-	must(t, err)
-	if got.SleepPlayback != proof {
-		t.Fatal(got)
 	}
 	run := TakeoverRun{DeviceID: "room", Kind: "push"}
 	must(t, s.StartRun(ctx, &run))
-	got, err = s.SpeakerSleep(ctx, "room")
+	got, err := s.SpeakerSleep(ctx, "room")
 	must(t, err)
-	plan.SleepPlayback = SleepPlayback{RunID: run.ID}
 	if got != plan {
 		t.Fatal(got)
 	}

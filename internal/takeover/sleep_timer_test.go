@@ -6,20 +6,15 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
-	"trackferry/internal/stream"
 	"trackferry/internal/xiaomi"
 )
 
@@ -526,36 +521,6 @@ func TestSleepTimerFencesManualPreparation(t *testing.T) {
 	})
 }
 
-func TestSleepTimerRetiresEndedStream(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		_, sp, st := setup(t)
-		timerDevices(t, st)
-		e, d := startTimerTest(t, ctx, st, sp)
-		r := req(sp)
-		r.Kind = "push"
-		r.Track.Length = time.Hour
-		run, err := e.Start(ctx, r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(15 * time.Second)
-		if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
-			t.Fatal(err)
-		}
-		p, err := st.SpeakerSleep(ctx, "d1")
-		if err != nil || p.AudioID == "" {
-			t.Fatal("missing recovery record", err)
-		}
-		e.CancelRun("d1", run.ID)
-		<-e.device("d1").runDone
-		p, err = st.SpeakerSleep(ctx, "d1")
-		if err != nil || p.AudioID != "" || p.State != "active" {
-			t.Fatal("ended playback still eligible after restart", err)
-		}
-	})
-}
-
 func TestSleepTimerLaterResumeWins(t *testing.T) {
 	ctx := t.Context()
 	_, sp, st := setup(t)
@@ -669,25 +634,20 @@ func TestSleepTimerRevokeWhileReading(t *testing.T) {
 	}
 }
 
-func TestSleepTimerAudioOwnership(t *testing.T) {
+func TestSleepTimerPlaying(t *testing.T) {
 	for _, tc := range []struct {
-		name, api, transfer string
-		blankAfter          time.Duration
-		pause               bool
+		name            string
+		delay           time.Duration
+		cover, reported string
 	}{
-		{"slow start", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
-		{"custom cover HEAD", xiaomi.PlayAPIMusic, "head", 2 * time.Minute, false},
-		{"custom cover URL complete", xiaomi.PlayAPIURL, "complete", 2 * time.Minute, false},
-		{"custom cover music", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
-		{"music loses its ID", xiaomi.PlayAPIMusic, "open", 58 * time.Second, false},
-		{"music retains its ID", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
-		{"URL HEAD only", xiaomi.PlayAPIURL, "head", 0, false},
-		{"URL downloaded", xiaomi.PlayAPIURL, "complete", 0, false},
-		{"URL still streaming", xiaomi.PlayAPIURL, "open", 0, true},
-		{"URL shared cover streaming", xiaomi.PlayAPIURL, "open", 2 * time.Minute, true},
-		{"URL shared cover complete", xiaomi.PlayAPIURL, "complete", 2 * time.Minute, false},
-		{"music HEAD shared cover", xiaomi.PlayAPIMusic, "head", 2 * time.Minute, false},
-		{"URL loses its ID", xiaomi.PlayAPIURL, "open", 58 * time.Second, false},
+		{"slow 2s", 2 * time.Second, "", xiaomi.OurAudioID},
+		{"slow 9s", 9 * time.Second, "", xiaomi.OurAudioID},
+		{"slow 10s", 10 * time.Second, "", xiaomi.OurAudioID},
+		{"custom cover", 0, "12345", "12345"},
+		{"shared cover", 0, "12345", xiaomi.OurAudioID},
+		{"URL no ID", 0, "", ""},
+		{"seek loses ID", 0, "", ""},
+		{"M4A replay", 0, "", xiaomi.OurAudioID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -695,96 +655,51 @@ func TestSleepTimerAudioOwnership(t *testing.T) {
 				_, sp, st := setup(t)
 				timerDevices(t, st)
 				start := time.Now()
-				custom := strings.HasPrefix(tc.name, "custom")
-				blank := start.Add(tc.blankAfter)
 				s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
-					if tc.name == "slow start" && time.Since(start) < 9*time.Second {
+					if !p.Playing() {
+						return
+					}
+					elapsed := time.Since(start) - tc.delay
+					if elapsed < 0 {
 						p.Status = xiaomi.PlayStopped
 					}
-					if custom && p.Playing() {
-						p.AudioID = "12345"
-					}
-					if !time.Now().Before(blank) {
-						p.AudioID = ""
+					p.Duration, p.Position = time.Hour.Milliseconds(), elapsed.Milliseconds()
+					if tc.name != "seek loses ID" || elapsed > 50*time.Second {
+						p.AudioID = tc.reported
 					}
 				}}
 				e, d := startTimerTest(t, ctx, st, s)
 				if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
 					t.Fatal(err)
 				}
-				r := req(sp)
-				r.Kind, r.Track.Length, r.ForcePlayAPI = "push", time.Hour, tc.api
-				if custom {
-					r.AudioID = "12345"
+				r := resumableSleepSong(sp, time.Hour)
+				r.AudioID = tc.cover
+				if tc.reported == "" || tc.name == "shared cover" {
+					r.ForcePlayAPI = xiaomi.PlayAPIURL
 				}
-				root := t.TempDir()
-				if err := os.WriteFile(filepath.Join(root, "sample.mp3"), make([]byte, 128<<10), 0600); err != nil {
-					t.Fatal(err)
-				}
-				srv := stream.New("http://music.example.com", root)
-				h, err := srv.Song("sample.mp3", "样例", time.Hour)
-				if err != nil {
-					t.Fatal(err)
-				}
-				r.Track.Fetched, r.Track.Lost = h.Fetched(), h.Lost
-				ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
-				// The fake receiver can request just headers, finish the entire
-				// download, or keep a body transfer in progress across expiry.
-				release, done := make(chan struct{}), make(chan struct{})
-				if tc.transfer == "open" {
-					h.Watch(func(s stream.Served) {
-						if s.Open && s.Bytes > 0 {
-							<-release
-						}
-					})
-				}
-				method := "GET"
-				if tc.transfer == "head" {
-					method = "HEAD"
-				}
-				go func() {
-					defer close(done)
-					<-sp.fetch
-					out := httptest.NewRecorder()
-					srv.ServeHTTP(out, httptest.NewRequest(method, h.URL, nil))
-					if out.Code != 200 || (out.Body.Len() == 0) != (method == "HEAD") {
-						t.Error("unexpected audio response")
-					}
-				}()
-				if custom && method == "HEAD" {
-					time.Sleep(50 * time.Second)
+				if tc.name == "M4A replay" {
+					r.Track.Seekable = false
+					r.Track.Resume = func(context.Context, time.Duration) (Track, time.Duration, error) { return Track{}, 0, ErrCannotSeek }
 				}
 				run, err := e.Start(ctx, r)
 				if err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(time.Until(start.Add(59 * time.Second)))
-				if tc.name == "slow start" {
-					if plan, err := st.SpeakerSleep(ctx, "d1"); err != nil || plan.AudioID == "" || plan.UntilMS == 0 {
-						t.Errorf("no playback proof: %+v %v", plan, err)
+				time.Sleep(20 * time.Second)
+				switch tc.name {
+				case "seek loses ID":
+					if err := e.Seek(ctx, "d1", time.Minute, run.ID); err != nil {
+						t.Fatal(err)
+					}
+				case "M4A replay":
+					res, err := e.Interject(ctx, "d1", "LX06", clipFor(100*time.Millisecond, 0))
+					if urls := sp.urls(); err != nil || !res.Resumed || len(urls) != 3 || urls[2] != urls[0] {
+						t.Fatal(res, err, urls)
 					}
 				}
-				sp.mu.Lock()
-				sp.calls = nil
-				sp.mu.Unlock()
-				if s := h.Served(); s.Open != (tc.transfer == "open") || (s.Bytes == 0) != (tc.transfer == "head") {
-					t.Errorf("wrong initial transfer: %+v", s)
-				}
-				time.Sleep(8 * time.Second)
-				close(release)
-				<-done
-				p, err := e.SleepTimer(ctx, "d1")
-				sp.mu.Lock()
-				var ops []string
-				for _, op := range sp.calls {
-					if op != "status" {
-						ops = append(ops, op)
-					}
-				}
-				sp.mu.Unlock()
-				if err != nil || tc.pause && (p.State != "idle" || !slices.Equal(ops, []string{"pause"})) ||
-					!tc.pause && (p.State != "failed" || p.Message == "" || len(ops) != 0) {
-					t.Errorf("result=%+v ops=%v err=%v", p, ops, err)
+				time.Sleep(time.Until(start.Add(67 * time.Second)))
+				if p, err := e.SleepTimer(ctx, "d1"); err != nil || p.State != "idle" || !s.paused {
+					t.Errorf("result=%+v paused=%v err=%v", p, s.paused, err)
 				}
 				e.CancelRun("d1", run.ID)
 				<-e.device("d1").runDone
@@ -986,117 +901,6 @@ func TestSleepTimerRevokeBeforePark(t *testing.T) {
 				}
 				e.CancelRun("d1", run.ID)
 				<-e.device("d1").runDone
-			})
-		})
-	}
-}
-
-func TestSleepTimerSeekLosesFirstID(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		_, sp, st := setup(t)
-		timerDevices(t, st)
-		var once atomic.Bool
-		s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
-			if len(sp.urls()) != 2 || !once.CompareAndSwap(false, true) {
-				p.AudioID = ""
-			}
-		}}
-		e, d := startTimerTest(t, ctx, st, s)
-		if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
-			t.Fatal(err)
-		}
-		r := resumableSleepSong(sp, time.Hour)
-		r.ForcePlayAPI = xiaomi.PlayAPIURL
-		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, "part.mp3"), make([]byte, 128<<10), 0600); err != nil {
-			t.Fatal(err)
-		}
-		srv := stream.New("http://music.example.com", root)
-		h, err := srv.Song("part.mp3", "片段", time.Hour-time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		release := make(chan struct{})
-		defer close(release)
-		// Have audio ready on the first seek status, the only one with an ID.
-		ready := make(chan struct{})
-		h.Watch(func(s stream.Served) {
-			if s.Body && s.Open && s.Bytes < s.Total {
-				h.Watch(nil)
-				close(ready)
-				<-release
-			}
-		})
-		r.Track.Resume = func(_ context.Context, at time.Duration) (Track, time.Duration, error) {
-			go srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", h.URL, nil))
-			<-ready
-			return Track{URL: h.URL, Fetched: h.Fetched(), handle: h}, at, nil
-		}
-		run, err := e.Start(ctx, r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(10 * time.Second)
-		if err = e.Seek(ctx, "d1", time.Minute, run.ID); err != nil {
-			t.Fatal(err)
-		}
-		if !once.Load() {
-			t.Fatal("no ID at seek")
-		}
-		time.Sleep(time.Minute)
-		if p, err := e.SleepTimer(ctx, "d1"); err != nil || p.State != "failed" || s.paused {
-			t.Errorf("state=%+v paused=%v err=%v", p, s.paused, err)
-		}
-		e.CancelRun("d1", run.ID)
-		<-e.device("d1").runDone
-	})
-}
-
-func TestSleepTimerSharedCover(t *testing.T) {
-	for _, stage := range []string{"old proof", "guard", "url guard"} {
-		t.Run(stage, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx := t.Context()
-				_, sp, st := setup(t)
-				timerDevices(t, st)
-				sp.pos = func() int64 { return 0 }
-				s := &sleepSpeaker{fakeSpeaker: sp}
-				first, shutdown := context.WithCancel(ctx)
-				defer shutdown()
-				e, d := startTimerTest(t, first, st, s)
-				if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
-					t.Fatal(err)
-				}
-				r := req(sp)
-				r.Kind, r.Track.Length, r.Follows = "push", time.Hour, true
-				if stage == "old proof" {
-					// A pre-upgrade process persisted a matching shared cover.
-					run := store.TakeoverRun{DeviceID: "d1", Kind: "push"}
-					if err := st.StartRun(ctx, &run); err != nil {
-						t.Fatal(err)
-					}
-					if err := st.ConfirmSleepPlayback(ctx, "d1", store.SleepPlayback{RunID: run.ID, AudioID: xiaomi.OurAudioID, UntilMS: time.Now().Add(time.Hour).UnixMilli(), LengthMS: 3600000, SliceMS: 3600000}); err != nil {
-						t.Fatal(err)
-					}
-					shutdown()
-					sp.playing = xiaomi.OurAudioID
-					e, _ = startTimerTest(t, ctx, st, s)
-				} else {
-					time.Sleep(59 * time.Second)
-					if stage == "url guard" {
-						r.ForcePlayAPI = xiaomi.PlayAPIURL
-					}
-					sp.fetchOK = false
-					if _, err := e.Start(ctx, r); err != nil {
-						t.Fatal(err)
-					}
-				}
-				time.Sleep(67 * time.Second)
-				p, err := e.SleepTimer(ctx, "d1")
-				if err != nil || p.State != "failed" || s.paused {
-					t.Errorf("state=%+v paused=%v err=%v", p, s.paused, err)
-				}
 			})
 		})
 	}

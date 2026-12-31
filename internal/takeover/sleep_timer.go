@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"strings"
 	"time"
 
 	"trackferry/internal/logx"
@@ -33,8 +32,7 @@ type sleepService struct {
 	linkedAt   func() time.Time
 }
 
-// The control mutex protects the alarm and cutoff. The runner publishes its
-// playback evidence under Engine.mu, never waiting on its own control mutex.
+// The control mutex protects the alarm and cutoff.
 type sleepAlarm struct {
 	revision string
 	deadline time.Time
@@ -178,8 +176,6 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 		}
 		requested = time.UnixMilli(voice.atMS)
 	}
-	d.proofMu.Lock()
-	defer d.proofMu.Unlock()
 	now := e.now()
 	p := store.SpeakerSleep{DeviceID: id, State: "idle", Revision: "0"}
 	if minutes > 0 {
@@ -188,13 +184,6 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 			return SleepTimer{}, store.ErrSleepDevice
 		}
 		p.State, p.Revision, p.DeadlineMS = "active", rand.Text(), now.Add(time.Duration(minutes)*time.Minute).UnixMilli()
-		e.mu.Lock()
-		if d.cancel != nil && d.music {
-			p.SleepPlayback = d.proof
-		} else if d.gen == 0 && current.State == "active" && p.LinkedMS == current.LinkedMS {
-			p.SleepPlayback = current.SleepPlayback
-		}
-		e.mu.Unlock()
 	}
 	// A fresh voice command can still supersede a failed SQLite claim in
 	// backoff. Never let an older request or an expired UI snapshot do so.
@@ -206,7 +195,6 @@ func (e *Engine) SetSleepTimer(ctx context.Context, id string, minutes int, owne
 		return SleepTimer{}, err
 	}
 	d.sleepWriteMS = max(d.sleepWriteMS, requested.UnixMilli())
-	d.persistProof = minutes > 0
 	e.arm(d, p)
 	if minutes > 0 {
 		e.log.Info("睡眠定时　设置", "分钟", minutes)
@@ -225,92 +213,6 @@ func (d *Dispatcher) SetVoiceSleepTimer(ctx context.Context, dev string, minutes
 	}
 	_, err := service.SetSleepTimer(ctx, dev, minutes, "", nil)
 	return err
-}
-
-func (r *runner) clearSleepProof() {
-	if r.e.timers != nil {
-		r.e.recordSleepProof(r.req.DeviceID, store.SleepPlayback{RunID: r.run.ID})
-	}
-}
-
-// Both default and custom covers are shared. Only confirmed music
-// pushes survive a restart. A URL push needs a live body transfer.
-const confirmedMusicPrefix = "music:"
-
-func (ev sleepEvidence) owns(actual, expected string) bool {
-	if !ev.confirmed || actual != "" && actual != expected {
-		return false
-	}
-	if !ev.url {
-		return actual != ""
-	}
-	return (actual != "" || !ev.sawID) && ev.streaming != nil && ev.streaming()
-}
-
-// Remember only a fetched, confirmed stream.
-func (r *runner) confirmSleep(p xiaomi.PlayStatus, anchor time.Time, base, sliceStart time.Duration) {
-	e := r.e
-	if e.timers == nil {
-		return
-	}
-	proof := store.SleepPlayback{RunID: r.run.ID}
-	length := r.req.Track.Length
-	if p.Playing() && p.AudioID == xiaomi.EffectiveAudioID(r.req.AudioID) && length > base && base >= sliceStart {
-		proof.LengthMS = length.Milliseconds()
-		proof.SliceMS = (length - sliceStart).Milliseconds()
-		if r.usesMusicAPI() {
-			proof.AudioID = confirmedMusicPrefix + p.AudioID
-		}
-		proof.UntilMS = anchor.Add(length - base).UnixMilli()
-		if sleepClockMismatch(proof, p, e.now()) {
-			// Contradictory telemetry cannot authorize a later restart.
-			proof.AudioID = ""
-		}
-	}
-	e.recordSleepProof(r.req.DeviceID, proof)
-}
-
-// A cover may be shared with unrelated audio. Missing telemetry is common,
-// but a different duration or impossible progress contradicts this run.
-// Some players count from the start of the slice, others from the song.
-func sleepClockMismatch(proof store.SleepPlayback, status xiaomi.PlayStatus, now time.Time) bool {
-	if proof.LengthMS <= 0 {
-		return false
-	}
-	const slack = 8000 // ms, same grace as watch at the end of a track
-	remaining := proof.UntilMS - now.UnixMilli()
-	matches := func(length int64) bool {
-		if status.Duration > 0 && (status.Duration < length-slack || status.Duration > length+slack) {
-			return false
-		}
-		// Players without a duration often report a fixed initial position.
-		if status.Position <= 0 {
-			return true
-		}
-		elapsed := length - remaining
-		return status.Position <= elapsed+slack && (status.Duration <= 0 || status.Position >= elapsed-slack)
-	}
-	return !matches(proof.LengthMS) && !matches(proof.SliceMS)
-}
-
-func (e *Engine) recordSleepProof(id string, proof store.SleepPlayback) {
-	d := e.device(id)
-	d.proofMu.Lock()
-	defer d.proofMu.Unlock()
-	e.mu.Lock()
-	if d.runID != proof.RunID || !d.music || d.proof == proof {
-		e.mu.Unlock()
-		return
-	}
-	d.proof = proof
-	e.mu.Unlock()
-	if !d.persistProof {
-		return
-	}
-	ctx := e.timers.ctx
-	if err := e.st.ConfirmSleepPlayback(ctx, id, proof); err != nil && ctx.Err() == nil {
-		e.log.Warn("睡眠定时　未能记录当前播放")
-	}
 }
 
 type playbackRequestTime struct{}
@@ -396,14 +298,8 @@ func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) e
 type sleepHold struct {
 	deadlineMS int64
 	result     chan sleepResult
-	ready      chan sleepEvidence
 	applied    chan struct{}
 }
-type sleepEvidence struct {
-	confirmed, url, sawID bool
-	streaming             func() bool
-}
-
 type sleepResult struct{ apply, cut, confirmed bool }
 
 func (e *Engine) fireSleep(parent context.Context, id, revision string) {
@@ -444,10 +340,6 @@ func (e *Engine) fireSleep(parent context.Context, id, revision string) {
 		e.sleepWriteFailed(parent, d, store.SpeakerSleep{DeviceID: id, State: "active", Revision: revision})
 		return
 	}
-	// The plan is stopping. No more playback evidence can be attached to it.
-	d.proofMu.Lock()
-	d.persistProof = false
-	d.proofMu.Unlock()
 	e.log.Info("睡眠定时　触发")
 	ctx, cancel := context.WithTimeout(parent, 18*time.Second)
 	defer cancel()
@@ -532,13 +424,12 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	e.mu.Lock()
 	running, music, watching := d.cancel != nil, d.music, d.watching
 	hold, done, cancel := d.holdSleep, d.runDone, d.cancel
-	proof, expected := d.proof, d.audioID
-	generation := d.gen
+	expected := d.audioID
 	if running && music && watching {
 		d.handOver()
 	}
 	e.mu.Unlock()
-	if running && (!music || p.RunID != proof.RunID) {
+	if running && !music {
 		return sleepUnknown
 	}
 	// The start and control locks keep prepared work from committing while the
@@ -558,10 +449,9 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		}
 		dispatcher.mu.Unlock()
 	}
-	var evidence sleepEvidence
 	parked := false
 	if running && watching {
-		h := sleepHold{deadlineMS: p.DeadlineMS, result: make(chan sleepResult, 1), ready: make(chan sleepEvidence, 1), applied: make(chan struct{})}
+		h := sleepHold{deadlineMS: p.DeadlineMS, result: make(chan sleepResult, 1), applied: make(chan struct{})}
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
 		select {
@@ -580,26 +470,18 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				case <-ctx.Done():
 				}
 			}()
-			select {
-			case evidence = <-h.ready:
-				// A seek may have completed while we waited for watch to park.
-				e.mu.Lock()
-				proof = d.proof
-				e.mu.Unlock()
-			case <-done:
-				return sleepUnconfirmed
-			case <-ctx.Done():
-				return sleepUnconfirmed
-			}
 		case <-done:
 		case <-timer.C:
 		case <-ctx.Done():
 			return sleepUnconfirmed
 		}
 	}
-	if !running && generation == 0 {
-		proof = p.SleepPlayback
-		expected, evidence.confirmed = strings.CutPrefix(proof.AudioID, confirmedMusicPrefix)
+	if !running {
+		dev, err := e.sleepTarget(ctx, id)
+		if err != nil {
+			return sleepUnknown
+		}
+		expected = xiaomi.EffectiveAudioID(dev.CoverAudioID)
 	}
 	quiet, sent := false, 0
 	for attempt := 0; attempt < 6 && ctx.Err() == nil; attempt++ {
@@ -642,15 +524,8 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		default:
 			continue
 		}
-		if !running {
-			// After a restart neither a generic cover nor an old in-memory run
-			// number alone establishes ownership of the stream still sounding.
-			if generation != 0 || proof.RunID == 0 || proof.AudioID == "" || proof.LengthMS <= 0 || e.now().UnixMilli() > proof.UntilMS ||
-				e.now().Sub(time.UnixMilli(p.DeadlineMS)) > time.Minute {
-				return sleepUnknown
-			}
-		}
-		if !evidence.owns(status.AudioID, expected) || sleepClockMismatch(proof, status, e.now()) {
+		// Some speakers omit the ID or always return the shared cover.
+		if status.AudioID != "" && status.AudioID != expected && status.AudioID != xiaomi.OurAudioID {
 			if sent > 0 {
 				return sleepUnconfirmed
 			}

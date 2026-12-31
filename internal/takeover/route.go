@@ -41,14 +41,6 @@ func ResolveSpeakerRoute(dev store.Device, streams *stream.Server) (route, prima
 // successful body write distinguishes it from a download, even a finished one.
 func (t Track) hasAudio() bool { return t.handle == nil || t.handle.Served().Body }
 
-func (t Track) streaming() bool {
-	if t.handle == nil {
-		return false
-	}
-	s := t.handle.Served()
-	return s.Body && s.Open && s.Bytes > 0 && (s.Total <= 0 || s.Bytes < s.Total)
-}
-
 // ApplyTrackRoute 用音箱对应的主/备线路填充 Track 的取流地址。
 func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stream.Server) {
 	if t == nil || h == nil || streams == nil {

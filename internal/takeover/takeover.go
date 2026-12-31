@@ -194,8 +194,6 @@ type Engine struct {
 
 type device struct {
 	playback     stream.Playback
-	proofMu      sync.Mutex // serialize playback proof with timer writes, never held while awaiting watch
-	persistProof bool
 	alarm        *sleepAlarm
 	failedSleep  string
 	cutoffMS     int64
@@ -203,7 +201,6 @@ type device struct {
 	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
 	music        bool
 	audioID      string
-	proof        store.SleepPlayback
 	holdSleep    chan sleepHold
 	runDone      chan struct{}
 
@@ -270,11 +267,6 @@ func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) e
 	if err := e.st.StartRun(ctx, &run); err != nil {
 		return run, err
 	}
-	if e.timers != nil {
-		d.proofMu.Lock()
-		d.persistProof = d.alarm != nil
-		d.proofMu.Unlock()
-	}
 	if e.BeforeStart != nil {
 		e.BeforeStart(req.DeviceID)
 	}
@@ -286,7 +278,6 @@ func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) e
 	d.gen++
 	d.runID = run.ID
 	d.music = req.Kind == "command" || req.Kind == "push"
-	d.proof = store.SleepPlayback{RunID: run.ID}
 	d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
 	done := make(chan struct{})
 	d.runDone = done
@@ -338,9 +329,6 @@ func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) e
 				(<-seeks).done <- ErrNoSeek
 			}
 			e.mu.Unlock()
-			if e.timers != nil && e.timers.ctx.Err() == nil {
-				e.recordSleepProof(req.DeviceID, store.SleepPlayback{RunID: run.ID})
-			}
 		}()
 		defer logx.Recover(e.log, "接管")
 		if req.AudioID == "" && e.st != nil {
@@ -442,8 +430,7 @@ type runner struct {
 	playAPI   string // 本次接管当前生效的推流接口（music | url）
 	player    *xiaomi.PlayStatus
 
-	sawAudioID bool
-	playback   *stream.Playback
+	playback *stream.Playback
 
 	saving   bool // a write of the progress is on its way
 	saveDone chan struct{}
@@ -1038,9 +1025,6 @@ guard:
 			lastStatusErr = nil
 		}
 		if err == nil {
-			if !fetchedAt.IsZero() && p.Playing() && p.AudioID != "" {
-				r.sawAudioID = true
-			}
 			expectedAudioID := xiaomi.EffectiveAudioID(req.AudioID)
 			foreign := p.Playing() && r.usesMusicAPI() && p.AudioID != "" && p.AudioID != expectedAudioID
 			if foreign {
@@ -1111,7 +1095,7 @@ guard:
 				continue
 			}
 			confirmed, r.phase = true, phasePlaying
-			r.confirmPlayback(p, fetchedAt.Add(startLag), req.StartAt, req.StartAt)
+			r.confirmPlayback()
 			e.setWatching(dev, heard, true) // buttons work from here on
 			r.step(StepConfirmed, true, fmt.Sprintf("播放中，进度 %d ms", p.Position))
 			restore()

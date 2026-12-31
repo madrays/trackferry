@@ -13,24 +13,15 @@ var (
 	ErrSleepDevice   = errors.New("这台音箱没有开放接管")
 )
 
-// SleepPlayback identifies a confirmed stream, not just a run that was started.
-type SleepPlayback struct {
-	RunID             int64
-	AudioID           string
-	UntilMS           int64
-	LengthMS, SliceMS int64
-}
-
 type SpeakerSleep struct {
 	DeviceID, Revision, State, Message string
 	DeadlineMS, LinkedMS               int64
-	SleepPlayback
 }
 
-const sleepColumns = "device_id,revision,state,message,deadline_ms,linked_ms,run_id,audio_id,until_ms,length_ms,slice_ms"
+const sleepColumns = "device_id,revision,state,message,deadline_ms,linked_ms"
 
 func scanSleep(row scanner) (p SpeakerSleep, err error) {
-	err = row.Scan(&p.DeviceID, &p.Revision, &p.State, &p.Message, &p.DeadlineMS, &p.LinkedMS, &p.RunID, &p.AudioID, &p.UntilMS, &p.LengthMS, &p.SliceMS)
+	err = row.Scan(&p.DeviceID, &p.Revision, &p.State, &p.Message, &p.DeadlineMS, &p.LinkedMS)
 	return
 }
 
@@ -100,18 +91,13 @@ func (s *Store) WriteSleep(ctx context.Context, dev Device, p SpeakerSleep, owne
 	if p.State == "idle" {
 		_, err = tx.ExecContext(ctx, "DELETE FROM speaker_sleep WHERE device_id=?", dev.DeviceID)
 	} else {
-		_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO speaker_sleep (`+sleepColumns+`,owner) VALUES (?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))`,
-			dev.DeviceID, p.Revision, p.State, p.Message, p.DeadlineMS, p.LinkedMS, p.RunID, p.AudioID, p.UntilMS, p.LengthMS, p.SliceMS, owner)
+		_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO speaker_sleep (`+sleepColumns+`,owner) VALUES (?,?,?,?,?,?,NULLIF(?,''))`,
+			dev.DeviceID, p.Revision, p.State, p.Message, p.DeadlineMS, p.LinkedMS, owner)
 	}
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-func (s *Store) ConfirmSleepPlayback(ctx context.Context, id string, p SleepPlayback) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE speaker_sleep SET audio_id=?,until_ms=?,length_ms=?,slice_ms=? WHERE device_id=? AND run_id=? AND state='active'`, p.AudioID, p.UntilMS, p.LengthMS, p.SliceMS, id, p.RunID)
-	return err
 }
 
 // MoveSleep never changes a replacement or a plan invalidated by a trigger.

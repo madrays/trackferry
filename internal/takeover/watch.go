@@ -37,11 +37,10 @@ func (r *runner) bindStream(t Track) {
 	}
 }
 
-func (r *runner) confirmPlayback(p xiaomi.PlayStatus, anchor time.Time, base, sliceStart time.Duration) {
+func (r *runner) confirmPlayback() {
 	if r.playback != nil && r.ctx.Err() == nil {
 		r.playback.Confirm(r.run.ID)
 	}
-	r.confirmSleep(p, anchor, base, sliceStart)
 }
 
 // watch follows our song until it is over. It keeps the song's clock, because speakers do not
@@ -63,7 +62,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		length = t.Duration
 	}
 	track := t
-	sliceStart := r.req.StartAt
 	var sleepCutoffMS int64 // only a new resume may undo a completed sleep pause
 	var ended <-chan time.Time
 	if t.Duration > 0 {
@@ -121,7 +119,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			base = min(base, length)
 		}
 		sounding, pausedAt = false, e.now()
-		r.clearSleepProof()
 	}
 	play := func(from time.Duration, when time.Time) {
 		base, anchor, sounding, pausedAt = from, when, true, time.Time{}
@@ -240,7 +237,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				// A speaker reading the URL is not proof that its player started.
 				p, err := e.sp.PlayStatus(ctx, r.req.DeviceID)
 				if err == nil && p.Playing() && !r.foreign(p) && n.hasAudio() {
-					r.sawAudioID = r.sawAudioID || p.AudioID != ""
 					r.player = &p
 					break
 				}
@@ -253,7 +249,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				}
 			}
 		}
-		track, sliceStart = n, start
+		track = n
 		if !seek && (t.WMA || !n.hasAudio()) {
 			unconfirmed, sounding, pausedAt = true, false, e.now()
 			base, r.phase = start, ""
@@ -261,13 +257,9 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			play(start, e.now().Add(startLag))
 			r.phase = phasePlaying
 		}
-		// Seeking already waited for playback. A re-push has only waited
-		// for the fetch, so defer its proof until the normal status poll.
-		confirmed = seek
-		if seek && n.Fetched != nil {
-			r.confirmPlayback(*r.player, anchor, base, sliceStart)
-		} else {
-			r.clearSleepProof()
+		if seek && !confirmed && n.Fetched != nil {
+			r.confirmPlayback()
+			confirmed = true
 		}
 		return true
 	}
@@ -456,11 +448,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		case h := <-r.req.holdSleep:
 			// Park between actions without changing the clock or user intent.
 			heldAt := e.now()
-			proof := sleepEvidence{confirmed: confirmed, url: !r.usesMusicAPI(), sawID: r.sawAudioID}
-			if proof.confirmed && proof.url && !yield && sounding && talkedUntil.IsZero() {
-				proof.streaming = track.streaming
-			}
-			h.ready <- proof
 			var result sleepResult
 			select {
 			case <-r.ctx.Done():
@@ -498,8 +485,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				}
 				if !unconfirmed {
 					play(0, e.now().Add(startLag))
-					sliceStart, confirmed = 0, false
-					r.clearSleepProof()
 				}
 				continue
 			}
@@ -610,9 +595,6 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			continue
 		}
 		now := e.now()
-		if p.Playing() && p.AudioID != "" {
-			r.sawAudioID = true
-		}
 		lost := track.Lost != nil && track.Lost()
 		// Xiao AI's voice can read as "playing" too; a speaker that hung up is not playing ours.
 		ours := p.Playing() && track.hasAudio() && !r.foreign(p) && !(lost && (talking || !sounding))
@@ -649,13 +631,12 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 					unconfirmed, lastOK = false, now
 				}
 				play(base, lastOK.Add(now.Sub(lastOK)/2))
-				confirmed = false
 				r.phase = phasePlaying
 				byUser = false
 				r.step(StepContinued, true, "")
 			}
 			if !confirmed && sounding && !talking && !yield && !lost && track.Fetched != nil {
-				r.confirmPlayback(p, anchor, base, sliceStart)
+				r.confirmPlayback()
 				confirmed = true
 			}
 			if !talkedUntil.IsZero() && now.After(talkedUntil.Add(2*time.Second)) {
