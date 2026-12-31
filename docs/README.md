@@ -69,6 +69,8 @@
 
 ## 按设备找
 
+[下载前查看各端最低系统和安装包架构](../README.md#系统要求与安装包)
+
 [网页](usage.md#装到手机或电脑桌面) · [安卓](../android-native/README.md) · [Windows](../windows-native/README.md) · [Android TV](../android-tv/README.md) · [小爱](usage.md#听歌识别) · [飞牛](../fnos-app/README.md) · [界面图集](gallery.md)
 
 [使用说明](usage.md) · [排查](troubleshooting.md) · [更新](../CHANGELOG.md) · [贡献](../CONTRIBUTING.md) · [致谢](credits.md)

@@ -4,15 +4,21 @@
 
 ## 原生客户端安装包
 
-登录网页，打开「设置 → 关于 → 下载客户端」。这里按服务端版本提供[安卓手机](../android-native/README.md)、[Windows](../windows-native/README.md)、[电视盒子](../android-tv/README.md#配对电视)和[飞牛应用包](../fnos-app/README.md#安装和首次打开)的下载入口。
+登录网页，打开「设置 → 关于 → 下载客户端」。安装包跟随服务端版本。[查看各端最低系统和架构](../README.md#系统要求与安装包)
+
+- [安卓手机](../android-native/README.md)用 Android 8.0 起的 ARM 32/64 位通用包。[电视、盒子和可安装 APK 的安卓车机](../android-tv/README.md#配对电视)用 Android 6.0 起的电视包，按系统位数选 ARM 32 位或 64 位。
+- [Windows](../windows-native/README.md) 提供 x64 安装包，需要 Windows 10 2004（内部版本 19041）或更新，含 Windows 11。
+- [飞牛应用包](../fnos-app/README.md#安装和首次打开)需要 fnOS 1.2.0401 或更新。x86-64（Intel / AMD）选 `x86` 包，ARM64 选 `arm` 包。
 
 安卓手机和 Windows 的安装包由服务端准备，签名和安装包缓存在数据目录的 `apps/`。连不上 GitHub 时，管理员可以配置更新代理。升级时保留数据目录和账号数据。
 
 ## 准备
 
+下面的步骤使用 Docker Compose。如果直接运行 Linux 程序，可从 [Releases](https://github.com/madrays/trackferry/releases/latest) 按系统架构选择文件名以 `linux-amd64`（x86-64）、`linux-arm64` 或 `linux-armv7` 结尾的程序，无需 Docker 或 Compose。
+
 | 需要 | 说明 |
 | --- | --- |
-| NAS | x86_64 或 arm64 的 Linux，装有 Docker 与 Compose v2。32 位 armv7 也发布镜像，但未经实机测试 |
+| NAS | Linux 主机，装有 Docker 和 Docker Compose v2。镜像支持 amd64（x86-64）和 arm64，也发布 arm/v7（32 位），后者未经项目实机验证 |
 | 固定的局域网地址 | 在路由器里给 NAS 绑定 IP。地址一变，音箱就取不到歌 |
 | 小爱音箱 | 可选。与 NAS 在同一局域网，绑定在你能登录的小米账号下。没有小爱也能用，只当电视、投放和手机播放的总控 |
 | 曲库 | 可选。飞牛音乐、Navidrome、Jellyfin、Emby，或只读挂载的音乐文件夹，可以同时用几个 |

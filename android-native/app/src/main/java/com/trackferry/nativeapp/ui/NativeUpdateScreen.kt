@@ -73,6 +73,8 @@ import com.trackferry.nativeapp.network.AdminApiHelper
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+internal const val PHONE_REQUIREMENTS = "Android 8.0 起 · ARM 32/64 位同包"
+
 /**
  * 设置里的「版本与更新」：这台手机、服务端各一块小卡，版本号做大，状态用一颗点说话；
  * 有新版本的那块描金边、点变金色，已是最新就是安静的绿点。
@@ -115,6 +117,7 @@ internal fun VersionUpdatesCard(
         val appBusy = transfer.phase != NativeUpdates.Phase.Idle
         VersionTile(
             label = "这台手机",
+            requirements = PHONE_REQUIREMENTS,
             version = "v${BuildConfig.VERSION_NAME}",
             status = when {
                 newerApp || appBusy -> NativeUpdates.transferText(transfer).ifBlank {
@@ -212,7 +215,7 @@ internal fun AppUpdateSheetHost(app: TrackFerryApp, request: Int, required: Bool
         VersionJump(
             from = BuildConfig.VERSION_NAME,
             to = if (transfer.phase == NativeUpdates.Phase.Complete) "" else target,
-            caption = (if (status.asset.size > 0) "安装包 ${NativeUpdates.mb(status.asset.size)} · " else "") + "下载完再装，不打断播放",
+            caption = "$PHONE_REQUIREMENTS\n" + (if (status.asset.size > 0) "安装包 ${NativeUpdates.mb(status.asset.size)} · " else "") + "下载完再装，不打断播放",
         )
         if (status.server.notes.isNotBlank()) {
             NotesBox(status.server.notes, expanded = expanded, onToggle = { expanded = !expanded })
@@ -438,7 +441,7 @@ private fun VersionJump(from: String, to: String, caption: String) {
 }
 
 @Composable
-private fun VersionTile(label: String, version: String, status: String, attention: Boolean, action: Pair<String, () -> Unit>?) {
+private fun VersionTile(label: String, version: String, status: String, attention: Boolean, action: Pair<String, () -> Unit>?, requirements: String? = null) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.gutterDp)
     Column(
@@ -462,6 +465,7 @@ private fun VersionTile(label: String, version: String, status: String, attentio
                 }
             }
         }
+        if (requirements != null) Text(requirements, color = palette.ink3, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.microLineHeight)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
             Box(Modifier.size(DesignTokens.Layout.spaceMdDp).background(if (attention) palette.stone else palette.ok, CircleShape))
             Text(status, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)

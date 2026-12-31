@@ -11,6 +11,9 @@
                 <ResourceDictionary Source="Design/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
+            <x:String x:Key="TfDesktopRequirements">Windows 10 2004（内部版本 19041）起，含 Windows 11 · x64</x:String>
+            <x:String x:Key="TfBetaRequirements">iOS 18+、iPadOS 18+、macOS 15+（仅 Apple 芯片）</x:String>
+
             <!-- 通用字体、圆角与扩展语义画刷（启动时由 ThemeManager 按 DesignTokens 动态刷新） -->
             <FontFamily x:Key="TfSansFont">ms-appx:///Assets/fonts/NotoSansSC.ttf#Noto Sans SC, Microsoft YaHei UI, Segoe UI Variable Text</FontFamily>
             <StaticResource x:Key="ContentControlThemeFontFamily" ResourceKey="TfSansFont" />

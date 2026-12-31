@@ -2,13 +2,13 @@
 
 [文档首页](../docs/README.md) · [上一篇 · 使用](../docs/usage.md) · [下一篇 · Windows](../windows-native/README.md)
 
-在网页「设置 → 关于 → 下载客户端」下载 `trackferry-android-<版本>.apk`。[连接与更新](../docs/usage.md#安装与更新原生客户端)
+支持 Android 8.0（API 26）及以上，ARM 32 位和 64 位共用一个 APK。在网页「设置 → 关于 → 下载客户端」下载 `trackferry-android-<版本>.apk`。[连接与更新](../docs/usage.md#安装与更新原生客户端)
 
 <img src="../docs/images/poster-android.webp" alt="安卓手机的「此刻」播放《葡萄成熟时》，后面是曲库专辑墙" width="100%">
 
 手机播放或连接出错时，到「更多 → 诊断日志」导出本机记录。检查并去掉个人信息后，再到 [Issues](https://github.com/madrays/trackferry/issues) 反馈。
 
-安卓原生客户端使用 Jetpack Compose。支持 Android 8.0（API 26）及以上，一个安装包同时带 64 位和 32 位 ARM 原生库。包名沿用旧的手机应用 `com.trackferry.app`，覆盖安装后保留原来填的服务器地址，重新登录一次即可。
+安卓原生客户端使用 Jetpack Compose。包名沿用旧的手机应用 `com.trackferry.app`，覆盖安装后保留原来填的服务器地址，重新登录一次即可。
 
 ## 能做什么
 

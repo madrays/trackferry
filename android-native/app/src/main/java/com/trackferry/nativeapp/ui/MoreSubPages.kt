@@ -3852,11 +3852,11 @@ internal fun AboutDownloads(version: String, expanded: MutableState<Boolean> = r
             data class Download(val title: String, val note: String, val links: List<Pair<String, String>>)
             fun file(label: String, name: String) = "↓ $label" to "$base/$name"
             listOf(
-                Download("安卓手机", "Android 8.0 起 · 覆盖安装", listOf(file("APK", "trackferry-android-$version.apk"))),
-                Download("Windows", "Windows 10 / 11 · x64", listOf(file("安装包", "trackferry-windows-$version-x64-setup.exe"))),
-                Download("iOS 内测", "仅限老祖，凭满 ¥20 的微信赞赏单号激活", listOf("查看内测 ↗" to BETA_PAGE_URL)),
-                Download("电视盒子", "大屏看曲库", listOf(file("64 位", "trackferry-tv-$version-android-arm64-v8a.apk"), file("32 位", "trackferry-tv-$version-android-armeabi-v7a.apk"))),
-                Download("飞牛 NAS", "应用中心直接装", listOf(file("x86", "trackferry-$version-fnos-x86.fpk"), file("ARM", "trackferry-$version-fnos-arm.fpk"))),
+                Download("安卓手机", "$PHONE_REQUIREMENTS · 可覆盖安装", listOf(file("APK", "trackferry-android-$version.apk"))),
+                Download("Windows", "Windows 10 2004（内部版本 19041）起，含 Windows 11 · x64", listOf(file("安装包", "trackferry-windows-$version-x64-setup.exe"))),
+                Download("iOS 内测", "$BETA_REQUIREMENTS\n仅限老祖，凭满 ¥20 的微信赞赏单号激活", listOf("查看内测 ↗" to BETA_PAGE_URL)),
+                Download("电视盒子", "Android 6.0 起 · 电视、盒子和可装 APK 的安卓车机，按系统位数选 ARM 包", listOf(file("64 位", "trackferry-tv-$version-android-arm64-v8a.apk"), file("32 位", "trackferry-tv-$version-android-armeabi-v7a.apk"))),
+                Download("飞牛 NAS", "fnOS 1.2.0401 起 · x86-64（Intel / AMD）或 ARM64", listOf(file("x86-64", "trackferry-$version-fnos-x86.fpk"), file("ARM64", "trackferry-$version-fnos-arm.fpk"))),
             ).forEach { (title, note, links) ->
                 FlowRow(Modifier.fillMaxWidth().clip(RoundedCornerShape(layout.dockBottomMarginDp)).glass(palette, GlassLayer.Inset)
                     .padding(horizontal = layout.dockBottomMarginDp, vertical = layout.playerCoverRadiusDp),
@@ -3879,7 +3879,7 @@ internal fun AboutDownloads(version: String, expanded: MutableState<Boolean> = r
                     }
                 }
             }
-            Text("升级服务端前建议先备份数据目录。Windows 首次安装若提示「已保护你的电脑」，核对来源后点「更多信息」→「仍要运行」。电视盒子拿不准就装 32 位。",
+            Text("升级服务端前建议先备份数据目录。Windows 首次安装若提示「已保护你的电脑」，核对来源后点「更多信息」→「仍要运行」。电视、盒子和车机即使用了 64 位处理器，只要装的是 32 位系统，就选 32 位包。",
                 color = palette.ink3, fontSize = sizes.micro, lineHeight = sizes.captionLineHeight)
         }
     }
@@ -8725,7 +8725,7 @@ FolderSettingCard(
             Column {
             SettingSwitchedCard(
                 title = "Home Assistant",
-                says = "把音箱正在放的歌、歌词和封面实时给它，也能从它那里点歌、播报和控制音箱",
+                says = "把音箱正在放的歌、歌词和封面实时给它，也能从它那里点歌、播报和控制音箱。TrackFerry 官方集成需 Home Assistant Core 2026.11.1 或更新。",
                 icon = {
                     SvgPathIcon(
                         pathData = "M4 11.5 12 4.5l8 7M6 10v9.5h12V10M12 19.5v-5M9 12.5l3 2 3-2",

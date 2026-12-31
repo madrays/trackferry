@@ -136,6 +136,7 @@ const val QQ_GROUP_NUMBER = "126231567"
 const val PARTNERS_CLAIM_URL = "https://tfapi.iuio.de/claim"
 const val GITHUB_AUTHOR_URL = "https://github.com/madrays"
 const val GITHUB_RELEASES_URL = "https://github.com/madrays/trackferry/releases"
+internal const val BETA_REQUIREMENTS = "iOS 18+、iPadOS 18+、macOS 15+（仅 Apple 芯片）"
 internal const val BETA_PAGE_URL = "https://github.com/madrays/trackferry/releases/tag/apple-beta"
 
 data class FundingGoalData(
@@ -510,6 +511,7 @@ fun FundingAndCrewSection(
                         withLink(LinkAnnotation.Url(BETA_PAGE_URL, styles) { openExternalUrl(context, BETA_PAGE_URL) }) { append("$status ↗") }
                     } else append(status)
                     append("（仅限老祖）。")
+                    if (showBetaLink) append(BETA_REQUIREMENTS)
                 },
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.body,

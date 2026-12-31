@@ -23,6 +23,7 @@ const cases = [
   [aboutPage, desktop, 'dark', true],
   [aboutPage, phone, 'light', true],
   [aboutPage, { width: 375, height: 812 }, 'light', true],
+  [aboutPage, { width: 561, height: 800 }, 'light', true],
   [aboutPage, { width: 320, height: 800 }, 'dark', true],
   [aboutPage, { width: 320, height: 800 }, 'light', true, 'reached'],
   [aboutPage, desktop, 'light', true, 'custom'],
@@ -126,7 +127,7 @@ try {
           for (let parent = el; parent; parent = parent.parentElement) {
             if (parent.scrollWidth > parent.clientWidth + 1) return false;
           }
-          return [...el.querySelectorAll('button, a, .app-name > *, .app-get, .apps-dl-summary')].every((n) =>
+          return [...el.querySelectorAll('button, a, .app-name > *, .app-name :is(small, span), .app-get, .apps-dl-summary')].every((n) =>
             n.scrollWidth <= n.clientWidth + 1 && n.getBoundingClientRect().right <= innerWidth);
         }), `${at} ${state} 关于容器、文字和操作不能溢出`);
         if (state !== 'folded') {
@@ -153,13 +154,29 @@ try {
       const link = apps.getByRole('link', { name: /iOS/ });
       assert.equal(await link.getAttribute('href'), betaPage);
       assert.equal(await beta.count(), 1, '下载列表展开后只保留下载行入口');
+      assert.match(await apps.locator('.app-beta').innerText(), /iOS 18\+.*iPadOS 18\+.*macOS 15\+.*Apple 芯片/);
+      if (ok) {
+        const row = (name) => apps.getByRole('listitem').filter({ has: page.getByRole('button', { name, exact: true }) });
+        assert.match(await row('APK').innerText(), /Android 8\.0.*ARM.*32.*64/);
+        assert.match(await row('安装包').innerText(), /Windows 10 2004.*19041.*Windows 11.*x64/);
+        for (const [name, file, requirement] of [
+          ['64 位', '-android-arm64-v8a.apk', /Android 6\.0.*ARM/],
+          ['32 位', '-android-armeabi-v7a.apk', /Android 6\.0.*ARM/],
+          ['x86-64', '-fnos-x86.fpk', /fnOS 1\.2\.0401.*Intel.*AMD/],
+          ['ARM64', '-fnos-arm.fpk', /fnOS 1\.2\.0401.*ARM64/],
+        ]) {
+          const action = page.getByRole('link').filter({ hasText: name });
+          assert.ok((await action.getAttribute('href')).endsWith(file));
+          assert.match(await apps.getByRole('listitem').filter({ has: action }).innerText(), requirement);
+        }
+      }
       if (!ok) assert.equal(await apps.locator('li :is(a,button)').count(), 1, '非发行版本只显示独立内测页');
       await checkEntry('open');
       await link.focus();
       assert.ok(await link.evaluate((a) => document.activeElement === a));
       if (w === 320) {
         await apps.evaluate((el) => {
-          const sizes = [...el.querySelectorAll('h3, small, b, button, a')].map((n) => [n, parseFloat(getComputedStyle(n).fontSize)]);
+          const sizes = [...el.querySelectorAll('h3, small, b, button, a, .app-name span')].map((n) => [n, parseFloat(getComputedStyle(n).fontSize)]);
           for (const [n, size] of sizes) n.style.fontSize = size * 1.4 + 'px';
         });
         await checkEntry('large');

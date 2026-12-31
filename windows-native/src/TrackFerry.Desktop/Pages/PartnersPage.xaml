@@ -57,7 +57,7 @@
                         <TextBlock Text="原生客户端 · 赞赏进度" FontSize="11.5" FontWeight="Bold" CharacterSpacing="120" Foreground="{ThemeResource TfStoneBrush}" />
                         <TextBlock Text="谢谢每一位同路人" FontSize="22" FontWeight="Bold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
                         <TextBlock FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}">
-                            <Run Text="安卓和 Windows 已可用，" /><Hyperlink NavigateUri="https://github.com/madrays/trackferry/releases/tag/apple-beta" Foreground="{ThemeResource TfStoneBrush}"><Run Text="iOS 与 Mac 已开放内测 ↗" /></Hyperlink><Run Text="（仅限老祖）。" />
+                            <Run Text="安卓和 Windows 已可用，" /><Hyperlink NavigateUri="https://github.com/madrays/trackferry/releases/tag/apple-beta" Foreground="{ThemeResource TfStoneBrush}"><Run Text="iOS 与 Mac 已开放内测 ↗" /></Hyperlink><Run Text="（仅限老祖）。" /><Run Text="{StaticResource TfBetaRequirements}" />
                         </TextBlock>
                         <TextBlock x:Name="VoyageLead" FontSize="13.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                     </StackPanel>

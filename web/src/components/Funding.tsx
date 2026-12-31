@@ -2,7 +2,7 @@ import { scrollBehavior } from '../nav';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Funding as FundingData, Partner } from '../api';
 import { useBrand } from '../brand';
-import { betaPage } from './AppsDownload';
+import { betaPage, betaRequirements } from './AppsDownload';
 import { PartnerFace } from './PartnerFace';
 import { useFunding } from './useFunding';
 import './funding.css';
@@ -132,7 +132,7 @@ export function Funding({ crew, showBetaLink }: { crew: ReactNode; showBetaLink:
         <h3>谢谢每一位同路人</h3>
         <p>安卓和 Windows 已可用，{showBetaLink
           ? <a href={betaPage} target="_blank" rel="noopener noreferrer" aria-label="iOS 与 Mac 已开放内测，仅限老祖，查看内测说明与下载页">{beta} <span aria-hidden="true">↗</span></a>
-          : beta}（仅限老祖）。</p>
+          : beta}（仅限老祖）。{showBetaLink && betaRequirements}</p>
       </div>
 
       {!failed && <>

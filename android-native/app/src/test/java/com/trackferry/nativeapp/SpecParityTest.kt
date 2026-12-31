@@ -138,16 +138,26 @@ class SpecParityTest {
         rule.onNodeWithText("iOS", substring = true).assertIsDisplayed()
         rule.onNodeWithTag("about.beta").assertDoesNotExist()
         fold.performClick()
-        val note = rule.onNodeWithText("老祖", substring = true)
-        val lines = mutableListOf<TextLayoutResult>()
-        note.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
-        assertTrue(!lines.single().hasVisualOverflow)
+        for (requirement in listOf("Android 8.0", "19041", "老祖", "Android 6.0", "1.2.0401")) {
+            val note = rule.onNodeWithText(requirement, substring = true)
+            val lines = mutableListOf<TextLayoutResult>()
+            note.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+            assertTrue(requirement, !lines.single().hasVisualOverflow)
+        }
         assertTrue(opened.isEmpty())
         rule.onNodeWithTag("about.beta").performScrollTo().assertIsDisplayed().performClick()
         rule.onNodeWithText("↓ APK").performScrollTo().performClick()
+        rule.onNodeWithText("↓ 64 位").performScrollTo().performClick()
+        rule.onNodeWithText("↓ 32 位").performScrollTo().performClick()
+        rule.onNodeWithText("↓ x86-64").performScrollTo().performClick()
+        rule.onNodeWithText("↓ ARM64").performScrollTo().performClick()
         assertTrue(opened == listOf(
             "https://github.com/madrays/trackferry/releases/tag/apple-beta",
             "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-android-1.2.3.apk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-tv-1.2.3-android-arm64-v8a.apk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-tv-1.2.3-android-armeabi-v7a.apk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-1.2.3-fnos-x86.fpk",
+            "https://github.com/madrays/trackferry/releases/download/v1.2.3/trackferry-1.2.3-fnos-arm.fpk",
         ))
     }
 

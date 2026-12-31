@@ -1895,11 +1895,11 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 .apps-dl li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 76px; padding: 12px 16px 12px 18px; }
 .apps-dl li + li { border-top: 1px solid rgb(var(--ink-rgb) / .08); }
 .app-glyph { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; color: var(--ink); background: linear-gradient(160deg, rgb(var(--ink-rgb) / .13), rgb(var(--ink-rgb) / .04)); box-shadow: inset 0 1px 0 rgb(var(--rim-rgb) / .08); }
-.app-name { min-width: 0; } .app-name b, .app-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-name { min-width: 0; overflow-wrap: anywhere; }
+.app-name :is(b, small, span) { display: block; white-space: normal; }
 .app-name b { font-size: 16px; font-weight: 600; line-height: 1.4; }
- .app-name small { margin-top: 1px; font-size: 12.5px; line-height: 1.45; color: var(--ink3); }
-.app-beta .app-name :is(b, small) { white-space: normal; overflow-wrap: anywhere; }
-.app-beta .app-name small { color: var(--ink2); text-wrap: balance; }
+.app-name :is(small, span) { margin-top: 1px; font-size: 12.5px; line-height: 1.45; color: var(--ink3); text-wrap: balance; }
+.app-beta .app-name small { color: var(--ink2); }
 .app-get { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .app-get small { flex-basis: 100%; text-align: right; font-size: 11.5px; color: var(--ink3); }
 .app-get a, .app-get .app-get-btn { border: 0; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 52px; min-height: 36px; padding: 0 13px; border-radius: 99px; background: rgb(var(--ink-rgb) / .1); color: var(--ink); font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: background .2s, color .2s, transform .2s var(--out); }
@@ -1914,7 +1914,6 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 /* 手机上名字和说明占满一行，下载按钮换到下面，文字不再被按钮挤掉 */
 @media (max-width: 560px) {
   .apps-dl li { grid-template-columns: 40px minmax(0, 1fr); row-gap: 10px; column-gap: 12px; padding: 14px 14px 14px 16px; }
-  .app-name b, .app-name small { white-space: normal; overflow: visible; }
   .app-get { grid-column: 2; flex-wrap: wrap; }
   .app-get { justify-content: flex-start; }
   .app-get small { text-align: left; }

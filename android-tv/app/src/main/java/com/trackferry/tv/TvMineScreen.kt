@@ -723,6 +723,8 @@ private fun CarPane(nas: NasConnection, scroll: ScrollState, on: Boolean, size: 
 
 /* ==================== 5. 应用更新 ==================== */
 
+private const val TV_SYSTEM = "Android 6.0 起"
+
 @Composable
 private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focus: FocusRequester) {
     val context = LocalContext.current
@@ -763,7 +765,7 @@ private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focu
 
     PaneTitle("应用更新", short, statusLine, failed = step is TvUpdate.Step.Failed)
     Column(Modifier.fillMaxWidth()) {
-        InfoRow("当前版本", "v$version", short)
+        InfoRow("当前版本", "v$version · $TV_SYSTEM", short)
         InfoRow(
             "最新版本",
             when {
@@ -875,8 +877,11 @@ private fun AboutPane(serverName: String, version: String, short: Boolean) {
     }
     @Composable fun BetaNote() {
         Text("iOS 内测已开放", color = Ink, fontSize = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.Medium)
-        Text("仅限老祖，凭满 ¥20 的微信赞赏单号激活", color = Muted, fontSize = if (compact) 13.sp else 15.sp)
-        Text(if (car) "停车后扫码查看" else "扫码查看内测", color = Teal, fontSize = if (compact) 13.sp else 15.sp)
+        val noteSize = if (compact) 13.sp else 15.sp
+        FitText("iOS 18+ · iPadOS 18+", color = Muted, fontSize = noteSize)
+        FitText("macOS 15+（仅 Apple 芯片）", color = Muted, fontSize = noteSize)
+        Text("仅限老祖，凭满 ¥20 的微信赞赏单号激活", color = Muted, fontSize = noteSize)
+        Text(if (car) "停车后扫码查看" else "扫码查看内测", color = Teal, fontSize = noteSize)
     }
     // 关于页不接收遥控焦点，矮屏的播放条不能把码挤到需要滚动的位置。
     if (short && docked) {
@@ -900,7 +905,7 @@ private fun AboutPane(serverName: String, version: String, short: Boolean) {
 private fun AboutVersion(serverName: String, version: String, short: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(if (short) 12.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(rememberTvBrandPainter(), contentDescription = null, modifier = Modifier.size(if (short) 44.dp else 76.dp))
-        PaneTitle("TrackFerry TV", short, "把家里的音乐，送到每一处")
+        PaneTitle("TrackFerry TV", short, "$TV_SYSTEM · ARM 32/64 位分包")
     }
     Column(Modifier.fillMaxWidth()) {
         InfoRow("应用版本", "v$version (${TvUpdate.abi})", short)

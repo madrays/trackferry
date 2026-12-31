@@ -2,13 +2,13 @@
 
 [文档首页](../docs/README.md) · [上一篇 · 安卓](../android-native/README.md) · [下一篇 · 电视](../android-tv/README.md)
 
-在网页「设置 → 关于 → 下载客户端」下载 Windows 安装包。[连接与更新](../docs/usage.md#安装与更新原生客户端)
+支持 Windows 10 2004（内部版本 19041）及以上，含 Windows 11。在网页「设置 → 关于 → 下载客户端」下载 x64 安装包 `trackferry-windows-<版本>-x64-setup.exe`。[连接与更新](../docs/usage.md#安装与更新原生客户端)
 
 <img src="../docs/images/poster-windows.webp" alt="Windows 的沉浸舞台显示《葡萄成熟时》的封面和歌词，后面是曲库窗口" width="100%">
 
 排查这台电脑的播放或连接问题时，用「本机诊断日志」。排查服务器问题时，导出[服务端诊断包](../docs/usage.md#备份和诊断)。检查并去掉个人信息后，再到 [Issues](https://github.com/madrays/trackferry/issues) 反馈。
 
-Windows 10（2004）及以上的桌面客户端，按当前用户安装，不需要管理员权限。发版提供 x64 安装包 `trackferry-windows-<版本>-x64-setup.exe`。首次安装若看到「已保护你的电脑」，核对文件来源后点「更多信息」→「仍要运行」。
+安装器按当前用户安装，不需要管理员权限。首次安装若看到「已保护你的电脑」，核对文件来源后点「更多信息」→「仍要运行」。
 
 ## 能做什么
 

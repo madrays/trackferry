@@ -40,7 +40,7 @@ import { StorageCard } from '../components/Storage';
 import { CommentsCard } from '../components/Comments';
 import { useBackdrop } from '../stage/Stage';
 import { LinkAccount } from '../components/LinkAccount';
-import { AppsDownload, useAppsDownload } from '../components/AppsDownload';
+import { AppsDownload, fnosRequirements, useAppsDownload } from '../components/AppsDownload';
 import { explainSync, qqGroup, timeAgo } from '../copy';
 import { useBrand } from '../brand';
 import word from '../assets/brand/wordmark.svg';
@@ -668,10 +668,10 @@ function PackagedWays({ latest }: { latest: string }) {
       <ol>
         <li>
           <b>下载安装包，在应用中心手动安装</b>
-          <small>按 NAS 的处理器选一个下载，再到应用中心用「手动安装」选这个文件。和应用中心更新一样，版本号也会对上。</small>
+          <small>{fnosRequirements}。下载后到应用中心用「手动安装」选这个文件。和应用中心更新一样，版本号也会对上。</small>
           {ok && <span className="app-get">
-            <a href={`${base}/trackferry-${latest}-fnos-x86.fpk`} target="_blank" rel="noreferrer" title="Intel、AMD 处理器，绝大多数飞牛">x86</a>
-            <a href={`${base}/trackferry-${latest}-fnos-arm.fpk`} target="_blank" rel="noreferrer" title="ARM64 处理器的飞牛">ARM</a>
+            <a href={`${base}/trackferry-${latest}-fnos-x86.fpk`} target="_blank" rel="noreferrer" title="Intel / AMD 的 64 位处理器">x86-64</a>
+            <a href={`${base}/trackferry-${latest}-fnos-arm.fpk`} target="_blank" rel="noreferrer" title="ARM64 处理器的飞牛">ARM64</a>
           </span>}
         </li>
         <li>

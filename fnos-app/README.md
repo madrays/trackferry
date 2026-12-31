@@ -4,7 +4,9 @@
 
 ## 安装和首次打开
 
-1. 在飞牛应用中心安装 TrackFerry。也可从 [Releases](https://github.com/madrays/trackferry/releases/latest) 下载应用包，在应用中心选「手动安装」。Intel 和 AMD 选 `trackferry-<版本>-fnos-x86.fpk`，ARM64 选 `trackferry-<版本>-fnos-arm.fpk`。
+需要 fnOS 1.2.0401 或更新。
+
+1. 在飞牛应用中心安装 TrackFerry。也可从 [Releases](https://github.com/madrays/trackferry/releases/latest) 下载应用包，在应用中心选「手动安装」。x86-64（Intel / AMD）选 `trackferry-<版本>-fnos-x86.fpk`，ARM64 选 `trackferry-<版本>-fnos-arm.fpk`。
 2. 启动后点桌面图标，按页面显示的初始化码设置管理密码。「文件管理 → 应用文件 → trackferry」里的 `初始化码.txt` 也有说明。
 3. 在「设置 → 曲库」[连接曲库](../docs/usage.md#曲库从哪来)。用音乐文件夹或单独存放的 MV 文件夹时，先在「应用设置 → 授权目录」给目录只读权限。遇到问题先看[常见问题](#常见问题)。
 

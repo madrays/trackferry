@@ -14,6 +14,8 @@
 <p align="center"><b>家里会出声的东西，从今天起听同一个人的。</b></p>
 <!-- /readme:hero -->
 
+<p align="center"><a href="#系统要求与安装包">下载前先看系统要求与安装包</a></p>
+
 <p align="center">TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直接用手机、电脑、电视听。<br>有现成的曲库就接上，一个音乐文件夹也行。</p>
 
 <a name="一句话三秒钟"></a>
@@ -231,6 +233,22 @@
 ## 快速开始
 
 </div>
+
+### 系统要求与安装包
+
+| 设备或用法 | 系统要求 | 怎么选 |
+| --- | --- | --- |
+| [安卓手机](android-native/README.md) | Android 8.0 起（API 26） | ARM 32 位和 64 位共用一个 APK |
+| [电视、盒子和安卓车机](android-tv/README.md) | Android 6.0 起（API 23），需允许安装 APK | 按已装系统的位数选 ARM 32 位或 64 位包 |
+| [Windows](windows-native/README.md) | Windows 10 2004（内部版本 19041）起，含 Windows 11 | x64 安装包 |
+| [iPhone、iPad 和 Mac 内测](https://github.com/madrays/trackferry/releases/tag/apple-beta) | iOS 18+、iPadOS 18+、macOS 15+（仅 Apple 芯片） | 仅限老祖 |
+| [网页](docs/usage.md#装到手机或电脑桌面) | 建议用近期版本的 Chrome、Edge、Firefox 或 Safari | 直接打开服务地址，无需安装包 |
+| [飞牛应用包](fnos-app/README.md#安装和首次打开) | fnOS 1.2.0401 起 | x86-64（Intel / AMD）选 `x86`，ARM64 选 `arm` |
+| [Docker 教程](docs/deployment.md#准备) | Linux 主机，安装 Docker 和 Compose v2 | 同一镜像支持 amd64、arm64，arm/v7 未经项目实机验证 |
+| [Linux 可执行文件](docs/deployment.md#准备) | Linux | 按系统架构选 amd64、arm64 或 armv7 |
+| [Home Assistant 集成](docs/homeassistant.md#安装集成) | Home Assistant Core 2026.11.1 起 | 用 HACS 或下载集成 ZIP 包 |
+
+[下载正式版](https://github.com/madrays/trackferry/releases/latest) · [从网页安装和更新客户端](docs/usage.md#安装与更新原生客户端)
 
 <!-- readme:start -->
 <p align="center"><a href="fnos-app/README.md#安装和首次打开"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/start-fnos-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/start-fnos-dark.svg"><img src="docs/images/readme/start-fnos-light.svg" align="top" alt="飞牛 fnOS：在应用中心安装 TrackFerry，点桌面图标就能看到初始化码。点开看说明"></picture></a><a href="docs/deployment.md#第一步放好文件"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/start-docker-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/start-docker-dark.svg"><img src="docs/images/readme/start-docker-light.svg" align="top" alt="Docker：在 NAS 上下载部署文件、启动服务，从日志里取初始化码。点开看说明"></picture></a></p>

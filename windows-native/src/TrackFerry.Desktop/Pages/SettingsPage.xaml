@@ -1516,13 +1516,14 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="12" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <controls:MorphIcon Kind="House" Size="15" Foreground="{ThemeResource TfStoneHiBrush}" />
-                                <StackPanel Spacing="1">
+                                <StackPanel Grid.Column="1" Spacing="1">
                                     <TextBlock Text="Home Assistant" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                    <TextBlock Text="把音箱正在放的歌、歌词和封面实时给它，也能从它那里点歌、播报和控制音箱" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="把音箱正在放的歌、歌词和封面实时给它，也能从它那里点歌、播报和控制音箱。TrackFerry 官方集成需 Home Assistant Core 2026.11.1 或更新。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                                 </StackPanel>
-                            </StackPanel>
+                            </Grid>
                             <TextBlock x:Name="HaSummaryText" Grid.Column="1" Text="已关闭" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" Margin="0,0,8,0" />
                         </Grid>
                     </Expander.Header>
@@ -1844,6 +1845,7 @@
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                         <TextBlock Text="这台电脑" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                                         <TextBlock x:Name="NativeAppVersionText" FontSize="20" FontWeight="Bold" CharacterSpacing="-10" Foreground="{ThemeResource TfInkBrush}" />
+                                        <TextBlock Text="{StaticResource TfDesktopRequirements}" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Grid>
                                 <Grid Grid.Row="1" ColumnSpacing="10">
@@ -1923,6 +1925,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="iOS 内测已开放" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="{StaticResource TfBetaRequirements}" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="仅限老祖，凭满 ¥20 的微信赞赏单号激活" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                         <HyperlinkButton Grid.Column="1" Content="查看内测 ↗" NavigateUri="https://github.com/madrays/trackferry/releases/tag/apple-beta"
