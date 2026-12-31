@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,5 +136,63 @@ func TestHomeAssistantSayUsesModelAction(t *testing.T) {
 				t.Errorf("sent %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// Mi Home can take longer than five seconds to log in. A four-second reply from
+// Mina is still within the original speaker timeout and must reach HA.
+func TestHomeAssistantSaySlowLogin(t *testing.T) {
+	t.Parallel()
+	s, _, _, _, key := haServer(t)
+	if _, err := s.Store.SyncDevices(t.Context(), []store.DiscoveredDevice{{DeviceID: "d1", Hardware: "L17A", MiotDID: "9"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	login := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pass/serviceLogin":
+			close(login)
+			<-release
+			io.WriteString(w, `{"code":70016}`)
+		case "/remote/ubus":
+			select {
+			case <-login:
+			default:
+				t.Error("no Mi Home login")
+			}
+			if r.FormValue("method") != "text_to_speech" || calls.Add(1) != 1 {
+				t.Error("expected a single legacy speech request")
+			}
+			select {
+			case <-time.After(4 * time.Second):
+				io.WriteString(w, `{"code":0}`)
+			case <-r.Context().Done():
+				t.Error("speaker call was cancelled early")
+			}
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer fake.Close()
+	defer close(release)
+	cred := filepath.Join(t.TempDir(), "xiaomi.json")
+	b, err := json.Marshal(xiaomi.Session{UserID: "1", PassToken: "fake", ServiceToken: "fake", DeviceID: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cred, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Xiaomi, err = xiaomi.NewManager(xiaomi.NewClient(xiaomi.Endpoints{Account: fake.URL, Mina: fake.URL, Miot: fake.URL}), cred, nil, s.Log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Engine = takeover.New(s.Xiaomi, s.Store, s.Log, takeover.DefaultTiming)
+	r := call(s.Handler(), "POST", "/api/ha/speakers/d1/say", key, `{"text":"试音"}`)
+	if r.Code != http.StatusNoContent || calls.Load() != 1 {
+		t.Fatalf("HTTP %d: %s, legacy calls %d", r.Code, r.Body, calls.Load())
 	}
 }

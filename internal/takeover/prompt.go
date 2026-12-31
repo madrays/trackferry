@@ -128,7 +128,6 @@ func (e *Engine) playURLWithAPI(ctx context.Context, dev, hardware, playAPI, url
 }
 
 func (p prompt) SpeakTo(ctx context.Context, dev, hardware, did, text string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
+	// Engine.speak sets the deadline according to the caller.
 	return p.sp.SpeakTo(ctx, dev, hardware, did, text)
 }
