@@ -12,7 +12,10 @@ public sealed record PlaybackUpdateState(
     bool Playing,
     double Position,
     PlaybackMode Mode,
-    ulong ShuffleSeed);
+    ulong ShuffleSeed)
+{
+    public IReadOnlyList<int>? OriginalRanks { get; init; }
+}
 
 public sealed partial class PlaybackStore
 {
@@ -62,7 +65,8 @@ public sealed partial class PlaybackStore
             index = rows.FindIndex(t => t.Id == current.Id);
             if (index < 0) { rows.Insert(0, current); index = 0; }
         }
-        return state with { Tracks = rows, Index = Math.Max(0, index) };
+        return state with { Tracks = rows, Index = Math.Max(0, index),
+            OriginalRanks = (library as SelectionPlaybackQueue)?.OriginalRanks() is { } ranks && ranks.Length == rows.Count ? ranks : null };
     }
 
     public async Task RestoreAfterUpdateAsync(PlaybackUpdateState state, string? savedOrder = null, CancellationToken ct = default)
@@ -98,7 +102,8 @@ public sealed partial class PlaybackStore
                 throw new InvalidDataException("缺少存档的队列顺序");
             library = await repository.OpenLibraryPlaybackQueueAsync(ct, savedOrder).ConfigureAwait(false);
         }
-        else library = await Task.Run(() => new SelectionPlaybackQueue(state.Tracks), ct).ConfigureAwait(false);
+        else library = await Task.Run(() => new SelectionPlaybackQueue(state.Tracks,
+            ranks: state.OriginalRanks?.Count == state.Tracks.Count ? state.OriginalRanks : null), ct).ConfigureAwait(false);
         if (library is null) throw new InvalidDataException("暂时无法读取存档的曲库顺序");
         var applied = false;
         try

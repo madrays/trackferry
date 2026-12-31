@@ -47,7 +47,7 @@ Go 单进程：对话轮询、路由、接管、音频服务和管理接口都�
 | `internal/hooks` | 事件推送、消息模板、通用 Webhook 和群机器人 |
 | `internal/cast` | 投放到局域网的 DLNA 和 Chromecast 设备，按电视的方式由服务端驱动 |
 | `internal/playlist` | 播放列表的纯逻辑核心：顺序、位置、插删移、换版本、打乱、窗口和存取。经 `internal/sessions` 使用 |
-| `internal/sessions` | 播放会话：每台设备自己的播放列表存在数据库里，管归属、合并写盘和内存回收。接口已有，还没有客户端使用 |
+| `internal/sessions` | 播放会话：每台设备自己的播放列表存在数据库里，管归属、合并写盘和内存回收。网页、安卓手机和 Windows 使用 |
 | `internal/tv` | 电视端的配对凭据、服务身份与遥控状态 |
 | `internal/mdns` | 局域网广播电视连接端口，只走 IPv4 组播，不在 IPv6 上开 5353 |
 | `internal/listrules` | 播放列表各端共用的规则（页数、单曲跟多少首、「接下来」怎么排），由 `design/list-rules.json` 生成，不手改 |
@@ -266,7 +266,7 @@ Go 单进程：对话轮询、路由、接管、音频服务和管理接口都�
 
 `internal/sessions` 把播放列表存在服务端，客户端按窗口读取。接口见[播放会话](api.md#播放会话)。`ping` 通过 `play_sessions` 报告是否支持。
 
-- **安卓手机和 Windows** 通过 `PlaySessions.kt` 和 `CoreMusicRepository.Sessions.cs` 读取整库顺序、播放存档和接力列表。各页需属于同一轮和同一版本，歌曲位置按条目号核对。旧服务端没有播放会话时仍能使用本机队列。电视端自行维护队列。
+- **安卓手机和 Windows** 通过 `PlaySessions.kt` 和 `CoreMusicRepository.Sessions.cs` 读取整库顺序、播放存档和接力列表。Windows 对超过 20,000 首的文件夹用同一套窗口读取，随后交给本机分页队列。各页需属于同一轮和同一版本，歌曲位置按条目号核对。旧服务端没有播放会话时仍能使用本机队列。电视端自行维护队列。
 
 - **网页**：`web/src/playSession.ts` 管一份会话，先改手里的、声音先走，再把操作排队发出去；断网时照样往下放，连上后补发，位置只报最新的。插播、重排等操作前会带上当时放的是哪首，补发时服务端才插得到同一处。`web/src/playlist.ts` 只算手里这一段的上一首、下一首和预先的改动。`web/src/here.ts` 管出声和存盘：每个标签页在 `sessionStorage` 存自己那段，最近出声的另存一份在 `localStorage` 给新开的页面。
 - **来源**：`internal/api/play_sources.go` 把歌单、文件夹、随机等展开成编号，和 `/api/here`、音箱用同一套函数。随机的一整轮在 `internal/library/random.go`，「随手翻到的」在 `round.go`。

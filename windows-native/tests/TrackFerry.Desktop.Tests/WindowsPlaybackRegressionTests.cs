@@ -10,7 +10,7 @@ using Xunit;
 
 namespace TrackFerry.Desktop.Tests;
 
-public sealed class WindowsPlaybackRegressionTests : IAsyncLifetime
+public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("tf-playback-");
     private readonly HttpListener _listener = new();

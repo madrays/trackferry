@@ -11,10 +11,20 @@ internal sealed class SelectionPlaybackQueue : LibraryPlaybackQueue
     private bool _disposed;
     private bool _shuffled;
 
-    internal SelectionPlaybackQueue(IEnumerable<TrackItem> rows, Func<bool>? current = null)
+    internal SelectionPlaybackQueue(IEnumerable<TrackItem> rows, Func<bool>? current = null, IReadOnlyList<int>? ranks = null)
     {
-        _rows = rows.Select((t, i) => new Slot(t, i)).ToList();
+        _rows = rows.Select((t, i) => new Slot(t, ranks?[i] ?? i)).ToList();
         _current = current ?? (() => true);
+        _shuffled = ranks != null;
+    }
+
+    internal int[]? OriginalRanks()
+    {
+        lock (_rows)
+        {
+            Check();
+            return _shuffled ? _rows.Select(row => row.Rank).ToArray() : null;
+        }
     }
 
     private void Check()

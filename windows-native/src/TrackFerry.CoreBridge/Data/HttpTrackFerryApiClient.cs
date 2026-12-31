@@ -223,6 +223,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 if (!resp.IsSuccessStatusCode)
                 {
                     if (resp.StatusCode == HttpStatusCode.Forbidden) CheckMode(resp, await resp.Content.ReadAsStringAsync(idle?.Token ?? ct).ConfigureAwait(!folder));
+                    if (folder && resp.StatusCode == HttpStatusCode.BadRequest)
+                    {
+                        var message = await resp.Content.ReadAsStringAsync(idle?.Token ?? ct).ConfigureAwait(false);
+                        if (message.Contains("large_queue", StringComparison.Ordinal)) throw new FolderQueueLimitException();
+                    }
                     if (folder)
                         resp.EnsureSuccessStatusCode();
                     return null;
@@ -1447,8 +1452,12 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var tracks = ParseRemoteQueueItems(r, "tracks", "items", "queue");
                         queue.AddRange(tracks);
                         mode = GetString(r, "mode");
-                        handoffQueue = tracks;
-                        handoffIndex = GetInt(r, "index", -1);
+                        // relay=1 的单行只标识正在播放的歌，index 也是这一行的相对位置。
+                        if (whole)
+                        {
+                            handoffQueue = tracks;
+                            handoffIndex = GetInt(r, "index", -1);
+                        }
                         var hIdx = GetInt(r, "index", 0);
                         if (hIdx >= 0 && hIdx < tracks.Count)
                         {
@@ -1494,6 +1503,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                         var wishPicks = ParseQueuePicks(r, "wishes");
                         var songPicks = ParseQueuePicks(r, "songs");
                         total = GetInt(r, "total", -1);
+                        if (!whole && total >= 0) total += wishRows.Count;
                         left = GetInt(r, "left", 0);
                         about = ListAboutModel.From(r);
                         // 和网页、手机一样按服务端分页往后读，读到想看的条数为止（每页 ListRules.Page 首）

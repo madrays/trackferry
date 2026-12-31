@@ -17,7 +17,13 @@ public sealed partial class CoreMusicRepository
         var (ok, raw) = await SendClientV1Async(method, path, body, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (account != AccountGeneration || _disposed) throw new OperationCanceledException();
-        if (!ok) throw new IOException("未能读取完整队列，设备可能已换歌或服务端不支持，请刷新后重试");
+        if (!ok)
+        {
+            if (raw.Length == 0) throw new SessionConnectionException();
+            if (method == HttpMethod.Post && path == Sessions && raw.Contains("track_moved", StringComparison.Ordinal))
+                throw new InvalidDataException("曲目已移走，请刷新文件夹");
+            throw new IOException("未能读取完整队列，设备可能已换歌或服务端不支持，请刷新后重试");
+        }
         if (method == HttpMethod.Delete) return default;
         using var doc = JsonDocument.Parse(raw);
         return doc.RootElement.Clone();
@@ -55,7 +61,7 @@ public sealed partial class CoreMusicRepository
     }
 
     // 各页必须同一轮、同一顺序和可用性版本。整份就绪之前不动播放器或来源设备。
-    private async Task<PlaybackUpdateState> ReadWindowsAsync(long account, JsonElement state, CancellationToken ct)
+    private async Task<PlaybackUpdateState> ReadWindowsAsync(long account, JsonElement state, CancellationToken ct, bool preserveRanks = false)
     {
         if (GetStr(state, "id") is not { Length: > 0 } id) throw new InvalidDataException("没有取得播放会话编号");
         var total = GetInt(state, "total");
@@ -67,6 +73,7 @@ public sealed partial class CoreMusicRepository
             throw new InvalidDataException("列表为空或有已失效的歌，已保留原播放");
         var rows = new List<TrackItem>();
         var slots = new HashSet<int>();
+        var ranks = preserveRanks && GetStr(state, "mode") == "shuffle" ? new List<int>(total) : null;
         int expectedSlot = GetInt(state, "at", -1);
         while (rows.Count < total)
         {
@@ -97,10 +104,11 @@ public sealed partial class CoreMusicRepository
                 else if (known?.TryGetValue(track.Id, out var local) == true &&
                     local.Title == track.Title && local.ArtistName == track.ArtistName) track = local;
                 rows.Add(track with { IsMissing = !track.CanPlay || !GetBool(row, "playable") || track.Id.Length == 0 });
+                ranks?.Add(row.GetProperty("slot").GetInt32());
             }
         }
         return new(rows, at, GetStr(state, "playlist_id"), false, rows[at].Id, false,
-            GetLong(state, "position_ms") / 1000d, RemoteMode(GetStr(state, "mode")), 0);
+            GetLong(state, "position_ms") / 1000d, RemoteMode(GetStr(state, "mode")), 0) { OriginalRanks = ranks };
     }
 
     internal async Task<LibraryPlaybackQueue> OpenByNameAsync(string scope, TrackItem song, bool online, CancellationToken ct)
@@ -125,6 +133,49 @@ public sealed partial class CoreMusicRepository
         }
         if (account != AccountGeneration) throw new OperationCanceledException();
         return await OpenSelectionAsync(scope, "", TitleOrder, ct).ConfigureAwait(false);
+    }
+
+    private sealed class SessionConnectionException() : IOException("无法连接播放列表服务");
+
+    internal async Task<PlaybackUpdateState> ReadLargeFolderQueueAsync(string id, bool recursive, string sort,
+        string? trackId, FolderResumeInfo? resume, bool restart, string mode, CancellationToken ct)
+    {
+        var account = AccountGeneration;
+        var saved = !restart && trackId == null && resume?.Recursive == recursive ? resume : null;
+        var selected = trackId ?? saved?.TrackId;
+        if (selected != null && (!long.TryParse(selected, out var number) || number <= 0))
+            throw new InvalidDataException("曲目已移走，请刷新文件夹");
+        if (_routeManager.CurrentRoute != NetworkRouteKind.Disconnected)
+        {
+            try
+            {
+                if (!await HasSessionsAsync(account, ct).ConfigureAwait(false)) throw new FolderQueueLimitException();
+                // 整夹不传 position_ms，服务端才会查这个范围的上次进度。
+                var body = new Dictionary<string, object>
+                {
+                    ["key"] = Guid.NewGuid().ToString("N"), ["source"] = new { type = "folder", id, recursive, sort },
+                    ["from_start"] = restart, ["mode"] = mode
+                };
+                if (selected != null)
+                {
+                    body["track_id"] = long.Parse(selected);
+                    body["position_ms"] = saved?.PositionMs ?? 0;
+                }
+                var state = await SessionRequestAsync(account, HttpMethod.Post, Sessions, body, ct).ConfigureAwait(false);
+                var queue = await ReadWindowsAsync(account, state, ct, preserveRanks: true).ConfigureAwait(false);
+                if (selected != null && queue.TrackId != selected)
+                    throw new InvalidDataException("曲目已移走，请刷新文件夹");
+                return queue with { PlaylistId = queue.PlaylistId ?? ("libfolder:" + id + (recursive ? ":recursive" : "")) };
+            }
+            catch (SessionConnectionException) { /* 网络中断时重新从镜像读完整范围。 */ }
+        }
+        var folder = await ReadOfflineFolderAsync(id, "name", sort, recursive, ct).ConfigureAwait(false);
+        if (account != AccountGeneration) throw new OperationCanceledException();
+        if (folder == null || folder.Folder.Id != id) throw new InvalidDataException("无法读取离线文件夹，请刷新");
+        var index = folder.IndexFor(trackId == null ? saved : new FolderResumeInfo("", trackId, "", 0, 0));
+        if (index < 0) throw new InvalidDataException("曲目已移走，请刷新文件夹");
+        return new(folder.Tracks, index, folder.PlaybackId, false, folder.Tracks[index].Id, false,
+            (saved?.PositionMs ?? 0) / 1000d, restart || folder.Listening.Ordered ? PlaybackMode.Sequential : RemoteMode(mode), 0);
     }
 
     internal static PlaybackMode RemoteMode(string? mode) => mode switch
@@ -163,8 +214,8 @@ public sealed partial class CoreMusicRepository
     internal static void ValidateReceivedOutputQueue(OutputTargetKind kind, RemotePlaybackSnapshotModel snapshot, JsonElement state)
     {
         var sourceCount = snapshot.HandoffQueue?.Count ?? snapshot.Total;
-        if (kind == OutputTargetKind.XiaoAiSpeaker && sourceCount >= 0 &&
-            (GetInt(state, "total", -1) != sourceCount ||
+        if (kind == OutputTargetKind.XiaoAiSpeaker &&
+            (sourceCount < 0 || GetInt(state, "total", -1) != sourceCount ||
              snapshot.HandoffIndex >= 0 && GetInt(state, "index", -1) != snapshot.HandoffIndex))
             throw new InvalidDataException("设备队列数量或当前位置已变化，原设备继续播放");
     }
