@@ -42,7 +42,7 @@ public sealed partial class CoreMusicRepository
                     files.Add(Path.GetFullPath(path));
         var bytes = GetLong(root, "limit_bytes");
         _cacheLimitBytes = bytes >= PlaybackCacheLimit.Minimum ? bytes : PlaybackCacheLimit.Default;
-        _wifiOnlyLossless = GetBool(root, "wifi_only_lossless", true);
+        _wifiOnlyLossless = !root.TryGetProperty("wifi_only_lossless", out var wifi) || wifi.ValueKind != JsonValueKind.False;
         _manifestFiles = files;
     }
 
