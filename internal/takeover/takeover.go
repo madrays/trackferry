@@ -59,6 +59,9 @@ type Track struct {
 	Duration time.Duration // play length when known; 0 = unknown
 	Length   time.Duration // the song's length; unlike Duration it ends nothing by the clock alone
 	Lost     func() bool   // the speaker hung up before it had everything; optional
+
+	// Current response is delivering audio, not just a request or a completed download.
+	streaming func() bool
 	// Resume prepares the same song from a point and says where it really starts; optional.
 	Resume func(ctx context.Context, at time.Duration) (Track, time.Duration, error)
 	// ResumeWait allows a cold cache to be rebuilt before seeking.
@@ -424,6 +427,8 @@ type runner struct {
 	route     string // 音箱来取歌的线路，单地址时为空
 	playAPI   string // 本次接管当前生效的推流接口（music | url）
 	player    *xiaomi.PlayStatus
+
+	sawAudioID bool
 
 	saving bool // a write of the progress is on its way
 	dirty  bool // and there is more to write
@@ -1008,6 +1013,9 @@ guard:
 			lastStatusErr = nil
 		}
 		if err == nil {
+			if !fetchedAt.IsZero() && p.Playing() && p.AudioID != "" {
+				r.sawAudioID = true
+			}
 			expectedAudioID := xiaomi.EffectiveAudioID(req.AudioID)
 			foreign := p.Playing() && r.usesMusicAPI() && p.AudioID != "" && p.AudioID != expectedAudioID
 			if foreign {

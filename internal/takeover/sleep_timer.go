@@ -305,10 +305,10 @@ func (e *Engine) beforeSleepStart(ctx context.Context, d *device, req Request) e
 // neither a seek nor an automatic re-push can be in flight on that runner.
 type sleepHold struct {
 	result  chan sleepResult
-	ready   chan bool
+	ready   chan func() bool
 	applied chan struct{}
 }
-type sleepResult struct{ cut, confirmed bool }
+type sleepResult struct{ apply, cut, confirmed bool }
 
 func (e *Engine) fireSleep(parent context.Context, id, revision string) {
 	dispatcher := e.timers.dispatcher
@@ -441,34 +441,37 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	if running && (!music || p.RunID != proof.RunID) {
 		return sleepUnknown
 	}
-	d.cutoffMS = p.DeadlineMS
+	// The start and control locks keep prepared work from committing while the
+	// watch is parked. Do not discard it until the authority check after I/O.
 	dispatcher := e.timers.dispatcher
-	dispatcher.mu.Lock()
-	if g := dispatcher.gens[id]; g != nil {
-		g.n++
-		if g.cancel != nil {
-			g.cancel()
-		}
-	}
-	dispatcher.mu.Unlock()
 	var result sleepResult
-	var anonymous bool
+	apply := func() {
+		result.apply = true
+		d.cutoffMS = p.DeadlineMS
+		dispatcher.mu.Lock()
+		if g := dispatcher.gens[id]; g != nil {
+			g.n++
+			if g.cancel != nil {
+				g.cancel()
+			}
+		}
+		dispatcher.mu.Unlock()
+	}
+	var streaming func() bool
 	parked := false
 	if running && watching {
-		h := sleepHold{result: make(chan sleepResult, 1), ready: make(chan bool, 1), applied: make(chan struct{})}
+		h := sleepHold{result: make(chan sleepResult, 1), ready: make(chan func() bool, 1), applied: make(chan struct{})}
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
 		select {
 		case hold <- h:
 			parked = true
-			select {
-			case anonymous = <-h.ready:
-			case <-done:
-				return sleepUnconfirmed
-			case <-ctx.Done():
-				return sleepUnconfirmed
-			}
 			defer func() {
+				// If we already attempted control, a late revocation must
+				// not cause an automatic resume of a possibly paused song.
+				if !result.apply && e.sleepValid(e.timers.ctx, p) {
+					apply()
+				}
 				h.result <- result
 				select {
 				case <-h.applied:
@@ -476,6 +479,13 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				case <-ctx.Done():
 				}
 			}()
+			select {
+			case streaming = <-h.ready:
+			case <-done:
+				return sleepUnconfirmed
+			case <-ctx.Done():
+				return sleepUnconfirmed
+			}
 		case <-done:
 		case <-timer.C:
 		case <-ctx.Done():
@@ -483,6 +493,10 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		}
 	}
 	if !parked {
+		if !e.sleepValid(ctx, p) {
+			return sleepUnknown
+		}
+		apply()
 		// Also invalidates a queue whose old Ended callback is already preparing a song.
 		dispatcher.Drop(id)
 		if running {
@@ -531,7 +545,13 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 				return sleepUnknown
 			}
 		}
-		if status.AudioID != "" && status.AudioID != expected || status.AudioID == "" && !anonymous {
+		if status.AudioID != "" {
+			streaming = nil // later retries must still match the ID
+		}
+		if status.AudioID != "" && status.AudioID != expected || status.AudioID == "" && (streaming == nil || !streaming()) {
+			if sent > 0 {
+				return sleepUnconfirmed
+			}
 			return sleepUnknown
 		}
 		quiet = false
@@ -541,6 +561,9 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		action := ControlPause
 		if sent == 2 {
 			action = ControlStop
+		}
+		if !result.apply {
+			apply()
 		}
 		sent++
 		_ = e.sp.PlayerOp(ctx, id, action)

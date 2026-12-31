@@ -6,14 +6,18 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 	"trackferry/internal/xiaomi"
 )
 
@@ -569,5 +573,194 @@ func TestSleepTimerLaterResumeWins(t *testing.T) {
 	state, err := e.SleepTimer(ctx, "d1")
 	if err != nil || state.State != "failed" || !slices.Equal(sp.calls, []string{"play"}) {
 		t.Fatal(state, sp.calls, err)
+	}
+}
+
+// A status read may return after the member who set the timer lost access.
+type sleepReadSpeaker struct {
+	*sleepSpeaker
+	onRead func(*xiaomi.PlayStatus)
+}
+
+func (s *sleepReadSpeaker) PlayStatus(ctx context.Context, dev string) (xiaomi.PlayStatus, error) {
+	p, err := s.sleepSpeaker.PlayStatus(ctx, dev)
+	s.onRead(&p)
+	return p, err
+}
+
+func TestSleepTimerRevokeWhileReading(t *testing.T) {
+	for _, stage := range []string{"before control", "after control"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sent := stage == "after control"
+				ctx := t.Context()
+				d, _, q, _ := queueSetup(t)
+				member, err := d.Store.CreateMember(ctx, "sleep", "成员", store.AdminCredential{Hash: []byte{1}, Salt: []byte{1}, Iterations: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				waiting, release := make(chan struct{}, 1), make(chan struct{})
+				deadline := time.Now().Add(time.Minute)
+				sp := newSpeaker()
+				s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+					if !time.Now().Before(deadline) && (!sent || p.Status == xiaomi.PlayPaused) {
+						select {
+						case waiting <- struct{}{}:
+						default:
+						}
+						<-release
+					}
+				}}
+				e := New(s, d.Store, d.Log, DefaultTiming)
+				d.Engine = e
+				if err := e.StartSleepTimers(ctx, d, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := e.SetSleepTimer(ctx, "d1", 1, strconv.FormatInt(member.ID, 10), nil); err != nil {
+					t.Fatal(err)
+				}
+				r := req(sp)
+				r.Kind, r.Track.Length, r.Ended = "push", time.Hour, d.turn(q)
+				run, err := e.Start(ctx, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(59 * time.Second)
+				prep, current, cancel := d.begin(ctx, "d1")
+				defer cancel()
+				sp.mu.Lock()
+				sp.calls = nil
+				sp.mu.Unlock()
+				<-waiting
+				if p, err := e.SleepTimer(ctx, "d1"); err != nil || p.State != "stopping" {
+					t.Fatal(p, err)
+				}
+				if _, err := d.Store.UpdateUserWithPolicy(ctx, member.ID, nil, nil, nil, store.LocalOnly); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				time.Sleep(5 * time.Second)
+				if p, err := e.SleepTimer(ctx, "d1"); err != nil || p.State != "failed" || p.Message == "" {
+					t.Fatal(p, err)
+				}
+				if current() == sent || (prep.Err() == nil) == sent {
+					t.Error("pending request did not follow control attempt")
+				}
+				if e.Playing("d1") == sent || (d.queued("d1") == q) == sent {
+					t.Error("watch or queue did not follow control attempt")
+				}
+				sp.mu.Lock()
+				var ops []string
+				for _, op := range sp.calls {
+					if op != "status" {
+						ops = append(ops, op)
+					}
+				}
+				if sent && !slices.Equal(ops, []string{"pause"}) || !sent && len(ops) > 0 {
+					t.Errorf("unexpected controls: %v", ops)
+				}
+				sp.mu.Unlock()
+				e.CancelRun("d1", run.ID)
+				<-e.device("d1").runDone
+			})
+		})
+	}
+}
+
+func TestSleepTimerAudioOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name, api, transfer string
+		blankAfter          time.Duration
+		pause               bool
+	}{
+		{"music loses its ID", xiaomi.PlayAPIMusic, "open", 58 * time.Second, false},
+		{"music retains its ID", xiaomi.PlayAPIMusic, "complete", 2 * time.Minute, true},
+		{"URL HEAD only", xiaomi.PlayAPIURL, "head", 0, false},
+		{"URL downloaded", xiaomi.PlayAPIURL, "complete", 0, false},
+		{"URL still streaming", xiaomi.PlayAPIURL, "open", 0, true},
+		{"URL loses its ID", xiaomi.PlayAPIURL, "open", 58 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				_, sp, st := setup(t)
+				timerDevices(t, st)
+				blank := time.Now().Add(tc.blankAfter)
+				s := &sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+					if !time.Now().Before(blank) {
+						p.AudioID = ""
+					}
+				}}
+				e, d := startTimerTest(t, ctx, st, s)
+				if err := d.SetVoiceSleepTimer(ctx, "d1", 1); err != nil {
+					t.Fatal(err)
+				}
+				r := req(sp)
+				r.Kind, r.Track.Length, r.ForcePlayAPI = "push", time.Hour, tc.api
+				root := t.TempDir()
+				if err := os.WriteFile(filepath.Join(root, "sample.mp3"), make([]byte, 128<<10), 0600); err != nil {
+					t.Fatal(err)
+				}
+				srv := stream.New("http://music.example.com", root)
+				h, err := srv.Song("sample.mp3", "样例", time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Track.Fetched, r.Track.Lost = h.Fetched(), h.Lost
+				ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
+				// The fake receiver can request just headers, finish the entire
+				// download, or keep a body transfer in progress across expiry.
+				release, done := make(chan struct{}), make(chan struct{})
+				if tc.transfer == "open" {
+					h.Watch(func(s stream.Served) {
+						if s.Open && s.Bytes > 0 {
+							<-release
+						}
+					})
+				}
+				method := "GET"
+				if tc.transfer == "head" {
+					method = "HEAD"
+				}
+				go func() {
+					defer close(done)
+					<-sp.fetch
+					out := httptest.NewRecorder()
+					srv.ServeHTTP(out, httptest.NewRequest(method, h.URL, nil))
+					if out.Code != 200 || (out.Body.Len() == 0) != (method == "HEAD") {
+						t.Error("unexpected audio response")
+					}
+				}()
+				run, err := e.Start(ctx, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(59 * time.Second)
+				sp.mu.Lock()
+				sp.calls = nil
+				sp.mu.Unlock()
+				if s := h.Served(); s.Open != (tc.transfer == "open") || (s.Bytes == 0) != (tc.transfer == "head") {
+					t.Errorf("wrong initial transfer: %+v", s)
+				}
+				time.Sleep(8 * time.Second)
+				close(release)
+				<-done
+				p, err := e.SleepTimer(ctx, "d1")
+				sp.mu.Lock()
+				var ops []string
+				for _, op := range sp.calls {
+					if op != "status" {
+						ops = append(ops, op)
+					}
+				}
+				sp.mu.Unlock()
+				if err != nil || tc.pause && (p.State != "idle" || !slices.Equal(ops, []string{"pause"})) ||
+					!tc.pause && (p.State != "failed" || p.Message == "" || len(ops) != 0) {
+					t.Errorf("result=%+v ops=%v err=%v", p, ops, err)
+				}
+				e.CancelRun("d1", run.ID)
+				<-e.device("d1").runDone
+			})
+		})
 	}
 }

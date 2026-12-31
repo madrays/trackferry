@@ -259,7 +259,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		n, start, err := t.Resume(r.ctx, from)
 		if err != nil { // a format that only starts at its beginning
 			start = 0
-			n = Track{URL: t.URL, Route: t.Route, AltURL: t.AltURL, AltRoute: t.AltRoute, Lost: t.Lost}
+			n = Track{URL: t.URL, Route: t.Route, AltURL: t.AltURL, AltRoute: t.AltRoute, Lost: t.Lost, streaming: t.streaming}
 		}
 		if !put(r.ctx, n, start, false) {
 			return false
@@ -428,25 +428,33 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			r.step(StepCancelled, true, "")
 			return
 		case h := <-r.req.holdSleep:
-			// Pause the clock before the device sees a button. In particular, a
-			// silent reading near the end must not be interpreted as EndPlayed.
-			// URL-only firmware sometimes has no audio ID. Require a live,
-			// confirmed stream and no handover to other audio in that case.
-			h.ready <- confirmed && !yield && sounding && talkedUntil.IsZero() && track.Lost != nil && !track.Lost()
-			pause(e.now())
-			byUser, deaf, talkedUntil = true, true, time.Time{}
-			r.phase, r.elapsed, r.held, r.elapsedAt = phasePaused, base, true, e.now()
+			// Park between actions without changing the clock or user intent.
+			// Only URL playback that never reported an ID can rely on a live
+			// body transfer. A HEAD or a finished download is insufficient.
+			heldAt := e.now()
+			var streaming func() bool
+			if confirmed && !r.usesMusicAPI() && !r.sawAudioID && !yield && sounding && talkedUntil.IsZero() {
+				streaming = track.streaming
+			}
+			h.ready <- streaming
 			var result sleepResult
 			select {
 			case <-r.ctx.Done():
 				return
 			case result = <-h.result:
 			}
+			if !result.apply {
+				close(h.applied)
+				continue
+			}
 			if !result.confirmed {
 				close(h.applied)
 				over(StepStopped, "睡眠定时未确认暂停")
 				return
 			}
+			pause(heldAt)
+			byUser, deaf, talkedUntil = true, true, time.Time{}
+			r.phase, r.elapsed, r.held, r.elapsedAt = phasePaused, base, true, e.now()
 			setCut(cut || result.cut && t.Resume != nil)
 			close(h.applied)
 			r.step(StepPaused, true, "睡眠定时已暂停")
@@ -571,6 +579,9 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			continue
 		}
 		now := e.now()
+		if p.Playing() && p.AudioID != "" {
+			r.sawAudioID = true
+		}
 		lost := track.Lost != nil && track.Lost()
 		// Xiao AI's voice can read as "playing" too; a speaker that hung up is not playing ours.
 		ours := p.Playing() && !r.foreign(p) && !(lost && (talking || !sounding))

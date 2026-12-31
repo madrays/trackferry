@@ -42,6 +42,10 @@ func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stre
 	if t == nil || h == nil || streams == nil {
 		return
 	}
+	t.streaming = func() bool {
+		s := h.Served()
+		return s.Open && s.Bytes > 0 && (s.Total <= 0 || s.Bytes < s.Total)
+	}
 	route, primaryBase, altRoute, altBase := ResolveSpeakerRoute(dev, streams)
 	if primaryBase != "" {
 		t.URL = h.URLWithBase(primaryBase)
@@ -59,6 +63,7 @@ func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stre
 // startWith 让曲目先放 next 这一段；两条线路的地址一起换，换线路时不会回到整首的开头。
 func (t *Track) startWith(next Track) {
 	t.URL, t.Fetched, t.Restarted, t.Lost = next.URL, next.Fetched, next.Restarted, next.Lost
+	t.streaming = next.streaming
 	t.Route, t.AltURL, t.AltRoute = next.Route, next.AltURL, next.AltRoute
 }
 
@@ -93,6 +98,7 @@ func playingTrack(main Track, alt *Track, lastURL, route string) (Track, string)
 		return main, main.Route
 	}
 	main.Fetched, main.Restarted, main.Release, main.Lost = alt.Fetched, alt.Restarted, alt.Release, alt.Lost
+	main.streaming = alt.streaming
 	main.MP3, main.Seekable = alt.MP3, alt.Seekable
 	if alt.Resume != nil {
 		main.Resume = alt.Resume
