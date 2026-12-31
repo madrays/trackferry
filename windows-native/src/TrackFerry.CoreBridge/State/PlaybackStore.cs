@@ -194,6 +194,25 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public event EventHandler<TrackItem?>? CurrentTrackChanged;
     public event Action<TrackItem>? LocalPlaybackStarted;
+    public event Action<string>? OfflinePlaybackUnavailable;
+    public bool ShowingOfflineHint => StatusBanner == OfflinePlaybackException.Hint;
+
+    private void ReportPlaybackFailure(Exception error, bool local = true)
+    {
+        if (local && !ViewingLocal)
+        {
+            _savedLocalPlaying = false;
+            _savedEngineStopped = true;
+            return;
+        }
+        IsPlaying = IsSwitchingTrack = IsBuffering = false;
+        _engineStopped = true;
+        PlaybackStateChanged?.Invoke(this, false);
+        if (error is OperationCanceledException) return;
+        StatusBanner = error is OfflinePlaybackException ? error.Message : "播放失败，请重试";
+        if (error is OfflinePlaybackException) OfflinePlaybackUnavailable?.Invoke(StatusBanner);
+    }
+
     private (long Generation, Action<TrackItem> Record)? _searchChoice;
 
     private void ConfirmSearch(TrackItem song, long generation)
@@ -664,6 +683,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
             CancelSeek();
+            if (ShowingOfflineHint) StatusBanner = "";
             // 乐观更新界面状态（全部在 UI 线程安全执行）
             CurrentTrack = track;
             DurationSeconds = Math.Max(1.0, track.Duration.TotalSeconds);
@@ -737,16 +757,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            if (myGen != Volatile.Read(ref _playRequestGeneration) || view != _view) return;
+            bool Relevant() => myGen == Volatile.Read(ref _playRequestGeneration) &&
+                (view == _view || target.Kind == OutputTargetKind.LocalDesktop && ex is OfflinePlaybackException);
+            if (!Relevant()) return;
             if (ex is not OperationCanceledException) Diagnostics.DiagLog.E("播放", $"「{track.Title}」加载失败", ex);
             await RunOnUiAsync(() =>
             {
-                if (myGen != Volatile.Read(ref _playRequestGeneration) || view != _view) return;
-                EndRemoteSwitch();
-                IsBuffering = IsPlaying = false;
-                _engineStopped = true;
-                PlaybackStateChanged?.Invoke(this, false);
-                if (ex is not OperationCanceledException) StatusBanner = "播放失败，请重试";
+                if (!Relevant()) return;
+                if (view == _view) EndRemoteSwitch();
+                ReportPlaybackFailure(ex, local: target.Kind == OutputTargetKind.LocalDesktop);
             }).ConfigureAwait(false);
             if (ex is OperationCanceledException && ct.IsCancellationRequested) throw;
             return;
@@ -1869,7 +1888,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             TrackFerry.CoreBridge.Diagnostics.DiagLog.E("播放", $"切回本机加载「{track.Title}」失败", ex);
-            RunOnUi(() => StatusBanner = "切回本机失败");
+            if (ex is OfflinePlaybackException) _handoffNotice = ex.Message;
+            RunOnUi(() => StatusBanner = ex is OfflinePlaybackException ? ex.Message : "切回本机失败");
             return false;
         }
         if (generation != Volatile.Read(ref _playRequestGeneration) || _disposed) return false;
@@ -2267,6 +2287,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 if (command is null) return;
                 await command.ConfigureAwait(false);
             }
+        }
+        catch (OfflinePlaybackException error)
+        {
+            await RunOnUiAsync(() =>
+            {
+                if (Current()) ReportPlaybackFailure(error);
+            }).ConfigureAwait(false);
         }
         finally { Interlocked.CompareExchange(ref _backgroundLoad, null, load); }
     }

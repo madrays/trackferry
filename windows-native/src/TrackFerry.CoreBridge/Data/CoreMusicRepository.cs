@@ -1937,23 +1937,20 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var localOffline = PinnedFile(track, effectiveQuality);
         if (localOffline != null) return localOffline;
         var baseUrl = ActiveBaseUrl;
-        if (!string.IsNullOrWhiteSpace(baseUrl) && !IsSandboxMode)
+        var q = QualityParameter(effectiveQuality);
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, $"quality={q}")) ?? "";
+
+        if (long.TryParse(track.Id, out _))
         {
-
-            var q = QualityParameter(effectiveQuality);
-
-            if (long.TryParse(track.Id, out _))
-            {
-                return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}";
-            }
-
-            // Go 后端 /api/client/v1/stream/{ref} 要求在线曲目 ref 以 online: 为前缀，并可附 title/artist
-            var refVal = track.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase)
-                ? track.Id
-                : $"online:{track.Id}";
-            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(refVal)}?quality={q}&title={Uri.EscapeDataString(track.Title)}&artist={Uri.EscapeDataString(track.ArtistName)}";
+            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}";
         }
-        return await _fallback.ResolveStreamUriAsync(track, effectiveQuality, ct).ConfigureAwait(false);
+
+        // Go 后端 /api/client/v1/stream/{ref} 要求在线曲目 ref 以 online: 为前缀，并可附 title/artist
+        var refVal = track.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase)
+            ? track.Id
+            : $"online:{track.Id}";
+        return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(refVal)}?quality={q}&title={Uri.EscapeDataString(track.Title)}&artist={Uri.EscapeDataString(track.ArtistName)}";
     }
 
     // ==================== P11: 真实本地离线下载与缓存池管理 + 局域网探测 ====================

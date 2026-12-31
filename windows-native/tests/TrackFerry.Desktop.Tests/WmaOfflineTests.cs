@@ -48,20 +48,13 @@ public sealed partial class PlaybackPreloadTests
         Assert.Equal(file, Assert.Single(s.Audio.Opened));
 
         var changed = target with { MediaRevision = "4096:1700000008901" };
-        // 普通曲目离线未命中时返回占位地址，不能把旧版下载交给播放器。
-        var missing = await s.Repo.ResolveStreamUriAsync(changed, AudioQuality.Original);
-        Assert.True(NativeAudioEngine.IsSandboxUri(missing));
-        Assert.False(File.Exists(missing));
-        await s.Store.StopAsync();
+        // 版本不符时既不能打开旧文件，也不能让演示音替它出声。
+        Assert.Empty(await s.Repo.ResolveStreamUriAsync(changed, AudioQuality.Original));
         await s.Store.PlayQueueAsync([changed]);
-        Assert.Collection(s.Audio.Opened,
-            opened => Assert.Equal(file, opened),
-            opened =>
-            {
-                Assert.NotEqual(file, opened);
-                Assert.True(NativeAudioEngine.IsSandboxUri(opened));
-                Assert.False(File.Exists(opened));
-            });
+        Assert.Equal(file, Assert.Single(s.Audio.Opened));
+        Assert.False(s.Audio.Running);
+        Assert.False(s.Store.IsPlaying);
+        Assert.True(s.Store.ShowingOfflineHint);
         Assert.Equal(1, s.Http.Downloads);
         Assert.Equal(0, s.Http.Streams);
     }

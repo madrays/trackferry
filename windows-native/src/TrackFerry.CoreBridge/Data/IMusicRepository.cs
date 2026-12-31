@@ -83,6 +83,7 @@ public interface IMusicRepository
     Task<byte[]?> FetchAuthenticatedBytesAsync(string url, CancellationToken ct = default)
         => Task.FromResult<byte[]?>(null);
 
+    // 空地址表示没有可用文件或线路。播放缓存仍能接手已准备好的下一首。
     Task<string> ResolveStreamUriAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default);
 
     Task<IReadOnlyList<DownloadTaskItem>> GetDownloadTasksAsync(CancellationToken ct = default);

@@ -73,8 +73,9 @@ public sealed partial class CoreMusicRepository
     internal async Task<(TrackItem Track, string Uri)> ResolvePlaybackSourceAsync(
         TrackItem track, AudioQuality quality, CancellationToken ct)
     {
+        quality = PlaybackQuality(quality);
         if (track.IsLibraryWma())
-            return await ResolveWmaAsync(track, WmaPlaybackQuality(quality), ct).ConfigureAwait(false);
+            return await ResolveWmaAsync(track, quality, ct).ConfigureAwait(false);
         return (track, await ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false));
     }
 
@@ -101,7 +102,7 @@ public sealed partial class CoreMusicRepository
     private NetworkRouteKind _lastConnectedRoute;
 
     // 断线时选路层返回默认档位，缓存仍须按断线前的实际档位查找。
-    private AudioQuality WmaPlaybackQuality(AudioQuality quality)
+    private AudioQuality PlaybackQuality(AudioQuality quality)
     {
         if (_routeManager.CurrentRoute != NetworkRouteKind.Disconnected || _routeManager.IsWeakNetworkSimulated ||
             _routeManager.CurrentConfig is not { ManualQualityOverride: null } config) return quality;
@@ -109,10 +110,10 @@ public sealed partial class CoreMusicRepository
     }
 
     internal bool MatchesOfflineWmaOptions(string options, bool original) =>
-        options == WmaOptions(WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()), original);
+        options == WmaOptions(PlaybackQuality(_routeManager.ResolveEffectiveQuality()), original);
 
     internal string WmaCompatibilityStream(TrackItem track) =>
-        WmaSource(track, WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()), false);
+        WmaSource(track, PlaybackQuality(_routeManager.ResolveEffectiveQuality()), false);
 
     internal static string WmaOptions(AudioQuality quality, bool original) =>
         $"quality={QualityParameter(quality)}&wma={(original ? "original" : "mp3")}";
@@ -200,7 +201,7 @@ public sealed partial class CoreMusicRepository
     {
         var scope = PlaybackCache.WmaScope;
         return IMusicRepository.SaveSelectionAsync(tracks, track => SaveDownloadAsync(track,
-            track.IsLibraryWma() ? WmaPlaybackQuality(_routeManager.ResolveEffectiveQuality()) : AudioQuality.Original,
+            track.IsLibraryWma() ? PlaybackQuality(_routeManager.ResolveEffectiveQuality()) : AudioQuality.Original,
             forPlayback: true, ct), ct, () => scope == PlaybackCache.WmaScope);
     }
 

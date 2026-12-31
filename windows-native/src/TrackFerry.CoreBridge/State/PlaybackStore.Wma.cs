@@ -47,7 +47,7 @@ public sealed partial class PlaybackStore
         string Compatibility()
         {
             var uri = repository.WmaCompatibilityStream(track);
-            if (string.IsNullOrEmpty(uri)) throw new IOException("未连接服务器。");
+            if (string.IsNullOrEmpty(uri)) throw new OfflinePlaybackException();
             return uri;
         }
 
@@ -68,23 +68,12 @@ public sealed partial class PlaybackStore
                     await _audioEngine.PlayAsync();
                 else await _audioEngine.PauseAsync();
             }
-            catch (Exception)
+            catch (Exception error)
             {
                 if (!StillSelected()) return;
                 await StopLocalAudioAsync(CancellationToken.None);
                 if (!StillSelected()) return;
-                if (ViewingLocal)
-                {
-                    IsPlaying = IsSwitchingTrack = IsBuffering = false;
-                    _engineStopped = true;
-                    PlaybackStateChanged?.Invoke(this, false);
-                    StatusBanner = "播放失败，请重试";
-                }
-                else
-                {
-                    _savedLocalPlaying = false;
-                    _savedEngineStopped = true;
-                }
+                ReportPlaybackFailure(error);
             }
         }
 

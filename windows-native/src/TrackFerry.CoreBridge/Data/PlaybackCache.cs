@@ -5,6 +5,11 @@ using TrackFerry.CoreBridge.Models;
 
 namespace TrackFerry.CoreBridge.Data;
 
+internal sealed class OfflinePlaybackException() : IOException(Hint)
+{
+    public const string Hint = "当前离线，这首歌没有可播放的缓存，请联网后重试。";
+}
+
 /// <summary>和普通播放共用文件索引。预取的文件单独持有，只在正式选中时移交，绝不加入离线清单。</summary>
 public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? timeProvider = null)
 {
@@ -243,8 +248,20 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             var original = WmaAudio.Original(uri);
             return CoreMusicRepository.MatchesWmaFile(Path.Combine(dir, key + (original ? ".wma" : ".mp3")), original);
         }
-        return Directory.Exists(dir) && Directory.EnumerateFiles(dir, key + ".*")
-            .Any(path => CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(path)) && new FileInfo(path).Length > 1024);
+        return FindStreamFile(key) is not null;
+    }
+
+    public string? FindStreamFile(string key)
+    {
+        var dir = new DirectoryInfo(repository.StreamCacheDirectory);
+        try
+        {
+            if (!dir.Exists || !CoreMusicRepository.SafeCacheDirectory(dir)) return null;
+            return dir.EnumerateFiles(key + ".*").FirstOrDefault(file =>
+                CoreMusicRepository.IsStreamCacheFile(file.Name) && CoreMusicRepository.CompleteFile(file))?.FullName;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
     }
 
     private static bool Intact(Entry entry)
@@ -281,7 +298,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             bool Matches(Entry entry)
             {
                 var key = openingKey;
-                if (disconnected && NativeAudioEngine.IsSandboxUri(uri) &&
+                if (disconnected && uri.Length == 0 &&
                     (!wma || repository.MatchesOfflineWmaOptions(entry.MediaOptions, WmaAudio.Original(entry.Path))) &&
                     (entry == _ready || _playingRouteVersion == routeVersion))
                     key = Key(OwnerFor(track), _sourceVersion, track, entry.MediaOptions);
@@ -310,12 +327,18 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         var hit = opening;
         async Task OpenAsync(string address)
         {
+            // 等预取文件也未命中或打不开后再报错，不能把空地址交给播放器。
+            if (string.IsNullOrWhiteSpace(address) || NativeAudioEngine.IsSandboxUri(address))
+            {
+                if (!wma) await engine.StopAsync(ct).ConfigureAwait(false);
+                throw new OfflinePlaybackException();
+            }
             if (!wma)
             {
                 await engine.LoadTrackAsync(track, address, false, ct).ConfigureAwait(false);
                 return;
             }
-            if (engine is not IWmaAudioEngine decoder || wmaFailure is null || NativeAudioEngine.IsSandboxUri(address))
+            if (engine is not IWmaAudioEngine decoder || wmaFailure is null)
                 throw new IOException("当前没有可用的音频。");
             var original = WmaAudio.Original(address);
             var path = streamKey is not null && address == uri
@@ -365,9 +388,9 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                 Changed?.Invoke();
             }
         }
-        catch
+        catch (Exception error)
         {
-            if (wma) ReleasePlaying(load);
+            if (wma || error is OfflinePlaybackException) ReleasePlaying(load);
             throw;
         }
         finally
