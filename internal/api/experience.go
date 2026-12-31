@@ -176,6 +176,7 @@ func remoteRoute(pattern string) bool {
 		"PUT /api/cast/{id}", "POST /api/alarms/calendar/refresh",
 		"POST /api/devices/{id}/queue", "GET /api/devices/{id}/handoff", "POST /api/devices/{id}/handoff",
 		"POST /api/devices/{id}/handoff/pause", "POST /api/devices/{id}/control", "GET /api/devices/{id}/control",
+		"GET /api/devices/{id}/sleep-timer", "POST /api/devices/{id}/sleep-timer",
 		"GET /api/cast", "POST /api/cast/scan", "GET /api/observer", "GET /api/commands",
 		"GET /api/takeover/runs", "GET /api/playing", "PUT /api/playing", "GET /api/voice-format", "PUT /api/voice-format", "GET /api/listening", "PUT /api/listening",
 		"GET /api/alarms", "POST /api/alarms", "PUT /api/alarms/{id}", "DELETE /api/alarms/{id}",

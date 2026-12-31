@@ -799,6 +799,15 @@ func serve() error {
 		dispatcher.Drop(dev) // a song sent by hand ends a list
 		dispatcher.Remember(dev, title, artist, track, "")
 	}
+	if err := engine.StartSleepTimers(ctx, dispatcher, func() time.Time {
+		status := xm.Status()
+		if !status.Linked || status.RelinkRequired {
+			return time.Time{}
+		}
+		return status.LinkedAt
+	}); err != nil {
+		return fmt.Errorf("恢复睡眠定时: %w", err)
+	}
 	alarmSvc := setupAlarms(ctx, cfg.DataDir, cfg.HolidayURL, st, xm, engine, dispatcher, router, lib, shelf, streams, hub, log)
 	obs.Follows = dispatcher.Follows
 	obs.OnCommand(func(ctx context.Context, c store.Command, hardware, mode string) {

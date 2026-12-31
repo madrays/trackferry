@@ -97,6 +97,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, req playRequest) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	if req.Last && (req.Next || req.Source != "track") {
 		writeError(w, http.StatusBadRequest, "bad_source", "只有曲库歌曲可以放到队尾")
 		return

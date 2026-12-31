@@ -157,6 +157,13 @@ func (e *Engine) PauseRun(ctx context.Context, dev, hardware string, id int64) e
 // they then ignore.
 func (e *Engine) Press(ctx context.Context, dev, action string) error {
 	d := e.device(dev)
+	if action == ControlPlay {
+		d.control.Lock()
+		defer d.control.Unlock()
+		if err := e.beforeSleepStart(ctx, d, Request{DeviceID: dev}); err != nil {
+			return err
+		}
+	}
 	e.mu.Lock()
 	on, watching, cut, gen := d.cancel != nil, d.watching, d.cut, d.gen
 	e.mu.Unlock()

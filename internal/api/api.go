@@ -399,6 +399,8 @@ func (s *Server) Handler() http.Handler {
 	if s.Engine != nil {
 		member("POST /api/devices/{id}/control", s.control)
 		member("GET /api/devices/{id}/control", s.controlState)
+		member("GET /api/devices/{id}/sleep-timer", s.speakerSleep)
+		member("POST /api/devices/{id}/sleep-timer", s.speakerSleep)
 	}
 	if s.Stream != nil {
 		admin("GET /api/push/settings", s.pushSettings)

@@ -400,8 +400,8 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		r.phase = phasePlaying
 	}
 	for {
-		close := !talkedUntil.IsZero() || (!sounding && e.now().Sub(pausedAt) < 20*time.Second)
-		if close {
+		near := !talkedUntil.IsZero() || (!sounding && e.now().Sub(pausedAt) < 20*time.Second)
+		if near {
 			timer.Reset(tm.LookClose)
 		} else {
 			look := tm.Look
@@ -427,6 +427,31 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 			r.step(StepCancelled, true, "")
 			return
+		case h := <-r.req.holdSleep:
+			// Pause the clock before the device sees a button. In particular, a
+			// silent reading near the end must not be interpreted as EndPlayed.
+			// URL-only firmware sometimes has no audio ID. Require a live,
+			// confirmed stream and no handover to other audio in that case.
+			h.ready <- confirmed && !yield && sounding && talkedUntil.IsZero() && track.Lost != nil && !track.Lost()
+			pause(e.now())
+			byUser, deaf, talkedUntil = true, true, time.Time{}
+			r.phase, r.elapsed, r.held, r.elapsedAt = phasePaused, base, true, e.now()
+			var result sleepResult
+			select {
+			case <-r.ctx.Done():
+				return
+			case result = <-h.result:
+			}
+			if !result.confirmed {
+				close(h.applied)
+				over(StepStopped, "睡眠定时未确认暂停")
+				return
+			}
+			setCut(cut || result.cut && t.Resume != nil)
+			close(h.applied)
+			r.step(StepPaused, true, "睡眠定时已暂停")
+			r.publishClock()
+			continue
 		case <-limit.C:
 			return
 		case <-ended:

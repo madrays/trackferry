@@ -101,7 +101,8 @@ type Request struct {
 	PlaybackEvent func(PlaybackEvent)
 	Progress      func(positionMS int64, finished bool)
 
-	clips <-chan interjection // announcements for the speaker while this song is on; set by Start
+	holdSleep <-chan sleepHold
+	clips     <-chan interjection // announcements for the speaker while this song is on; set by Start
 }
 
 type PlaybackEvent string
@@ -166,6 +167,7 @@ const (
 
 // Engine runs takeovers. It is safe for concurrent use.
 type Engine struct {
+	timers *sleepService
 	sp     Speaker
 	st     *store.Store
 	log    *slog.Logger
@@ -188,6 +190,17 @@ type Engine struct {
 }
 
 type device struct {
+	proofMu      sync.Mutex // serialize playback proof with timer writes, never held while awaiting watch
+	persistProof bool
+	alarm        *sleepAlarm
+	failedSleep  string
+	cutoffMS     int64
+	music        bool
+	audioID      string
+	proof        store.SleepPlayback
+	holdSleep    chan sleepHold
+	runDone      chan struct{}
+
 	run     sync.Mutex // one run at a time per speaker
 	control sync.Mutex // scoped pause and registration of a replacement run
 	cancel  context.CancelCauseFunc
@@ -229,10 +242,21 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	d := e.device(req.DeviceID)
 	d.control.Lock()
 	defer d.control.Unlock()
+	if err := ctx.Err(); err != nil {
+		return store.TakeoverRun{}, err
+	}
+	if err := e.beforeSleepStart(ctx, d, req); err != nil {
+		return store.TakeoverRun{}, err
+	}
 	run := store.TakeoverRun{DeviceID: req.DeviceID, CommandID: req.CommandID, Kind: req.Kind, Source: req.Track.Label,
 		StartedMS: e.now().UnixMilli(), UpstreamMS: req.UpstreamMS, Steps: []store.Step{}, Song: req.Song}
 	if err := e.st.StartRun(ctx, &run); err != nil {
 		return run, err
+	}
+	if e.timers != nil {
+		d.proofMu.Lock()
+		d.persistProof = d.alarm != nil
+		d.proofMu.Unlock()
 	}
 	if e.BeforeStart != nil {
 		e.BeforeStart(req.DeviceID)
@@ -244,6 +268,13 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	d.gen++
 	d.runID = run.ID
+	d.music = req.Kind == "command" || req.Kind == "push"
+	d.proof = store.SleepPlayback{RunID: run.ID}
+	d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
+	done := make(chan struct{})
+	d.runDone = done
+	d.holdSleep = make(chan sleepHold)
+	req.holdSleep = d.holdSleep
 	d.hold++ // a newer run owns the volume from here on, though the older one is still leaving
 	gen := d.gen
 	d.cancel = cancel
@@ -271,6 +302,7 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				req.Ended(how)
 			}()
 		}
+		defer close(done)
 		defer cancel(nil)
 		d.run.Lock()
 		defer d.run.Unlock()
@@ -289,6 +321,9 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				(<-seeks).done <- ErrNoSeek
 			}
 			e.mu.Unlock()
+			if e.timers != nil && e.timers.ctx.Err() == nil {
+				e.recordSleepProof(req.DeviceID, store.SleepPlayback{RunID: run.ID})
+			}
 		}()
 		defer logx.Recover(e.log, "接管")
 		if req.AudioID == "" && e.st != nil {
@@ -296,6 +331,11 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				req.AudioID = dev.CoverAudioID
 			}
 		}
+		e.mu.Lock()
+		if d.gen == gen {
+			d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
+		}
+		e.mu.Unlock()
 		how = e.execute(runCtx, req, &own, released, heard, hands, seeks, func() bool {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -1034,6 +1074,7 @@ guard:
 		}
 		if err == nil && !confirmed && !fetchedAt.IsZero() && p.Playing() {
 			confirmed, r.phase = true, phasePlaying
+			r.confirmSleep(p, fetchedAt)
 			e.setWatching(dev, heard, true) // buttons work from here on
 			r.step(StepConfirmed, true, fmt.Sprintf("播放中，进度 %d ms", p.Position))
 			restore()

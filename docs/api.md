@@ -74,6 +74,7 @@
 | `DELETE /api/devices/{id}` | 删除一台已不在账号中的音箱，连同它的设置、闹钟和立体声组合，仅管理员。删除前会重新向小米核对一次。成功返回 204；没有这台返回 404 `no_device`；还在账号里返回 409 `in_account`；小米账号没登录或已失效时没法核对，早已不在账号中的照样删除，其余返回 409 `not_checked`；没读到列表返回 502 `not_checked`。不成功时什么都不改 |
 | `POST /api/devices/{id}/takeover-test` | 接管测试，会出声 |
 | `GET·POST /api/devices/{id}/control` | 播放状态与音量。控制用 `{"action":"play\|pause\|stop\|next\|previous\|wake"}`、`{"action":"volume","volume":35}`、`{"action":"seek","position":毫秒,"run_id":播放记录ID}` 或 `{"action":"mode","mode":"order\|loop\|shuffle\|one"}`。`order` 顺序放完就停，`loop` 顺序循环。`run_id` 可选，控制端应传当前记录 ID。换歌后该定位返回 409。成功返回 204。播放中的定位要等音箱回读，暂停中的定位留到恢复播放时生效 |
+| `GET·POST /api/devices/{id}/sleep-timer` | [音箱睡眠定时](#音箱睡眠定时)，读取、设置、改时或取消。仅限已接管的小爱音箱 |
 | `GET·POST /api/devices/{id}/queue` | 播放列表；点一首放、移出。`GET` 的 `songs` 是“接下来”的一段，最多 60 首，`from` 指定从第几首（0 起）开始，`left` 是这段之后还有多少首 |
 | `POST /api/devices/{id}/play` | `source` 支持 `favorites`、`playlist`、`artist`、`album`、`folder`、`library`、`picks`、`track`、`online`、`songs`。`songs` 是一串在线歌按给的顺序放（搜索在线音源时按歌手、按专辑分出的一组）：`songs` 为 `[{key,title,artist}]`（最多 300 首），`list` 是列表名，`start` 是从第几首（0 起）开始，放完从头循环，不接随机。`id` 为歌单、专辑或线上歌曲，`name` 为歌手（专辑加 `order: "title"` 按歌名排，默认按曲目号），`track_ids` 为本次“随手翻到的”列表（最多 12 首）。`library` 是整个曲库，`order` 为 `added`（最近收录，默认）或 `name`。列表留在服务端，不限首数。列表可用 `track_id` 指定从哪首开始，`track` 用 `track_id` 指定单曲。单曲可用 `next: true` 排到下一首，曲库歌曲也可用 `last: true` 放到队尾。成功时若接替了另一台设备点的歌，返回里带 `took`（那台设备的名字）；队列里的 `by` 是点这首的设备名。 |
 | `GET·PUT /api/playing` `{"single":true,"pool":"library","hours":3}` | 连续播放的设置：`single` 点的歌放完是否随机接上，`pool` 为 `library` 或 `favorites`，`hours` 为 0 不限；没写的不变 |
@@ -86,6 +87,24 @@
 | `GET /api/takeover/runs?limit=&device_id=&keep_requests=1` | 最近 `limit` 条接管经过，新的在前。`song.auto` 为 `true` 的是音箱自己接着放的，插播的歌不算；升级前的记录没有这个字段。带 `keep_requests=1` 时，自己接着放的最多占一半，其他的不够时才多给，口令和手动点歌不会被挤出去。带 `device_id` 时只给这台音箱最近的，`keep_requests` 不起作用 |
 | `GET /api/observer` | 监听状态 |
 | `GET /api/live` | 实时事件（SSE）：`hello` 初始快照，`flow` 一条点歌的变化（从网页送来的带 `by`，点歌设备的名字；音箱自己接着放的带 `auto`），`pulse` 一次监听。与 `/api/client/v1/live` 一样，只有管理员收到口令和查找经过，普通成员从 `run.song` 和 `player` 读取歌曲和进度 |
+
+### 音箱睡眠定时
+
+`GET /api/devices/{id}/sleep-timer` 读取当前计划。与同路径下的 `control` 共用登录、家庭控制权限和路径前缀，音箱 ID 作为一个路径段转义。设备须仍在账号内、处于接管模式且允许接管。家庭成员共用每台音箱的一个计划。退出页面、切换目标、手机关机都不会取消。
+
+`POST` 同一路径提交 `{"minutes":15,"expected_revision":"0"}`。整数 1 到 1440 表示从现在起多少分钟后暂停，0 表示取消。省略 `expected_revision` 会直接修改当前计划。界面应带上最近读到的版本，收到 `409 revision_conflict` 时重读并提示用户，避免覆盖别人的更改。正在执行时也返回这个冲突。纯听返回 `403 local_only`，未知音箱返回 `404 no_device`，未开放接管返回 `409 device_off`。
+
+两种请求成功均返回 200 和以下结构。时间是服务端 Unix 毫秒整数，版本为非空字符串，只比较是否相同。
+
+```json
+{"state":"active","server_now_ms":1800000000000,"deadline_ms":1800000900000,"revision":"example"}
+```
+
+- `idle` 表示没有计划、已取消或确认已停，截止时间为 0，版本为 `"0"`。
+- `active` 表示服务端已保存，`stopping` 表示到点后正在核实。每次重设都会更新版本。
+- `failed` 表示无法确认暂停，`message` 给出简述。保留原截止时间，允许取消或重新设置。
+
+客户端用服务端时间校准倒计时，重新打开、切换目标或重连时刷新。到点只重读结果。旧版返回 404、405、网页内容或缺少有效快照，均不能认定已托管。超时等结果未知时先重新读取，避免重复控制。
 
 ### 传声
 

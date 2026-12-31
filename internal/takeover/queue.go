@@ -297,6 +297,7 @@ var (
 
 // Skip plays the next song (by 1) or the one before (by -1), as a button asks for.
 func (d *Dispatcher) Skip(ctx context.Context, dev string, by int) error {
+	ctx = PlaybackRequest(ctx)
 	q := d.queued(dev)
 	if q == nil {
 		return ErrNoQueue
@@ -400,6 +401,7 @@ func (q *queue) find(p Pick) (at int, ok bool) {
 
 // Jump plays one of the songs that come, and goes on from there.
 func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
+	ctx = PlaybackRequest(ctx)
 	q := d.queued(dev)
 	if q == nil {
 		return ErrNoQueue
@@ -498,6 +500,7 @@ func (q *queue) removeSlot(at int) {
 
 // RemoveCurrent plays the next song and takes the one that was on off the list.
 func (d *Dispatcher) RemoveCurrent(ctx context.Context, dev string) error {
+	ctx = PlaybackRequest(ctx)
 	q := d.queued(dev)
 	if q == nil {
 		return ErrNoQueue
@@ -759,6 +762,7 @@ func (d *Dispatcher) After(dev, hardware string, track int64, rt *routing.Route,
 
 // PlayList plays a list on a speaker until something else is asked for.
 func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string, ids []int64, start int64) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	order := slices.Clone(ids)
 	ids = slices.Clone(ids)
 	at := 0
@@ -814,6 +818,7 @@ func (d *Dispatcher) push(ctx context.Context, dev store.Device, rt *routing.Rou
 }
 
 func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.Route, ended func() func(End), at time.Duration, handoff bool, progress ...func(int64, bool)) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	if err := ctx.Err(); err != nil {
 		return store.TakeoverRun{}, err
 	}
@@ -851,6 +856,10 @@ func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.R
 	if err := ctx.Err(); err != nil {
 		tr.Done("有了更新的播放请求")
 		return store.TakeoverRun{}, err
+	}
+	if d.sleepOvertook(ctx, dev.DeviceID) {
+		tr.Done("睡眠定时已到")
+		return store.TakeoverRun{}, store.ErrSleepConflict
 	}
 	d.Halt(dev.DeviceID) // prepared successfully; it wins over the prior queue
 	d.Remember(dev.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
@@ -1048,6 +1057,10 @@ func (d *Dispatcher) playPick(ctx context.Context, q *queue, rt *routing.Route, 
 	}
 	unlock := d.lockStart(q.dev)
 	defer unlock()
+	if d.sleepOvertook(ctx, q.dev) {
+		tr.Done("睡眠定时已到")
+		return store.ErrSleepConflict
+	}
 	if pick != nil {
 		if err := ctx.Err(); err != nil {
 			tr.Done("有了更新的播放请求")
@@ -1376,6 +1389,7 @@ func (d *Dispatcher) PlayItems(ctx context.Context, dev store.Device, list strin
 }
 
 func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	if index < -1 || index >= len(items) || len(items) == 0 {
 		return store.TakeoverRun{}, ErrMoved
 	}
@@ -1475,6 +1489,7 @@ func (d *Dispatcher) Receive(ctx context.Context, dev store.Device, items []Item
 }
 
 func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, items []Item, index int, at time.Duration, next Continuation) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	list := next.List
 	if list == "" {
 		list = "接力播放"
