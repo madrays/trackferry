@@ -194,8 +194,9 @@ func TestPlaylistReplacedStream(t *testing.T) {
 		again := song("c.mp3")
 		repeated := start("d1", "B", again)
 		srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("HEAD", again.URL, nil))
-		time.Sleep(9 * time.Second) // first real fetch after the guard
-		check(b, "bytes=16-", size-16)
+		time.Sleep(9 * time.Second) // HEAD plus playing confirms the repeated song
+		rejected(get(b, "bytes=16-"))
+		check(next, "bytes=16-", size-16)
 		check(again, "", size)
 		time.Sleep(10 * time.Second)
 		rejected(<-waiting)

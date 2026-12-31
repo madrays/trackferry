@@ -37,10 +37,6 @@ func ResolveSpeakerRoute(dev store.Device, streams *stream.Server) (route, prima
 	return primary, streams.BaseFor(primary), alt, streams.BaseFor(alt)
 }
 
-// A HEAD can carry Content-Length or a nonzero range offset. Only a
-// successful body write distinguishes it from a download, even a finished one.
-func (t Track) hasAudio() bool { return t.handle == nil || t.handle.Served().Body }
-
 // ApplyTrackRoute 用音箱对应的主/备线路填充 Track 的取流地址。
 func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stream.Server) {
 	if t == nil || h == nil || streams == nil {

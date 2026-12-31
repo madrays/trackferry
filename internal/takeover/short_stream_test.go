@@ -1,14 +1,9 @@
 package takeover
 
 import (
-	"context"
-	"io"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -105,19 +100,26 @@ func TestSleepTimerAlternateMP3(t *testing.T) {
 	})
 }
 
-// The receiver fetched an earlier song, then probes the next two-minute
-// episode while still reporting the old player's status.
+// A speaker can report playback from the first probe and fetch the rest
+// much later. Keep following the queue through that gap.
 func TestShortPlaylistStaleStatus(t *testing.T) {
-	for _, kind := range []string{"byte probe", "late HEAD", "late byte", "head tail", "head timeout", "head seek", "head no ID", "head URL", "download", "no ID download"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+	}{
+		{"byte probe", 0}, {"download", time.Second}, {"no ID download", time.Second},
+		{"body after 10s", 10 * time.Second}, {"body after 20s", 20 * time.Second},
+		{"early stop", 0}, {"late HEAD", time.Second}, {"late byte", time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
 				d, _, q, _ := queueSetup(t)
 				sp := newSpeaker()
-				s := &sleepSpeaker{fakeSpeaker: sp}
-				noID := kind == "head no ID" || kind == "no ID download"
-				e := New(&sleepReadSpeaker{s, func(p *xiaomi.PlayStatus) {
-					if noID {
+				pushed := make(chan string, 4)
+				sp.playHook = func() { pushed <- sp.pushed[len(sp.pushed)-1] }
+				e := New(&sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+					if tc.name == "no ID download" {
 						p.AudioID = ""
 					}
 				}}, d.Store, d.Log, DefaultTiming)
@@ -126,116 +128,98 @@ func TestShortPlaylistStaleStatus(t *testing.T) {
 				root := t.TempDir()
 				srv := stream.New("http://music.example.com", root)
 				const length = 2 * time.Minute
-				song := func(path string) *stream.Handle {
-					if err := os.WriteFile(filepath.Join(root, path), make([]byte, 4096), 0600); err != nil {
-						t.Fatal(err)
-					}
-					h, err := srv.Song(path, path, length)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return h
+				if err := os.WriteFile(filepath.Join(root, "episode.mp3"), make([]byte, 4096), 0600); err != nil {
+					t.Fatal(err)
 				}
-				fetch := func(method string, h *stream.Handle) {
+				h, err := srv.Song("episode.mp3", "episode", length)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fetch := func(method, rng string, want int) {
+					t.Helper()
 					w := httptest.NewRecorder()
-					srv.ServeHTTP(w, httptest.NewRequest(method, h.URL, nil))
-					if w.Code != 200 || (w.Body.Len() > 0) != (method == "GET") {
-						t.Fatal(method, w.Code, w.Body.Len())
+					req := httptest.NewRequest(method, h.URL, nil)
+					if rng != "" {
+						req.Header.Set("Range", rng)
 					}
-				}
-				fetch("GET", song("old.mp3"))
-				h := song("episode.mp3")
-				if kind == "head seek" {
-					// A proxy without Content-Length cannot report a lost connection.
-					var err error
-					h, err = srv.Proxy(func(context.Context, string) (*http.Response, error) {
-						return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("sample"))}, nil
-					}, "episode", length)
-					if err != nil {
-						t.Fatal(err)
+					srv.ServeHTTP(w, req)
+					if w.Code != 200 && w.Code != 206 || w.Body.Len() != want {
+						t.Fatal(w.Code, w.Body.Len())
 					}
 				}
 				r := resumableSleepSong(sp, length)
 				r.Follows = true
-				if noID || kind == "head URL" {
+				h.HoldReplays()
+				if tc.name == "no ID download" {
 					r.ForcePlayAPI = xiaomi.PlayAPIURL
 				}
 				r.Track.Fetched, r.Track.Lost, r.Track.Restarted = h.Fetched(), h.Lost, h.Restarted()
 				ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
-				var events []PlaybackEvent
-				r.PlaybackEvent = func(ev PlaybackEvent) { events = append(events, ev) }
-				var ends []End
-				advance := d.turn(q)
-				r.Ended = func(how End) { ends = append(ends, how); advance(how) }
+				events := make(chan PlaybackEvent, 4)
+				r.PlaybackEvent = func(ev PlaybackEvent) { events <- ev }
+				r.Ended = d.turn(q)
 				run, err := e.Start(ctx, r)
 				if err != nil {
 					t.Fatal(err)
 				}
-				<-sp.fetch
-				probe := func() {
-					w := httptest.NewRecorder()
-					request := httptest.NewRequest("GET", h.URL, nil)
-					request.Header.Set("Range", "bytes=0-0")
-					srv.ServeHTTP(w, request)
-					if w.Code != 206 || w.Body.Len() != 1 {
-						t.Fatal(w.Code, w.Body.Len())
-					}
+				defer func() {
+					dev := e.device(q.dev)
+					e.CancelRun(q.dev, dev.runID)
+					<-dev.runDone
+				}()
+				if <-pushed != h.URL {
+					t.Fatal("wrong first track")
 				}
-				if kind == "byte probe" {
-					probe()
-				} else {
-					fetch("HEAD", h)
-				}
-				late := strings.HasPrefix(kind, "late ")
-				download := late || kind == "download" || kind == "no ID download"
-				if download {
+				start := time.Now()
+				fetch("GET", "bytes=0-0", 1)
+				if tc.name == "early stop" {
 					time.Sleep(time.Second)
-					fetch("GET", h)
-				}
-				if kind == "head seek" {
-					time.Sleep(10 * time.Second)
-					if err := e.Press(ctx, "d1", ControlPause); err != nil {
-						t.Fatal(err)
+					sp.mu.Lock()
+					sp.playing = ""
+					sp.mu.Unlock()
+					select {
+					case url := <-pushed:
+						if url != "http://music.example.com/part" {
+							t.Fatal("expected resume", url)
+						}
+					case <-time.After(30 * time.Second):
+						t.Fatal("missing automatic resume")
 					}
-					time.Sleep(2 * time.Second)
-					if err := e.Seek(ctx, "d1", time.Minute, run.ID); err != nil {
-						t.Fatal(err)
-					}
-					s.mu.Lock()
-					s.paused = false
-					s.mu.Unlock()
-					time.Sleep(5 * time.Second)
 				} else {
-					if late {
-						time.Sleep(108 * time.Second)
-						if kind == "late HEAD" {
-							fetch("HEAD", h)
-						} else {
-							probe()
-						}
-						time.Sleep(7 * time.Second)
-						synctest.Wait()
-						if len(ends) > 0 || len(sp.urls()) != 1 {
-							t.Errorf("probe advanced before end: %v", ends)
-						}
-					} else {
-						time.Sleep(116 * time.Second)
+					time.Sleep(tc.delay)
+					if tc.delay > 0 {
+						fetch("GET", "", 4096)
 					}
-					if kind != "head timeout" {
-						sp.mu.Lock()
-						sp.playing = ""
-						sp.mu.Unlock()
+				}
+				time.Sleep(time.Until(start.Add(21 * time.Second)))
+				if !e.IsRun(q.dev, run.ID) || d.queued(q.dev) != q || len(events) != 1 || <-events != PlaybackConfirmed {
+					t.Fatal("lost queue or missing start event")
+				}
+				time.Sleep(time.Until(start.Add(110 * time.Second)))
+				switch tc.name {
+				case "late HEAD":
+					fetch("HEAD", "", 0)
+				case "late byte":
+					fetch("GET", "bytes=0-0", 1)
+				}
+				select {
+				case <-h.Restarted():
+					t.Fatal("probe signalled a replay")
+				default:
+				}
+				if len(pushed) != 0 || len(events) != 0 {
+					t.Fatal("extra push or premature finish")
+				}
+				select {
+				case <-pushed:
+					if next := d.Queue(q.dev); time.Since(start) < length || next == nil || next.At != 2 {
+						t.Fatal("did not advance once at the end")
 					}
-					time.Sleep(15 * time.Second)
-				}
-				synctest.Wait()
-				played := slices.Contains(ends, EndPlayed)
-				if slices.Contains(events, PlaybackConfirmed) != download || played != download || slices.Contains(events, PlaybackFinished) != download || !download && len(sp.urls()) != 1 {
-					t.Errorf("events=%v ends=%v pushes=%d", events, ends, len(sp.urls()))
-				}
-				if e.Playing(q.dev) {
-					e.CancelRun(q.dev, e.device(q.dev).runID)
-					<-e.device(q.dev).runDone
+					if len(events) != 1 || <-events != PlaybackFinished {
+						t.Fatal("missing finish event")
+					}
+				case <-time.After(time.Minute):
+					t.Fatal("did not advance")
 				}
 			})
 		})

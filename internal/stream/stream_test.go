@@ -216,12 +216,20 @@ func TestProxyProbeCountsActualBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", h.URL, nil))
+	h.HoldReplays()
+	h.first.At = h.first.At.Add(-time.Minute)
 	req := httptest.NewRequest("GET", h.URL, nil)
 	req.Header.Set("Range", "bytes=0-0")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if got := h.Served(); !got.Body || got.Bytes != int64(len(data)) || !bytes.Equal(rec.Body.Bytes(), data) {
+	if got := h.Served(); got.Bytes != int64(len(data)) || !bytes.Equal(rec.Body.Bytes(), data) {
 		t.Fatal(got)
+	}
+	select {
+	case <-h.Restarted():
+	default:
+		t.Fatal("full response to a byte request was mistaken for a probe")
 	}
 }
 
@@ -235,7 +243,7 @@ func TestReplacementDuringDownload(t *testing.T) {
 	h.Bind(&speaker, 1)
 	speaker.Confirm(1)
 	h.Watch(func(s Served) {
-		if s.Open && s.Body {
+		if s.Open && s.Bytes > 0 {
 			speaker.Confirm(17)
 			speaker.Confirm(17)
 			speaker.Confirm(1)
@@ -247,7 +255,7 @@ func TestReplacementDuringDownload(t *testing.T) {
 		t.Fatalf("previous download interrupted: %+v", got)
 	}
 	h.Watch(func(s Served) {
-		if s.Open && s.Body {
+		if s.Open && s.Bytes > 0 {
 			speaker.Confirm(24)
 		}
 	})

@@ -1086,10 +1086,6 @@ guard:
 			continue
 		}
 		if err == nil && !confirmed && !fetchedAt.IsZero() && p.Playing() {
-			active, _ := playingTrack(req.Track, altTrack, curURL, r.route)
-			if !active.hasAudio() {
-				continue
-			}
 			confirmed, r.phase = true, phasePlaying
 			r.confirmPlayback()
 			e.setWatching(dev, heard, true) // buttons work from here on

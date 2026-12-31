@@ -112,7 +112,6 @@ type Served struct {
 	Total    int64
 	Requests int
 	Open     bool
-	Body     bool // successful audio transfer on this handle, excluding probes
 }
 
 // Watch has f called while the speaker fetches, a few times a second at most.
@@ -126,7 +125,7 @@ func (h *Handle) Watch(f func(Served)) {
 type counter struct {
 	http.ResponseWriter
 	h                    *Handle
-	audio                bool
+	audio, replay        bool
 	binding              playbackBinding
 	last                 time.Time
 	start, size, written int64
@@ -164,10 +163,11 @@ func (c *counter) add(n int64, done bool) {
 		return
 	}
 	h.mu.Lock()
-	h.served.Bytes, h.served.Total = c.start+c.written, c.size
-	if n > 0 && c.audio {
-		h.served.Body = true
+	if c.replay {
+		h.restartLocked()
+		c.replay = false
 	}
+	h.served.Bytes, h.served.Total = c.start+c.written, c.size
 	if speech && c.size > 0 && c.start <= h.speechCovered {
 		h.speechCovered = max(h.speechCovered, c.start+c.written)
 		if h.speechCovered >= c.size {
@@ -188,6 +188,14 @@ func (c *counter) add(n int64, done bool) {
 
 // Fetched is closed on the first request for the stream.
 func (h *Handle) Fetched() <-chan struct{} { return h.fetched }
+
+func (h *Handle) restartLocked() {
+	select {
+	case <-h.restarted:
+	default:
+		close(h.restarted)
+	}
+}
 
 // Restarted is closed when the speaker requests the stream from the start again well after
 // its first request: it finished the track and is playing it again (a one-item playlist
@@ -929,10 +937,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	h := it.h
 	rng := r.Header.Get("Range")
 	now := time.Now()
-	// Metadata probes still signal reachability, but must not overwrite
-	// the current transfer or look like a replay near the end.
-	probe := !it.speech && (r.Method == http.MethodHead || strings.ReplaceAll(rng, " ", "") == "bytes=0-0")
-	var replay chan struct{}
+	var replay bool
+	var hold chan struct{}
 	h.mu.Lock()
 	binding := h.binding
 	gone := func() {
@@ -950,14 +956,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	if h.count == 0 {
 		h.first = Fetch{At: now, Remote: remoteIP(r), Range: rng}
 		close(h.fetched)
-	} else if !probe && (it.speech || h.served.Body) && fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() && (!it.speech || (h.speechDelivered && !h.speechProbePending)) {
-		select {
-		case <-h.restarted:
+	} else if r.Method == http.MethodGet && fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() {
+		// A held replay must notify watch before sending audio. For a
+		// possible one-byte probe, wait for the actual response instead.
+		switch {
+		case it.speech:
+			if h.speechDelivered && !h.speechProbePending {
+				h.restartLocked()
+			}
+		case h.hold != nil && strings.ReplaceAll(rng, " ", "") != "bytes=0-0":
+			h.restartLocked()
+			hold = h.hold
 		default:
-			close(h.restarted)
-		}
-		if !it.speech {
-			replay = h.hold
+			replay = true
 		}
 	}
 	h.count++
@@ -966,11 +977,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	if s.Log != nil && !it.here {
 		s.Log.Info("音频　音箱来取", "音频", h.Label, "第几次", n, "投放后ms", since.Milliseconds(), "方式", r.Method, "范围", rng, "来自", remoteIP(r))
 	}
-	if replay != nil {
+	if hold != nil {
 		wait := time.NewTimer(replayHold)
 		timedOut := false
 		select {
-		case <-replay:
+		case <-hold:
 			wait.Stop()
 		case <-r.Context().Done():
 			wait.Stop()
@@ -998,7 +1009,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if it.speech || r.Method != http.MethodHead {
-		c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet, binding: binding}
+		c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet, replay: replay, binding: binding}
 		defer c.add(0, true)
 		w = c
 	}

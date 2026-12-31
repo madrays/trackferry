@@ -77,9 +77,9 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 
 	base := r.req.StartAt             // played before anchor
 	anchor := fetchedAt.Add(startLag) // sounding since
-	// HEAD and range probes also signal Fetched. Wait for actual audio
+	// HEAD and range probes also signal Fetched. Wait for this WMA to play
 	// before running its clock, even if the first status comes after the guard.
-	unconfirmed := !confirmed && (t.WMA || !t.hasAudio())
+	unconfirmed := t.WMA && !confirmed
 	sounding := !unconfirmed
 	at := func() time.Duration {
 		if !sounding {
@@ -235,7 +235,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				}
 				// A speaker reading the URL is not proof that its player started.
 				p, err := e.sp.PlayStatus(ctx, r.req.DeviceID)
-				if err == nil && p.Playing() && !r.foreign(p) && n.hasAudio() {
+				if err == nil && p.Playing() && !r.foreign(p) {
 					r.player = &p
 					break
 				}
@@ -249,7 +249,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 		}
 		track = n
-		if !seek && (t.WMA || !n.hasAudio()) {
+		if t.WMA && !seek {
 			unconfirmed, sounding, pausedAt = true, false, e.now()
 			base, r.phase = start, ""
 		} else {
@@ -596,7 +596,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		now := e.now()
 		lost := track.Lost != nil && track.Lost()
 		// Xiao AI's voice can read as "playing" too; a speaker that hung up is not playing ours.
-		ours := p.Playing() && track.hasAudio() && !r.foreign(p) && !(lost && (talking || !sounding))
+		ours := p.Playing() && !r.foreign(p) && !(lost && (talking || !sounding))
 		// Paused with the speaker's own button, some speakers still say they play: a position
 		// that stood still twice in a row, where it moved before, is a pause.
 		if p.Position >= 0 && lastPos >= 0 && p.Position != lastPos {
