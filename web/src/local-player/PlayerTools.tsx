@@ -53,11 +53,13 @@ export function SourceChip({ navigate }: Navigate) {
   </>;
 }
 
+export const sleepIcon = icon('M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5');
+
 export function TimerButton() {
   const until = useSleepUntil();
   return <button type="button" data-spec="listen.home.timer" aria-label="睡眠定时" title="睡眠定时" aria-pressed={!!until}
     className={`foot-btn${until ? ' on' : ''}`} onClick={() => openPlayerSheet('timer')}>
-    {icon('M20.5 14.8A9 9 0 0 1 9.2 3.5a9 9 0 1 0 11.3 11.3ZM15 5h5l-5 5h5')}
+    {sleepIcon}
   </button>;
 }
 
