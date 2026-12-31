@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -45,8 +46,57 @@ func TestOpenMigratesAndPersistsAcrossReopen(t *testing.T) {
 		t.Fatalf("first boot = %+v, want %+v", got, first)
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 42 {
+	if err != nil || v != 43 {
 		t.Fatalf("schema version = %d, %v", v, err)
+	}
+}
+
+func TestUpgradeSleepPlaybackClock(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	raw, err := sql.Open("sqlite", path)
+	must(t, err)
+	defer raw.Close()
+	old := &Store{db: raw, rd: raw}
+	_, err = raw.Exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
+	must(t, err)
+	migrations, err := loadMigrations()
+	must(t, err)
+	for _, m := range migrations {
+		if m.version <= 42 {
+			must(t, old.apply(ctx, m))
+		}
+	}
+	_, err = old.SyncDevices(ctx, []DiscoveredDevice{{DeviceID: "room"}}, time.Now())
+	must(t, err)
+	_, err = raw.Exec(`INSERT INTO speaker_sleep(device_id,revision,state,deadline_ms,linked_ms,run_id,audio_id,until_ms)
+		VALUES('room','plan','active',900000,1,7,'old',800000)`)
+	must(t, err)
+	must(t, raw.Close())
+
+	s, err := Open(ctx, path)
+	must(t, err)
+	defer s.Close()
+	plan, err := s.SpeakerSleep(ctx, "room")
+	must(t, err)
+	if plan.Revision != "plan" || plan.State != "active" || plan.DeadlineMS != 900000 ||
+		plan.SleepPlayback != (SleepPlayback{RunID: 7, AudioID: "old", UntilMS: 800000}) {
+		t.Fatal(plan)
+	}
+	proof := SleepPlayback{RunID: 7, AudioID: "new", UntilMS: 120000, LengthMS: 120000, SliceMS: 90000}
+	must(t, s.ConfirmSleepPlayback(ctx, "room", proof))
+	got, err := s.SpeakerSleep(ctx, "room")
+	must(t, err)
+	if got.SleepPlayback != proof {
+		t.Fatal(got)
+	}
+	run := TakeoverRun{DeviceID: "room", Kind: "push"}
+	must(t, s.StartRun(ctx, &run))
+	got, err = s.SpeakerSleep(ctx, "room")
+	must(t, err)
+	plan.SleepPlayback = SleepPlayback{RunID: run.ID}
+	if got != plan {
+		t.Fatal(got)
 	}
 }
 
