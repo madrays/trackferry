@@ -54,7 +54,14 @@ public sealed class SpeakerSleepTests
 
     [Theory]
     [InlineData(404, "{\"error\":\"not_found\"}", SpeakerSleepResult.Unsupported)]
-    [InlineData(405, "Method Not Allowed", SpeakerSleepResult.Unsupported)]
+    [InlineData(405, "Method Not Allowed", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(405, "", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(405, "{\"error\":\"method_not_allowed\"}", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(404, "404 page not found", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(404, "{}", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(404, "{\"error\":\"proxy_error\"}", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(404, "<html>not_found</html>", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(502, "{\"error\":\"not_found\"}", SpeakerSleepResult.Unconfirmed)]
     [InlineData(404, "{\"error\":\"no_device\"}", SpeakerSleepResult.NoDevice)]
     [InlineData(409, "{\"error\":\"device_off\"}", SpeakerSleepResult.DeviceOff)]
     [InlineData(409, "{\"error\":\"revision_conflict\"}", SpeakerSleepResult.Conflict)]
@@ -64,6 +71,22 @@ public sealed class SpeakerSleepTests
     [InlineData(200, "<!doctype html><title>登录</title>", SpeakerSleepResult.Unconfirmed)]
     [InlineData(200, "{\"state\":\"idle\",\"deadline_ms\":0}", SpeakerSleepResult.Unconfirmed)]
     [InlineData(200, "{\"state\":\"idle\",\"server_now_ms\":500000,\"deadline_ms\":0,\"revision\":\"\"}", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(201, """{"state":"idle","server_now_ms":1,"deadline_ms":0,"revision":"0"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"idle","server_now_ms":1,"deadline_ms":0,"revision":"rev"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"idle","server_now_ms":1,"deadline_ms":1,"revision":"0"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"idle","server_now_ms":1,"deadline_ms":0,"revision":"0","message":null}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"other","server_now_ms":1,"deadline_ms":2,"revision":"r"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"active","server_now_ms":"1","deadline_ms":2,"revision":"r"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"active","server_now_ms":-1,"deadline_ms":2,"revision":"r"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"active","server_now_ms":1,"deadline_ms":2.5,"revision":"r"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"active","server_now_ms":1,"deadline_ms":9223372036854775807,"revision":"r"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"active","server_now_ms":1,"deadline_ms":2,"revision":1}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"active","server_now_ms":1,"deadline_ms":2,"revision":" "}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"stopping","server_now_ms":2,"deadline_ms":1,"revision":"0"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"stopping","server_now_ms":2,"deadline_ms":1,"revision":"r"}""", SpeakerSleepResult.Ok)]
+    [InlineData(200, """{"state":"failed","server_now_ms":2,"deadline_ms":0,"revision":"r"}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"failed","server_now_ms":2,"deadline_ms":1,"revision":"r","message":false}""", SpeakerSleepResult.Unconfirmed)]
+    [InlineData(200, """{"state":"failed","server_now_ms":2,"deadline_ms":1,"revision":"r","message":"未暂停"}""", SpeakerSleepResult.Ok)]
     [InlineData(503, "{}", SpeakerSleepResult.Unconfirmed)]
     public async Task HttpDistinguishesUnsupportedFromDeniedAndUnknown(int status, string body, SpeakerSleepResult expected)
     {
@@ -75,6 +98,34 @@ public sealed class SpeakerSleepTests
         FakeServer.Answer(await server.NextAsync(), status, body);
         Assert.Equal(expected, (await read).Result);
         Assert.Equal(status == 403, modeChanged);
+    }
+
+    [Theory]
+    [InlineData(15, 404, """{"error":"not_found"}""")]
+    [InlineData(15, 200, """{"state":"idle","server_now_ms":1,"deadline_ms":0,"revision":"0"}""")]
+    [InlineData(15, 200, """{"state":"active","server_now_ms":1,"deadline_ms":2,"revision":"old"}""")]
+    [InlineData(15, 200, """{"state":"failed","server_now_ms":2,"deadline_ms":1,"revision":"new"}""")]
+    [InlineData(0, 200, """{"state":"stopping","server_now_ms":2,"deadline_ms":1,"revision":"old"}""")]
+    [InlineData(0, 200, """{"state":"active","server_now_ms":1,"deadline_ms":2,"revision":"new"}""")]
+    public async Task HttpWriteMustConfirmTheRequestedTransition(int minutes, int status, string body)
+    {
+        using var server = new FakeServer();
+        using var api = new HttpTrackFerryApiClient(server.Url);
+        var save = api.SetSpeakerSleepAsync(A.Id, minutes, "old");
+        FakeServer.Answer(await server.NextAsync(), status, body);
+        Assert.Equal(SpeakerSleepResult.Unconfirmed, (await save).Result);
+    }
+
+    [Fact]
+    public async Task InterruptedReadCannotEnableLegacySleep()
+    {
+        using var server = new FakeServer();
+        using var api = new HttpTrackFerryApiClient(server.Url);
+        using var stop = new CancellationTokenSource();
+        var pending = api.GetSpeakerSleepAsync(A.Id, stop.Token);
+        await server.NextAsync();
+        stop.Cancel();
+        Assert.Equal(SpeakerSleepResult.Unconfirmed, (await pending).Result);
     }
 
     [Fact]
@@ -119,6 +170,128 @@ public sealed class SpeakerSleepTests
         Assert.Equal<SpeakerSleepResult?>(SpeakerSleepResult.Ok, await s.Store.ChangeSpeakerSleepAsync(A, 0, s.Store.SpeakerSleep!));
         Assert.Equal(new[] { (A.Id, 15, "0"), (A.Id, 0, "rev-a") }, s.Results.Writes);
         Assert.Equal(Idle, s.Store.SpeakerSleep);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    public async Task PollKeepsTheVisiblePlanUsableButCannotRetargetAClick(int minutes)
+    {
+        using var s = new Scene();
+        var plan = Active with { Timer = Active.Timer! with { DeadlineMs = 560_000 } };
+        s.Results.Read = _ => Task.FromResult(plan);
+        await s.Store.SelectOutputTargetAsync(A);
+        await s.Store.RefreshSpeakerSleepAsync();
+        var shown = s.Store.SpeakerSleep!;
+        s.Clock.Advance(TimeSpan.FromSeconds(12));
+        plan = plan with { Timer = plan.Timer! with { ServerNowMs = 513_000 } };
+        await s.Store.RefreshSpeakerSleepAsync();
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(47), s.Store.SpeakerSleepRemaining);
+        Assert.True(s.Store.CanChangeSpeakerSleep(A, minutes, shown));
+
+        s.Clock.Advance(TimeSpan.FromSeconds(12));
+        var poll = new TaskCompletionSource<SpeakerSleepReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Results.Read = _ => poll.Task;
+        var pending = s.Store.RefreshSpeakerSleepAsync();
+        Assert.Null(await s.Store.ChangeSpeakerSleepAsync(A, minutes, shown));
+        poll.SetResult(plan with { Timer = plan.Timer! with { Revision = "rev-b", ServerNowMs = 525_000 } });
+        await pending;
+        Assert.False(s.Store.CanChangeSpeakerSleep(A, minutes, shown));
+        Assert.Null(await s.Store.ChangeSpeakerSleepAsync(A, minutes, shown));
+        Assert.Empty(s.Results.Writes);
+
+        s.Results.Write = (_, _, _) => Task.FromResult(minutes == 0 ? Idle : Active);
+        Assert.Equal<SpeakerSleepResult?>(SpeakerSleepResult.Ok,
+            await s.Store.ChangeSpeakerSleepAsync(A, minutes, s.Store.SpeakerSleep!));
+        Assert.Equal((A.Id, minutes, "rev-b"), Assert.Single(s.Results.Writes));
+    }
+
+    [Fact]
+    public async Task IdenticalRevisionsCannotCrossOutputsOrReturnToAnOldMenu()
+    {
+        using var s = new Scene();
+        await s.Store.SelectOutputTargetAsync(A);
+        await s.Store.RefreshSpeakerSleepAsync();
+        var shown = s.Store.SpeakerSleep!;
+        foreach (var target in new[] { B, A })
+        {
+            await s.Store.SelectOutputTargetAsync(target);
+            await s.Store.RefreshSpeakerSleepAsync();
+            Assert.Null(await s.Store.ChangeSpeakerSleepAsync(target, 15, shown));
+        }
+        Assert.Empty(s.Results.Writes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReadAndWriteUseRequestMidpointAndLockAtDeadline(bool write)
+    {
+        using var s = new Scene();
+        var slow = new TaskCompletionSource<SpeakerSleepReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await s.Store.SelectOutputTargetAsync(A);
+        if (write) await s.Store.RefreshSpeakerSleepAsync();
+        s.Results.Read = _ => slow.Task;
+        s.Results.Write = (_, _, _) => slow.Task;
+        Task pending = write ? s.Store.ChangeSpeakerSleepAsync(A, 15, s.Store.SpeakerSleep!) : s.Store.RefreshSpeakerSleepAsync();
+        s.Clock.Advance(TimeSpan.FromSeconds(4));
+        slow.SetResult(Active);
+        await pending;
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(7), s.Store.SpeakerSleepRemaining);
+        s.Clock.Advance(TimeSpan.FromSeconds(7));
+        Assert.Equal<TimeSpan?>(TimeSpan.Zero, s.Store.SpeakerSleepRemaining);
+        await AssertReadOnly();
+        s.Results.Read = _ => Task.FromResult(Active with { Timer = Active.Timer! with { ServerNowMs = 509_001 } });
+        await s.Store.RefreshSpeakerSleepAsync();
+        Assert.Equal(2, s.Results.Reads.Count);
+        await AssertReadOnly();
+        s.Results.Read = _ => Task.FromResult(Active with { Timer = Active.Timer! with { Phase = SpeakerSleepPhase.Stopping } });
+        await s.Store.RefreshSpeakerSleepAsync(force: true);
+        await AssertReadOnly();
+        Assert.Equal(write ? 1 : 0, s.Results.Writes.Count);
+        Assert.Empty(s.Results.Pauses);
+
+        async Task AssertReadOnly()
+        {
+            var shown = s.Store.SpeakerSleep!;
+            foreach (var minutes in new[] { 0, 30 })
+            {
+                Assert.False(s.Store.CanChangeSpeakerSleep(A, minutes, shown));
+                Assert.Null(await s.Store.ChangeSpeakerSleepAsync(A, minutes, shown));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FirstReadAlreadyPastDeadlineIsReadOnlyEvenBeforeTheNextTick()
+    {
+        using var s = new Scene();
+        s.Results.Read = _ => Task.FromResult(Active with { Timer = Active.Timer! with { ServerNowMs = 509_001 } });
+        await s.Store.SelectOutputTargetAsync(A);
+        await s.Store.RefreshSpeakerSleepAsync();
+        var shown = s.Store.SpeakerSleep!;
+        Assert.Equal<TimeSpan?>(TimeSpan.Zero, s.Store.SpeakerSleepRemaining);
+        Assert.False(s.Store.CanChangeSpeakerSleep(A, 0, shown));
+        Assert.Null(await s.Store.ChangeSpeakerSleepAsync(A, 15, shown));
+        Assert.Empty(s.Results.Writes);
+    }
+
+    [Fact]
+    public async Task FailedWriteIsNotSuccessAndOnlySchedulesARead()
+    {
+        using var s = new Scene();
+        var failed = Active with { Timer = Active.Timer! with { Phase = SpeakerSleepPhase.Failed, Message = "未暂停" } };
+        await s.Store.SelectOutputTargetAsync(A);
+        await s.Store.RefreshSpeakerSleepAsync();
+        s.Results.Write = (_, _, _) => Task.FromResult(failed);
+        Assert.Equal<SpeakerSleepResult?>(SpeakerSleepResult.Unconfirmed,
+            await s.Store.ChangeSpeakerSleepAsync(A, 15, s.Store.SpeakerSleep!));
+        s.Results.Read = _ => Task.FromResult(failed);
+        await s.Store.RefreshSpeakerSleepAsync();
+        Assert.Equal(failed, s.Store.SpeakerSleep);
+        Assert.True(s.Store.CanChangeSpeakerSleep(A, 15, s.Store.SpeakerSleep!));
+        Assert.Single(s.Results.Writes);
+        Assert.Empty(s.Results.Pauses);
     }
 
     [Theory]
@@ -215,6 +388,28 @@ public sealed class SpeakerSleepTests
         await s.Store.CheckSleepAsync();
         if (cancel || upgrade || revoke) Assert.Empty(s.Results.Pauses);
         else Assert.Equal(A.Id, Assert.Single(s.Results.Pauses));
+        Assert.Empty(s.Results.Writes);
+    }
+
+    [Fact]
+    public async Task UpgradeFoundAtLegacyDeadlineLocksOutFallbackAcrossSpeakers()
+    {
+        using var s = new Scene();
+        s.Results.Read = _ => Task.FromResult(Old);
+        await s.Store.SelectOutputTargetAsync(A);
+        await s.Store.RefreshSpeakerSleepAsync();
+        Assert.True(s.Store.ScheduleSleep(A, s.Now));
+        await s.Store.SelectOutputTargetAsync(B);
+        await s.Store.RefreshSpeakerSleepAsync();
+        var shown = s.Store.SpeakerSleep!;
+        s.Results.Read = _ => Task.FromResult(Idle);
+        await s.Store.CheckSleepAsync();
+        Assert.Null(await s.Store.ChangeSpeakerSleepAsync(B, 15, shown));
+        s.Results.Read = _ => Task.FromResult(Old);
+        await s.Store.RefreshSpeakerSleepAsync(force: true);
+        Assert.Equal(SpeakerSleepResult.Unconfirmed, s.Store.SpeakerSleep!.Result);
+        Assert.False(s.Store.ScheduleSleep(B, s.Now));
+        Assert.Empty(s.Results.Pauses);
         Assert.Empty(s.Results.Writes);
     }
 

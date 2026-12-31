@@ -149,7 +149,8 @@ public sealed partial class MainWindow
         flyout.Items.Add(finish);
 
         var nonSpeakerPlan = store.NonSpeakerClientSleepTarget;
-        SpeakerSleepReply? displayed = null;
+        SpeakerSleepReply? menuPlan = null;
+        const string changedHint = "音箱定时已变化，请重新打开菜单核对";
         async Task ChangeAsync(int minutes)
         {
             if (!StillSelected()) return;
@@ -164,7 +165,12 @@ public sealed partial class MainWindow
                 RenderSleepTimer();
                 return;
             }
-            if (!CanShowSpeakerSleep || displayed is not { } expected) return;
+            if (!CanShowSpeakerSleep || menuPlan is not { } expected) return;
+            if (!ReferenceEquals(expected, store.SpeakerSleep))
+            {
+                ShowToast(changedHint, ToastKind.Error);
+                return;
+            }
             var change = store.ChangeSpeakerSleepAsync(target, minutes, expected);
             RenderSleepTimer();
             var result = await change;
@@ -175,8 +181,9 @@ public sealed partial class MainWindow
                     ? "本机将尝试暂停音箱，请保持连接" : $"已为「{target.Name}」设置服务端定时");
             else
             {
-                ShowToast(SpeakerSleepHint(result.Value), ToastKind.Error);
-                if (result is SpeakerSleepResult.Conflict or SpeakerSleepResult.Unconfirmed) RefreshSleepTimer();
+                ShowToast(result == SpeakerSleepResult.Unconfirmed
+                    ? "未确认操作成功，正在重新读取音箱定时" : SpeakerSleepHint(result.Value), ToastKind.Error);
+                RefreshSleepTimer();
             }
         }
 
@@ -197,18 +204,19 @@ public sealed partial class MainWindow
         }
         _renderSleepMenu = () =>
         {
-            displayed = CanShowSpeakerSleep && StillSelected() ? store.SpeakerSleep : null;
-            var legacy = displayed?.Result == SpeakerSleepResult.Unsupported;
-            var timer = displayed?.Timer;
-            var busy = store.SpeakerSleepBusy;
+            var displayed = CanShowSpeakerSleep && StillSelected() ? store.SpeakerSleep : null;
+            if (displayed?.Result is SpeakerSleepResult.Ok or SpeakerSleepResult.Unsupported)
+                menuPlan ??= displayed;
             var canChange = StillSelected() && (local || !speaker && _services.CanUseHomeControl ||
-                speaker && !busy && (legacy && target.CanTakeOverSpeaker || timer is { Phase: not SpeakerSleepPhase.Stopping }));
+                speaker && CanShowSpeakerSleep && menuPlan is { } plan && store.CanChangeSpeakerSleep(target, 15, plan));
             foreach (var item in choices) item.IsEnabled = canChange;
-            cancel.IsEnabled = canChange && (speaker && !legacy ? timer is { Phase: not SpeakerSleepPhase.Idle } :
-                speaker ? store.ClientSleepRemainingFor(target) != null :
+            cancel.IsEnabled = canChange && (speaker ? store.CanChangeSpeakerSleep(target, 0, menuPlan!) :
                 nonSpeakerPlan is not null && (store.ClientSleepRemainingFor(nonSpeakerPlan) != null || store.ClientPauseAtEndFor(nonSpeakerPlan)));
             if (!speaker) return;
             var detail = SpeakerSleepMenuDetail(store, target, displayed);
+            if (menuPlan != null && !ReferenceEquals(menuPlan, displayed) &&
+                displayed?.Result is SpeakerSleepResult.Ok or SpeakerSleepResult.Unsupported)
+                detail = $"{changedHint} · {detail}";
             var title = $"{target.Name} · {detail}";
             if (status.Text != title) status.Text = title;
         };

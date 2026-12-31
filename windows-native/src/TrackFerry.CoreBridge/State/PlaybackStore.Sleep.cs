@@ -95,6 +95,7 @@ public sealed partial class PlaybackStore
                 // 旧服升级或设备退出接管后，旧客户端的倒计时不能再发暂停。
                 var capability = await api.GetSpeakerSleepAsync(target.Id, ct);
                 if (!StillAllowed()) return;
+                ObserveSpeakerSleepSupport(api, capability);
                 if (capability.Result != SpeakerSleepResult.Unsupported)
                 {
                     if (capability.Result is SpeakerSleepResult.Ok or SpeakerSleepResult.DeviceOff or SpeakerSleepResult.NoDevice) return;

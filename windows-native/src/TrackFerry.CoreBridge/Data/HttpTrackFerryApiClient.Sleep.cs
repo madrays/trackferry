@@ -37,15 +37,16 @@ public sealed partial class HttpTrackFerryApiClient
             CheckMode(response, body);
             if (!AllowsRequest(path) || response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
                 return new(SpeakerSleepResult.Forbidden);
-            return ParseSpeakerSleep(response.StatusCode, body);
+            var reply = ParseSpeakerSleep(response.StatusCode, body, !minutes.HasValue);
+            return minutes is { } requested ? reply.CheckWrite(requested, expectedRevision!) : reply;
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or ObjectDisposedException)
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or InvalidOperationException)
         {
             return new(SpeakerSleepResult.Unconfirmed);
         }
     }
 
-    private static SpeakerSleepReply ParseSpeakerSleep(HttpStatusCode status, string body)
+    private static SpeakerSleepReply ParseSpeakerSleep(HttpStatusCode status, string body, bool isRead)
     {
         JsonElement root = default;
         try
@@ -60,10 +61,7 @@ public sealed partial class HttpTrackFerryApiClient
             HttpStatusCode.NotFound when code == "no_device" => new(SpeakerSleepResult.NoDevice),
             HttpStatusCode.Conflict when code == "device_off" => new(SpeakerSleepResult.DeviceOff),
             HttpStatusCode.Conflict when code == "revision_conflict" => new(SpeakerSleepResult.Conflict),
-            HttpStatusCode.NotFound when code == "not_found" || body.Trim() == "404 page not found" => new(SpeakerSleepResult.Unsupported),
-            HttpStatusCode.MethodNotAllowed when code == "method_not_allowed" ||
-                string.IsNullOrWhiteSpace(body) || body.Trim().Equals("method not allowed", StringComparison.OrdinalIgnoreCase)
-                => new(SpeakerSleepResult.Unsupported),
+            HttpStatusCode.NotFound when isRead && code == "not_found" => new(SpeakerSleepResult.Unsupported),
             HttpStatusCode.OK => ParseSpeakerSleepTimer(root),
             _ => new(SpeakerSleepResult.Unconfirmed)
         };
@@ -82,8 +80,10 @@ public sealed partial class HttpTrackFerryApiClient
         var now = GetLong(root, "server_now_ms", -1);
         var deadline = GetLong(root, "deadline_ms", -1);
         var revision = GetString(root, "revision");
-        if (phase is null || now < 0 || deadline < 0 || string.IsNullOrWhiteSpace(revision) ||
-            (phase == SpeakerSleepPhase.Idle ? deadline != 0 : deadline == 0 || revision == "0"))
+        var maxMs = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+        if (phase is null || now <= 0 || now > maxMs || deadline > maxMs || string.IsNullOrWhiteSpace(revision) ||
+            !ValidStrings(root, "message") ||
+            (phase == SpeakerSleepPhase.Idle ? deadline != 0 || revision != "0" : deadline <= 0 || revision == "0"))
             return new(SpeakerSleepResult.Unconfirmed);
         return new(SpeakerSleepResult.Ok, new(phase.Value, now, deadline, revision, GetString(root, "message")));
     }

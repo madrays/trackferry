@@ -281,7 +281,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (apiClient is not null && !ReferenceEquals(_apiClient, apiClient))
         {
             ForgetSpeakerSleepView();
-            _speakerSleepSupportedBy = null;
+            // 同一台服务端重连可能重建 HTTP 客户端，仍沿用已确认的接口能力。
+            _speakerSleepSupportedBy = _speakerSleepSupportedBy is HttpTrackFerryApiClient { ExpectedServerId.Length: > 0 } previous &&
+                apiClient is HttpTrackFerryApiClient next && previous.ExpectedServerId == next.ExpectedServerId ? apiClient : null;
             if (_sleepTarget?.Kind == OutputTargetKind.XiaoAiSpeaker) CancelSleep();
             if (_apiClient is not null) _apiClient.LiveFlowReceived -= OnLiveFlowReceived;
             _view = new();
