@@ -725,13 +725,6 @@ func (d *Dispatcher) OnOther(ctx context.Context, dev string, recognizedMS int64
 	if h.Audio {
 		d.forgetLocked(dev)
 	}
-	if h.Control == ControlStop && d.OnStop != nil {
-		at := h.At
-		if at.IsZero() {
-			at = time.Now()
-		}
-		d.OnStop(dev, at)
-	}
 	d.Engine.Hear(dev, h)
 }
 

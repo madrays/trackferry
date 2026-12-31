@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"trackferry/internal/home"
 	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 	"trackferry/internal/xiaomi"
@@ -141,12 +140,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "not_done", takeover.Describe(err))
 		return
 	}
-	if req.Action == takeover.ControlStop && s.Home != nil {
+	if req.Action == takeover.ControlStop {
 		s.Home.Stopped(d.DeviceID, time.Now())
 	}
-	if s.Home != nil {
-		s.Home.Look(d.DeviceID)
-	}
+	s.Home.Look(d.DeviceID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -173,14 +170,7 @@ func (s *Server) controlState(w http.ResponseWriter, r *http.Request) {
 		Volume *int            `json:"volume"`
 		Mode   string          `json:"mode"`
 		Queue  *takeover.Queue `json:"queue"` // null: nothing to skip
-	}{State: home.Idle}
-	if s.Home != nil {
-		out.State = s.Home.PlayerState(d, p, s.Engine != nil && s.Engine.Playing(d.DeviceID), started)
-	} else if p.Playing() {
-		out.State = home.Playing
-	} else if p.Status == xiaomi.PlayPaused {
-		out.State = home.Paused
-	}
+	}{State: s.Home.PlayerState(d, p, s.Engine.Playing(d.DeviceID), started)}
 	if s.Dispatcher != nil {
 		out.Mode, out.Queue = s.Dispatcher.PlayMode(r.Context(), d.DeviceID), s.Dispatcher.Queue(d.DeviceID)
 	}

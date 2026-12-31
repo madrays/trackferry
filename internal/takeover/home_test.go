@@ -2,6 +2,7 @@ package takeover
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -135,4 +136,34 @@ func TestNativePlaybackSeenWhileHAWasAway(t *testing.T) {
 	if got := tr.PlayerState(d, p, false, time.Now()); got != home.Paused {
 		t.Fatalf("native pause after background playback: %s", got)
 	}
+}
+
+func TestFailedStartKeepsStoppedPauseIdle(t *testing.T) {
+	e, sp, _ := setup(t)
+	tracker := home.New(home.Source{}, e.log, home.DefaultCadence)
+	e.Playback = tracker
+	device := store.Device{DeviceID: "d1", CoverAudioID: xiaomi.OurAudioID}
+	tracker.Stopped(device.DeviceID, time.Now())
+	sp.playing = xiaomi.OurAudioID
+	sp.playErr = errors.New("local fake push failure")
+	e.sp = prompt{homePausedSpeaker{Speaker: sp}}
+	r := req(sp)
+	r.Kind = "push"
+	if _, err := e.Start(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	<-e.device("d1").runDone
+	status, err := e.SpeakerStatus(t.Context(), "d1")
+	if err != nil || status.Status != xiaomi.PlayPaused {
+		t.Fatalf("speaker status=%+v err=%v", status, err)
+	}
+	if got := tracker.PlayerState(device, status, e.Playing("d1"), time.Now()); got != home.Idle {
+		t.Fatalf("failed start erased stop state: %s", got)
+	}
+}
+
+type homePausedSpeaker struct{ Speaker }
+
+func (homePausedSpeaker) PlayStatus(context.Context, string) (xiaomi.PlayStatus, error) {
+	return xiaomi.PlayStatus{Status: xiaomi.PlayPaused, AudioID: xiaomi.OurAudioID}, nil
 }

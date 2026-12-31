@@ -291,9 +291,6 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	if req.Track.onStart != nil {
 		req.Track.onStart(req.Track.Fetched)
 	}
-	if e.Playback != nil {
-		e.Playback.Playing(req.DeviceID, e.now())
-	}
 
 	own := run // the goroutine's copy; the caller gets the snapshot below
 	go func() {
