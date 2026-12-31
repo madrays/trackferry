@@ -8,6 +8,7 @@ import (
 
 	"trackferry/internal/listrules"
 	"trackferry/internal/online"
+	"trackferry/internal/store"
 	"trackferry/internal/takeover"
 )
 
@@ -101,6 +102,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 
 // queueChange plays one of the songs that come, or takes it off the list.
 func (s *Server) queueChange(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	var req struct {
 		Action string `json:"action"` // play | remove
 		Now    bool   `json:"now"`    // remove: the song that is on
@@ -128,13 +130,13 @@ func (s *Server) queueChange(w http.ResponseWriter, r *http.Request) {
 		}
 		err = s.Dispatcher.RemoveCurrent(r.Context(), d.DeviceID)
 	case req.Action == "remove":
-		err = s.Dispatcher.Remove(dev, req.Pick)
+		err = s.Dispatcher.Remove(r.Context(), dev, req.Pick)
 	default:
 		writeError(w, http.StatusBadRequest, "bad_action", "action 只能是 play 或 remove")
 		return
 	}
 	switch {
-	case errors.Is(err, takeover.ErrNoQueue), errors.Is(err, takeover.ErrMoved), errors.Is(err, takeover.ErrNoSong):
+	case errors.Is(err, store.ErrSleepConflict), errors.Is(err, takeover.ErrNoQueue), errors.Is(err, takeover.ErrMoved), errors.Is(err, takeover.ErrNoSong):
 		writeError(w, http.StatusConflict, "moved", err.Error())
 	case err != nil:
 		logErr("队列操作没做成", r.URL.Path, err)

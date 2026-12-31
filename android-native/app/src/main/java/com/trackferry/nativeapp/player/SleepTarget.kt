@@ -48,8 +48,16 @@ private suspend fun NetworkRepository.moment(target: OutputTarget): RemoteMoment
 internal suspend fun NetworkRepository.waitToPause(target: OutputTarget, plan: SleepTarget) {
     check(plan.id == target.id && !plan.local && canUseHomeControl) { "播放设备已变化" }
     val owner = ListSession()
+    val speaker = target.kind == OutputKind.XiaoAi
+    if (speaker) check(timerAllowed(target.id)) { "音箱未接管或未放行" }
     if (!plan.afterSong) delay((plan.deadline - System.currentTimeMillis()).coerceAtLeast(0))
     owner.checkCurrent()
+    if (speaker && !plan.afterSong) {
+        // 旧服升级后，手机不再替服务端暂停。也不能沿用设置时的接管权限。
+        refreshOutputs().getOrThrow()
+        owner.checkCurrent()
+        check(SpeakerTimerSession(target.id).request() == null) { "请重新确认服务端定时" }
+    }
     val first = moment(target)
     var now = first
     if (plan.afterSong) {
@@ -66,7 +74,20 @@ internal suspend fun NetworkRepository.waitToPause(target: OutputTarget, plan: S
             now = moment(target)
         }
     }
+    if (speaker && plan.afterSong && !now.paused) {
+        // 另一位成员可能在本首播放期间设置了分钟定时。
+        owner.checkCurrent()
+        val session = SpeakerTimerSession(target.id)
+        val timer = session.request()
+        check(timer?.running != true) { "服务端已有定时" }
+        if (timer == null) refreshOutputs().getOrThrow()
+        currentCoroutineContext().ensureActive()
+        owner.checkCurrent()
+        session.pause(now.run, timer)
+        return
+    }
     currentCoroutineContext().ensureActive()
     owner.checkCurrent()
+    if (speaker) check(timerAllowed(target.id)) { "音箱未接管或未放行" }
     if (!now.paused) now.pause()
 }

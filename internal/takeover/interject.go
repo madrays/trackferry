@@ -140,6 +140,7 @@ func (e *Engine) alone(ctx context.Context, dev, hardware string, d *device, x i
 	defer cancel(nil)
 	heard := make(chan Heard, 8)
 	d.gen++
+	d.music = false
 	gen := d.gen
 	d.cancel, d.runID, d.heard, d.watching, d.cut = cancel, 0, heard, false, false
 	e.mu.Unlock()

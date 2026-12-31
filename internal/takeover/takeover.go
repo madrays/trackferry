@@ -31,6 +31,7 @@ import (
 	"trackferry/internal/live"
 	"trackferry/internal/logx"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 	"trackferry/internal/xiaomi"
 )
 
@@ -59,6 +60,8 @@ type Track struct {
 	Duration time.Duration // play length when known; 0 = unknown
 	Length   time.Duration // the song's length; unlike Duration it ends nothing by the clock alone
 	Lost     func() bool   // the speaker hung up before it had everything; optional
+
+	handle *stream.Handle // selected audio stream, including resumed slices
 	// Resume prepares the same song from a point and says where it really starts; optional.
 	Resume func(ctx context.Context, at time.Duration) (Track, time.Duration, error)
 	// ResumeWait allows a cold cache to be rebuilt before seeking.
@@ -101,7 +104,8 @@ type Request struct {
 	PlaybackEvent func(PlaybackEvent)
 	Progress      func(positionMS int64, finished bool)
 
-	clips <-chan interjection // announcements for the speaker while this song is on; set by Start
+	holdSleep <-chan sleepHold
+	clips     <-chan interjection // announcements for the speaker while this song is on; set by Start
 }
 
 type PlaybackEvent string
@@ -166,6 +170,7 @@ const (
 
 // Engine runs takeovers. It is safe for concurrent use.
 type Engine struct {
+	timers *sleepService
 	sp     Speaker
 	st     *store.Store
 	log    *slog.Logger
@@ -188,6 +193,17 @@ type Engine struct {
 }
 
 type device struct {
+	playback     stream.Playback
+	alarm        *sleepAlarm
+	failedSleep  string
+	cutoffMS     int64
+	pausedRun    int64 // a successful handoff pause still eligible for automatic return, under control
+	sleepWriteMS int64 // last successful operation, including cancellation; protected by control
+	music        bool
+	audioID      string
+	holdSleep    chan sleepHold
+	runDone      chan struct{}
+
 	run     sync.Mutex // one run at a time per speaker
 	control sync.Mutex // scoped pause and registration of a replacement run
 	cancel  context.CancelCauseFunc
@@ -226,9 +242,22 @@ func New(sp Speaker, st *store.Store, log *slog.Logger, timing Timing) *Engine {
 // Start begins a takeover in the background, cancelling any run in progress on the same
 // speaker, and returns the stored run (state running).
 func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, error) {
-	d := e.device(req.DeviceID)
-	d.control.Lock()
+	return e.start(ctx, req, nil)
+}
+
+// Commit a prepared selection only after the final deadline check under
+// the same control lock that registers this run.
+func (e *Engine) start(ctx context.Context, req Request, commit func(*Request) error) (store.TakeoverRun, error) {
+	d, err := e.lockPlayback(ctx, req.DeviceID, &req)
+	if err != nil {
+		return store.TakeoverRun{}, err
+	}
 	defer d.control.Unlock()
+	if commit != nil {
+		if err := commit(&req); err != nil {
+			return store.TakeoverRun{}, err
+		}
+	}
 	run := store.TakeoverRun{DeviceID: req.DeviceID, CommandID: req.CommandID, Kind: req.Kind, Source: req.Track.Label,
 		StartedMS: e.now().UnixMilli(), UpstreamMS: req.UpstreamMS, Steps: []store.Step{}, Song: req.Song}
 	if err := e.st.StartRun(ctx, &run); err != nil {
@@ -244,6 +273,12 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	d.gen++
 	d.runID = run.ID
+	d.music = req.Kind == "command" || req.Kind == "push"
+	d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
+	done := make(chan struct{})
+	d.runDone = done
+	d.holdSleep = make(chan sleepHold)
+	req.holdSleep = d.holdSleep
 	d.hold++ // a newer run owns the volume from here on, though the older one is still leaving
 	gen := d.gen
 	d.cancel = cancel
@@ -271,6 +306,7 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				req.Ended(how)
 			}()
 		}
+		defer close(done)
 		defer cancel(nil)
 		d.run.Lock()
 		defer d.run.Unlock()
@@ -296,6 +332,11 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				req.AudioID = dev.CoverAudioID
 			}
 		}
+		e.mu.Lock()
+		if d.gen == gen {
+			d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
+		}
+		e.mu.Unlock()
 		how = e.execute(runCtx, req, &own, released, heard, hands, seeks, func() bool {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -385,9 +426,12 @@ type runner struct {
 	playAPI   string // 本次接管当前生效的推流接口（music | url）
 	player    *xiaomi.PlayStatus
 
-	saving bool // a write of the progress is on its way
-	dirty  bool // and there is more to write
-	closed bool // the final write has been made
+	playback *stream.Playback
+
+	saving   bool // a write of the progress is on its way
+	saveDone chan struct{}
+	dirty    bool // and there is more to write
+	closed   bool // the final write has been made
 }
 
 func (r *runner) setPlayAPI(api string) {
@@ -418,6 +462,7 @@ func (r *runner) step(name string, ok bool, detail string) {
 	r.dirty = true
 	if !r.saving && !r.closed {
 		r.saving = true
+		r.saveDone = make(chan struct{})
 		go r.save()
 	}
 	r.mu.Unlock()
@@ -429,6 +474,8 @@ func (r *runner) save() {
 		r.mu.Lock()
 		if !r.dirty || r.closed {
 			r.saving = false
+			close(r.saveDone)
+			r.saveDone = nil
 			r.mu.Unlock()
 			return
 		}
@@ -445,19 +492,20 @@ func (r *runner) settle() {
 	for {
 		r.mu.Lock()
 		if !r.saving {
-			r.closed = true
-			c := *r.run
-			c.Steps = slices.Clone(c.Steps)
-			r.mu.Unlock()
-			r.e.st.SaveRun(context.WithoutCancel(r.ctx), &c)
-			r.mu.Lock()
-			r.closed, r.dirty = false, false
-			r.mu.Unlock()
-			return
+			break
 		}
+		done := r.saveDone
 		r.mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
+		<-done
 	}
+	r.closed = true
+	c := *r.run
+	c.Steps = slices.Clone(c.Steps)
+	r.mu.Unlock()
+	r.e.st.SaveRun(context.WithoutCancel(r.ctx), &c)
+	r.mu.Lock()
+	r.closed, r.dirty = false, false
+	r.mu.Unlock()
 }
 
 // tell hands the web UI a copy of the run. Call with r.mu held or before steps are shared.
@@ -705,7 +753,11 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		return
 	}
 
-	// 3. Push our stream.
+	// 3. Push our stream. Clips and test tones do not replace a song.
+	if req.Kind == "command" || req.Kind == "push" {
+		r.playback = &e.device(dev).playback
+		r.bindStream(req.Track)
+	}
 	confirmed := false
 	reportedStart := false
 	if req.Handoff {
@@ -849,6 +901,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		}
 		altPrepared = true
 		if prepared, ok := req.Track.AltPrepare(ctx); ok && prepared.URL != "" {
+			r.bindStream(prepared)
 			oldAlt := req.Track.AltURL
 			req.Track.AltURL = prepared.URL
 			for i := range fallbackCandidates {
@@ -1034,6 +1087,7 @@ guard:
 		}
 		if err == nil && !confirmed && !fetchedAt.IsZero() && p.Playing() {
 			confirmed, r.phase = true, phasePlaying
+			r.confirmPlayback()
 			e.setWatching(dev, heard, true) // buttons work from here on
 			r.step(StepConfirmed, true, fmt.Sprintf("播放中，进度 %d ms", p.Position))
 			restore()

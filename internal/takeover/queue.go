@@ -51,6 +51,7 @@ type queue struct {
 	startedMS  int64      // when the list began, for saying where it came from
 	move       sync.Mutex // one move at a time
 	jump       int        // latest manual selection, protected by move
+	edits      int        // slot or mode changes while preparing a skip, protected by d.mu
 
 	wishes    []Wish         // asked for by hand, before the list goes on
 	aside     bool           // what plays is one of these; pos is where the list stands
@@ -118,11 +119,13 @@ func (d *Dispatcher) QueueTrack(dev string, id int64, next bool) bool {
 	}
 	if at := slices.Index(q.ids, id); at >= 0 {
 		q.removeSlot(at)
+	} else {
+		q.edits++
 	}
 	if next {
 		at := slices.Index(q.order, q.ids[q.pos])
-		q.ids = slices.Insert(q.ids, q.pos+1, id)
-		q.order = slices.Insert(q.order, at+1, id)
+		q.ids = slices.Insert(slices.Clip(q.ids), q.pos+1, id)
+		q.order = slices.Insert(slices.Clip(q.order), at+1, id)
 		if q.inserted == nil {
 			q.inserted = map[int64]bool{}
 		}
@@ -136,15 +139,15 @@ func (d *Dispatcher) QueueTrack(dev string, id int64, next bool) bool {
 }
 
 // wish takes the next wish that can be played.
-func (d *Dispatcher) wish(ctx context.Context, q *queue) (*routing.Route, bool) {
+func (d *Dispatcher) wish(ctx context.Context, q, pending *queue) (*routing.Route, bool) {
 	for {
 		d.mu.Lock()
-		if len(q.wishes) == 0 || d.queues[q.dev] != q {
+		if len(pending.wishes) == 0 || d.queues[q.dev] != q {
 			d.mu.Unlock()
 			return nil, false
 		}
-		w := q.wishes[0]
-		q.wishes = q.wishes[1:]
+		w := pending.wishes[0]
+		pending.wishes = pending.wishes[1:]
 		d.mu.Unlock()
 		c, cancel := context.WithTimeout(ctx, wishFor)
 		rt, err := w.Route(c)
@@ -156,27 +159,59 @@ func (d *Dispatcher) wish(ctx context.Context, q *queue) (*routing.Route, bool) 
 	}
 }
 
-// choose is what to play when somebody asks for another song.
-func (d *Dispatcher) choose(ctx context.Context, q *queue, by int) (rt *routing.Route, ok bool) {
+// Walk a private cursor until the audio is ready and sleep has been checked.
+// Share the list until an insert, extension or shuffle. q.move serializes
+// starts, but listing edits can still arrive under d.mu.
+type selection struct {
+	pick  *Pick // explicit Jump, revalidated after a slow conversion
+	next  *queue
+	taken []Wish
+}
+
+func (d *Dispatcher) choose(ctx context.Context, q *queue, by int) (*routing.Route, *selection) {
 	d.mu.Lock()
-	was, id := q.aside, q.ids[q.pos]
+	next := &queue{dev: q.dev, list: q.list, ids: slices.Clip(q.ids), order: slices.Clip(q.order), pos: q.pos,
+		web: q.web, solo: q.solo, first: q.first, outside: q.outside, keepOrder: q.keepOrder, edits: q.edits, wishes: q.wishes}
+	was, wishes := q.aside, q.wishes
 	d.mu.Unlock()
+	var rt *routing.Route
+	var ok bool
 	if by > 0 {
-		rt, ok = d.wish(ctx, q)
+		rt, ok = d.wish(ctx, q, next)
+		next.aside = ok
 	}
-	aside := ok
 	if !ok && by < 0 && was { // back to where the list stands
-		rt, ok = d.song(q, id)
+		rt, ok = d.song(next, next.ids[next.pos])
 	}
 	if !ok {
-		rt, ok = d.step(q, by, true)
+		rt, ok = d.step(next, by, true)
 	}
-	if ok {
-		d.mu.Lock()
-		q.aside = aside
-		d.mu.Unlock()
+	if !ok {
+		return nil, nil
 	}
-	return rt, ok
+	return rt, &selection{next: next, taken: wishes[:len(wishes)-len(next.wishes)]}
+}
+
+// d.mu is held. Keep later edits and consume only the wishes we tried.
+func (s *selection) commit(q *queue) error {
+	next := s.next
+	if next.aside {
+		if _, ok := q.find(Pick{Wish: s.taken[len(s.taken)-1].ID}); !ok {
+			return ErrMoved
+		}
+	} else if q.edits != next.edits {
+		return ErrMoved
+	} else {
+		q.ids, q.order, q.pos, q.keepOrder = next.ids, next.order, next.pos, next.keepOrder
+	}
+	if len(s.taken) > 0 {
+		q.wishes = slices.DeleteFunc(slices.Clone(q.wishes), func(w Wish) bool {
+			return slices.ContainsFunc(s.taken, func(t Wish) bool { return t.ID == w.ID })
+		})
+	}
+	q.aside = next.aside
+	q.byHand()
+	return nil
 }
 
 // Modes of a speaker: what comes after a song.
@@ -211,6 +246,11 @@ func (d *Dispatcher) savedMode(ctx context.Context, dev string) string {
 
 // SetPlayMode changes it. The song that plays goes on.
 func (d *Dispatcher) SetPlayMode(ctx context.Context, dev, mode string) error {
+	unlock, err := d.LockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := d.Store.SetSetting(ctx, settingMode+dev, mode); err != nil {
 		return err
 	}
@@ -225,6 +265,7 @@ func (d *Dispatcher) SetPlayMode(ctx context.Context, dev, mode string) error {
 	if q.mode == ModeOrder && q.until.IsZero() {
 		q.until = prefs.followUntil(mode)
 	}
+	q.edits++
 	q.mode = mode
 	if mode == ModeOne {
 		return nil
@@ -297,6 +338,7 @@ var (
 
 // Skip plays the next song (by 1) or the one before (by -1), as a button asks for.
 func (d *Dispatcher) Skip(ctx context.Context, dev string, by int) error {
+	ctx = PlaybackRequest(ctx)
 	q := d.queued(dev)
 	if q == nil {
 		return ErrNoQueue
@@ -306,12 +348,11 @@ func (d *Dispatcher) Skip(ctx context.Context, dev string, by int) error {
 	if d.queued(dev) != q {
 		return ErrNoQueue
 	}
-	rt, ok := d.choose(ctx, q, by)
-	if !ok {
+	rt, choice := d.choose(ctx, q, by)
+	if choice == nil {
 		return ErrNoSong
 	}
-	d.lasts(q) // somebody is listening
-	return d.play(ctx, q, rt, false)
+	return d.play(ctx, q, rt, choice)
 }
 
 // Slot is a song of a list: where it stands, and which it is.
@@ -400,6 +441,7 @@ func (q *queue) find(p Pick) (at int, ok bool) {
 
 // Jump plays one of the songs that come, and goes on from there.
 func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
+	ctx = PlaybackRequest(ctx)
 	q := d.queued(dev)
 	if q == nil {
 		return ErrNoQueue
@@ -432,18 +474,27 @@ func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
 	} else if rt, ok = d.song(q, p.ID); !ok {
 		return errors.New("这首歌暂时读不到")
 	}
+	unlock, err := d.LockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
 	q.jump++
-	return d.playPick(ctx, q, rt, false, &p)
+	unlock()
+	return d.play(ctx, q, rt, &selection{pick: &p})
 }
 
 // selectPick commits a manual jump only after its audio is ready. The old
 // song may have ended or the listener may have changed the list meanwhile.
-func (d *Dispatcher) selectPick(q *queue, p Pick, turn, jump int) error {
+func (d *Dispatcher) selectPick(q *queue, choice *selection, turn, jump int) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.queues[q.dev] != q {
 		return ErrNoQueue
 	}
+	if choice.pick == nil {
+		return choice.commit(q)
+	}
+	p := *choice.pick
 	at, ok := q.find(p)
 	if !ok || q.turn != turn || q.jump != jump {
 		return ErrMoved
@@ -460,7 +511,12 @@ func (d *Dispatcher) selectPick(q *queue, p Pick, turn, jump int) error {
 
 // Remove takes one of the songs that come off the list a speaker plays. Playlists and
 // favourites keep it.
-func (d *Dispatcher) Remove(dev string, p Pick) error {
+func (d *Dispatcher) Remove(ctx context.Context, dev string, p Pick) error {
+	unlock, err := d.LockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
@@ -482,6 +538,7 @@ func (d *Dispatcher) Remove(dev string, p Pick) error {
 }
 
 func (q *queue) removeSlot(at int) {
+	q.edits++
 	id := q.ids[at]
 	q.ids = slices.Delete(slices.Clone(q.ids), at, at+1)
 	delete(q.inserted, id)
@@ -498,6 +555,7 @@ func (q *queue) removeSlot(at int) {
 
 // RemoveCurrent plays the next song and takes the one that was on off the list.
 func (d *Dispatcher) RemoveCurrent(ctx context.Context, dev string) error {
+	ctx = PlaybackRequest(ctx)
 	q := d.queued(dev)
 	if q == nil {
 		return ErrNoQueue
@@ -515,12 +573,11 @@ func (d *Dispatcher) RemoveCurrent(ctx context.Context, dev string) error {
 	if alone {
 		return errors.New("列表里只剩这一首了")
 	}
-	rt, ok := d.choose(ctx, q, 1)
-	if !ok {
+	rt, choice := d.choose(ctx, q, 1)
+	if choice == nil {
 		return ErrNoSong
 	}
-	d.lasts(q)
-	if err := d.play(ctx, q, rt, false); err != nil || !listed {
+	if err := d.play(ctx, q, rt, choice); err != nil || !listed {
 		return err
 	}
 	d.mu.Lock()
@@ -759,6 +816,7 @@ func (d *Dispatcher) After(dev, hardware string, track int64, rt *routing.Route,
 
 // PlayList plays a list on a speaker until something else is asked for.
 func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string, ids []int64, start int64) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	order := slices.Clone(ids)
 	ids = slices.Clone(ids)
 	at := 0
@@ -803,10 +861,31 @@ func (d *Dispatcher) Push(ctx context.Context, dev store.Device, rt *routing.Rou
 }
 
 func (d *Dispatcher) lockStart(dev string) func() {
-	lock, _ := d.startLocks.LoadOrStore(dev, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	lock, _ := d.startLocks.LoadOrStore(dev, make(chan struct{}, 1))
+	ch := lock.(chan struct{})
+	ch <- struct{}{}
+	return func() { <-ch }
+}
+
+// LockPlayback serializes the final queue update and start with sleep. The
+// caller must mark the request before lookup and unlock after Engine.Start.
+func (d *Dispatcher) LockPlayback(ctx context.Context, dev string, tr *live.Trace) (func(), error) {
+	unlock := d.lockStart(dev)
+	if err := ctx.Err(); err != nil {
+		unlock()
+		tr.Done("有了更新的播放请求")
+		return nil, err
+	}
+	if e, ok := d.Engine.(*Engine); ok {
+		device, err := e.lockPlayback(ctx, dev, nil)
+		if err != nil {
+			unlock()
+			tr.Done(err.Error())
+			return nil, err
+		}
+		device.control.Unlock()
+	}
+	return unlock, nil
 }
 
 func (d *Dispatcher) push(ctx context.Context, dev store.Device, rt *routing.Route, ended func() func(End)) (store.TakeoverRun, error) {
@@ -814,6 +893,7 @@ func (d *Dispatcher) push(ctx context.Context, dev store.Device, rt *routing.Rou
 }
 
 func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.Route, ended func() func(End), at time.Duration, handoff bool, progress ...func(int64, bool)) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	if err := ctx.Err(); err != nil {
 		return store.TakeoverRun{}, err
 	}
@@ -846,12 +926,11 @@ func (d *Dispatcher) pushAt(ctx context.Context, dev store.Device, rt *routing.R
 			t.startWith(next)
 		}
 	}
-	unlock := d.lockStart(dev.DeviceID)
-	defer unlock()
-	if err := ctx.Err(); err != nil {
-		tr.Done("有了更新的播放请求")
+	unlock, err := d.LockPlayback(ctx, dev.DeviceID, tr)
+	if err != nil {
 		return store.TakeoverRun{}, err
 	}
+	defer unlock()
 	d.Halt(dev.DeviceID) // prepared successfully; it wins over the prior queue
 	d.Remember(dev.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: rt.List, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, MP3: t.MP3}
@@ -922,6 +1001,9 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 				return nil, false
 			}
 			q.pos = 0
+			if shuffled && !q.keepOrder && asked {
+				q.ids = slices.Clone(q.ids) // a manual selection still shares the current round
+			}
 			if shuffled && !q.keepOrder && len(q.ids) > 2 {
 				// as on every output: shuffle again with the song just played first, go on to the second
 				last := len(q.ids) - 1
@@ -973,11 +1055,11 @@ func (d *Dispatcher) advance(q *queue, n int) {
 	}
 	var rt *routing.Route
 	ok := false
-	if rt, ok = d.wish(ctx, q); ok {
+	if rt, ok = d.wish(ctx, q, q); ok {
 		d.mu.Lock()
 		q.aside = true
 		d.mu.Unlock()
-		if err := d.play(ctx, q, rt, true); err != nil {
+		if err := d.play(ctx, q, rt, nil); err != nil {
 			end(err.Error())
 		}
 		return
@@ -1005,7 +1087,7 @@ func (d *Dispatcher) advance(q *queue, n int) {
 		end("后面的歌暂时读不到")
 		return
 	}
-	if err := d.play(ctx, q, rt, true); err != nil {
+	if err := d.play(ctx, q, rt, nil); err != nil {
 		end(err.Error())
 	}
 }
@@ -1019,20 +1101,16 @@ func (d *Dispatcher) finished(q *queue, n int) {
 	}
 }
 
-// play starts a song of a queue. over: the one before it has ended, so nothing needs silencing.
-func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, over bool) error {
-	return d.playPick(ctx, q, rt, over, nil)
-}
-
-func (d *Dispatcher) playPick(ctx context.Context, q *queue, rt *routing.Route, over bool, pick *Pick) error {
+// A nil choice follows a song that already ended and needs no silencing.
+func (d *Dispatcher) play(ctx context.Context, q *queue, rt *routing.Route, choice *selection) error {
+	over := choice == nil
 	d.mu.Lock()
 	by, turn, jump := q.by, q.turn, q.jump
-	asked := pick != nil || q.byHand()
+	auto := over && !q.byHand()
 	d.mu.Unlock()
-	auto := over && !asked
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: auto})
 	t, ok, err := func() (Track, bool, error) {
-		if m := rt.Match(); pick != nil && m != nil && PlainWMA(m.TrackRow) {
+		if m := rt.Match(); choice != nil && choice.pick != nil && m != nil && PlainWMA(m.TrackRow) {
 			// A conversion can take longer than the song still playing.
 			q.move.Unlock()
 			defer q.move.Lock()
@@ -1046,47 +1124,70 @@ func (d *Dispatcher) playPick(ctx context.Context, q *queue, rt *routing.Route, 
 		tr.Done(preparationNote(err))
 		return fmt.Errorf("准备音频失败：%w", err)
 	}
-	unlock := d.lockStart(q.dev)
+	unlock, err := d.LockPlayback(ctx, q.dev, tr)
+	if err != nil {
+		return err
+	}
 	defer unlock()
-	if pick != nil {
-		if err := ctx.Err(); err != nil {
-			tr.Done("有了更新的播放请求")
-			return err
-		}
-		if err := d.selectPick(q, *pick, turn, jump); err != nil {
-			tr.Done(err.Error())
-			return err
-		}
-		d.lasts(q)
+	req := Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Trace: tr, Follows: over}
+	list, err := d.startQueued(ctx, req, q, rt, choice, turn, jump, auto)
+	if err != nil {
+		return err
 	}
-	if d.queued(q.dev) != q {
-		tr.Done("有了更新的口令")
-		return ErrNoQueue
-	}
-	ended := d.turn(q)
+	d.started(q.dev, rt, list)
+	d.warm(q)
+	return nil
+}
+
+// Both voice and button skips hold q.move and the device start lock.
+// Do not advance the cursor, consume a wish or retire the original callback
+// while the engine can still refuse the selection because sleep won.
+func (d *Dispatcher) startQueued(ctx context.Context, req Request, q *queue, rt *routing.Route, choice *selection, turn, jump int, auto bool) (string, error) {
 	list := q.list
-	d.mu.Lock()
-	if q.aside {
-		list = ""
+	var committed bool
+	commit := func(r *Request) error {
+		if choice != nil {
+			if err := d.selectPick(q, choice, turn, jump); err != nil {
+				return err
+			}
+		} else if d.queued(q.dev) != q {
+			return ErrNoQueue
+		}
+		d.mu.Lock()
+		if q.aside {
+			list = ""
+		}
+		d.mu.Unlock()
+		r.Ended = d.turn(q)
+		r.Song = &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: auto, MP3: r.Track.MP3}
+		r.PlaybackEvent = d.playbackEvents(q.dev, rt, list)
+		r.Progress = d.progressOf(q, rt)
+		d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
+		committed = true
+		return nil
 	}
-	d.mu.Unlock()
-	d.Remember(q.dev, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
-	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, Auto: auto, MP3: t.MP3}
-	_, err = d.Engine.Start(ctx, Request{DeviceID: q.dev, Hardware: q.hardware, Kind: "push", Track: t, Song: song, Trace: tr, Follows: over, Ended: ended, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)})
-	if err == nil {
-		d.started(q.dev, rt, list)
+	var err error
+	if e, ok := d.Engine.(*Engine); ok {
+		_, err = e.start(ctx, req, commit)
+	} else if err = commit(&req); err == nil {
+		_, err = d.Engine.Start(ctx, req)
 	}
 	if err != nil {
+		req.Trace.Done(err.Error())
+		if !committed {
+			return "", err
+		}
 		d.mu.Lock()
 		if d.queues[q.dev] == q {
 			delete(d.queues, q.dev)
 		}
 		d.mu.Unlock()
-		tr.Done("没能开始")
-		return errors.New("没能开始：" + err.Error())
+		return "", fmt.Errorf("没能开始：%w", err)
 	}
-	d.warm(q)
-	return nil
+	if choice != nil && req.Kind == "push" {
+		d.lasts(q)
+	}
+	return list, nil
 }
 
 func (d *Dispatcher) name(dev string) string {
@@ -1096,37 +1197,26 @@ func (d *Dispatcher) name(dev string) string {
 	return d.Name(dev)
 }
 
-// skip answers "下一首" and "上一首" while a list plays.
-func (d *Dispatcher) skip(ctx context.Context, q *queue, c store.Command, hardware string, tr *live.Trace) (*routing.Route, Request, bool) {
+func (d *Dispatcher) skip(ctx context.Context, q *queue, c store.Command, tr *live.Trace) (*routing.Route, Track, *selection) {
 	by := 1
 	if c.IntentControl == "previous" {
 		by = -1
 	}
 	start := time.Now()
-	q.move.Lock()
-	defer q.move.Unlock()
-	rt, ok := d.choose(ctx, q, by)
-	if !ok {
-		return nil, Request{}, false
+	rt, choice := d.choose(ctx, q, by)
+	if choice == nil {
+		return nil, Track{}, nil
 	}
-	t, _, err := d.trackOf(ctx, q.dev, rt, tr)
-	if err != nil {
-		if errors.Is(err, errWMAMP3) {
-			rt.Reason = preparationNote(err)
-			return rt, Request{}, false
-		}
-		return nil, Request{}, false
+	t, ok, err := d.trackOf(ctx, q.dev, rt, tr)
+	if errors.Is(err, errWMAMP3) {
+		rt.Reason = preparationNote(err)
+		return rt, Track{}, nil
+	}
+	if err != nil || !ok {
+		return nil, Track{}, nil
 	}
 	rt.MS = time.Since(start).Milliseconds()
-	list := q.list
-	d.mu.Lock()
-	q.byHand() // it has had its turn
-	if q.aside {
-		list = ""
-	}
-	d.mu.Unlock()
-	song := &store.Song{TrackID: rt.TrackID, Title: rt.Title, Artist: rt.Artist, Album: rt.Album, Cover: rt.Cover, DurationMS: rt.DurationMS, List: list, Online: onlineKey(rt), Source: onlineSource(rt), Origin: rt.Origin, MP3: t.MP3}
-	return rt, Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, Song: song, Trace: tr, PlaybackEvent: d.playbackEvents(q.dev, rt, list), Progress: d.progressOf(q, rt)}, true
+	return rt, t, choice
 }
 
 // put adds the song on the speaker to a playlist, or takes it out, and says how it went.
@@ -1376,6 +1466,7 @@ func (d *Dispatcher) PlayItems(ctx context.Context, dev store.Device, list strin
 }
 
 func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	if index < -1 || index >= len(items) || len(items) == 0 {
 		return store.TakeoverRun{}, ErrMoved
 	}
@@ -1475,6 +1566,7 @@ func (d *Dispatcher) Receive(ctx context.Context, dev store.Device, items []Item
 }
 
 func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, items []Item, index int, at time.Duration, next Continuation) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	list := next.List
 	if list == "" {
 		list = "接力播放"

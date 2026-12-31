@@ -18,6 +18,7 @@ import (
 	"trackferry/internal/audio"
 	"trackferry/internal/outside"
 	"trackferry/internal/store"
+	"trackferry/internal/takeover"
 	"trackferry/internal/xiaomi"
 )
 
@@ -213,6 +214,7 @@ func (p *pushRate) take(now time.Time) bool {
 
 // push plays the audio at an address: over what is on ("interrupt"), or as a song is ("play").
 func (s *Server) push(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	c, _ := r.Context().Value(pushConfigCtx{}).(pushConfig)
 	var req struct {
 		Speakers []string `json:"speakers"` // ids or names

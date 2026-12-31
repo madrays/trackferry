@@ -348,6 +348,23 @@ public sealed class MvClientTests : IDisposable
         await Assert.ThrowsAsync<MvFarException>(() => api.ReadMvFarAsync(target));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("unknown")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("9223372036854775808")]
+    public async Task InvalidSpeakerRunNeverSendsAnUnscopedCommand(string entry)
+    {
+        using var api = Client();
+        var target = Target(OutputTargetKind.XiaoAiSpeaker);
+        var now = new MvFarReading(true, true, "12", entry);
+        await Assert.ThrowsAsync<MvFarException>(() => api.PauseMvFarAsync(target, now));
+        await Assert.ThrowsAsync<MvFarException>(() => api.PressMvFarAsync(target, "play", now));
+        await Assert.ThrowsAsync<MvFarException>(() => api.PressMvFarAsync(target, "next", now));
+        Assert.Empty(_asked);
+    }
+
     [Fact]
     public async Task ListenOnlyModeNeverTouchesADevice()
     {
@@ -359,6 +376,9 @@ public sealed class MvClientTests : IDisposable
         await line.PressAsync("play", MvFarReading.Nothing);
         Assert.Equal(MvFarReading.Nothing, await api.ReadMvFarAsync(target));
         await Assert.ThrowsAsync<MvFarException>(() => api.PressMvFarAsync(target, "play", MvFarReading.Nothing));
+        var valid = new MvFarReading(true, true, "12", "31");
+        await Assert.ThrowsAsync<MvFarException>(() => api.PauseMvFarAsync(target, valid));
+        await Assert.ThrowsAsync<MvFarException>(() => api.PressMvFarAsync(target, "next", valid));
         Assert.Empty(_asked);
     }
 }

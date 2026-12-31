@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"trackferry/internal/audio"
@@ -58,6 +59,7 @@ type Handle struct {
 	fetched   chan struct{}
 	restarted chan struct{}
 	hold      chan struct{} // non-nil: a replay from the start waits until it is closed
+	binding   *playbackBinding
 
 	mu                 sync.Mutex
 	first              Fetch
@@ -73,6 +75,61 @@ type Handle struct {
 	probes             bool   // the speaker fetches a clip once before it plays it
 	stray              func() // told when a speaker comes for the clip again once it is over
 	strayAt            time.Time
+}
+
+// Playback belongs to one speaker. A run can have several URLs (routes,
+// seeks and resumes). Keep the previous confirmed run for late retries.
+type Playback struct {
+	confirmed, previous atomic.Int64
+	mu                  sync.Mutex
+	current             *playbackBinding
+}
+
+type playbackBinding struct {
+	speaker *Playback
+	runID   int64
+	expired atomic.Bool
+}
+
+func (b *playbackBinding) replaced() bool {
+	return b != nil && (b.expired.Load() || b.speaker.previous.Load() > b.runID)
+}
+
+// All routes and slices of one push share its lifetime. Called with mu held.
+func (p *Playback) binding(runID int64) *playbackBinding {
+	if p.current == nil || p.current.runID != runID {
+		p.current = &playbackBinding{speaker: p, runID: runID}
+	}
+	return p.current
+}
+
+// ExpirePending prevents a delayed fetch from starting playback after sleep.
+func (p *Playback) ExpirePending(runID int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if runID > p.confirmed.Load() {
+		p.binding(runID).expired.Store(true)
+	}
+}
+
+// Confirm and expiry must agree even if the last status read finishes late.
+func (p *Playback) Confirm(runID int64) {
+	// Run IDs are shared across speakers, so adjacent IDs can be far apart.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if last := p.confirmed.Load(); runID > last && !p.binding(runID).expired.Load() {
+		p.previous.Store(last)
+		p.confirmed.Store(runID)
+	}
+}
+
+// Bind associates an issued address with a push, never a library preload.
+func (h *Handle) Bind(p *Playback, runID int64) {
+	h.mu.Lock()
+	p.mu.Lock()
+	h.binding = p.binding(runID)
+	p.mu.Unlock()
+	h.mu.Unlock()
 }
 
 // Served is how much of a stream the speaker took so far.
@@ -93,29 +150,30 @@ func (h *Handle) Watch(f func(Served)) {
 // counter reports what passes through a response.
 type counter struct {
 	http.ResponseWriter
-	h                                    *Handle
-	last                                 time.Time
-	speechStart, speechSize, speechBytes int64
+	h                    *Handle
+	audio, replay        bool
+	binding              *playbackBinding
+	last                 time.Time
+	start, size, written int64
 }
 
 func (c *counter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *counter) WriteHeader(code int) {
-	h := c.h
-	h.mu.Lock()
+	c.audio = c.audio && (code == http.StatusOK || code == http.StatusPartialContent)
 	var from, to, total int64
 	if _, err := fmt.Sscanf(c.Header().Get("Content-Range"), "bytes %d-%d/%d", &from, &to, &total); err == nil {
-		h.served.Bytes, h.served.Total = from, total
-		c.speechStart, c.speechSize = from, total
-	} else if n, err := strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64); err == nil && code == http.StatusOK {
-		h.served.Bytes, h.served.Total = 0, n
-		c.speechSize = n
+		c.start, c.size = from, total
+	} else if code == http.StatusOK {
+		c.size, _ = strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64)
 	}
-	h.mu.Unlock()
 	c.ResponseWriter.WriteHeader(code)
 }
 
 func (c *counter) Write(b []byte) (int, error) {
+	if c.binding.replaced() {
+		return 0, errors.New("音频已替换")
+	}
 	n, err := c.ResponseWriter.Write(b)
 	c.add(int64(n), false)
 	return n, err
@@ -123,12 +181,22 @@ func (c *counter) Write(b []byte) (int, error) {
 
 func (c *counter) add(n int64, done bool) {
 	h := c.h
+	c.written += n
+	// Some sources ignore bytes=0-0 and send the whole song. A real probe
+	// must leave the last transfer intact, even if the first write was split.
+	speech := h.it != nil && h.it.speech
+	if !speech && (!c.audio || c.written <= 1) {
+		return
+	}
 	h.mu.Lock()
-	h.served.Bytes += n
-	c.speechBytes += n
-	if h.it != nil && h.it.speech && c.speechSize > 0 && c.speechStart <= h.speechCovered {
-		h.speechCovered = max(h.speechCovered, c.speechStart+c.speechBytes)
-		if h.speechCovered >= c.speechSize {
+	if c.replay {
+		h.restartLocked()
+		c.replay = false
+	}
+	h.served.Bytes, h.served.Total = c.start+c.written, c.size
+	if speech && c.size > 0 && c.start <= h.speechCovered {
+		h.speechCovered = max(h.speechCovered, c.start+c.written)
+		if h.speechCovered >= c.size {
 			h.speechDelivered = true
 			if h.speechEnding {
 				h.it.data = nil
@@ -146,6 +214,14 @@ func (c *counter) add(n int64, done bool) {
 
 // Fetched is closed on the first request for the stream.
 func (h *Handle) Fetched() <-chan struct{} { return h.fetched }
+
+func (h *Handle) restartLocked() {
+	select {
+	case <-h.restarted:
+	default:
+		close(h.restarted)
+	}
+}
 
 // Restarted is closed when the speaker requests the stream from the start again well after
 // its first request: it finished the track and is playing it again (a one-item playlist
@@ -887,19 +963,38 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	h := it.h
 	rng := r.Header.Get("Range")
 	now := time.Now()
-	var replay chan struct{}
+	var replay bool
+	var hold chan struct{}
 	h.mu.Lock()
+	binding := h.binding
+	gone := func() {
+		if s.Log != nil {
+			s.Log.Info("音频　旧播放已替换", "原记录", binding.runID, "新记录", binding.speaker.confirmed.Load(), "方式", r.Method)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusGone)
+	}
+	if binding.replaced() {
+		h.mu.Unlock()
+		gone()
+		return
+	}
 	if h.count == 0 {
 		h.first = Fetch{At: now, Remote: remoteIP(r), Range: rng}
 		close(h.fetched)
-	} else if fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() && (!it.speech || (h.speechDelivered && !h.speechProbePending)) {
-		select {
-		case <-h.restarted:
+	} else if r.Method == http.MethodGet && fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() {
+		// A held replay must notify watch before sending audio. For a
+		// possible one-byte probe, wait for the actual response instead.
+		switch {
+		case it.speech:
+			if h.speechDelivered && !h.speechProbePending {
+				h.restartLocked()
+			}
+		case h.hold != nil && strings.ReplaceAll(rng, " ", "") != "bytes=0-0":
+			h.restartLocked()
+			hold = h.hold
 		default:
-			close(h.restarted)
-		}
-		if !it.speech {
-			replay = h.hold
+			replay = true
 		}
 	}
 	h.count++
@@ -908,18 +1003,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	if s.Log != nil && !it.here {
 		s.Log.Info("音频　音箱来取", "音频", h.Label, "第几次", n, "投放后ms", since.Milliseconds(), "方式", r.Method, "范围", rng, "来自", remoteIP(r))
 	}
-	if replay != nil {
+	if hold != nil {
 		wait := time.NewTimer(replayHold)
+		timedOut := false
 		select {
-		case <-replay:
+		case <-hold:
 			wait.Stop()
 		case <-r.Context().Done():
 			wait.Stop()
 			return
 		case <-wait.C:
-			if s.Log != nil {
-				s.Log.Info("音频　放完后又来取，没等到下一首，照常给", "音频", h.Label)
-			}
+			timedOut = true
+		}
+		if binding.replaced() {
+			gone()
+			return
+		}
+		if timedOut && s.Log != nil {
+			s.Log.Info("音频　放完后又来取，没等到下一首，照常给", "音频", h.Label)
 		}
 	}
 
@@ -933,9 +1034,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Content-Type", it.ctype)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	c := &counter{ResponseWriter: w, h: h}
-	defer c.add(0, true)
-	w = c
+	if it.speech || r.Method != http.MethodHead {
+		c := &counter{ResponseWriter: w, h: h, audio: r.Method == http.MethodGet, replay: replay, binding: binding}
+		defer c.add(0, true)
+		w = c
+	}
 	if it.media != nil {
 		s.serveMedia(w, r, it)
 		return

@@ -458,6 +458,7 @@ public sealed partial class AppServices : IDisposable
         if (e.Mode == Microsoft.Win32.PowerModes.Resume)
         {
             ScheduleRouteRecheck(delayMs: 1200);
+            OnUi(() => MainWindow?.RefreshSleepTimer());
         }
         else if (e.Mode == Microsoft.Win32.PowerModes.Suspend) OnUi(Mv.Halt);
     }
@@ -493,6 +494,7 @@ public sealed partial class AppServices : IDisposable
         var nextBase = RouteManager.ActiveBaseUrl;
         if (client is null || !ReferenceEquals(ApiClient, client) || string.IsNullOrWhiteSpace(nextBase)) return;
         if (!client.UpdateBaseUrl(nextBase)) return;
+        MainWindow?.RefreshSleepTimer();
         try
         {
             client.StopLiveStream();
@@ -644,6 +646,10 @@ public sealed partial class AppServices : IDisposable
         LiveApiClient = connectedClient;
         LiveApiClient.TokenRevoked += (sender, reason) => { if (ReferenceEquals(sender, ApiClient)) HandleTokenRevoked(reason); };
         LiveApiClient.ExperienceChanged += OnExperienceChanged;
+        LiveApiClient.LiveConnected += (sender, _) => OnUi(() =>
+        {
+            if (sender is HttpTrackFerryApiClient current && IsCurrent(current)) MainWindow?.RefreshSleepTimer();
+        });
         LiveApiClient.NetworkChanged += OnNetworkChanged;
         LiveApiClient.PlaybackSourcesChanged += (sender, _) =>
         {

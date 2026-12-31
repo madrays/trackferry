@@ -324,13 +324,18 @@ public sealed partial class HttpTrackFerryApiClient
         MustDo(target.Kind != OutputTargetKind.XiaoAiSpeaker
             ? await TvQueueCommandAsync(target.Id, "pause", now.Index, now.Revision, now.Entry, ct)
             : await SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(target.Id)}/handoff/pause",
-                new { run_id = long.Parse(now.Entry) }, "", ct));
+                new { run_id = MvSpeakerRun(now) }, "", ct));
 
     /// <param name="action">play 或 next</param>
     public async Task PressMvFarAsync(OutputTarget target, string action, MvFarReading now, CancellationToken ct = default) =>
         MustDo(target.Kind != OutputTargetKind.XiaoAiSpeaker
             ? await TvQueueCommandAsync(target.Id, action, now.Index, now.Revision, now.Entry, ct)
-            : await SendSpeakerControlAsync(target.Id, action, null, ct));
+            : await SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(target.Id)}/control",
+                new { action, run_id = MvSpeakerRun(now) }, "", ct));
+
+    // An unscoped play/next is a manual override, so never send one for an MV.
+    private static long MvSpeakerRun(MvFarReading now) =>
+        long.TryParse(now.Entry, out var run) && run > 0 ? run : throw new MvFarException("没有有效的音箱播放记录");
 
     private static void MustDo(ApiActionResult result)
     {

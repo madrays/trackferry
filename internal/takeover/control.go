@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"trackferry/internal/logx"
+	"trackferry/internal/store"
 	"trackferry/internal/xiaomi"
 )
 
@@ -123,10 +124,27 @@ func (e *Engine) InterruptVoice(ctx context.Context, dev string) (sent bool, res
 
 // PauseRun pauses the source of a handoff while holding off replacement runs on that speaker.
 func (e *Engine) PauseRun(ctx context.Context, dev, hardware string, id int64) error {
-	d := e.device(dev)
-	d.control.Lock()
+	return e.PauseRunIfSleepUnchanged(ctx, dev, hardware, id, nil)
+}
+
+// PauseRunIfSleepUnchanged also serializes a client's end-of-track pause with
+// minute timer writes. Ordinary handoffs pass nil and need no timer service.
+func (e *Engine) PauseRunIfSleepUnchanged(ctx context.Context, dev, hardware string, id int64, expected *string) error {
+	d, err := e.lockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
 	defer d.control.Unlock()
 
+	if expected != nil {
+		p, err := e.SleepTimer(ctx, dev)
+		if err != nil {
+			return err
+		}
+		if p.Revision != *expected || p.State != "idle" && p.State != "failed" {
+			return store.ErrSleepConflict
+		}
+	}
 	e.mu.Lock()
 	current, gen := id > 0 && d.cancel != nil && d.runID == id && d.watching, d.gen
 	e.mu.Unlock()
@@ -150,13 +168,24 @@ func (e *Engine) PauseRun(ctx context.Context, dev, hardware string, id int64) e
 	if err == nil && p.Playing() {
 		err = errors.New("小爱仍在播放")
 	}
+	if err == nil && expected == nil {
+		d.pausedRun = id
+	}
 	return err
 }
 
 // Press does what a button asks for, and makes sure it was done: speakers confirm a pause
 // they then ignore.
 func (e *Engine) Press(ctx context.Context, dev, action string) error {
-	d := e.device(dev)
+	var start *Request
+	if action == ControlPlay {
+		start = &Request{DeviceID: dev}
+	}
+	d, err := e.lockPlayback(ctx, dev, start)
+	if err != nil {
+		return err
+	}
+	defer d.control.Unlock()
 	e.mu.Lock()
 	on, watching, cut, gen := d.cancel != nil, d.watching, d.cut, d.gen
 	e.mu.Unlock()
@@ -181,7 +210,7 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 		d.cancel(errStopped)
 	}
 	e.mu.Unlock()
-	err := e.halt(ctx, dev)
+	err = e.halt(ctx, dev)
 	if err != nil && ctx.Err() == nil {
 		err = e.halt(ctx, dev)
 	}
@@ -292,14 +321,19 @@ func (e *Engine) Seek(ctx context.Context, dev string, to time.Duration, runID .
 	if ctx.Err() != nil {
 		return ErrSeekLate
 	}
+	d, err := e.lockPlayback(ctx, dev, nil)
+	if err != nil {
+		return err
+	}
 	e.mu.Lock()
-	d := e.devs[dev]
-	if d == nil || d.seeks == nil {
+	if d.seeks == nil {
 		e.mu.Unlock()
+		d.control.Unlock()
 		return ErrNoSeek
 	}
 	if len(runID) != 0 && runID[0] != d.runID {
 		e.mu.Unlock()
+		d.control.Unlock()
 		return ErrSeekMoved
 	}
 	ctx, cancel := context.WithTimeout(ctx, seekFor+d.resumeWait)
@@ -313,6 +347,7 @@ func (e *Engine) Seek(ctx context.Context, dev string, to time.Duration, runID .
 	default:
 	}
 	e.mu.Unlock()
+	d.control.Unlock()
 	if !sent {
 		return ErrSeekLate
 	}

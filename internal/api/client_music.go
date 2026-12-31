@@ -367,6 +367,7 @@ func (s *Server) clientTVCommand(w http.ResponseWriter, r *http.Request) {
 
 // clientHandoff 统一的播放接力入口，将当前客户端队列与进度接力到小爱音箱或电视。
 func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	var req struct {
 		TargetType string   `json:"target_type"` // speaker | tv
 		TargetID   string   `json:"target_id"`

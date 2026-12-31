@@ -74,7 +74,10 @@ public sealed record OutputTarget(
     bool IsOnline,
     bool SupportsLossless,
     string? CurrentTrackTitle = null
-);
+)
+{
+    public bool CanTakeOverSpeaker { get; init; }
+}
 
 /// <summary>
 /// 单首曲目完整元数据。

@@ -799,6 +799,15 @@ func serve() error {
 		dispatcher.Drop(dev) // a song sent by hand ends a list
 		dispatcher.Remember(dev, title, artist, track, "")
 	}
+	if err := engine.StartSleepTimers(ctx, dispatcher, func() time.Time {
+		status := xm.Status()
+		if !status.Linked || status.RelinkRequired {
+			return time.Time{}
+		}
+		return status.LinkedAt
+	}); err != nil {
+		return fmt.Errorf("恢复睡眠定时: %w", err)
+	}
 	alarmSvc := setupAlarms(ctx, cfg.DataDir, cfg.HolidayURL, st, xm, engine, dispatcher, router, lib, shelf, streams, hub, log)
 	obs.Follows = dispatcher.Follows
 	obs.OnCommand(func(ctx context.Context, c store.Command, hardware, mode string) {
@@ -808,9 +817,6 @@ func serve() error {
 		dispatcher.OnCommand(ctx, c, hardware, mode)
 	})
 	obs.OnOther = func(id string, r xiaomi.Record) {
-		if slices.Contains(r.AnswerTypes, "AUDIO") {
-			dispatcher.Forget(id)
-		}
 		if intent.Volume(r.Query) {
 			go engine.Turned(ctx, id)
 		}
@@ -820,16 +826,13 @@ func serve() error {
 			stop = true
 		}
 		heard := takeover.Heard{Stop: stop, Audio: slices.Contains(r.AnswerTypes, "AUDIO"), Answer: utf8.RuneCountInString(r.Answer)}
-		engine.Hear(id, heard)
+		dispatcher.OnOther(ctx, id, r.Time, heard)
 		if pair, ok, err := st.StereoPairForDevice(ctx, id); err == nil && ok && pair.Active() && pair.PeerDeviceID == id {
 			peer, perr := st.Device(ctx, id)
 			lead, lerr := st.Device(ctx, pair.LeadDeviceID)
 			if perr == nil && lerr == nil && peer.InAccount && peer.Mode == store.ModeTakeover && dispatcher.Allowed(peer.DeviceID) &&
 				lead.InAccount && lead.Mode == store.ModeTakeover && dispatcher.Allowed(lead.DeviceID) {
-				if slices.Contains(r.AnswerTypes, "AUDIO") {
-					dispatcher.Forget(pair.LeadDeviceID)
-				}
-				engine.Hear(pair.LeadDeviceID, heard)
+				dispatcher.OnOther(ctx, pair.LeadDeviceID, r.Time, heard)
 			}
 		}
 	}

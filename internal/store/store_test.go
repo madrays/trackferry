@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -45,8 +46,48 @@ func TestOpenMigratesAndPersistsAcrossReopen(t *testing.T) {
 		t.Fatalf("first boot = %+v, want %+v", got, first)
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 41 {
+	if err != nil || v != 43 {
 		t.Fatalf("schema version = %d, %v", v, err)
+	}
+}
+
+func TestUpgradeSleepKeepsDeadline(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	raw, err := sql.Open("sqlite", path)
+	must(t, err)
+	defer raw.Close()
+	old := &Store{db: raw, rd: raw}
+	_, err = raw.Exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
+	must(t, err)
+	migrations, err := loadMigrations()
+	must(t, err)
+	for _, m := range migrations {
+		if m.version <= 42 {
+			must(t, old.apply(ctx, m))
+		}
+	}
+	_, err = old.SyncDevices(ctx, []DiscoveredDevice{{DeviceID: "room"}}, time.Now())
+	must(t, err)
+	_, err = raw.Exec(`INSERT INTO speaker_sleep(device_id,revision,state,deadline_ms,linked_ms,run_id,audio_id,until_ms)
+		VALUES('room','plan','active',900000,1,7,'old',800000)`)
+	must(t, err)
+	must(t, raw.Close())
+
+	s, err := Open(ctx, path)
+	must(t, err)
+	defer s.Close()
+	plan, err := s.SpeakerSleep(ctx, "room")
+	must(t, err)
+	if plan.Revision != "plan" || plan.State != "active" || plan.DeadlineMS != 900000 || plan.LinkedMS != 1 {
+		t.Fatal(plan)
+	}
+	run := TakeoverRun{DeviceID: "room", Kind: "push"}
+	must(t, s.StartRun(ctx, &run))
+	got, err := s.SpeakerSleep(ctx, "room")
+	must(t, err)
+	if got != plan {
+		t.Fatal(got)
 	}
 }
 
@@ -179,10 +220,9 @@ func TestCommandsDedupAndNote(t *testing.T) {
 func TestTakeoverRunsAndPendingVolume(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "t.db")
+	s, err := Open(ctx, path)
+	must(t, err)
 	defer s.Close()
 	now := time.Now()
 	s.SyncDevices(ctx, []DiscoveredDevice{{DeviceID: "d1", Name: "LX06", Alias: "书房"}}, now)
@@ -196,7 +236,14 @@ func TestTakeoverRunsAndPendingVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	r2 := TakeoverRun{DeviceID: "d1", Kind: "test", Source: "x", StartedMS: now.UnixMilli()}
-	s.StartRun(ctx, &r2)
+	must(t, s.Close())
+	s, err = Open(ctx, path)
+	must(t, err)
+	defer s.Close()
+	must(t, s.StartRun(ctx, &r2))
+	if r2.ID <= r.ID {
+		t.Fatalf("run after restart: %d <= %d", r2.ID, r.ID)
+	}
 	if err := s.FailRunningRuns(ctx, now); err != nil {
 		t.Fatal(err)
 	}

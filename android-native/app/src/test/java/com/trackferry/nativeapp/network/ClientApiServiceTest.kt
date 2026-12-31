@@ -3,12 +3,38 @@ package com.trackferry.nativeapp.network
 import com.trackferry.nativeapp.model.titleWithAlso
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.ui.favoriteMeta
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClientApiServiceTest {
+
+    @Test fun pauseRunOnlyForOrdinaryHandoffAndRevisionOnlyForSongEndGuard() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(204).message("test")
+                .body("".toResponseBody()).build()
+        }.build())
+        api.pauseSpeakerHandoff("http://example.test", "token", "speaker", 19).getOrThrow()
+        api.pauseSpeakerHandoff("http://example.test", "token", "speaker", 20, "rev-3").getOrThrow()
+        val bodies = requests.map { request ->
+            org.json.JSONObject(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+        }
+        assertEquals(setOf("run_id"), bodies[0].keys().asSequence().toSet())
+        assertEquals(19, bodies[0].getInt("run_id"))
+        assertEquals(setOf("run_id", "expected_sleep_revision"), bodies[1].keys().asSequence().toSet())
+        assertEquals("rev-3", bodies[1].getString("expected_sleep_revision"))
+        assertTrue(requests[0].body?.isOneShot() != true)
+        assertTrue(requests[1].body?.isOneShot() == true)
+    }
 
     @Test
     fun speakerListTooLongIsNotTakenForOneSong() {

@@ -3,7 +3,7 @@ import type { Command, Device, LayerName, ObserverStatus, Route, TakeoverRun } f
 import { api, ApiError } from '../api';
 import { useSession } from '../session';
 import { homeReady } from '../permissions';
-import { localPlayer } from '../experience';
+import { experienceVersion, localPlayer } from '../experience';
 import { DesktopList, HistoryButton, RandomButton, SourceChip, TimerButton } from '../local-player/PlayerTools';
 import { Cover } from '../components/Cover';
 import { AcquireButton } from '../components/Acquire';
@@ -39,6 +39,7 @@ import { scrollBehavior, type Place } from '../nav';
 import { isServer, learnSources, line, ms, onlineFrom, outcome, pushed, resolveOrigin, sourceDisplayName, stopLabel, tally } from '../route';
 import { brandPicture, playingPicture, useWater } from '../stage/Stage';
 import { useBrand } from '../brand';
+import { SpeakerSleepButton } from '../components/SpeakerSleepButton';
 
 const PAGE = 50;
 /** Rows of the log shown at once. */
@@ -441,6 +442,8 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const sign = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
   const tail = <>
     {listen ? <TimerButton /> : tv ? <SwitchOutput key={ear} source={tvTarget(tv.id)} devices={devices} /> : isHere ? <SwitchOutput key={ear} source={HERE} devices={devices} /> : deck ? <SwitchOutput key={ear} source={deck.device_id} devices={devices} /> : null}
+    {!listen && deck?.device_id === ear && deck.mode === 'takeover' && deck.takeover_allowed &&
+      <SpeakerSleepButton key={`sleep:${experienceVersion()}:${ear}`} device={deck} />}
     {scene && !tv && !isHere && <button type="button" className="foot-btn foot-flow" onClick={() => navigate(flowOf)} aria-label="看它怎么走" title="流转">{sign('M4 7h7c3 0 3 10 6 10h3M4 17h5M16 7h4M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5')}</button>}
     {talk && <TalkButton />}
     {listen ? <HistoryButton /> : phone && !tv && <button type="button" className="foot-btn" onClick={() => { setPage(0); setHistory(true); }} aria-haspopup="dialog" aria-label="点歌记录" title="点歌记录">{sign('M12 7.5V12l3 2M4.6 9.5A8 8 0 1 1 4 12M4 5.5v4.2h4.2')}</button>}

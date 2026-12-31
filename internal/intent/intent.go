@@ -30,7 +30,7 @@ type Intent struct {
 	Kind    string `json:"kind"`
 	Title   string `json:"title,omitempty"`
 	Artist  string `json:"artist,omitempty"`
-	Control string `json:"control,omitempty"` // pause | resume | next | previous | stop; add | remove | list_add | list_remove; favorites | playlist | album
+	Control string `json:"control,omitempty"` // pause | resume | next | previous | stop | sleep_timer; add | remove | list_add | list_remove; favorites | playlist | album
 	// Follow: only means something right after a song.
 	Follow bool `json:"follow,omitempty"`
 	// InOrder: a folder asked for with 顺序播放 or 循环播放, so not mixed whatever the speaker is set to.
@@ -60,31 +60,34 @@ var enough = map[string]bool{
 // Enough reports a request to stop in words Xiao AI may answer without stopping the song.
 func Enough(query string) bool { return enough[normalize(query)] }
 
-// Spoken 解析对音箱说的话，比 Parse 多认「不想再听」的说法。打字点歌用 Parse：「安静」「晚安」也是歌名。
+// Spoken 解析对音箱说的话，比 Parse 多认睡眠定时和「不想再听」的说法。打字点歌用 Parse：「安静」「晚安」也是歌名。
 func Spoken(query string) Intent {
+	if _, ok := VoiceSleepMinutes(query); ok {
+		return Intent{Kind: KindControl, Control: ControlSleepTimer}
+	}
 	if Enough(query) {
 		return Intent{Kind: KindControl, Control: "stop"}
 	}
 	return Parse(query)
 }
 
+// OnOther 的两个兜底都能关铃。只去掉称呼、语气词和即时修饰，
+// 保留时间、否定和提醒等上下文，让后续按整句匹配。
+var immediatePrefix = regexp.MustCompile(`^(?:现在|立即|立刻|马上)?(?:帮我|给我)?先?`)
+
+func immediateCommand(text string) string {
+	return immediatePrefix.ReplaceAllString(strings.ReplaceAll(normalize(text), " ", ""), "")
+}
+
 // alarmDismissPhrases 仅在闹钟响铃窗口期内用于兜底识别“关闭闹钟”类习惯口令。
 var alarmDismissPhrases = []string{
-	"关闭闹钟", "关掉闹钟", "关闹钟", "取消闹钟", "停止闹钟", "停掉闹钟", "把闹钟关了", "闹钟关了", "别响了", "不要响了", "知道了", "起床了", "我起来了",
+	"关闭闹钟", "关掉闹钟", "关闹钟", "取消闹钟", "停止闹钟", "停掉闹钟", "把闹钟停了", "把闹钟关闭", "把闹钟关了", "把闹钟关掉", "闹钟关了",
+	"别响了", "不要响了", "知道了", "我知道了", "起床了", "我起床了", "我起来了",
 }
 
 // IsAlarmDismiss 报告一句话是否属于闹钟响铃期间用户习惯说的关闭闹钟口令。
 func IsAlarmDismiss(text string) bool {
-	s := strings.TrimSpace(text)
-	if s == "" {
-		return false
-	}
-	for _, p := range alarmDismissPhrases {
-		if strings.Contains(s, p) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(alarmDismissPhrases, immediateCommand(text))
 }
 
 // Request verbs, longest first so "给我放" wins over "放".

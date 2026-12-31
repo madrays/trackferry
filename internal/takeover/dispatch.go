@@ -95,7 +95,8 @@ type Dispatcher struct {
 	queues     map[string]*queue
 	sent       map[string]*stream.Handle // the song each speaker was given last, for keep
 	wished     int64                     // names wishes
-	startLocks sync.Map                  // device ID to mutex, for starting or advancing manual playback
+	startLocks sync.Map                  // device ID to start lock
+	voiceSleep sync.Map                  // target device ID to *voiceSleepOrder
 
 	// Random draws songs of the library to go on with; optional.
 	Random func(n int) []int64
@@ -512,7 +513,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 	h.HoldReplays() // what follows is put on while the speaker waits, not after it began this one again
 	// No Duration: a song the user paused must not be cut off by the clock. Its end is the
 	// speaker asking for the first byte again.
-	track := Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
+	track := Track{handle: h, URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
 		Length: length, Lost: h.Lost, Resume: d.resumerFor(dev, h, tr), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: converted, WMA: wma,
 		onStart: func(fetched <-chan struct{}) {
 			d.mu.Lock()
@@ -557,6 +558,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 							Release:   mh.Release,
 							Length:    length,
 							Lost:      mh.Lost,
+							handle:    mh,
 							Resume:    d.resumerFor(dev, mh, tr),
 							Seekable:  mh.Seekable(),
 							MP3:       true,
@@ -663,7 +665,7 @@ func RoutedResumer(h *stream.Handle, tr *live.Trace, st *store.Store, dev string
 		}
 		Follow(n, tr)
 		n.HoldReplays()
-		track := Track{URL: n.URL, Label: n.Label, Fetched: n.Fetched(), Restarted: n.Restarted(), Release: n.Release, Lost: n.Lost}
+		track := Track{handle: n, URL: n.URL, Label: n.Label, Fetched: n.Fetched(), Restarted: n.Restarted(), Release: n.Release, Lost: n.Lost}
 		if st != nil && streams != nil {
 			if d, err := st.Device(ctx, dev); err == nil {
 				ApplyTrackRoute(&track, n, d, streams)
@@ -696,8 +698,28 @@ func (d *Dispatcher) Halt(dev string) {
 	}
 }
 
+// OnOther handles utterances outside music intent parsing. A late stop or
+// native audio reply must not disturb a new song on either stereo speaker.
+func (d *Dispatcher) OnOther(ctx context.Context, dev string, recognizedMS int64, h Heard) {
+	unlock, err := d.LockPlayback(voicePlaybackRequest(ctx, recognizedMS), dev, nil)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	if h.Audio {
+		d.Forget(dev)
+	}
+	d.Engine.Hear(dev, h)
+}
+
 // OnCommand is the observer callback.
 func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, mode string) {
+	// A timer changes neither the current song nor the generation preparing the next one.
+	if c.IntentKind == intent.KindControl && c.IntentControl == intent.ControlSleepTimer {
+		d.onVoiceSleepTimer(ctx, c, mode)
+		return
+	}
+	ctx = voicePlaybackRequest(ctx, c.UpstreamMS)
 	// 若说话的音箱本身已开启并放行接管，且是已实测确认的立体声副箱，将口令无缝归并到主推音箱执行，
 	// 同时在点歌时压住副箱的小爱抢答；若副箱处于观察模式或未放行，则只保留观察记录，绝不触发播放或静音。
 	heardFrom := c.DeviceID
@@ -710,8 +732,6 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		mode = lead.Mode
 		stereoRelayed = true
 	}
-	ctx, current, done := d.begin(ctx, c.DeviceID)
-	defer done()
 	bg := context.WithoutCancel(ctx)
 	take := mode == store.ModeTakeover && d.Allowed(c.DeviceID)
 	// Why it sounds, or does not.
@@ -747,6 +767,22 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		tr.Done(rt.Reason)
 		stage(store.StageSkipped, "record arrived too late")
 		return
+	}
+	// Admission must precede even begin: a late callback could otherwise
+	// cancel a newer lookup or detach the list it just installed.
+	unlock, err := d.LockPlayback(ctx, c.DeviceID, tr)
+	if err != nil {
+		stage(store.StageSkipped, err.Error())
+		return
+	}
+	ctx, current, done := d.begin(ctx, c.DeviceID)
+	defer done()
+	var list *queue
+	if in.Kind != intent.KindControl && in.Kind != intent.KindFavorite {
+		list = d.unqueue(c.DeviceID)
+	}
+	if in.Kind != intent.KindControl {
+		unlock()
 	}
 	if in.Kind == intent.KindFavorite {
 		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: "只记录，没有收藏"}
@@ -797,36 +833,48 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		return
 	}
 	controlReason := "播放控制由小爱处理"
-	if q := d.queued(c.DeviceID); take && q != nil && (in.Control == "next" || in.Control == "previous") {
-		rt, req, ok := d.skip(ctx, q, c, hardware, tr)
-		if !current() {
+	if q := d.queued(c.DeviceID); in.Kind == intent.KindControl && take && q != nil && (in.Control == "next" || in.Control == "previous") {
+		unlock() // never hold the start lock across lookup or while waiting for q.move
+		q.move.Lock()
+		defer q.move.Unlock()
+		rt, track, choice := d.skip(ctx, q, c, tr)
+		unlock, err = d.LockPlayback(ctx, q.dev, tr)
+		if err != nil {
+			stage(store.StageSkipped, err.Error())
+			return
+		}
+		if !current() || d.queued(q.dev) != q {
+			unlock()
 			tr.Done("同一台音箱有了更新的口令")
 			stage(store.StageSkipped, "superseded while preparing")
 			return
 		}
-		if ok && d.queued(c.DeviceID) == q {
+		if choice != nil {
+			defer unlock()
 			rt.Basis = nil
 			rt.Because("听成", "%s", routing.Heard(c.Query, in))
 			rt.Because("选它", "%s", skipped(q))
 			rt.Because("出声", "%s", act())
-			d.Remember(c.DeviceID, rt.Title, rt.Artist, rt.TrackID, onlineKey(rt))
 			d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
 			tr.Route(*rt)
-			req.Ended = d.turn(q)
-			if _, err := d.Engine.Start(ctx, req); err != nil {
-				d.Drop(c.DeviceID)
-				tr.Done("没能开始接管")
-				stage(store.StageNative, "could not start takeover")
+			req := Request{DeviceID: q.dev, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: track, Trace: tr}
+			if _, err := d.startQueued(ctx, req, q, rt, choice, 0, 0, false); err != nil {
+				stage(store.StageSkipped, err.Error())
 				return
 			}
 			stage(store.StageTakenOver, rt.Source)
 			return
 		}
-		if !ok && rt != nil {
+		if rt != nil {
 			controlReason = rt.Reason
 		}
 	}
 	if in.Kind == intent.KindControl {
+		defer unlock()
+		if !current() {
+			tr.Done("同一台音箱有了更新的口令")
+			return
+		}
 		if in.Control == "next" || in.Control == "previous" {
 			d.Forget(c.DeviceID)
 			d.Drop(c.DeviceID)
@@ -838,7 +886,8 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 		}
 		if take {
 			d.Engine.Release(c.DeviceID)
-			d.Engine.Hear(c.DeviceID, Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)})
+			h := Heard{Control: in.Control, Stop: in.Control == "stop" && intent.Enough(c.Query)}
+			d.Engine.Hear(c.DeviceID, h)
 		}
 		rt := &routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: !take, Reason: controlReason}
 		rt.Because("听成", "%s", routing.Heard(c.Query, in))
@@ -860,8 +909,6 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			defer unquietPeer(true)
 		}
 	}
-	// Whatever is asked for now, the list is over.
-	list := d.unqueue(c.DeviceID)
 	if p, ok := d.previous(c.DeviceID); ok {
 		ctx = routing.After(ctx, p)
 	}
@@ -946,6 +993,16 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 			d.Log.Info("歌单　无法在音箱定位，从单集开头播放", "歌单", rt.List)
 		}
 	}
+	unlock, err = d.LockPlayback(ctx, c.DeviceID, tr)
+	if err != nil {
+		stage(store.StageSkipped, err.Error())
+		return
+	}
+	defer unlock()
+	if !current() {
+		tr.Done("同一台音箱有了更新的口令")
+		return
+	}
 	// 和网页送歌一样记下是哪首：切换输出、电视跟随、接着放都要从这里读，语音点的歌缺了它就当成不是我们的。
 	req := Request{DeviceID: c.DeviceID, Hardware: hardware, Kind: "command", CommandID: c.ID, UpstreamMS: c.UpstreamMS, Track: t, StartAt: offset, Trace: tr, Answer: utf8.RuneCountInString(c.Answer), Song: songOf(rt, t), PlaybackEvent: d.playbackEvents(c.DeviceID, rt, rt.List)}
 	since := time.Now().UnixMilli()
@@ -961,6 +1018,102 @@ func (d *Dispatcher) OnCommand(ctx context.Context, c store.Command, hardware, m
 	unquiet(false) // the run has it now
 	stage(store.StageTakenOver, rt.Source)
 	d.started(c.DeviceID, rt, rt.List)
+}
+
+// The observer starts a goroutine per record. A late callback must not restore
+// a timer cancelled by a newer utterance, including one on the other speaker.
+type voiceSleepOrder struct {
+	mu     sync.Mutex
+	lastMS int64
+}
+
+func (d *Dispatcher) onVoiceSleepTimer(ctx context.Context, c store.Command, mode string) {
+	dev, take := d.voiceSleepTarget(ctx, c.DeviceID, mode)
+	v, _ := d.voiceSleep.LoadOrStore(dev, &voiceSleepOrder{})
+	order := v.(*voiceSleepOrder)
+	order.mu.Lock()
+	defer order.mu.Unlock()
+	// A duplicate callback must not replace the original result with "skipped".
+	if c.ID > 0 {
+		if done, err := d.Store.CommandRouted(context.WithoutCancel(ctx), c.ID); err == nil && done {
+			return
+		}
+	}
+	in := intent.Intent{Kind: c.IntentKind, Control: c.IntentControl}
+	tr := d.Live.Begin(live.Flow{Kind: "command", DeviceID: dev, Device: d.name(dev), CommandID: c.ID,
+		Said: c.Query, UpstreamMS: c.UpstreamMS, SeenMS: c.SeenMS, Intent: in})
+	rt := routing.Route{Decision: routing.Native, Layers: []routing.Layer{}, Preview: true}
+	stage := store.StageSkipped
+	minutes, valid := intent.VoiceSleepMinutes(c.Query)
+	switch {
+	case c.Stale:
+		rt.Reason = "读到得太晚，没有处理"
+	case !take:
+		rt.Reason = "只记录，没有更新睡眠定时"
+	case !valid:
+		rt.Reason = "没有听清睡眠定时"
+	case c.UpstreamMS <= 0:
+		rt.Reason = "无法确认口令时间，未更新睡眠定时"
+	default:
+		if c.UpstreamMS <= order.lastMS {
+			rt.Reason = errSleepSuperseded.Error()
+			break
+		}
+		ctx = context.WithValue(ctx, voiceSleepKey{}, voiceSleepRequest{source: c.DeviceID, atMS: c.UpstreamMS})
+		err := d.SetVoiceSleepTimer(ctx, dev, minutes)
+		if errors.Is(err, errSleepSuperseded) {
+			rt.Reason = errSleepSuperseded.Error()
+			break
+		}
+		// Say would stop playback. Leave Xiao AI's reply to the ordinary
+		// conversation path and keep the result in the command and live flow.
+		if d.Engine != nil && !errors.Is(err, store.ErrSleepDevice) {
+			d.Engine.Hear(dev, Heard{Answer: utf8.RuneCountInString(c.Answer)})
+		}
+		if err != nil {
+			rt.Reason = "睡眠定时更新失败，请查看定时状态"
+			break
+		}
+		order.lastMS = c.UpstreamMS
+		rt.Preview = false
+		stage = store.StageNative
+		if minutes == 0 {
+			rt.Reason = "已取消睡眠定时"
+		} else {
+			rt.Reason = fmt.Sprintf("已设睡眠定时，%d 分钟后停止播放", minutes)
+		}
+	}
+	rt.Because("睡眠定时", "%s", rt.Reason)
+	bg := context.WithoutCancel(ctx)
+	d.Store.SetCommandRoute(bg, c.ID, rt.JSON())
+	if mode == store.ModeTakeover {
+		d.Store.SetCommandStage(bg, c.ID, stage)
+	}
+	tr.Route(rt)
+	tr.Done(rt.Reason)
+}
+
+// Recheck both speakers at dispatch. An active peer must never fall back to
+// setting an independent timer when its lead cannot be controlled.
+func (d *Dispatcher) voiceSleepTarget(ctx context.Context, dev, mode string) (string, bool) {
+	allowed := func(id string) bool {
+		dv, err := d.Store.Device(ctx, id)
+		return err == nil && dv.InAccount && dv.Mode == store.ModeTakeover && d.Allowed(id)
+	}
+	if mode != store.ModeTakeover || d.Allowed == nil || !allowed(dev) {
+		return dev, false
+	}
+	pair, ok, err := d.Store.StereoPairForDevice(ctx, dev)
+	if err != nil {
+		return dev, false
+	}
+	if ok && pair.Active() && pair.PeerDeviceID == dev {
+		if !allowed(pair.LeadDeviceID) {
+			return dev, false
+		}
+		return pair.LeadDeviceID, true
+	}
+	return dev, true
 }
 
 // once lets only the first call through.
@@ -985,20 +1138,20 @@ func (d *Dispatcher) playbackEvents(dev string, rt *routing.Route, list string) 
 
 // PlayLink plays remote audio that is no song of the library or a platform. Nothing follows it.
 func (d *Dispatcher) PlayLink(ctx context.Context, dev store.Device, title string, h *stream.Handle) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: dev.DeviceID, Device: d.name(dev.DeviceID), Said: title})
 	Follow(h, tr)
 	h.HoldReplays()
-	t := Track{URL: h.URL, Label: title, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
+	t := Track{handle: h, URL: h.URL, Label: title, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: h.Release,
 		Length: h.Duration, Lost: h.Lost, Resume: d.resumerFor(dev.DeviceID, h, tr), Seekable: h.Seekable(), Endless: h.Duration <= 0}
 	if srv, ok := d.Streams.(*stream.Server); ok {
 		ApplyTrackRoute(&t, h, dev, srv)
 	}
-	unlock := d.lockStart(dev.DeviceID)
-	defer unlock()
-	if err := ctx.Err(); err != nil {
-		tr.Done("有了更新的播放请求")
+	unlock, err := d.LockPlayback(ctx, dev.DeviceID, tr)
+	if err != nil {
 		return store.TakeoverRun{}, err
 	}
+	defer unlock()
 	d.Halt(dev.DeviceID)
 	run, err := d.Engine.Start(ctx, Request{DeviceID: dev.DeviceID, Hardware: dev.Hardware, Kind: "push", Track: t, Trace: tr,
 		Song: &store.Song{Title: title, DurationMS: h.Duration.Milliseconds()}})

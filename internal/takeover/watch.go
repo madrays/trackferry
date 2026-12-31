@@ -31,6 +31,18 @@ const cutInWords = 18
 // startLag is from the speaker's first request to the first sound.
 const startLag = 500 * time.Millisecond
 
+func (r *runner) bindStream(t Track) {
+	if r.playback != nil && t.handle != nil {
+		t.handle.Bind(r.playback, r.run.ID)
+	}
+}
+
+func (r *runner) confirmPlayback() {
+	if r.playback != nil && r.ctx.Err() == nil {
+		r.playback.Confirm(r.run.ID)
+	}
+}
+
 // watch follows our song until it is over. It keeps the song's clock, because speakers do not
 // report a position for pushed audio; it continues the song after someone talked to Xiao AI;
 // and it stops the speaker once the song has played through, so it does not repeat. A newer
@@ -194,6 +206,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			return false
 		}
 		n = n.via(r.route) // 这首换过线路时，接着用取得到的那条
+		r.bindStream(n)
 		api := r.curPlayAPI()
 		err := e.playURLWithAPI(ctx, r.req.DeviceID, r.req.Hardware, api, n.URL, r.req.AudioID)
 		for i := 0; !t.WMA && !seek && err != nil && i < 3 && e.sleep(ctx, time.Duration(i+1)*400*time.Millisecond) == nil; i++ {
@@ -243,6 +256,10 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			play(start, e.now().Add(startLag))
 			r.phase = phasePlaying
 		}
+		if seek && !confirmed && n.Fetched != nil {
+			r.confirmPlayback()
+			confirmed = true
+		}
 		return true
 	}
 	// again pushes the song from where it stopped.
@@ -259,7 +276,7 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		n, start, err := t.Resume(r.ctx, from)
 		if err != nil { // a format that only starts at its beginning
 			start = 0
-			n = Track{URL: t.URL, Route: t.Route, AltURL: t.AltURL, AltRoute: t.AltRoute, Lost: t.Lost}
+			n = Track{URL: t.URL, Route: t.Route, AltURL: t.AltURL, AltRoute: t.AltRoute, Lost: t.Lost, handle: t.handle}
 		}
 		if !put(r.ctx, n, start, false) {
 			return false
@@ -400,8 +417,8 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		r.phase = phasePlaying
 	}
 	for {
-		close := !talkedUntil.IsZero() || (!sounding && e.now().Sub(pausedAt) < 20*time.Second)
-		if close {
+		near := !talkedUntil.IsZero() || (!sounding && e.now().Sub(pausedAt) < 20*time.Second)
+		if near {
 			timer.Reset(tm.LookClose)
 		} else {
 			look := tm.Look
@@ -427,6 +444,37 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 			r.step(StepCancelled, true, "")
 			return
+		case h := <-r.req.holdSleep:
+			// Park between actions without changing the clock or user intent.
+			heldAt := e.now()
+			var result sleepResult
+			select {
+			case <-r.ctx.Done():
+				return
+			case result = <-h.result:
+			}
+			if !result.apply {
+				close(h.applied)
+				continue
+			}
+			if !result.confirmed {
+				close(h.applied)
+				over(StepStopped, "睡眠定时未确认暂停")
+				return
+			}
+			// All controllers wait behind the timer. Discard commands
+			// buffered before parking so they cannot undo the pause.
+			for range len(heard) {
+				<-heard
+			}
+			pause(heldAt)
+			byUser, deaf, talkedUntil = true, true, time.Time{}
+			r.phase, r.elapsed, r.held, r.elapsedAt = phasePaused, base, true, e.now()
+			setCut(cut || result.cut && t.Resume != nil)
+			close(h.applied)
+			r.step(StepPaused, true, "睡眠定时已暂停")
+			r.publishClock()
+			continue
 		case <-limit.C:
 			return
 		case <-ended:
@@ -585,6 +633,10 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 				r.phase = phasePlaying
 				byUser = false
 				r.step(StepContinued, true, "")
+			}
+			if !confirmed && sounding && !talking && !yield && !lost && track.Fetched != nil {
+				r.confirmPlayback()
+				confirmed = true
 			}
 			if !talkedUntil.IsZero() && now.After(talkedUntil.Add(2*time.Second)) {
 				talkedUntil = time.Time{}

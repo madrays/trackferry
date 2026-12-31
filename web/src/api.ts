@@ -1180,6 +1180,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (typeof window !== 'undefined' && res.ok && method !== 'GET' && /^\/api\/(?:sources|feiniu|library\/(?:sources|servers|folder))(?:[/?]|$)/.test(path) &&
       !/\/(?:try|badge|qr|keep)$/.test(path))
     audioChanged(path.startsWith('/api/sources/'), method === 'PATCH' ? path.split('/').at(-1) : undefined);
+  // 定时读写都需要最终状态，不能把 202 等响应当成服务端确认。
+  if (res.ok && res.status !== 200 && /^\/api\/devices\/[^/]+\/sleep-timer$/.test(path))
+    throw new ApiError(502, 'bad_answer', '服务端未确认音箱定时，请重新读取。');
   if (res.status === 204) return undefined as T;
   let data: any = null;
   try {
@@ -1255,6 +1258,25 @@ function hydrateNetworkState(r: NetworkState): NetworkState {
     ...(suggest ? { suggest_home_url: suggest } : {}),
     ...(ipChanged ? { ip_changed_url: ipChanged } : {}),
   };
+}
+
+export interface SpeakerSleepTimer {
+  state: 'idle' | 'active' | 'stopping' | 'failed';
+  server_now_ms: number;
+  deadline_ms: number;
+  revision: string;
+  message?: string;
+}
+
+function sleepTimerReply(value: unknown): SpeakerSleepTimer {
+  const timer = value as SpeakerSleepTimer | null;
+  if (!timer || !['idle', 'active', 'stopping', 'failed'].includes(timer.state) ||
+      !Number.isSafeInteger(timer.server_now_ms) || timer.server_now_ms <= 0 ||
+      !Number.isSafeInteger(timer.deadline_ms) || typeof timer.revision !== 'string' || !timer.revision.trim() ||
+      (timer.state === 'idle' ? timer.deadline_ms !== 0 || timer.revision !== '0' : timer.deadline_ms <= 0 || timer.revision === '0') ||
+      (timer.message !== undefined && typeof timer.message !== 'string'))
+    throw new ApiError(502, 'bad_answer', '读不到音箱睡眠定时，请确认 TrackFerry 服务端已升级。');
+  return timer;
 }
 
 export const api = {
@@ -1476,6 +1498,10 @@ export const api = {
   setSource: (name: string, enabled: boolean) => { sources.turn++; return request<{ sources: SourceHealth[] }>('PATCH', `/api/sources/${name}`, { enabled }).finally(() => { sources.turn++; }); },
   press: (id: string, action: Press, with_: { volume?: number; mode?: PlayMode; position?: number; run_id?: number } = {}, signal?: AbortSignal) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/control`, { action, ...with_ }, signal),
   controls: (id: string) => request<Controls>('GET', `/api/devices/${encodeURIComponent(id)}/control`),
+  speakerSleepTimer: (id: string, signal: AbortSignal) =>
+    request<unknown>('GET', `/api/devices/${encodeURIComponent(id)}/sleep-timer`, undefined, signal, 'no-store').then(sleepTimerReply),
+  setSpeakerSleepTimer: (id: string, minutes: number, expected_revision: string, signal: AbortSignal) =>
+    request<unknown>('POST', `/api/devices/${encodeURIComponent(id)}/sleep-timer`, { minutes, expected_revision }, signal).then(sleepTimerReply),
   queue: (id: string, from = 0) => request<Queue>('GET', `/api/devices/${encodeURIComponent(id)}/queue?from=${from}`).then((q) => {
     if (!Array.isArray(q?.songs) || !Array.isArray(q.wishes)) throw new ApiError(502, 'bad_answer', '读不到播放列表，TrackFerry 可能要更新');
     return q;

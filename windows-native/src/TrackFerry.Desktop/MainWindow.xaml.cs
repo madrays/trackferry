@@ -39,11 +39,6 @@ public sealed partial class MainWindow : Window
     private bool _isUserSeekingBar;
     private double _barScrubSeconds;
     private string? _seekTrackId;
-    private DateTimeOffset? _sleepTimerEndUtc
-    {
-        get => _services.PlaybackStore.SleepUntil;
-        set => _services.PlaybackStore.SleepUntil = value;
-    }
     private bool _isSidebarCollapsed;
     private readonly GridLength _sidebarWidth;
     private string? _lastTrackId;
@@ -105,6 +100,7 @@ public sealed partial class MainWindow : Window
         _clockSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _clockSyncTimer.Tick += OnClockSyncTick;
         _clockSyncTimer.Start();
+        AttachSleepTimer();
 
         ApplyThemePreset(_services.ThemeManager.CurrentPreset);
         SidebarCard.Visibility = Visibility.Collapsed;
@@ -457,7 +453,8 @@ public sealed partial class MainWindow : Window
         ContentFrame.BackStack.Clear();
         SidebarPlaylistsStack.Children.Clear();
         _sidebarPlaylistsRequest++;
-        _sleepTimerEndUtc = null;
+        _services.PlaybackStore.CancelSleep();
+        CloseSleepMenu();
         _services.Mv.Abandon(); // 没登录了，歌也不接着放
         CloseImmersiveOverlay();
         NativeUpdateGate.Visibility = Visibility.Collapsed;
@@ -739,10 +736,6 @@ public sealed partial class MainWindow : Window
             BarLyricsText.Foreground = new SolidColorBrush(lyricColor);
 
         _ = store.CheckSleepAsync(() => _services.Mv.Sleep());
-        var remaining = _sleepTimerEndUtc - DateTimeOffset.UtcNow;
-        BarTimerLabel.Text = store.PauseAtEnd ? "本首" : remaining is { } left ? $"{(int)Math.Ceiling(left.TotalMinutes)}m" : "";
-        BarTimerLabel.Visibility = BarTimerLabel.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(BarTimerBtn, store.SleepTargetName is { } on ? $"睡眠暂停 · {on}" : "睡眠定时");
 
         if (_services.IsLocalPlayer)
         {
@@ -787,6 +780,7 @@ public sealed partial class MainWindow : Window
         var paused = minimized || !_appWindow.IsVisible || ImmersiveOverlayHost.Visibility != Visibility.Visible;
         _immersiveOverlayPage?.SetRenderPaused(paused);
         _services.SetWindowShown(!minimized && _appWindow.IsVisible);
+        UpdateSleepTimerVisibility();
         GlobalAnnouncePanel.OnWindowVisible(!minimized && _appWindow.IsVisible);
     }
 
@@ -1325,44 +1319,6 @@ public sealed partial class MainWindow : Window
     {
         if (GlobalEqualizerPanel.IsOpen) GlobalEqualizerPanel.Close();
         else OpenEqualizerPanel();
-    }
-
-    private void OnOpenSleepTimerMenuClick(object sender, RoutedEventArgs e)
-    {
-        var flyout = new MenuFlyout();
-        var store = _services.PlaybackStore;
-        var target = store.ActiveOutputTarget;
-        var scope = _services.SearchScope;
-        bool local = target.Kind == OutputTargetKind.LocalDesktop;
-        var finish = new MenuFlyoutItem
-        {
-            Text = local ? "播完这首暂停" : "设备不支持精确曲终暂停",
-            IsEnabled = local && store.CurrentTrack != null && _services.Mv.Show == null
-        };
-        var current = store.CurrentTrack;
-        finish.Click += (_, _) =>
-        {
-            if (scope == _services.SearchScope && ReferenceEquals(current, store.CurrentTrack) && store.PauseAfterCurrent())
-                ShowToast("本机播完这首暂停");
-        };
-        flyout.Items.Add(finish);
-        foreach (var mins in new[] { 15, 30, 45, 60 })
-        {
-            var item = new MenuFlyoutItem { Text = $"{mins} 分钟后暂停 · {target.Name}" };
-            item.Click += (_, _) =>
-            {
-                if (scope == _services.SearchScope) store.ScheduleSleep(target, DateTimeOffset.UtcNow.AddMinutes(mins));
-            };
-            flyout.Items.Add(item);
-        }
-        if (store.SleepTargetName is { } name)
-        {
-            flyout.Items.Add(new MenuFlyoutSeparator());
-            var cancel = new MenuFlyoutItem { Text = $"取消暂停计划 · {name}" };
-            cancel.Click += (_, _) => store.CancelSleep();
-            flyout.Items.Add(cancel);
-        }
-        flyout.ShowAt(BarTimerBtn);
     }
 
     public void SetThemeMode(ThemeModePreference mode)
