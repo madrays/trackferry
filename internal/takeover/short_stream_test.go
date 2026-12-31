@@ -225,3 +225,92 @@ func TestShortPlaylistStaleStatus(t *testing.T) {
 		})
 	}
 }
+
+// The speaker accepts a push but stays stopped until its GET succeeds.
+func TestSleepTimerPendingFetch(t *testing.T) {
+	for _, delay := range []time.Duration{400 * time.Millisecond, 2 * time.Second, 5 * time.Second, 0} {
+		t.Run(delay.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				d, _, q, _ := queueSetup(t)
+				sp := newSpeaker()
+				sp.playing = ""
+				s := &sleepSpeaker{fakeSpeaker: sp}
+				e := New(s, d.Store, d.Log, DefaultTiming)
+				d.Engine = e
+				if err := e.StartSleepTimers(ctx, d, nil); err != nil {
+					t.Fatal(err)
+				}
+				plan, err := e.SetSleepTimer(ctx, q.dev, 1, "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := d.Streams.(*stream.Server)
+				h, err := srv.Tone()
+				if err != nil {
+					t.Fatal(err)
+				}
+				fetch := func(rng string) *httptest.ResponseRecorder {
+					w := httptest.NewRecorder()
+					r := httptest.NewRequest("GET", h.URL, nil)
+					r.Header.Set("Range", rng)
+					srv.ServeHTTP(w, r)
+					return w
+				}
+				lead := 100 * time.Millisecond
+				if delay == 0 {
+					lead = 10 * time.Second
+				}
+				time.Sleep(time.Until(time.UnixMilli(plan.DeadlineMS).Add(-lead)))
+				r := req(sp)
+				r.Kind, r.Follows, r.Ended = "push", true, d.turn(q)
+				r.Track.Length, r.Track.Fetched = time.Hour, h.Fetched()
+				ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
+				run, err := e.Start(ctx, r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					e.CancelRun(q.dev, run.ID)
+					<-e.device(q.dev).runDone
+				}()
+				<-sp.fetch
+				if len(sp.urls()) != 1 || sp.urls()[0] != h.URL || plan.DeadlineMS-time.Now().UnixMilli() != lead.Milliseconds() {
+					t.Fatal("wrong push or timing")
+				}
+				sp.mu.Lock()
+				sp.playing = ""
+				sp.mu.Unlock()
+				time.Sleep(delay)
+				w := fetch("")
+				if w.Body.Len() > 0 {
+					sp.mu.Lock()
+					sp.playing = xiaomi.OurAudioID
+					sp.mu.Unlock()
+				}
+				time.Sleep(time.Until(time.UnixMilli(plan.DeadlineMS).Add(7 * time.Second)))
+				p, err := e.SleepTimer(ctx, q.dev)
+				status, _ := s.PlayStatus(ctx, q.dev)
+				if err != nil || p.State != "idle" || status.Playing() || len(sp.urls()) != 1 {
+					t.Errorf("timer=%+v err=%v player=%d pushes=%d", p, err, status.Status, len(sp.urls()))
+				}
+				if delay != 0 {
+					if w.Code != 410 || w.Body.Len() != 0 || fetch("bytes=256-").Code != 410 {
+						t.Errorf("late GET: %d, %d bytes", w.Code, w.Body.Len())
+					}
+					return
+				}
+				if w.Code != 200 || status.Status != xiaomi.PlayPaused || !e.IsRun(q.dev, run.ID) {
+					t.Fatal("confirmed song was discarded")
+				}
+				if err := e.Press(ctx, q.dev, ControlPlay); err != nil {
+					t.Fatal(err)
+				}
+				part := fetch("bytes=256-")
+				if status, _ := s.PlayStatus(ctx, q.dev); !status.Playing() || part.Code != 206 || part.Body.Len() != w.Body.Len()-256 {
+					t.Fatal("cannot resume original stream")
+				}
+			})
+		})
+	}
+}

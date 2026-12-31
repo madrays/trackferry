@@ -233,6 +233,34 @@ func TestProxyProbeCountsActualBody(t *testing.T) {
 	}
 }
 
+func TestExpiredPushStaysGoneAcrossRoutes(t *testing.T) {
+	srv := New("http://music.example.com", t.TempDir())
+	var speaker Playback
+	route := func(id int64) *Handle {
+		h, err := srv.Tone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Bind(&speaker, id)
+		return h
+	}
+	old := route(1)
+	speaker.Confirm(1)
+	first, alt := route(2), route(2)
+	speaker.ExpirePending(2)
+	speaker.Confirm(2) // late status
+	next := route(3)
+	speaker.Confirm(3)
+	speaker.ExpirePending(3)
+	for h, want := range map[*Handle]int{old: 200, first: 410, alt: 410, next: 200} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("GET", h.URL, nil))
+		if w.Code != want || (w.Body.Len() == 0) != (want == 410) {
+			t.Fatalf("want %d, got %d with %d bytes", want, w.Code, w.Body.Len())
+		}
+	}
+}
+
 func TestReplacementDuringDownload(t *testing.T) {
 	srv := New("http://music.example.com", t.TempDir())
 	h, err := srv.Tone()

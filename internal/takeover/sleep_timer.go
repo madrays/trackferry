@@ -424,7 +424,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	e.mu.Lock()
 	running, music, watching := d.cancel != nil, d.music, d.watching
 	hold, done, cancel := d.holdSleep, d.runDone, d.cancel
-	expected := d.audioID
+	expected, runID := d.audioID, d.runID
 	if running && music && watching {
 		d.handOver()
 	}
@@ -438,6 +438,9 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 	var result sleepResult
 	apply := func() {
 		result.apply = true
+		if music {
+			d.playback.ExpirePending(runID)
+		}
 		d.cutoffMS = p.DeadlineMS
 		d.pausedRun = 0
 		dispatcher.mu.Lock()

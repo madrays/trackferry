@@ -59,7 +59,7 @@ type Handle struct {
 	fetched   chan struct{}
 	restarted chan struct{}
 	hold      chan struct{} // non-nil: a replay from the start waits until it is closed
-	binding   playbackBinding
+	binding   *playbackBinding
 
 	mu                 sync.Mutex
 	first              Fetch
@@ -79,21 +79,45 @@ type Handle struct {
 
 // Playback belongs to one speaker. A run can have several URLs (routes,
 // seeks and resumes). Keep the previous confirmed run for late retries.
-type Playback struct{ confirmed, previous atomic.Int64 }
+type Playback struct {
+	confirmed, previous atomic.Int64
+	mu                  sync.Mutex
+	current             *playbackBinding
+}
 
 type playbackBinding struct {
 	speaker *Playback
 	runID   int64
+	expired atomic.Bool
 }
 
-func (b playbackBinding) replaced() bool {
-	return b.speaker != nil && b.speaker.previous.Load() > b.runID
+func (b *playbackBinding) replaced() bool {
+	return b != nil && (b.expired.Load() || b.speaker.previous.Load() > b.runID)
 }
 
-// Confirm runs in the speaker's serial playback loop.
+// All routes and slices of one push share its lifetime. Called with mu held.
+func (p *Playback) binding(runID int64) *playbackBinding {
+	if p.current == nil || p.current.runID != runID {
+		p.current = &playbackBinding{speaker: p, runID: runID}
+	}
+	return p.current
+}
+
+// ExpirePending prevents a delayed fetch from starting playback after sleep.
+func (p *Playback) ExpirePending(runID int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if runID > p.confirmed.Load() {
+		p.binding(runID).expired.Store(true)
+	}
+}
+
+// Confirm and expiry must agree even if the last status read finishes late.
 func (p *Playback) Confirm(runID int64) {
 	// Run IDs are shared across speakers, so adjacent IDs can be far apart.
-	if last := p.confirmed.Load(); runID > last {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if last := p.confirmed.Load(); runID > last && !p.binding(runID).expired.Load() {
 		p.previous.Store(last)
 		p.confirmed.Store(runID)
 	}
@@ -102,7 +126,9 @@ func (p *Playback) Confirm(runID int64) {
 // Bind associates an issued address with a push, never a library preload.
 func (h *Handle) Bind(p *Playback, runID int64) {
 	h.mu.Lock()
-	h.binding = playbackBinding{p, runID}
+	p.mu.Lock()
+	h.binding = p.binding(runID)
+	p.mu.Unlock()
 	h.mu.Unlock()
 }
 
@@ -126,7 +152,7 @@ type counter struct {
 	http.ResponseWriter
 	h                    *Handle
 	audio, replay        bool
-	binding              playbackBinding
+	binding              *playbackBinding
 	last                 time.Time
 	start, size, written int64
 }
