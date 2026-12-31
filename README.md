@@ -1,11 +1,13 @@
 <!-- readme:notice -->
-<p align="center"><a href="https://github.com/madrays/trackferry/releases/tag/apple-beta"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/notice-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/notice-dark.svg"><img src="docs/images/readme/notice-light.svg" align="top" alt="船靠岸啦，喇叭照响。谢谢一百多位同路人一笔一笔撑到今天，苹果端才能先做出来。服务端、安卓、Windows 现有版本照常下载、照常用，暂不加新功能。苹果端（iPhone / iPad / Mac）内测已开放，暂无开发者账号只能发自签包。只为控制分发，首次打开需联网激活一次：赞赏过满 ¥20 的同路人，用那笔微信交易单号，每个单号可激活 iPhone、iPad、Mac 各一台。赞赏记录是手动登记的，刚赞赏完查不到正常，登记好用同一单号再激活。攒满 ¥3000 办好账号，改走 TestFlight 或上架后激活就取消。点这里前往苹果端内测下载页"></picture></a></p>
+<p align="center"><a href="https://github.com/madrays/trackferry/releases/tag/apple-beta"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/notice-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/notice-dark.svg"><img src="docs/images/readme/notice-light.svg" align="top" alt="船靠岸啦，喇叭照响。这次把攒下的功能一起发出来。服务端、安卓和 Windows 暂停加新功能。现有版本照常下载、使用。苹果端内测已开放。谢谢一百多位同路人的支持。暂无开发者账号，暂发自签包。内测仅限「老祖」，首次打开需联网激活一次。凭单笔满 ¥20 的微信赞赏交易单号，可激活 iPhone、iPad、Mac 各一台。赞赏记录手动登记，刚赞赏完可能查不到。登记后用同一单号再试。攒满 ¥3000 办好开发者账号，改走 TestFlight 或上架后就取消激活。点这里前往苹果端内测下载页"></picture></a></p>
 <!-- /readme:notice -->
 
 <!-- readme:hero -->
+<p align="center"><a href="https://trackferry.iuio.de/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-website-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-website-dark.svg"><img src="docs/images/readme/nav-website-light.svg" align="top" alt="TrackFerry 官网首页"></picture></a> <a href="https://trackferry.iuio.de/#download"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-download-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-download-dark.svg"><img src="docs/images/readme/nav-download-light.svg" align="top" alt="下载：官网正式版与安装包"></picture></a> <a href="https://trackferry.iuio.de/docs/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-docs-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-docs-dark.svg"><img src="docs/images/readme/nav-docs-light.svg" align="top" alt="文档：官网安装和使用说明"></picture></a> <a href="https://trackferry.iuio.de/companions/"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-companions-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-companions-dark.svg"><img src="docs/images/readme/nav-companions-light.svg" align="top" alt="同路人：官网感谢名单"></picture></a></p>
+
 <p align="center"><img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="816"></p>
 
-<p align="center"><a href="#快速开始"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-start-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-start-dark.svg"><img src="docs/images/readme/nav-start-light.svg" align="top" alt="快速开始：跳到本页「快速开始」，飞牛应用中心或 Docker 三条命令"></picture></a><a href="docs/README.md"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-docs-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-docs-dark.svg"><img src="docs/images/readme/nav-docs-light.svg" align="top" alt="文档：打开文档目录，部署、使用和排查"></picture></a><a href="https://github.com/madrays/trackferry/releases/latest"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-download-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-download-dark.svg"><img src="docs/images/readme/nav-download-light.svg" align="top" alt="下载：打开最新发布页，安卓、Windows 和电视安装包"></picture></a><a href="https://github.com/madrays/trackferry"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/nav-star-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-star-dark.svg"><img src="docs/images/readme/nav-star-light.svg" align="top" alt="点个星标：打开 GitHub 仓库，右上角点 Star"></picture></a></p>
+<p align="center"><a href="https://github.com/madrays/trackferry"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/nav-star-dark.svg"><img src="docs/images/readme/nav-star-light.svg" align="top" alt="点个星标：打开 GitHub 仓库，右上角点 Star"></picture></a></p>
 
 <p align="center"><a href="https://github.com/madrays/trackferry/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/madrays/trackferry.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=release&amp;logo=lu%3ATag&amp;split=true&amp;variant=secondary&amp;color=2f9e8f&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/github/release/madrays/trackferry.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=release&amp;logo=lu%3ATag&amp;split=true&amp;variant=secondary&amp;color=2f9e8f&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="最新版本，点开看发布页"></picture></a> <a href="https://hub.docker.com/r/madrays/trackferry"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/docker/pulls/madrays/trackferry.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=pulls&amp;logo=docker&amp;split=true&amp;variant=secondary&amp;color=2496ed&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/docker/pulls/madrays/trackferry.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=pulls&amp;logo=docker&amp;split=true&amp;variant=secondary&amp;color=2496ed&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="Docker 拉取次数，点开看 Docker Hub"></picture></a> <a href="https://github.com/madrays/trackferry"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/stars/madrays/trackferry.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=stars&amp;logo=lu%3AStar&amp;split=true&amp;variant=secondary&amp;color=e3a92b&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/github/stars/madrays/trackferry.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=stars&amp;logo=lu%3AStar&amp;split=true&amp;variant=secondary&amp;color=e3a92b&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="GitHub 星标数，点开看仓库首页"></picture></a> <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-MIT-7a6ff0.svg?mode=dark&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=license&amp;logo=lu%3AScale&amp;split=true&amp;variant=secondary&amp;color=7a6ff0&amp;labelColor=262c33&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff"><img src="https://shieldcn.dev/badge/license-MIT-7a6ff0.svg?mode=light&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=license&amp;logo=lu%3AScale&amp;split=true&amp;variant=secondary&amp;color=7a6ff0&amp;labelColor=30363d&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff" height="30" alt="MIT 许可，点开看许可证"></picture></a></p>
 
@@ -14,7 +16,7 @@
 <p align="center"><b>家里会出声的东西，从今天起听同一个人的。</b></p>
 <!-- /readme:hero -->
 
-<p align="center"><a href="#系统要求与安装包">下载前先看系统要求与安装包</a></p>
+<p align="center"><a href="#快速开始">快速开始</a> · <a href="#系统要求与安装包">系统要求与安装包</a> · <a href="https://github.com/madrays/trackferry">点个星标</a></p>
 
 <p align="center">TrackFerry 是住在 NAS 里的家庭点歌服务。<br>对小爱点歌，或直接用手机、电脑、电视听。<br>有现成的曲库就接上，一个音乐文件夹也行。</p>
 
@@ -248,7 +250,7 @@
 | [Linux 可执行文件](docs/deployment.md#准备) | Linux | 按系统架构选 amd64、arm64 或 armv7 |
 | [Home Assistant 集成](docs/homeassistant.md#安装集成) | Home Assistant Core 2026.11.1 起 | 用 HACS 或下载集成 ZIP 包 |
 
-[下载正式版](https://github.com/madrays/trackferry/releases/latest) · [从网页安装和更新客户端](docs/usage.md#安装与更新原生客户端)
+[GitHub Releases 正式版](https://github.com/madrays/trackferry/releases/latest) · [从服务端网页下载和更新客户端](docs/usage.md#安装与更新原生客户端)
 
 <!-- readme:start -->
 <p align="center"><a href="fnos-app/README.md#安装和首次打开"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/start-fnos-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/start-fnos-dark.svg"><img src="docs/images/readme/start-fnos-light.svg" align="top" alt="飞牛 fnOS：在应用中心安装 TrackFerry，点桌面图标就能看到初始化码。点开看说明"></picture></a><a href="docs/deployment.md#第一步放好文件"><picture><source media="(max-width: 767px)" srcset="docs/images/readme/start-docker-m.svg"><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/start-docker-dark.svg"><img src="docs/images/readme/start-docker-light.svg" align="top" alt="Docker：在 NAS 上下载部署文件、启动服务，从日志里取初始化码。点开看说明"></picture></a></p>
@@ -272,6 +274,8 @@ docker compose logs trackferry
 
 <p align="center">网页打不开，<br>先看 NAS 防火墙有没有放行 TCP 18561。</p>
 
+<p align="center"><a href="https://trackferry.iuio.de/#install">在官网看安装步骤</a></p>
+
 <p align="center"><b>装好了，接着做这些</b></p>
 
 <!-- readme:more -->
@@ -283,6 +287,8 @@ docker compose logs trackferry
 ## 文档
 
 </div>
+
+<p align="center">下面是仓内文档，也可以从<a href="docs/README.md">文档目录</a>按章节读。</p>
 
 <!-- readme:docs -->
 <p align="center"><b>使用</b></p>
@@ -300,9 +306,9 @@ docker compose logs trackferry
 
 </div>
 
-<img src="https://tfapi.iuio.de/add55890/card.svg" alt="原生客户端赞赏进度。安卓和 Windows 已推出，iOS 与 Mac 已开放内测。第一档 ¥500 已达成，第二档赞赏目标从 ¥1000 调整为 ¥3000。下方是同路人名单。" width="100%">
+<img src="https://tfapi.iuio.de/add55890/card.svg" alt="原生客户端赞赏进度。安卓和 Windows 已推出，iPhone、iPad 和 Mac 已开放内测。第一档 ¥500 已达成，第二档赞赏目标从 ¥1000 调整为 ¥3000。下方是同路人名单。" width="100%">
 
-谢谢每一位同路人。安卓和 Windows 原生端已经可以用了，[苹果端（iPhone / iPad / Mac）内测已经开放](https://github.com/madrays/trackferry/releases/tag/apple-beta)。内测仅限「老祖」，暂以自签包分发，首次打开需联网激活。凭单笔满 ¥20 的微信赞赏交易单号，可激活 iPhone、iPad、Mac 各一台。赞赏记录由人工登记，刚赞赏完查不到，等登记后用同一单号再试即可。
+谢谢每一位同路人。[苹果端内测指南](https://trackferry.iuio.de/docs/apple/)里有 iPhone、iPad 和 Mac 的安装与激活步骤。内测仅限「老祖」，暂以自签包分发，首次打开需联网激活。凭单笔满 ¥20 的微信赞赏交易单号，可激活 iPhone、iPad、Mac 各一台。赞赏记录由人工登记，刚赞赏完查不到，等登记后用同一单号再试即可。
 
 第一档 ¥500 已达成。考虑到开发者年费、真机测试和多端维护，第二档赞赏目标从 ~~¥1000~~ 调整为 **¥3000**，已经攒下的每一分都算数。这笔赞赏将用于办理开发者账号，方便后续正式分发。设置页「关于」里可以看到同一份赞赏进度。
 
@@ -315,7 +321,7 @@ docker compose logs trackferry
   <a href="https://tfapi.iuio.de/claim"><img src="https://img.shields.io/badge/%E8%80%81%E7%A5%96%E7%BE%A4-%E8%87%AA%E5%8A%A9%E5%85%A5%E7%BE%A4%20%2F%20%E6%94%B9%E5%90%8D%E7%89%87-f4c95d?style=for-the-badge&logo=wechat&logoColor=f4c95d&labelColor=142c38" alt="老祖群 自助入群 / 修改名片"></a>
 </p>
 
-想聊用法、交流折腾心得，扫左边进 QQ 交流群（群号 126231567），手机上也可以直接点上方徽章一键加群；觉得好用想请作者喝一杯，扫右边微信赞赏码，V50 随缘，音量随你。赞赏记录会登上[同路人](https://tfapi.iuio.de/claim)页，**累计满 20 元可凭微信单号自助领取 7 天微信「老祖群」二维码**（和同好深聊音箱玩法，群友需求先记下，起锚后优先琢磨），也可自助修改一次头像、留名与留言。设置页“关于”与“同路人”里也有对应入口。
+想聊用法、交流折腾心得，扫左边进 QQ 交流群（群号 126231567），手机上也可以直接点上方徽章一键加群；觉得好用想请作者喝一杯，扫右边微信赞赏码，V50 随缘，音量随你。赞赏记录会登上官网的同路人名单。**累计满 20 元可凭微信单号自助领取 7 天微信「老祖群」二维码**，也可用上方微信徽章自助修改一次头像、留名与留言。设置页「关于」和「同路人」里也有对应入口。
 
 <div align="center">
 

@@ -3,8 +3,8 @@ import { text, measure, wrap } from './svg.mjs'
 
 // 中性灰底、一种金色。深浅两套，手机图用 auto，自己跟随系统。
 export const pal = {
-  dark: { ink: '#eceff1', sub: '#9aa3ab', line: '#30363d', gold: '#e8bd5a', on: '#211704', fill: '#21272d', mark: '#aab2b9' },
-  light: { ink: '#1b1f23', sub: '#5b646d', line: '#d9dde1', gold: '#efc050', on: '#211704', fill: '#eef0f2', mark: '#59626b' },
+  dark: { ink: '#eceff1', sub: '#9aa3ab', line: '#30363d', gold: '#e8bd5a', on: '#211704', fill: '#21272d', mark: '#aab2b9', siteBlue: '#153d64', onSiteBlue: '#e7f2ff', sitePink: '#372837', onSitePink: '#f0cee5' },
+  light: { ink: '#1b1f23', sub: '#5b646d', line: '#d9dde1', gold: '#efc050', on: '#211704', fill: '#eef0f2', mark: '#59626b', siteBlue: '#225589', onSiteBlue: '#ffffff', sitePink: '#f8edf4', onSitePink: '#713d64' },
 }
 const keys = Object.keys(pal.dark)
 pal.auto = Object.fromEntries(keys.map(k => [k, `var(--${k})`]))
