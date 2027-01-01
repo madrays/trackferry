@@ -89,6 +89,20 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task TvOnlineMetadataFitsTheBoundedRequestEvenForLongChineseTitles()
+    {
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with {
+            Id = "online:demo:9876543210123456789", Title = new string('山', 133), ArtistName = new string('水', 133) };
+        _reply = _ => (200, """{"confirmed":true}""");
+        Assert.True(await _repository.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv",
+            Enumerable.Repeat(song, 20001).ToArray(), 12345, TimeSpan.Zero));
+        var raw = _bodies.Single();
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(raw), 1, (2 << 20) + ListRules.MaxQueue * 1536);
+        using var command = JsonDocument.Parse(raw);
+        Assert.Equal(song.Title, command.RootElement.GetProperty("items")[0].GetProperty("title").GetString());
+    }
+
+    [Fact]
     public async Task TvShuffleDrawsFromTheEntireQueueAndPreservesTheSelectedOnlineSong()
     {
         var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];

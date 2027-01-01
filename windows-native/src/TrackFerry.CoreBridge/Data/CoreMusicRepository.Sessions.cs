@@ -263,6 +263,12 @@ public sealed partial class CoreMusicRepository
         return SendTvLoadAsync(target, body, 0, ct);
     }
 
+    // 中文歌名直接以 UTF-8 传给 JSON 接口，避免两万首歌在转义后突破体积上限。
+    private static readonly JsonSerializerOptions TvJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
+    };
+
     internal async Task<bool> SendTvLoadAsync(string target, Dictionary<string, object?> body, int total,
         CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null)
     {
@@ -299,7 +305,7 @@ public sealed partial class CoreMusicRepository
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(35));
-            message.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            message.Content = new StringContent(JsonSerializer.Serialize(payload, TvJson), Encoding.UTF8, "application/json");
             try
             {
                 using var response = await _mediaHttp.SendAsync(message, timeout.Token).ConfigureAwait(false);
