@@ -3,7 +3,7 @@ import type { Device } from '../api';
 import { deviceTitle } from '../copy';
 import { connected, HERE, lookAt } from '../ear';
 import { startFerry } from '../ferry';
-import { checkedSpeaker, give, take, type Taken } from '../handoff';
+import { beginHandoff, checkedSpeaker, give, HandoffWarning, take, type Taken } from '../handoff';
 import { setTook, tookNote } from '../took';
 import { hereName, hereSong, useHere } from '../here';
 import { useLive } from '../live';
@@ -40,26 +40,40 @@ export function SwitchOutput({ source, devices, className = 'foot-btn' }: { sour
   useEffect(() => () => op.current?.abort(), []);
   // Read ahead: this device may only start playing inside the tap itself.
   useEffect(() => {
-    if (!open || source === HERE) return;
+    if (!open || busy || source === HERE) return;
     const c = new AbortController();
     take(source, c.signal).then(setTaken, (e) => { if (!c.signal.aborted) { setOpen(false); say({ tone: 'bad', text: (e as Error).message }); } });
     // The source may be paused, moved or changed while the sheet stays open: read it again.
     const again = setInterval(() => { take(source, c.signal).then(setTaken, () => {}); }, 4000);
     return () => { clearInterval(again); c.abort(); };
-  }, [open, source, say]);
-  if (!movable) return null;
+  }, [open, busy, source, say]);
+  if (!movable && !busy) return toast;
   const choices = [
     ...(source !== HERE ? [{ id: HERE, name: hereName, icon: hereIcon }] : []),
     ...connected(devices).filter((d) => d.device_id !== source).map((d) => ({ id: d.device_id, name: deviceTitle(d), icon: speakerIcon })),
     ...televisions.filter((d) => tvTarget(d.id) !== source).map((d) => ({ id: tvTarget(d.id), name: d.name, icon: outputIcon(d.kind) })),
   ];
-  if (!choices.length) return null;
+  if (!choices.length && !busy) return toast;
   const blocked = (id: string) => {
     if (id === HERE) return taken ? '' : '正在读取进度…';
     return '';
   };
+  const reset = () => {
+    op.current = undefined;
+    setOpen(false);
+    setBusy('');
+    setPhase('');
+    setStageText('');
+    setTaken(null);
+  };
+  const close = () => {
+    if (phase === 'done' || busy === HERE) return;
+    op.current?.abort();
+    reset();
+  };
   const move = (target: string, targetName: string) => {
-    if (op.current) return;
+    op.current?.abort();
+    const attempt = beginHandoff();
     const job = op.current = new AbortController();
     const signal = job.signal;
     setBusy(target);
@@ -68,47 +82,41 @@ export function SwitchOutput({ source, devices, className = 'foot-btn' }: { sour
     setTook();
     // Toward this device nothing may be awaited before give: the tap has to start the sound.
     const run = target === HERE
-      ? give(taken!, target, signal)
+      ? give(taken!, target, signal, attempt)
       : take(source, signal).then((t) => {
-          setStageText('正在等它接上…');
-          return give(t, target, signal);
+          if (op.current === job) setStageText('正在等它接上…');
+          return give(t, target, signal, attempt);
         });
     run.then(() => {
+      if (op.current !== job || signal.aborted) return;
+      if (!attempt.current()) { reset(); return; }
       const n = tookNote();
       setPhase('done');
       setStageText(`已接上${n}`);
       if (water) water.ripple(window.innerWidth / 2, water.waterline + 24);
       setTimeout(() => {
-        setOpen(false);
+        if (op.current !== job || signal.aborted) return;
+        reset();
+        if (!attempt.current()) return;
         lookAt(target);
-        setBusy('');
-        setPhase('');
-        setStageText('');
-        setTaken(null);
         const f = startFerry({ to: targetName });
         f.done(`已切换至 ${targetName}${n}`);
       }, 280);
     }, (e) => {
-      if (signal.aborted) return;
-      const msg = (e as Error).message;
-      setOpen(false);
-      setBusy('');
-      setPhase('');
-      setStageText('');
-      setTaken(null);
-      say({ tone: 'bad', text: msg });
-    }).finally(() => {
-      op.current = undefined;
+      if (op.current === job) reset();
+      if (!signal.aborted && attempt.current()) say({ tone: 'bad', text: (e as Error).message });
+      else if (e instanceof HandoffWarning && attempt.sameLogin())
+        startFerry({ to: targetName }).fail(`${e.warning}，请检查${targetName}`);
     });
   };
   return <>
     <button type="button" className={className} title="切换输出" aria-label="切换输出" aria-haspopup="dialog" onClick={() => setOpen(true)}>{switchIcon}</button>
-    {open && <Sheet title="切换输出" onClose={() => { if (!busy) { setOpen(false); setTaken(null); } }}>
+    {open && <Sheet title="切换输出" onClose={close}>
       <div className="picks">{choices.map((d) => {
         const why = blocked(d.id);
         const active = busy === d.id;
         const done = active && phase === 'done';
-        return <button type="button" key={d.id} className={active ? `handoff-active${done ? ' handoff-done' : ''}` : undefined} disabled={!!busy || !!why} aria-busy={active || undefined} onClick={() => move(d.id, d.name)}>
+        return <button type="button" key={d.id} className={active ? `handoff-active${done ? ' handoff-done' : ''}` : undefined} disabled={active || phase === 'done' || busy === HERE || !!why} aria-busy={active || undefined} onClick={() => move(d.id, d.name)}>
           <i>{d.icon}</i><span><b>{d.name}</b>{(why || active) && <small>{active ? stageText : why}</small>}</span>
           {done && (
             <svg className="handoff-check" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

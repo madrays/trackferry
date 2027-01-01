@@ -477,7 +477,9 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 
 配对电视的 `load` 支持手机和 Windows 直接上传已选好的一段 `items`。查询参数 `total` 表示原队列总数，超过 20,000 首时保留重复位置，跳过已离库的非当前歌曲。当前歌曲失效时拒绝播放。使用 `source=library_random` 时，手机传 `full_random=1` 保留小曲库随机整轮的行为。电视首页不传。
 
-电视接力确认后，若来源已换歌、用户已取消或已换账号，可向原设备指令接口发送 `{"action":"pause","load_id":"本次回执中的 command.id","wait_for_confirmation":true}`。只撤回仍对应这次加载的条目，已换歌、已换队列或有新播放指令时返回 409。旧服可能不识别 `load_id`，此时不能确认撤回。
+向电视或投屏设备接力时，给 `load` 指令加 `"wait_for_confirmation":true`，开播后返回 200 和 `{"confirmed":true,"command":{"id":"本次加载编号","state":"done"}}`。若来源已换歌、用户已取消或已换账号，可向原设备指令接口发送 `{"action":"pause","load_id":"本次回执中的 command.id","wait_for_confirmation":true}`。只撤回仍对应这次加载的条目，已换歌、已换队列或有新播放指令时返回 409。投屏还会核对设备回报的播放地址。旧服可能不识别 `load_id`，此时不能确认撤回。
+
+音箱接力 `POST /api/devices/{id}/handoff` 确认开播后返回 200 和 `{"confirmed":true,"run_id":123}`，撤回时向同一台音箱的 `handoff/pause` 发送 `{"run_id":123}`，成功返回 204。两类设备都只用本次回执的编号，缺编号或撤回失败时不得改用普通暂停。网页用当前登录的 Cookie，登录身份改变后不再发旧操作。
 
 电视队列相关的 `commands`、`handoff`、`sync` 和 `resolve` 请求上限为 2 MiB 加每条引用 1,536 字节，最多 20,000 条，整个请求硬上限 32 MiB。曲库歌只需编号，在线歌保留平台键、歌名和歌手。音箱单独的接力接口仍限 2 MiB。
 

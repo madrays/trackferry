@@ -1630,6 +1630,7 @@ export function hereTransfer() {
   if (!song || !x || s.waiting || s.seeking !== null) return null;
   cache.interrupt('transfer');
   const stamp = intent, load = loadID, mode = s.mode, touched = x.touched;
+  const isCurrent = () => intent === stamp && loadID === load && x === line && x.touched === touched;
   const round = s.songs.filter((item) => item.round === song.round);
   const whole = x.off || (!x.partial && round.length >= s.count);
   const queue = whole ? round.filter((item) => item === song || (!item.why && !!(item.track_id || item.online))) : [song];
@@ -1637,8 +1638,9 @@ export function hereTransfer() {
     items: queue.map((item) => ({ id: item.track_id, online: item.online, title: item.title, artist: item.artist })),
     relay: whole ? undefined : async (): Promise<RelayFrom> => { await x.sent(); return { session: x.id }; },
     index: queue.indexOf(song), mode, drift: x.alone, list: s.list, playlist_id:s.playlist_id, session_ms:s.session_ms, position_ms: Math.round(where()),
+    isCurrent,
     pauseIfCurrent: () => {
-      if (intent !== stamp || loadID !== load || x !== line || x.touched !== touched) return false;
+      if (!isCurrent()) return false;
       if (s.on) here.toggle();
       return true;
     },

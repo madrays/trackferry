@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, type UserDevice } from '../api';
+import { finishHandoffs } from '../handoff';
 import { useSession } from '../session';
 import { LockIcon, Setting } from './Setting';
 import { timeAgo } from '../copy';
@@ -65,6 +66,7 @@ export function MyAccountCard({ onLogout, playerOptions }: { onLogout: () => voi
     setKicking(key);
     setMsg(null);
     try {
+      if (d.current) await finishHandoffs();
       await api.kickMeDevice(d.kind, d.id);
       if (d.current) {
         onLogout();
