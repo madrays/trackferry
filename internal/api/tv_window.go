@@ -8,8 +8,29 @@ import (
 	"strconv"
 
 	"trackferry/internal/lists"
+	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
 )
+
+// 超长接力先移走已失效的非当前曲。保留当前曲交给原来的起播校验，
+// 按位置计数，不能按编号查找，否则同曲的第二次出现会跳回第一次。
+func tvAvailable[T tv.Ref | takeover.Item](s *Server, items []T, index int) ([]T, int) {
+	view := s.Library.Snapshot()
+	rows := items[:0]
+	start := index
+	for i, item := range items {
+		id := tv.Ref(item).ID
+		if i == index {
+			start = len(rows)
+		} else if id > 0 {
+			if _, exists := view.Track(id); !exists {
+				continue
+			}
+		}
+		rows = append(rows, item)
+	}
+	return rows, start
+}
 
 // tvWindow 只用于配对电视。顺序播放在两端补齐，随机从整份不放回抽取。
 // index=-1 表示没有指定起点。复用来源展开的临时切片，不改设备或会话持有的队列。

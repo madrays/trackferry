@@ -1,6 +1,8 @@
 package tv
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"sync"
@@ -17,6 +19,35 @@ type Ref struct {
 	Artist string `json:"artist,omitempty"`
 }
 
+// Refs 在解码时就限制条数，避免大量空对象在检查长度前占满内存。
+// 服务端自己维护的投屏队列不经过这个解码入口。
+type Refs []Ref
+
+func (refs *Refs) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(data, []byte("null")) {
+		*refs = nil
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if start, err := dec.Token(); err != nil || start != json.Delim('[') {
+		return errors.New("队列格式无效")
+	}
+	rows := Refs{}
+	for dec.More() {
+		if len(rows) >= MaxQueue {
+			return errors.New("队列过长")
+		}
+		var row Ref
+		if err := dec.Decode(&row); err != nil {
+			return err
+		}
+		rows = append(rows, row)
+	}
+	*refs = rows
+	return nil
+}
+
 type Playback struct {
 	Revision   string `json:"revision"`
 	Entry      string `json:"entry"`
@@ -30,7 +61,7 @@ type Playback struct {
 	Seekable   bool   `json:"seekable"`
 	Volume     *int   `json:"volume,omitempty"`
 	At         int64  `json:"at_ms"`
-	Queue      []Ref  `json:"queue,omitempty"`
+	Queue      Refs   `json:"queue,omitempty"`
 	Drift      *bool  `json:"drift,omitempty"`
 	List       string `json:"list,omitempty"`
 	PlaylistID string `json:"playlist_id,omitempty"`
@@ -38,9 +69,11 @@ type Playback struct {
 }
 
 type Command struct {
+	// 仅用于撤回已确认的接力。发送前在同一把锁内换成电视认识的版本和条目。
+	UndoLoad   string `json:"-"`
 	ID         string `json:"id"`
 	Action     string `json:"action"`
-	Items      []Ref  `json:"items,omitempty"`
+	Items      Refs   `json:"items,omitempty"`
 	Total      int    `json:"total,omitempty"` // 超过电视容量时，裁剪前的可播首数
 	Index      int    `json:"index,omitempty"`
 	Position   int64  `json:"position_ms,omitempty"`
@@ -87,14 +120,15 @@ const CommandFor = 24 * time.Second
 const MaxQueue = listrules.MaxQueue
 
 type remoteDevice struct {
-	epoch      string
-	previous   [4]string
-	sequence   int64
-	playback   Playback
-	seen       time.Time
-	pending    *Command
-	results    [16]Result
-	nextResult int
+	epoch                           string
+	previous                        [4]string
+	sequence                        int64
+	playback                        Playback
+	seen                            time.Time
+	pending                         *Command
+	results                         [16]Result
+	nextResult                      int
+	loadID, loadRevision, loadEntry string
 }
 
 func (d *remoteDevice) finish(result Result) {
@@ -151,6 +185,7 @@ func (r *Remote) Sync(id string, h Heartbeat) Update {
 			d.finish(Result{d.pending.ID, "failed", "电视已重新连接，请重试"})
 		}
 		d.epoch, d.sequence, d.pending, d.playback = h.Epoch, 0, nil, Playback{}
+		d.loadID = ""
 	}
 	r.expire(d)
 	resultNew := false
@@ -162,6 +197,9 @@ func (r *Remote) Sync(id string, h Heartbeat) Update {
 		h.Playback.At = r.now().UnixMilli()
 		d.playback, d.sequence, d.seen = h.Playback, h.Sequence, r.now()
 		if h.Result != nil && d.pending != nil && h.Result.ID == d.pending.ID {
+			if d.pending.Action == "load" && h.Result.State == "done" {
+				d.loadID, d.loadRevision, d.loadEntry = h.Result.ID, h.Playback.Revision, h.Playback.Entry
+			}
 			d.finish(*h.Result)
 			resultNew = true
 		}
@@ -196,8 +234,17 @@ func (r *Remote) Submit(id string, c Command) (Result, error) {
 	if d == nil || r.now().Sub(d.seen) > OnlineFor {
 		return Result{}, ErrOffline
 	}
+	if c.UndoLoad != "" {
+		if c.Action != "pause" || d.pending != nil || c.UndoLoad != d.loadID || d.loadRevision == "" || d.loadEntry == "" {
+			return Result{}, ErrMoved
+		}
+		c.Revision, c.Entry = d.loadRevision, d.loadEntry
+	}
 	if c.Revision != "" && c.Revision != d.playback.Revision || c.Entry != "" && c.Entry != d.playback.Entry {
 		return Result{}, ErrMoved
+	}
+	if c.Action != "volume" {
+		d.loadID = ""
 	}
 	r.next++
 	c.ID, c.Expires = strconv.FormatInt(r.next, 36), r.now().Add(CommandFor).UnixMilli()
