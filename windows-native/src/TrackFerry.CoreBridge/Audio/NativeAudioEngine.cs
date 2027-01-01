@@ -111,13 +111,22 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
         return "ambient_teal";
     }
 
-    // 原生解码器不能打开 WMA。系统播放器只在共享输出、能沿用所选声卡时接手原件。
+    public bool HasLocalDecoder
+    {
+        get
+        {
+            try { return IsNativeBackend && TfAudioNative.tf_audio_desktop_has_decoder() != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+    }
+
+    // 未安装扩展库时，WMA 仍可使用原先的系统播放器。
     private IWmaAudioEngine? SystemAudio => !_disposed && OutputMode == WasapiOutputMode.Shared &&
         (SelectedDeviceId ?? "default") == (_fallback.SelectedDeviceId ?? "default")
             ? _fallback as IWmaAudioEngine : null;
 
     public Task<bool> CanPlayWmaAsync(CancellationToken ct) =>
-        SystemAudio?.CanPlayWmaAsync(ct) ?? Task.FromResult(false);
+        HasLocalDecoder ? Task.FromResult(true) : SystemAudio?.CanPlayWmaAsync(ct) ?? Task.FromResult(false);
 
     public Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct) =>
         LoadCoreAsync(track, path, false, ct, failed);
@@ -192,6 +201,7 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
             }
             else
             {
+                var extended = HasLocalDecoder && track.IsOriginal(streamUri);
                 var replayGain = track.ReplayGainDb ?? double.NaN;
                 var nativePreload = (byte)(gaplessPreload ? 1 : 0);
                 if (Uri.TryCreate(streamUri, UriKind.Absolute, out var httpUri) &&
@@ -208,7 +218,7 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
 
                     if (!IsCurrentLoad(myGen, gaplessPreload, effectiveCt)) return;
                     using var ready = await Task.Run(
-                        () => PrepareHttpSource(httpUri.AbsoluteUri, access.Bearer, access.CachePath),
+                        () => PrepareHttpSource(httpUri.AbsoluteUri, access.Bearer, access.CachePath, extended),
                         CancellationToken.None).ConfigureAwait(false);
                     if (ready is { IsInvalid: false } &&
                         await LoadNativeSourceAsync(
@@ -219,6 +229,8 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
                     }
 
                     if (!IsCurrentLoad(myGen, gaplessPreload, effectiveCt)) return;
+                    // 网络中断不改音质，也不为探测 APE 再整首下载。
+                    if (extended) throw new IOException("原件读取失败。");
                     var prepared = _streamPreparer is null ? null :
                         await _streamPreparer(track, streamUri, effectiveCt).ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(prepared) && File.Exists(prepared) &&
@@ -229,11 +241,13 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
                         return;
                     }
                 }
-                else if (await LoadNativeSourceAsync(
-                    () => TfAudioNative.tf_audio_desktop_load_uri(_nativeHandle!, streamUri, replayGain, nativePreload),
-                    myGen, gaplessPreload, effectiveCt).ConfigureAwait(false))
+                else
                 {
-                    return;
+                    var result = TfNativeStatus.InternalError;
+                    if (await LoadNativeSourceAsync(
+                        () => result = TfAudioNative.tf_audio_desktop_load_uri(_nativeHandle!, streamUri, replayGain, nativePreload),
+                        myGen, gaplessPreload, effectiveCt).ConfigureAwait(false)) return;
+                    if (extended && result == TfNativeStatus.UnsupportedFormat) throw new OriginalDecodeException();
                 }
             }
         }
@@ -263,11 +277,17 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
         await _fallback.LoadTrackAsync(track, streamUri, gaplessPreload, effectiveCt).ConfigureAwait(false);
     }
 
-    private SafeTfAudioSourceHandle? PrepareHttpSource(string uri, string? bearer, string? cachePath)
+    private SafeTfAudioSourceHandle? PrepareHttpSource(string uri, string? bearer, string? cachePath, bool extended)
     {
         if (_disposed) return null;
         try
         {
+            if (extended)
+            {
+                var source = TfAudioNative.tf_audio_desktop_prepare_stream(_nativeHandle!, uri, bearer, cachePath, out var decodeError);
+                if (decodeError != 0) throw new OriginalDecodeException();
+                return new SafeTfAudioSourceHandle(source);
+            }
             return new SafeTfAudioSourceHandle(
                 TfAudioNative.tf_audio_desktop_prepare_http(_nativeHandle!, uri, bearer, cachePath));
         }
@@ -494,7 +514,7 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
         if (IsNativeActiveForCurrentTrack &&
             TfAudioNative.tf_audio_desktop_read_clock_snapshot(_nativeHandle!, out var snap) == TfNativeStatus.Ok)
         {
-            if (ReachedEnd(snap))
+            if (snap.OriginalDecodeFailed == 0 && ReachedEnd(snap))
             {
                 var generation = Volatile.Read(ref _loadGeneration);
                 ThreadPool.QueueUserWorkItem(_ =>

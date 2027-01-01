@@ -12,6 +12,9 @@ pub enum AudioError {
     #[error("音频 IO 错误: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("原件解码失败")]
+    OriginalDecode,
+
     /// 解码器探测或解码失败。
     #[error("音频解码失败: {0}")]
     Decode(String),

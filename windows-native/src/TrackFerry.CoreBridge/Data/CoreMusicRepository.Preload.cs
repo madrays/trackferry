@@ -34,7 +34,8 @@ public sealed partial class CoreMusicRepository
             foreach (var part in new Uri(uri).Query.TrimStart('?').Split('&'))
             {
                 if (part is "quality=320" or "quality=192" or "quality=128") query += "&kbps=" + part[8..];
-                else if (part is "codec=aac" or "codec=mp3" or "originals=alac") query += "&" + part;
+                else if (part is "codec=aac" or "codec=mp3" ||
+                         part.StartsWith("originals=") && "&" + part == Originals(track, AudioQuality.Original)) query += "&" + part;
                 else if (track.IsLibraryWma() && part is "wma=original" or "wma=mp3")
                 {
                     wmaExtension = part == "wma=original" ? ".wma" : ".mp3";
@@ -83,7 +84,7 @@ public sealed partial class CoreMusicRepository
         internal static string? AudioExtension(ReadOnlySpan<byte> head)
         {
             if (head.Length < 12) return null;
-            if (WmaAudio.IsAsf(head)) return ".wma";
+            if (OriginalAudio.Extension(head) is { } extended) return extended;
             if (head.StartsWith("fLaC"u8)) return ".flac";
             if (head.StartsWith("RIFF"u8) && head[8..].StartsWith("WAVE"u8)) return ".wav";
             if (head.StartsWith("OggS"u8)) return ".ogg";

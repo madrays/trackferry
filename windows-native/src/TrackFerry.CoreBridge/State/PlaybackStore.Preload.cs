@@ -70,7 +70,9 @@ public sealed partial class PlaybackStore
         }
         var source = await core.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
         if (!current()) return;
-        if (source.Track.IsLibraryWma())
+        if (core.HasLocalDecoder && source.Track.ExtendedFormat() != null)
+            await LoadOriginalAsync(core, source.Track, source.Uri, current, ct).ConfigureAwait(false);
+        else if (source.Track.IsLibraryWma())
             await LoadLocalWmaAsync(source.Track, source.Uri, current, ct).ConfigureAwait(false);
         else
             await core.PlaybackCache.LoadAsync(_audioEngine, track, source.Uri,

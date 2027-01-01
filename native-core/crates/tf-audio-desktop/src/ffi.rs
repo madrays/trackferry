@@ -398,9 +398,9 @@ fn map_audio_error(err: &crate::error::AudioError, exclusive_requested: bool) ->
                 TfNativeStatusC::UnsupportedFormat
             }
         }
-        crate::error::AudioError::Decode(_) | crate::error::AudioError::Io(_) => {
-            TfNativeStatusC::UnsupportedFormat
-        }
+        crate::error::AudioError::OriginalDecode
+        | crate::error::AudioError::Decode(_)
+        | crate::error::AudioError::Io(_) => TfNativeStatusC::UnsupportedFormat,
         crate::error::AudioError::OutputDevice(_) => {
             if exclusive_requested {
                 TfNativeStatusC::ExclusiveModeDenied
@@ -459,6 +459,31 @@ pub unsafe extern "C" fn tf_audio_desktop_prepare_http(
     bearer_utf8: *const c_char,
     cache_path_utf8: *const c_char,
 ) -> *mut TfAudioPreparedSource {
+    tf_audio_desktop_prepare_stream(
+        handle,
+        url_utf8,
+        bearer_utf8,
+        cache_path_utf8,
+        std::ptr::null_mut(),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn tf_audio_desktop_has_decoder() -> u8 {
+    crate::extended::available() as u8
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tf_audio_desktop_prepare_stream(
+    handle: *mut TfAudioHandle,
+    url_utf8: *const c_char,
+    bearer_utf8: *const c_char,
+    cache_path_utf8: *const c_char,
+    decode_error: *mut u8,
+) -> *mut TfAudioPreparedSource {
+    if let Some(status) = decode_error.as_mut() {
+        *status = 0;
+    }
     let Some(handle) = handle.as_ref() else {
         return std::ptr::null_mut();
     };
@@ -477,14 +502,25 @@ pub unsafe extern "C" fn tf_audio_desktop_prepare_http(
         cache.as_deref().map(Path::new),
     ) {
         Ok((decoder, generation, seekable)) => {
-            match BufferedPcm::start(Box::new(decoder), seekable, generation) {
+            match BufferedPcm::start(decoder, seekable, generation) {
                 Ok(buffered) => Box::into_raw(Box::new(TfAudioPreparedSource(Mutex::new(Some(
                     Box::new(buffered),
                 ))))),
                 Err(_) => std::ptr::null_mut(),
             }
         }
-        Err(_) => std::ptr::null_mut(),
+        Err(error) => {
+            use crate::error::AudioError;
+            if let Some(status) = decode_error.as_mut() {
+                *status = matches!(
+                    error,
+                    AudioError::OriginalDecode
+                        | AudioError::Decode(_)
+                        | AudioError::UnsupportedFormat(_)
+                ) as u8;
+            }
+            std::ptr::null_mut()
+        }
     }
 }
 
@@ -749,7 +785,7 @@ pub unsafe extern "C" fn tf_audio_desktop_read_clock_snapshot(
         } else {
             0
         },
-        reserved0: 0,
+        reserved0: h.engine.original_failed() as u8,
         reserved1: 0,
         seek_generation: h.engine.read_seek_generation(),
     };
@@ -789,15 +825,10 @@ pub unsafe extern "C" fn tf_audio_desktop_prepare_next(
     let Some(path) = cstr_to_option(path) else {
         return std::ptr::null_mut();
     };
-    let Ok(mut decoder) = SymphoniaDecoder::open_file(path) else {
+    let Ok(decoder) = crate::extended::file(Path::new(&path), true) else {
         return std::ptr::null_mut();
     };
-    if decoder.prime().is_err() {
-        return std::ptr::null_mut();
-    }
-    Box::into_raw(Box::new(TfAudioPreparedSource(Mutex::new(Some(Box::new(
-        decoder,
-    ))))))
+    Box::into_raw(Box::new(TfAudioPreparedSource(Mutex::new(Some(decoder)))))
 }
 
 #[no_mangle]

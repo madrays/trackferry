@@ -1,0 +1,269 @@
+//! Optional, application-local LGPL decoder. Only the new containers enter this path.
+//! The callback owns neither a URL nor credentials, and reads the same cache as Symphonia.
+use crate::decoder::{AudioFormatInfo, PcmSource, SymphoniaDecoder};
+use crate::error::{AudioError, AudioResult};
+use std::ffi::{c_char, c_void};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::OnceLock;
+use symphonia::core::io::{MediaSource, MediaSourceStream, SeekBuffered};
+use symphonia::core::probe::Hint;
+
+type ReadAt = unsafe extern "C" fn(*mut MediaSourceStream, i64, *mut u8, i32) -> i32;
+struct Api {
+    open: unsafe extern "C" fn(ReadAt, *mut MediaSourceStream, i64, i32, *mut i64) -> *mut c_void,
+    read: unsafe extern "C" fn(*mut c_void, *mut f32, i32) -> i32,
+    seek: unsafe extern "C" fn(*mut c_void, i64) -> i32,
+    close: unsafe extern "C" fn(*mut c_void),
+}
+
+// Resolve all four exports together and keep the module loaded for the lifetime of the process.
+unsafe fn load() -> Option<Api> {
+    #[cfg(windows)]
+    unsafe fn library() -> Option<impl Fn(*const c_char) -> *mut c_void> {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+            fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let path = std::env::current_exe().ok()?.with_file_name("tfdecode.dll");
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let dll = LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), 0x800); // SYSTEM32 for dependencies
+        (!dll.is_null()).then_some(move |name| unsafe { GetProcAddress(dll, name) })
+    }
+    #[cfg(unix)]
+    unsafe fn library() -> Option<impl Fn(*const c_char) -> *mut c_void> {
+        extern "C" {
+            fn dlopen(path: *const c_char, flags: i32) -> *mut c_void;
+            fn dlsym(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        // Local fixture tests on the build host only. Never search the working directory.
+        let path = std::env::var_os("TF_DECODE_LIBRARY")?;
+        if !cfg!(test) || !Path::new(&path).is_absolute() {
+            return None;
+        }
+        let path = std::ffi::CString::new(path.as_encoded_bytes()).ok()?;
+        let dll = dlopen(path.as_ptr(), 2);
+        (!dll.is_null()).then_some(move |name| unsafe { dlsym(dll, name) })
+    }
+    let symbol = library()?;
+    let open = symbol(c"tf_open".as_ptr());
+    let read = symbol(c"tf_read".as_ptr());
+    let seek = symbol(c"tf_seek".as_ptr());
+    let close = symbol(c"tf_close".as_ptr());
+    if open.is_null() || read.is_null() || seek.is_null() || close.is_null() {
+        return None;
+    }
+    // Signatures and the info layout are shared with native-core/decode/decode.h.
+    Some(Api {
+        open: std::mem::transmute(open),
+        read: std::mem::transmute(read),
+        seek: std::mem::transmute(seek),
+        close: std::mem::transmute(close),
+    })
+}
+
+fn api() -> Option<&'static Api> {
+    static API: OnceLock<Option<Api>> = OnceLock::new();
+    API.get_or_init(|| unsafe { load() }).as_ref()
+}
+
+pub(crate) fn available() -> bool {
+    api().is_some()
+}
+
+unsafe extern "C" fn read_at(
+    src: *mut MediaSourceStream,
+    offset: i64,
+    buf: *mut u8,
+    len: i32,
+) -> i32 {
+    let src = &mut *src;
+    if offset < 0 || len <= 0 {
+        return -1;
+    }
+    if src.stream_position().ok() != Some(offset as u64)
+        && src.seek(SeekFrom::Start(offset as u64)).is_err()
+    {
+        return -1;
+    }
+    src.read(std::slice::from_raw_parts_mut(buf, len as usize))
+        .map_or(-1, |n| n as i32)
+}
+
+fn kind(header: &[u8]) -> Option<&'static str> {
+    Some(match header.get(..4)? {
+        b"MAC " => "APE",
+        b"wvpk" => "WavPack",
+        b"FORM" if matches!(header.get(8..12), Some(b"AIFF" | b"AIFC")) => "AIFF",
+        b"FRM8" if header.get(12..16)? == b"DSD " => "DFF",
+        b"DSD " => "DSF",
+        b"TTA1" => "TTA",
+        b"tBaK" => "TAK",
+        b"MPCK" | [b'M', b'P', b'+', _] => "Musepack",
+        b"OggS" if header.windows(8).any(|h| h == b"OpusHead") => "Opus",
+        b"\x30\x26\xb2\x75" => "WMA",
+        b"\x7f\xfe\x80\x01" | b"\xfe\x7f\x01\x80" | b"\x1f\xff\xe8\x00" | b"\xff\x1f\x00\xe8" => {
+            "DTS"
+        }
+        _ => return None,
+    })
+}
+
+pub(crate) fn file(path: &Path, prime: bool) -> AudioResult<Box<dyn PcmSource>> {
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    open(Box::new(File::open(path)?), hint, prime)
+}
+
+pub(crate) fn open(
+    src: Box<dyn MediaSource>,
+    hint: Hint,
+    prime: bool,
+) -> AudioResult<Box<dyn PcmSource>> {
+    let mut stream = MediaSourceStream::new(src, Default::default());
+    let mut header = [0u8; 40];
+    let extended = stream
+        .read_exact(&mut header)
+        .ok()
+        .and_then(|_| kind(&header));
+    stream.seek_buffered(0);
+    if let Some(name) = extended {
+        return Ok(Box::new(LocalDecoder::new(stream, name)?));
+    }
+    let mut original = SymphoniaDecoder::from_mss(stream, hint)?;
+    if prime {
+        original.prime()?;
+    }
+    Ok(Box::new(original))
+}
+
+struct LocalDecoder {
+    api: &'static Api,
+    handle: *mut c_void,
+    stream: Box<MediaSourceStream>,
+    info: AudioFormatInfo,
+    frames: u64,
+    position: u64,
+}
+
+// The handle only calls back synchronously into the pinned Box, exclusively through &mut self.
+unsafe impl Send for LocalDecoder {}
+
+fn failure(code: i64) -> AudioError {
+    if code == -2 {
+        return std::io::Error::other("原件读取中断").into();
+    }
+    AudioError::OriginalDecode
+}
+
+impl LocalDecoder {
+    fn new(stream: MediaSourceStream, name: &str) -> AudioResult<Self> {
+        let api = api().ok_or(AudioError::OriginalDecode)?;
+        let mut stream = Box::new(stream);
+        let size = stream.byte_len().map_or(-1, |n| n as i64);
+        let mut meta = [0i64; 4];
+        let handle = unsafe { (api.open)(read_at, &mut *stream, size, 0, meta.as_mut_ptr()) };
+        if handle.is_null() {
+            return Err(failure(meta[0]));
+        }
+        let [rate, channels, frames, bits] = meta;
+        let info = AudioFormatInfo {
+            sample_rate: rate as u32,
+            channels: channels as u16,
+            bit_depth: if matches!(name, "DSF" | "DFF") {
+                1
+            } else {
+                bits as u16
+            },
+            duration_ms: (frames * 1000 / rate) as u64,
+            codec_name: name.into(),
+        };
+        Ok(Self {
+            api,
+            handle,
+            stream,
+            info,
+            frames: frames as u64,
+            position: 0,
+        })
+    }
+}
+
+impl Drop for LocalDecoder {
+    fn drop(&mut self) {
+        unsafe { (self.api.close)(self.handle) };
+    }
+}
+
+impl PcmSource for LocalDecoder {
+    fn format_info(&self) -> &AudioFormatInfo {
+        &self.info
+    }
+    fn is_seekable(&self) -> bool {
+        self.stream.is_seekable()
+    }
+    fn remaining_frames(&self) -> Option<u64> {
+        (self.frames != 0).then(|| self.frames.saturating_sub(self.position))
+    }
+    fn read_frames(&mut self, out: &mut Vec<f32>, max: usize) -> AudioResult<usize> {
+        let channels = self.info.channels as usize;
+        out.resize(max * channels, 0.0);
+        let n = unsafe { (self.api.read)(self.handle, out.as_mut_ptr(), max as i32) };
+        if n < 0 {
+            out.clear();
+            return Err(failure(n.into()));
+        }
+        out.truncate(n as usize * channels);
+        self.position += n as u64;
+        Ok(n as usize)
+    }
+    fn position_ms(&self) -> u64 {
+        self.position * 1000 / self.info.sample_rate as u64
+    }
+    fn seek_ms(&mut self, ms: u64) -> AudioResult<u64> {
+        let target = ms.saturating_mul(self.info.sample_rate.into()) / 1000;
+        let rc = unsafe { (self.api.seek)(self.handle, target as i64) };
+        if rc < 0 {
+            return Err(failure(rc.into()));
+        }
+        self.position = target;
+        Ok(self.position_ms())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keep_existing_containers_on_symphonia() {
+        for header in [b"fLaC", b"RIFF", b"ID3 ", b"ftyp", b"OggS"] {
+            assert_eq!(kind(header), None);
+        }
+        assert_eq!(kind(b"MAC "), Some("APE"));
+        assert_eq!(kind(b"OggS........OpusHead"), Some("Opus"));
+    }
+
+    #[test]
+    fn generated_files_play_seek_and_prime() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        assert!(available());
+        for ext in [
+            "ape", "wv", "aiff", "opus", "dsf", "dff", "tta", "tak", "mpc", "wma", "dts",
+        ] {
+            let mut d = file(&Path::new(&dir).join(format!("tone.{ext}")), true).unwrap();
+            assert!(d.format_info().duration_ms > 3700, "{ext}");
+            let mut data = Vec::new();
+            assert_eq!(d.read_frames(&mut data, 1024).unwrap(), 1024);
+            assert_eq!(d.seek_ms(2000).unwrap(), 2000);
+            assert_eq!(d.read_frames(&mut data, 1024).unwrap(), 1024);
+            assert!(data.iter().all(|x| x.is_finite()));
+        }
+    }
+}

@@ -2216,7 +2216,10 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
         {
             if (_savedLocalPlaying && _savedLocalTrack is { } background)
-                ObserveLocalStart(background, _audioEngine.ReadClockSnapshot());
+            {
+                var backgroundClock = _audioEngine.ReadClockSnapshot();
+                if (!RecoverOriginal(backgroundClock)) ObserveLocalStart(background, backgroundClock);
+            }
             var elapsed = (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds;
             if (IsPlaying && !_isUserScrubbing && !_hasPendingSeek && elapsed >= 0 && elapsed < 3600)
             {
@@ -2237,7 +2240,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         if (PendingLocalLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
-        if (AcceptTransition()) return;
+        if (AcceptTransition() || RecoverOriginal(snap)) return;
         if (CurrentTrack is { } local) ObserveLocalStart(local, snap);
         ConsiderPreload(snap);
         BufferedSeconds = snap.BufferedSeconds;

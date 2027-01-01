@@ -33,7 +33,7 @@ public struct TfAudioClockSnapshot
     public uint BitDepth;
     public byte IsPlaying;
     public byte IsExclusiveActive;
-    public byte Reserved0;
+    public byte OriginalDecodeFailed;
     public byte Reserved1;
     public ulong SeekGeneration;
 }

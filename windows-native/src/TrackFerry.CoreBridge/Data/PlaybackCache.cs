@@ -258,7 +258,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         var scope = WmaScope;
         // 保留已有原件及按码率下载的键。原文件档位下另存的 MP3 不能占用原件的位置。
         var options = quality == AudioQuality.Original && !original
-            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString() + CoreMusicRepository.Originals(track, quality);
+            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString() + repository.Originals(track, quality);
         return scope + "/" + Key(scope, "", track, options);
     }
 
@@ -287,7 +287,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     {
         var key = StreamKey(track, uri);
         var dir = repository.StreamCacheDirectory;
-        if (track.IsLibraryWma())
+        if (track.IsLibraryWma() && !repository.HasLocalDecoder)
         {
             var original = WmaAudio.Original(uri);
             return CoreMusicRepository.MatchesWmaFile(Path.Combine(dir, key + (original ? ".wma" : ".mp3")), original);
@@ -324,7 +324,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         long load;
         long routeVersion;
         string? streamKey;
-        var wma = track.IsLibraryWma();
+        var wma = track.IsLibraryWma() && !repository.HasLocalDecoder;
         CancellationTokenSource? openingWma = null;
         lock (_gate)
         {
@@ -424,7 +424,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             {
                 if (_load != load || !current() || ct.IsCancellationRequested) return;
                 _playingKey = hit is null ? _openingKeys.GetValueOrDefault(load) : null;
-                WmaMp3TrackId = wma && !WmaAudio.Original(hit?.Path ?? uri) ? track.Id : null;
+                WmaMp3TrackId = track.IsLibraryWma() && !WmaAudio.Original(hit?.Path ?? uri) &&
+                    !Path.GetExtension(hit?.Path ?? uri).Equals(".audio", StringComparison.OrdinalIgnoreCase) ? track.Id : null;
                 _playingRouteVersion = routeVersion;
                 var previous = _playing;
                 _playing = hit;
@@ -461,7 +462,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         if (name.EndsWith(".tmp", StringComparison.Ordinal)) name = name[..^4];
         var stem = Path.GetFileNameWithoutExtension(name);
         return stem.StartsWith("next-", StringComparison.Ordinal) && Guid.TryParseExact(stem[5..], "N", out _) &&
-            Path.GetExtension(name) is ".mp3" or ".flac" or ".m4a" or ".aac" or ".ogg" or ".wav" or ".wma";
+            (OriginalAudio.IsExtension(Path.GetExtension(name)) ||
+             Path.GetExtension(name) is ".mp3" or ".flac" or ".m4a" or ".aac" or ".ogg" or ".wav" or ".wma");
     }
 
     private bool InUse(string name) =>
@@ -564,7 +566,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                     var online = ServerAuthGuard.TryParseOrigin(uri) is not null;
                     var key = online ? StreamKey(track, uri) : null;
                     Entry? temporary = null;
-                    if (engine is not null && !track.IsLibraryWma())
+                    if (engine is not null && (!track.IsLibraryWma() || repository.HasLocalDecoder))
                     {
                         lock (_gate)
                         {
@@ -613,7 +615,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                         temporary = _ready = new(key!, path, _received, MediaOptions(uri), now().AddSeconds(150));
                         path = null;
                     }
-                    if (!track.IsLibraryWma()) Prepare(temporary.Path, temporary);
+                    if ((!track.IsLibraryWma() || repository.HasLocalDecoder)) Prepare(temporary.Path, temporary);
 
                     void Prepare(string file, Entry? entry)
                     {

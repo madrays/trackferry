@@ -83,6 +83,8 @@ public sealed partial class PlaybackPreloadTests
     private class Player(CoreMusicRepository repo) : IAudioEngine, IWmaAudioEngine
     {
         public bool WmaSupported;
+        public bool HasLocalDecoder { get; set; }
+        public bool DecodeFailed;
         public Action<string>? OpenWma;
         public readonly List<Action<WmaFailure>> WmaFailures = [];
         public TaskCompletionSource? Resumed;
@@ -148,7 +150,7 @@ public sealed partial class PlaybackPreloadTests
         public IReadOnlyList<AudioDeviceInfo> EnumerateDevices() => [];
         public TfAudioClockSnapshot ReadClockSnapshot() => new()
         {
-            PositionSeconds = At, DurationSeconds = Length, BufferedSeconds = Length, IsPlaying = (byte)(Running ? 1 : 0)
+            OriginalDecodeFailed = (byte)(DecodeFailed ? 1 : 0), PositionSeconds = At, DurationSeconds = Length, BufferedSeconds = Length, IsPlaying = (byte)(Running ? 1 : 0)
         };
         public bool TryCopySpectrum(Span<float> dest, out float left, out float right)
         {

@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::decoder::{PcmSource, SymphoniaDecoder, SynthAudioSource};
+#[cfg(test)]
+use crate::decoder::SymphoniaDecoder;
+use crate::decoder::{PcmSource, SynthAudioSource};
 use crate::dsp::{
     DspSettings, EqPreset, FadeProcessor, ReplayGainLimiter, ReplayGainMode, SmoothEq,
     SpectrumAnalyzer32, SpectrumSnapshot, EQ_BAND_COUNT,
@@ -54,7 +56,7 @@ enum DecoderInput {
 impl DecoderInput {
     fn open(self) -> AudioResult<Box<dyn PcmSource>> {
         match self {
-            Self::File(path) => Ok(Box::new(SymphoniaDecoder::open_file(path)?)),
+            Self::File(path) => crate::extended::file(&path, false),
             Self::Prepared(decoder) => Ok(decoder),
         }
     }
@@ -124,6 +126,7 @@ struct SharedAtomics {
     eq_preset: Mutex<EqPreset>,
     eq_gains: Mutex<[f32; EQ_BAND_COUNT]>,
     stereo_width_bits: AtomicU32,
+    original_failed: AtomicBool,
     last_error: Mutex<Option<String>>,
     backend_name: &'static str,
 }
@@ -180,6 +183,7 @@ impl DesktopAudioEngine {
             eq_preset: Mutex::new(EqPreset::Flat),
             eq_gains: Mutex::new([0.0; EQ_BAND_COUNT]),
             stereo_width_bits: AtomicU32::new(1.0f32.to_bits()),
+            original_failed: AtomicBool::new(false),
             last_error: Mutex::new(None),
             backend_name,
         });
@@ -467,6 +471,10 @@ impl DesktopAudioEngine {
     }
 
     /// 导出引擎完整状态快照。
+    pub(crate) fn original_failed(&self) -> bool {
+        self.shared.original_failed.load(Ordering::Acquire)
+    }
+
     pub fn snapshot(&self) -> EngineSnapshot {
         EngineSnapshot {
             backend: self.shared.backend_name.to_string(),
@@ -609,6 +617,7 @@ fn run_audio_worker(
                     peak,
                     reply,
                 } => {
+                    shared.original_failed.store(false, Ordering::Release);
                     let res = match source.open() {
                         Ok(dec) => {
                             gain = dec.replay_gain();
@@ -738,6 +747,7 @@ fn run_audio_worker(
                     }
                 }
                 EngineCommand::Stop => {
+                    shared.original_failed.store(false, Ordering::Release);
                     is_playing = false;
                     current_source = None;
                     shared.is_playing.store(false, Ordering::Relaxed);
@@ -987,6 +997,9 @@ fn run_audio_worker(
                 thread::sleep(Duration::from_millis(2));
             }
             Err(e) => {
+                shared
+                    .original_failed
+                    .store(matches!(e, AudioError::OriginalDecode), Ordering::Release);
                 *shared.last_error.lock().unwrap() = Some(e.to_string());
                 is_playing = false;
                 shared.is_playing.store(false, Ordering::Relaxed);

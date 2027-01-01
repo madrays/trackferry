@@ -86,12 +86,15 @@ impl SymphoniaDecoder {
         url: String,
         bearer: Option<String>,
         cache: Option<&Path>,
-    ) -> AudioResult<(Self, Arc<ReadGeneration>, bool)> {
+    ) -> AudioResult<(Box<dyn PcmSource>, Arc<ReadGeneration>, bool)> {
         let generation = Arc::new(ReadGeneration::default());
         let source = HttpRangeSource::open(agent, url, bearer, cache, generation.clone())?;
         let seekable = source.is_seekable();
-        let stream = MediaSourceStream::new(Box::new(source), Default::default());
-        Ok((Self::from_mss(stream, Hint::new())?, generation, seekable))
+        Ok((
+            crate::extended::open(Box::new(source), Hint::new(), false)?,
+            generation,
+            seekable,
+        ))
     }
 
     /// 从本地文件路径打开解码器。
@@ -117,7 +120,7 @@ impl SymphoniaDecoder {
         Self::from_mss(mss, hint)
     }
 
-    fn from_mss(mut mss: MediaSourceStream, hint: Hint) -> AudioResult<Self> {
+    pub(crate) fn from_mss(mut mss: MediaSourceStream, hint: Hint) -> AudioResult<Self> {
         let seekable = mss.is_seekable();
         let movie = movie_header(&mut mss);
         let mut probed = symphonia::default::get_probe()

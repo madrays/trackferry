@@ -346,7 +346,8 @@ public sealed class WindowsMediaAudioEngine : IAudioEngine, IWmaAudioEngine
             {
                 read = fs.Read(head, 0, head.Length);
             }
-            var ext = DetectExtensionByMagic(head.AsSpan(0, read)) ?? ".mp3";
+            var ext = TrackFerry.CoreBridge.Audio.OriginalAudio.Extension(head.AsSpan(0, read))
+                ?? DetectExtensionByMagic(head.AsSpan(0, read)) ?? ".mp3";
             var target = Path.ChangeExtension(path, ext);
             if (!File.Exists(target))
             {

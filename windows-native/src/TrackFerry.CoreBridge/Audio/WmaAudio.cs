@@ -5,6 +5,7 @@ namespace TrackFerry.CoreBridge.Audio;
 /// <summary>原件只能交给确认有解码器的引擎。打开后发生的错误仍然属于这次加载。</summary>
 public interface IWmaAudioEngine
 {
+    bool HasLocalDecoder => false;
     Task<bool> CanPlayWmaAsync(CancellationToken ct);
     Task LoadWmaFileAsync(TrackItem track, string path, Action<WmaFailure> failed, CancellationToken ct);
 }
