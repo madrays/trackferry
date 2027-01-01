@@ -18,7 +18,11 @@ val base = parts[0] * 10_000 + parts[1] * 100 + parts[2]
 val keyFile = rootProject.file("../.private/trackferry-tv.properties")
 val key = Properties().apply { if (keyFile.isFile) keyFile.inputStream().use(::load) }
 
+apply(from = rootProject.file("../native-core/decode/android.gradle.kts"))
+
 android {
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/decode").get().asFile)
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../native-core/decode/licenses"))
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("../native-core/android"))
     namespace = "com.trackferry.tv"
     compileSdk = 36

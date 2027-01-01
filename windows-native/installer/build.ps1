@@ -42,6 +42,8 @@ function Build-Package([string]$Runtime, [string]$Publish, [string]$Name) {
         -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true -p:DebugType=None -p:DebugSymbols=false `
         "-p:Version=$version" "-p:AssemblyVersion=$version.0" "-p:FileVersion=$version.0" -o $Publish
     if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
+    Copy-Item -LiteralPath (Join-Path $root "tfdecode.dll") -Destination $Publish
+    Copy-Item -LiteralPath (Join-Path $root "native-core\decode\licenses") -Destination $Publish -Recurse -Force
     foreach ($library in @("tf_audio_desktop.dll", "tf_core.dll")) {
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR "release\$library") -Destination $Publish
     }

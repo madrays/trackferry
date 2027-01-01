@@ -1,0 +1,11 @@
+TrackFerry uses FFmpeg 8.1.4 (libavformat, libavcodec, libavutil,
+libswresample), copyright the FFmpeg developers, under LGPL 2.1 or
+later. See FFmpeg-LGPL-2.1.txt. No GPL or nonfree components are enabled.
+
+Unmodified sources: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+Build instructions and adapter sources (MIT):
+https://github.com/madrays/trackferry/tree/main/native-core/decode
+https://github.com/madrays/trackferry/blob/main/scripts/build-decode.sh
+
+You may replace this library with a compatible modified version and
+reverse engineer the application to debug your changes to the library.

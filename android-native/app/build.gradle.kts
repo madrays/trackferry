@@ -31,7 +31,11 @@ val buildReleaseCore = tasks.register<Exec>("buildReleaseCore") {
 
 tasks.matching { it.name == "mergeReleaseJniLibFolders" }.configureEach { dependsOn(buildReleaseCore) }
 
+apply(from = rootProject.file("../native-core/decode/android.gradle.kts"))
+
 android {
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/decode").get().asFile)
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../native-core/decode/licenses"))
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("../native-core/android"))
     namespace = "com.trackferry.nativeapp"
     compileSdk = 36
