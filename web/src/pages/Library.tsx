@@ -5,6 +5,8 @@ import { api, ApiError, shelfList, type ShelfPage, type Album, type Artist, type
 import { useSession } from '../session';
 import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
+import { Filter } from '../components/Filter';
+import { within } from '../search-results';
 import { AcquireAll, AcquireQueue, acquireChanged, downloadIcon, useAcquire } from '../components/Acquire';
 import { EditableListCover, ListCover } from '../components/ListCover';
 import { PlaylistExportButton, PlaylistImportButton, PlaylistImportSheet } from '../components/PlaylistTransfer';
@@ -342,12 +344,6 @@ function PlaylistsPage({ devices, navigate }: { devices: Device[]; navigate: Nav
     </article>
   );
 }
-
-export function Filter({ q, setQ, label }: { q: string; setQ: (q: string) => void; label: string }) {
-  return <label className="filter"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M13 13l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={label} aria-label={label} autoComplete="off" /></label>;
-}
-
-const within = (ts: Track[], q: string) => { const k = q.trim().toLowerCase(); return k ? ts.filter((t) => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(k)) : ts; };
 
 function FavoritesPage({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   useEffect(() => { keepNext = true; }, []);

@@ -150,12 +150,15 @@ function checkSleep() {
   if (!sleepUntil || Date.now() < sleepUntil) return false;
   sleepAfter(0);
   stolen = null;
-  if (s.on) here.toggle();
+  if (s.on) here.toggle(); else cancelPendingPlay();
   return true;
 }
 
 let claiming = '';
 const tab = `${Date.now()}-${Math.random()}`;
+function activeTab() {
+  try { return localStorage.getItem(TAB_KEY); } catch { return null; }
+}
 const bc = typeof BroadcastChannel === 'function' ? (() => { try { return new BroadcastChannel(KEY); } catch { return null; } })() : null;
 bc?.addEventListener('message', (e) => {
   const m = e.data as { type?: string; id?: string; from?: string; change?: AudioChange } | null;
@@ -166,10 +169,11 @@ bc?.addEventListener('message', (e) => {
     bc.postMessage({ type: 'mine', id: m.id, from: tab });
   } else if (m.type === 'mine' && line?.id === m.id) {
     line.markShared();
+    cancelPendingPlay();
     discardNext();
   }
 });
-function claimSession(id: string): Promise<boolean> {
+function claimSession(id: string, current?: () => boolean): Promise<boolean> {
   if (!bc) return Promise.resolve(false);
   claiming = id;
   return new Promise((resolve) => {
@@ -180,6 +184,7 @@ function claimSession(id: string): Promise<boolean> {
       clearTimeout(timer);
       bc.removeEventListener('message', onMsg);
       if (claiming === id) claiming = '';
+      if (ok && current && !current()) ok = false;
       if (ok) bc.postMessage({ type: 'mine', id, from: tab });
       resolve(ok);
     };
@@ -193,13 +198,13 @@ function claimSession(id: string): Promise<boolean> {
   });
 }
 
-const asked = <T,>(method: string, path: string, body?: unknown, last?: boolean) => api.playSession<T>(method, path, body, last);
+const asked = <T,>(method: string, path: string, body?: unknown, last?: boolean, signal?: AbortSignal) => api.playSession<T>(method, path, body, last, signal);
 function newLine(): PlaySession {
   const x: PlaySession = new PlaySession({
     ask: asked,
     position: () => ({ ms: where(), paused: !s.on }),
     changed: () => { if (x === line) show(); },
-    play: () => { if (x === line) { newIntent(); start(x.i, 0, s.on); } },
+    play: (force) => { if (x === line) { newIntent(); start(x.i, 0, force || s.on); } },
     stop: () => { if (x === line) { newIntent(); if (x.songs.length) park(); else here.stop(); } },
     said: (text) => { if (x === line) say(text); },
     made: (id) => {
@@ -247,6 +252,7 @@ export async function bindPlayer(session: Session | null) {
   const currentOwner = session?.authenticated && session.user ? `${session.server_id ?? 'legacy'}:${session.user.id}` : '';
   const ownerChanged = owner !== currentOwner;
   if (sameUser && previous === next && !ownerChanged) return;
+  cancelPendingPlay();
   discardNext();
   const preserve = sameUser && !!hereSong(s) && !ownerChanged;
   if (hereSong(s)) keep();
@@ -461,6 +467,10 @@ let loaded = ''; // the song the element has
 let wanted: { ms: number; reason: 'resume' | 'seek' } | null = null;
 let missed = 0; // songs in a row that could not be played
 let intent = 0;
+// 等搜索窗口时，换输出、交接和外部暂停也能取消跳转，不干扰正常播放。
+let playIntent = 0;
+export function cancelPendingPlay() { playIntent++; }
+function cancelRetry() { checkingWMA?.abort(); cancelPendingPlay(); }
 let pendingList = 0;
 let loadID = 0;
 let failingLoad = 0;
@@ -535,7 +545,7 @@ function discardNext() {
 /** 账号可能已换，等现有的会话刷新确认归属。 */
 export function invalidatePreloadOwner() {
   checkingOwner = true;
-  checkingWMA?.abort();
+  cancelRetry();
   discardNext();
 }
 /** 发送和接力可能重叠。只让出网络，已取全的仍可供本机切歌。 */
@@ -546,7 +556,7 @@ export function holdPreload(signal?: AbortSignal) {
     signal?.removeEventListener('abort', release);
   };
   if (!signal?.aborted) {
-    checkingWMA?.abort();
+    cancelRetry();
     transfers.add(release);
     signal?.addEventListener('abort', release, { once: true });
     cache.interrupt('transfer');
@@ -584,7 +594,10 @@ function networkChanged(event: Event) {
 connection?.addEventListener?.('change', networkChanged);
 addEventListener('offline', networkChanged);
 addEventListener('online', networkChanged);
-addEventListener('storage', (e) => { if (!e.key || e.key === preloadKey) applyPrefs(savedPrefs()); });
+addEventListener('storage', (e) => {
+  if (!e.key || e.key === preloadKey) applyPrefs(savedPrefs());
+  if (!e.key || (e.key === TAB_KEY && e.newValue !== tab)) cancelPendingPlay();
+});
 function changedAudio(change?: AudioChange) {
   if (!status.ready && !status.pending) return;
   const song = prediction()?.song;
@@ -596,7 +609,7 @@ addEventListener(audioSourcesChanged, (event) => {
   changedAudio(change);
   bc?.postMessage({ type: 'sources', from: tab, change });
 });
-watchPick(() => { if (currentPick() !== HERE) { checkingWMA?.abort(); discardNext(); } });
+watchPick(() => { if (currentPick() !== HERE) { cancelRetry(); discardNext(); } });
 
 type Picker = HTMLAudioElement & {
   webkitShowPlaybackTargetPicker?: () => void;
@@ -706,6 +719,7 @@ function element() {
     pausing = false;
     if (!loaded || !a.paused || a.ended || a.error) { keep(); return; }
     yieldNetwork();
+    if (!asked) cancelPendingPlay();
     // Stopped by the system just as the page left the screen (home, lock): carry on. Later pauses
     // of its own, such as headphones taken out, are left alone.
     if (!asked && s.on && performance.now() - hiddenAt < 1500 && revived < 3) {
@@ -813,7 +827,7 @@ function element() {
   a.addEventListener('error', () => { void broken(a, a.error?.code); });
   const remoteChanged = () => {
     if (!wireless(a)) return;
-    checkingWMA?.abort();
+    cancelRetry();
     discardNext();
     // 无线播放端读不到标签页内的地址。
     if (cache.playing) resumeFromServer(a);
@@ -821,7 +835,7 @@ function element() {
   a.remote?.addEventListener?.('connecting', remoteChanged);
   a.remote?.addEventListener?.('connect', remoteChanged);
   a.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', remoteChanged);
-  addEventListener('pagehide', () => { pageLeft = true; checkingWMA?.abort(); discardNext(); keep(); line?.flush(); savePlaylistPosition(false,true); });
+  addEventListener('pagehide', () => { pageLeft = true; cancelRetry(); discardNext(); keep(); line?.flush(); savePlaylistPosition(false,true); });
   addEventListener('pageshow', () => { pageLeft = false; });
   addEventListener('beforeunload', () => { discardNext(); keep(); savePlaylistPosition(false,true); });
   document.addEventListener('visibilitychange', () => {
@@ -983,7 +997,7 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   autoAdvance = automatic;
   claim();
   const a = element();
-  checkingWMA?.abort();
+  cancelRetry();
   loadID++;
   failingLoad = 0;
   clearTimeout(seekTimer);
@@ -1022,7 +1036,7 @@ function report() {
   keep();
 }
 
-function newIntent() { checkingWMA?.abort(); cancelReceive?.(); cancelPendingList(); return ++intent; }
+function newIntent() { cancelRetry(); cancelReceive?.(); cancelPendingList(); return ++intent; }
 
 /** 停在正在放的那首开头。 */
 function park() {
@@ -1113,6 +1127,7 @@ export const here = {
   seek(ms: number) {
     const x = hereSong(s);
     if (!x || !Number.isFinite(ms)) return;
+    cancelPendingPlay();
     if (failingLoad === loadID && loadID > 0) {
       if (!checkingWMA) return;
       // 正在判断要不要换成 MP3：放弃自动重试，按用户新选的位置停靠。
@@ -1182,7 +1197,7 @@ export const here = {
     const route = opened === 'away' ? 'away' : 'home';
     const targetKbps = route === 'away' ? s.awayKbps : s.homeKbps;
     if (s.route === route && s.hasBothRoutes === hasBothRoutes && s.kbps === targetKbps) return;
-    if (s.route !== route || s.kbps !== targetKbps) { checkingWMA?.abort(); discardNext(); }
+    if (s.route !== route || s.kbps !== targetKbps) { cancelRetry(); discardNext(); }
     set({ route, hasBothRoutes, kbps: targetKbps });
   },
   /** 设置指定线路（在家/在外）的网页播放码率，若恰为当前线路则同步生效；不回写旧通用键避免串味。 */
@@ -1238,6 +1253,23 @@ export const here = {
     start(s.i, at, s.on);
   },
   jump: (key: string) => { const i = s.songs.findIndex((x) => x.key === key); if (i >= 0) { newIntent(); start(i); } },
+  get findVersion() { return line?.findVersion; },
+  find: (q: string, signal: AbortSignal) => line?.find(q, signal),
+  async jumpFound(hit: HereSong, version: string | undefined, signal: AbortSignal) {
+    const x = line;
+    if (!x || signal.aborted || checkSleep()) return false;
+    cancelPendingPlay();
+    if (!version) {
+      if (!x.songs.includes(hit)) throw new Error('列表刚刚变了，请重新选择');
+      if (!x.borrowing) { here.jump(hit.key); return true; }
+    }
+    // 唤醒后窗口答复可能比定时器或 storage 事件先到，提交跳转前再读一次。
+    const action = playIntent, before = activeTab();
+    const current = () => x === line && action === playIntent && before === activeTab() && !checkSleep();
+    const jumped = await x.jumpFound(hit, version ?? x.findVersion, signal, current);
+    if (!jumped && !signal.aborted && x.borrowing) throw new Error('列表刚刚变了，请重新选择');
+    return jumped;
+  },
   remove(key: string) {
     const x = s.songs.find((item) => item.key === key);
     if (!x || !line) return;
@@ -1365,7 +1397,7 @@ export async function listHere(what: Collection, from: From = {}) {
   }
   // 趁还在点击当下，让这个播放器以后能出声
   if (!loaded) element().load();
-  checkingWMA?.abort();
+  cancelRetry();
   discardNext();
   choosingList = true;
   const action = ++pendingList, x = newLine().prepare(make);
@@ -1392,7 +1424,7 @@ let mvHasKeys = false;
 /** MV 交还媒体键时，歌可能已经换了，按此刻的曲目和进度恢复锁屏。 */
 export function setMVMediaKeys(held: boolean) {
   mvHasKeys = held;
-  if (held) { checkingWMA?.abort(); discardNext(); }
+  if (held) { cancelRetry(); discardNext(); }
   if (!held) {
     tell(hereSong(s));
     position();
@@ -1490,6 +1522,7 @@ function position() {
  * all here goes by its session: sent() first, then the server hands it on itself. */
 export function hereTransfer() {
   const song = hereSong(s), x = line;
+  cancelPendingPlay();
   if (!song || !x || s.waiting || s.seeking !== null) return null;
   cache.interrupt('transfer');
   const stamp = intent, load = loadID, mode = s.mode, touched = x.touched;

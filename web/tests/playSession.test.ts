@@ -713,3 +713,206 @@ test('编辑过的长列表翻页后切随机再切回顺序：不拼接旧窗�
   const ids2 = p.line.songs.map((x) => x.track_id);
   assert.equal(new Set(ids2).size, ids2.length, `再切回顺序后也不应出现重复歌：len=${ids2.length} unique=${new Set(ids2).size}`);
 });
+
+test('整份搜 17 万首：按这一轮的条目跳到重复曲目，仍按原随机顺序前后播放', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 170000;
+  nas.names[4005] = { title: '长街月色', artist: '海岸 & 星', album: '凌晨四点' };
+  await p.start({ track_id: 7, mode: 'shuffle' });
+  p.line.swap(song(4005)); // 换版本可以让同一首在两处出现，不能按歌号找位置
+  await p.line.sent();
+  const order = nas.now.order.slice(), before = nas.sent.length;
+  for (const q of ['长街', ' 海岸 & 星 ', '凌晨四点']) {
+    const r = await p.line.find(q);
+    assert.deepEqual(r.songs.map((s) => [s.slot, s.index]), [[6, 0], [4004, order.indexOf(4004)]]);
+    assert.equal(r.total, 2);
+  }
+  const found = await p.line.find('凌晨 街月');
+  assert.deepEqual(nas.sent.slice(before).map((r) => new URL(r.path, 'http://nas').searchParams.get('q')),
+    ['长街', '海岸 & 星', '凌晨四点', '凌晨 街月']);
+  assert.equal(nas.now.at, 6);
+  assert.equal(p.played.length, 0);
+  await p.line.jumpFound(found.songs[1], found.version!, new AbortController().signal, () => true);
+  assert.deepEqual(p.played, [4005]);
+  p.line.to(p.line.i);
+  await p.line.sent();
+  assert.equal(nas.now.at, 4004);
+  assert.equal(p.line.on!.index, order.indexOf(4004));
+  assert.ok(p.line.songs.length <= 251);
+  assert.equal(nas.sent.filter((r) => r.path.includes('/window?')).length, 1);
+  await p.go();
+  assert.equal(p.on, 4004);
+  await p.go(-1);
+  assert.equal(p.on, 4005);
+  await p.line.sent();
+  assert.equal(nas.all.size, 1);
+  assert.deepEqual(nas.now.order, order);
+  const many = await p.line.find('虚拟歌手');
+  assert.deepEqual([many.total, many.songs.length], [169998, 100]);
+  assert.equal((await p.line.find('没有这张专辑')).total, 0);
+});
+
+test('短列表、没建好会话和旧服只筛手里这一轮，不重复试不存在的接口', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.names[2] = { album: 'Cloud' };
+  await p.start({ track_id: 6 });
+  assert.deepEqual((await p.line.find('CLOUD')).songs.map((x) => x.index), [1]);
+  assert.equal((await p.line.find('歌')).total, 10, '不能把下一轮也数进去');
+  const pending = page(nas);
+  pending.line.prepare({ source: { type: 'library' }, mode: 'order' }, { songs: [song(7), song(8)], i: 0, part: true });
+  assert.deepEqual((await pending.line.find('歌8')).songs.map((x) => x.track_id), [8]);
+  assert.equal(nas.sent.length, 1);
+  nas.library = 170000;
+  const old = page(nas);
+  await old.start({ track_id: 7 });
+  let asks = 0;
+  old.host.ask = async () => { asks++; return nas.fail(404, 'not_found'); };
+  const found = await old.line.find('cloud');
+  assert.deepEqual([found.nearby, found.songs[0].slot, found.version], [true, 1, undefined]);
+  assert.equal((await old.line.find('歌170000')).total, 0);
+  assert.equal(asks, 1);
+  assert.deepEqual(old.said, []);
+});
+
+test('搜歌和取目标窗口期间换歌、插播、移出、换列表，迟到的结果都不能出声', async () => {
+  for (const when of ['搜歌', '跳转']) {
+    for (const change of ['切歌', '插播', '移出', '换列表']) {
+      const nas = new NAS(), p = page(nas);
+      nas.library = 1000;
+      await p.start({ track_id: 7 });
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const signal = new AbortController().signal;
+      const found = when === '跳转' ? await p.line.find('歌999') : null;
+      nas.hold = promise;
+      const work = found ? p.line.jumpFound(found.songs[0], found.version!, signal, () => true) : p.line.find('歌999');
+      if (change === '切歌') await p.go();
+      if (change === '插播') p.line.insert(song(1001), false);
+      if (change === '移出') p.line.remove(p.line.coming[0]);
+      if (change === '换列表') p.line.leave();
+      resolve();
+      await assert.rejects(work, `${when}时${change}`);
+      await settle();
+      assert.deepEqual(p.played, []);
+      assert.equal(p.on, change === '切歌' ? 8 : 7);
+    }
+  }
+});
+
+test('别页改变列表、目标位置不符或已不能播放，保留原曲，版本变化后能重新找', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 170000;
+  await p.start({ track_id: 1, mode: 'order' });
+  const jump = (r: Awaited<ReturnType<PlaySession['find']>>) =>
+    p.line.jumpFound(r.songs[0], r.version!, new AbortController().signal, () => true);
+  const old = await p.line.find('歌170000');
+  nas.ops(nas.now, { ops: [{ op: 'remove', key: 'other', slot: 1 }] });
+  await assert.rejects(jump(old));
+  await settle();
+  const fresh = await p.line.find('歌170000');
+  assert.equal(fresh.songs[0].index, 169998);
+  const hit = fresh.songs[0];
+  for (const mismatch of [{ index: 1 }, { round: 1 }, { slot: 700 }, { track_id: 8 }]) {
+    await assert.rejects(jump({ ...fresh, songs: [{ ...hit, ...mismatch }] }));
+    await settle();
+  }
+  nas.dead.add(170000);
+  await assert.rejects(jump(fresh));
+  assert.equal(p.on, 1);
+  assert.deepEqual(p.played, []);
+});
+
+test('借用的长列表搜索不接管，清词、关面板或暂停时丢掉已在路上的窗口', async () => {
+  const nas = new NAS(), a = page(nas), b = page(nas);
+  nas.library = 170000;
+  await a.start({ track_id: 7 });
+  b.line.load(a.line.save(), true);
+  const before = nas.sent.length;
+  const r = await b.line.find('歌170000');
+  for (const cancel of [true, false]) {
+    const request = new AbortController();
+    const work = b.line.jumpFound(r.songs[0], r.version!, request.signal, () => cancel);
+    if (cancel) request.abort();
+    assert.equal(await work, false);
+  }
+  assert.deepEqual(b.played, []);
+  assert.equal(b.on, 7);
+  assert.ok(nas.sent.slice(before).every((x) => x.method === 'GET'));
+});
+
+test('顺序放到末尾也能搜前面的歌，另一个页面编辑或随机换轮后先对齐再搜', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 170000;
+  await p.start({ track_id: 170000, mode: 'order' });
+  assert.equal(p.line.hasMore, false);
+  assert.equal((await p.line.find('歌124578')).songs[0].index, 124577);
+  nas.ops(nas.now, { ops: [{ op: 'mode', key: 'other', mode: 'shuffle' }] });
+  await assert.rejects(p.line.find('歌124578'));
+  await settle();
+  const first = await p.line.find('歌124578');
+  assert.equal(first.songs[0].index, nas.now.order.indexOf(124577));
+  // 新一轮会重新打乱，列表版本号可以不变。
+  nas.now.round++;
+  nas.now.order.reverse();
+  await assert.rejects(p.line.find('歌124578'));
+  await settle();
+  const next = await p.line.find('歌124578');
+  assert.equal(next.songs[0].index, nas.now.order.indexOf(124577));
+  assert.notEqual(first.songs[0].index, next.songs[0].index);
+  assert.deepEqual([p.on, p.played], [170000, []]);
+});
+
+for (const kind of ['随机', '带插播歌']) {
+  test('借用千首' + kind + '列表点搜索结果，原页仍在时不能用旧来源另建一份', async () => {
+    const nas = new NAS(), a = page(nas), b = page(nas);
+    nas.library = 1000;
+    await a.start({ mode: kind === '随机' ? 'shuffle' : 'order', track_id: 1 });
+    if (kind === '带插播歌') {
+      a.line.insert(song(1001), true);
+      await a.line.sent();
+    }
+    const id = a.line.id, before = nas.ids().slice();
+    b.line.load(structuredClone(a.line.save()), true);
+    b.host.claimSession = async () => false;
+    b.host.play = () => { b.played.push(b.on!); b.line.to(b.line.i); };
+    const signal = new AbortController().signal;
+    const r = await b.line.find(kind === '随机' ? '歌501' : '歌1001', signal);
+    assert.ok(r.version);
+    assert.equal(await b.line.jumpFound(r.songs[0], r.version, signal, () => true), false);
+    await settle();
+    assert.equal(b.line.id, id);
+    assert.deepEqual(nas.ids(), before);
+    assert.deepEqual([nas.all.size, nas.playing(), b.played], [1, 1, []]);
+    // 原页离开后可以接手，接手本身也可能遇到另一个操作。
+    const cancelled = new AbortController();
+    b.host.claimSession = async () => { cancelled.abort(); return true; };
+    assert.equal(await b.line.jumpFound(r.songs[0], r.version, cancelled.signal, () => true), false);
+    assert.equal(b.line.owns(id), false);
+    b.host.claimSession = async () => true;
+    assert.equal(await b.line.jumpFound(r.songs[0], r.version, signal, () => true), true);
+    await b.line.sent();
+    const target = kind === '随机' ? 501 : 1001;
+    assert.deepEqual([b.line.owns(id), nas.all.size, nas.playing(), b.line.on?.index], [true, 1, target, before.indexOf(target)]);
+    assert.deepEqual(nas.ids(), before);
+  });
+}
+
+test('借用页能从离线插播的搜索结果开播，接手原列表后只补发一次', async () => {
+  const nas = new NAS(), a = page(nas), b = page(nas);
+  nas.library = 1000;
+  await a.start({ track_id: 1, mode: 'shuffle' });
+  const id = a.line.id, order = nas.ids();
+  nas.offline = true;
+  a.line.insert(song(1001), false);
+  await settle();
+  b.line.load(structuredClone(a.line.save()), true);
+  a.line.close();
+  nas.offline = false;
+  b.host.claimSession = async () => true;
+  b.host.play = () => { b.played.push(b.on!); b.line.to(b.line.i); };
+  const [hit] = (await b.line.find('歌1001')).songs;
+  assert.equal(hit.track_id, 1001);
+  assert.equal(await b.line.jumpFound(hit, b.line.findVersion, new AbortController().signal, () => true), true);
+  await b.line.sent();
+  assert.deepEqual([b.played, b.line.id, nas.playing(), nas.all.size], [[1001], id, 1001, 1]);
+  assert.deepEqual(nas.ids(), [order[0], 1001, ...order.slice(1)]);
+});

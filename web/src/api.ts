@@ -1509,7 +1509,7 @@ export const api = {
   queuePlay: (id: string, s: Coming) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, { action: 'play', wish: s.wish, at: s.at, id: s.id }),
   queueRemove: (id: string, s: Coming | null) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, s ? { action: 'remove', wish: s.wish, at: s.at, id: s.id } : { action: 'remove', now: true }),
   /** 播放会话（playSession.ts）。last：页面正要关，浏览器替它送完。 */
-  playSession: <T>(method: string, path: string, body?: unknown, last = false) => request<T>(method, path, body, undefined, undefined, false, last),
+  playSession: <T>(method: string, path: string, body?: unknown, last = false, signal?: AbortSignal) => request<T>(method, path, body, signal, undefined, false, last),
   announceTargets: () => request<AnnounceTargets>('GET', '/api/announce'),
   announce: (sound: Blob, devices: string[], volume: number, chime: boolean) => request<AnnounceJob>('POST', `/api/announce?${new URLSearchParams([...devices.map((d) => ['device', d]), ['volume', String(volume)], ['chime', chime ? '1' : '0']])}`, sound),
   announceState: (id: string) => request<AnnounceJob>('GET', `/api/announce/${encodeURIComponent(id)}`),

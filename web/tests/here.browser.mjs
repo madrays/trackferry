@@ -566,6 +566,100 @@ await check('纯听模式来源胶囊：专辑立即显示名字，歌单无 sna
   assert.equal(r9b, '深夜歌单', '服务端回包后纯听来源名应补齐歌单真名');
 });
 
+for (const action of ['另一页接手', '暂停时定时到点', '合盖期间定时到点']) {
+  await check('搜索跳转 · ' + action, async (w) => {
+    const a = await w.openTab();
+    await a.evaluate(async () => {
+      await listHere({ source: 'library' }, { start: 1 });
+      ready();
+      here.toggle();
+    });
+    const release = Promise.withResolvers();
+    w.setSessionHook(async (_, req, path) => {
+      if (req.method() === 'GET' && path.includes('/window?')) await release.promise;
+      return false;
+    });
+    const pending = a.waitForRequest('**/window?*around=*');
+    const jump = a.evaluate(async () => {
+      const signal = new AbortController().signal;
+      const found = await here.find('歌999', signal);
+      return here.jumpFound(found.songs[0], found.version, signal);
+    });
+    await pending;
+    if (action === '另一页接手') {
+      const b = await w.openTab();
+      await b.evaluate(() => playHere({ key: 't8', track_id: 8, title: '歌8', duration_ms: 90000 }));
+      await b.waitForFunction(() => JSON.parse(localStorage.getItem('trackferry.play')).line.count < 1000);
+    } else if (action === '暂停时定时到点') {
+      await a.evaluate(() => sleepAfter(0.0001));
+      await wait(40);
+    } else {
+      await a.evaluate(() => {
+        sleepAfter(1);
+        const now = Date.now();
+        Date.now = () => now + 3600000;
+      });
+    }
+    const before = await a.evaluate(() => localStorage.getItem('trackferry.play.tab'));
+    release.resolve();
+    assert.equal(await jump, false);
+    assert.deepEqual(await a.evaluate(() => [__audio.playCalls, hereNow().on, hereSong(hereNow()).track_id,
+      localStorage.getItem('trackferry.play.tab')]), [1, false, 1, before]);
+  }, { library: 1000 });
+}
+
+for (const shuffled of [true, false]) {
+  await check('搜索跳转 · 借用千首' + (shuffled ? '随机列表' : '含插播列表'), async (w) => {
+    const a = await w.openTab();
+    await a.evaluate(async (random) => {
+      await listHere({ source: random ? 'library_random' : 'library' }, { start: 1 });
+      if (!random) playHere({ key: 't1001', title: '歌1001', artist: '甲', duration_ms: 90000, track_id: 1001 }, 'last');
+    }, shuffled);
+    await a.waitForFunction(() => !JSON.parse(localStorage.getItem('trackferry.play')).line.ops.length);
+    const id = w.nas.now.id, before = w.nas.ids(), target = shuffled ? 501 : 1001;
+    const b = await w.openTab();
+    const jump = () => b.evaluate(async (song) => {
+      const signal = new AbortController().signal;
+      const found = await here.find('歌' + song, signal);
+      return here.jumpFound(found.songs[0], found.version, signal).catch(() => false);
+    }, target);
+    assert.equal(await jump(), false, '原页仍在，不能抢走列表或另建');
+    assert.equal(await b.evaluate(() => __audio.playCalls), 0);
+    await a.close();
+    const reported = b.waitForResponse((r) => r.url().endsWith('/' + id + '/ops') && r.ok());
+    assert.equal(await jump(), true);
+    await reported;
+    assert.deepEqual(await b.evaluate(() => [__audio.playCalls, hereSong(hereNow()).index, hereSong(hereNow()).track_id]),
+      [1, before.indexOf(target), target]);
+    assert.deepEqual([w.nas.all.size, w.nas.now.id, w.nas.playing()], [1, id, target]);
+    assert.deepEqual(w.nas.ids(), before);
+  }, { library: 1000 });
+}
+
+for (const target of [1001, 2]) {
+  await check('搜索跳转 · 离线插播关页后跳到' + target, async (w) => {
+    const a = await w.openTab();
+    await a.evaluate(() => listHere({ source: 'library' }, { start: 1 }));
+    const id = w.nas.now.id;
+    w.nas.offline = true;
+    await a.evaluate(() => playHere({ key: 't1001', title: '插播曲', artist: '甲', track_id: 1001, duration_ms: 90000 }, 'next'));
+    await a.close();
+    w.nas.offline = false;
+    const b = await w.openTab();
+    const reported = b.waitForResponse(async (r) => r.url().endsWith('/' + id + '/ops') && r.ok() &&
+      (await r.json()).index === (target === 1001 ? 1 : 2));
+    assert.equal(await b.evaluate(async (song) => {
+      const signal = new AbortController().signal;
+      const result = await here.find(song === 1001 ? '插播曲' : '歌2', signal);
+      return here.jumpFound(result.songs[0], result.version, signal);
+    }, target), true);
+    await reported;
+    await b.waitForFunction(() => !JSON.parse(sessionStorage.getItem('trackferry.play')).line.ops.length);
+    await b.waitForFunction((song) => hereSong(hereNow()).track_id === song && hereSong(hereNow()).slot !== undefined, target);
+    assert.deepEqual([w.nas.now.id, w.nas.all.size, w.nas.ids().slice(0, 4), w.nas.playing()], [id, 1, [1, 1001, 2, 3], target]);
+  }, { library: 1000 });
+}
+
 await check('播放错误区分：网络抖动和登录过期停下说明，解不开的坏文件仍跳过且连坏 5 首停', async (w) => {
   // 10a: 网络错误（MEDIA_ERR_NETWORK=2）且诊断恢复 206 OK -> 停下说明，不跳过
   w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/mpeg', body: Buffer.alloc(16) }));

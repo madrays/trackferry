@@ -56,7 +56,7 @@ Object.defineProperties(globalThis, {
   localStorage: { value: storage(), configurable: true }, sessionStorage: { value: storage(), configurable: true },
 });
 Object.assign(globalThis, {
-  window: Object.assign(page, { GestureEvent: class {} }), BroadcastChannel: undefined,
+  window: Object.assign(page, { setTimeout, GestureEvent: class {} }), BroadcastChannel: undefined,
   indexedDB: { open: () => idbResult({ transaction: () => ({ objectStore: () => playerStore }) }) },
   addEventListener: page.addEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
   document: Object.assign(new EventTarget(), { body: { appendChild(a: FakeAudio) { audio = a; } } }),
@@ -68,7 +68,7 @@ const src = new URL('../src/', import.meta.url).href;
 const resolver = registerHooks({ resolve(name, ctx, next) {
   return next(ctx.parentURL?.startsWith(src) && name.startsWith('.') && !name.endsWith('.ts') ? name + '.ts' : name, ctx);
 } });
-const { bindPlayer, cachedOriginal, clearPreload, here, hereNow, hereSong, invalidatePreloadOwner, playingWMA, playSongsHere, preloadNow, setPreload } = await import('../src/here.ts');
+const { bindPlayer, sleepAfter, cachedOriginal, clearPreload, here, hereNow, hereSong, invalidatePreloadOwner, listHere, playingWMA, playSongsHere, preloadNow, setPreload } = await import('../src/here.ts');
 const { api } = await import('../src/api.ts');
 const { currentPick, HERE, lookAt, syncTarget } = await import('../src/ear.ts');
 const { cancelRemotePlay, playOn } = await import('../src/playback.ts');
@@ -682,3 +682,37 @@ test('未知网络和刚定位时不预热，允许后只按正式播放的索�
     assert.equal(headers.get('X-TrackFerry-Preload'), 'demo:1');
   }
 });
+
+for (const action of ['另一页接手', '存储通知还没到', '暂停时定时到点', '合盖期间定时到点', '用户暂停', '切歌', '换输出再换回']) {
+  test('搜索跳转等窗口时' + action + '，迟到窗口不能开播或抢回存盘权', async (t) => {
+    nas.library = 1000;
+    await listHere({ source: 'library' }, { start: 1 });
+    audio.ready();
+    if (action.includes('定时')) here.toggle();
+    await settle();
+    const signal = new AbortController().signal;
+    const r = (await here.find('歌999', signal))!;
+    const hold = Promise.withResolvers<void>();
+    nas.hold = hold.promise;
+    const work = here.jumpFound(r.songs[0], r.version, signal);
+    if (action === '另一页接手' || action === '存储通知还没到') localStorage.setItem('trackferry.play.tab', 'other');
+    if (action === '另一页接手') {
+      page.dispatchEvent(Object.assign(new Event('storage'), { key: 'trackferry.play.tab', newValue: 'other' }));
+      localStorage.removeItem('trackferry.play.tab');
+    }
+    if (action === '换输出再换回') { lookAt('tv:demo'); lookAt(HERE); }
+    if (action === '暂停时定时到点') { sleepAfter(0.0001); await new Promise(r => setTimeout(r, 20)); }
+    if (action === '合盖期间定时到点') {
+      sleepAfter(1);
+      const now = Date.now();
+      t.mock.method(Date, 'now', () => now + 60_000);
+    }
+    if (action === '用户暂停') here.toggle();
+    if (action === '切歌') here.next();
+    const before = [audio.plays, hereSong(hereNow())?.track_id, localStorage.getItem('trackferry.play.tab')];
+    hold.resolve();
+    await work;
+    await settle();
+    assert.deepEqual([audio.plays, hereSong(hereNow())?.track_id, localStorage.getItem('trackferry.play.tab')], before);
+  });
+}
