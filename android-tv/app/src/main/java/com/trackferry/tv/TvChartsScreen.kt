@@ -291,7 +291,10 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                 Text(error, color = Accent, fontSize = 16.sp)
                 TvButton("再试一次", Modifier.hang().focusRequester(retryFocus), primary = true) { tabFocus.take(); error = ""; state.loaded = null; retry++ }
             }
-            page == null -> Text(if (platforms == null) "正在读榜单…" else "正在读${p?.name.orEmpty()}$title…", color = Muted, fontSize = 16.sp)
+            page == null -> {
+                if (platforms == null || id.isNotEmpty()) WaitingForDockList()
+                Text(if (platforms == null) "正在读榜单…" else "正在读${p?.name.orEmpty()}$title…", color = Muted, fontSize = 16.sp)
+            }
             else -> {
                 val more = handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存")
                 val summary = buildString {
