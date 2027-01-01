@@ -26,6 +26,7 @@ export interface BatchTrackController {
   /** What "select all" covers, e.g. 本页 for a paged list. */
   scope: string;
   selectedSongs: SongRef[];
+  cover?: string;
   enter: () => void;
   exit: () => void;
   toggle: (id: number) => void;
@@ -46,7 +47,7 @@ const listAddGlyph = (
   </svg>
 );
 
-export function useTrackSelection(tracks: readonly { id: number }[], resetKey = '', scope = ''): BatchTrackController {
+export function useTrackSelection(tracks: readonly { id: number; cover?: string }[], resetKey = '', scope = ''): BatchTrackController {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [active, setActive] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
@@ -95,6 +96,8 @@ export function useTrackSelection(tracks: readonly { id: number }[], resetKey = 
 
   const orderedIds = useMemo(() => orderedSelectedIds(tracks, selected), [tracks, selected]);
   const selectedSongs = useMemo<SongRef[]>(() => orderedIds.map((track_id) => ({ track_id })), [orderedIds]);
+  const cover = useMemo(() => selected.size ? tracks.find((t) => selected.has(t.id) && t.cover)?.cover : undefined,
+    [tracks, selected]);
   const allSelected = useMemo(() => selectionFilled(selected, trackIds, MAX_BATCH_SONGS), [selected, trackIds]);
   const selection = useMemo<TrackSelection>(() => ({ active, selected, onToggle: toggle }), [active, selected, toggle]);
 
@@ -109,6 +112,7 @@ export function useTrackSelection(tracks: readonly { id: number }[], resetKey = 
     refused,
     scope,
     selectedSongs,
+    cover,
     enter,
     exit,
     toggle,
@@ -194,7 +198,7 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
           title={`已选的 ${pending.length} 首歌`}
           onClose={() => setPending(null)}
           onDone={batch.exit}
-          say={say}
+          cover={batch.cover}
         />
       )}
       {toast}
@@ -214,9 +218,10 @@ export function FolderAddAllButton({
   folderName: string;
   directTracks: number;
   totalTracks: number;
-  directList: readonly { id: number }[];
+  directList: readonly { id: number; cover?: string }[];
 }) {
   const [busy, setBusy] = useState(false);
+  const [cover, setCover] = useState<string>();
   const [songs, setSongs] = useState<SongRef[] | null>(null);
   const [toast, say] = useToast();
   if (totalTracks <= 0) return null;
@@ -228,6 +233,7 @@ export function FolderAddAllButton({
       return;
     }
     if (totalTracks === directTracks && directList.length === directTracks) {
+      setCover(directList.find((t) => t.cover)?.cover);
       setSongs(directList.map((t) => ({ track_id: t.id })));
       return;
     }
@@ -238,6 +244,7 @@ export function FolderAddAllButton({
       if (list.length === 0) {
         say({ tone: 'bad', text: '当前目录下没有可加入的歌曲' });
       } else {
+        setCover(detail.tracks?.find((t) => t.cover)?.cover);
         setSongs(list);
       }
     } catch (e) {
@@ -263,7 +270,7 @@ export function FolderAddAllButton({
           songs={songs}
           title={`「${folderName}」的 ${songs.length} 首歌`}
           onClose={() => setSongs(null)}
-          say={say}
+          cover={cover}
         />
       )}
       {toast}

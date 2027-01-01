@@ -116,7 +116,7 @@ export function EntryMenu({ e, from, devices, navigate, list }: { e: ListEntry; 
           </div>
         </Sheet>
       )}
-      {adding && song && <AddToSheet song={song} title={e.title} onClose={() => setAdding(false)} say={say} />}
+      {adding && song && <AddToSheet song={song} title={e.title} onClose={() => setAdding(false)} cover={e.track?.cover ?? e.cover} />}
       {toast}
     </>
   );

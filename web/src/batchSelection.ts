@@ -53,36 +53,51 @@ export function orderedSelectedIds(tracks: readonly { id: number }[], selected: 
   return out;
 }
 
-export function summarizeBatchTargets(name: string, targets: readonly WriteTarget[], total: number): string {
-  const changedTargets = targets.filter((t) => t.status === 'changed');
-  const queuedTargets = targets.filter((t) => t.status === 'queued');
-  if (targets.length === 1) {
-    const t = targets[0];
-    const added = t.added ?? 0;
-    const unchanged = t.unchanged ?? 0;
-    const queued = t.queued ?? 0;
-    if (queued > 0 && added > 0) {
-      return `已加入「${name}」：新增 ${added} 首，${queued} 首正在转存`;
-    }
-    if (queued > 0) {
-      return `正在转存 ${queued} 首歌曲，入库后自动加入「${name}」`;
-    }
-    if (added > 0 && unchanged > 0) {
-      return `已加入「${name}」：新增 ${added} 首，${unchanged} 首已在歌单中`;
-    }
-    if (added > 0) {
-      return `已将 ${added} 首歌加入「${name}」`;
-    }
-    return `「${name}」里已经包含所选的 ${unchanged || total} 首歌`;
+export type PlaylistReply = Omit<WriteTarget, 'status'> & { status: WriteTarget['status'] | 'unconfirmed' };
+
+export interface PlaylistResult {
+  action: 'list' | 'progress' | 'retry';
+  title: string;
+  detail: string;
+}
+
+// 单曲接口只给状态。批量接口的状态表示整张歌单，不能用请求首数补齐缺失的计数。
+export function playlistResults(t: PlaylistReply, single: boolean, autoScan?: boolean): PlaylistResult[] {
+  const count = (value: number | undefined, status: WriteTarget['status']) =>
+    value ?? (single && t.status === status ? 1 : 0);
+  const added = count(t.added, 'changed');
+  const existing = count(t.unchanged, 'unchanged');
+  const queued = count(t.queued, 'queued');
+  const rows: PlaylistResult[] = [];
+  const done = [
+    added > 0 ? `已加入 ${added} 首` : t.status === 'changed' ? '已加入' : '',
+    existing > 0 ? `${existing} 首已在歌单中` : t.status === 'unchanged' ? '已在歌单中' : '',
+  ].filter(Boolean).join('，');
+  if (done) rows.push({ action: 'list', title: done, detail: '' });
+  if (queued > 0 || t.status === 'queued') {
+    rows.push({
+      action: 'progress', title: queued > 0 ? `${queued} 首正在转存` : '正在转存',
+      detail: autoScan === false ? '自动扫描已关闭，扫描曲库后请手动加入' : autoScan ? '入库后自动加入' : '',
+    });
   }
-  if (queuedTargets.length > 0 && changedTargets.length > 0) {
-    return `已加入本地歌单，部分曲目转存完成后将同步到「${name}」`;
+  if (t.status === 'failed' || t.status === 'skipped' || t.failed || !rows.length) {
+    rows.push({
+      action: 'retry',
+      title: t.failed ? `${t.failed} 首未加入` : t.status === 'failed' || t.status === 'skipped' ? '未加入' : '未确认加入',
+      detail: t.message?.trim() ?? '',
+    });
   }
-  if (queuedTargets.length > 0) {
-    return `正在转存所选歌曲，入库后自动加入「${name}」`;
+  return rows;
+}
+
+/** 只替换本次提交的目标。漏回或重复的编号没有唯一结果，不能抹掉其他歌单已确认的结果。 */
+export function playlistReplies(ids: string[], replies: WriteTarget[], previous: PlaylistReply[] = [], reason = ''): PlaylistReply[] {
+  const next = new Map(previous.map((t) => [t.id, t]));
+  for (const id of ids) {
+    const matches = replies.filter((t) => t?.id === id);
+    const t = matches[0];
+    next.set(id, matches.length === 1 && ['changed', 'unchanged', 'queued', 'failed', 'skipped'].includes(t.status)
+      ? t : { id, name: '', status: 'unconfirmed', message: reason || '未收到有效的写入结果' });
   }
-  if (changedTargets.length > 0) {
-    return `已加入 ${changedTargets.length} 张「${name}」歌单`;
-  }
-  return `所选歌曲均已在「${name}」歌单中`;
+  return [...next.values()];
 }

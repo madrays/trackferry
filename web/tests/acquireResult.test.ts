@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acquireResult, manualPlaylistMessage } from '../src/components/acquireResult.ts';
+import { playlistResults } from '../src/batchSelection.ts';
+import { acquireResult } from '../src/components/acquireResult.ts';
 
 test('转存失败按保存、入库的实际结果说明原因，重试前先核对扫描范围', () => {
   const failed = { status: 'failed' } as const;
@@ -81,7 +82,10 @@ test('任务完成不等于已入库，关闭自动扫描和无回写请求都�
 
 test('关闭自动扫描时，批量写入只提示排队的歌曲需要手动加入', () => {
   const target = { id: 'demo~list', name: '示例歌单', status: 'changed', added: 2, queued: 3 } as const;
-  const message = manualPlaylistMessage(target.name, [target]);
-  assert.match(message, /新增 2 首.*3 首已排队.*手动加入/);
-  assert.doesNotMatch(message, /自动加入|重试/);
+  const [added, queued] = playlistResults(target, false, false);
+  assert.deepEqual([added.action, queued.action], ['list', 'progress']);
+  assert.match(added.title, /2/);
+  assert.match(queued.title, /3/);
+  assert.match(queued.detail, /手动加入/);
+  assert.doesNotMatch(added.detail + queued.detail, /自动加入|重试/);
 });

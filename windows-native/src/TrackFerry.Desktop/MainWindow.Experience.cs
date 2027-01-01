@@ -38,6 +38,7 @@ public sealed partial class MainWindow
         BarTimerLabel.Visibility = DeviceSwitchDrawer.Visibility = RightDrawerBorder.Visibility = Visibility.Collapsed;
         DeviceCardsPanel.Children.Clear();
         GlobalPlaylistSheet.Close();
+        DismissToast();
         GlobalCommentsDrawer.Close();
         _sourceLists = [];
         SidebarPlaylistsStack.Children.Clear();

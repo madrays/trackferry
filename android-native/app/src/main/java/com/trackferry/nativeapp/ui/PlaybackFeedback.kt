@@ -1,6 +1,19 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import com.trackferry.nativeapp.design.TfIcon
+import com.trackferry.nativeapp.design.TfVectorIcon
+import com.trackferry.nativeapp.design.spec
+import com.trackferry.nativeapp.model.PlaybackNotice.PlaylistAction
+import com.trackferry.nativeapp.stage.CoverArtwork
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -135,12 +148,19 @@ internal fun PlaybackSpinner(color: Color = LocalPalette.current.stone) {
 }
 
 @Composable
-internal fun BottomNotice(notice: PlaybackNotice, onDismiss: () -> Unit, modifier: Modifier = Modifier, pending: Boolean = false) {
+internal fun BottomNotice(
+    notice: PlaybackNotice, onDismiss: () -> Unit, modifier: Modifier = Modifier, pending: Boolean = false,
+    onOpenPlaylist: (String) -> Unit = {}, onProgress: (() -> Unit)? = null,
+) {
     val palette = LocalPalette.current
     LaunchedEffect(notice, pending) {
         if (pending) return@LaunchedEffect
         delay(notice.durationMs)
         onDismiss()
+    }
+    notice.playlist?.let { result ->
+        PlaylistNotice(result, modifier, onDismiss, onOpenPlaylist, onProgress)
+        return
     }
     // 警示色融进同一层，保留当前主题的冷暖和可读的正文。
     val ink = if (notice.failed) palette.errorInk() else palette.ink
@@ -174,6 +194,71 @@ internal fun BottomNotice(notice: PlaybackNotice, onDismiss: () -> Unit, modifie
                     text = action.label, color = palette.actionInk(), fontSize = DesignTokens.TypeSize.body,
                     modifier = Modifier.clickable { onDismiss(); action.run() }.padding(DesignTokens.Layout.spaceMdDp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistNotice(
+    result: PlaybackNotice.PlaylistResult, modifier: Modifier, onDismiss: () -> Unit,
+    onOpenPlaylist: (String) -> Unit, onProgress: (() -> Unit)?,
+) {
+    val p = LocalPalette.current
+    val layout = DesignTokens.Layout
+    val enter = remember(result) { Animatable(0f) }
+    LaunchedEffect(result) { enter.animateTo(1f, tween(DesignTokens.Motion.easeOutMs)) }
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(layout.chipRadiusDp),
+        layer = GlassLayer.Notice,
+        modifier = modifier.padding(layout.dockBottomMarginDp)
+            .widthIn(max = layout.updateGateMaxWidthDp).heightIn(max = layout.controlPlayMaxWidthDp)
+            .graphicsLayer {
+                alpha = enter.value
+                translationY = layout.gutterDp.toPx() * (1 - enter.value)
+            }
+            .spec("lists.notice", radius = layout.chipRadiusDp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = layout.spaceXsDp)) {
+            result.rows.forEach { row ->
+                val retry = row.action == PlaylistAction.Retry
+                val progress = row.action == PlaylistAction.Progress && onProgress != null
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = layout.space2xlDp, vertical = layout.spaceMdDp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(layout.spaceLgDp),
+                ) {
+                    Box {
+                        CoverArtwork(result.track.artwork, layout.nowBarCoverSizeDp, layout.nowBarCoverRadiusDp,
+                            coverUrl = result.track.coverUrl)
+                        val color = when (row.action) {
+                            PlaylistAction.Retry -> p.errorInk()
+                            PlaylistAction.Progress -> p.actionInk()
+                            PlaylistAction.List -> p.ok
+                        }
+                        Box(Modifier.align(Alignment.BottomEnd).background(p.elevated2, CircleShape).padding(layout.space2xsDp)) {
+                            TfVectorIcon(when (row.action) {
+                                PlaylistAction.Retry -> TfIcon.Refresh
+                                PlaylistAction.Progress -> TfIcon.Download
+                                PlaylistAction.List -> TfIcon.Check
+                            }, tint = color, size = layout.space2xlDp)
+                        }
+                    }
+                    Column(Modifier.weight(1f).clickable(onClick = onDismiss)) {
+                        Text(row.title, color = p.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold)
+                        Text(row.detail, color = p.ink2, fontSize = DesignTokens.TypeSize.caption)
+                    }
+                    PwaButton(when { retry -> "重试"; progress -> "看进度"; else -> "看歌单" },
+                        small = true, kind = if (retry) PwaBtnKind.Danger else PwaBtnKind.Default, onClick = {
+                            onDismiss()
+                            if (result.current()) when {
+                                retry -> result.retry(row.id)
+                                progress -> onProgress?.invoke()
+                                else -> onOpenPlaylist(row.id)
+                            }
+                        })
+                }
             }
         }
     }

@@ -1,0 +1,88 @@
+using System.Text.Json;
+using TrackFerry.CoreBridge.Data;
+using TrackFerry.CoreBridge.Models;
+using Xunit;
+
+namespace TrackFerry.Desktop.Tests;
+
+public sealed partial class WindowsPlaybackRegressionTests
+{
+    [Fact]
+    public void SharedPlaylistActions()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(root.FullName, "native-core"))) root = root.Parent!;
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "native-core", "testdata", "policy_cases.json")));
+        foreach (var test in doc.RootElement.EnumerateArray())
+        {
+            if (!test.TryGetProperty("playlist_actions", out var actions)) continue;
+            var request = test.GetProperty("request");
+            var ids = request.GetProperty("expected").EnumerateArray().Select(id => id.GetString()!).ToArray();
+            var result = PlaylistWriteResult.Read(request, ids, false);
+            Assert.Equal(actions.EnumerateArray().Select(a => a.GetString()),
+                result.Targets.SelectMany(t => t.Rows(true)).Select(r => r.Action.ToString().ToLowerInvariant()));
+        }
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("null", null)]
+    public async Task PlaylistBatchKeepsRealCountsAndScanSetting(string scan, bool? expected)
+    {
+        using var client = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "demo:1" };
+        _reply = path => path == "/api/acquire"
+            ? (200, $$$"""{"status":{"ready":true},"settings":{"auto_playlist":true,"auto_scan":{{{scan}}}}}""")
+            : (200, """{"targets":[{"id":"b","status":"failed","message":"歌单已满"},{"id":"a","status":"changed","added":2,"unchanged":1,"queued":3}]}""");
+        var targets = await PlaylistTargets.ForAsync(_repository, [song]);
+        Assert.Equal(expected, targets.AutoScan);
+        var response = await client.AddTracksToPlaylistsAsync(["a", "b"], [song, song with { Id = "42" }]);
+        Assert.False(response.Ok);
+        var first = response.Targets[0];
+        Assert.Equal((2, 1, 3), (first.Added, first.Unchanged, first.Queued));
+        var queued = first.Rows(targets.AutoScan).Single(row => row.Action == PlaylistAction.Progress);
+        Assert.Equal(expected == true, queued.Detail.Contains("自动加入"));
+        Assert.Equal(expected == false, queued.Detail.Contains("手动加入"));
+        Assert.Equal("歌单已满", response.Targets[1].Rows(null).Single().Detail);
+        using var sent = JsonDocument.Parse(_bodies.Last());
+        Assert.Equal("demo:1", sent.RootElement.GetProperty("songs")[0].GetProperty("key").GetString());
+        Assert.Equal(42, sent.RootElement.GetProperty("songs")[1].GetProperty("track_id").GetInt32());
+    }
+
+    [Fact]
+    public async Task RetryOnlyContinuesTheFailedPlaylistAndBatch()
+    {
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];
+        var a = new PlaylistItem("a", "通勤", "", null, 0, []);
+        var b = a with { Id = "b", SourceKind = "feiniu" };
+        var choices = PlaylistChoice.For([a, b]).ToList();
+        Assert.Equal([1, 1, 2], choices.Select(c => c.Lists.Count));
+        var write = new PlaylistWrite(choices.Last().Lists, Enumerable.Range(1, 2001).Select(i => song with { Id = i.ToString() }).ToArray());
+        var calls = new List<(string, string)>();
+        Task<PlaylistWriteResult> Send(string[] ids, TrackItem[] part)
+        {
+            calls.Add((string.Join(",", ids), part[0].Id));
+            return Task.FromResult(new PlaylistWriteResult(ids.Select(id => id == "b" && calls.Count == 2
+                ? new PlaylistWriteTarget(id, "failed", Message: "中断") : new PlaylistWriteTarget(id, "changed", Added: part.Length)).ToArray()));
+        }
+        await write.SubmitAsync(null, Send);
+        Assert.False(write.Complete);
+        Assert.Equal(2000, write["b"].Added);
+        await write.SubmitAsync("a", Send);
+        await write.SubmitAsync("b", Send);
+        Assert.True(write.Complete);
+        Assert.Equal([("a,b", "1"), ("a,b", "2001"), ("b", "2001")], calls);
+        Assert.Equal(2001, write["b"].Added);
+    }
+
+    [Fact]
+    public void UnconfirmedTargetsCannotLookLikeExistingSongs()
+    {
+        using var reply = JsonDocument.Parse("""{"targets":[{"id":"a","status":"queued"},{"id":"b","status":"changed"},{"id":"b","status":"unchanged"}]}""");
+        var targets = PlaylistWriteResult.Read(reply.RootElement, ["a", "b", "c"], true).Targets;
+        Assert.Equal(1, targets[0].Queued);
+        Assert.All(targets.Skip(1), t => Assert.Equal(PlaylistAction.Retry, t.Rows(true).Single().Action));
+        Assert.Equal(0, PlaylistWriteResult.Read(reply.RootElement, ["a"], false).Targets[0].Queued);
+    }
+}

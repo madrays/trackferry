@@ -509,3 +509,29 @@ test('切组从第一项开始，滚动和切换页签后侧栏跟随可见项�
   await page.locator('#set-account-family [role=tab]').first().click();
   await page.waitForFunction(() => document.querySelector('.st-nav [aria-current=true]')?.textContent === '我的账号');
 });
+
+test('在线单曲排队后能直接进入转存进度，关闭自动扫描时没有成功或重试操作', async (t) => {
+  const { page } = await settingsPage(t, 'search');
+  const list = { guid: 'demo~1', name: '通勤', from: '示例曲库', trackCount: 1 };
+  await page.route('**/api/library/online?*', (route) => route.fulfill({ json: {
+    songs: [{ key: 'demo:1', title: '清晨', artist: '示例', source: 'kuwo', duration_ms: 60000 }], sources: [],
+  } }));
+  await page.route('**/api/acquire', (route) => route.fulfill({ json: {
+    status: { ready: true, downloaded_files: 0, downloaded_bytes: 0 },
+    settings: { auto_playlist: true, auto_scan: false, subdir: '' }, tasks: [],
+  } }));
+  await page.route('**/api/library/playlists?*', (route) => route.fulfill({ json: { playlists: [list] } }));
+  await page.route('**/api/lists/playlist-writes', (route) => route.fulfill({ json: {
+    targets: [{ id: list.guid, name: list.from, status: 'queued' }],
+  } }));
+  await page.locator('.search-box input').fill('清晨');
+  await page.getByText('在线音源', { exact: true }).first().tap();
+  await page.locator('.hit-more').first().tap();
+  await page.getByRole('dialog').getByRole('button', { name: '加入歌单' }).tap();
+  await page.getByRole('dialog').getByRole('button', { name: /通勤/ }).tap();
+  const result = page.locator('.playlist-result');
+  await result.getByText(/通勤.*手动加入/).waitFor();
+  assert.equal(await result.locator('.playlist-line.ok, .playlist-line.bad').count(), 0);
+  await result.getByRole('button', { name: '看进度' }).tap();
+  await page.locator('#set-acquire.open #acq-g0').waitFor();
+});

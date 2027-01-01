@@ -2234,6 +2234,53 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
 .play-act { flex: none; min-height: 32px; margin: -4px -8px -4px 2px; padding: 0 14px; border: 0; border-radius: 16px; background: rgb(var(--ink-rgb) / .1); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .play-state.bad::before { background: var(--bad); box-shadow: 0 0 0 4px rgb(var(--bad-rgb) / .18); }
 .play-state.busy::before { width: 10px; height: 10px; background: none; border: 2px solid rgb(var(--ink-rgb) / .25); border-top-color: var(--stone); animation: srv-spin .8s linear infinite; }
+/* 歌单回执贴在播放条上方，长原因和多张歌单留在同一块可滚动的玻璃里。 */
+.play-state.playlist-result {
+  cursor: auto;
+  display: block;
+  padding: calc(var(--control-gap) / 2) var(--control-gap);
+  border-radius: calc(var(--control-normal) / 2);
+  width: min(28rem, calc(100% - 2rem));
+  max-height: 45dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  translate: -50% 0;
+  transform: none;
+}
+.play-state.playlist-result::before { content: none; }
+@media (min-width: 761px) {
+  body:has(.deskbar .nowbar) .play-state.playlist-result { bottom: calc(2 * var(--control-normal) + var(--control-gap)); }
+}
+.playlist-line { display: flex; align-items: center; gap: var(--control-gap); padding: var(--control-gap); --mark: var(--ok); }
+.playlist-line + .playlist-line { border-top: 1px solid var(--line); }
+.playlist-line.waiting { --mark: var(--stone-hi); }
+.playlist-line.bad { --mark: var(--bad); }
+.playlist-copy {
+  display: flex; flex: 1; min-width: 0; align-items: center; gap: .9em;
+  border: 0; padding: 0; background: none; color: inherit; text-align: left; font: inherit;
+}
+.playlist-copy b, .playlist-copy small { display: block; overflow-wrap: anywhere; }
+.playlist-copy b { font-size: 1.05em; font-weight: 600; text-wrap: balance; }
+.playlist-copy small { text-wrap: pretty; margin-top: .15em; font-size: .9em; font-weight: 450; color: var(--ink2); }
+.playlist-art { flex: none; position: relative; width: var(--control-normal); }
+.playlist-art .cover { width: 100%; display: block; border-radius: 25%; }
+.playlist-art svg {
+  position: absolute; right: -.3em; bottom: -.2em; width: 1.28em; height: 1.28em;
+  background: var(--mark); border-radius: 50%; border: 2px solid var(--sheet-solid);
+  fill: none; stroke: var(--ink-inv); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round;
+}
+.playlist-line .play-act {
+  margin: 0; min-height: var(--compact); color: var(--stone-hi); background: rgb(var(--stone-rgb) / .13);
+  border-radius: var(--compact); padding-inline: .95em; transition: background .2s var(--out);
+}
+.playlist-line .play-act:hover { background: rgb(var(--stone-rgb) / .23); }
+.playlist-line.bad .play-act { color: var(--bad); background: rgb(var(--bad-rgb) / .12); }
+@media (max-width: 420px) {
+  .playlist-line { padding-inline: calc(var(--control-gap) / 2); }
+  .playlist-art { width: calc(var(--compact) + var(--control-gap) / 2); }
+  .playlist-line .play-act { padding-inline: .8em; }
+  .playlist-copy { gap: .8em; }
+}
 @keyframes srv-spin { to { transform: rotate(1turn); } }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .play-state { background: var(--sheet-solid); } }
 @media (prefers-reduced-transparency: reduce) { .play-state { background: var(--sheet-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }

@@ -214,6 +214,15 @@ class ListWritesUiTest {
         assertTrue(selection.active)
     }
 
+    @Test fun retryUsesTheOriginalPlaylistEvenAfterLeavingTheTab() {
+        failing = true
+        batchThenLeave()
+        failing = false
+        rule.runOnIdle { app.playbackStore.state.value.notice!!.playlist!!.retry("local~1") }
+        until { writes.size == 2 && app.playbackStore.state.value.notice?.failed == false }
+        assertEquals(writes[0], writes[1])
+    }
+
     @Test fun batchFinishesAfterLeavingTheTab() {
         batchThenLeave()
         assertFalse(app.playbackStore.state.value.notice!!.failed)

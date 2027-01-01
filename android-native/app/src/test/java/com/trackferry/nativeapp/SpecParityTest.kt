@@ -44,6 +44,10 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.data.SandboxRepository
+import com.trackferry.nativeapp.model.PlaybackNotice
+import com.trackferry.nativeapp.network.WriteTarget
+import com.trackferry.nativeapp.ui.BottomNotice
+import com.trackferry.nativeapp.ui.playlistRows
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalGlassBlurEnabled
 import com.trackferry.nativeapp.design.SpecFont
@@ -285,6 +289,32 @@ class SpecParityTest {
         rule.onNodeWithText("创建歌单").assertIsNotEnabled()
         rule.onNodeWithText(sources.first().name).performClick()
         rule.onNodeWithText("创建歌单").assertIsEnabled()
+    }
+
+    @Test
+    fun playlistNoticeKeepsEachActionOnItsOwnRow() {
+        val track = SandboxRepository().library.value.tracks.first()
+        var opened = ""
+        var progress = false
+        var retried = ""
+        val rows = listOf(
+            WriteTarget("a", "甲", "changed"),
+            WriteTarget("b", "乙", "queued"),
+            WriteTarget("c", "丙", "failed", "没有写入权限"),
+        ).flatMap { it.playlistRows("通勤", null, true, true) }
+        val notice = PlaybackNotice("通勤", true, playlist = PlaybackNotice.PlaylistResult(track, rows, { true }) { retried = it })
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                Box(Modifier.width(360.dp)) {
+                    BottomNotice(notice, {}, onOpenPlaylist = { opened = it }, onProgress = { progress = true })
+                }
+            }
+        }
+        rule.onNodeWithTag("lists.notice").assertIsDisplayed()
+        rule.onNodeWithText("看歌单").performClick()
+        rule.onNodeWithText("看进度").performClick()
+        rule.onNodeWithText("重试").performScrollTo().performClick()
+        rule.runOnIdle { assertTrue(opened == "a" && progress && retried == "c") }
     }
 
     @Test

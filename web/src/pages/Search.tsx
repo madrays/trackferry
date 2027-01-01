@@ -397,7 +397,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           </div>
         </Sheet>
       )}
-      {adding && <AddToSheet song={adding.track ? { track_id: adding.track.id } : { key: adding.key }} title={adding.title} onClose={() => setAdding(null)} say={say} />}
+      {adding && <AddToSheet song={adding.track ? { track_id: adding.track.id } : { key: adding.key }} title={adding.title} onClose={() => setAdding(null)} cover={adding.track?.cover ?? adding.online?.cover} />}
       {toast}
     </div>
   );

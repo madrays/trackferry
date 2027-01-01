@@ -4612,8 +4612,6 @@ private data class RemoteAddPlaylistItem(
 internal class PlaylistWriteState {
     val busy = mutableStateOf(false)
     val error = mutableStateOf<String?>(null)
-    var report by mutableStateOf<Pair<String, com.trackferry.nativeapp.network.WriteResults>?>(null)
-    val title get() = report?.let { "加入「${it.first}」的结果" }
 }
 
 @Composable
@@ -4623,7 +4621,7 @@ internal fun AddToPlaylistSheetContent(
     track: Track? = null,
     onPickPlaylist: (String) -> Unit,
     onOpenCreatePlaylist: (() -> Unit)? = null,
-    onCompleted: ((String) -> Unit)? = null,
+    onCompleted: ((Boolean) -> Unit)? = null,
     write: PlaylistWriteState = remember { PlaylistWriteState() },
     isOpen: () -> Boolean = { true },
 ) {
@@ -4640,6 +4638,7 @@ internal fun AddToPlaylistSheetContent(
     var loading by remember(track?.id, isLive) { mutableStateOf(isLive) }
     var busy by write.busy
     var errorMsg by write.error
+    var autoScan by remember(track?.id) { mutableStateOf<Boolean?>(null) }
     var canRemoteAcquire by remember(track?.id) { mutableStateOf(false) }
     var selectedSource by remember(track?.id) { mutableStateOf("all") }
     var makingNew by remember(track?.id) { mutableStateOf(false) }
@@ -4648,7 +4647,7 @@ internal fun AddToPlaylistSheetContent(
     var unavailableNames by remember(track?.id) { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(track?.id, isLive) {
-        if (!isLive || app == null || session == null || write.report != null) {
+        if (!isLive || app == null || session == null) {
             loading = false
             return@LaunchedEffect
         }
@@ -4658,6 +4657,7 @@ internal fun AddToPlaylistSheetContent(
             playbackResult { session.request("GET", "/api/acquire") }.onSuccess { acq ->
                 val ready = acq.optJSONObject("status")?.optBoolean("ready", false) ?: false
                 val autoPl = acq.optJSONObject("settings")?.optBoolean("auto_playlist", false) ?: false
+                autoScan = acq.optJSONObject("settings")?.opt("auto_scan") as? Boolean
                 remoteOk = ready && autoPl
             }
         }
@@ -4714,45 +4714,16 @@ internal fun AddToPlaylistSheetContent(
         if (busy || app == null || track == null || session == null || !created && !isOpen()) return
         busy = true
         errorMsg = null
-        val previous = write.report?.second
-        val names = remotePlaylists.associate { it.guid to it.from.ifBlank { it.name } }
+        val selected = remotePlaylists.filter { it.guid in ids }
+        val request = PlaylistWrite(app, session, batchTracks ?: listOf(track), batchTracks == null,
+            ids.associateWith { id -> selected.find { it.guid == id }?.name ?: name },
+            selected.associate { it.guid to it.from }, autoScan)
         app.writeScope.launch {
-            val written = try {
-                playbackResult {
-                    val result = app.networkRepository.addTracksToPlaylists(ids, batchTracks ?: listOf(track), session,
-                        single = batchTracks == null, names = names)
-                    previous?.withRetry(result) ?: result
-                }
-            } finally { busy = false }
-            // 收起后才用底部提示；换了账号就不提了
-            if (!isOpen() && !session.current()) return@launch
-            written.onSuccess { results ->
-                val summary = if (results.incomplete) "" else results.addSummary(name, track.title, batchTracks?.size)
-                when {
-                    results.incomplete && isOpen() -> {
-                        makingNew = false
-                        write.report = name to results
-                    }
-                    results.incomplete -> app.playbackStore.setErrorMessage("加入「$name」没有全部完成。${results.problems}")
-                    !isOpen() -> app.playbackStore.showSuccess(summary)
-                    else -> onCompleted?.invoke(summary) ?: onPickPlaylist(ids.first())
-                }
-            }.onFailure {
-                val message = it.message ?: "加入歌单失败"
-                if (isOpen()) {
-                    makingNew = false
-                    errorMsg = message
-                } else app.playbackStore.setErrorMessage("加入「$name」没成功：$message")
-            }
+            val complete = try { request.submit(ids) } finally { busy = false }
+            if (session.current() && isOpen()) onCompleted?.invoke(complete) ?: onPickPlaylist(ids.first())
         }
     }
 
-    write.report?.let { (name, results) ->
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            WriteResultsPanel(results, busy, errorMsg) { submitWrite(name, it) }
-        }
-        return
-    }
     val sandbox = app?.serverConfig?.collectAsState()?.value?.isSandboxMode == true
     if (app != null && track != null && !sandbox && (!isLive || session == null)) {
         Text("未连接到 TrackFerry 服务端", color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
@@ -4834,7 +4805,11 @@ internal fun AddToPlaylistSheetContent(
         }
         if (isOnlineTrack) {
             Text(
-                text = if (canRemoteAcquire) "选曲库服务器的歌单时，先经${rememberServersSaid(app)}转存再加入。" else "在线歌曲可加入 TrackFerry 本地歌单。",
+                text = when {
+                    !canRemoteAcquire -> "在线歌曲可加入 TrackFerry 本地歌单。"
+                    autoScan == false -> "自动扫描已关闭。需要转存的歌只保存文件，曲库扫到后请手动加入歌单。"
+                    else -> "选曲库服务器的歌单时，先经${rememberServersSaid(app)}转存再加入。"
+                },
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.micro,
             )

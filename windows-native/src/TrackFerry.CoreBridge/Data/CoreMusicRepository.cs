@@ -983,13 +983,16 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return null;
     }
 
-    internal async Task<bool> CanAcquireForPlaylistAsync(CancellationToken ct = default)
+    internal async Task<PlaylistTargets> OnlinePlaylistTargetsAsync(CancellationToken ct = default)
     {
-        if (!HomeControlAllowed) return false;
+        if (!HomeControlAllowed) return new(true, false);
         using var doc = await GetClientV1Async("/api/acquire", ct).ConfigureAwait(false);
-        return HomeControlAllowed && doc?.RootElement is { ValueKind: JsonValueKind.Object } root &&
-            root.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.Object && GetBool(status, "ready") &&
-            root.TryGetProperty("settings", out var settings) && settings.ValueKind == JsonValueKind.Object && GetBool(settings, "auto_playlist");
+        if (!HomeControlAllowed || doc?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
+            !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.Object || !GetBool(status, "ready") ||
+            !root.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object || !GetBool(settings, "auto_playlist"))
+            return new(true, false);
+        return new(true, true, settings.TryGetProperty("auto_scan", out var scan) &&
+            scan.ValueKind is JsonValueKind.True or JsonValueKind.False ? scan.GetBoolean() : null);
     }
 
     public async Task<IReadOnlyList<(string Id, string Name)>> GetPlaylistDestinationsAsync(CancellationToken ct = default)

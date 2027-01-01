@@ -17,6 +17,7 @@ import com.trackferry.nativeapp.data.TrackFerryRepository
 import com.trackferry.nativeapp.design.DeviceTierDetector
 import com.trackferry.nativeapp.design.TfHaptics
 import com.trackferry.nativeapp.design.ThemePreset
+import com.trackferry.nativeapp.model.PlaybackNotice
 import com.trackferry.nativeapp.model.PerformanceTier
 import com.trackferry.nativeapp.model.QualityTier
 import com.trackferry.nativeapp.model.ClientMeInfo
@@ -366,6 +367,15 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         networkRepository.downloadCodec = preferences::loadWebCodec
         networkRepository.onFavoriteConfirmed = playbackStore::setFavorite
         networkRepository.onWriteError = playbackStore::setErrorMessage
+        networkRepository.onPlaylistQueued = { id, track ->
+            val list = networkRepository.library.value.playlists.find { it.id == id || it.guid == id }
+            if (track != null && list != null) {
+                val row = PlaybackNotice.PlaylistRow(id, "1 首正在转存", list.name,
+                    PlaybackNotice.PlaylistAction.Progress)
+                playbackStore.showPlaylistResult(PlaybackNotice.PlaylistResult(
+                    track, listOf(row), networkRepository.ListSession()::current, {}))
+            } else playbackStore.showSuccess("1 首正在转存")
+        }
         playbackController = PlaybackController(
             context = this,
             store = playbackStore,

@@ -19,6 +19,10 @@ import com.trackferry.nativeapp.design.DesignTokens.TypeSize as T
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.spec
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.model.PlaybackNotice
+import com.trackferry.nativeapp.model.PlaybackNotice.PlaylistAction
+import com.trackferry.nativeapp.model.PlaybackNotice.PlaylistRow
+import com.trackferry.nativeapp.network.WriteTarget
 import com.trackferry.nativeapp.network.WriteResults
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -167,28 +171,64 @@ internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository
     }
 }
 
-internal fun WriteResults.addSummary(name: String, title: String, batchSize: Int?): String {
-    val changed = targets.count { it.status == "changed" }
-    val queued = targets.count { it.status == "queued" }
-    if (batchSize == null) return when {
-        queued > 0 && changed > 0 -> "已加入本地歌单，正在转存，入库后同步到「$name」"
-        queued > 0 -> "正在转存《$title》到曲库，入库后自动加入「$name」"
-        changed > 0 -> "已加入${if (targets.size > 1) "${targets.size} 张" else ""}「$name」歌单"
-        else -> "「$name」里已经有这首歌"
+/** 一张歌单可能同时有已加入、正在转存和未加入的歌，每项都保留自己的去向。 */
+internal fun WriteTarget.playlistRows(name: String, source: String?, single: Boolean, autoScan: Boolean?): List<PlaylistRow> = buildList {
+    val location = source?.ifBlank { null } ?: this@playlistRows.name.takeUnless { it == id || it.isBlank() }
+    fun row(action: PlaylistAction, title: String, detail: String = "") {
+        val subtitle = listOfNotNull(name, location?.takeUnless { it == name }, detail.ifBlank { null }).joinToString(" · ")
+        add(PlaylistRow(id, title, subtitle, action))
     }
-    targets.singleOrNull()?.let { t ->
-        return when {
-            t.queued > 0 && t.added > 0 -> "已加入「$name」：新增 ${t.added} 首，${t.queued} 首正在转存"
-            t.queued > 0 -> "正在转存 ${t.queued} 首歌曲，入库后自动加入「$name」"
-            t.added > 0 && t.unchanged > 0 -> "已加入「$name」：新增 ${t.added} 首，${t.unchanged} 首已在歌单中"
-            t.added > 0 -> "已将 ${t.added} 首歌加入「$name」"
-            else -> "「$name」里已经包含所选的 ${t.unchanged.takeIf { it > 0 } ?: batchSize} 首歌"
+    fun count(n: Int, state: String) = if (single && status == state && n == 0) 1 else n
+    val addedCount = count(added, "changed")
+    val existing = count(unchanged, "unchanged")
+    val pending = count(queued, "queued")
+    val done = listOfNotNull(
+        if (addedCount > 0) "已加入 $addedCount 首" else if (status == "changed") "已加入" else null,
+        if (existing > 0) "$existing 首已在歌单中" else if (status == "unchanged") "已在歌单中" else null,
+    ).joinToString("，")
+    if (done.isNotEmpty()) row(PlaylistAction.List, done)
+    if (pending > 0 || status == "queued") {
+        row(PlaylistAction.Progress, if (pending > 0) "$pending 首正在转存" else "正在转存", when (autoScan) {
+            true -> "入库后自动加入"
+            false -> "自动扫描已关闭，扫描曲库后请手动加入"
+            null -> ""
+        })
+    }
+    if (incomplete) row(PlaylistAction.Retry, when {
+        failed > 0 -> "$failed 首未加入"
+        status == "unconfirmed" -> "未确认加入"
+        else -> "未加入"
+    }, message.trim())
+}
+
+/** 重试沿用原歌曲、目标编号和会话，不能再次建歌单，也不依赖已经收起的抽屉。 */
+internal class PlaylistWrite(
+    private val app: TrackFerryApp,
+    private val session: NetworkRepository.ListSession,
+    private val tracks: List<Track>,
+    private val single: Boolean,
+    private val names: Map<String, String>,
+    private val sources: Map<String, String>,
+    private val autoScan: Boolean?,
+) {
+    suspend fun submit(ids: List<String>, previous: WriteResults? = null): Boolean {
+        if (!session.current()) return false
+        val reply = playbackResult {
+            app.networkRepository.addTracksToPlaylists(ids, tracks, session, single, sources)
+        }.getOrElse { e ->
+            WriteResults(ids.map { WriteTarget(it, "", "unconfirmed", e.message ?: "未收到有效的写入结果") })
         }
-    }
-    return when {
-        queued > 0 && changed > 0 -> "已加入本地歌单，部分曲目转存完成后将同步到「$name」"
-        queued > 0 -> "正在转存所选歌曲，入库后自动加入「$name」"
-        changed > 0 -> "已加入 $changed 张「$name」歌单"
-        else -> "所选歌曲均已在「$name」歌单中"
+        if (!session.current()) return false
+        val result = previous?.withRetry(reply, ids) ?: reply
+        val rows = result.targets.flatMap { target ->
+            target.playlistRows(names.getValue(target.id), sources[target.id], single, autoScan)
+        }
+        val cover = tracks.firstOrNull { !it.coverUrl.isNullOrBlank() } ?: tracks.first()
+        app.playbackStore.showPlaylistResult(PlaybackNotice.PlaylistResult(cover, rows, session::current) { id ->
+            if (session.current() && result.targets.any { it.id == id && it.incomplete }) {
+                app.writeScope.launch { submit(listOf(id), result) }
+            }
+        })
+        return !result.incomplete
     }
 }

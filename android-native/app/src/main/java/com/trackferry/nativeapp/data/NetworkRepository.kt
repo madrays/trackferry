@@ -338,6 +338,7 @@ class NetworkRepository(
     private val onlineFavorites = ConcurrentHashMap<String, Track>()
     internal var onFavoriteConfirmed: (String, Boolean) -> Unit = { _, _ -> }
     internal var onWriteError: (String) -> Unit = {}
+    internal var onPlaylistQueued: (String, Track?) -> Unit = { _, _ -> }
 
     /** [source] 只看某一处的收藏，空的是全部。 */
     internal suspend fun readFavorites(limit: Int = 0, source: String = "", from: Int = 0): Result<ClientApiService.FavoritePage> = withContext(Dispatchers.IO) {
@@ -1006,7 +1007,7 @@ class NetworkRepository(
                 }
             }
             if (homeAllowed) {
-                WriteResults.parse(session.request("POST", "/api/lists/playlist-writes", body.put("song", song)), ids)
+                WriteResults.playlists(session.request("POST", "/api/lists/playlist-writes", body.put("song", song)), ids)
             } else WriteResults(ids.map { id ->
                 val name = names[id] ?: id
                 try {
@@ -1024,7 +1025,7 @@ class NetworkRepository(
             })
         } else {
             val songs = withContext(Dispatchers.Default) { playlistSongs(tracks) }
-            WriteResults.parse(session.request("POST", "/api/lists/playlist-writes/batch", body.put("songs", songs)), ids)
+            WriteResults.playlists(session.request("POST", "/api/lists/playlist-writes/batch", body.put("songs", songs)), ids)
         }
         session.checkCurrent()
         invalidatePlaylistTracks(results.targets.filter {
@@ -1086,7 +1087,7 @@ class NetworkRepository(
             val reply = confirmedWrite("POST", "/api/library/playlists/${encodePathSegment(playlistId)}/tracks", song).getOrThrow()
             if (reply.optBoolean("queued")) {
                 invalidatePlaylistTracks(setOf(playlistId))
-                onWriteError("正在转存，入库后自动加入歌单")
+                onPlaylistQueued(playlistId, track)
             } else if (reply.getBoolean("changed")) {
                 val keys = playlistKeys(listOf(playlistId))
                 if (track != null) {
@@ -1105,7 +1106,7 @@ class NetworkRepository(
         check(result.getString("error").isBlank()) { result.getString("error") }
         if (result.optInt("queued") > 0) {
             invalidatePlaylistTracks(setOf(playlistId))
-            onWriteError("正在转存，入库后自动加入歌单")
+            onPlaylistQueued(playlistId, track)
             return
         }
         if (result.optInt("changed") > 0) {
