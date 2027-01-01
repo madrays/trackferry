@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -192,6 +193,7 @@ internal fun FolderPicker(
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
     var path by remember { mutableStateOf("") }
+    var edits by remember { mutableIntStateOf(0) }
     var opened by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -215,15 +217,18 @@ internal fun FolderPicker(
 
     fun open(dir: String) = run {
         if (dir.isNotEmpty()) path = dir // 看不了里面，仍可能已经授权，留着让人直接添加
+        val before = edits
         val query = if (dir.isEmpty()) "" else "?dir=" + URLEncoder.encode(dir, "UTF-8")
-        opened = request("GET", "/api/library/folder/browse$query", null).also { path = it.optString("dir") }
+        opened = request("GET", "/api/library/folder/browse$query", null).also {
+            if (edits == before) path = it.optString("dir")
+        }
     }
     LaunchedEffect(Unit) { open("") }
 
     val at = opened?.optString("dir").orEmpty()
     Column(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Layout.gutterDp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
-        SubAddressField("文件夹路径，例如 ${if (packaged) "/vol2/1000/Live" else "/music-live"}", path) { path = it; error = "" }
+        SubAddressField("文件夹路径，例如 ${if (packaged) "/vol2/1000/Live" else "/music-live"}", path) { edits++; path = it; error = "" }
         if (error.isNotEmpty()) Text(error, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
         SubActionPill(if (busy) "请稍等…" else "添加这个文件夹", accent = true, enabled = addEnabled && !busy && path.isNotBlank()) {
             run { onAdded(add(path.trim())) }
