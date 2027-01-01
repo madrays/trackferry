@@ -727,8 +727,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 					changes.Retire[key] = prior
 				}
 			}
-			if old.Cue != nil && old.Cue.Source == t.Cue.Source && old.FilePath == t.FilePath && old.AddedMS == t.AddedMS && !l.CueCache.NeedsCheck(old.Cue) {
-				t.Cue, t.Size, t.SampleRate, t.DurationMS = old.Cue, old.Size, old.SampleRate, old.DurationMS
+			if l.sameCue(t, old) {
+				copyMeasurement(&t, old)
 			} else {
 				t.Cue.CacheID = rand.Text()
 			}
@@ -753,7 +753,19 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			l.mu.Unlock()
 		}
 	}
-	if err := l.st.SaveFeiniuCues(ctx, id, scope, changes, changed, discarded); err != nil {
+	// A foreground measurement may have committed while pages were read.
+	// Serialize only the final write, never the folder or network scan.
+	l.loadMu.Lock()
+	for i, t := range changed {
+		if t.Cue != nil && t.Cue == known[t.Path].Cue {
+			if cur, ok := l.cueAt(t.Path); ok && l.sameCue(t, cur) {
+				copyMeasurement(&changed[i], cur)
+			}
+		}
+	}
+	err = l.st.SaveFeiniuCues(ctx, id, scope, changes, changed, discarded)
+	l.loadMu.Unlock()
+	if err != nil {
 		return abort(err)
 	}
 	l.mu.Lock()

@@ -145,26 +145,32 @@ func (l *Library) PublishFavorite(version int64) {
 	defer l.loadMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.publishVersions(version, 1)
+}
+
+func (l *Library) publishVersions(version int64, count int) {
 	if version <= l.idx.version {
 		return
 	}
-	if l.favoriteDone == nil {
-		l.favoriteDone = map[int64]bool{}
+	if l.publishedChanges == nil {
+		l.publishedChanges = map[int64]bool{}
 	}
-	l.favoriteDone[version] = true
-	l.reachFavorites()
+	for i := range count {
+		l.publishedChanges[version-int64(i)] = true
+	}
+	l.advanceVersion()
 }
 
-// reachFavorites moves the index's version over the favourites saved right after it.
+// Advance through published favourite and audio changes, never over an unpublished scan.
 // l.mu is held.
-func (l *Library) reachFavorites() {
+func (l *Library) advanceVersion() {
 	v := l.idx.version
-	for l.favoriteDone[v+1] {
+	for l.publishedChanges[v+1] {
 		v++
 	}
-	for k := range l.favoriteDone {
+	for k := range l.publishedChanges {
 		if k <= v {
-			delete(l.favoriteDone, k)
+			delete(l.publishedChanges, k)
 		}
 	}
 	if v != l.idx.version {

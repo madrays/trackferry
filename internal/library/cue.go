@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -30,85 +31,112 @@ func (r *Report) skip(why, name string) {
 	}
 }
 
+func (l *Library) sameCue(t, old store.TrackRow) bool {
+	return old.Cue != nil && old.Cue.Source == t.Cue.Source && old.FilePath == t.FilePath && old.AddedMS == t.AddedMS && !l.CueCache.NeedsCheck(old.Cue)
+}
+
+func copyMeasurement(dst *store.TrackRow, t store.TrackRow) {
+	dst.Cue, dst.Size, dst.DurationMS, dst.SampleRate = t.Cue, t.Size, t.DurationMS, t.SampleRate
+}
+
 // A first play, a prefetch and a download may arrive together. Only the
 // resolved representation is allowed to reach a token or a byte range.
 type cueLoad struct {
 	done chan struct{}
-	m    *media.Representation
+	row  store.TrackRow
 	err  error
 }
 
-func (l *Library) prepareCue(ctx context.Context, t store.TrackRow) (*media.Representation, error) {
+// Successful measurements stay shared until publication. A foreground
+// listener can publish just its song without waiting for the background batch.
+func (l *Library) measureCue(ctx context.Context, t store.TrackRow) (store.TrackRow, error) {
 	key := t.Cue.CacheID
 	v, joined := l.cueLoads.LoadOrStore(key, &cueLoad{done: make(chan struct{})})
 	job := v.(*cueLoad)
 	if joined {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return t, ctx.Err()
 		case <-job.done:
-			if job.err == nil && ctx.Value(batchKey{}) == nil {
-				// A foreground listener need not wait for the batch to fill.
-				if row, ok := l.cueAt(t.Path); ok && row.Cue.CacheID == key {
-					if err := l.Load(ctx); err != nil {
-						return nil, err
-					}
-				}
-			}
-			return job.m, job.err
+			return job.row, job.err
 		}
 	}
-	defer func() {
-		if job.err != nil || ctx.Value(batchKey{}) == nil {
-			l.cueLoads.Delete(key)
-		}
-	}()
 	defer close(job.done)
-	job.m, job.err = l.measureCue(ctx, t)
-	return job.m, job.err
+	cur, ok := l.cueAt(t.Path)
+	switch {
+	case !ok || cur.ID != t.ID || cur.Cue.Source != t.Cue.Source || cur.FilePath != t.FilePath || cur.AddedMS != t.AddedMS || l.CueCache.Scope() != t.Cue.Source.Scope:
+		job.err = feiniu.ErrCueChanged
+	case cur.Cue.CacheID != key:
+		job.row = cur
+		if cur.Cue.Version == "" {
+			job.err = feiniu.ErrCueChanged
+		}
+	default:
+		cue, size, got, err := l.CueCache.Verify(ctx, t.GUID, t.Cue.Source)
+		if err == nil && (size <= 0 || got.Duration <= 0 || cue == nil || cue.Version == "" || cue.Source != t.Cue.Source) {
+			err = feiniu.ErrCueChanged
+		}
+		t.Cue, t.Size, t.DurationMS, t.SampleRate = cue, size, got.Duration.Round(time.Millisecond).Milliseconds(), got.SampleRate
+		job.row, job.err = t, err
+	}
+	if job.err != nil {
+		l.cueLoads.Delete(key)
+	}
+	return job.row, job.err
 }
 
-func (l *Library) measureCue(ctx context.Context, t store.TrackRow) (*media.Representation, error) {
-	current := func() (store.TrackRow, bool) {
-		cur, ok := l.cueAt(t.Path)
-		return cur, ok && cur.ID == t.ID && cur.Cue.Source == t.Cue.Source && cur.FilePath == t.FilePath && cur.AddedMS == t.AddedMS && l.CueCache.Scope() == t.Cue.Source.Scope
-	}
-	cur, ok := current()
-	if !ok {
-		return nil, feiniu.ErrCueChanged
-	}
-	if cur.Cue.CacheID != t.Cue.CacheID {
-		if cur.Cue.Version != "" {
-			return l.readyCue(cur), nil
-		}
-		return nil, feiniu.ErrCueChanged
-	}
-	cue, size, got, err := l.CueCache.Verify(ctx, t.GUID, t.Cue.Source)
+func (l *Library) prepareCue(ctx context.Context, t store.TrackRow) (*media.Representation, error) {
+	row, err := l.measureCue(ctx, t)
 	if err != nil {
 		return nil, err
 	}
-	if size <= 0 || got.Duration <= 0 || cue == nil || cue.Version == "" || cue.Source != t.Cue.Source {
-		return nil, feiniu.ErrCueChanged
-	}
-
-	// Never hold a scan or index lock while the NAS works. A later scan may
-	// have replaced the file, recovered a single or switched accounts.
-	l.scanMu.Lock()
-	defer l.scanMu.Unlock()
-	cur, ok = current()
-	if !ok || cur.Cue.CacheID != t.Cue.CacheID {
-		return nil, feiniu.ErrCueChanged
-	}
-	cur.Cue, cur.Size, cur.DurationMS, cur.SampleRate = cue, size, got.Duration.Round(time.Millisecond).Milliseconds(), got.SampleRate
-	if err := l.st.MeasureCue(ctx, cur, t.Cue.CacheID); err != nil {
+	if err = l.publishCues(ctx, map[string]store.TrackRow{t.Cue.CacheID: row}); err != nil {
 		return nil, err
 	}
-	if ctx.Value(batchKey{}) == nil {
-		if err := l.Load(context.WithoutCancel(ctx)); err != nil {
-			return nil, err
-		}
+	cur, ok := l.cueAt(row.Path)
+	if !ok || cur.ID != row.ID || cur.Cue.CacheID != row.Cue.CacheID || cur.Cue.Source.Scope != l.CueCache.Scope() {
+		return nil, feiniu.ErrCueChanged
 	}
 	return l.readyCue(cur), nil
+}
+
+// Like favourite changes, measurements preserve the immutable search and
+// folder indexes. Only the affected row arrays need a private copy.
+func (l *Library) publishCues(ctx context.Context, batch map[string]store.TrackRow) error {
+	l.loadMu.Lock()
+	defer l.loadMu.Unlock()
+	for key, t := range batch {
+		defer l.cueLoads.Delete(key)
+		cur, ok := l.cueAt(t.Path)
+		if !ok || cur.ID != t.ID || cur.Cue.Source.Scope != l.CueCache.Scope() || cur.Cue.CacheID != key {
+			delete(batch, key)
+		}
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	v, err := l.st.MeasureCues(ctx, batch)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	x := *l.idx
+	x.rows = slices.Clone(x.rows)
+	x.twins = maps.Clone(x.twins)
+	for _, t := range batch {
+		i := x.byID[t.ID]
+		dst := &x.rows[i]
+		if dst.ID != t.ID {
+			others := slices.Clone(x.twins[dst.ID])
+			x.twins[dst.ID] = others
+			dst = &others[slices.IndexFunc(others, func(r store.TrackRow) bool { return r.ID == t.ID })]
+		}
+		copyMeasurement(dst, t)
+	}
+	l.idx = &x
+	l.publishVersions(v, len(batch))
+	return nil
 }
 
 func (l *Library) readyCue(t store.TrackRow) *media.Representation {
@@ -190,12 +218,10 @@ func (l *Library) Media(rel string) *media.Representation {
 	return m
 }
 
-type batchKey struct{}
-
-// Only one worker. Publish the first success promptly and amortize subsequent
-// index rebuilds. A failed start is retried on a future scan or on demand.
+// Publish the first success promptly, then batch the writes. Failed starts
+// stay listed and can be retried on a future scan or on demand.
 func (l *Library) runCues(ctx context.Context) {
-	ctx = context.WithValue(media.Preload(ctx), batchKey{}, true)
+	ctx = media.Preload(ctx)
 	var cursor int
 	for {
 		select {
@@ -222,19 +248,16 @@ func (l *Library) runCues(ctx context.Context) {
 		}
 		slices.Sort(paths)
 		cursor %= len(paths)
-		var pending []string
+		pending := make(map[string]store.TrackRow)
 		var last time.Time
 		publish := func() {
 			if len(pending) == 0 {
 				return
 			}
-			if err := l.Load(ctx); err != nil && ctx.Err() == nil {
+			if err := l.publishCues(ctx, pending); err != nil && ctx.Err() == nil {
 				l.log.Warn("曲库　单曲信息稍后更新", "原因", err)
 			}
-			for _, k := range pending {
-				l.cueLoads.Delete(k)
-			}
-			pending = pending[:0]
+			clear(pending)
 			last = time.Now()
 		}
 		for range paths {
@@ -253,8 +276,8 @@ func (l *Library) runCues(ctx context.Context) {
 			if !ok || t.Cue.Version != "" || t.Cue.Source.Scope != l.CueCache.Scope() {
 				continue
 			}
-			if _, err := l.prepareCue(ctx, t); err == nil {
-				pending = append(pending, t.Cue.CacheID)
+			if row, err := l.measureCue(ctx, t); err == nil {
+				pending[t.Cue.CacheID] = row
 			}
 			if len(pending) >= 128 || time.Since(last) > time.Minute {
 				publish()

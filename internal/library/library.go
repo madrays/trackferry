@@ -152,7 +152,7 @@ type Library struct {
 	idx                   *index
 	formatPrefs           FormatPrefs
 	marks                 map[string]bool // favourites kept here, by path; nil: each song's own
-	favoriteDone          map[int64]bool  // favourite versions saved but not yet reached: an earlier one is still on its way
+	publishedChanges      map[int64]bool  // incremental publications waiting for an earlier version
 	combinedMarks         bool
 	onLoad                func(context.Context) // 每次 Load 完成后重算本地收藏等派生标记
 	randomExcluded        map[string]bool       // paths excluded from automatic music
@@ -381,7 +381,7 @@ func (l *Library) ChangeMusicDir(ctx context.Context, override, dir string, move
 		l.randomCache.index = nil
 		l.idx, l.empty, l.forget, l.last, l.seen = next, time.Time{}, false, nil, 0
 		l.mvs.scope.Add(1)
-		l.reachFavorites()
+		l.advanceVersion()
 	}
 	l.dir, l.loaded = dir, false
 	if setStream != nil {
@@ -443,7 +443,7 @@ func (l *Library) loadSnapshot(ctx context.Context) error {
 		return store.ErrSnapshotChanged
 	}
 	l.idx, l.loaded, l.empty = idx, true, empty
-	l.reachFavorites()
+	l.advanceVersion()
 	l.mu.Unlock()
 	return nil
 }

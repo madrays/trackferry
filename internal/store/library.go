@@ -711,27 +711,31 @@ func reservedCueIDs(ctx context.Context, tx *sql.Tx, tracks []TrackRow, forget m
 	return ids, nil
 }
 
-// MeasureCue updates only output metadata. A concurrently edited favourite,
-// title or list reference must not be overwritten by an older snapshot.
-func (s *Store) MeasureCue(ctx context.Context, t TrackRow, prior string) error {
-	data, err := json.Marshal(t.Cue)
-	if err != nil {
-		return err
-	}
+// MeasureCues changes only the measured fields of the exact cache generation.
+// The contiguous change-log entries and all rows commit together.
+func (s *Store) MeasureCues(ctx context.Context, tracks map[string]TrackRow) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE tracks SET cue=?,size=?,duration_ms=?,sample_rate=? WHERE id=? AND path=? AND guid=? AND json_extract(NULLIF(cue,''),'$.CacheID')=?`, string(data), t.Size, t.DurationMS, t.SampleRate, t.ID, t.Path, t.GUID, prior)
-	if err != nil {
-		return err
+	var version int64
+	for prior, t := range tracks {
+		data, err := json.Marshal(t.Cue)
+		if err != nil {
+			return 0, err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE tracks SET cue=?,size=?,duration_ms=?,sample_rate=? WHERE id=? AND path=? AND guid=? AND json_extract(NULLIF(cue,''),'$.CacheID')=?`, string(data), t.Size, t.DurationMS, t.SampleRate, t.ID, t.Path, t.GUID, prior)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return 0, ErrSnapshotChanged
+		}
+		version, err = recordLibraryChangeTx(ctx, tx, EntityTrack, strconv.FormatInt(t.ID, 10), ChangeUpsert)
+		if err != nil {
+			return 0, err
+		}
 	}
-	if n, _ := result.RowsAffected(); n != 1 {
-		return ErrSnapshotChanged
-	}
-	if _, err := recordLibraryChangeTx(ctx, tx, EntityTrack, strconv.FormatInt(t.ID, 10), ChangeUpsert); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return version, tx.Commit()
 }
