@@ -1699,17 +1699,27 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 .fx-list button:hover { color: var(--ink); } .fx-list button[aria-checked="true"] { color: var(--ink); font-weight: 600; } .fx-list svg { color: var(--stone); }
 
 
-/* A computer: one bar under the progress line, where it plays on the left, the hands in the middle,
-   sound and casting on the right. */
+/* 同一窗口下，封面大小和有无歌词都会改变控制行实际可用的宽度。 */
+.scene .words > .ctls { container: deck / inline-size; }
 @media (min-width: 761px) {
-  .scene .words > .ctls { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 24px; width: 100%; max-width: none; }
+  /* 宽时两侧等宽，主控居中。收窄时右栏保留按钮所需宽度，先让左栏的文字收起。 */
+  .scene .words > .ctls { display: grid; grid-template-columns: minmax(0, 1fr) auto 1fr; align-items: center; column-gap: 24px; width: 100%; max-width: none; }
   .scene .words > .ctls > .deck-foot { display: contents; }
   .scene .words > .ctls > .ctl-play { grid-column: 2; grid-row: 1; width: auto; max-width: none; margin: 0; justify-content: center; gap: 22px; }
   .scene .words > .ctls > .ctl-play > * { margin: 0; }
-  .scene .words > .ctls .foot-who { grid-column: 1; grid-row: 1; justify-self: start; }
+  .scene .words > .ctls .foot-who { grid-column: 1; grid-row: 1; flex: 1; container: source / inline-size; }
   .scene .words > .ctls .foot-acts { grid-column: 3; grid-row: 1; justify-self: end; }
   .scene .words > .ctls .ctl-vol { grid-column: 3; grid-row: 1; justify-self: end; width: min(280px, 100%); margin: 0; }
   .scene .words > .ctls > :not(.ctl-play):not(.deck-foot) { grid-column: 1 / -1; }
+  @container source (width < 6em) {
+    .foot-who .chip { width: 44px; justify-content: center; }
+    .foot-who .chip b, .foot-who .chip > svg:last-child { display: none; }
+  }
+  /* 主控 340、两道间距各 24、来源和最多五个辅助按钮各 44。再窄就用两行。 */
+  @container deck (width < 652px) {
+    .scene .words > .ctls > .ctl-play { grid-column: 1 / -1; }
+    .scene .words > .ctls > .deck-foot { display: flex; grid-column: 1 / -1; }
+  }
 }
 
 /* 音箱的辅助按钮最多有七个。主控和两侧放不下时沿用双行布局。 */
@@ -1717,8 +1727,7 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 .speaker-sleep[data-state=failed] { color: var(--bad); }
 .speaker-sleep-sheet .sheet-body { overflow-wrap: anywhere; }
 .speaker-sleep-sheet [role=timer] { color: var(--stone); }
-.scene .words > .ctls:has(.speaker-sleep) { container-type: inline-size; }
-@container (width < 56rem) {
+@container deck (width < 56rem) {
   .scene .words > .ctls:has(.speaker-sleep) > .ctl-play { grid-column: 1 / -1; }
   .scene .words > .ctls > .deck-foot:has(.speaker-sleep) { display: flex; grid-column: 1 / -1; }
   .deck-foot .foot-acts:has(.speaker-sleep) { max-width: calc(100% - 6em); }

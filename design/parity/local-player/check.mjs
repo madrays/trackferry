@@ -128,6 +128,31 @@ async function screens() {
   });
 }
 
+// 主控和辅助按钮各自在一行时也要检查实际命中，尤其是刚切到桌面布局的窄窗口。
+async function checkControls(page) {
+  const viewport = page.viewportSize();
+  for (const width of [760, 761, 820, 1280]) {
+    await page.setViewportSize({ width, height: 915 });
+    const errors = await page.locator('.words .ctls').evaluate(async (deck) => {
+      await new Promise(requestAnimationFrame);
+      const buttons = [...deck.querySelectorAll('button')];
+      const errors = [];
+      for (const [i, button] of buttons.entries()) {
+        const r = button.getBoundingClientRect(), name = button.ariaLabel;
+        if (!button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) errors.push(name);
+        for (const other of buttons.slice(i + 1)) {
+          const b = other.getBoundingClientRect();
+          if (r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom)
+            errors.push([name, other.ariaLabel]);
+        }
+      }
+      return errors;
+    });
+    assert.deepEqual(errors, [], `${width}px 播放控制重叠或中心点被挡`);
+  }
+  await page.setViewportSize(viewport);
+}
+
 async function interactions() {
   const context = await newSession('mist');
   const page = await context.newPage();
@@ -139,6 +164,7 @@ async function interactions() {
   const button = (name) => page.getByRole('button', { name, exact: true }).first();
   await page.goto(base + '/#/home');
   await page.waitForSelector('.listen-idle b');
+  await checkControls(page);
   for (const route of cases.staleRoutes) {
     await page.evaluate((route) => { location.hash = '/' + route; }, route);
     await page.waitForFunction(() => location.hash === '#/home');
@@ -149,6 +175,7 @@ async function interactions() {
   await button('关闭').click();
   await button('随机播放').click();
   await page.waitForFunction(() => [...document.querySelectorAll('audio')].some((audio) => !audio.paused && audio.currentTime > 0));
+  await checkControls(page);
   await button('最近播放').click();
   await page.waitForSelector('[data-spec="listen.history.first"]');
   await preview('recent', page.locator('.listen-sheet'));
