@@ -133,6 +133,34 @@ func (x *index) twinFavorite(i int) bool {
 	return false
 }
 
+// OutputCopy changes the audio source only. Queue positions, list references
+// and favourite state remain those of the displayed recording.
+func (v SyncSnapshot) OutputCopy(t store.TrackRow, check func(store.TrackRow) error) (store.TrackRow, error) {
+	if check == nil {
+		return t, nil
+	}
+	err := check(t)
+	if err != nil && v.x != nil {
+		for _, copy := range v.x.twins[t.ID] {
+			if SameRecording(t, copy) && check(copy) == nil {
+				copy.ID, copy.Favorite = t.ID, t.Favorite
+				return copy, nil
+			}
+		}
+	}
+	return t, err
+}
+
+func (v SyncSnapshot) PushError(id int64, check func(store.TrackRow) error) error {
+	if id > 0 && v.x != nil {
+		if t, ok := v.Track(id); ok {
+			_, err := v.OutputCopy(t, check)
+			return err
+		}
+	}
+	return nil
+}
+
 // Copies are the copies of a song to play it from: the one shown first, then its twins in
 // the order of their sources. None when the song is not in the library.
 func (l *Library) Copies(id int64) []store.TrackRow {

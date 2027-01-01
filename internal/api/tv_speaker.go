@@ -316,7 +316,7 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 	if !s.requireHomeControl(w, r) {
 		return
 	}
-	if !s.checkPushQueue(w, len(items), req.Index, true, func(i int) int64 { return items[i].ID }) {
+	if !s.checkPushQueue(w, len(items), &req.Index, &req.Position, req.Mode, r.URL.Query().Get("picked") == "1" || req.From != nil && req.From.Swap != nil, func(i int) int64 { return items[i].ID }) {
 		return
 	}
 	me, had := s.who(r), s.Dispatcher.By(d.DeviceID)

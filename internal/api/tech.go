@@ -123,7 +123,7 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 			v = c
 		}
 		v.Compatibility = stream.NeedsCopy(t)
-		v.CanPush = new(s.Stream.PushError(t) == nil)
+		v.CanPush = new(s.Library.Snapshot().PushError(t.ID, s.Stream.PushError) == nil)
 		s.keptIn(&v, t)
 		writeJSON(w, http.StatusOK, v)
 		return

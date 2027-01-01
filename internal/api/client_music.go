@@ -415,7 +415,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if targetType != "tv" || cast.Is(targetID) {
-		if !s.checkPushQueue(w, len(refs), req.Index, true, func(i int) int64 { return refs[i].ID }) {
+		if !s.checkPushQueue(w, len(refs), &req.Index, &req.PositionMS, req.Mode, r.URL.Query().Get("picked") == "1", func(i int) int64 { return refs[i].ID }) {
 			return
 		}
 	}

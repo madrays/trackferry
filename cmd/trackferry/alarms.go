@@ -140,32 +140,26 @@ func setupAlarms(
 
 func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *routing.Router, lib *library.Library, shelf *lists.Service) (*routing.Route, error) {
 	ref := alarm.ParseSourceRef(a.SourceRef)
-	pickIndex := func(n int) int {
-		if n <= 1 {
-			return 0
-		}
-		if a.Shuffle {
-			return rand.IntN(n)
-		}
-		if round <= 1 {
-			return 0
-		}
-		return (round - 1) % n
-	}
 	pickPlayable := func(entries []lists.Entry) (*routing.Route, error) {
-		start := pickIndex(len(entries))
+		pool := make([]int, 0, len(entries))
 		var blocked error
-		for i := range entries {
-			it := entries[(start+i)%len(entries)]
+		for i, it := range entries {
 			if it.Track != nil {
 				if err := router.PushError(it.Track.ID); err != nil {
 					blocked = err
 					continue
 				}
 			}
-			return routeFromListEntry(ctx, it, router)
+			pool = append(pool, i)
 		}
-		return nil, blocked
+		if len(pool) == 0 {
+			return nil, blocked
+		}
+		at := max(0, round-1) % len(pool)
+		if a.Shuffle {
+			at = rand.IntN(len(pool))
+		}
+		return routeFromListEntry(ctx, entries[pool[at]], router)
 	}
 	switch a.SourceKind {
 	case "track":

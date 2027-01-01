@@ -597,13 +597,7 @@ func (r *Router) local(ctx context.Context, rt *Route, in intent.Intent, query s
 			return false, nil
 		}
 	}
-	if r.pushCheck != nil {
-		res.Matches = slices.DeleteFunc(res.Matches, func(m library.Match) bool { return r.pushCheck(m.TrackRow) != nil })
-		if len(res.Matches) == 0 {
-			l.Detail = "没有适合这台音箱的版本"
-			return false, nil
-		}
-	}
+	res.Matches = r.outputMatches(res.Matches)
 	l.Candidates = show(res.Matches)
 	if res.Ambiguous {
 		l.State = online.StateAmbiguous
@@ -630,6 +624,7 @@ func (r *Router) near(ctx context.Context, rt *Route, in intent.Intent, query st
 	prefs := r.formatPrefs(ctx)
 	for _, rd := range Readings(in) {
 		res := r.Library.NearWithPrefs(rd.Title, rd.Artist, query, prefs)
+		res.Matches = r.outputMatches(res.Matches)
 		if len(res.Matches) == 0 {
 			continue
 		}
@@ -661,6 +656,7 @@ func (r *Router) misheard(ctx context.Context, in intent.Intent, query string) i
 	prefs := r.formatPrefs(ctx)
 	for i, rd := range Readings(in) {
 		res := r.Library.NearWithPrefs(rd.Title, rd.Artist, query, prefs)
+		res.Matches = r.outputMatches(res.Matches)
 		if len(res.Matches) == 0 {
 			continue
 		}
@@ -699,18 +695,28 @@ func (r Router) ForOutput(check func(store.TrackRow) error) *Router {
 	return &r
 }
 func (r *Router) PushError(id int64) error {
-	if r != nil && r.Library != nil && r.pushCheck != nil && id > 0 {
-		if t, ok := r.Library.Track(id); ok {
-			return r.pushCheck(t)
+	if r == nil || r.Library == nil || r.pushCheck == nil {
+		return nil
+	}
+	return r.Library.Snapshot().PushError(id, r.pushCheck)
+}
+
+func (r *Router) outputMatches(ms []library.Match) []library.Match {
+	if r.pushCheck == nil {
+		return ms
+	}
+	view := r.Library.Snapshot()
+	out := ms[:0]
+	for _, m := range ms {
+		if t, err := view.OutputCopy(m.TrackRow, r.pushCheck); err == nil {
+			m.TrackRow = t
+			out = append(out, m)
 		}
 	}
-	return nil
+	return out
 }
 
 func (r *Router) openable(m library.Match) bool {
-	if r.pushCheck != nil && r.pushCheck(m.TrackRow) != nil {
-		return false
-	}
 	return r.Openable == nil || r.readyCopy != nil && r.readyCopy(m.TrackRow) || r.Openable(m.Path)
 }
 
@@ -728,17 +734,12 @@ func (r *Router) pick(rt *Route, in intent.Intent) {
 			in.Artist = a
 		}
 	}
-	for range 5 {
-		var m library.Match
-		n := 0
-		if in.Kind == intent.KindArtist {
-			m, n = r.Library.Artist(in.Artist)
-		} else {
-			m, n = r.Library.Random()
-		}
-		if n == 0 {
-			break
-		}
+	artist := ""
+	if in.Kind == intent.KindArtist {
+		artist = in.Artist
+	}
+	candidates, n := r.Library.DrawForOutput(artist, r.pushCheck, 5)
+	for _, m := range candidates {
 		if !r.openable(m) {
 			l.State, l.Detail = online.StateError, "文件暂时读不到"
 			continue

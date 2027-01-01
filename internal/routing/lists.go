@@ -394,9 +394,14 @@ func (r *Router) album(ctx context.Context, rt *Route, in intent.Intent, song in
 
 // Track is a song of the library, if its file can be read right now.
 func (r *Router) Track(id int64) (library.Match, bool) {
-	t, ok := r.Library.Track(id)
+	view := r.Library.Snapshot()
+	t, ok := view.Track(id)
+	if !ok {
+		return library.Match{}, false
+	}
+	t, err := view.OutputCopy(t, r.pushCheck)
 	m := library.Match{TrackRow: t}
-	return m, ok && r.openable(m)
+	return m, err == nil && r.openable(m)
 }
 
 // Next is the route of a later song of a list.

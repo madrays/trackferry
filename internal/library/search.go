@@ -594,7 +594,7 @@ func (x *index) oneSinger(ids []int, n string) bool {
 // Random returns any song.
 func (l *Library) Random() (Match, int) {
 	x := l.index()
-	return x.pick(l.randomMusic(x))
+	return x.pick(l.randomMusic(x, nil))
 }
 
 // pick prefers ordinary songs: 1–12 minutes, no karaoke versions, easily decoded.

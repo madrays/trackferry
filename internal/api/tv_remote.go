@@ -299,25 +299,9 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if kept && (c.Action == "load" || c.Action == "insert") && len(c.Items) > 0 {
-		picked := req.Source == "" || req.TrackID > 0 || req.Ref != ""
-		if !s.checkPushQueue(w, len(c.Items), c.Index, picked, func(i int) int64 { return c.Items[i].ID }) {
+		picked := r.URL.Query().Get("picked") == "1" || req.TrackID > 0 || req.Ref != "" || req.From != nil && req.From.Swap != nil
+		if !s.checkPushQueue(w, len(c.Items), &c.Index, &c.Position, c.Mode, picked, func(i int) int64 { return c.Items[i].ID }) {
 			return
-		}
-		if !picked && c.Index >= 0 && c.Index < len(c.Items) {
-			for i := range c.Items {
-				at := (c.Index + i) % len(c.Items)
-				t, ok := s.Library.Track(c.Items[at].ID)
-				if !ok || s.Stream.PushError(t) == nil {
-					if i > 0 {
-						c.Index, c.Position = at, 0
-					}
-					break
-				}
-				if c.Mode == "order" && at == len(c.Items)-1 {
-					writeError(w, 409, "cannot_push", "列表后面没有音箱能放的歌")
-					return
-				}
-			}
 		}
 	}
 	if req.Source == "" && req.From == nil && c.Action == "load" {

@@ -493,11 +493,39 @@ func (l *Library) ArtistTracks(name string, limit int) []store.TrackRow {
 func (l *Library) RandomIDs(n int) []int64 {
 	x := l.index()
 	out := []int64{}
-	for _, i := range x.ordinary(l.randomMusic(x)) {
+	for _, i := range x.ordinary(l.randomMusic(x, nil)) {
 		out = append(out, x.rows[i].ID)
 	}
 	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out[:min(n, len(out))]
+}
+
+// DrawForOutput applies device eligibility before source and ordinary-song
+// preferences. Probe at most the requested number, without replacement.
+func (l *Library) DrawForOutput(artist string, check func(store.TrackRow) error, limit int) ([]Match, int) {
+	view := l.Snapshot()
+	x := view.x
+	accept := func(i int) bool { _, err := view.OutputCopy(x.rows[i], check); return err == nil }
+	var ids []int
+	if artist == "" {
+		ids = l.randomMusic(x, accept)
+	} else {
+		for _, i := range x.artist(artist) {
+			if accept(i) {
+				ids = append(ids, i)
+			}
+		}
+	}
+	good := x.ordinary(ids)
+	out := make([]Match, 0, min(limit, len(good)))
+	for i := range cap(out) {
+		j := i + rand.IntN(len(good)-i)
+		good[i], good[j] = good[j], good[i]
+		if t, err := view.OutputCopy(x.rows[good[i]], check); err == nil {
+			out = append(out, Match{TrackRow: t})
+		}
+	}
+	return out, len(ids)
 }
 
 // RandomFavoriteIDs draws songs of the favourites to come after one that ended, or of the whole

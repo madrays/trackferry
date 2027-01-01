@@ -231,7 +231,7 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 		return
 	}
 	items := itemsOf(songs)
-	if !s.checkPushQueue(w, len(items), at, at >= 0 && !scope.Resumed && !req.FromStart, func(i int) int64 { return items[i].ID }) {
+	if !s.checkPushQueue(w, len(items), &at, &pos, scope.Mode, req.Track > 0 || req.Ref != "", func(i int) int64 { return items[i].ID }) {
 		return
 	}
 	if req.FromStart && at >= 0 {
@@ -289,7 +289,7 @@ func (s *Server) playSongs(w http.ResponseWriter, r *http.Request, d store.Devic
 		return
 	}
 	answer := s.answerRun(w, r, d) // who had the speaker, before it changes hands
-	if !s.checkPushQueue(w, len(items), at, true, func(i int) int64 { return items[i].ID }) {
+	if !s.checkPushQueue(w, len(items), &at, new(int64), "", true, func(i int) int64 { return items[i].ID }) {
 		return
 	}
 	run, err := s.Dispatcher.PlayItems(r.Context(), d, list, items, at)
@@ -677,41 +677,42 @@ func (s *Server) allowPushTrack(w http.ResponseWriter, id int64) bool {
 	if id <= 0 || s.Library == nil {
 		return true
 	}
-	if t, ok := s.Library.Track(id); ok {
-		if err := s.Stream.PushError(t); err != nil {
-			writeError(w, 409, "cannot_push", err.Error())
-			return false
-		}
+	if err := s.Library.Snapshot().PushError(id, s.Stream.PushError); err != nil {
+		writeError(w, 409, "cannot_push", err.Error())
+		return false
 	}
 	return true
 }
 
-func (s *Server) checkPushQueue(w http.ResponseWriter, n, at int, picked bool, id func(int) int64) bool {
-	if s.Library == nil {
+// An index on a transferred list is a cursor, not necessarily a request for
+// that song. Move only the cursor. Never delete items or transfer an offset.
+func (s *Server) checkPushQueue(w http.ResponseWriter, n int, at *int, pos *int64, mode string, picked bool, id func(int) int64) bool {
+	if s.Library == nil || n == 0 {
 		return true
 	}
 	view := s.Library.Snapshot()
+	skipped, start := 0, -1
 	var why error
-	skipped := 0
 	for i := range n {
-		if id(i) <= 0 {
-			continue
-		}
-		if t, ok := view.Track(id(i)); ok {
-			if err := s.Stream.PushError(t); err != nil {
-				if i == at && picked {
-					writeError(w, 409, "cannot_push", err.Error())
-					return false
-				}
-				skipped++
-				why = err
+		k := (max(*at, 0) + i) % n
+		if err := view.PushError(id(k), s.Stream.PushError); err != nil {
+			if k == *at && picked {
+				writeError(w, 409, "cannot_push", err.Error())
+				return false
 			}
+			skipped++
+			why = err
+		} else if start < 0 && (mode != "order" || k >= *at) {
+			start = k
 		}
 	}
 	if skipped > 0 {
-		if skipped == n {
+		if start < 0 {
 			writeError(w, 409, "cannot_push", why.Error())
 			return false
+		}
+		if *at >= 0 && *at < n && *at != start {
+			*at, *pos = start, 0
 		}
 		w.Header().Set("X-TrackFerry-Skipped", strconv.Itoa(skipped))
 	}

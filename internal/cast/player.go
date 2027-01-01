@@ -313,7 +313,11 @@ func (p *player) nextAllowed(at, by int, auto bool) (int, bool) {
 	p.mu.Lock()
 	n, mode := len(p.queue), p.mode
 	p.mu.Unlock()
-	for range n {
+	steps := n
+	if mode == "shuffle" && by > 0 {
+		steps += n - at - 1
+	} // the next round may begin with blocked entries too
+	for range steps {
 		if by < 0 {
 			at = (at + n - 1) % n
 		} else {
@@ -347,7 +351,7 @@ func (p *player) after(i int, auto bool) int {
 		return i
 	case p.mode == "shuffle" && i+1 >= n && n > 2:
 		// shuffled for real, as on every output: at the end, shuffle again with this song first, go on to the second
-		p.arrange(i, true)
+		p.arrange(p.index, true) // i may be an unplayable tail skipped by nextAllowed
 		return 1
 	}
 	return (i + 1) % n

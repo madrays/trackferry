@@ -943,17 +943,12 @@ func serve() error {
 			Progress: func(ctx context.Context, p tv.Playback) {
 				_ = shelf.RecordPlaylistProgress(ctx, p.PlaylistID, store.PlaylistProgress{TrackID: p.Current.ID, Online: p.Current.Online, Position: p.Position, Finished: p.Phase == "ended", SessionMS: p.SessionMS, SampleMS: time.Now().UnixMilli()})
 			},
-			Check: func(ref tv.Ref) error {
-				if ref.ID > 0 {
-					if t, ok := lib.Track(ref.ID); ok {
-						return streams.PushError(t)
-					}
-				}
-				return nil
-			},
+			Check: func(ref tv.Ref) error { return lib.Snapshot().PushError(ref.ID, streams.PushError) },
 			Warm: func(ref tv.Ref) {
-				if t, ok := lib.Track(ref.ID); ok && (stream.NeedsCopy(t) || t.Cue != nil && t.Cue.Local == nil) {
-					streams.WarmMP3(t.Path)
+				if t, ok := lib.Track(ref.ID); ok {
+					if copy, err := lib.Snapshot().OutputCopy(t, streams.PushError); err == nil && (stream.NeedsCopy(copy) || copy.Cue != nil && copy.Cue.Local == nil) {
+						streams.WarmMP3(copy.Path)
+					}
 				}
 			},
 			Prepare: func(ctx context.Context, ref tv.Ref) (cast.Media, error) {
@@ -965,7 +960,11 @@ func serve() error {
 					if !ok {
 						return cast.Media{}, errors.New("曲库里没有这首歌了")
 					}
-					return castTrack(ctx, t, st, streams, log)
+					copy, err := lib.Snapshot().OutputCopy(t, streams.PushError)
+					if err != nil {
+						return cast.Media{}, err
+					}
+					return castTrack(ctx, copy, st, streams, log)
 				}
 				rt, err := dispatcher.Online(ctx, ref.Online)
 				if err != nil {

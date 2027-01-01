@@ -137,7 +137,7 @@ func (s *Server) clientTrackFrom(t store.TrackRow) clientTrack {
 }
 func (s *Server) snapshotTrack(view library.SyncSnapshot, t store.TrackRow) clientTrack {
 	out := clientTrackFrom(t)
-	out.CanPush = new(s.Stream.PushError(t) == nil)
+	out.CanPush = new(view.PushError(t.ID, s.Stream.PushError) == nil)
 	if primary, alts, ok := view.TrackFolderInfo(t.ID); ok {
 		out.SourceKind = primary.SourceKind
 		out.FolderRel = primary.FolderRel

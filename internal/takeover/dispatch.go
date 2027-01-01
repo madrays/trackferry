@@ -396,10 +396,8 @@ func (d *Dispatcher) pushError(t store.TrackRow) error {
 	return (*stream.Server)(nil).PushError(t)
 }
 func (d *Dispatcher) blocked(id int64) error {
-	if r, ok := d.Router.(*routing.Router); id > 0 && ok && r.Library != nil {
-		if t, found := r.Library.Track(id); found {
-			return d.pushError(t)
-		}
+	if r, ok := d.Router.(*routing.Router); ok && r.Library != nil {
+		return r.Library.Snapshot().PushError(id, d.pushError)
 	}
 	return nil
 }
@@ -443,16 +441,7 @@ func (d *Dispatcher) SpeakerRouter(ctx context.Context, dev string, r *routing.R
 			// A server can allow conversion without granting a raw download.
 			return t.Remote() || cache.HasAt(t.Path, stream.Rates[0], false)
 		}
-		if !PlainWMA(t) || t.StreamGUID != "" {
-			return false
-		}
-		// A pointer can also have format=wma. It has no WMA file cache.
-		if t.GUID != "" {
-			if t.Path != library.RemotePrefix+t.GUID {
-				return false
-			}
-		} else if strings.HasPrefix(t.Path, library.RemotePrefix) || !filepath.IsLocal(filepath.FromSlash(t.Path)) ||
-			!strings.EqualFold(filepath.Ext(t.Path), ".wma") {
+		if !PlainWMA(t) {
 			return false
 		}
 		on, err := d.wmaMP3(ctx, dev)
@@ -653,7 +642,11 @@ func (d *Dispatcher) warm(q *queue) {
 	}
 	// Check the index first so WMA-only conversion never probes unrelated songs.
 	if router, ok := d.Router.(*routing.Router); ok && router.Library != nil {
-		if t, found := router.Library.Track(id); found && stream.NeedsCopy(t) {
+		t, found := router.Library.Track(id)
+		if found {
+			t, _ = router.Library.Snapshot().OutputCopy(t, d.pushError)
+		}
+		if found && stream.NeedsCopy(t) {
 			if d.pushError(t) == nil {
 				d.Streams.WarmMP3(t.Path)
 			}

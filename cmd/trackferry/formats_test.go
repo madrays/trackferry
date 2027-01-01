@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"trackferry/internal/feiniu"
+	"trackferry/internal/intent"
 	"trackferry/internal/library"
+	"trackferry/internal/lists"
 	"trackferry/internal/media"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
@@ -99,5 +101,57 @@ func TestAPEOutputMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestAlarmAndVoicePlayablePool(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "songs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib := library.New(t.TempDir(), st, slog.Default())
+	rows := []store.TrackRow{{Path: "a.mp3", Title: "甲", Format: "mp3"}, {Path: "b.ape", Title: "乙", Format: "ape"}, {Path: "c.mp3", Title: "丙", Format: "mp3"}, {Path: "d.mp3", Title: "丁", Format: "mp3"}}
+	for i := range rows {
+		rows[i].Artist = "测试"
+		rows[i].DurationMS = 10000
+	}
+	rows[1].DurationMS = 100000
+	if err = st.SaveTracks(ctx, 1, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = lib.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc := &lists.Service{St: st, Lib: lib, Log: slog.Default()}
+	if err = svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list, err := svc.CreateLocal(ctx, "闹钟")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.Add(ctx, list.ID, []lists.Song{{Track: 1}, {Track: 2}, {Track: 3}, {Track: 4}}); err != nil || n != 4 {
+		t.Fatal(n, err)
+	}
+	alarm := store.Alarm{SourceKind: "list", SourceRef: fmt.Sprintf(`{"list_id":%q}`, list.ID)}
+	r := (&routing.Router{Library: lib}).ForOutput(stream.New("", t.TempDir()).PushError)
+	for i, id := range []int64{1, 3, 4, 1} {
+		rt, err := resolveAlarmRoute(ctx, alarm, i+1, r, lib, svc)
+		if err != nil || rt.TrackID != id {
+			t.Errorf("round %d want %d got %v %v", i+1, id, rt, err)
+		}
+	}
+	for _, kind := range []string{intent.KindRandom, intent.KindArtist} {
+		rt := r.Decide(ctx, intent.Intent{Kind: kind, Artist: "测试"}, "来首歌")
+		if rt.TrackID == 0 || rt.TrackID == 2 {
+			t.Errorf("%s did not choose playable track: %d", kind, rt.TrackID)
+		}
+	}
+	checks := 0
+	r = (&routing.Router{Library: lib}).ForOutput(func(store.TrackRow) error { checks++; return nil })
+	if rt := r.Decide(ctx, intent.Intent{Kind: intent.KindSong, Title: "甲", Artist: "测试"}, "甲"); rt.TrackID != 1 || checks != 1 {
+		t.Errorf("selected %d, checked %d times", rt.TrackID, checks)
 	}
 }

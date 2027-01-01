@@ -65,3 +65,18 @@ func TestMixedReceiverQueue(t *testing.T) {
 		}
 	}
 }
+
+func TestShufflePinsPlayingSongAcrossBlockedTail(t *testing.T) {
+	for range 32 {
+		p := &player{mode: "shuffle", index: 1, queue: []tv.Ref{{ID: 1}, {ID: 2}, {ID: 3}}, check: func(ref tv.Ref) error {
+			if ref.ID == 3 {
+				return errors.New("pending")
+			}
+			return nil
+		}}
+		at, ok := p.nextAllowed(1, 1, true)
+		if !ok || p.queue[at].ID != 1 || p.queue[0].ID != 2 {
+			t.Fatal("played 2, blocked 3", p.queue, at)
+		}
+	}
+}
