@@ -14,12 +14,12 @@ internal sealed class PlayerArtwork : Grid
 {
     private const float Side = 320;
     private static readonly Vector3 Center = new(Side / 2, Side / 2, 0);
-    private readonly Grid _frame = new() { CenterPoint = Center };
-    private readonly Grid _face = new() { CenterPoint = Center };
+    private readonly Grid _frame = new();
+    private readonly Grid _face = new();
     private readonly CompositionRoundedRectangleGeometry _outline;
     private readonly Border _paper = new();
     private readonly Border _rim = new() { BorderThickness = new Thickness(1) };
-    internal CoverImageView Image { get; } = new() { CenterPoint = Center };
+    internal CoverImageView Image { get; } = new();
     private string? _style;
     private readonly RectangleClip _photoClip;
     internal float Spin { get; private set; }
@@ -29,7 +29,6 @@ internal sealed class PlayerArtwork : Grid
     internal PlayerArtwork()
     {
         Width = Height = Side;
-        CenterPoint = Center;
         IsHitTestVisible = false;
         Children.Add(_frame);
         _frame.Children.Add(_face);
@@ -37,6 +36,9 @@ internal sealed class PlayerArtwork : Grid
         _face.Children.Add(Image);
         _face.Children.Add(_rim);
         var visual = ElementCompositionPreview.GetElementVisual(_face);
+        visual.CenterPoint = Center;
+        ElementCompositionPreview.GetElementVisual(Image).CenterPoint = Center;
+        ElementCompositionPreview.GetElementVisual(_frame).CenterPoint = Center;
         _outline = visual.Compositor.CreateRoundedRectangleGeometry();
         _outline.Size = new Vector2(Side);
         visual.Clip = visual.Compositor.CreateGeometricClip(_outline);
