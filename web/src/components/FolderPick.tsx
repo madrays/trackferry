@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type ExtraFolder, type FolderBrowse, type FolderChange, type RootReport } from '../api';
 import { Sheet } from './Sheet';
 
@@ -43,18 +43,20 @@ export function FolderList({ main, mainNote, extras, roots, packaged, changed, o
 export function FolderPick({ packaged, onClose, add: put, title = '添加文件夹' }: { packaged: boolean; onClose: () => void; add: (dir: string) => Promise<void>; title?: string }) {
   const [at, setAt] = useState<FolderBrowse | null>(null);
   const [path, setPath] = useState('');
+  const edits = useRef(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const open = useCallback(async (dir: string) => {
+    const before = edits.current; // 等目录时仍可手填路径，回包只在没改过时填入
     setError('');
     setBusy(true);
     try {
       const next = await api.browseFolders(dir);
       setAt(next);
-      setPath(next.dir);
+      if (edits.current === before) setPath(next.dir);
     } catch (e) {
       setError((e as ApiError).message);
-      if (dir) setPath(dir); // 看不了里面，仍可能已经授权，留着让人直接添加
+      if (dir && edits.current === before) setPath(dir); // 看不了里面，仍可能已经授权，留着让人直接添加
     } finally {
       setBusy(false);
     }
@@ -77,7 +79,7 @@ export function FolderPick({ packaged, onClose, add: put, title = '添加文件�
     <Sheet title={title} className="fold-sheet" onClose={onClose}>
       <form onSubmit={add}>
         <label className="field"><span>文件夹路径</span>
-          <input type="text" value={path} onChange={(e) => { setPath(e.target.value); setError(''); }} placeholder={packaged ? '/vol2/1000/Live' : '/music-live'} autoComplete="off" spellCheck={false} autoCapitalize="none" />
+          <input type="text" value={path} onChange={(e) => { edits.current++; setPath(e.target.value); setError(''); }} placeholder={packaged ? '/vol2/1000/Live' : '/music-live'} autoComplete="off" spellCheck={false} autoCapitalize="none" />
         </label>
         {error && <p className="field-error" role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy || !path.trim()}>{busy ? '请稍等…' : '添加这个文件夹'}</button>
