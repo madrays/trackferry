@@ -48,7 +48,8 @@
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="CornerRadius" Value="{StaticResource TfControlRadius}" />
     </Style>
-    <Style TargetType="DropDownButton" BasedOn="{StaticResource DefaultDropDownButtonStyle}">
+    <!-- DefaultDropDownButtonStyle 只在 WinUI 内部，这里引用会在打开页面时报错。不写 BasedOn，默认模板照样生效。 -->
+    <Style TargetType="DropDownButton">
         <Setter Property="MinHeight" Value="{StaticResource TfControlHeight}" />
         <Setter Property="CornerRadius" Value="{StaticResource TfControlRadius}" />
     </Style>
