@@ -1,4 +1,3 @@
-import { scrollBehavior } from '../nav';
 import { Children, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 export type Light = 'ok' | 'warn' | 'bad' | 'off';
@@ -21,24 +20,19 @@ export interface CardSwitch {
 export const OPEN_SETTING = 'trackferry:open-setting';
 export const openSetting = (id: string) => dispatchEvent(new CustomEvent(OPEN_SETTING, { detail: id }));
 
-export function goToSetting(id: string) {
-  openSetting(id);
-  requestAnimationFrame(() => document.getElementById(`set-${id}`)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' }));
-}
+export const goToSetting = openSetting;
 
-interface EmbedReport {
+export interface SettingReport {
   id: string;
-  title: string;
   light?: Light;
   stateText?: string;
   urgent?: boolean;
 }
-
-interface EmbedCtx {
-  report: (r: EmbedReport) => void;
-}
-
-const SettingEmbedContext = createContext<EmbedCtx | null>(null);
+export const SettingReports = createContext<{
+  reports: Record<string, SettingReport>;
+  report: (r: SettingReport) => void;
+} | null>(null);
+const SettingEmbedContext = createContext(false);
 
 const textOf = (node: ReactNode): string => {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -97,17 +91,17 @@ export function Setting({ id, icon, title, says, light, state, actions, force = 
   const need = force || light === 'bad' || !!toggle?.expand;
   const [open, setOpen] = useState(need);
   useEffect(() => { if (need) setOpen(true); }, [need]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const f = (e: Event) => { if ((e as CustomEvent).detail === id) setOpen(true); };
     addEventListener(OPEN_SETTING, f);
     return () => removeEventListener(OPEN_SETTING, f);
   }, [id]);
 
+  const report = useContext(SettingReports)?.report;
   const stateText = textOf(state);
   useEffect(() => {
-    if (!embed) return;
-    embed.report({ id, title, light, stateText, urgent: need });
-  }, [embed, id, title, light, stateText, need]);
+    report?.({ id, light, stateText, urgent: need });
+  }, [report, id, light, stateText, need]);
 
   // 嵌入式子页模式：无边框通栏排版（极简说明 + 状态/开关 + 发丝线 + 正文），零双层嵌套感。
   if (embed) {
@@ -199,7 +193,7 @@ export function Setting({ id, icon, title, says, light, state, actions, force = 
       </header>
       {aside && <div className="st-aside">{aside}</div>}
       {foldable && (
-        <div className={`st-collapse${shown ? ' is-open' : ''}`} aria-hidden={!shown}>
+        <div className={`st-collapse${shown ? ' is-open' : ''}`} inert={!shown} aria-hidden={!shown}>
           <div className="st-collapse-inner">
             {actions && <div className="st-body st-actions-row">{actions}</div>}
             {hasChildren && <div className="st-body">{children}</div>}
@@ -214,7 +208,6 @@ export interface DeckTab {
   id: string;
   label: string;
   content: ReactNode;
-  hidden?: boolean;
 }
 
 /**
@@ -227,6 +220,7 @@ export function SettingDeck({
   title,
   says,
   tabs,
+  extra,
   defaultTab,
   summarize,
 }: {
@@ -235,26 +229,28 @@ export function SettingDeck({
   title: string;
   says: string;
   tabs: DeckTab[];
+  extra?: ReactNode;
   defaultTab?: string;
-  summarize?: (reports: Record<string, EmbedReport>) => { state?: string; light?: Light };
+  summarize?: (reports: Record<string, SettingReport>) => { state?: string; light?: Light };
 }) {
-  const visibleTabs = tabs.filter((t) => !t.hidden);
-  const firstId = defaultTab && visibleTabs.some((t) => t.id === defaultTab) ? defaultTab : (visibleTabs[0]?.id ?? '');
-  const [active, setActive] = useState(firstId);
+
+  const firstId = defaultTab && tabs.some((t) => t.id === defaultTab) ? defaultTab : (tabs[0]?.id ?? '');
+  const [choice, setActive] = useState('');
+  const active = choice || firstId;
   const [open, setOpen] = useState(false);
-  const [reports, setReports] = useState<Record<string, EmbedReport>>({});
+  const { reports } = useContext(SettingReports)!;
   const tabBarRef = useRef<HTMLDivElement>(null);
-  const slider = useSlidingPill(tabBarRef, `${open ? '1' : '0'}:${active}:${visibleTabs.length}`);
+  const slider = useSlidingPill(tabBarRef, `${open ? '1' : '0'}:${active}:${tabs.length}`);
 
   useEffect(() => {
-    if (!visibleTabs.some((t) => t.id === active) && firstId) {
+    if (!tabs.some((t) => t.id === active) && firstId) {
       setActive(firstId);
     }
-  }, [active, firstId, visibleTabs]);
+  }, [active, firstId, tabs]);
 
   // 监听子项深链 openSetting(childId)：自动展开大卡并切到对应页签。
   const tabIdsKey = tabs.map((t) => t.id).join(',');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ids = new Set(tabs.map((t) => t.id));
     const onOpen = (e: Event) => {
       const target = (e as CustomEvent<string>).detail;
@@ -269,35 +265,23 @@ export function SettingDeck({
     return () => removeEventListener(OPEN_SETTING, onOpen);
   }, [id, tabIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ctx = useMemo<EmbedCtx>(() => ({
-    report: (r) => {
-      setReports((prev) => {
-        const old = prev[r.id];
-        if (old && old.light === r.light && old.stateText === r.stateText && old.urgent === r.urgent && old.title === r.title) {
-          return prev;
-        }
-        return { ...prev, [r.id]: r };
-      });
-    },
-  }), []);
-
-  const urgentId = visibleTabs.find((t) => reports[t.id]?.urgent)?.id ?? '';
+  const urgentId = tabs.find((t) => reports[t.id]?.urgent)?.id ?? '';
   const lastUrgent = useRef('');
   useEffect(() => {
-    if (urgentId && urgentId !== lastUrgent.current) {
+    if (!choice && urgentId && urgentId !== lastUrgent.current) {
       lastUrgent.current = urgentId;
       setActive(urgentId);
       setOpen(true);
     } else if (!urgentId) {
       lastUrgent.current = '';
     }
-  }, [urgentId]);
+  }, [urgentId, choice]);
 
   const summary = useMemo(() => {
     if (summarize) return summarize(reports);
     let worst: Light | undefined;
     const states: string[] = [];
-    for (const t of visibleTabs) {
+    for (const t of tabs) {
       const r = reports[t.id];
       if (!r) continue;
       if (r.light === 'bad') worst = 'bad';
@@ -305,14 +289,15 @@ export function SettingDeck({
       else if (r.light === 'ok' && !worst) worst = 'ok';
       if (r.stateText) states.push(r.stateText);
     }
-    const label = states.length > 0 ? states.slice(0, 2).join(' · ') : `${visibleTabs.length} 项`;
+    const label = states.length > 0 ? states.slice(0, 2).join(' · ') : `${tabs.length} 项`;
     return { state: label, light: worst };
-  }, [reports, summarize, visibleTabs]);
+  }, [reports, summarize, tabs]);
 
-  const pickTab = (tabId: string, el: HTMLButtonElement) => {
-    setActive(tabId);
-    el.scrollIntoView({ behavior: scrollBehavior(), inline: 'center', block: 'nearest' });
-  };
+  useLayoutEffect(() => {
+    const bar = tabBarRef.current;
+    const tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (open && bar && tab) bar.scrollLeft = tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
+  }, [open, active]);
 
   return (
     <section className={`st st-deck ${open ? 'open' : ''} st-foldable`} id={`set-${id}`}>
@@ -338,18 +323,18 @@ export function SettingDeck({
           </span>
         </div>
       </header>
-      <SettingEmbedContext.Provider value={ctx}>
-        <div className={`st-collapse${open ? ' is-open' : ''}`} aria-hidden={!open}>
+      <SettingEmbedContext.Provider value>
+        <div className={`st-collapse${open ? ' is-open' : ''}`} inert={!open} aria-hidden={!open}>
           <div className="st-collapse-inner">
             <div className="st-deck-shell">
-              {visibleTabs.length > 1 && (
+              {tabs.length > 1 && (
                 <div ref={tabBarRef} className="st-deck-tabs" role="tablist" aria-label={`${title}子项`}>
                   <span
                     className={`st-deck-slider${slider.ready ? ' is-ready' : ''}`}
                     aria-hidden="true"
                     style={{ transform: `translateX(${slider.left}px)`, width: `${slider.width}px` }}
                   />
-                  {visibleTabs.map((t) => {
+                  {tabs.map((t) => {
                     const l = reports[t.id]?.light;
                     const on = active === t.id;
                     return (
@@ -359,7 +344,7 @@ export function SettingDeck({
                         role="tab"
                         aria-selected={on}
                         className={`st-dtab${on ? ' on' : ''}`}
-                        onClick={(e) => pickTab(t.id, e.currentTarget)}
+                        onClick={() => setActive(t.id)}
                       >
                         <span>{t.label}</span>
                         {l && l !== 'off' && <i className={l} />}
@@ -370,7 +355,7 @@ export function SettingDeck({
               )}
               <div className="st-deck-panes">
                 {tabs.map((t) => {
-                  const isActive = !t.hidden && active === t.id;
+                  const isActive = active === t.id;
                   return (
                     <div key={t.id} className={`st-deck-pane${isActive ? ' is-active' : ''}`} hidden={!isActive}>
                       {t.content}
@@ -378,6 +363,7 @@ export function SettingDeck({
                   );
                 })}
               </div>
+              {extra}
             </div>
           </div>
         </div>

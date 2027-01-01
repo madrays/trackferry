@@ -2,6 +2,7 @@ import { scrollBehavior } from '../nav';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, ApiError, type CommentsPage, type CommentsPrefs, type SongComment } from '../api';
 import { Setting } from './Setting';
+import { useSession } from '../session';
 import { Segments } from './Segments';
 import { Sheet } from './Sheet';
 import './comments.css';
@@ -95,7 +96,7 @@ let showing: boolean | undefined;
 const bubblesOn = () => { if (showing === undefined) { try { showing = localStorage.getItem(BUBBLES) !== '0'; } catch { showing = true; } } return showing; };
 const watchers = new Set<() => void>();
 const watchBubbles = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
-function setBubbles(on: boolean) {
+export function setBubbles(on: boolean) {
   showing = on;
   try { localStorage.setItem(BUBBLES, on ? '1' : '0'); } catch { /* for this visit only */ }
   watchers.forEach((f) => f());
@@ -106,7 +107,8 @@ export const useBubbles = () => useSyncExternalStore(watchBubbles, bubblesOn);
 export function TalkButton({ className = '', what = '热评气泡', status = 'ready', off = false, onEmpty, onRetry, children }: { className?: string; what?: string; status?: TalkStatus; off?: boolean; onEmpty?: (msg: string) => void; onRetry?: () => void; children?: ReactNode }) {
   const on = useBubbles();
   const ready = status === 'ready', loading = status === 'loading', failed = status === 'failed';
-  const emptyMsg = off ? '热评已在设置中关闭' : '这首歌暂无热评';
+  const { canSettings } = useSession();
+  const emptyMsg = off ? (canSettings ? '在「设置 → 找歌 → 歌曲热评」开启热评' : '请管理员开启歌曲热评') : '这首歌暂无热评';
   const failedMsg = '热评没取到，点一下再试';
   const label = loading ? '热评加载中' : failed ? failedMsg : !ready ? (off ? '热评已关闭' : '暂无热评') : on ? `收起${what}` : `飘出${what}`;
   const title = loading ? '热评加载中' : failed ? failedMsg : !ready ? emptyMsg : on ? '收起热评' : '热评';

@@ -6,7 +6,7 @@ import { sleepIcon } from '../local-player/PlayerTools';
 import { watchSleepTimer, type TimerView } from '../sleepTimer';
 import { Sheet } from './Sheet';
 
-export function SpeakerSleepButton({ device }: { device: Device }) {
+export function SpeakerSleepButton({ device, row }: { device: Device; row?: boolean }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<TimerView>({});
   const watch = useRef<ReturnType<typeof watchSleepTimer>>(null);
@@ -47,9 +47,9 @@ export function SpeakerSleepButton({ device }: { device: Device }) {
   const pending = stopping || (active && !remaining);
   const label = pending ? '，正在确认停止结果' : active ? '，服务端计时中' : failed ? '，停止失败' : '';
   return <>
-    <button type="button" className="foot-btn speaker-sleep" data-spec="speaker.sleep-timer.open" data-state={timer?.state}
+    <button type="button" id={row ? 'set-timer' : undefined} className={row ? 'st experience-row' : 'foot-btn speaker-sleep'} data-spec="speaker.sleep-timer.open" data-state={timer?.state}
       aria-label={`睡眠定时，${name}${label}`} title={`睡眠定时${label}`} aria-haspopup="dialog" aria-expanded={open}
-      onClick={() => { setOpen(true); void watch.current?.refresh(); }}>{sleepIcon}</button>
+      onClick={() => { setOpen(true); void watch.current?.refresh(); }}>{sleepIcon}{row && <><b>睡眠定时</b><span>{name}{label}</span></>}</button>
     {open && <Sheet title="睡眠定时" onClose={() => setOpen(false)} className="speaker-sleep-sheet">
       <p><b>{name}</b><br />{timer && <span className="muted">设置后由 TrackFerry 服务端计时，关掉网页也有效。</span>}</p>
       {conflict && <p role="alert">定时已变更或正在执行。请核对最新状态后再操作。</p>}

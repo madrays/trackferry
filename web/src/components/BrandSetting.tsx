@@ -160,7 +160,7 @@ export function BrandSetting() {
 
   return (
     <Setting id="brand" icon={<BrandSettingIcon />} title="界面形象" state={brand.label} light="ok"
-      says="管理员选一次，全家共用。播放时，进度条上的形象也会动。">
+      says="全家共用，播放时跟着进度条动">
       <div className="brand-grid" role="radiogroup" aria-label="界面形象预设">
         {BRAND_PRESETS.map((p) => {
           const on = brand.preset === p.id;

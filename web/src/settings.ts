@@ -89,7 +89,7 @@ export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, or
       item('me', '这台设备', local ? '设备名称' : '设备名称|清空本机播放列表'),
       item('appearance', '外观', '外观与窗口|外观与主题|日间主题|夜间主题|跟随系统'),
       ...(manage ? [
-        item('account-family', '账号与成员', '', { tabs: [account, item('family', '家庭成员', '家庭成员与权限|成员播放权限|闹钟授权|添加成员|重设密码')] }),
+        item('account-family', '账号与成员', '', { tabs: [account, item('family', '家庭成员', '家庭成员与权限|闹钟授权|添加成员|重设密码' + (mode ? '|成员播放权限' : ''))] }),
         item('brand', '界面形象', '家庭形象|自定义图片'),
         item('tv', '电视和投放', '电视|投屏|投放|配对码|DLNA|Chromecast', { page: 'tv' }),
         item('automation-push', '联动与推送', '联动与推送音频', { tabs: [
@@ -131,6 +131,7 @@ export function settingTargets(groups: SettingGroup[]) {
 export type SettingTarget = ReturnType<typeof settingTargets>[number];
 
 export function findSetting(targets: SettingTarget[], id: string) {
+  id = id.replaceAll('_', '-');
   return targets.find((t) => t.id === id) ?? targets.find((t) => t.row === id) ?? targets.find((t) => t.aliases.includes(id));
 }
 

@@ -65,7 +65,7 @@ const tabs: { page: Page; label: string }[] = [
   { page: 'flow', label: '流转' },
   { page: 'say', label: '怎么说' },
   { page: 'speakers', label: '音箱' },
-  { page: 'tv', label: '电视' },
+  { page: 'tv', label: '电视和投放' },
   { page: 'account', label: '设置' },
 ];
 
@@ -147,6 +147,15 @@ function Inner() {
     ? (session.can?.alarm_devices === '*' || (Array.isArray(session.can?.alarm_devices) && session.can!.alarm_devices.length > 0))
     : true;
 
+  const denied = !canSettings && (place?.page === 'tv' || place?.page === 'flow' || place?.page === 'welcome' ||
+    place?.page === 'speakers' && (!canManageAnyAlarm || !!place.id && place.id !== 'alarms'));
+  useEffect(() => {
+    if (full && denied) {
+      history.replaceState(null, '', '#/account');
+      setPlace({ page: 'account' });
+    }
+  }, [full, denied]);
+
   const loadData = useCallback(async (admin: boolean) => {
     const version = experienceVersion();
     const [x, d] = await Promise.all([
@@ -173,7 +182,7 @@ function Inner() {
       const p = readPlace();
       // A plain link (#/partners) arrives here too: another page starts at its top, as navigate's do.
       const moved = (shown.current?.page ?? 'home') !== (p?.page ?? 'home');
-      const change = () => { setPlace(p); if (moved) scrollTo(0, 0); };
+      const change = () => { setScanOnAccount(false); setPlace(p); if (moved) scrollTo(0, 0); };
       ready(p?.page ?? 'home').then(() => {
         if (isLibraryCatalog(p) || moved && (p?.page === 'home' || shown.current?.page === 'home')) change();
         else morph(change);
@@ -262,7 +271,7 @@ function Inner() {
     const t = setTimeout(() => (Object.keys(load) as (keyof typeof load)[]).forEach((p) => load[p]().then((m) => { (got as Record<string, unknown>)[p] = m; }, () => {})), 1200);
     return () => clearTimeout(t);
   }, [!data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const relink = useCallback(() => navigate({ page: 'account' }, null, true), [navigate]);
+  const relink = useCallback(() => navigate({ page: 'account', id: 'xiaomi' }, null, true), [navigate]);
   const refresh = useCallback(async () => { await loadData(canSettings); }, [loadData, canSettings]);
 
   useEffect(() => { if (full && canSettings) return monitorTV(); }, [full, canSettings]);
@@ -336,9 +345,9 @@ function Inner() {
     switch (place.page) {
       case 'account': return '设置';
       case 'speakers': return canSettings ? '音箱' : '音乐闹钟';
-      case 'flow': return '听歌动态';
-      case 'say': return 'AI 点歌';
-      case 'tv': return '电视';
+      case 'flow': return '流转';
+      case 'say': return '怎么说';
+      case 'tv': return '电视和投放';
       case 'partners': return '同路人';
       default: return '';
     }
@@ -358,7 +367,7 @@ function Inner() {
           <>
           {(['flow', 'say', 'speakers', 'account', 'tv', 'partners'] as Page[]).includes(place.page) && (
             <>
-              <button type="button" className="crumb glass" onClick={() => navigate({ page: place.page === 'partners' ? 'account' : 'more' })}><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><path d="M8.5 1.5 2 8l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>{place.page === 'partners' ? '设置' : '更多'}</button>
+              <button type="button" className="crumb glass" onClick={() => navigate(place.page === 'partners' ? { page: 'account', id: 'about' } : { page: 'more' })}><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><path d="M8.5 1.5 2 8l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>{place.page === 'partners' ? '关于' : '更多'}</button>
               {subPageTitle && (
                 <button type="button" className="topbar-sub-title" onClick={scrollTopSmooth} aria-label={`${subPageTitle}，点按回到顶部`}>
                   {subPageTitle}
@@ -369,7 +378,7 @@ function Inner() {
           <nav className="tabs" aria-label="主导航">
             {visibleTabs.map((t) => (
               <a key={t.page} href={href(t)} aria-current={place.page === t.page ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate({ page: t.page }); }}>
-                {t.page === 'speakers' && !canSettings ? '闹钟' : t.label}{t.page === 'account' && needsAttention && <span className="dot" aria-label="需要处理" />}
+                {t.page === 'speakers' && !canSettings ? '音乐闹钟' : t.label}{t.page === 'account' && needsAttention && <span className="dot" aria-label="需要处理" />}
               </a>
             ))}
             <Suspense><AnnounceTab /></Suspense>
@@ -379,8 +388,8 @@ function Inner() {
         )}
       </header>
       <main className="content">
-        <LegacyNativeAppNotice onOpenProxy={() => navigate({ page: 'account' })} />
-        {place.page === 'welcome' && got.welcome && (
+        <LegacyNativeAppNotice onOpenProxy={() => navigate({ page: 'account', id: 'update-proxy' })} />
+        {place.page === 'welcome' && !denied && got.welcome && (
           <got.welcome.Onboarding
             initialStep={data.account.linked && !data.account.relink_required ? 1 : 0}
             onFinish={async () => { await refresh(); navigate({ page: 'home' }); }}
@@ -392,12 +401,12 @@ function Inner() {
         {place.page === 'flow' && (canSettings ? (got.flow && <got.flow.FlowPage key={place.id ?? ''} id={place.id} devices={data.devices} />) : <div className="empty"><p>这需要管理员来做。</p></div>)}
         {place.page === 'say' && got.say && <got.say.Say navigate={navigate} />}
         {place.page === 'library' && got.library && <got.library.Library place={place} devices={data.devices} navigate={navigate} />}
-        {place.page === 'speakers' && got.speakers && <got.speakers.Speakers account={data.account} devices={data.devices} takeoverSupported={data.takeoverSupported} onDevices={onDevices} onRescan={relink} />}
+        {place.page === 'speakers' && !denied && got.speakers && <got.speakers.Speakers key={place.id} target={place.id} account={data.account} devices={data.devices} takeoverSupported={data.takeoverSupported} onDevices={onDevices} onRescan={relink} />}
         {place.page === 'charts' && got.charts && <got.charts.Charts at={place.id} devices={data.devices} navigate={navigate} />}
         {place.page === 'partners' && got.partners && <got.partners.Partners navigate={navigate} />}
         {place.page === 'tv' && (canSettings ? (got.tv && <got.tv.TVDevices onPair={() => setPairing(true)} />) : <div className="empty"><p>这需要管理员来做。</p></div>)}
         {place.page === 'account' && got.account && (
-          <got.account.Account key={String(scanOnAccount)} account={data.account} devices={data.devices} build={session.build} startScanning={scanOnAccount} openAt={place.id} onChanged={refresh} onLogout={logout} modeActions={modeActions} />
+          <got.account.Account key={`${session.server_id}/${session.user?.id}/${canSettings}/${scanOnAccount}`} place={place} navigate={navigate} account={data.account} devices={data.devices} build={session.build} startScanning={scanOnAccount} onChanged={refresh} onLogout={logout} modeActions={modeActions} />
         )}
       </main>
       <DiagnosisHost key={session?.user?.id} refresh={refresh} go={(action) => {

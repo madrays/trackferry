@@ -49,7 +49,7 @@ export function TVDevices({ onPair }: { onPair: () => void }) {
     finally { setBusy(''); }
   };
   return <section className="tv-settings">
-    <header><h1>电视</h1>{available && <button className="btn btn-primary" onClick={onPair}>配对电视</button>}</header>
+    <header><h1>电视和投放</h1>{available && <button className="btn btn-primary" onClick={onPair}>配对电视</button>}</header>
     {!available && <p className="muted">这台服务器没有启用电视服务。</p>}
     {available && !devices.size && saved && <p className="muted">打开电视上的 TrackFerry，选择服务器后输入屏幕上的配对码。</p>}
     {!!devices.size && <ul>{[...devices.values()].map((d) => {

@@ -124,8 +124,10 @@ const checks = {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name}：没有横向滚动`);
       // 正文紧跟在这一行下面，没有只挪标题留一块空
       if (!what && !['#/home', '#/partners', '#/say'].includes(hash)) {
-        const y = await page.evaluate((from) => Math.min(...[...document.querySelectorAll('.content :is(button, a, p, h1, h2, img, li, small)')].filter((e) => e.checkVisibility({ opacityProperty: true }) && getComputedStyle(e).clipPath === 'none').map((e) => e.getBoundingClientRect()).filter((q) => q.width > 1 && q.top >= from).map((q) => q.top)), phone.bar + 44);
-        assert.ok(y - phone.bar - 46 < 34, `${name}：正文从 ${y} 开始，太空`);
+        // 设置页标题下的第一个控件是搜索框，分组按钮在下一行。
+        const y = hash === '#/account' ? await page.locator('.st-search input').evaluate((e) => e.getBoundingClientRect().top)
+          : await page.evaluate((from) => Math.min(...[...document.querySelectorAll('.content :is(button, a, p, h1, h2, img, li, small)')].filter((e) => e.checkVisibility({ opacityProperty: true }) && getComputedStyle(e).clipPath === 'none').map((e) => e.getBoundingClientRect()).filter((q) => q.width > 1 && q.top >= from).map((q) => q.top)), phone.bar + 44);
+        assert.ok(y >= phone.bar + 44 && y - phone.bar - 46 < 34, `${name}：正文从 ${y} 开始，太空`);
       }
       await page.evaluate(() => scrollTo(0, 300));
       await page.waitForTimeout(400);
@@ -383,11 +385,13 @@ const checks = {
     // 4a. 非管理员直接打开流转页
     {
       const { page, close } = await open(iphone, '#/flow', { session: { can: { settings: false, alarm_devices: [] } } });
-      await page.locator('.empty').waitFor();
-      await page.waitForTimeout(300);
-      assert.deepEqual(await inMenu(page, iphone.bar), [], '非管理员流转页不碰按钮组');
-      const q = await page.locator('.empty p').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left }; });
-      assert.ok(q.top >= iphone.bar + 44 + 8 && q.left >= 16, `非管理员流转页被顶栏盖住：${JSON.stringify(q)}`);
+      // 无权进入的旧链接回到可用目录，首行仍然要避开飞牛按钮。
+      await page.waitForURL('**/#/account');
+      await page.locator('.st-search input').waitFor();
+      assert.equal(await page.locator('#set-flow, #set-logs, .flow-scene').count(), 0);
+      assert.deepEqual(await inMenu(page, iphone.bar), [], '非管理员回到设置不碰按钮组');
+      const q = await page.locator('.st-search input').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left }; });
+      assert.ok(q.top >= iphone.bar + 44 + 8 && q.left >= 16, `非管理员的设置搜索被顶栏盖住：${JSON.stringify(q)}`);
       await close();
     }
     // 4b. 首页冷启动读不出数据时的错误提示
@@ -433,9 +437,8 @@ const checks = {
   async 矮屏下拉菜单向上和向下高度() {
     const { page, close } = await open(iphone, '#/account');
     await page.locator('.st-group-bar-wrap').waitFor();
-    await page.getByRole('tab', { name: '小爱音箱' }).click();
-    await page.locator('#set-speaker-voice button').first().click();
-    await page.getByRole('tab', { name: '连续播放' }).click();
+    await page.getByRole('tab', { name: '播放', exact: true }).click();
+    await page.locator('#set-playing .st-toggle').click();
     const btn = page.getByRole('combobox', { name: '最长放多久' });
     await btn.waitFor();
     await page.setViewportSize({ width: 402, height: 440 });

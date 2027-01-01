@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, ApiError, type NonMusicWords, type Reading } from '../api';
-import { Setting, type Light } from './Setting';
+import { Setting } from './Setting';
 
 const QUICK_SUGGESTIONS = ['米小圈', '小猪佩奇', '凯叔', '汪汪队', '宝宝巴士', '喜马拉雅'];
 
@@ -12,7 +12,7 @@ function splitWords(raw: string): string[] {
 }
 
 /** 非音乐放行关键词白名单：命中后不接管，直接放行给小爱原生处理（#84）。 */
-export function NonMusicCard({ onLight }: { onLight?: (l: Light) => void }) {
+export function NonMusicCard() {
   const [data, setData] = useState<NonMusicWords | null>(null);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,10 +28,9 @@ export function NonMusicCard({ onLight }: { onLight?: (l: Light) => void }) {
     api.nonMusicWords().then((d) => {
       if (!alive) return;
       setData(d);
-      onLight?.(d.custom.length > 0 ? 'ok' : 'off');
     }).catch(() => {});
     return () => { alive = false; };
-  }, [onLight]);
+  }, []);
 
   const builtinSet = useMemo(() => new Set((data?.builtin ?? []).map((w) => w.toLowerCase())), [data]);
   const customSet = useMemo(() => new Set((data?.custom ?? []).map((w) => w.toLowerCase())), [data]);
@@ -43,7 +42,6 @@ export function NonMusicCard({ onLight }: { onLight?: (l: Light) => void }) {
     try {
       const saved = await api.saveNonMusicWords(nextWords);
       setData(saved);
-      onLight?.(saved.custom.length > 0 ? 'ok' : 'off');
       setOkTip(tip);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : '保存失败');
@@ -83,7 +81,6 @@ export function NonMusicCard({ onLight }: { onLight?: (l: Light) => void }) {
     setOkTip('');
     api.saveNonMusicWords(merged).then((saved) => {
       setData(saved);
-      onLight?.(saved.custom.length > 0 ? 'ok' : 'off');
       const actualAdded = Math.max(0, saved.custom.length - prevCount);
       setDraft('');
       setOkTip(actualAdded > 0 ? `已加入 ${actualAdded} 个放行词，立刻生效` : '放行词已更新');

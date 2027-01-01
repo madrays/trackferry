@@ -56,7 +56,7 @@ function message(error: unknown) {
   return error instanceof ApiError ? error.message : '操作失败，请再试一次';
 }
 
-export function HooksCard({ onLight }: { onLight: (l: Light) => void }) {
+export function HooksCard() {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.hooks>> | null>(null);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState<HookProvider | null>(null);
@@ -83,7 +83,6 @@ export function HooksCard({ onLight }: { onLight: (l: Light) => void }) {
   const active = hooks.filter((hook) => hook.on);
   const failing = active.filter((hook) => (data?.last?.[hook.id] ?? history.find((result) => result.hook === hook.id && isTest(result)))?.ok === false).length;
   const light: Light = failing ? 'warn' : active.length ? 'ok' : 'off';
-  useEffect(() => { onLight(light); }, [light, onLight]);
 
   return (
     <Setting id="hooks" icon={<PushIcon />} title="事件推送" light={light}

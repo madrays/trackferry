@@ -429,7 +429,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
     ...(error ? [{ tone: 'error' as const, text: error }] : []),
     ...(obs?.paused === 'relink_required' ? [{ tone: 'error' as const, text: '小米登录已失效，听不到点歌', act: '重新登录', go: onRelink }] : []),
     ...(!hideVoiceHint && obs?.paused === 'unlinked' ? [{ tone: 'warn' as const, text: '还没有关联小米账号，听不到点歌', act: '关联账号', go: onRelink, dismissible: true }] : []),
-    ...(!hideVoiceHint && obs?.paused === 'off' ? [{ tone: 'info' as const, text: '听歌识别已关闭，说话点歌没反应，从这里送歌照常', act: '去打开', go: () => navigate({ page: 'account' }), dismissible: true }] : []),
+    ...(!hideVoiceHint && obs?.paused === 'off' ? [{ tone: 'info' as const, text: '听歌识别已关闭，说话点歌没反应，从这里送歌照常', act: '去打开', go: () => navigate({ page: 'account', id: 'listen' }), dismissible: true }] : []),
     ...(obs?.paused === 'sleep' ? [{ tone: 'info' as const, text: '在睡眠时段，说话点歌没反应，从这里送歌照常' }] : []),
     ...(!hideVoiceHint && obs && !obs.paused && obs.devices.length === 0 ? [{ tone: 'info' as const, text: '还没有音箱在听', act: '去选音箱', go: () => navigate({ page: 'speakers' }), dismissible: true }] : []),
   ];

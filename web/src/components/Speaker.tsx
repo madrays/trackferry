@@ -309,6 +309,7 @@ function SpeakerSettings({ device, watch, onChange, onDeleted, tests, onClose, o
       {on && <MP3Switches device={device} noFLAC={noFLAC} onChange={onChange} />}
       {on && device.uses_music_api && <section className="spk-part"><CoverAudioPick device={device} onChange={onChange} /></section>}
       {on && device.notes?.length > 0 && <ul className="spk-notes">{device.notes.map((n) => <li key={n.kind}>{n.text}{n.kind === 'flac' && (!device.mp3 ? '“无损转 MP3”已关，无损歌照原文件放。' : device.can_mp3 ? '无损歌会自动转成 MP3 再放。' : '曲库服务器（飞牛、Navidrome、Jellyfin、Emby）里的无损歌会请服务器转成 MP3 再放；音乐文件夹里的无损歌，换“换个版本”里的在线 MP3。')}</li>)}</ul>}
+      {on && <section className="spk-part"><a className="link" href="#/account/playing">连续播放 ›</a></section>}
       {onAI && <section className="spk-part"><button className="btn btn-small" type="button" onClick={onAI}>配置这台音箱的 AI 问答</button></section>}
       {on && tests && <Takeover devices={[device]} one />}
     </Sheet>
@@ -383,7 +384,7 @@ export function HereButtons({ foot, tail }: { foot?: ReactNode; tail?: ReactNode
   const [open, setOpen] = useState(false);
   const [sound, setSound] = useState(false);
   const [toast, say] = useToast();
-  const eq = h.canEQ && <button type="button" className={`foot-btn foot-eq${h.eq !== 'flat' ? ' on' : ''}`} onClick={() => setSound(true)} aria-haspopup="dialog" aria-label={`音效：${eqPreset(h.eq).label}`} title="音效">
+  const eq = h.canEQ && <button type="button" className={`foot-btn foot-eq${h.eq !== 'flat' ? ' on' : ''}`} onClick={() => setSound(true)} aria-haspopup="dialog" aria-label={`均衡器：${eqPreset(h.eq).label}`} title="均衡器">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16" opacity=".35" /><path d="M3 15h4M10 8h4M17 13h4" /></svg>
   </button>;
   return (
@@ -392,7 +393,7 @@ export function HereButtons({ foot, tail }: { foot?: ReactNode; tail?: ReactNode
         onMode={(m) => { here.mode(m); say({ tone: 'ok', text: playModes[m].name }); }} onToggle={here.toggle} onPrevious={here.previous} onNext={here.next} onList={() => setOpen(true)}
         vol={h.canVolume ? { value: h.volume, live: here.volume, set: here.volume } : null} foot={foot} tail={<>{eq}{tail}</>} />
       {open && <HereQueue onClose={() => setOpen(false)} />}
-      {sound && <Sheet title="音效" onClose={() => setSound(false)}>
+      {sound && <Sheet title="均衡器" onClose={() => setSound(false)}>
         <EQPicker value={h.eq} onPick={(name) => { if (!here.eq(name)) say({ tone: 'bad', text: '这个浏览器不能调音效' }); }} />
         <p className="eq-note">{localPlayer() ? '音效只作用在这台设备上。' : '只作用在这台设备上。小爱音箱不接受外来音效；电视在电视上选。'}</p>
       </Sheet>}
@@ -419,7 +420,7 @@ export function EQPicker({ value, onPick }: { value: string; onPick: (name: EQNa
           </div>;
         })}
       </div>
-      <div className="fx-list" role="radiogroup" aria-label="音效">
+      <div className="fx-list" role="radiogroup" aria-label="均衡器">
         {EQ_PRESETS.map((x) => <button type="button" key={x.name} role="radio" aria-checked={x.name === p.name} onClick={() => onPick(x.name)}>
           <span>{x.label}</span>
           {x.name === p.name && <svg viewBox="0 0 16 12" width="14" height="11" aria-hidden="true"><path d="M1.5 6.5l4 4 9-9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}

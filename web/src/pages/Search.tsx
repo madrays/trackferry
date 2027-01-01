@@ -27,8 +27,8 @@ import { localPlayer, playerScope } from '../experience';
 import { HistoryButton, Recent } from '../local-player/PlayerTools';
 import { playbackSource } from '../here';
 import type { Source } from '../local-player/storage';
-import { useSession } from '../session';
-import { currentSearchMembers, onlineSongCategoryEnabled, readSearchMembers, searchMembersKey, visibleOnlineSongs } from '../search-results';
+import { useSearchMembers } from '../useSearchMembers';
+import { onlineSongCategoryEnabled, visibleOnlineSongs } from '../search-results';
 import '../components/search-results.css';
 
 type Nav = (p: Place, from?: Element | null) => void;
@@ -94,7 +94,6 @@ function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="c
 /** Find a song, and a tap has it on the speaker. */
 export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const listen = localPlayer();
-  const { session } = useSession();
   const WORDS = listen ? `trackferry.search.words.${playerScope()}` : 'trackferry.search.words';
   const said = useServersSaid();
   useBackdrop();
@@ -116,9 +115,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const setSide = (v: 'here' | 'online') => { keptSide = v; setSide_(v); };
   const [words, setWords] = useState(() => read<string>(WORDS));
   const [sent, setSent] = useState(() => listen ? [] : read<Song>(SENT));
-  const membersKey = searchMembersKey(session?.server_id, session?.user?.id, listen ? playerScope() : undefined);
-  const [memberPref, setMemberPref] = useState(() => ({ key: membersKey, value: readSearchMembers(membersKey) }));
-  const showMembers = currentSearchMembers(memberPref, membersKey);
+  const [showMembers, setShowMembers] = useSearchMembers();
   const [artists, setArtists] = useState<Artist[]>([]);
   const [busy, setBusy] = useState('');
   const [more, setMore] = useState<Song | null>(null);
@@ -340,11 +337,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           </div>
           {!here && <label className="search-members-toggle">
             <span>显示会员歌曲</span>
-            <span className="switch"><input type="checkbox" role="switch" checked={showMembers} onChange={(e) => {
-              const value = e.target.checked;
-              setMemberPref({ key: membersKey, value });
-              try { localStorage.setItem(membersKey, value ? '1' : '0'); } catch { /* 只在这次生效 */ }
-            }} aria-label="显示会员歌曲" /><span aria-hidden="true" /></span>
+            <span className="switch"><input type="checkbox" role="switch" checked={showMembers} onChange={(e) => setShowMembers(e.target.checked)} aria-label="显示会员歌曲" /><span aria-hidden="true" /></span>
           </label>}
           {!here && !online.res && !online.busy && <button type="button" className="btn ask-online" onClick={() => { ask(); input.current?.blur(); }}>{online.error ? '再搜一次' : `在线搜“${key}”`}</button>}
           {!here && online.error && <p className="field-error" role="alert">{online.error}</p>}

@@ -78,7 +78,7 @@ export function useCount(n: number) {
 }
 
 /** The music servers people added: Navidrome and the like, asked as one of the online platforms. */
-export function ServersCard({ onLight }: { onLight: (l: Light) => void }) {
+export function ServersCard() {
   const [data, setData] = useState<MusicServers | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<MusicServer | 'new' | null>(null);
@@ -113,7 +113,6 @@ export function ServersCard({ onLight }: { onLight: (l: Light) => void }) {
   const down = (s: MusicServer) => s.health.enabled && ((s.health.open_until_ms ?? 0) > Date.now() || !!s.health.last_error);
   const on = servers.filter((s) => s.health.enabled).length;
   const light: Light = !servers.length ? 'off' : servers.some(down) ? 'warn' : on ? 'ok' : 'off';
-  useEffect(() => { if (data) onLight(light); }, [data, light, onLight]);
 
   const flip = async (s: MusicServer, next: boolean) => {
     setBusy(s.id);

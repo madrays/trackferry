@@ -10,7 +10,7 @@ import { ms, stopLabel } from '../route';
 
 
 
-export function Sources({ onLight }: { onLight: (l: Light) => void }) {
+export function Sources() {
   const [sources, setSources] = useState<SourceHealth[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [quality, setQuality] = useState<Quality | null>(null);
@@ -30,7 +30,6 @@ export function Sources({ onLight }: { onLight: (l: Light) => void }) {
   const on = sources.filter((s) => s.enabled).length;
   const down = (s: SourceHealth) => s.enabled && (s.open_until_ms ?? 0) > Date.now();
   const light: Light | null = !sources.length ? null : sources.some(down) ? 'warn' : on ? 'ok' : 'off';
-  useEffect(() => { if (light) onLight(light); }, [light, onLight]);
   return (
     <Setting id="sources" icon={<WavesIcon />} title="在线音源" says="曲库没有的歌到这里找，排在前面的优先" light={light ?? 'off'} state={sources.length ? on ? `启用 ${on} 个` : '都关着' : undefined}>
       <ul className="sources">
@@ -51,7 +50,7 @@ export function Sources({ onLight }: { onLight: (l: Light) => void }) {
       {quality && (
         <div className="kept">
           <div><b>在线音质</b><small>{quality === 'high' ? '要最高' : '省流量'}。和本机播放器、音箱的音质放在一起，在“音质”里改</small></div>
-          <button className="btn btn-small btn-quiet" onClick={() => goToSetting('quality')}>去改</button>
+          <button className="btn btn-small btn-quiet" onClick={() => goToSetting('online-quality')}>去改</button>
         </div>
       )}
       {fill && (

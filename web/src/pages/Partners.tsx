@@ -223,7 +223,7 @@ function Waiting() {
 }
 
 /** 同路人: everyone who tipped, given the room they deserve. */
-export function Partners({ navigate, backLabel = '设置' }: { navigate: (p: Place) => void; backLabel?: string }) {
+export function Partners({ navigate, backLabel = '关于' }: { navigate: (p: Place) => void; backLabel?: string }) {
   const { f, failed } = useFunding(true);
   const [q, setQ] = useState('');
   const [by, setBy] = useState<'amount' | 'boarded'>('amount');
@@ -265,7 +265,7 @@ export function Partners({ navigate, backLabel = '设置' }: { navigate: (p: Pla
   };
 
   const waiting = !f && !failed;
-  const back = () => navigate({ page: 'account' });
+  const back = () => navigate({ page: 'account', id: 'about' });
   return (
     <div className="pt" aria-busy={waiting || undefined}>
       <div className="pt-sky" aria-hidden="true"><i /><i /><i /></div>

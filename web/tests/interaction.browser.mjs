@@ -332,3 +332,84 @@ test('接管和历史流转打开同一份脱敏现场，原曲复测不重选�
   await page.locator('.flow-more .diag-link').first().tap();
   assert.equal(await report.locator('.diag-step').count(), 1);
 });
+
+test('设置搜索恢复原词和位置，旧链接展开对应组和页签，降权后不能再查管理项', async (t) => {
+  const page = await phone(t, 'more');
+  let admin = true, alarms = [];
+  const requests = [];
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    const json = {
+      '/api/session': { authenticated: true, server_id: 'demo', build: { version: 'test' },
+        user: { id: 1, name: '示例', role: admin ? 'admin' : 'member' },
+        can: { settings: admin, alarm_devices: admin ? '*' : alarms },
+        experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true } },
+      '/api/devices': { devices: [] }, '/api/xiaomi': { account: { linked: false } },
+      '/api/me': { name: '模拟设备' }, '/api/me/devices': { devices: [] },
+      '/api/network': { can_edit: admin, current_route: 'home' },
+      '/api/library': { sources: [], quality: 'high', library: { tracks: 1, artists: 1 }, every_minutes: 60 },
+    }[path];
+    // 其他接口不可用时仍要能查找、展开和返回。
+    return json ? route.fulfill({ json }) : route.fulfill({ status: 503, json: { message: '暂不可用' } });
+  });
+  await page.goto('http://localhost/?admin#/account/speaker-voice');
+  const input = page.getByRole('searchbox');
+  const results = page.locator('.st-results button');
+  await page.locator('#set-speaker-voice.open #set-listen').waitFor();
+  for (const [query, card] of [['取歌地址', 'address'], ['下载转存', 'acquire'], ['运行日志', 'logs']]) {
+    await input.fill(query);
+    await results.first().click();
+    await page.locator(`#set-${card}`).waitFor();
+    await page.locator('.st-located').first().waitFor();
+    assert.equal(new URL(page.url()).hash, '#/account/' + card);
+    await page.goBack();
+    await results.first().waitFor();
+    assert.equal(await input.inputValue(), query);
+  }
+  await input.fill('设备与安全');
+  await results.last().scrollIntoViewIfNeeded();
+  const top = await page.evaluate(() => scrollY);
+  await results.last().click();
+  await page.locator('#set-ops-storage.open #set-backup').waitFor();
+  await page.goBack();
+  await page.waitForFunction((y) => Math.abs(scrollY - y) < 2, top);
+  await input.fill('');
+  await page.getByRole('tab', { name: '找歌' }).click();
+  await page.locator('#set-sources .st-toggle').click();
+  await page.locator('#set-sources .kept button').first().click();
+  await page.locator('#set-quality.open #set-online-quality').waitFor();
+  assert.equal(await page.getByRole('tab', { name: '播放' }).getAttribute('aria-selected'), 'true');
+  await input.fill('运行日志');
+  await results.first().waitFor();
+  admin = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.locator('#set-logs').waitFor({ state: 'detached' });
+  await input.fill('运行日志');
+  assert.equal(await results.count(), 0);
+  requests.length = 0;
+  await page.goto('http://localhost/#/account/ops-storage');
+  await page.locator('#set-quality').waitFor();
+  assert.equal(await page.locator('#set-alarms, #set-online-quality, #set-logs').count(), 0);
+  assert.ok(!requests.some((p) => ['/api/storage', '/api/update', '/api/users', '/api/xiaomi', '/api/sources/subsonic'].includes(p)));
+  alarms = ['d1'];
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.locator('#set-alarms').waitFor();
+  await page.locator('#set-alarms').click();
+  await page.waitForURL('**/#/speakers/alarms');
+  await page.locator('.speakers').waitFor();
+  assert.equal(await page.locator('.spk-tabs, .spk-list').count(), 0);
+});
+
+test('纯听搜索只打开个人面板，旧的管理链接不会请求家庭接口', async (t) => {
+  const page = await phone(t, 'account/logs');
+  const input = page.getByRole('searchbox');
+  await input.fill('取歌地址');
+  assert.equal(await page.locator('.st-results button').count(), 0);
+  await input.fill('弱网');
+  await page.locator('.st-results button').first().click();
+  await page.locator('.listen-sheet .q-preload').waitFor();
+  await page.goBack();
+  await page.locator('.st-results button').first().waitFor();
+  assert.equal(await input.inputValue(), '弱网');
+});

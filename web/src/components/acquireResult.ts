@@ -54,7 +54,7 @@ export function acquireResult(t: TaskResult, retryHere = false) {
     const check = indexed ? '确认目标曲库有这首歌，并检查写入权限' : '确认转存目录在目标曲库的扫描范围内';
     message = (syncReason(t, reason, indexed) || meta.label) + '。请先' + check;
     if (t.status === 'failed') {
-      const where = retryHere ? '' : '在网页「设置 → 转存与热评 → 下载转存」打开原任务，';
+      const where = retryHere ? '' : '在网页「设置 → 找歌 → 转存」打开原任务，';
       message += (indexed ? '。' : '。入库后，') + where + '点「重试这首」';
     }
   }

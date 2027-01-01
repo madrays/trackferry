@@ -13,9 +13,9 @@ const platformText = (d: UserDevice) => {
   return '原生客户端';
 };
 
-export function MyAccountCard({ onLogout, playerOptions }: { onLogout: () => void; playerOptions?: (reload: () => void) => ReactNode }) {
+export function MyAccountCard({ onLogout, playerOptions, sessions }: { sessions?: boolean; onLogout: () => void; playerOptions?: (reload: () => void) => ReactNode }) {
   const { user, isAdmin } = useSession();
-  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(!!sessions);
   const [devicesError, setDevicesError] = useState('');
   const [pwOpen, setPwOpen] = useState(false);
   const [cur, setCur] = useState('');
@@ -81,7 +81,7 @@ export function MyAccountCard({ onLogout, playerOptions }: { onLogout: () => voi
     }
   };
 
-  const title = user ? `我的账号 · ${user.name}` : '我的账号';
+  const title = '我的账号';
   const says = user
     ? `${user.role === 'admin' ? '管理员' : '家庭成员'}${user.username ? `（${user.username}）` : ''} · ${devices.length} 台设备在线`
     : '修改密码后，你的其他浏览器和客户端会退出登录';
@@ -105,9 +105,9 @@ export function MyAccountCard({ onLogout, playerOptions }: { onLogout: () => voi
         </form>
       )}
   </>;
-  const deviceList = <div className="st-sub">
+  const deviceList = <div className="st-sub" id="set-sessions">
         <div className="st-sub-head">
-          <strong>我的设备</strong>
+          <strong>登录设备</strong>
           <small className="muted">点击踢下线会立即作废该设备的登录状态</small>
         </div>
         {playerOptions && devicesError ? <p role="alert">{devicesError} <button className="link" onClick={loadDevices}>重试</button></p> : loadingDevs && devices.length === 0 ? (

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Session, type UserRecord } from '../api';
 import { holdRemote, type Mode, type Policy } from '../experience';
 import { Sheet } from '../components/Sheet';
-import { WavesIcon } from '../components/Setting';
+import { goToSetting, WavesIcon } from '../components/Setting';
 import { useBackdrop } from '../stage/Stage';
 import './experience.css';
 
@@ -121,7 +121,7 @@ export function ModeSheet({ session, saved, close, reload, standalone }: ModeAct
   const [chosen, choose] = useState<Mode>(current?.mode ?? 'home_control');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const admin = standalone && current?.mode === 'home_control' && session.user?.role === 'admin' && session.can?.settings;
+  const admin = current?.mode === 'home_control' && session.user?.role === 'admin' && session.can?.settings;
   const save = async () => {
     if (busy || !current?.can_change_mode || current.mode === chosen) return;
     setBusy(true);
@@ -139,7 +139,7 @@ export function ModeSheet({ session, saved, close, reload, standalone }: ModeAct
   return <Sheet title="使用模式" className="experience-sheet" onClose={() => { if (!busy) close(); }}>
     {current ? <>
       <Choices options={modes} current={chosen} onSelect={choose} busy={busy} />
-      {admin && <div className="picks"><button disabled={busy} onClick={() => { location.hash = '/experience/members'; }}>
+      {admin && <div className="picks"><button disabled={busy} onClick={() => { if (standalone) location.hash = '/experience/members'; else { close(); goToSetting('family'); } }}>
         <span><b>成员播放权限</b><small>选择每个成员能使用的模式</small></span>
       </button></div>}
       {error && <p className="field-error" role="alert">{error}</p>}

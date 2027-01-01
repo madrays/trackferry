@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type FolderTreeResponse } from '../api';
-import { SOURCES_CHANGED } from './Feiniu';
+import { SOURCES_CHANGED } from './LibrarySync';
 import { Setting, type Light } from './Setting';
 
 const FolderTreeIcon = () => (

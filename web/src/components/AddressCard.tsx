@@ -12,7 +12,7 @@ import { lanQuickOptions, localURL as local, mobileAddressUI, relayLabel, usable
  * 「保存并试一下」先存、读回确认存上了，再让 NAS 用这个地址回连自己的取歌路径（/stream/），
  * 能确认地址和前面的反向代理都把音频带到了，而不只是网页。
  */
-export function AddressCard({ onLight }: { onLight?: (l: Light) => void }) {
+export function AddressCard() {
   const [cur, setCur] = useState<PublicURL | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState<'save' | 'check' | 'clear' | null>(null);
@@ -38,7 +38,6 @@ export function AddressCard({ onLight }: { onLight?: (l: Light) => void }) {
   const draftLocal = local(draft);
   const draftRelay = relayLabel(draft);
   const light: Light = !cur ? 'off' : !saved || !!savedRelay ? 'warn' : check && !check.ok && check.url === saved ? 'warn' : 'ok';
-  useEffect(() => { if (cur) onLight?.(light); }, [cur, light, onLight]);
 
   const test = async (u: string) => {
     setBusy('check');
@@ -102,7 +101,7 @@ export function AddressCard({ onLight }: { onLight?: (l: Light) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const state = !cur ? undefined : !saved ? '还没设置' : savedRelay ? '需修改' : cur.from === 'config' ? '安装时填的' : '已设置';
-  const says = saved ? <span className="mono">{saved}</span> : '音箱靠这个地址拿音频。没设好时，音箱会答应了却一直不出声';
+  const says = saved ? <span className="mono">{saved}</span> : '填音箱能打开的地址，才能正常出声';
   const showHerePill = hereUsable && here !== saved && here !== draft;
   const showConfigPill = cur?.from === 'page' && !!cur.config && cur.config !== saved && !relayLabel(cur.config);
   const lanOptions = lanQuickOptions({
@@ -115,7 +114,7 @@ export function AddressCard({ onLight }: { onLight?: (l: Light) => void }) {
   const showSavedRelayWarn = !error && !check && !kept && !dirty && !!savedRelay;
 
   return (
-    <Setting id="address" icon={<LinkIcon />} title="音箱取歌地址" light={light} state={state} says={says} force={!!cur && (!saved || !!savedRelay)}>
+    <Setting id="address" icon={<LinkIcon />} title="音箱取歌地址" light={light} state={state} says={says} force={!!savedRelay}>
       <form className="addr" onSubmit={submit}>
         <div className="addr-field">
           <input

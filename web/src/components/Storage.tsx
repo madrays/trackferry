@@ -36,7 +36,7 @@ const limits = [512, GB, 2 * GB, 4 * GB, 5 * GB, 10 * GB, 20 * GB, 50 * GB];
  * 除数据库外都是缓存，共用一个上限：超了先删最久没用的，不分是哪一种。
  * 最上面一条按种类分色的总量条；下面是两块盘各剩多少；再往下每种一行，能清的、能换位置的就地改。
  */
-export function StorageCard({ onLight }: { onLight: (l: Light) => void }) {
+export function StorageCard() {
   const [s, setS] = useState<StorageStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
@@ -46,7 +46,6 @@ export function StorageCard({ onLight }: { onLight: (l: Light) => void }) {
   useEffect(() => { load(); api.acquire().then((o) => setSaved(o.status)).catch(() => {}); }, [load]);
   const songs = s?.songs ?? null;
   const light: Light | null = !s ? null : songs?.fallback ? 'warn' : 'ok';
-  useEffect(() => { if (light) onLight(light); }, [light, onLight]);
 
   const run = async (by: Promise<unknown>) => {
     setBusy(true);

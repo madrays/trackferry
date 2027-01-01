@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, type Device, type Session } from '../api';
-import { here, hereRates, useHere, useSleepUntil, sleepAfter } from '../here';
+import { here, hereNow, hereRates, useHere, useSleepUntil, sleepAfter } from '../here';
 import { Home } from '../pages/Home';
 import { Library } from '../pages/Library';
 import { Search, resetSearch } from '../pages/Search';
 import { Charts } from '../pages/Charts';
-import { About } from '../pages/Account';
+import { About, MembersSetting, LyricsSetting } from '../pages/Account';
 import { Partners } from '../pages/Partners';
 import { ModeRow, ModeSheet, type ModeActions } from '../pages/Experience';
+import { findSetting, settingTargets, visibleSettingGroups, type SettingTarget } from '../settings';
+import { useSettingSearch } from '../components/SettingSearch';
+import { Appearance } from '../components/ThisDevice';
 import { useBackdrop } from '../stage/Stage';
 import { href, morph, readPlace, type Place } from '../nav';
 import { allowedPlace, modePage, playerScope } from '../experience';
@@ -30,12 +33,13 @@ const devices: Device[] = [];
 const tabs = [['home', '此刻'], ['search', '搜索'], ['library', '曲库'], ['charts', '榜单'], ['more', '更多']] as const;
 const settings = [
   ['history', '最近播放', '在这台设备上听过的歌', 'M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5'],
-  ['player', '播放设置', '睡眠定时、预加载与缓存、歌词大小', 'M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0'],
-  ['quality', '音质与音效', '播放音质、均衡器', 'M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4'],
-  ['account', '我的账号', '个人资料、登录设备', 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0'],
+  ['player', '播放设置', '预加载与缓存、睡眠定时、歌词与画面', 'M4 6h7m5 0h4M4 18h4m5 0h7M16 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0'],
+  ['quality', '音质', '本机音质、均衡器', 'M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4'],
+  ['members', '显示会员歌曲', '', ''],
+  ['account', '我的账号', '这台设备、个人资料、登录设备', 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0'],
   ['about', '关于', 'TrackFerry', 'M12 11v6M12 7v.5M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'],
 ] as const;
-type Panel = typeof settings[number][0] | 'timer' | 'queue' | 'mode' | 'preload';
+type Panel = typeof settings[number][0] | 'timer' | 'queue' | 'mode' | 'preload' | 'lyrics' | 'appearance' | 'eq';
 const about: Place = { page: 'more', id: 'about' };
 const musicHref = (place: Place) => place.page === 'more' && place.id === 'about' ? '#/more/about' : href(place);
 
@@ -47,17 +51,20 @@ function readMusicPlace(): Place {
   return { page: 'home' };
 }
 
-function More({ show }: { show: (name: Panel) => void }) {
+function More({ show, place, targets }: { show: (name: Panel) => void; place: Place; targets: SettingTarget[] }) {
+  const search = useSettingSearch(place, targets, (t) => t.id === 'experience' ? '纯听模式' : undefined);
   useBackdrop();
   return <div className="more-page">
-    <div className="more-head"><h1>更多</h1><ThemeButton variant="pill" /></div>
-    <ul>{settings.map(([key, label, hint, path]) => <li key={key}>
-      <a href={`#/${key}`} data-spec={key === 'player' ? 'listen.more.settings' : undefined}
+    <div className="more-head"><h1>更多</h1>{search.box}<ThemeButton variant="pill" /></div>
+    {search.results}
+    {!search.searching && <ul>{settings.map(([key, label, hint, path]) => key === 'members'
+      ? <li key={key} className="settings listen-members"><MembersSetting /></li> : <li key={key}>
+      <a href={key === 'about' ? musicHref(about) : key === 'quality' ? '#/account/quality' : `#/${key}`} data-spec={key === 'player' ? 'listen.more.settings' : undefined}
         onClick={(event) => { event.preventDefault(); show(key); }}>
         {icon(path)}<span><b>{label}</b><small>{hint}</small></span>
         <svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
       </a>
-    </li>)}</ul>
+    </li>)}</ul>}
   </div>;
 }
 
@@ -79,15 +86,15 @@ function Timer({ close }: { close: () => void }) {
   </div>;
 }
 
-function Quality() {
+function Quality({ eqOnly = false }: { eqOnly?: boolean }) {
   const player = useHere();
   const [transcode, setTranscode] = useState(false);
-  useEffect(() => { api.library().then((data) => setTranscode(!!(data.ffmpeg || data.server_mp3))).catch(() => {}); }, []);
+  useEffect(() => { if (!eqOnly) api.library().then((data) => setTranscode(!!(data.ffmpeg || data.server_mp3))).catch(() => {}); }, []);
   return <>
-    <div className="picks">{hereRates.filter((rate) => !rate || transcode).map((rate) =>
+    {!eqOnly && <div className="picks">{hereRates.filter((rate) => !rate || transcode).map((rate) =>
       <button key={rate} aria-pressed={player.kbps === rate} onClick={() => here.quality(rate)}>
         <b>{rate ? `${rate} kbps` : '原文件'}</b>
-      </button>)}</div>
+      </button>)}</div>}
     {player.canEQ && <EQPicker value={player.eq} onPick={here.eq} />}
   </>;
 }
@@ -121,28 +128,43 @@ function DeviceName({ reload }: { reload: () => void }) {
   </>;
 }
 
-function PlayerSettings({ timer, preload, mode }: { timer: () => void; preload: () => void; mode?: () => void }) {
+function PlayerSettings({ show, targets }: { show: (p: Panel) => void; targets: SettingTarget[] }) {
+  return <div className="picks">{targets.filter((t) => t.group === '播放' && t.id === t.entry).map(({ id, title }) =>
+    id === 'experience' ? <ModeRow key={id} listening onClick={() => show('mode')} /> :
+    <button key={id} onClick={() => show(id as Panel)}><b>{title}</b></button>)}</div>;
+}
+
+function Lyrics() {
   const [size, setSize] = useState(() => localStorage.getItem('trackferry.lyrics.size') ?? '');
   return <div className="picks">
-    {mode && <ModeRow listening onClick={mode} />}
-    <button onClick={timer}><b>睡眠定时</b></button>
-    <button onClick={preload}><b>预加载与缓存</b></button>
+    <div className="settings"><LyricsSetting /></div>
     {[['small','小'], ['','中'], ['large','大']].map(([value, text]) => <button key={value} aria-pressed={size === value}
       onClick={() => { setSize(value); localStorage.setItem('trackferry.lyrics.size', value); }}><b>歌词大小 · {text}</b></button>)}
   </div>;
 }
 
-function AboutPage({ build, back }: { build: Session['build']; back: () => void }) {
+function AboutPage({ build, back, target }: { target?: string; build: Session['build']; back: () => void }) {
   useBackdrop();
   return <div className="settings listen-about">
     <header className="page-head"><button className="chip glass" onClick={back}>{icon('M15 5l-7 7 7 7')}更多</button><h1>关于</h1></header>
-    <About build={build} />
+    <About build={build} target={target} />
   </div>;
 }
 
 export default function LocalPlayer({ session, logout, modeActions }: { session: Session; logout: () => Promise<void>; modeActions: ModeActions }) {
   const [place, setPlace] = useState(() => { resetSearch(playerScope()); return readMusicPlace(); });
-  const [panels, setPanels] = useState<Panel[]>(() => place.page === 'account' ? ['account'] : []);
+  const targets = settingTargets(visibleSettingGroups({ admin: false, alarms: false, local: true,
+    mode: session.experience?.can_change_mode, eq: hereNow().canEQ, timer: true }));
+  const target = place.page === 'account' && place.id ? findSetting(targets, place.id) : undefined;
+  const [panels, setPanels] = useState<Panel[]>([]);
+  useLayoutEffect(() => {
+    if (place.page !== 'account' || history.state?.settings) return;
+    if (!place.id) { setPanels(['account']); return; }
+    if (!target || target.entry === 'about' || target.id === 'members') return;
+    const panel = ['password', 'connection', 'me'].includes(target.entry) ? 'account'
+      : target.entry === 'experience' ? 'mode' : target.entry as Panel;
+    setPanels([panel]);
+  }, [place, target?.id]);
   const positions = useRef(new Map<string, { top: number; folderRows?: number }>());
   const saved = positions.current.get(musicHref(place));
   const panel = panels.at(-1);
@@ -158,6 +180,11 @@ export default function LocalPlayer({ session, logout, modeActions }: { session:
     return () => { removeEventListener('popstate', pop); removeEventListener('trackferry:player-sheet', open); };
   }, []);
   useLayoutEffect(() => {
+    if (history.state?.settings) return;
+    if (target?.id === 'members') {
+      document.getElementById('set-members')?.scrollIntoView({ block: 'center' });
+      return;
+    }
     const top = saved?.top ?? 0;
     scrollTo(0, top);
     if (scrollY >= top - 1) return;
@@ -198,8 +225,8 @@ export default function LocalPlayer({ session, logout, modeActions }: { session:
       {place.page === 'library' && <Library place={place} devices={devices} navigate={navigate} folderRows={saved?.folderRows} />}
       {place.page === 'charts' && <Charts at={place.id} devices={devices} navigate={navigate} />}
       {place.page === 'partners' && <Partners navigate={() => navigate(about)} backLabel="关于" />}
-      {place.page === 'more' && place.id === 'about' ? <AboutPage build={session.build} back={() => navigate({ page: 'more' })} />
-        : (place.page === 'more' || place.page === 'account') && <More show={(key) => key === 'about' ? navigate(about) : show(key)} />}
+      {(place.page === 'more' && place.id === 'about' || target?.entry === 'about') ? <AboutPage target={target?.id} build={session.build} back={() => navigate({ page: 'more' })} />
+        : (place.page === 'more' || place.page === 'account') && <More place={place} targets={targets} show={(key) => key === 'about' ? navigate(about) : show(key)} />}
     </main>
     <HereSaid />
     <MVHost devices={devices} />
@@ -208,15 +235,20 @@ export default function LocalPlayer({ session, logout, modeActions }: { session:
     <DeskBar page={place.page} devices={devices} navigate={navigate} />
     {panel === 'mode' ? mode && <ModeSheet session={session} close={close} {...modeActions} />
       : panel === 'queue' ? <HereQueue onClose={close} /> : panel && <Sheet key={panel} className="listen-sheet"
-      title={panel === 'preload' ? '预加载与缓存' : settings.find(([key]) => key === panel)?.[1] ?? '睡眠定时'} onClose={close}>
+      title={settings.find(([key]) => key === panel)?.[1] ?? findSetting(targets, panel)?.title ?? ''} onClose={close}>
       {panel === 'history' && <Recent navigate={navigate} close={close} />}
       {panel === 'timer' && <Timer close={close} />}
-      {panel === 'player' && <PlayerSettings timer={() => show('timer')} preload={() => show('preload')} mode={mode} />}
+      {panel === 'player' && <PlayerSettings show={show} targets={targets} />}
       {panel === 'preload' && <PreloadOptions />}
       {panel === 'quality' && <Quality />}
-      {panel === 'account' && <MyAccountCard onLogout={logout} playerOptions={(reload) => <>
+      {panel === 'eq' && <Quality eqOnly />}
+      {panel === 'lyrics' && <Lyrics />}
+      {panel === 'appearance' && <div className="settings"><Appearance inline /></div>}
+      {panel === 'account' && <MyAccountCard sessions={target?.id === 'sessions'} onLogout={logout} playerOptions={(reload) => <>
         {mode && <ModeRow listening onClick={mode} />}
+        <div className="listen-row">连接<small>{hereNow().route === 'away' ? '在外' : '在家'}</small></div>
         <DeviceName reload={reload} />
+        <button className="listen-row" onClick={() => show('appearance')}>外观</button>
       </>} />}
     </Sheet>}
   </div>;

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, sourceScan, type LibrarySources, type LibraryStatus, type MediaKind, type MediaReport, type MediaStep, type MediaView } from '../api';
 import { clock, day, timeAgo } from '../copy';
 import { ms } from '../route';
-import { SOURCES_CHANGED, Skipped, sourcesChanged } from './Feiniu';
+import { Skipped } from './Feiniu';
 import { Notice } from './Notice';
-import { Pick } from './Pick';
+import { SyncLink, SOURCES_CHANGED, sourcesChanged } from './LibrarySync';
 import { useCount } from './Servers';
 import { Setting, type Light } from './Setting';
 import { ServerLogo } from './SourceIcon';
@@ -33,7 +33,7 @@ const fix = (kind: MediaKind): Partial<Record<MediaStep, string>> => ({
 type Probe = { state: 'idle' } | { state: 'asking' } | { state: 'done'; report: MediaReport; shown: number };
 
 /** Navidrome, Jellyfin or Emby as the library: on a par with 飞牛音乐, one card each. */
-export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight: (l: Light) => void }) {
+export function LibraryServerCard({ kind }: { kind: MediaKind }) {
   const p = PRESET[kind];
   const [view, setView] = useState<MediaView | null>(null);
   const [use, setUse] = useState<LibrarySources | null>(null);
@@ -98,7 +98,6 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
   }, [probe.state]);
 
   const light: Light | null = !view || !use ? null : view.linked && view.error ? 'warn' : serving ? 'ok' : 'off';
-  useEffect(() => { if (light) onLight(light); }, [light, onLight]);
 
   const icon = <ServerLogo brand={kind} />;
   if (!view || !use || !lib) return <Setting id={kind} icon={icon} title={p.name}>{error ? <Notice tone="error" title={error} /> : <span className="spinner" />}</Setting>;
@@ -164,10 +163,6 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
       setBusy(false);
     }
   };
-  const every = async (m: number) => {
-    setLib((x) => x && { ...x, every_minutes: m });
-    try { await api.setEvery(m); } catch (e) { setError((e as ApiError).message); }
-  };
 
   const state = connecting && !view.linked ? '连上后打开'
     : !view.linked ? '未连接'
@@ -197,8 +192,7 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
             {!running && <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>}
             {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
           </dl>
-          <div className="kept"><div><b>自动同步</b><small>{p.name} 里新加的歌、收藏和歌单隔多久读一次</small></div>
-            <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
+          <SyncLink minutes={lib.every_minutes} />
           {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} who={p.name} />}
           {report?.error && <p className="field-error">{report.error}</p>}
           <dl className="kv">

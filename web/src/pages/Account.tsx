@@ -1,9 +1,18 @@
 import { DiagnosisLink } from '../components/Diagnosis';
-import { scrollBehavior } from '../nav';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { href, type Place } from '../nav';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type Account as AccountT, type Device, type LinkResult, type UpdateStatus } from '../api';
 import { useSession } from '../session';
-import { ADMIN_SETTING_GROUPS, visibleSettingGroups } from '../permissions';
+import { findSetting, settingTargets, visibleSettingGroups, type SettingItem, type SettingTarget } from '../settings';
+import { useSettingSearch } from '../components/SettingSearch';
+import { useStage } from '../outputs';
+import { here, hereNow, useHere } from '../here';
+import { eqPreset } from '../eq';
+import { EQPicker } from '../components/Speaker';
+import { SpeakerSleepButton } from '../components/SpeakerSleepButton';
+import { AnnounceSheet } from '../components/Announce';
+import { LibrarySync } from '../components/LibrarySync';
+import { useSearchMembers } from '../useSearchMembers';
 import { Notice } from '../components/Notice';
 import { FeiniuCard } from '../components/Feiniu';
 import { FolderCard } from '../components/Folder';
@@ -18,8 +27,7 @@ import { PushAudioCard } from '../components/PushAudio';
 import { BackupCard, LogsCard } from '../components/OpsCards';
 import { MyAccountCard } from '../components/MyAccount';
 import { FamilyMembersCard } from '../components/FamilyMembers';
-import { AlarmsPanel } from '../components/Alarms';
-import { LibraryStackIcon, LinkIcon, NotesIcon, OPEN_SETTING, openSetting, PushIcon, Setting, SettingDeck, SettingGroup, ShieldUsersIcon, SparkIcon, useSlidingPill, WavesIcon, WrenchIcon, type Light } from '../components/Setting';
+import { LibraryStackIcon, SoundInIcon, NotesIcon, OPEN_SETTING, openSetting, PushIcon, Setting, SettingDeck, SettingGroup, SettingReports, type SettingReport, ShieldUsersIcon, SparkIcon, useSlidingPill, WavesIcon, WrenchIcon, type Light } from '../components/Setting';
 import { ModeRow, ModeSheet, type ModeActions } from './Experience';
 import { SourceIcon } from '../components/SourceIcon';
 import { useInstall } from '../pwa';
@@ -30,7 +38,7 @@ import { VoiceFormat } from '../components/VoiceFormat';
 import { Listening } from '../components/Listening';
 import { AddressCard } from '../components/AddressCard';
 import { ConnectionCard } from '../components/ConnectionCard';
-import { ThisDevice } from '../components/ThisDevice';
+import { Appearance, ThisDevice } from '../components/ThisDevice';
 import { BrandSetting } from '../components/BrandSetting';
 import { Sources } from '../components/Sources';
 import { QualityCard } from '../components/QualityCard';
@@ -38,7 +46,7 @@ import { PreloadCard } from '../components/PreloadCard';
 import { ServersCard } from '../components/Servers';
 import { AcquireCard } from '../components/AcquireCard';
 import { StorageCard } from '../components/Storage';
-import { CommentsCard } from '../components/Comments';
+import { CommentsCard, useBubbles, setBubbles } from '../components/Comments';
 import { useBackdrop } from '../stage/Stage';
 import { LinkAccount } from '../components/LinkAccount';
 import { AppsDownload, fnosRequirements, useAppsDownload } from '../components/AppsDownload';
@@ -51,32 +59,49 @@ import qrQQ from '../assets/brand/qr-qq.webp';
 import qrWX from '../assets/brand/qr-wx.webp';
 import './settings.css';
 
-// 设置分成几组，侧栏和正文一一对应。卡片默认收起，只露一行要点。
-const allGroups = ADMIN_SETTING_GROUPS;
-const parts = [...allGroups.flatMap(([, ps]) => [...ps]), ['alarms', '音乐闹钟'] as const];
-type Part = string;
-const libKeys = ['feiniu', 'navidrome', 'jellyfin', 'emby', 'folder'] as const;
-type LibSource = (typeof libKeys)[number];
-type LibKey = LibSource | 'order';
-// 哪些曲库没启用要等几个接口都回来才知道；记下上次的结果，弱网下首屏就按它折好，不再先全列出来再收起
 const LIBS_SEEN = 'tf-settings-libs';
-const seenLibs = (): Partial<Record<LibKey, Light>> => { try { return JSON.parse(localStorage.getItem(LIBS_SEEN) || '{}') ?? {}; } catch { return {}; } };
+const seenLibs = (): Record<string, Light> => { try { return JSON.parse(localStorage.getItem(LIBS_SEEN) || '{}') ?? {}; } catch { return {}; } };
 
-export function Account({ account, devices = [], build, startScanning, openAt, onChanged, onLogout, modeActions }: {
+const Arrow = () => <svg viewBox="0 0 10 16" width="10" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M2 2l6 6-6 6" /></svg>;
+const linkIcons: Record<string, ReactNode> = {
+  speakers: <SoundInIcon />, stereo: <WavesIcon />, alarms: <NotesIcon />, ai: <SparkIcon />,
+  say: <NotesIcon />, flow: <PushIcon />, announce: <SoundInIcon />, tv: <WavesIcon />,
+};
+
+function Equalizer() {
+  const { eq } = useHere();
+  return <Setting id="eq" title="均衡器" icon={<WavesIcon />} state={eqPreset(eq).label} says="只调整这台设备的音效">
+    <EQPicker value={eq} onPick={here.eq} />
+  </Setting>;
+}
+
+export function MembersSetting() {
+  const [on, onToggle] = useSearchMembers();
+  return <Setting id="members" title="显示会员歌曲" icon={<SparkIcon />} state={on ? '显示' : '隐藏'} says="只影响搜索结果"
+    toggle={{ on, onToggle, label: '显示会员歌曲' }} />;
+}
+
+export function LyricsSetting() {
+  const on = useBubbles();
+  return <Setting id="lyrics" title="歌词与画面" icon={<NotesIcon />} state={on ? '已开启' : '已关闭'}
+    says="在播放页和 MV 上显示热评气泡" toggle={{ on, onToggle: setBubbles, label: '热评气泡' }} />;
+}
+
+export function Account({ place, navigate, account, devices = [], build, startScanning, onChanged, onLogout, modeActions }: {
+  place: Place;
+  navigate: (p: Place) => void;
   modeActions: ModeActions;
   account: AccountT;
   devices?: Device[];
   build: { version: string; commit: string };
   startScanning: boolean;
-  openAt?: string;
   onChanged: () => Promise<void>;
   onLogout: () => void;
 }) {
   useBackdrop();
   const { canSettings, canManageAnyAlarm, session } = useSession();
+  const brand = useBrand();
   const [modeOpen, setModeOpen] = useState(false);
-  const groups = visibleSettingGroups(canSettings, canManageAnyAlarm, session?.experience?.can_change_mode);
-  const [alarmCreateTick, setAlarmCreateTick] = useState(0);
   const [scanning, setScanning] = useState(startScanning);
   const [linkedNow, setLinkedNow] = useState<LinkResult | null>(null);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
@@ -104,396 +129,238 @@ export function Account({ account, devices = [], build, startScanning, openAt, o
     }
   };
 
-  const [lights, setLights] = useState<Partial<Record<Part, Light>>>({});
-  const feiniuLight = useCallback((l: Light) => { setLights((x) => ({ ...x, feiniu: l })); setLibs((x) => ({ ...x, feiniu: l })); }, []);
-  const navidromeLight = useCallback((l: Light) => { setLights((x) => ({ ...x, navidrome: l === 'off' ? undefined : l })); setLibs((x) => ({ ...x, navidrome: l })); }, []);
-  const jellyfinLight = useCallback((l: Light) => { setLights((x) => ({ ...x, jellyfin: l === 'off' ? undefined : l })); setLibs((x) => ({ ...x, jellyfin: l })); }, []);
-  const embyLight = useCallback((l: Light) => { setLights((x) => ({ ...x, emby: l === 'off' ? undefined : l })); setLibs((x) => ({ ...x, emby: l })); }, []);
-  const folderLight = useCallback((l: Light) => { setLights((x) => ({ ...x, folder: l === 'off' ? undefined : l })); setLibs((x) => ({ ...x, folder: l })); }, []);
-  const orderLight = useCallback((l: Light) => { setLights((x) => ({ ...x, order: l === 'off' ? undefined : l })); setLibs((x) => ({ ...x, order: l })); }, []);
-  const sourceLight = useCallback((l: Light) => setLights((x) => ({ ...x, sources: l })), []);
-  const serverLight = useCallback((l: Light) => setLights((x) => ({ ...x, servers: l })), []);
-  const acquireLight = useCallback((l: Light) => setLights((x) => ({ ...x, acquire: l === 'ok' ? undefined : l })), []);
-  const addressLight = useCallback((l: Light) => setLights((x) => ({ ...x, address: l === 'ok' ? undefined : l })), []);
-  const storageLight = useCallback((l: Light) => setLights((x) => ({ ...x, storage: l === 'ok' ? undefined : l })), []);
-  const homeLight = useCallback((l: Light) => setLights((x) => ({ ...x, home: l })), []);
-  const pushLight = useCallback((l: Light) => setLights((x) => ({ ...x, push: l })), []);
-  const hooksLight = useCallback((l: Light) => setLights((x) => ({ ...x, hooks: l === 'off' ? undefined : l })), []);
-  const aboutLight = useCallback((l: Light | null) => setLights((x) => ({ ...x, about: l ?? undefined })), []);
-  const [live, setLibs] = useState<Partial<Record<LibKey, Light>>>({});
+  const [reports, setReports] = useState<Record<string, SettingReport>>({});
+  const report = useCallback((r: SettingReport) => setReports((prev) => {
+    const old = prev[r.id];
+    return old && old.light === r.light && old.stateText === r.stateText && old.urgent === r.urgent
+      ? prev : { ...prev, [r.id]: r };
+  }), []);
+  const [library, setLibrary] = useState<Awaited<ReturnType<typeof api.library>>>();
+  const [editAddress, setEditAddress] = useState(false);
+  const [announce, setAnnounce] = useState(false);
+  const [update, setUpdate] = useState<Light | null>(null);
+  const [group, setGroup] = useState('');
+  const [focus, setFocus] = useState<SettingTarget>();
+  const { shown } = useStage(devices);
+  const timer = devices.find((d) => d.device_id === shown && d.in_account && d.mode === 'takeover' && d.takeover_allowed);
+  const order = (library?.use?.order.length ?? 0) > 1;
+  const mode = session?.experience?.can_change_mode;
+  const groups = useMemo(() => visibleSettingGroups({
+    admin: canSettings, alarms: canManageAnyAlarm, mode, order, eq: hereNow().canEQ, timer: !!timer, editAddress,
+  }), [canSettings, canManageAnyAlarm, mode, order, timer, editAddress]);
+  const targets = useMemo(() => settingTargets(groups), [groups]);
+  const summaries: Record<string, string> = {
+    experience: '全功能模式', about: build.version, logs: '服务端', backup: '导入与导出',
+    speakers: `${devices.filter((d) => d.in_account).length} 台`, alarms: canSettings ? '全部音箱' : '已授权音箱',
+  };
+  const search = useSettingSearch(place, targets, (t) => reports[t.entry]?.stateText || summaries[t.entry], group);
+  const visible = groups.filter((g) => g.title);
+  const active = visible.some((g) => g.title === group) ? group : '';
+  const bar = useRef<HTMLDivElement>(null);
+  const pill = useSlidingPill(bar, active);
+  const alert = (items: SettingItem[]) => {
+    const lights = items.flatMap((i) => (i.tabs ?? [i]).map((t) => reports[t.id]?.light));
+    return lights.includes('bad') ? 'bad' : lights.includes('warn') ? 'warn' : undefined;
+  };
+  const dot = (items: SettingItem[]) => {
+    const light = alert(items);
+    return light && <i className={light} aria-label={light === 'bad' ? '需要处理' : '有提醒'} />;
+  };
+
+  // 来源状态有时分批返回。沿用上次完整结果选默认页签，不动实际播放顺序。
   const [seen] = useState(seenLibs);
-  const libs: Partial<Record<LibKey, Light>> = { ...seen, ...live };
-  const libsKey = JSON.stringify(libs);
-  const settled = libKeys.every((k) => live[k]) && live.order !== undefined;
-  useEffect(() => { if (settled) { try { localStorage.setItem(LIBS_SEEN, JSON.stringify(live)); } catch { /* 存不下就下次再全列 */ } } }, [settled, live]);
-  const defaultLibTab = libKeys.find((k) => libs[k] && libs[k] !== 'off') ?? 'feiniu';
-  const hide = (k: string) => k === 'order' ? libs.order === 'off' : false;
-  const mine: Light = !account.linked ? 'warn' : account.relink_required ? 'bad' : 'ok';
-  const [activeGroup, setActiveGroup] = useState<string>('all');
-  const groupBarRef = useRef<HTMLDivElement>(null);
-  const groupPill = useSlidingPill(groupBarRef, activeGroup);
-  const groupTabs = useMemo(() => groups.map(([g, ps]) => ({
-    key: g || 'about',
-    label: g || '关于',
-    items: ps.map(([p]) => p),
-  })), [groups]);
-
-  // 聚合每个分组内最需要关注的状态（故障优先于提醒），方便在顶部分组胶囊上一眼发现。
-  const groupAlert = (itemKeys: readonly string[]): 'bad' | 'warn' | undefined => {
-    let warn = false;
-    for (const p of itemKeys) {
-      const l = p === 'xiaomi' ? mine : lights[p as Part];
-      if (l === 'bad') return 'bad';
-      if (l === 'warn') warn = true;
-    }
-    return warn ? 'warn' : undefined;
-  };
-
-  // 其他卡片通过 openSetting(id) 跨组跳转时，如果目标项不在当前筛选分组内，自动切回“全部”确保能定位到。
+  const sources = groups.flatMap((g) => g.items).find((item) => item.id === 'library-sources')?.tabs ?? [];
+  const enabled = sources.filter(({ id }) => (reports[id]?.light ?? seen[id] ?? 'off') !== 'off');
   useEffect(() => {
-    const onOpen = (e: Event) => {
+    if (sources.length && sources.every(({ id }) => reports[id]?.light)) {
+      try { localStorage.setItem(LIBS_SEEN, JSON.stringify(Object.fromEntries(sources.map(({ id }) => [id, reports[id].light])))); } catch { /* 下次再读 */ }
+    }
+  }, [groups, reports]);
+
+  useLayoutEffect(() => {
+    const open = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
-      if (!id) return;
-      setActiveGroup((cur) => {
-        if (cur === 'all') return cur;
-        const tab = groupTabs.find((t) => t.key === cur);
-        return tab?.items.includes(id) ? cur : 'all';
-      });
+      const t = findSetting(targets, id);
+      if (!t) return;
+      if (t.place.page !== 'account') { location.replace(href(t.place)); return; }
+      if (id !== t.entry) openSetting(t.entry);
+      setFocus({ ...t });
+      if (t.group) setGroup(t.group);
+      if (t.id === 'experience') setModeOpen(true);
+      if (t.id === 'announce') setAnnounce(true);
     };
-    addEventListener(OPEN_SETTING, onOpen);
-    return () => removeEventListener(OPEN_SETTING, onOpen);
-  }, [groupTabs]);
-
-  // 若权限变化导致当前选中的分组不再可见，自动回退到“全部”。
-  useEffect(() => {
-    if (activeGroup !== 'all' && !groupTabs.some((t) => t.key === activeGroup)) {
-      setActiveGroup('all');
-    }
-  }, [activeGroup, groupTabs]);
-
-  const selectGroup = (key: string, el?: HTMLButtonElement | null) => {
-    const next = activeGroup === key && key !== 'all' ? 'all' : key;
-    setActiveGroup(next);
-    el?.scrollIntoView({ behavior: scrollBehavior(), inline: 'center', block: 'nearest' });
-    if (scrollY > 120) scrollTo({ top: 0, behavior: scrollBehavior() });
-  };
-  const showGroup = (key: string) => activeGroup === 'all' || activeGroup === key;
-
-  const [at, setAt] = useState<Part>(canSettings ? 'feiniu' : session?.experience?.can_change_mode ? 'experience' : 'quality');
-  const navLockUntil = useRef(0);
-  const navTimer = useRef<number | null>(null);
-  useEffect(() => () => { if (navTimer.current !== null) window.clearTimeout(navTimer.current); }, []);
-  useEffect(() => {
-    const f = () => {
-      if (Date.now() < navLockUntil.current) return;
-      const tops = parts.flatMap(([p]) => {
-        const element = document.getElementById(`set-${p}`);
-        if (!element) return [];
-        const target = element.offsetParent ? element : element.closest('.st');
-        if (!target || !(target as HTMLElement).offsetParent) return [];
-        return [[p, target.getBoundingClientRect().top] as const];
-      }).sort((a, b) => a[1] - b[1]);
-      const first = tops[0]?.[0] ?? (canSettings ? 'feiniu' : 'quality');
-      const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4 && scrollY > 0;
-      setAt(end ? (tops.at(-1)?.[0] ?? 'about') : (tops.filter(([, y]) => y <= 148).at(-1)?.[0] ?? first));
+    addEventListener(OPEN_SETTING, open);
+    return () => removeEventListener(OPEN_SETTING, open);
+  }, [targets]);
+  const destination = place.id && findSetting(targets, place.id)?.id;
+  useLayoutEffect(() => {
+    setFocus(undefined);
+    setModeOpen(false);
+    setAnnounce(false);
+    setGroup(search.restore?.group ?? '');
+    if (!search.restore && destination) openSetting(destination);
+  }, [place, destination]);
+  useLayoutEffect(() => {
+    if (!focus || search.searching) return;
+    const row = document.getElementById(`set-${focus.row}`);
+    if (!row) return;
+    row.classList.add('st-located');
+    const field = document.getElementById(`set-${focus.id}`);
+    const target = field && field.offsetHeight && focus.id !== focus.entry ? field : row;
+    target.classList.add('st-located');
+    target.scrollIntoView({ block: 'start' });
+    const timer = setTimeout(() => {
+      row.classList.remove('st-located');
+      target.classList.remove('st-located');
+    }, 2400);
+    return () => {
+      clearTimeout(timer);
+      row.classList.remove('st-located');
+      target.classList.remove('st-located');
     };
-    f();
-    addEventListener('scroll', f, { passive: true });
-    return () => removeEventListener('scroll', f);
-  }, [libsKey, canSettings, activeGroup]);
-  const go = (p: Part) => {
-    if (activeGroup !== 'all') {
-      const tab = groupTabs.find((t) => t.key === activeGroup);
-      if (!tab?.items.includes(p)) setActiveGroup('all');
-    }
-    setAt(p);
-    navLockUntil.current = Date.now() + 650;
-    openSetting(p);
-    const alignTarget = (behavior: ScrollBehavior) => {
-      const raw = document.getElementById(`set-${p}`);
-      const deck = raw?.closest('.st-deck') as HTMLElement | null;
-      const target = (deck ?? raw) as HTMLElement | null;
-      if (!target) return;
-      const offset = 104;
-      const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - offset);
-      window.scrollTo({ top, behavior });
-    };
-    requestAnimationFrame(() => requestAnimationFrame(() => alignTarget(scrollBehavior())));
-    if (navTimer.current !== null) window.clearTimeout(navTimer.current);
-    // 卡片/合并页签展开有 ~260ms 过渡，高度稳定后若被上方展开挤偏则补一次精准校正
-    navTimer.current = window.setTimeout(() => {
-      navTimer.current = null;
-      const raw = document.getElementById(`set-${p}`);
-      const target = (raw?.closest('.st-deck') ?? raw) as HTMLElement | null;
-      if (!target) return;
-      const rectTop = target.getBoundingClientRect().top;
-      if (rectTop < 88 || rectTop > 132) alignTarget('auto');
-    }, 340);
+  }, [focus, search.searching]);
+  const select = (title: string) => {
+    setGroup(title);
+    setFocus(undefined);
+    scrollTo(0, 0);
   };
 
-  useEffect(() => { if (openAt === 'address' || openAt === 'xiaomi') go(openAt); }, [openAt]);
+  const mine: Light = !account.linked ? 'warn' : account.relink_required ? 'bad' : 'ok';
   const explanation = linkedNow?.sync ? explainSync(linkedNow.sync) : null;
-
-  return (
-    <div className="settings">
-      <header className="page-head">
-        <h1>设置</h1>
-      </header>
-      {groupTabs.length > 1 && (
-        <div className="st-group-bar-wrap">
-          <div className="st-group-dock glass dock-glass">
-            <div ref={groupBarRef} className="st-group-bar" role="tablist" aria-label="设置分组">
-              <span
-                className={`st-group-indicator${groupPill.ready ? ' is-ready' : ''}`}
-                aria-hidden="true"
-                style={{ transform: `translateX(${groupPill.left}px)`, width: `${groupPill.width}px` }}
-              />
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeGroup === 'all'}
-                className={`st-gtab${activeGroup === 'all' ? ' on' : ''}`}
-                onClick={(e) => selectGroup('all', e.currentTarget)}
-              >
-                全部
-              </button>
-              {groupTabs.map((t) => {
-                const alert = groupAlert(t.items);
-                const on = activeGroup === t.key;
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={on}
-                    className={`st-gtab${on ? ' on' : ''}`}
-                    onClick={(e) => selectGroup(t.key, e.currentTarget)}
-                  >
-                    <span>{t.label}</span>
-                    {alert && <i className={alert} aria-label={alert === 'bad' ? '需要处理' : '有提醒'} />}
-                  </button>
-                );
-              })}
+  const cards: Record<string, ReactNode> = {
+    feiniu: <FeiniuCard />,
+    navidrome: <LibraryServerCard kind="navidrome" />,
+    jellyfin: <LibraryServerCard kind="jellyfin" />,
+    emby: <LibraryServerCard kind="emby" />,
+    folder: <FolderCard onLibrary={setLibrary} />,
+    sync: <LibrarySync data={library} />,
+    order: library?.use && <LibraryOrderCard use={library.use} lib={library.library} saved={(use) => setLibrary({ ...library, use })} />,
+    lists: <ListsSettings />,
+    'folders-view': <FoldersSettingCard />,
+    mv: <MVFoldersCard />,
+    experience: <ModeRow onClick={() => setModeOpen(true)} />,
+    quality: <QualityCard />,
+    eq: <Equalizer />,
+    preload: <PreloadCard />,
+    playing: <Playing />,
+    timer: timer && <SpeakerSleepButton key={timer.device_id} device={timer} row />,
+    lyrics: <LyricsSetting />,
+    xiaomi: <Setting id="xiaomi" force={scanning} icon={<SourceIcon name="xiaomi" />} title="小米账号" light={mine} state={account.linked ? (account.relink_required ? '登录已失效' : '已关联') : '未关联'}
+      says={account.last_sync && account.linked ? explainSync(account.last_sync).title : '用来读取音箱听到的话和控制播放'}
+      actions={scanning ? undefined : <><button className={`btn ${account.linked && !account.relink_required ? '' : 'btn-primary'}`} onClick={() => setScanning(true)}>{account.linked ? '重新登录' : '关联小米账号'}</button>{account.linked && !confirmUnlink && <button className="btn btn-quiet" onClick={() => setConfirmUnlink(true)}>解除关联</button>}</>}>
+        {account.relink_required && <DiagnosisLink report={account.diagnosis} />}
+        {account.linked && <dl className="kv">
+          {account.user_id && <div><dt>小米 ID</dt><dd className="mono">{account.user_id}</dd></div>}
+          {account.linked_at && <div><dt>关联</dt><dd>{timeAgo(account.linked_at)}</dd></div>}
+          {account.token_obtained_at && <div><dt>访问令牌</dt><dd>{timeAgo(account.token_obtained_at)}更新，到期前自动续期</dd></div>}
+          {account.last_sync && <div><dt>读取音箱</dt><dd>{timeAgo(account.last_sync.at)}</dd></div>}
+        </dl>}
+        {confirmUnlink && (
+          <div className="confirm">
+            <p>解除后会删除 NAS 上的小米登录凭据，不再读取口令。音箱设置会保留，下次关联后恢复。</p>
+            <div className="card-actions">
+              <button className="btn btn-danger" onClick={unlink} disabled={busy}>{busy ? '正在解除…' : '确认解除'}</button>
+              <button className="btn btn-quiet" onClick={() => setConfirmUnlink(false)}>取消</button>
             </div>
           </div>
-        </div>
-      )}
-      <div className="st-cols">
-      <nav className="st-nav" aria-label="设置分类">
-        {groups.map(([g, ps]) => (
-          <div key={g || 'end'} className="st-nav-group">
-            {g && <small>{g}</small>}
-            {ps.filter(([p]) => !canSettings || !hide(p)).map(([p, name]) => { const l = p === 'xiaomi' ? mine : lights[p as Part]; return <button key={p} type="button" aria-current={at === p || undefined} onClick={() => go(p as Part)}>{name}{l && <i className={l} />}</button>; })}
+        )}
+        {error && <p className="field-error" role="alert">{error}</p>}
+        {scanning && (
+          <div className="linking">
+            {account.linked && <p className="hint">登录成功后替换现在的登录。<button className="link" onClick={() => { api.cancelQR().catch(() => {}); api.cancelPassword().catch(() => {}); setScanning(false); }}>取消</button></p>}
+            <LinkAccount onLinked={onLinked} />
           </div>
-        ))}
-      </nav>
-      <div className="st-list">
-      {explanation && <Notice tone={explanation.tone} title={`已关联新的登录，${explanation.title}`}>{explanation.body && <p>{explanation.body}</p>}</Notice>}
-
-      {canSettings && (
-      <SettingGroup title="曲库" hidden={!showGroup('曲库')}>
-        <SettingDeck
-          id="library-sources"
-          icon={<LibraryStackIcon />}
-          title="曲库来源"
-          says="连接飞牛、Navidrome、Jellyfin、Emby 或音乐文件夹，并可排序"
-          defaultTab={defaultLibTab}
-          summarize={(reports) => {
-            const names: Record<string, string> = { feiniu: '飞牛音乐', navidrome: 'Navidrome', jellyfin: 'Jellyfin', emby: 'Emby', folder: '音乐文件夹' };
-            const activeNames: string[] = [];
-            let worst: Light | undefined;
-            for (const k of libKeys) {
-              const l = reports[k]?.light ?? libs[k];
-              if (l === 'bad') worst = 'bad';
-              else if (l === 'warn' && worst !== 'bad') worst = 'warn';
-              else if (l === 'ok' && !worst) worst = 'ok';
-              if (l && l !== 'off') activeNames.push(names[k]);
-            }
-            const label = activeNames.length === 0 ? '未启用'
-              : activeNames.length <= 2 ? activeNames.join(' · ')
-              : `${activeNames[0]} 等 ${activeNames.length} 个`;
-            return { state: label, light: worst ?? 'off' };
-          }}
-          tabs={[
-            { id: 'feiniu', label: '飞牛音乐', content: <FeiniuCard onLight={feiniuLight} /> },
-            { id: 'navidrome', label: 'Navidrome', content: <LibraryServerCard kind="navidrome" onLight={navidromeLight} /> },
-            { id: 'jellyfin', label: 'Jellyfin', content: <LibraryServerCard kind="jellyfin" onLight={jellyfinLight} /> },
-            { id: 'emby', label: 'Emby', content: <LibraryServerCard kind="emby" onLight={embyLight} /> },
-            { id: 'folder', label: '音乐文件夹', content: <FolderCard onLight={folderLight} /> },
-            { id: 'order', label: '来源顺序', hidden: libs.order === 'off', content: <LibraryOrderCard onLight={orderLight} /> },
-          ]}
-        />
-        <ListsSettings />
-        <FoldersSettingCard />
-        <MVFoldersCard />
-      </SettingGroup>
-      )}
-
-      <SettingGroup title="播放" hidden={!showGroup('播放')}>
-      {session?.experience?.can_change_mode && <>
-        <ModeRow onClick={() => setModeOpen(true)} />
-        {modeOpen && <ModeSheet session={session} {...modeActions} close={() => setModeOpen(false)} />}
-      </>}
-      <QualityCard />
-      <PreloadCard />
-      <ConnectionCard />
-      </SettingGroup>
-
-      {canSettings && (
-      <SettingGroup title="小爱音箱" hidden={!showGroup('小爱音箱')}>
-        <SettingDeck
-          id="speaker-link"
-          icon={<LinkIcon />}
-          title="音箱连接"
-          says="关联小米账号并配置音箱取歌地址，让小爱能听懂且放出声"
-          tabs={[
-            {
-              id: 'xiaomi',
-              label: '小米账号',
-              content: (
-                <Setting id="xiaomi" force={scanning} icon={<SourceIcon name="xiaomi" />} title="小米账号" light={mine} state={account.linked ? (account.relink_required ? '登录已失效' : '已关联') : '未关联'}
-                  says={account.last_sync && account.linked ? explainSync(account.last_sync).title : '用来读取音箱听到的话和控制播放'}
-                  actions={scanning ? undefined : <><button className={`btn ${account.linked && !account.relink_required ? '' : 'btn-primary'}`} onClick={() => setScanning(true)}>{account.linked ? '重新登录' : '关联小米账号'}</button>{account.linked && !confirmUnlink && <button className="btn btn-quiet" onClick={() => setConfirmUnlink(true)}>解除关联</button>}</>}>
-                    {account.relink_required && <DiagnosisLink report={account.diagnosis} />}
-                    {account.linked && <dl className="kv">
-                      {account.user_id && <div><dt>小米 ID</dt><dd className="mono">{account.user_id}</dd></div>}
-                      {account.linked_at && <div><dt>关联</dt><dd>{timeAgo(account.linked_at)}</dd></div>}
-                      {account.token_obtained_at && <div><dt>访问令牌</dt><dd>{timeAgo(account.token_obtained_at)}更新，到期前自动续期</dd></div>}
-                      {account.last_sync && <div><dt>读取音箱</dt><dd>{timeAgo(account.last_sync.at)}</dd></div>}
-                    </dl>}
-                    {confirmUnlink && (
-                      <div className="confirm">
-                        <p>解除后会删除 NAS 上的小米登录凭据，不再读取口令。音箱设置会保留，下次关联后恢复。</p>
-                        <div className="card-actions">
-                          <button className="btn btn-danger" onClick={unlink} disabled={busy}>{busy ? '正在解除…' : '确认解除'}</button>
-                          <button className="btn btn-quiet" onClick={() => setConfirmUnlink(false)}>取消</button>
-                        </div>
-                      </div>
-                    )}
-                    {error && <p className="field-error" role="alert">{error}</p>}
-                    {scanning && (
-                      <div className="linking">
-                        {account.linked && <p className="hint">登录成功后替换现在的登录。<button className="link" onClick={() => { api.cancelQR().catch(() => {}); api.cancelPassword().catch(() => {}); setScanning(false); }}>取消</button></p>}
-                        <LinkAccount onLinked={onLinked} />
-                      </div>
-                    )}
-                </Setting>
-              ),
-            },
-            { id: 'address', label: '取歌地址', content: <AddressCard onLight={addressLight} /> },
-          ]}
-        />
-        <SettingDeck
-          id="speaker-voice"
-          icon={<NotesIcon />}
-          title="语音与点歌"
-          says="听歌识别频率、播完续播规则、点歌格式与非音乐放行关键词"
-          tabs={[
-            { id: 'listen', label: '听歌识别', content: <Listening /> },
-            { id: 'playing', label: '连续播放', content: <Playing /> },
-            { id: 'voice-format', label: '点歌格式', content: <VoiceFormat /> },
-            { id: 'non-music', label: '非音乐放行', content: <NonMusicCard /> },
-          ]}
-        />
-      </SettingGroup>
-      )}
-
-      {canSettings && (
-      <SettingGroup title="找歌" hidden={!showGroup('找歌')}>
-        <SettingDeck
-          id="find-sources"
-          icon={<WavesIcon />}
-          title="外部找歌"
-          says="曲库里没有的歌，按顺位从在线音源与 Subsonic 服务器补齐"
-          tabs={[
-            { id: 'sources', label: '在线音源', content: <Sources onLight={sourceLight} /> },
-            { id: 'servers', label: 'Subsonic', content: <ServersCard onLight={serverLight} /> },
-          ]}
-        />
-        <SettingDeck
-          id="find-extra"
-          icon={<SparkIcon />}
-          title="转存与热评"
-          says="把喜欢的在线歌曲转存进曲库，以及播放页展示歌曲热评"
-          tabs={[
-            { id: 'acquire', label: '下载转存', content: <AcquireCard onLight={acquireLight} /> },
-            { id: 'comments', label: '歌曲热评', content: <CommentsCard /> },
-          ]}
-        />
-      </SettingGroup>
-      )}
-
-      <SettingGroup title="设备与安全" hidden={!showGroup('设备与安全')}>
-        <ThisDevice />
-        {canSettings && <BrandSetting />}
-        {canSettings ? (
-          <SettingDeck
-            id="account-family"
-            icon={<ShieldUsersIcon />}
-            title="账号与成员"
-            says="管理当前账号密码、已登录设备与家庭成员权限"
-            tabs={[
-              { id: 'password', label: '我的账号', content: <MyAccountCard onLogout={onLogout} /> },
-              { id: 'family', label: '家庭成员', content: <FamilyMembersCard devices={devices} /> },
-            ]}
-          />
-        ) : (
-          <MyAccountCard onLogout={onLogout} />
         )}
-        {canSettings && (
-          <SettingDeck
-            id="automation-push"
-            icon={<PushIcon />}
-            title="联动与推送"
-            says="接入 Home Assistant、事件 Webhook 通知与定时/外部音频推送"
-            tabs={[
-              { id: 'home', label: 'Home Assistant', content: <HomeAssistant onLight={homeLight} /> },
-              { id: 'hooks', label: '事件推送', content: <HooksCard onLight={hooksLight} /> },
-              { id: 'push', label: '推送音频', content: <PushAudioCard onLight={pushLight} /> },
-            ]}
-          />
-        )}
-        {canSettings && (
-          <SettingDeck
-            id="ops-storage"
-            icon={<WrenchIcon />}
-            title="空间与维护"
-            says="查看缓存占用、系统运行日志以及配置备份与恢复"
-            tabs={[
-              { id: 'storage', label: '缓存与空间', content: <StorageCard onLight={storageLight} /> },
-              { id: 'logs', label: '运行日志', content: <LogsCard /> },
-              { id: 'backup', label: '备份与恢复', content: <BackupCard onChanged={onChanged} /> },
-            ]}
-          />
-        )}
-      </SettingGroup>
-
-      {!canSettings && canManageAnyAlarm && (
-        <SettingGroup title="闹钟" hidden={!showGroup('闹钟')}>
-          <Setting
-            id="alarms"
-            icon={<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="7.5" /><path d="M12 9.5v3.8l2.5 1.5M5 4.5 2.8 6.7M19 4.5l2.2 2.2" /></svg>}
-            title="音乐闹钟"
-            says="管理已授权给你的音箱上的闹钟"
-            actions={<button type="button" className="btn btn-primary" onClick={() => setAlarmCreateTick((n) => n + 1)}>新建闹钟</button>}
-          >
-            <AlarmsPanel devices={devices} createTick={alarmCreateTick} />
-          </Setting>
-        </SettingGroup>
-      )}
-
-      <div className="st-about-wrap" hidden={!showGroup('about')}>
-        <About build={build} onLight={aboutLight} />
+    </Setting>,
+    address: <AddressCard />,
+    listen: <Listening />,
+    'voice-format': <VoiceFormat />,
+    'non-music': <NonMusicCard />,
+    sources: <Sources />,
+    members: <MembersSetting />,
+    servers: <ServersCard />,
+    acquire: <AcquireCard />,
+    comments: <CommentsCard />,
+    connection: <ConnectionCard onEdit={setEditAddress} />,
+    me: <ThisDevice />,
+    appearance: <Appearance />,
+    password: <MyAccountCard onLogout={onLogout} />,
+    family: <FamilyMembersCard devices={devices} />,
+    brand: <BrandSetting />,
+    home: <HomeAssistant />,
+    hooks: <HooksCard />,
+    push: <PushAudioCard />,
+    storage: <StorageCard />,
+    logs: <LogsCard />,
+    backup: <BackupCard onChanged={onChanged} />,
+    about: <Setting id="about" title="关于" icon={<img src={brand.markUrl} alt="" width="38" />} light={update ?? 'off'} state={update ? '有新版本' : build.version} says="版本与更新、下载客户端、同路人">
+      <About build={build} onLight={setUpdate} target={focus?.id} />
+    </Setting>,
+  };
+  const decks: Record<string, ReactNode> = {
+    'library-sources': <LibraryStackIcon />, 'speaker-voice': <NotesIcon />, 'account-family': <ShieldUsersIcon />,
+    'automation-push': <PushIcon />, 'ops-storage': <WrenchIcon />,
+  };
+  const renderItem = ({ id, title, tabs }: SettingItem) => {
+    if (tabs) {
+      const lib = id === 'library-sources';
+      return <SettingDeck key={id} id={id} title={title} icon={decks[id]} says={tabs.map((t) => t.title).join('、')}
+        defaultTab={lib ? enabled[0]?.id : undefined}
+        summarize={lib ? () => ({ light: alert(tabs) ?? (enabled.length ? 'ok' : 'off'), state: enabled.length ? `已启用 ${enabled.length} 个` : '未启用' }) : undefined}
+        tabs={tabs.map((t) => ({ id: t.id, label: t.title, content: cards[t.id] }))}
+        extra={lib && <button className="link" onClick={() => openSetting('folder')}>管理音乐文件夹 ›</button>} />;
+    }
+    if (id in cards) return <Fragment key={id}>{cards[id]}</Fragment>;
+    const target = findSetting(targets, id)!;
+    return <button type="button" className="st experience-row" id={`set-${id}`} key={id} onClick={() => {
+      if (id === 'announce') setAnnounce(true);
+      else navigate(target.place);
+    }}>
+      {linkIcons[id]}<b>{title}</b><span>{summaries[id]}</span><Arrow />
+    </button>;
+  };
+  return (
+    <SettingReports.Provider value={{ reports, report }}>
+    <div className="settings">
+      <header className="page-head"><h1>设置</h1>{search.box}</header>
+      {search.results}
+      <div className="st-group-bar-wrap" hidden={search.searching}>
+        <div className="st-group-dock glass dock-glass">
+          <div ref={bar} className="st-group-bar" role="tablist" aria-label="设置分组">
+            <span className={`st-group-indicator${pill.ready ? ' is-ready' : ''}`} aria-hidden="true" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />
+            <button type="button" role="tab" aria-selected={!active} className={`st-gtab${!active ? ' on' : ''}`} onClick={() => select('')}>全部</button>
+            {visible.map(({ title, items }) => <button key={title} type="button" role="tab" aria-label={title} aria-selected={active === title}
+              className={`st-gtab${active === title ? ' on' : ''}`} onClick={() => select(title)}>{title}{dot(items)}</button>)}
+          </div>
+        </div>
       </div>
+      <div className="st-cols" hidden={search.searching}>
+        <nav className="st-nav" aria-label="设置分类">
+          <button aria-current={!active && focus?.row !== 'about' || undefined} onClick={() => select('')}>全部</button>
+          {groups.map(({ title, items }) => <div key={title} className="st-nav-group">
+            {title && <button className="st-nav-heading" aria-label={title} aria-expanded={title === active} onClick={() => select(title)}>{title}{dot(items)}</button>}
+            {(!title || title === active) && items.flatMap((i) => i.id === 'library-sources' ? [i] : i.tabs ?? [i]).map((t) =>
+              <button key={t.id} aria-current={focus?.entry === t.id || focus?.row === t.id || undefined}
+                onClick={() => t.page ? navigate(findSetting(targets, t.id)!.place) : openSetting(t.id)}>{t.title}{dot([t])}</button>)}
+          </div>)}
+        </nav>
+        <div className="st-list">
+          {explanation && <Notice tone={explanation.tone} title={`已关联新的登录，${explanation.title}`}>{explanation.body && <p>{explanation.body}</p>}</Notice>}
+          {groups.map(({ title, items }) => title
+            ? <SettingGroup key={title} title={title} hidden={!!active && title !== active}>{items.map(renderItem)}</SettingGroup>
+            : <div className="st-about-wrap" key="about">{items.map(renderItem)}</div>)}
+        </div>
       </div>
-      </div>
+      {modeOpen && mode && session && <ModeSheet session={session} {...modeActions} close={() => setModeOpen(false)} />}
+      {announce && <AnnounceSheet onClose={() => setAnnounce(false)} />}
     </div>
+    </SettingReports.Provider>
   );
 }
 
-export function About({ build, onLight }: { build: { version: string; commit: string }; onLight?: (l: Light | null) => void }) {
+export function About({ build, onLight, target }: { target?: string; build: { version: string; commit: string }; onLight?: (l: Light | null) => void }) {
   const install = useInstall();
-  const downloads = useAppsDownload();
+  const downloads = useAppsDownload(target === 'downloads');
   const { canSettings } = useSession(); // 检查和安装更新只有管理员能做，成员不发这个请求
   const [up, setUp] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -507,8 +374,8 @@ export function About({ build, onLight }: { build: { version: string; commit: st
   };
   const brand = useBrand();
   return (
-    <section className="st" id="set-about">
-      <div className="st-about">
+    <section className="st-about-content">
+      <div className="st-about" id="set-update">
         <img src={brand.markUrl} alt="" width={96} height={96} />
         <div>
           <img src={word} alt="TrackFerry" width={150} />
@@ -520,7 +387,7 @@ export function About({ build, onLight }: { build: { version: string; commit: st
         {canSettings && <button className="btn" onClick={check} disabled={busy}>{busy ? <><span className="spinner spinner-tiny" />正在检查</> : '检查更新'}</button>}
       </div>
       {error && <p className="field-error st-body">{error}</p>}
-      {up && <div id="update-proxy"><UpdateProxy saved={up.proxy ?? ''} onStatus={setUp} /></div>}
+      {up && canSettings && <div id="set-update-proxy"><UpdateProxy requested={target === 'update-proxy'} saved={up.proxy ?? ''} onStatus={setUp} /></div>}
       {up?.newer && (
         <div className="st-body st-update">
           <h3><b className="num">{up.latest}</b>{up.published && <small>{new Date(up.published).toLocaleDateString('zh-CN')}发布</small>}{up.url && <a href={up.url} target="_blank" rel="noreferrer">更新说明</a>}</h3>
@@ -534,7 +401,7 @@ export function About({ build, onLight }: { build: { version: string; commit: st
         </div>
       )}
       {up?.packaged && <EarlySwitch up={up} onStatus={setUp} />}
-      <AppsDownload className="st-body apps-dl-in" {...downloads} />
+      <div id="set-downloads"><AppsDownload className="st-body apps-dl-in" {...downloads} /></div>
       <Funding crew={<Crew />} showBetaLink={!downloads.open} />
       <div className="st-sig"><Signature /></div>
     </section>
@@ -715,8 +582,9 @@ function EarlySwitch({ up, onStatus }: { up: UpdateStatus; onStatus: (u: UpdateS
 }
 
 /** Where update checks and downloads go through; nothing else uses it. */
-function UpdateProxy({ saved, onStatus }: { saved: string; onStatus: (u: UpdateStatus) => void }) {
+function UpdateProxy({ requested, saved, onStatus }: { requested: boolean; saved: string; onStatus: (u: UpdateStatus) => void }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (requested) setOpen(true); }, [requested]);
   const [value, setValue] = useState(saved);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);

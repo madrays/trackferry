@@ -8,8 +8,7 @@
 
 /* 顶部分组悬浮液态玻璃胶囊坞：桌面端已有左栏目录故隐藏，移动端以与 Dock 同源的通透玻璃胶囊悬浮呈现 */
 .st-group-bar-wrap { display: none; }
-.st-group[hidden], .st-about-wrap[hidden] { display: none; }
-.st-group-box { display: grid; gap: 10px; min-width: 0; }
+.settings :is(.st-cols, .st-group, .st-group-bar-wrap)[hidden] { display: none; }
 .st-about-wrap { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .st-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; } .st-list > .notice { margin: 0; }
 .st { scroll-margin-top: 108px; border-radius: 6px; background: var(--panel); }
@@ -61,10 +60,49 @@
 /* ---- 折叠卡片：全站唯一展开箭头规范 + 舒展呼吸感 + SettingDeck 合并多页签 ---- */
 .st-list { gap: 28px; }
 .st-group { display: grid; gap: 10px; }
-.st-group-box { display: grid; gap: 10px; min-width: 0; }
 .st-group-title { display: flex; align-items: center; gap: 12px; margin: 0 0 2px; padding-left: 4px; font: 540 12.5px/1 var(--sans); letter-spacing: .1em; color: var(--ink3); }
 .st-group-title::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
-.st-nav { gap: 12px; } .st-nav-group { display: grid; } .st-nav-group small { padding: 0 0 5px 14px; font-size: 11px; letter-spacing: .12em; color: var(--ink3); }
+.st-nav { gap: 4px; }
+.st-nav-group { display: grid; }
+.st-nav button { border-color: transparent; border-radius: 10px; min-height: var(--compact); }
+.st-nav button[aria-expanded], .st-nav > button, .st-nav-group:last-child button { font-size: 15px; font-weight: 560; min-height: var(--control); }
+.st-nav button[aria-expanded=true], .st-nav button[aria-current] { border-color: transparent; color: var(--stone); background: rgb(var(--stone-rgb) / .11); }
+.st-nav-heading ~ button { padding-left: 26px; }
+.st-nav-group:last-child { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+
+.st-search { flex: 1; max-width: 360px; padding-right: 8px; }
+.st-search button { flex: none; width: var(--compact); height: var(--compact); background: none; border: 0; color: var(--ink2); font-size: 22px; }
+.st-search input::-webkit-search-cancel-button { display: none; }
+.st-results, .st-group-box { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; border-radius: 20px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.st-results { max-width: 820px; margin: 18px auto 0; }
+.st-results button { display: flex; align-items: center; gap: 12px; border: 0; background: none; text-align: left; min-height: 68px; padding: 12px 18px; color: var(--ink2); }
+.st-results button:hover, .st-results button:focus-visible { background: rgb(var(--ink-rgb) / .05); }
+.st-results span:first-child { flex: 1; min-width: 0; }
+.st-results b { display: block; color: var(--ink); font-size: 16px; font-weight: 560; }
+.st-results small { display: block; margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.st-results em { max-width: 36%; font-style: normal; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-results p { padding: 24px; color: var(--ink2); text-align: center; }
+.st-results button + button, .st-group-box > .st + .st { border-top: 1px solid var(--st-hair); }
+.settings .st-group-box > .st { background: none; border-radius: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; min-width: 0; }
+.settings .st-group-box > .st:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+.settings .st-group-box > .st:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+.settings .st-group-box > .st:hover { box-shadow: none; }
+.settings .st-group-box > .st > .st-head { padding-block: 12px; }
+.settings .st-group-box .st:not(.open) .st-head p { white-space: nowrap; }
+.settings .st-group-box .experience-row { padding-block: 8px; min-height: 56px; gap: 14px; }
+.settings .experience-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings .experience-row b { flex: none; }
+.st-located { scroll-margin-top: calc(var(--safe-top) + 118px); outline: 2px solid var(--stone); outline-offset: -2px; }
+.st-located > .st-collapse { transition: none; }
+.st-located > .st-head, .settings .st-group-box > .st-located { background: rgb(var(--stone-rgb) / .09); }
+.settings #set-about > .st-collapse > .st-collapse-inner > .st-body { padding: 0; }
+.st-body, .st-deck-shell, .st-deck-panes, .st-group, .st-collapse { grid-template-columns: minmax(0, 1fr); }
+.st-deck-shell > .link { justify-self: start; min-height: var(--compact); }
+.more-page .listen-members .st { border-radius: 0; border-top: 1px solid var(--line); background: none; box-shadow: none; }
+.more-page .listen-members .st-head { grid-template-columns: 26px minmax(0, 1fr) auto; padding: 10px 20px; gap: 16px; min-height: 72px; }
+.more-page .listen-members .st-icon { width: 26px; background: none; }
+.more-page .listen-members .st-state { display: none; }
+.listen-account div.listen-row::after { display: none; }
 
 .settings .st {
   border-radius: 16px;
@@ -304,7 +342,30 @@
 .st-pane-body .kept:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 
 @media (max-width: 860px) {
-  .settings .page-head { margin-bottom: 10px; }
+  .settings .page-head { align-items: center; flex-wrap: nowrap; margin-bottom: 10px; }
+  .settings:not(.listen-about) .st-search { --control: var(--compact); max-width: 60%; }
+  :root.fnos-row .settings:not(.listen-about) .st-search { max-width: none; margin-bottom: 8px; }
+  .settings .st-group-box .experience-row { padding-inline: 16px; gap: 13px; }
+  .settings .st-group-box .st-head { gap: 10px; }
+  .settings .st-group-box .st-title-text { flex-shrink: 0; }
+  .settings .st-switched .st-head h2 { flex-wrap: nowrap; }
+  .settings .st-switched .st-head .st-state { display: none; }
+  .settings .st-group-box .st-head .st-state { min-width: 0; }
+  .settings .st-group-bar { mask-image: none; }
+  .settings .st-group-box > .experience-row { min-height: 48px; }
+  .st-group-box .st-head h2 { font-variant-numeric: tabular-nums; }
+  .settings .st-group-box .experience-row > svg:first-child { background: rgb(var(--ink-rgb) / .07); border-radius: 12px; height: 36px; }
+  .settings .st-group-box .experience-row span { font-size: 13px; }
+  @media (max-width: 360px) {
+    .settings .st-gtab { padding-inline: 3px; font-size: 12px; }
+    .settings .st-head .st-state { max-width: 40%; }
+    .settings .st-head .st-title-text { font-size: 15px; }
+  }
+  .settings .st-gtab { flex: 1 0 auto; justify-content: center; padding-inline: 5px; gap: 3px; height: var(--compact); }
+  .settings .st-gtab i { position: absolute; top: 3px; right: 2px; }
+  .settings .st-gtab.on { font-weight: 520; }
+  .more-head .st-search { --control: var(--compact); padding-left: 10px; gap: 6px; }
+  .more-head > :not(.st-search) { flex: none; }
   .settings .page-head h1 { font-size: 32px; font-weight: 640; letter-spacing: -.015em; }
 
   /* 移动端悬浮液态玻璃分组坞：悬空留边距、无黑色背景条、与底部 Dock 完全同源光学材质 + 弹性透镜滑块 */
@@ -385,7 +446,6 @@
   .st-cols { gap: 0; }
   .st-list { gap: 24px; }
   .st-group { gap: 10px; }
-  .st-group-box { gap: 10px; }
   .st-group-title { padding-left: 6px; font-size: 12.5px; }
   .st-group-title::after { display: none; }
 
