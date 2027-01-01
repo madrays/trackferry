@@ -52,6 +52,20 @@ export class NAS {
     const s = this.all.get(id);
     if (!s) this.fail(404, 'no_session');
     if (what === 'restore') return { ...this.view(s, true), ...this.origin(s) };
+    if (what === 'find') {
+      const terms = new URL(path, 'http://nas').searchParams.get('q').trim().toLowerCase().split(/\s+/);
+      const songs = [];
+      let total = 0;
+      // 只展开命中的前一百首，17 万首也不用一次造出全部歌曲资料。
+      for (const [index, slot] of s.order.entries()) {
+        const id = s.rows[slot].id, name = this.names[id];
+        const text = `${name?.title ?? `歌${id}`}${name?.artist ?? '虚拟歌手'}${name?.album ?? ''}`.toLowerCase();
+        if (!terms.every((word) => text.includes(word))) continue;
+        total++;
+        if (songs.length < 100) songs.push(this.entry(s, slot, index, s.round));
+      }
+      return { rev: s.rev, total, songs };
+    }
     if (what === 'window') {
       const q = new URL(path, 'http://nas').searchParams;
       if (q.has('from')) return { ...this.view(s), check: this.check(), window: this.page(s, Number(q.get('from')), Number(q.get('limit'))) };

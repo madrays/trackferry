@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type AnnounceJob, type AnnounceTargets, type ApiError } from '../api';
-import { here, useHere } from '../here';
+import { cancelPendingPlay, here, hereNow, useHere } from '../here';
 import { Mic, MicError, type MicTrouble } from '../voice/mic';
 import { Aurora, Rim } from './Aurora';
 import { Sheet } from './Sheet';
@@ -120,7 +120,8 @@ export function AnnounceSheet({ onClose }: { onClose: () => void }) {
     if (!mic.current) { if (!trouble) setSaid({ bad: false, text: '正在打开麦克风，稍等' }); return; }
     if (!on.length) { setSaid({ bad: true, text: '先选至少一台音箱' }); return; }
     press.current = { id, y, at: Date.now(), away: false };
-    const loud = sounding.current;
+    cancelPendingPlay();
+    const loud = hereNow().on;
     if (loud) { music.current = true; here.toggle(); } // this device's own music would be recorded too
     mic.current.begin(loud); // and what was kept from before the press has it in
     buzz(14);

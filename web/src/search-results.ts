@@ -1,5 +1,11 @@
 import type { OnlineSong } from './api.ts';
 
+/** 在手里的歌里找，保留原顺序和每一首的位置。 */
+export function within<T extends { title: string; artist: string; album?: string }>(songs: T[], q: string) {
+  const k = q.trim().toLowerCase();
+  return k ? songs.filter((t) => `${t.title} ${t.artist} ${t.album ?? ''}`.toLowerCase().includes(k)) : songs;
+}
+
 export function searchMembersKey(serverId?: string, userId?: number, localScope?: string) {
   const scope = localScope ? 'local:' + localScope : (serverId ?? 'legacy') + ':' + (userId ?? 'guest');
   return 'trackferry.search.show-members.' + scope;

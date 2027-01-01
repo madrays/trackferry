@@ -77,6 +77,14 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 
 	base := r.req.StartAt             // played before anchor
 	anchor := fetchedAt.Add(startLag) // sounding since
+	// Some stops end a watch without counting as a played-through song.
+	// Keep EndOther for the queue and report the stop once, on exit.
+	var stoppedAt time.Time
+	defer func() {
+		if how == EndOther && !stoppedAt.IsZero() && r.ctx.Err() == nil {
+			e.stopped(r.req.DeviceID, r.req.gen, stoppedAt)
+		}
+	}()
 	// HEAD and range probes also signal Fetched. Wait for this WMA to play
 	// before running its clock, even if the first status comes after the guard.
 	unconfirmed := t.WMA && !confirmed
@@ -171,6 +179,9 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		defer func() {
 			if (!t.WMA || err == nil) && rest() {
 				how = EndPlayed
+			} else if t.Duration > 0 && byUser && !yield && err == nil {
+				// A paused tone or timed alarm cannot be resumed after expiry.
+				stoppedAt = e.now()
 			}
 		}()
 		if err == nil && !p.Playing() {
@@ -194,10 +205,12 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 			}
 			p, err := r.status()
 			if err == nil && (!p.Playing() && i > 0 || r.foreign(p)) {
-				return
+				break
 			}
 			e.sp.PlayerOp(r.ctx, r.req.DeviceID, "pause")
-			e.sp.PlayerOp(r.ctx, r.req.DeviceID, "stop")
+			if e.sp.PlayerOp(r.ctx, r.req.DeviceID, "stop") == nil {
+				stoppedAt = e.now()
+			}
 		}
 	}
 	// put has the speaker play n, the song from start on.
@@ -368,11 +381,18 @@ func (r *runner) watch(fetchedAt time.Time, confirmed bool, heard <-chan Heard, 
 		r.step(StepClip, true, "停在 "+minutes(base))
 		r.publishClock()
 		// Replaced only by a newer run, which restores the stored volume itself; a stop leaves it to us.
-		res, later, err := e.air(r.ctx, r.req.DeviceID, r.req.Hardware, x, heard, func() bool { return r.ctx.Err() != nil && context.Cause(r.ctx) != errStopped })
+		res, later, stopped, err := e.air(r.ctx, r.req.DeviceID, r.req.Hardware, x, heard, func() bool { return r.ctx.Err() != nil && context.Cause(r.ctx) != errStopped })
 		if r.ctx.Err() != nil {
 			x.done <- aired{res, runEnded(r.ctx)}
 			return true // the loop sees why
 		}
+		defer func(at time.Time) {
+			// A paused song still has its watch and can be pushed again.
+			// Only a terminal stop or a failed return ends playback here.
+			if stopped && !goOn {
+				stoppedAt = at
+			}
+		}(e.now())
 		silent, foreign, lastOK, lastPos, moved, still = 0, 0, e.now(), -1, false, 0
 		soon, talkedUntil = true, time.Time{}
 		stay := func() { // the announcement took the song's place: only a new push brings it back

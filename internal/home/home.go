@@ -134,6 +134,15 @@ const (
 type playback struct {
 	at      time.Time
 	stopped bool
+	// Native speech has no end callback. Until this time a playing
+	// report without media can be the sentence itself.
+	speechUntil    time.Time
+	anonymousSince time.Time // speech can start while the receipt is on its way
+	status         int
+}
+
+func (p playback) idle() bool {
+	return p.stopped || p.status != xiaomi.PlayPlaying && p.status != xiaomi.PlayPaused
 }
 
 type reading struct {
@@ -218,32 +227,95 @@ func (t *Tracker) Listeners() int {
 	return len(t.subs)
 }
 
-// Stopped records a successful stop, a spoken stop or the end of the last song.
+// Stopped records a terminal stop, including the end of an announcement.
 func (t *Tracker) Stopped(id string, at time.Time) {
-	t.observe(id, playback{at: at, stopped: true})
-}
-
-// Playing records a fresh playing report, including one read outside HA.
-func (t *Tracker) Playing(id string, at time.Time) {
-	t.observe(id, playback{at: at})
-}
-
-// Voice records and player reads can arrive out of order.
-func (t *Tracker) observe(id string, next playback) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	prev := t.playback[id]
-	if next.at.Before(prev.at) {
+	if !at.Before(t.playback[id].at) {
+		t.playback[id] = playback{at: at, stopped: true}
+		t.refresh(id)
+	}
+}
+
+// Spoken marks a standalone native announcement. A real pause that preceded
+// the sentence is still resumable. Submitting text does not stop that player.
+func (t *Tracker) Spoken(id string, at, until time.Time) {
+	if t == nil {
 		return
 	}
-	t.playback[id] = next
-	if next.stopped || prev.stopped {
-		delete(t.reads, id) // a reply already in flight cannot undo a stop
-		t.poke()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	last := t.playback[id]
+	if !last.anonymousSince.IsZero() && !last.anonymousSince.Before(at) {
+		// Only anonymous playback that began on an idle speaker during
+		// this request can be attributed to a late receipt.
+		at = last.at
+	} else if last.at.After(at) || !last.idle() {
+		return
 	}
+	t.playback[id] = playback{at: at, stopped: true, status: last.status, speechUntil: until}
+	t.refresh(id)
+}
+
+// refresh invalidates even a reply already in flight. Caller holds mu.
+func (t *Tracker) refresh(id string) {
+	delete(t.reads, id)
+	t.poke()
+}
+
+// Report records a player read made outside HA. Use the time the request
+// started so a delayed response cannot undo a more recent stop.
+func (t *Tracker) Report(id string, p xiaomi.PlayStatus, at time.Time) {
+	t.report(id, p, at)
+}
+
+func (t *Tracker) report(id string, p xiaomi.PlayStatus, at time.Time) playback {
+	if t == nil {
+		return playback{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.observe(id, p, at) {
+		t.refresh(id)
+	}
+	return t.playback[id]
+}
+
+// observe returns whether new playback cleared a stop. Caller holds mu.
+func (t *Tracker) observe(id string, p xiaomi.PlayStatus, at time.Time) bool {
+	last := t.playback[id]
+	if at.Before(last.at) {
+		return false
+	}
+	if p.Playing() {
+		if at.Before(last.speechUntil) && !p.HasMedia() {
+			// Still publish playing. Only the next pause is affected.
+			last.at, last.status = at, p.Status
+			t.playback[id] = last
+			return false
+		}
+		next := playback{at: at, status: p.Status}
+		if !p.HasMedia() {
+			if last.idle() {
+				next.anonymousSince = at
+			} else if last.status == xiaomi.PlayPlaying {
+				next.anonymousSince = last.anonymousSince
+			}
+		}
+		t.playback[id] = next
+		return last.stopped
+	}
+	// A read just after submission can still see the old pause before
+	// the speaker starts. Close the interval on the return to silence.
+	if !last.speechUntil.IsZero() && (last.status == xiaomi.PlayPlaying || !at.Before(last.speechUntil)) {
+		last.at, last.speechUntil = at, time.Time{}
+	}
+	last.status = p.Status
+	t.playback[id] = last
+	return false
 }
 
 // Look has a speaker asked soon: somebody pressed a button.
@@ -325,8 +397,8 @@ func (t *Tracker) read(ctx context.Context, id string, r *reading) {
 	every := t.cad.Idle
 	if err == nil {
 		r.p, r.ok, r.at = p, true, t.now()
-		if p.Playing() && t.reads[id] == r && !started.Before(t.playback[id].at) {
-			t.playback[id] = playback{at: started}
+		if t.reads[id] == r {
+			t.observe(id, p, started)
 		}
 		if p.Status == xiaomi.PlayPlaying || p.Status == xiaomi.PlayPaused {
 			every = t.cad.Busy
@@ -570,15 +642,9 @@ func (t *Tracker) song(ctx context.Context, s *Speaker, f live.Flow, now time.Ti
 
 // PlayerState applies the same pause rule to a direct control read as to HA.
 func (t *Tracker) PlayerState(d store.Device, p xiaomi.PlayStatus, on bool, started time.Time) string {
-	if p.Playing() {
-		t.Playing(d.DeviceID, started)
-		return Playing
-	}
-	var last playback
-	if t != nil {
-		t.mu.Lock()
-		last = t.playback[d.DeviceID]
-		t.mu.Unlock()
+	last := t.report(d.DeviceID, p, started)
+	if !on && last.stopped && started.Before(last.at) && last.status != xiaomi.PlayPlaying {
+		return Idle // this response predates the stop, even if it says playing
 	}
 	return playerState(p, d.CoverAudioID, on, last)
 }

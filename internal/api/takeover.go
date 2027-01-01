@@ -147,6 +147,7 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 	run, err := s.Engine.Start(r.Context(), takeover.Request{DeviceID: d.DeviceID, Hardware: d.Hardware, Kind: kind, Trace: tr, Song: song, Ended: ended,
 		Track: track})
 	if err != nil {
+		tr.Done("没能开始接管")
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}

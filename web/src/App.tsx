@@ -21,7 +21,7 @@ import { monitorTV, tvTarget } from './tv';
 import { seedPublicURL } from './publicurl';
 import { changed, experienceVersion, holdRemote, localPlayer, modePage, readExperience } from './experience';
 import { setRemoteLiveEnabled } from './live';
-import { bindPlayer, here, invalidatePreloadOwner } from './here';
+import { bindPlayer, here, hereNow, invalidatePreloadOwner } from './here';
 import { cancelRemotePlay } from './playback';
 
 const ExperiencePage = lazy(() => import('./pages/Experience'));
@@ -95,7 +95,7 @@ function Inner() {
   const [scanOnAccount, setScanOnAccount] = useState(false);
 
   const loadSession = useCallback(async () => {
-    const check = ++checking.current;
+    const check = ++checking.current, recovering = hereNow().reconnecting;
     try {
       let next: Session;
       try { next = readExperience(await api.session()); }
@@ -132,7 +132,8 @@ function Inner() {
       setSession(next);
     } catch (e) {
       if (check !== checking.current) return;
-      if (localPlayer() && e instanceof ApiError && e.status === 0) return;
+      if (e instanceof ApiError && (localPlayer() && e.status === 0 ||
+          recovering && (e.status === 0 || e.status >= 500))) return;
       holdRemote(true);
       setRemoteLiveEnabled(false);
       setFatal((e as ApiError).message);
@@ -176,7 +177,12 @@ function Inner() {
         else morph(change);
       });
     };
-    const refresh = () => { void loadSession(); };
+    let pending: Promise<void> | undefined;
+    const refresh = () => {
+      if (pending && hereNow().reconnecting) return;
+      const task = pending = loadSession();
+      void task.finally(() => { if (pending === task) pending = undefined; });
+    };
     const onHash = () => {
       const route = modePage() ? location.hash : '';
       setModeRoute((old) => {
