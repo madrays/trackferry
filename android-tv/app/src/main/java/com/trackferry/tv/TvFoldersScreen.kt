@@ -587,6 +587,7 @@ internal fun TvFoldersScreen(
 
         val d = visible
         if (d == null && (loading || query.isNotEmpty())) {
+            WaitingForDockList()
             Box(Modifier.fillMaxSize().aboveDock(LocalDock.current), contentAlignment = Alignment.Center) {
                 Text(if (query.isNotEmpty()) "正在查找…" else "正在读取文件夹…", color = Muted, fontSize = 16.sp)
             }

@@ -297,6 +297,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     var notice by remember { mutableStateOf("") }
     LaunchedEffect(player) { PlaybackService.refusals.collect { notice = it } }
     var playlistSong by remember { mutableStateOf<PlaylistSong?>(null) }
+    var playlistResult by remember(nas) { mutableStateOf<PlaylistResult?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(nas, nasKey) {
         if (nas == null || nasKey == null) return@LaunchedEffect
@@ -634,9 +635,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
             when (panel) {
                 PlayerPanel.Playlists -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp)) {
                     val song = playlistSong
-                    if (nas != null && song != null) TvPlaylistPicker(nas, song) { message ->
-                        notice = message
-                        libraryChanged()
+                    if (nas != null && song != null) TvPlaylistPicker(nas, song, changed = libraryChanged) {
+                        playlistResult = it
                         close()
                     }
                 }
@@ -809,7 +809,11 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
             stageOpen = false
             stageFocus.take()
         }
-        GlassTip(if (notice.isNotBlank() || playback.failed || waiting) notice.ifBlank { status } else "", Modifier.align(Alignment.TopCenter).padding(top = 14.dp))
+        val tip = if (notice.isNotBlank() || playback.failed || waiting) notice.ifBlank { status } else ""
+        GlassTip(tip, Modifier.align(Alignment.TopCenter).padding(top = 14.dp))
+        if (nas != null) PlaylistTip(nas, playlistResult, Modifier.align(Alignment.TopCenter)
+            .padding(top = if (tip.isEmpty()) 62.dp else 82.dp, start = gutter, end = gutter),
+            dismiss = { playlistResult = null })
     }
 }
 

@@ -94,19 +94,16 @@ class TvAcquireBatchTest {
         assertFalse(waiting.detail.contains("重试"))
         assertEquals(AcquireHint.Imported, saved.copy(message = "", trackId = 5).hint)
         assertEquals(AcquireHint.Scanning, waiting.copy(status = "scanning").hint)
-        for (manual in listOf(queuedPlaylistMessage("示例歌单", false), queuedFavoriteMessage(false))) {
-            assertTrue(manual.contains("手动"))
-            assertFalse(manual.contains("重试"))
-        }
+        // 收藏仍需说明网页原任务的处理顺序。歌单改用独立结果条，转存分支见 TvPlaylistResultTest。
+        val manual = queuedFavoriteMessage(false)
+        assertTrue(manual.contains("手动"))
+        assertFalse(manual.contains("重试"))
         for (setting in listOf(true, null)) {
-            val playlist = queuedPlaylistMessage("示例歌单", setting)
-            assertFalse(playlist.contains("收藏"))
-            for (note in listOf(playlist, queuedFavoriteMessage(setting))) {
-                assertTrue(note.contains("等目标曲库"))
-                assertTrue(note.indexOf("扫描范围") in 1 until note.indexOf("待处理"))
-                assertFalse(note.contains("已关闭"))
-                assertWebRetry(note)
-            }
+            val note = queuedFavoriteMessage(setting)
+            assertTrue(note.contains("等目标曲库"))
+            assertTrue(note.indexOf("扫描范围") in 1 until note.indexOf("待处理"))
+            assertFalse(note.contains("已关闭"))
+            assertWebRetry(note)
         }
     }
 }

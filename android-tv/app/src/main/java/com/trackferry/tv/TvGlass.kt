@@ -351,13 +351,21 @@ internal fun Modifier.glassAppear(): Modifier {
 /** 会自己收起的提示条，淡入淡出。 */
 @Composable
 internal fun GlassTip(text: String, modifier: Modifier) {
+    GlassTip(text.takeIf { it.isNotBlank() }, modifier) {
+        Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp), color = Ink, fontSize = 13.5.sp)
+    }
+}
+
+/** 歌单结果和普通提示共用玻璃面与进出动效，淡出时保留最后一次的内容。 */
+@Composable
+internal fun <T : Any> GlassTip(value: T?, modifier: Modifier, content: @Composable (T) -> Unit) {
     val full = LocalGlassEffects.current
-    val last = remember { arrayOf(text) } // 淡出时还是原来的字
-    if (text.isNotBlank()) last[0] = text
-    AnimatedVisibility(text.isNotBlank(), modifier,
+    var last by remember { mutableStateOf(value) }
+    if (value != null) androidx.compose.runtime.SideEffect { last = value }
+    AnimatedVisibility(value != null, modifier,
         enter = if (full) fadeIn(tween(GLASS_MS, easing = Settle)) else EnterTransition.None,
         exit = if (full) fadeOut(tween(120)) else ExitTransition.None) {
-        Text(last[0], Modifier.glass(RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 7.dp), color = Ink, fontSize = 13.5.sp)
+        Box(Modifier.glass(RoundedCornerShape(12.dp))) { (value ?: last)?.let { content(it) } }
     }
 }
 
@@ -372,8 +380,20 @@ internal class DockRoom {
     fun gone() { px = 0; rest = 0 }
     /** 铺到胶囊下面的那张列表。 */
     val list = FocusRequester()
+    var hasList = false
+    var waiting = false
 }
 internal val LocalDock = staticCompositionLocalOf { DockRoom() }
+
+/** 正在等列表时，不能让向下找第一行的按键穿过空白进播放条。空结果和失败不挡。 */
+@Composable
+internal fun WaitingForDockList() {
+    val dock = LocalDock.current
+    DisposableEffect(dock) {
+        dock.waiting = true
+        onDispose { dock.waiting = false }
+    }
+}
 
 /** 列表的留白，下边多让出胶囊。 */
 @Composable
@@ -398,7 +418,10 @@ internal fun dockPadding(vertical: Dp, horizontal: Dp = 0.dp, bottom: Dp = verti
 internal fun Modifier.dockBar(dock: DockRoom): Modifier {
     val gap = with(LocalDensity.current) { DockRest.roundToPx() }
     return onSizeChanged { dock.measured(it.height, gap) }
-    .focusProperties { onExit = { if (requestedFocusDirection == FocusDirection.Up) dock.list.take() } }.focusGroup()
+        .focusProperties {
+            onEnter = { if (requestedFocusDirection == FocusDirection.Down && dock.waiting) cancelFocusChange() }
+            onExit = { if (requestedFocusDirection == FocusDirection.Up && dock.hasList) dock.list.take() }
+        }.focusGroup()
 }
 
 /** 不滚动到底的页面整个让开胶囊。 */
@@ -519,6 +542,11 @@ internal fun TvAnchorScrolling(
     content: @Composable () -> Unit,
 ) {
     val full = LocalGlassEffects.current
+    // 只有铺在播放条下面、挂了 dock.list 的列表才传 dock。切页后不请求已经卸下的入口。
+    if (dock != null) DisposableEffect(dock) {
+        dock.hasList = true
+        onDispose { dock.hasList = false }
+    }
     val spec = remember(anchorFraction, anchorOffsetPx, keepInViewOnly, paddingPx, dock, full) {
         object : BringIntoViewSpec {
             override val scrollAnimationSpec: AnimationSpec<Float> =

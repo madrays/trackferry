@@ -706,12 +706,12 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         val body = JSONObject().put("ids", JSONArray(ids)).put("song", song.json())
         return slowPost("lists/playlist-writes", body).optJSONArray("targets").objects().map(::writeTarget)
     }
-    fun writeTrackBatch(id: String, tracks: List<Long>): WriteTarget {
+    fun writeTrackBatch(id: String, tracks: List<Long>): List<WriteTarget> {
         require(tracks.size in 1..2000)
         val songs = JSONArray().apply { tracks.forEach { put(SongRef(it).json()) } }
         val body = JSONObject().put("ids", JSONArray(listOf(id))).put("songs", songs)
         val reply = slowPost("lists/playlist-writes/batch", body, clients.batchHttp)
-        return reply.getJSONArray("targets").objects().map(::writeTarget).single { it.id == id }
+        return reply.optJSONArray("targets").objects().map(::writeTarget)
     }
     /** 转存的概况：能不能转存、最近的任务各到哪一步。 */
     fun acquire() = TvAcquire.of(get("acquire"))
@@ -1217,10 +1217,16 @@ internal data class SongRef(val track: Long = 0, val key: String = "", val title
     }
 }
 /** 收藏或歌单的一处写入结果：changed、unchanged、queued（先转存再加）、skipped、failed。 */
-internal data class WriteTarget(val id: String, val name: String, val status: String, val message: String) {
+internal data class WriteTarget(
+    val id: String, val name: String, val status: String, val message: String,
+    val added: Int = 0, val unchanged: Int = 0, val queued: Int = 0,
+) {
     val ok get() = status == "changed" || status == "unchanged" || status == "queued"
 }
-private fun writeTarget(o: JSONObject) = WriteTarget(o.optString("id"), o.optString("name"), o.optString("status"), o.optString("message"))
+private fun writeTarget(o: JSONObject) = WriteTarget(
+    o.optString("id"), o.optString("name"), o.optString("status"), o.opt("message") as? String ?: "",
+    o.optInt("added").coerceAtLeast(0), o.optInt("unchanged").coerceAtLeast(0), o.optInt("queued").coerceAtLeast(0),
+)
 internal data class AcquireBatchResult(
     val tasks: List<TvAcquireTask>, val overview: TvAcquire,
     val uncertain: Int = 0, val remaining: Int = 0, val problem: Exception? = null,

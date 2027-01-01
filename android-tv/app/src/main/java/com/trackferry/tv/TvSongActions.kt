@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> Unit, look: ((String) -> Unit)? = null, changed: () -> Unit = {}) {
     val mv = LocalMvHost.current
+    val showResult = LocalPlaylistResult.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { CarScaled {
         val track = song
         val online = track.id <= 0
@@ -95,7 +96,10 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
             .padding(horizontal = 26.dp, vertical = 22.dp).then(if (picking) Modifier else Modifier.carScroll()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (picking) {
                 CarBack { picking = false }
-                TvPlaylistPicker(nas, PlaylistSong(track)) { message -> said = message; picking = false; changed() }
+                TvPlaylistPicker(nas, PlaylistSong(track), changed = changed) {
+                    onDismiss()
+                    showResult(it)
+                }
                 return@Column
             }
             Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
