@@ -426,6 +426,9 @@ type Server struct {
 	// has no such song.
 	Remote         func(rel string) (Opener, string)
 	RemotePrefixes []string
+	// RetryRemote can recheck a temporarily unavailable server if no copy is ready.
+	// Only automatic continuation uses it, once per change of song.
+	RetryRemote func(rel string) Opener
 	// OriginalFile identifies the exact original, including the library account.
 	// An empty version from a configured resolver means it is no longer available.
 	OriginalFile func(rel string) OriginalFile
@@ -850,17 +853,9 @@ func (s *Server) Openable(rel string) bool {
 	}
 	if s.remote(rel) {
 		open, _ := s.Remote(rel)
-		if open == nil {
-			return false
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		resp, err := open(ctx, "bytes=0-0")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return true
+		return probe(ctx, open) == nil
 	}
 	p, err := s.localPath(rel)
 	if err != nil {
@@ -876,6 +871,50 @@ func (s *Server) Openable(rel string) bool {
 	}
 	f.Close()
 	return true
+}
+
+// NextProbe shares the remote lookup time and a single chance to recheck
+// a cooling server across the candidates for one change of song.
+func (s *Server) NextProbe(ctx context.Context, wait, budget time.Duration) func(string) error {
+	retry := s.RetryRemote
+	return func(rel string) error {
+		if !s.remote(rel) || s.representation(rel) != nil {
+			if !s.Openable(rel) {
+				return errors.New("曲库文件无法打开")
+			}
+			return nil
+		}
+		if budget <= 0 {
+			return context.DeadlineExceeded
+		}
+		open, _ := s.Remote(rel)
+		if open == nil && retry != nil {
+			if open = retry(rel); open != nil {
+				retry = nil
+			}
+		}
+		start := time.Now()
+		c, cancel := context.WithTimeout(ctx, min(wait, budget))
+		err := probe(c, open)
+		cancel()
+		budget -= time.Since(start)
+		return err
+	}
+}
+
+func probe(ctx context.Context, open Opener) error {
+	if open == nil {
+		return errors.New("曲库服务器里没有这首歌，或者没连上")
+	}
+	resp, err := open(ctx, "bytes=0-0")
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New(withoutAddress(err))
+	}
+	resp.Body.Close()
+	return nil
 }
 
 // File registers a file below the music directory. rel must stay inside it.

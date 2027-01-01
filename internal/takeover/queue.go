@@ -48,10 +48,11 @@ type queue struct {
 	mode       string         // mode inherited during handoff; blank uses the output preference
 	playlistID string
 	sessionMS  int64
-	said       string     // what Xiao AI heard when the list was asked for by voice
-	startedMS  int64      // when the list began, for saying where it came from
-	move       sync.Mutex // one move at a time
-	jump       int        // latest manual selection, protected by move
+	said       string             // what Xiao AI heard when the list was asked for by voice
+	startedMS  int64              // when the list began, for saying where it came from
+	move       sync.Mutex         // one move at a time
+	jump       int                // latest manual selection, protected by move
+	stopProbe  context.CancelFunc // automatic lookup between songs, protected by d.mu
 
 	wishes    []Wish         // asked for by hand, before the list goes on
 	aside     bool           // what plays is one of these; pos is where the list stands
@@ -551,7 +552,8 @@ func (d *Dispatcher) RemoveCurrent(ctx context.Context, dev string) error {
 // song is the route of one of a queue's songs.
 func (d *Dispatcher) song(q *queue, id int64) (*routing.Route, bool) {
 	if id < 0 {
-		return d.outsider(q, id)
+		rt, err := d.outsider(context.Background(), q, id)
+		return rt, err == nil
 	}
 	if id != 0 {
 		return d.nextTrack(context.Background(), q.dev, id, q.list)
@@ -650,6 +652,9 @@ func (d *Dispatcher) unqueue(dev string) *queue {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
+	if q != nil && q.stopProbe != nil {
+		q.stopProbe()
+	}
 	delete(d.queues, dev)
 	return q
 }
@@ -662,6 +667,9 @@ func (d *Dispatcher) enqueue(q *queue) {
 	}
 	if q.startedMS == 0 {
 		q.startedMS = time.Now().UnixMilli()
+	}
+	if old := d.queues[q.dev]; old != nil && old != q && old.stopProbe != nil {
+		old.stopProbe()
 	}
 	d.queues[q.dev] = q
 }
@@ -904,6 +912,10 @@ func (d *Dispatcher) turn(q *queue) func(End) {
 // step moves the queue and returns a song that can be read now. The list starts over, in a
 // new order, when it is through.
 func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
+	return d.stepWith(context.Background(), q, by, asked, d.song)
+}
+
+func (d *Dispatcher) stepWith(ctx context.Context, q *queue, by int, asked bool, song func(*queue, int64) (*routing.Route, bool)) (*routing.Route, bool) {
 	back := by < 0
 	if !back {
 		d.more(q, asked)
@@ -914,6 +926,9 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 	was, n := q.ids[q.pos], len(q.ids)
 	d.mu.Unlock()
 	for i := range min(40, 2*n) {
+		if ctx.Err() != nil {
+			break
+		}
 		d.mu.Lock()
 		q.pos += by
 		if q.pos < 0 {
@@ -944,11 +959,82 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 		if id == was && !back && i < n-1 {
 			continue // not twice in a row, unless it is all there is
 		}
-		if rt, ok := d.song(q, id); ok {
+		if rt, ok := song(q, id); ok {
 			return rt, true
 		}
 	}
 	return nil, false
+}
+
+// An STRM server may need several seconds to open its source. Leave room
+// for a second candidate without charging a full timeout for every song.
+const (
+	followProbeWait   = 6 * time.Second
+	followProbeBudget = 8 * time.Second
+)
+
+type followFailure struct {
+	title string
+	id    int64
+	err   error
+	wait  time.Duration
+}
+
+// Keep the first failure unless a later song accounts for more of the wait.
+// A run of instant misses during cooldown must not hide the original timeout.
+func (d *Dispatcher) followSong(ctx context.Context, q *queue, miss *followFailure) func(*queue, int64) (*routing.Route, bool) {
+	var next *routing.Router
+	var problem error
+	router, _ := d.Router.(*routing.Router)
+	if s, ok := d.Streams.(*stream.Server); ok && s.Remote != nil && router != nil && router.Library != nil && router.Openable != nil {
+		next = d.SpeakerRouter(ctx, q.dev, router)
+		probe := s.NextProbe(ctx, followProbeWait, followProbeBudget)
+		next.Openable = func(rel string) bool {
+			problem = probe(rel)
+			return problem == nil
+		}
+	}
+	return func(q *queue, id int64) (*routing.Route, bool) {
+		start := time.Now()
+		var rt *routing.Route
+		var ok bool
+		problem = nil
+		switch {
+		case id < 0:
+			rt, problem = d.outsider(ctx, q, id)
+			ok = problem == nil
+		case id > 0 && next != nil:
+			rt, ok = next.Next(id, q.list)
+		default:
+			rt, ok = d.song(q, id)
+		}
+		wait := time.Since(start)
+		if ok || miss.err != nil && wait.Milliseconds() <= miss.wait.Milliseconds() {
+			return rt, ok
+		}
+		title := fmt.Sprintf("曲目 %d", id)
+		if id > 0 && router != nil && router.Library != nil {
+			if t, found := router.Library.Track(id); found {
+				title = t.Title
+				if problem == nil {
+					problem = d.blocked(id)
+				}
+			} else {
+				problem = errors.New("曲库里已没有这首歌")
+			}
+		} else if id < 0 {
+			d.mu.Lock()
+			title = q.outside[id].Title
+			d.mu.Unlock()
+		}
+		if errors.Is(problem, context.DeadlineExceeded) {
+			problem = errors.New("等待音频超时")
+		} else if problem == nil {
+			problem = ErrNoSong
+		}
+		*miss = followFailure{title, id, problem, wait}
+		return nil, false
+	}
 }
 
 // advance plays the next song of a queue after turn n ended.
@@ -990,28 +1076,42 @@ func (d *Dispatcher) advance(q *queue, n int) {
 	d.mu.Lock()
 	q.aside = false
 	solo, count := q.solo, len(q.ids)
-	d.mu.Unlock()
-	mode := d.PlayMode(ctx, q.dev)
-	if mode == ModeOne && (solo || fails == 0) {
-		rt, ok = d.song(q, id)
+	if d.queues[q.dev] != q || q.turn != n {
+		d.mu.Unlock()
+		return
 	}
-	if !ok && (solo || web && count == 1) {
-		d.finished(q, n)
+	lookup, cancel := context.WithCancel(ctx)
+	q.stopProbe = cancel
+	d.mu.Unlock()
+	defer func() {
+		cancel()
+		d.mu.Lock()
+		q.stopProbe = nil
+		d.mu.Unlock()
+	}()
+	mode := d.PlayMode(ctx, q.dev)
+	start := time.Now()
+	var miss followFailure
+	song := d.followSong(lookup, q, &miss)
+	if mode == ModeOne && (solo || fails == 0) {
+		rt, ok = song(q, id)
+	}
+	if !ok && !solo && !(web && count == 1) {
+		rt, ok = d.stepWith(lookup, q, 1, false, song)
+	}
+	if lookup.Err() != nil {
 		return
 	}
 	if !ok {
-		rt, ok = d.step(q, 1, false)
-	}
-	if !ok {
-		if mode == ModeOrder {
-			d.finished(q, n)
-			return
+		d.finished(q, n)
+		if miss.err != nil {
+			d.Log.Info("连播　结束", "说明", fmt.Sprintf("《%s》%v，等了 %d 毫秒", miss.title, miss.err, miss.wait.Milliseconds()),
+				"曲目编号", miss.id, "模式", mode, "队列首数", count, "用时ms", time.Since(start).Milliseconds())
 		}
-		end("后面的歌暂时读不到")
 		return
 	}
 	if err := d.play(ctx, q, rt, true); err != nil {
-		end(err.Error())
+		end(fmt.Sprintf("《%s》%v，用时 %d 毫秒", rt.Label(), err, time.Since(start).Milliseconds()))
 	}
 }
 
@@ -1338,14 +1438,14 @@ func onlineQueue(dev, hardware string, rt *routing.Route, more []online.Candidat
 }
 
 // outsider finds an online song of a queue anew: its audio does not last.
-func (d *Dispatcher) outsider(q *queue, id int64) (*routing.Route, bool) {
+func (d *Dispatcher) outsider(ctx context.Context, q *queue, id int64) (*routing.Route, error) {
 	d.mu.Lock()
 	it, ok := q.outside[id]
 	d.mu.Unlock()
 	if !ok || d.Online == nil {
-		return nil, false
+		return nil, errors.New("线上歌曲或音源不可用")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wishFor)
+	ctx, cancel := context.WithTimeout(ctx, wishFor)
 	defer cancel()
 	rt, err := d.Online(ctx, it.Online)
 	if err != nil && it.Title != "" && ctx.Err() == nil {
@@ -1358,12 +1458,12 @@ func (d *Dispatcher) outsider(q *queue, id int64) (*routing.Route, bool) {
 	}
 	if err != nil {
 		d.Log.Warn("接力　在线歌曲取不到", "歌名", it.Title, "原因", err)
-		return nil, false
+		return nil, err
 	}
 	if rt.List == "" {
 		rt.List = q.list
 	}
-	return rt, true
+	return rt, nil
 }
 
 // PlayOnline plays online songs in the order given, from one of them, until something else is
