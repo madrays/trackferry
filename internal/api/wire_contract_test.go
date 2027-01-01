@@ -3,13 +3,15 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"trackferry/internal/library"
 	"trackferry/internal/online"
+	"trackferry/internal/routing"
 	"trackferry/internal/store"
 
 	"gopkg.in/yaml.v3"
@@ -30,9 +32,17 @@ func TestClientOpenAPIRegistration(t *testing.T) {
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{}
-	server.mountClientV1(http.NewServeMux())
+	// 语音接口由网页和原生客户端共用，保留 /api/intent 路径。
+	// 从完整路由表核对两个入口的全部方法和权限。
+	server, _ := newServer(t)
+	server.Library = library.New(t.TempDir(), server.Store, server.Log)
+	server.Router = &routing.Router{Library: server.Library}
+	server.Handler()
 	registered := server.RegisteredRoutes()
+	maps.DeleteFunc(registered, func(pattern string, _ RouteRole) bool {
+		_, path, _ := strings.Cut(pattern, " ")
+		return !strings.HasPrefix(path, clientAPI+"/") && path != "/api/intent" && !strings.HasPrefix(path, "/api/intent/")
+	})
 	for path, methods := range spec.Paths {
 		for method, operation := range methods {
 			pattern := strings.ToUpper(method) + " " + strings.Replace(path, "/cover/{id}", "/cover/{id...}", 1)

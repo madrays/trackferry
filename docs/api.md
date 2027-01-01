@@ -71,7 +71,7 @@
 | `GET /api/commands?limit=&before=` | 点歌记录 |
 | `PATCH /api/commands/{id}` | 标注小爱当时的反应 |
 | `POST /api/route/try` `{"text":"播放晴天"}` | 试一句，不出声 |
-| `GET /api/intent` · `POST /api/intent` | 说法示例；解释一句话 |
+| `GET /api/intent` · `POST /api/intent` | GET 的 `not_music` 只列生效的预设词，`custom_not_music` 列自定义词，例句随设置更新。POST 传 `{"text":"播放睡前故事"}` 试说，命中时 `why` 为 `not_music`，`word` 是命中的词 |
 | `GET /api/devices` · `POST /api/devices/sync` · `PATCH /api/devices/{id}` | 音箱列表、同步、改模式、别名，或压住小爱的方式 `{"hush":"normal\|strong\|wait"}`。`in_account` 为 `false` 的音箱，`presence` 固定为 `offline`、`mode` 固定为 `off`，原来的设置仍保存在服务端。`deletable` 为 `true` 时可以删除：已不在账号中，或最近一次同步时小米返回的列表是空的。同步没读到音箱时也回 200，结果看 `sync.outcome`：`ok`、`empty`、`relink_required`、`error` |
 | `DELETE /api/devices/{id}` | 删除一台已不在账号中的音箱，连同它的设置、闹钟和立体声组合，仅管理员。删除前会重新向小米核对一次。成功返回 204；没有这台返回 404 `no_device`；还在账号里返回 409 `in_account`；小米账号没登录或已失效时没法核对，早已不在账号中的照样删除，其余返回 409 `not_checked`；没读到列表返回 502 `not_checked`。不成功时什么都不改 |
 | `POST /api/devices/{id}/takeover-test` | 接管测试，会出声 |
@@ -83,7 +83,7 @@
 | `GET·PUT /api/listening` | 听歌识别：要不要读音箱的对话、多久读一次、没人说话时放慢、睡眠时段等，见[听歌识别](usage.md#听歌识别)；没写的不变 |
 | `GET·POST /api/devices/{id}/handoff` · `POST /api/devices/{id}/handoff/pause` | 音箱和电视、本机之间接力：取这台音箱现在的列表和进度；把列表接到这台音箱；接过去后暂停原来那次播放。列表超过 20,000 首时不给整份，返回 `whole: false`：加 `relay=1`，`items`、`tracks` 里只有正在放的那首；不加时两者为空、`index` 为 -1，正在放的那首写在 `current`，只用来显示，不能当整份接走。接这种列表时，用 `from` 代替 `items`；接本设备自己的[播放会话](#播放会话)时给 `{"session":"编号"}`；接别的输出时给：`{"output":"音箱ID 或 tv:设备ID","run_id":播放记录ID}`，来源是投屏时改传 `revision` 和 `entry`，可用 `swap` 换掉正在放的那首；来源已经换歌返回 409 `moved` |
 | `GET·PUT /api/voice-format` `{"mode":"mp3\|lossless\|custom","order":[…]}` | 点歌时同一录音先放哪种格式（管理员）。`custom` 时 `order` 必须正好是 `mp3`、`lossless`、`aac_ogg`、`hires` 四类；返回 `mp3_speakers` 是会转 MP3、不受这项影响的音箱 |
-| `GET·PUT /api/intent/non-music` `{"words":["米小圈"]}` | 非音乐放行词：返回 `builtin`、`custom` 和上限 `max`（200 个，每个最多 32 字）。修改需要管理员 |
+| `GET·PUT /api/intent/non-music` `{"words":["米小圈"],"off":["故事"]}` | 网页与原生客户端共用。GET 和 PUT 均返回全部预设 `builtin`、已关预设 `off`、自定义词 `custom` 和自定义上限 `max`（200 个，每个最多 32 字）。仅管理员可 PUT。`words` 整体替换自定义词，填入已关的预设词会将它加回。省略 `off` 保留原开关，传 `[]` 恢复全部预设，非预设词忽略。旧服务端没有 `off`，此时只提交 `words` |
 | `GET·POST /api/stereo` · `DELETE /api/stereo/{id}` | 立体声组合（管理员）：`lead_device_id` 主推、`peer_device_id` 配对、`play_api`（`url`、`music_type`、`music`）、`verified`。确认启用前必须选定 `play_api`；音箱已在别的组合里返回 `409 stereo_conflict` |
 | `POST /api/stereo/test` `{"device_id":"","peer_device_id":"","play_api":"url","source":"stereo_tone\|library"}` | 用指定的推流方式试听，会出声 |
 | `GET /api/takeover/runs?limit=&device_id=&keep_requests=1` | 最近 `limit` 条接管经过，新的在前。`song.auto` 为 `true` 的是音箱自己接着放的，插播的歌不算；升级前的记录没有这个字段。带 `keep_requests=1` 时，自己接着放的最多占一半，其他的不够时才多给，口令和手动点歌不会被挤出去。带 `device_id` 时只给这台音箱最近的，`keep_requests` 不起作用 |

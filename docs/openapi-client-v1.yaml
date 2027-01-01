@@ -25,7 +25,7 @@ components:
     AdminAuth:
       type: http
       scheme: bearer
-      description: '管理员会话（网页端 Cookie + X-Requested-With: trackferry 或管理脚本 Bearer Token）。'
+      description: '管理员身份（网页端 Cookie + X-Requested-With: trackferry、管理员设备或管理脚本的 Bearer Token）。'
     WebSession:
       type: apiKey
       in: cookie
@@ -51,6 +51,23 @@ components:
       description: 安卓用 universal，Windows 用 x64。
       schema: { type: string, enum: [universal, x64] }
   schemas:
+    NonMusicWords:
+      type: object
+      required: [builtin, off, custom, max]
+      properties:
+        builtin:
+          description: 全部预设词，含已关闭的词
+          type: array
+          items: { type: string }
+        off:
+          description: 已关闭的预设词。旧服务端缺此字段，只支持修改自定义词
+          type: array
+          items: { type: string }
+        custom:
+          type: array
+          maxItems: 200
+          items: { type: string, maxLength: 32 }
+        max: { type: integer, const: 200 }
     PlaySong:
       type: object
       description: 曲库的歌只给 id；在线歌给 online 和自己的资料。
@@ -783,6 +800,86 @@ components:
           format: int64
 
 paths:
+  /api/intent/non-music:
+    get:
+      summary: 读取非音乐放行词，网页与原生客户端共用
+      security: [{ DeviceBearer: [] }, { WebSession: [] }]
+      responses:
+        '200':
+          description: 完整的预设开关与自定义词
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NonMusicWords' }
+    put:
+      summary: 管理员保存非音乐放行词，立即生效
+      security: [{ AdminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [words]
+              properties:
+                words:
+                  description: 整体替换自定义词，输入已关闭的预设词会加回该词，不占自定义名额
+                  type: array
+                  maxItems: 200
+                  items: { type: string, maxLength: 32 }
+                off:
+                  description: 关闭的预设词，忽略非预设词。省略保留原开关，空数组恢复全部预设
+                  type: array
+                  items: { type: string }
+            example: { words: [米小圈], off: [故事] }
+      responses:
+        '200':
+          description: 实际保存的设置，与 GET 相同
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NonMusicWords' }
+        '400': { description: 请求格式不对或词数超限 }
+        '403': { description: 需要管理员权限 }
+  /api/intent:
+    get:
+      summary: 读取当前生效的点歌说法和例句
+      security: [{ DeviceBearer: [] }, { WebSession: [] }]
+      responses:
+        '200':
+          description: 怎么说
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  not_music:
+                    description: 只列当前生效的预设词
+                    type: array
+                    items: { type: string }
+                  custom_not_music:
+                    type: array
+                    items: { type: string }
+    post:
+      summary: 试一句，不实际播放
+      security: [{ DeviceBearer: [] }, { WebSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: 口令解析结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  why: { type: string }
+                  word: { type: string, description: 'why 为 not_music 时命中的放行词' }
   /api/client/v1/update:
     get:
       summary: 查看服务端版本和对应平台的安装包状态
