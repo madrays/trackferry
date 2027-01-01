@@ -243,6 +243,28 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task NonMusicPresetsRoundTripAndLegacySavesOmitOff()
+    {
+        _reply = _ => (200, """{"builtin":["故事","睡前"],"custom":["小鹿"],"off":["故事"],"max":200}""");
+        var state = (await _repository.GetNonMusicWordsAsync())!;
+        Assert.Equal(["故事"], state.Off);
+        var saved = await _repository.SaveNonMusicWordsAsync(state.Custom, state.Off);
+        Assert.Equal(["故事"], saved.State!.Off);
+        using var body = System.Text.Json.JsonDocument.Parse(_bodies.Last());
+        Assert.Equal("故事", body.RootElement.GetProperty("off")[0].GetString());
+        Assert.Equal("小鹿", body.RootElement.GetProperty("words")[0].GetString());
+        await _repository.SaveNonMusicWordsAsync(state.Custom, []);
+        using var restore = System.Text.Json.JsonDocument.Parse(_bodies.Last());
+        Assert.Equal(0, restore.RootElement.GetProperty("off").GetArrayLength());
+        _reply = _ => (200, """{"custom":[]}""");
+        var legacy = (await _repository.GetNonMusicWordsAsync())!;
+        Assert.Null(legacy.Off);
+        await _repository.SaveNonMusicWordsAsync(legacy.Custom, legacy.Off);
+        using var old = System.Text.Json.JsonDocument.Parse(_bodies.Last());
+        Assert.False(old.RootElement.TryGetProperty("off", out _));
+    }
+
+    [Fact]
     public async Task LibraryOffsetFailureIsReported()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() => _repository.SaveLyricOffsetAsync("42", 500));

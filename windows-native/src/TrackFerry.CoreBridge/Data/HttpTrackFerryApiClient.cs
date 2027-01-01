@@ -2759,7 +2759,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 "version" => $"换版本：{artist} {title}".Trim(),
                 "control" => $"播放控制：{ctrl}",
                 "no_verb" => "未识别到点歌动词（交回小爱）",
-                "not_music" => "非音乐对话（交回小爱）",
+                "not_music" => GetString(r, "word") is { Length: > 0 } word ? $"含有「{word}」，交给小爱" : "交给小爱",
                 _ => $"识别结果：{kind} / {why}"
             };
             var detail = $"动作词：{(string.IsNullOrEmpty(verb) ? "无" : verb)} · 类型：{kind} · 判定：{why}";
@@ -2795,6 +2795,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 exs.Add($"“{GetString(x, "say")}” → {GetString(x, "then")}");
             }
             list.Add(new VoiceCommandGuide("会放行给小爱原声的口令", "这些非音乐或忽略词会原样交回小爱，不打断正常智能家居对话。", exs));
+        }
+        if (r.TryGetProperty("not_music", out var presets) && presets.ValueKind == JsonValueKind.Array)
+        {
+            var words = GetStringArray(r, "not_music").Concat(GetStringArray(r, "custom_not_music")).ToArray();
+            list.Add(new VoiceCommandGuide("非音乐放行词", "点歌时含有这些词就交给小爱", words));
         }
         return list.Count > 0 ? list : GetVoiceCommandGuides();
     }

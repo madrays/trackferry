@@ -96,7 +96,14 @@ public sealed partial class SayPage : Page
 
         BuildWayTabs();
         SelectWay(0);
-        BuildQuickSamples();
+        var pass = guides.FirstOrDefault(g => g.Category == "非音乐放行词")?.Examples;
+        if (pass != null)
+        {
+            WhereNonMusicText.Text = pass.Count == 0
+                ? "当前没有生效的放行词。没找到歌时交回小爱。"
+                : $"没找到歌，或点歌时含有「{string.Join("」「", pass.Take(4))}」{(pass.Count > 4 ? "等" : "")}放行词，就交给小爱。";
+        }
+        BuildQuickSamples(pass?.FirstOrDefault());
         BuildOverTabs();
         SelectOverCase(OverCases[0]);
         BuildOpeners();
@@ -185,11 +192,12 @@ public sealed partial class SayPage : Page
         }
     }
 
-    private void BuildQuickSamples()
+    private void BuildQuickSamples(string? passWord)
     {
         var palette = _services.ThemeManager.CurrentPalette;
         QuickSamplesPanel.Children.Clear();
-        var samples = new[] { $"播放{_sampleArtist}的{_sampleSong}", "帮我放首安静的歌", "收藏这首歌", "下一首", "播放今日新闻", "今天天气怎么样" };
+        var samples = new List<string> { $"播放{_sampleArtist}的{_sampleSong}", "帮我放首安静的歌", "收藏这首歌", "下一首", "今天天气怎么样" };
+        if (passWord != null) samples.Add($"播放{passWord}");
         foreach (var s in samples)
         {
             var btn = new Button

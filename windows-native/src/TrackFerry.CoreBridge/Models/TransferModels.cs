@@ -27,16 +27,23 @@ public sealed record LyricCandidatesBundle(
 public sealed record NonMusicWordsState(
     IReadOnlyList<string> Builtin,
     IReadOnlyList<string> Custom,
-    int Max)
+    int Max,
+    IReadOnlyList<string>? Off = null)
 {
-    public static List<string>? Merge(NonMusicWordsState? loaded, IEnumerable<string> incoming)
+    public int ActiveCount => Builtin.Count - (Off?.Count ?? 0) + Custom.Count;
+
+    public static NonMusicWordsState? Merge(NonMusicWordsState? loaded, IEnumerable<string> incoming)
     {
         if (loaded is null) return null;
         var merged = loaded.Custom.ToList();
         var seen = new HashSet<string>(loaded.Builtin.Concat(loaded.Custom), StringComparer.OrdinalIgnoreCase);
+        var off = loaded.Off?.ToList();
         foreach (var word in incoming)
+        {
+            off?.Remove(word);
             if (seen.Add(word)) merged.Add(word);
-        return merged;
+        }
+        return loaded with { Custom = merged, Off = off };
     }
 }
 

@@ -129,10 +129,12 @@ public sealed partial class CoreMusicRepository
         return doc is null ? null : ParseNonMusicWords(doc.RootElement);
     }
 
-    public async Task<(bool Ok, NonMusicWordsState? State, string Error)> SaveNonMusicWordsAsync(IReadOnlyList<string> words, CancellationToken ct = default)
+    public async Task<(bool Ok, NonMusicWordsState? State, string Error)> SaveNonMusicWordsAsync(IReadOnlyList<string> words, IReadOnlyList<string>? off = null, CancellationToken ct = default)
     {
         if (IsSandboxMode) return (false, null, "演示模式不支持保存");
-        var (ok, body) = await SendClientV1Async(HttpMethod.Put, "/api/intent/non-music", new { words }, ct).ConfigureAwait(false);
+        // 旧服务端拒收不认识的字段。只有读到 off 数组才回传，空数组表示恢复全部。
+        object payload = off is null ? new { words } : new { words, off };
+        var (ok, body) = await SendClientV1Async(HttpMethod.Put, "/api/intent/non-music", payload, ct).ConfigureAwait(false);
         if (!ok) return (false, null, ExtractApiErr(body, "保存放行词失败"));
         try
         {
@@ -187,7 +189,9 @@ public sealed partial class CoreMusicRepository
         }
         var max = GetInt(root, "max");
         if (max <= 0) max = 200;
-        return new NonMusicWordsState(ReadStrings(root, "builtin"), ReadStrings(root, "custom"), max);
+        var off = root.TryGetProperty("off", out var disabled) && disabled.ValueKind == JsonValueKind.Array
+            ? ReadStrings(root, "off") : null;
+        return new NonMusicWordsState(ReadStrings(root, "builtin"), ReadStrings(root, "custom"), max, off);
     }
 
     public async Task<(bool Ok, PlaylistImportPreview? Preview, string Error)> PreviewPlaylistImportAsync(

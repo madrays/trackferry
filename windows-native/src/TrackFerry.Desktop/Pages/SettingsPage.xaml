@@ -602,12 +602,14 @@
                     <Button x:Name="RetryNonMusicBtn" Content="非音乐放行词读取失败，点击重试" Visibility="Collapsed" Click="OnRetryNonMusicClick" />
                     <ContentControl x:Name="NonMusicExpander" IsEnabled="False" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="12" Padding="4,4">
+                            <TextBlock Text="点歌时，只要含有一个生效的词，就交给小爱。点掉后由 TrackFerry 找歌，曲库没有就查已开启的线上音源。都没找到就交回小爱，这时小爱可能已说完。明确说歌单、文件夹或专辑时，优先找对应列表。"
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TfInk2Brush}" />
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="NonMusicInputBox" PlaceholderText="输入放行词，可用逗号或空格一次添加多个（如：米小圈, 凯叔, 小猪佩奇）" KeyDown="OnNonMusicInputKeyDown" />
+                                <TextBox x:Name="NonMusicInputBox" PlaceholderText="关键词，用逗号或顿号分隔" KeyDown="OnNonMusicInputKeyDown" />
                                 <Button Grid.Column="1" Style="{StaticResource TfPrimaryButtonStyle}" x:Name="NonMusicAddBtn" Content="添加" Click="OnNonMusicAddClick" />
                             </Grid>
 
@@ -619,32 +621,43 @@
                             </StackPanel>
 
                             <StackPanel Spacing="6">
-                                <Grid>
-                                    <TextBlock x:Name="NonMusicCustomHeaderText" Text="已添加（0）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                                    <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="NonMusicClearBtn" HorizontalAlignment="Right" Content="清空自定义" Click="OnNonMusicClearClick" FontSize="11.5" Visibility="Collapsed" />
-                                </Grid>
-                                <StackPanel x:Name="NonMusicCustomRows" Spacing="6" />
-                            </StackPanel>
-
-                            <Border Height="1" Background="{ThemeResource TfLineBrush}" />
-
-                            <StackPanel Spacing="6">
-                                <TextBlock TextWrapping="Wrap" Text="试一句（实时验证是否会放行给小爱）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="NonMusicTestBox" PlaceholderText="例如：播放米小圈上学记" KeyDown="OnNonMusicTestKeyDown" />
-                                    <Button Grid.Column="1" Content="测试" Click="OnNonMusicTestClick" Padding="14,3" />
+                                    <TextBlock x:Name="NonMusicBuiltinHeaderText" Text="预设放行词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Button Grid.Column="1" Style="{StaticResource TfCompactButtonStyle}" x:Name="NonMusicRestoreBtn" Content="恢复预设" Click="OnNonMusicRestoreClick" FontSize="11.5" />
+                                </Grid>
+                                <StackPanel x:Name="NonMusicBuiltinRows" Spacing="6" SizeChanged="OnNonMusicRowsSizeChanged" />
+                                <TextBlock x:Name="NonMusicLegacyText" Text="升级服务端后可关闭预设词。" Foreground="{ThemeResource TfInk3Brush}" Visibility="Collapsed" />
+                            </StackPanel>
+                            <StackPanel Spacing="6">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="NonMusicCustomHeaderText" Text="自定义放行词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Button Grid.Column="1" Style="{StaticResource TfCompactButtonStyle}" x:Name="NonMusicClearBtn" Content="清空自定义" Click="OnNonMusicClearClick" FontSize="11.5" Visibility="Collapsed" />
+                                </Grid>
+                                <StackPanel x:Name="NonMusicCustomRows" Spacing="6" SizeChanged="OnNonMusicRowsSizeChanged" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{ThemeResource TfLineBrush}" />
+
+                            <StackPanel Spacing="6">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NonMusicTestBox" PlaceholderText="例如，播放睡前故事" MaxLength="100" TextChanged="OnNonMusicTestChanged" KeyDown="OnNonMusicTestKeyDown" />
+                                    <Button Grid.Column="1" Content="试一句" Click="OnNonMusicTestClick" Padding="14,3" />
                                 </Grid>
                                 <TextBlock x:Name="NonMusicTestResultText" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                             </StackPanel>
 
-                            <StackPanel Spacing="4">
-                                <Button x:Name="NonMusicToggleBuiltinBtn" Content="查看系统内置放行词" Click="OnNonMusicToggleBuiltinClick" Background="Transparent" BorderThickness="0" Padding="0,2" Foreground="{ThemeResource TfInk3Brush}" FontSize="12" />
-                                <TextBlock x:Name="NonMusicBuiltinText" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
-                            </StackPanel>
                         </StackPanel>
                     </ContentControl>
                 </StackPanel>

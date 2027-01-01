@@ -56,7 +56,7 @@ public interface IMusicRepository
     Task<NonMusicWordsState?> GetNonMusicWordsAsync(CancellationToken ct = default)
         => Task.FromResult<NonMusicWordsState?>(null);
 
-    Task<(bool Ok, NonMusicWordsState? State, string Error)> SaveNonMusicWordsAsync(IReadOnlyList<string> words, CancellationToken ct = default)
+    Task<(bool Ok, NonMusicWordsState? State, string Error)> SaveNonMusicWordsAsync(IReadOnlyList<string> words, IReadOnlyList<string>? off = null, CancellationToken ct = default)
         => Task.FromResult((false, (NonMusicWordsState?)null, "演示模式不支持保存"));
 
     Task<IntentExplainState?> ExplainIntentAsync(string text, CancellationToken ct = default)
