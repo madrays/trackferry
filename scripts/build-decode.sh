@@ -10,7 +10,19 @@ target=${1:?host | android | windows}
 out=${2:-$work/out}
 mkdir -p "$work" "$out"
 out=$(cd "$out" && pwd)
+# The parent only dispatches. Each leaf holds the same cache lock through link,
+# including first extraction and configure. The open descriptor survives the helper.
+if [[ $target == android ]]; then
+    sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
+    ndk=${ANDROID_NDK_HOME:-$sdk/ndk/27.2.12479018}
+    for abi in arm64-v8a armeabi-v7a; do
+        ANDROID_NDK_HOME="$ndk" "$root/scripts/build-decode.sh" "$abi" "$out/$abi"
+    done
+    exit
+fi
 cd "$work"
+exec 9>.build.lock
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 archive=ffmpeg-$version.tar.xz
 if [[ ! -f $archive ]]; then
     curl -fLSs --retry 3 "https://ffmpeg.org/releases/$archive" -o "$archive.$$"
@@ -20,14 +32,6 @@ echo "$sha  $archive" | shasum -a 256 -c -
 if [[ ! -f ffmpeg-$version/configure ]]; then tar -xJf "$archive"; fi
 ffmpeg="$PWD/ffmpeg-$version"
 case "$target" in
-    android)
-        sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
-        ndk=${ANDROID_NDK_HOME:-$sdk/ndk/27.2.12479018}
-        bin=$(cd "$ndk"/toolchains/llvm/prebuilt/*/bin && pwd)
-        for abi in arm64-v8a armeabi-v7a; do
-            ANDROID_NDK_HOME="$ndk" "$root/scripts/build-decode.sh" "$abi" "$out/$abi"
-        done
-        exit ;;
     arm64-v8a|armeabi-v7a)
         bin=$(cd "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin && pwd)
         arch=aarch64 triple=aarch64-linux-android

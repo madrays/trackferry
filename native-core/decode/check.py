@@ -82,3 +82,32 @@ with ThreadPoolExecutor(max_workers=2) as workers:
             job.result()
 for short in (0, 1):
     check(root / 'long.ape', short)
+
+
+def changed_source(first, replacement, short):
+    data = (root / ('tone.' + first)).read_bytes()
+
+    @reader
+    def read(_, offset, dst, size):
+        chunk = data[offset:offset + size]
+        c.memmove(dst, chunk, len(chunk))
+        return len(chunk)
+
+    info = (c.c_int64 * 4)()
+    handle = lib.tf_open(read, None, -1, short, info)
+    assert handle
+    # Reserve enough for either representation. Rejected replacements must never produce PCM.
+    buf = (c.c_float * 128)()
+    try:
+        assert lib.tf_read(handle, buf, 32) == 32
+        data = (root / ('tone.' + replacement)).read_bytes()
+        assert lib.tf_seek(handle, 0) == -1
+        assert lib.tf_read(handle, buf, 32) == -1, (first, replacement)
+        assert lib.tf_seek(handle, 0) == -1
+    finally:
+        lib.tf_close(handle)
+
+
+for short in (0, 1):
+    changed_source('tak', 'aiff', short)
+    changed_source('aiff', 'opus', short)

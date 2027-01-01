@@ -28,7 +28,7 @@ cargo test --workspace --locked
 
 ## 扩展音频解码
 
-手机和电视用 NDK 27.2.12479018（可用 ANDROID_NDK_HOME 指定），Windows 安装包在发送源码前用 Zig 0.14.1 交叉编译 x64 DLL。构建主机需要 Bash、curl、shasum、支持 xz 的 tar、make 和 C 编译器。首次从 FFmpeg 官方下载源码并校验 SHA-256，缓存放在仓库的 build/run/decode。只启用指定的音频解封装、解码和重采样，禁用网络、协议、GPL、非自由组件和外部库自动探测。见[许可](../docs/credits.md)。
+手机和电视用 NDK 27.2.12479018（可用 ANDROID_NDK_HOME 指定），Windows 安装包在发送源码前用 Zig 0.14.1 交叉编译 x64 DLL。构建主机需要 Bash、Python 3、curl、shasum、支持 xz 的 tar、make 和 C 编译器。首次从 FFmpeg 官方下载源码并校验 SHA-256，缓存放在仓库的 build/run/decode。只启用指定的音频解封装、解码和重采样，禁用网络、协议、GPL、非自由组件和外部库自动探测。见[许可](../docs/credits.md)。
 
 单独使用 Media3 的解码扩展还要为 APE 等文件补解封装和定位，逐个接 Rust 解码器也要分别维护这些逻辑。三端共用的库只处理新增容器，Android 的 Opus 等已支持格式仍交给 Media3。每个解码器只用一个工作线程，允许下一首和当前曲同时打开。高采样率会增加解码负担，Android 输出 16 位 PCM，最高 96 kHz，桌面输出浮点 PCM，最高 192 kHz。桌面原有的均衡、频谱和 WASAPI 输出在解码后继续处理。
 
@@ -36,6 +36,7 @@ cargo test --workspace --locked
 
 ```sh
 scripts/build-decode.sh android
+python3 native-core/decode/check_parallel.py  # 并行编两个安卓应用，检查共享目录互斥及两份产物
 # 未安装 Zig 的构建机可在项目内准备，再设置一次 ZIG
 # python3 -m pip install --target build/run/zig ziglang==0.14.1
 # export ZIG="$PWD/build/run/zig/ziglang/zig"

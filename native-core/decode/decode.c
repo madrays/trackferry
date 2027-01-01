@@ -272,8 +272,12 @@ int tf_seek(Audio *a, int64_t frame) {
         int rate = a->rate, channels = a->channels;
         clear(a);
         *a = (Audio){ .read_at = a->read_at, .source = a->source, .size = a->size, .pcm16 = a->pcm16 };
-        if (start(a) < 0 || rate != a->rate || channels != a->channels)
-            return a->io_error ? TF_IO : TF_BAD_AUDIO;
+        if (start(a) < 0 || rate != a->rate || channels != a->channels) {
+            // The consumer still owns buffers sized for the original stream.
+            int failure = a->io_error ? TF_IO : TF_BAD_AUDIO;
+            clear(a);
+            return failure;
+        }
     }
     while (frame > a->position) {
         int n = tf_read(a, NULL, FFMIN(frame - a->position, 8192));
