@@ -21,7 +21,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 internal object LocalFormats {
-    const val ORIGINALS = "opus,ape,wv,aiff,aif,dsf,dff,tta,tak,mpc,dts"
+    private val bundled = linkedSetOf("opus", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "tak", "mpc", "dts")
     val available by lazy {
         try {
             val host = System.getProperty("trackferry.test.decoder")
@@ -29,7 +29,8 @@ internal object LocalFormats {
             true
         } catch (_: UnsatisfiedLinkError) { false }
     }
-    val originals get() = if (available) ORIGINALS else "opus"
+    val supported by lazy { if (available) bundled else setOf("opus") }
+    val originals by lazy { supported.joinToString(",") }
     private val types = setOf("audio/x-ape", "audio/x-wavpack", "audio/aiff", "audio/x-dsf", "audio/x-dff",
         "audio/x-tta", "audio/x-tak", "audio/x-musepack", "audio/vnd.dts", "audio/x-ms-wma")
 

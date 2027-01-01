@@ -253,12 +253,13 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         }
     }
 
-    internal string WmaDownloadKey(TrackItem track, AudioQuality quality, bool original)
+    internal string WmaDownloadKey(TrackItem track, AudioQuality quality, bool original) =>
+        DownloadKey(track, quality == AudioQuality.Original && !original
+            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString());
+
+    internal string DownloadKey(TrackItem track, string options)
     {
         var scope = WmaScope;
-        // 保留已有原件及按码率下载的键。原文件档位下另存的 MP3 不能占用原件的位置。
-        var options = quality == AudioQuality.Original && !original
-            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString() + repository.Originals(track, quality);
         return scope + "/" + Key(scope, "", track, options);
     }
 

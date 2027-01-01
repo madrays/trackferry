@@ -88,22 +88,30 @@ public sealed partial class CoreMusicRepository
         };
     }
 
-    private string? PinnedFile(TrackItem track, AudioQuality quality, bool compatibleOnly = false)
+    // Downloads are explicit user choices. Prefer the exact variant, then an older
+    // pinned copy. Never publish a compatible file under the declared original key.
+    private string? PinnedFile(TrackItem track, AudioQuality quality, bool compatibleOnly)
     {
         EnsureDownloadsLoaded();
         bool Usable(string path) => !compatibleOnly || !track.IsOriginal(path);
-        foreach (var rate in new[] { quality, AudioQuality.Original, AudioQuality.High320, AudioQuality.Standard192, AudioQuality.Low128 }.Distinct())
+        string? Find(string options)
         {
-            var key = PlaybackCache.WmaDownloadKey(track, rate, true);
+            var key = PlaybackCache.DownloadKey(track, options);
             lock (_localDownloads)
             {
-                if (!_offlinePaths.TryGetValue(key, out var file) || !File.Exists(file) || !Usable(file)) continue;
+                if (!_offlinePaths.TryGetValue(key, out var file) || !File.Exists(file) || !Usable(file)) return null;
                 var size = new FileInfo(file).Length;
-                if (size > 1024 && _localDownloads.Any(x => x.DownloadKey == key && x.Status == "Completed" &&
-                    x.TotalBytes == size && x.DownloadedBytes == size)) return file;
+                return size > 1024 && _localDownloads.Any(x => x.DownloadKey == key && x.Status == "Completed" &&
+                    x.TotalBytes == size && x.DownloadedBytes == size) ? file : null;
             }
         }
-        // 旧清单按歌曲编号存放，保留升级前已下载的文件。
+        foreach (var rate in new[] { quality, AudioQuality.Original, AudioQuality.High320, AudioQuality.Standard192, AudioQuality.Low128 }.Distinct())
+        {
+            var declaration = compatibleOnly ? "" : Originals(track, rate);
+            if (Find(rate.ToString() + declaration) is { } exact) return exact;
+            if (declaration.Length > 0 && track.ExtendedFormat() != null &&
+                Find(rate.ToString()) is { } legacy && !track.IsOriginal(legacy)) return legacy;
+        }
         var previous = TryGetCompletedOfflineFile(track.Id);
         return previous != null && Usable(previous) ? previous : null;
     }
@@ -114,9 +122,10 @@ public sealed partial class CoreMusicRepository
         if (string.IsNullOrWhiteSpace(root) || scope != PlaybackCache.WmaScope) return null;
         var reference = long.TryParse(track.Id, out _) || track.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase)
             ? track.Id : "online:" + track.Id;
-        var url = $"{root}/api/client/v1/download/{Uri.EscapeDataString(reference)}?quality={QualityParameter(quality)}{Originals(track, quality)}" +
+        var declaration = Originals(track, quality);
+        var url = $"{root}/api/client/v1/download/{Uri.EscapeDataString(reference)}?quality={QualityParameter(quality)}{declaration}" +
             $"&title={Uri.EscapeDataString(track.Title)}&artist={Uri.EscapeDataString(track.ArtistName)}";
-        var key = PlaybackCache.WmaDownloadKey(track, quality, true);
+        var key = PlaybackCache.DownloadKey(track, quality.ToString() + declaration);
         var path = await SaveAudioAsync(url, GetOfflineFilePrefix(key), null, null, ct,
             downloadScope: scope, permanent: true).ConfigureAwait(false);
         if (path == null || scope != PlaybackCache.WmaScope) return null;

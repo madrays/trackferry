@@ -1353,6 +1353,7 @@ mod tests {
                 config: None,
                 start: Some(rx),
                 fail_at: None,
+                packet_frames: None,
             }));
             engine.set_volume(1.0).unwrap();
             engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();

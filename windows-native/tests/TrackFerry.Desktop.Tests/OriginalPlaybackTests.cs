@@ -161,6 +161,35 @@ public sealed partial class PlaybackPreloadTests
     }
 
     [Fact]
+    public async Task ADownloadedOriginalAndCompatibilityCopyKeepSeparateKeysAcrossDecoderChanges()
+    {
+        using var s = new Scene();
+        var song = Next with { Format = "APE" };
+        s.Http.Intercept = request =>
+        {
+            if (!request.RequestUri!.AbsolutePath.Contains("/download/")) return null;
+            var direct = request.RequestUri.Query.Contains("originals=ape");
+            var bytes = Bytes();
+            (direct ? "MAC "u8 : "ID3 "u8).CopyTo(bytes);
+            var result = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            result.Content.Headers.ContentType = new(direct ? "audio/x-ape" : "audio/mpeg");
+            return Task.FromResult(result);
+        };
+        var mp3 = await s.Repo.EnqueueDownloadAsync(song, AudioQuality.Original);
+        s.Audio.HasLocalDecoder = true;
+        var original = await s.Repo.EnqueueDownloadAsync(song, AudioQuality.Original);
+        Assert.Equal("Completed", mp3.Status);
+        Assert.Equal("Completed", original.Status);
+        Assert.NotEqual(mp3.DownloadKey, original.DownloadKey);
+        await s.Routes.EvaluateRouteAsync();
+        Assert.EndsWith(".ape", await s.Repo.ResolveStreamUriAsync(song, AudioQuality.Original));
+        Assert.EndsWith(".mp3", s.Repo.CompatibilityStream(song));
+        s.Audio.HasLocalDecoder = false;
+        Assert.EndsWith(".mp3", await s.Repo.ResolveStreamUriAsync(song, AudioQuality.Original));
+        Assert.Equal(2, (await s.Repo.GetDownloadTasksAsync()).Count);
+    }
+
+    [Fact]
     public async Task PausingWhileTheReplacementLoadsPreventsTheFirstWrite()
     {
         using var s = new Scene();

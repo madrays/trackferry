@@ -31,7 +31,19 @@ internal data class LibraryAudio(
     }.build()
 
     companion object {
-        val OpusOriginal = LibraryAudio("original", originals = "opus")
+        // Only the declared format of this track participates in its URL and cache key.
+        // TV has no per-item format, so it sends the full list from the same capabilities.
+        private val variants by lazy {
+            LocalFormats.supported.associateWith { LibraryAudio("original", originals = it) }
+        }
+        val originalKeys by lazy { variants.values.mapTo(linkedSetOf()) { it.cacheQuality } }
+
+        fun select(quality: String, format: String, wma: Boolean): LibraryAudio {
+            if (wma) return if (quality == "original" && LocalFormats.available)
+                LibraryAudio(quality, wmaOriginal = true) else WmaMp3
+            if (quality == "original") variants[format.lowercase()]?.let { return it }
+            return LibraryAudio(quality)
+        }
 
         // 无扩展库的设备以及指定低码率时仍沿用兼容副本。
         val WmaMp3 = LibraryAudio("320", "mp3", wmaMp3 = true)
@@ -40,11 +52,13 @@ internal data class LibraryAudio(
 
         fun playbackVariant(parts: List<String>): String? = when {
             "wma=mp3" in parts -> WMA_MP3_CACHE
-            "originals=${OpusOriginal.originals}" in parts && "quality=original" in parts -> OpusOriginal.cacheQuality
+            "quality=original" in parts -> parts.firstNotNullOfOrNull { part ->
+                if (part.startsWith("originals=")) variants[part.substringAfter('=')]?.cacheQuality else null
+            }
             else -> null
         }
 
-        fun tier(key: String) = if (key == OpusOriginal.cacheQuality) OpusOriginal.quality else key
+        fun tier(key: String) = if (key in originalKeys) "original" else key
     }
 }
 

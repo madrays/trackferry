@@ -970,7 +970,7 @@ class AudioCacheManager(
             return null
         }
 
-        private val downloadQualities = QualityTier.entries.map { it.key } + LibraryAudio.OpusOriginal.cacheQuality
+        private val downloadQualities = QualityTier.entries.map { it.key } + LibraryAudio.originalKeys
 
         fun extractQualityFromUri(uriString: String): String? {
             val query = uriString.substringAfter('?', "")

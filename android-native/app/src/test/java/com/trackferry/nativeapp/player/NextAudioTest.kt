@@ -228,6 +228,59 @@ class NextAudioTest {
         return getMediaItemAt(1)
     }
 
+    @Test fun extendedPreloadAndDirectStreamUseTheSameVariantAndPlayer() = withPair { phone, player ->
+        val song = queue[1].copy(qualityLabel = "APE 16/44.1")
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val enabled = com.trackferry.audio.LocalFormats.available
+        val key = checkNotNull(repo.preloadKey(song, "original", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        val request = checkNotNull(repo.preloadRequest(key))
+        val declared = if (enabled) "ape" else null
+        assertEquals(declared, request.url.queryParameter("originals"))
+        if (enabled) cache.putLocalFile(song.id, "old-mp3".toByteArray(), "original")
+        phone.playQueue(listOf(song))
+        val live = checkNotNull(player.currentMediaItem?.localConfiguration)
+        assertEquals(declared, live.uri.getQueryParameter("originals"))
+        assertEquals("original", live.uri.getQueryParameter("quality"))
+        assertEquals(live.customCacheKey, "${song.id}@@${key.audio.cacheQuality}")
+        phone.playQueue(listOf(queue.first(), song))
+        val opens = player.opens
+        assertEquals(queue.first().id, repo.playHistory.value.first().trackId)
+        if (enabled) {
+            responseBytes = File(System.getProperty("trackferry.test.samples"), "1.ape").readBytes()
+            responseType = "audio/x-ape"
+        }
+        cache.preload(key, request, responseBytes.size.toLong() + 1) { true }
+        val staged = checkNotNull(player.waitForNext().localConfiguration)
+        assertEquals(live.customCacheKey, staged.customCacheKey)
+        org.junit.Assert.assertArrayEquals(responseBytes, File(staged.uri.path!!).readBytes())
+        player.cross()
+        assertEquals(opens, player.opens)
+        assertEquals(1, player.mediaItemCount)
+        assertEquals(song.id, store.state.value.currentTrack?.id)
+        assertEquals(350L, player.currentPosition)
+        // Recent repeats of a track replace its previous history row.
+        assertEquals(listOf(song.id, queue.first().id), repo.playHistory.value.map { it.trackId })
+    }
+
+    @Test fun declaredFormatKeysSurviveDownloadsAndReturnToNormalQualityOnResume() = runBlocking {
+        for ((index, format) in listOf("ape", "wv", "aif", "aiff", "opus", "dsf", "dff", "tta", "tak", "mpc", "dts").withIndex()) {
+            val song = queue[1].copy(id = (100 + index).toString(), qualityLabel = format.uppercase(), streamUrl = null)
+            val key = checkNotNull(repo.preloadKey(song, "original", "demo:1", "mp3"))
+            val url = checkNotNull(repo.preloadRequest(key)).url
+            val declared = format.takeIf { it == "opus" || com.trackferry.audio.LocalFormats.available }
+            assertEquals(declared, url.queryParameter("originals"))
+            assertEquals(if (declared == null) "original" else "original-$format", key.audio.cacheQuality)
+            val saved = cache.downloadTrack(song.id, url.toString(), isPinned = true).getOrThrow()
+            assertEquals(saved, cache.getCompleteFileByUri(url.toString()))
+            val lower = checkNotNull(repo.libraryAudio(song.copy(streamUrl = api.streamUrl(base, song.id, "original") +
+                "&originals=$format"), "192", "aac"))
+            assertNull(lower.url(url.toString()).queryParameter("originals"))
+            val entry = checkNotNull(cache.findPlaybackEntry(song.id, lower.cacheQuality, offline = true))
+            assertEquals(saved.path, entry.filePath)
+            assertEquals("original", lower.playbackQuality("192", entry))
+        }
+    }
+
     @Test fun opusSeamAndStreamSelectTheSameOriginalInsteadOfAnOlderCompatibilityCopy() = withPair { phone, player ->
         val song = queue[1].copy(qualityLabel = "OPUS")
         store.setQualityTier(QualityTier.Original, applyImmediately = false)
@@ -607,7 +660,11 @@ class NextAudioTest {
         assertEquals(if (enabled) "original" else "mp3", stream.queryParameter("wma"))
         assertEquals(stream.queryParameter("wma"), request.url.queryParameter("wma"))
         assertEquals(stream.queryParameter("originals"), request.url.queryParameter("originals"))
-        if (enabled) assertTrue("ape" in stream.queryParameter("originals").orEmpty().split(','))
+        // WMA uses its own parameter. APE is declared only on an APE request.
+        assertNull(stream.queryParameter("originals"))
+        val ape = queue.first().copy(qualityLabel = "APE")
+        val selected = checkNotNull(repo.libraryAudio(ape, "original", "aac"))
+        assertEquals(if (enabled) "ape" else null, selected.url(base).queryParameter("originals"))
         assertEquals("mp3", repo.libraryAudio(wmaTrack(), "192", "aac")!!.url(base).queryParameter("wma"))
     }
 
@@ -641,7 +698,8 @@ class NextAudioTest {
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
         player.listener.onPlayerError(failed)
         val copyKey = player.item.localConfiguration!!.customCacheKey
-        cache.putLocalFile(song.id, "unreadable".toByteArray(), "original", isPinned = true)
+        val original = checkNotNull(repo.libraryAudio(song, "original", "mp3"))
+        cache.putLocalFile(song.id, "unreadable".toByteArray(), original.cacheQuality, isPinned = true)
         player.position = 24000L
         player.listener.onPlayerError(PlaybackException("offline", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
         phone.resumeAfterRoute()
@@ -666,6 +724,11 @@ class NextAudioTest {
         assertEquals(queue[1].id, player.item.mediaId)
         assertEquals(reason, store.state.value.notice?.text)
     }
+
+    // Without the module the original tier also has to request MP3. With it installed,
+    // exercise the same compatibility path by explicitly choosing a compressed tier.
+    private val wmaCompatibilityTier get() = if (com.trackferry.audio.LocalFormats.available)
+        QualityTier.High320 else QualityTier.Original
 
     private fun wmaTrack() = ClientApiService.parseTrackObject(
         JSONObject("""{"id":12,"format":"wma","source_kind":"feiniu","bits":16,"sample_rate":44100}"""),
@@ -696,7 +759,7 @@ class NextAudioTest {
     @Test fun wmaPlaysAndPreloadsTheSameMp3WithoutChangingAacOrUsingAnOldOriginal() = withPlayer { phone, player ->
         val prefs = AppPreferences(context)
         prefs.saveWebCodec("aac")
-        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        store.setQualityTier(wmaCompatibilityTier, applyImmediately = false)
         val track = wmaTrack()
         val song = track.copy(streamUrl = track.streamUrl + "&codec=aac&wma=original")
         cache.putLocalFile(song.id, "raw".toByteArray(), "original", isPinned = true)
@@ -713,7 +776,7 @@ class NextAudioTest {
             assertEquals("abcdef", bytes.decodeToString())
         } finally { source.close() }
         val stream = requests.single().url
-        val key = checkNotNull(repo.preloadKey(song, "original", phone.listening.partition, "aac"))
+        val key = checkNotNull(repo.preloadKey(song, wmaCompatibilityTier.key, phone.listening.partition, "aac"))
         assertEquals(key, repo.preloadKey(song, "128", phone.listening.partition, "mp3"))
         val request = checkNotNull(repo.preloadRequest(key))
         assertEquals("/music/api/client/v1/stream/12", stream.encodedPath)
@@ -737,7 +800,7 @@ class NextAudioTest {
         assertEquals("audio/mpeg", preloaded.mimeType)
         assertEquals(local.customCacheKey, preloaded.customCacheKey)
         assertEquals("aac", prefs.loadWebCodec())
-        assertEquals(QualityTier.Original, store.state.value.qualityTier)
+        assertEquals(wmaCompatibilityTier, store.state.value.qualityTier)
         assertEquals(2, requests.size)
     }
 
@@ -756,7 +819,7 @@ class NextAudioTest {
     @Test fun offlineDownloadAndHandoffUseTheSameWmaCopyAcrossQualityChanges() = withPlayer { phone, player ->
         val scope = CoroutineScope(Job() + Dispatchers.IO)
         try {
-            val downloads = NetworkRepository(context, api, RouteSelector(api), { config }, { route },
+            val downloads = NetworkRepository(context, api, RouteSelector(api), { config.copy(lanQuality = wmaCompatibilityTier) }, { route },
                 scope = scope, audioCacheManagerProvider = { cache })
             downloads.awaitMirror()
             val song = wmaTrack()
@@ -882,7 +945,7 @@ class NextAudioTest {
         }
         try {
             val song = wmaTrack().copy(streamUrl = null)
-            store.setQualityTier(QualityTier.Original, false)
+            store.setQualityTier(wmaCompatibilityTier, false)
             store.setQueue(listOf(queue.first(), song))
             audio.tickAndWait(parent, 0)
             audio.tickAndWait(parent, 5_000)
@@ -891,7 +954,7 @@ class NextAudioTest {
             audio.tickAndWait(parent, 10_000)
             audio.tickAndWait(parent, 15_000)
             assertEquals("mp3", requests.single().url.queryParameter("wma"))
-            assertEquals("abcdef", audio.startPlayback(song, "original")?.readText())
+            assertEquals("abcdef", audio.startPlayback(song, wmaCompatibilityTier.key)?.readText())
         } finally { scope.cancel() }
     }
 

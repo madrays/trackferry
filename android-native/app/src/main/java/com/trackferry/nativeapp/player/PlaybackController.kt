@@ -238,7 +238,7 @@ class PlaybackController(
     private fun Track.extendedOriginal(): Boolean {
         if (libraryNumber() == null) return false
         val format = qualityLabel.substringBefore(' ').lowercase()
-        return format == "wma" || format in LocalFormats.ORIGINALS.split(',')
+        return format == "wma" || format in LocalFormats.supported
     }
 
     private val playerListener = object : Player.Listener {
@@ -265,10 +265,8 @@ class PlaybackController(
             occurrence = ++nextOccurrence
             installedOccurrence = occurrence
             activeTrackId = next.track.id
-            activeQualityKey = next.quality.takeUnless { it == LibraryAudio.WMA_MP3_CACHE } ?: state.qualityTier.key
-            localCopy.value = next.track.id.takeIf {
-                next.key.audio.wmaMp3 || next.quality == LibraryAudio.WMA_MP3_CACHE
-            }
+            activeQualityKey = next.quality
+            localCopy.value = next.track.id.takeIf { next.mp3 }
             preloadedUri = mediaItem.localConfiguration?.uri.takeIf { next.temporary }
             networkStream = false
             interrupted = null
