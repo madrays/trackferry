@@ -32,15 +32,17 @@ internal fun Context.showQueueSize(total: Int, loaded: Int) {
 
 private fun String.refKey() = toLongOrNull()?.let { JSONObject().put("id", it) } ?: JSONObject().put("online", this)
 internal val MediaItem.identity: String? get() = mediaRef(mediaId)
-/** 媒体编号「nas/曲目或在线 key/随机串」里的那首歌；按歌名记下的 key 里可能带斜杠，所以从两头切。 */
+/** 媒体编号「nas/曲目或在线 key/条目标识」里的那首歌；按歌名记下的 key 里可能带斜杠，所以从两头切。 */
 internal fun mediaRef(mediaId: String?): String? = mediaId?.takeIf { it.startsWith("nas/") }?.removePrefix("nas/")?.substringBeforeLast('/')?.takeIf { it.isNotEmpty() }
 
 /** 与 [MediaItem.identity] 对得上的编号：在线歌是它的 key，曲库歌是数字编号。 */
 internal val NasTrack.identity: String get() = online.ifBlank { id.toString() }
 
-internal fun NasTrack.mediaItem(withUri: Boolean): MediaItem {
+internal fun NasTrack.mediaItem(withUri: Boolean, loadId: String? = null): MediaItem {
     val key = identity
-    val media = MediaItem.Builder().setMediaId("nas/$key/${UUID.randomUUID()}")
+    // 回执可能在换歌后重发。只给这次指定的起播条目加标记，沿用旧服认识的 entry。
+    val entry = loadId?.let { "load-$it" } ?: UUID.randomUUID().toString()
+    val media = MediaItem.Builder().setMediaId("nas/$key/$entry")
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
             .setExtras(Bundle().apply {
                 putString("cover", cover)
@@ -570,13 +572,15 @@ internal class TvRemote(
                     if (NasPlayback.connection !== nas || revision != before || player.currentMediaItem?.mediaId.orEmpty() != source) {
                         reply(id,false,"电视播放内容已变化"); return
                     }
-                    val media = tracks.map { it.mediaItem(true) }
+                    val start = if (action == "insert") 0 else index.coerceIn(0, tracks.lastIndex)
+                    val media = tracks.mapIndexed { i, track ->
+                        track.mediaItem(true, id.takeIf { action == "load" && i == start })
+                    }
                     if (action == "insert" && player.currentMediaItem?.identity != null) {
                         val at = if (cmd.optString("queue_mode") == "next") player.currentMediaItemIndex+1 else player.mediaItemCount
                         if (player.mediaItemCount >= MAX_QUEUE) { reply(id,false,"播放队列已满"); return }
                         player.addMediaItems(at, media.take(MAX_QUEUE - player.mediaItemCount)); reply(id,true); return
                     }
-                    val start = if (action == "insert") 0 else index.coerceIn(0, media.lastIndex)
                     player.setMediaItems(media,start,pos)
                     player.startMode(cmd.optString("mode"))
                     setContinuation(cmd.optBoolean("drift", false), cmd.optString("list"), cmd.optString("playlist_id"), cmd.optLong("session_ms"))

@@ -93,3 +93,54 @@ func TestRemoteExpiryReconnectAndCancellation(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLoadReceiptRetryCannotAuthorizeAnotherEntry(t *testing.T) {
+	for _, which := range []string{"retry", "old-tv", "lost-reply", "reconnected", "same-entry", "new-load"} {
+		t.Run(which, func(t *testing.T) {
+			m := NewRemote()
+			h := Heartbeat{Epoch: "tv", Sequence: 1}
+			m.Sync("tv", h)
+			load, err := m.Submit("tv", Command{Action: "load", Items: []Ref{{ID: 1}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Sequence++
+			h.Playback = Playback{Revision: "r", Entry: "nas/1/load-" + load.ID, Current: Ref{ID: 1}, Phase: "playing", Count: 1}
+			h.Result = &Result{ID: load.ID, State: "done"}
+			lost := h
+			if which == "lost-reply" {
+				m.Sync("tv", h)
+			}
+			// 首次上报没到，或只有回包丢了。重试仍带 A 的成功回执，B 甚至可以是同一首。
+			h.Sequence++
+			switch which {
+			case "retry", "lost-reply":
+				h.Playback.Entry = "nas/2/user"
+				h.Playback.Current = Ref{ID: 2}
+			case "old-tv":
+				h.Playback.Entry = "nas/1/old-uuid"
+			}
+			if !m.Sync("tv", h).ResultAccepted || m.Status("tv", load.ID).State != "done" {
+				t.Fatal("已确认播放的结果丢失")
+			}
+			m.Sync("tv", lost)
+			switch which {
+			case "reconnected":
+				m.Sync("tv", Heartbeat{Epoch: "next", Sequence: 1, Playback: h.Playback})
+				m.Sync("tv", lost)
+			case "new-load":
+				if _, err := m.Submit("tv", Command{Action: "load", Items: []Ref{{ID: 2}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = m.Submit("tv", Command{Action: "pause", UndoLoad: load.ID})
+			if which == "same-entry" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, ErrMoved) {
+				t.Fatalf("旧回执撤回了后来选的歌: %v", err)
+			}
+		})
+	}
+}

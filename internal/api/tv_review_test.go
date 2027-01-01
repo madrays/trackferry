@@ -79,11 +79,12 @@ func TestTVClippedMissingAndGuardedPause(t *testing.T) {
 	if cmd == nil || len(cmd.Items) != 3 || cmd.Index != 1 || cmd.Items[1].ID != 1 || cmd.Total != 170000 {
 		t.Fatalf("%+v", cmd)
 	}
-	report(3, "heard", cmd.ID)
+	entry := "nas/1/load-" + cmd.ID
+	report(3, entry, cmd.ID)
 	undo := `{"action":"pause","load_id":"` + cmd.ID + `"}`
 	send("", undo, 202)
-	pause := report(4, "heard", "")
-	if pause == nil || pause.Entry != "heard" || pause.Revision != "r" {
+	pause := report(4, entry, "")
+	if pause == nil || pause.Entry != entry || pause.Revision != "r" {
 		t.Fatal(pause)
 	}
 	report(5, "new", pause.ID)

@@ -165,6 +165,20 @@ func (r *Remote) expire(d *remoteDevice) {
 	}
 }
 
+// 电视可能在换歌后重发上次加载的成功回执。只有本次起播条目的
+// mediaId 带着指令编号。旧电视只发随机串，仍确认成功，但不授予撤回权限。
+func (c *Command) playingLoad(p Playback) bool {
+	if c.Action != "load" || c.Index < 0 || c.Index >= len(c.Items) {
+		return false
+	}
+	item := c.Items[c.Index]
+	key := item.Online
+	if item.ID > 0 {
+		key = strconv.FormatInt(item.ID, 10)
+	}
+	return key != "" && p.Entry == "nas/"+key+"/load-"+c.ID
+}
+
 func (r *Remote) Sync(id string, h Heartbeat) Update {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -196,8 +210,11 @@ func (r *Remote) Sync(id string, h Heartbeat) Update {
 		}
 		h.Playback.At = r.now().UnixMilli()
 		d.playback, d.sequence, d.seen = h.Playback, h.Sequence, r.now()
+		if d.loadID != "" && (d.loadRevision != h.Playback.Revision || d.loadEntry != h.Playback.Entry) {
+			d.loadID = ""
+		}
 		if h.Result != nil && d.pending != nil && h.Result.ID == d.pending.ID {
-			if d.pending.Action == "load" && h.Result.State == "done" {
+			if h.Result.State == "done" && d.pending.playingLoad(h.Playback) {
 				d.loadID, d.loadRevision, d.loadEntry = h.Result.ID, h.Playback.Revision, h.Playback.Entry
 			}
 			d.finish(*h.Result)
