@@ -960,8 +960,11 @@ function interrupt(a: HTMLAudioElement, since = recovery.since || Date.now()) {
   if (!s.reconnecting) {
     r.at = intendedPosition();
     r.session = line?.id ?? '';
-    r.until ||= since + 60_000;
-    expiry = setTimeout(cancelPendingPlay, r.until - Date.now());
+    if (since >= r.until) {
+      r.until = since + 60_000;
+      r.tries = 0;
+    }
+    expiry = setTimeout(cancelPendingPlay, Math.max(0, r.until - Date.now()));
   }
   unload(a, true);
   yieldNetwork();

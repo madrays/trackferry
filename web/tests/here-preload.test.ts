@@ -1030,6 +1030,28 @@ test('断流等待时拖动保留新位置，原流不能在稍后复活', async
   assert.equal(audio.currentTime, 35);
 });
 
+test('长音频第 5 分钟续播成功，第 30 分钟再断流有新的一分钟和三次机会', async (t) => {
+  playSongsHere('有声书', [{ key: 't1', track_id: 1, title: '第一章', artist: '甲', duration_ms: 3600000 }]);
+  await settle();
+  const duration = audio.duration;
+  t.after(() => { audio.duration = duration; });
+  audio.duration = 3600;
+  audio.ready();
+  const start = Date.now();
+  let time = start;
+  t.mock.method(Date, 'now', () => time);
+  for (const at of [300, 1800, 1801, 1802]) {
+    time = start + at * 1000;
+    audio.tick(at);
+    audio.fail(2);
+    await reconnect();
+    playable();
+    audio.emit('playing');
+    assert.deepEqual([hereNow().on, audio.currentTime], [true, at]);
+  }
+  assert.equal(audio.plays, 5);
+});
+
 test('短时间内第二次断流仍用第一次的截止点', async (t) => {
   await play();
   const now = Date.now();
