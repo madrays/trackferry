@@ -212,12 +212,12 @@ internal class NextAudio(
         lookup = scope.launch {
             val candidate = try {
                 withContext(Dispatchers.IO) {
-                    val entry = cache.playbackEntry(track.id, key.audio.cacheQuality, downloads || repo.isOffline) {
+                    val entry = cache.findPlaybackEntry(track.id, key.audio.cacheQuality, downloads || repo.isOffline) {
                         repo.offlineWma(track, key.owner)
                     }
                     val file = if (entry != null) File(entry.filePath) else if (!downloads) cache.preloads.prepared(key) else null
                     val actual = if (key.audio.wmaMp3) quality else entry?.quality ?: quality
-                    file?.let { NextMedia(player, request, state, index, key, entry == null, actual, it) }
+                    file?.let { NextMedia(player, request, state, index, key, entry, actual, it) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

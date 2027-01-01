@@ -96,7 +96,9 @@ class NextAudioTest {
                 .body(responseBytes.toResponseBody(responseType.toMediaType())).build()
         }.build()
     private val api = ClientApiService(http)
-    private val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), http)
+    private val indexStore = InMemoryCacheIndexStore()
+    private var cacheClock = 0L
+    private val cache = AudioCacheManager(context.cacheDir, indexStore, http, clockMs = { cacheClock.takeIf { it > 0L } ?: System.currentTimeMillis() })
     private val repo = NetworkRepository(context, api, RouteSelector(api), { config }, { route },
         scope = CoroutineScope(Job().apply { cancel() }), audioCacheManagerProvider = { cache })
     private val queue = listOf("11", "12", "13").map { FakeMvHost.track(it).copy(streamUrl = api.streamUrl(base, it, "original")) }
@@ -161,6 +163,7 @@ class NextAudioTest {
             ended = false
         }
         override fun addMediaItem(mediaItem: MediaItem) { items.add(mediaItem) }
+        override fun clearMediaItems() { items.clear(); index = 0; at = 0L }
         override fun removeMediaItem(position: Int) {
             items.removeAt(position)
             if (index > position) index--
@@ -172,11 +175,18 @@ class NextAudioTest {
         override fun getDuration() = 180_000L
         override fun getCurrentPosition() = at
         override fun getTotalBufferedDuration() = 60_000L
-        override fun getPlaybackState() = if (ended) Player.STATE_ENDED else Player.STATE_READY
+        private var stopped = false
+        override fun stop() { stopped = true }
+        override fun getPlaybackState() = when {
+            stopped -> Player.STATE_IDLE
+            ended -> Player.STATE_ENDED
+            else -> Player.STATE_READY
+        }
+        override fun seekTo(mediaItemIndex: Int, positionMs: Long) { index = mediaItemIndex; at = positionMs }
         override fun getPlayWhenReady() = running
-        override fun isPlaying() = running && !ended
+        override fun isPlaying() = running && !ended && !stopped
         override fun seekTo(positionMs: Long) { at = positionMs }
-        override fun prepare() = Unit
+        override fun prepare() { stopped = false }
         override fun play() { running = true }
         override fun pause() { running = false }
         fun cross() {
@@ -206,6 +216,77 @@ class NextAudioTest {
             }
         }
         return getMediaItemAt(1)
+    }
+
+    @Test fun stagingDoesNotPromoteAnUnheardSongInTheEvictionOrder() = withPair { phone, player ->
+        cacheClock = 10L
+        val old = cache.putLocalFile("12", ByteArray(1024), "320")
+        cacheClock++
+        val newer = cache.putLocalFile("13", ByteArray(1024), "320")
+        cacheClock++
+        phone.playQueue(queue)
+        player.waitForNext()
+        phone.nextAudio!!.withdraw()
+        cache.setLimitBytes(1024)
+        assertFalse(old.exists())
+        assertTrue(newer.exists())
+    }
+
+    @Test fun stagingTouchesTheFileOnlyWhenPlaybackActuallyCrosses() = withPair { phone, player ->
+        cacheClock = 10L
+        cache.putLocalFile("12", ByteArray(1024), "320")
+        cacheClock++
+        phone.playQueue(queue)
+        player.waitForNext()
+        cacheClock++
+        player.cross()
+        assertEquals(cacheClock, indexStore.get("12", "320")!!.lastAccessedMs)
+    }
+
+    @Test fun revokedAutoTransitionDoesNotRestartThePreviousIntroWhileResolving() = withPair { phone, player ->
+        cache.putLocalFile("12", ByteArray(1024), "320")
+        phone.playQueue(queue)
+        val old = player.waitForNext()
+        // 播放线程已过接缝，主线程还没处理 AUTO。此时把第三首移到下一位，取流要等两秒。
+        player.index = 1
+        store.moveQueueItem(2, 1)
+        repo.updateSimulation { it.copy(slowNetworkMs = 2_000L) }
+        player.listener.onMediaItemTransition(old, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        assertEquals("13", store.state.value.currentTrack?.id)
+        assertFalse("取流期间不应重新播放上一首", player.isPlaying)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_100L))
+        assertEquals("13", player.currentMediaItem?.mediaId)
+        assertTrue(player.isPlaying)
+    }
+
+    @Test fun oneAutoTransitionEnqueuesOneSnapshotWithHistoryAndRealPosition() = withPair { phone, player ->
+        val me = ClientMeInfo(serverId = "demo", experienceMode = "local_player")
+        phone.listening.bind(me, base) { true }
+        cache.putLocalFile("12", ByteArray(1024), "320")
+        phone.playQueue(queue)
+        player.waitForNext()
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        phone.listening.save { locked.countDown(); release.await(5, TimeUnit.SECONDS) }
+        assertTrue(locked.await(5, TimeUnit.SECONDS))
+        try {
+            // 锁住写盘消费者，仅检查这一次同步切换投递的写请求，再按原序放回。
+            val field = ListeningSession::class.java.getDeclaredField("pending").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val writes = field.get(phone.listening) as kotlinx.coroutines.channels.Channel<Any>
+            player.cross()
+            val pending = generateSequence { writes.tryReceive().getOrNull() }.toList()
+            pending.forEach { writes.trySend(it).getOrThrow() }
+            assertEquals(1, pending.size)
+        } finally { release.countDown() }
+        val disk = ListeningArchive(context.filesDir, me.serverId, me.userId)
+        withTimeout(5_000) {
+            while (disk.read(base).index != 1) delay(5)
+        }
+        val saved = disk.read(base)
+        assertEquals("12", saved.recent.first().track.id)
+        assertEquals("12", saved.queue[saved.index].id)
+        assertTrue(saved.positionMs in 350L..999L)
     }
 
     @Test fun preloadedFileIsAdoptedOnceEvenIfOfflineAndNoPlayingEventArrives() = withPair { phone, player ->

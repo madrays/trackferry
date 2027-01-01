@@ -276,6 +276,7 @@ internal class ListeningSession(private val root: File, private val controller: 
     private var observer: Job? = null
     private var warned = false
     private var lastSave = 0L
+    private var inTransition = false
     private var lastPlayed = -1L
     val active get() = archive != null && localOnly
     val partition get() = owner
@@ -351,7 +352,15 @@ internal class ListeningSession(private val root: File, private val controller: 
         }
     }
 
+    /** 同一次自动换曲内，队列、时钟和起播历史全部就绪后只投递一份快照。 */
+    fun saveTransition(change: () -> Unit) {
+        inTransition = true
+        try { change() } finally { inTransition = false }
+        save()
+    }
+
     fun save(periodic: Boolean = false, afterSave: ((ListeningArchive) -> Unit)? = null) {
+        if (inTransition && afterSave == null) return
         val file = archive ?: return
         val state = store.state.value
         if (state.outputTargetId != "local" || state.isScrubbing) return

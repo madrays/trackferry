@@ -164,6 +164,43 @@ class LocalHandoffTest {
         }
     }
 
+    @Test fun revokedItemOnMedia3StaysSilentUntilTheReplacementIsReady() = runBlocking {
+        val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), OkHttpClient())
+        val phone = PlaybackController(context, PlaybackStore(), AudioDspController(), repository,
+            SandboxAudioGenerator(context.cacheDir), cache)
+        val exo = player()
+        var crossed = false
+        val heard = mutableListOf<String?>()
+        // 监听器按登记顺序接收 AUTO。故意在控制器认领之前改队列，复现播放线程已越过接缝的窗口。
+        exo.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+                crossed = true
+                repository.updateSimulation { it.copy(slowNetworkMs = 2_000L) }
+                phone.store.moveQueueItem(2, 1)
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (crossed && isPlaying) heard += exo.currentMediaItem?.mediaId
+            }
+        })
+        phone.attachExternalPlayer(exo)
+        try {
+            phone.listening.bind(me, base) { true }
+            cache.putLocalFile("12", byteArrayOf(1, 2, 3), isPinned = true)
+            val songs = listOf("11", "12", "13").map { id ->
+                FakeMvHost.track(id).copy(streamUrl = api.streamUrl(base, id, "original"))
+            }
+            phone.playQueue(songs, startFromMs = 160_000L)
+            waitForPlayer { exo.isPlaying && exo.mediaItemCount == 2 }
+            exo.seekTo(199_850)
+            waitForPlayer { crossed && phone.store.state.value.currentTrack?.id == "13" }
+            assertFalse(exo.isPlaying)
+            waitForPlayer { exo.isPlaying && exo.currentMediaItem?.mediaId == "13" }
+            assertFalse("换曲后播放器回报 $heard", "11" in heard)
+            assertEquals(listOf("13", "11"), repository.playHistory.value.map { it.trackId })
+        } finally { phone.release() }
+    }
+
     @Test fun actualMedia3AutoTransitionHandsOffToSpeaker() = handoffAfterTransition("speaker")
     @Test fun actualMedia3AutoTransitionHandsOffToTv() = handoffAfterTransition("tv")
 

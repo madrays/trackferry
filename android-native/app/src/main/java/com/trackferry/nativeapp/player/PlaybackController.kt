@@ -213,6 +213,8 @@ class PlaybackController(
         val track = state.currentTrack ?: return
         if (state.outputTargetId != "local" || track.id != activeTrackId || track.id != player?.currentMediaItem?.mediaId) return
         heardOccurrence = occurrence
+        val token = player?.currentMediaItem?.localConfiguration?.tag as? NextMedia.Token
+        token?.entry?.let { audioCacheManager?.markPlayed(it) }
         if (listening.active) listening.heard(track, occurrence) else repository.recordPlayHistory(track, "本机")
         confirmedSearch(track)
         reportSession(force = true)
@@ -227,9 +229,9 @@ class PlaybackController(
             val state = store.state.value
             if (next == null || listening.sleepPlan.value?.matchesEnd("local", occurrence) == true ||
                 listening.until.value.let { it > 0L && it <= System.currentTimeMillis() }) {
-                // 撤销和播放线程越过接缝同时发生。切回原项，再按最新队列和定时走原来的曲终路径。
-                exo.seekTo(0, 0L)
-                exo.removeMediaItem(1)
+                // 原曲已结束，下一项又被撤销，两项都不能再播。停止后清空，按最新队列和定时处理曲终。
+                exo.stop()
+                exo.clearMediaItems()
                 if (state.outputTargetId == "local" && state.isPlaying && installedOccurrence == occurrence)
                     handleTrackEnded()
                 return
@@ -246,17 +248,18 @@ class PlaybackController(
             preloadedUri = mediaItem.localConfiguration?.uri.takeIf { next.temporary }
             networkStream = false
             interrupted = null
-            store.selectTrackAt(next.index, autoPlay = exo.playWhenReady, autoAdvance = true)
-            if (next.temporary && file != next.file) {
-                prepareAndPlay(next.track, 0L, autoPlay = exo.playWhenReady, retryAfterPreloadError = true)
-                return
+            listening.saveTransition {
+                store.selectTrackAt(next.index, autoPlay = exo.playWhenReady, autoAdvance = true)
+                if (next.temporary && file != next.file) {
+                    prepareAndPlay(next.track, 0L, autoPlay = exo.playWhenReady, retryAfterPreloadError = true)
+                    return@saveTransition
+                }
+                store.setBuffering(exo.playbackState == Player.STATE_BUFFERING)
+                val position = exo.currentPosition.coerceAtLeast(0L)
+                store.reconcileClock(position, exo.duration.takeIf { it > 0L }, isPlaying = exo.playWhenReady)
+                if (exo.isPlaying) confirmedHere() else store.holdClock(position)
+                reportPlaylistProgressIfActive(finished = false, force = true)
             }
-            store.setBuffering(exo.playbackState == Player.STATE_BUFFERING)
-            val position = exo.currentPosition.coerceAtLeast(0L)
-            store.reconcileClock(position, exo.duration.takeIf { it > 0L }, isPlaying = exo.playWhenReady)
-            if (exo.isPlaying) confirmedHere() else store.holdClock(position)
-            reportPlaylistProgressIfActive(finished = false, force = true)
-            listening.save()
             pushWidgetState(force = true)
         }
 
@@ -2281,7 +2284,7 @@ class PlaybackController(
             occurrence = ++nextOccurrence
             installedOccurrence = occurrence
             seekTo(0L)
-            player?.play()
+            store.state.value.currentTrack?.let(::resumeLocal)
         } else {
             val next = store.computeNextIndex(autoAdvance = true)
             val nextIdx = store.state.value.playableIndex(next)
