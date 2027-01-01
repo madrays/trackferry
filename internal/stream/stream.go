@@ -62,6 +62,8 @@ type Handle struct {
 
 	mu                 sync.Mutex
 	first              Fetch
+	probeOnly          bool
+	afterProbe         time.Time // first audio request if the speaker probed first
 	count              int
 	served             Served
 	watch              func(Served)
@@ -141,6 +143,7 @@ func (h *Handle) Watch(f func(Served)) {
 // counter reports what passes through a response.
 type counter struct {
 	binding *playbackBinding
+	probe   bool
 	http.ResponseWriter
 	h                                    *Handle
 	last                                 time.Time
@@ -150,6 +153,10 @@ type counter struct {
 func (c *counter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *counter) WriteHeader(code int) {
+	if c.probe {
+		c.ResponseWriter.WriteHeader(code)
+		return
+	}
 	h := c.h
 	h.mu.Lock()
 	var from, to, total int64
@@ -174,6 +181,9 @@ func (c *counter) Write(b []byte) (int, error) {
 }
 
 func (c *counter) add(n int64, done bool) {
+	if c.probe {
+		return
+	}
 	h := c.h
 	h.mu.Lock()
 	h.served.Bytes += n
@@ -939,6 +949,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 	h := it.h
 	rng := r.Header.Get("Range")
 	now := time.Now()
+	// A probe still counts as contact and is subject to the same URL expiry.
+	probe := !it.speech && !it.here && (r.Method == http.MethodHead || singleByteRange(rng))
 	var replay chan struct{}
 	h.mu.Lock()
 	binding := h.binding
@@ -954,10 +966,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		gone(current)
 		return
 	}
+	origin := h.speechOriginLocked()
+	if !h.afterProbe.IsZero() {
+		origin = h.afterProbe
+	}
 	if h.count == 0 {
+		h.probeOnly = probe
 		h.first = Fetch{At: now, Remote: remoteIP(r), Range: rng}
 		close(h.fetched)
-	} else if fromStart(rng) && now.Sub(h.speechOriginLocked()) >= h.restartGap() && (!it.speech || (h.speechDelivered && !h.speechProbePending)) {
+	} else if !probe && h.probeOnly {
+		h.probeOnly, h.afterProbe = false, now
+	} else if !probe && fromStart(rng) && now.Sub(origin) >= h.restartGap() && (!it.speech || (h.speechDelivered && !h.speechProbePending)) {
 		select {
 		case <-h.restarted:
 		default:
@@ -1002,7 +1021,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Content-Type", it.ctype)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	c := &counter{ResponseWriter: w, h: h, binding: binding}
+	c := &counter{ResponseWriter: w, h: h, binding: binding, probe: probe}
 	defer c.add(0, true)
 	w = c
 	if it.media != nil {
@@ -1167,6 +1186,25 @@ func (s *Server) reopened(it *item) func(int64) {
 			s.Log.Warn("音频　来源断了，已接着读", "音频", it.h.Label, "从字节", off)
 		}
 	}
+}
+
+// A bounded single byte (including the last byte) checks the address.
+// An open range such as bytes=0- is a normal download.
+func singleByteRange(rng string) bool {
+	v, ok := strings.CutPrefix(strings.ReplaceAll(rng, " ", ""), "bytes=")
+	if !ok {
+		return false
+	}
+	if v == "-1" {
+		return true
+	}
+	first, last, ok := strings.Cut(v, "-")
+	if !ok || last == "" {
+		return false
+	}
+	a, err := strconv.ParseUint(first, 10, 64)
+	b, errEnd := strconv.ParseUint(last, 10, 64)
+	return err == nil && errEnd == nil && a == b
 }
 
 // fromStart reports whether a request reads the stream from its first byte.
