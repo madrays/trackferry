@@ -28,7 +28,7 @@ const state = {
   experience: 'home_control', // home_control | local_player
   speaker: null, // { phase, seek, duration_ms }
   tv: null, // { phase, seekable, duration_ms }
-  audioMode: 'range_ok', // range_ok | no_range_cl | chunked_no_range
+  audioMode: 'range_ok', // range_ok | no_range_cl | chunked_no_range | interrupt
   audioDelayMs: 0,
   failTrack: '', // 指定 track 参数返回 502，诊断请求（Range: bytes=0-1）走 failDiagDelayMs
   failDiagDelayMs: 350,
@@ -81,7 +81,7 @@ function createFakeServer() {
       const send = () => {
         if (res.destroyed) return;
         res.setHeader('Content-Type', 'audio/mpeg');
-        if (state.audioMode === 'range_ok') {
+        if (state.audioMode === 'range_ok' || state.audioMode === 'interrupt') {
           res.setHeader('Accept-Ranges', 'bytes');
           const rng = req.headers.range;
           if (rng && rng.startsWith('bytes=')) {
@@ -91,7 +91,15 @@ function createFakeServer() {
             res.setHeader('Content-Range', `bytes ${start}-${end}/${MP3_30S.length}`);
             res.setHeader('Content-Length', String(end - start + 1));
             res.writeHead(206);
-            res.end(MP3_30S.subarray(start, end + 1));
+            if (state.audioMode === 'interrupt') {
+              res.write(MP3_30S.subarray(start, start + 65536));
+              let from = start + 65536;
+              state.continueAudio = (bytes) => {
+                if (!bytes) res.end(MP3_30S.subarray(from, end + 1));
+                else { res.write(MP3_30S.subarray(from, from + bytes)); from += bytes; }
+              };
+            }
+            else res.end(MP3_30S.subarray(start, end + 1));
             return;
           }
           res.setHeader('Content-Length', String(MP3_30S.length));
@@ -296,6 +304,114 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 const browser = await launchBrowser();
 
 try {
+  // 真音频只送开头，观察实际调用 play 时的断点、后续走秒和页面控制。
+  for (const status of [200, 'slow', 'login502', 'pending', 'retry', 'late', 'pause', 404, 502]) {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(16000);
+    state.audioMode = 'interrupt';
+    await seedHereQueue(page, { songs: [1, 2].map(id => ({ key: 't' + id, track_id: id, title: '离线测试' + id, duration_ms: 30000 })) });
+    await page.addInitScript((onlyWaiting) => {
+      if (onlyWaiting) document.addEventListener('stalled', e => e.stopImmediatePropagation(), true);
+      window.starts = [];
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        if (this.tagName === 'AUDIO') starts.push(this.currentTime);
+        return play.call(this);
+      };
+    }, status === 200);
+    await page.goto(base + '/#/home');
+    await page.locator('.ctl-main').click();
+    await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0.3);
+    if (status === 'slow') {
+      // 登录探测不可用，但原连接能缓慢补齐。即使系统报离线也不应该打断。
+      await page.route('**/api/session', route => route.abort());
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'onLine', { value: false });
+        dispatchEvent(new Event('offline'));
+      });
+      await page.waitForFunction(() => {
+        const a = document.querySelector('audio');
+        return a.currentTime > 3 && a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+      });
+      const initial = await page.locator('audio').evaluate(a => a.buffered.end(0));
+      for (let n = 0; n < 7; n++) {
+        state.continueAudio(4096);
+        await page.waitForTimeout(1000);
+        assert.equal(await page.locator('audio').evaluate(a => a.paused), false);
+      }
+      assert.ok(await page.locator('audio').evaluate(a => a.buffered.end(0)) > initial);
+      state.continueAudio();
+      await page.waitForFunction(() => document.querySelector('audio').currentTime > 7);
+      assert.deepEqual(await page.evaluate(() => [starts.length, document.querySelector('audio').paused]), [1, false]);
+      await ctx.close();
+      continue;
+    }
+    // 200 只等缓冲自然耗尽，无离线信号、无媒体错误。其余用真实元素配合网络错误事件。
+    if (status !== 200) {
+      await ctx.setOffline(true);
+      await page.evaluate(() => {
+        const a = document.querySelector('audio');
+        Object.defineProperty(a, 'error', { configurable: true, value: { code: 2 } });
+        a.dispatchEvent(new Event('error'));
+        delete a.error;
+      });
+    }
+    const action = page.locator('.play-state.busy .play-act');
+    await action.waitFor();
+    const at = await page.evaluate(() => JSON.parse(sessionStorage.getItem('trackferry.play')).at / 1000);
+    assert.ok(status === 200 ? at > 2 && at < 5 : at > 0);
+    state.audioMode = 'range_ok';
+    const requests = [], gate = Promise.withResolvers();
+    let checks = 0;
+    await page.route('**/api/session', async route => {
+      checks++;
+      if (status === 'login502' && checks === 1) return route.fulfill({ status: 502, json: { message: '暂时连不上' } });
+      if (status === 'pending') await gate.promise;
+      await route.continue();
+    });
+    await page.route('**/api/here/audio?*', async route => {
+      requests.push(new URL(route.request().url()).searchParams.get('track'));
+      if (status === 'late') await gate.promise;
+      if (status === 'retry' && requests.length === 1) return route.abort();
+      if (status === 404 || status === 502) return route.fulfill({ status, json: { message: '暂时不能播放' } });
+      return route.continue();
+    });
+    if (status === 'pause') await action.click();
+    const waiting = page.waitForRequest(status === 'late' ? '**/api/here/audio?*' : '**/api/session');
+    if (status !== 200) await ctx.setOffline(false);
+    await waiting;
+    if (status === 'pending') {
+      await page.waitForTimeout(4200);
+      assert.deepEqual([checks, requests.length], [1, 0], '慢登录不能被新请求打断');
+      gate.resolve();
+    }
+    if (status === 'late') {
+      await page.evaluate(() => {
+        const now = Date.now();
+        Date.now = () => now + 60_000;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      gate.resolve();
+    }
+    if (status === 'pause' || status === 404 || status === 502 || status === 'late') {
+      await action.waitFor({ state: 'hidden' });
+      assert.deepEqual(requests, status === 'pause' ? [] : status === 'late' ? ['1'] : ['1', '1', '1']);
+      assert.deepEqual(await page.evaluate(() => [starts.length, document.querySelector('audio').paused,
+        document.querySelector('audio').getAttribute('src'), JSON.parse(sessionStorage.getItem('trackferry.play')).at / 1000]),
+        [1, true, null, at]);
+    } else {
+      await page.waitForFunction(t => window.starts.length > 1 && document.querySelector('audio').currentTime > t + 0.3, at);
+      const starts = await page.evaluate(() => window.starts);
+      assert.ok(starts.length === 2 && Math.abs(starts[1] - at) < 0.25, JSON.stringify({ starts, at }));
+      assert.ok(await page.locator('.ctl-main').isVisible(), '续播成功后必须能暂停');
+      assert.ok(!await page.locator('.auth-card').isVisible());
+      if (status === 'retry') assert.ok(requests.length >= 2);
+      if (status === 'login502') assert.ok(checks >= 2);
+    }
+    await ctx.close();
+  }
+
   // 同一份内置逐字歌词在此刻、全文预览和手选回显中都要保留两行译文。
   {
     const ctx = await browser.newContext({ serviceWorkers: 'block' });

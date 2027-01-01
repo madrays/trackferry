@@ -20,7 +20,7 @@ export function useMovable(source: string) {
   const { flows } = useLive();
   const h = useHere();
   const tv = useTVOutputs().find((d) => d.online && d.id === tvID(source));
-  if (source === HERE) return !!hereSong(h) && !h.waiting;
+  if (source === HERE) return !!hereSong(h) && (!h.waiting || !!h.reconnecting);
   if (tvID(source)) return !!tv && !!tv.playback.current.title && tv.playback.phase !== 'buffering' && tv.playback.phase !== 'idle';
   return !!checkedSpeaker(flows, source);
 }

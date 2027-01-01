@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { api, audioSourcesChanged, type AudioChange, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type RelayFrom, type SongTech, type Track } from './api';
 import { singer } from './copy';
 import { currentPick, HERE, lookAt, watchPick } from './ear';
-import { bindIdentityScope } from './experience';
+import { bindIdentityScope, notifyExperience } from './experience';
 import { addHistory, forgetOldList, readPlayer, saveHistory, type HistoryItem, type OldList, type Source } from './local-player/storage';
 import type { Session } from './api';
 import { art as drawnArt, coverURL, findCoverURL } from './stage/art';
@@ -19,7 +19,7 @@ import { onlineFrom } from './route';
 export interface HereSong extends Entry { title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number; track_id?: number; online?: string; source?: OnlineSong['source']; origin?: string }
 export type New = Omit<HereSong, 'index'>;
 /** songs 是手里的一段，i 是正在放的在这一段里第几个；整份共 count 首，在服务端的播放会话里。 */
-export interface Here extends Omit<QueueScope, 'drift'> { songs: HereSong[]; i: number; count: number; /** 「接下来」还有没取来的 */ more: boolean; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number; /** 能放回的那张 */ back?: string } | null }
+export interface Here extends Omit<QueueScope, 'drift'> { reconnecting?: boolean; songs: HereSong[]; i: number; count: number; /** 「接下来」还有没取来的 */ more: boolean; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number; /** 能放回的那张 */ back?: string } | null }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
 export const hereName = '本机';
@@ -251,7 +251,16 @@ export async function bindPlayer(session: Session | null) {
   const { previous, next, sameUser, reset } = bindIdentityScope(session);
   const currentOwner = session?.authenticated && session.user ? `${session.server_id ?? 'legacy'}:${session.user.id}` : '';
   const ownerChanged = owner !== currentOwner;
-  if (sameUser && previous === next && !ownerChanged) return;
+  if (sameUser && previous === next && !ownerChanged) {
+    if (audio && !loaded && canResume()) {
+      stopWatch();
+      recovery.tries++;
+      recovery.starting = false;
+      loaded = recovery.key;
+      replaceAudio(audio, recovery.at);
+    }
+    return;
+  }
   cancelPendingPlay();
   discardNext();
   const preserve = sameUser && !!hereSong(s) && !ownerChanged;
@@ -467,9 +476,16 @@ let loaded = ''; // the song the element has
 let wanted: { ms: number; reason: 'resume' | 'seek' } | null = null;
 let missed = 0; // songs in a row that could not be played
 let intent = 0;
-// 等搜索窗口时，换输出、交接和外部暂停也能取消跳转，不干扰正常播放。
+// 等搜索窗口或断流恢复时，换输出、交接和外部暂停都撤销待播，不打断正常播放。
 let playIntent = 0;
-export function cancelPendingPlay() { playIntent++; }
+export function cancelPendingPlay() {
+  playIntent++;
+  if (!s.reconnecting || !audio) return;
+  clearTimeout(expiry);
+  if (loaded) unload(audio, true); else stopWatch();
+  mark({ at: recovery.at, on: false, waiting: false, reconnecting: false, seeking: null, seekable: [], buffered: [] });
+  if (line?.owns(recovery.session) && activeTab() === tab) report(); else keep();
+}
 function cancelRetry() { checkingWMA?.abort(); cancelPendingPlay(); }
 let pendingList = 0;
 let loadID = 0;
@@ -623,7 +639,8 @@ function wireless(a: Picker) {
 /** 与自然结束共用 next(false)。下一段还没到、正在重排、即将定时暂停，都先不取。 */
 function prediction() {
   const version = line?.preloadVersion, current = line?.on;
-  if (!line || !version || !current || !owner || owner.startsWith('legacy:') || !audio || !loaded || loaded !== current.key ||
+  const on = loaded || (status.ready ? recovery.key : '');
+  if (!line || !version || !current || !owner || owner.startsWith('legacy:') || !audio || !on || on !== current.key ||
       pageLeft || checkingOwner || clearedLoad === loadID || choosingList || cancelReceive || mvHasKeys || currentPick() !== HERE || wireless(audio) ||
       prefs.network === 'off' || !s.total || (sleepUntil && sleepUntil <= Date.now() + s.total - where())) return;
   const turn = line.next(false);
@@ -651,10 +668,14 @@ function ahead(a: HTMLAudioElement) {
   if (!next) { cache.reconcile(); return; }
   void cache.prepare(next, prefs.mb * MB, (type) => !(type === wmaType && next.wma === 'mp3') && !!a.canPlayType(type));
 }
-function unload(a: HTMLAudioElement) {
-  discardNext();
+/** 断流时只放下当前连接，保留重试地址和已取好的下一首。 */
+function unload(a: HTMLAudioElement, retry = false) {
+  stopWatch();
+  if (!retry) { discardNext(); playingRequest = { path: '' }; }
+  loaded = '';
+  wanted = null;
+  clearTimeout(seekTimer);
   pause(a);
-  playingRequest = { path: '' };
   a.removeAttribute('src');
   a.load();
   cache.release();
@@ -688,6 +709,8 @@ function beginSeek(a: HTMLAudioElement, ms: number, ranges = mediaRanges(a.seeka
     say('没能跳到那里，稍后再试');
     return;
   }
+  if (s.reconnecting) return;
+  watchStream(a);
   const load = loadID;
   seekTimer = setTimeout(() => {
     if (load !== loadID || s.seeking === null) return;
@@ -738,10 +761,14 @@ function element() {
     report();
   });
   a.addEventListener('stalled', yieldNetwork);
-  a.addEventListener('waiting', () => { if (loaded && !a.paused) { yieldNetwork(); mark({ waiting: true }); } });
+  a.addEventListener('waiting', () => { if (loaded && !a.paused) { yieldNetwork(); mark({ waiting: true }); watchStream(a); } });
   a.addEventListener('playing', () => {
+    checkWait?.();
     if (!loaded || a.paused) return;
     if (checkSleep()) return;
+    if (s.reconnecting && !canResume()) return;
+    clearTimeout(expiry);
+    stopWatch();
     stableAt = nativePosition(a);
     previousVersion = undefined;
     const current = hereSong(s);
@@ -761,7 +788,7 @@ function element() {
       if (missedSeek.reason === 'resume') say('这首歌不能从上次的位置接着放，已从头播放');
       else if (missedSeek.ms > 0) say('这首歌暂时不能定位');
     }
-    mark({ on: true, waiting: false, unseekable: !canSeek, ...(missedSeek ? { at: nativePosition(a) } : {}), ...(missedSeek || !canSeek ? { seeking: null } : {}) });
+    mark({ on: true, waiting: false, reconnecting: false, unseekable: !canSeek, ...(missedSeek ? { at: nativePosition(a) } : {}), ...(missedSeek || !canSeek ? { seeking: null } : {}) });
     if (!document.hidden) revived = 0;
   });
   a.addEventListener('seeking', () => {
@@ -772,15 +799,19 @@ function element() {
   a.addEventListener('seeked', () => {
     if (!loaded || a.seeking || wanted !== null) return;
     clearTimeout(seekTimer);
+    if (s.reconnecting) { resumeAtPoint(a); return; }
+    stopWatch();
     lastMediaTime = nativePosition(a);
     stableAt = lastMediaTime;
     mark({ at: lastMediaTime, seeking: null, waiting: !a.paused && a.readyState < 3 });
     report();
+    if (s.waiting) watchStream(a);
     if (listen) savePlaylistPosition(false, true);
   });
   a.addEventListener('canplay', () => {
     if (!loaded) return;
     syncRanges(a);
+    if (s.reconnecting) { resumeAtPoint(a); return; }
     if (!a.paused || s.on || a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
     previousVersion = undefined; // 暂停时不会收到 playing，能播就算换好了
     if (!hasSeekableRange(mediaRanges(a.seekable))) {
@@ -803,7 +834,7 @@ function element() {
   let last = -1, lastLoad = -1;
   a.addEventListener('timeupdate', () => {
     if (!loaded) return;
-    if (checkSleep()) return;
+    if (checkSleep() || s.reconnecting) return;
     const t = a.currentTime;
     // Self-healing: the element plays on from a jump whose end was never told (it happens on
     // iOS); the clock goes by the element again, so the words do not stay stuck or run off.
@@ -823,7 +854,7 @@ function element() {
       savePlaylistPosition();
     }
   });
-  a.addEventListener('ended', () => { if (checkSleep()) return; yieldNetwork(); savePlaylistPosition(true,true); go(1,false); });
+  a.addEventListener('ended', () => { if (!loaded || s.reconnecting || checkSleep()) return; yieldNetwork(); savePlaylistPosition(true,true); go(1,false); });
   a.addEventListener('error', () => { void broken(a, a.error?.code); });
   const remoteChanged = () => {
     if (!wireless(a)) return;
@@ -841,6 +872,8 @@ function element() {
   document.addEventListener('visibilitychange', () => {
     if (checkSleep()) return;
     if (document.hidden) { hiddenAt = performance.now(); if (hereSong(s)) keep(); return; }
+    checkWait?.();
+    if (s.reconnecting && !canResume()) return;
     revived = 0;
     // Back on the screen after the system stopped it there: it starts where it was, once.
     const was = stolen;
@@ -863,12 +896,13 @@ function resumeFromServer(a: HTMLAudioElement) {
 /** 只换取流地址。沿用本次加载编号、队列条目和媒体信息，不重新选歌或记历史。 */
 function replaceAudio(a: HTMLAudioElement, at: number) {
   clearTimeout(seekTimer);
-  discardNext();
   lastMediaTime = at;
   wanted = at > 0 ? { ms: at, reason: 'resume' } : null;
-  cache.replace(a, playingRequest.path);
+  if (s.reconnecting) a.src = playingRequest.path;
+  else { discardNext(); cache.replace(a, playingRequest.path); }
   set({ at, waiting: s.on, seeking: null, seekable: [], buffered: [], unseekable: false });
-  if (s.on) sing(a);
+  if (s.reconnecting) watchStream(a);
+  else if (s.on) sing(a);
 }
 
 function restoreVersion() {
@@ -884,6 +918,66 @@ function restoreVersion() {
 function canRetryHere(a: HTMLAudioElement) {
   return s.on && !s.kbps && !pageLeft && !checkingOwner && !choosingList && !mvHasKeys && !cancelReceive && !transfers.size &&
     currentPick() === HERE && !wireless(a) && navigator.onLine !== false && connection?.type !== 'none';
+}
+
+// 一次播放只有一个续播意图。六秒内位置和缓冲都没增长才放下旧流，普通缓冲和离线通知不打断播放。
+const playRequest = () => ({ key: loaded, action: playIntent, since: 0, session: '', at: 0, until: 0, tries: 0, starting: false });
+let recovery = playRequest();
+function armRecovery() { stopWatch(); recovery = playRequest(); }
+let watch: ReturnType<typeof setInterval> | undefined, expiry: ReturnType<typeof setTimeout> | undefined;
+let checkWait: (() => void) | undefined;
+function stopWatch() {
+  clearInterval(watch);
+  watch = checkWait = undefined;
+  recovery.since = 0;
+}
+function watchStream(a: HTMLAudioElement) {
+  if (watch || !loaded || !s.on || cache.playing || cancelReceive || wireless(a)) return;
+  const size = () => mediaRanges(a.buffered).reduce((sum, range) => sum + range.to - range.from, 0);
+  const at = a.currentTime, buffered = size();
+  recovery.since = Date.now();
+  // 合盖会挂起定时器。唤醒或媒体事件先到，也按同一段等待的起点判断。
+  checkWait = () => {
+    const since = recovery.since;
+    if (Date.now() - since < 6000) return;
+    stopWatch();
+    if (!loaded || !s.on || (!s.waiting && s.seeking === null && !s.reconnecting)) return;
+    if (a.currentTime > at || size() > buffered) watchStream(a);
+    else if (intendedPosition() > 0 && !restoreVersion()) interrupt(a, since);
+  };
+  watch = setInterval(checkWait, 6000);
+}
+function canResume() {
+  if (!s.reconnecting || checkSleep()) return false;
+  const r = recovery;
+  if (s.on && r.action === playIntent && Date.now() < r.until && hereSong(s)?.key === r.key &&
+      line?.owns(r.session) && activeTab() === tab && currentPick() === HERE) return true;
+  cancelPendingPlay();
+  return false;
+}
+function interrupt(a: HTMLAudioElement, since = recovery.since || Date.now()) {
+  const r = recovery;
+  if (!s.reconnecting) {
+    r.at = intendedPosition();
+    r.session = line?.id ?? '';
+    r.until ||= since + 60_000;
+    expiry = setTimeout(cancelPendingPlay, r.until - Date.now());
+  }
+  unload(a, true);
+  yieldNetwork();
+  mark({ at: r.at, waiting: true, seeking: null, reconnecting: true, said: null, seekable: [], buffered: [] });
+  keep();
+  if (r.tries >= 3 || !r.at) return cancelPendingPlay();
+  // 由 App 走正常的登录检查。只有同账号、同模式的 bindPlayer 能重新取流。
+  if (canResume()) watch = setInterval(() => { if (canResume()) notifyExperience(); }, 3000);
+}
+function resumeAtPoint(a: HTMLAudioElement) {
+  const r = recovery;
+  if (!canResume() || r.starting || a.seeking || a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+  if (wanted || Math.abs(nativePosition(a) - r.at) > 250) { cancelPendingPlay(); return; }
+  r.starting = true;
+  mark({ at: r.at, seeking: null });
+  sing(a);
 }
 
 function wmaResponse(r: Response) {
@@ -903,10 +997,11 @@ async function broken(a: HTMLAudioElement, code?: number) {
     resumeFromServer(a);
     return;
   }
-  discardNext();
   // 暂停时探测会被取消，换版失败要先回原版。播放中仍给普通 WMA 一次兼容机会。
   const check = original && decode;
   if ((!check || !s.on) && restoreVersion()) return;
+  if (s.reconnecting || code === 2 && !blob && s.on && !cancelReceive && !wireless(a) && intendedPosition() > 0) return interrupt(a);
+  discardNext();
   const load = loadID;
   const action = intent;
   const probe = check ? new AbortController() : undefined;
@@ -1010,18 +1105,20 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   set({ songs: line.songs, i, count: line.count, mode: line.mode, list: line.list, playlist_id: line.playlist_id, at, since: serverNow(), total: x.duration_ms, on: sound, waiting: sound, seeking: null, seekable: [], unseekable: false, buffered: [] });
   tell(x);
   position();
-  if (sound) sing(a);
+  if (sound) sing(a); else stopWatch();
   lastReport = Date.now();
   line.to(i);
 }
 
 function sing(a: HTMLAudioElement) {
+  if (!s.reconnecting) armRecovery();
   const load = loadID;
   const action = intent;
   const blob = cache.playing;
   const request = playingRequest;
   a.play().catch((e: DOMException) => {
     if (load !== loadID || action !== intent || request !== playingRequest || blob !== cache.playing || e.name === 'AbortError') return;
+    if (s.reconnecting) return e.name === 'NotAllowedError' ? cancelPendingPlay() : interrupt(a);
     if (e.name === 'NotAllowedError') { mark({ on: false, waiting: false }); say('浏览器拦下了声音，再点一次播放'); }
     else if (!a.error && request.wma === 'original' && e.name === 'NotSupportedError') void broken(a, 4);
     else if (blob && !a.error) resumeFromServer(a);
@@ -1101,7 +1198,7 @@ export async function sendOn(): Promise<string> {
 }
 export const here = {
   toggle() {
-    const receiving = !!cancelReceive;
+    const receiving = !!cancelReceive || s.reconnecting;
     newIntent();
     if (receiving) return;
     claim();
@@ -1154,6 +1251,7 @@ export const here = {
     const ranges = mediaRanges(audio.seekable);
     if (hasSeekableRange(ranges) && reaches(audio, target, ranges)) {
       newIntent();
+      armRecovery();
       beginSeek(audio, target, ranges);
       return;
     }
@@ -1173,6 +1271,8 @@ export const here = {
     // 正在加载首包或转码：先记住目标位置，等可定位区间够得着了立刻跳过去；不发 newIntent，免得打断正在取的下一段。
     wanted = { ms: target, reason: 'seek' };
     set({ seeking: target });
+    armRecovery();
+    watchStream(audio);
   },
   mode(m: PlayMode) { if (line) { if (line.mode !== m) { claim(); line.setMode(m); } } else set({ mode: m }); },
   clearUpcoming() { newIntent(); claim(); line?.clear(); },
@@ -1238,6 +1338,7 @@ export const here = {
   /** A song of the library playing goes on from where it is, as now chosen. */
   again() {
     const cur = hereSong(s);
+    if (s.reconnecting) { newIntent(); if (cur && !cur.online) start(s.i, s.at); return; }
     if (!cur || cur.online || (loaded !== cur.key && (!checkingWMA || checkingWMA.signal.aborted))) return;
     newIntent();
     start(s.i, Math.round(where()), s.on);

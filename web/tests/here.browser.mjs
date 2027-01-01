@@ -660,6 +660,89 @@ for (const target of [1001, 2]) {
   }, { library: 1000 });
 }
 
+await check('断网续播 · 换输出再切回，不依赖 stalled 先到', async (w) => {
+  const p = await w.openTab();
+  await p.evaluate(async () => {
+    await listHere({ source: 'library' }, { start: 1 });
+    ready();
+    tick(25);
+    lookAt('tv:demo');
+    lookAt('here');
+    a.error = { code: 2 };
+    emit('error');
+    await bindPlayer({ authenticated: true, server_id: 's', user: { id: 1 } });
+    ready();
+    done();
+  });
+  assert.deepEqual(await p.evaluate(() => [__audio.playCalls, hereNow().on, hereNow().at]), [1, false, 25000]);
+});
+
+for (const action of ['续播', '暂停', '停止', '切歌', '换输出', '接力', '另一页接手', '登录失效', '定时到点', '过夜', '手动继续', '拦截', '无法定位', '加载中暂停', '再次离线']) {
+  await check('断网续播 · ' + action, async (w) => {
+    const p = await w.openTab();
+    const other = action === '另一页接手' && await w.openTab();
+    await p.evaluate(() => {
+      playSongsHere('两首', [1, 2].map(id => ({ key: 't' + id, track_id: id, title: '歌' + id, duration_ms: 90000 })));
+      ready();
+      tick(27);
+    });
+    await p.waitForFunction(() => JSON.parse(sessionStorage.getItem('trackferry.play')).line.id);
+    await p.context().setOffline(true);
+    await p.waitForFunction(() => !navigator.onLine);
+    await p.evaluate(async (action) => {
+      a.error = { code: 2 };
+      emit('error');
+      emit('error');
+      if (!hereNow().reconnecting || !a.paused) throw Error('断网时没有停在断点');
+      if (action === '暂停') here.toggle();
+      if (action === '停止') here.stop();
+      if (action === '切歌') here.next();
+      if (action === '换输出') { lookAt('tv:demo'); lookAt('here'); }
+      if (action === '接力') await give(await take('here'), 'demo', new AbortController().signal);
+      if (action === '定时到点') sleepAfter(1);
+      if (action === '过夜' || action === '定时到点') {
+        const now = Date.now();
+        Date.now = () => now + (action === '过夜' ? 36000000 : 60000);
+      }
+    }, action);
+    if (other) {
+      await other.evaluate(() => playHere({ key: 't3', track_id: 3, title: '歌3', duration_ms: 90000 }));
+      await p.waitForFunction(() => !hereNow().on);
+    }
+    await p.context().setOffline(false);
+    await p.waitForFunction(() => navigator.onLine);
+    await p.evaluate(async (action) => {
+      if (action === '手动继续') { here.toggle(); here.toggle(); }
+      for (let n = 0; n < 2; n++) {
+        dispatchEvent(new Event('online'));
+        await bindPlayer(action === '登录失效' ? null : { authenticated: true, server_id: 's', user: { id: 1 } });
+      }
+      if (action === '加载中暂停') here.toggle();
+      if (action === '拦截') a.play = async () => { __audio.playCalls++; throw new DOMException('', 'NotAllowedError'); };
+    }, action);
+    if (action === '再次离线') {
+      await p.context().setOffline(true);
+      // 仅有离线通知不能打断新流。媒体再次确认断流才等下一次登录检查。
+      await p.evaluate(() => { a.error = { code: 2 }; emit('error'); });
+      await p.context().setOffline(false);
+      await p.evaluate(() => bindPlayer({ authenticated: true, server_id: 's', user: { id: 1 } }));
+    }
+    const result = await p.evaluate(async (action) => {
+      ready(action === '无法定位' ? [] : [[0, 90]]);
+      done();
+      emit('canplay');
+      if (!a.paused) emit('playing');
+      await Promise.resolve();
+      return [__audio.playCalls, __audio.srcs.length, hereNow().on, hereNow().at, hereSong(hereNow())?.track_id];
+    }, action);
+    const changed = action === '切歌', gone = action === '停止' || action === '登录失效';
+    const playing = changed || action === '手动继续' || action === '续播' || action === '再次离线';
+    const tried = playing || action === '拦截';
+    const reload = tried || ['无法定位', '加载中暂停'].includes(action);
+    assert.deepEqual(result, [tried ? 2 : 1, action === '再次离线' ? 3 : reload ? 2 : 1, playing, gone || changed ? 0 : 27000, gone ? undefined : changed ? 2 : 1]);
+  });
+}
+
 await check('播放错误区分：网络抖动和登录过期停下说明，解不开的坏文件仍跳过且连坏 5 首停', async (w) => {
   // 10a: 网络错误（MEDIA_ERR_NETWORK=2）且诊断恢复 206 OK -> 停下说明，不跳过
   w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/mpeg', body: Buffer.alloc(16) }));
