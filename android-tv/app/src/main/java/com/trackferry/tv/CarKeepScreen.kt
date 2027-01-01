@@ -186,9 +186,9 @@ internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gut
 
 @Composable
 internal fun PartTitle(title: String, note: String) {
-    Row(Modifier.padding(top = 14.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.padding(top = 14.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-        FitText(note, Modifier.padding(bottom = 2.dp), color = Muted, fontSize = 13.sp)
+        FitText(note, color = Muted, fontSize = 13.sp)
     }
 }
 

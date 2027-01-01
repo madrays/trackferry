@@ -294,7 +294,7 @@ internal fun KeepEntry(short: Boolean, modifier: Modifier, open: () -> Unit) {
 
 @Composable
 private fun GroupTitle(title: String, note: String, short: Boolean) {
-    Row(Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = Muted, fontSize = if (short) 13.sp else 15.sp, maxLines = 1)
         FitText(note, color = Muted.copy(alpha = .78f), fontSize = if (short) 12.sp else 13.sp)
     }
