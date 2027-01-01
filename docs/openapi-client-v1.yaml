@@ -290,6 +290,22 @@ components:
         message:
           type: string
           description: 面向用户的中文错误说明
+        diagnosis:
+          type: object
+          description: 部分错误附带的脱敏现场，字段和编号见 docs/api.md 的展开诊断
+          properties:
+            code: { type: string }
+            reason: { type: string }
+            evidence: { type: string }
+            advice: { type: string }
+            action: { type: string }
+            button: { type: string }
+            copy: { type: string }
+            fields:
+              type: array
+              items:
+                type: array
+                items: { type: string }
 
     PingResponse:
       type: object
