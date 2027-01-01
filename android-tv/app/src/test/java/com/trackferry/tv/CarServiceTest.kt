@@ -46,10 +46,15 @@ import javax.net.ssl.SSLHandshakeException
 @Config(sdk = [32], manifest = Config.NONE)
 @androidx.annotation.OptIn(UnstableApi::class)
 class CarServiceTest {
-    @Test fun retriedLoadReceiptCannotPauseTheSongSelectedAfterReportFailure() {
+    @Test fun retriedLoadReceiptCannotPauseTheSongSelectedAfterReportFailure() = retryLoad(true)
+    @Test fun retriedLoadReceiptCanStillWithdrawTheOriginalSong() = retryLoad(false)
+
+    private fun retryLoad(change: Boolean) {
         val app = RuntimeEnvironment.getApplication()
         val reports = CopyOnWriteArrayList<JSONObject>()
         val load = """{"command":{"action":"load","id":"a1","items":[{"id":1}]}}"""
+        val undo = """{"command":{"action":"pause","id":"undo","entry":"load:a1"}}"""
+        var heartbeats = 0
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = when (request.url.pathSegments.last()) {
@@ -61,13 +66,14 @@ class CarServiceTest {
                         "a1" -> {
                             reports.add(beat)
                             if (reports.size == 1) throw IOException("首次回执未送达")
-                            val first = reports.first().getJSONObject("playback")
-                            JSONObject().put("result_accepted", true).put("command", JSONObject()
-                                .put("action","pause").put("id","undo").put("revision",first.getString("revision"))
-                                .put("entry", first.getString("entry"))).toString()
+                            """{"result_accepted":true}"""
                         }
                         "undo" -> { reports.add(beat); "{}" }
-                        else -> if (reports.isEmpty()) load else "{}"
+                        else -> when {
+                            reports.isEmpty() -> load
+                            heartbeats++ == 0 -> """{"result_accepted":false}"""
+                            else -> undo
+                        }
                     }
                 }
                 else -> error("意外请求")
@@ -93,15 +99,14 @@ class CarServiceTest {
             remote.begin()
             pumpUntil(8000) { reports.size == 1 }
             // 再点同一首也必须拥有不同的条目身份。
-            player.setMediaItem(NasTrack(1,"乙","","","",0,"").mediaItem(true))
+            if (change) player.setMediaItem(NasTrack(1,"乙","","","",0,"").mediaItem(true))
             pumpUntil(8000) { reports.size >= 3 }
             val first = reports.first().getJSONObject("playback")
             val retry = reports[1]
             assertEquals("done", retry.getJSONObject("result").getString("state"))
-            assertEquals("nas/1/load-a1", first.getString("entry"))
-            assertNotEquals(first.getString("entry"), retry.getJSONObject("playback").getString("entry"))
-            assertEquals("failed", reports.last().getJSONObject("result").getString("state"))
-            assertTrue(playing)
+            assertEquals(change, first.getString("entry") != retry.getJSONObject("playback").getString("entry"))
+            assertEquals(if (change) "failed" else "done", reports.last().getJSONObject("result").getString("state"))
+            assertEquals(change, playing)
         } finally {
             remote.close()
             scope.cancel()

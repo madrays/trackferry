@@ -69,7 +69,7 @@ type Playback struct {
 }
 
 type Command struct {
-	// 仅用于撤回已确认的接力。发送前在同一把锁内换成电视认识的版本和条目。
+	// 撤回已确认的接力。条目归属只由电视核对。
 	UndoLoad   string `json:"-"`
 	ID         string `json:"id"`
 	Action     string `json:"action"`
@@ -120,15 +120,14 @@ const CommandFor = 24 * time.Second
 const MaxQueue = listrules.MaxQueue
 
 type remoteDevice struct {
-	epoch                           string
-	previous                        [4]string
-	sequence                        int64
-	playback                        Playback
-	seen                            time.Time
-	pending                         *Command
-	results                         [16]Result
-	nextResult                      int
-	loadID, loadRevision, loadEntry string
+	epoch      string
+	previous   [4]string
+	sequence   int64
+	playback   Playback
+	seen       time.Time
+	pending    *Command
+	results    [16]Result
+	nextResult int
 }
 
 func (d *remoteDevice) finish(result Result) {
@@ -165,20 +164,6 @@ func (r *Remote) expire(d *remoteDevice) {
 	}
 }
 
-// 电视可能在换歌后重发上次加载的成功回执。只有本次起播条目的
-// mediaId 带着指令编号。旧电视只发随机串，仍确认成功，但不授予撤回权限。
-func (c *Command) playingLoad(p Playback) bool {
-	if c.Action != "load" || c.Index < 0 || c.Index >= len(c.Items) {
-		return false
-	}
-	item := c.Items[c.Index]
-	key := item.Online
-	if item.ID > 0 {
-		key = strconv.FormatInt(item.ID, 10)
-	}
-	return key != "" && p.Entry == "nas/"+key+"/load-"+c.ID
-}
-
 func (r *Remote) Sync(id string, h Heartbeat) Update {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -199,7 +184,6 @@ func (r *Remote) Sync(id string, h Heartbeat) Update {
 			d.finish(Result{d.pending.ID, "failed", "电视已重新连接，请重试"})
 		}
 		d.epoch, d.sequence, d.pending, d.playback = h.Epoch, 0, nil, Playback{}
-		d.loadID = ""
 	}
 	r.expire(d)
 	resultNew := false
@@ -210,13 +194,7 @@ func (r *Remote) Sync(id string, h Heartbeat) Update {
 		}
 		h.Playback.At = r.now().UnixMilli()
 		d.playback, d.sequence, d.seen = h.Playback, h.Sequence, r.now()
-		if d.loadID != "" && (d.loadRevision != h.Playback.Revision || d.loadEntry != h.Playback.Entry) {
-			d.loadID = ""
-		}
 		if h.Result != nil && d.pending != nil && h.Result.ID == d.pending.ID {
-			if h.Result.State == "done" && d.pending.playingLoad(h.Playback) {
-				d.loadID, d.loadRevision, d.loadEntry = h.Result.ID, h.Playback.Revision, h.Playback.Entry
-			}
 			d.finish(*h.Result)
 			resultNew = true
 		}
@@ -251,17 +229,16 @@ func (r *Remote) Submit(id string, c Command) (Result, error) {
 	if d == nil || r.now().Sub(d.seen) > OnlineFor {
 		return Result{}, ErrOffline
 	}
-	if c.UndoLoad != "" {
-		if c.Action != "pause" || d.pending != nil || c.UndoLoad != d.loadID || d.loadRevision == "" || d.loadEntry == "" {
-			return Result{}, ErrMoved
-		}
-		c.Revision, c.Entry = d.loadRevision, d.loadEntry
-	}
 	if c.Revision != "" && c.Revision != d.playback.Revision || c.Entry != "" && c.Entry != d.playback.Entry {
 		return Result{}, ErrMoved
 	}
-	if c.Action != "volume" {
-		d.loadID = ""
+	if c.UndoLoad != "" {
+		last := d.results[(d.nextResult+len(d.results)-1)%len(d.results)]
+		if c.Action != "pause" || d.pending != nil || last.ID != c.UndoLoad || last.State != "done" {
+			return Result{}, ErrMoved
+		}
+		// 旧电视只认 nas/... 条目，收到这个条件会拒绝暂停；新电视按本机确认的加载核对。
+		c.Entry = "load:" + c.UndoLoad
 	}
 	r.next++
 	c.ID, c.Expires = strconv.FormatInt(r.next, 36), r.now().Add(CommandFor).UnixMilli()

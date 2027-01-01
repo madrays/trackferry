@@ -32,17 +32,15 @@ internal fun Context.showQueueSize(total: Int, loaded: Int) {
 
 private fun String.refKey() = toLongOrNull()?.let { JSONObject().put("id", it) } ?: JSONObject().put("online", this)
 internal val MediaItem.identity: String? get() = mediaRef(mediaId)
-/** 媒体编号「nas/曲目或在线 key/条目标识」里的那首歌；按歌名记下的 key 里可能带斜杠，所以从两头切。 */
+/** 媒体编号「nas/曲目或在线 key/随机串」里的那首歌；按歌名记下的 key 里可能带斜杠，所以从两头切。 */
 internal fun mediaRef(mediaId: String?): String? = mediaId?.takeIf { it.startsWith("nas/") }?.removePrefix("nas/")?.substringBeforeLast('/')?.takeIf { it.isNotEmpty() }
 
 /** 与 [MediaItem.identity] 对得上的编号：在线歌是它的 key，曲库歌是数字编号。 */
 internal val NasTrack.identity: String get() = online.ifBlank { id.toString() }
 
-internal fun NasTrack.mediaItem(withUri: Boolean, loadId: String? = null): MediaItem {
+internal fun NasTrack.mediaItem(withUri: Boolean): MediaItem {
     val key = identity
-    // 回执可能在换歌后重发。只给这次指定的起播条目加标记，沿用旧服认识的 entry。
-    val entry = loadId?.let { "load-$it" } ?: UUID.randomUUID().toString()
-    val media = MediaItem.Builder().setMediaId("nas/$key/$entry")
+    val media = MediaItem.Builder().setMediaId("nas/$key/${UUID.randomUUID()}")
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
             .setExtras(Bundle().apply {
                 putString("cover", cover)
@@ -131,7 +129,7 @@ internal class TvRemote(
     private var handled = ""
     private var receipt: JSONObject? = null
     private var pending: Waiting? = null
-    private var awaitingLoadReceipt: Waiting? = null
+    private var confirmedLoad: Waiting? = null
     private var previousWrite = 0L
     private var writtenQueue = ""
     private var loop: Job? = null
@@ -235,7 +233,7 @@ internal class TvRemote(
         link = nas
         if (old?.link?.server?.pin == nas?.link?.server?.pin && old?.link?.token == nas?.link?.token) return
         epoch = UUID.randomUUID().toString(); sequence = 0; sentRevision = ""; writtenQueue = ""; handled = ""; receipt = null; pending = null
-        awaitingLoadReceipt = null
+        confirmedLoad = null
         reconnect?.cancel(); failures = if (CarMode.on.value && CarNet.offline.value) 2 else 0
         if (nas == null) return
         if (player.mediaItemCount == 0) restore(nas)
@@ -247,6 +245,7 @@ internal class TvRemote(
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        confirmedLoad = null
         ended = player.playbackState == Player.STATE_ENDED
     }
 
@@ -393,9 +392,12 @@ internal class TvRemote(
             val reconnecting = failures > 0
             failures = 0
             if (CarMode.on.value) CarNet.back()
-            awaitingLoadReceipt?.let { load ->
-                if (!update.optBoolean("result_accepted", true)) pauseLoad(load)
-                awaitingLoadReceipt = null
+            // 确认与撤回分开。换歌后仍重发成功回执，但只认当前条目的加载。
+            confirmedLoad?.let { load ->
+                if (receipt?.optString("id") == load.id && !update.optBoolean("result_accepted", true)) {
+                    pauseLoad(load)
+                    confirmedLoad = null
+                }
             }
             receipt = null
             sentRevision = if (update.optBoolean("need_queue")) "" else atRevision
@@ -540,7 +542,7 @@ internal class TvRemote(
         }
         if (timedOut) { cancelPending(); reply(active.id,false,"电视没有确认播放或定位") }
         else if (done) {
-            if (active.action == "load") awaitingLoadReceipt = active
+            if (active.action == "load") confirmedLoad = active
             reply(active.id,true)
         }
     }
@@ -549,9 +551,19 @@ internal class TvRemote(
         val id = cmd.getString("id")
         val action = cmd.getString("action")
         handled = id
-        cancelPending()
         val source = player.currentMediaItem?.mediaId.orEmpty()
         val expected = cmd.optString("entry")
+        if (action == "pause" && expected.startsWith("load:")) {
+            val load = confirmedLoad
+            if (load != null && expected == "load:${load.id}" && source == load.entry) {
+                confirmedLoad = null
+                player.pause()
+                reply(id, true)
+            } else reply(id, false, "电视播放内容已变化")
+            return
+        }
+        cancelPending()
+        if (action != "volume") confirmedLoad = null
         val requestedRevision = cmd.optString("revision")
         if ((expected.isNotEmpty() && expected != source) || (requestedRevision.isNotEmpty() && requestedRevision != revision)) {
             reply(id,false,"电视播放内容已变化"); return
@@ -572,15 +584,13 @@ internal class TvRemote(
                     if (NasPlayback.connection !== nas || revision != before || player.currentMediaItem?.mediaId.orEmpty() != source) {
                         reply(id,false,"电视播放内容已变化"); return
                     }
-                    val start = if (action == "insert") 0 else index.coerceIn(0, tracks.lastIndex)
-                    val media = tracks.mapIndexed { i, track ->
-                        track.mediaItem(true, id.takeIf { action == "load" && i == start })
-                    }
+                    val media = tracks.map { it.mediaItem(true) }
                     if (action == "insert" && player.currentMediaItem?.identity != null) {
                         val at = if (cmd.optString("queue_mode") == "next") player.currentMediaItemIndex+1 else player.mediaItemCount
                         if (player.mediaItemCount >= MAX_QUEUE) { reply(id,false,"播放队列已满"); return }
                         player.addMediaItems(at, media.take(MAX_QUEUE - player.mediaItemCount)); reply(id,true); return
                     }
+                    val start = if (action == "insert") 0 else index.coerceIn(0, media.lastIndex)
                     player.setMediaItems(media,start,pos)
                     player.startMode(cmd.optString("mode"))
                     setContinuation(cmd.optBoolean("drift", false), cmd.optString("list"), cmd.optString("playlist_id"), cmd.optLong("session_ms"))
