@@ -61,6 +61,7 @@ public sealed partial class PlaybackStore
 
     public Task JumpAsync(QueueHit row, CancellationToken ct)
     {
+        if (ViewingLocal) YieldPreload();
         if (row.Revision != QueueRevision || !row.Song.CanPlay || row.Song.Id.Length == 0)
             throw new InvalidDataException("这首歌已不可用，请重新查询");
         if (!ViewingLocal && (ActiveRemoteSnapshot == null || !_homeAllowed ||

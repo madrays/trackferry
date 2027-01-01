@@ -2,6 +2,7 @@ using System.Text.Json;
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
 using Xunit;
 
 namespace TrackFerry.Desktop.Tests;
@@ -180,6 +181,48 @@ public sealed partial class PlaybackPreloadTests
         s.Store.SyncFromClock();
         Assert.Equal(index, s.Store.CurrentQueueIndex);
         Assert.Equal([First.Id,First.Id], s.History);
+        Assert.Single(s.Audio.Opened);
+    }
+
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("remove")]
+    [InlineData("move")]
+    public async Task EditingTheQueueBetweenTransitionAndClockRefreshProtectsTheNewSong(string action)
+    {
+        using var s = new Scene(seamless: true);
+        await s.Ready();
+        ((SeamPlayer)s.Audio).Cross();
+        if (action == "keep") s.Store.RetainCurrentQueueTrack();
+        else if (action == "remove") await s.Store.RemoveAsync(1);
+        else s.Store.MoveUpcoming(1, 2);
+        var saved = s.Store.CaptureSessionSnapshot()!;
+        Assert.Equal(Next.Id, saved.TrackId);
+        Assert.Equal(action == "keep" ? 0 : 1, saved.Index);
+        Assert.Equal(action == "keep" ? new[] { Next } : [First, Next, Third], saved.Tracks);
+        Assert.Equal(1, s.Audio.Starts);
+    }
+
+    [Fact]
+    public async Task PreparedLibraryPageSkipsMissingRowsAndPreservesAbsoluteResumePosition()
+    {
+        using var s = new Scene(seamless: true);
+        var songs = Enumerable.Range(0, ListRules.Page + 3).Select(i => First with { Id = $"{i+100}" }).ToArray();
+        var from = ListRules.Page - 1;
+        songs[from+1] = songs[from+1] with { IsMissing = true };
+        await s.Store.RestoreAfterUpdateAsync(new PlaybackUpdateState(songs, from, "album", false, songs[from].Id,
+            true, 0, PlaybackMode.Sequential, 0));
+        s.Stable();
+        await s.Cache.Pending;
+        ((SeamPlayer)s.Audio).Cross();
+        s.Store.SyncFromClock();
+        Assert.Equal(ListRules.Page, s.Store.QueuePageOffset);
+        Assert.Equal(1, s.Store.CurrentQueueIndex);
+        Assert.Equal(songs[from+2], s.Store.CurrentTrack);
+        var saved = s.Store.CaptureSessionSnapshot()!;
+        Assert.Equal(from+2, saved.Index);
+        Assert.Equal("album", saved.PlaylistId);
+        Assert.Equal(1.25, saved.Position);
         Assert.Single(s.Audio.Opened);
     }
 }

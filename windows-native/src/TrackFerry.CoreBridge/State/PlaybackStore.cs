@@ -505,7 +505,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var target = ActiveOutputTarget;
         if (target.Kind == OutputTargetKind.LocalDesktop)
         {
-            RemoveQueueItem(index);
+            if (!TryRemoveQueueItem(index)) return new(false, "队列已变化，请重新选择");
             return new(true, "已移除");
         }
         if (_apiClient is null) return new(false, "无法连接到播放设备");
@@ -576,7 +576,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public void MoveQueueItem(int oldIndex, int newIndex)
     {
-        YieldPreload();
+        if (!KeepQueuePosition()) return;
         if (oldIndex < 0 || oldIndex >= _queue.Count || newIndex < 0 || newIndex >= _queue.Count || oldIndex == newIndex)
         {
             return;
@@ -595,24 +595,34 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         NotifyQueueChanged();
     }
 
-    public void RemoveQueueItem(int index)
+    // 旧页的下标不能用于新页，刚才的「下一首」也可能已成为正在播放的歌。
+    private bool KeepQueuePosition()
     {
+        var revision = QueueRevision;
         YieldPreload();
-        if (index < 0 || index >= _queue.Count) return;
+        return revision == QueueRevision;
+    }
+
+    public void RemoveQueueItem(int index) => TryRemoveQueueItem(index);
+
+    private bool TryRemoveQueueItem(int index)
+    {
+        if (!KeepQueuePosition() || index < 0 || index >= _queue.Count) return false;
         if (_libraryQueue is not null)
         {
             var absolute = _libraryOffset + index;
             EditLibraryQueue(queue => queue.Remove(absolute), QueueRules.Remove(_libraryCount, _libraryIndex, absolute));
-            return;
+            return true;
         }
         CurrentQueueIndex = _clientQueue?.Remove(index).Current ?? QueueRules.Remove(_queue.Count, CurrentQueueIndex, index);
         _queue.RemoveAt(index);
         NotifyQueueChanged();
+        return true;
     }
 
     public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default, Action<TrackItem>? onConfirmed = null)
     {
-        YieldPreload();
+        if (!KeepQueuePosition()) return;
         if (_libraryQueue is not null)
         {
             if (index >= 0 && index < _queue.Count)

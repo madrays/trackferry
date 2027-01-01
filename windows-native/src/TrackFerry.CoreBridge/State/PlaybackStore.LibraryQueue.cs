@@ -331,6 +331,7 @@ public sealed partial class PlaybackStore
 
     public void RetainCurrentQueueTrack()
     {
+        YieldPreload();
         if (CurrentTrack is not { } track) return;
         Interlocked.Increment(ref _queueRequest);
         CloseLibraryQueue();
