@@ -196,6 +196,9 @@ internal fun TvLibraryScreen(
     val topLevel = selected == null && discover == null && carPage == null
     val atHome = topLevel && section == TvSection.Home
     val showDock = !atHome && !(topLevel && section == TvSection.Search)
+    var receipt by remember(nas, section, selected, discover, carPage) {
+        mutableStateOf<PlaylistResult?>(null, androidx.compose.runtime.referentialEqualityPolicy())
+    }
     val navFocus = remember { FocusRequester() }
     fun land(to: TvSection) {
         if (section == to && selected == null && discover == null && carPage == null) return
@@ -310,6 +313,10 @@ internal fun TvLibraryScreen(
         val gutter = gutterOf(maxWidth, .048f, car)
         val short = maxHeight < 450.dp
         val innerEnd = maxWidth - gutter
+        val viewList = remember { FocusRequester() }
+        val viewing = selected?.source == "playlist" && selected.id == receipt?.item?.id
+        val action = viewList.takeIf { receipt?.canView == true && !viewing && car?.narrow != true }
+        val compactTip = receipt != null && maxWidth < 840.dp
         val art = rememberArtwork(nas, selected?.cover.orEmpty(), large = true)
         val settings = selected == null && discover == null && carPage == null && section == TvSection.Mine
         LibraryAmbientBackdrop(nas, player, state, selected, section, art, settings)
@@ -321,13 +328,20 @@ internal fun TvLibraryScreen(
         val head = remember { arrayOfNulls<LayoutCoordinates>(1) }
         Column(Modifier.fillMaxSize()) {
             Box(if (car == null) Modifier else Modifier.onPlaced { head[0] = it }, contentAlignment = Alignment.CenterEnd) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = if (short) 9.dp else 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            // 提示借用页签中间的空位。导航尺寸不变，一旦用户回到导航，立即还给它。
+            Row(Modifier.fillMaxWidth().alpha(if (compactTip) 0f else 1f).padding(horizontal = gutter, vertical = if (short) 9.dp else 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (car?.slim != true) FerryBrand()
                 // 焦点请求器跟着当前页签走；从内容往上进来先落在当前页签，不按位置就近跳到别的页签
                 fun at(tab: TvSection) = if (section == tab) Modifier.focusRequester(navFocus) else Modifier
                 Row(Modifier.then(if (car == null) Modifier else Modifier.onGloballyPositioned { nav -> head[0]?.let { navEnd = it.localPositionOf(nav, Offset(nav.size.width.toFloat(), 0f)).x.toInt() } })
                     .then(if (car?.slim == true) Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()) else Modifier)
-                    .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Up) navFocus.requestFocus() } }.focusGroup(),
+                    .alpha(if (receipt == null) 1f else 0f)
+                    .onFocusChanged { if (it.hasFocus) receipt = null }
+                    .focusProperties {
+                        onEnter = {
+                            if (requestedFocusDirection == FocusDirection.Up && action?.take() != true) navFocus.take()
+                        }
+                    }.focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(if (short) 4.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     StageNav("首页", TvGlyph.Home, at(TvSection.Home), selected = section == TvSection.Home) { land(TvSection.Home) }
                     if (state.shelf?.foldersEnabled == true && state.shelf?.foldersAvailable == true) {
@@ -360,7 +374,7 @@ internal fun TvLibraryScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
             // 只让新内容入场，旧列表的焦点和读取任务随原页面一起释放。
             val appear = androidx.compose.runtime.key(selected) { Modifier.glassAppear() }
-            CompositionLocalProvider(LocalDock provides dock) { BoxWithConstraints(Modifier.fillMaxSize().then(appear)
+            CompositionLocalProvider(LocalDock provides dock, LocalPlaylistResult provides { receipt = it }) { BoxWithConstraints(Modifier.fillMaxSize().then(appear)
                 .then(if (!showDock || settings) Modifier else Modifier.dockClear(dock))) {
                 when {
                     selected != null -> TrackBrowser(nas, player, selected, state, busy, art, gutter) { index, resume ->
@@ -411,6 +425,9 @@ internal fun TvLibraryScreen(
             if (car != null) CarPickHost(Modifier.align(Alignment.BottomCenter).aboveDock(dock).padding(bottom = 12.dp))
             }
         }
+        PlaylistTip(nas, receipt, Modifier.align(Alignment.TopCenter).padding(horizontal = gutter)
+            .padding(top = if (short) 2.dp else 6.dp), dismiss = { receipt = null }, action = action,
+            open = { item -> receipt = null; open(item) })
     }
 }
 

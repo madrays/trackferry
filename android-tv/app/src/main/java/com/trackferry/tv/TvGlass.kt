@@ -351,13 +351,21 @@ internal fun Modifier.glassAppear(): Modifier {
 /** 会自己收起的提示条，淡入淡出。 */
 @Composable
 internal fun GlassTip(text: String, modifier: Modifier) {
+    GlassTip(text.takeIf { it.isNotBlank() }, modifier) {
+        Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp), color = Ink, fontSize = 13.5.sp)
+    }
+}
+
+/** 歌单结果和普通提示共用玻璃面与进出动效，淡出时保留最后一次的内容。 */
+@Composable
+internal fun <T : Any> GlassTip(value: T?, modifier: Modifier, content: @Composable (T) -> Unit) {
     val full = LocalGlassEffects.current
-    val last = remember { arrayOf(text) } // 淡出时还是原来的字
-    if (text.isNotBlank()) last[0] = text
-    AnimatedVisibility(text.isNotBlank(), modifier,
+    var last by remember { mutableStateOf(value) }
+    if (value != null) androidx.compose.runtime.SideEffect { last = value }
+    AnimatedVisibility(value != null, modifier,
         enter = if (full) fadeIn(tween(GLASS_MS, easing = Settle)) else EnterTransition.None,
         exit = if (full) fadeOut(tween(120)) else ExitTransition.None) {
-        Text(last[0], Modifier.glass(RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 7.dp), color = Ink, fontSize = 13.5.sp)
+        Box(Modifier.glass(RoundedCornerShape(12.dp))) { (value ?: last)?.let { content(it) } }
     }
 }
 

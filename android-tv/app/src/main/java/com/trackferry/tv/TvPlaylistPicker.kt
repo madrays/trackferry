@@ -47,23 +47,22 @@ internal fun queuedFavoriteMessage(autoScan: Boolean?): String = when (autoScan)
     else -> "已收藏，等目标曲库扫到后同步收藏。$QUEUED_SYNC_HELP"
 }
 
-internal fun queuedPlaylistMessage(name: String, autoScan: Boolean?): String = when (autoScan) {
-    false -> "转存已排队，自动扫描已关闭。等曲库扫到后请手动加入「$name」"
-    else -> "转存已排队，等目标曲库扫到后加入「$name」。$QUEUED_SYNC_HELP"
-}
-
 /**
  * 选一张歌单把歌加进去，和网页「加入歌单」同一套规矩：
  * 曲库的歌哪张都能加；在线歌只有转存开着并允许自动加歌单时，才能加进飞牛等曲库服务器的歌单（先转存再加），否则只列本地歌单。
  * 只读的歌单（同步来的、榜单）不列。
  */
 @Composable
-internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: List<Long>? = null, onSaving: (Boolean) -> Unit = {}, onResult: (String) -> Unit) {
+internal fun TvPlaylistPicker(
+    nas: NasConnection, song: PlaylistSong, batch: List<Long>? = null,
+    onSaving: (Boolean) -> Unit = {}, changed: () -> Unit = {}, onResult: (PlaylistResult) -> Unit,
+) {
     var lists by remember(nas) { mutableStateOf<List<Collection>?>(null) }
     var remoteOK by remember(nas) { mutableStateOf(false) }
     var autoScan by remember(nas) { mutableStateOf<Boolean?>(null) }
     var error by remember(nas) { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<Collection?>(null) }
+    var failure by remember { mutableStateOf<PlaylistResult?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val first = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -84,39 +83,37 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
     LaunchedEffect(lists, lists == null && error.isNotBlank()) {
         if (lists != null || error.isNotBlank()) {
             withFrameNanos {}
-            runCatching { first.requestFocus() }
+            first.take()
         }
     }
     val several = lists.orEmpty().map { it.artist }.distinct().size > 1
     fun put(item: Collection) {
-        if (saving) return
+        if (saving != null) return
+        saving = item
+        failure = null
+        onSaving(true)
         scope.launch {
-            saving = true
-            onSaving(true)
-            error = ""
-            try {
-                val targets = withContext(Dispatchers.IO) {
-                    if (batch != null) listOf(nas.writeTrackBatch(item.id, batch))
-                    else nas.writePlaylists(listOf(item.id), song.ref)
-                }
-                val bad = targets.firstOrNull { !it.ok }
-                when {
-                    bad != null -> error = bad.message.ifBlank { "没能加入「${item.title}」" }
-                    batch != null -> onResult("「${item.title}」：${targets.first().message}")
-                    targets.any { it.status == "queued" } -> onResult(queuedPlaylistMessage(item.title, autoScan))
-                    targets.any { it.status == "changed" } -> onResult("已加入「${item.title}」")
-                    else -> onResult("「${item.title}」里已经有这首歌")
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val targets = if (batch != null) nas.writeTrackBatch(item.id, batch)
+                        else nas.writePlaylists(listOf(item.id), song.ref)
+                    val scan = autoScan ?: if (targets.any { it.queued > 0 || it.status == "queued" })
+                        orNull { nas.acquire().autoScan } else null
+                    playlistResult(item, targets, single = batch == null, autoScan = scan)
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.tvMessage("无法加入歌单") }
-            finally { saving = false; onSaving(false) }
+            catch (e: Exception) { PlaylistResult(item, null, error = e.tvMessage("没有收到写入结果")) }
+            finally { saving = null; onSaving(false) }
+            // 部分写入也要刷新曲库。失败不收起选择器，保留原来勾选的歌和刚才的焦点。
+            if (result.changed) changed()
+            if (result.retry) failure = result else onResult(result)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("加入歌单", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         FitText(song.title, color = Muted, fontSize = 16.sp)
         if (song.ref.online && lists != null && !remoteOK) Text("在线歌只能加进本地歌单", color = Muted, fontSize = 13.sp)
-        if (saving) Text(if (song.ref.online) "正在提交，等待歌单返回结果…" else "正在写入歌单…", color = Teal, fontSize = 15.sp)
+        PlaylistTip(nas, failure)
         if (error.isNotBlank()) Text(error, color = Accent, fontSize = 15.sp)
         when (val loaded = lists) {
             null -> if (error.isBlank()) Text("正在读取歌单…", color = Muted) else TvButton("重试", Modifier.focusRequester(first)) { retry++ }
@@ -127,12 +124,16 @@ internal fun TvPlaylistPicker(nas: NasConnection, song: PlaylistSong, batch: Lis
             else -> LazyColumn(contentPadding = PaddingValues(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 keyedItems(loaded, key = { it.id }) { item ->
                     FerryTile(Modifier.fillMaxWidth().then(if (item == loaded.first()) Modifier.focusRequester(first) else Modifier),
-                        enabled = !saving, onClick = { put(item) }) {
+                        onClick = { put(item) }) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             FitText(item.title, Modifier.weight(1f), color = Ink, fontSize = 18.sp)
                             // 歌单在哪台服务器上、有几首，和网页一样
                             val where = if (several) item.artist.ifBlank { if (item.local) "TrackFerry 本地" else "" } else ""
-                            Text(listOf(where, "${item.count} 首").filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 14.sp, maxLines = 1)
+                            when (item) {
+                                saving -> Text("正在加入…", color = Teal, fontSize = 14.sp)
+                                failure?.item -> Text("重试", color = Accent, fontSize = 14.sp)
+                                else -> Text(listOf(where, "${item.count} 首").filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 14.sp, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -155,7 +156,7 @@ internal fun TvBatchAction(nas: NasConnection, tracks: List<NasTrack>, folder: T
     var retry by remember { mutableIntStateOf(0) }
     var picking by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var done by remember { mutableStateOf(false) }
+    val showResult = LocalPlaylistResult.current
     val first = remember { FocusRequester() }
     LaunchedEffect(retry) {
         note = ""
@@ -186,18 +187,17 @@ internal fun TvBatchAction(nas: NasConnection, tracks: List<NasTrack>, folder: T
                 if (picking) {
                     CarBack { if (!saving) picking = false }
                     val ids = remember(selected) { rows.map { it.id }.filter { it in selected } }
-                    TvPlaylistPicker(nas, PlaylistSong(SongRef(ids.first()), "已选 ${ids.size} 首曲库歌曲"), ids, { saving = it }) {
-                        note = it
-                        picking = false
-                        done = true
-                        changed()
+                    TvPlaylistPicker(nas, PlaylistSong(SongRef(ids.first()), "已选 ${ids.size} 首曲库歌曲"), ids,
+                        onSaving = { saving = it }, changed = changed) {
+                        open = false
+                        showResult(it)
                     }
                 } else {
-                    LaunchedEffect(done, choices) { withFrameNanos {}; runCatching { first.requestFocus() } }
+                    LaunchedEffect(choices) { withFrameNanos {}; runCatching { first.requestFocus() } }
                     Text(if (folder == null) "曲库多选" else "${folder.name} · 含子目录", color = Ink, fontSize = 18.sp, maxLines = 1)
                     if (note.isNotBlank()) Text(note, color = Teal, fontSize = 15.sp)
                     if (choices == null && note.isEmpty()) Text("正在读取目录…", color = Muted)
-                    if (!done && rows.isNotEmpty()) {
+                    if (rows.isNotEmpty()) {
                         Row(Modifier.focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("已选 ${selected.size} / ${rows.size} 首", color = Muted)
                             val full = selected.size == minOf(2000, rows.size)
@@ -224,7 +224,7 @@ internal fun TvBatchAction(nas: NasConnection, tracks: List<NasTrack>, folder: T
                         }
                     } else {
                         TvButton("关闭", Modifier.focusRequester(first)) { open = false }
-                        if (!done && choices == null && note.isNotBlank() && (folder?.totalTracks ?: 0) <= 2000) TvButton("重试") { retry++ }
+                        if (choices == null && note.isNotBlank() && (folder?.totalTracks ?: 0) <= 2000) TvButton("重试") { retry++ }
                     }
                 }
             }
