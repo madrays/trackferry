@@ -319,12 +319,14 @@ fun GlassBottomSheet(
     headerAction: (@Composable () -> Unit)? = null,
     showBack: Boolean = false,
     onBack: (() -> Unit)? = null,
-    /** 内容离抽屉两边的距离。选项行自己带内边距的抽屉（播放列表、播放设备）用网页的 10。 */
-    bodyPadding: Dp = DesignTokens.Layout.gutterDp,
+    /** 播放列表和播放设备的选项行自带内边距，标题对齐行内的封面或图标。 */
+    insetRows: Boolean = false,
     subtitleMaxLines: Int = 1,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = LocalPalette.current
+    val bodyPadding = if (insetRows) DesignTokens.Layout.spaceLgDp else DesignTokens.Layout.gutterDp
+    val headerStart = if (insetRows) bodyPadding + DesignTokens.Layout.space2xlDp else bodyPadding
     val configuration = LocalConfiguration.current
     val maxSheetHeight = remember(configuration.screenHeightDp) {
         (configuration.screenHeightDp * 0.86f).dp.coerceAtMost(740.dp)
@@ -433,12 +435,12 @@ fun GlassBottomSheet(
                             )
                         }
                         Spacer(Modifier.height(DesignTokens.Layout.nowBarCoverRadiusDp))
-                        // 标题左边离屏幕 32，关闭按钮右边 28（网页 `.sheet-head`）
+                        // 标题或返回键与下面的内容共用左边线。
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = DesignTokens.Layout.sheetCloseDp)
-                                .padding(start = DesignTokens.Layout.controlSecondaryIconDp, end = DesignTokens.Layout.deviceIconDp),
+                                .padding(start = headerStart, end = DesignTokens.Layout.deviceIconDp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (showBack) {

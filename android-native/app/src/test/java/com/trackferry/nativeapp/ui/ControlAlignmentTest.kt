@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
+import com.trackferry.nativeapp.model.ChartBoard
+import com.trackferry.nativeapp.model.SyncedPlaylistSummary
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -49,5 +51,42 @@ class ControlAlignmentTest {
         rule.onNode(hasSetTextAction()).assertWidthIsAtLeast(48.dp).performTextReplacement("12")
         rule.onNodeWithText("跳转").performClick()
         assertEquals(12, page)
+    }
+
+    @Test fun queueHeaderFiltersAndWrappedFooterStayAligned() {
+        val tasks = listOf(AcquireTaskItem("a", title = "a", status = "failed"),
+            AcquireTaskItem("b", title = "b", status = "done"))
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Night) {
+                AcquireQueueDialog(tasks, null, false, null, {}, { _, _ -> }, {}, {}, {})
+            }
+        }
+        fun bounds(label: String, text: Boolean = false) =
+            rule.onNodeWithText(label, substring = true, useUnmergedTree = text).fetchSemanticsNode().boundsInRoot
+        val header = bounds("转存队列", text = true)
+        val first = bounds("全部")
+        val retry = bounds("重试")
+        assertEquals(header.left, first.left, 1f)
+        assertEquals(header.left, retry.left, 1f)
+        assertEquals(first.center.y, bounds("全部", text = true).center.y, 1f)
+        assertEquals(retry.center.y, bounds("清理").center.y, 1f)
+        assertEquals(retry.center.y, bounds("刷新").center.y, 1f)
+    }
+
+    @Test fun chartNameAndHitCountAreCenteredInTheSameTab() {
+        val board = ChartBoard("demo", "榜名", "", emptyList(), summary = SyncedPlaylistSummary(total = 50, library = 17))
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Night) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                    ChartsScreen(null, { listOf(board) }, {}, {})
+                }
+            }
+        }
+        val tab = rule.onNode(hasClickAction() and hasText(board.boardName)).fetchSemanticsNode().boundsInRoot
+        for (label in listOf(board.boardName, "17")) {
+            val item = rule.onNode(hasText(label) and hasAnyAncestor(hasClickAction()), useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(tab.center.y, item.center.y, 1f)
+        }
     }
 }
