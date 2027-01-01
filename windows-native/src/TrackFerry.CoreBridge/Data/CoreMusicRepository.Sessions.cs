@@ -237,7 +237,7 @@ public sealed partial class CoreMusicRepository
         return (order.Take(size).Select(i => queue[i]).ToArray(), 0);
     }
 
-    internal Task<bool> SendTvSourceAsync(string target, string source, string order, string mode, string? trackId,
+    internal async Task<bool> SendTvSourceAsync(string target, string source, string order, string mode, string? trackId,
         string? folder, bool recursive, bool restart, FolderResumeInfo? resume, CancellationToken ct)
     {
         var saved = !restart && trackId == null && resume?.Recursive == recursive ? resume : null;
@@ -260,7 +260,16 @@ public sealed partial class CoreMusicRepository
                 throw new InvalidDataException("曲目已移走，请刷新");
             body["track_id"] = number;
         }
-        return SendTvLoadAsync(target, body, 0, ct);
+        // 请求发出后等到确认，沿用接力的地址、凭据与加载编号，不能在新账号上暂停。
+        var account = AccountGeneration;
+        Func<Task<bool>>? undo = null;
+        var ok = await SendTvLoadAsync(target, body, 0, ct, rollback => undo = rollback).ConfigureAwait(false);
+        if (ct.IsCancellationRequested || account != AccountGeneration || !HomeControlAllowed)
+        {
+            if (undo != null) await undo().ConfigureAwait(false);
+            return false;
+        }
+        return ok;
     }
 
     // 中文歌名直接以 UTF-8 传给 JSON 接口，避免两万首歌在转义后突破体积上限。

@@ -51,6 +51,42 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal(restart ? 0 : 9.123, queue.Position);
     }
 
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("library")]
+    public async Task CancelledTvSourceWithdrawsOnlyItsOwnConfirmedLoad(string source)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        await store.SelectOutputTargetAsync(new OutputTarget("paired", "电视", OutputTargetKind.AndroidTv, "", true, false));
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var cancel = new CancellationTokenSource();
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "7" };
+        _reply = path =>
+        {
+            if (!path.EndsWith("/commands")) return (404, "{}");
+            if (sent.TrySetResult()) release.Wait(TimeSpan.FromSeconds(8));
+            return (200, """{"confirmed":true,"command":{"id":"first"}}""");
+        };
+        Task push = source == "folder"
+            ? store.PlayLargeFolderAsync(_repository, "demo", true, "title", null, null, false, cancel.Token)
+            : store.PlayLibraryAsync(_repository, cancel.Token, start: song, onlineCatalog: true);
+        try
+        {
+            await sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancel.Cancel();
+            _repository.ConfigureServer(new ServerEndpointConfig("other", "Other", "http://127.0.0.1:1", "", ""));
+        }
+        finally { release.Set(); }
+        await push;
+        using var command = JsonDocument.Parse(_bodies.First());
+        Assert.Equal(source, command.RootElement.GetProperty("source").GetString());
+        using var undo = JsonDocument.Parse(Assert.Single(_bodies.Skip(1)));
+        Assert.Equal("pause", undo.RootElement.GetProperty("action").GetString());
+        Assert.Equal("first", undo.RootElement.GetProperty("load_id").GetString());
+    }
+
     [Fact]
     public async Task TvTakesTheFolderSourceAndAnUnconfirmedTransferLeavesLocalPlaybackRunning()
     {
