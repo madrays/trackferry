@@ -96,22 +96,21 @@ var knownAudioExts = map[string]string{
 	".aac":  "aac",
 	".ogg":  "ogg",
 	".wav":  "wav",
-	".alac": "alac",
-	".ape":  "ape",
-	".opus": "opus",
 	".wma":  "wma",
-	".aiff": "aiff",
-	".aif":  "aif",
-	".wv":   "wv",
-	".dsf":  "dsf",
-	".dff":  "dff",
+}
+
+func knownFormat(ext string) string {
+	if f := knownAudioExts[ext]; f != "" {
+		return f
+	}
+	return ExtendedFormat(ext)
 }
 
 // STRMFormat 从 .strm 文件名（以及可选的目标 URL/路径）推断内层音频格式；
 // 无法从后缀看出时返回 "strm"，保证 Emby/本地网盘裸 .strm 都能正常入库与播放。
 func STRMFormat(name, target string) string {
 	if ext := STRMInnerExt(name, target); ext != "" {
-		if f := knownAudioExts[ext]; f != "" {
+		if f := knownFormat(ext); f != "" {
 			return f
 		}
 	}
@@ -123,7 +122,7 @@ func STRMInnerExt(name, target string) string {
 	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
 	if strings.EqualFold(path.Ext(base), ".strm") {
 		inner := strings.TrimSuffix(base, path.Ext(base))
-		if ext := strings.ToLower(path.Ext(inner)); knownAudioExts[ext] != "" {
+		if ext := strings.ToLower(path.Ext(inner)); knownFormat(ext) != "" {
 			return ext
 		}
 	}
@@ -132,7 +131,7 @@ func STRMInnerExt(name, target string) string {
 		if u, err := url.Parse(target); err == nil && u.Path != "" {
 			p = u.Path
 		}
-		if ext := strings.ToLower(path.Ext(p)); knownAudioExts[ext] != "" {
+		if ext := strings.ToLower(path.Ext(p)); knownFormat(ext) != "" {
 			return ext
 		}
 	}
@@ -147,7 +146,7 @@ func StripMediaExt(base string) string {
 	}
 	base = strings.TrimSuffix(base, path.Ext(base))
 	if ext == ".strm" {
-		if inner := strings.ToLower(path.Ext(base)); knownAudioExts[inner] != "" {
+		if inner := strings.ToLower(path.Ext(base)); knownFormat(inner) != "" {
 			base = strings.TrimSuffix(base, path.Ext(base))
 		}
 	}

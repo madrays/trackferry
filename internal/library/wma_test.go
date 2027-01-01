@@ -123,7 +123,12 @@ func TestFeiniuWMARecognition(t *testing.T) {
 	for _, ext := range []string{"wam", "asf", "ape", "dsf", "dff", "aiff", "wma.bak"} {
 		s := song(1, "风铃", "海岸", "风铃."+ext)
 		s.Audio.Format, s.Audio.Container, s.Audio.Codec = ext, "asf", "not-wmav2"
-		if _, why := remoteRow(s); s.WMA() || why != "format" {
+		want := "format"
+		switch ext {
+		case "ape", "dsf", "dff", "aiff":
+			want = ""
+		}
+		if row, why := remoteRow(s); s.WMA() || why != want || (want == "" && row.Format != ext) {
 			t.Errorf("%s: %q", ext, why)
 		}
 	}

@@ -55,7 +55,7 @@ func TestRemoteReplacesFiles(t *testing.T) {
 	for i := range 450 {
 		f.songs = append(f.songs, song(i, fmt.Sprint("歌", i), "甲", "/vol1/1000/音乐/x.flac"))
 	}
-	f.songs = append(f.songs, song(900, "不支持", "甲", "/vol1/1000/音乐/x.dsf"))
+	f.songs = append(f.songs, song(900, "不支持", "甲", "/vol1/1000/音乐/x.unsupported"))
 	f.total = len(f.songs)
 	l.Servers = []Server{Feiniu{f}}
 	f.err = errors.New("down")
@@ -157,7 +157,7 @@ func TestRemoteSaysWhyASongIsLeftOut(t *testing.T) {
 	f := &fakeRemote{linked: true, songs: []feiniu.Song{
 		cue,
 		song(2, "", "甲", "/vol1/1000/音乐/乙 - 没标签.flac"),
-		song(3, "不支持", "甲", "/vol1/1000/音乐/x.dsf"),
+		song(3, "不支持", "甲", "/vol1/1000/音乐/x.unsupported"),
 		song(4, "", "甲", ""),
 	}}
 	f.total = len(f.songs)
@@ -969,8 +969,8 @@ func TestFeiniuTailBackfillAndPartialRead(t *testing.T) {
 		for _, pageErr := range []bool{false, true} {
 			l, _ := newLib(t, nil)
 			songs := makeSongs(520)
-			// Put a skipped .dsf track in the overlap window and tie timestamps at the boundary.
-			songs[395] = song(395, "跳过", "甲", "/vol1/1000/音乐/skip.dsf")
+			// Put a skipped .unsupported track in the overlap window and tie timestamps at the boundary.
+			songs[395] = song(395, "跳过", "甲", "/vol1/1000/音乐/skip.unsupported")
 			songs[395].Created = 1700000399
 			for i := 396; i <= 405; i++ {
 				songs[i].Created = 1700000399

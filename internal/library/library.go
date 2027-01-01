@@ -41,7 +41,10 @@ func localFormat(ext string) string {
 	if ext == ".wma" {
 		return "wma"
 	}
-	return formats[ext]
+	if f := formats[ext]; f != "" {
+		return f
+	}
+	return audio.ExtendedFormat(ext)
 }
 
 func isM3UExt(ext string) bool {
@@ -118,6 +121,13 @@ const settingEmptySince = "library.empty_since"
 // Server prefix → IDs missing from one uncertain scan.
 type missingByServer map[string]map[int64]bool
 
+// FileInspector reads extended formats through the same bounded decoder as
+// playback. Missing decoders never hide a file from clients that can read it.
+type FileInspector interface {
+	Inspect(context.Context, string) (audio.Meta, string, error)
+	Picture(context.Context, string) (string, []byte, error)
+}
+
 // Library is safe for concurrent use.
 type Library struct {
 	dir    string
@@ -127,7 +137,9 @@ type Library struct {
 	// Servers are the music servers that may provide the library; the one switched on does,
 	// and the music directory is then not scanned.
 	Servers       []Server
+	Inspector     FileInspector
 	CueCache      CueCache
+	cueWake       chan struct{}
 	cueGeneration atomic.Uint64
 	cueLoads      sync.Map // pending generation -> *cueLoad, shared by play, download and preload
 	// FolderBlock says why the music folder cannot serve ("" when it can); nil: it always can.
@@ -181,7 +193,7 @@ type Library struct {
 // New returns a Library over dir. Call Run to load the index and keep it fresh.
 func New(dir string, st *store.Store, log *slog.Logger) *Library {
 	return &Library{dir: dir, st: st, log: log, idx: newIndex(nil), trigger: make(chan struct{}, 1), retimed: make(chan struct{}, 1),
-		missing: make(missingByServer), mvs: mvState{wake: make(chan struct{}, 1)}}
+		cueWake: make(chan struct{}, 1), missing: make(missingByServer), mvs: mvState{wake: make(chan struct{}, 1)}}
 }
 
 // Dir 返回当前生效的音乐文件夹路径。
@@ -601,6 +613,9 @@ func (l *Library) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	workers.Go(func() { l.runVideoHeads(ctx) })
+	if l.CueCache != nil {
+		workers.Go(func() { l.runCues(ctx) })
+	}
 	failed := 0
 	startup := true
 	for {
@@ -827,6 +842,12 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 		if e := l.st.FinishScan(bg, id, state, string(raw), time.Now()); e != nil {
 			l.log.Warn("曲库　同步结果没有存上", "原因", e)
 		}
+		if ctx.Err() == nil && l.CueCache != nil {
+			select {
+			case l.cueWake <- struct{}{}:
+			default:
+			}
+		}
 		message := "曲库　同步结束"
 		if err == nil && failures.first != nil {
 			message = "曲库　同步结束，部分来源未同步"
@@ -962,7 +983,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 		mainErr = err // the other folders are read all the same
 	}
 	format, _ := l.st.Setting(ctx, settingFilesFormat)
-	reread := format != filesFormat
+	reread := format != filesFormat && format != "3"
 	videos, err := l.newVideoScan(ctx)
 	if err != nil {
 		return err
@@ -1002,7 +1023,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			l.mu.Unlock()
 			continue
 		}
-		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, videos, reread, previous); err != nil {
+		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, videos, reread, format != filesFormat, previous); err != nil {
 			return err
 		}
 	}
@@ -1029,7 +1050,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			return err
 		}
 	}
-	if reread {
+	if format != filesFormat {
 		whole := true
 		for _, rr := range rep.Roots {
 			// A folder that stays unreadable must not make every scan read the whole library
@@ -1173,7 +1194,7 @@ func isAudioReadErr(err error) bool {
 	return errors.As(err, &pe) || errors.As(err, &errno)
 }
 
-func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, videos *videoScan, reread bool, previous map[string][]store.TrackRow) error {
+func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, videos *videoScan, reread, refreshPointers bool, previous map[string][]store.TrackRow) error {
 	dir := l.Dir()
 	covers := &folderCovers{file: l.File, known: map[string]string{}}
 	fsCache := &remoteFSCache{}
@@ -1275,18 +1296,6 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			if videoExts[ext] != "" {
 				videos.see(rr.Name, rel, d, fi)
 				return nil
-			}
-			if why := localSkipReason(ext); why != "" {
-				l.mu.Lock()
-				rep.Skipped++
-				if rep.SkippedBy == nil {
-					rep.SkippedBy, rep.SkippedSome = map[string]int{}, map[string][]string{}
-				}
-				rep.SkippedBy[why]++
-				if len(rep.SkippedSome[why]) < 3 {
-					rep.SkippedSome[why] = append(rep.SkippedSome[why], path.Base(rel))
-				}
-				l.mu.Unlock()
 			}
 			return nil
 		}
@@ -1408,7 +1417,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		l.seen++
 		l.mu.Unlock()
 		old, ok := known[rel]
-		if ok && !reread && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() {
+		if ok && !reread && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() && !(ext == ".strm" && old.Format == "strm" && refreshPointers) {
 			// 本地磁盘仍核验 open 权限；FUSE/CD2/网络盘跳过 open，避免重扫引发网盘风控。
 			if !fsCache.checkUnchangedReadable(p, fi) {
 				noteDenied(rel, path.Dir(rel))
@@ -1466,10 +1475,20 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			rep.Added++
 			l.mu.Unlock()
 		} else {
-			m, err := readAudioFile(p, ext)
+			var m audio.Meta
+			var err error
+			if audio.ExtendedFormat(ext) != "" && l.Inspector != nil {
+				m, _, err = l.Inspector.Inspect(ctx, p)
+				if err != nil && !isAudioReadErr(err) && !errors.Is(err, fs.ErrPermission) && !errors.Is(err, fs.ErrNotExist) {
+					// The client may have a better decoder. Keep the filename.
+					err = nil
+				}
+			} else {
+				m, err = readAudioFile(p, ext)
+			}
 			if err != nil {
 				if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) ||
-					(ext == ".wma" || len(previous[rel]) > 0) && isAudioReadErr(err) {
+					(ext == ".wma" || audio.ExtendedFormat(ext) != "" || len(previous[rel]) > 0) && isAudioReadErr(err) {
 					noteDenied(rel, path.Dir(rel))
 					return nil
 				}
@@ -1642,15 +1661,4 @@ func walkMusic(root, skipReal string, folder func(string, []fs.DirEntry) error, 
 		return fn(root, nil, err)
 	}
 	return walk(root, namedDirEntry{DirEntry: fs.FileInfoToDirEntry(info), name: filepath.Base(root)})
-}
-
-func localSkipReason(ext string) string {
-	switch ext {
-	case ".dts":
-		return "dts"
-	case ".ape", ".dsf", ".dff", ".wv", ".opus", ".aiff", ".aif", ".mpc":
-		return "format"
-	default:
-		return ""
-	}
 }

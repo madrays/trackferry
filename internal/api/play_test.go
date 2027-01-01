@@ -46,8 +46,8 @@ func TestSpeakerWMAReadyCopyWithUnreadableOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := "one"
-	s.Stream.WMAFile = func(string) stream.WMAFile {
-		return stream.WMAFile{Version: version, Duration: time.Duration(song.DurationMS) * time.Millisecond}
+	s.Stream.OriginalFile = func(string) stream.OriginalFile {
+		return stream.OriginalFile{Version: version, Duration: time.Duration(song.DurationMS) * time.Millisecond}
 	}
 	if _, err := s.Stream.SongMP3(ctx, song.Path, song.Title, 0); err != nil {
 		t.Fatal(err)

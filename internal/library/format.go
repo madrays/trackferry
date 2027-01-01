@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/names"
 	"trackferry/internal/store"
 )
@@ -115,17 +116,18 @@ func (p FormatPrefs) EffectiveOrder() []string {
 }
 
 // FormatCategory 将曲目归入四类格式之一。
-// 无损指不超过 16 bit / 48 kHz 的 FLAC、WAV、ALAC，超过的算 Hi-Res。
+// 无损超过 16 bit / 48 kHz 的算 Hi-Res。
 func FormatCategory(t store.TrackRow) string {
-	switch strings.ToLower(strings.TrimSpace(t.Format)) {
-	case "mp3":
+	format := strings.ToLower(strings.TrimSpace(t.Format))
+	switch {
+	case format == "mp3":
 		return FormatMP3
-	case "flac", "wav", "alac":
+	case audio.Lossless(format):
 		if t.SampleRate > 48000 || t.Bits > 16 {
 			return FormatHiRes
 		}
 		return FormatLossless
-	case "m4a", "aac", "ogg", "wma":
+	case format == "m4a" || format == "aac" || format == "ogg" || format == "wma" || audio.Compatibility(format):
 		return FormatAACOGG
 	default:
 		if t.SampleRate > 48000 || t.Bits > 16 {

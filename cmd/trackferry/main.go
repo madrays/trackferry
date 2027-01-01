@@ -1185,6 +1185,9 @@ func (c *countWriter) Write(p []byte) (int, error) {
 }
 
 func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Manager, log *slog.Logger) {
+	if streams.FFmpeg() {
+		lib.Inspector = streams.MP3
+	}
 	lib.CueCache = &feiniu.CueCache{Manager: fn, MP3: streams.MP3}
 	fn.IndexedCue = lib.IsCue
 	fn.IndexedSingle = lib.IsFeiniuSingle
@@ -1207,9 +1210,9 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 			if t.Cue != nil {
 				continue
 			}
-			// A WMA original and its compatibility copy must come from the
+			// An original and its compatibility copy must come from the
 			// same file. A twin can have a different encoding or different cuts.
-			if t.Path != rel && (t.Format == "wma" || all[0].Format == "wma") {
+			if t.Path != rel && (t.Format == "wma" || all[0].Format == "wma" || stream.NeedsCopy(t) || stream.NeedsCopy(all[0])) {
 				continue
 			}
 			if srv := lib.ServerOf(t.Path); srv != nil && t.Remote() && srv.Ready() {
@@ -1218,26 +1221,39 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 		}
 		return out
 	}
-	wmaFile := func(t store.TrackRow) stream.WMAFile {
-		scope := lib.CueCache.Scope()
-		if scope == "" || t.Format != "wma" || t.GUID == "" || t.Path != library.RemotePrefix+t.GUID || t.StreamGUID != "" {
-			return stream.WMAFile{}
+	originalFile := func(t store.TrackRow) stream.OriginalFile {
+		srv := lib.ServerOf(t.Path)
+		if srv == nil || t.GUID == "" || t.Path != srv.Prefix()+t.GUID || t.StreamGUID != "" || t.Format != "wma" && !stream.NeedsCopy(t) {
+			return stream.OriginalFile{}
+		}
+		var scope string
+		if srv.Kind() == library.KindFeiniu {
+			scope = lib.CueCache.Scope()
+		} else if account, ok := srv.(interface{ AudioScope() string }); ok {
+			scope = account.AudioScope()
+		}
+		if scope == "" {
+			return stream.OriginalFile{}
 		}
 		// A GUID can survive a replacement or be reused by another account.
-		raw, _ := json.Marshal([]any{scope, t.GUID, t.FilePath, t.AddedMS, t.MTimeMS, t.Bits})
-		return stream.WMAFile{
-			Version:    fmt.Sprintf("%x", sha256.Sum256(raw)),
+		identity := []any{scope, t.GUID, t.FilePath, t.AddedMS, t.MTimeMS, t.Bits}
+		if t.Format != "wma" {
+			identity = append(identity, t.Format)
+		}
+		raw, _ := json.Marshal(identity)
+		return stream.OriginalFile{
+			Version: fmt.Sprintf("%x", sha256.Sum256(raw)), Format: t.Format, ServerTags: srv.Kind() != library.KindFeiniu,
 			Size:       t.Size,
 			Duration:   time.Duration(t.DurationMS) * time.Millisecond,
 			SampleRate: t.SampleRate,
 		}
 	}
-	streams.WMAFile = func(rel string) stream.WMAFile {
+	streams.OriginalFile = func(rel string) stream.OriginalFile {
 		all := copies(rel)
 		if len(all) == 0 || all[0].t.Path != rel {
-			return stream.WMAFile{}
+			return stream.OriginalFile{}
 		}
-		return wmaFile(all[0].t)
+		return originalFile(all[0].t)
 	}
 	streams.Remote = func(rel string) (stream.Opener, string) {
 		all := copies(rel)
@@ -1245,23 +1261,23 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 			return nil, ""
 		}
 		format := all[0].t.Format
-		if format == "wma" {
+		if format == "wma" || stream.NeedsCopy(all[0].t) {
 			c := all[0]
-			file := wmaFile(c.t)
+			file := originalFile(c.t)
 			if file.Version == "" {
-				return nil, ".wma"
+				return nil, "." + format
 			}
 			return func(ctx context.Context, rng string) (*http.Response, error) {
-				if streams.WMAFile(rel) != file {
+				if streams.OriginalFile(rel) != file {
 					return nil, feiniu.ErrCueChanged
 				}
 				resp, err := c.srv.Open(ctx, c.t.GUID, rng)
-				if err == nil && streams.WMAFile(rel) != file {
+				if err == nil && streams.OriginalFile(rel) != file {
 					resp.Body.Close()
 					return nil, feiniu.ErrCueChanged
 				}
 				return resp, err
-			}, ".wma"
+			}, "." + format
 		}
 		all = slices.DeleteFunc(all, func(c copyAt) bool { return c.t.Format != format })
 		ext := format
@@ -1295,7 +1311,7 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 			cw := &countWriter{w: w}
 			var short time.Duration
 			short, err = c.srv.MP3(ctx, c.t.GUID, kbps, c.t.SampleRate, cw)
-			if err == nil && c.t.Format == "wma" && c.t.SampleRate == 48000 {
+			if err == nil && (c.t.Format == "wma" || stream.NeedsCopy(c.t) && short != 0) && c.t.SampleRate == 48000 {
 				// At 48 kHz each constant-rate MP3 frame is exactly 24 ms.
 				if kbps <= 0 || short < 0 || short > 2100*time.Millisecond {
 					return io.ErrUnexpectedEOF
@@ -1304,7 +1320,7 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 				if c.t.DurationMS > 0 && (got+short-time.Duration(c.t.DurationMS)*time.Millisecond).Abs() > 250*time.Millisecond {
 					return io.ErrUnexpectedEOF
 				}
-			} else if err == nil && c.t.Format == "wma" && short != 0 {
+			} else if err == nil && (c.t.Format == "wma" || stream.NeedsCopy(c.t)) && short != 0 {
 				return io.ErrUnexpectedEOF
 			}
 			if err == nil && short > 0 {

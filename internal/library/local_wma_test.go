@@ -127,7 +127,7 @@ func taggedWMA() []byte {
 
 func TestLocalWMAFolders(t *testing.T) {
 	// 以前只收录远程 WMA。本地后缀现在只决定是否探测，入库还需内容合格。
-	if !isScannableExt(".wma") || localSkipReason(".wma") != "" || isScannableExt(".wam") || isScannableExt(".asf") {
+	if !isScannableExt(".wma") || localFormat(".wma") != "wma" || isScannableExt(".wam") || isScannableExt(".asf") {
 		t.Fatal("unexpected local WMA candidates")
 	}
 	original := taggedWMA()

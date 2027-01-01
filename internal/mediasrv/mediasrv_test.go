@@ -104,7 +104,7 @@ func TestNavidrome(t *testing.T) {
 	if a.Path != "nd:a" || a.GUID != "a" || a.Format != "flac" || !a.Favorite || a.Cover != "nd:al-al1" || a.AlbumID != "nd:al1" || a.DurationMS != 269000 || a.AddedMS == 0 {
 		t.Fatalf("row: %+v", a)
 	}
-	if rows[1].Skip != "format" || rows[1].GUID == "" || rows[2].Skip != "" {
+	if rows[1].Skip != "" || rows[1].Track.GUID != "b" || rows[1].Track.Format != "ape" || rows[2].Skip != "" {
 		t.Fatalf("skips: %+v", rows)
 	}
 
@@ -248,7 +248,7 @@ func TestJellyfin(t *testing.T) {
 	if a.Path != "jf:s1" || a.Format != "flac" || a.SampleRate != 96000 || a.Bits != 24 || !a.Favorite || a.Cover != "jf:al1" || a.DurationMS != 269000 || a.Artist != "周杰伦" {
 		t.Fatalf("row: %+v", a)
 	}
-	if rows[1].Track.Format != "alac" || rows[2].Skip != "dts" || rows[2].GUID == "" {
+	if rows[1].Track.Format != "alac" || rows[2].Skip != "" || rows[2].Track.GUID != "s3" || rows[2].Track.Format != "dts" {
 		t.Fatalf("rows: %+v", rows)
 	}
 	if err := j.Favorite(ctx, "s1", false); err != nil {
@@ -278,7 +278,7 @@ func TestEmby(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 	rows, _, err := e.Rows(ctx, 1, 200)
-	if err != nil || len(rows) != 3 || rows[0].Track.Path != "em:s1" || rows[2].GUID == "" {
+	if err != nil || len(rows) != 3 || rows[0].Track.Path != "em:s1" || rows[2].Track.GUID != "s3" || rows[2].Track.Format != "dts" {
 		t.Fatal(err, rows)
 	}
 	if err := e.Favorite(ctx, "s1", false); err != nil {

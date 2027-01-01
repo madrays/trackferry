@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/feiniu"
 	"trackferry/internal/media"
 	"trackferry/internal/store"
@@ -836,12 +837,23 @@ func skippedName(s feiniu.Song) string {
 func remoteRow(s feiniu.Song) (store.TrackRow, string) {
 	dts := s.DTS()
 	wma := !dts && s.WMA()
-	format := formats[strings.ToLower(path.Ext(s.Audio.Path))]
-	if format == "" {
-		format = formats["."+strings.ToLower(s.Audio.Format)]
+	var format string
+	for _, name := range []string{path.Ext(strings.TrimSpace(s.Audio.Path)), s.Audio.Format, s.Audio.Container} {
+		f := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), ".")
+		format = formats["."+f]
+		if format == "" {
+			format = audio.ExtendedFormat(f)
+		}
+		if format != "" {
+			break
+		}
 	}
-	if format == "" {
-		format = formats["."+strings.ToLower(s.Audio.Container)]
+	if format == "" || format == "strm" || format == "ogg" {
+		if f := audio.ExtendedFormat(s.Audio.Codec); f != "" {
+			format = f
+		} else if format == "strm" {
+			format = audio.STRMFormat(s.Audio.Path, "")
+		}
 	}
 	title := strings.TrimSpace(s.Title)
 	if title == "" && s.Audio.Path != "" {

@@ -548,7 +548,7 @@ func (s *Service) dirUsage(dir string) (files int, bytes int64) {
 		if seenEntries > 15000 {
 			return fs.SkipAll
 		}
-		if strings.HasPrefix(d.Name(), ".") || !audioExts[strings.ToLower(filepath.Ext(d.Name()))] {
+		if strings.HasPrefix(d.Name(), ".") || !audioExts[strings.ToLower(filepath.Ext(d.Name()))] && audio.ExtendedFormat(filepath.Ext(d.Name())) == "" {
 			return nil
 		}
 		if fi, ierr := d.Info(); ierr == nil {
@@ -791,12 +791,7 @@ func (s *Service) RetryFailed(ctx context.Context, taskID string) ([]Task, error
 }
 
 func isLosslessFormat(format string) bool {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "flac", "wav", "alac", "ape", "aiff", "dsf", "dff", "wv":
-		return true
-	default:
-		return false
-	}
+	return audio.Lossless(strings.ToLower(strings.TrimSpace(format)))
 }
 
 // EnqueueForLists 实现 lists.Acquirer 接口，供收藏或远端歌单写入在线歌时自动入队。
@@ -1569,7 +1564,7 @@ func scoreCandidate(sg subsonic.Song, wantTitle, wantArtist string, preferLossle
 	ext := strings.ToLower(strings.TrimPrefix(sg.Suffix, "."))
 	if preferLossless {
 		switch {
-		case ext == "flac" || ext == "wav":
+		case isLosslessFormat(ext):
 			score += 1000
 		case (ext == "m4a" || ext == "mp4") && sg.BitRate > 400:
 			score += 950

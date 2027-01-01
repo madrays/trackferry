@@ -46,6 +46,7 @@ type clientTrack struct {
 	AddedMS      int64                    `json:"added_ms,omitempty"`
 	TrackNo      int                      `json:"track_no,omitempty"`
 	DiscNo       int                      `json:"disc_no,omitempty"`
+	CanPush      *bool                    `json:"can_push,omitempty"`
 	MediaVersion string                   `json:"media_version,omitempty"`
 	SourceKind   string                   `json:"source_kind,omitempty"`
 	FolderRel    string                   `json:"folder_rel,omitempty"`
@@ -119,8 +120,8 @@ func clientMediaVersion(t store.TrackRow) string {
 	if t.Cue != nil {
 		return t.Cue.Version
 	}
-	if plainWMA(t) {
-		return strings.Trim(trackETag(t, "original", "wma"), `"`)
+	if plainWMA(t) || stream.NeedsCopy(t) {
+		return strings.Trim(trackETag(t, "original", t.Format), `"`)
 	}
 	if t.MTimeMS > 0 {
 		return fmt.Sprintf("%d:%d", t.Size, t.MTimeMS)
@@ -132,10 +133,11 @@ func (s *Server) clientTrackFrom(t store.TrackRow) clientTrack {
 	if s.Library == nil {
 		return clientTrackFrom(t)
 	}
-	return snapshotTrack(s.Library.Snapshot(), t)
+	return s.snapshotTrack(s.Library.Snapshot(), t)
 }
-func snapshotTrack(view library.SyncSnapshot, t store.TrackRow) clientTrack {
+func (s *Server) snapshotTrack(view library.SyncSnapshot, t store.TrackRow) clientTrack {
 	out := clientTrackFrom(t)
+	out.CanPush = new(s.Stream.PushError(t) == nil)
 	if primary, alts, ok := view.TrackFolderInfo(t.ID); ok {
 		out.SourceKind = primary.SourceKind
 		out.FolderRel = primary.FolderRel
@@ -293,7 +295,7 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 		page := make([]clientTrack, 0, len(rows))
 		var nextCursor int64
 		for _, t := range rows {
-			page = append(page, snapshotTrack(view, t))
+			page = append(page, s.snapshotTrack(view, t))
 			nextCursor = t.ID
 		}
 		if !hasMore {
@@ -375,7 +377,7 @@ func (s *Server) clientLibrarySync(w http.ResponseWriter, r *http.Request) {
 		// this published view and source changes already force a full reset.
 		if ok && !seen[t.ID] {
 			seen[t.ID] = true
-			tracks = append(tracks, snapshotTrack(view, t))
+			tracks = append(tracks, s.snapshotTrack(view, t))
 		}
 	}
 	sort.Slice(tracks, func(i, j int) bool { return tracks[i].ID < tracks[j].ID })
@@ -435,7 +437,7 @@ func trackETag(t store.TrackRow, quality, codec string) string {
 		return `"` + t.Cue.Version + `"`
 	}
 	raw := fmt.Sprintf("track:%d:%d:%d:%s:%s", t.ID, t.Size, t.MTimeMS, quality, codec)
-	if plainWMA(t) {
+	if plainWMA(t) || stream.NeedsCopy(t) {
 		// 换音乐目录、切来源或改变原件规格时，旧分段都要失效。
 		raw += fmt.Sprintf(":%s:%d:%d:%d:%d", t.ListPath(), t.AddedMS, t.DurationMS, t.SampleRate, t.Bits)
 	}
@@ -466,8 +468,8 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 	if t.Cue != nil && (t.Cue.Local == nil || kbps == 0) {
 		return base + "." + t.Format
 	}
-	if kbps == 0 && plainWMA(t) {
-		return base + ".wma"
+	if kbps == 0 && (plainWMA(t) || stream.NeedsCopy(t)) {
+		return base + "." + t.Format
 	}
 	if kbps > 0 {
 		if aac {
@@ -588,8 +590,8 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
-		if plainWMA(t) {
-			s.serveWMA(w, r, t, kbps, download)
+		if plainWMA(t) || stream.NeedsCopy(t) {
+			s.serveCompatible(w, r, t, kbps, download)
 			return
 		}
 

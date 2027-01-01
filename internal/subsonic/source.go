@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/online"
 )
 
@@ -107,11 +108,11 @@ func format(x Song) string {
 	if (f == "m4a" || f == "mp4") && x.BitRate > 400 {
 		return "alac"
 	}
+	if name := audio.ExtendedFormat(f); name != "" {
+		return name
+	}
 	return f
 }
-
-// lossless are the formats that keep everything; speakers vary in whether they take them.
-var lossless = map[string]bool{"flac": true, "wav": true, "alac": true, "ape": true, "aiff": true, "aif": true, "wv": true, "dsf": true, "dff": true}
 
 // takes reports whether p plays a file of format f as it is.
 func takes(p online.Player, f string) bool { return p.Takes(f) }
@@ -122,7 +123,7 @@ func note(x Song) string {
 	switch {
 	case f == "":
 		return ""
-	case lossless[format(x)]:
+	case audio.Lossless(format(x)):
 		if format(x) == "alac" {
 			return "ALAC 无损"
 		}

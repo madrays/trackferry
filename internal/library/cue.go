@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,10 +47,22 @@ func (l *Library) prepareCue(ctx context.Context, t store.TrackRow) (*media.Repr
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-job.done:
+			if job.err == nil && !media.Preloading(ctx) {
+				// A foreground listener need not wait for the batch to fill.
+				if row, ok := l.cueAt(t.Path); ok && row.Cue.CacheID == key {
+					if err := l.Load(ctx); err != nil {
+						return nil, err
+					}
+				}
+			}
 			return job.m, job.err
 		}
 	}
-	defer l.cueLoads.Delete(key)
+	defer func() {
+		if job.err != nil || ctx.Value(batchKey{}) == nil {
+			l.cueLoads.Delete(key)
+		}
+	}()
 	defer close(job.done)
 	job.m, job.err = l.measureCue(ctx, t)
 	return job.m, job.err
@@ -90,8 +103,10 @@ func (l *Library) measureCue(ctx context.Context, t store.TrackRow) (*media.Repr
 	if err := l.st.MeasureCue(ctx, cur, t.Cue.CacheID); err != nil {
 		return nil, err
 	}
-	if err := l.Load(context.WithoutCancel(ctx)); err != nil {
-		return nil, err
+	if ctx.Value(batchKey{}) == nil {
+		if err := l.Load(context.WithoutCancel(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	return l.readyCue(cur), nil
 }
@@ -173,4 +188,78 @@ func (l *Library) Media(rel string) *media.Representation {
 	}
 	m.Prepare = func(ctx context.Context) (*media.Representation, error) { return l.prepareCue(ctx, t) }
 	return m
+}
+
+type batchKey struct{}
+
+// Only one worker. Publish the first success promptly and amortize subsequent
+// index rebuilds. A failed start is retried on a future scan or on demand.
+func (l *Library) runCues(ctx context.Context) {
+	ctx = context.WithValue(media.Preload(ctx), batchKey{}, true)
+	var cursor int
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-l.cueWake:
+		}
+		gen := l.cueGeneration.Load()
+		x := l.index()
+		if x.feiniu.scope == "" {
+			continue
+		}
+		var paths []string
+		for p := range x.byPath {
+			if !strings.HasPrefix(p, RemotePrefix) {
+				continue
+			}
+			if row, ok := l.cueAt(p); ok && row.Cue.Local == nil && row.Cue.Version == "" {
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) == 0 {
+			continue
+		}
+		slices.Sort(paths)
+		cursor %= len(paths)
+		var pending []string
+		var last time.Time
+		publish := func() {
+			if len(pending) == 0 {
+				return
+			}
+			if err := l.Load(ctx); err != nil && ctx.Err() == nil {
+				l.log.Warn("曲库　单曲信息稍后更新", "原因", err)
+			}
+			for _, k := range pending {
+				l.cueLoads.Delete(k)
+			}
+			pending = pending[:0]
+			last = time.Now()
+		}
+		for range paths {
+			select {
+			case <-ctx.Done():
+				publish()
+				return
+			case <-time.After(300 * time.Millisecond):
+			}
+			if gen != l.cueGeneration.Load() {
+				break
+			}
+			p := paths[cursor]
+			cursor = (cursor + 1) % len(paths)
+			t, ok := l.cueAt(p)
+			if !ok || t.Cue.Version != "" || t.Cue.Source.Scope != l.CueCache.Scope() {
+				continue
+			}
+			if _, err := l.prepareCue(ctx, t); err == nil {
+				pending = append(pending, t.Cue.CacheID)
+			}
+			if len(pending) >= 128 || time.Since(last) > time.Minute {
+				publish()
+			}
+		}
+		publish()
+	}
 }
