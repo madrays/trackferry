@@ -2,6 +2,7 @@ import type { HereSong } from './here';
 import type { PlayMode } from './api';
 import * as list from './playlist.ts';
 import { songID, type Hand, type Turn } from './playlist.ts';
+import { within } from './search-results.ts';
 
 // 这台设备的播放列表，存在服务端（docs/api.md「播放会话」），手里只有眼前一段。
 //
@@ -11,6 +12,7 @@ import { songID, type Hand, type Turn } from './playlist.ts';
 
 const BASE = '/api/client/v1/play-sessions';
 const BEFORE = 50, AFTER = 200;
+const around = (slot?: number) => `before=${BEFORE}&after=${AFTER}${slot === undefined ? '' : `&around=${slot}`}`;
 /** 后面能放的少于这么多首，就去取下一段。 */
 const LOW = 80;
 /** 一次找能放的歌，最多往后取几段：整份都放不了时不会一直找。 */
@@ -30,26 +32,27 @@ interface View {
 }
 /** 留着的一张列表，给「放回」看的。 */
 export interface Kept { id: string; list: string; title: string; artist: string; cover?: string; index: number; total: number }
+export interface Matches { songs: HereSong[]; total: number; nearby?: boolean; version?: string }
 
 /** 一个还没做完的操作。条目号在发的时候才换：点下去时服务端可能还没答复过。on 是当时正在放的，插播、重排都以它为准。 */
 interface Op { on?: Ref & { round?: number }; op: 'insert' | 'remove' | 'move' | 'swap' | 'mode' | 'clear_upcoming'; key: string; entry?: Ref; after?: Ref; song?: Wire; source?: { type: 'songs'; songs: Wire[] }; where?: 'next' | 'end'; mode?: PlayMode }
 interface Ref { slot?: number; id: string }
 
 export interface Host {
-  ask<T>(method: string, path: string, body?: unknown, last?: boolean): Promise<T>;
+  ask<T>(method: string, path: string, body?: unknown, last?: boolean, signal?: AbortSignal): Promise<T>;
   /** 正在放的那首到了哪 */
   position(): { ms: number; paused: boolean };
   /** 手里的列表变了 */
   changed(): void;
-  /** 正在放的那首被删了，换到现在这首从头放 */
-  play(): void;
+  /** 移出当前曲目时沿用暂停状态，主动点歌时直接放。 */
+  play(force?: boolean): void;
   /** 后面没有了 */
   stop(): void;
   said(text: string): void;
   /** 会话在服务端建好了（含断网重试或刷新后建好） */
   made?(id: string): void;
   /** 借用的会话要第一次写时，问别的标签页是不是还在用；true 表示没有别页在用，可直接接管 */
-  claimSession?(id: string): Promise<boolean>;
+  claimSession?(id: string, current?: () => boolean): Promise<boolean>;
 }
 export interface Saved {
   id: string; key: string; make?: Make; edited: boolean; rev: number; check: string; seq: number; round: number; ops: Op[]; past?: Op[];
@@ -135,6 +138,7 @@ export class PlaySession implements Hand<HereSong> {
   private shared = false; // 从别的标签页记录恢复：未播放或改列表前不写也不新建
   private borrowed = new Set<Op>(); // 原页没收到答复的操作，只有接管同一份时才补发
   private syncedMode?: PlayMode; // 上次从服务端同步下来的模式
+  private noFind = false; // 能用播放会话，但还没有整份搜索
 
   constructor(host: Host) { this.host = host; }
 
@@ -152,6 +156,7 @@ export class PlaySession implements Hand<HereSong> {
   }
   /** 这页正独占着指定会话（非借用、未离开）。 */
   owns(id: string) { return !!id && this.id === id && !this.shared && !this.left && !this.gone; }
+  get borrowing() { return this.shared; }
   /** 发现别的标签页正用着同一份：退回借用态，下次操作建自己的。 */
   markShared() { if (this.id && !this.left) this.shared = true; }
 
@@ -270,6 +275,87 @@ export class PlaySession implements Hand<HereSong> {
   more = () => this.ask('more').catch(() => {});
   get hasMore() { return !!this.id && !this.borrowed.size && this.dry !== this.spot() && list.hasMore(this); }
   get coming() { return list.coming(this); }
+
+  /** 换歌、换轮和未发出的编辑也让搜索失效。进度上报和翻页不影响搜索。 */
+  get findVersion() {
+    const on = this.on;
+    return JSON.stringify([this.id || this.key, this.rev, this.check, this.touched, on?.round, on?.slot, on?.key]);
+  }
+
+  private checkFind(version: string, signal?: AbortSignal) {
+    if (signal?.aborted) throw new DOMException('已取消搜索', 'AbortError');
+    if (this.left || version !== this.findVersion) throw new Error('列表刚刚变了，请重新选择');
+  }
+
+  private refreshList(): never {
+    // 另一页改过列表，照翻页时的做法重新核对当前首，不能把搜索结果直接拼进来。
+    this.around = true;
+    void this.more();
+    throw new Error('列表刚刚变了，请重新选择');
+  }
+
+  /** 搜索只读，不占着发送操作和续取窗口的队列。旧服务端仍能在手里这一轮找。 */
+  async find(text: string, signal?: AbortSignal): Promise<Matches> {
+    const q = text.trim(), version = this.findVersion;
+    if (!q) return { songs: [], total: 0 };
+    const mine = this.songs.filter((x) => !x.stray && x.round === this.on?.round);
+    const nearby = mine.length < this.count || this.partial;
+    const local = () => {
+      const songs = within(mine, q);
+      return { songs, total: songs.length, nearby };
+    };
+    if (!nearby || !this.id || this.noFind || this.off || this.gone || this.borrowed.size) return local();
+    if (this.ops.length || this.on?.round !== this.round) await this.sent();
+    this.checkFind(version, signal);
+    let result: { rev: number; total: number; songs: Seen[] };
+    try {
+      result = await this.host.ask('GET', `${BASE}/${this.id}/find?q=${encodeURIComponent(q)}`, undefined, false, signal);
+    } catch (e) {
+      this.checkFind(version, signal);
+      const p = e as Problem;
+      if (p.code === 'no_session') return local();
+      if (!unknown(p) && p.status !== 404 && p.status !== 405) throw e;
+      this.noFind = true;
+      return local();
+    }
+    this.checkFind(version, signal);
+    if (!result || !Array.isArray(result.songs)) return local();
+    if (result.rev !== this.rev || result.songs.some((x) => x.round !== this.round || x.index < 0 || x.index >= this.count)) this.refreshList();
+    return { version, total: result.total, songs: this.pageSongs(result.songs) };
+  }
+
+  /** 搜到的是这一轮的位置。点下去再按条目号取一段，核对无误才换掉手里的窗口并出声。 */
+  async jumpFound(hit: HereSong, version: string, signal: AbortSignal, current: () => boolean) {
+    this.checkFind(version, signal);
+    // 上一页离线编辑过时，搜索只给本地结果。插播曲还没有条目号，旧窗口也没算上这次编辑。
+    const pending = this.shared && this.borrowed.size > 0;
+    if (!pending && hit.slot === undefined) this.refreshList();
+    const v = await this.host.ask<View>('GET', `${BASE}/${this.id}/window?${around(hit.slot)}`, undefined, false, signal);
+    if (signal.aborted || !current()) return false;
+    this.checkFind(version);
+    const songs = pending ? this.songs : this.pageSongs(v.window ?? []);
+    const i = pending ? songs.indexOf(hit) : songs.findIndex((x) => x.slot === hit.slot && x.round === hit.round && x.index === hit.index && songID(x) === songID(hit));
+    if (v.id !== this.id || v.rev !== this.rev || v.round !== this.round || i < 0 ||
+        !pending && (v.mode !== this.mode || v.total !== this.count || v.gone?.length)) {
+      if (pending) throw new Error('上次的离线改动还没同步，请先继续播放当前歌曲，再搜索');
+      this.refreshList();
+    }
+    if (songs[i].why) throw new Error(songs[i].why);
+    // 借用页只能接管原会话。按旧来源重建会重洗随机顺序，插播的歌也可能不在来源里。
+    if (this.shared) {
+      const valid = () => !signal.aborted && current() && !this.left && version === this.findVersion;
+      if (!await this.host.claimSession?.(this.id, valid) || !valid()) return false;
+      this.borrowed.clear(); // 只接手同一份，后面的 to() 会沿原操作键补发
+      this.shared = false;
+    }
+    this.songs = songs;
+    this.i = i;
+    this.seq = Math.max(this.seq, v.seq);
+    if (!pending) this.check = v.check ?? '';
+    this.dry = '';
+    this.host.play(true);
+    return true;
+  }
 
   /** 换到手里的第几首。 */
   to(i: number) { this.i = i; this.turned = ''; this.tell(); this.emit(); }
@@ -646,7 +732,7 @@ export class PlaySession implements Hand<HereSong> {
   }
   private async readAround() {
     const slot = this.on && !this.on.stray ? this.slotOf(this.refOf(this.on)) : undefined;
-    const v = await this.read(`before=${BEFORE}&after=${AFTER}${slot === undefined ? '' : `&around=${slot}`}`);
+    const v = await this.read(around(slot));
     if (!v) return;
     this.around = false;
     this.seq = Math.max(this.seq, v.seq);
@@ -679,9 +765,13 @@ export class PlaySession implements Hand<HereSong> {
     const from = Math.max(0, this.count - BEFORE), v = await this.read(`from=${from}&limit=${this.count - from}`);
     if (!v) return;
     if (this.shared && !this.matches(v)) { this.around = true; return; }
-    const seen = new Set<string>();
-    this.lastPage = { ...this, songs: (v.window ?? []).map((x) => this.keyed(songOf(x), seen)), i: 0 };
+    this.lastPage = { ...this, songs: this.pageSongs(v.window ?? []), i: 0 };
     this.settle('last');
+  }
+
+  private pageSongs(rows: Seen[]) {
+    const seen = new Set<string>();
+    return rows.map((x) => this.keyed(songOf(x), seen));
   }
 
   /** 每首在页面上的标识：同一条、同一轮总是同一个，换窗口时不会闪。 */

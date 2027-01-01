@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { api, ApiError, type Device, type FolderVideo, type MVFile, type MVFolders, type MVItem } from '../api';
 import { deviceTitle, length, singer } from '../copy';
 import { connected, HERE } from '../ear';
-import { here, hereNow, hereSong, setMVMediaKeys, useHere, useSleepUntil } from '../here';
+import { cancelPendingPlay, here, hereNow, hereSong, setMVMediaKeys, useHere, useSleepUntil } from '../here';
 import { onDeck, songOf, useLive, type Flow, type Sounding } from '../live';
 import { mediaRanges, type MediaRange } from '../media-clock';
 import { autoCropMV, choose, folderVideoURL, leave, recallForSongMV, sharpness, verdict, watchMVScan, whyNot, type Can, type Far, type Leave } from '../mv';
@@ -156,6 +156,7 @@ function run(of: Showing, item: FolderVideo | null, at = 0) {
   const nth = ++turn, current = () => nth === turn ? now(of) : null;
   const { video, song } = of;
   if (!show!.leave || show!.leave.over) {
+    cancelPendingPlay();
     const look = () => song ? farOf(song.id) : null, carry = recallForSongMV(!!song, leaving);
     leaving = null;
     show = { ...show!, leave: leave(song?.id ?? 0, player, look(), (text) => tell(text), look, carry) };

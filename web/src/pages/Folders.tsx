@@ -17,7 +17,8 @@ import { folderCounts, sharpness } from '../mv';
 import { href, scrollBehavior, type Place } from '../nav';
 import { coverURL } from '../stage/art';
 import { songPicture, useBackdrop } from '../stage/Stage';
-import { Filter, Tracks } from './Library';
+import { Filter } from '../components/Filter';
+import { Tracks } from './Library';
 import { BatchActionBar, BatchSelectButton, FolderAddAllButton, useTrackSelection } from '../components/BatchTracks';
 import './folders.css';
 

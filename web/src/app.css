@@ -1486,6 +1486,14 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
 .q-song small.q-line { display: flex; align-items: center; gap: 6px; overflow: visible; } .q-song small.q-line > span:not(.src-icon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-song small.q-line > .src-icon { flex: none; width: 15px; height: 15px; margin: 0; border-radius: 4px; }
 .q-back { flex: none; padding: 0 14px; color: var(--stone); font-size: 14px; pointer-events: none; }
+.q > .filter { margin: 10px 0; }
+.q-song > .q-back { margin-left: auto; padding-left: 0; white-space: nowrap; }
+/* 沿用面板本身的高度上限，输入时搜索框不会随结果数上下跳动。 */
+.q-search .sheet-in { height: 100vh; }
+.q-search .sheet-body { flex: 1; }
+.q-search .q { min-height: 100%; display: flex; flex-direction: column; }
+.q-search .q > [role="status"]:not(h3), .q-search .q > .field-error, .q-search .q-songs { flex: auto; }
+.q-search .q-song { scroll-margin-bottom: 60px; }
 .q-prep { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-style: normal; line-height: 1.5; background: rgb(var(--ink-rgb) / .1); color: var(--ink2); }
 .q-prep-ready { background: rgb(var(--ok-rgb) / .16); color: var(--ok); } .q-prep-asking { animation: q-prep 1.6s ease-in-out infinite; } .q-prep-dead { background: rgb(var(--bad-rgb) / .14); color: var(--bad); }
 @keyframes q-prep { 50% { opacity: .45; } } @media (prefers-reduced-motion: reduce) { .q-prep-asking { animation: none; } }

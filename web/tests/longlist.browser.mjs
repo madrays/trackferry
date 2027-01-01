@@ -18,12 +18,13 @@ const outputs = [
 const sound = makeMp3(30);
 const browser = await launchBrowser();
 
-async function open(output, hash) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+async function open(output, hash, { phone = false, theme, listen = false, count = TOTAL } = {}) {
+  const viewport = phone ? { width: 390, height: 844 } : { width: 1280, height: 900 };
+  const context = await browser.newContext({ viewport, hasTouch: phone, isMobile: phone, colorScheme: theme, serviceWorkers: 'block', reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const sent = [], asked = [], errors = [], nas = new NAS();
-  nas.library = TOTAL;
+  nas.library = count;
   page.on('pageerror', (e) => errors.push(e.stack));
   await page.addInitScript(({ output, now }) => {
     localStorage.setItem('trackferry.speaker', output);
@@ -51,16 +52,205 @@ async function open(output, hash) {
       return route.fulfill({ json: { playback, from, items, ...(searchParams.has('from') ? {} : { whole: false }) } });
     }
     const json = {
-      '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'admin' }, server_id: 'demo', experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: true, alarm_devices: '*', manage_lists: 'all' }, build: { version: 'test', commit: 'test' } },
+      '/api/session': { authenticated: true, user: { id: 1, name: '测试', role: 'admin' }, server_id: 'demo', experience: { mode: listen ? 'local_player' : 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: true, alarm_devices: '*', manage_lists: 'all' }, build: { version: 'test', commit: 'test' } },
       '/api/xiaomi': { account: { linked: true, relink_required: false } }, '/api/devices': { devices: [speaker], takeover_supported: true },
       '/api/tv/outputs': { devices: (output === 'here' ? [] : outputs).map((d) => ({ ...d, playback: { ...d.playback, at_ms: Date.now() } })), now_ms: Date.now() },
-      '/api/library/tracks': { items: Array.from({ length: 50 }, (_, i) => song(i + 1)), total: TOTAL, page: 1, pages: Math.ceil(TOTAL / 50) },
+      '/api/library/tracks': { items: Array.from({ length: Math.min(50, count) }, (_, i) => song(i + 1)), total: count, page: 1, pages: Math.ceil(count / 50) },
       '/api/devices/d1/play': { outcome: '' }, '/api/sources': { sources: [] }, '/api/observer': { devices: [] }, '/api/takeover/runs': { runs: [], stream_ready: true }, '/api/commands': { commands: [] },
     }[pathname] ?? (/\/commands(\/|$)/.test(pathname) ? { id: 'c1', state: 'done' } : {});
     return route.fulfill({ json });
   });
   await page.goto('http://localhost/' + hash);
   return { page, sent, asked, errors, nas, close: () => context.close() };
+}
+
+const far = 165021;
+const names = {
+  7: { title: '晚风序曲', artist: '湖上', album: '暮色' },
+  3564: { title: '灯塔以北', artist: '南岸乐队', album: '白昼航线' },
+  81232: { title: '南岸来信', artist: '云杉', album: '夏日邮局' },
+  128076: { title: '山间列车驶过洒满阳光的原野', artist: '微光与松林', album: '南岸纪行' },
+  [far]: { title: '落日长廊', artist: '薄雾合唱团', album: '南岸纪行' },
+};
+const finds = (nas) => nas.sent.filter((r) => r.path.includes('/find?'));
+
+async function queue({ phone, theme, shuffle, count = 170000, before } = {}) {
+  const t = await open('here', '#/library/tracks', { phone, theme, listen: phone, count });
+  const { nas, page } = t;
+  nas.names = names;
+  await before?.(t);
+  await page.getByRole('button', { name: shuffle ? /曲库随机歌曲/ : /^播放虚构歌曲7，/ }).first().click();
+  await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0);
+  if (!phone) await page.goto('http://localhost/#/home');
+  await page.getByRole('button', { name: /播放列表/ }).first().click();
+  await page.locator('.q-now').waitFor();
+  return { ...t, input: page.locator('.q input[type="search"]'), hits: page.locator('.q-songs button.q-song') };
+}
+
+async function checkFind(phone, theme) {
+  const t = await queue({ phone, theme, shuffle: phone });
+  const { page, nas, hits, input } = t;
+  const order = nas.now.order.slice(), at = order.indexOf(far - 1);
+  assert.equal(nas.now.mode, phone ? 'shuffle' : 'loop');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+  const top = (await input.boundingBox()).y;
+  await input.fill('南');
+  await input.fill('南岸');
+  await hits.nth(3).waitFor();
+  assert.equal(finds(nas).length, 1);
+  const matches = [3564, 81232, 128076, far].sort((a, b) => order.indexOf(a - 1) - order.indexOf(b - 1));
+  assert.deepEqual(await hits.locator('b').allTextContents(), matches.map((id) => names[id].title));
+  assert.ok(Math.abs((await input.boundingBox()).y - top) < 2, '输入框不随结果上下跳动');
+  const hit = hits.filter({ hasText: names[far].title });
+  assert.ok((await hit.innerText()).includes(String(at + 1)));
+  await page.evaluate(() => document.fonts.ready);
+  assert.ok(await page.locator('.sheet-body').evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await hit.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.height >= 44 && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }));
+  if (process.argv[2]) await page.screenshot({ path: `${process.argv[2]}/queue-${phone ? 'phone' : 'desktop'}-${theme}.png` });
+  if (phone) await hit.tap();
+  else {
+    await input.fill('长廊');
+    await page.waitForFunction(() => document.querySelectorAll('.q-songs button.q-song').length === 1);
+    await input.press('ArrowDown');
+    assert.ok(await hit.evaluate((el) => document.activeElement === el));
+    await page.keyboard.press('Enter');
+  }
+  await page.locator('.q-now').filter({ hasText: names[far].title }).waitFor();
+  await page.waitForFunction((id) => {
+    const a = document.querySelector('audio');
+    return a?.currentTime > 0 && new URL(a.currentSrc).searchParams.get('track') === String(id);
+  }, far);
+  assert.equal(nas.playing(), far);
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await hits.first().locator('b').textContent(), `歌${order[at + 1] + 1}`);
+  assert.deepEqual(nas.now.order, order);
+  assert.equal(nas.all.size, 1);
+  assert.equal(nas.sent.filter((r) => r.path.includes('/window?')).length, 1);
+  assert.deepEqual(t.errors, []);
+  await t.close();
+}
+
+async function changingQueue() {
+  const t = await queue();
+  const { page, nas, input, hits } = t;
+  const body = page.locator('.sheet-body');
+  const down = () => body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const paused = page.waitForRequest('**/play-sessions/*/find?*'), release = Promise.withResolvers();
+  await page.route('**/play-sessions/*/find?*', async (route) => {
+    const url = new URL(route.request().url());
+    const reply = nas.http('GET', url.pathname + url.search);
+    await release.promise;
+    await route.fulfill(reply);
+  }, { times: 1 });
+  await input.fill('来信');
+  await paused;
+  await input.fill('薄雾');
+  const target = hits.filter({ hasText: names[far].title });
+  await target.waitFor();
+  release.resolve();
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(await hits.locator('b').allTextContents(), [names[far].title]);
+  // 原曲自然结束，面板里的旧结果跟着刷新。
+  const sent = page.waitForRequest('**/play-sessions/*/find?*');
+  await page.locator('audio').evaluate((a) => a.dispatchEvent(new Event('ended')));
+  await sent;
+  await target.waitFor();
+  assert.equal(nas.playing(), 8);
+  // 别页在结果返回后插播，旧行不再可用。新位置确认前不能改放别的歌。
+  nas.ops(nas.now, { ops: [{ op: 'insert', key: 'extra', where: 'next', source: { type: 'songs', songs: [{ id: 170001 }] } }] });
+  await target.click();
+  await target.filter({ hasText: String(far + 1) }).waitFor();
+  assert.equal(nas.playing(), 8);
+  nas.ops(nas.now, { ops: [{ op: 'remove', key: 'gone', slot: far - 1 }] });
+  await target.click();
+  await page.locator('.q-none[role="status"]').waitFor();
+  assert.equal(nas.playing(), 8);
+  assert.equal(await hits.count(), 0);
+  // 结果滚动只追加已经命中的歌，不能把普通列表也一页页取过来。
+  const before = nas.sent.filter((r) => r.path.includes('/window?')).length;
+  await input.fill('虚拟歌手');
+  await hits.nth(59).waitFor();
+  const count = await page.locator('.q h3').innerText();
+  assert.ok(count.includes('169996') && count.includes('100'));
+  await down();
+  await hits.nth(99).waitFor();
+  assert.equal(nas.sent.filter((r) => r.path.includes('/window?')).length, before);
+  await input.press('Escape');
+  assert.equal(await input.inputValue(), '');
+  await page.locator('.q-now').waitFor();
+  await down();
+  await hits.nth(60).waitFor();
+  await input.press('Escape');
+  await page.locator('.q').waitFor({ state: 'detached' });
+  assert.deepEqual(t.errors, []);
+  await t.close();
+}
+
+async function replacedQueue() {
+  const t = await queue();
+  const { page, nas, hits, input } = t;
+  const old = nas.now;
+  await input.fill('薄雾');
+  const release = Promise.withResolvers();
+  await page.route('**/play-sessions/*/window?*around=*', async (route) => {
+    const url = new URL(route.request().url());
+    const reply = nas.http('GET', url.pathname + url.search);
+    await release.promise;
+    await route.fulfill(reply);
+  }, { times: 1 });
+  const pending = page.waitForRequest('**/play-sessions/*/window?*around=*');
+  await hits.filter({ hasText: names[far].title }).click();
+  await pending;
+  await page.locator('.sheet-x').click();
+  await page.goto('http://localhost/#/library/tracks');
+  const created = page.waitForResponse((r) => r.url().endsWith('/play-sessions') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: /^播放虚构歌曲8，/ }).click();
+  await created;
+  release.resolve();
+  await page.waitForLoadState('networkidle');
+  assert.notEqual(nas.now.id, old.id);
+  assert.equal(nas.playing(), 8);
+  assert.equal(await page.locator('audio').evaluate((a) => new URL(a.currentSrc).searchParams.get('track')), '8');
+  assert.deepEqual(t.errors, []);
+  await t.close();
+}
+
+async function oldQueue() {
+  const short = await queue({ count: 10 });
+  assert.equal(await short.input.count(), 0);
+  await short.hits.first().click();
+  await short.page.locator('.q-now').filter({ hasText: '歌8' }).waitFor();
+  assert.equal(finds(short.nas).length, 0);
+  await short.close();
+
+  const made = Promise.withResolvers();
+  let calls = 0;
+  const t = await queue({ before: async ({ page }) => {
+    await page.route('**/api/client/v1/play-sessions', async (route) => {
+      if (route.request().method() === 'POST') await made.promise;
+      await route.fallback();
+    });
+    await page.route('**/play-sessions/*/find?*', (route) => {
+      calls++;
+      return route.fulfill({ status: 404, json: { error: 'not_found' } });
+    });
+  } });
+  await t.input.fill('虚构歌曲28');
+  await t.hits.filter({ hasText: '虚构歌曲28' }).waitFor();
+  assert.equal(calls, 0);
+  made.resolve();
+  await t.page.locator('.q-none[role="status"]').waitFor();
+  assert.equal(calls, 1);
+  await t.input.fill('歌28');
+  await t.hits.filter({ hasText: '歌28' }).click();
+  await t.page.locator('.q-now').filter({ hasText: '歌28' }).waitFor();
+  assert.equal(calls, 1);
+  assert.equal(await t.page.locator('.q [role="alert"]').count(), 0);
+  assert.deepEqual(t.errors, []);
+  await t.close();
 }
 
 try {
@@ -108,4 +298,10 @@ try {
   assert.deepEqual(h.errors, []);
   await h.close();
   console.log('长列表：本机、音箱和投屏放整个曲库，电视只带一页，投屏列表分段取');
+  for (const phone of [false, true]) for (const theme of ['light', 'dark']) await checkFind(phone, theme);
+  console.log('整份搜索：17 万首，桌面和手机明暗主题，键盘与触屏跳转，随机不重排');
+  await changingQueue();
+  await replacedQueue();
+  await oldQueue();
+  console.log('播放列表：旧回包、切歌、插播和移出、结果上限和滚动、短列表及旧服');
 } finally { await browser.close(); }
