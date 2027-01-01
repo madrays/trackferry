@@ -12,12 +12,12 @@ public sealed partial class SettingsPage
 
     private void RenderNativeUpdateVersion()
     {
+        if (!Current) return;
         var updater = _services.NativeUpdates;
         var status = updater.Status;
         NativeAppVersionText.Text = $"v{NativeAppUpdater.InstalledVersion}";
         var serverVersion = status?.Server.Current ?? _lastSnap?.CurrentVersion;
         NativeServerVersionText.Text = string.IsNullOrWhiteSpace(serverVersion) ? "尚未连接" : $"v{serverVersion.TrimStart('v')}";
-        UpdateProxyPanel.Visibility = _services.CanSettings ? Visibility.Visible : Visibility.Collapsed;
         if (status is null) return;
 
         var appText = NativeAppUpdater.TransferText(updater.Transfer);
@@ -30,6 +30,8 @@ public sealed partial class SettingsPage
         PaintUpdateTile(NativeAppTile, NativeAppDot, updater.HasAppUpdate || updater.Transfer.Stage != NativeAppUpdater.Stage.Idle);
 
         var server = status.Server;
+        Status("about", updater.HasAppUpdate ? "客户端可更新" : server.Newer && CanAdmin
+            ? "服务端可更新" : $"Windows · v{NativeAppUpdater.InstalledVersion}");
         NativeServerPhaseText.Text = server.Newer
             ? !_services.CanSettings ? "服务端有新版本，请管理员更新"
             : server.Installable ? $"有新版本 {server.Latest}"
@@ -82,9 +84,8 @@ public sealed partial class SettingsPage
 
     private async void OnNativeUpdateLogsClick(object sender, RoutedEventArgs e)
     {
-        RuntimeLogsExpander.IsExpanded = true;
-        var offset = RuntimeLogsExpander.TransformToVisual((UIElement)SettingsScroll.Content).TransformPoint(new global::Windows.Foundation.Point(0, 0));
-        SettingsScroll.ChangeView(null, Math.Max(0, offset.Y - 12), null);
+        if (!CanAdmin) return;
+        OpenCard("logs");
         await LoadRuntimeLogsAsync();
     }
 }

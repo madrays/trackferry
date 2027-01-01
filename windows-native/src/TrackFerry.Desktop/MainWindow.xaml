@@ -111,7 +111,7 @@
                         Padding="11,9"
                         Background="{ThemeResource TfBgBrush}"
                         BorderThickness="0"
-                        ToolTipService.ToolTip="管理音箱、怎么说、流转与完整服务端设置">
+                        ToolTipService.ToolTip="更多功能与设置">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -504,8 +504,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Button Content="音箱与闹钟" Click="OnGoSpeakersFromDrawerClick" HorizontalAlignment="Stretch" Padding="10,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
-                    <Button Grid.Column="1" Content="实时点歌流转" Click="OnGoFlowFromDrawerClick" HorizontalAlignment="Stretch" Padding="10,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
+                    <Button x:Name="DrawerSpeakers" Content="音箱" Click="OnGoSpeakersFromDrawerClick" HorizontalAlignment="Stretch" Padding="10,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
+                    <Button x:Name="DrawerFlow" Grid.Column="1" Content="流转" Click="OnGoFlowFromDrawerClick" HorizontalAlignment="Stretch" Padding="10,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
                 </Grid>
             </Grid>
         </Border>

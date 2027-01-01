@@ -105,6 +105,7 @@ public sealed partial class AppServices : IDisposable
     public bool CanSettings => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.Settings;
     public bool CanManageAnyAlarm => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.CanManageAnyAlarm;
     public bool CanManageSpeakerAlarm(string deviceId) => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.CanManageSpeakerAlarm(deviceId);
+    internal SettingsAccess SettingsAccess => new(CurrentMe, CanUseHomeControl, CanSettings, CanManageAnyAlarm, IsSandboxMode);
     public bool IsLocalPlayer => !IsSandboxMode && CurrentMe.IsLocalPlayer;
     private readonly SemaphoreSlim _modeChange = new(1, 1);
     private int _rechecking;
@@ -144,6 +145,16 @@ public sealed partial class AppServices : IDisposable
         _shortcuts.Clear();
         Hotkeys?.Refresh();
         SaveLocalPrefs();
+    }
+
+    // 播放页的这两项只在本次运行生效，和桌面悬窗各自独立。
+    internal double StageLyricSize { get; private set; } = 23;
+    internal bool ShowStageTranslation { get; private set; } = true;
+    internal void ChangeStageLyrics(int step = 0, bool? translation = null)
+    {
+        StageLyricSize = Math.Clamp(StageLyricSize + step, 18, 32);
+        ShowStageTranslation = translation ?? ShowStageTranslation;
+        StageChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private string _stageCoverStyle = "cover";
@@ -807,7 +818,7 @@ public sealed partial class AppServices : IDisposable
                 HandleTokenRevoked("账号已变化，请重新登录");
                 return;
             }
-            if (next.ExperienceMode != CurrentMe.ExperienceMode || next.CanChangeMode != CurrentMe.CanChangeMode ||
+            if (!SettingsAccess.SamePermissions(CurrentMe, next) ||
                 client.HomeControlAllowed != next.CanUseHomeControl)
                 await ApplyIdentityAsync(client, next, CurrentMe);
         }

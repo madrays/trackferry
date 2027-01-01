@@ -19,6 +19,9 @@ namespace TrackFerry.Desktop.Controls;
 public sealed class PushAudioPanel : UserControl
 {
     private readonly AppServices _services = AppServices.Instance;
+    private readonly TrackFerry.CoreBridge.Data.ITrackFerryApiClient _owner = AppServices.Instance.ApiClient;
+    private readonly SettingsAccess _access = AppServices.Instance.SettingsAccess;
+    private bool CanManage => _owner == _services.ApiClient && _access.Manage && _access.Matches(_services.CurrentMe) && _services.CanSettings;
     private readonly ToggleSwitch _switch = new() { OnContent = "已开启", OffContent = "已关闭", IsEnabled = false };
     private readonly TextBlock _error = VoiceParts.Text("", 13, "TfBadBrush");
     private readonly StackPanel _body = new() { Spacing = 24 };
@@ -52,11 +55,12 @@ public sealed class PushAudioPanel : UserControl
 
     public async Task LoadAsync()
     {
-        if (_later.IsEnabled || _busy) return; // 正在改，别把手里的值冲掉
+        if (!CanManage || _later.IsEnabled || _busy) return; // 正在改，别把手里的值冲掉
         var mine = ++_turn;
-        var (settings, error) = await _services.ApiClient.GetPushSettingsAsync();
-        var (targets, _) = await _services.ApiClient.GetAnnounceTargetsAsync();
-        if (mine != _turn) return;
+        var (settings, error) = await _owner.GetPushSettingsAsync();
+        if (!CanManage || mine != _turn) return;
+        var (targets, _) = await _owner.GetAnnounceTargetsAsync();
+        if (!CanManage || mine != _turn) return;
         if (targets is not null) _speakers = targets.Speakers;
         if (settings is null) { SummaryChanged?.Invoke(error == "服务器需要更新" ? error : "没读到"); Fail(error); return; }
         Fail("");
@@ -107,10 +111,11 @@ public sealed class PushAudioPanel : UserControl
         (PushSettings? saved, string error) result;
         try
         {
-            if (mine != _turn) return; // 排队时又改了：只写最新的那份
-            result = await _services.ApiClient.SavePushSettingsAsync(next);
+            if (!CanManage || mine != _turn) return; // 排队时又改了：只写最新的那份
+            result = await _owner.SavePushSettingsAsync(next);
         }
         finally { _writing.Release(); }
+        if (!CanManage) return;
         var (saved, error) = result;
         // 存成功的都是服务端现在的样子：后面那次失败要退回这里，而不是更早的值
         if (saved is not null) _kept = saved;
@@ -122,10 +127,11 @@ public sealed class PushAudioPanel : UserControl
 
     private async void MakeToken()
     {
-        if (_busy) return;
+        if (!CanManage || _busy) return;
         _busy = true;
-        var (token, error) = await _services.ApiClient.GeneratePushTokenAsync();
+        var (token, error) = await _owner.GeneratePushTokenAsync();
         _busy = false;
+        if (!CanManage) return;
         if (string.IsNullOrEmpty(token)) { Fail(error); return; }
         (_token, _asking) = (token, false);
         Fail("");

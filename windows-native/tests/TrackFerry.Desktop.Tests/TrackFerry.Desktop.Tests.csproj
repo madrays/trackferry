@@ -27,5 +27,7 @@
     <Compile Include="..\..\src\TrackFerry.Desktop\Controls\AuroraPixels.cs" Link="Controls\AuroraPixels.cs" />
     <Compile Include="..\..\src\TrackFerry.Desktop\Services\WindowMaterial.cs" Link="Services\WindowMaterial.cs" />
     <Compile Include="..\..\src\TrackFerry.Desktop\Services\StageStyles.cs" Link="Services\StageStyles.cs" />
+    <Compile Include="..\..\src\TrackFerry.Desktop\Services\SettingsAccess.cs" Link="Services\SettingsAccess.cs" />
+    <Compile Include="..\..\src\TrackFerry.Desktop\Services\SettingsCatalog.cs" Link="Services\SettingsCatalog.cs" />
   </ItemGroup>
 </Project>

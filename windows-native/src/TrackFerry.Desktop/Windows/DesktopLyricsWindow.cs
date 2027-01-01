@@ -42,7 +42,7 @@ public sealed class DesktopLyricsWindow : IDisposable
         Color ActiveGlow,
         Color InactiveText);
 
-    private static readonly LyricsColorPreset[] ColorPresets =
+    internal static readonly LyricsColorPreset[] ColorPresets =
     [
         new("tidal",   "渡口青金", Color.FromArgb(255, 53, 198, 212),  Color.FromArgb(255, 162, 248, 238), Color.FromArgb(140, 68, 224, 232),  Color.FromArgb(238, 245, 250, 252)),
         new("amber",   "琥珀鎏金", Color.FromArgb(255, 244, 178, 58),  Color.FromArgb(255, 255, 238, 174), Color.FromArgb(145, 248, 196, 82),  Color.FromArgb(238, 255, 249, 238)),
@@ -96,6 +96,7 @@ public sealed class DesktopLyricsWindow : IDisposable
     private string _sweepText = string.Empty;
     private (int End, double Width)[] _sweepStops = [];
 
+    internal event Action? SettingsChanged;
     public bool IsVisible => _isVisible;
     public bool IsLocked => _isLocked;
     public string ColorPresetId => _colorPresetId;
@@ -177,6 +178,7 @@ public sealed class DesktopLyricsWindow : IDisposable
     private void PersistPrefs()
     {
         _services?.SaveDesktopLyricsPrefs(_colorPresetId, _fontSize, _singleLineMode, _showTranslation, _enableOutline);
+        SettingsChanged?.Invoke();
     }
 
     private void ShowInlineToast(string text)
@@ -207,6 +209,7 @@ public sealed class DesktopLyricsWindow : IDisposable
             Win32Interop.ShowWindow(_hwnd, Win32Interop.SW_HIDE);
         }
         _services?.SyncTrayLyricsState();
+        SettingsChanged?.Invoke();
     }
 
     /// <summary>
@@ -242,6 +245,7 @@ public sealed class DesktopLyricsWindow : IDisposable
             Win32Interop.SWP_NOMOVE | Win32Interop.SWP_NOSIZE | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_FRAMECHANGED);
 
         _services?.SyncTrayLyricsState();
+        SettingsChanged?.Invoke();
         RenderFrame();
     }
 
@@ -1183,7 +1187,7 @@ public sealed class DesktopLyricsWindow : IDisposable
         return Win32Interop.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    private void HandleToolbarAction(string actionId)
+    internal void HandleToolbarAction(string actionId)
     {
         if (actionId.StartsWith("color:", StringComparison.Ordinal))
         {

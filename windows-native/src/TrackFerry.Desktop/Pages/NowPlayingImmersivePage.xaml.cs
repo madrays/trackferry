@@ -51,8 +51,6 @@ public sealed partial class NowPlayingImmersivePage : Page
     private int _lastLyricIdx = -1;
     private bool _isSyncingVolume;
     private string _viewMode = "split"; // "split" (封面+歌词) | "pure" (纯词)
-    private bool _showLyricTranslation = true;
-    private double _lyricFontSize = 23;
     private TextBlock? _sungLine;
     private (int End, double Width)[] _sungStops = [];
     private int _sungLength;
@@ -625,7 +623,7 @@ public sealed partial class NowPlayingImmersivePage : Page
     private void StyleLyric(SelectorItem container, int index, int activeIndex, int previous)
     {
         var isPure = _viewMode == "pure";
-        var baseSize = isPure ? _lyricFontSize + 4 : _lyricFontSize;
+        var baseSize = isPure ? _services.StageLyricSize + 4 : _services.StageLyricSize;
         if (container.ContentTemplateRoot is not Border { Child: StackPanel stack } card ||
             stack.Children[0] is not TextBlock main) return;
         var style = _services.LyricsStyle;
@@ -654,7 +652,7 @@ public sealed partial class NowPlayingImmersivePage : Page
         _lyricInk2Brush.Color = palette.Ink2;
         main.Foreground = active && _lastLyricIdx >= 0 ? _lyricInk2Brush : _lyricInkBrush;
         main.CharacterSpacing = style == "stage" ? 26 : isAir ? 8 : 0;
-        translation.Visibility = _showLyricTranslation && !string.IsNullOrWhiteSpace(translation.Text)
+        translation.Visibility = _services.ShowStageTranslation && !string.IsNullOrWhiteSpace(translation.Text)
             ? Visibility.Visible : Visibility.Collapsed;
         translation.FontSize = Math.Max(13, baseSize - 7);
         if (!active || _lastLyricIdx < 0)
@@ -994,31 +992,10 @@ public sealed partial class NowPlayingImmersivePage : Page
     }
 
     private void OnToggleLyricTranslationClick(object sender, RoutedEventArgs e)
-    {
-        _showLyricTranslation = !_showLyricTranslation;
-        if (_services.PlaybackStore.CurrentLyrics is { Lines.Count: > 0 } doc)
-        {
-            ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), doc.Lines.Count);
-        }
-    }
+        => _services.ChangeStageLyrics(translation: !_services.ShowStageTranslation);
 
-    private void OnDecreaseLyricFontClick(object sender, RoutedEventArgs e)
-    {
-        _lyricFontSize = Math.Max(18, _lyricFontSize - 2);
-        if (_services.PlaybackStore.CurrentLyrics is { Lines.Count: > 0 } doc)
-        {
-            ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), doc.Lines.Count);
-        }
-    }
-
-    private void OnIncreaseLyricFontClick(object sender, RoutedEventArgs e)
-    {
-        _lyricFontSize = Math.Min(32, _lyricFontSize + 2);
-        if (_services.PlaybackStore.CurrentLyrics is { Lines.Count: > 0 } doc)
-        {
-            ApplyLyricRowsStyle(Math.Max(0, _lastLyricIdx), doc.Lines.Count);
-        }
-    }
+    private void OnDecreaseLyricFontClick(object sender, RoutedEventArgs e) => _services.ChangeStageLyrics(-2);
+    private void OnIncreaseLyricFontClick(object sender, RoutedEventArgs e) => _services.ChangeStageLyrics(2);
 
     private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) => _services.MainWindow?.OpenEqualizerPanel();
     private void OnOpenQueueDrawerClick(object sender, RoutedEventArgs e) => _services.MainWindow?.ToggleQueueDrawer();

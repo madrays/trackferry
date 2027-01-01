@@ -19,7 +19,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="诊断日志" FontSize="22" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
+                <TextBlock Text="本机诊断" FontSize="22" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
                 <TextBlock x:Name="SummaryText" Text="记录闪退、播放和网络报错，不含账号密码" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">

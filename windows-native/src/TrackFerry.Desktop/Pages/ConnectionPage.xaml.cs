@@ -10,7 +10,7 @@ namespace TrackFerry.Desktop.Pages;
 
 /// <summary>
 /// 登录 TrackFerry。参数为 "gate" 时是整窗登录界面（没有有效令牌），登录成功后进主界面；
-/// 否则是「更多 → 连接服务器」里换服务器、重新登录。
+/// 否则是「更多 → 连接」里换服务器、重新登录。
 /// </summary>
 public sealed partial class ConnectionPage : Page
 {
@@ -35,7 +35,7 @@ public sealed partial class ConnectionPage : Page
             : new Thickness(24, 24, 24, (_services.MainWindow?.PlayerBarInset ?? 88) + 28);
         if (!_asGate)
         {
-            TitleText.Text = "连接服务器";
+            TitleText.Text = "连接";
             SubtitleText.Text = "换一台服务器，或重新登录";
         }
 

@@ -80,10 +80,10 @@ public sealed partial class SettingsPage
             _mvFolders = null;
             _mvFoldersNote = "";
             _mvFoldersError = "";
-            MvFoldersLibrary.Visibility = Visibility.Collapsed;
+            UpdateDirectory(mv: false);
             return;
         }
-        MvFoldersLibrary.Visibility = Visibility.Visible;
+        UpdateDirectory(mv: true);
         if (answer.State is not null)
         {
             _services.MvTracks.SetAdminSupported(true);
@@ -134,9 +134,8 @@ public sealed partial class SettingsPage
         var auto = state?.Auto ?? Array.Empty<MvFolderInfo>();
         var packaged = _lastSnap?.MusicFolders?.Packaged == true;
 
-        MvFolderStateText.Text = folders.Count > 0 ? $"{folders.Count} 个" : "";
-        MvFolderStateText.Foreground = new SolidColorBrush(
-            folders.Any(f => f.Error is "missing" or "denied") ? palette.Stone : palette.Ink2);
+        Status("mv", folders.Any(f => f.Error is "missing" or "denied") ? "目录不可用" :
+            folders.Count > 0 ? $"{folders.Count} 个" : "未添加");
         var denied = MvFolderRules.ReadNote(auto, "denied", packaged);
         MvFolderDeniedText.Text = denied;
         MvFolderDeniedText.Visibility = denied.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
