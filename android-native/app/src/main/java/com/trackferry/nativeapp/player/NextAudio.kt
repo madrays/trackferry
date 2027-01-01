@@ -5,11 +5,18 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.LoadControl
 import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PreloadKey
+import com.trackferry.nativeapp.data.offlineWma
+import com.trackferry.nativeapp.data.playbackQuality
 import com.trackferry.nativeapp.data.PreloadNetwork
 import com.trackferry.nativeapp.data.PreloadSettings
 import com.trackferry.nativeapp.model.PlaybackSnapshot
@@ -26,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 沿用播放器原有的分配器、起播和重缓冲规则。只在弱网档给当前网络流多留一些余量。 */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -61,6 +69,7 @@ private fun PlaybackSnapshot.mayPreload() = outputTargetId == "local" && isPlayi
     !isScrubbing && pendingSeekTargetMs == null && nextForPreload() != null
 
 /** 播放器主线程决定时机，复用它的时钟，不创建第二个播放器或排队播放请求。 */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal class NextAudio(
     private val scope: CoroutineScope,
     private val store: PlaybackStore,
@@ -78,22 +87,36 @@ internal class NextAudio(
     private var transfer: Job? = null
     private val attempted = AtomicReference<PreloadKey?>()
     private var cleared = false
+    private var ahead: NextMedia? = null
+    private var lookup: Job? = null
+    private var checked: PreloadKey? = null
+    private var checkedReady = false
 
     init {
         scope.launch {
             var previous = store.state.value
             store.state.collect { state ->
-                if (!state.mayPreload() || previous.queue !== state.queue ||
-                    previous.currentIndex != state.currentIndex || previous.playMode != state.playMode ||
-                    previous.qualityTier != state.qualityTier) interrupt()
+                val changed = previous.queue !== state.queue || previous.currentIndex != state.currentIndex ||
+                    previous.playMode != state.playMode || previous.qualityTier != state.qualityTier ||
+                    previous.qualityApplyNonce != state.qualityApplyNonce || previous.outputTargetId != state.outputTargetId
+                if (changed || !state.mayPreload()) interrupt()
+                // 暂停只撤掉还没进入的下一项。已经跨过接缝就由 AUTO 认领，保留暂停意图。
+                if (changed || state.isScrubbing || state.pendingSeekTargetMs != null ||
+                    !state.isPlaying && ahead?.entered != true) withdraw()
                 previous = state
             }
         }
-        scope.launch { until.collect { interrupt() } }
+        scope.launch { until.collect { interrupt(); withdraw() } }
+        scope.launch {
+            usage.collect {
+                if (it.waitingBytes == 0L && ahead?.temporary == true && ahead?.file?.exists() == false) withdraw()
+            }
+        }
     }
 
     fun update(value: PreloadSettings) {
         if (value == settings.value) return
+        withdraw()
         interrupt()
         cleared = false
         attempted.set(null)
@@ -103,6 +126,7 @@ internal class NextAudio(
     }
 
     fun clear() {
+        withdraw()
         interrupt()
         cleared = true // 清完不要在下一次时钟回调里又把同一首取回来
         cache.preloads.clear()
@@ -115,12 +139,99 @@ internal class NextAudio(
     }
 
     fun startPlayback(track: Track?, quality: String): File? {
+        withdraw()
         interrupt()
         attempted.set(null)
         cleared = false
         val key = if (track != null && usage.value.usedBytes > 0L)
             repository()?.preloadKey(track, quality, owner(), preferences.loadWebCodec()) else null
         return cache.preloads.startPlayback(key)
+    }
+
+    /** 只动待播项。暂停、拖动和清理都不能让正在播放的文件失去所有权。 */
+    fun withdraw() {
+        checked = null
+        lookup?.cancel()
+        lookup = null
+        val old = ahead
+        ahead = null
+        old?.withdraw()
+    }
+
+    // Media3 有时在当前曲还没放完时就报告下一项的读错。只处理明确指向待播窗口的错误。
+    fun rejectFailedItem(error: ExoPlaybackException): Boolean {
+        val next = ahead ?: return false
+        val exo = next.player
+        val timeline = exo.currentTimeline
+        val uid = error.mediaPeriodId?.periodUid ?: return false
+        val period = timeline.getIndexOfPeriod(uid)
+        if (period < 0 || timeline.getPeriod(period, Timeline.Period()).windowIndex != 1 ||
+            exo.currentMediaItemIndex != 0 || exo.mediaItemCount != 2 || !next.owns(exo.getMediaItemAt(1))) return false
+        withdraw()
+        interrupt()
+        if (next.temporary) cache.preloads.clear()
+        cleared = true
+        return true
+    }
+
+    fun take(player: ExoPlayer, item: MediaItem?, occurrence: Long): NextMedia? {
+        val next = ahead ?: return null
+        if (next.player !== player || !next.owns(item) || !next.entered) return null
+        ahead = null
+        val state = store.state.value
+        if (next.occurrence != occurrence || !next.matches(state) || next.index != state.nextKnownIndex() ||
+            repository()?.preloadKey(next.track, state.qualityTier.key, owner(), preferences.loadWebCodec()) != next.key)
+            return null
+        return next
+    }
+
+    /** 完整下载与预取文件共用同一个待播位置，查索引不占播放器主线程，绝不为衔接额外取流。 */
+    fun stage(player: ExoPlayer, occurrence: Long, remainingMs: Long, downloads: Boolean, current: () -> Boolean) {
+        val state = store.state.value
+        val policy = settings.value
+        val deadline = until.value
+        val repo = repository()
+        if (state.isBuffering || remainingMs <= 0L) return
+        if (cleared || policy.network == PreloadNetwork.Off || repo == null || !state.isPlaying ||
+            state.outputTargetId != "local" || state.isScrubbing || state.pendingSeekTargetMs != null ||
+            remainingMs > (if (policy.weakNetwork) 90_000L else 60_000L) ||
+            deadline > 0 && deadline - System.currentTimeMillis() <= remainingMs) return withdraw()
+        val index = state.nextKnownIndex()
+        val track = state.queue.getOrNull(index) ?: return withdraw()
+        val quality = state.qualityTier.key
+        val key = repo.preloadKey(track, quality, owner(), preferences.loadWebCodec()) ?: return withdraw()
+        ahead?.let {
+            if (it.occurrence == occurrence && it.key == key && it.matches(state)) return
+            withdraw()
+        }
+        if (player.mediaItemCount != 1 || player.currentMediaItemIndex != 0 ||
+            !player.isPlaying || player.playbackState != Player.STATE_READY) return
+        val ready = !usage.value.loading && usage.value.waitingBytes > 0
+        if (checked == key && checkedReady == ready) return
+        withdraw()
+        checked = key
+        checkedReady = ready
+        lookup = scope.launch {
+            val candidate = try {
+                withContext(Dispatchers.IO) {
+                    val entry = cache.findPlaybackEntry(track.id, key.audio.cacheQuality, downloads || repo.isOffline) {
+                        repo.offlineWma(track, key.owner)
+                    }
+                    val file = if (entry != null) File(entry.filePath) else if (!downloads) cache.preloads.prepared(key) else null
+                    val actual = key.audio.playbackQuality(quality, entry)
+                    file?.let { NextMedia(player, occurrence, state, index, key, entry, actual, it) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null // 离线索引可能已被切换账号的操作关闭，留给正常切歌处理。
+            } ?: return@launch
+            if (!isActive || !current() || !candidate.matches(store.state.value) || !candidate.file.isFile ||
+                player.mediaItemCount != 1 || !player.isPlaying || player.playbackState != Player.STATE_READY ||
+                repo !== repository() || key != repo.preloadKey(track, quality, owner(), preferences.loadWebCodec())) return@launch
+            ahead = candidate
+            player.addMediaItem(candidate.item)
+        }
     }
 
     fun tick(positionMs: Long, remainingMs: Long, bufferedMs: Long, loading: Boolean = false) {

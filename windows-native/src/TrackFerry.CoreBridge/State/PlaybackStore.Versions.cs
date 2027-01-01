@@ -11,6 +11,7 @@ public sealed partial class PlaybackStore
     public async Task<ApiActionResult> ChangeVersionAsync(TrackItem original, TrackItem replacement, int revision,
         CancellationToken ct = default)
     {
+        if (ViewingLocal) YieldPreload();
         if (!replacement.CanPlay || replacement.IsByName || replacement.Id.Length == 0 || CurrentTrack?.Id != original.Id ||
             revision != QueueRevision || IsSwitchingTrack || _disposed) return new(false, "歌曲已变化或当前版本不可用");
         var position = TimeSpan.FromSeconds(Math.Clamp(DisplayedPositionSeconds, 0,
@@ -26,6 +27,7 @@ public sealed partial class PlaybackStore
             var from = CoreMusicRepository.OutputSource(target, snapshot);
             from["swap"] = long.TryParse(replacement.Id, out var id) ? (object)new { id } :
                 new { online = replacement.Id, title = replacement.Title, artist = replacement.ArtistName };
+            BeginRemoteCommand();
             var ok = await repo.SendRelayAsync(target.Kind, target.Id, from, position, snapshot.Mode ?? PlaybackModeWire,
                 null, snapshot.PlaylistId, repo.AccountGeneration, linked.Token);
             if (ok && view == _view) await RefreshActiveRemoteSnapshotAsync(linked.Token);
@@ -66,12 +68,12 @@ public sealed partial class PlaybackStore
             return new(true, "已换版本，播放时从原进度继续");
         }
         var wasEnding = PauseAtEnd;
-        await PlayResolvedTrackAsync(replacement, null, 0, position, ct);
+        await PlayResolvedTrackAsync(replacement, position, ct);
         if (!Current() || CurrentTrack?.Id != replacement.Id) return new(false, "当前播放已变化");
         if (_engineStopped)
         {
             Replace(original);
-            await PlayResolvedTrackAsync(original, null, 0, position, CancellationToken.None);
+            await PlayResolvedTrackAsync(original, position, CancellationToken.None);
             if (wasEnding && Current()) PauseAfterCurrent();
             return new(false, "这个版本暂不可用，已还原原版本");
         }

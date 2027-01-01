@@ -278,35 +278,49 @@ public sealed partial class PlaybackStore
     }
 
     private async Task PlayLibraryIndexAsync(
-        int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null)
+        int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null,
+        long? endedGeneration = null)
     {
         YieldPreload();
-        var request = Interlocked.Increment(ref _queueRequest);
-        var library = _libraryQueue;
+        var view = _view;
+        var request = ViewingLocal ? Interlocked.Increment(ref _queueRequest) : Volatile.Read(ref _queueRequest);
+        var library = LocalLibrary;
         if (library is null) return;
+        bool Current() => ReferenceEquals(library, LocalLibrary) && QueueRequestCurrent(view, request, endedGeneration);
         Volatile.Write(ref _choosingLibrary, request);
         try
         {
             var selection = await Task.Run(() => library.Select(index, QueuePageSize, step, wrap, shuffleSeed), ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested || request != Volatile.Read(ref _queueRequest)) return;
+            if (ct.IsCancellationRequested) return;
             if (selection is null)
             {
-                if (step == 0 && shuffleSeed is null)
-                    await RunOnUiAsync(() => StatusBanner = "这首歌已移出曲库。").ConfigureAwait(false);
-                else
-                    await StopAsync(ct).ConfigureAwait(false);
+                Task? stop = null;
+                await RunOnUiAsync(() =>
+                {
+                    if (!Current() || !CanPublish(view, endedGeneration)) return;
+                    if (step == 0 && shuffleSeed is null) StatusBanner = "这首歌已移出曲库。";
+                    else stop = FinishLocalQueueAsync(ct, isManual: endedGeneration == null);
+                }).ConfigureAwait(false);
+                if (stop != null) await stop.ConfigureAwait(false);
                 return;
             }
-            var accepted = false;
-            await RunOnUiAsync(() =>
+            await PlaySelectionAsync(() =>
             {
-                if (request != Volatile.Read(ref _queueRequest) || !ReferenceEquals(library, _libraryQueue)) return;
-                _libraryIndex = selection.Index;
-                ApplyLibraryPage(selection.Page, keepPrediction: true);
-                accepted = true;
-            }).ConfigureAwait(false);
-            if (accepted)
-                await PlayLibrarySelectionAsync(library, selection, request, position, ct).ConfigureAwait(false);
+                if (!Current()) return null;
+                if (ViewingLocal)
+                {
+                    _libraryIndex = selection.Index;
+                    ApplyLibraryPage(selection.Page, keepPrediction: true);
+                }
+                else
+                {
+                    _savedLocalQueue = selection.Page.Rows.Select(row => row ?? UnavailableTrack).ToList();
+                    _savedLibraryOffset = selection.Page.Offset;
+                    _savedLibraryIndex = selection.Index;
+                    _savedLocalQueueIndex = selection.Index - selection.Page.Offset;
+                }
+                return selection.Track;
+            }, null, position, ct, endedGeneration: endedGeneration).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
         catch (Exception e) when (e is IOException or InvalidDataException)
@@ -321,7 +335,7 @@ public sealed partial class PlaybackStore
         LibraryPlaybackQueue library, LibraryPlaybackQueue.Selection selection, long request, TimeSpan? position, CancellationToken ct)
     {
         if (ViewingLocal && ReferenceEquals(library, _libraryQueue) && request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(selection.Track, null, 0, position, ct).ConfigureAwait(false);
+            await PlayResolvedTrackAsync(selection.Track, position, ct).ConfigureAwait(false);
     }
 
     private void EditLibraryQueue(Func<LibraryPlaybackQueue, int> edit, int current)
@@ -340,6 +354,7 @@ public sealed partial class PlaybackStore
 
     public void RetainCurrentQueueTrack()
     {
+        YieldPreload();
         if (CurrentTrack is not { } track) return;
         Interlocked.Increment(ref _queueRequest);
         CloseLibraryQueue();

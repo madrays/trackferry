@@ -29,7 +29,7 @@ CHECKS = {
     'native': ('跨端契约：Rust、JNI、P/Invoke', 'rustc cargo java dotnet',
                'native-core VERSION android-native android-tv windows-native scripts/check-native.py scripts/check-native.sh'),
     'android': ('安卓手机单元测试', 'java', f'VERSION android-native native-core {DESIGN}'),
-    'tv': ('电视单元测试', 'java', f'VERSION android-tv native-core/testdata {DESIGN}'),
+    'tv': ('电视单元测试', 'java', f'VERSION android-tv native-core/android native-core/testdata {DESIGN}'),
     'windows': ('Windows 单元测试', 'dotnet', 'windows-native native-core/testdata'),
     'ha': ('Home Assistant 集成', 'uv node', 'custom_components tests/homeassistant scripts/check-homeassistant.sh'),
 }

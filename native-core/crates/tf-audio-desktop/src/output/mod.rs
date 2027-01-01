@@ -14,7 +14,7 @@ use crate::error::AudioResult;
 pub enum OutputShareMode {
     /// 共享模式（经过系统混音器，日常默认）。
     Shared,
-    /// 独占模式（位完美直通，自动切换 DAC 硬件采样率 44.1k–192k / 24–32bit）。
+    /// 独占模式（自动切换 DAC 硬件采样率 44.1k–192k / 24–32bit）。
     Exclusive,
 }
 
@@ -60,6 +60,11 @@ pub trait AudioBackend: Send {
 
     /// 当前生效的流配置。
     fn active_config(&self) -> Option<OutputStreamConfig>;
+
+    /// 等待自然曲终的最后一块输出。
+    fn drain(&mut self) -> AudioResult<()> {
+        Ok(())
+    }
 
     /// 暂停或清空硬件缓冲（防爆音）。
     fn flush(&mut self) -> AudioResult<()>;

@@ -2048,12 +2048,20 @@ class NetworkRepository(
     internal fun libraryAudio(track: Track, quality: String, codecPreference: String): LibraryAudio? {
         val id = track.libraryNumber()?.toString() ?: return null
         // 接力和播放记录有时只给编号，优先沿用本地曲库里的格式。
-        val wma = track.isLibraryWma || track.qualityLabel.isBlank() && getTrack(id)?.isLibraryWma == true
+        val song = if (track.qualityLabel.isBlank()) getTrack(id) ?: track else track
+        val wma = song.isLibraryWma
+        // Media3 可以解 Ogg Opus。只有确定格式时才切到单独的原件缓存，旧歌单仍可用原来的下载。
+        val format = song.qualityLabel.trim().substringBefore(' ')
+        val audio = when {
+            wma -> LibraryAudio.WmaMp3
+            quality == "original" && format.equals("opus", true) -> LibraryAudio.OpusOriginal
+            else -> LibraryAudio(quality)
+        }
         val raw = track.streamUrl
         if (!raw.isNullOrBlank()) {
             val cfg = serverConfigProvider()
             val url = raw.toHttpUrlOrNull() ?: return null
-            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" && !(wma && it == "wma") } ||
+            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" && it != "originals" && !(wma && it == "wma") } ||
                 url.queryParameterValues("quality").size > 1 || url.queryParameterValues("codec").size > 1) return null
             val path = url.newBuilder().query(null).build()
             if (listOf(cfg.lanUrl, cfg.wanUrl).none { base ->
@@ -2061,13 +2069,11 @@ class NetworkRepository(
                 }) return null
             if (!wma && "codec" in url.queryParameterNames) {
                 val codec = url.queryParameter("codec").orEmpty().takeIf { it in listOf("", "aac", "mp3") } ?: return null
-                return LibraryAudio(quality, codec)
+                return audio.copy(codec = codec)
             }
         }
-        if (wma) return LibraryAudio.WmaMp3
-        // 只在转小的档位请求 AAC。无法转 AAC 时由服务端按原有规则回退。
-        val codec = if (quality != "original" && quality.isNotBlank() && codecPreference == "aac") "aac" else ""
-        return LibraryAudio(quality, codec)
+        return if (!wma && quality != "original" && quality.isNotBlank() && codecPreference == "aac")
+            audio.copy(codec = "aac") else audio
     }
 
     /** 在线取流会换源和记录不可播，只预取确定的曲库版本。自定义流、额外参数均走原播放路径。 */
@@ -2134,30 +2140,45 @@ class NetworkRepository(
         return if (raw.contains(':')) raw else "${track.sourceKey.ifBlank { "online" }}:$raw"
     }
 
-    // 撤回只能发到原地址、用原凭据和那一次 load 的编号，不能切到新账号后再找设备。
-    private fun undoTvLoad(base: String, token: String, target: String, load: String): suspend () -> Boolean = {
-        withContext(Dispatchers.IO) {
-            load.isNotBlank() && postAdminJson(base, token, "POST", "/api/client/v1/outputs/${encodePathSegment(target)}/commands",
-                JSONObject().put("action", "pause").put("load_id", load).put("wait_for_confirmation", true))
-                .getOrNull()?.optBoolean("confirmed") == true
+    // 短队列、整库和会话都只撤回原连接上已确认的那一次播放。旧服没有编号时不注册暂停。
+    private fun confirmedLoad(base: String, token: String, target: OutputTarget, reply: JSONObject,
+                              onUndo: ((suspend () -> Boolean) -> Unit)?, onSkipped: (Int) -> Unit) {
+        reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
+        if (onUndo == null) return
+        if (target.kind == OutputKind.XiaoAi) {
+            val run = reply.optLong("run_id").takeIf { it > 0 } ?: return
+            onUndo { apiService.pauseSpeakerHandoff(base, token, target.id, run).isSuccess }
+        } else {
+            val load = (reply.optJSONObject("command")?.opt("id") as? String)?.takeIf { it.isNotBlank() } ?: return
+            onUndo {
+                withContext(Dispatchers.IO) {
+                    postAdminJson(base, token, "POST", "/api/client/v1/outputs/${encodePathSegment(target.id)}/commands",
+                        JSONObject().put("action", "pause").put("load_id", load).put("wait_for_confirmation", true))
+                        .getOrNull()?.optBoolean("confirmed") == true
+                }
+            }
         }
     }
 
-    private suspend fun tvLoad(owner: ListSession, target: OutputTarget, body: JSONObject, total: Int = 0,
-                               onUndo: ((suspend () -> Boolean) -> Unit)? = null): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun loadOutput(owner: ListSession, target: OutputTarget, body: JSONObject, total: Int = 0,
+                                   onUndo: ((suspend () -> Boolean) -> Unit)? = null,
+                                   onSkipped: (Int) -> Unit = {}, picked: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         check(homeAllowed) { "当前使用纯听模式" }
         val (base, token) = resolveConnection() ?: error("未连接服务器")
         owner.checkCurrent()
-        val path = "/api/client/v1/outputs/${encodePathSegment(target.id)}/commands" +
-            when {
+        val id = encodePathSegment(target.id)
+        val path = if (target.kind == OutputKind.XiaoAi) "/api/devices/$id/handoff" else {
+            body.put("action", "load").put("wait_for_confirmation", true)
+            "/api/client/v1/outputs/$id/commands" + when {
                 total > ListRules.MAX_QUEUE -> "?total=$total"
                 body.optString("source") == "library_random" -> "?full_random=1"
                 else -> ""
             }
-        val reply = postAdminJson(base, token, "POST", path,
-            body.put("action", "load").put("wait_for_confirmation", true)).getOrThrow()
-        check(reply.optBoolean("confirmed")) { "电视未确认接力，原设备继续播放" }
-        onUndo?.invoke(undoTvLoad(base, token, target.id, reply.optJSONObject("command")?.optString("id").orEmpty()))
+        }
+        val reply = postAdminJson(base, token, "POST", if (picked) "$path?picked=1" else path, body).getOrThrow()
+        check(reply.optBoolean("confirmed")) { "目标未确认接力，原设备继续播放" }
+        confirmedLoad(base, token, target, reply, onUndo, onSkipped)
+        if (onUndo == null) owner.checkCurrent()
         true
     }
 
@@ -2187,7 +2208,7 @@ class NetworkRepository(
         var undo: (suspend () -> Boolean)? = null
         try {
             // 阻塞的请求可能在取消后才确认。回到主线程之前先保留原连接上的撤回操作。
-            tvLoad(owner, target, body, onUndo = { undo = it })
+            loadOutput(owner, target, body, onUndo = { undo = it })
         } finally {
             if (!currentCoroutineContext().isActive || !owner.current() || !homeAllowed) {
                 withContext(NonCancellable) { undo?.invoke() }
@@ -2243,22 +2264,12 @@ class NetworkRepository(
                         body.put("items", refs).put("index", if (positions == null) index - offset else 0)
                     }
                     owner.checkCurrent()
-                    return@runCatching tvLoad(owner, target, body, if (from == null) queue.size else 0, onUndo)
+                    return@runCatching loadOutput(owner, target, body, if (from == null) queue.size else 0, onUndo)
                 }
                 body.put("from", from ?: JSONObject().put("session", PlaySessions(owner).save(
                     queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
                 )))
-                owner.checkCurrent()
-                check(homeAllowed) { "当前使用纯听模式" }
-                val id = encodePathSegment(target.id)
-                val path = if (target.kind == OutputKind.XiaoAi) "/api/devices/$id/handoff" else {
-                    body.put("action", "load").put("wait_for_confirmation", true)
-                    "/api/client/v1/outputs/$id/commands"
-                }
-                val reply = owner.request("POST", if (picked) "$path?picked=1" else path, body)
-                check(reply.optBoolean("confirmed")) { "设备未确认完整接力，原设备继续播放" }
-                reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
-                true
+                loadOutput(owner, target, body, onUndo = onUndo, onSkipped = onSkipped, picked = picked)
             }
         }
         val (baseUrl, token) = resolveConnection()
@@ -2293,13 +2304,8 @@ class NetworkRepository(
             sessionMs = sessionMs,
             drift = drift, picked = picked,
         )
-        // 小爱音箱优先走 /api/devices/{id}/handoff，等待音箱真正确认响起来才返回成功（1:1 对齐网页 SwitchOutput）
-        return if (target.kind == OutputKind.XiaoAi) {
-            apiService.speakerHandoffReceive(baseUrl, token, target.id, payload, onSkipped)
-        } else {
-            apiService.handoff(baseUrl, token, payload, onSkipped) { load ->
-                if (target.kind == OutputKind.Tv) onUndo?.invoke(undoTvLoad(baseUrl, token, target.id, load))
-            }
+        return apiService.handoff(baseUrl, token, payload, directSpeaker = target.kind == OutputKind.XiaoAi) { reply ->
+            confirmedLoad(baseUrl, token, target, reply, onUndo, onSkipped)
         }
     }
 

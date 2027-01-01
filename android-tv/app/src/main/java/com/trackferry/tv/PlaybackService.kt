@@ -10,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.trackferry.audio.MusicExtractors
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -112,7 +113,7 @@ class PlaybackService : MediaSessionService() {
         carReady = CarMode.offered.value
         val built = ExoPlayer.Builder(this, SoundRenderers(this))
             .apply {
-                val media = DefaultMediaSourceFactory(this@PlaybackService)
+                val media = DefaultMediaSourceFactory(this@PlaybackService, MusicExtractors())
                 media.setDataSourceFactory { ahead.source() }
                 if (carReady) media.setLoadErrorHandlingPolicy(CarRetry())
                 setMediaSourceFactory(media)

@@ -492,7 +492,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         catch (JsonException) { throw new InvalidOperationException("服务器返回的数据格式不正确"); }
     }
 
-    private async Task<(bool Ok, string Body)> SendClientV1Async(HttpMethod method, string path, object? body, CancellationToken ct, bool waitForConfirmation = false)
+    private async Task<(bool Ok, string Body)> SendClientV1Async(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         var baseUrl = ActiveBaseUrl;
         if (string.IsNullOrWhiteSpace(baseUrl)) return (false, string.Empty);
@@ -505,12 +505,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 {
                     req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
                 }
-                using var timeout = waitForConfirmation ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
-                timeout?.CancelAfter(TimeSpan.FromSeconds(35));
-                using var resp = await (waitForConfirmation ? _mediaHttp : _http).SendAsync(req, timeout?.Token ?? ct).ConfigureAwait(false);
+                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
                 CheckTokenRejection(resp, sentToken);
                 var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                return (waitForConfirmation ? resp.StatusCode == System.Net.HttpStatusCode.OK : resp.IsSuccessStatusCode, text);
+                return (resp.IsSuccessStatusCode, text);
             }
         }
         catch
@@ -1757,7 +1755,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
         else if (queue.Count > State.ListRules.MaxQueue)
         {
-            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice, picked).ConfigureAwait(false); }
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, registerUndo, notice, picked).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
         }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
@@ -1790,30 +1788,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             body.Remove("target_id");
             body["action"] = "load";
         }
-        if (tvWindow || targetKind == OutputTargetKind.AndroidTv && registerUndo != null)
-            return await SendTvLoadAsync(targetId, body, total, ct, registerUndo).ConfigureAwait(false);
-        var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff" + (picked ? "?picked=1" : ""), body, ct, waitForConfirmation: true).ConfigureAwait(false);
-        return HomeControlAllowed && !ct.IsCancellationRequested && HandoffReply(ok, text, notice);
-    }
-
-    internal static bool HandoffReply(bool ok, string text, Action<string>? notice)
-    {
-        try
-        {
-            using var response = JsonDocument.Parse(text);
-            var value = response.RootElement;
-            if (value.ValueKind != JsonValueKind.Object) return false;
-            if (!ok || !GetBool(value, "confirmed"))
-            {
-                if (GetStr(value, "error") is "cannot_push" or "cannot_handoff" or "unconfirmed" &&
-                    GetStr(value, "message") is { Length: > 0 and <= 200 } reason) notice?.Invoke(reason);
-                return false;
-            }
-            var count = GetInt(value, "skipped");
-            if (count > 0) notice?.Invoke($"已跳过 {count} 首音箱放不了的歌");
-            return true;
-        }
-        catch (JsonException) { return false; }
+        return await SendConfirmedLoadAsync(targetKind, targetId, body, total, ct, registerUndo, notice, picked).ConfigureAwait(false);
     }
 
     // ==================== P12: 带 Bearer Token 拉取封面字节 ====================
@@ -1964,7 +1939,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
     // The desktop engine already decodes ALAC in MP4. Other new originals
     // need a decoder before they can be requested for local playback.
-    private static string Originals(TrackItem track, AudioQuality quality) =>
+    internal static string Originals(TrackItem track, AudioQuality quality) =>
         quality == AudioQuality.Original && string.Equals(track.Format, "alac", StringComparison.OrdinalIgnoreCase)
             ? "&originals=alac" : "";
 

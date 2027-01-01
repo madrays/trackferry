@@ -263,7 +263,7 @@ public sealed partial class CoreMusicRepository
         // 请求发出后等到确认，沿用接力的地址、凭据与加载编号，不能在新账号上暂停。
         var account = AccountGeneration;
         Func<Task<bool>>? undo = null;
-        var ok = await SendTvLoadAsync(target, body, 0, ct, rollback => undo = rollback).ConfigureAwait(false);
+        var ok = await SendConfirmedLoadAsync(OutputTargetKind.AndroidTv, target, body, 0, ct, rollback => undo = rollback).ConfigureAwait(false);
         if (ct.IsCancellationRequested || account != AccountGeneration || !HomeControlAllowed)
         {
             if (undo != null) await undo().ConfigureAwait(false);
@@ -278,16 +278,40 @@ public sealed partial class CoreMusicRepository
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
     };
 
-    internal async Task<bool> SendTvLoadAsync(string target, Dictionary<string, object?> body, int total,
-        CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null)
+    internal static (bool Ok, string? Load, long Run) HandoffReply(bool ok, string text, Action<string>? notice)
+    {
+        try
+        {
+            using var response = JsonDocument.Parse(text);
+            var value = response.RootElement;
+            if (value.ValueKind != JsonValueKind.Object) return default;
+            if (!ok || !GetBool(value, "confirmed"))
+            {
+                if (GetStr(value, "error") is "cannot_push" or "cannot_handoff" or "unconfirmed" &&
+                    GetStr(value, "message") is { Length: > 0 and <= 200 } reason) notice?.Invoke(reason);
+                return default;
+            }
+            var count = GetInt(value, "skipped");
+            if (count > 0) notice?.Invoke($"已跳过 {count} 首音箱放不了的歌");
+            return (true, value.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.Object
+                ? GetStr(command, "id") : null, GetLong(value, "run_id"));
+        }
+        catch (JsonException) { return default; }
+    }
+
+    private async Task<bool> SendConfirmedLoadAsync(OutputTargetKind kind, string target, Dictionary<string, object?> body, int total,
+        CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, bool picked = false)
     {
         if (!HomeControlAllowed || ct.IsCancellationRequested) return false;
         var account = AccountGeneration;
         var origin = ActiveBaseUrl;
         if (string.IsNullOrWhiteSpace(origin)) return false;
-        var commands = $"{origin}/api/client/v1/outputs/{Uri.EscapeDataString(target)}/commands";
+        var id = Uri.EscapeDataString(target);
+        var speaker = kind == OutputTargetKind.XiaoAiSpeaker;
+        var endpoint = speaker ? $"{origin}/api/devices/{id}/handoff" : $"{origin}/api/client/v1/outputs/{id}/commands";
         var url = body.ContainsKey("target_type") ? origin + "/api/client/v1/handoff" :
-            commands + (total > ListRules.MaxQueue ? $"?total={total}" : "");
+            endpoint + (total > ListRules.MaxQueue ? $"?total={total}" : "");
+        if (picked && kind != OutputTargetKind.AndroidTv) url += "?picked=1";
         // 发出后仍要收回执。撤回沿用当时的地址和凭据，只暂停这一次确认的条目。
         var (request, token) = CreateAuthorizedRequest(HttpMethod.Post, url);
         using (request)
@@ -295,22 +319,23 @@ public sealed partial class CoreMusicRepository
             if (ct.IsCancellationRequested || account != AccountGeneration || !HomeControlAllowed) return false;
             var confirmed = await ConfirmAsync(request, body, registerUndo == null ? ct : CancellationToken.None).ConfigureAwait(false);
             if (!confirmed.Ok) return false;
-            if (registerUndo != null && confirmed.Id is { Length: > 0 } load)
+            if (registerUndo != null && (speaker ? confirmed.Run > 0 : !string.IsNullOrEmpty(confirmed.Load)))
             {
                 var bearer = request.Headers.Authorization;
                 registerUndo(async () =>
                 {
-                    using var pause = new HttpRequestMessage(HttpMethod.Post, commands);
+                    using var pause = new HttpRequestMessage(HttpMethod.Post, speaker ? endpoint + "/pause" : endpoint);
                     pause.Headers.Authorization = bearer;
-                    var result = await ConfirmAsync(pause, new { action = "pause", load_id = load, wait_for_confirmation = true },
-                        CancellationToken.None).ConfigureAwait(false);
+                    object condition = speaker ? new { run_id = confirmed.Run } :
+                        new { action = "pause", load_id = confirmed.Load, wait_for_confirmation = true };
+                    var result = await ConfirmAsync(pause, condition, CancellationToken.None).ConfigureAwait(false);
                     return result.Ok;
                 });
             }
             return registerUndo != null || account == AccountGeneration && HomeControlAllowed && !ct.IsCancellationRequested;
         }
 
-        async Task<(bool Ok, string? Id)> ConfirmAsync(HttpRequestMessage message, object payload, CancellationToken cancellation)
+        async Task<(bool Ok, string? Load, long Run)> ConfirmAsync(HttpRequestMessage message, object payload, CancellationToken cancellation)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(35));
@@ -319,12 +344,10 @@ public sealed partial class CoreMusicRepository
             {
                 using var response = await _mediaHttp.SendAsync(message, timeout.Token).ConfigureAwait(false);
                 CheckTokenRejection(response, token);
-                if (response.StatusCode != System.Net.HttpStatusCode.OK) return default;
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
-                var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || !GetBool(root, "confirmed")) return default;
-                return (true, root.TryGetProperty("command", out var command) && command.ValueKind == JsonValueKind.Object
-                    ? GetStr(command, "id") : null);
+                if (speaker && message != request && response.StatusCode == System.Net.HttpStatusCode.NoContent)
+                    return (true, null, 0);
+                var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                return HandoffReply(response.StatusCode == System.Net.HttpStatusCode.OK, text, message == request ? notice : null);
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException)
             { return default; }
@@ -332,7 +355,8 @@ public sealed partial class CoreMusicRepository
     }
 
     private async Task<bool> SendLongQueueAsync(OutputTargetKind kind, string target, IReadOnlyList<TrackItem> queue,
-        int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct, Action<string>? notice, bool picked)
+        int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct,
+        Action<Func<Task<bool>>>? registerUndo, Action<string>? notice, bool picked)
     {
         var account = AccountGeneration;
         if (!HomeControlAllowed || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
@@ -346,7 +370,7 @@ public sealed partial class CoreMusicRepository
         }, ct).ConfigureAwait(false);
         if (GetInt(state, "skipped") != 0 || GetInt(state, "total") != queue.Count ||
             GetInt(state, "index", -1) != index || GetStr(state, "id") is not { Length: > 0 } session) return false;
-        return await SendRelayAsync(kind, target, new { session }, position, mode, list, playlist, account, ct, notice: notice, picked: picked).ConfigureAwait(false);
+        return await SendRelayAsync(kind, target, new { session }, position, mode, list, playlist, account, ct, registerUndo, notice, picked).ConfigureAwait(false);
     }
 
     internal async Task<bool> SendRelayAsync(OutputTargetKind kind, string target, object from, TimeSpan position,
@@ -354,23 +378,17 @@ public sealed partial class CoreMusicRepository
     {
         if (!HomeControlAllowed || account != AccountGeneration || ct.IsCancellationRequested ||
             kind is not (OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)) return false;
-        var id = Uri.EscapeDataString(target);
         var body = new Dictionary<string, object?>
         {
             ["from"] = from, ["mode"] = mode, ["list"] = list, ["playlist_id"] = playlist,
             ["position_ms"] = Math.Max(0, (long)position.TotalMilliseconds), ["drift"] = false
         };
         if (!string.IsNullOrEmpty(playlist)) body["session_ms"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var path = $"/api/devices/{id}/handoff";
         if (kind is OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)
         {
-            path = $"/api/client/v1/outputs/{id}/commands";
             body["action"] = "load";
             body["wait_for_confirmation"] = true;
         }
-        if (kind == OutputTargetKind.AndroidTv) return await SendTvLoadAsync(target, body, 0, ct, registerUndo).ConfigureAwait(false);
-        var (ok, raw) = await SendClientV1Async(HttpMethod.Post, path + (picked ? "?picked=1" : ""), body, ct, waitForConfirmation: true).ConfigureAwait(false);
-        return account == AccountGeneration && HomeControlAllowed && !ct.IsCancellationRequested &&
-            HandoffReply(ok, raw, notice);
+        return await SendConfirmedLoadAsync(kind, target, body, 0, ct, registerUndo, notice, picked).ConfigureAwait(false);
     }
 }

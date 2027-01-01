@@ -10,23 +10,43 @@ internal val Track.isLibraryWma: Boolean
     get() = qualityLabel.trim().substringBefore(' ').equals("wma", ignoreCase = true) && libraryNumber() != null
 
 /** 本机播放、下一首和离线副本共用的请求。原件导出不经过这里。 */
-internal data class LibraryAudio(val quality: String, val codec: String = "", val wmaMp3: Boolean = false) {
-    val cacheQuality get() = if (wmaMp3) WMA_MP3_CACHE else quality
+internal data class LibraryAudio(
+    val quality: String, val codec: String = "", val wmaMp3: Boolean = false, val originals: String = "",
+) {
+    val cacheQuality get() = when {
+        wmaMp3 -> WMA_MP3_CACHE
+        originals.isNotEmpty() -> "$quality-$originals"
+        else -> quality
+    }
 
     fun url(raw: String): HttpUrl = raw.toHttpUrl().newBuilder().apply {
         setQueryParameter("quality", quality)
         if (codec.isNotEmpty()) setQueryParameter("codec", codec)
         if (wmaMp3) setQueryParameter("wma", "mp3")
-        // Media3 has an Ogg Opus extractor. Offline and preload use this same URL.
-        if (quality == "original" && !wmaMp3) setQueryParameter("originals", "opus")
+        removeAllQueryParameters("originals")
+        if (originals.isNotEmpty()) addQueryParameter("originals", originals)
     }.build()
 
     companion object {
+        val OpusOriginal = LibraryAudio("original", originals = "opus")
+
         // Media3 默认提取器不解封装 ASF，系统能解 WMA 也不代表这条播放链能读原件。
         val WmaMp3 = LibraryAudio("320", "mp3", wmaMp3 = true)
         const val WMA_MP3_CACHE = "wma-mp3"
+
+        fun playbackVariant(parts: List<String>): String? = when {
+            "wma=mp3" in parts -> WMA_MP3_CACHE
+            "originals=${OpusOriginal.originals}" in parts && "quality=original" in parts -> OpusOriginal.cacheQuality
+            else -> null
+        }
+
+        fun tier(key: String) = if (key == OpusOriginal.cacheQuality) OpusOriginal.quality else key
     }
 }
+
+// 断线后的重开仍用音质档位，不能把缓存键当作服务端的 quality。
+internal fun LibraryAudio?.playbackQuality(requested: String, entry: AudioCacheEntry?): String =
+    if (entry == null || this?.wmaMp3 == true) requested else LibraryAudio.tier(entry.quality)
 
 internal fun MediaType?.acceptsPlaybackCopy(wmaMp3: Boolean): Boolean {
     if (wmaMp3) return this != null && type == "audio" && (subtype == "mpeg" || subtype == "mp3")
