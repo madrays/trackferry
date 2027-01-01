@@ -17,6 +17,7 @@ import (
 
 	"github.com/skip2/go-qrcode"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/logx"
 )
 
@@ -70,12 +71,13 @@ type SyncInfo struct {
 
 // AccountStatus is what the UI shows about the linked account. It never includes tokens.
 type AccountStatus struct {
-	Linked         bool      `json:"linked"`
-	UserID         string    `json:"user_id,omitempty"` // masked
-	LinkedAt       time.Time `json:"linked_at,omitzero"`
-	TokenObtained  time.Time `json:"token_obtained_at,omitzero"`
-	RelinkRequired bool      `json:"relink_required"`
-	LastSync       *SyncInfo `json:"last_sync,omitempty"`
+	Diagnosis      *diagnosis.Report `json:"diagnosis,omitempty"`
+	Linked         bool              `json:"linked"`
+	UserID         string            `json:"user_id,omitempty"` // masked
+	LinkedAt       time.Time         `json:"linked_at,omitzero"`
+	TokenObtained  time.Time         `json:"token_obtained_at,omitzero"`
+	RelinkRequired bool              `json:"relink_required"`
+	LastSync       *SyncInfo         `json:"last_sync,omitempty"`
 }
 
 type qrLogin struct {
@@ -144,6 +146,9 @@ func (m *Manager) Status() AccountStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := AccountStatus{RelinkRequired: m.relink, LastSync: m.lastSync}
+	if m.relink {
+		st.Diagnosis = diagnosis.Login("账号状态 relink_required，小米要求重新授权。")
+	}
 	if m.sess != nil {
 		st.Linked = true
 		st.UserID = maskUserID(m.sess.UserID)

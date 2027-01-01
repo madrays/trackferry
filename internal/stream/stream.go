@@ -62,6 +62,7 @@ type Handle struct {
 
 	mu                 sync.Mutex
 	first              Fetch
+	transfers          []*Transfer
 	transferred        bool // a song response beyond HEAD or a single-byte range
 	count              int
 	served             Served
@@ -124,6 +125,33 @@ func (h *Handle) Bind(p *Playback, runID int64) {
 	h.mu.Unlock()
 }
 
+// Transfer records a single response during the play guard. Bytes excludes
+// the range offset and error bodies. Expected is this range's size, not the file's.
+type Transfer struct {
+	Start, End             time.Time
+	Code                   int
+	Bytes, Expected, Total int64
+	Probe, Interrupted     bool
+	MediaType              string
+}
+
+func (h *Handle) BeginGuard() {
+	h.mu.Lock()
+	h.transfers = []*Transfer{}
+	h.mu.Unlock()
+}
+
+func (h *Handle) EndGuard() []Transfer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []Transfer
+	for _, t := range h.transfers {
+		out = append(out, *t)
+	}
+	h.transfers = nil
+	return out
+}
+
 // Served is how much of a stream the speaker took so far.
 type Served struct {
 	Bytes    int64 // of the current request, from its range's start
@@ -144,6 +172,8 @@ type counter struct {
 	binding         *playbackBinding
 	head, byteRange bool
 	skip, blocked   bool
+	transfer        *Transfer
+	writeFailed     bool
 	replay          func() bool // delayed until a possible byte probe returns real audio
 	http.ResponseWriter
 	h                                    *Handle
@@ -167,6 +197,16 @@ func (c *counter) WriteHeader(code int) {
 	defer c.ResponseWriter.WriteHeader(code)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if t := c.transfer; t != nil {
+		t.Code, t.Probe = code, probe
+		t.MediaType, _, _ = strings.Cut(c.Header().Get("Content-Type"), ";")
+		if rangeErr == nil {
+			t.Total, t.Expected = total, to-from+1
+		} else if code == http.StatusOK {
+			t.Expected, _ = strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64)
+			t.Total = t.Expected
+		}
+	}
 	// Until the first transfer, watch relies on the original incomplete
 	// probe record when the speaker reports playing before it takes audio.
 	if audio && h.it != nil && !h.it.speech {
@@ -193,16 +233,29 @@ func (c *counter) Write(b []byte) (int, error) {
 		return 0, errors.New("音频已替换")
 	}
 	n, err := c.ResponseWriter.Write(b)
+	if err != nil {
+		c.writeFailed = true
+	}
 	c.add(int64(n), false)
 	return n, err
 }
 
 func (c *counter) add(n int64, done bool) {
-	if c.skip || c.blocked {
-		return
-	}
 	h := c.h
 	h.mu.Lock()
+	if t := c.transfer; t != nil {
+		if t.Code == 200 || t.Code == 206 {
+			t.Bytes += n
+		}
+		if done {
+			t.End = time.Now()
+			t.Interrupted = !t.Probe && (c.writeFailed || t.Bytes < t.Expected)
+		}
+	}
+	if c.skip || c.blocked {
+		h.mu.Unlock()
+		return
+	}
 	h.served.Bytes += n
 	c.speechBytes += n
 	if h.it != nil && h.it.speech && c.speechSize > 0 && c.speechStart <= h.speechCovered {
@@ -381,6 +434,7 @@ type Server struct {
 	MP3 *MP3
 	// OriginalOnly excludes files whose upstream transcode would play a wrong cut.
 	OriginalOnly func(rel string) bool
+	CanTranscode func(rel string) bool // an available server for this particular file
 	// Transcode has a music server convert one of its songs (a Remote name) to MP3 at kbps,
 	// written to w.
 	Transcode func(ctx context.Context, rel string, kbps int, w io.Writer) error
@@ -672,6 +726,11 @@ func (s *Server) ProxyFormat(open Opener, label string, d time.Duration, format 
 
 func proxied(open Opener, label string, d time.Duration) *item {
 	return &item{h: &Handle{Label: label, Duration: d}, open: open, ctype: "audio/mpeg"}
+}
+
+// CanDelegate follows the remote MP3 path for this particular song.
+func (s *Server) CanDelegate(rel string) bool {
+	return s.remote(rel) && s.Transcode != nil && (s.OriginalOnly == nil || !s.OriginalOnly(rel)) && (s.CanTranscode == nil || s.CanTranscode(rel))
 }
 
 // remote reports whether a song is a music server's rather than a file.
@@ -1020,6 +1079,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		}
 	}
 	h.count++
+	if h.transfers != nil {
+		c.transfer = &Transfer{Start: now}
+		h.transfers = append(h.transfers, c.transfer)
+	}
 	n, since := h.count, now.Sub(h.first.At)
 	h.mu.Unlock()
 	if s.Log != nil && !it.here {
@@ -1195,6 +1258,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, it *item) {
 			body = st
 		}
 		n, err := io.Copy(w, body)
+		if err != nil {
+			if c, ok := w.(*counter); ok {
+				c.writeFailed = true
+			}
+		}
 		if err != nil && st != nil && st.spent && it.tail != "" && st.end == st.total {
 			s.tails.remember(it.tail, st.off, st.total)
 		}

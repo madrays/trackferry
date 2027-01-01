@@ -217,18 +217,17 @@ func TestPlayAPIDualRouteThenSwitchAPIToHome(t *testing.T) {
 
 func TestDiagnoseNoFetchAndStructuredLog(t *testing.T) {
 	cases := []struct {
-		name      string
-		url       string
-		hw        string
-		wantSub   string
-		wantKind  string
-		statusErr error
+		name         string
+		url          string
+		code, action string
+		wantKind     string
+		statusErr    error
 	}{
-		{"loopback", "http://127.0.0.1:18561/stream/tok123456.m4a", "L05C", "本机回环地址", "loopback", nil},
-		{"docker", "http://172.17.0.2:18561/stream/tok123456.mp3", "L05C", "容器内网", "docker_bridge", nil},
-		{"ipv6", "http://[2001:db8::1]:18561/stream/tok123456.mp3", "L05C", "IPv6", "ipv6", nil},
-		{"https_domain", "https://home.example.com/stream/tok123456.m4a", "L05C", "HTTPS 证书链", "domain", nil},
-		{"lan_ip", "http://192.168.31.10:18561/stream/tok123456.m4a", "L05C", "2.4GHz", "private_ipv4", xiaomi.ErrNotLinked},
+		{"loopback", "http://127.0.0.1:18561/stream/tok123456.m4a", "A01", "address", "loopback", nil},
+		{"docker", "http://172.17.0.2:18561/stream/tok123456.mp3", "A02", "probe", "docker_bridge", nil},
+		{"ipv6", "http://[2001:db8::1]:18561/stream/tok123456.mp3", "A02", "probe", "ipv6", nil},
+		{"https_domain", "https://home.example.com/stream/tok123456.m4a", "A02", "probe", "domain", nil},
+		{"lan_ip", "http://192.168.31.10:18561/stream/tok123456.m4a", "X01", "xiaomi", "private_ipv4", xiaomi.ErrNotLinked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -237,24 +236,22 @@ func TestDiagnoseNoFetchAndStructuredLog(t *testing.T) {
 				t.Fatalf("HostKind = %q, want %q", prof.HostKind, tc.wantKind)
 			}
 			diag := DiagnoseNoFetch(NoFetchInput{
-				Hardware:       tc.hw,
-				Kind:           "test",
-				PrimaryProfile: prof,
 				Attempts: []PushAttempt{
-					{API: xiaomi.PlayAPIMusic, Profile: prof, OK: true},
-					{API: xiaomi.PlayAPIURL, Profile: prof, OK: true},
+					{API: xiaomi.PlayAPIMusic, Profile: prof},
+					{API: xiaomi.PlayAPIURL, Profile: prof},
 				},
 				PollCount:     3,
 				LastStatusErr: tc.statusErr,
 			})
-			if !strings.Contains(diag.Detail, tc.wantSub) {
-				t.Fatalf("Detail missing %q:\n%s", tc.wantSub, diag.Detail)
+			// HTTPS、私网网段和型号不能证明证书或频段故障，核对可实际验证的动作。
+			if diag.Code != tc.code || diag.Action != tc.action {
+				t.Fatalf("%+v", diag)
 			}
-			if strings.Contains(diag.Detail, "tok123456") || strings.Contains(diag.Detail, "home.example.com") || strings.Contains(diag.Detail, "192.168.31.10") {
-				t.Fatalf("Detail leaked sensitive URL info:\n%s", diag.Detail)
+			if strings.Contains(diag.Copy, "tok123456") || strings.Contains(diag.Copy, "home.example.com") || strings.Contains(diag.Copy, "192.168.31.10") {
+				t.Fatalf("Detail leaked sensitive URL info:\n%s", diag.Copy)
 			}
-			if diag.TriedAPIs != "player_play_music→player_play_url" {
-				t.Fatalf("TriedAPIs = %q", diag.TriedAPIs)
+			if !strings.Contains(diag.Copy, "player_play_music→player_play_url") {
+				t.Fatalf("TriedAPIs = %q", diag.Copy)
 			}
 		})
 	}
@@ -292,7 +289,7 @@ func TestDiagnoseNoFetchAndStructuredLog(t *testing.T) {
 	if run.Outcome != store.OutcomeDispatched {
 		t.Fatalf("outcome = %q, want dispatched", run.Outcome)
 	}
-	if !strings.Contains(run.Detail, "player_play_music→player_play_url") || !strings.Contains(run.Detail, "HTTPS 证书链") {
+	if !strings.Contains(run.Detail, "player_play_music→player_play_url") || run.Diagnosis == nil || run.Diagnosis.Code != "A02" || run.Diagnosis.Action != "probe" {
 		t.Fatalf("unexpected run.Detail:\n%s", run.Detail)
 	}
 	entries := ring.Query("warn", "接管", "未取流诊断", 10)

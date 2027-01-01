@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"trackferry/internal/audio"
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/names"
 )
 
@@ -142,18 +143,19 @@ type Found struct {
 
 // Health is a platform's recent record.
 type Health struct {
-	Source    string `json:"source"`
-	Label     string `json:"label,omitempty"` // what people call it, for a platform not built in
-	Kind      string `json:"kind,omitempty"`
-	Brand     string `json:"brand,omitempty"`
-	Badge     string `json:"badge,omitempty"` // 用户自选的角标图片
-	Enabled   bool   `json:"enabled"`
-	OK        int    `json:"ok"`
-	Failed    int    `json:"failed"`
-	LastMS    int64  `json:"last_ms"`
-	LastAt    int64  `json:"last_at_ms"`
-	LastError string `json:"last_error,omitempty"`
-	OpenUntil int64  `json:"open_until_ms,omitempty"`
+	Diagnosis *diagnosis.Report `json:"diagnosis,omitempty"`
+	Source    string            `json:"source"`
+	Label     string            `json:"label,omitempty"` // what people call it, for a platform not built in
+	Kind      string            `json:"kind,omitempty"`
+	Brand     string            `json:"brand,omitempty"`
+	Badge     string            `json:"badge,omitempty"` // 用户自选的角标图片
+	Enabled   bool              `json:"enabled"`
+	OK        int               `json:"ok"`
+	Failed    int               `json:"failed"`
+	LastMS    int64             `json:"last_ms"`
+	LastAt    int64             `json:"last_at_ms"`
+	LastError string            `json:"last_error,omitempty"`
+	OpenUntil int64             `json:"open_until_ms,omitempty"`
 }
 
 type entry struct {
@@ -313,11 +315,12 @@ func (s *Service) record(e *entry, took time.Duration, err error) {
 	e.h.LastMS, e.h.LastAt = took.Milliseconds(), time.Now().UnixMilli()
 	if err == nil {
 		e.h.OK++
-		e.fails, e.h.LastError = 0, ""
+		e.fails, e.h.LastError, e.h.Diagnosis = 0, "", nil
 		return
 	}
 	e.h.Failed++
 	e.h.LastError = describe(err)
+	e.h.Diagnosis = Failure(e.h.Source, err, fmt.Sprintf("本次 %d ms · 累计成功 %d 次，失败 %d 次。", e.h.LastMS, e.h.OK, e.h.Failed))
 	if e.fails++; e.fails >= breakAfter {
 		e.open, e.fails = time.Now().Add(breakFor), 0
 	}
@@ -1896,4 +1899,32 @@ func said(err error) string {
 		}
 	}
 	return err.Error()
+}
+
+// Failure never includes a user-defined platform name, search or upstream text.
+func Failure(source string, err error, evidence string) *diagnosis.Report {
+	id, _, _ := strings.Cut(source, ":")
+	name := map[string]string{"kuwo": "酷我", "kugou": "酷狗", "migu": "咪咕", "netease": "网易云"}[id]
+	if name == "" {
+		name = "在线音源"
+	}
+	reason := "未返回可用数据"
+	var he httpError
+	switch {
+	case errors.As(err, &he):
+		reason = fmt.Sprintf("返回 HTTP %d", he)
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "请求超时"
+	case errors.Is(err, ErrTrial):
+		reason = "只返回试听片段"
+	case errors.Is(err, ErrRestricted):
+		reason = "要求会员或付费"
+	case errors.Is(err, ErrLimited):
+		reason = "限制了本次请求"
+	case errors.Is(err, ErrGone):
+		reason = "的歌曲记录已过期"
+	case errors.Is(err, ErrNoAudio):
+		reason = "未提供可播音频"
+	}
+	return diagnosis.New("O01", name+reason+"。", evidence, "在「搜索」选「在线聚合」，搜同一歌名，选另一家音源的完整版。", "search", "去搜索其他版本")
 }

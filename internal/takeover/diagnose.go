@@ -1,15 +1,21 @@
 package takeover
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 	"trackferry/internal/xiaomi"
 )
 
@@ -24,13 +30,13 @@ type URLProfile struct {
 // InspectStreamURL 提取音频 URL 的脱敏结构特征（协议、主机类别、端口、扩展名）。
 func InspectStreamURL(raw string) URLProfile {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return URLProfile{HostKind: "unknown"}
 	}
 	p := URLProfile{
 		Scheme: strings.ToLower(u.Scheme),
 		Port:   u.Port(),
-		Ext:    strings.ToLower(path.Ext(u.Path)),
+		Ext:    safeExt(path.Ext(u.Path)),
 	}
 	if p.Port == "" {
 		if p.Scheme == "https" {
@@ -80,7 +86,7 @@ func (p URLProfile) HostKindLabel() string {
 	case "loopback":
 		return "本机回环地址"
 	case "docker_bridge":
-		return "容器内网地址（172.17-31.x.x）"
+		return "内网 IPv4（常见容器网段）"
 	case "private_ipv4":
 		return "局域网 IPv4"
 	case "ipv6":
@@ -88,7 +94,7 @@ func (p URLProfile) HostKindLabel() string {
 	case "public_ipv4":
 		return "公网 IPv4"
 	case "domain":
-		return "域名/反代地址"
+		return "域名"
 	default:
 		return "未知地址"
 	}
@@ -108,38 +114,6 @@ func (p URLProfile) Summary() string {
 		parts = append(parts, "格式 "+p.Ext)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// PushAttempt 记录单次向音箱推送播放指令的脱敏轨迹。
-type PushAttempt struct {
-	API        string
-	Route      string
-	Profile    URLProfile
-	OK         bool
-	DeviceCode int
-	ErrText    string
-}
-
-func (a PushAttempt) format() string {
-	method := xiaomi.PlayAPIMethod(a.API)
-	var b strings.Builder
-	b.WriteString(method)
-	if a.Route != "" {
-		b.WriteString("[")
-		b.WriteString(routeLabel(a.Route))
-		b.WriteString("]")
-	}
-	if a.OK {
-		b.WriteString(":已受理")
-	} else if a.DeviceCode != 0 {
-		fmt.Fprintf(&b, ":音箱拒收(%d)", a.DeviceCode)
-	} else if a.ErrText != "" {
-		b.WriteString(":")
-		b.WriteString(a.ErrText)
-	} else {
-		b.WriteString(":失败")
-	}
-	return b.String()
 }
 
 func routeLabel(route string) string {
@@ -168,174 +142,282 @@ func pushStepDetail(api, route string, p URLProfile, err error) string {
 	return strings.Join(parts, " · ")
 }
 
-func formatPlayStatus(p *xiaomi.PlayStatus, err error) string {
-	if p != nil {
-		var b strings.Builder
-		fmt.Fprintf(&b, "status=%d vol=%d pos=%dms dur=%dms", p.Status, p.Volume, p.Position, p.Duration)
-		if p.AudioID != "" {
-			b.WriteString(" audio_id=")
-			b.WriteString(p.AudioID)
-		}
-		if err != nil {
-			b.WriteString("（末次读取失败：")
-			b.WriteString(describe(err))
-			b.WriteString("）")
-		}
-		return b.String()
-	}
-	if err != nil {
-		return "读取失败：" + describe(err)
-	}
-	return "未读到状态"
-}
-
-// NoFetchInput 汇总一次未取流接管的全部排障上下文。
-type NoFetchInput struct {
-	Hardware       string
-	Kind           string
-	Hush           string
-	MP3            bool
-	PrimaryProfile URLProfile
-	AltProfile     *URLProfile
-	SwitchedRoute  bool
-	Attempts       []PushAttempt
-	PollCount      int
-	LastStatus     *xiaomi.PlayStatus
-	LastStatusErr  error
-	Released       bool
-}
-
-// NoFetchDiagnosis 是未取流的根因判断、页面建议与脱敏日志字段。
-type NoFetchDiagnosis struct {
-	Summary     string   // 精简根因判断（用于日志）
-	Detail      string   // 面向用户的多行诊断结论与编号建议（写入 run.Detail）
-	Suggestions []string // 建议列表
-	TriedAPIs   string   // 尝试过的推流接口链，如 player_play_music→player_play_url
-	AttemptLog  string   // 每次推送结果摘要
-	StatusSnap  string   // 守护期间状态回读摘要
-}
-
-// DiagnoseNoFetch 根据地址特征、推流接口尝试记录和状态回读，生成精准诊断与操作建议。
-func DiagnoseNoFetch(in NoFetchInput) NoFetchDiagnosis {
-	var triedMethods []string
-	var attemptStrs []string
-	for _, a := range in.Attempts {
-		m := xiaomi.PlayAPIMethod(a.API)
-		if !slices.Contains(triedMethods, m) {
-			triedMethods = append(triedMethods, m)
-		}
-		attemptStrs = append(attemptStrs, a.format())
-	}
-	triedAPIs := strings.Join(triedMethods, "→")
-	if triedAPIs == "" {
-		triedAPIs = xiaomi.PlayAPIMethod(xiaomi.DefaultPlayAPI(in.Hardware))
-	}
-	attemptLog := strings.Join(attemptStrs, " ; ")
-	statusSnap := formatPlayStatus(in.LastStatus, in.LastStatusErr)
-
-	if in.Released {
-		return NoFetchDiagnosis{
-			Summary:    "新口令交回小爱，终止等待取流",
-			Detail:     "播放指令已受理，但在音箱取流前收到了交给小爱的新口令，已停止等待。",
-			TriedAPIs:  triedAPIs,
-			AttemptLog: attemptLog,
-			StatusSnap: statusSnap,
-		}
-	}
-
-	p := in.PrimaryProfile
-	bothAPIs := len(triedMethods) >= 2
-	hwTag := strings.ToUpper(strings.TrimSpace(in.Hardware))
-
-	var headline string
-	var summary string
-	var tips []string
-
-	apiNote := fmt.Sprintf("已下发 %s", triedAPIs)
-	if bothAPIs {
-		apiNote = fmt.Sprintf("已自动尝试 %s 两种接口", triedAPIs)
-	}
-	routeNote := ""
-	if in.SwitchedRoute {
-		routeNote = "并切换了备选线路，"
-	}
-
-	switch {
-	case p.HostKind == "loopback":
-		summary = "取歌地址为本机回环地址，音箱无法访问"
-		headline = fmt.Sprintf("小米已受理播放指令（%s），但当前取歌地址是本机回环地址（%s），音箱无法从自身访问。", apiNote, p.Summary())
-		tips = append(tips,
-			"在「设置 → 小爱音箱 → 取歌地址」把 localhost / 127.0.0.1 改成 NAS 的局域网 IP（例如 http://192.168.x.x:18561），点击「保存并试一下」。",
-		)
-
-	case p.HostKind == "docker_bridge":
-		summary = "取歌地址疑似 Docker 容器桥接内网 IP，音箱不可达"
-		headline = fmt.Sprintf("小米已受理播放指令（%s），但取歌地址是容器内网网段（%s），局域网音箱通常无法直连。", apiNote, p.Summary())
-		tips = append(tips,
-			"在「设置 → 小爱音箱 → 取歌地址」填写宿主机（NAS）的局域网 IP 与映射端口（例如 http://192.168.x.x:18561），不要填容器内部 IP。",
-			"确认宿主机防火墙已放行该端口，并用同一 Wi-Fi 的手机浏览器访问取歌地址验证可达。",
-		)
-
-	case p.HostKind == "ipv6":
-		summary = "取歌地址为 IPv6，小爱音箱固件通常不支持"
-		headline = fmt.Sprintf("小米已受理播放指令（%s），但取歌地址是 IPv6（%s），多数小爱音箱固件无法通过 IPv6 拉取音频流。", apiNote, p.Summary())
-		tips = append(tips,
-			"在「设置 → 小爱音箱 → 取歌地址」改填 NAS 的局域网 IPv4 地址（例如 http://192.168.x.x:18561）。",
-		)
-
-	case p.Scheme == "https" || p.HostKind == "domain":
-		summary = "HTTPS 或域名/反代地址下音箱未取流（可能证书/TLS/反代或网络不可达）"
-		headline = fmt.Sprintf("小米已受理播放指令（%s，%s%s），但音箱始终未连接取流接口。", apiNote, routeNote, p.Summary())
-		if hwTag != "" {
-			tips = append(tips, fmt.Sprintf("部分轻量固件音箱（如 %s）对 HTTPS 证书链、TLS 1.3 或反代重定向较挑剔，请先在「设置 → 小爱音箱 → 取歌地址」改用局域网 http://<NAS内网IP>:<端口> 测试。", hwTag))
-		} else {
-			tips = append(tips, "部分小爱音箱固件对 HTTPS 证书链、TLS 1.3 或反代重定向较挑剔，请先在「设置 → 小爱音箱 → 取歌地址」改用局域网 http://<NAS内网IP>:<端口> 测试。")
-		}
-		tips = append(tips,
-			"若必须走反向代理，请确认代理已放行 /stream/ 路径且不强制跳转登录或返回 307/302 重定向。",
-			"检查路由器是否开启 AP/客户端隔离或设备互访白名单，并用与音箱连同一 Wi-Fi 的手机在设置页点击「保存并试一下」。",
-		)
-
-	default:
-		summary = "指令已受理但音箱零取流，疑似单台音箱到服务端网络链路不通"
-		headline = fmt.Sprintf("小米已受理播放指令（%s，%s%s），但音箱始终没有来取流，说明问题大概率在这台音箱到 NAS 的网络链路上。", apiNote, routeNote, p.Summary())
-		tips = append(tips,
-			"检查路由器是否开启了 AP/客户端隔离、访客网络或设备互访白名单（如部分小米路由器需将音箱加入局域网互访白名单）；注意 L05C 等型号仅连 2.4GHz，可能与 5GHz/有线网段隔离。",
-			"核对这台音箱实际连接的 Wi-Fi 与 IP 是否和 NAS 处于同一局域网，并用连同一 Wi-Fi 的手机在「设置 → 小爱音箱 → 取歌地址」点「保存并试一下」，同时确认 NAS 防火墙放行了端口。",
-		)
-		if p.Ext == ".flac" && xiaomi.NoFLAC(in.Hardware) {
-			tips = append(tips, "当前推送的是 FLAC 无损格式，该型号可能无法处理无损流，请确认音箱页已开启「无损转 MP3」且服务端具备转码能力。")
-		} else if in.Hush == HushStrong || in.Hush == HushWait {
-			tips = append(tips, "当前「压住小爱的回答」不是普通模式，可先切回「普通」再测一次，排除米家静音/暂停干扰。")
-		} else {
-			tips = append(tips, "若仍无取流，请给音箱断电重启、确认没有其他程序（如 xiaomusic）同时接管，并在「设置 → 日志与诊断」导出诊断包反馈。")
-		}
-	}
-
-	if in.LastStatus == nil && in.LastStatusErr != nil {
-		tips = append(tips, fmt.Sprintf("守护期间读取音箱状态也失败（%s），请同时确认音箱在线且小米连接正常。", describe(in.LastStatusErr)))
-	}
-
-	var b strings.Builder
-	b.WriteString(headline)
-	for i, tip := range tips {
-		fmt.Fprintf(&b, "\n%d. %s", i+1, tip)
-	}
-
-	return NoFetchDiagnosis{
-		Summary:     summary,
-		Detail:      b.String(),
-		Suggestions: tips,
-		TriedAPIs:   triedAPIs,
-		AttemptLog:  attemptLog,
-		StatusSnap:  statusSnap,
-	}
-}
-
 func deviceErrorCode(err error) int {
 	var de *xiaomi.DeviceError
 	if errors.As(err, &de) {
 		return de.Code
 	}
 	return 0
+}
+
+func safeExt(ext string) string {
+	switch s := strings.ToLower(ext); s {
+	case ".flac", ".wav", ".mp3", ".wma", ".aac", ".m4a", ".ogg", ".opus", ".ape", ".alac", ".aiff", ".dts", ".dsf", ".dff", ".wv", ".mpc", ".tta", ".tak":
+		return s
+	}
+	return ""
+}
+func loginFailed(err error) bool {
+	return xiaomi.KindOf(err) == xiaomi.KindAuth || xiaomi.KindOf(err) == xiaomi.KindExpired
+}
+func reply(err error) string {
+	if err == nil {
+		return "受理 0"
+	}
+	if code := deviceErrorCode(err); code != 0 {
+		return fmt.Sprintf("音箱拒绝 %d", code)
+	}
+	var xe *xiaomi.Error
+	if errors.As(err, &xe) && xe.Code != 0 {
+		return fmt.Sprintf("小米码 %d", xe.Code)
+	}
+	switch xiaomi.KindOf(err) {
+	case xiaomi.KindAuth, xiaomi.KindExpired:
+		return "登录不可用"
+	case xiaomi.KindProtocol:
+		return "回包无法解析"
+	}
+	return "未收到有效回执"
+}
+
+func reading(p xiaomi.PlayStatus, err error) string {
+	if err != nil {
+		return "回读失败 · " + reply(err)
+	}
+	state := map[int]string{0: "停止", 1: "在播", 2: "暂停", 3: "空闲"}[p.Status]
+	return fmt.Sprintf("%s(%d) 音量%d · %d/%dms", state, p.Status, p.Volume, p.Position, p.Duration)
+}
+
+type PushAttempt struct {
+	API, Route string
+	Profile    URLProfile
+	Err        error
+}
+
+type NoFetchInput struct {
+	Attempts      []PushAttempt
+	PollCount     int
+	LastStatusErr error
+	Released      bool
+}
+
+const addressAdvice = "在「取歌地址」选 NAS 的局域网 IPv4 和对外映射端口，点「保存并试一下」。"
+
+// A cloud receipt proves acceptance only. A private subnet or HTTPS alone
+// says nothing about reachability from this speaker.
+func DiagnoseNoFetch(in NoFetchInput) *diagnosis.Report {
+	var methods []string
+	loopback := true
+	var p URLProfile
+	for _, a := range in.Attempts {
+		if a.Err != nil {
+			continue
+		}
+		p = a.Profile
+		loopback = loopback && p.HostKind == "loopback"
+		if m := xiaomi.PlayAPIMethod(a.API); !slices.Contains(methods, m) {
+			methods = append(methods, m)
+		}
+	}
+	evidence := fmt.Sprintf("小米已受理 %s，回读 %d 次，取歌 0 次。", strings.Join(methods, "→"), in.PollCount)
+	switch {
+	case in.Released:
+		return diagnosis.New("S00", "新口令已交给小爱，这次没有继续等待取歌。", evidence, "要测完这次取歌，测试时先不向小爱发新口令。", "tone", "用提示音再测")
+	case loopback && len(methods) > 0:
+		return diagnosis.New("A01", "取歌地址指向音箱自己，连不到 TrackFerry。", p.Summary()+"。"+evidence, addressAdvice, "address", "去改取歌地址")
+	case loginFailed(in.LastStatusErr):
+		return diagnosis.Login(evidence + "末次回读没有可用的小米登录。")
+	default:
+		return diagnosis.New("A02", p.Summary()+"，音箱没来取歌。", evidence, "已排除下发被拒。还差这条线路的 /stream/ 自检，先看服务器能否取到自己的验证文件。", "probe", "自检当前取歌地址")
+	}
+}
+
+type observation struct {
+	NoFetchInput
+	firmware string
+	mp3      bool
+	volume   int
+	events   []store.Step
+}
+
+func (o *observation) add(at int64, text string) {
+	o.events = append(o.events, store.Step{AtMS: at, Detail: text})
+}
+
+var modelPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_-]{1,11}$`)
+var firmwarePattern = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,6}){1,4}([_-][0-9]{1,8})?$`)
+
+func (o *observation) report(r *runner, alt *Track, lastURL string) *diagnosis.Report {
+	run, t := r.run, r.req.Track
+	selected, route := playingTrack(t, alt, lastURL, r.route)
+	var requests []stream.Transfer
+	for _, track := range []*Track{&t, alt} {
+		if track != nil && track.handle != nil {
+			requests = append(requests, track.handle.EndGuard()...)
+		}
+	}
+	if run.Outcome == store.OutcomeConfirmed && r.req.Checked == nil {
+		return nil
+	}
+	hw := strings.ToUpper(r.req.Hardware)
+	if !modelPattern.MatchString(hw) {
+		hw = "型号未报"
+	}
+	if !firmwarePattern.MatchString(o.firmware) || net.ParseIP(o.firmware) != nil {
+		o.firmware = "未上报"
+	}
+	profile := InspectStreamURL(t.via(route).URL)
+	var last PushAttempt
+	if n := len(o.Attempts); n > 0 {
+		last = o.Attempts[n-1]
+		if run.Outcome != store.OutcomeFetched {
+			profile, route = last.Profile, last.Route
+		}
+	}
+	orig := t.Original
+	ext := strings.ToUpper(strings.TrimPrefix(safeExt("."+orig.Format), "."))
+	sent := strings.ToUpper(strings.TrimPrefix(profile.Ext, "."))
+	if selected.MP3 {
+		sent = "MP3"
+	}
+	if sent == "" {
+		sent = "未识别"
+	}
+	if ext == "" {
+		ext = "未上报"
+	}
+	if t.Duration > 0 && run.Kind == "test" {
+		ext = sent
+	}
+	if orig.Bits > 0 {
+		ext += fmt.Sprintf(" %dbit", orig.Bits)
+	}
+	if orig.SampleRate > 0 {
+		ext += fmt.Sprintf(" %gkHz", float64(orig.SampleRate)/1000)
+	}
+	var total int64
+	var audio stream.Transfer
+	var probes int
+	slices.SortStableFunc(requests, func(a, b stream.Transfer) int { return a.Start.Compare(b.Start) })
+	for i, q := range requests {
+		result := fmt.Sprintf("HTTP %d · %d B", q.Code, q.Bytes)
+		if q.Probe {
+			probes++
+			result += " 探测"
+		} else {
+			total += q.Bytes
+			if q.Expected > 0 {
+				result = fmt.Sprintf("HTTP %d · %d/%d B", q.Code, q.Bytes, q.Expected)
+			}
+			switch {
+			case q.End.IsZero():
+				result += " 传输中"
+			case q.Interrupted:
+				result += " 中断"
+			case q.Code == 200 || q.Code == 206:
+				result += " 完成"
+			}
+			audio = q
+		}
+		if !q.End.IsZero() {
+			result += fmt.Sprintf(" · %dms", q.End.Sub(q.Start).Milliseconds())
+		}
+		o.add(q.Start.UnixMilli()-run.StartedMS, fmt.Sprintf("取歌 #%d %s", i+1, result))
+	}
+	if fmtType := map[string]string{"audio/flac": "FLAC", "audio/x-flac": "FLAC", "audio/mpeg": "MP3", "audio/mp4": "M4A", "audio/wav": "WAV", "audio/x-wav": "WAV", "audio/x-ms-wma": "WMA"}[strings.ToLower(audio.MediaType)]; fmtType != "" {
+		sent = fmtType
+	}
+	size := "未上报"
+	if orig.Size == 0 && t.Duration > 0 && audio.Total > 0 {
+		size = fmt.Sprintf("%d B", audio.Total)
+	}
+	if orig.Size > 0 {
+		size = fmt.Sprintf("%d B", orig.Size)
+	}
+	stats := fmt.Sprintf("%d 次（探测 %d）· 正文 %d B", len(requests), probes, total)
+	proof := fmt.Sprintf("取歌 %s，回读 %d 次。", stats, o.PollCount)
+	var d *diagnosis.Report
+	switch {
+	case run.Outcome == store.OutcomeCancelled:
+		d = diagnosis.New("S00", run.Detail+"，本次接管已停止。", proof, "等当前操作结束，再点「用提示音再测」。", "tone", "用提示音再测")
+	case run.Outcome == store.OutcomeConfirmed:
+		d = diagnosis.New("S01", sent+" 复测已读到在播状态。", proof, "请核对本次音箱实际声音，状态回读不能测量声音。", "", "")
+	case run.Outcome == store.OutcomeDispatched:
+		d = DiagnoseNoFetch(o.NoFetchInput)
+	case run.Outcome == store.OutcomeFailed && last.Err != nil:
+		if loginFailed(last.Err) {
+			d = diagnosis.Login(xiaomi.PlayAPIMethod(last.API) + " 下发时没有可用的小米登录。")
+		} else {
+			d = diagnosis.New("X02", xiaomi.PlayAPIMethod(last.API)+" 下发失败，"+reply(last.Err)+"。", fmt.Sprintf("下发 %d 次。", len(o.Attempts))+proof, "还差内置提示音的下发回执，换提示音排除曲库文件的影响。", "tone", "换提示音测试")
+		}
+	case run.Outcome == store.OutcomeFailed:
+		d = diagnosis.New("S02", "回读的播放编号与本次下发不同，已停止争抢音箱。", proof, "等另一段播放结束，点「用提示音再测」。", "tone", "用提示音再测")
+	case audio.Code >= 400:
+		d = diagnosis.New("T03", fmt.Sprintf("取歌请求已到达，服务端返回 HTTP %d。", audio.Code), proof, "已排除取歌地址完全不通。用内置提示音对比同一音箱能否取得服务端文件。", "tone", "换提示音测试")
+	case audio.Interrupted:
+		d = diagnosis.New("T02", fmt.Sprintf("最后一次取歌传了 %d B 就中断了。", audio.Bytes), proof, "已排除音箱没有来取歌。还差内置提示音能否传完的对照，点下面测试。", "tone", "换提示音测试")
+	case loginFailed(o.LastStatusErr):
+		d = diagnosis.Login(proof + "末次回读没有可用的小米登录。")
+	case total > 0 && sent == "FLAC" && xiaomi.NoFLAC(hw):
+		reason := fmt.Sprintf("%s 放不了 FLAC，这次已发出 %d B FLAC。", hw, total)
+		switch {
+		case !t.ffmpeg && !t.delegate:
+			d = diagnosis.New("F02", reason+"本机没有 ffmpeg，这首也不能让曲库服务器代转。", proof, "把镜像改为 madrays/trackferry:ffmpeg 并重建容器，再打开「无损转 MP3」。", "", "")
+		case o.mp3:
+			d = diagnosis.New("F03", reason+"转换已开，但没拿到 MP3。", proof, "已排除开关关闭。换提示音验证这台音箱能否播放兼容格式。", "tone", "换提示音测试")
+		default:
+			d = diagnosis.New("F01", reason+"「无损转 MP3」关着。", proof, "为这台音箱打开转换，再用这首歌的 MP3 验证。", "mp3", "打开转换并重试")
+			if orig.ID == 0 {
+				d.Advice, d.Action, d.Button = "在这台音箱设置中打开「无损转 MP3」，再点原曲。", "speakers", "去音箱设置"
+			}
+		}
+	case total > 0 && t.Duration > 0 && run.Kind == "test":
+		d = diagnosis.New("S03", fmt.Sprintf("提示音长 %g 秒，音箱取了音频，没读到在播状态。", t.Duration.Seconds()), proof, "听见提示音就算通过。短音频若在两次回读之间放完，服务端无法确认。", "", "")
+	default:
+		d = diagnosis.New("T01", sent+" 已收到取歌请求，没有确认在播。", proof, "已排除下发被拒和地址完全不通。还差内置提示音的回读结果，点下面对照。", "tone", "换提示音测试")
+	}
+	switch d.Code {
+	case "A01", "A02":
+		d.Related = "取歌地址"
+	case "F01", "F03":
+		d.Related = "无损转 MP3"
+	case "F02":
+		d.Related = "ffmpeg"
+	case "X02":
+		d.Related = "播放接口"
+	}
+	d.TrackID, d.Route = orig.ID, route
+	image := "非镜像或未标记"
+	if os.Getenv("TRACKFERRY_IMAGE") == "ffmpeg" {
+		image = "转码镜像"
+	} else if os.Getenv("TRACKFERRY_DOCKER") == "1" {
+		image = "标准镜像"
+	}
+	vol := "未上报"
+	if o.volume >= 0 {
+		vol = fmt.Sprint(o.volume)
+	}
+	on := map[bool]string{true: "开", false: "关"}
+	has := map[bool]string{true: "有", false: "无"}
+	hush := map[string]string{HushNormal: "普通", HushStrong: "加强", HushWait: "等小爱说完"}[r.e.style(run.DeviceID)]
+	method, code := "未下发", "无"
+	if len(o.Attempts) > 0 {
+		method, code = xiaomi.PlayAPIMethod(last.API), reply(last.Err)
+	}
+	profile.Ext = ""
+	d.Fields = append(d.Fields, [][2]string{{"部署", image}, {"音箱", hw}, {"固件", o.firmware}, {"ffmpeg", has[t.ffmpeg]}, {"曲库代转", has[t.delegate]}, {"原格式", ext}, {"原大小", size}, {"推送", sent}, {"无损转 MP3", on[o.mp3]}, {"取歌地址", routeLabel(route) + profile.Summary()}, {"压住小爱", hush}, {"播放接口", method}, {"小米回执", code}, {"原音量", vol}, {"开始", time.UnixMilli(run.StartedMS).Format("01-02 15:04:05")}}...)
+	for _, s := range run.Steps {
+		label := map[string]string{StepMute: "静音", StepStop1: "停止小爱", StepStop2: "再次停止", StepWait: "等小爱说完", StepForeign: "检测到其他播放", StepCancelled: "被取代", StepReleased: "交回小爱", StepConfirmed: "确认在播", StepStopped: "停止"}[s.Step]
+		if label != "" {
+			o.add(s.AtMS, label+map[bool]string{true: " ✓", false: " 失败"}[s.OK])
+		}
+	}
+	o.add(run.FinishedMS-run.StartedMS, "结束确认 · "+d.Code)
+	slices.SortStableFunc(o.events, func(a, b store.Step) int { return cmp.Compare(a.AtMS, b.AtMS) })
+	var prev int64
+	for _, s := range o.events {
+		d.Timeline = append(d.Timeline, fmt.Sprintf("%s +%dms %s", time.UnixMilli(run.StartedMS+s.AtMS).Format("15:04:05"), s.AtMS-prev, s.Detail))
+		prev = s.AtMS
+	}
+	return d.Complete()
 }

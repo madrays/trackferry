@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/listrules"
 )
 
@@ -90,9 +91,10 @@ type Command struct {
 }
 
 type Result struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
-	Message string `json:"message,omitempty"`
+	Diagnosis *diagnosis.Report `json:"diagnosis,omitempty"`
+	ID        string            `json:"id"`
+	State     string            `json:"state"`
+	Message   string            `json:"message,omitempty"`
 }
 
 type Heartbeat struct {
@@ -160,7 +162,7 @@ func NewRemote() *Remote {
 
 func (r *Remote) expire(d *remoteDevice) {
 	if d.pending != nil && d.pending.Expires <= r.now().UnixMilli() {
-		d.finish(Result{d.pending.ID, "failed", "电视没有及时确认"})
+		d.finish(Result{ID: d.pending.ID, State: "failed", Message: "电视没有及时确认"})
 	}
 }
 
@@ -181,7 +183,7 @@ func (r *Remote) Sync(id string, h Heartbeat) Update {
 		copy(d.previous[1:], d.previous[:])
 		d.previous[0] = d.epoch
 		if d.pending != nil {
-			d.finish(Result{d.pending.ID, "failed", "电视已重新连接，请重试"})
+			d.finish(Result{ID: d.pending.ID, State: "failed", Message: "电视已重新连接，请重试"})
 		}
 		d.epoch, d.sequence, d.pending, d.playback = h.Epoch, 0, nil, Playback{}
 	}

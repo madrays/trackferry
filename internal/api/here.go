@@ -147,9 +147,9 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(x.err, online.ErrGone):
 			writeError(w, http.StatusNotFound, "gone", x.err.Error())
 		case online.SourceUnavailable(key, x.err):
-			writeError(w, http.StatusServiceUnavailable, "source_unavailable", "暂时连不上音源，请稍后再试")
+			writeProblem(w, 503, "source_unavailable", "未取得在线播放地址", online.Failure(key, x.err, "本机播放 · HTTP 503"))
 		case x.err != nil:
-			writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+x.err.Error())
+			writeProblem(w, 502, "no_audio", "这首放不了："+x.err.Error(), online.Failure(key, x.err, "本机播放 · HTTP 502"))
 		default:
 			s.Stream.ProxyHere(w, r, func(ctx context.Context, rng string) (*http.Response, error) {
 				resp, err := x.open(ctx, rng)

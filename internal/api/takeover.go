@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/library"
 	"trackferry/internal/live"
 	"trackferry/internal/store"
@@ -74,17 +75,55 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Source  string `json:"source"` // tone | library | track
 		TrackID int64  `json:"track_id"`
+		RunID   int64  `json:"run_id"`
+		Action  string `json:"action"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Source != "tone" && req.Source != "library" && req.Source != "track" {
-		writeError(w, http.StatusBadRequest, "bad_source", "source 只能是 tone、library 或 track")
+	if req.Source != "tone" && req.Source != "library" && req.Source != "track" && req.Source != "check" {
+		writeError(w, http.StatusBadRequest, "bad_source", "source 只能是 tone、library、track 或 check")
 		return
 	}
 	d, ok := s.target(w, r)
 	if !ok {
 		return
+	}
+	var original *diagnosis.Report
+	var checked chan *diagnosis.Report
+	saveCheck := func(c *diagnosis.Report) {
+		if err := s.Store.SaveRecheck(context.WithoutCancel(r.Context()), req.RunID, c); err != nil {
+			writeError(w, 500, "internal", "复测结果未写入原记录")
+			return
+		}
+		original.Check = c
+		writeJSON(w, 200, original.Complete())
+	}
+	if req.Source == "check" {
+		prev, err := s.Store.Run(r.Context(), req.RunID)
+		original = prev.Diagnosis
+		if err != nil || prev.DeviceID != d.DeviceID || original == nil || req.Action != original.Action {
+			writeError(w, 409, "no_run", "这条记录和复测操作不匹配")
+			return
+		}
+		switch req.Action {
+		case "probe":
+			base := s.Stream.Base()
+			if original.Route != "" {
+				base = s.Stream.BaseFor(original.Route)
+			}
+			_, check := probeAddress(r.Context(), base)
+			saveCheck(check)
+			return
+		case "tone":
+			req.Source = "tone"
+		case "mp3":
+			req.Source, req.TrackID = "track", original.TrackID
+		default:
+			writeError(w, 400, "bad_action", "这条记录没有复测操作")
+			return
+		}
+		checked = make(chan *diagnosis.Report, 1)
 	}
 	var h *stream.Handle
 	var err error
@@ -106,13 +145,31 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
-		kind = "push"
-		song = &store.Song{TrackID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS}
+		if checked != nil {
+			if !s.Stream.FFmpeg() && (!s.Stream.CanDelegate(t.Path) || !s.serverMP3()) {
+				saveCheck(diagnosis.NoConverter())
+				return
+			}
+			d.MP3, d.MP3Off = true, false
+		} else {
+			kind = "push"
+			song = &store.Song{TrackID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Cover: t.Cover, DurationMS: t.DurationMS}
+		}
 	} else {
 		t, err = s.randomSpeakerTestSong()
 	}
 	if req.Source != "tone" && err == nil {
 		h, convertedMP3, err = s.speakerTestSong(r.Context(), d, t)
+		if checked != nil {
+			if err != nil || !convertedMP3 {
+				saveCheck(diagnosis.Conversion("同一首歌未生成 MP3，未向音箱发送原件。"))
+				return
+			}
+			if err := s.Store.SetDeviceMP3(r.Context(), d.DeviceID, true); err != nil {
+				writeError(w, 500, "internal", "未保存无损转 MP3 开关")
+				return
+			}
+		}
 		if song != nil {
 			song.MP3 = convertedMP3
 		}
@@ -141,17 +198,21 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 		h.HoldReplays()
 		release = h.Release
 	}
-	track := takeover.Track{URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: release, Duration: length,
+	track := takeover.Track{Original: t, URL: h.URL, Label: h.Label, Fetched: h.Fetched(), Restarted: h.Restarted(), Release: release, Duration: length,
 		Length: h.Duration, Lost: h.Lost, Resume: takeover.RoutedResumer(h, tr, s.Store, d.DeviceID, s.Stream), ResumeWait: h.ResumeWait(), Seekable: h.Seekable(), MP3: convertedMP3, WMA: takeover.PlainWMA(t)}
 	takeover.ApplyTrackRoute(&track, h, d, s.Stream)
 	run, err := s.Engine.Start(r.Context(), takeover.Request{DeviceID: d.DeviceID, Hardware: d.Hardware, Kind: kind, Trace: tr, Song: song, Ended: ended,
-		Track: track})
+		Track: track, Checked: checked})
 	if err != nil {
 		tr.Done("没能开始接管")
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
 	s.Log.Info("接管　开始测试", "音箱", d.Name, "音频", req.Source, "记录", run.ID)
+	if checked != nil {
+		saveCheck(<-checked)
+		return
+	}
 	run.DeviceName = firstNonEmpty(d.Alias, d.Name)
 	writeJSON(w, http.StatusAccepted, run)
 }

@@ -252,7 +252,7 @@ func (s *Server) stereoTest(w http.ResponseWriter, r *http.Request) {
 		Said:     "立体声测试 · " + xiaomi.PlayAPIMethod(req.PlayAPI),
 	})
 	takeover.Follow(h, tr)
-	track := takeover.Track{
+	track := takeover.Track{Original: t,
 		URL:        h.URL,
 		Label:      h.Label,
 		Fetched:    h.Fetched(),
