@@ -2704,7 +2704,9 @@ paths:
         action 为 load 时，可用 items 直接给出列表，也可用 source 让服务端展开。source 为 library 时放整个曲库，
         order 为 added 或 name。投放设备的列表留在服务端，不限首数；配对的电视最多 20000 首。
         from 用来接过另一台输出正在放的列表，含 output，以及音箱的 run_id 或投放设备的 revision 和 entry。
-        接本设备自己的播放会话时改给 session（会话编号），接到配对的电视时超过 20000 首的部分从当前这首起截取。
+        接本设备自己的播放会话时改给 session（会话编号）。配对电视从 source 或 from 接收超长列表时，
+        服务端保留当前歌曲和进度，按原顺序取附近 20000 首，随机时从整个范围抽取。直接上传 items 仍限 20000 首。
+        wait_for_confirmation 为 true 时，收到 confirmed 为 true 后再暂停来源。
       security:
         - DeviceBearer: []
       parameters:
