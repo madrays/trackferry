@@ -101,6 +101,7 @@ internal fun FlowHead(record: FlowRecord?, phase: String, listening: List<String
                 return@FlowRow
             }
             Line(phase, palette.stone, bold = true)
+            DiagnosisLink(record.diagnosis, record.deviceId, record.runId)
             if (!record.hasSong) return@FlowRow
             val song = listOf(record.songTitle, record.artist).filter { it.isNotBlank() }.joinToString("　")
             if (said && song.isNotBlank()) Line(song, palette.ink2)
@@ -329,6 +330,7 @@ private fun FlowAsked(record: FlowRecord) {
 
 @Composable
 private fun FlowRun(record: FlowRecord) {
+    if (record.diagnosis != null) return DiagnosisLink(record.diagnosis, record.deviceId, record.runId)
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val landed = record.landedAfterMs

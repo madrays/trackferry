@@ -117,6 +117,8 @@ internal data class FlowRecord(
     /** 从小爱听清到开始接管。 */
     val sinceHeardMs: Int = 0,
     val runDetail: String = "",
+    val runId: Long = 0,
+    val diagnosis: String? = null,
     /** 小爱自己也放了音频。 */
     val answeredAudio: Boolean = false,
     val trackId: Long = 0,
@@ -473,6 +475,7 @@ private fun flowRecord(
         landedAfterMs = listOf("confirmed", "fetched").firstNotNullOfOrNull { name -> steps.firstOrNull { it.text("step") == name }?.optInt("at_ms", 0) },
         sinceHeardMs = run?.optLong("upstream_ms", 0L)?.takeIf { it > 0L }?.let { (runStarted - it).coerceIn(0L, 600_000L).toInt() } ?: 0,
         runDetail = run?.text("detail").orEmpty(),
+        runId = run?.optLong("id") ?: 0, diagnosis = run?.optJSONObject("diagnosis")?.toString(),
         answeredAudio = answeredAudio,
         trackId = route?.optLong("track_id") ?: 0,
         onlineKey = route?.text("online").orEmpty().takeIf { !route?.text("source").isNullOrBlank() }.orEmpty(),
@@ -501,6 +504,7 @@ internal fun flowOfPush(run: JSONObject, cover: (String) -> String?, clock: (Lon
 /** 口令和试音的接管记录。口令本身可能已经排到读取范围之外，留着断开前后两段连播。 */
 internal fun flowOfRun(run: JSONObject, cover: (String) -> String?, clock: (Long) -> String): FlowRecord {
     val r = flowOfPush(run, cover, clock)
+    if (run.text("kind") == "test" && r.diagnosis != null) return r.copy(kind = "test")
     if (run.text("kind") == "push") return r
     val command = run.optLong("command_id", 0L)
     return r.copy(id = if (command > 0L) "c$command" else r.id, auto = false, cut = true)
@@ -540,7 +544,7 @@ internal fun flowOfLive(f: JSONObject, nowMs: Long, cover: (String) -> String?, 
     return flowRecord(
         when {
             cmd > 0L -> "c$cmd"
-            kind == "push" && run != null -> "r${run.optLong("id")}"
+            (kind == "push" || kind == "test") && run != null -> "r${run.optLong("id")}"
             else -> "f${f.optLong("id")}"
         },
         kind, f.text("said"), f.text("device_id"), f.text("device"), if (up in 1 until seen) up else seen, seen,

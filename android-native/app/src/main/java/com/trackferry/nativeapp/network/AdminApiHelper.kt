@@ -37,6 +37,7 @@ internal class AdminApiException(
 
 internal fun parseAdminApiException(statusCode: Int, bodyText: String): AdminApiException {
     val errObj = runCatching { JSONObject(bodyText) }.getOrNull()
+    AdminApiHelper.reportFailure(errObj)
     val errorCode = errObj?.optString("error").orEmpty().trim()
     val msg = errObj?.optString("message").orEmpty().ifBlank { errorCode }
     return AdminApiException(
@@ -82,6 +83,9 @@ internal fun RequestBody.oneShot(): RequestBody {
  * - 沙盒模式或未配置服务器时返回 failure("sandbox")，由页面无缝回退至虚构演示数据。
  */
 internal object AdminApiHelper {
+    val failures = kotlinx.coroutines.flow.MutableSharedFlow<JSONObject>(extraBufferCapacity = 1)
+    fun reportFailure(root: JSONObject?) { root?.optJSONObject("diagnosis")?.let { failures.tryEmit(it) } }
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     // 从应用的主客户端派生：共用连接池，也共用 ServerGate（明文限制、令牌归属、令牌失效回登录页）

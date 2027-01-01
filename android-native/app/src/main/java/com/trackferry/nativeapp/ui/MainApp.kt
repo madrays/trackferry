@@ -634,6 +634,18 @@ fun TrackFerryRoot(
             LocalPlaybackClock provides app.playbackStore.clock,
             LocalWaterShow provides showWater,
         ) {
+            var problem by remember(serverConfig) { mutableStateOf<org.json.JSONObject?>(null) }
+            LaunchedEffect(serverConfig) { com.trackferry.nativeapp.network.AdminApiHelper.failures.collect { problem = it } }
+            problem?.let { report ->
+                CompositionLocalProvider(LocalDiagnosisGo provides { destination ->
+                    if (destination == "search") activeTab = RootTab.Search
+                    else {
+                        linkXiaomi = destination == "xiaomi"
+                        pendingMoreSubPage = MoreSubPage.Settings
+                        activeTab = RootTab.More
+                    }
+                }) { DiagnosisSheet(report) { problem = null } }
+            }
             // 首页临时面板比退到桌面优先，先登记页面的兜底返回。
             BackHandler(enabled = isForeground && activeTab == RootTab.Home && sheetStack.isEmpty()) {
                 val now = android.os.SystemClock.elapsedRealtime()

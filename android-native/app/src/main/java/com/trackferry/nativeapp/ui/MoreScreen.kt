@@ -237,6 +237,13 @@ fun MoreScreen(
         activeSubPage = null
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalDiagnosisGo provides { destination ->
+        when (destination) {
+            "search" -> onGoTab(RootTab.Search)
+            "speakers" -> activeSubPage = MoreSubPage.Speakers
+            "address", "xiaomi" -> { settingsGroup = destination; activeSubPage = MoreSubPage.Settings }
+        }
+    }) {
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = activeSubPage,
@@ -336,6 +343,7 @@ fun MoreScreen(
                 )
             }
         }
+    }
     }
 }
 
