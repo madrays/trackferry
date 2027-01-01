@@ -439,9 +439,12 @@ data class SandboxSimulationState(
 
 /** 同样的内容连续触发也要重新计时。 */
 @Immutable
-class PlaybackNotice(val text: String, val failed: Boolean, val action: Action? = null) {
+class PlaybackNotice(val text: String, val failed: Boolean, val action: Action? = null, val playlist: PlaylistResult? = null) {
     class Action(val label: String, val run: () -> Unit)
-    val durationMs get() = if (failed || action != null) 12_000L else 3_500L
+    enum class PlaylistAction { List, Progress, Retry }
+    class PlaylistRow(val id: String, val title: String, val detail: String, val action: PlaylistAction)
+    class PlaylistResult(val track: Track, val rows: List<PlaylistRow>, val current: () -> Boolean, val retry: (String) -> Unit)
+    val durationMs get() = if (failed || action != null || playlist != null) 12_000L else 3_500L
 }
 
 @Immutable

@@ -637,6 +637,12 @@ class PlaybackStore(
         _state.update { it.copy(notice = PlaybackNotice(text, failed = false, action)) }
     }
 
+    fun showPlaylistResult(result: PlaybackNotice.PlaylistResult) {
+        val text = result.rows.joinToString(" · ") { "${it.title} · ${it.detail}" }
+        val failed = result.rows.any { it.action == PlaybackNotice.PlaylistAction.Retry }
+        _state.update { it.copy(notice = PlaybackNotice(text, failed, playlist = result)) }
+    }
+
     fun dismissNotice(notice: PlaybackNotice) {
         _state.update { if (it.notice === notice) it.copy(notice = null) else it }
     }

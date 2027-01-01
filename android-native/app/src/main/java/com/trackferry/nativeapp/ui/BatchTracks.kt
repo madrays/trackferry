@@ -246,7 +246,6 @@ private fun BatchAction(label: String, onClick: () -> Unit, font: TextUnit, pad:
 
 @Composable
 internal fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -> Unit) {
-    val context = LocalContext.current
     val write = remember { PlaylistWriteState() }
     var minimized by remember { mutableStateOf(false) }
     // 收起后切标签，这里会卸掉。写入照样做完，结果改用底部提示。
@@ -263,12 +262,12 @@ internal fun BatchAddSheet(songs: List<Track>, onClose: () -> Unit, onDone: () -
         return
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        GlassBottomSheet(visible = true, title = write.title ?: "把已选的 ${songs.size} 首歌加入", onDismiss = close) {
+        GlassBottomSheet(visible = true, title = "把已选的 ${songs.size} 首歌加入", onDismiss = close) {
             androidx.compose.foundation.layout.Column {
                 if (busy) PwaButton("正在加入 ${songs.size} 首…  收起", onClick = close, small = true)
                 AddToPlaylistSheetContent(playlists = emptyList(), track = songs.first(), batchTracks = songs,
                     write = write, isOpen = { open[0] }, onPickPlaylist = {},
-                    onCompleted = { Toast.makeText(context, it, Toast.LENGTH_LONG).show(); onDone() })
+                    onCompleted = { complete -> if (complete) onDone() else onClose() })
             }
         }
     }

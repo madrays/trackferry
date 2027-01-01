@@ -1179,7 +1179,7 @@ fun TrackFerryRoot(
                     is SheetRoute.HideVoiceHint -> "关闭语音提示"
                     is SheetRoute.History -> if (listen) "最近播放" else "点歌记录"
                     is SheetRoute.TrackMenu -> displayRoute.track.title
-                    is SheetRoute.AddToPlaylist -> displayRoute.write.title ?: "把《${displayRoute.track.title}》加入"
+                    is SheetRoute.AddToPlaylist -> "把《${displayRoute.track.title}》加入"
                     is SheetRoute.CreatePlaylist -> createPlaylistTitle(library.playlistSources)
                     is SheetRoute.RecordDetail -> "这条点歌"
                     null -> ""
@@ -1539,7 +1539,7 @@ fun TrackFerryRoot(
                                         onCompleted = { targetName ->
                                             clearSheets()
                                             // 失败，或带着“放回”的提示，都不盖掉
-                                            if (app.playbackStore.state.value.notice.let { it == null || !it.failed && it.action == null }) {
+                                            if (app.playbackStore.state.value.notice.let { it == null || !it.failed && it.action == null && it.playlist == null }) {
                                                 app.playbackStore.showSuccess("已切换至 $targetName")
                                             }
                                         },
@@ -1567,10 +1567,9 @@ fun TrackFerryRoot(
                                         app.haptics.lightTick()
                                         pushSheet(SheetRoute.CreatePlaylist(pendingTrack = route.track))
                                     },
-                                    onCompleted = { msg ->
+                                    onCompleted = {
                                         app.haptics.lightTick()
                                         clearSheets()
-                                        app.playbackStore.showSuccess(msg)
                                     },
                                 )
 
@@ -1651,8 +1650,19 @@ fun TrackFerryRoot(
                 )
 
                 // 与抽屉同层，按实际测得的底栏高度避开导航、迷你播放器或多选条。
-                playback.notice?.let { notice ->
+                playback.notice?.takeIf { it.playlist?.current?.invoke() != false }?.let { notice ->
                     BottomNotice(
+                        onOpenPlaylist = { id ->
+                            clearSheets()
+                            pendingLibraryRoute = LibraryRoute.PlaylistDetail(id)
+                            activeTab = RootTab.Library
+                        },
+                        onProgress = if (listen || !currentMe.canSettings) null else ({
+                            clearSheets()
+                            pendingSetting = "acquire"
+                            pendingMoreSubPage = MoreSubPage.Settings
+                            activeTab = RootTab.More
+                        }),
                         notice = notice,
                         onDismiss = { app.playbackStore.dismissNotice(notice) },
                         modifier = Modifier.align(Alignment.BottomCenter).zIndex(20f)
