@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.trackferry.audio.MusicExtractors
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -865,8 +866,8 @@ class PlaybackController(
                 audioCacheManager = audioCacheManager,
                 tokenProvider = tokenProvider,
             )
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
-        }
+            builder.setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory, MusicExtractors()))
+        } else builder.setMediaSourceFactory(DefaultMediaSourceFactory(context, MusicExtractors()))
 
         val exo = builder.build()
         exo.addListener(playerListener)
