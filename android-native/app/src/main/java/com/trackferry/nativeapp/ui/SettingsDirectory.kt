@@ -31,19 +31,12 @@ internal val settingGroups = linkedMapOf(
 internal data class SettingOpenTarget(
     val id: String, val group: String, val title: String, val aliases: String,
     val deckTabKey: String? = null, val page: MoreSubPage? = null, val sheet: SheetRoute? = null,
-    val parent: SettingOpenTarget? = null,
+    val parent: SettingOpenTarget? = null, val heading: String? = null,
 ) {
     val owner get() = parent?.id ?: id
     val listItemKey = deckTabKey?.let { "deck_$it" } ?: owner
     val deckTab = if (id == "library-sources") null else owner.takeIf { deckTabKey != null }
     val expandIds = listOfNotNull(deckTabKey?.let { listItemKey }, owner)
-    val heading get() = when (deckTabKey) {
-        "speaker_voice" -> "语音与点歌"
-        "automation_push" -> "联动与推送"
-        "ops_storage" -> "空间与维护"
-        "library_sources" -> if (id != "folder") "曲库来源" else null
-        else -> null
-    }
     val path get() = listOfNotNull(settingGroups[group], heading, parent?.title, title).distinct().joinToString(" › ")
 }
 
@@ -58,7 +51,15 @@ internal fun settingsDirectory(
     if (!home && !listen) return@buildList
     var group = "library"
     fun entry(id: String, title: String, aliases: String, deck: String? = null, page: MoreSubPage? = null, sheet: SheetRoute? = null) {
-        add(SettingOpenTarget(id, group, title, aliases, deck, page, sheet))
+        val heading = when (deck) {
+            "library_sources" -> "曲库来源".takeUnless { id == "folder" }
+            "speaker_voice" -> "语音与点歌"
+            "account_family" -> "账号与成员".takeIf { admin && live }
+            "automation_push" -> "联动与推送"
+            "ops_storage" -> "空间与维护"
+            else -> null
+        }
+        add(SettingOpenTarget(id, group, title, aliases, deck, page, sheet, heading = heading))
     }
     fun field(id: String, title: String, aliases: String, sheet: SheetRoute? = null) {
         val row = last().parent ?: last()
@@ -208,13 +209,18 @@ internal class SettingsNavigation {
 
 @Composable
 internal fun SettingsSearch(nav: SettingsNavigation, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        TokenTextField(nav.query, {
-            nav.query = it
-            nav.results.requestScrollToItem(0)
-        }, "搜索设置", Modifier.weight(1f).spec("settings.search"))
-        if (nav.query.isNotEmpty()) SubActionPill("清除") { nav.query = "" }
-    }
+    TokenTextField(nav.query, {
+        nav.query = it
+        nav.results.requestScrollToItem(0)
+    }, "搜索设置", modifier.fillMaxWidth().spec("settings.search"), trailing = {
+        if (nav.query.isNotEmpty()) Box(
+            Modifier.size(controlHeight - DesignTokens.Layout.spaceXsDp * 2)
+                .iconButton("清空搜索") { nav.query = "" },
+            contentAlignment = Alignment.Center,
+        ) {
+            TfVectorIcon(TfIcon.Close, LocalPalette.current.ink2, size = DesignTokens.Layout.space3xlDp)
+        }
+    })
 }
 
 @Composable
@@ -277,14 +283,12 @@ internal fun SettingsRows(
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val wideText = LocalDensity.current.fontScale > 1.2f || LocalConfiguration.current.screenWidthDp <= layout.controlPlayMaxWidthDp.value
-    val rows = if (searching) entries else entries.filterNot {
-        it.deckTabKey == "library_sources" && it.id !in listOf("library-sources", "folder") ||
-            it.id in listOf("hooks", "push", "logs", "backup", "voice-format", "non-music")
-    }
+    val rows = if (searching) entries else entries.distinctBy { if (it.heading == null) it.id else it.deckTabKey }
     Column(Modifier.fillMaxWidth().glass(palette, GlassLayer.Card, RoundedCornerShape(layout.chipRadiusDp))) {
         for ((index, row) in rows.withIndex()) {
-            val id = row.id
-            val label = if (searching) row.title else row.heading ?: row.title
+            val heading = row.heading.takeUnless { searching }
+            val id = if (heading != null && row.deckTabKey == "account_family") "account-family" else row.id
+            val label = heading ?: row.title
 
             if (index != 0) Box(Modifier.fillMaxWidth().padding(start = layout.gutterDp).height(layout.folderDividerDp).background(palette.lineSoft))
             val modifier = Modifier.fillMaxWidth().heightIn(min = layout.nowBarHeightDp).spec("settings.$id")
@@ -304,7 +308,7 @@ internal fun SettingsRows(
                     ?.let { if (it.afterSong) "播完这首暂停" else it.description().substringAfter(" · ") }
                 "about" -> summary(id) ?: "v${com.trackferry.nativeapp.BuildConfig.VERSION_NAME}"
                 else -> summary(id)
-            } ?: row.hint
+            } ?: settingSymbols.getValue(id).first
             val action = if (restricted == null) modifier.clickable(role = Role.Button) { open(id) }
                 else modifier.toggleable(restricted.first, role = Role.Switch, onValueChange = restricted.second)
             Row(action.padding(horizontal = layout.gutterDp, vertical = layout.spaceMdDp),
@@ -369,6 +373,7 @@ private val settingSymbols = mapOf(
     "me" to ("名称与列表" to "M6 3h12v18H6zM11 18h2"),
     "appearance" to ("主题与配色" to "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18M12 3v18m0-5 7-7m-7 2 5-5m-5 14 8-8"),
     "password" to ("登录设备" to "M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8M4 21q0-7 8-7t8 7"),
+    "account-family" to ("密码与权限" to "M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 20a7 6 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 7m1 3a5 5 0 0 1 5 5"),
     "family" to ("成员与权限" to "M9 4a4 4 0 1 0 0 8 4 4 0 1 0 0-8M2 21q0-6 7-6t7 6M16 4q6 4 0 8m2 3q4 2 4 6"),
     "brand" to ("全家共用" to "M3 12q7-12 15 0l4-5v10l-4-5q-8 12-15 0zM8 11h.2"),
     "tv" to ("配对与投放" to "M3 4h18v14H3zM8 21h8M12 18v3"),
@@ -395,8 +400,6 @@ private val settingSymbols = mapOf(
     "partners" to ("登船证" to "M3 16l9-12 9 12zM12 4v12M3 19q4 3 9 0 5 3 9 0"),
     "about" to ("版本与更新" to "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 11v5m0-9v.1"),
 )
-
-private val SettingOpenTarget.hint get() = settingSymbols.getValue(id).first
 
 @Composable
 internal fun SettingIcon(id: String) {

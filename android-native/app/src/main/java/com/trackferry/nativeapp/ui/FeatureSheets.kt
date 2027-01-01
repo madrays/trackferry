@@ -94,6 +94,7 @@ internal fun TokenTextField(
     singleLine: Boolean = true,
     minLines: Int = 1,
     enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
 ) = TokenFieldBox(value.isEmpty(), placeholder, singleLine, modifier) {
     BasicTextField(
         value = value,
@@ -104,6 +105,12 @@ internal fun TokenTextField(
         textStyle = TextStyle(color = LocalPalette.current.ink, fontSize = DesignTokens.TypeSize.caption),
         cursorBrush = SolidColor(LocalPalette.current.stone),
         modifier = Modifier.fillMaxWidth(),
+        decorationBox = { input ->
+            if (trailing == null) input() else Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { input() }
+                trailing()
+            }
+        },
     )
 }
 
