@@ -27,10 +27,17 @@ func (l *Library) setMarks(paths map[string]bool, combined bool) {
 	defer l.mu.Unlock()
 	l.marks = paths
 	l.combinedMarks = combined
-	x := *l.idx
-	x.rows = slices.Clone(x.rows)
+	x := l.copyForMarks()
 	x.stored = maps.Clone(x.stored)
 	l.idx = x.mark(paths, combined)
+}
+
+// 调用者持有 l.mu。换数组后，按索引指针匹配的随机排除结果已经失效。
+func (l *Library) copyForMarks() *index {
+	x := *l.idx
+	x.rows = slices.Clone(x.rows)
+	l.randomCache.index = nil
+	return &x
 }
 
 // ListPath references of a different music root must never match by relative path.
@@ -129,16 +136,15 @@ func (l *Library) mark(path string, on bool) (int64, bool) {
 	} else {
 		delete(l.marks, path)
 	}
-	x := *l.idx
-	i, ok := x.listIndex(path)
+	i, ok := l.idx.listIndex(path)
 	if !ok {
 		return 0, false
 	}
+	x := l.copyForMarks()
 	was := x.rows[i].Favorite
-	x.rows = slices.Clone(x.rows)
 	x.stored = maps.Clone(x.stored)
 	x.markRow(i, x.marked(i, l.marks) || l.combinedMarks && x.originalMark(i, true))
-	l.idx = &x
+	l.idx = x
 	return x.rows[i].ID, x.rows[i].Favorite != was
 }
 

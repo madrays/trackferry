@@ -11,6 +11,8 @@
 | `tf-dsp` | 浮点均衡、低音、声场、平衡、切换过渡和软限幅 | 安卓经 `tf-core` 的 JNI 处理 Media3 PCM，Windows 经 `tf-audio-desktop` 处理 |
 | `tf-cli` | 命令行验证工具，调试核心库和音频引擎用 | 开发 |
 
+用[虚构大曲库计时](../docs/library-perf.md)可以逐页回放同步，测首次写入、离线翻页、搜索和文件夹浏览。每页写入按 32 首分批，仍由原来的事务整页回滚，整轮同步完成后才发布。
+
 C 头文件在 `include/`。共享规则、状态变化和跨端时间轴用例位于 `testdata/`。修改接口后从仓库根目录运行 `scripts/verify.sh native`。新增命令和发布兼容性要求见 [跨端契约检查](../CONTRIBUTING.md#跨端契约检查)。
 
 ```sh
