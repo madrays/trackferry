@@ -100,6 +100,25 @@ func (s *Service) voicePlaylists(ctx context.Context, name string) ([]List, []Pl
 	return all, unavailable, "", title, err
 }
 
+// FindExact 省略「歌单」时只取同名歌单，不能用包含或听错一个字的候选。
+func (s *Service) FindExact(ctx context.Context, title string) (List, error) {
+	all, _, err := s.PlaylistInventory(ctx)
+	if err != nil {
+		return List{}, err
+	}
+	if hits := exactVoicePlaylists(all, title); len(hits) > 0 {
+		return s.preferPlaylist(ctx, hits, title)
+	}
+	ms, err := s.Mirrors(ctx)
+	if err != nil {
+		return List{}, err
+	}
+	if hits := exactVoicePlaylists(ms, title); len(hits) == 1 {
+		return hits[0], nil
+	}
+	return List{}, &NotFound{Name: title}
+}
+
 func exactVoicePlaylists(all []List, title string) []List {
 	if title == "" {
 		return nil

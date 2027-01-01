@@ -9,6 +9,7 @@ import (
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
+	"trackferry/internal/names"
 	"trackferry/internal/online"
 )
 
@@ -37,7 +38,7 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 		}
 	} else {
 		found := view.FindFolders(in.Title)
-		if len(found) == 0 {
+		if len(found) == 0 || in.Kind == intent.KindSong && names.Norm(found[0].Name) != names.Norm(in.Title) {
 			rt.Reason = "曲库里没有文件夹“" + in.Title + "”"
 			return
 		}
@@ -105,6 +106,7 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 	if resume != nil && resume.TrackID > 0 && rt.TrackID == resume.TrackID {
 		rt.PositionMS = resume.Position
 	}
+	rt.Folder = true
 	rt.List, rt.order = "文件夹“"+node.Name+"”", rows
 	rt.queue = append(append([]int64{}, rows[first:]...), rows[:first]...)
 	l.State, l.Detail = online.StateHit, fmt.Sprintf("%s，%d 首连着放", rt.List, len(rows))

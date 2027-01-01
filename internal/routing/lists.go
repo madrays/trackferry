@@ -11,6 +11,7 @@ import (
 	"trackferry/internal/intent"
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
+	"trackferry/internal/names"
 	"trackferry/internal/online"
 	"trackferry/internal/store"
 )
@@ -50,6 +51,16 @@ func (r *Route) Outside() map[int64]Outside { return r.outside }
 // list plays the favourites or a playlist in random order: the songs of the library first, so
 // the first one sounds at once, the online ones after them.
 func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
+	prev, _ := ctx.Value(prevKey{}).(Previous)
+	switch in.Control {
+	case intent.ListAlbum:
+		r.album(ctx, rt, in, prev.Track)
+		return
+	case intent.ListFolder:
+		r.folder(ctx, rt, in, prev.Track)
+		return
+	}
+
 	start := time.Now()
 	l := Layer{Name: "library", State: online.StateMiss, Candidates: []Candidate{}}
 	defer func() { l.MS = time.Since(start).Milliseconds(); rt.Layers = append(rt.Layers, l) }()
@@ -113,7 +124,11 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 			return
 		}
 	default:
-		p, err := r.Lists.Find(ctx, in.Title)
+		find := r.Lists.Find
+		if in.Kind == intent.KindSong {
+			find = r.Lists.FindExact
+		}
+		p, err := find(ctx, in.Title)
 		if err != nil {
 			fail(err)
 			return
@@ -316,7 +331,7 @@ func (r *Router) album(ctx context.Context, rt *Route, in intent.Intent, song in
 		a.ID = t.AlbumID
 	} else {
 		as := r.Library.FindAlbums(in.Title, in.Artist)
-		if len(as) == 0 {
+		if len(as) == 0 || in.Kind == intent.KindSong && names.Norm(as[0].Name) != names.Norm(in.Title) {
 			rt.Reason = "曲库里没有专辑“" + strings.TrimSpace(in.Artist+" "+in.Title) + "”"
 			return
 		}

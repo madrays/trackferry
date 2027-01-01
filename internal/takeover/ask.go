@@ -94,7 +94,7 @@ func (d *Dispatcher) goesOn(req *Request, rt *routing.Route, in intent.Intent, w
 				mode = d.savedMode(context.Background(), dev)
 			}
 			// 文件夹续播把断点移到了队首，顺序播放一次要在原目录末尾停下。
-			folder := in.Control == intent.ListFolder
+			folder := rt.Folder
 			useOrder := rt.Ordered || mode == ModeLoop || (folder && mode == ModeOrder)
 			if at := slices.Index(q.order, ids[0]); at >= 0 && useOrder {
 				q.ids, q.pos = slices.Clone(q.order), at

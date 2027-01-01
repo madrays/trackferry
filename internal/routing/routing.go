@@ -67,6 +67,7 @@ type Route struct {
 	DurationMS int64    `json:"duration_ms,omitempty"`
 	List       string   `json:"list,omitempty"` // the list that plays on after it
 	PlaylistID string   `json:"playlist_id,omitempty"`
+	Folder     bool     `json:"-"` // 省略「文件夹」时也沿用文件夹的队列与续播规则
 	Ordered    bool     `json:"ordered,omitempty"`
 	Shuffled   bool     `json:"shuffled,omitempty"`
 	PositionMS int64    `json:"position_ms,omitempty"`
@@ -253,18 +254,6 @@ func (r *Router) Decide(ctx context.Context, in intent.Intent, query string) *Ro
 		}
 		return rt
 	case intent.KindList:
-		if in.Control == intent.ListAlbum {
-			prev, _ := ctx.Value(prevKey{}).(Previous)
-			r.album(ctx, rt, in, prev.Track)
-			tr.Layer("library", rt.Layers[0])
-			return rt
-		}
-		if in.Control == intent.ListFolder {
-			prev, _ := ctx.Value(prevKey{}).(Previous)
-			r.folder(ctx, rt, in, prev.Track)
-			tr.Layer("library", rt.Layers[0])
-			return rt
-		}
 		tr.Layer("library", Layer{Name: "library", State: online.StateAsking, Candidates: []Candidate{}})
 		r.list(ctx, rt, in)
 		tr.Layer("library", rt.Layers[0])
@@ -286,6 +275,19 @@ func (r *Router) Decide(ctx context.Context, in intent.Intent, query string) *Ro
 			return rt
 		}
 	case intent.KindSong:
+		// 「我想听故事」也可能在点一整套。只扩展关掉的预设，歌手和歌名仍按原话找。
+		if in.Artist == "" && intent.ContainsDisabledPreset(in.Title) {
+			tr.Layer("library", Layer{Name: "library", State: online.StateAsking, Candidates: []Candidate{}})
+			for _, kind := range []string{intent.ListPlaylist, intent.ListFolder, intent.ListAlbum} {
+				candidate := &Route{Decision: Native, Basis: rt.Basis}
+				r.list(ctx, candidate, intent.Intent{Kind: in.Kind, Title: in.Title, Control: kind})
+				if candidate.Decision != Native {
+					*rt = *candidate
+					tr.Layer("library", rt.Layers[0])
+					return rt
+				}
+			}
+		}
 		// A singer the library knows by the name without 版本, and not with it.
 		if a := versionOf(in.Artist); a != "" && !r.knows(in.Artist) && r.knows(a) {
 			in.Artist = a
