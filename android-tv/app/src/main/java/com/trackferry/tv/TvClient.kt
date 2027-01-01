@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.audio.LocalFormats
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -1141,7 +1142,12 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         if (kbps > 0 && request.url.queryParameter("track") != null && request.url.queryParameter("online") == null) {
             url.addQueryParameter("kbps", kbps.toString())
         } else if (kbps == 0 && request.url.queryParameter("track") != null && request.url.queryParameter("online") == null) {
-            url.addQueryParameter("originals", "opus")
+            if (request.url.queryParameter("compat") == "1") {
+                url.addQueryParameter("wma", "mp3")
+            } else {
+                url.addQueryParameter("originals", LocalFormats.originals)
+                if (LocalFormats.available) url.addQueryParameter("wma", "original")
+            }
         }
         val client = when {
             preload != null -> clients.audioHttp.newBuilder().apply { interceptors().add(0, preload) }.build()

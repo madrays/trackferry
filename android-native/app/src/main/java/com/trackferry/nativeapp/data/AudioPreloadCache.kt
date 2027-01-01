@@ -38,7 +38,8 @@ internal data class OfflineWma(val key: PreloadKey, val durationMs: Long, val sa
 
 /** 旧下载按编号和音质索引。还要在当前账号的离线曲库里找到同一版本的下载。 */
 internal fun NetworkRepository.offlineWma(track: Track, owner: String): OfflineWma? {
-    if (!isOffline || track.id !in library.value.downloadedTrackIds) return null
+    // 调用方已选定本机下载。即使联网，「我的下载」也要按同样的账号、版本和时长核对。
+    if (track.id !in library.value.downloadedTrackIds) return null
     val audio = LibraryAudio.WmaMp3
     val key = preloadKey(track, audio.quality, owner, audio.codec) ?: return null
     val saved = getTrack(track.id) ?: return null
@@ -121,7 +122,7 @@ internal class AudioPreloadCache(
         // 分段、清单、压缩、长度未知和错误页都留给正常播放处理，不尝试拼接。
         if (response.code != 200 || response.header("Content-Range") != null ||
             !response.header("Content-Encoding", "identity").equals("identity", ignoreCase = true) ||
-            type.type != "audio" || type.subtype !in AUDIO_TYPES || !type.acceptsPlaybackCopy(key.audio.wmaMp3) ||
+            type.type != "audio" || type.subtype !in AUDIO_TYPES || !type.acceptsPlaybackCopy(key.audio.wmaMp3, key.audio.wmaOriginal) ||
             length <= 0L || length > limit - usage.value.playingBytes || !current(lossless)) return
         dir.mkdirs()
         val file = File.createTempFile("next-", ".part", dir)
@@ -202,7 +203,8 @@ internal class AudioPreloadCache(
 
     private companion object {
         const val MAX_AGE_MS = 30 * 60_000L
-        val AUDIO_TYPES = setOf("mpeg", "mp3", "mp4", "aac", "flac", "x-flac", "wav", "x-wav", "ogg", "opus", "x-m4a")
-        val LOSSLESS_TYPES = setOf("flac", "x-flac", "wav", "x-wav", "alac", "pcm")
+        val NEW_LOSSLESS = setOf("x-ape", "x-wavpack", "aiff", "x-aiff", "x-dsf", "x-dff", "x-tta", "x-tak")
+        val AUDIO_TYPES = NEW_LOSSLESS + setOf("x-ms-wma", "vnd.dts", "x-musepack", "mpeg", "mp3", "mp4", "aac", "flac", "x-flac", "wav", "x-wav", "ogg", "opus", "x-m4a")
+        val LOSSLESS_TYPES = NEW_LOSSLESS + setOf("flac", "x-flac", "wav", "x-wav", "alac", "pcm")
     }
 }

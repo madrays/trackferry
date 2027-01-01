@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import com.trackferry.audio.LocalFormats
 import android.view.View
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -67,13 +68,15 @@ internal fun Track.isWmaSource(tech: SongTech?) =
 /** 播放页和详情共用当前出声版本。切歌后不能把上一首的音箱转码标记带过来。 */
 internal fun Track.playbackQuality(
     tech: SongTech?, output: OutputKind, remote: LiveFlow?, simulation: SandboxSimulationState, compact: Boolean,
+    localCopy: Boolean = false,
 ): String {
     if (simulation.weakNetworkDowngrade) return "AAC 192k"
     val mp3 = output == OutputKind.XiaoAi && remote?.convertedMp3 == true &&
         (remote.trackId > 0 && remote.trackId.toString() == id ||
             remote.onlineKey.isNotBlank() && remote.onlineKey.removePrefix("online:") == id.removePrefix("online:"))
     val text = when {
-        isWmaSource(tech) && (output == OutputKind.Local || mp3) -> "转码 MP3 320k · 原 WMA"
+        localCopy && output == OutputKind.Local -> "转码 MP3 320k · 原 ${tech?.format?.uppercase()?.ifBlank { null } ?: qualityLabel}"
+        isWmaSource(tech) && (output == OutputKind.Local && !LocalFormats.available || mp3) -> "转码 MP3 320k · 原 WMA"
         tech != null && tech.label.isNotBlank() -> {
             val label = if (compact) tech.shortLabel() else tech.label
             when {

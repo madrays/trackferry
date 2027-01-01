@@ -2044,19 +2044,21 @@ class NetworkRepository(
         return apiService.coverUrl(baseUrl, rawCover)
     }
 
+    internal fun libraryStream(id: String, quality: String): String? {
+        if ((id.toLongOrNull() ?: 0L) <= 0L || isOffline) return null
+        val cfg = serverConfigProvider()
+        val base = routeStatusProvider().baseUrlFor(cfg) ?: return null
+        if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) return null
+        return apiService.streamUrl(base, id, quality)
+    }
+
     /** 正式播放与预取共用。非标准曲库地址返回 null，空编码沿用服务端默认值。 */
     internal fun libraryAudio(track: Track, quality: String, codecPreference: String): LibraryAudio? {
         val id = track.libraryNumber()?.toString() ?: return null
         // 接力和播放记录有时只给编号，优先沿用本地曲库里的格式。
         val song = if (track.qualityLabel.isBlank()) getTrack(id) ?: track else track
         val wma = song.isLibraryWma
-        // Media3 可以解 Ogg Opus。只有确定格式时才切到单独的原件缓存，旧歌单仍可用原来的下载。
-        val format = song.qualityLabel.trim().substringBefore(' ')
-        val audio = when {
-            wma -> LibraryAudio.WmaMp3
-            quality == "original" && format.equals("opus", true) -> LibraryAudio.OpusOriginal
-            else -> LibraryAudio(quality)
-        }
+        val audio = LibraryAudio.select(quality, song.qualityLabel.trim().substringBefore(' '), wma)
         val raw = track.streamUrl
         if (!raw.isNullOrBlank()) {
             val cfg = serverConfigProvider()

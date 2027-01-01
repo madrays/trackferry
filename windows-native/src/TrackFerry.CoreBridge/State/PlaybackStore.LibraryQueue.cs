@@ -280,7 +280,7 @@ public sealed partial class PlaybackStore
 
     private async Task PlayLibraryIndexAsync(
         int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null,
-        long? endedGeneration = null)
+        long? endedGeneration = null, bool resume = false)
     {
         YieldPreload();
         var view = _view;
@@ -321,7 +321,7 @@ public sealed partial class PlaybackStore
                     _savedLocalQueueIndex = selection.Index - selection.Page.Offset;
                 }
                 return selection.Track;
-            }, null, position, ct, endedGeneration: endedGeneration).ConfigureAwait(false);
+            }, null, position, ct, endedGeneration: endedGeneration, resume: resume).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
         catch (Exception e) when (e is IOException or InvalidDataException)

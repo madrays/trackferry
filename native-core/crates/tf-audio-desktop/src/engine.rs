@@ -6,14 +6,16 @@
 //! - 高频播放时钟与 32 段频谱通过原子快照暴露，供 WinUI 3 / macOS UI 按 60/120fps 直接拉取
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::decoder::{PcmSource, SymphoniaDecoder, SynthAudioSource};
+#[cfg(test)]
+use crate::decoder::SymphoniaDecoder;
+use crate::decoder::{PcmSource, SynthAudioSource};
 use crate::dsp::{
     DspSettings, EqPreset, FadeProcessor, ReplayGainLimiter, ReplayGainMode, SmoothEq,
     SpectrumAnalyzer32, SpectrumSnapshot, EQ_BAND_COUNT,
@@ -25,6 +27,12 @@ use crate::output::wasapi::WasapiBackend;
 use crate::output::{AudioBackend, AudioDeviceInfo, OutputShareMode, OutputStreamConfig};
 use crate::tags::ReplayGain;
 use crate::transition::{NextSlot, Overlap};
+
+// Shared with TfAudioClockSnapshot in the desktop bridge. Seeking changes the
+// bookmark only. A successful device write confirms the current source.
+pub(crate) const ORIGINAL_FAILED: u8 = 1;
+pub(crate) const READ_FAILED: u8 = 2;
+pub(crate) const AWAITING_OUTPUT: u8 = 4;
 
 /// 引擎状态快照（粗粒度 JSON 导出）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +62,7 @@ enum DecoderInput {
 impl DecoderInput {
     fn open(self) -> AudioResult<Box<dyn PcmSource>> {
         match self {
-            Self::File(path) => Ok(Box::new(SymphoniaDecoder::open_file(path)?)),
+            Self::File(path) => crate::extended::file(&path, false),
             Self::Prepared(decoder) => Ok(decoder),
         }
     }
@@ -63,6 +71,7 @@ impl DecoderInput {
 enum EngineCommand {
     PlaySource {
         source: DecoderInput,
+        start_paused: bool,
         track_gain_db: Option<f32>,
         album_gain_db: Option<f32>,
         peak: Option<f32>,
@@ -124,6 +133,8 @@ struct SharedAtomics {
     eq_preset: Mutex<EqPreset>,
     eq_gains: Mutex<[f32; EQ_BAND_COUNT]>,
     stereo_width_bits: AtomicU32,
+    played_codec: AtomicU32,
+    source_flags: AtomicU8,
     last_error: Mutex<Option<String>>,
     backend_name: &'static str,
 }
@@ -180,6 +191,8 @@ impl DesktopAudioEngine {
             eq_preset: Mutex::new(EqPreset::Flat),
             eq_gains: Mutex::new([0.0; EQ_BAND_COUNT]),
             stereo_width_bits: AtomicU32::new(1.0f32.to_bits()),
+            played_codec: AtomicU32::new(0),
+            source_flags: AtomicU8::new(AWAITING_OUTPUT),
             last_error: Mutex::new(None),
             backend_name,
         });
@@ -219,6 +232,7 @@ impl DesktopAudioEngine {
     ) -> AudioResult<()> {
         self.send(EngineCommand::PlaySource {
             source: DecoderInput::File(path.into()),
+            start_paused: false,
             track_gain_db,
             album_gain_db,
             peak,
@@ -236,6 +250,7 @@ impl DesktopAudioEngine {
     ) -> AudioResult<()> {
         self.play_source_sync(
             DecoderInput::File(path.into()),
+            false,
             track_gain_db,
             album_gain_db,
             peak,
@@ -252,13 +267,18 @@ impl DesktopAudioEngine {
         if preload {
             self.send(EngineCommand::PreloadNextSource { source })
         } else {
-            self.play_source_sync(source, track_gain_db, None, None)
+            self.play_source_sync(source, false, track_gain_db, None, None)
         }
+    }
+
+    pub(crate) fn stage(&self, decoder: Box<dyn PcmSource>, gain: Option<f32>) -> AudioResult<()> {
+        self.play_source_sync(DecoderInput::Prepared(decoder), true, gain, None, None)
     }
 
     fn play_source_sync(
         &self,
         source: DecoderInput,
+        start_paused: bool,
         track_gain_db: Option<f32>,
         album_gain_db: Option<f32>,
         peak: Option<f32>,
@@ -266,6 +286,7 @@ impl DesktopAudioEngine {
         let (rtx, rrx) = mpsc::sync_channel(1);
         self.send(EngineCommand::PlaySource {
             source,
+            start_paused,
             track_gain_db,
             album_gain_db,
             peak,
@@ -467,6 +488,19 @@ impl DesktopAudioEngine {
     }
 
     /// 导出引擎完整状态快照。
+    pub(crate) fn played_codec(&self) -> u8 {
+        self.shared.played_codec.load(Ordering::Acquire) as u8
+    }
+
+    pub(crate) fn source_flags(&self) -> u8 {
+        self.shared.source_flags.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn original_failed(&self) -> bool {
+        self.source_flags() & ORIGINAL_FAILED != 0
+    }
+
     pub fn snapshot(&self) -> EngineSnapshot {
         EngineSnapshot {
             backend: self.shared.backend_name.to_string(),
@@ -503,6 +537,25 @@ impl Drop for DesktopAudioEngine {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+    }
+}
+
+impl SharedAtomics {
+    fn submitted(&self) {
+        self.source_flags
+            .fetch_and(!AWAITING_OUTPUT, Ordering::Release);
+        self.frame_sequence.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn record_codec(&self, info: &crate::decoder::AudioFormatInfo) {
+        self.played_codec.store(
+            match info.codec_name.as_str() {
+                "MP3" => 1,
+                "AAC" => 2,
+                _ => 0,
+            },
+            Ordering::Release,
+        );
     }
 }
 
@@ -556,6 +609,7 @@ fn run_audio_worker(
         shared
             .duration_ms
             .store(info.duration_ms, Ordering::Relaxed);
+        shared.record_codec(info);
         shared.seekable.store(src.is_seekable(), Ordering::Relaxed);
         shared
             .output_latency_ms
@@ -604,11 +658,15 @@ fn run_audio_worker(
                 }
                 EngineCommand::PlaySource {
                     source,
+                    start_paused,
                     track_gain_db,
                     album_gain_db,
                     peak,
                     reply,
                 } => {
+                    shared
+                        .source_flags
+                        .store(AWAITING_OUTPUT, Ordering::Release);
                     let res = match source.open() {
                         Ok(dec) => {
                             gain = dec.replay_gain();
@@ -629,9 +687,9 @@ fn run_audio_worker(
                                     *shared.last_error.lock().unwrap() = None;
                                     fade.start_ramp(0.0, 1.0, 20, dec.format_info().sample_rate);
                                     current_source = Some(dec);
-                                    is_playing = true;
+                                    is_playing = !start_paused;
                                     shared.position_ms.store(0, Ordering::Relaxed);
-                                    shared.is_playing.store(true, Ordering::Relaxed);
+                                    shared.is_playing.store(is_playing, Ordering::Relaxed);
                                     Ok(())
                                 }
                                 Err(e) => {
@@ -682,6 +740,9 @@ fn run_audio_worker(
                             fade.start_ramp(0.0, 1.0, 20, sample_rate);
                             current_source = Some(Box::new(src));
                             is_playing = true;
+                            shared
+                                .source_flags
+                                .store(AWAITING_OUTPUT, Ordering::Release);
                             shared.position_ms.store(0, Ordering::Relaxed);
                             shared.is_playing.store(true, Ordering::Relaxed);
                             Ok(())
@@ -738,6 +799,9 @@ fn run_audio_worker(
                     }
                 }
                 EngineCommand::Stop => {
+                    shared
+                        .source_flags
+                        .store(AWAITING_OUTPUT, Ordering::Release);
                     is_playing = false;
                     current_source = None;
                     shared.is_playing.store(false, Ordering::Relaxed);
@@ -747,11 +811,25 @@ fn run_audio_worker(
                 }
                 EngineCommand::Seek(target_ms) => {
                     if let Some(src) = current_source.as_mut() {
-                        if let Ok(actual) = src.seek_ms(target_ms) {
-                            shared.position_ms.store(actual, Ordering::Relaxed);
-                            let _ = backend.flush();
-                            let sr = src.format_info().sample_rate;
-                            fade.start_ramp(0.0, 1.0, 15, sr);
+                        match src.seek_ms(target_ms) {
+                            Ok(actual) => {
+                                shared.position_ms.store(actual, Ordering::Relaxed);
+                                let _ = backend.flush();
+                                let sr = src.format_info().sample_rate;
+                                fade.start_ramp(0.0, 1.0, 15, sr);
+                            }
+                            Err(AudioError::OriginalDecode) => {
+                                // Local files seek synchronously. Recover at the target, not the
+                                // previous output clock, just as for a failed buffered seek.
+                                is_playing = false;
+                                shared.position_ms.store(target_ms, Ordering::Relaxed);
+                                shared
+                                    .source_flags
+                                    .fetch_or(ORIGINAL_FAILED, Ordering::Release);
+                                shared.is_playing.store(false, Ordering::Relaxed);
+                                let _ = backend.flush();
+                            }
+                            Err(_) => {}
                         }
                     }
                 }
@@ -893,10 +971,14 @@ fn run_audio_worker(
                     let (token, next) = slot.pending.take().unwrap();
                     let previous = std::mem::replace(src, next);
                     slot.selected = token;
+                    shared
+                        .source_flags
+                        .store(AWAITING_OUTPUT, Ordering::Release);
                     shared.position_ms.store(0, Ordering::Relaxed);
                     shared
                         .duration_ms
                         .store(src.format_info().duration_ms, Ordering::Relaxed);
+                    shared.record_codec(src.format_info());
                     shared.seekable.store(src.is_seekable(), Ordering::Relaxed);
                     drop(slot);
                     if !pcm_buf.is_empty() && fade_frames > 0 {
@@ -919,8 +1001,12 @@ fn run_audio_worker(
         match block {
             Ok(0) => {
                 // 未准备好或格式不匹配，按实际结束位置交给上层正常切歌。
+                let pending = backend.unsubmitted_frames() != 0;
                 match backend.drain() {
                     Ok(()) => {
+                        if pending {
+                            shared.submitted();
+                        }
                         let position = src.position_ms();
                         shared.position_ms.store(position, Ordering::Relaxed);
                         shared.duration_ms.store(position, Ordering::Relaxed);
@@ -948,7 +1034,6 @@ fn run_audio_worker(
                 spectrum.push_stereo_pcm(&pcm_buf, playout_clock_ms, latency_ms);
                 playout_clock_ms = playout_clock_ms.saturating_add(chunk_ms.max(1));
                 spectrum.flush_due_frames(playout_clock_ms);
-                shared.frame_sequence.fetch_add(1, Ordering::Relaxed);
 
                 // WASAPI 至少打开两个声道。单声道逐帧复制，避免把相邻采样错当左右声道。
                 if src.format_info().channels == 1
@@ -964,6 +1049,11 @@ fn run_audio_worker(
                     if written == 0 {
                         Err(AudioError::OutputDevice("输出未接收音频".into()))
                     } else {
+                        // A full exclusive packet may straddle two tracks. Only the
+                        // samples beyond the software tail have reached the device.
+                        if written > backend.unsubmitted_frames() {
+                            shared.submitted();
+                        }
                         Ok(())
                     }
                 }) {
@@ -987,6 +1077,17 @@ fn run_audio_worker(
                 thread::sleep(Duration::from_millis(2));
             }
             Err(e) => {
+                // The range reader exhausted its retries. Resume must reopen it at
+                // the last clock position, never wait on an already-ended worker.
+                let reason = if matches!(e, AudioError::OriginalDecode) {
+                    ORIGINAL_FAILED
+                } else {
+                    READ_FAILED
+                };
+                shared.source_flags.fetch_or(reason, Ordering::Release);
+                current_source = None;
+                overlap = None;
+                shared.next.lock().unwrap().pending = None;
                 *shared.last_error.lock().unwrap() = Some(e.to_string());
                 is_playing = false;
                 shared.is_playing.store(false, Ordering::Relaxed);
@@ -1036,6 +1137,10 @@ mod tests {
             }
             output.extend_from_slice(buf);
             Ok(buf.len() / 2)
+        }
+        fn unsubmitted_frames(&self) -> usize {
+            self.packet_frames
+                .map_or(0, |packet| self.output.lock().unwrap().len() / 2 % packet)
         }
         fn output_latency_ms(&self) -> u64 {
             // 模拟独占整包输出，最后一段还在软件队列里，下一次写入才可能提交。
@@ -1227,6 +1332,7 @@ mod tests {
         let engine = output_failure_at_seam(true);
         assert!(engine.transitioned(7, true));
         assert_eq!(engine.read_clock(), (0, 8000, false));
+        assert_ne!(engine.source_flags() & AWAITING_OUTPUT, 0);
     }
 
     #[test]
@@ -1277,6 +1383,115 @@ mod tests {
             // 换源后不能撤回身份。失败的第一块不计进度。
             assert!(engine.transitioned(6, false), "fade={fade}");
             assert_eq!(engine.read_clock(), (0, 201, false));
+        }
+    }
+
+    fn render_extended_pair(
+        left: &std::path::Path,
+        right: &std::path::Path,
+        fade: u32,
+        mode: ReplayGainMode,
+    ) -> Vec<f32> {
+        let output = Arc::new(Mutex::new(vec![]));
+        let (tx, rx) = mpsc::channel();
+        let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+            output: output.clone(),
+            config: None,
+            start: Some(rx),
+            fail_at: None,
+            packet_frames: None,
+        }));
+        engine.set_volume(1.0).unwrap();
+        engine.set_replay_gain_mode(mode).unwrap();
+        engine.set_crossfade_ms(fade).unwrap();
+        let first = crate::extended::file(left, false).unwrap();
+        engine.stage(first, None).unwrap();
+        engine.pause_sync().unwrap();
+        assert_eq!(engine.read_frame_sequence(), 0);
+        assert!(!engine.read_clock().2);
+        engine.resume_sync().unwrap();
+        let next = crate::extended::file(right, true).unwrap();
+        assert!(engine.queue_next(1, next));
+        tx.send(()).unwrap();
+        for _ in 0..500 {
+            if !engine.read_clock().2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(engine.transitioned(1, true));
+        assert!(engine.snapshot().last_error.is_none());
+        drop(engine);
+        Arc::try_unwrap(output).unwrap().into_inner().unwrap()
+    }
+
+    #[test]
+    fn preloaded_apev2_gain_replaces_the_previous_track_gain() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        let mut original = SymphoniaDecoder::open_file(dir.join("tone.wav")).unwrap();
+        let mut reference = Vec::new();
+        assert_eq!(
+            original.read_frames(&mut reference, 176400).unwrap(),
+            176400
+        );
+        for (ext, mode, expected_gain) in [
+            ("ape", ReplayGainMode::Track, 0.98 / 0.875),
+            ("wv", ReplayGainMode::Album, 10f32.powf(-3.25 / 20.0)),
+        ] {
+            let output =
+                render_extended_pair(&dir.join("0.wv"), &dir.join(format!("gain.{ext}")), 0, mode);
+            let (first, second) = output.split_at(12137 * 2);
+            assert_eq!(&first[2048..], &reference[2048..first.len()]);
+            assert_eq!(second.len(), reference.len());
+            assert!(second
+                .iter()
+                .zip(&reference)
+                .all(|(sample, source)| (sample - source * expected_gain).abs() < 0.000001));
+        }
+    }
+
+    #[test]
+    fn adjacent_extended_files_reproduce_continuous_source_on_one_output() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        let mut original = SymphoniaDecoder::open_file(dir.join("tone.wav")).unwrap();
+        let mut reference = Vec::new();
+        assert_eq!(original.read_frames(&mut reference, 21804).unwrap(), 21804);
+        for fade in [0, 50] {
+            for (left, right) in [("ape", "wv"), ("wv", "ape")] {
+                let output = render_extended_pair(
+                    &dir.join(format!("0.{left}")),
+                    &dir.join(format!("1.{right}")),
+                    fade,
+                    ReplayGainMode::Off,
+                );
+                let overlap = (44100 * fade / 1000) as usize;
+                let seam = 12137 - overlap;
+                assert_eq!(output.len(), reference.len() - overlap * 2);
+                // The first 20 ms are intentionally ramped in. Verify every later sample
+                // against the original continuous WAV, including both sides of the mix.
+                for i in 2048..output.len() {
+                    let frame = i / 2;
+                    let expected = if frame < seam {
+                        reference[i]
+                    } else if frame < 12137 {
+                        let t = (frame - seam + 1) as f32 / overlap as f32;
+                        reference[i] * (1.0 - t) + reference[i + overlap * 2] * t
+                    } else {
+                        reference[i + overlap * 2]
+                    };
+                    assert_eq!(
+                        output[i].to_bits(),
+                        expected.to_bits(),
+                        "{left} to {right}, {fade} ms, sample {i}"
+                    );
+                }
+            }
         }
     }
 

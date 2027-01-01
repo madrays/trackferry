@@ -44,7 +44,9 @@ func (m *MP3) probe(ctx context.Context, p string, picture bool) ([]byte, []byte
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	args := []string{"-hide_banner", "-nostats", "-nostdin", "-xerror", "-abort_on", "empty_output", "-protocol_whitelist", "file", "-format_whitelist", musicDemuxers, "-i", p}
+	// ffmetadata carries tags without a packet stream. Check the mapped audio
+	// or picture stream so that an empty media file still fails the probe.
+	args := []string{"-hide_banner", "-nostats", "-nostdin", "-xerror", "-abort_on", "empty_output_stream", "-protocol_whitelist", "file", "-format_whitelist", musicDemuxers, "-i", p}
 	if picture {
 		args = append(args, "-map", "0:v:0", "-frames:v", "1", "-c:v", "copy", "-f", "image2pipe", "pipe:1")
 	} else {

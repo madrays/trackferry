@@ -8,6 +8,7 @@ namespace TrackFerry.CoreBridge.Data;
 public sealed partial class CoreMusicRepository
 {
     internal IWmaAudioEngine? WmaEngine { get; set; }
+    internal bool HasLocalDecoder => WmaEngine?.HasLocalDecoder == true;
 
     private static string FileStamp(JsonElement row) => $"{GetLong(row, "added_ms")}:{GetLong(row, "size")}";
 
@@ -128,6 +129,7 @@ public sealed partial class CoreMusicRepository
             if (!original && quality == AudioQuality.Original &&
                 FindWmaDownload(track, quality, original: false, legacy: true) is { } legacy) return legacy.Path;
             var key = PlaybackCache.StreamKeyForOptions(track, options);
+            if (HasLocalDecoder && PlaybackCache.FindStreamFile(key) is { } range) return range;
             var path = Path.Combine(StreamCacheDirectory, key + (original ? ".wma" : ".mp3"));
             return MatchesWmaFile(path, original) ? path : "";
         }

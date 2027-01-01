@@ -1848,6 +1848,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             CheckTokenRejection(resp, sentToken);
+            if (preload is null && downloadScope is null && resp.StatusCode == System.Net.HttpStatusCode.BadGateway)
+                await AudioUnavailableException.CheckAsync(resp, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode || preload is not null && !preload.Accepts(resp)) return null;
             if (wmaExtension is not null && !AcceptsWmaResponse(resp, wmaExtension)) return null;
             if (permanent && !AcceptDownload(resp)) return null;
@@ -1864,7 +1866,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             var buffer = new byte[64 * 1024];
             var expected = resp.Content.Headers.ContentLength;
             var initial = (int)Math.Min(expected ?? buffer.Length, buffer.Length);
-            var count = await input.ReadAtLeastAsync(buffer.AsMemory(0, initial), wmaExtension is null ? 12 : 16,
+            var count = await input.ReadAtLeastAsync(buffer.AsMemory(0, initial), 16,
                 throwOnEndOfStream: false, cancellationToken: ct).ConfigureAwait(false);
             if (count <= 0) return null;
             var ext = preload is null && wmaExtension is null && !permanent
@@ -1901,6 +1903,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             if (stream && IsStreamCacheFile(Path.GetFileName(finalPath))) RequestStreamTrim();
             return finalPath;
         }
+        catch (AudioUnavailableException) { throw; }
         catch { return null; }
         finally
         {
@@ -1913,7 +1916,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     {
         if (head.Length >= 12)
         {
-            if (WmaAudio.IsAsf(head)) return ".wma";
+            if (OriginalAudio.Extension(head) is { } extended) return extended;
             if (head[0] == (byte)'f' && head[1] == (byte)'L' && head[2] == (byte)'a' && head[3] == (byte)'C') return ".flac";
             if (head[0] == (byte)'R' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'F') return ".wav";
             if (head[0] == (byte)'O' && head[1] == (byte)'g' && head[2] == (byte)'g' && head[3] == (byte)'S') return ".ogg";
@@ -1938,11 +1941,18 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         _ => "128"
     };
 
-    // The desktop engine already decodes ALAC in MP4. Other new originals
-    // need a decoder before they can be requested for local playback.
-    internal static string Originals(TrackItem track, AudioQuality quality) =>
-        quality == AudioQuality.Original && string.Equals(track.Format, "alac", StringComparison.OrdinalIgnoreCase)
-            ? "&originals=alac" : "";
+    internal string Originals(TrackItem track, AudioQuality quality)
+    {
+        if (quality != AudioQuality.Original) return "";
+        if (string.Equals(track.Format, "alac", StringComparison.OrdinalIgnoreCase)) return "&originals=alac";
+        return HasLocalDecoder && track.ExtendedFormat() is { } format && format != "wma" ? "&originals=" + format : "";
+    }
+
+    internal string CompatibilityStream(TrackItem track)
+    {
+        if (track.IsLibraryWma()) return WmaCompatibilityStream(track);
+        return LocalStream(track, AudioQuality.Original, compatibleOnly: true);
+    }
 
     public async Task<string> ResolveStreamUriAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default)
     {
@@ -1950,16 +1960,22 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (track.IsLibraryWma())
             return (await ResolveWmaAsync(track, effectiveQuality, ct).ConfigureAwait(false)).Uri;
         if (!track.CanPlay) throw new InvalidOperationException("这首歌不可播放");
-        var localOffline = PinnedFile(track, effectiveQuality);
+        return LocalStream(track, effectiveQuality, track.ExtendedFormat() != null && !HasLocalDecoder);
+    }
+
+    private string LocalStream(TrackItem track, AudioQuality effectiveQuality, bool compatibleOnly)
+    {
+        var localOffline = PinnedFile(track, effectiveQuality, compatibleOnly);
         if (localOffline != null) return localOffline;
         var baseUrl = ActiveBaseUrl;
         var q = QualityParameter(effectiveQuality);
+        var declaration = compatibleOnly ? "" : Originals(track, effectiveQuality);
         if (string.IsNullOrWhiteSpace(baseUrl))
-            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, Originals(track, effectiveQuality).Length > 0 ? $"originals=alac&quality={q}" : $"quality={q}")) ?? "";
+            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, declaration is { Length: > 0 } options ? $"{options[1..]}&quality={q}" : $"quality={q}")) ?? "";
 
         if (long.TryParse(track.Id, out _))
         {
-            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}{Originals(track, effectiveQuality)}";
+            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}{declaration}";
         }
 
         // Go 后端 /api/client/v1/stream/{ref} 要求在线曲目 ref 以 online: 为前缀，并可附 title/artist
@@ -2174,6 +2190,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     }
 
     private static bool AudioExtension(string name) =>
+            OriginalAudio.IsExtension(Path.GetExtension(name).ToLowerInvariant()) ||
             Path.GetExtension(name).ToLowerInvariant() is ".flac" or ".mp3" or ".wav" or ".ogg" or ".opus" or ".aac" or ".m4a" or ".mp4" or ".audio" or ".wma";
 
     public async Task<IReadOnlyList<DiscoveredServer>> DiscoverLanServersAsync(CancellationToken ct = default)

@@ -14,9 +14,36 @@ public sealed partial class PlaybackStore
     private string? _qualityTrackId;
     private string? _sourceQuality;
 
-    /// <summary>当前这首的音质简写（如 FLAC 24/96、MP3 320k）；没读到时为 null，界面用曲目自带的。</summary>
-    public string? CurrentQuality => ViewingLocal && LocalCache?.WmaMp3TrackId is { } id &&
-        CurrentTrack is { } track && track.Id == id && track.IsLibraryWma() ? "MP3" : _sourceQuality;
+    private (long Generation, byte Codec) _played;
+
+    /// <summary>先看当前音轨，曲库规格与实际编码相符时保留原有的详细标签。</summary>
+    public string? CurrentQuality
+    {
+        get
+        {
+            if (!ViewingLocal) return _sourceQuality;
+            var codec = _played.Generation == Volatile.Read(ref _playRequestGeneration) ? _played.Codec : 0;
+            var actual = codec switch
+            {
+                1 => "MP3",
+                2 => "AAC",
+                _ when UsingCompatibility || LocalCache?.Mp3TrackId is { } id && CurrentTrack?.Id == id => "MP3",
+                _ => null
+            };
+            if (actual == null) return _sourceQuality;
+            var label = _sourceQuality ?? CurrentTrack?.QualityBadge;
+            return label?.StartsWith(actual, StringComparison.OrdinalIgnoreCase) == true ? label : actual;
+        }
+    }
+
+    private void ObserveCodec(byte codec)
+    {
+        var generation = Volatile.Read(ref _playRequestGeneration);
+        if (_played == (generation, codec)) return;
+        var before = CurrentQuality;
+        _played = (generation, codec);
+        if (before != CurrentQuality) CurrentQualityChanged?.Invoke(this, CurrentQuality);
+    }
 
     /// <summary>当前这首的完整 /api/tech 信息（含曲库真实存放来源 origin/origin_name/brand 与在线 upstream/source）。</summary>
     public SongTech? CurrentTech { get; private set; }

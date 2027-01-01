@@ -83,6 +83,14 @@ public sealed partial class PlaybackPreloadTests
     private class Player(CoreMusicRepository repo) : IAudioEngine, IWmaAudioEngine
     {
         public bool WmaSupported;
+        public bool HasLocalDecoder { get; set; }
+        public bool DecodeFailed;
+        public bool ReadFailed;
+        public bool NoOutput;
+        public byte SelectedCodec;
+        public bool AutoStartLoads;
+        public int AutomaticWrites;
+        public TaskCompletionSource? Applied;
         public Action<string>? OpenWma;
         public readonly List<Action<WmaFailure>> WmaFailures = [];
         public TaskCompletionSource? Resumed;
@@ -116,6 +124,15 @@ public sealed partial class PlaybackPreloadTests
         public void End() => TrackEnded?.Invoke(this, EventArgs.Empty);
         public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
         {
+            await OpenAsync(track, streamUri, gaplessPreload, ct);
+            if (AutoStartLoads) { Running = true; AutomaticWrites++; }
+        }
+
+        public Task LoadPausedAsync(TrackItem track, string streamUri, CancellationToken ct)
+            => OpenAsync(track, streamUri, false, ct);
+
+        private async Task OpenAsync(TrackItem track, string streamUri, bool gaplessPreload, CancellationToken ct)
+        {
             Opened.Add(streamUri);
             if (gaplessPreload) throw new InvalidOperationException();
             if (PlaybackCache.IsTemporary(streamUri))
@@ -133,7 +150,7 @@ public sealed partial class PlaybackPreloadTests
         }
 
         public Task PlayAsync(CancellationToken ct = default) { Running = true; Starts++; Resumed?.TrySetResult(); return Task.CompletedTask; }
-        public Task PauseAsync(CancellationToken ct = default) { Running = false; return Task.CompletedTask; }
+        public Task PauseAsync(CancellationToken ct = default) { Running = false; Applied?.TrySetResult(); return Task.CompletedTask; }
         public Task StopAsync(CancellationToken ct = default) { Running = false; return Stopping ?? Task.CompletedTask; }
         public Task<ulong> SeekAsync(TimeSpan position, CancellationToken ct = default)
         {
@@ -148,6 +165,9 @@ public sealed partial class PlaybackPreloadTests
         public IReadOnlyList<AudioDeviceInfo> EnumerateDevices() => [];
         public TfAudioClockSnapshot ReadClockSnapshot() => new()
         {
+            PlayedCodec = SelectedCodec,
+            SourceFlags = (DecodeFailed ? AudioSourceFlags.OriginalDecodeFailed : 0)
+                | (ReadFailed ? AudioSourceFlags.ReadFailed : 0) | (NoOutput ? AudioSourceFlags.AwaitingOutput : 0),
             PositionSeconds = At, DurationSeconds = Length, BufferedSeconds = Length, IsPlaying = (byte)(Running ? 1 : 0)
         };
         public bool TryCopySpectrum(Span<float> dest, out float left, out float right)
@@ -171,7 +191,7 @@ public sealed partial class PlaybackPreloadTests
         public PreloadConnection Network = PreloadConnection.Unmetered;
         public readonly List<string> History = [];
 
-        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null, bool seamless = false)
+        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null, bool seamless = false, ITrackFerryApiClient? api = null)
         {
             beforeStart?.Invoke(_dir.CreateSubdirectory("stream-cache").FullName);
             Repo = new(_dir.FullName, "demo", Routes, null, Http, time);
@@ -179,7 +199,7 @@ public sealed partial class PlaybackPreloadTests
             Cache.Bind("demo:7");
             Configure(new());
             Audio = seamless ? new SeamPlayer(Repo) : new Player(Repo);
-            Store = new(Audio, Repo, Routes, () => Now);
+            Store = new(Audio, Repo, Routes, api, () => Now);
             Store.LocalPlaybackStarted += item => History.Add(item.Id);
         }
 

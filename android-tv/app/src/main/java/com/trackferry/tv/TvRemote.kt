@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.audio.noAudioReason
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -103,7 +104,7 @@ private fun PlaybackException?.networkFailure() = this != null && (errorCode == 
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlaybackException?.carNetworkFailure(): Boolean {
-    if (this == null) return false
+    if (this == null || noAudioReason() != null) return false
     val response = generateSequence(cause) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
     return if (response != null) temporaryStatus(response.responseCode) else networkFailure()
 }
@@ -467,9 +468,7 @@ internal class TvRemote(
         // Only a per-song refusal may advance the queue. An unconfirmed
         // handoff must fail without starting a different song.
         if (error !== skippedError && player.repeatMode != Player.REPEAT_MODE_ONE && player.hasNextMediaItem()) {
-            val bad = generateSequence(error.cause) { it.cause }
-                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-            if (bad?.responseCode == 502 && runCatching { org.json.JSONObject(bad.responseBody.decodeToString()).optString("error") }.getOrNull() == "no_audio") {
+            if (error.noAudioReason() != null) {
                 skippedError = error
                 skippedSongs++
                 if (skippedSongs < minOf(3, player.mediaItemCount)) {
@@ -479,7 +478,7 @@ internal class TvRemote(
                 return
             }
         }
-        if (error.networkFailure()) {
+        if (error.noAudioReason() == null && error.networkFailure()) {
             retries++
             retryAt = SystemClock.elapsedRealtime() + 2_000L * retries
             player.prepare()
@@ -543,7 +542,7 @@ internal class TvRemote(
     private fun checkPending() {
         val active = pending ?: return
         val phase = player.playbackState
-        if (player.playerError != null) { cancelPending(); reply(active.id,false,"电视没能加载这首歌"); return }
+        if (player.playerError != null) { cancelPending(); reply(active.id,false,player.playerError.noAudioReason() ?: "电视没能加载这首歌"); return }
         if (player.currentMediaItem?.mediaId != active.entry) { reply(active.id,false,"电视已切到另一首歌"); return }
         val timedOut = SystemClock.elapsedRealtime() >= active.until
         val done = when (active.action) {

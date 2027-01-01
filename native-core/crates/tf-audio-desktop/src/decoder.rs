@@ -86,12 +86,15 @@ impl SymphoniaDecoder {
         url: String,
         bearer: Option<String>,
         cache: Option<&Path>,
-    ) -> AudioResult<(Self, Arc<ReadGeneration>, bool)> {
+    ) -> AudioResult<(Box<dyn PcmSource>, Arc<ReadGeneration>, bool)> {
         let generation = Arc::new(ReadGeneration::default());
         let source = HttpRangeSource::open(agent, url, bearer, cache, generation.clone())?;
         let seekable = source.is_seekable();
-        let stream = MediaSourceStream::new(Box::new(source), Default::default());
-        Ok((Self::from_mss(stream, Hint::new())?, generation, seekable))
+        Ok((
+            crate::extended::open(Box::new(source), Hint::new(), false)?,
+            generation,
+            seekable,
+        ))
     }
 
     /// 从本地文件路径打开解码器。
@@ -117,7 +120,7 @@ impl SymphoniaDecoder {
         Self::from_mss(mss, hint)
     }
 
-    fn from_mss(mut mss: MediaSourceStream, hint: Hint) -> AudioResult<Self> {
+    pub(crate) fn from_mss(mut mss: MediaSourceStream, hint: Hint) -> AudioResult<Self> {
         let seekable = mss.is_seekable();
         let movie = movie_header(&mut mss);
         let mut probed = symphonia::default::get_probe()
@@ -168,7 +171,11 @@ impl SymphoniaDecoder {
             (Some(frames), Some(sr)) if sr > 0 => frames.saturating_mul(1000) / sr as u64,
             _ => 0,
         };
-        let codec_name = format!("{:?}", params.codec);
+        let codec_name = match params.codec {
+            symphonia::core::codecs::CODEC_TYPE_MP3 => "MP3".into(),
+            symphonia::core::codecs::CODEC_TYPE_AAC => "AAC".into(),
+            other => format!("{other:?}"),
+        };
 
         let decoder = symphonia::default::get_codecs()
             .make(&params, &DecoderOptions::default())

@@ -7,6 +7,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.trackferry.nativeapp.data.AudioCacheEntry
+import com.trackferry.nativeapp.data.LibraryAudio
 import com.trackferry.nativeapp.data.PreloadKey
 import com.trackferry.nativeapp.model.PlaybackSnapshot
 import com.trackferry.nativeapp.model.Track
@@ -48,8 +49,8 @@ internal class NextMedia(
     class Token(val entry: AudioCacheEntry?)
     private val token = Token(entry)
     val temporary = entry == null
-    val item = track.musicItem(Uri.fromFile(file), entry?.quality ?: key.audio.cacheQuality,
-        key.audio.wmaMp3, token)
+    val mp3 = key.audio.wmaMp3 || entry?.quality == LibraryAudio.WMA_MP3_CACHE
+    val item = track.musicItem(Uri.fromFile(file), entry?.quality ?: key.audio.cacheQuality, mp3, token)
 
     val entered get() = owns(player.currentMediaItem)
 

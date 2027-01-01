@@ -98,13 +98,20 @@ impl AudioBackend for WasapiBackend {
         }
     }
 
-    fn output_latency_ms(&self) -> u64 {
+    fn unsubmitted_frames(&self) -> usize {
         #[cfg(target_os = "windows")]
         if let (Some(stream), Some(format)) = (&self.inner, self.active) {
-            let held = stream.partial.len() as u64 / u64::from(format.channels.max(1));
-            return self.latency_ms + (held * 1000).div_ceil(u64::from(format.sample_rate.max(1)));
+            return stream.partial.len() / usize::from(format.channels.max(1));
         }
+        0
+    }
+
+    fn output_latency_ms(&self) -> u64 {
+        let held = self.unsubmitted_frames() as u64;
         self.latency_ms
+            + self.active.map_or(0, |format| {
+                (held * 1000).div_ceil(u64::from(format.sample_rate.max(1)))
+            })
     }
 
     fn active_config(&self) -> Option<OutputStreamConfig> {

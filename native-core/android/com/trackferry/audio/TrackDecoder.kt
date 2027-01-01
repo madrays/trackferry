@@ -1,0 +1,268 @@
+package com.trackferry.audio
+
+import androidx.annotation.Keep
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.SeekPoint
+import androidx.media3.extractor.TrackOutput
+import java.io.IOException
+import java.nio.ByteBuffer
+
+internal object LocalFormats {
+    private val bundled = linkedSetOf("opus", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "tak", "mpc", "dts")
+    val available by lazy {
+        try {
+            val host = System.getProperty("trackferry.test.decoder")
+            if (host == null) System.loadLibrary("tfdecode") else System.load(host)
+            true
+        } catch (_: UnsatisfiedLinkError) { false }
+    }
+    val supported by lazy { if (available) bundled else setOf("opus") }
+    val originals by lazy { supported.joinToString(",") }
+    private val types = setOf("audio/x-ape", "audio/x-wavpack", "audio/aiff", "audio/x-dsf", "audio/x-dff",
+        "audio/x-tta", "audio/x-tak", "audio/x-musepack", "audio/vnd.dts", "audio/x-ms-wma")
+
+    fun isOriginalType(value: String?) = value?.substringBefore(';')?.trim()?.lowercase() in types
+
+    // Opus already goes through Media3. Never intercept RIFF, MP4, MP3, AAC, FLAC or Ogg.
+    fun accepts(bytes: ByteArray): Boolean {
+        val buffer = ByteBuffer.wrap(bytes)
+        return when (buffer.int) {
+            0x4d414320, 0x7776706b, 0x44534420, 0x54544131, 0x7442614b, 0x4d50434b, // MAC , wvpk, DSD , TTA1, tBaK, MPCK
+            0x7ffe8001, 0xfe7f0180.toInt(), 0x1fffe800, 0xff1f00e8.toInt() -> true
+            0x464f524d -> buffer.getInt(8) == 0x41494646 || buffer.getInt(8) == 0x41494643
+            0x46524d38 -> buffer.getInt(12) == 0x44534420
+            0x3026b275 -> buffer.getInt(4) == 0x8e66cf11.toInt()
+            else -> buffer.getInt(0) ushr 8 == 0x4d502b
+        }
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun wrap(source: DataSource): DataSource = if (available) DecodedSource(source) else source
+
+    fun failed(error: PlaybackException) = generateSequence<Throwable>(error) { it.cause }.any { it is DecodeError }
+}
+
+internal class DecodeError : Exception()
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun broken(): Nothing = throw ParserException.createForMalformedContainer("无法解码这首歌的原件", DecodeError())
+
+// The bridge is owned by one open DataSource and never used on the audio output thread.
+@Keep
+internal class TrackDecoder(private val reader: (Long, ByteBuffer) -> Int) {
+    fun readAt(offset: Long, dst: ByteBuffer): Int = reader(offset, dst)
+    external fun open(size: Long, info: LongArray): Long
+    external fun decode(handle: Long, pcm: ByteBuffer): Int
+    external fun seek(handle: Long, frame: Long): Int
+    external fun close(handle: Long)
+}
+
+private const val HEADER = 24
+private const val MAGIC = 0x544650434d303031L // TFPCM001
+
+/**
+ * Above the download/car caches, present a seekable PCM stream to Media3. Loader offsets are
+ * bytes in this stream. Only the decoder's absolute reads become ranges on the original DataSpec.
+ * The small header carries timing even for files without an extension or Content-Length.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class DecodedSource(private val source: DataSource) : DataSource by source {
+    private fun header(name: String) = source.responseHeaders.entries
+        .firstOrNull { it.key.equals(name, true) }?.value?.firstOrNull()
+
+    private lateinit var spec: DataSpec
+    private data class Layout(val rate: Long, val channels: Long, val frames: Long)
+    private var layout: Layout? = null
+    private val prefix = ByteArray(16)
+    private var prefixSize = 0
+    private var position = 0L
+    private var cursor = 0L
+    private var handle = 0L
+    private var stride = 0
+    private val input by lazy { ByteArray(32 * 1024) }
+    private val output by lazy { ByteBuffer.allocateDirect(16 * 1024) }
+    private val decoder = TrackDecoder(::readAt)
+    private val header = ByteArray(HEADER)
+    private data class Origin(val tag: String?, val uri: android.net.Uri?)
+    private fun origin() = Origin(header("ETag"), source.uri)
+    private lateinit var opened: Origin
+
+    override fun open(dataSpec: DataSpec): Long {
+        if (dataSpec.position != 0L && layout == null) return source.open(dataSpec)
+        spec = if (dataSpec.position == 0L) dataSpec
+            else dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
+        val length = source.open(spec)
+        cursor = 0L
+        position = 0L
+        prefixSize = 0
+        while (prefixSize < prefix.size) {
+            val n = source.read(prefix, prefixSize, prefix.size - prefixSize)
+            if (n <= 0) break
+            prefixSize += n
+        }
+        if (prefixSize < prefix.size || !LocalFormats.accepts(prefix)) {
+            // A damaged signature still belongs to the declared original. Never treat a
+            // shortened network response as a codec failure.
+            if (length > prefixSize && prefixSize < prefix.size) throw IOException("音频读取中断")
+            if (layout != null || LocalFormats.isOriginalType(header("Content-Type"))) broken()
+            return length
+        }
+        // A complete reopen starts a new decoder. The cache may now own the bytes.
+        // The extractor keeps its seek map, so the PCM timeline must still match.
+        opened = origin()
+        val info = LongArray(4)
+        handle = decoder.open(length, info)
+        if (handle == 0L) broken()
+        val (rate, channels, frames) = info
+        val current = Layout(rate, channels, frames)
+        if (layout != null && layout != current) throw IOException("歌曲已更新")
+        layout = current
+        stride = channels.toInt() * 2
+        ByteBuffer.wrap(header).putLong(MAGIC).putInt(rate.toInt()).putInt(channels.toInt()).putLong(frames)
+        position = dataSpec.position
+        output.limit(0)
+        if (position > HEADER) {
+            val bytes = position - HEADER
+            checkResult(decoder.seek(handle, bytes / stride))
+            if (bytes % stride != 0L) {
+                if (!fill()) broken()
+                output.position((bytes % stride).toInt())
+            }
+        }
+        // Decoder duration may be estimated. Never truncate the final packet to this estimate.
+        return C.LENGTH_UNSET.toLong()
+    }
+
+    private fun readAt(offset: Long, dst: ByteBuffer): Int {
+        if (offset < prefixSize) {
+            val n = minOf(prefixSize - offset.toInt(), dst.remaining())
+            dst.put(prefix, offset.toInt(), n)
+            return n
+        }
+        if (offset != cursor + prefixSize) {
+            source.close()
+            val builder = spec.buildUpon().setPosition(offset)
+            opened.tag?.let { builder.setHttpRequestHeaders(spec.httpRequestHeaders + ("If-Range" to it)) }
+            source.open(builder.build())
+            // CacheDataSource hides headers on disk spans of the same guarded URI.
+            // A phone download has its own file URI, even without a validator.
+            val next = origin()
+            if (next.uri != opened.uri || next.tag != null && opened.tag != null && next.tag != opened.tag)
+                throw IOException("歌曲来源已切换，请重新读取")
+            cursor = offset - prefixSize
+        }
+        val n = source.read(input, 0, minOf(input.size, dst.remaining()))
+        if (n <= 0) return 0
+        dst.put(input, 0, n)
+        cursor += n
+        return n
+    }
+
+    private fun checkResult(result: Int) {
+        if (result == -2) throw IOException("音频读取中断")
+        if (result < 0) broken()
+    }
+
+    private fun fill(): Boolean {
+        output.clear()
+        val n = decoder.decode(handle, output)
+        checkResult(n)
+        output.limit(n * stride)
+        return n > 0
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val start = if (layout != null) header else prefix
+        val left = (if (layout != null) HEADER else prefixSize) - position
+        if (left > 0) {
+            val n = minOf(length, left.toInt())
+            start.copyInto(buffer, offset, position.toInt(), position.toInt() + n)
+            position += n
+            return n
+        }
+        if (layout == null) return source.read(buffer, offset, length)
+        if (!output.hasRemaining() && !fill()) return C.RESULT_END_OF_INPUT
+        val n = minOf(length, output.remaining())
+        output.get(buffer, offset, n)
+        position += n
+        return n
+    }
+
+    override fun close() {
+        if (handle != 0L) decoder.close(handle)
+        handle = 0
+        prefixSize = 0
+        source.close()
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class PcmExtractor : Extractor {
+    private lateinit var sink: ExtractorOutput
+    private lateinit var track: TrackOutput
+    private var rate = 0L
+    private var stride = 0
+    private var frame = 0L
+    private val bytes = ByteArray(8192)
+    private val samples = ParsableByteArray(bytes)
+
+    override fun sniff(input: ExtractorInput): Boolean {
+        return input.peekFully(bytes, 0, 8, true) && ByteBuffer.wrap(bytes).long == MAGIC
+    }
+
+    override fun init(output: ExtractorOutput) { sink = output }
+    override fun release() {}
+    override fun seek(position: Long, timeUs: Long) {
+        frame = if (position > HEADER && stride != 0) (position - HEADER) / stride else 0
+    }
+
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
+        if (input.position == 0L) {
+            input.readFully(bytes, 0, HEADER)
+            if (rate != 0L) return Extractor.RESULT_CONTINUE
+            val head = ByteBuffer.wrap(bytes)
+            if (head.long != MAGIC) broken()
+            rate = head.int.toLong()
+            val channels = head.int
+            val frames = head.long
+            if (rate !in 8000..192000 || channels !in 1..2 || frames < 0) broken()
+            stride = channels * 2
+            track = sink.track(0, C.TRACK_TYPE_AUDIO)
+            track.format(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT).setSampleRate(rate.toInt()).setChannelCount(channels)
+                .setMaxInputSize(bytes.size).build())
+            sink.seekMap(object : SeekMap {
+                override fun isSeekable() = frames > 0
+                override fun getDurationUs() = if (frames > 0) frames * C.MICROS_PER_SECOND / rate else C.TIME_UNSET
+                override fun getSeekPoints(timeUs: Long): SeekMap.SeekPoints {
+                    val target = (timeUs * rate / C.MICROS_PER_SECOND).coerceIn(0, (frames - 1).coerceAtLeast(0))
+                    return SeekMap.SeekPoints(SeekPoint(target * C.MICROS_PER_SECOND / rate, HEADER + target * stride))
+                }
+            })
+            sink.endTracks()
+            return Extractor.RESULT_CONTINUE
+        }
+        val count = input.read(bytes, 0, bytes.size)
+        if (count == C.RESULT_END_OF_INPUT) return Extractor.RESULT_END_OF_INPUT
+        if (count % stride != 0) broken()
+        samples.reset(bytes, count)
+        track.sampleData(samples, count)
+        track.sampleMetadata(frame * C.MICROS_PER_SECOND / rate, C.BUFFER_FLAG_KEY_FRAME, count, 0, null)
+        frame += count / stride
+        return Extractor.RESULT_CONTINUE
+    }
+}

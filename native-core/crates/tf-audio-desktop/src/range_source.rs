@@ -66,7 +66,7 @@ struct DownloadState {
     /// 声明的长度偏大时，实际读到的结尾。数据比声明的短，只用于播放，不存成缓存。
     short_end: Option<u64>,
     target: u64,
-    fault: Option<String>,
+    fault: Option<io::Error>,
     closed: bool,
 }
 
@@ -143,6 +143,10 @@ struct Download {
     state: Mutex<DownloadState>,
     ready: Condvar,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct NoAudio(pub String);
 
 struct RemoteAudio {
     agent: ureq::Agent,
@@ -252,6 +256,26 @@ impl RemoteAudio {
                     if response.header("Content-Range") == Some(&format!("bytes */{offset}")) =>
                 {
                     io::Error::new(io::ErrorKind::UnexpectedEof, "音频到此为止")
+                }
+                ureq::Error::Status(502, response) if may_send_bearer => {
+                    let body = response.into_reader().take(8192);
+                    if let Ok(value) = serde_json::from_reader::<_, serde_json::Value>(body) {
+                        if value["error"] == "no_audio" {
+                            if let Some(reason) =
+                                value["message"].as_str().map(str::trim).filter(|s| {
+                                    !s.is_empty()
+                                        && s.chars().count() <= 300
+                                        && !s.contains(char::is_control)
+                                })
+                            {
+                                return io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    NoAudio(reason.to_owned()),
+                                );
+                            }
+                        }
+                    }
+                    io::Error::other("音频请求返回 502")
                 }
                 ureq::Error::Status(status, _) => {
                     io::Error::other(format!("音频请求返回 {status}"))
@@ -480,7 +504,7 @@ impl HttpRangeSource {
             .name("tf-audio-download".to_owned())
             .spawn(move || {
                 if let Err(error) = download(remote, &worker, temporary, destination) {
-                    worker.state.lock().unwrap().fault = Some(error.to_string());
+                    worker.state.lock().unwrap().fault = Some(error);
                     worker.ready.notify_all();
                 }
             })?;
@@ -495,8 +519,8 @@ impl HttpRangeSource {
             while state.representation.is_none() && state.fault.is_none() {
                 state = source.shared.ready.wait(state).unwrap();
             }
-            if let Some(error) = &state.fault {
-                return Err(io::Error::other(error.clone()));
+            if let Some(error) = state.fault.take() {
+                return Err(error);
             }
             source.seekable = state
                 .representation
@@ -534,7 +558,7 @@ impl Read for HttpRangeSource {
                 return Ok(0);
             }
             if let Some(error) = &state.fault {
-                return Err(io::Error::other(error.clone()));
+                return Err(io::Error::new(error.kind(), error.to_string()));
             }
             (state, _) = self
                 .shared
@@ -994,6 +1018,193 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         let _ = TcpStream::connect(address);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn ape_jumps_to_a_late_packet_over_http_before_the_whole_body_arrives() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let bytes = std::fs::read(Path::new(&dir).join("long.ape")).unwrap();
+        let total = bytes.len();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let shutdown = stop.clone();
+        let worker = thread::spawn(move || {
+            let mut offsets = Vec::new();
+            for next in listener.incoming() {
+                if shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut socket = next.unwrap();
+                let headers = request_headers(&socket);
+                let offset: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range: bytes="))
+                    .and_then(|range| range.strip_suffix('-'))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                offsets.push(offset);
+                // Limit each reply and keep the sequential downloader slower than the local decoder.
+                let end = (offset + 32768).min(total);
+                let size = end - offset;
+                let _ = write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {offset}-{}/{total}\r\nContent-Length: {size}\r\nETag: \"ape\"\r\nConnection: close\r\n\r\n", end - 1);
+                let _ = socket.write_all(&bytes[offset..end]);
+                thread::sleep(Duration::from_millis(3));
+            }
+            offsets
+        });
+        let (mut source, _, seekable) = crate::decoder::SymphoniaDecoder::open_http(
+            audio_http_agent(),
+            format!("http://{address}/stream/1?originals=ape"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(seekable);
+        assert_eq!(source.seek_ms(40_000).unwrap(), 40_000);
+        let mut block = Vec::new();
+        assert_eq!(source.read_frames(&mut block, 4096).unwrap(), 4096);
+        drop(source);
+        stop.store(true, Ordering::Relaxed);
+        let _ = TcpStream::connect(address);
+        let offsets = worker.join().unwrap();
+        assert!(
+            offsets
+                .iter()
+                .any(|&o| (total * 8 / 10..total * 9 / 10).contains(&o)),
+            "{offsets:?}"
+        );
+        assert!(offsets.len() * 32768 < total / 2, "{offsets:?}");
+        let mut file = crate::extended::file(&Path::new(&dir).join("long.ape"), false).unwrap();
+        let mut reference = Vec::new();
+        file.seek_ms(40_000).unwrap();
+        file.read_frames(&mut reference, 4096).unwrap();
+        assert_eq!(block, reference);
+    }
+
+    #[test]
+    fn no_audio_reports_the_server_reason_without_retries() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = request_headers(&socket);
+            let body = r#"{"error":"no_audio","message":"此来源无法转换"}"#;
+            write!(socket, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let err = HttpRangeSource::open(
+            audio_http_agent(),
+            format!("http://{address}/track"),
+            None,
+            None,
+            Arc::default(),
+        )
+        .err()
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(err.to_string(), "此来源无法转换");
+    }
+
+    #[test]
+    fn an_exhausted_stream_is_not_a_playable_or_finished_track() {
+        use crate::{
+            decoder::SymphoniaDecoder, engine::DesktopAudioEngine, pcm_buffer::BufferedPcm,
+        };
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        for ext in ["ape", "flac"] {
+            let bytes = std::fs::read(Path::new(&dir).join(format!("long.{ext}"))).unwrap();
+            let total = bytes.len();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let shutdown = stop.clone();
+            let online = Arc::new(AtomicBool::new(false));
+            let recovered = online.clone();
+            let worker = thread::spawn(move || {
+                let mut failures = 0;
+                for next in listener.incoming() {
+                    if shutdown.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let mut socket = next.unwrap();
+                    let request = request_headers(&socket);
+                    let offset: usize = request
+                        .lines()
+                        .find_map(|s| s.strip_prefix("range: bytes="))
+                        .and_then(|s| s.strip_suffix('-'))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    // Keep the tail available for metadata, lose the next range partway through playback.
+                    let end = if recovered.load(Ordering::Acquire) || offset >= total - 65536 {
+                        total
+                    } else if offset < 1024 * 1024 {
+                        1024 * 1024
+                    } else {
+                        failures += 1;
+                        let _ = write!(socket, "HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                        continue;
+                    };
+                    let _ = write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {offset}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",end-1,end-offset);
+                    let _ = socket.write_all(&bytes[offset..end]);
+                }
+                failures
+            });
+            let open = || {
+                let (source, generation, seekable) = SymphoniaDecoder::open_http(
+                    audio_http_agent(),
+                    format!("http://{address}/track"),
+                    None,
+                    None,
+                )
+                .unwrap();
+                Box::new(BufferedPcm::start(source, seekable, generation).unwrap())
+            };
+            let engine = DesktopAudioEngine::start(true);
+            engine.load_prepared(open(), None, false).unwrap();
+            for _ in 0..500 {
+                if !engine.read_clock().2 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let (position, duration, playing) = engine.read_clock();
+            assert!(
+                !playing && position > 0 && position < duration,
+                "{ext}: {:?}",
+                engine.snapshot()
+            );
+            assert_ne!(engine.source_flags() & crate::engine::READ_FAILED, 0);
+            assert!(
+                engine.resume_sync().is_err(),
+                "{ext} cannot resume a dead reader"
+            );
+            assert_eq!(engine.read_clock(), (position, duration, false));
+            online.store(true, Ordering::Release);
+            engine.stage(open(), None).unwrap();
+            engine.seek_ms(position).unwrap();
+            engine.resume_sync().unwrap();
+            for _ in 0..500 {
+                if engine.read_clock().0 > position {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            stop.store(true, Ordering::Release);
+            let _ = TcpStream::connect(address);
+            assert!(worker.join().unwrap() > 1);
+            assert!(
+                engine.read_clock().0 > position,
+                "{ext}: {:?}",
+                engine.snapshot()
+            );
+            assert_eq!(engine.source_flags(), 0);
+        }
     }
 
     fn request_headers(socket: &TcpStream) -> String {

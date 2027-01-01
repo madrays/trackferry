@@ -226,6 +226,25 @@ class CarServiceTest {
         }
     }
 
+    @Test fun noAudioIsFinalEvenThoughTemporaryGatewaysCanRetry() {
+        val app = RuntimeEnvironment.getApplication()
+        CarMode.choose(app, true)
+        try {
+            val spec = DataSpec(android.net.Uri.parse(MEDIA_ORIGIN))
+            fun error(body: String) = androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
+                502, null, null, emptyMap(), spec, body.toByteArray())
+            fun delay(e: IOException) = CarRetry().getRetryDelayMsFor(LoadErrorInfo(LoadEventInfo(1, spec, 0),
+                MediaLoadData(C.DATA_TYPE_MEDIA), e, 1))
+            val rejected = error("""{"error":"no_audio","message":"此来源无法转换"}""")
+            assertNotEquals(C.TIME_UNSET, delay(error("gateway")))
+            assertEquals(C.TIME_UNSET, delay(rejected))
+            val failure = androidx.media3.common.PlaybackException("error", rejected,
+                androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+            assertFalse(failure.carNetworkFailure())
+        } finally { CarMode.choose(app, false); CarNet.reset() }
+    }
+
+
     @Test fun repeatedStreamFailuresStopUntilANewLoad() {
         val context = RuntimeEnvironment.getApplication()
         CarMode.choose(context, true)

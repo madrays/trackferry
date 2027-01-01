@@ -19,6 +19,16 @@ public enum TfNativeStatus : int
     InternalError = 99,
 }
 
+// 保持原时钟结构体的大小，低位沿用旧库的解码失败标志。
+[Flags]
+public enum AudioSourceFlags : byte
+{
+    None = 0,
+    OriginalDecodeFailed = 1,
+    ReadFailed = 2,
+    AwaitingOutput = 4
+}
+
 /// <summary>
 /// 底层播放时钟原子快照（通过 C-ABI 粗粒度轮询读取，避免跨 FFI 高频回调）。
 /// </summary>
@@ -33,8 +43,8 @@ public struct TfAudioClockSnapshot
     public uint BitDepth;
     public byte IsPlaying;
     public byte IsExclusiveActive;
-    public byte Reserved0;
-    public byte Reserved1;
+    public AudioSourceFlags SourceFlags;
+    public byte PlayedCodec; // 1 MP3, 2 AAC
     public ulong SeekGeneration;
 }
 

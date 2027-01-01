@@ -390,7 +390,11 @@ class AudioCacheManager(
         complete(indexStore.get(trackId, quality))?.let { return it }
         if (!offline) return null
         // 旧版按数字码率保存转码下载。只能在离线起播时选用，不补写兼容键或改动原件。
-        val legacy = if (quality == LibraryAudio.WMA_MP3_CACHE) {
+        val previousWma = if (quality == "original") offlineWma() else null
+        if (previousWma != null) {
+            complete(indexStore.get(trackId, LibraryAudio.WMA_MP3_CACHE))?.takeIf { it.isPinned }?.let { return it }
+        }
+        val legacy = previousWma ?: if (quality == LibraryAudio.WMA_MP3_CACHE) {
             offlineWma()?.takeIf { it.key.trackId == trackId && it.key.audio.wmaMp3 } ?: return null
         } else null
         for (key in downloadQualities) {
@@ -710,7 +714,8 @@ class AudioCacheManager(
 
                     val isPartial = resp.code == 206 && existingOffset > 0L
                     val body = resp.body ?: throw IOException("服务端返回空音频流")
-                    if (!body.contentType().acceptsPlaybackCopy(normalizedQuality == LibraryAudio.WMA_MP3_CACHE)) {
+                    if (!body.contentType().acceptsPlaybackCopy(normalizedQuality == LibraryAudio.WMA_MP3_CACHE,
+                            normalizedQuality == "original" && resp.request.url.queryParameter("wma") == "original")) {
                         throw IOException("服务端没有返回可播放的音频格式")
                     }
                     val contentLength = body.contentLength()
@@ -965,7 +970,7 @@ class AudioCacheManager(
             return null
         }
 
-        private val downloadQualities = QualityTier.entries.map { it.key } + LibraryAudio.OpusOriginal.cacheQuality
+        private val downloadQualities = QualityTier.entries.map { it.key } + LibraryAudio.originalKeys
 
         fun extractQualityFromUri(uriString: String): String? {
             val query = uriString.substringAfter('?', "")

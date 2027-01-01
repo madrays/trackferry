@@ -198,8 +198,11 @@ impl PcmSource for BufferedPcm {
             .map_err(|_| AudioError::Internal("音频解码线程已退出".to_owned()))?;
         self.pending.clear();
         self.frames_after_pending = None;
+        // Acknowledgement is for the requested generation. Until its first PCM
+        // block arrives (including a failed seek), the previous clock is stale.
         self.ended = false;
-        Ok(self.position_ms)
+        self.position_ms = position_ms;
+        Ok(position_ms)
     }
 
     fn position_ms(&self) -> u64 {
@@ -268,5 +271,53 @@ mod tests {
         assert!(engine.seek_ms_with_generation(5_000).unwrap() > 0);
         assert!(check.elapsed() < Duration::from_millis(250));
         release.send(()).unwrap();
+    }
+
+    #[test]
+    fn failed_range_seek_reports_target_for_the_compatibility_copy() {
+        struct Broken(AudioFormatInfo);
+        impl PcmSource for Broken {
+            fn format_info(&self) -> &AudioFormatInfo {
+                &self.0
+            }
+            fn read_frames(&mut self, out: &mut Vec<f32>, _: usize) -> AudioResult<usize> {
+                out.resize(128, 0.0);
+                Ok(64)
+            }
+            fn seek_ms(&mut self, _: u64) -> AudioResult<u64> {
+                Err(AudioError::OriginalDecode)
+            }
+            fn position_ms(&self) -> u64 {
+                10_020
+            } // 20 ms null output latency
+        }
+        let source = Broken(AudioFormatInfo {
+            sample_rate: 44100,
+            channels: 2,
+            bit_depth: 16,
+            duration_ms: 120_000,
+            codec_name: "APE".into(),
+        });
+        let buffered = BufferedPcm::start(Box::new(source), true, Arc::default()).unwrap();
+        let engine = DesktopAudioEngine::start(true);
+        engine
+            .load_prepared(Box::new(buffered), None, false)
+            .unwrap();
+        for _ in 0..500 {
+            if engine.read_clock().0 == 10_000 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(engine.read_clock().0, 10_000);
+        engine.seek_ms_with_generation(60_000).unwrap();
+        for _ in 0..500 {
+            if engine.original_failed() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(engine.original_failed());
+        assert_eq!(engine.read_clock().0, 60_000);
     }
 }

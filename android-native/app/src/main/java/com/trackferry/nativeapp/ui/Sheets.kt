@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import com.trackferry.audio.LocalFormats
 import androidx.compose.ui.platform.LocalDensity
 import com.trackferry.nativeapp.data.downloadable
 import androidx.compose.ui.semantics.semantics
@@ -3976,7 +3977,9 @@ internal fun QualitySheetContent(
                 },
             )
             Text(
-                text = if (currentTrack?.isLibraryWma == true) {
+                text = if (currentTrack?.isLibraryWma == true && LocalFormats.available) {
+                    "选择原文件时在手机上解码 WMA，播放失败会改用 MP3 320k。其他档位用 MP3 320k。"
+                } else if (currentTrack?.isLibraryWma == true) {
                     "这首 WMA 在手机上用 MP3 320k 播放和离线保存。上面的音质选择对其他歌曲生效。"
                 } else if (currentTier == QualityTier.Original) {
                     "照原文件放，无损就是无损。在外网、流量或网速不够时，选个小一点的码率，同一首歌接着放不断。"

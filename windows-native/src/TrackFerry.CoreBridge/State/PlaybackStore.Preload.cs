@@ -65,16 +65,23 @@ public sealed partial class PlaybackStore
         if (_repository is not CoreMusicRepository core)
         {
             var uri = await _repository.ResolveStreamUriAsync(track, quality, ct).ConfigureAwait(false);
-            if (current()) await _audioEngine.LoadTrackAsync(track, uri, gaplessPreload: false, ct).ConfigureAwait(false);
+            if (current()) await _audioEngine.LoadPausedAsync(track, uri, ct).ConfigureAwait(false);
             return;
         }
-        var source = await core.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
-        if (!current()) return;
-        if (source.Track.IsLibraryWma())
-            await LoadLocalWmaAsync(source.Track, source.Uri, current, ct).ConfigureAwait(false);
-        else
-            await core.PlaybackCache.LoadAsync(_audioEngine, track, source.Uri,
-                _routeManager.CurrentRoute == NetworkRouteKind.Disconnected, _utcNowProvider(), current, ct).ConfigureAwait(false);
+        try
+        {
+            var source = await core.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
+            if (!current()) return;
+            if (source.Track.IsLibraryWma() && !core.HasLocalDecoder)
+                await LoadLocalWmaAsync(source.Track, source.Uri, current, ct).ConfigureAwait(false);
+            else
+                await LoadSourceAsync(core, source.Track, source.Uri, current, ct).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OperationCanceledException && current())
+        {
+            await StopLocalAudioAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private Task StopLocalAudioAsync(CancellationToken ct) =>
@@ -101,11 +108,12 @@ public sealed partial class PlaybackStore
         }
         _stableFrom = double.NaN;
         _adoptedGeneration = Interlocked.Increment(ref _playRequestGeneration);
-        Interlocked.Exchange(ref _pendingHistory, _adoptedGeneration);
+        Volatile.Write(ref _history, new LocalHistory(_adoptedGeneration));
         _searchChoice = null;
         CancelSeek();
         var clock = _audioEngine.ReadClockSnapshot();
         CurrentTrack = track;
+        ObserveCodec(clock.PlayedCodec);
         PositionSeconds = clock.PositionSeconds;
         DurationSeconds = clock.DurationSeconds > 0 ? clock.DurationSeconds : track.Duration.TotalSeconds;
         BufferedSeconds = clock.BufferedSeconds;
@@ -113,7 +121,7 @@ public sealed partial class PlaybackStore
         OnPropertyChanged(nameof(DisplayedPositionSeconds));
         ReloadLyricsFor(track);
         CurrentTrackChanged?.Invoke(this, track);
-        ObserveLocalStart(track, clock);
+        if (!HandleSourceFailure(clock)) ObserveLocalStart(track, clock);
         _ = ReportProgressAsync(force: true);
         return true;
     }
@@ -122,8 +130,8 @@ public sealed partial class PlaybackStore
     private void ObserveLocalStart(TrackItem song, in TfAudioClockSnapshot clock)
     {
         var generation = Volatile.Read(ref _playRequestGeneration);
-        if (Volatile.Read(ref _pendingHistory) != generation) return;
-        if (clock.PositionSeconds <= 0)
+        if (Volatile.Read(ref _history) is not { Recorded: false } history || history.Generation != generation) return;
+        if (clock.SourceFlags.HasFlag(AudioSourceFlags.AwaitingOutput) || clock.PositionSeconds <= 0)
         {
             if (clock.IsPlaying == 0 && LocalPlaying && generation == _adoptedGeneration)
             {
@@ -138,7 +146,7 @@ public sealed partial class PlaybackStore
         }
         // 极短的歌可能第一次读到进度时就已播完。引擎在曲终把总长校正为实际播放位置。
         if (clock.IsPlaying == 0 && (!LocalPlaying || clock.PositionSeconds != clock.DurationSeconds)) return;
-        if (Interlocked.CompareExchange(ref _pendingHistory, -1, generation) != generation) return;
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _history, history with { Recorded = true }, history), history)) return;
         ConfirmSearch(song, generation);
         LocalPlaybackStarted?.Invoke(song);
     }

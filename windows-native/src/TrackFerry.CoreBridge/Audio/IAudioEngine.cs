@@ -51,6 +51,11 @@ public interface IAudioEngine : IDisposable
     /// </summary>
     Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default);
 
+    // Native output can install a source without a write. The store then seeks
+    // and applies the latest playback intent, including pauses during loading.
+    Task LoadPausedAsync(TrackItem track, string streamUri, CancellationToken ct)
+        => LoadTrackAsync(track, streamUri, false, ct);
+
     Task PlayAsync(CancellationToken ct = default);
     Task PauseAsync(CancellationToken ct = default);
     Task StopAsync(CancellationToken ct = default);

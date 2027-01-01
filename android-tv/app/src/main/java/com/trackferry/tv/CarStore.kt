@@ -372,8 +372,16 @@ internal object CarStore {
         return if (target?.exact == true) target.kbps in have else have.isNotEmpty()
     }
 
-    private fun chooseCopy(track: Long, want: Int, mine: String): Int {
-        val have = stored(track, mine)
+    // A fallback is scoped to the URI of this queue entry. Keep the original on disk,
+    // but never use its slot (0) to satisfy a request for a compatible copy.
+    private fun eligible(track: Long, uri: Uri, mine: String = owner()): Set<Int> {
+        val copies = stored(track, mine)
+        return if (uri.compatibleOnly) copies - 0 else copies
+    }
+
+    private fun chooseCopy(track: Long, uri: Uri, want: Int, mine: String): Int? {
+        val have = eligible(track, uri, mine)
+        if (uri.compatibleOnly) return have.maxOrNull()
         val target = CarLibrary.target(mine, track)
         if (target?.exact == true && target.kbps in have) return target.kbps
         return pickCopy(want, have, CarNet.offline.value || target != null)
@@ -382,7 +390,7 @@ internal object CarStore {
     /** 没网时这个条目放不放得出来。放到一半的只认原来那一份。 */
     fun playable(uri: Uri?): Boolean {
         val track = uri?.getQueryParameter("track")?.toLongOrNull() ?: return false
-        val have = stored(track)
+        val have = eligible(track, uri)
         return pins[uri.toString()]?.let { it in have } ?: have.isNotEmpty()
     }
     /** 关车机时从当前秒数继续，请求实际听到的码率，可能与最初要的不同。 */
@@ -854,12 +862,18 @@ internal object CarStore {
             val want = spec.uri.getQueryParameter("kbps")?.toIntOrNull() ?: 0
             if (cache == null || CarMode.keep.value == CarKeep.Off && !kept(track) && fixed == null && pins[asked] == null) {
                 // 缓存还没打开时也要记住版本，后续 Range 不能改读另一份。
-                choice = want
+                choice = want.takeUnless { spec.uri.compatibleOnly }
                 on = plain
                 return plain.open(spec)
             }
             val pinned = fixed ?: pins[asked]
-            val copy = pinned ?: chooseCopy(track, want, mine)
+            val copy = pinned ?: chooseCopy(track, spec.uri, want, mine)
+            if (copy == null) {
+                // No stored MP3. The original and the server fallback must not share a cache key.
+                choice = null
+                on = plain
+                return plain.open(spec)
+            }
             val key = carKey(mine, track, copy)
             // 没有别的可用副本时，选回原码率也不能让新条目读到待删文件。
             val usable = synchronized(CarStore) {

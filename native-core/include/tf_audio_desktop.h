@@ -28,9 +28,19 @@ void tf_audio_free_string(char* ptr);
 /** 播放本地音频文件（FLAC / WAV / MP3 / AAC / ALAC），NaN 表示无 ReplayGain 元数据。 */
 char* tf_audio_play_file(TfAudioHandle* handle, const char* path, float track_gain_db, float peak);
 
+/** 可替换解码库已装好时返回 1。原件解码失败与读流中断分开报告。 */
+uint8_t tf_audio_desktop_has_decoder(void);
+TfAudioPreparedSource* tf_audio_desktop_prepare_stream(
+    TfAudioHandle* handle, const char* url, const char* bearer, const char* cache_path, uint8_t* decode_error
+);
 TfAudioPreparedSource* tf_audio_desktop_prepare_http(
     TfAudioHandle* handle, const char* url, const char* bearer, const char* cache_path
 );
+/** reason 非空时用 tf_audio_free_string 释放。 */
+TfAudioPreparedSource* tf_audio_desktop_prepare_stream_ex(
+    TfAudioHandle* handle, const char* url, const char* bearer, const char* cache_path, uint8_t* decode_error, char** reason
+);
+/** 加载模式 0 立即播放，1 预加载，2 装入后暂停，定位完成后再决定是否播放。 */
 int32_t tf_audio_desktop_load_prepared(
     TfAudioHandle* handle, TfAudioPreparedSource* source, double replay_gain_db, uint8_t gapless_preload
 );

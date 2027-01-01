@@ -47,6 +47,27 @@ public static class TfAudioNative
         byte gaplessPreload);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern byte tf_audio_desktop_has_decoder();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern IntPtr tf_audio_desktop_prepare_stream_ex(
+        SafeTfAudioHandle audioHandle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string uri,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? bearerToken,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? cachePath, out byte decodeError, out IntPtr reason);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern void tf_audio_free_string(IntPtr text);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern IntPtr tf_audio_desktop_prepare_stream(
+        SafeTfAudioHandle audioHandle,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string uri,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? bearerToken,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? cachePath,
+        out byte decodeError);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern IntPtr tf_audio_desktop_prepare_http(
         SafeTfAudioHandle audioHandle,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string uri,

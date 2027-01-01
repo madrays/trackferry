@@ -8,6 +8,7 @@ pub mod decoder;
 pub use tf_dsp as dsp;
 pub mod engine;
 pub mod error;
+mod extended;
 pub mod ffi;
 pub mod output;
 mod pcm_buffer;
