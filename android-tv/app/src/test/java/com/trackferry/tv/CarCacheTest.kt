@@ -737,6 +737,54 @@ class CarCacheTest {
         } finally { player.release() }
     }
 
+    @Test fun offlineDecoderFailureSkipsToAStoredSongIncludingRepeatedSteps() = runBlocking {
+        val song = NasTrack(1, "本机不能解码", "", "", "", 0)
+        val next = song.copy(id = 2)
+        CarKeeper.select(app, song)
+        CarStore.writer(1, 0)!!.cache()
+        CarStore.writer(2, 320)!!.cache()
+        CarNet.lost()
+        val player = ExoPlayer.Builder(app).build()
+        try {
+            player.setMediaItems(listOf(song.mediaItem(true), next.mediaItem(true)))
+            player.play()
+            val uri = player.currentMediaItem!!.localConfiguration!!.uri
+            read(DataSpec(uri))
+            assertTrue(CarStore.playable(uri))
+            val failure = PlaybackException("decoder", com.trackferry.audio.DecodeError(),
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+            coroutineScope { CarDriver(player, this).onPlayerError(failure) }
+            coroutineScope { CarDriver(player, this).step() }
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(listOf(0, 320), rates)
+            assertEquals(200L, CarStore.used.value)
+        } finally { player.release() }
+    }
+
+    @Test fun rejectedOriginalIsNotAPlayableCopyOfTheCompatibilityRequest() = runBlocking {
+        val song = NasTrack(1, "曲目", "", "", "", 0)
+        CarStore.writer(1, 0)!!.cache()
+        CarNet.lost()
+        val original = song.mediaItem(true).localConfiguration!!.uri
+        val compatible = original.buildUpon().appendQueryParameter("compat", "1").build()
+        assertTrue(CarStore.playable(original))
+        assertFalse(CarStore.playable(compatible))
+    }
+
+
+    @Test fun compatiblePlaybackUsesStoredCompressedBytesInsteadOfRequestingOrOpeningTheOriginal() = runBlocking {
+        CarStore.writer(1, 0)!!.cache()
+        CarStore.writer(1, 192)!!.cache()
+        val original = mediaUri("1", "", "")
+        val compatible = original.buildUpon().appendQueryParameter("compat", "1").build()
+        CarNet.lost()
+        val spec = DataSpec(compatible)
+        assertTrue(CarStore.playable(compatible))
+        assertEquals(192.toByte(), read(spec))
+        assertEquals(192.toByte(), read(spec.subrange(12)))
+        assertEquals(listOf(0, 192), rates)
+    }
+
     @Test fun badKeptAudioSurvivesReconciliationSkipsAndWaitsForUserRetry() = runBlocking {
         val song = NasTrack(1, "车机不支持", "", "", "", 0)
         val next = song.copy(id = 2)

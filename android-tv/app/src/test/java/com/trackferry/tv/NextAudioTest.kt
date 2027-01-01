@@ -152,6 +152,26 @@ class NextAudioTest {
         assertEquals("mp3", url(false, "&compat=1").queryParameter("wma"))
     }
 
+    @Test fun sameSongReportsAChangeWhenTheSelectedAudioSwitchesToMp3() {
+        var mime = androidx.media3.common.MimeTypes.AUDIO_RAW
+        val view = object : ForwardingPlayer(player) {
+            override fun getCurrentTracks(): androidx.media3.common.Tracks {
+                val format = androidx.media3.common.Format.Builder().setSampleMimeType(mime).setAverageBitrate(192000).build()
+                val group = androidx.media3.common.Tracks.Group(androidx.media3.common.TrackGroup(format),
+                    false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true))
+                return androidx.media3.common.Tracks(listOf(group))
+            }
+        }
+        val direct = view.snapshot()
+        mime = androidx.media3.common.MimeTypes.AUDIO_MPEG
+        val copied = view.snapshot(direct.items)
+        assertNotEquals(direct, copied)
+        val original = TvTech("APE", "lossless", true)
+        assertEquals(original, direct.playedQuality(original))
+        assertEquals("MP3 192k", copied.playedQuality(original)?.label)
+        assertNotEquals("lossless", copied.playedQuality(original)?.tier)
+    }
+
     @After fun stop() {
         ahead.close()
         finish()

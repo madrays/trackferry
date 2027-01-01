@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.audio.noAudioReason
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.ConnectivityManager
@@ -480,6 +481,7 @@ internal object CarKeeper {
                     ?: causes.filterIsInstance<TvHttpError>().firstOrNull()?.status
                 val space = causes.filterIsInstance<NoRoom>().firstOrNull()
                 val t = actual(old)
+                val refusal = error.noAudioReason()
                 val next = when {
                     status == 401 -> { rejected(nas); t }
                     // 一个片段都没写下时 SimpleCache 会回收空键，保留响应头里的真实长度。
@@ -493,6 +495,7 @@ internal object CarKeeper {
                         val reset = t.copy(restarts = old.restarts + 1, attempts = 0, next = 0, bytes = 0, total = 0)
                         if (reset.restarts >= 3) reset.copy(phase = KeepPhase.Failed, reason = "音频长度或版本反复变化") else reset
                     }
+                    refusal != null -> t.copy(phase = KeepPhase.Failed, next = 0, reason = refusal)
                     status == 404 -> t.copy(phase = KeepPhase.Missing, reason = "曲库里没有了")
                     status != null && !temporaryStatus(status) -> t.copy(phase = KeepPhase.Failed, reason = "HTTP $status")
                     error is CancellationException || CarStore.busy(id) -> t.copy(next = SystemClock.elapsedRealtime() + 1_000)

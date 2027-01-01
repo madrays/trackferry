@@ -97,6 +97,7 @@ class CarKeeperTest {
                         val songs = ids.joinToString(",") { n -> """{"id":$n,"title":"歌$n","duration_ms":180000}""" }
                         """{"tracks":[$songs,{"id":0,"title":"在线","online":"x"}]}""".toByteArray()
                     }
+                    audio && status == 502 -> """{"error":"no_audio","message":"曲库无法转换"}""".toByteArray()
                     audio -> ByteArray(if (large) 4 shl 20 else if (id in oversized) 4096 else 512) { id.toByte() }
                     else -> "{}".toByteArray()
                 }
@@ -179,6 +180,21 @@ class CarKeeperTest {
             assertEquals(300, result.queue(KeepKey.of(list))!!.tracks.size)
             assertTrue(done.all { counts[it] == 1 })
         } finally { second.cancelAndJoin() }
+    }
+
+    @Test fun refusedConversionStopsKeepingAndPreservesTheSpecificReason() = runBlocking {
+        count = 1
+        status = 502
+        CarKeeper.select(app, list)
+        CarKeeper.allowMetered(app, true)
+        CarKeeper.grant(true)
+        val monitor = launch(Dispatchers.IO) { CarKeeper.monitor(app) { _, _ -> } }
+        try {
+            val result = await { it.status == KeepStatus.Failed || (counts[1] ?: 0) > 1 }
+            assertEquals(1, counts[1])
+            assertEquals(KeepPhase.Failed, result.songs.getValue(1).phase)
+            assertEquals("曲库无法转换", result.songs.getValue(1).reason)
+        } finally { monitor.cancelAndJoin() }
     }
 
     @Test fun waitsForHotspotConsentThenReportsMissingAndRetries() = runBlocking {

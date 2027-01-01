@@ -306,6 +306,7 @@ internal class NextAudio(
     }
 
     private fun storeInCar(request: NextRequest, item: MediaItem, id: Long) {
+        if (request.uri.compatibleOnly) return
         val nas = request.nas
         val want = request.uri.getQueryParameter("kbps")?.toIntOrNull() ?: return
         CarStore.open(context)

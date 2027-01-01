@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.audio.noAudioReason
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import android.content.Context
 import android.view.View
@@ -126,7 +127,23 @@ internal data class Playback(
     val origin: String = "",
     val byName: Boolean = false,
     val mode: String = "loop",
+    val selectedAudio: androidx.media3.common.Format? = null,
+    val refusal: String? = null,
 )
+
+/** Tech describes the library file. A selected compressed audio track describes what is playing. */
+internal fun Playback.playedQuality(source: TvTech?): TvTech? {
+    val stored = source?.takeIf { it.label.isNotBlank() }
+    val audio = selectedAudio ?: return stored
+    val codec = when (audio.sampleMimeType) {
+        androidx.media3.common.MimeTypes.AUDIO_MPEG -> "MP3"
+        androidx.media3.common.MimeTypes.AUDIO_AAC -> "AAC"
+        else -> return stored
+    }
+    val rate = audio.averageBitrate.takeIf { it > 0 } ?: audio.bitrate
+    val label = if (rate > 0) "$codec ${(rate + 500) / 1000}k" else codec
+    return TvTech(label, "high", true)
+}
 
 internal fun nextPlayMode(current: String): String = when (current) {
     "loop" -> "one"
@@ -172,6 +189,9 @@ internal fun Player.snapshot(items: List<MediaItem> = List(mediaItemCount, ::get
         playWhenReady, isCurrentMediaItemSeekable, playerError != null, shuffleModeEnabled, repeatMode == Player.REPEAT_MODE_ONE,
         extraStr("source"), extraStr("origin"),
         byName, modeName(),
+        currentTracks.groups.firstOrNull { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSelected }
+            ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) },
+        playerError.noAudioReason(),
     )
 }
 
@@ -274,6 +294,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     var acquire by remember(nas) { mutableStateOf<TvAcquire?>(null) }
     var writing by remember(nas, nasKey) { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+    LaunchedEffect(player) { PlaybackService.refusals.collect { notice = it } }
     var playlistSong by remember { mutableStateOf<PlaylistSong?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(nas, nasKey) {
@@ -515,7 +536,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val seek: (Long) -> Unit = { target -> if (playback.seekable) player.seekTo(target.coerceIn(0, playback.duration.coerceAtLeast(0))) }
     val status = when {
         waiting -> "没网，这些歌没存，连上就接着放"
-        playback.failed -> "播放失败，可以重试"
+        playback.failed -> playback.refusal ?: "播放失败，可以重试"
         playback.state == Player.STATE_BUFFERING -> "正在缓冲"
         playback.playing -> "正在播放"
         playback.state == Player.STATE_ENDED -> "已播完"
@@ -679,7 +700,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp)
                             val credit = listOf(playback.artist, playback.album).filter { it.isNotBlank() }.joinToString("  ·  ")
                             val stored = tech
-                            val quality = stored?.takeIf { it.label.isNotBlank() }
+                            val quality = playback.playedQuality(stored)
                             // 在线歌显示原始平台（Subsonic 叠右下角角标）；曲库歌按 /api/tech 标出真实存放来源（飞牛/文件夹/媒体服务器/曲库）
                             val from = playedFrom(onlineKey, playback.source, playback.origin, stored)
                             if (!low && (credit.isNotBlank() || quality != null || from != null)) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -699,10 +720,9 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 }
                                 // 音质贴在歌手后面，歌手再长也只截歌手，音质整段留着
                                 quality?.let { q ->
-                                    val copy = playback.items.getOrNull(playback.itemIndex)?.mediaMetadata?.extras?.getBoolean("compatible") == true
-                                    Text(if (copy) "MP3 320k" else q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
+                                    Text(q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
                                         .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        color = if (!copy && (q.tier == "hires" || q.tier == "lossless")) Accent else Ink.copy(alpha = .72f),
+                                        color = if (q.tier == "hires" || q.tier == "lossless") Accent else Ink.copy(alpha = .72f),
                                         fontSize = if (short) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                             }
