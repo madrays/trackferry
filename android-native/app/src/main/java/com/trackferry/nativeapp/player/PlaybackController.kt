@@ -1417,25 +1417,22 @@ class PlaybackController(
                 val useServer = online && !network.isOffline && (track == null || total != null)
                 val target = if (!onPhone) activeRemoteTarget() else null
                 check(onPhone || before.outputTargetId == "local" || target != null) { "找不到目标播放设备" }
-                if (target?.kind == OutputKind.Tv && (folder != null || (total ?: 0) > ListRules.MAX_QUEUE)) {
-                    error("电视最多接收 20,000 首")
-                }
                 val view = when {
                     !useServer -> null
                     folder == null -> api.library(sort, track, mode, total)
                     else -> try { api.folder(folder, mode) } catch (_: java.io.IOException) { null }
                 }
                 if (!current()) return@launch
-                if (target?.kind == OutputKind.Tv && (view?.optInt("total") ?: 0) > ListRules.MAX_QUEUE)
-                    error("电视最多接收 20,000 首")
-                if (view != null && target != null && target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast)) {
+                val longTv = target?.kind == OutputKind.Tv && (view?.optInt("total") ?: 0) > ListRules.MAX_QUEUE
+                if (view != null && target != null && (longTv || target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast))) {
                     val from = JSONObject().put("session", view.getString("id"))
                     network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), 0,
                         if (folder == null) 0L else view.getLong("position_ms"), view.getString("mode"),
                         playlistId = folder?.let { view.optString("playlist_id").ifBlank { it.playbackId } },
                         sessionMs = if (folder == null) 0L else System.currentTimeMillis(),
                         listName = view.optString("list"), drift = false, from = from).getOrThrow()
-                    if (current()) store.showSuccess("已送往 ${target.name}")
+                    if (current()) store.showSuccess(if (longTv) "共 ${view.getInt("total")} 首，电视本次播放 ${ListRules.MAX_QUEUE} 首"
+                        else "已送往 ${target.name}")
                     return@launch
                 }
                 val session = try { view?.let { api.read(it) } } catch (e: java.io.IOException) {
@@ -1878,7 +1875,6 @@ class PlaybackController(
         val sourceTracks = incoming?.tracks ?: sourceSnap?.tracks ?: sourceTv?.tracks ?: s.queue
         val sourceIndex = incoming?.index ?: sourceSnap?.index ?: sourceTv?.index ?: s.currentIndex
         if (!moving && targetId != "local" && sourceTracks.size > ListRules.MAX_QUEUE) {
-            if (target.kind == OutputKind.Tv) return Result.failure(IllegalStateException("电视最多接收 20,000 首，无法完整接力"))
             val bound = boundSession?.takeIf { it.tracks === sourceTracks && it.mode.wire == sourceMode }
             val id = try {
                 if (bound == null) sessions.save(sourceTracks, sourceIndex, s.playMode, sourcePosition)

@@ -54,6 +54,8 @@ class LargeFolderPlaybackTest {
     @Volatile private var creation = JSONObject()
     @Volatile private var handoff = JSONObject()
     @Volatile private var paused = false
+    @Volatile private var tvConfirmed = false
+    @Volatile private var phonePaused = false
     @Volatile private var failure = 0
     private var index = 0
     private var shuffle = false
@@ -82,7 +84,11 @@ class LargeFolderPlaybackTest {
                 }
                 """{"version":1,"full_sync":true,"has_more":${end < count},"next_cursor":$end,"tracks":[$rows]}"""
             }
-            "outputs" -> """{"speakers":[{"id":"speaker","online":true}]}"""
+            "outputs" -> """{"speakers":[{"id":"speaker","online":true}],"tvs":[{"id":"tv","online":true}]}"""
+            "commands" -> {
+                handoff = body()
+                """{"confirmed":$tvConfirmed}"""
+            }
             "play-sessions" -> {
                 creation = body()
                 if (failure != 0) {
@@ -128,6 +134,7 @@ class LargeFolderPlaybackTest {
             override fun getCurrentMediaItem() = media
             override fun prepare() = Unit
             override fun play() = Unit
+            override fun pause() { phonePaused = true }
             override fun getPlayWhenReady() = true
             override fun isPlaying() = true
         })
@@ -207,6 +214,34 @@ class LargeFolderPlaybackTest {
                 }
             } finally { phone.shutdown() }
         }
+    }
+
+    @Test fun longTvRelayKeepsThePhonePlayingUntilConfirmed() = runBlocking {
+        repo.refreshOutputs().getOrThrow()
+        val phone = phone()
+        try {
+            phone.store.setPlayMode(PlayMode.Sequential)
+            phone.startFolder(folder)
+            phonePaused = false
+            for (confirmed in listOf(false, true)) {
+                tvConfirmed = confirmed
+                val moving = async { phone.switchOutputTo("tv") }
+                waitFor { moving.isCompleted }
+                assertEquals(confirmed, moving.await().isSuccess)
+                assertEquals(confirmed, phonePaused)
+                assertEquals(if (confirmed) "tv" else "local", phone.store.state.value.outputTargetId)
+                assertEquals("q", handoff.getJSONObject("from").getString("session"))
+                assertEquals(playlist, handoff.getString("playlist_id"))
+                assertEquals(7200L, handoff.getLong("position_ms"))
+                assertTrue(handoff.getBoolean("wait_for_confirmation"))
+                assertFalse(handoff.has("items"))
+            }
+            handoff = JSONObject()
+            phone.startFolder(folder.copy(trackId = "170000"))
+            assertEquals(170000, creation.getInt("track_id"))
+            assertEquals("q", handoff.getJSONObject("from").getString("session"))
+            assertEquals(0L, handoff.getLong("position_ms"))
+        } finally { phone.shutdown() }
     }
 
     @Test fun resumeRelayRestartAndOfflineAdvanceKeepTheFullRound() = runBlocking {

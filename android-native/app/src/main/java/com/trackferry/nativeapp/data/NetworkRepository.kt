@@ -2151,9 +2151,7 @@ class NetworkRepository(
         if (from != null || queue.size > ListRules.MAX_QUEUE) {
             val owner = ListSession()
             return runCatching {
-                check(target.kind == OutputKind.XiaoAi || target.kind == OutputKind.Cast) {
-                    "电视最多接收 20,000 首，无法完整接力，原设备继续播放"
-                }
+                check(target.kind != OutputKind.Local) { "请选择远端设备" }
                 val source = from ?: JSONObject().put("session", PlaySessions(owner).save(
                     queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
                 ))

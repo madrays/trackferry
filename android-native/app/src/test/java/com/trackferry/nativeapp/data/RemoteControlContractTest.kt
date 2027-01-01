@@ -272,8 +272,14 @@ class RemoteControlContractTest {
         assertFalse(body.has("items"))
         assertTrue(body.getBoolean("wait_for_confirmation"))
         lastBody.set("")
-        assertTrue(repository.handoffToRemote(cast.copy(kind = OutputKind.Tv), source.tracks, 0, 80L, from = from).isFailure)
-        assertEquals("", lastBody.get())
+        // 配对电视也由服务端从原设备取，不能把快照中的一首当作整份送走。
+        repository.handoffToRemote(cast.copy(kind = OutputKind.Tv), source.tracks, 0, 80L, from = from).getOrThrow()
+        val tv = JSONObject(lastBody.get())
+        assertEquals("r4", tv.getJSONObject("from").getString("revision"))
+        assertEquals("e3", tv.getJSONObject("from").getString("entry"))
+        assertEquals(80L, tv.getLong("position_ms"))
+        assertTrue(tv.getBoolean("wait_for_confirmation"))
+        assertFalse(tv.has("items"))
     }
 
     @Test
