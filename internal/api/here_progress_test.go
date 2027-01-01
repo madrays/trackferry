@@ -268,6 +268,11 @@ func TestOnlineKeepFailureDoesNotHoldPlayback(t *testing.T) {
 		if r.Header.Get("Range") != "" {
 			return false
 		}
+		select {
+		case <-release: // 下一次重播时平台已经恢复。
+			return false
+		default:
+		}
 		started <- struct{}{}
 		<-release
 		w.Header().Set("Content-Type", "audio/mpeg")
@@ -309,6 +314,14 @@ func TestOnlineKeepFailureDoesNotHoldPlayback(t *testing.T) {
 		t.Fatal("缺少最近一次失败原因", st.Last)
 	}
 	get("8000")
+	get("0")
+	f.native(t, 2, 0)
+	f.now = f.now.Add(20 * time.Second)
+	f.native(t, 2, 20)
+	f.wait(t, nil)
+	if st := f.s.Cache.Status(); st.Songs != 1 || st.Last == nil || !st.Last.OK {
+		t.Fatal("重播同一首后没有重新保存", st.Last)
+	}
 }
 
 func TestHereProgressKeepsTheReplacement(t *testing.T) {
