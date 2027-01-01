@@ -66,7 +66,7 @@ export function Sources() {
       )}
       {cache && (
         <div className="kept">
-          <div><b>听过的歌留一份</b><small>{cache.on ? <>已存 <span className="num">{cache.songs}</span> 首，{size(cache.bytes)}{cache.fallback ? '；选的位置写不进去，暂放在另一处' : ''}</> : '关着：每次都从线上取'}</small></div>
+          <div><b>听过的歌留一份</b><small>{cache.on ? <>线上歌听满约 20 秒后，服务器会存下整首。已存 <span className="num">{cache.songs}</span> 首，{size(cache.bytes)}{cache.fallback ? '；选的位置写不进去，暂放在另一处' : ''}</> : '开启后，服务器会存下听满约 20 秒的线上歌。'}</small></div>
           <span className="kept-acts">
           <button className="btn btn-small btn-quiet" onClick={() => goToSetting('storage')}>去看看</button>
           <label className="switch"><input type="checkbox" role="switch" checked={cache.on} aria-label="听过的歌留一份" onChange={async (e) => {

@@ -1204,6 +1204,7 @@ public sealed partial class SettingsPage : Page
 
             var opts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
             var keepChk = new CheckBox { Content = "听过的存到本机", IsChecked = cur.Keep };
+            ToolTipService.SetToolTip(keepChk, "需开启「听过的歌留一份」。听满约 20 秒后，整首存到 TrackFerry 服务器。");
             keepChk.Click += async (_, _) => NotifyFeedback((await _services.ApiClient.UpdateSubsonicKeepAsync(cur.Id, keep: keepChk.IsChecked == true)).Message);
             var keepMp3Chk = new CheckBox { Content = "存本机转 MP3", IsChecked = cur.KeepMp3 };
             keepMp3Chk.Click += async (_, _) => NotifyFeedback((await _services.ApiClient.UpdateSubsonicKeepAsync(cur.Id, keepMp3: keepMp3Chk.IsChecked == true)).Message);

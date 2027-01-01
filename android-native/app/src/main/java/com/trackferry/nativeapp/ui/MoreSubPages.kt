@@ -7777,7 +7777,7 @@ FolderSettingCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("听过的歌留一份", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
                         Text(
-                            text = if (cacheSongsOn) "已存 $cachedSongsCount 首，$cachedSongsMb MB" + (if (extraUi.storageFallback) "；选的位置写不进去，暂放在另一处" else "") else "关着：每次都从线上取",
+                            text = if (cacheSongsOn) "线上歌听满约 20 秒后，服务器会存下整首。已存 $cachedSongsCount 首，$cachedSongsMb MB" + (if (extraUi.storageFallback) "；选的位置写不进去，暂放在另一处" else "") else "开启后，服务器会存下听满约 20 秒的线上歌。",
                             color = palette.ink3,
                             fontSize = DesignTokens.TypeSize.micro,
                         )
@@ -9387,7 +9387,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                     placeTag = if (storageSongsPlace == "cache") "缓存目录" else "数据目录",
                     path = if (storageSongsPlace == "cache" && storageCacheDir.isNotBlank()) "$storageCacheDir/songs" else "$storageDataDir/cache/songs",
                     summary = if (cacheSongsOn) "$cachedSongsCount 首 · $cachedSongsMb MB" else "不存",
-                    description = "音箱放满 20 秒的线上歌整首存一份，下次直接从这里放。关掉会清掉已存的。",
+                    description = "线上歌听满约 20 秒后，服务器会存下整首。下次优先从这里放。关闭会清空已存的歌。",
                     trailingSwitch = cacheSongsOn to { on ->
                         val prev = cacheSongsOn
                         cacheSongsOn = on

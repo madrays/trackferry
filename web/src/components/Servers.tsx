@@ -189,7 +189,7 @@ export function ServersCard() {
                     <li>
                       <span className="srv-opt-text">
                         <b>听过的存到本机</b>
-                        <small>{!s.keep ? '不存，每次都从服务器取' : cacheOff ? '「缓存与空间」里线上歌留一份关着，打开后才会存' : `音箱放过约 20 秒整首存下，${kept?.songs ? `已存 ${kept.songs.toLocaleString('zh-CN')} 首 · ${size(kept.bytes)}` : '还没存过'}`}</small>
+                        <small>{!s.keep ? '不再保存，已存的歌可以继续用' : cacheOff ? '「缓存与空间」里线上歌留一份关着，打开后才会存' : `听满约 20 秒后，整首存到 TrackFerry 服务器。${kept?.songs ? `已存 ${kept.songs.toLocaleString('zh-CN')} 首 · ${size(kept.bytes)}` : '还没存过'}`}</small>
                       </span>
                       <label className="switch"><input type="checkbox" role="switch" checked={s.keep} disabled={busy === s.id} onChange={(e) => audioPrefs(s, { keep: e.target.checked })} aria-label={`${s.name}听过的歌存到本机`} /><span /></label>
                     </li>

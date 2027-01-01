@@ -689,7 +689,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
                             <TextBlock Text="听过的歌留一份" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                            <TextBlock TextWrapping="Wrap" Text="音箱放满 20 秒的线上歌整首存一份，下次直接从这里放；关着每次都从线上取（与缓存区联动）" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
+                            <TextBlock TextWrapping="Wrap" Text="线上歌听满约 20 秒后，服务器会存下整首。下次优先从这里放。关闭会清空已存的歌。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                         </StackPanel>
                         <ToggleSwitch x:Name="KeepOnlineSongSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="OnCacheSongsToggled" />
                     </Grid>
@@ -1073,7 +1073,7 @@
                             <ComboBoxItem Content="50 GB" Tag="51200" />
                             <ComboBoxItem Content="不限" Tag="-1" />
                         </ComboBox>
-                        <ToggleSwitch x:Name="AutoCacheOnlineSwitch" Grid.Column="1" Header="线上听过的歌留一份" ToolTipService.ToolTip="音箱放满 20 秒的线上歌整首存一份" OnContent="开启" OffContent="关闭" Toggled="OnCacheSongsToggled" />
+                        <ToggleSwitch x:Name="AutoCacheOnlineSwitch" Grid.Column="1" Header="线上听过的歌留一份" ToolTipService.ToolTip="线上歌听满约 20 秒后，服务器会存下整首。" OnContent="开启" OffContent="关闭" Toggled="OnCacheSongsToggled" />
                     </Grid>
 
                     <Grid x:Name="CacheMountPlaceGrid" ColumnSpacing="16" Visibility="Collapsed">
@@ -1096,7 +1096,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <StackPanel Spacing="1">
                                 <TextBlock x:Name="StorageSongsTitle" Text="线上听过的歌" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                                <TextBlock TextWrapping="Wrap" Text="音箱放满 20 秒的线上歌整首存一份，下次直接从这里放。关掉会清掉已存的" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
+                                <TextBlock TextWrapping="Wrap" Text="线上歌听满约 20 秒后，服务器会存下整首。下次优先从这里放。关闭会清空已存的歌。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                                 <TextBlock x:Name="StorageSongsBySourceText" Text="" FontSize="11" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <TextBlock x:Name="StorageSongsPruneText" Text="" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                             </StackPanel>

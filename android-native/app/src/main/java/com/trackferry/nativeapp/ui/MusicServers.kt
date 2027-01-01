@@ -147,10 +147,10 @@ internal fun MusicServerRows(app: TrackFerryApp?, rows: MutableList<SubsonicServ
                     Column(Modifier.weight(1f)) {
                         Text("听过的存到本机", color = p.ink)
                         Text(when {
-                            !srv.keep -> "不存，每次都从服务器取"
+                            !srv.keep -> "不再保存，已存的歌可以继续用"
                             off -> "「缓存与空间」里线上歌留一份关着，打开后才会存"
-                            cached != null -> "已存 ${cached.optInt("songs")} 首 · ${sizeText(cached.optLong("bytes"))}"
-                            else -> "音箱放过约 20 秒整首存下"
+                            else -> "听满约 20 秒后，整首存到 TrackFerry 服务器。" +
+                                if (cached != null) "已存 ${cached.optInt("songs")} 首 · ${sizeText(cached.optLong("bytes"))}" else "还没存过"
                         }, color = p.ink2, fontSize = T.caption)
                     }
                     TfSwitch(srv.keep, { prefs("keep", it) }, enabled = !busy)
