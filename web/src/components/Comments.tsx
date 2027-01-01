@@ -2,6 +2,7 @@ import { scrollBehavior } from '../nav';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, ApiError, type CommentsPage, type CommentsPrefs, type SongComment } from '../api';
 import { Setting } from './Setting';
+import { useSession } from '../session';
 import { Segments } from './Segments';
 import { Sheet } from './Sheet';
 import './comments.css';
@@ -95,7 +96,7 @@ let showing: boolean | undefined;
 const bubblesOn = () => { if (showing === undefined) { try { showing = localStorage.getItem(BUBBLES) !== '0'; } catch { showing = true; } } return showing; };
 const watchers = new Set<() => void>();
 const watchBubbles = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
-function setBubbles(on: boolean) {
+export function setBubbles(on: boolean) {
   showing = on;
   try { localStorage.setItem(BUBBLES, on ? '1' : '0'); } catch { /* for this visit only */ }
   watchers.forEach((f) => f());
@@ -106,7 +107,8 @@ export const useBubbles = () => useSyncExternalStore(watchBubbles, bubblesOn);
 export function TalkButton({ className = '', what = '热评气泡', status = 'ready', off = false, onEmpty, onRetry, children }: { className?: string; what?: string; status?: TalkStatus; off?: boolean; onEmpty?: (msg: string) => void; onRetry?: () => void; children?: ReactNode }) {
   const on = useBubbles();
   const ready = status === 'ready', loading = status === 'loading', failed = status === 'failed';
-  const emptyMsg = off ? '热评已在设置中关闭' : '这首歌暂无热评';
+  const { canSettings } = useSession();
+  const emptyMsg = off ? (canSettings ? '在「设置 → 找歌 → 歌曲热评」开启热评' : '请管理员开启歌曲热评') : '这首歌暂无热评';
   const failedMsg = '热评没取到，点一下再试';
   const label = loading ? '热评加载中' : failed ? failedMsg : !ready ? (off ? '热评已关闭' : '暂无热评') : on ? `收起${what}` : `飘出${what}`;
   const title = loading ? '热评加载中' : failed ? failedMsg : !ready ? emptyMsg : on ? '收起热评' : '热评';
@@ -414,12 +416,6 @@ function Said({ c, open, onFold }: { c: SongComment; open: boolean; onFold: () =
   );
 }
 
-const TalkIcon = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5Z" /><path d="M8 10h8M8 13h5" />
-  </svg>
-);
-
 /** 设置里的「歌曲热评」：开关，和原版找不到时用不用翻唱版的。 */
 export function CommentsCard() {
   const [p, setP] = useState<CommentsPrefs | null>(null);
@@ -439,7 +435,7 @@ export function CommentsCard() {
     }
   };
   return (
-    <Setting id="comments" icon={<TalkIcon />} title="歌曲热评" says="播放页在歌词旁边轮播网易云的热评" light={p ? (p.on ? 'ok' : 'off') : undefined}
+    <Setting id="comments" title="歌曲热评" says="播放页在歌词旁边轮播网易云的热评" light={p ? (p.on ? 'ok' : 'off') : undefined}
       state={p ? (p.on ? (p.covers ? '开 · 含翻唱' : '开 · 仅原版') : '关') : undefined}
       toggle={p ? { on: p.on, busy, onToggle: (on) => void save({ ...p, on }), label: p.on ? '关掉歌曲热评' : '显示歌曲热评' } : undefined}>
       {p?.on && <>

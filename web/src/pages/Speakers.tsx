@@ -12,7 +12,8 @@ import { explainSync, timeAgo } from '../copy';
 
 const AIMode = lazy(() => import('./AIMode').then(({ AIMode }) => ({ default: AIMode })));
 
-export function Speakers({ account, devices, onDevices, onRescan }: {
+export function Speakers({ target, account, devices, onDevices, onRescan }: {
+  target?: string;
   account: Account;
   devices: Device[];
   takeoverSupported: boolean;
@@ -21,10 +22,13 @@ export function Speakers({ account, devices, onDevices, onRescan }: {
 }) {
   useBackdrop();
   const { canSettings, canManageAnyAlarm } = useSession();
-  const [tab, setTab] = useState<'speakers' | 'alarms'>(canSettings ? 'speakers' : 'alarms');
+  const [tab, setTab] = useState<'speakers' | 'alarms'>(canSettings && target !== 'alarms' ? 'speakers' : 'alarms');
   const [alarmCreateTick, setAlarmCreateTick] = useState(0);
   const [alarmCount, setAlarmCount] = useState<number | null>(null);
-  const [aiOpen, setAIOpen] = useState(false);
+  const [aiOpen, setAIOpen] = useState(target === 'ai' || !!target?.startsWith('ai-'));
+  useEffect(() => {
+    if (target === 'stereo') document.querySelector('.stereo-sec')?.scrollIntoView({ block: 'center' });
+  }, [target]);
   const [aiSpeaker, setAISpeaker] = useState('');
   const [aiFresh, setAIFresh] = useState(0); // the AI settings name speakers: read again once those change
   const [busy, setBusy] = useState(false);
@@ -143,10 +147,10 @@ export function Speakers({ account, devices, onDevices, onRescan }: {
         </Notice>
       )}
       {error && <Notice tone="error" title={error} />}
-      {obs?.paused === 'off' && <Notice tone="info" title="听歌识别已关闭"><p>说话点歌没反应；从网页、电视、Home Assistant 送歌照常。</p><div className="notice-actions"><a className="btn btn-small" href="#/account">去打开</a></div></Notice>}
+      {obs?.paused === 'off' && <Notice tone="info" title="听歌识别已关闭"><p>说话点歌没反应；从网页、电视、Home Assistant 送歌照常。</p><div className="notice-actions"><a className="btn btn-small" href="#/account/listen">去打开</a></div></Notice>}
       {obs?.paused === 'sleep' && <Notice tone="info" title="在睡眠时段"><p>这段时间不读对话记录，说话点歌没反应；从网页送歌照常。</p></Notice>}
 
-      <Suspense fallback={null}><AIMode key={aiFresh} devices={devices} open={aiOpen} initially={aiSpeaker} onOpen={(open) => { setAISpeaker(''); setAIOpen(open); }} /></Suspense>
+      <Suspense fallback={null}><AIMode key={aiFresh} section={target?.slice(3)} devices={devices} open={aiOpen} initially={aiSpeaker} onOpen={(open) => { setAISpeaker(''); setAIOpen(open); }} /></Suspense>
 
       {present.length > 0 ? (
         <ul className="spk-list">{present.map(row)}</ul>
@@ -164,7 +168,7 @@ export function Speakers({ account, devices, onDevices, onRescan }: {
         onChanged={loadStereo}
       />
       {gone.length > 0 && <><h2 className="sub">已不在账号中</h2><ul className="spk-list">{gone.map(row)}</ul></>}
-      {account.linked && <p className="spk-foot muted">多久读一次音箱、没人说话时放慢、夜里睡眠时段，在<a href="#/account">设置 → 听歌识别</a>。常被小米限流时调长间隔。</p>}
+      {account.linked && <p className="spk-foot muted">多久读一次音箱、没人说话时放慢、夜里睡眠时段，在<a href="#/account/listen">设置 → 小爱音箱 → 听歌识别</a>。常被小米限流时调长间隔。</p>}
         </>
       )}
 

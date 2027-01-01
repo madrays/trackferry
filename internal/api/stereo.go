@@ -209,7 +209,7 @@ func (s *Server) stereoTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Stream.Ready(); err != nil {
-		writeError(w, http.StatusConflict, "no_public_url", "请先在「设置 → 取歌地址」确认局域网地址")
+		writeError(w, http.StatusConflict, "no_public_url", "请先在「设置 → 小爱音箱 → 音箱取歌地址」确认局域网地址")
 		return
 	}
 	d, err := s.Store.Device(r.Context(), req.DeviceID)

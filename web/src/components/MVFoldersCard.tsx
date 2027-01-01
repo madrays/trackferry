@@ -5,7 +5,6 @@ import { FolderPick, troubles } from './FolderPick';
 import { onMVFolders, trackMVFolders } from './MV';
 import { Setting } from './Setting';
 
-const icon = <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6.5h16v11H4zM10.4 9.6v4.8l4-2.4z" /></svg>;
 const last = (dir: string) => dir.split('/').filter(Boolean).pop() ?? dir;
 
 /** 单独存放的 MV 在哪。和歌放在一起的服务端自己会找，这里不列；只有找不进去时才说一句。 */
@@ -55,7 +54,7 @@ export function MVFoldersCard() {
     try { await save(custom.filter((d) => d !== dir)); } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   };
   return (
-    <Setting id="mv" icon={icon} title="MV 文件夹" state={folders.length ? `${folders.length} 个` : undefined} light={folders.some((f) => f.error === 'missing' || f.error === 'denied') ? 'warn' : folders.length ? 'ok' : 'off'}
+    <Setting id="mv" title="MV 文件夹" state={folders.length ? `${folders.length} 个` : undefined} light={folders.some((f) => f.error === 'missing' || f.error === 'denied') ? 'warn' : folders.length ? 'ok' : 'off'}
       says="和歌放在一起的不用加"
       aside={shut('denied')}>
       <div className="st-body fold-list">

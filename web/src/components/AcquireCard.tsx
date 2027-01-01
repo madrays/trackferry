@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api, ApiError, type AcquireLayout, type AcquireOverview, type AcquireSettings } from '../api';
-import { AcquireQueue, acquireChanged, downloadIcon, isTaskActive, useAcquire } from './Acquire';
+import { AcquireQueue, acquireChanged, isTaskActive, useAcquire } from './Acquire';
 import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
 import { size } from './Storage';
@@ -40,7 +40,7 @@ function Choose<T extends string>({ value, busy, onPick, label, choices }: { val
  * 转存：把 Subsonic 服务器上找到的歌存进曲库目录，写好标签、封面和歌词，
  * 再通知曲库服务器扫描；收藏和曲库歌单里的在线歌在入库后写回服务器。
  */
-export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
+export function AcquireCard() {
   const { overview, setOverview } = useAcquire(true);
   const [busy, setBusy] = useState(false);
   const [acting, setActing] = useState<'' | 'scan' | 'retry'>('');
@@ -50,10 +50,9 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
 
   const status = overview?.status;
   const light: Light = !status ? 'off' : status.ready ? 'ok' : status.mounted && !status.writable ? 'bad' : status.mounted ? 'warn' : 'off';
-  useEffect(() => { if (overview) onLight(light); }, [overview, light, onLight]);
 
   if (!overview || !status) {
-    return <Setting id="acquire" icon={downloadIcon} title="转存" says="把音乐服务器上的歌存进自己的曲库" />;
+    return <Setting id="acquire" title="转存" says="把在线歌曲存进曲库" />;
   }
   const { settings, tasks } = overview;
   const failed = tasks.filter((t) => t.status === 'failed').length;
@@ -119,10 +118,19 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
   const destination = status.effective_dir || status.dir;
 
   return (
-    <Setting id="acquire" icon={downloadIcon} title="转存" light={light} state={state}
-      says={status.ready && destination ? `存到 ${destination}` : '把音乐服务器上的歌存进自己的曲库'}
+    <Setting id="acquire" title="转存" light={light} state={state}
+      says={status.ready && destination ? `存到 ${destination}` : '把在线歌曲存进曲库'}
       actions={status.ready ? <button className="btn" disabled={!!acting} onClick={() => void scan()}>{acting === 'scan' ? <><span className="spinner spinner-tiny" />通知中</> : '扫描曲库'}</button> : undefined}>
 
+      {err && <p className="field-error" role="alert">{err}</p>}
+      {note && <p className="acq-note" role="status">{note}</p>}
+      {failed > 0 && (
+        <div className="acq-retry">
+          <span>{failed} 首待处理</span>
+          <button className="btn btn-small" disabled={!!acting} onClick={() => void retry()}>{acting === 'retry' ? <><span className="spinner spinner-tiny" />重试中</> : '全部重试'}</button>
+        </div>
+      )}
+      <AcquireQueue tasks={tasks} onClear={() => void clear()} onRetry={(id) => void retry(id)} />
       <section className="acq-group" aria-labelledby="acq-g0">
         <h3 id="acq-g0">存到哪里</h3>
         <div className="acq-places" role="radiogroup" aria-labelledby="acq-g0">
@@ -201,27 +209,19 @@ export function AcquireCard({ onLight }: { onLight: (l: Light) => void }) {
       <section className="acq-group" aria-labelledby="acq-g3">
         <h3 id="acq-g3">一起写进去</h3>
         <Toggle on={settings.embed_tags} busy={busy} onChange={(v) => void update({ embed_tags: v })}
-          title="歌名、歌手、专辑" says="写进音频文件的标签，曲库服务器按它归类" />
+          title="写入歌曲标签" says="写进音频文件的标签，曲库服务器按它归类" />
         <Toggle on={settings.embed_cover} busy={busy} onChange={(v) => void update({ embed_cover: v })}
-          title="封面" says="把服务器返回的封面大图嵌进文件里" />
+          title="内嵌封面" says="把服务器返回的封面大图嵌进文件里" />
         <Toggle on={settings.save_album_cover} busy={busy} onChange={(v) => void update({ save_album_cover: v })}
           title="专辑文件夹放 cover.jpg" says="只在按专辑分文件夹时生效，方便别的播放器认封面" />
         <Toggle on={settings.embed_lyrics} busy={busy} onChange={(v) => void update({ embed_lyrics: v })}
-          title="歌词" says="带时间轴的歌词嵌进文件，播放器里能跟着滚动" />
+          title="内嵌歌词" says="带时间轴的歌词嵌进文件，播放器里能跟着滚动" />
         <Toggle on={settings.lrc} busy={busy} onChange={(v) => void update({ lrc: v })}
-          title="同名 .lrc 文件" says="在歌旁边再放一份歌词文件，给不读内嵌歌词的播放器用" />
+          title="保存同名歌词文件" says="在歌旁边再放一份歌词文件，给不读内嵌歌词的播放器用" />
       </section>
 
       <p className="acq-hint-quiet">只从你自己接入的标准 Subsonic 服务器同步文件到本机曲库（比如把另一处住处 NAS 里的自建曲库存回这台机器）。存入的音频仅限个人与家庭自用，请勿传播；版权归词曲作者、唱片公司与原平台所有，请支持正版。</p>
-      {err && <p className="field-error" role="alert">{err}</p>}
-      {note && <p className="acq-note" role="status">{note}</p>}
-      {failed > 0 && (
-        <div className="acq-retry">
-          <span>{failed} 首待处理</span>
-          <button className="btn btn-small" disabled={!!acting} onClick={() => void retry()}>{acting === 'retry' ? <><span className="spinner spinner-tiny" />重试中</> : '全部重试'}</button>
-        </div>
-      )}
-      <AcquireQueue tasks={tasks} onClear={() => void clear()} onRetry={(id) => void retry(id)} />
+
     </Setting>
   );
 }

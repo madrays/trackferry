@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Session, type UserRecord } from '../api';
 import { holdRemote, type Mode, type Policy } from '../experience';
 import { Sheet } from '../components/Sheet';
-import { WavesIcon } from '../components/Setting';
+import { goToSetting } from '../components/Setting';
 import { useBackdrop } from '../stage/Stage';
 import './experience.css';
 
@@ -15,11 +15,9 @@ const modes: [Mode, string, string][] = [
   ['home_control', '全功能模式', '使用账号已获授权的全部功能'],
 ];
 
-export function ModeRow({ listening = false, onClick }: { listening?: boolean; onClick: () => void }) {
-  return <button type="button" id={listening ? undefined : 'set-experience'}
-    className={listening ? 'experience-row' : 'st st-nofold experience-row'} aria-haspopup="dialog" onClick={onClick}>
-    {!listening && <WavesIcon />}<b>使用模式</b>
-    <span>{listening ? '纯听模式' : '全功能模式'}</span>
+export function ModeRow({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="experience-row" aria-haspopup="dialog" onClick={onClick}>
+    <b>使用模式</b><span>纯听模式</span>
     <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true">
       <path d="M2 2l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
@@ -121,7 +119,7 @@ export function ModeSheet({ session, saved, close, reload, standalone }: ModeAct
   const [chosen, choose] = useState<Mode>(current?.mode ?? 'home_control');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const admin = standalone && current?.mode === 'home_control' && session.user?.role === 'admin' && session.can?.settings;
+  const admin = current?.mode === 'home_control' && session.user?.role === 'admin' && session.can?.settings;
   const save = async () => {
     if (busy || !current?.can_change_mode || current.mode === chosen) return;
     setBusy(true);
@@ -139,7 +137,7 @@ export function ModeSheet({ session, saved, close, reload, standalone }: ModeAct
   return <Sheet title="使用模式" className="experience-sheet" onClose={() => { if (!busy) close(); }}>
     {current ? <>
       <Choices options={modes} current={chosen} onSelect={choose} busy={busy} />
-      {admin && <div className="picks"><button disabled={busy} onClick={() => { location.hash = '/experience/members'; }}>
+      {admin && <div className="picks"><button disabled={busy} onClick={() => { if (standalone) location.hash = '/experience/members'; else { close(); goToSetting('family'); } }}>
         <span><b>成员播放权限</b><small>选择每个成员能使用的模式</small></span>
       </button></div>}
       {error && <p className="field-error" role="alert">{error}</p>}

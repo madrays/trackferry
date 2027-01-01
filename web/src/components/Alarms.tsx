@@ -16,14 +16,14 @@ import {
   type Track,
 } from '../api';
 import { deviceTitle } from '../copy';
+import { useSearchMembers } from '../useSearchMembers';
 import { useSession } from '../session';
 import { Notice } from './Notice';
 import { Pick } from './Pick';
 import { AlarmGrantsSheet } from './FamilyMembers';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
-import { localPlayer, playerScope } from '../experience';
-import { canPrepareAlarmOnlineSong, currentSearchMembers, readSearchMembers, searchMembersKey, visibleOnlineSongs } from '../search-results';
+import { canPrepareAlarmOnlineSong, visibleOnlineSongs } from '../search-results';
 import './search-results.css';
 import './alarms.css';
 
@@ -221,7 +221,7 @@ export function AlarmsPanel({
         <div className="empty">
           {presentDevices.length === 0 ? (
             <>
-              <p>{canSettings ? '请先关联小米账号并同步音箱，再创建音乐闹钟。' : '目前没有授权给你管理闹钟的音箱，请管理员在「家庭成员」中分配。'}</p>
+              <p>{canSettings ? '请先关联小米账号并同步音箱，再创建音乐闹钟。' : '目前没有授权给你管理闹钟的音箱，请管理员在「设置 → 设备与安全 → 家庭成员 → 闹钟授权」中分配。'}</p>
               {canSettings && onRescan && <button type="button" className="btn btn-primary" onClick={onRescan}>关联小米账号</button>}
             </>
           ) : (
@@ -399,10 +399,8 @@ function AlarmEditor({
 
   const sourceTab: SourceTab = form.source_kind === 'track' || form.source_kind === 'online' ? 'single' : form.source_kind;
 
-  const { canSettings: canReadServers, session } = useSession(); // 曲库服务器名字只给管理员读
-  const memberKey = searchMembersKey(session?.server_id, session?.user?.id, localPlayer() ? playerScope() : undefined);
-  const [memberPref, setMemberPref] = useState(() => ({ key: memberKey, value: readSearchMembers(memberKey) }));
-  const showMembers = currentSearchMembers(memberPref, memberKey);
+  const { canSettings: canReadServers } = useSession(); // 曲库服务器名字只给管理员读
+  const [showMembers, setShowMembers] = useSearchMembers();
   const shownOnlineHits = visibleOnlineSongs(onlineHits, showMembers).slice(0, 10);
   useEffect(() => {
     api.playlists().then((r) => setPlaylists(r.playlists ?? [])).catch(() => {});
@@ -721,11 +719,7 @@ function AlarmEditor({
               </div>
               {onlineHits.length > 0 && <label className="search-members-toggle">
                 <span>显示会员歌曲</span>
-                <span className="switch"><input type="checkbox" role="switch" checked={showMembers} onChange={(e) => {
-                  const value = e.target.checked;
-                  setMemberPref({ key: memberKey, value });
-                  try { localStorage.setItem(memberKey, value ? '1' : '0'); } catch { /* 只在这次生效 */ }
-                }} aria-label="显示会员歌曲" /><span aria-hidden="true" /></span>
+                <span className="switch"><input type="checkbox" role="switch" checked={showMembers} onChange={(e) => setShowMembers(e.target.checked)} aria-label="显示会员歌曲" /><span aria-hidden="true" /></span>
               </label>}
               {form.source_label && (
                 <div className="alarm-prep-line">

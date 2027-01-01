@@ -452,7 +452,7 @@ function StereoLabSheet({
 
       {!ready && (
         <Notice tone="error" title="还没填取歌地址">
-          <p>先在「设置 → 取歌地址」确认音箱可访问的局域网地址，才能发送测试音。</p>
+          <p>先在「设置 → 小爱音箱 → 音箱取歌地址」确认音箱可访问的局域网地址，才能发送测试音。</p>
         </Notice>
       )}
       {error && <Notice tone="error" title={error} />}

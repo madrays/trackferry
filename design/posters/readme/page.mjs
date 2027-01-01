@@ -54,7 +54,7 @@ const features = [
       shots: [{ from: 'frame-w-library', crop: [98, 76, 1804, 1050], at: [24, 28, 640], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1100], at: [560, 64, 232], r: 16 }],
       m: [{ from: 'frame-w-library', crop: [98, 76, 1100, 620], at: [16, 20, 300], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1100], at: [262, 44, 126], r: 10 }] },
     { id: 'story', title: '记住进度', desc: '故事按集数记住进度，从昨天那一集接着听。', href: 'docs/usage.md#睡前故事从昨天那一集接着听' },
-    { id: 'away', title: '在外面听', desc: '安卓、Windows 和电视自动换地址，在家在外分开选音质。', href: 'docs/usage.md#在外面也想听', names: ['-在家在外都能听'], shots: inset('frame-m-settings', [316, 1018, 568, 262], 372, 15, 'mute') },
+    { id: 'away', title: '在外面听', desc: '安卓、Windows 和电视自动换地址，在家在外分开选音质。', href: 'docs/usage.md#在外面也想听', names: ['-在家在外都能听'], shots: inset('frame-m-settings', [316, 516, 568, 262], 372, 15, 'mute') },
   ] },
   { id: 'family', cards: [
     { id: 'home', full: true, title: '智能家居', desc: '翻曲库、点歌、播报，给 Music Assistant 当播放器。', href: 'docs/homeassistant.md#能做什么', names: ['-home-assistant'] },
@@ -282,7 +282,7 @@ const shots = {
     [32, ['m-now-dark', '此刻', '深色播放页《Mojito》'], ['m-library', '曲库', '曲库专辑封面墙'], ['m-now-light', '浅色的此刻', '浅色播放页《稻香》']],
     [32, ['m-flow', '流转', '试一句的流转路径'], ['m-queue', '播放列表', '《七里香》专辑的播放列表，正在播放《我的地盘》'], ['m-output', '切换输出', '切换输出的设备列表']],
     [32, ['m-lyrics', '歌词', '当前歌词与进度'], ['m-speakers', '音箱', '音箱列表与立体声组合'], ['m-search', '搜索', '按歌手、专辑、歌曲搜索']],
-    [32, ['m-charts', '榜单', '手机热歌榜首是《葡萄成熟时》，歌曲旁标有来源'], ['m-settings', '设置', '按类别查看设置']],
+    [32, ['m-charts', '榜单', '手机热歌榜首是《葡萄成熟时》，歌曲旁标有来源'], ['m-settings', '设置', '手机网页设置中的设备与安全和连接']],
   ],
   desktop: [
     [48.4, ['d-now-dark', '此刻', '深色播放页《Mojito》'], ['d-library', '曲库', '曲库专辑墙']],
@@ -290,7 +290,7 @@ const shots = {
     [48.4, ['d-now-light', '浅色的此刻', '浅色播放页《稻香》'], ['d-search', '搜索', '搜索周杰伦的结果']],
     [48.4, ['d-artist', '歌手', '陈奕迅的专辑'], ['d-charts', '榜单', '电脑热歌榜首是《两难》，曲库已有 31 首']],
     [48.4, ['d-say', '怎么说', '「怎么说」把「我想听原野是我家」分成口令和歌名'], ['d-speakers', '音箱', '音箱和立体声组合']],
-    [48.4, ['d-speaker', '单台音箱', '单台音箱的接管和转码选项'], ['d-settings', '设置', '各类设置和曲库来源']],
+    [48.4, ['d-speaker', '单台音箱', '单台音箱的接管和转码选项'], ['d-settings', '设置', '电脑网页的设置目录、搜索和曲库来源']],
   ],
   android: [[32, ['a-now', '此刻', '安卓手机播放《葡萄成熟时》'], ['a-library', '曲库', '安卓手机的曲库'], ['a-charts', '榜单', '安卓手机的榜单']]],
   windows: [[97.4, ['w-stage', '沉浸舞台', 'Windows 的沉浸舞台显示《葡萄成熟时》的封面和歌词']], [48.4, ['w-library', '曲库', 'Windows 的曲库窗口'], ['w-now', '此刻', 'Windows 的播放页']]],

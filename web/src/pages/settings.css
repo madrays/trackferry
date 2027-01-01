@@ -3,20 +3,16 @@
 .st-nav { position: sticky; top: 92px; max-height: calc(100vh - 112px); overflow-y: auto; scrollbar-width: none; padding-bottom: 24px; display: grid; }
 .st-nav::-webkit-scrollbar { display: none; }
 .st-nav button { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding: 0 12px; border: 0; border-left: 2px solid var(--line); background: none; text-align: left; font-size: 13.5px; color: var(--ink2); transition: color .2s, border-color .2s; }
-.st-nav button:hover { color: var(--ink); } .st-nav button[aria-current] { color: var(--ink); border-color: var(--stone); }
+.st-nav button:hover { color: var(--ink); }
 .st-nav i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); } .st-nav i.ok { background: var(--ok); } .st-nav i.warn { background: var(--stone); } .st-nav i.bad { background: var(--bad); }
 
 /* 顶部分组悬浮液态玻璃胶囊坞：桌面端已有左栏目录故隐藏，移动端以与 Dock 同源的通透玻璃胶囊悬浮呈现 */
 .st-group-bar-wrap { display: none; }
-.st-group[hidden], .st-about-wrap[hidden] { display: none; }
-.st-group-box { display: grid; gap: 10px; min-width: 0; }
+.settings :is(.st-list, .st-group, .st-group-bar-wrap)[hidden] { display: none; }
 .st-about-wrap { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .st-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; } .st-list > .notice { margin: 0; }
 .st { scroll-margin-top: 108px; border-radius: 6px; background: var(--panel); }
 .st-pane { scroll-margin-top: 112px; }
-.st-head { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 18px; align-items: center; padding: 24px 28px; }
-.st-icon { width: 48px; height: 48px; border-radius: 6px; display: grid; place-items: center; overflow: hidden; background: rgb(var(--ink-rgb) / .08); color: var(--ink2); } .st-icon .src-icon { width: 100%; height: 100%; margin: 0; border-radius: 0; vertical-align: top; }
-.st-head h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: 19px; } .st-head p { color: var(--ink2); overflow-wrap: anywhere; }
 .st-state { display: inline-flex; align-items: center; gap: 7px; font: 400 13px/1 var(--sans); color: var(--ink2); white-space: nowrap; } .st-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); }
 .st-state.ok::before { background: var(--ok); } .st-state.warn::before { background: var(--stone); } .st-state.bad { color: var(--bad); } .st-state.bad::before { background: var(--bad); }
 .st-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; } .st-actions .btn { min-height: 40px; padding: 0 16px; } .st-actions .btn-quiet { padding: 0 12px; }
@@ -32,7 +28,7 @@
 .st-about { display: flex; align-items: center; gap: 26px; padding: 30px 28px; } .st-about img { display: block; } .st-about p { margin: 12px 0 2px; color: var(--ink2); } .st-about small { color: var(--ink3); }
 @media (max-width: 860px) {
   .st-cols { grid-template-columns: minmax(0, 1fr); gap: 18px; } .st-nav { display: none; }
-  .st-head { padding: 20px; gap: 14px; grid-template-columns: 44px minmax(0, 1fr); } .st-icon { width: 44px; height: 44px; } .st-actions { grid-column: 1 / -1; justify-content: flex-start; } .st-actions .btn { min-height: 44px; } .st-actions .btn-quiet { padding: 0 10px; } .st-body { padding: 0 20px 22px; }
+  .st-actions { grid-column: 1 / -1; justify-content: flex-start; } .st-actions .btn { min-height: 44px; } .st-actions .btn-quiet { padding: 0 10px; } .st-body { padding: 0 20px 22px; }
   .st .sources li { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 14px; } .source-no, .source-time, .source-rate { display: none; }
   .tally { gap: 14px 30px; } .tally dd { font-size: 26px; }
 }
@@ -61,10 +57,46 @@
 /* ---- 折叠卡片：全站唯一展开箭头规范 + 舒展呼吸感 + SettingDeck 合并多页签 ---- */
 .st-list { gap: 28px; }
 .st-group { display: grid; gap: 10px; }
-.st-group-box { display: grid; gap: 10px; min-width: 0; }
 .st-group-title { display: flex; align-items: center; gap: 12px; margin: 0 0 2px; padding-left: 4px; font: 540 12.5px/1 var(--sans); letter-spacing: .1em; color: var(--ink3); }
 .st-group-title::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
-.st-nav { gap: 12px; } .st-nav-group { display: grid; } .st-nav-group small { padding: 0 0 5px 14px; font-size: 11px; letter-spacing: .12em; color: var(--ink3); }
+.st-nav { gap: 4px; }
+.st-nav-group { display: grid; }
+.st-nav button { border-color: transparent; border-radius: 10px; min-height: var(--compact); }
+.st-nav button[aria-expanded], .st-nav > button, .st-nav-group:last-child button { font-size: 15px; font-weight: 560; min-height: var(--control); }
+.st-nav button[aria-expanded=true], .st-nav button[aria-current] { color: var(--stone); }
+.st-nav button[aria-current] { background: rgb(var(--stone-rgb) / .11); }
+.st-nav-heading ~ button { padding-left: 26px; }
+.st-nav-group:last-child { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+
+.st-search { flex: 1; max-width: 360px; padding-right: 8px; }
+.st-search button { flex: none; width: var(--compact); height: var(--compact); background: none; border: 0; color: var(--ink2); font-size: 22px; }
+.st-search input::-webkit-search-cancel-button { display: none; }
+.st-results, .st-group-box { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; border-radius: 20px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.more-page .st-results { margin-top: 18px; }
+.st-results button { display: flex; align-items: center; gap: 12px; border: 0; background: none; text-align: left; min-height: 68px; padding: 12px 18px; color: var(--ink2); }
+.st-results button:hover, .st-results button:focus-visible { background: rgb(var(--ink-rgb) / .05); }
+.st-results span:first-child { flex: 1; min-width: 0; }
+.st-results b { display: block; color: var(--ink); font-size: 16px; font-weight: 560; }
+.st-results small { display: block; margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.st-results em { max-width: 36%; font-style: normal; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-results p { padding: 24px; color: var(--ink2); text-align: center; }
+.st-results button + button { border-top: 1px solid var(--line); }
+.st-group-box > .st + .st > .st-head::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--st-hair); }
+.settings .st-group-box > .st { background: none; border-radius: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; min-width: 0; }
+.settings .st-group-box > .st:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+.settings .st-group-box > .st:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+.settings .st-group-box > .st:hover { box-shadow: none; }
+.st-located { scroll-margin-top: calc(var(--safe-top) + 118px); outline: 2px solid var(--stone); outline-offset: -2px; }
+.st-located > .st-collapse { transition: none; }
+.st-located > .st-head, .settings .st-group-box > .st-located { background: rgb(var(--stone-rgb) / .09); }
+.settings #set-about > .st-collapse > .st-collapse-inner > .st-body { padding: 0; }
+.st-body, .st-deck-shell, .st-deck-panes, .st-group, .st-collapse { grid-template-columns: minmax(0, 1fr); }
+.st-deck-shell > .link { justify-self: start; min-height: var(--compact); }
+.more-page .listen-members .st { border-radius: 0; border-top: 1px solid var(--line); background: none; box-shadow: none; }
+.more-page .listen-members .st-head { grid-template-columns: 26px minmax(0, 1fr) auto; padding: 10px 20px; gap: 16px; min-height: 72px; }
+.more-page .listen-members .st-icon { width: 26px; background: none; }
+.more-page .listen-members .st-state { display: none; }
+.listen-account div.listen-row::after { display: none; }
 
 .settings .st {
   border-radius: 16px;
@@ -79,14 +111,15 @@
   box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / .14);
 }
 
-/* 头部永远是固定单行：图标 | 标题+状态+说明 | 右侧控制位（开关与旋转箭头严格分列，永不漂移或消失） */
+/* 所有入口共用左右边线和中线，分隔线不参与行高。 */
 .st-head {
   position: relative;
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 16px;
   align-items: center;
-  padding: 18px 22px;
+  min-height: 64px;
+  padding: 8px 22px;
 }
 .st-icon {
   width: 42px;
@@ -94,19 +127,16 @@
   border-radius: 12px;
   display: grid;
   place-items: center;
-  overflow: hidden;
-  background: rgb(var(--ink-rgb) / .08);
+  background: rgb(var(--ink-rgb) / .07);
   color: var(--ink2);
 }
-.st-icon .src-icon { width: 100%; height: 100%; margin: 0; border-radius: 0; vertical-align: top; }
 .st-head .st-sum { min-width: 0; }
-.st-head h2 { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 10px; font-size: 16.5px; font-weight: 580; line-height: 1.3; min-width: 0; }
-.st-title-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-head .st-state { flex: 0 1 auto; min-width: 0; max-width: 54%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-state::before { flex: none; }
-.st-head p { color: var(--ink2); font-size: 13.5px; line-height: 1.5; margin-top: 3px; overflow-wrap: anywhere; }
-.st:not(.open) .st-head p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-switched:not(.open) .st-head p { white-space: normal; }
+.st-head h2 { font-size: 16.5px; font-weight: 580; line-height: 1.3; }
+.st-head p { color: var(--ink2); font-size: 13.5px; line-height: 1.45; margin-top: 2px; overflow-wrap: anywhere; }
+.st-title-text, .st:not(.open, .st-locked) .st-head p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-head .st-state { display: block; max-width: 240px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; }
+.st-head .st-state::before { display: inline-block; vertical-align: 1px; margin-right: 7px; }
+.st-chev.st-next { transform: rotate(-90deg); }
 
 .st-toggle {
   position: absolute;
@@ -304,7 +334,21 @@
 .st-pane-body .kept:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 
 @media (max-width: 860px) {
-  .settings .page-head { margin-bottom: 10px; }
+  .settings .page-head { align-items: center; flex-wrap: nowrap; margin-bottom: 10px; }
+  .settings:not(.listen-about) .st-search { --control: var(--compact); max-width: 60%; }
+  :root.fnos-row .settings:not(.listen-about) .st-search { max-width: none; margin-bottom: 8px; }
+  .settings .st-switched .st-head .st-state { display: none; }
+  .settings .st-group-bar { mask-image: none; }
+  .st-group-box .st-head h2 { font-variant-numeric: tabular-nums; }
+  @media (max-width: 360px) {
+    .settings .st-gtab { padding-inline: 3px; font-size: 12px; }
+    .settings .st-head .st-title-text { font-size: 15px; }
+  }
+  .settings .st-gtab { flex: 1 0 auto; justify-content: center; padding-inline: 5px; gap: 3px; height: var(--compact); }
+  .settings .st-gtab i { position: absolute; top: 3px; right: 2px; }
+  .settings .st-gtab.on { font-weight: 520; }
+  .more-head .st-search { --control: var(--compact); padding-left: 10px; gap: 6px; }
+  .more-head > :not(.st-search) { flex: none; }
   .settings .page-head h1 { font-size: 32px; font-weight: 640; letter-spacing: -.015em; }
 
   /* 移动端悬浮液态玻璃分组坞：悬空留边距、无黑色背景条、与底部 Dock 完全同源光学材质 + 弹性透镜滑块 */
@@ -385,7 +429,6 @@
   .st-cols { gap: 0; }
   .st-list { gap: 24px; }
   .st-group { gap: 10px; }
-  .st-group-box { gap: 10px; }
   .st-group-title { padding-left: 6px; font-size: 12.5px; }
   .st-group-title::after { display: none; }
 
@@ -403,20 +446,14 @@
   .settings .st.open {
     box-shadow: inset 0 0 0 .5px rgb(var(--rim-rgb) / var(--st-rim, .22)), inset 0 1px 0 rgb(var(--rim-rgb) / var(--st-rim-top, .15)), 0 14px 32px rgb(var(--shadow-rgb) / .20);
   }
-  .settings .st-head {
-    grid-template-columns: 40px minmax(0, 1fr) auto;
-    gap: 13px;
-    min-height: 68px;
-    padding: 15px 16px;
-  }
-  .st-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .settings .st-head { padding-inline: 16px; gap: 12px; }
+  .st-icon { width: 36px; height: 36px; border-radius: 10px; }
   .st-icon svg { width: 20px; height: 20px; }
-  .st-head h2 { gap: 8px; font-size: 16px; font-weight: 580; line-height: 1.3; }
-  .st-head .st-state { font-size: 12.5px; max-width: 48%; }
-  .st-head p { font-size: 13px; line-height: 1.48; margin-top: 3px; }
+  .st-head h2 { font-size: 16px; }
+  .st-head .st-state { font-size: 12.5px; max-width: clamp(66px, 100vw - 246px, 180px); }
+  .st-head p { font-size: 13px; }
   .st-trail { gap: 8px; }
   .st-chev { width: 22px; height: 22px; }
-  .settings .experience-row { padding: 14px 16px; min-height: 64px; border-radius: 22px; }
 
   .settings .st-body { gap: 16px; padding: 2px 16px 18px; }
   .settings .st-actions-row { padding: 0 16px 12px; }
@@ -556,8 +593,6 @@
 .howto-fold p { color: var(--ink2); font-size: 13.5px; line-height: 1.7; }
 .howto-fold pre { margin: 10px 0; }
 @media (max-width: 860px) {
-  /* 开关卡片那句说明就是“为什么开不了”，要一直看得到。 */
-  .settings .st-switched .st-head h2 { justify-content: flex-start; flex-wrap: wrap; gap: 2px 8px; }
   .st-aside { padding: 0 16px 16px; }
 }
 
@@ -702,13 +737,6 @@
   .hook-help dl div { grid-template-columns: minmax(0, 1fr); }
 }
 
-#set-folder .st-head {
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  gap: 12px;
-  min-height: 0;
-  padding-block: 14px;
-}
-#set-folder .st-icon { width: 36px; height: 36px; }
 #set-folder .st-body { gap: 8px; padding-inline: 28px; padding-bottom: 14px; }
 #set-folder .st-aside { padding-inline: 28px; }
 .folder-scan { display: grid; gap: 10px; padding-block: 12px 10px; border-top: 1px solid var(--line); }
@@ -826,7 +854,6 @@
   .settings .st:not(.open):not(.st-nofold):hover { box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / .06), 0 1px 0 rgb(var(--shadow-rgb) / .2); }
   .settings .st-group-box .st:not(.open):not(.st-nofold):hover { box-shadow: none; }
   .settings .st-toggle:active { background: rgb(var(--ink-rgb) / .055); }
-  .settings .st-group-box .experience-row:active { background: rgb(var(--ink-rgb) / .055); }
   .settings .st { transition: background-color .18s var(--out), box-shadow .25s; }
   .settings .q-seg button:active:not(:disabled), .settings .segmented .seg:active { background: rgb(var(--ink-rgb) / .08); }
   .settings .srv-main:active, .settings .lib-more:active, .settings .st-more > summary:active, .settings .acq-place:active { opacity: .7; }

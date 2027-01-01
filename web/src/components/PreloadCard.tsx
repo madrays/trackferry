@@ -1,7 +1,7 @@
 import { clearPreload, setPreload, usePreload } from '../here';
 import { MB, type PreloadPrefs } from '../preload';
 import { Row, Seg } from './QualityCard';
-import { Setting, WavesIcon } from './Setting';
+import { Setting } from './Setting';
 
 const networks = [
   { value: 'off', label: '关闭' },
@@ -31,7 +31,7 @@ export function PreloadOptions() {
     <Row title="提前准备下一首" hint={hint}>
       <Seg<PreloadPrefs['network']> label="提前准备下一首" value={prefs.network} options={[...networks]} onPick={(network) => setPreload({ network })} />
     </Row>
-    <Row title="预加载时机" hint={prefs.profile === 'weak'
+    <Row id="preload-time" title="预加载时机" hint={prefs.profile === 'weak'
       ? '最多提前两分钟开始，等本首缓冲更充足再取。'
       : '在最后一分钟，等本首播放稳定、有缓冲余量再取。'}>
       <Seg<PreloadPrefs['profile']> label="预加载时机" value={prefs.profile} onPick={(profile) => setPreload({ profile })}
@@ -54,9 +54,8 @@ export function PreloadOptions() {
 export function PreloadCard() {
   const { prefs, network } = usePreload();
   const label = networks.find((n) => n.value === prefs.network)!.label;
-  const summary = [label, prefs.profile === 'weak' ? '弱网' : '常规', `${prefs.mb} MB`];
-  if (network === 'unknown') summary.push('网络类型未知，暂不预加载');
-  return <Setting id="preload" title="预加载与缓存" icon={<WavesIcon />} says={summary.join(' · ')}>
+  const summary = network === 'unknown' ? '网络未知，暂不预加载' : `${prefs.profile === 'weak' ? '弱网' : '常规'} · ${prefs.mb} MB`;
+  return <Setting id="preload" title="预加载与缓存" state={label} says={summary}>
     <PreloadOptions />
   </Setting>;
 }

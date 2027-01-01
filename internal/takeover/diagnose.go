@@ -181,7 +181,7 @@ type NoFetchInput struct {
 	Released      bool
 }
 
-const addressAdvice = "在「取歌地址」选 NAS 的局域网 IPv4 和对外映射端口，点「保存并试一下」。"
+const addressAdvice = "在「设置 → 小爱音箱 → 音箱取歌地址」选 NAS 的局域网 IPv4 和对外映射端口，点「保存并试一下」。"
 
 // A cloud receipt proves acceptance only. A private subnet or HTTPS alone
 // says nothing about reachability from this speaker.

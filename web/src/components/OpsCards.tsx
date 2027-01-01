@@ -248,7 +248,7 @@ export function BackupCard({ onChanged }: { onChanged?: () => Promise<void> }) {
       <Setting
         id="backup"
         icon={<BackupIcon />}
-        title="配置备份与恢复"
+        title="备份与恢复"
         says="自主选择导出范围（含可选凭据），跨机换路径恢复可预览差异与改写地址"
         actions={<button type="button" className="btn" onClick={() => setOpen(true)}>备份与恢复</button>}
       />
@@ -358,7 +358,7 @@ function BackupSheet({
   const subURLs = report?.subsonic_urls ?? [];
 
   return (
-    <Sheet title="配置备份与恢复" onClose={onClose} className="ops-sheet ops-sheet-backup">
+    <Sheet title="备份与恢复" onClose={onClose} className="ops-sheet ops-sheet-backup">
       <div className="ops-sheet-body">
         <div className="ops-sheet-tabs">
           <Segments
@@ -464,7 +464,7 @@ function BackupSheet({
                 )}
                 {report.pending_subsonic.length > 0 && !restoreCreds && (
                   <p className="ops-report-warn">
-                    当前环境尚未添加以下 Subsonic 服务器：{report.pending_subsonic.join('、')}。{report.has_credentials ? '可勾选上方「同时恢复账号凭据」一并迁入，或先手动添加。' : '请先在设置中添加凭据后再导入偏好。'}
+                    当前环境尚未添加以下 Subsonic 服务器：{report.pending_subsonic.join('、')}。{report.has_credentials ? '可勾选上方「同时恢复账号凭据」一并迁入，或先手动添加。' : '请先在「设置 → 找歌 → Subsonic 服务器」添加凭据后再导入偏好。'}
                   </p>
                 )}
                 {applied?.restored_creds && applied.restored_creds.length > 0 && (

@@ -273,9 +273,9 @@ func probeAddress(ctx context.Context, clean string) (map[string]any, *diagnosis
 	case "other":
 		reason = "取歌路径返回 HTTP 200，但正文和本次验证文件不符。"
 	case nil:
-		return out, diagnosis.New("A04", "服务器已从取歌地址读回自己的验证文件。", at, "已排除服务器自检失败。还差音箱所在网络的结果，用同一 Wi-Fi 的手机打开「取歌地址」里的网址。", "", "")
+		return out, diagnosis.New("A04", "服务器已从取歌地址读回自己的验证文件。", at, "已排除服务器自检失败。还差音箱所在网络的结果，用同一 Wi-Fi 的手机打开「设置 → 小爱音箱 → 音箱取歌地址」里的网址。", "", "")
 	}
-	return out, diagnosis.New("A03", reason, at, "在「取歌地址」选「填入本机局域网地址」，保留 NAS 映射端口，点「保存并试一下」。", "address", "去改取歌地址")
+	return out, diagnosis.New("A03", reason, at, "在「设置 → 小爱音箱 → 音箱取歌地址」选「填入本机局域网地址」，保留 NAS 映射端口，点「保存并试一下」。", "address", "去改取歌地址")
 }
 
 // probeServe answers publicURLCheck's request, and only for a nonce it handed out.

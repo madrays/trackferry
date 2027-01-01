@@ -9,15 +9,6 @@ import './brand-setting.css';
 const CROP_VIEW = 220;
 const EXPORT_SIZE = 512;
 
-function BrandSettingIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M8.5 14.5c1.5-2 3.5-3 7-3M14.5 9.2h.01" />
-    </svg>
-  );
-}
-
 /** 管理员统一配置全站及各客户端的界面形象（8 套预设 + 512×512 自定义透明图裁切）。 */
 export function BrandSetting() {
   const brand = useBrand();
@@ -159,8 +150,8 @@ export function BrandSetting() {
   };
 
   return (
-    <Setting id="brand" icon={<BrandSettingIcon />} title="界面形象" state={brand.label} light="ok"
-      says="管理员选一次，全家共用。播放时，进度条上的形象也会动。">
+    <Setting id="brand" title="界面形象" state={brand.label} light="ok"
+      says="全家共用，播放时跟着进度条动">
       <div className="brand-grid" role="radiogroup" aria-label="界面形象预设">
         {BRAND_PRESETS.map((p) => {
           const on = brand.preset === p.id;

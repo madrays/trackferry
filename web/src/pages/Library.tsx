@@ -537,7 +537,7 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
               : editing === 'managers' ? (
                 <>
                   <p className="muted">勾选可以删歌、改名、删歌单的家庭成员；不勾选任何成员时所有人都能删改。{!list.local && '注意：该歌单存在曲库服务器上，在对方 App 中直接删歌、删歌单无法拦截。'}</p>
-                  {allUsers.length === 0 ? <p className="muted">还没有家庭成员，请先在「设置 → 家庭成员」添加。</p> : (
+                  {allUsers.length === 0 ? <p className="muted">还没有家庭成员，请先在「设置 → 设备与安全 → 家庭成员」添加。</p> : (
                     <div className="check-grid">
                       {allUsers.map((u) => (
                         <label key={u.id} className="check-item" title={`${u.display_name}（${u.username}）`}>
@@ -690,12 +690,12 @@ function Front({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
       {error && <Notice tone="error" title={error} />}
       {!localPlayer() && fn?.feiniu.expired ? (
         <Notice tone="error" title="飞牛音乐的登录已失效">
-          <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account' })}>重新登录</button></div>
+          <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account', id: 'feiniu' })}>重新登录</button></div>
         </Notice>
       ) : !videosOnly && !from && !running && lib.tracks === 0 && (
         <Notice tone="warn" title="曲库还是空的">
-          <p>{localPlayer() ? '曲库里还没有歌，可以去搜索已接入的音乐。' : canSettings ? '连接飞牛音乐、Navidrome、Jellyfin 或 Emby，或者把音乐文件夹只读挂载到容器的 /music。' : '请管理员在设置里连接曲库。'}</p>
-          {!localPlayer() && canSettings && <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account' })}>去设置</button></div>}
+          <p>{localPlayer() ? '曲库里还没有歌，可以去搜索已接入的音乐。' : canSettings ? '连接飞牛音乐、Navidrome、Jellyfin 或 Emby，或者把音乐文件夹只读挂载到容器的 /music。' : '请管理员在「设置 → 曲库 → 曲库来源」连接曲库。'}</p>
+          {!localPlayer() && canSettings && <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate({ page: 'account', id: 'library-sources' })}>去设置</button></div>}
         </Notice>
       )}
 
@@ -1301,7 +1301,7 @@ function FollowNetease({ linked, onDone }: { linked: boolean; onDone: (l?: ListI
             </li>
           ))}</ul>}
         </>
-      ) : <p className="follow-note">在设置里连上网易云账号，就能直接从账号里挑，也能同步“我喜欢的音乐”。</p>}
+      ) : <p className="follow-note">在「设置 → 找歌 → 在线音源」连上网易云账号，就能直接从账号里挑，也能同步“我喜欢的音乐”。</p>}
       <p className="follow-note">只从网易云单向同步，每天刷新一次；这里只能看、不能改。</p>
     </div>
   );

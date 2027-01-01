@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type FolderTreeResponse } from '../api';
-import { SOURCES_CHANGED } from './Feiniu';
+import { SOURCES_CHANGED } from './LibrarySync';
 import { Setting, type Light } from './Setting';
-
-const FolderTreeIcon = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" />
-    <path d="M8 12h8M8 15.5h5" />
-  </svg>
-);
 
 export function FoldersSettingCard() {
   const [tree, setTree] = useState<Pick<FolderTreeResponse, 'enabled' | 'available' | 'missing_sources'> | null>(null);
@@ -61,11 +54,10 @@ export function FoldersSettingCard() {
   return (
     <Setting
       id="folders-view"
-      icon={<FolderTreeIcon />}
       title="文件夹视图"
       light={light}
       state={state}
-      says="按存放目录浏览歌曲和 MV，开启后在曲库页显示"
+      says="按目录浏览歌曲和 MV"
       toggle={{ on: enabled, onToggle: toggle, busy, label: enabled ? '隐藏文件夹视图' : '显示文件夹视图' }}
     >
       <p className="hint">

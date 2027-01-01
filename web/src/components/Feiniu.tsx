@@ -2,17 +2,13 @@ import { DiagnosisLink } from '../components/Diagnosis';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, sourceScan, type FeiniuDiscovery, type FeiniuInfo, type LibraryStatus } from '../api';
 import { Notice } from './Notice';
-import { Pick } from './Pick';
+import { SyncLink, SOURCES_CHANGED, sourcesChanged } from './LibrarySync';
 import { Setting, type Light } from './Setting';
 import { SourceIcon } from './SourceIcon';
 import { clock, day, timeAgo } from '../copy';
 
-/** Both source cards listen: flipping one changes what the other may do. */
-export const SOURCES_CHANGED = 'tf-sources';
-export const sourcesChanged = () => window.dispatchEvent(new Event(SOURCES_CHANGED));
-
 /** Connects 飞牛音乐, where the library lives. */
-export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
+export function FeiniuCard() {
   const [info, setInfo] = useState<FeiniuInfo | null>(null);
   const [lib, setLib] = useState<LibraryStatus | null>(null);
   const [editing, setEditing] = useState(false);
@@ -110,13 +106,8 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
     return () => controller.abort();
   }, [wantsForm, searchTurn]);
 
-  const every = async (h: number) => {
-    setLib((x) => x && { ...x, every_minutes: h });
-    try { await api.setEvery(h); } catch (e) { setError((e as ApiError).message); }
-  };
   const serving = !!info?.use?.feiniu;
   const light: Light | null = !info ? null : info.feiniu.expired ? 'bad' : serving ? 'ok' : 'off';
-  useEffect(() => { if (light) onLight(light); }, [light, onLight]);
 
   if (!info || !lib) return <Setting id="feiniu" icon={<SourceIcon name="feiniu" />} title="飞牛音乐">{error ? <Notice tone="error" title={error} /> : <span className="spinner" />}</Setting>;
   const f = info.feiniu;
@@ -179,8 +170,7 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
               {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
             </dl>
             {report && report.roots.length > 1 && <div className="shares" aria-label="目录">{report.roots.map((x) => <span key={x.name} style={{ flexGrow: x.tracks }}><b>{x.name || '根目录'}</b><small className="num">{n(x.tracks)}</small></span>)}</div>}
-            <div className="kept"><div><b>自动同步</b><small>飞牛里新加的歌、收藏和歌单隔多久读一次，没变化时几乎不费资源</small></div>
-              <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
+            <SyncLink minutes={lib.every_minutes} />
             {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} />}
             {!running && <DiagnosisLink report={report?.diagnosis} />}
           {report?.error && <p className="field-error">{report.error}</p>}

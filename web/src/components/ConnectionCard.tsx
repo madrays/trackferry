@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type NetworkCheckResult, type NetworkDeviceStatus, type NetworkState, type NetworkVerifyStart } from '../api';
+import { useSession } from '../session';
 import { here } from '../here';
 import { usableOriginURL } from '../publicurl';
 import { qr } from '../qr';
-import { LinkIcon, Setting, type Light } from './Setting';
+import { Setting, type Light } from './Setting';
 import { Sheet } from './Sheet';
 import './connection-card.css';
 
@@ -97,7 +98,8 @@ function VerifyQR({ url }: { url: string }) {
  * 统一的「连接」设置卡片（支持在家/在外双地址、双检、手机扫码验证、设备就绪状态与单地址极简视图）。
  * 界面只使用「在家」「在外」，不出现 LAN/WAN/反代/回源。
  */
-export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
+export function ConnectionCard({ onEdit }: { onEdit: (allowed: boolean) => void }) {
+  const { canSettings } = useSession();
   const [net, setNet] = useState<NetworkState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -139,11 +141,10 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
     void load();
   }, []);
 
-  // 指示灯
-  const light: Light = !net ? 'off' : (!net.home_url && !net.away_url) ? 'warn' : (net.away_url && !net.away_verified) ? 'warn' : 'ok';
-  useEffect(() => {
-    if (net) onLight?.(light);
-  }, [net, light, onLight]);
+  const canEdit = canSettings && !!net?.can_edit;
+  useEffect(() => onEdit(canEdit), [canEdit, onEdit]);
+  const light: Light = !net || !canEdit ? 'off' : (!net.home_url && !net.away_url) ? 'warn' : (net.away_url && !net.away_verified) ? 'warn' : 'ok';
+
 
   // 手机扫码验证轮询
   useEffect(() => {
@@ -289,7 +290,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
   const readyCount = devices.filter((d) => d.status === 'ready').length;
   const hasBoth = !!net?.has_both;
   const singleAddr = net?.home_url || net?.away_url || '';
-  const stateSummary = !net
+  const stateSummary = !canEdit && net ? (net.current_route === 'away' ? '在外' : '在家') : !net
     ? undefined
     : hasBoth
       ? `现在走：${net.current_route === 'away' ? '在外' : '在家'}`
@@ -297,20 +298,20 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
         ? stripProto(singleAddr)
         : '还没设置';
 
-  const says = hasBoth
+  const says = !canEdit ? '查看这台设备的连接线路' : hasBoth
     ? `在家 ${stripProto(net!.home_url)} · 在外 ${stripProto(net!.away_url)}`
     : singleAddr
       ? `这台设备现在走：${net?.current_route === 'away' ? '在外' : '在家'}`
-      : '填上地址后，音箱、手机和电脑就能连接这台 TrackFerry';
+      : '管理在家和在外地址';
 
   return (
-    <Setting id="connection" icon={<LinkIcon />} title="连接" light={light} state={stateSummary} says={says}>
+    <Setting id="connection" title="连接" light={light} state={stateSummary} says={says}>
       {net && (
         <>
           <div className="conn-rows">
             {!hasBoth ? (
               <>
-                {net.can_edit ? (
+                {canEdit ? (
                   <button
                     type="button"
                     className="conn-row conn-row-btn"
@@ -338,7 +339,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
                   </div>
                 )}
 
-                {net.can_edit && !net.away_url && (
+                {canEdit && !net.away_url && (
                   <button type="button" className="conn-row conn-row-btn" onClick={openAwayWizard}>
                     <span className="conn-row-left">
                       <b>在外面也想听？</b>
@@ -348,7 +349,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
                   </button>
                 )}
 
-                {net.can_edit && net.away_url && (
+                {canEdit && net.away_url && (
                   <button type="button" className="conn-row conn-row-btn" onClick={openAwayWizard}>
                     <span className="conn-row-left">
                       <b>在外</b>
@@ -364,7 +365,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
               </>
             ) : (
               <>
-                {net.can_edit ? (
+                {canEdit ? (
                   <button
                     type="button"
                     className="conn-row conn-row-btn"
@@ -388,7 +389,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
                   </div>
                 )}
 
-                {net.can_edit ? (
+                {canEdit ? (
                   <button type="button" className="conn-row conn-row-btn" onClick={openAwayWizard}>
                     <span className="conn-row-left">
                       <b>在外</b>
@@ -419,7 +420,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
                   </span>
                 </div>
 
-                {net.can_edit && (
+                {canEdit && (
                   <button type="button" className="conn-row conn-row-btn" onClick={() => setShowDevices((v) => !v)}>
                     <span className="conn-row-left">
                       <b>手机和电脑</b>
@@ -432,7 +433,7 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
             )}
           </div>
 
-          {showDevices && net.can_edit && devices.length > 0 && (
+          {showDevices && canEdit && devices.length > 0 && (
             <div className="conn-devices">
               {devices.map((d) => {
                 const badge = deviceStatusLabel(d.status);
@@ -448,35 +449,35 @@ export function ConnectionCard({ onLight }: { onLight?: (l: Light) => void }) {
 
           <PageStays net={net} />
 
-          {net.can_edit && net.ipv6_hint && (
+          {canEdit && net.ipv6_hint && (
             <div className="conn-verdict warn conn-ipv6">
               <b>在外地址要 IPv6 才能连上</b>
               <p>{net.ipv6_hint}</p>
             </div>
           )}
 
-          {net.can_edit && net.away_in_use && (
+          {canEdit && net.away_in_use && (
             <div className="conn-banner">
               <span>新网址还没验证，各设备先继续用 <code className="mono">{stripProto(net.away_in_use)}</code></span>
               <button type="button" className="btn" onClick={openAwayWizard}>去验证</button>
             </div>
           )}
 
-          {net.can_edit && net.suggest_home_url && (
+          {canEdit && net.suggest_home_url && (
             <div className="conn-banner">
               <span>建议把在家地址设为 <code className="mono">{stripProto(net.suggest_home_url)}</code></span>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => saveHome(net.suggest_home_url!)}>使用</button>
             </div>
           )}
 
-          {net.can_edit && net.ip_changed_url && (
+          {canEdit && net.ip_changed_url && (
             <div className="conn-banner">
               <span>在家地址似乎已不是本机当前 IP，建议改用 <code className="mono">{stripProto(net.ip_changed_url)}</code></span>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => saveHome(net.ip_changed_url!)}>更新</button>
             </div>
           )}
 
-          {net.can_edit && net.away_url && (
+          {canEdit && net.away_url && (
             <div className="conn-acts" style={{ marginTop: 10 }}>
               {!confirmDeleteAway ? (
                 <button type="button" className="btn btn-quiet" onClick={() => setConfirmDeleteAway(true)}>删除在外地址</button>

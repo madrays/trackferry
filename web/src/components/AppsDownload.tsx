@@ -83,7 +83,7 @@ function NativeAppButton({ platform, children, onOpenProxy, className = 'btn btn
       {status && <small role="status">{status}</small>}
       {direct && <a className="link" href={nativeAppFileURL(platform)} download>换个方式直接下载</a>}
       {releaseUnavailable && (canSettings
-        ? <button type="button" className="link" onClick={onOpenProxy ?? (() => document.getElementById('update-proxy')?.scrollIntoView({ block: 'center' }))}>去设置代理</button>
+        ? <button type="button" className="link" onClick={onOpenProxy ?? (() => location.hash = '/account/update-proxy')}>去设置代理</button>
         : <small>请管理员处理</small>)}
     </>
   );
@@ -101,14 +101,15 @@ export function LegacyNativeAppNotice({ onOpenProxy }: { onOpenProxy: () => void
   return (
     <section className="notice">
       <strong>有原生版 App 了</strong>
-      <p>{phoneRequirements}。覆盖安装后会保留服务端地址，请重新登录一次。如果此处无法保存 APK，请在手机浏览器打开同一服务端，在设置里下载。</p>
+      <p>{phoneRequirements}。覆盖安装后会保留服务端地址，请重新登录一次。如果此处无法保存 APK，请在手机浏览器打开同一服务端，到「设置 → 关于 → 下载客户端」下载。</p>
       <NativeAppButton platform="android" onOpenProxy={onOpenProxy}>下载安卓原生版</NativeAppButton>
     </section>
   );
 }
 
-export function useAppsDownload() {
+export function useAppsDownload(requested = false) {
   const [open, setOpen] = useState(() => localStorage.getItem(foldKey) === '1');
+  useEffect(() => { if (requested) setOpen(true); }, [requested]);
   const toggle = () => setOpen((o) => {
     try { localStorage.setItem(foldKey, o ? '0' : '1'); } catch { /* 存不下就只在这次生效 */ }
     return !o;

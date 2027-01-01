@@ -3,7 +3,7 @@ import { api, ApiError, type HomeStatus } from '../api';
 import { HouseIcon, Setting, type Light } from './Setting';
 
 /** The endpoint for Home Assistant: its switch and its token. */
-export function HomeAssistant({ onLight }: { onLight: (l: Light) => void }) {
+export function HomeAssistant() {
   const [st, setSt] = useState<HomeStatus | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -17,7 +17,6 @@ export function HomeAssistant({ onLight }: { onLight: (l: Light) => void }) {
     return () => clearInterval(t);
   }, []);
   const light: Light = !st?.enabled ? 'off' : st.has_token ? 'ok' : 'warn';
-  useEffect(() => { onLight(light); }, [light, onLight]);
   const work = async (f: () => Promise<void>) => {
     setBusy(true);
     setError(null);

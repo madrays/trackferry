@@ -942,7 +942,7 @@ export function FoldersPage({ folderId, devices, navigate, initialRows }: { fold
         <Notice tone="warn" title="当前曲库还没有可用于构建目录树的路径信息">
           <p>
             {tree.missing_sources?.length
-              ? `当前来源（${tree.missing_sources.join('、')}）尚未返回文件路径。如果刚升级服务端，请到设置里手动同步一次曲库；若使用 Jellyfin / Emby 普通账号，部分版本会隐藏文件路径，可改用管理员账号或 API Key 连接。`
+              ? `当前来源（${tree.missing_sources.join('、')}）尚未返回文件路径。如果刚升级服务端，请到「设置 → 曲库 → 同步与扫描」手动同步一次；若使用 Jellyfin / Emby 普通账号，部分版本会隐藏文件路径，可改用管理员账号或 API Key 连接。`
               : '添加音乐文件夹、MV 文件夹或音乐服务器并完成同步后，即可按目录树浏览。'}
           </p>
           <div className="notice-actions">

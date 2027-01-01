@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type Playing as Prefs } from '../api';
 import { Pick } from './Pick';
-import { Setting, NotesIcon } from './Setting';
+import { Setting } from './Setting';
 
 const hours = [1, 2, 3, 4, 6, 8, 12, 24];
 
@@ -22,7 +22,7 @@ export function Playing() {
     }
   };
   return (
-    <Setting id="playing" icon={<NotesIcon />} title="连续播放" says="放完接着放什么，音箱、本机、电视和投放都一样">
+    <Setting id="playing" title="连续播放" state={p && (p.single ? '随机续播' : '播完停止')} says="单曲播完后放什么">
       {p && <>
         <div className="kept">
           <div><b>单曲播完</b><small>手动排入队列的歌曲先播；标记了排除的歌单曲目不会被自动抽中。</small></div>
@@ -34,8 +34,8 @@ export function Playing() {
           <Pick label="随机音乐来源" value={p.pool} onPick={(pool) => set({ pool })} choices={[{ value: 'library' as const, label: '音乐曲库' }, { value: 'favorites' as const, label: '音乐收藏' }]} />
         </div>}
         <div className="kept"><div><b>按列表播放</b><small>歌单、专辑、歌手和收藏按自己的队列继续，到尾按当前播放模式停止或循环。</small></div></div>
-        <div className="kept">
-          <div><b>音箱自动续播时长</b><small>达到时限后，播放完正在放的这一首。</small></div>
+        <div className="kept" id="set-hours">
+          <div><b>音箱自动续播时长</b><small>仅限音箱。达到时限后，播放完正在放的这一首。</small></div>
           <Pick label="最长放多久" value={p.hours} onPick={(h) => set({ hours: h })}
             choices={[...new Set([...hours, ...(p.hours ? [p.hours] : [])])].sort((a, b) => a - b).map((h) => ({ value: h, label: `${h} 小时` })).concat({ value: 0, label: '不限' })} />
         </div>

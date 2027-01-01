@@ -40,7 +40,7 @@ function QuietHours({ from, to, onChange }: { from: string; to: string; onChange
 }
 
 /** Lets other programs play an audio address on the speakers. */
-export function PushAudioCard({ onLight }: { onLight: (l: Light) => void }) {
+export function PushAudioCard() {
   const [st, setSt] = useState<PushStatus | null>(null);
   const [form, setForm] = useState<PushConfig | null>(null);
   const [speakers, setSpeakers] = useState<AnnounceSpeaker[]>([]);
@@ -62,7 +62,6 @@ export function PushAudioCard({ onLight }: { onLight: (l: Light) => void }) {
     api.announceTargets().then((l) => setSpeakers(l.speakers)).catch(() => {});
   }, []);
   const light: Light = !st?.enabled ? 'off' : st.has_token ? 'ok' : 'warn';
-  useEffect(() => { onLight(light); }, [light, onLight]);
 
   // Every change is kept at once; a slider waits until the hand rests. Saves go one after
   // another and only the latest draft is written: an older one never lands after a newer one.

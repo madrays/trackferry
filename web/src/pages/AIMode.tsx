@@ -84,10 +84,10 @@ function MiMoPlan({ url, select }: { url: string; select: (url: string) => void 
 function displayName(d: Device) { return d.alias || d.name || d.hardware; }
 const sample = '晚上好。想听一张唱片，还是聊一聊今天听到的新歌？';
 
-export function AIMode({ devices, open, initially, onOpen }: { devices: Device[]; open: boolean; initially: string; onOpen: (open: boolean) => void }) {
+export function AIMode({ section, devices, open, initially, onOpen }: { section?: string; devices: Device[]; open: boolean; initially: string; onOpen: (open: boolean) => void }) {
   const [report, setReport] = useState<Report>();
   const [draft, setDraft] = useState<Config>();
-  const [tab, setTab] = useState<Page>('model');
+  const [tab, setTab] = useState<Page>(sections.find(([id]) => id === section)?.[0] ?? 'model');
   const [chatID, setChatID] = useState('openai');
   const [voiceID, setVoiceID] = useState('xiaoai');
   const [modelOptions, setModelOptions] = useState<string[]>([]);

@@ -52,7 +52,7 @@ export function Takeover({ devices, one }: { devices: Device[]; /** Inside one s
         <h2>{one ? '试一下接管' : '接管测试'}</h2>
         <p>会打断音箱并出声，在家时再试。</p>
       </div>
-      {!ready && <Notice tone="error" title="还没填取歌地址"><p>在「设置 → 小爱音箱 → 取歌地址」填上音箱能访问的地址。</p></Notice>}
+      {!ready && <Notice tone="error" title="还没填取歌地址"><p>在「设置 → 小爱音箱 → 音箱取歌地址」填上音箱能访问的地址。</p></Notice>}
       {error && <Notice tone="error" title={error} />}
       {devices.length === 0 ? (
         <p className="muted">先把一台音箱设为观察。</p>

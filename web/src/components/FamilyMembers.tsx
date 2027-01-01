@@ -61,7 +61,7 @@ export function FamilyMembersCard({ devices }: { devices: Device[] }) {
       id="family"
       icon={<PeopleIcon />}
       title="家庭成员"
-      state={members.length > 0 ? `${members.length + 1} 人` : '仅管理员'}
+      state={users.length ? (members.length > 0 ? `${members.length} 位成员` : '没有其他成员') : undefined}
       says={canSetMode ? '管理家庭账号、成员播放权限、歌单和闹钟' : '给家人各开一个账号：可以听歌、收藏、推歌；管哪些歌单、在哪几台音箱上设闹钟由你决定；系统设置只有管理员能动'}
       actions={<button type="button" className="btn btn-primary" onClick={() => setOpen({ kind: 'home' })}>管理家庭成员</button>}
     >
@@ -238,7 +238,7 @@ function AddMemberPane({ onCreated }: { onCreated: (u: UserRecord) => void | Pro
           <input type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} autoComplete="new-password" />
           <button type="button" className="btn btn-small btn-quiet" onClick={() => setShow((v) => !v)}>{show ? '隐藏' : '显示'}</button>
         </div>
-        <small className={password && password.length < 8 ? 'field-error' : 'muted'}>至少 8 位。告诉家人后，他们可以在「我的账号」里自己改。</small>
+        <small className={password && password.length < 8 ? 'field-error' : 'muted'}>至少 8 位。告诉家人后，他们可以在「设置 → 设备与安全 → 我的账号」里自己改。</small>
       </label>
       <p className="muted fam-note">新成员默认能听歌、收藏、推歌、用全家共用的歌单；管哪些歌单、在哪几台音箱上设闹钟，添加后接着勾选。</p>
       {error && <p className="field-error" role="alert">{error}</p>}
@@ -474,7 +474,7 @@ function AlarmsPane({ u, speakers, busy, run }: { u: UserRecord; speakers: Devic
     <div className="fam-sections">
       <p className="muted fam-lead">打开的音箱上，{u.display_name} 可以新建、修改、开关、删除和试听闹钟。闹钟响的时候，谁都能说「停止播放」或点停止、延后。</p>
       {speakers.length === 0 ? (
-        <p className="muted fam-empty">还没有关联到小米账号的音箱。先在「音箱」里关联小米账号。</p>
+        <p className="muted fam-empty">还没有关联到小米账号的音箱。先到「设置 → 小爱音箱 → 小米账号」关联。</p>
       ) : (
         <>
           <div className="fam-bulk">
