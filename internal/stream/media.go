@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -40,6 +41,10 @@ func (s *Server) registerMedia(ctx context.Context, m *media.Representation, lab
 	if err := s.Ready(); err != nil {
 		return nil, err
 	}
+	m, err := m.Ready(ctx)
+	if err != nil {
+		return nil, err
+	}
 	f, err := m.Open(ctx)
 	if err != nil {
 		return nil, err
@@ -49,17 +54,33 @@ func (s *Server) registerMedia(ctx context.Context, m *media.Representation, lab
 }
 
 func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, it *item) {
-	f, err := it.media.Open(r.Context())
+	ctx := r.Context()
+	if it.preload {
+		ctx = media.Preload(ctx)
+	}
+	m, err := it.media.Ready(ctx)
+	var f media.Reader
+	if err == nil {
+		f, err = m.Open(ctx)
+	}
 	if err != nil {
 		w.Header().Del("Content-Disposition")
 		w.Header().Del("ETag")
 		w.Header().Del("Content-Type")
-		http.Error(w, "这首歌暂时放不了，无法取得完整的单曲", http.StatusBadGateway)
+		w.Header().Del("Accept-Ranges")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusBadGateway)
+		reason := "暂时取不到这首单曲，请稍后再试"
+		if errors.Is(err, media.ErrCueLength) {
+			reason = media.ErrCueLength.Error()
+		}
+		json.NewEncoder(w).Encode(map[string]string{"error": "no_audio", "message": reason})
 		return
 	}
 	defer f.Close()
-	w.Header().Set("ETag", it.media.ETag(it.head, it.off))
-	http.ServeContent(w, r, it.name, time.Time{}, it.media.View(f, it.head, it.off))
+	w.Header().Set("ETag", m.ETag(it.head, it.off))
+	http.ServeContent(w, r, it.name, time.Time{}, m.View(f, it.head, it.off))
 }
 
 func (it *item) mediaSource(ctx context.Context, from, end int64) (io.ReadCloser, int64, error) {

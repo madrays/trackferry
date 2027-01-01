@@ -331,7 +331,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public async Task PlayQueueAsync(
         IReadOnlyList<TrackItem> tracks,
-        int startIndex = 0,
+        int startIndex = -1,
         string? sourcePlaylistId = null,
         TimeSpan? startPosition = null,
         CancellationToken ct = default,
@@ -341,7 +341,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         if (tracks.Count == 0) return;
 
-        var requested = QueueRules.Start(tracks.Count, startIndex);
+        var requested = QueueRules.Start(tracks.Count, Math.Max(0, startIndex));
         var copy = tracks.Where(track => track.CanPlay).ToList();
         if (copy.Count == 0)
         {
@@ -354,7 +354,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (!ViewingLocal && copy.Count > ListRules.MaxQueue)
         {
             var target = ActiveOutputTarget;
-            if (await PushQueueToTargetAsync(target, copy, safeIndex, playlistId: sourcePlaylistId,
+            if (await PushQueueToTargetAsync(target, copy, startIndex < 0 ? -1 : safeIndex, playlistId: sourcePlaylistId,
                 startPosition: startPosition, ct: ct, ordered: ordered).ConfigureAwait(false))
                 RunOnUi(() => onConfirmed?.Invoke(copy[safeIndex]));
             return;
@@ -382,7 +382,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }).ConfigureAwait(false);
 
         if (_disposed || view != _view || request != Volatile.Read(ref _queueRequest)) return;
-        await PlayQueueIndexAsync(CurrentQueueIndex >= 0 ? CurrentQueueIndex : safeIndex, startPosition, ct, onConfirmed).ConfigureAwait(false);
+        var start = !ViewingLocal && startIndex < 0 ? -1 : CurrentQueueIndex >= 0 ? CurrentQueueIndex : safeIndex;
+        await PlayQueueIndexAsync(start, startPosition, ct, onConfirmed).ConfigureAwait(false);
         if (view == _view && request == Volatile.Read(ref _queueRequest) && copy.Count == 1 &&
             sourcePlaylistId is null && ViewingLocal && _apiClient is { } api)
             _ = FollowSingleAsync(api, copy[0].Id, request);
@@ -680,7 +681,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 _savedLocalQueueIndex = index;
                 return _savedLocalQueue[index];
             }
-            var selected = _clientQueue?.Select(index) ?? QueueRules.Select(_queue.Count, index);
+            var at = index == -1 && !ViewingLocal ? 0 : index;
+            var selected = _clientQueue?.Select(at) ?? QueueRules.Select(_queue.Count, at);
             if (selected < 0) return null;
             CurrentQueueIndex = selected;
             NotifyQueueChanged(keepPrediction: true);
@@ -784,6 +786,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             else
             {
                 ExpectRemoteTitle(track.Title);
+                string? note = null;
                 var pushed = await _repository.HandoffToRemoteAsync(
                     target.Kind,
                     target.Id,
@@ -793,10 +796,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     MapModeToApi(PlaybackMode),
                     null,
                     ActivePlaylistId,
-                    ct).ConfigureAwait(false);
+                    ct, message => note = message).ConfigureAwait(false);
                 if (!Current()) return;
                 if (pushed) RunOnUi(() => { if (Current()) onConfirmed?.Invoke(track); });
                 AfterRemotePush(target, pushed, track.Title, startPosition?.TotalSeconds ?? 0);
+                if (note != null) RunOnUi(() => { if (Current()) StatusBanner = note; });
             }
         }
         catch (Exception ex)
@@ -1804,15 +1808,16 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         RunOnUi(() => { if (view == _view) StatusBanner = $"正在等待「{target.Name}」确认播放"; });
         Func<Task<bool>>? undo = null;
         bool ok;
+        string? note = null;
         if (sourceSnapshot is { Whole: false } && repository != null)
             ok = await repository.SendRelayAsync(target.Kind, target.Id, CoreMusicRepository.OutputSource(previous, sourceSnapshot),
-                TimeSpan.FromSeconds(from), mode, null, playlist, repository.AccountGeneration, ct, rollback => undo = rollback).ConfigureAwait(false);
+                TimeSpan.FromSeconds(from), mode, null, playlist, repository.AccountGeneration, ct, rollback => undo = rollback, message => note = message).ConfigureAwait(false);
         else if (repository != null)
             ok = await repository.SendQueueAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
-                mode, null, playlist, ct, rollback => undo = rollback).ConfigureAwait(false);
+                mode, null, playlist, ct, rollback => undo = rollback, message => note = message).ConfigureAwait(false);
         else
             ok = await _repository.HandoffToRemoteAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
-                mode, null, playlist, ct).ConfigureAwait(false);
+                mode, null, playlist, ct, message => note = message).ConfigureAwait(false);
         async Task UndoTargetAsync()
         {
             if (!ok) return;
@@ -1830,7 +1835,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         if (!ok)
         {
-            _handoffNotice = $"「{target.Name}」未确认完整接力，可能不支持此列表，保留原播放设备";
+            _handoffNotice = note ?? $"「{target.Name}」未确认完整接力，可能不支持此列表，保留原播放设备";
             RunOnUi(() => StatusBanner = _handoffNotice);
             return false;
         }
@@ -1871,6 +1876,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ActivePlaylistId = null;
             ExpectRemoteTitle(title);
             AfterRemotePush(target, true, title, from);
+            if (note != null) StatusBanner = _handoffNotice = note;
             if (releaseFailed) StatusBanner = _handoffNotice = "目标已接力，原设备暂停失败";
             else if (target.Kind == OutputTargetKind.AndroidTv && (sourceSnapshot is { Whole: false } || queue.Count > ListRules.MaxQueue))
                 StatusBanner = _handoffNotice = TvQueueNotice(sourceSnapshot?.Total ?? queue.Count);
@@ -1881,13 +1887,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// <summary>
     /// 显式推送单曲或整张歌单/专辑队列到任意远端设备（音箱 / 电视 / DLNA）。
     /// </summary>
-    public async Task<bool> PushQueueToTargetAsync(OutputTarget target, IReadOnlyList<TrackItem> tracks, int startIndex = 0, string? listName = null, string? playlistId = null, TimeSpan? startPosition = null, CancellationToken ct = default, bool ordered = false)
+    public async Task<bool> PushQueueToTargetAsync(OutputTarget target, IReadOnlyList<TrackItem> tracks, int startIndex = -1, string? listName = null, string? playlistId = null, TimeSpan? startPosition = null, CancellationToken ct = default, bool ordered = false)
     {
         if (tracks.Any(track => !track.CanPlay))
         {
             var requested = Math.Clamp(startIndex, 0, tracks.Count - 1);
             if (!tracks[requested].CanPlay) startPosition = null;
-            startIndex = tracks.Take(requested).Count(track => track.CanPlay);
+            if (startIndex >= 0) startIndex = tracks.Take(requested).Count(track => track.CanPlay);
             tracks = tracks.Where(track => track.CanPlay).ToArray();
             if (startIndex >= tracks.Count) startIndex = 0;
         }
@@ -1901,13 +1907,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         var pos = startPosition is { TotalMilliseconds: > 0 } p ? p : TimeSpan.Zero;
         var index = Math.Clamp(startIndex, 0, tracks.Count - 1);
-        return await PushRemoteAsync(target, tracks[index].Title, tracks.Count, pos, token =>
-            _repository.HandoffToRemoteAsync(target.Kind, target.Id, tracks, index, pos,
-                MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, token), ct).ConfigureAwait(false);
+        return await PushRemoteAsync(target, tracks[index].Title, tracks.Count, pos, (token, notice) =>
+            _repository.HandoffToRemoteAsync(target.Kind, target.Id, tracks, startIndex < 0 ? -1 : index, pos,
+                MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, token, notice), ct).ConfigureAwait(false);
     }
 
     private async Task<bool> PushRemoteAsync(OutputTarget target, string title, int count, TimeSpan pos,
-        Func<CancellationToken, Task<bool>> send, CancellationToken ct)
+        Func<CancellationToken, Action<string>, Task<bool>> send, CancellationToken ct)
     {
         if (!_homeAllowed) return false;
         DiscardPrediction();
@@ -1920,8 +1926,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ExpectRemoteTitle(title);
         }
         bool ok;
+        string? note = null;
         Interlocked.Increment(ref _handingOff);
-        try { ok = await send(ct).ConfigureAwait(false); }
+        try { ok = await send(ct, message => note = message).ConfigureAwait(false); }
         finally { Interlocked.Decrement(ref _handingOff); }
         if (ct.IsCancellationRequested) return false;
         await RunOnUiAsync(() =>
@@ -1935,7 +1942,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             }
             else
                 StatusBanner = ok ? $"已推送到「{target.Name}」" : $"推送到「{target.Name}」失败";
-            if (count > ListRules.MaxQueue && target.Kind == OutputTargetKind.AndroidTv)
+            if (note != null) StatusBanner = note;
+            else if (count > ListRules.MaxQueue && target.Kind == OutputTargetKind.AndroidTv)
                 StatusBanner = ok ? TvQueueNotice(count) : "电视未确认播放，请检查设备和服务端版本";
             else if (!ok && count > ListRules.MaxQueue)
                 StatusBanner = "未确认完整列表，需支持播放会话的服务端和可接收超长队列的设备";

@@ -330,6 +330,23 @@ class LargeFolderPlaybackTest {
         } finally { phone.shutdown() }
     }
 
+    @Test fun onlyANewFolderRoundHasNoStart() = runBlocking {
+        repo.refreshOutputs().getOrThrow()
+        val phone = phone()
+        try {
+            phone.store.setOutputTarget("speaker")
+            phone.startFolder(folder)
+            assertEquals("q", handoff.getJSONObject("from").getString("session"))
+            assertEquals(7200L, handoff.getLong("position_ms"))
+            assertEquals(0, handoff.optInt("index"))
+            phone.startFolder(folder.copy(restart = true))
+            assertEquals(-1, handoff.optInt("index"))
+            assertEquals(0L, handoff.getLong("position_ms"))
+            phone.startFolder(folder.copy(trackId = "20000"))
+            assertEquals(0, handoff.optInt("index"))
+        } finally { phone.shutdown() }
+    }
+
     @Test fun resumeRelayRestartAndOfflineAdvanceKeepTheFullRound() = runBlocking {
         repo.refreshOutputs().getOrThrow()
         val phone = phone()

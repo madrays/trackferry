@@ -57,6 +57,16 @@ func TestFolderByVoice(t *testing.T) {
 	if rt.Decision != Local || rt.List != "文件夹“华语”" || len(rt.Queue()) != 3 || rt.Queue()[0] != rt.TrackID {
 		t.Fatalf("named: %+v", rt)
 	}
+	blocked := rt.Order()[0]
+	forOutput := r.ForOutput(func(row store.TrackRow) error {
+		if row.ID == blocked {
+			return store.ErrNotFound
+		}
+		return nil
+	})
+	if got := forOutput.Decide(ctx, intent.Parse("播放华语文件夹"), "播放华语文件夹"); len(got.Queue()) != 2 || len(got.Order()) != 2 || slices.Contains(got.Order(), blocked) {
+		t.Error("folder", got.TrackID, got.Queue(), got.Order())
+	}
 	// While a song plays: the folder it is in.
 	star := lib.Song("小星星", "", "小星星").Matches[0].ID
 	if rt := ask("播放这个文件夹", star); rt.List != "文件夹“儿歌”" || len(rt.Queue()) != 1 {

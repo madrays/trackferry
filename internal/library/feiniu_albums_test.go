@@ -123,9 +123,7 @@ func (f *recoveryNAS) indexCuts(t *testing.T, songs []feiniu.Song) {
 	t.Helper()
 	f.offline.Store(true)
 	f.sync(t, songs)
-	if err := f.verifyCues(t.Context(), <-f.cueJobs); err != nil {
-		t.Fatal(err)
-	}
+	// The old virtual IDs now exist as soon as the listing is complete.
 	f.offline.Store(false)
 }
 
@@ -320,7 +318,7 @@ func TestFeiniuUnreadableHeaderKeepsSingle(t *testing.T) {
 	touch(8)
 	f.heads = map[string][]byte{"g2": []byte("not a song")}
 	f.sync(t, songs)
-	if f.OriginalOnly("fn:g2") || f.Status().Last.CuePending != 2 {
+	if f.OriginalOnly("fn:g2") || f.Size() != len(songs) || !f.IsCue("g1") || !f.IsCue("g2") || !f.IsCue("g3") {
 		t.Fatal(f.Status().Last)
 	}
 }

@@ -42,7 +42,7 @@ type TrackRow struct {
 	DiscNo  int `json:"disc_no,omitempty"`
 	// FilePath 保存远程曲库服务器上报的原始磁盘/逻辑路径，仅供后端构树与脱敏计算，禁止直接序列化输出。
 	FilePath string `json:"-"`
-	// Cue is immutable and only present on verified independent songs.
+	// Cue also protects listed cuts before their first conversion.
 	Cue *media.Cue `json:"-"`
 	// ListRoot is populated only on the published index. Physical paths never include it.
 	ListRoot string `json:"-"`
@@ -209,7 +209,8 @@ func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRo
 			var id int64
 			var cue string
 			if t.Cue != nil {
-				if t.Cue.Version == "" || t.Cue.CacheID == "" {
+				pending := t.Cue.Local == nil && t.Cue.Source.Scope != "" && t.GUID != "" && t.Path == "fn:"+t.GUID && t.Format == "mp3" && t.Size == 0
+				if t.Cue.CacheID == "" || t.Cue.Version == "" && !pending {
 					return errors.New("未验证的分轨")
 				}
 				b, err := json.Marshal(t.Cue)
@@ -681,32 +682,17 @@ func (s *Store) CueRejectionsForScope(ctx context.Context, scope string) (map[st
 	return out, rows.Err()
 }
 
-type CueChecks struct {
-	Verified       []TrackRow
-	Drop           []int64
-	Reject, Forget map[string]CueRejection
-}
-
-// Commit the song and its rejection together, even if the worker is stopped
-// mid-batch. A complete listing also forgets source versions that disappeared.
-func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) error {
-	if len(c.Verified)+len(c.Drop)+len(c.Reject)+len(c.Forget) == 0 {
-		return nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+// Restore only IDs reserved for this exact source by pre-upgrade scans.
+func reservedCueIDs(ctx context.Context, tx *sql.Tx, tracks []TrackRow, forget map[string]CueRejection) (map[string]int64, error) {
 	var ids map[string]int64
-	if len(c.Forget) > 0 && len(c.Verified) > 0 {
+	if len(forget) > 0 && len(tracks) > 0 {
 		ids = make(map[string]int64)
-		for _, t := range c.Verified {
+		for _, t := range tracks {
 			if t.ID != 0 || t.Cue == nil || t.Cue.Source.Scope == "" {
 				continue
 			}
 			key := t.CueFingerprint()
-			r := c.Forget[key]
+			r := forget[key]
 			if r.TrackID <= 0 || r.Scope != t.Cue.Source.Scope {
 				continue
 			}
@@ -715,33 +701,41 @@ func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) er
 			var owned bool
 			if err := tx.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE fingerprint=? AND scope=?)=1
 				FROM cue_rejections WHERE track_id=?`, key, r.Scope, r.TrackID).Scan(&owned); err != nil {
-				return err
+				return nil, err
 			}
 			if owned {
 				ids[t.Path] = r.TrackID
 			}
 		}
 	}
-	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, ids); err != nil {
-		return err
+	return ids, nil
+}
+
+// MeasureCues changes only the measured fields of the exact cache generation.
+// The contiguous change-log entries and all rows commit together.
+func (s *Store) MeasureCues(ctx context.Context, tracks map[string]TrackRow) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
 	}
-	if len(c.Drop) > 0 {
-		if err := dropTracks(ctx, tx, c.Drop); err != nil {
-			return err
+	defer tx.Rollback()
+	var version int64
+	for prior, t := range tracks {
+		data, err := json.Marshal(t.Cue)
+		if err != nil {
+			return 0, err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE tracks SET cue=?,size=?,duration_ms=?,sample_rate=? WHERE id=? AND path=? AND guid=? AND json_extract(NULLIF(cue,''),'$.CacheID')=?`, string(data), t.Size, t.DurationMS, t.SampleRate, t.ID, t.Path, t.GUID, prior)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return 0, ErrSnapshotChanged
+		}
+		version, err = recordLibraryChangeTx(ctx, tx, EntityTrack, strconv.FormatInt(t.ID, 10), ChangeUpsert)
+		if err != nil {
+			return 0, err
 		}
 	}
-	for key, r := range c.Reject {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO cue_rejections(fingerprint,reason,retry_after_ms,scope,track_id) VALUES(?,?,?,?,?)
-			ON CONFLICT(fingerprint) DO UPDATE SET reason=excluded.reason, retry_after_ms=excluded.retry_after_ms,
-			scope=excluded.scope, track_id=excluded.track_id WHERE cue_rejections.scope IN ('', excluded.scope)`,
-			key, r.Reason, r.RetryAfterMS, r.Scope, r.TrackID); err != nil {
-			return err
-		}
-	}
-	for key, r := range c.Forget {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=? AND scope=?", key, r.Scope); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return version, tx.Commit()
 }

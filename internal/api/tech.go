@@ -11,6 +11,7 @@ import (
 	"trackferry/internal/library"
 	"trackferry/internal/online"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 	"trackferry/internal/subsonic"
 )
 
@@ -21,6 +22,8 @@ type techView struct {
 	Label string `json:"label"` // "FLAC 24bit 96kHz", "MP3 320k"
 	Known bool   `json:"known"` // read from the audio; false: only the format is known
 	// From is the original's label when playing a converted copy.
+	CanPush       *bool  `json:"can_push,omitempty"`
+	Compatibility bool   `json:"compatibility,omitempty"`
 	From          string `json:"from,omitempty"`
 	DTS           bool   `json:"dts,omitempty"`
 	Cue           bool   `json:"cue,omitempty"`
@@ -50,13 +53,11 @@ func (s *Server) keptIn(v *techView, t store.TrackRow) {
 	}
 }
 
-var lossless = map[string]bool{"flac": true, "wav": true, "alac": true}
-
 func viewOf(t online.Tech, known bool) techView {
 	v := techView{Tech: t, Known: known}
 	f := strings.ToUpper(t.Format)
 	switch {
-	case lossless[t.Format]:
+	case audio.Lossless(t.Format):
 		v.Tier = "lossless"
 		if t.Bits > 16 || t.SampleRate > 48000 {
 			v.Tier = "hires"
@@ -94,14 +95,18 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
 		kbps, _ := strconv.Atoi(q.Get("kbps"))
 		aac := q.Get("codec") == "aac"
-		if plainWMA(t) {
+		if plainWMA(t) || stream.NeedsCopy(t) {
 			if q.Get("kbps") == "" {
 				kbps, _, _ = parseClientQuality(q.Get("quality"))
 			}
-			kbps = wmaMP3Rate(q.Get("wma"), kbps, true)
+			if plainWMA(t) {
+				kbps = wmaMP3Rate(q.Get("wma"), kbps, true)
+			} else if q.Has("originals") || q.Has("quality") || kbps > 0 {
+				kbps = localRate(t, q, kbps, false)
+			}
 			if kbps > 0 && s.Stream != nil && s.Stream.HasAt(t.Path, kbps, false) {
 				converted := viewOf(online.Tech{Format: "mp3", Kbps: kbps}, true)
-				converted.From = v.Label
+				converted.From, converted.STRM = v.Label, v.STRM
 				v = converted
 			}
 		} else if kbps > 0 && s.smaller(t, kbps) && s.Stream.HasAt(t.Path, kbps, aac) {
@@ -117,6 +122,8 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 			}
 			v = c
 		}
+		v.Compatibility = stream.NeedsCopy(t)
+		v.CanPush = new(s.Library.Snapshot().PushError(t.ID, s.Stream.PushError) == nil)
 		s.keptIn(&v, t)
 		writeJSON(w, http.StatusOK, v)
 		return
@@ -173,7 +180,7 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 	tt := online.Tech{Format: t.Format, SampleRate: t.SampleRate, Bits: t.Bits}
 	if t.Cue != nil && t.Cue.Local == nil {
 		tt.Kbps = 320
-		v := viewOf(tt, true)
+		v := viewOf(tt, t.Cue.Version != "")
 		src := t.Cue.Source
 		v.Cue, v.DTS, v.MissingTailMS = !src.DTS, src.DTS, t.Cue.MissingMS
 		if src.DTS {
@@ -192,9 +199,9 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 	if !t.Remote() && t.Cue == nil && !strings.HasPrefix(t.Path, library.RemotePrefix) {
 		// The folder's own file: read its frames for the real bit rate.
 		ext := strings.ToLower(filepath.Ext(t.Path))
-		if ext == ".strm" && t.Format == "wma" {
+		if ext == ".strm" && (t.Format == "wma" || stream.NeedsCopy(t)) {
 			// 换版本也会直接使用这里的规格。指向文件的后缀只能提示目标格式。
-			return techView{Tech: tt, STRM: true, Label: "STRM · WMA"}
+			return techView{Tech: tt, STRM: true, Label: "STRM · " + strings.ToUpper(t.Format)}
 		}
 		if !filepath.IsLocal(filepath.FromSlash(t.Path)) {
 			return viewOf(tt, false)
@@ -209,7 +216,7 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 	if tt.Kbps == 0 && t.Size > 0 && t.DurationMS > 0 {
 		tt.Kbps = int(t.Size * 8 / t.DurationMS) // the file's size over its length
 	}
-	if lossless[t.Format] {
+	if audio.Lossless(t.Format) {
 		return viewOf(tt, t.Bits > 0 && t.SampleRate > 0)
 	}
 	return viewOf(tt, tt.Kbps > 0)

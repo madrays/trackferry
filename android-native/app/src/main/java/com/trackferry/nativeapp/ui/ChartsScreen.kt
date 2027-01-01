@@ -549,7 +549,7 @@ fun ChartsScreen(
                         small = true,
                         onClick = {
                             if (playableTracks.isNotEmpty()) {
-                                app?.playbackController?.playQueue(playableTracks, 0) ?: onPlayTrack(playableTracks.first())
+                                app?.playbackController?.playQueue(playableTracks) ?: onPlayTrack(playableTracks.first())
                             }
                         },
                     )

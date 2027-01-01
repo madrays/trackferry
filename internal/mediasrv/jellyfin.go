@@ -439,8 +439,6 @@ func (j *Jellyfin) row(it item) library.Row {
 	switch {
 	case it.ID == "" || strings.TrimSpace(it.Name) == "":
 		return library.Row{GUID: it.ID, FilePath: it.Path, Skip: "broken", Name: name}
-	case strings.Contains(strings.ToLower(codec), "dts"):
-		return library.Row{GUID: it.ID, FilePath: it.Path, Skip: "dts", Name: name}
 	case f == "":
 		return library.Row{GUID: it.ID, FilePath: it.Path, Skip: "format", Name: name}
 	}

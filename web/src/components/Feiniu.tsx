@@ -176,12 +176,10 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
               <div><dd className="num">{n(count)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
               {!running && <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>}
               {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
-              {!running && report?.skipped ? <div><dd className="num">{n(report.skipped)}</dd><dt>首未收录</dt></div> : null}
             </dl>
             {report && report.roots.length > 1 && <div className="shares" aria-label="目录">{report.roots.map((x) => <span key={x.name} style={{ flexGrow: x.tracks }}><b>{x.name || '根目录'}</b><small className="num">{n(x.tracks)}</small></span>)}</div>}
             <div className="kept"><div><b>自动同步</b><small>飞牛里新加的歌、收藏和歌单隔多久读一次，没变化时几乎不费资源</small></div>
               <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
-            {!running && !!report?.cue_pending && <p className="hint" role="status">正在核对 {n(report.cue_pending)} 首 CUE 分轨或 DTS 歌曲的转码结果，通过后会自动加入曲库。</p>}
             {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} />}
             {report?.error && <p className="field-error">{report.error}</p>}
             <dl className="kv">
@@ -225,26 +223,22 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
 }
 
 const skipWhy: Record<string, string> = {
-  cue: 'CUE 分轨暂不支持',
-  dts: 'DTS 编码，音箱放不出声',
-  format: '格式不支持：只收 mp3、flac、m4a、aac、ogg、wav',
+  cue: '上次同步时未收录的分轨',
+  dts: '上次同步时未收录的 DTS 歌曲',
+  format: '暂时无法识别这种音频格式',
 };
-const feiniuSkipWhy: Record<string, string> = {
-  ...skipWhy,
-  format: '格式暂不支持。可直接收录 MP3、FLAC、M4A、AAC、OGG、WAV 和普通 WMA。CUE 分轨和 DTS 歌曲会单独核对转码结果',
-  cue: '上次同步跳过了 CUE 分轨。再同步一次，飞牛能提供完整单曲的歌会自动加入曲库',
-  dts: '上次同步跳过了 DTS 歌曲。再同步一次，飞牛能转成完整 MP3 的歌会自动加入曲库',
-};
-const broken = (who: string) => `${who}没给出这首歌的文件和歌名，在${who}里重新扫描一次再同步`;
 
-/** Why songs of a server were left out, with a few of each. */
 export function Skipped({ by, some, who = '飞牛' }: { by: Record<string, number>; some?: Record<string, string[]>; who?: string }) {
-  const reasons = who === '飞牛' ? feiniuSkipWhy : skipWhy;
+  const entries = Object.entries(by).filter(([, count]) => count > 0);
+  if (!entries.length) return null;
   return (
-    <ul className="skipped">
-      {Object.entries(by).map(([why, count]) => (
-        <li key={why}><b className="num">{count} 首</b>{why === 'broken' ? broken(who) : reasons[why] ?? why}{some?.[why]?.length ? <small>例如 {some[why].join('、')}</small> : null}</li>
-      ))}
-    </ul>
+    <details className="st-more">
+      <summary><span>未收录的歌曲</span><small>{entries.reduce((total, [, count]) => total + count, 0).toLocaleString('zh-CN')} 首</small></summary>
+      <ul className="skipped">
+        {entries.map(([why, count]) => (
+          <li key={why}><b className="num">{count} 首</b>{why === 'broken' ? `${who}缺少曲目信息` : skipWhy[why] ?? why}{some?.[why]?.length ? <small>例如 {some[why].join('、')}</small> : null}</li>
+        ))}
+      </ul>
+    </details>
   );
 }

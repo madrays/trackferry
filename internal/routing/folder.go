@@ -60,6 +60,9 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 	rows := make([]int64, 0, node.Count(recursive))
 	var entries []lists.Entry
 	for t := range view.FolderRows(node.ID, recursive, sortMode) {
+		if r.PushError(t.ID) != nil {
+			continue
+		}
 		rows = append(rows, t.ID)
 		if rules.Remember {
 			entries = append(entries, lists.Entry{Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS, State: lists.StateLibrary, Track: &t})
@@ -87,7 +90,7 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 	if rt.Ordered { // 按顺序放一次：到尾就停，不绕回第一首
 		tries -= from
 	}
-	for step := range min(tries, 50) { // a folder gone missing should not stall the answer
+	for step := range min(tries, 50) {
 		i := (from + step) % len(rows)
 		if got, ok := r.Track(rows[i]); ok {
 			first, m = i, got

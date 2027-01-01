@@ -146,7 +146,7 @@ func (l *Library) RandomExcluded(id int64) bool {
 	return ok && l.randomBlocked(x)[i]
 }
 
-func (l *Library) randomMusic(x *index) []int {
+func (l *Library) randomMusic(x *index, accept func(int) bool) []int {
 	blocked := l.randomBlocked(x)
 	order := l.Sources(context.Background()).Order
 	rank := rankOf(order)
@@ -158,7 +158,7 @@ func (l *Library) randomMusic(x *index) []int {
 	best := len(rank) + 1
 	var all []int
 	for i, t := range x.rows {
-		if blocked[i] {
+		if blocked[i] || accept != nil && !accept(i) {
 			continue
 		}
 		source := l.sourceOf(t)

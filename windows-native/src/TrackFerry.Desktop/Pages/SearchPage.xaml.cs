@@ -313,7 +313,7 @@ public sealed partial class SearchPage : Page
                 _services.MainWindow?.ShowToast(detail is null ? "没读到曲目，稍后再试" : $"《{x.Name}》里暂时没有能放的歌");
                 return;
             }
-            await _services.PlaybackStore.PlayQueueAsync(tracks, 0, onConfirmed: _services.RecordSearchChoice());
+            await _services.PlaybackStore.PlayQueueAsync(tracks, onConfirmed: _services.RecordSearchChoice());
         }
         finally
         {

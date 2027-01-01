@@ -58,7 +58,7 @@ public sealed partial class ArtistDetailPage : Page
     {
         if (_tracks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(_tracks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(_tracks);
         }
     }
 

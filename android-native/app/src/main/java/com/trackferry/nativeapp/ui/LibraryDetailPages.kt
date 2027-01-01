@@ -1221,8 +1221,8 @@ internal fun NeteasePlaylistDetailScreen(
                                 kind = PwaBtnKind.Primary,
                                 icon = TfIcon.Play,
                                 onClick = {
-                                    app?.playbackController?.playQueue(playableTracks, 0, playlistId = playlist.id, ordered = orderedOnce)
-                                        ?: onPlayTracks(playableTracks, 0)
+                                    app?.playbackController?.playQueue(playableTracks, playlistId = playlist.id, ordered = orderedOnce)
+                                        ?: onPlayTracks(playableTracks, -1)
                                 },
                             )
                         }
@@ -1835,7 +1835,7 @@ internal fun LibraryCatalogScreen(
             if (isTracks) {
                 item(key = "cat_songs_download") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
-                        if (songs.items.isNotEmpty() && !songs.loading) QueueTool("播放本页") { onPlayQueue(songs.items, 0) }
+                        if (songs.items.isNotEmpty() && !songs.loading) QueueTool("播放本页") { onPlayQueue(songs.items, -1) }
                         DownloadCollection(catalog = songs, label = "下载整份曲库")
                     }
                 }
@@ -2333,8 +2333,8 @@ internal fun PlaylistDetailScreen(
                                         app?.playbackController?.playQueue(playableSorted, startIdx, startFromMs = resumePosMs, playlistId = listGuid, ordered = orderedOnce)
                                             ?: onPlayFromIndex(playableSorted, startIdx)
                                     } else {
-                                        app?.playbackController?.playQueue(playableSorted, 0, playlistId = listGuid, ordered = orderedOnce)
-                                            ?: onPlayFromIndex(playableSorted, 0)
+                                        app?.playbackController?.playQueue(playableSorted, playlistId = listGuid, ordered = orderedOnce)
+                                            ?: onPlayFromIndex(playableSorted, -1)
                                     }
                                 },
                             )
@@ -2357,8 +2357,8 @@ internal fun PlaylistDetailScreen(
                                 small = true,
                                 onClick = {
                                     if (playableSorted.isNotEmpty()) {
-                                        app?.playbackController?.playQueue(playableSorted, 0, playlistId = listGuid, ordered = orderedOnce)
-                                            ?: onPlayFromIndex(playableSorted, 0)
+                                        app?.playbackController?.playQueue(playableSorted, playlistId = listGuid, ordered = orderedOnce)
+                                            ?: onPlayFromIndex(playableSorted, -1)
                                     }
                                 },
                             )
@@ -2936,10 +2936,9 @@ internal fun AlbumDetailScreen(
                             } else {
                                 app?.playbackController?.playQueue(
                                     orderedTracks,
-                                    0,
                                     playlistId = activeAlbumListId,
                                     ordered = orderedOnce,
-                                ) ?: onPlayFromIndex(orderedTracks, 0)
+                                ) ?: onPlayFromIndex(orderedTracks, -1)
                             }
                         },
                     )
@@ -2987,10 +2986,9 @@ internal fun AlbumDetailScreen(
                             if (orderedTracks.isNotEmpty()) {
                                 app?.playbackController?.playQueue(
                                     orderedTracks,
-                                    0,
                                     playlistId = activeAlbumListId,
                                     ordered = orderedOnce,
-                                ) ?: onPlayFromIndex(orderedTracks, 0)
+                                ) ?: onPlayFromIndex(orderedTracks, -1)
                             }
                         },
                     )
@@ -3186,7 +3184,7 @@ internal fun ArtistDetailScreen(
                                 text = "播放这位歌手",
                                 kind = PwaBtnKind.Primary,
                                 icon = TfIcon.Play,
-                                onClick = { onPlayFromIndex(tracks, 0) },
+                                onClick = { onPlayFromIndex(tracks, -1) },
                             )
                         }
                     }

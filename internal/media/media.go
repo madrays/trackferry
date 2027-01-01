@@ -26,6 +26,7 @@ type FLACLayout struct {
 // Representation is immutable. Open must reopen this exact version or fail.
 // All offsets, including those used for indexing and resume, are song-relative.
 type Representation struct {
+	Prepare    func(context.Context) (*Representation, error) // resolve a listed cut before issuing a URL or headers
 	Local      bool
 	Format     string
 	Size       int64
@@ -34,6 +35,18 @@ type Representation struct {
 	Open       func(context.Context) (Reader, error)
 	FLACLayout func(context.Context) (*FLACLayout, error)
 }
+
+func (m *Representation) Ready(ctx context.Context) (*Representation, error) {
+	if m.Prepare != nil {
+		return m.Prepare(ctx)
+	}
+	return m, nil
+}
+
+type preloadKey struct{}
+
+func Preload(ctx context.Context) context.Context { return context.WithValue(ctx, preloadKey{}, true) }
+func Preloading(ctx context.Context) bool         { return ctx.Value(preloadKey{}) == true }
 
 // View bounds reads to the track. For resume and indexed playback a new
 // header can replace everything up to off, without copying the audio.

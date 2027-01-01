@@ -94,7 +94,7 @@ public sealed partial class PlaybackStore
         if (target.Kind == OutputTargetKind.AndroidTv)
         {
             var resumeMs = !restart && trackId == null && resume?.Recursive == recursive ? resume.PositionMs : 0;
-            await PushRemoteAsync(target, "", 0, TimeSpan.FromMilliseconds(resumeMs), token =>
+            await PushRemoteAsync(target, "", 0, TimeSpan.FromMilliseconds(resumeMs), (token, _) =>
                 repository.SendTvSourceAsync(target.Id, "folder", sort, MapModeToApi(mode), trackId,
                     folderId, recursive, restart, resume, token), ct).ConfigureAwait(false);
             return;
@@ -106,7 +106,8 @@ public sealed partial class PlaybackStore
         var position = TimeSpan.FromSeconds(state.Position);
         if (target.Kind != OutputTargetKind.LocalDesktop)
         {
-            await PushQueueToTargetAsync(target, state.Tracks, state.Index, playlistId: state.PlaylistId,
+            var start = trackId == null && (restart || resume == null) && state.Position == 0 && state.Index == 0 ? -1 : state.Index;
+            await PushQueueToTargetAsync(target, state.Tracks, start, playlistId: state.PlaylistId,
                 startPosition: position, ct: ct, ordered: state.Mode == PlaybackMode.Sequential).ConfigureAwait(false);
             return;
         }
@@ -163,7 +164,7 @@ public sealed partial class PlaybackStore
         try
         {
             if (target.Kind == OutputTargetKind.AndroidTv && onlineCatalog && start != null && filter.Length == 0 && sort == null)
-                return await PushRemoteAsync(target, start.Title, 0, TimeSpan.Zero, token =>
+                return await PushRemoteAsync(target, start.Title, 0, TimeSpan.Zero, (token, _) =>
                     repository.SendTvSourceAsync(target.Id, "library", catalogByName ? "name" : "added",
                         MapModeToApi(PlaybackMode), start.Id, null, false, false, null, token), ct).ConfigureAwait(false);
             if (catalogByName && start != null)
@@ -187,7 +188,7 @@ public sealed partial class PlaybackStore
             if (!local)
             {
                 var rows = await Task.Run(() => candidate.Complete(ct), ct).ConfigureAwait(false);
-                return Current() && await PushQueueToTargetAsync(target, rows, selection.Index, "全部歌曲", ct: ct).ConfigureAwait(false);
+                return Current() && await PushQueueToTargetAsync(target, rows, start == null ? -1 : selection.Index, "全部歌曲", ct: ct).ConfigureAwait(false);
             }
             await RunOnUiAsync(() =>
             {

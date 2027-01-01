@@ -91,17 +91,20 @@ func (s *Server) resolveSTRM(p, label string) (*item, string, error) {
 	if label == "" {
 		label = filepath.Base(p)
 	}
+	ext := audio.STRMInnerExt(p, parsed.Target)
 	if parsed.Kind == audio.STRMLocal {
 		fi, err := os.Stat(parsed.Target)
 		if err != nil || !fi.Mode().IsRegular() {
 			return nil, "", errors.New("strm 指向的本地文件不可读")
 		}
-		ext := strings.ToLower(filepath.Ext(parsed.Target))
 		// 本地目标可以在曲库外（如外接盘），只放行能播的音频，免得一个 .strm 借播放链接读出配置、密钥等任意文件。
-		if audioTypes[ext] == "" {
+		if audioTypes[ext] == "" && audio.OriginalType(ext) == "" {
 			return nil, "", errors.New("strm 指向的本地文件不是音频")
 		}
 		ctype := mime.TypeByExtension(ext)
+		if typ := audio.OriginalType(ext); typ != "" {
+			ctype = typ
+		}
 		if ctype == "" {
 			ctype = audioTypes[ext]
 		}
@@ -112,8 +115,10 @@ func (s *Server) resolveSTRM(p, label string) (*item, string, error) {
 			name:  filepath.Base(parsed.Target),
 		}, ext, nil
 	}
-	ext := audio.STRMInnerExt(p, parsed.Target)
 	ctype := audioTypes[ext]
+	if typ := audio.OriginalType(ext); typ != "" {
+		ctype = typ
+	}
 	if ext == "" {
 		ext = ".mp3"
 	}
@@ -122,8 +127,8 @@ func (s *Server) resolveSTRM(p, label string) (*item, string, error) {
 	}
 	name := audio.StripMediaExt(filepath.Base(p)) + ext
 	return &item{
-		h:     &Handle{Label: label},
-		open:  strmOpener(parsed.Target),
+		h:    &Handle{Label: label},
+		open: strmOpener(parsed.Target), fixedType: audio.OriginalType(ext) != "",
 		ctype: ctype,
 		name:  name,
 	}, ext, nil

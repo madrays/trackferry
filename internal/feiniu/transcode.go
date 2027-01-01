@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"trackferry/internal/media"
 )
 
 // 飞牛音乐 converts a song when asked (/track/transcode) and hands it out as HLS: a playlist of
@@ -37,6 +39,13 @@ func (m *Manager) MP3(ctx context.Context, guid string, kbps, rate int, w io.Wri
 	if m.isCue(guid) || m.IndexedSingle != nil && m.IndexedSingle(guid, "") {
 		return 0, ErrCue
 	}
+	if err := m.cueSlot.take(ctx, media.Preloading(ctx)); err != nil {
+		return 0, err
+	}
+	defer m.cueSlot.release()
+	if m.isCue(guid) || m.IndexedSingle != nil && m.IndexedSingle(guid, "") {
+		return 0, ErrCue
+	}
 	c, err := m.client()
 	if err != nil {
 		return 0, err
@@ -44,7 +53,7 @@ func (m *Manager) MP3(ctx context.Context, guid string, kbps, rate int, w io.Wri
 	return m.transcode(ctx, c, guid, kbps, rate, w, nil)
 }
 
-// CueResult describes only audio that passed all three length checks.
+// CueResult reports the measured duration. The catalogue length is advisory.
 type CueResult struct {
 	Declared    time.Duration
 	Duration    time.Duration
@@ -53,7 +62,7 @@ type CueResult struct {
 }
 
 var (
-	ErrCueLength = errors.New("飞牛分轨时长与曲库不符")
+	ErrCueLength = media.ErrCueLength
 	ErrCueStart  = errors.New("飞牛无法从这首歌的起点转码")
 )
 
@@ -119,14 +128,10 @@ func (m *Manager) transcode(ctx context.Context, c *client, guid string, kbps, r
 	}
 	dir = dir[:strings.LastIndex(dir, "/")+1]
 	if cue != nil {
-		// Only a usable playlist can establish a persistent length mismatch.
 		for _, p := range list {
 			if dir+p.name == "/track/stream" || strings.ContainsAny(p.name, "%#") {
 				return 0, ErrCue
 			}
-		}
-		if (playlistDuration(list) - cue.Declared).Abs() > 250*time.Millisecond {
-			return 0, ErrCueLength
 		}
 	}
 	got := frames{kbps: kbps}
@@ -136,9 +141,6 @@ func (m *Manager) transcode(ctx context.Context, c *client, guid string, kbps, r
 		}
 		if cue != nil {
 			cue.Duration, cue.SampleRate = got.duration(), got.rate
-			if (cue.Duration + missing - cue.Declared).Abs() > 250*time.Millisecond {
-				return 0, ErrCueLength
-			}
 		}
 		return missing, nil
 	}

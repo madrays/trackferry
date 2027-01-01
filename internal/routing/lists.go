@@ -12,7 +12,23 @@ import (
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/online"
+	"trackferry/internal/store"
 )
+
+// OutputEntries is shared by voice requests and alarm rounds. Keep online
+// entries in their original position for the normal resolver.
+func (r *Router) OutputEntries(es []lists.Entry) ([]lists.Entry, error) {
+	if r == nil || r.pushCheck == nil {
+		return es, nil
+	}
+	rows, _, err := library.OutputQueue(es, -1, func(e lists.Entry) error {
+		if e.Track != nil {
+			return r.PushError(e.Track.ID)
+		}
+		return nil
+	})
+	return rows, err
+}
 
 // listWait bounds the time a list may take; Xiao AI talks meanwhile.
 const listWait = 8 * time.Second
@@ -116,24 +132,29 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 			return
 		}
 	}
+	total := len(es)
+	es, _ = r.OutputEntries(es)
 	if rt.PlaylistID != "" {
 		resume = r.Lists.ResumePlaylist(ctx, rt.PlaylistID, es)
 	}
-	var ids []int64
+	var ids, more []int64
 	var outside []lists.Entry
-	at := map[int]int64{} // position in es → id of an online song
 	seen := map[int64]bool{}
-	for i, e := range es {
+	rt.outside = map[int64]Outside{}
+	for _, e := range es {
 		switch {
 		case e.State == lists.StateLibrary && !seen[e.Track.ID]:
 			seen[e.Track.ID] = true
 			ids = append(ids, e.Track.ID)
+			rt.order = append(rt.order, e.Track.ID)
 		case e.State == lists.StateOnline && r.Online != nil:
 			outside = append(outside, e)
-			at[i] = -int64(len(outside))
+			id := -int64(len(outside))
+			more = append(more, id)
+			rt.order = append(rt.order, id)
+			rt.outside[id] = Outside{Key: e.Key, Title: e.Title, Artist: e.Artist}
 		}
 	}
-	total := len(es)
 	if r.Missing != nil {
 		n := 0
 		for _, e := range es {
@@ -150,24 +171,6 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 	case len(ids)+len(outside) == 0:
 		rt.Reason = name + "里的歌暂时都放不了"
 		return
-	}
-	// The order as it stands keeps the online songs where the list has them.
-	rt.outside = map[int64]Outside{}
-	for i, e := range outside {
-		rt.outside[-int64(i+1)] = Outside{Key: e.Key, Title: e.Title, Artist: e.Artist}
-	}
-	seen = map[int64]bool{}
-	for i, e := range es {
-		if e.State == lists.StateLibrary && !seen[e.Track.ID] {
-			seen[e.Track.ID] = true
-			rt.order = append(rt.order, e.Track.ID)
-		} else if id, ok := at[i]; ok {
-			rt.order = append(rt.order, id)
-		}
-	}
-	more := make([]int64, 0, len(outside))
-	for i := range outside {
-		more = append(more, -int64(i+1))
 	}
 	if !ranked && !rt.Ordered {
 		rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
@@ -320,6 +323,7 @@ func (r *Router) album(ctx context.Context, rt *Route, in intent.Intent, song in
 		a = as[0]
 	}
 	a, ts := r.Library.AlbumTracks(a.ID)
+	ts = slices.DeleteFunc(ts, func(t store.TrackRow) bool { return r.PushError(t.ID) != nil })
 	var resume *lists.Resume
 	if r.Lists != nil && a.ID != "" {
 		key := lists.AlbumKey(a.ID)
@@ -378,9 +382,14 @@ func (r *Router) album(ctx context.Context, rt *Route, in intent.Intent, song in
 
 // Track is a song of the library, if its file can be read right now.
 func (r *Router) Track(id int64) (library.Match, bool) {
-	t, ok := r.Library.Track(id)
+	view := r.Library.Snapshot()
+	t, ok := view.Track(id)
+	if !ok {
+		return library.Match{}, false
+	}
+	t, err := view.OutputCopy(t, r.pushCheck)
 	m := library.Match{TrackRow: t}
-	return m, ok && r.openable(m)
+	return m, err == nil && r.openable(m)
 }
 
 // Next is the route of a later song of a list.
@@ -393,18 +402,6 @@ func (r *Router) Next(id int64, list string) (*Route, bool) {
 	rt.take(m)
 	rt.List = list
 	return rt, true
-}
-
-// shuffled puts ids in random order, first at the beginning.
-func shuffled(ids []int64, first int64) []int64 {
-	out := []int64{first}
-	for _, id := range ids {
-		if id != first {
-			out = append(out, id)
-		}
-	}
-	rand.Shuffle(len(out)-1, func(i, j int) { out[i+1], out[j+1] = out[j+1], out[i+1] })
-	return out
 }
 
 // FromOnline is the route of an online song picked by hand.

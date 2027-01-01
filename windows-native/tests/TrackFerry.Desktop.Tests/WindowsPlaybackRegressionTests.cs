@@ -18,6 +18,7 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _bodies = new();
     private readonly NetworkRouteManager _route = new((_, _, _) => Task.FromResult(new PingProbeResult(true, "mock", null, 1)));
     private CoreMusicRepository _repository = null!;
+    private int _handoffStart;
     private Task _server = null!;
     private Func<string, (int Status, string Body)> _reply = _ => (503, "{}");
 
@@ -48,6 +49,11 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
             if (context.Request.HasEntityBody)
                 using (var reader = new StreamReader(context.Request.InputStream, context.Request.ContentEncoding))
                     requestBody = await reader.ReadToEndAsync();
+            if (path.EndsWith("/handoff") && context.Request.HttpMethod=="POST")
+            {
+                using var msg=System.Text.Json.JsonDocument.Parse(requestBody);
+                _handoffStart=msg.RootElement.TryGetProperty("index",out var index) ? index.GetInt32() : 0;
+            }
             _bodies.Enqueue(requestBody);
             var (status, body) = _reply(path);
             context.Response.StatusCode = status;
@@ -103,6 +109,29 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
         var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "12" };
         var choices = await _repository.VersionsAsync(song, default);
         Assert.Equal(new[] { "11", "demo:2" }, choices.Select(x => x.Track.Id));
+    }
+
+    [Fact]
+    public async Task FolderAndRowSendDifferentStartingPositions()
+    {
+        _reply = path => path.EndsWith("/ping") ? (200, """{"capabilities":{"play_sessions":true}}""") :
+            path.EndsWith("/handoff") ? (200, """{"confirmed":true}""") :
+            (200, """{"id":"q","index":0,"total":2,"mode":"order","window":[{"index":0,"slot":0,"id":11,"playable":true},{"index":1,"slot":1,"id":12,"playable":true}]}""");
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        await store.SelectOutputTargetAsync(new OutputTarget("desk", "测试音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false));
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "", null, null, false);
+        Assert.Contains("POST /api/client/v1/handoff", _calls);
+        Assert.Equal(-1, _handoffStart);
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "", "11", null, false);
+        Assert.Equal(0, _handoffStart);
+        var tracks = (await new SandboxMusicRepository().GetLibraryTracksAsync()).Take(3).ToArray();
+        await store.PlayQueueAsync(tracks);
+        Assert.Equal(-1, _handoffStart);
+        await store.PlayQueueAsync(tracks, 0);
+        Assert.Equal(0, _handoffStart);
+        await store.PlayQueueAsync(tracks, 1, startPosition: TimeSpan.FromSeconds(3));
+        Assert.Equal(1, _handoffStart);
     }
 
     [Fact]

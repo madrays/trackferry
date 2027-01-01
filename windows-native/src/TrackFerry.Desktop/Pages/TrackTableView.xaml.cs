@@ -320,11 +320,11 @@ public sealed partial class TrackTableView : UserControl
         if (target == null || target.Kind == OutputTargetKind.LocalDesktop)
         {
             if (target != null) await store.SelectOutputTargetAsync(target);
-            await store.PlayQueueAsync(tracks, Math.Max(0, at), SourcePlaylistId, ordered: _sourceOrdered, onConfirmed: record);
+            await store.PlayQueueAsync(tracks, at, SourcePlaylistId, ordered: _sourceOrdered, onConfirmed: record);
         }
         else
         {
-            var ok = await store.PushQueueToTargetAsync(target, tracks, Math.Max(0, at), null, SourcePlaylistId, ordered: _sourceOrdered);
+            var ok = await store.PushQueueToTargetAsync(target, tracks, at, null, SourcePlaylistId, ordered: _sourceOrdered);
             if (ok && track != null) record?.Invoke(track);
             if (target.Kind != OutputTargetKind.LocalDesktop)
                 _services.MainWindow?.ShowToast(ok ? $"已推送至 {target.Name}" : store.StatusBanner);
@@ -364,7 +364,7 @@ public sealed partial class TrackTableView : UserControl
         playNow.Click += async (_, _) =>
         {
             if (_pagedRepository != null && selected.Count == 1) await PlayRowAsync(primary);
-            else await _services.PlaybackStore.PlayQueueAsync(selected, 0, SourcePlaylistId, ordered: _sourceOrdered,
+            else await _services.PlaybackStore.PlayQueueAsync(selected, -1, SourcePlaylistId, ordered: _sourceOrdered,
                 onConfirmed: IsSearchResults ? _services.RecordSearchChoice() : null);
         };
         flyout.Items.Add(playNow);

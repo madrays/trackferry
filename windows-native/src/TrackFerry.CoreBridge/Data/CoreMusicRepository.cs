@@ -492,7 +492,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         catch (JsonException) { throw new InvalidOperationException("服务器返回的数据格式不正确"); }
     }
 
-    private async Task<(bool Ok, string Body)> SendClientV1Async(HttpMethod method, string path, object? body, CancellationToken ct, bool waitForConfirmation = false)
+    private async Task<(bool Ok, string Body)> SendClientV1Async(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         var baseUrl = ActiveBaseUrl;
         if (string.IsNullOrWhiteSpace(baseUrl)) return (false, string.Empty);
@@ -505,12 +505,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 {
                     req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
                 }
-                using var timeout = waitForConfirmation ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
-                timeout?.CancelAfter(TimeSpan.FromSeconds(35));
-                using var resp = await (waitForConfirmation ? _mediaHttp : _http).SendAsync(req, timeout?.Token ?? ct).ConfigureAwait(false);
+                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
                 CheckTokenRejection(resp, sentToken);
                 var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                return (waitForConfirmation ? resp.StatusCode == System.Net.HttpStatusCode.OK : resp.IsSuccessStatusCode, text);
+                return (resp.IsSuccessStatusCode, text);
             }
         }
         catch
@@ -1734,12 +1732,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         string? mode = null,
         string? listName = null,
         string? playlistId = null,
-        CancellationToken ct = default)
-        => SendQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct);
+        CancellationToken ct = default, Action<string>? notice = null)
+        => SendQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice: notice);
 
     internal async Task<bool> SendQueueAsync(OutputTargetKind targetKind, string targetId, IReadOnlyList<TrackItem> queue,
         int index, TimeSpan position, string? mode, string? listName, string? playlistId, CancellationToken ct,
-        Action<Func<Task<bool>>>? registerUndo = null)
+        Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null)
     {
         if (!HomeControlAllowed || queue.Count == 0) return false;
         if (IsSandboxMode)
@@ -1748,16 +1746,17 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             return true;
         }
 
+        if (index < -1 || index >= queue.Count) return false;
+        if (index == -1 && targetKind == OutputTargetKind.AndroidTv) index = 0;
         int total = queue.Count;
         bool tvWindow = targetKind == OutputTargetKind.AndroidTv && total > State.ListRules.MaxQueue;
         if (tvWindow)
         {
-            if (index < 0 || index >= total) return false;
             (queue, index) = TvWindow(queue, index, mode == "shuffle");
         }
         else if (queue.Count > State.ListRules.MaxQueue)
         {
-            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, registerUndo).ConfigureAwait(false); }
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, registerUndo, notice).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
         }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
@@ -1773,7 +1772,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             ["wait_for_confirmation"] = true,
             ["drift"] = queue.Count == 1 && string.IsNullOrEmpty(playlistId),
             ["items"] = items,
-            ["index"] = Math.Clamp(index, 0, queue.Count - 1),
+            ["index"] = index,
             ["position_ms"] = Math.Max(0, (long)position.TotalMilliseconds)
         };
         if (!string.IsNullOrWhiteSpace(mode)) body["mode"] = mode;
@@ -1790,16 +1789,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             body.Remove("target_id");
             body["action"] = "load";
         }
-        if (tvWindow || registerUndo != null)
-            return await SendConfirmedLoadAsync(targetKind, targetId, body, total, ct, registerUndo).ConfigureAwait(false);
-        var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff", body, ct, waitForConfirmation: true).ConfigureAwait(false);
-        if (!ok || !HomeControlAllowed) return false;
-        try
-        {
-            using var response = JsonDocument.Parse(text);
-            return response.RootElement.ValueKind == JsonValueKind.Object && GetBool(response.RootElement, "confirmed");
-        }
-        catch (JsonException) { return false; }
+        return await SendConfirmedLoadAsync(targetKind, targetId, body, total, ct, registerUndo, notice).ConfigureAwait(false);
     }
 
     // ==================== P12: 带 Bearer Token 拉取封面字节 ====================
@@ -1948,6 +1938,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         _ => "128"
     };
 
+    // The desktop engine already decodes ALAC in MP4. Other new originals
+    // need a decoder before they can be requested for local playback.
+    internal static string Originals(TrackItem track, AudioQuality quality) =>
+        quality == AudioQuality.Original && string.Equals(track.Format, "alac", StringComparison.OrdinalIgnoreCase)
+            ? "&originals=alac" : "";
+
     public async Task<string> ResolveStreamUriAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default)
     {
         var effectiveQuality = _routeManager.ResolveEffectiveQuality(quality);
@@ -1959,11 +1955,11 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var baseUrl = ActiveBaseUrl;
         var q = QualityParameter(effectiveQuality);
         if (string.IsNullOrWhiteSpace(baseUrl))
-            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, $"quality={q}")) ?? "";
+            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, Originals(track, effectiveQuality).Length > 0 ? $"originals=alac&quality={q}" : $"quality={q}")) ?? "";
 
         if (long.TryParse(track.Id, out _))
         {
-            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}";
+            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}{Originals(track, effectiveQuality)}";
         }
 
         // Go 后端 /api/client/v1/stream/{ref} 要求在线曲目 ref 以 online: 为前缀，并可附 title/artist

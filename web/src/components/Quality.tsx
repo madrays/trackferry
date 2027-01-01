@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { api, ApiError, type SongTech, type SongVersion } from '../api';
 import { length, singer } from '../copy';
-import { cachedOriginal, plainWMA, playingWMA, useHere } from '../here';
+import { cachedOriginal, plainWMA, playingWMA, playsOriginal, useHere } from '../here';
 import { isServer, onlineFrom, resolveOrigin, sourceDisplayName, sourceTooltip, stopLabel } from '../route';
 import { Sheet } from './Sheet';
 import { ServerLogo, SourceIcon } from './SourceIcon';
@@ -110,7 +110,8 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
   const wma = wmaNote && playingWMA(song.track);
   const tight = useWhole(pill, [tech, playedFrom, key, wma]);
   if (!key) return null;
-  const converted = tech && song.mp3 && (tech.tier === 'hires' || tech.tier === 'lossless' || plainWMA(tech));
+  const localCopy = rate && tech?.compatibility && !tech.from && !playsOriginal(song.track, tech.format);
+  const converted = tech && song.mp3 && (tech.compatibility || tech.tier === 'hires' || tech.tier === 'lossless' || plainWMA(tech));
   const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} tight={tight} />;
   if (!tech) return <span ref={pill} className="tech-pill">{from}</span>;
   const fixed = fixedLabel(tech);
@@ -118,6 +119,8 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
     : fixed ? `这首歌由飞牛转成 MP3 320k。选择任何音质，播放和下载都会使用这份 MP3。${fixed}。` : undefined;
   const [tier, title, body] = stale ? ['', '换一个版本', null] : cueNote
     ? [tech.tier, cueNote, <><span>MP3 320k</span><small>{fixed}</small></>]
+    : localCopy
+    ? ['high', `本机用兼容 MP3 播放，原文件为 ${tech.label}`, <><b>兼容</b><span>MP3 {song.kbps || 320}k</span><small>原 {tech.label}</small></>]
     : wmaNote
     ? wma === 'mp3'
       ? ['high', wmaNote, <><b>兼容</b><span>MP3 320k</span><small>原 {tech.label || 'WMA'}</small></>]

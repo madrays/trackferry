@@ -1,5 +1,9 @@
 package media
 
+import "errors"
+
+var ErrCueLength = errors.New("飞牛返回的音频与这首歌的时长相差太大，暂时不能播放")
+
 // CueSource describes the listed source file before conversion. For CUE
 // tracks, size and rate belong to the album and no cut points are available.
 type CueSource struct {
@@ -11,8 +15,8 @@ type CueSource struct {
 	DTS        bool `json:",omitempty"` // standalone DTS uses the same verified MP3 path
 }
 
-// Cue is kept only for verified songs. A new scan generation gets its own
-// cache key. Version identifies the actual audio, even across evictions.
+// A listed Feiniu cut has a CacheID but no Version or Size until the first
+// request measures it. Version always identifies finished audio, never a promise.
 type Cue struct {
 	Source    CueSource
 	CacheID   string

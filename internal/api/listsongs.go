@@ -130,7 +130,7 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 		return name, songs, from, true
 	default:
 		var ids []int64
-		if list, ids, ok = s.collect(w, r, source, id, name, picks, order); !ok {
+		if list, ids, ok = s.collect(w, r, source, id, name, picks, order, kept); !ok {
 			return
 		}
 		var albumEntries []lists.Entry

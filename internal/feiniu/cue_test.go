@@ -93,9 +93,8 @@ func TestCueLengthAndFailure(t *testing.T) {
 		ms   int64
 		want error
 	}{
-		"zero":           {&converter{rate: 44100}, 0, ErrCueLength},
+		"empty":          {&converter{rate: 44100}, 0, nil},
 		"past end":       {&converter{rate: 44100, startError: true}, 230000, ErrCueStart},
-		"short list":     {&converter{rate: 44100, pieces: []int{77, 77}}, 230000, ErrCueLength},
 		"missing middle": {&converter{rate: 48000, pieces: []int{80, 80, 40}, lost: map[int]bool{1: true}}, 4800, nil},
 		"long tail":      {&converter{rate: 48000, pieces: []int{80, 100}, lost: map[int]bool{1: true}}, 4320, nil},
 		"wrong rate":     {&converter{rate: 44100, pieces: []int{77, 40}, lost: map[int]bool{1: true}}, 3056, nil},
@@ -381,5 +380,32 @@ func TestStandaloneDTSVerifiedMP3(t *testing.T) {
 	output := f.started["output"].(map[string]any)
 	if output["bitrate"] != float64(320) || output["channel"] != float64(2) || output["codec"] != "mp3" || f.originals != 0 {
 		t.Fatal(f.started, f.originals)
+	}
+}
+
+func TestCueUsesMeasuredDurationWithinTolerance(t *testing.T) {
+	for _, dts := range []bool{false, true} {
+		for _, ms := range []int64{0, 1500, 2171} {
+			f := &converter{rate: 48000, pieces: []int{80}}
+			c, src := testCueCache(t, f, ms)
+			src.DTS = dts
+			cue, n, r, err := c.Verify(t.Context(), "song", src)
+			if err != nil || n != 76800 || cue.Source.DeclaredMS != ms || r.Duration != 1920*time.Millisecond {
+				t.Fatal(dts, ms, r, err)
+			}
+		}
+	}
+
+}
+
+func TestGrossCueDurationMismatch(t *testing.T) {
+	for _, dts := range []bool{false, true} {
+		for _, ms := range []int64{230000, 720, 4000, 960} {
+			c, src := testCueCache(t, &converter{rate: 48000, pieces: []int{80}}, ms)
+			src.DTS = dts
+			if cue, _, _, err := c.Verify(t.Context(), "cut", src); !errors.Is(err, ErrCueLength) || cue != nil {
+				t.Errorf("DTS=%v listed=%d actual=1920: %v", dts, ms, err)
+			}
+		}
 	}
 }

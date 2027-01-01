@@ -364,10 +364,42 @@ func PlainWMA(t store.TrackRow) bool {
 var errWMAMP3 = errors.New("WMA 转 MP3 失败，未向音箱发送原件")
 
 func preparationNote(err error) string {
+	for _, why := range []error{stream.ErrUnsupported, stream.ErrPending, stream.ErrConversion} {
+		if errors.Is(err, why) {
+			return why.Error()
+		}
+	}
 	if errors.Is(err, errWMAMP3) {
 		return errWMAMP3.Error()
 	}
 	return "准备音频失败"
+}
+
+// RequiredMP3 prepares an extended original before replacing any live source.
+func RequiredMP3(ctx context.Context, streams Streams, t store.TrackRow, label string) (*stream.Handle, error) {
+	ctx, cancel := context.WithTimeout(ctx, mp3Wait)
+	defer cancel()
+	h, err := streams.SongMP3(ctx, t.Path, label, time.Duration(t.DurationMS)*time.Millisecond)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil || h == nil {
+		return nil, stream.ErrConversion
+	}
+	return h, nil
+}
+
+func (d *Dispatcher) pushError(t store.TrackRow) error {
+	if checker, ok := d.Streams.(interface{ PushError(store.TrackRow) error }); ok {
+		return checker.PushError(t)
+	}
+	return (*stream.Server)(nil).PushError(t)
+}
+func (d *Dispatcher) blocked(id int64) error {
+	if r, ok := d.Router.(*routing.Router); ok && r.Library != nil {
+		return r.Library.Snapshot().PushError(id, d.pushError)
+	}
+	return nil
 }
 
 // WMAAsMP3 is an explicit choice. A failed conversion must not send the original.
@@ -399,21 +431,17 @@ func (d *Dispatcher) wmaMP3(ctx context.Context, dev string) (bool, error) {
 // A miss leaves the normal readability check in place, including for songs
 // only being queued. trackOf still prepares the audio when its turn comes.
 func (d *Dispatcher) SpeakerRouter(ctx context.Context, dev string, r *routing.Router) *routing.Router {
+	r = r.ForOutput(d.pushError)
 	cache, ok := d.Streams.(interface{ HasAt(string, int, bool) bool })
 	if !ok || r.Openable == nil {
 		return r
 	}
 	return r.WithReadyCopy(func(t store.TrackRow) bool {
-		if !PlainWMA(t) || t.StreamGUID != "" {
-			return false
+		if stream.NeedsCopy(t) {
+			// A server can allow conversion without granting a raw download.
+			return t.Remote() || cache.HasAt(t.Path, stream.Rates[0], false)
 		}
-		// A pointer can also have format=wma. It has no WMA file cache.
-		if t.GUID != "" {
-			if t.Path != library.RemotePrefix+t.GUID {
-				return false
-			}
-		} else if strings.HasPrefix(t.Path, library.RemotePrefix) || !filepath.IsLocal(filepath.FromSlash(t.Path)) ||
-			!strings.EqualFold(filepath.Ext(t.Path), ".wma") {
+		if !PlainWMA(t) {
 			return false
 		}
 		on, err := d.wmaMP3(ctx, dev)
@@ -429,8 +457,8 @@ func (d *Dispatcher) decider(ctx context.Context, dev string) Decider {
 }
 
 func (d *Dispatcher) nextTrack(ctx context.Context, dev string, id int64, list string) (*routing.Route, bool) {
-	if r, ok := d.Router.(*routing.Router); ok && r.Library != nil && r.Openable != nil {
-		if t, found := r.Library.Track(id); found && PlainWMA(t) {
+	if r, ok := d.Router.(*routing.Router); ok && r.Library != nil {
+		if t, found := r.Library.Track(id); found && (t.Cue != nil || stream.NeedsCopy(t) || PlainWMA(t)) {
 			return d.SpeakerRouter(ctx, dev, r).Next(id, list)
 		}
 	}
@@ -452,7 +480,17 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 	wma := m != nil && PlainWMA(m.TrackRow)
 	switch {
 	case m != nil:
-		if wma {
+		if err = d.pushError(m.TrackRow); err != nil {
+			return Track{}, false, err
+		}
+		if stream.NeedsCopy(m.TrackRow) {
+			h, err = RequiredMP3(ctx, d.Streams, m.TrackRow, rt.Label())
+			if err != nil {
+				return Track{}, false, err
+			}
+			converted = true
+			rt.Because("转码", "为音箱准备兼容 MP3")
+		} else if wma {
 			converted, err = d.wmaMP3(ctx, dev)
 			if err != nil {
 				return Track{}, false, err
@@ -493,6 +531,10 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 			} else {
 				h, err = d.Streams.Song(rt.Path, rt.Label(), length)
 			}
+		}
+		if (m.Cue != nil && m.Cue.Local == nil || stream.NeedsCopy(m.TrackRow)) && h != nil && err == nil {
+			length = h.Duration
+			rt.DurationMS = length.Milliseconds()
 		}
 		if !wma && h != nil && h.Lossless() && d.Store != nil {
 			if dv, e := d.Store.Device(context.Background(), dev); e == nil && xiaomi.NoFLAC(dv.Hardware) {
@@ -600,7 +642,16 @@ func (d *Dispatcher) warm(q *queue) {
 	}
 	// Check the index first so WMA-only conversion never probes unrelated songs.
 	if router, ok := d.Router.(*routing.Router); ok && router.Library != nil {
-		if t, found := router.Library.Track(id); found && PlainWMA(t) {
+		t, found := router.Library.Track(id)
+		if found {
+			t, _ = router.Library.Snapshot().OutputCopy(t, d.pushError)
+		}
+		if found && stream.NeedsCopy(t) {
+			if d.pushError(t) == nil {
+				d.Streams.WarmMP3(t.Path)
+			}
+			return
+		} else if found && PlainWMA(t) {
 			if on, _ := d.wmaMP3(context.Background(), q.dev); on {
 				d.Streams.WarmMP3(t.Path)
 			}

@@ -407,6 +407,9 @@ func (s *Server) alarmPrepare(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里找不到这首歌")
 			return
 		}
+		if !s.allowPushTrack(w, ref.TrackID) {
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "library", "detail": "曲库曲目已就绪，可直接保存"})
 
 	case "online":

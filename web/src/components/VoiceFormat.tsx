@@ -5,7 +5,7 @@ import './voice-format.css';
 
 const FORMAT_META: Record<VoiceFormatKind, { name: string; desc: string }> = {
   mp3: { name: 'MP3', desc: '每台音箱都能直接播放' },
-  lossless: { name: '无损', desc: '不超过 16 bit / 48 kHz 的 FLAC、WAV、ALAC' },
+  lossless: { name: '无损', desc: '不超过 16 bit / 48 kHz 的无损音频，包括 FLAC 和 APE' },
   aac_ogg: { name: 'AAC/OGG', desc: 'M4A、AAC、OGG 压缩格式' },
   hires: { name: 'Hi-Res', desc: '超过 16 bit / 48 kHz 的高解析度无损' },
 };
@@ -18,7 +18,7 @@ const MODES: { value: VoiceFormatMode; label: string }[] = [
 
 const MODE_HINTS: Record<VoiceFormatMode, string> = {
   mp3: '默认，每台音箱都能放（MP3 → 无损 → AAC/OGG → Hi-Res）。',
-  lossless: '优先无损，顺序为：无损 → Hi-Res → MP3 → AAC/OGG。无损指不超过 16 bit / 48 kHz 的 FLAC、WAV、ALAC。',
+  lossless: '优先无损，顺序为：无损 → Hi-Res → MP3 → AAC/OGG。无损指不超过 16 bit / 48 kHz 的无损音频，包括 FLAC 和 APE。',
   custom: '按你排的顺序挑选文件。仍会优先匹配正确的歌名、歌手、版本和已收藏的录音。',
 };
 

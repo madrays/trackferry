@@ -487,7 +487,7 @@ fun LibraryScreen(
                                         }
                                     }
                                     session?.checkCurrent()
-                                    onPlayQueue(queue, start)
+                                    onPlayQueue(queue, if (song == null) -1 else start)
                                 }.onFailure { application?.playbackStore?.setErrorMessage(it.message ?: "收藏读取失败") }
                             } finally { state.playing = false }
                         }
@@ -514,16 +514,16 @@ fun LibraryScreen(
                     onPlayPlaylist = { pl ->
                         scope.launch {
                             loadPlayablePlaylist(application, mirrorRepository, tracksById, pl)
-                                .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                                .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, -1) }
                         }
                     },
                     onOpenNeteasePlaylist = { open(LibraryRoute.NeteasePlaylistDetail(it)) },
                     onPlayNeteasePlaylist = { ne ->
                         // 列表接口只给歌单信息，曲目要另外读；沙盒数据自带曲目。
                         val playable = ne.entries.mapNotNull { it.track }
-                        if (playable.isNotEmpty()) onPlayQueue(playable, 0) else scope.launch {
+                        if (playable.isNotEmpty()) onPlayQueue(playable, -1) else scope.launch {
                             loadPlayablePlaylist(application, mirrorRepository, tracksById, ne.asPlaylist())
-                                .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                                .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, -1) }
                         }
                     },
                     onFollowNetease = { link, liked ->
@@ -742,7 +742,7 @@ private fun LibraryHomeContent(
                     if (preview == null) mirrorRepository?.favoriteTracks().orEmpty()
                     else checkNotNull(mirrorRepository).readFavorites().getOrThrow().tracks
                 }
-                onPlayQueue(queue, start)
+                onPlayQueue(queue, if (selected == null) -1 else start)
             }.onFailure { app?.playbackStore?.setErrorMessage(it.message ?: "收藏读取失败") }
         }
     }
@@ -1166,7 +1166,7 @@ private fun LibraryHomeContent(
                             onPlay = {
                                 homeScope.launch {
                                     loadPlayablePlaylist(app, mirrorRepository, tracksById, pl)
-                                        .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                                        .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, -1) }
                                 }
                             },
                         )
@@ -1179,9 +1179,9 @@ private fun LibraryHomeContent(
                             onOpen = { onOpenNeteasePlaylist(ne.id) },
                             onPlay = {
                                 val ready = ne.entries.mapNotNull { it.track }
-                                if (ready.isNotEmpty()) onPlayQueue(ready, 0) else homeScope.launch {
+                                if (ready.isNotEmpty()) onPlayQueue(ready, -1) else homeScope.launch {
                                     loadPlayablePlaylist(app, mirrorRepository, tracksById, ne.asPlaylist())
-                                        .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                                        .takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, -1) }
                                 }
                             },
                         )
@@ -1360,9 +1360,9 @@ internal suspend fun playLibraryRandom(
         app?.playbackStore?.setErrorMessage("暂时没有可随机播放的歌曲")
     } else if (app != null) {
         app.haptics.mediumClick()
-        app.playbackController.playQueue(songs, 0, shuffled = true)
+        app.playbackController.playQueue(songs, shuffled = true)
     } else {
-        onPlayQueue(songs, 0)
+        onPlayQueue(songs, -1)
     }
 }
 
@@ -1603,7 +1603,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsSection(
                         fontSize = DesignTokens.TypeSize.caption,
                         modifier = Modifier
                             .clip(RoundedCornerShape(DesignTokens.Layout.spaceMdDp))
-                            .clickable { onPlayQueue(state.items, 0) }
+                            .clickable { onPlayQueue(state.items, -1) }
                             .padding(horizontal = DesignTokens.Layout.spaceMdDp, vertical = DesignTokens.Layout.spaceSmDp),
                     )
                 }

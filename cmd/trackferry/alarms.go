@@ -52,7 +52,11 @@ func setupAlarms(
 	svc.SetVolume = xm.SetVolume
 	svc.StopDevice = engine.StopAlarm
 	svc.Play = func(ctx context.Context, a store.Alarm, d store.Device, round int, maxDur time.Duration, onEnd func(takeover.End)) (string, error) {
-		rt, err := resolveAlarmRoute(ctx, a, round, router, lib, shelf)
+		output := router
+		if output != nil {
+			output = dispatcher.SpeakerRouter(ctx, d.DeviceID, output)
+		}
+		rt, err := resolveAlarmRoute(ctx, a, round, output, lib, shelf)
 		var track takeover.Track
 		var song *store.Song
 		var tr *live.Trace
@@ -77,15 +81,11 @@ func setupAlarms(
 
 		// 若配置音源失败且开启了兜底，依次尝试曲库随机一首或内置触屏兼容提示音
 		if err != nil && a.FallbackTone {
-			if lib != nil && router != nil && lib.Size() > 0 {
-				if m, n := lib.Random(); n > 0 && m.ID > 0 {
-					if fallbackRT, ok := router.Next(m.ID, "闹钟兜底"); ok {
-						tr = hub.Begin(live.Flow{Kind: "alarm", DeviceID: d.DeviceID, Device: devLabel, Said: "闹钟兜底：" + a.Name})
-						if t, ok2, terr := dispatcher.TrackOf(d.DeviceID, fallbackRT, tr); terr == nil && ok2 {
-							track = t
-							song = songFromRoute(fallbackRT)
-							err = nil
-						}
+			if lib != nil && output != nil {
+				if fallbackRT, ok := output.RandomTrack("闹钟兜底"); ok {
+					tr = hub.Begin(live.Flow{Kind: "alarm", DeviceID: d.DeviceID, Device: devLabel, Said: "闹钟兜底：" + a.Name})
+					if t, ok, e := dispatcher.TrackOf(d.DeviceID, fallbackRT, tr); e == nil && ok {
+						track, song, err = t, songFromRoute(fallbackRT), nil
 					}
 				}
 			}
@@ -133,22 +133,24 @@ func setupAlarms(
 
 func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *routing.Router, lib *library.Library, shelf *lists.Service) (*routing.Route, error) {
 	ref := alarm.ParseSourceRef(a.SourceRef)
-	pickIndex := func(n int) int {
-		if n <= 1 {
-			return 0
+	pickPlayable := func(entries []lists.Entry) (*routing.Route, error) {
+		entries, err := router.OutputEntries(entries)
+		if err != nil {
+			return nil, err
 		}
+		at := max(0, round-1) % len(entries)
 		if a.Shuffle {
-			return rand.IntN(n)
+			at = rand.IntN(len(entries))
 		}
-		if round <= 1 {
-			return 0
-		}
-		return (round - 1) % n
+		return routeFromListEntry(ctx, entries[at], router)
 	}
 	switch a.SourceKind {
 	case "track":
 		if router == nil || ref.TrackID <= 0 {
 			return nil, errors.New("曲库未就绪或未选定曲目")
+		}
+		if err := router.PushError(ref.TrackID); err != nil {
+			return nil, err
 		}
 		rt, ok := router.Next(ref.TrackID, "闹钟")
 		if !ok {
@@ -179,15 +181,12 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 	case "favorites":
 		if shelf != nil {
 			if items, err := shelf.Favorites(ctx); err == nil && len(items) > 0 {
-				pick := items[pickIndex(len(items))]
-				return routeFromListEntry(ctx, pick, router)
+				return pickPlayable(items)
 			}
 		}
-		if lib != nil && router != nil && lib.Size() > 0 {
-			if m, n := lib.Random(); n > 0 && m.ID > 0 {
-				if rt, ok := router.Next(m.ID, "闹钟"); ok {
-					return rt, nil
-				}
+		if lib != nil && router != nil {
+			if rt, ok := router.RandomTrack("闹钟"); ok {
+				return rt, nil
 			}
 		}
 		return nil, errors.New("收藏为空且曲库无可用曲目")
@@ -200,8 +199,7 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 		if err != nil || len(entries) == 0 {
 			return nil, errors.New("歌单为空或读取失败")
 		}
-		pick := entries[pickIndex(len(entries))]
-		return routeFromListEntry(ctx, pick, router)
+		return pickPlayable(entries)
 
 	case "chart":
 		if shelf == nil {
@@ -211,8 +209,7 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 		if err != nil || len(entries) == 0 {
 			return nil, errors.New("读取榜单失败或榜单为空")
 		}
-		pick := entries[pickIndex(len(entries))]
-		return routeFromListEntry(ctx, pick, router)
+		return pickPlayable(entries)
 	}
 	return nil, errors.New("不支持的闹钟音源类型")
 }

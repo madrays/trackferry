@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/cast"
 	"trackferry/internal/lists"
 	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
@@ -400,7 +401,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			refs = append(refs, tv.Ref{ID: id})
 		}
 	}
-	if len(refs) == 0 || req.Index < 0 || req.Index >= len(refs) || len(refs) > tv.MaxQueue || req.PositionMS < 0 ||
+	if len(refs) == 0 || req.Index < -1 || req.Index == -1 && (req.PositionMS != 0 || targetType == "tv" && !cast.Is(targetID)) || req.Index >= len(refs) || len(refs) > tv.MaxQueue || req.PositionMS < 0 ||
 		req.PositionMS > (7*24*time.Hour).Milliseconds() || len(req.List) > 300 || len(req.PlaylistID) > 512 ||
 		req.Mode != "" && req.Mode != takeover.ModeLoop && req.Mode != takeover.ModeShuffle && req.Mode != takeover.ModeOne && req.Mode != takeover.ModeOrder {
 		writeError(w, http.StatusBadRequest, "bad_queue", "接力队列或进度无效")
@@ -436,6 +437,9 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 		if !s.requireHomeControl(w, r) {
 			return
 		}
+		if cast.Is(targetID) && !s.filterCast(w, &cmd) {
+			return
+		}
 		st, err := s.Remote.Submit(targetID, cmd)
 		if err != nil {
 			writeError(w, http.StatusConflict, "tv_offline", err.Error())
@@ -445,7 +449,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			s.confirmTVHandoff(w, r, targetID, st.ID)
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "tv", "target_id": targetID, "command": st})
+		writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "tv", "target_id": targetID, "command": st, "skipped": skippedCount(w)})
 		return
 	}
 
@@ -482,7 +486,10 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 	had := s.Dispatcher.By(d.DeviceID)
 	run, err := s.Dispatcher.ReceiveContinuation(r.Context(), d, items, req.Index, time.Duration(req.PositionMS)*time.Millisecond,
-		takeover.Continuation{Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
+		takeover.Continuation{OnSkipped: reportSkipped(w), Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
+	if outputError(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusConflict, "cannot_handoff", err.Error())
 		return
@@ -494,7 +501,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	if dev, ok := clientDeviceFromContext(r.Context()); ok && dev.Name != "" {
 		s.Dispatcher.Tag(d.DeviceID, dev.Name)
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "speaker", "target_id": d.DeviceID, "run_id": run.ID})
+	writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "speaker", "target_id": d.DeviceID, "run_id": run.ID, "skipped": skippedCount(w)})
 }
 
 func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target, command string) {
@@ -509,7 +516,7 @@ func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target
 			if !s.requireHomeControl(w, r) {
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "target_id": target, "command": status})
+			writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "skipped": skippedCount(w), "target_id": target, "command": status})
 			return
 		}
 		if status.State != "pending" {

@@ -657,7 +657,7 @@ public sealed partial class LibraryPage : Page
 
     private async void OnAllSongsPlayClick(object sender, RoutedEventArgs e)
     {
-        if (_allSongsItems.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_allSongsItems, 0);
+        if (_allSongsItems.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_allSongsItems);
     }
 
     private void OnWallRedrawClick(object sender, RoutedEventArgs e)
@@ -731,7 +731,7 @@ public sealed partial class LibraryPage : Page
     {
         if (_wallRandomPicks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(_wallRandomPicks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(_wallRandomPicks);
         }
     }
 
@@ -742,7 +742,7 @@ public sealed partial class LibraryPage : Page
     {
         if (_wallFavTracks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(await ReadFavoritesAsync(), 0);
+            await _services.PlaybackStore.PlayQueueAsync(await ReadFavoritesAsync());
         }
     }
 
@@ -842,7 +842,7 @@ public sealed partial class LibraryPage : Page
             : await _services.ActiveRepository.GetLibraryTracksAsync();
         if (tracks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(tracks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(tracks);
         }
     }
 

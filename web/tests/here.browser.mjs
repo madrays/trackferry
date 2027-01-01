@@ -73,6 +73,8 @@ async function world(opts = {}) {
       window.__audio = { playCalls: 0, loadCalls: 0, writes: [], srcs: [] };
       window.Audio = function () {
         const el = document.createElement('audio');
+        // Capability belongs to the playback element, not the volume probe.
+        el.canPlayType = (type) => type === 'audio/mpeg' || window.supportsOpus && type.includes('opus') ? 'probably' : '';
         let t = 0, src = '';
         const reset = () => Object.assign(el, { paused: true, seeking: false, readyState: 0, seekable: ranges([]), buffered: ranges([]), duration: NaN, ended: false, error: null });
         for (const k of ['paused', 'seeking', 'readyState', 'seekable', 'buffered', 'duration', 'ended', 'error']) Object.defineProperty(el, k, { writable: true });
@@ -937,7 +939,6 @@ async function playingList(w, ids = [1, 2, 3], listen = false) {
       key: String(id), title: '歌' + id, artist: '甲', duration_ms: 90000,
       ...(typeof id === 'number' ? { track_id: id } : { online: id }),
     })));
-    a.canPlayType = (type) => type === 'audio/mpeg' ? 'probably' : '';
   }, ids);
   await t.waitForFunction(() => hereSong(hereNow()).slot !== undefined);
   return t;
@@ -959,7 +960,7 @@ await check('WMA 原件开始播放后解码失败，换兼容音频不再记一
   w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/x-ms-wma', body: Buffer.from([1, 2]) }));
   await t.route('**/api/tech?*', (route) => route.fulfill({ json: { format: 'wma', origin: 'feiniu', label: 'WMA' } }));
   await t.evaluate(() => {
-    a.canPlayType = () => 'probably';
+    a.canPlayType = (type) => type === 'audio/x-ms-wma' || type === 'audio/mpeg' ? 'probably' : '';
     here.next();
     ready();
     tick(17);
@@ -1063,6 +1064,7 @@ await check('预加载只认当前切片可播放的下一条，不另取列表�
   const requests = preloadAudio(w);
   const t = await w.openTab();
   await t.evaluate(() => {
+    window.supportsOpus = true;
     setPreload({ network: 'all' });
     void listHere({ source: 'library', order: 'name' }, { start: 500, ordered: true, song: listedHere({ id: 500, title: '虚构', artist: '甲', duration_ms: 90000 }) });
   });
@@ -1071,7 +1073,7 @@ await check('预加载只认当前切片可播放的下一条，不另取列表�
   await t.evaluate(() => { ready(); buffer([[0, 90]]); tick(32); });
   await t.waitForFunction(() => preloadNow().ready);
   assert.equal(w.nas.sent.length, before);
-  assert.deepEqual(requests.map((r) => r.query), ['?track=501&wma=mp3']);
+  assert.deepEqual(requests.map((r) => r.query), ['?track=501&wma=mp3&originals=opus']);
   await t.evaluate(async () => { await here.more(); });
   await t.waitForFunction(() => hereNow().songs.at(-1).track_id >= 900);
   assert.deepEqual(await t.evaluate(() => {

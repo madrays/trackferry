@@ -38,6 +38,7 @@ import com.trackferry.nativeapp.data.SandboxAudioGenerator
 import com.trackferry.nativeapp.data.SwitchingRepository
 import com.trackferry.nativeapp.data.TrackFerryRepository
 import com.trackferry.nativeapp.data.offlineWma
+import com.trackferry.nativeapp.data.playbackQuality
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PlayMode
@@ -118,6 +119,8 @@ class PlaybackController(
         it.playbackState == Player.STATE_READY && it.currentMediaItem?.mediaId == store.state.value.currentTrack?.id
     }?.isCurrentMediaItemSeekable
     internal val tvNow: NetworkRepository.TvSnapshot? get() = tvSnapshot
+    private fun skippedNotice(n: Int) = if (n > 0) "，已跳过 ${n} 首音箱放不了的歌" else ""
+    private var unavailableSongs = 0
     private var activeTrackId: String? = null
     private var activeQualityKey: String = QualityTier.Original.key
     /** 放到一半线路断了：记下请求序号、位置和音质，选好新线路后从这里接着放。 */
@@ -306,6 +309,7 @@ class PlaybackController(
             when (playbackState) {
                 Player.STATE_BUFFERING -> store.setBuffering(true)
                 Player.STATE_READY -> {
+                    unavailableSongs = 0
                     if (player?.isPlaying == true || player?.playWhenReady == false ||
                         player?.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                         store.setBuffering(false)
@@ -342,6 +346,22 @@ class PlaybackController(
                 error,
             )
             if (store.state.value.outputTargetId != "local") return
+            val response = generateSequence(error.cause) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+            val reason = response?.takeIf { it.responseCode == 502 }?.let {
+                runCatching { JSONObject(it.responseBody.decodeToString()) }.getOrNull()
+                    ?.takeIf { body -> body.optString("error") == "no_audio" }?.optString("message")
+            }
+            if (!reason.isNullOrBlank() && current != null && current.id == activeTrackId) {
+                if (unavailableSongs == 0) store.setErrorMessage(reason)
+                if (s.isPlaying && s.playMode != PlayMode.RepeatOne && ++unavailableSongs < minOf(3, s.queue.size)) {
+                    nextTrack()
+                    return
+                }
+                store.setBuffering(false)
+                store.reconcileClock(currentScaledPositionMs(), isPlaying = false)
+                return
+            }
             rememberInterruption(error)
             store.setBuffering(interrupted != null)
             store.reconcileClock(currentScaledPositionMs(), isPlaying = false)
@@ -1482,12 +1502,15 @@ class PlaybackController(
                 if (!current()) return@launch
                 if (view != null && target != null && target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast)) {
                     val from = JSONObject().put("session", view.getString("id"))
-                    network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), 0,
-                        if (folder == null) 0L else view.getLong("position_ms"), view.getString("mode"),
+                    var skipped = 0
+                    val position = if (folder == null) 0L else view.getLong("position_ms")
+                    val start = if (track == null && folder?.selected == null && position == 0L) -1 else 0
+                    network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), start,
+                        position, view.getString("mode"),
                         playlistId = folder?.let { view.optString("playlist_id").ifBlank { it.playbackId } },
                         sessionMs = if (folder == null) 0L else System.currentTimeMillis(),
-                        listName = view.optString("list"), drift = false, from = from).getOrThrow()
-                    if (current()) store.showSuccess("已送往 ${target.name}")
+                        listName = view.optString("list"), drift = false, from = from, onSkipped = { skipped = it }).getOrThrow()
+                    if (current()) store.showSuccess("已送往 ${target.name}" + skippedNotice(skipped))
                     return@launch
                 }
                 val session = try { view?.let { api.read(it) } } catch (e: java.io.IOException) {
@@ -1519,7 +1542,7 @@ class PlaybackController(
                     if (onPhone && before.outputTargetId != "local") selectOutputForControl("local")
                     boundSession = session
                     val position = if (folder == null) 0L else session?.position ?: folder.saved?.positionMs ?: 0L
-                    startQueue(tracks, index, position, folder?.let { session?.playlist ?: it.playbackId }, session?.mode ?: mode, ready)
+                    startQueue(tracks, if (target != null && selected == null && position == 0L) -1 else index, position, folder?.let { session?.playlist ?: it.playbackId }, session?.mode ?: mode, ready)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -1596,7 +1619,7 @@ class PlaybackController(
         }
     }
 
-    fun playQueue(tracks: List<Track>, startIndex: Int = 0, startFromMs: Long = 0L, playlistId: String? = null, ordered: Boolean = false, shuffled: Boolean = false) {
+    fun playQueue(tracks: List<Track>, startIndex: Int = -1, startFromMs: Long = 0L, playlistId: String? = null, ordered: Boolean = false, shuffled: Boolean = false) {
         val mode = when {
             ordered -> PlayMode.Sequential
             shuffled -> PlayMode.Shuffle
@@ -1627,7 +1650,7 @@ class PlaybackController(
                     if (request != playRequest || origin !== store.playOrigin || partition != listening.partition ||
                         store.state.value.playMode != initial.playMode) return@prepareQueue
                     boundSession = null
-                    startQueue(tracks, selected, startFromMs, playlistId, mode ?: initial.playMode, ready, offline)
+                    startQueue(tracks, startIndex, startFromMs, playlistId, mode ?: initial.playMode, ready, offline)
                 }
             }
             return
@@ -1645,7 +1668,7 @@ class PlaybackController(
         lastProgressReportWallMs = 0L
         if (store.state.value.outputTargetId == "local") listening.songChanged(replaced = true)
         occurrence = ++nextOccurrence
-        if (prepared == null) store.setQueue(tracks, startIndex, autoPlay = true)
+        if (prepared == null) store.setQueue(tracks, selected, autoPlay = true)
         else store.adopt(prepared, autoPlay = true)
         // 列表设了“始终按顺序”：和音箱、网页一样换成顺序播放，放完就停，推到音箱和电视也带着这个模式
         if (mode != null) {
@@ -1658,7 +1681,7 @@ class PlaybackController(
         }
         val targetId = store.state.value.outputTargetId
         if (targetId != "local" && !isSandboxMode()) {
-            handoffToOutput(targetId)
+            handoffToOutput(targetId, startIndex)
             pushWidgetState(force = true)
             return
         }
@@ -1844,6 +1867,7 @@ class PlaybackController(
     suspend fun switchOutputTo(
         targetId: String,
         onStage: (String) -> Unit = {},
+        startIndex: Int? = null,
     ): Result<String> {
         nextAudio?.withdraw()
         val epoch = handoffEpoch
@@ -2058,8 +2082,10 @@ class PlaybackController(
             store.setBuffering(true)
             try {
                 var undo: (suspend () -> Boolean)? = null
+                var skipped = 0
                 val res = netRepo.handoffToRemote(
-                    target = target, queue = sourceTracks, index = sourceIndex, positionMs = sourcePosition,
+                    onSkipped = { skipped = it },
+                    target = target, queue = sourceTracks, index = startIndex ?: sourceIndex, positionMs = if (startIndex == -1) 0 else sourcePosition,
                     mode = sourceMode, playlistId = sourcePlaylist,
                     listName = sourceSnap?.listName ?: sourceTv?.list,
                     drift = sourceSnap?.drift ?: sourceTv?.drift ?: (sourceTracks.size == 1 && sourcePlaylist == null),
@@ -2103,14 +2129,15 @@ class PlaybackController(
                     store.setErrorMessage(null)
                 }
                 pushWidgetState(force = true)
-                Result.success(target.name)
+                if (prevTargetId == targetId && skipped > 0) store.showSuccess("已送往 ${target.name}" + skippedNotice(skipped))
+                Result.success(target.name + skippedNotice(skipped))
             } finally {
                 if (request == playRequest && revision == handoffRevision) store.setBuffering(false)
             }
         }.await()
     }
 
-    fun handoffToOutput(targetId: String) {
+    fun handoffToOutput(targetId: String, startIndex: Int? = null) {
         if (!homeAllowed()) return
         val epoch = handoffEpoch
         val request = playRequest
@@ -2121,7 +2148,7 @@ class PlaybackController(
         remoteSwitchUntilMs = System.currentTimeMillis() + REMOTE_PUSH_WAIT_MS
         store.setBuffering(true)
         scope.launch {
-            switchOutputTo(targetId).onSuccess {
+            switchOutputTo(targetId, startIndex = startIndex).onSuccess {
                 if (epoch != handoffEpoch || request != playRequest || !homeAllowed()) return@onSuccess
                 // 服务端已确认响了：再给几秒让实时流赶上，歌名写法不同也不一直挡着
                 if (remoteSwitchPending()) remoteSwitchUntilMs = System.currentTimeMillis() + 6_000L
@@ -2178,7 +2205,7 @@ class PlaybackController(
                 store.setErrorMessage("本机文件不可用，请到「我的下载」重新下载")
                 return@launch
             }
-            val qualityKey = if (audio?.wmaMp3 == true) requested else cachedLocal?.quality ?: requested
+            val qualityKey = audio.playbackQuality(requested, cachedLocal)
             activeQualityKey = qualityKey
             val preloaded = nextAudio?.startPlayback(
                 track.takeIf { cachedLocal == null && !retryAfterPreloadError && takingOverFrom == null }, qualityKey)

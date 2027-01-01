@@ -87,10 +87,11 @@ func (s *Store) TracksAt(ctx context.Context, paths []string) ([]TrackRow, error
 // FeiniuCueChanges is applied in one transaction: Drop removes numbers that must
 // not pass to the song now at their path, Moves renames, then Refs are repaired.
 type FeiniuCueChanges struct {
-	Files map[string]FeiniuCueFile
-	Drop  map[string]bool
-	Moves map[string]string
-	Refs  map[string]FeiniuCueRef
+	Retire map[string]CueRejection // matched reservations, plus obsolete failures on a stable listing
+	Files  map[string]FeiniuCueFile
+	Drop   map[string]bool
+	Moves  map[string]string
+	Refs   map[string]FeiniuCueRef
 }
 
 // FeiniuCueRef says what the entries of a former path mean now. A target without
@@ -140,7 +141,7 @@ func repairFeiniuRefs(ctx context.Context, tx *sql.Tx, refs map[string]FeiniuCue
 // Switch the file identity and its selected song together. A changed GUID
 // for the same file keeps its numeric ID and local playlist references.
 func (s *Store) SaveFeiniuCues(ctx context.Context, scanID int64, scope string, changes FeiniuCueChanges, tracks []TrackRow, discarded []int64) error {
-	if len(changes.Files)+len(tracks)+len(discarded) == 0 {
+	if len(changes.Files)+len(tracks)+len(discarded)+len(changes.Retire) == 0 {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -161,7 +162,15 @@ func (s *Store) SaveFeiniuCues(ctx context.Context, scanID int64, scope string, 
 			return err
 		}
 	}
-	var ids map[string]int64
+	ids, err := reservedCueIDs(ctx, tx, tracks, changes.Retire)
+	if err != nil {
+		return err
+	}
+	for key, r := range changes.Retire {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=? AND scope=?", key, r.Scope); err != nil {
+			return err
+		}
+	}
 	for _, f := range changes.Files {
 		if f.SongPath != "" {
 			if ids == nil {

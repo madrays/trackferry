@@ -227,7 +227,28 @@ func (m *MusicTools) submit(ctx context.Context, a musicAction) error {
 	route := track.route
 	if track.id > 0 {
 		var ok bool
-		route, ok = m.Router.Next(track.id, "")
+		router := m.Router
+		if output.kind != "tv" {
+			router = router.ForOutput(m.Streams.PushError)
+			if err := router.PushError(track.id); err != nil {
+				original, found := router.Library.Track(track.id)
+				if !found {
+					return err
+				}
+				var alt int64
+				for _, candidate := range router.Library.Song(original.Title, original.Artist, original.Title).Matches {
+					if library.SameRecording(original, candidate.TrackRow) && router.PushError(candidate.ID) == nil {
+						alt = candidate.ID
+						break
+					}
+				}
+				if alt == 0 {
+					return err
+				}
+				track.id = alt
+			}
+		}
+		route, ok = router.Next(track.id, "")
 		if !ok {
 			return errors.New("这首歌现在读不到")
 		}
@@ -251,7 +272,7 @@ func (m *MusicTools) submit(ctx context.Context, a musicAction) error {
 		}
 		// 会转 MP3 的音箱优先换成同一录音的现成 MP3，避免不必要的实时转码。
 		if track.id > 0 && xiaomi.WantsMP3(d.Hardware, d.MP3, d.MP3Off) {
-			if alt, ok := m.Router.Library.FindRecordingMP3(track.id, m.Router.Openable); ok && alt.ID != track.id {
+			if alt, ok := m.Router.Library.FindRecordingMP3(track.id, m.Router.Openable); ok && alt.ID != track.id && m.Streams.PushError(alt) == nil {
 				if altRoute, ok := m.Router.Next(alt.ID, ""); ok {
 					track.id, route = alt.ID, altRoute
 				}
@@ -294,7 +315,11 @@ func (m *MusicTools) submit(ctx context.Context, a musicAction) error {
 		}
 		command.Action, command.QueueMode, command.Revision, command.Entry = "insert", "next", p.Revision, p.Entry
 	} else {
-		for _, id := range takeover.Following(ctx, m.Store, m.Router.Library, listrules.Follow) {
+		var check func(store.TrackRow) error
+		if output.kind != "tv" {
+			check = m.Streams.PushError
+		}
+		for _, id := range takeover.Following(ctx, m.Store, m.Router.Library, listrules.Follow, check) {
 			if id != track.id {
 				command.Items = append(command.Items, tv.Ref{ID: id})
 			}

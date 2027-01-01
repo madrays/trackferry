@@ -897,7 +897,8 @@ public sealed record ServerSettingsSnapshot(
     /// <summary>安装时写的地址（TRACKFERRY_URL），「恢复安装地址」会回到它。</summary>
     string PublicUrlConfig = "",
     bool LibraryReported = false,
-    MusicFolderState? MusicFolders = null);
+    MusicFolderState? MusicFolders = null,
+    string LibrarySkipDetails = "");
 
 /// <summary>曲库读的一个文件夹。Error：missing 找不到、denied 没权限、empty 是空的。</summary>
 public sealed record MusicFolder(string Name, string Path, string Error = "")

@@ -492,8 +492,9 @@ func TestShuffleIsARealOrderAndComesBack(t *testing.T) {
 	if err := p.do(ctx, tv.Command{Action: "mode", Mode: "shuffle"}); err != nil {
 		t.Fatal(err)
 	}
-	last := p.queue[len(p.queue)-1].Title
-	if next := p.after(len(p.queue)-1, true); next != 1 || p.queue[0].Title != last {
+	p.index = len(p.queue) - 1 // simulate playback reaching the last entry
+	last := p.queue[p.index].Title
+	if next := p.after(p.index, true); next != 1 || p.queue[0].Title != last {
 		t.Fatalf("at the end: next %d, first %s, want 1 and %s", next, p.queue[0].Title, last)
 	}
 }
