@@ -1960,6 +1960,13 @@ private fun BreathingInterludeDots(animate: Boolean) {
 }
 
 @Composable
+internal fun TransportIcon(playing: Boolean, tint: Color, size: Dp, modifier: Modifier = Modifier) {
+    androidx.compose.animation.Crossfade(playing, modifier, animationSpec = tween(140), label = "PlayPause") { pause ->
+        TfVectorIcon(if (pause) TfIcon.Pause else TfIcon.Play, tint, size = size)
+    }
+}
+
+@Composable
 private fun PlayPauseOrbButton(
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -2085,8 +2092,8 @@ private fun PlayPauseOrbButton(
                 }
             }
         }
-        TfVectorIcon(
-            icon = if (isPlaying) TfIcon.Pause else TfIcon.Play,
+        TransportIcon(
+            playing = isPlaying,
             tint = palette.inkBright,
             size = DesignTokens.Layout.controlMainGlyphDp,
             modifier = Modifier.graphicsLayer {

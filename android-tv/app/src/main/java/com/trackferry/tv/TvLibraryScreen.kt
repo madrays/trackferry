@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.ui.CoverPlace
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -355,7 +356,10 @@ internal fun TvLibraryScreen(
             // 列表铺到屏幕底，到胶囊上沿淡完；首页没有胶囊，不用让。设置页整个停在胶囊上面，不用淡
             val dock = remember { DockRoom() }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-            CompositionLocalProvider(LocalDock provides dock) { BoxWithConstraints(Modifier.fillMaxSize().then(if (settings) Modifier else Modifier.dockClear(dock))) {
+            // 只让新内容入场，旧列表的焦点和读取任务随原页面一起释放。
+            val appear = androidx.compose.runtime.key(selected) { Modifier.glassAppear() }
+            CompositionLocalProvider(LocalDock provides dock) { BoxWithConstraints(Modifier.fillMaxSize().then(appear)
+                .then(if (settings) Modifier else Modifier.dockClear(dock))) {
                 when {
                     selected != null -> TrackBrowser(nas, player, selected, state, busy, art, gutter) { index, resume ->
                         val queue = state.listening ?: return@TrackBrowser
@@ -977,7 +981,7 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f),
                 glow = ClickableSurfaceDefaults.glow()) {
                 Box(Modifier.fillMaxSize()) {
-                    if (active) GlowCover(seed, bitmap, tone, Modifier.fillMaxSize(), radius = 16)
+                    if (active) GlowCover(seed, bitmap, tone, Modifier.fillMaxSize(), radius = 16, place = CoverPlace.Hero)
                     else PickMosaic(nas, picks, Modifier.fillMaxSize())
                     if (focused) Box(
                         Modifier
@@ -1577,7 +1581,7 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, dock: Doc
                 border = clearSurfaceBorder(),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .99f)) {
                 Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 3.dp, bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FerryCover(playback.title, bitmap, Modifier.size(38.dp).clip(CircleShape), radius = 19)
+                    NowCover(playback.album.ifBlank { playback.title }, bitmap, Modifier.size(38.dp), CoverPlace.Bar, CircleShape)
                     Column(Modifier.weight(1f)) {
                         FitText(playback.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         FitText(when {

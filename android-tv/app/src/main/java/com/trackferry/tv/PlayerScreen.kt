@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.ui.CoverPlace
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import android.content.Context
 import android.view.View
@@ -925,7 +926,7 @@ internal fun FullLyrics(lines: List<LyricLine>, position: LongState, offset: Lon
         // 竖屏整块都给歌词
         if (car?.tall != true) Column(Modifier.width(side).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
             val tone = remember(bitmap, seed) { coverTone(bitmap, seed) }
-            PlayerCover(seed, bitmap, tone, Modifier.fillMaxWidth().aspectRatio(1f), 16, 26.dp, style.cover, motion)
+            PlayerCover(seed, bitmap, tone, Modifier.fillMaxWidth().aspectRatio(1f), 16, 26.dp, style.cover, motion, place = CoverPlace.Lyrics)
             FitText(playback.title, color = Ink, fontFamily = FontFamily.SansSerif, fontSize = if (short) 18.sp else 22.sp, fontWeight = FontWeight.SemiBold)
             if (playback.artist.isNotBlank()) FitText(playback.artist, color = Ink.copy(alpha = .7f), fontSize = 14.sp)
             FishTrack(position, playback.duration, Modifier.fillMaxWidth(), playing = playback.playing, fish = 20.dp)

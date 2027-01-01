@@ -1,5 +1,8 @@
 package com.trackferry.tv
 
+import com.trackferry.ui.CoverOverlay
+import com.trackferry.ui.LocalCoverMotion
+import com.trackferry.ui.rememberCoverMotion
 import android.view.MotionEvent
 import android.content.ComponentName
 import android.content.Intent
@@ -89,6 +92,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val ownStage = page == Page.Library || page == Page.Player || page == Page.Demo || page == Page.Follow
             TrackFerryScreen(backdrop = !ownStage) { CompositionLocalProvider(LocalMvHost provides mv) {
+                val flight = rememberCoverMotion(LocalGlassEffects.current && (page == Page.Player || page == Page.Library), withBacking = true)
                 val player = controller
                 KeepAwakeWhilePlaying(player)
                 BackHandler(page == Page.Library || page == Page.Setup) {
@@ -98,29 +102,32 @@ class MainActivity : ComponentActivity() {
                 BackHandler(page == Page.Connection) { page = Page.Library }
                 BackHandler(page == Page.Player || page == Page.Demo) { backFromPlayer() }
                 BackHandler(page == Page.Follow) { page = Page.Library }
-                when {
-                    player == null && connectionFailed -> TvButton("重新连接播放器", onClick = ::connect)
-                    player == null || page == Page.Loading -> Text("正在连接播放器…", color = Muted, fontSize = 20.sp)
-                    // 已连上时这里是重新配对：走完整的配对流程
-                    page == Page.Setup -> TvSetupScreen(::paired, { startDemo(player) }, if (nas != null) null else saved, ::forget,
-                        onBack = if (nas != null) ({ pairAt = null; page = Page.Connection }) else null, start = pairAt, parted = parted)
-                    page == Page.Connection -> nas?.let { current ->
-                        TvConnectionScreen(current, onBack = { page = Page.Library }, repair = { pairAt = null; page = Page.Setup },
-                            repairAt = { pairAt = it; page = Page.Setup }, forget = ::forget)
-                    } ?: run { page = Page.Setup }
-                    page == Page.Library -> nas?.let { current ->
-                        TvLibraryScreen(current, browse, ::startNas, player,
-                            { page = Page.Player },
-                            { page = Page.Connection }, { refused(current) }, follow = { picking = true })
+                CompositionLocalProvider(LocalCoverMotion provides flight) {
+                    when {
+                        player == null && connectionFailed -> TvButton("重新连接播放器", onClick = ::connect)
+                        player == null || page == Page.Loading -> Text("正在连接播放器…", color = Muted, fontSize = 20.sp)
+                        // 已连上时这里是重新配对：走完整的配对流程
+                        page == Page.Setup -> TvSetupScreen(::paired, { startDemo(player) }, if (nas != null) null else saved, ::forget,
+                            onBack = if (nas != null) ({ pairAt = null; page = Page.Connection }) else null, start = pairAt, parted = parted)
+                        page == Page.Connection -> nas?.let { current ->
+                            TvConnectionScreen(current, onBack = { page = Page.Library }, repair = { pairAt = null; page = Page.Setup },
+                                repairAt = { pairAt = it; page = Page.Setup }, forget = ::forget)
+                        } ?: run { page = Page.Setup }
+                        page == Page.Library -> nas?.let { current ->
+                            TvLibraryScreen(current, browse, ::startNas, player,
+                                { page = Page.Player },
+                                { page = Page.Connection }, { refused(current) }, follow = { picking = true })
+                        }
+                        page == Page.Follow -> {
+                            val current = nas
+                            val target = following
+                            if (current != null && target != null) TvFollowScreen(current, target, onSwitch = { picking = true }, onExit = { page = Page.Library })
+                            else page = Page.Library
+                        }
+                        else -> PlayerScreen(player, ::backFromPlayer) { browse.shelf = null; browse.tracks = null }
                     }
-                    page == Page.Follow -> {
-                        val current = nas
-                        val target = following
-                        if (current != null && target != null) TvFollowScreen(current, target, onSwitch = { picking = true }, onExit = { page = Page.Library })
-                        else page = Page.Library
-                    }
-                    else -> PlayerScreen(player, ::backFromPlayer) { browse.shelf = null; browse.tracks = null }
                 }
+                CoverOverlay(flight, coverRim)
                 if (picking) nas?.let { current -> TvFollowPicker(current, ::follow) { picking = false } } ?: run { picking = false }
                 if (saveFailed) Text("无法保存电视配对", color = Accent, fontSize = 16.sp)
                 mv.show?.let { show ->

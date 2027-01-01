@@ -75,7 +75,11 @@ internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Mod
                 focused || main -> Ink
                 else -> Ink.copy(alpha = .72f)
             }
-            StageIcon(glyph, Modifier.size(icon), tint)
+            if (LocalGlassEffects.current && (glyph == TvGlyph.Play || glyph == TvGlyph.Pause)) {
+                androidx.compose.animation.Crossfade(glyph, animationSpec = androidx.compose.animation.core.tween(140), label = "PlayPause") {
+                    StageIcon(it, Modifier.size(icon), tint)
+                }
+            } else StageIcon(glyph, Modifier.size(icon), tint)
         }
     }
 }

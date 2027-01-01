@@ -1,5 +1,10 @@
 package com.trackferry.tv
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.graphics.Shape
+import com.trackferry.ui.CoverPlace
+import com.trackferry.ui.playingCover
+import com.trackferry.ui.LocalCoverMotion
 import androidx.compose.runtime.DisposableEffect
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
@@ -115,11 +120,13 @@ internal fun rememberArtwork(nas: NasConnection?, id: String, large: Boolean = f
 @Composable
 internal fun rememberSongArt(nas: NasConnection?, id: String, title: String, artist: String, album: String = "",
                              large: Boolean = false, quick: Boolean = true): Bitmap? {
-    var cover by remember(nas, id, title, artist, large) {
-        mutableStateOf(nas?.peekSongArt(id, title, artist, album, large, quick))
+    var cover by remember(nas, id, title, artist, album, large, quick) {
+        // 舞台和底栏切换分辨率时，先沿用另一边已显示的同一张图。
+        mutableStateOf(nas?.peekSongArt(id, title, artist, album, large, quick)
+            ?: if (quick) null else nas?.peekSongArt(id, title, artist, album, !large, quick))
     }
     val offline = LocalCarFrame.current != null && carOffline()
-    LaunchedEffect(nas, id, title, artist, large, offline) {
+    LaunchedEffect(nas, id, title, artist, album, large, quick, offline) {
         if (nas == null) return@LaunchedEffect
         nas.peekSongArt(id, title, artist, album, large, quick)?.let { cover = it; return@LaunchedEffect }
         if (quick) kotlinx.coroutines.delay(45)
@@ -196,56 +203,73 @@ internal fun TideBackdrop(tone: Color, playback: Boolean = false) {
     )
 }
 
+internal val coverRim = Color.White.copy(alpha = .12f)
+
+/** 播放页和胶囊共用原图和轮廓。列表仍直接画缩略图。 */
+@Composable
+internal fun NowCover(seed: String, bitmap: Bitmap?, modifier: Modifier, place: CoverPlace, shape: Shape) {
+    val flight = LocalCoverMotion.current
+    Box(modifier.playingCover(place, shape, coverRim)) {
+        if (flight == null) CoverFace(seed, bitmap)
+        else Crossfade(seed to bitmap, animationSpec = androidx.compose.animation.core.tween(180), label = "NowCover") { (name, image) ->
+            CoverFace(name, image)
+        }
+    }
+}
+
 /** Generative cover used only for catalog entries that have no artwork. */
 @Composable
 internal fun FerryCover(seed: String, bitmap: Bitmap?, modifier: Modifier = Modifier, radius: Int = 14) {
     val shape = RoundedCornerShape(radius.dp)
-    Box(modifier.clip(shape).border(1.dp, Color.White.copy(alpha = .12f), shape)) {
-        if (bitmap != null) {
-            val image = remember(bitmap) { bitmap.asImageBitmap() }
-            Image(image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else Canvas(Modifier.fillMaxSize()) {
-            val p = palette(seed)
-            val hash = seed.hashCode() ushr 1
-            val moon = Offset(size.width * (.36f + hash % 21 * .014f), size.height * .35f)
-            drawRect(Brush.verticalGradient(listOf(p.sky, lerp(p.sky, p.water, .74f), p.water)))
-            drawCircle(p.moon.copy(alpha = .11f), size.minDimension * .285f, moon)
-            drawCircle(p.moon.copy(alpha = .23f), size.minDimension * .19f, moon)
-            drawCircle(p.moon, size.minDimension * .122f, moon)
-            if (hash % 4 == 0) {
-                for (i in 1..4) drawCircle(p.moon.copy(alpha = .32f / i), size.minDimension * (.15f + i * .055f), moon, style = Stroke(1.dp.toPx()))
+    Box(modifier.clip(shape).border(1.dp, coverRim, shape)) { CoverFace(seed, bitmap) }
+}
+
+@Composable
+private fun CoverFace(seed: String, bitmap: Bitmap?) {
+    if (bitmap != null) {
+        val image = remember(bitmap) { bitmap.asImageBitmap() }
+        Image(image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    } else Canvas(Modifier.fillMaxSize()) {
+        val p = palette(seed)
+        val hash = seed.hashCode() ushr 1
+        val moon = Offset(size.width * (.36f + hash % 21 * .014f), size.height * .35f)
+        drawRect(Brush.verticalGradient(listOf(p.sky, lerp(p.sky, p.water, .74f), p.water)))
+        drawCircle(p.moon.copy(alpha = .11f), size.minDimension * .285f, moon)
+        drawCircle(p.moon.copy(alpha = .23f), size.minDimension * .19f, moon)
+        drawCircle(p.moon, size.minDimension * .122f, moon)
+        if (hash % 4 == 0) {
+            for (i in 1..4) drawCircle(p.moon.copy(alpha = .32f / i), size.minDimension * (.15f + i * .055f), moon, style = Stroke(1.dp.toPx()))
+        }
+        val width = size.width
+        val height = size.height
+        val style = (hash / 23) % 5
+        if (style == 1) {
+            for (i in 0..10) {
+                val x = width * i / 10.5f
+                val top = height * (.65f + ((hash / 19 + i * 37) % 19) * .009f)
+                val block = width * (.07f + i % 3 * .012f)
+                drawRect(lerp(p.water, p.sky, .58f + (i % 4) * .1f), Offset(x, top), androidx.compose.ui.geometry.Size(block, height - top))
+                if (i % 3 != 1) drawCircle(p.moon.copy(alpha = .57f), 1.15.dp.toPx(), Offset(x + block * .64f, top + height * .074f))
             }
-            val width = size.width
-            val height = size.height
-            val style = (hash / 23) % 5
-            if (style == 1) {
-                for (i in 0..10) {
-                    val x = width * i / 10.5f
-                    val top = height * (.65f + ((hash / 19 + i * 37) % 19) * .009f)
-                    val block = width * (.07f + i % 3 * .012f)
-                    drawRect(lerp(p.water, p.sky, .58f + (i % 4) * .1f), Offset(x, top), androidx.compose.ui.geometry.Size(block, height - top))
-                    if (i % 3 != 1) drawCircle(p.moon.copy(alpha = .57f), 1.15.dp.toPx(), Offset(x + block * .64f, top + height * .074f))
-                }
-            } else {
-                for (i in 0..3) {
-                    val y = height * (.57f + i * .115f)
-                    val rise = height * (.10f + (hash % 5) * .019f)
-                    val wave = Path().apply {
-                        moveTo(0f, y)
-                        if (style == 3) {
-                            lineTo(width * (.20f + i * .035f), y - rise)
-                            lineTo(width * .42f, y + rise * .22f)
-                            lineTo(width * .68f, y - rise * .76f)
-                            lineTo(width, y + rise * .2f)
-                        } else {
-                            cubicTo(width * .35f, y - rise, width * .63f, y + (if (i % 2 == 0) rise else -rise), width, y - rise * .35f)
-                        }
-                        lineTo(width, height)
-                        lineTo(0f, height)
-                        close()
+        } else {
+            for (i in 0..3) {
+                val y = height * (.57f + i * .115f)
+                val rise = height * (.10f + (hash % 5) * .019f)
+                val wave = Path().apply {
+                    moveTo(0f, y)
+                    if (style == 3) {
+                        lineTo(width * (.20f + i * .035f), y - rise)
+                        lineTo(width * .42f, y + rise * .22f)
+                        lineTo(width * .68f, y - rise * .76f)
+                        lineTo(width, y + rise * .2f)
+                    } else {
+                        cubicTo(width * .35f, y - rise, width * .63f, y + (if (i % 2 == 0) rise else -rise), width, y - rise * .35f)
                     }
-                    drawPath(wave, lerp(p.water, p.sky, .37f + i * .15f))
+                    lineTo(width, height)
+                    lineTo(0f, height)
+                    close()
                 }
+                drawPath(wave, lerp(p.water, p.sky, .37f + i * .15f))
             }
         }
     }
