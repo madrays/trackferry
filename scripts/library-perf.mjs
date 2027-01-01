@@ -48,6 +48,12 @@ async function open(key, path, selector, scroll = true) {
   }, selector);
 }
 
+// evaluate 中的帧回调在浏览器卡住时没有 Playwright 的默认超时。
+const deadline = setTimeout(() => {
+  console.error('网页计时超时', page.url());
+  void browser.close();
+}, 45000);
+
 try {
   await page.context().addCookies([{ name, value, url: base }]);
   await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
@@ -103,8 +109,7 @@ try {
     result['ui.' + key + 'Playing'] = playing;
     result['ui.' + key + 'PCM'] = pcm;
     if (key === 'play') {
-      const prefetched = await page.waitForResponse(r => r.headers()['x-trackferry-preload'] === '1');
-      await prefetched.finished();
+      await page.waitForEvent('requestfinished', request => !!request.headers()['x-trackferry-preload']);
       await page.waitForTimeout(200);
     }
   }
@@ -113,8 +118,9 @@ try {
   assert.deepEqual(errors, []);
   console.log('PERF', JSON.stringify(result));
 } catch (error) {
-  console.error(page.url(), errors, (await page.locator('body').innerText()).slice(0, 220));
+  console.error(page.url(), errors);
   throw error;
 } finally {
+  clearTimeout(deadline);
   await browser.close();
 }
