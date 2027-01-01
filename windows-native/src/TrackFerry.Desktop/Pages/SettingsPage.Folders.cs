@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 
 namespace TrackFerry.Desktop.Pages;
@@ -62,12 +63,20 @@ public sealed partial class SettingsPage
         if (result.Ok) await RefreshServerAdminAsync();
     }
 
+    private static FolderPickerPath BindFolderPath(TextBox path, ITrackFerryApiClient api)
+    {
+        var picker = new FolderPickerPath(dir => api.BrowseMusicFoldersAsync(dir), value => path.Text = value);
+        path.TextChanging += (_, _) => picker.Edited();
+        return picker;
+    }
+
     /// <summary>填路径，或者一层层点进去选。</summary>
     private async Task ShowFolderPickerAsync(bool packaged, bool enabled)
     {
         var api = _services.ApiClient;
         var palette = _services.ThemeManager.CurrentPalette;
         var path = new TextBox { Header = "文件夹路径", PlaceholderText = packaged ? "/vol2/1000/Live" : "/music-live", IsSpellCheckEnabled = false };
+        var picker = BindFolderPath(path, api);
         var error = FolderText("", 12, warn: true);
         var rows = new StackPanel { Spacing = 2 };
         var root = new StackPanel { Spacing = 10 };
@@ -103,15 +112,13 @@ public sealed partial class SettingsPage
             if (busy) return;
             Busy(true);
             error.Text = "";
-            if (dir.Length > 0) path.Text = dir; // 看不了里面，仍可能已经授权，留着让人直接添加
-            var (at, why) = await api.BrowseMusicFoldersAsync(dir);
+            var (at, why) = await picker.OpenAsync(dir);
             if (at is null)
             {
                 error.Text = why;
                 Busy(false);
                 return;
             }
-            path.Text = at.Dir;
             rows.Children.Clear();
             if (at.Authorized.Count > 0) rows.Children.Add(FolderText("已授权给 TrackFerry", 12, faint: true));
             foreach (var folder in at.Authorized) Choice(folder.Path, folder.Path);

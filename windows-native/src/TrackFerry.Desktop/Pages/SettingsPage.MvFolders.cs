@@ -258,6 +258,7 @@ public sealed partial class SettingsPage
                 PlaceholderText = packaged ? "/vol2/1000/Live" : "/music-live",
                 IsSpellCheckEnabled = false,
             };
+            var picker = BindFolderPath(path, api);
             var error = FolderText("", 12, warn: true);
             var rows = new StackPanel { Spacing = 2 };
             var root = new StackPanel { Spacing = 10 };
@@ -275,11 +276,11 @@ public sealed partial class SettingsPage
             var busy = false;
 
             void Ready() => dialog.IsPrimaryButtonEnabled = !busy && path.Text.Trim().Length > 0;
-            void Busy(bool on)
+            void Busy(bool on, bool browsing = false)
             {
                 busy = on;
                 rows.IsHitTestVisible = !on;
-                path.IsEnabled = !on;
+                path.IsEnabled = !on || browsing;
                 Ready();
             }
             void Choice(string label, string dir)
@@ -291,17 +292,15 @@ public sealed partial class SettingsPage
             async Task Open(string dir)
             {
                 if (busy) return;
-                Busy(true);
+                Busy(true, browsing: true);
                 error.Text = "";
-                if (dir.Length > 0) path.Text = dir;
-                var (at, why) = await api.BrowseMusicFoldersAsync(dir);
+                var (at, why) = await picker.OpenAsync(dir);
                 if (at is null)
                 {
                     error.Text = why;
                     Busy(false);
                     return;
                 }
-                path.Text = at.Dir;
                 rows.Children.Clear();
                 if (at.Authorized.Count > 0) rows.Children.Add(FolderText("已授权给 TrackFerry", 12, faint: true));
                 foreach (var folder in at.Authorized) Choice(folder.Path, folder.Path);

@@ -1,17 +1,22 @@
 package com.trackferry.nativeapp
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
+import com.trackferry.nativeapp.ui.FolderPicker
 import com.trackferry.nativeapp.ui.MusicFolders
 import com.trackferry.nativeapp.ui.musicFolderState
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +30,35 @@ import org.robolectric.annotation.Config
 class MusicFoldersTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test
+    fun typingWhileBrowsingWinsUntilTheNextFolderClick() {
+        val root = CompletableDeferred<JSONObject>()
+        val child = CompletableDeferred<JSONObject>()
+        rule.setContent {
+            TrackFerryTheme(preset = ThemePreset.Night) {
+                FolderPicker(false, { _, url, _ ->
+                    when {
+                        '?' !in url -> root.await()
+                        url.endsWith("live") -> child.await()
+                        else -> JSONObject().put("dir", "/other")
+                    }
+                }) {}
+            }
+        }
+        val field = rule.onNode(hasSetTextAction())
+        field.performTextReplacement("/music")
+        root.complete(JSONObject("""{"dir":"","dirs":[{"name":"现场","path":"/live"},{"name":"其他","path":"/other"}]}"""))
+        rule.onNodeWithText("现场").assertExists()
+        field.assertTextEquals("/music")
+        rule.onNodeWithText("现场").performClick()
+        field.performTextReplacement("/clips")
+        child.completeExceptionally(IllegalStateException("denied"))
+        rule.onNodeWithText("denied").assertExists()
+        field.assertTextEquals("/clips")
+        rule.onNodeWithText("其他").performClick()
+        field.assertTextEquals("/other")
+    }
 
     @Test
     fun browseAddAndRemove() {
