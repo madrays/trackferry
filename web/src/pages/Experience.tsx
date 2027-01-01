@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Session, type UserRecord } from '../api';
 import { holdRemote, type Mode, type Policy } from '../experience';
 import { Sheet } from '../components/Sheet';
-import { goToSetting, WavesIcon } from '../components/Setting';
+import { goToSetting } from '../components/Setting';
 import { useBackdrop } from '../stage/Stage';
 import './experience.css';
 
@@ -15,11 +15,9 @@ const modes: [Mode, string, string][] = [
   ['home_control', '全功能模式', '使用账号已获授权的全部功能'],
 ];
 
-export function ModeRow({ listening = false, onClick }: { listening?: boolean; onClick: () => void }) {
-  return <button type="button" id={listening ? undefined : 'set-experience'}
-    className={listening ? 'experience-row' : 'st st-nofold experience-row'} aria-haspopup="dialog" onClick={onClick}>
-    {!listening && <WavesIcon />}<b>使用模式</b>
-    <span>{listening ? '纯听模式' : '全功能模式'}</span>
+export function ModeRow({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="experience-row" aria-haspopup="dialog" onClick={onClick}>
+    <b>使用模式</b><span>纯听模式</span>
     <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true">
       <path d="M2 2l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>

@@ -416,12 +416,6 @@ function Said({ c, open, onFold }: { c: SongComment; open: boolean; onFold: () =
   );
 }
 
-const TalkIcon = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5Z" /><path d="M8 10h8M8 13h5" />
-  </svg>
-);
-
 /** 设置里的「歌曲热评」：开关，和原版找不到时用不用翻唱版的。 */
 export function CommentsCard() {
   const [p, setP] = useState<CommentsPrefs | null>(null);
@@ -441,7 +435,7 @@ export function CommentsCard() {
     }
   };
   return (
-    <Setting id="comments" icon={<TalkIcon />} title="歌曲热评" says="播放页在歌词旁边轮播网易云的热评" light={p ? (p.on ? 'ok' : 'off') : undefined}
+    <Setting id="comments" title="歌曲热评" says="播放页在歌词旁边轮播网易云的热评" light={p ? (p.on ? 'ok' : 'off') : undefined}
       state={p ? (p.on ? (p.covers ? '开 · 含翻唱' : '开 · 仅原版') : '关') : undefined}
       toggle={p ? { on: p.on, busy, onToggle: (on) => void save({ ...p, on }), label: p.on ? '关掉歌曲热评' : '显示歌曲热评' } : undefined}>
       {p?.on && <>

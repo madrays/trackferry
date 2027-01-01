@@ -3,7 +3,7 @@ import { api, ApiError, type Device, type MusicServer, type Quality } from '../a
 import { deviceTitle } from '../copy';
 import { here, hereRates, useHere } from '../here';
 import { useSession } from '../session';
-import { NotesIcon, goToSetting, Setting } from './Setting';
+import { goToSetting, Setting } from './Setting';
 import { SourceIcon } from './SourceIcon';
 
 /** 谁能把歌转小：有 ffmpeg 都能；没有时只有曲库服务器（飞牛、Navidrome、Jellyfin、Emby）能转自己的歌；都没有就只能放原文件。 */
@@ -56,7 +56,7 @@ export function QualityCard() {
   ].filter(Boolean).join(' · ');
 
   return (
-    <Setting id="quality" state={kbps ? `${kbps} kbps` : '原文件'} icon={<NotesIcon />} title="音质" says={says}>
+    <Setting id="quality" state={kbps ? `${kbps} kbps` : '原文件'} title="音质" says={says}>
       <section className="q-tile">
         <header><b>曲库</b><em>音乐文件夹、飞牛、Navidrome、Jellyfin、Emby</em></header>
         {h.hasBothRoutes ? (

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type ListsHome } from '../api';
 import { listsChanged } from './Heart';
-import { NotesIcon, Setting } from './Setting';
+import { Setting } from './Setting';
 
 const choices: { id: ListsHome['home']; says: string }[] = [
   { id: 'local', says: '存在这台 NAS 上，曲库的歌、在线的歌都能放；榜单存成歌单也用它' },
@@ -57,8 +57,8 @@ export function ListsSettings() {
   };
 
   return (
-    <Setting id="lists" icon={<NotesIcon />} title="收藏和歌单" state={data ? homeName(data.home) : undefined} light={data ? 'ok' : 'off'}
-      says="新歌单默认建在哪；收藏两边都会记">
+    <Setting id="lists" title="收藏和歌单" state={data ? homeName(data.home) : undefined} light={data ? 'ok' : 'off'}
+      says="新歌单位置和收藏同步">
       {data && <>
         <div className="home-pick" role="radiogroup" aria-label="歌单默认放在哪">
           {choices.map((c) => {

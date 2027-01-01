@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { api, ApiError, type UserDevice } from '../api';
 import { finishHandoffs } from '../handoff';
 import { useSession } from '../session';
-import { LockIcon, Setting } from './Setting';
+import { Setting } from './Setting';
 import { timeAgo } from '../copy';
 
 const platformText = (d: UserDevice) => {
@@ -163,7 +163,6 @@ export function MyAccountCard({ onLogout, playerOptions, sessions }: { sessions?
   return (
     <Setting
       id="password"
-      icon={<LockIcon />}
       title={title}
       state={user ? (user.role === 'admin' ? '管理员' : '成员') : undefined}
       says={says}

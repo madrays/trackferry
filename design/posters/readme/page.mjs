@@ -54,7 +54,7 @@ const features = [
       shots: [{ from: 'frame-w-library', crop: [98, 76, 1804, 1050], at: [24, 28, 640], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1100], at: [560, 64, 232], r: 16 }],
       m: [{ from: 'frame-w-library', crop: [98, 76, 1100, 620], at: [16, 20, 300], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1100], at: [262, 44, 126], r: 10 }] },
     { id: 'story', title: '记住进度', desc: '故事按集数记住进度，从昨天那一集接着听。', href: 'docs/usage.md#睡前故事从昨天那一集接着听' },
-    { id: 'away', title: '在外面听', desc: '安卓、Windows 和电视自动换地址，在家在外分开选音质。', href: 'docs/usage.md#在外面也想听', names: ['-在家在外都能听'], shots: inset('frame-m-settings', [316, 550, 568, 262], 372, 15, 'mute') },
+    { id: 'away', title: '在外面听', desc: '安卓、Windows 和电视自动换地址，在家在外分开选音质。', href: 'docs/usage.md#在外面也想听', names: ['-在家在外都能听'], shots: inset('frame-m-settings', [316, 516, 568, 262], 372, 15, 'mute') },
   ] },
   { id: 'family', cards: [
     { id: 'home', full: true, title: '智能家居', desc: '翻曲库、点歌、播报，给 Music Assistant 当播放器。', href: 'docs/homeassistant.md#能做什么', names: ['-home-assistant'] },

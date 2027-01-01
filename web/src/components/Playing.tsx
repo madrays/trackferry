@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type Playing as Prefs } from '../api';
 import { Pick } from './Pick';
-import { Setting, NotesIcon } from './Setting';
+import { Setting } from './Setting';
 
 const hours = [1, 2, 3, 4, 6, 8, 12, 24];
 
@@ -22,7 +22,7 @@ export function Playing() {
     }
   };
   return (
-    <Setting id="playing" icon={<NotesIcon />} title="连续播放" state={p && (p.single ? '随机续播' : '播完停止')} says="本机、音箱、电视和投放共用">
+    <Setting id="playing" title="连续播放" state={p && (p.single ? '随机续播' : '播完停止')} says="单曲播完后放什么">
       {p && <>
         <div className="kept">
           <div><b>单曲播完</b><small>手动排入队列的歌曲先播；标记了排除的歌单曲目不会被自动抽中。</small></div>

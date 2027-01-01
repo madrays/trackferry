@@ -137,9 +137,9 @@ export function ServersCard() {
   const full = !!data && servers.length >= data.max;
 
   return (
-    <Setting id="servers" icon={<ServerLogo brand="subsonic" />} title="Subsonic 服务器" light={light}
+    <Setting id="servers" title="Subsonic 服务器" light={light}
       state={servers.length ? (on ? `${on} 台在用` : '都关着') : undefined}
-      says={servers.length ? '算作在线音源一起问，排在所有平台前面' : 'Gonic、Airsonic 这类服务器上的歌，不当曲库也能搜、能点、能放'}
+      says={servers.length ? '找歌时优先使用这些服务器' : '按需搜索 Gonic、Airsonic 等'}
 >
       {!data ? (error ? <p className="field-error">{error}</p> : <span className="spinner" />) : !servers.length ? (
         <div className="srv-empty">

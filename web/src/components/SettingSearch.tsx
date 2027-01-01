@@ -32,7 +32,7 @@ export function useSettingSearch(place: Place, targets: SettingTarget[], value: 
     } else location.hash = url;
   };
   return {
-    restore, searching,
+    restore, searching, clear: () => change(''),
     box: <form className="filter st-search" role="search" onSubmit={(e) => { e.preventDefault(); if (hits[0]) visit(hits[0]); }}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
       <input type="search" ref={input} aria-label="搜索设置" placeholder="搜索设置" value={query} onChange={(e) => change(e.target.value)}

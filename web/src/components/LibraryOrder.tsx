@@ -16,7 +16,6 @@ export function LibraryOrderCard({ use, lib, saved }: { use: LibrarySources; lib
   const [error, setError] = useState<string | null>(null);
   const order = draft ?? use.order;
   const busy = !!draft;
-  const icon = <SourceIcon name="library" />;
   const nameOf = (k: Source) => k === 'files' ? '音乐文件夹' : use.servers.find((s) => s.kind === k)?.name ?? k;
   const n = (v: number) => v.toLocaleString('zh-CN');
   const own = (k: Source) => songsIn(reportOf(lib.last, k));
@@ -41,7 +40,7 @@ export function LibraryOrderCard({ use, lib, saved }: { use: LibrarySources; lib
   const says = `同一首歌几处都有时只显示一份，放排在前面的；它连不上就换下一份${merged ? `。现在合并了 ${n(merged)} 首重复的` : ''}`;
 
   return (
-    <Setting id="order" icon={icon} title="来源顺序" light="ok" state={state} says={says}>
+    <Setting id="order" title="来源顺序" light="ok" state={state} says={says}>
       <ol className="lib-order">
         {order.map((k, i) => (
           <li key={k}>

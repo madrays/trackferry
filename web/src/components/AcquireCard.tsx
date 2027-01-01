@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError, type AcquireLayout, type AcquireOverview, type AcquireSettings } from '../api';
-import { AcquireQueue, acquireChanged, downloadIcon, isTaskActive, useAcquire } from './Acquire';
+import { AcquireQueue, acquireChanged, isTaskActive, useAcquire } from './Acquire';
 import { Pick } from './Pick';
 import { Setting, type Light } from './Setting';
 import { size } from './Storage';
@@ -52,7 +52,7 @@ export function AcquireCard() {
   const light: Light = !status ? 'off' : status.ready ? 'ok' : status.mounted && !status.writable ? 'bad' : status.mounted ? 'warn' : 'off';
 
   if (!overview || !status) {
-    return <Setting id="acquire" icon={downloadIcon} title="转存" says="把音乐服务器上的歌存进自己的曲库" />;
+    return <Setting id="acquire" title="转存" says="把在线歌曲存进曲库" />;
   }
   const { settings, tasks } = overview;
   const failed = tasks.filter((t) => t.status === 'failed').length;
@@ -118,8 +118,8 @@ export function AcquireCard() {
   const destination = status.effective_dir || status.dir;
 
   return (
-    <Setting id="acquire" icon={downloadIcon} title="转存" light={light} state={state}
-      says={status.ready && destination ? `存到 ${destination}` : '把音乐服务器上的歌存进自己的曲库'}
+    <Setting id="acquire" title="转存" light={light} state={state}
+      says={status.ready && destination ? `存到 ${destination}` : '把在线歌曲存进曲库'}
       actions={status.ready ? <button className="btn" disabled={!!acting} onClick={() => void scan()}>{acting === 'scan' ? <><span className="spinner spinner-tiny" />通知中</> : '扫描曲库'}</button> : undefined}>
 
       {err && <p className="field-error" role="alert">{err}</p>}

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, type ApiError } from '../api';
 import { DARK_PRESETS, LIGHT_PRESETS, setThemeMode, setThemePreset, useTheme, type ThemeMode } from '../theme';
 import { forgetLists } from '../here';
-import { PhoneIcon, Setting } from './Setting';
+import { Setting } from './Setting';
 
 const MODES: readonly { value: ThemeMode; label: string }[] = [
   { value: 'system', label: '跟随系统' },
@@ -42,8 +42,8 @@ export function ThisDevice() {
     try { await forgetLists(); setForgot('已清掉'); } catch (err) { setForgot((err as ApiError).message); }
   };
   return (
-    <Setting id="me" icon={<PhoneIcon />} title="这台设备" state={name || undefined} light="ok"
-      says="往音箱送歌时会写上是哪台设备点的">
+    <Setting id="me" title="这台设备" state={name || undefined} light="ok"
+      says="设备名称和本机播放列表">
       <form className="st-row" onSubmit={save}>
         <span><b>设备名称</b><small>{name ? '最多 20 个字' : unread || '正在读取名字…'}</small></span>
         <div className="device-row">
@@ -108,6 +108,6 @@ export function Appearance({ inline = false }: { inline?: boolean }) {
       </div>
     </div>
   </>;
-  return inline ? options : <Setting id="appearance" icon={<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" /></svg>}
+  return inline ? options : <Setting id="appearance"
     title="外观" state={theme.preset.label} says={modeHint}>{options}</Setting>;
 }

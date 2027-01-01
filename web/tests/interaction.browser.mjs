@@ -440,3 +440,72 @@ test('诊断操作直接打开音箱取歌地址和小米重新登录', async (t
   assert.equal(new URL(page.url()).hash, '#/account/xiaomi');
   assert.equal(await page.getByRole('tab', { name: '小爱音箱' }).getAttribute('aria-selected'), 'true');
 });
+
+test('设置行在宽窄屏共用图标、标题和控件对齐线，搜索前后正文同宽', async (t) => {
+  const { page } = await settingsPage(t);
+  await page.locator('#set-lyrics').waitFor();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const rows = await page.locator('.st-list .st-head:visible').evaluateAll((heads) => heads.map((head) => {
+      const rect = (el) => el.getBoundingClientRect();
+      const center = (el) => rect(el).top + rect(el).height / 2;
+      const icon = head.querySelector('.st-icon');
+      const title = head.querySelector('h2');
+      const controls = [...head.querySelectorAll('.st-state,.switch,.st-chev')].filter((el) => el.offsetWidth);
+      return {
+        title: title.textContent, icon: icon.querySelector('path').getAttribute('d'),
+        layout: [rect(head).height, rect(icon).width, rect(icon).height, rect(title).left],
+        centered: controls.every((el) => Math.abs(center(el) - center(icon)) <= 0.5),
+        clipped: title.scrollWidth > title.clientWidth,
+      };
+    }));
+    assert.ok(rows.length > 20);
+    assert.equal(new Set(rows.map((r) => r.icon)).size, rows.length);
+    for (const r of rows) {
+      assert.ok(r.icon && r.centered && !r.clipped, r.title);
+      assert.deepEqual(r.layout, rows[0].layout, r.title);
+    }
+    const before = await page.locator('.st-group-box').first().boundingBox();
+    await page.getByRole('searchbox').fill('运行日志');
+    const after = await page.locator('.st-results').boundingBox();
+    assert.deepEqual([after.x, after.width], [before.x, before.width]);
+    await page.getByRole('searchbox').fill('');
+  }
+});
+
+test('切组从第一项开始，滚动和切换页签后侧栏跟随可见项，歌词行只展开', async (t) => {
+  const { page } = await settingsPage(t);
+  await page.setViewportSize({ width: 1280, height: 460 });
+  const nav = page.getByRole('navigation', { name: '设置分类' });
+  const current = nav.locator('[aria-current=true]');
+  const check = async (id) => {
+    const title = await page.locator('#set-' + id + ' .st-head h2').innerText();
+    await page.waitForFunction((text) => document.querySelector('.st-nav [aria-current=true]')?.textContent === text, title);
+    assert.equal(await current.count(), 1);
+  };
+  for (const [group, first] of [['小爱音箱', 'xiaomi'], ['设备与安全', 'connection'], ['播放', 'experience']]) {
+    await nav.getByRole('button', { name: group, exact: true }).click();
+    await check(first);
+  }
+  await page.locator('#set-preload').evaluate((el) => el.scrollIntoView());
+  await check('preload');
+  await page.evaluate(() => scrollTo(0, 0));
+  await check('experience');
+  const lyrics = page.locator('#set-lyrics');
+  assert.equal(await lyrics.locator('.st-head [role=switch]').count(), 0);
+  await lyrics.locator('.st-toggle').click();
+  const bubbles = lyrics.getByRole('switch', { name: '热评气泡' });
+  assert.ok(await bubbles.isChecked());
+  const state = lyrics.locator('.st-state');
+  const was = await state.innerText();
+  await lyrics.locator('label.switch').click();
+  assert.equal(await bubbles.isChecked(), false);
+  assert.notEqual(await state.innerText(), was);
+  assert.equal(await page.evaluate(() => localStorage.getItem('trackferry.bubbles')), '0');
+  await nav.getByRole('button', { name: '设备与安全', exact: true }).click();
+  await nav.getByRole('button', { name: '家庭成员', exact: true }).click();
+  await page.locator('#set-family').waitFor();
+  assert.equal(await current.innerText(), '家庭成员');
+  await page.locator('#set-account-family [role=tab]').first().click();
+  await page.waitForFunction(() => document.querySelector('.st-nav [aria-current=true]')?.textContent === '我的账号');
+});

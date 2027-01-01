@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type CacheStatus, type FillStatus, type Quality, type SourceHealth } from '../api';
 import { clock } from '../copy';
 import { size } from './Storage';
-import { goToSetting, Setting, WavesIcon, type Light } from './Setting';
+import { goToSetting, Setting, type Light } from './Setting';
 import { Netease } from './Netease';
 import { SourceIcon } from './SourceIcon';
 import { ms, stopLabel } from '../route';
@@ -31,7 +31,7 @@ export function Sources() {
   const down = (s: SourceHealth) => s.enabled && (s.open_until_ms ?? 0) > Date.now();
   const light: Light | null = !sources.length ? null : sources.some(down) ? 'warn' : on ? 'ok' : 'off';
   return (
-    <Setting id="sources" icon={<WavesIcon />} title="在线音源" says="曲库没有的歌到这里找，排在前面的优先" light={light ?? 'off'} state={sources.length ? on ? `启用 ${on} 个` : '都关着' : undefined}>
+    <Setting id="sources" title="在线音源" says="曲库没有的歌到这里找，排在前面的优先" light={light ?? 'off'} state={sources.length ? on ? `启用 ${on} 个` : '都关着' : undefined}>
       <ul className="sources">
         {sources.map((s, i) => {
           const all = s.ok + s.failed;

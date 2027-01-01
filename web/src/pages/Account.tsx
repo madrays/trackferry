@@ -27,9 +27,8 @@ import { PushAudioCard } from '../components/PushAudio';
 import { BackupCard, LogsCard } from '../components/OpsCards';
 import { MyAccountCard } from '../components/MyAccount';
 import { FamilyMembersCard } from '../components/FamilyMembers';
-import { LibraryStackIcon, SoundInIcon, NotesIcon, OPEN_SETTING, openSetting, PushIcon, Setting, SettingDeck, SettingGroup, SettingReports, type SettingReport, ShieldUsersIcon, SparkIcon, useSlidingPill, WavesIcon, WrenchIcon, type Light } from '../components/Setting';
-import { ModeRow, ModeSheet, type ModeActions } from './Experience';
-import { SourceIcon } from '../components/SourceIcon';
+import { OPEN_SETTING, openSetting, Setting, SettingDeck, SettingGroup, SettingLink, SettingReports, type SettingReport, useSlidingPill, type Light } from '../components/Setting';
+import { ModeSheet, type ModeActions } from './Experience';
 import { useInstall } from '../pwa';
 import { Signature } from '../components/Signature';
 import { Playing } from '../components/Playing';
@@ -62,29 +61,32 @@ import './settings.css';
 const LIBS_SEEN = 'tf-settings-libs';
 const seenLibs = (): Record<string, Light> => { try { return JSON.parse(localStorage.getItem(LIBS_SEEN) || '{}') ?? {}; } catch { return {}; } };
 
-const Arrow = () => <svg viewBox="0 0 10 16" width="10" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M2 2l6 6-6 6" /></svg>;
-const linkIcons: Record<string, ReactNode> = {
-  speakers: <SoundInIcon />, stereo: <WavesIcon />, alarms: <NotesIcon />, ai: <SparkIcon />,
-  say: <NotesIcon />, flow: <PushIcon />, announce: <SoundInIcon />, tv: <WavesIcon />,
-};
-
 function Equalizer() {
   const { eq } = useHere();
-  return <Setting id="eq" title="均衡器" icon={<WavesIcon />} state={eqPreset(eq).label} says="只调整这台设备的音效">
+  return <Setting id="eq" title="均衡器" state={eqPreset(eq).label} says="只调整这台设备的音效">
     <EQPicker value={eq} onPick={here.eq} />
   </Setting>;
 }
 
 export function MembersSetting() {
   const [on, onToggle] = useSearchMembers();
-  return <Setting id="members" title="显示会员歌曲" icon={<SparkIcon />} state={on ? '显示' : '隐藏'} says="只影响搜索结果"
+  return <Setting id="members" title="显示会员歌曲" state={on ? '显示' : '隐藏'} says="只影响搜索结果"
     toggle={{ on, onToggle, label: '显示会员歌曲' }} />;
 }
 
-export function LyricsSetting() {
+export function BubbleSwitch() {
   const on = useBubbles();
-  return <Setting id="lyrics" title="歌词与画面" icon={<NotesIcon />} state={on ? '已开启' : '已关闭'}
-    says="在播放页和 MV 上显示热评气泡" toggle={{ on, onToggle: setBubbles, label: '热评气泡' }} />;
+  return <div className="kept">
+    <div><b>热评气泡</b><small>在这台设备的播放页和 MV 上飘出热评</small></div>
+    <label className="switch"><input type="checkbox" role="switch" aria-label="热评气泡" checked={on} onChange={(e) => setBubbles(e.target.checked)} /><span /></label>
+  </div>;
+}
+
+function LyricsSetting() {
+  const on = useBubbles();
+  return <Setting id="lyrics" title="歌词与画面" state={on ? '已开启' : '已关闭'} says="热评气泡" light={on ? 'ok' : 'off'}>
+    <BubbleSwitch />
+  </Setting>;
 }
 
 export function Account({ place, navigate, account, devices = [], build, startScanning, onChanged, onLogout, modeActions }: {
@@ -100,7 +102,6 @@ export function Account({ place, navigate, account, devices = [], build, startSc
 }) {
   useBackdrop();
   const { canSettings, canManageAnyAlarm, session } = useSession();
-  const brand = useBrand();
   const [modeOpen, setModeOpen] = useState(false);
   const [scanning, setScanning] = useState(startScanning);
   const [linkedNow, setLinkedNow] = useState<LinkResult | null>(null);
@@ -156,6 +157,8 @@ export function Account({ place, navigate, account, devices = [], build, startSc
   const search = useSettingSearch(place, targets, (t) => reports[t.entry]?.stateText || summaries[t.entry], group);
   const visible = groups.filter((g) => g.title);
   const active = visible.some((g) => g.title === group) ? group : '';
+  const list = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState('');
   const bar = useRef<HTMLDivElement>(null);
   const pill = useSlidingPill(bar, active);
   const alert = (items: SettingItem[]) => {
@@ -219,7 +222,31 @@ export function Account({ place, navigate, account, devices = [], build, startSc
       target.classList.remove('st-located');
     };
   }, [focus, search.searching]);
+  // 顶部可见的行决定侧栏选中项。短页无法滚到指定行时，保留主动定位，直到再次滚动。
+  useLayoutEffect(() => {
+    const root = list.current;
+    if (!root || search.searching) return;
+    const rows = [...root.querySelectorAll<HTMLElement>('.st-group:not([hidden]) > .st-group-box > .st, .st-about-wrap > .st')];
+    let selected = focus && document.getElementById(`set-${focus.row}`);
+    const start = scrollY;
+    const top = parseFloat(getComputedStyle(rows[0]).scrollMarginTop);
+    const follow = () => {
+      if (scrollY !== start) selected = null;
+      const row = selected ?? rows.find((el) => el.getBoundingClientRect().bottom > top);
+      setCurrent(row?.dataset.current ?? row?.id.slice(4) ?? '');
+    };
+    follow();
+    const resize = new ResizeObserver(follow);
+    const tabs = new MutationObserver(follow);
+    rows.forEach((el) => {
+      resize.observe(el);
+      if (el.dataset.current) tabs.observe(el, { attributeFilter: ['data-current'] });
+    });
+    window.addEventListener('scroll', follow, { passive: true });
+    return () => { window.removeEventListener('scroll', follow); resize.disconnect(); tabs.disconnect(); };
+  }, [active, groups, focus, search.searching]);
   const select = (title: string) => {
+    search.clear();
     setGroup(title);
     setFocus(undefined);
     scrollTo(0, 0);
@@ -238,15 +265,14 @@ export function Account({ place, navigate, account, devices = [], build, startSc
     lists: <ListsSettings />,
     'folders-view': <FoldersSettingCard />,
     mv: <MVFoldersCard />,
-    experience: <ModeRow onClick={() => setModeOpen(true)} />,
     quality: <QualityCard />,
     eq: <Equalizer />,
     preload: <PreloadCard />,
     playing: <Playing />,
     timer: timer && <SpeakerSleepButton key={timer.device_id} device={timer} row />,
     lyrics: <LyricsSetting />,
-    xiaomi: <Setting id="xiaomi" force={scanning} icon={<SourceIcon name="xiaomi" />} title="小米账号" light={mine} state={account.linked ? (account.relink_required ? '登录已失效' : '已关联') : '未关联'}
-      says={account.last_sync && account.linked ? explainSync(account.last_sync).title : '用来读取音箱听到的话和控制播放'}
+    xiaomi: <Setting id="xiaomi" force={scanning} title="小米账号" light={mine} state={account.linked ? (account.relink_required ? '登录已失效' : '已关联') : '未关联'}
+      says={account.last_sync && account.linked ? explainSync(account.last_sync).title : '读取口令，控制播放'}
       actions={scanning ? undefined : <><button className={`btn ${account.linked && !account.relink_required ? '' : 'btn-primary'}`} onClick={() => setScanning(true)}>{account.linked ? '重新登录' : '关联小米账号'}</button>{account.linked && !confirmUnlink && <button className="btn btn-quiet" onClick={() => setConfirmUnlink(true)}>解除关联</button>}</>}>
         {account.relink_required && <DiagnosisLink report={account.diagnosis} />}
         {account.linked && <dl className="kv">
@@ -293,18 +319,14 @@ export function Account({ place, navigate, account, devices = [], build, startSc
     storage: <StorageCard />,
     logs: <LogsCard />,
     backup: <BackupCard onChanged={onChanged} />,
-    about: <Setting id="about" title="关于" icon={<img src={brand.markUrl} alt="" width="38" />} light={update ?? 'off'} state={update ? '有新版本' : build.version} says="版本与更新、下载客户端、同路人">
+    about: <Setting id="about" title="关于" light={update ?? 'off'} state={update ? '有新版本' : build.version} says="更新、下载与交流">
       <About build={build} onLight={setUpdate} target={focus?.id} />
     </Setting>,
   };
-  const decks: Record<string, ReactNode> = {
-    'library-sources': <LibraryStackIcon />, 'speaker-voice': <NotesIcon />, 'account-family': <ShieldUsersIcon />,
-    'automation-push': <PushIcon />, 'ops-storage': <WrenchIcon />,
-  };
-  const renderItem = ({ id, title, tabs }: SettingItem) => {
+  const renderItem = ({ id, title, tabs, note }: SettingItem) => {
     if (tabs) {
       const lib = id === 'library-sources';
-      return <SettingDeck key={id} id={id} title={title} icon={decks[id]} says={tabs.map((t) => t.title).join('、')}
+      return <SettingDeck key={id} id={id} title={title} says={note ?? tabs.map((t) => t.title).join('、')}
         defaultTab={lib ? enabled[0]?.id : undefined}
         summarize={lib ? () => ({ light: alert(tabs) ?? (enabled.length ? 'ok' : 'off'), state: enabled.length ? `已启用 ${enabled.length} 个` : '未启用' }) : undefined}
         tabs={tabs.map((t) => ({ id: t.id, label: t.title, content: cards[t.id] }))}
@@ -312,18 +334,13 @@ export function Account({ place, navigate, account, devices = [], build, startSc
     }
     if (id in cards) return <Fragment key={id}>{cards[id]}</Fragment>;
     const target = findSetting(targets, id)!;
-    return <button type="button" className="st experience-row" id={`set-${id}`} key={id} onClick={() => {
-      if (id === 'announce') setAnnounce(true);
-      else navigate(target.place);
-    }}>
-      {linkIcons[id]}<b>{title}</b><span>{summaries[id]}</span><Arrow />
-    </button>;
+    return <SettingLink key={id} id={id} title={title} says={note} state={summaries[id]} dialog={target.place.page === 'account'}
+      action={() => target.place.page === 'account' ? openSetting(id) : navigate(target.place)} />;
   };
   return (
     <SettingReports.Provider value={{ reports, report }}>
     <div className="settings">
       <header className="page-head"><h1>设置</h1>{search.box}</header>
-      {search.results}
       <div className="st-group-bar-wrap" hidden={search.searching}>
         <div className="st-group-dock glass dock-glass">
           <div ref={bar} className="st-group-bar" role="tablist" aria-label="设置分组">
@@ -334,17 +351,18 @@ export function Account({ place, navigate, account, devices = [], build, startSc
           </div>
         </div>
       </div>
-      <div className="st-cols" hidden={search.searching}>
+      <div className="st-cols">
         <nav className="st-nav" aria-label="设置分类">
-          <button aria-current={!active && focus?.row !== 'about' || undefined} onClick={() => select('')}>全部</button>
+          <button aria-current={!active && current !== 'about' || undefined} onClick={() => select('')}>全部</button>
           {groups.map(({ title, items }) => <div key={title} className="st-nav-group">
             {title && <button className="st-nav-heading" aria-label={title} aria-expanded={title === active} onClick={() => select(title)}>{title}{dot(items)}</button>}
             {(!title || title === active) && items.flatMap((i) => i.id === 'library-sources' ? [i] : i.tabs ?? [i]).map((t) =>
-              <button key={t.id} aria-current={focus?.entry === t.id || focus?.row === t.id || undefined}
-                onClick={() => t.page ? navigate(findSetting(targets, t.id)!.place) : openSetting(t.id)}>{t.title}{dot([t])}</button>)}
+              <button key={t.id} aria-current={!search.searching && current === t.id || undefined}
+                onClick={() => { search.clear(); if (t.page) navigate(findSetting(targets, t.id)!.place); else openSetting(t.id); }}>{t.title}{dot([t])}</button>)}
           </div>)}
         </nav>
-        <div className="st-list">
+        {search.results}
+        <div className="st-list" ref={list} hidden={search.searching}>
           {explanation && <Notice tone={explanation.tone} title={`已关联新的登录，${explanation.title}`}>{explanation.body && <p>{explanation.body}</p>}</Notice>}
           {groups.map(({ title, items }) => title
             ? <SettingGroup key={title} title={title} hidden={!!active && title !== active}>{items.map(renderItem)}</SettingGroup>

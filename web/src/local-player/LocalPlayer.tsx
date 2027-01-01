@@ -5,7 +5,7 @@ import { Home } from '../pages/Home';
 import { Library } from '../pages/Library';
 import { Search, resetSearch } from '../pages/Search';
 import { Charts } from '../pages/Charts';
-import { About, MembersSetting, LyricsSetting } from '../pages/Account';
+import { About, MembersSetting, BubbleSwitch } from '../pages/Account';
 import { Partners } from '../pages/Partners';
 import { ModeRow, ModeSheet, type ModeActions } from '../pages/Experience';
 import { findSetting, settingTargets, visibleSettingGroups, type SettingTarget } from '../settings';
@@ -130,14 +130,14 @@ function DeviceName({ reload }: { reload: () => void }) {
 
 function PlayerSettings({ show, targets }: { show: (p: Panel) => void; targets: SettingTarget[] }) {
   return <div className="picks">{targets.filter((t) => t.group === '播放' && t.id === t.entry).map(({ id, title }) =>
-    id === 'experience' ? <ModeRow key={id} listening onClick={() => show('mode')} /> :
+    id === 'experience' ? <ModeRow key={id} onClick={() => show('mode')} /> :
     <button key={id} onClick={() => show(id as Panel)}><b>{title}</b></button>)}</div>;
 }
 
 function Lyrics() {
   const [size, setSize] = useState(() => localStorage.getItem('trackferry.lyrics.size') ?? '');
   return <div className="picks">
-    <div className="settings"><LyricsSetting /></div>
+    <div className="settings"><BubbleSwitch /></div>
     {[['small','小'], ['','中'], ['large','大']].map(([value, text]) => <button key={value} aria-pressed={size === value}
       onClick={() => { setSize(value); localStorage.setItem('trackferry.lyrics.size', value); }}><b>歌词大小 · {text}</b></button>)}
   </div>;
@@ -245,7 +245,7 @@ export default function LocalPlayer({ session, logout, modeActions }: { session:
       {panel === 'lyrics' && <Lyrics />}
       {panel === 'appearance' && <div className="settings"><Appearance inline /></div>}
       {panel === 'account' && <MyAccountCard sessions={target?.id === 'sessions'} onLogout={logout} playerOptions={(reload) => <>
-        {mode && <ModeRow listening onClick={mode} />}
+        {mode && <ModeRow onClick={mode} />}
         <div className="listen-row">连接<small>{hereNow().route === 'away' ? '在外' : '在家'}</small></div>
         <DeviceName reload={reload} />
         <button className="listen-row" onClick={() => show('appearance')}>外观</button>

@@ -1,7 +1,7 @@
 import { DiagnosisLink } from '../components/Diagnosis';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type PublicURL, type PublicURLCheck } from '../api';
-import { LinkIcon, Setting, type Light } from './Setting';
+import { Setting, type Light } from './Setting';
 
 import { lanQuickOptions, localURL as local, mobileAddressUI, relayLabel, usableOriginURL } from '../publicurl';
 
@@ -101,7 +101,7 @@ export function AddressCard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const state = !cur ? undefined : !saved ? '还没设置' : savedRelay ? '需修改' : cur.from === 'config' ? '安装时填的' : '已设置';
-  const says = saved ? <span className="mono">{saved}</span> : '填音箱能打开的地址，才能正常出声';
+  const says = saved ? <span className="mono">{saved}</span> : '填写音箱能访问的网址';
   const showHerePill = hereUsable && here !== saved && here !== draft;
   const showConfigPill = cur?.from === 'page' && !!cur.config && cur.config !== saved && !relayLabel(cur.config);
   const lanOptions = lanQuickOptions({
@@ -114,7 +114,7 @@ export function AddressCard() {
   const showSavedRelayWarn = !error && !check && !kept && !dirty && !!savedRelay;
 
   return (
-    <Setting id="address" icon={<LinkIcon />} title="音箱取歌地址" light={light} state={state} says={says} force={!!savedRelay}>
+    <Setting id="address" title="音箱取歌地址" light={light} state={state} says={says} force={!!savedRelay}>
       <form className="addr" onSubmit={submit}>
         <div className="addr-field">
           <input

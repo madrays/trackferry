@@ -1,7 +1,7 @@
 import { clearPreload, setPreload, usePreload } from '../here';
 import { MB, type PreloadPrefs } from '../preload';
 import { Row, Seg } from './QualityCard';
-import { Setting, WavesIcon } from './Setting';
+import { Setting } from './Setting';
 
 const networks = [
   { value: 'off', label: '关闭' },
@@ -54,9 +54,8 @@ export function PreloadOptions() {
 export function PreloadCard() {
   const { prefs, network } = usePreload();
   const label = networks.find((n) => n.value === prefs.network)!.label;
-  const summary = [label, prefs.profile === 'weak' ? '弱网' : '常规', `${prefs.mb} MB`];
-  if (network === 'unknown') summary.push('网络类型未知，暂不预加载');
-  return <Setting id="preload" title="预加载与缓存" icon={<WavesIcon />} state={label} says={summary.slice(1).join(' · ')}>
+  const summary = network === 'unknown' ? '网络未知，暂不预加载' : `${prefs.profile === 'weak' ? '弱网' : '常规'} · ${prefs.mb} MB`;
+  return <Setting id="preload" title="预加载与缓存" state={label} says={summary}>
     <PreloadOptions />
   </Setting>;
 }

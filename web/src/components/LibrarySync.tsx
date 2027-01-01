@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { clock, day } from '../copy';
 import { Pick } from './Pick';
-import { goToSetting, Setting, WavesIcon } from './Setting';
+import { goToSetting, Setting } from './Setting';
 
 /** 各来源、文件夹视图共用刷新通知。 */
 export const SOURCES_CHANGED = 'tf-sources';
@@ -40,7 +40,7 @@ export function LibrarySync({ data }: { data?: Awaited<ReturnType<typeof api.lib
   const folderOnly = data?.use?.order.length === 1 && data.use.folder;
   const choices = [5, 15, 30, 60, 180, 360, 720, 1440, 0]
     .filter((m) => !folderOnly || m !== 5 || minutes === 5).map((value) => ({ value, label: interval(value) }));
-  return <Setting id="sync" icon={<WavesIcon />} title="同步与扫描" light={last?.error ? 'warn' : 'off'}
+  return <Setting id="sync" title="同步与扫描" light={last?.error ? 'warn' : 'off'}
     state={lib?.running ? '正在同步' : data ? interval(minutes) : undefined}
     says={last?.finished_ms ? `${day(last.finished_ms)} ${clock(last.finished_ms).slice(0, 5)} · 共 ${lib?.tracks} 首` : '所有曲库来源和音乐文件夹共用一个周期'}>
     {data && <div className="kept" inert={busy}><div><b>自动同步</b><small>同时扫描音乐文件夹</small></div>

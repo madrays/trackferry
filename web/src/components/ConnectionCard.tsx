@@ -4,7 +4,7 @@ import { useSession } from '../session';
 import { here } from '../here';
 import { usableOriginURL } from '../publicurl';
 import { qr } from '../qr';
-import { LinkIcon, Setting, type Light } from './Setting';
+import { Setting, type Light } from './Setting';
 import { Sheet } from './Sheet';
 import './connection-card.css';
 
@@ -302,10 +302,10 @@ export function ConnectionCard({ onEdit }: { onEdit: (allowed: boolean) => void 
     ? `在家 ${stripProto(net!.home_url)} · 在外 ${stripProto(net!.away_url)}`
     : singleAddr
       ? `这台设备现在走：${net?.current_route === 'away' ? '在外' : '在家'}`
-      : '填上地址后，音箱、手机和电脑就能连接这台 TrackFerry';
+      : '管理在家和在外地址';
 
   return (
-    <Setting id="connection" icon={<LinkIcon />} title="连接" light={light} state={stateSummary} says={says}>
+    <Setting id="connection" title="连接" light={light} state={stateSummary} says={says}>
       {net && (
         <>
           <div className="conn-rows">

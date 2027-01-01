@@ -61,7 +61,7 @@ export function FamilyMembersCard({ devices }: { devices: Device[] }) {
       id="family"
       icon={<PeopleIcon />}
       title="家庭成员"
-      state={members.length > 0 ? `${members.length + 1} 人` : '仅管理员'}
+      state={users.length ? (members.length > 0 ? `${members.length} 位成员` : '没有其他成员') : undefined}
       says={canSetMode ? '管理家庭账号、成员播放权限、歌单和闹钟' : '给家人各开一个账号：可以听歌、收藏、推歌；管哪些歌单、在哪几台音箱上设闹钟由你决定；系统设置只有管理员能动'}
       actions={<button type="button" className="btn btn-primary" onClick={() => setOpen({ kind: 'home' })}>管理家庭成员</button>}
     >

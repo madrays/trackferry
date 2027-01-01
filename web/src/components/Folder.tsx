@@ -5,7 +5,6 @@ import { FolderList } from './FolderPick';
 import { Notice } from './Notice';
 import { SyncLink, SOURCES_CHANGED, sourcesChanged } from './LibrarySync';
 import { Setting, type Light } from './Setting';
-import { SourceIcon } from './SourceIcon';
 import { clock, day } from '../copy';
 import { folderCounts } from '../mv';
 
@@ -109,7 +108,7 @@ export function FolderCard({ onLibrary }: { onLibrary: (l: Awaited<ReturnType<ty
     : !folder!.readable ? 'bad'
     : affected > 0 || (!packaged && !folder!.read_only) ? 'warn' : 'ok';
 
-  if (!lib || !use) return <Setting id="folder" icon={<SourceIcon name="folder" />} title="音乐文件夹">{error ? <Notice tone="error" title={error} /> : <span className="spinner" />}</Setting>;
+  if (!lib || !use) return <Setting id="folder" title="音乐文件夹">{error ? <Notice tone="error" title={error} /> : <span className="spinner" />}</Setting>;
 
   const scan = async () => {
     setBusy(true);
@@ -208,12 +207,12 @@ export function FolderCard({ onLibrary }: { onLibrary: (l: Awaited<ReturnType<ty
     : !serving ? '打开后扫描音乐文件夹，按目录浏览歌曲和 MV'
     : !folder!.readable ? (packaged ? '目录存在但没有读取权限，请到飞牛「应用设置 → 授权目录」添加该目录' : '目录在，但程序没有读取权限')
     : empty ? '目录已连通，放进歌曲或 MV 就会自动扫到'
-    : undefined;
+    : '扫描音乐和同目录下的 MV';
   const none = use.order.length === 0;
   const skippedEntries = running ? [] : Object.entries(report?.skipped_by ?? {}).filter(([, count]) => count > 0);
 
   return (
-    <Setting id="folder" icon={<SourceIcon name="folder" />} title="音乐文件夹" light={light ?? 'off'} state={state} says={says}
+    <Setting id="folder" title="音乐文件夹" light={light ?? 'off'} state={state} says={says}
       toggle={{ on, onToggle: toggle, disabled: locked && !on, busy: busy && flip !== null, expand: !notDocker && (unconfigured || missing), canExpand: !notDocker, label: on ? '关掉音乐文件夹' : '用音乐文件夹当曲库' }}
       aside={<>
         {!packaged && missing && !notDocker && (
