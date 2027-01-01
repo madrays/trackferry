@@ -1,6 +1,6 @@
 /* ---- 下拉选择：与全站液态玻璃同源 ---- */
 .choose { position: relative; display: inline-flex; min-width: 156px; }
-.pick-btn { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding: 0 15px; border: 0; border-radius: 13px; background: var(--btn-bg); box-shadow: var(--btn-shadow); color: var(--ink); font-size: 14.5px; text-align: left; white-space: nowrap; transition: background .2s, box-shadow .2s, transform .2s var(--out); }
+.pick-btn { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: var(--control); padding: 0 15px; border: 0; border-radius: var(--control-radius); background: var(--btn-bg); box-shadow: var(--btn-shadow); color: var(--ink); font-size: 14.5px; text-align: left; white-space: nowrap; transition: background .2s, box-shadow .2s, transform .2s var(--out); }
 .pick-btn:hover { background: var(--btn-hover); }
 .pick-btn:active { transform: scale(.985); }
 .pick-btn[aria-expanded=true] { background: var(--btn-hover); box-shadow: inset 0 0 0 1.5px var(--stone), 0 4px 14px rgb(var(--shadow-rgb) / .12); }
@@ -11,7 +11,7 @@
 .pick-menu.menu-down { transform-origin: 85% 0; }
 .choose .pick-menu.menu-start { left: 0; right: auto; transform-origin: 15% 100%; }
 .choose .pick-menu.menu-start.menu-down { transform-origin: 15% 0; }
-.pick-menu [role=option] { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 0 12px; border-radius: 12px; color: var(--ink2); font-size: 14.5px; white-space: nowrap; cursor: pointer; transition: background .16s, color .16s; }
+.pick-menu [role=option] { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--control-normal); padding: 0 12px; border-radius: 12px; color: var(--ink2); font-size: 14.5px; white-space: nowrap; cursor: pointer; transition: background .16s, color .16s; }
 .pick-menu .at { background: rgb(var(--ink-rgb) / .09); color: var(--ink); }
 .pick-menu [aria-selected=true] { color: var(--stone); font-weight: 560; background: rgb(var(--stone-rgb) / .10); }
 .pick-menu [aria-selected=true].at { background: rgb(var(--stone-rgb) / .15); }

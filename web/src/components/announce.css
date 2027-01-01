@@ -11,7 +11,7 @@
 .announce-open { transition: opacity .35s; } .announce-open[data-open] { opacity: 0; } /* it has come forward into the sheet */
 .announce-open b { font-size: 17px; font-weight: 560; }
 .announce-open small { margin-top: 3px; color: var(--ink2); font-size: 14px; }
-.announce-tab { --ball: 28px; margin: 4px -10px 4px -4px; transform: translateY(-1px); }
+.announce-tab { --ball: 28px; margin: 0; }
 .announce-tab .aurora { transition: transform .3s var(--out); }
 .announce-tab:hover .aurora { transform: scale(1.14); }
 

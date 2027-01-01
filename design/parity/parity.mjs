@@ -233,6 +233,37 @@ const failed = new Set();
 
 const TOL = { x: 1, y: 1, w: 1, h: 1, radius: 0.5, fontSize: 0.5, fontWeight: 20, lineHeight: 1, padTop: 1, padRight: 1, padBottom: 1, padLeft: 1 };
 
+// 只量同级控件。分段看外框，标题和主播放键不参与。
+async function checkRow(page, selector) {
+  const boxes = await page.locator(selector).evaluateAll(els => els.map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return [x, y + height / 2 + scrollY, width, height];
+  }));
+  if (boxes.length < 2 || boxes.some(b => !b[3] || Math.abs(b[1] - boxes[0][1]) > 1 || Math.abs(b[3] - boxes[0][3]) > 1))
+    throw new Error(`${page.viewportSize().width}px ${selector} 中线或高度不齐：${JSON.stringify(boxes)}`);
+  return JSON.stringify(boxes);
+}
+
+async function folderControls(ctx, base) {
+  // 演示目录里单层歌曲少，放入演示库全部歌曲以同时展示搜索、排序和多选。
+  const { items: tracks } = await (await ctx.request.get(base + '/api/library/tracks')).json();
+  const folder = { id: 'demo', name: '演示', direct_tracks: tracks.length, total_tracks: tracks.length };
+  await ctx.route('**/api/library/folders/demo*', route => route.fulfill({ json: { folder, breadcrumbs: [folder], children: [], list_id: 'libfolder:demo', listening: {}, tracks } }));
+  const page = await open(ctx, base, { hash: '#/library/folder/demo', ready: '.folder-section-tools .filter' });
+  for (const width of [390, 768, 1280, 2000]) {
+    await page.setViewportSize({ width, height: 915 });
+    await checkRow(page, '.folders-topbar-right > button:visible');
+    const row = '.folder-section-tools :is(.pick-btn, .batch-toggle)' + (width > 390 ? ', .folder-section-tools .filter' : '');
+    const before = await checkRow(page, row);
+    for (let i = 0; i < 2; i++) {
+      await page.locator('.batch-toggle').click();
+      if (await checkRow(page, row) !== before) throw new Error(`${width}px 多选切换时工具行移动`);
+      if (!i) await checkRow(page, '.batch-bar button');
+    }
+  }
+  await page.close();
+}
+
 async function spec(browser, base) {
   const target = await readJSON(path.join(HERE, 'targets.json'));
   const preset = (await presets()).find((p) => p.id === target.specPreset);
@@ -241,6 +272,9 @@ async function spec(browser, base) {
   const problems = [];
   for (const pg of target.pages) {
     const page = await open(ctx, base, pg);
+    if (pg.id === 'home') await checkRow(page, '.ctl-play button:not(.ctl-main)');
+    if (pg.id === 'library') await checkRow(page, '.all-songs-tools > *');
+    if (pg.id === 'search' || pg.id === 'more') await checkRow(page, '.dock .capsule a');
     got.pages[pg.id] = { hash: pg.hash, mask: await rectsOf(page, pg.mask) };
     for (const el of target.elements.filter((e) => e.page === pg.id)) {
       const m = await page.evaluate(`(${measureInPage})(${JSON.stringify([el.selector, el.nth])})`);
@@ -250,6 +284,7 @@ async function spec(browser, base) {
     }
     await page.close();
   }
+  await folderControls(ctx, base);
   await ctx.close();
   if (write) {
     if (problems.length) { console.error('✗ ' + problems.join('\n  ')); return false; }

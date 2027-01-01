@@ -139,7 +139,7 @@ export function NonMusicCard({ onLight }: { onLight?: (l: Light) => void }) {
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="输入关键词（支持逗号/顿号批量添加，如：米小圈、小猪佩奇、凯叔）"
+          placeholder="关键词，用逗号或顿号分隔"
           disabled={saving || !data}
           aria-label="新增非音乐放行关键词"
         />
@@ -212,7 +212,7 @@ export function NonMusicCard({ onLight }: { onLight?: (l: Light) => void }) {
           type="text"
           value={tryText}
           onChange={(e) => setTryText(e.target.value)}
-          placeholder="试一句验证效果，例如：播放米小圈上学记"
+          placeholder="例如，播放米小圈上学记"
           aria-label="测试放行词效果"
         />
         <button className="btn btn-quiet" type="submit" disabled={trying || !tryText.trim()}>

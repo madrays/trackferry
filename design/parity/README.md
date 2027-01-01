@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | `parity.mjs tokens` | 每套主题的颜色：浏览器按 `app.css` 实算，和 `design/tokens.json` 核对 | `design/tokens.json` | 提交时，改了 `app.css`、`theme.ts`、`tokens.json` |
 | `check_generated.py` | 各端令牌代码确实由 `generate.py` 从 `tokens.json` 生成，没人手改 | 生成的 `DesignTokens.kt` 等 | 提交时，改了令牌或生成文件 |
-| `parity.mjs spec` | 关键元素的位置、尺寸、圆角、字号、字重：浏览器在 412×915 手机视口里实测 | `spec.json` | 推送时，改了 `web/src`、`design/`、`cmd/demo` |
+| `parity.mjs spec` | 控件行的中线、高度与多选切换位置，以及关键元素的位置、尺寸、圆角、字号、字重：浏览器在 412×915 手机视口里实测 | `spec.json` | 推送时，改了 `web/src`、`design/`、`cmd/demo` |
 | `parity.mjs shots` | 整页截图逐像素比 | `reference/*.png` | 同上 |
 | `literals.mjs` | 原生端写死的 `Color(0x…)`、`12.dp` 只许减不许增 | `literals-baseline.json` | 提交时，改了 `android-native` 的 `.kt` |
 | `check_list_rules.py` | 播放列表规则各端一份：随机是真打乱列表、「接下来」怎么排、一次显示多少、单曲跟多少首随机歌、推送带多少首、全部歌曲一页多少首。生成代码没人手改，各端也没另写数字或自己拼列表 | `design/list-rules.json`（`generate_list_rules.py` 生成 Go、TS、Kotlin、C#） | 提交时，改了服务端、网页、手机、电视、Windows、原生核心代码；`scripts/verify.sh` 也跑 |
