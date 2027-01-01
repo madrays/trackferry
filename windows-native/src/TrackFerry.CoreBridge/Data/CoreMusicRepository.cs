@@ -1757,7 +1757,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
         else if (queue.Count > State.ListRules.MaxQueue)
         {
-            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct).ConfigureAwait(false); }
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, registerUndo).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
         }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
@@ -1790,8 +1790,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             body.Remove("target_id");
             body["action"] = "load";
         }
-        if (tvWindow || targetKind == OutputTargetKind.AndroidTv && registerUndo != null)
-            return await SendTvLoadAsync(targetId, body, total, ct, registerUndo).ConfigureAwait(false);
+        if (tvWindow || registerUndo != null)
+            return await SendConfirmedLoadAsync(targetKind, targetId, body, total, ct, registerUndo).ConfigureAwait(false);
         var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff", body, ct, waitForConfirmation: true).ConfigureAwait(false);
         if (!ok || !HomeControlAllowed) return false;
         try

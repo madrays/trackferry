@@ -79,7 +79,7 @@ class LocalHandoffTest {
     private val api = ClientApiService(OkHttpClient.Builder().addInterceptor { chain ->
         var status = 200
         val body = when (chain.request().url.pathSegments.last()) {
-            "outputs" -> """{"tvs":[{"id":"tv","online":true}],"speakers":[{"id":"speaker","online":true}]}"""
+            "outputs" -> """{"tvs":[{"id":"tv","online":true},{"id":"cast","online":true,"kind":"dlna"}],"speakers":[{"id":"speaker","online":true}]}"""
             "commands", "progress", "control" -> {
                 if (chain.request().method == "GET") """{"state":"playing"}""" else {
                     val buffer = Buffer().also { chain.request().body!!.writeTo(it) }
@@ -534,6 +534,36 @@ class LocalHandoffTest {
             handoffGate.countDown()
             phone.release()
             exo.release()
+        }
+    }
+
+    @Test fun naturalEndDuringSpeakerHandoff() = naturalEndWhileWaiting("speaker")
+    @Test fun naturalEndDuringTvHandoff() = naturalEndWhileWaiting("tv")
+    @Test fun naturalEndDuringCastHandoff() = naturalEndWhileWaiting("cast")
+
+    private fun naturalEndWhileWaiting(target: String) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        handoffSent = CountDownLatch(1)
+        handoffGate = CountDownLatch(1)
+        try {
+            phone.playQueue(listOf("11", "12").map { FakeMvHost.track(it).copy(streamUrl = "$base/song") })
+            waitForPlayer { exo.isPlaying }
+            val transfer = async { phone.switchOutputTo(target) }
+            waitForPlayer { handoffSent.count == 0L }
+            exo.seekTo(exo.duration)
+            waitForPlayer { exo.currentMediaItem?.mediaId == "12" && exo.isPlaying }
+            handoffGate.countDown()
+            waitForPlayer { transfer.isCompleted }
+            assertTrue(transfer.await().isFailure)
+            assertEquals("local", phone.store.state.value.outputTargetId)
+            val pause = writes.single { it.optString("action") == "pause" }
+            if (target == "tv") assertEquals("load1", pause.getString("load_id"))
+        } finally {
+            handoffGate.countDown()
+            phone.release()
         }
     }
 

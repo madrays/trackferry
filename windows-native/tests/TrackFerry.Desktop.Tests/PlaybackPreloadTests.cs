@@ -42,6 +42,7 @@ public sealed partial class PlaybackPreloadTests
         public List<(string Query, string Owner, long? Last)> Requests { get; } = [];
         public int Streams;
         public string? Handoff;
+        public Func<HttpRequestMessage, Task<HttpResponseMessage>?>? Intercept;
         public Func<HttpResponseMessage> StreamReply = Audio;
         public int Downloads;
         public int Lyrics;
@@ -52,6 +53,7 @@ public sealed partial class PlaybackPreloadTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (Intercept?.Invoke(request) is { } intercepted) return intercepted;
             var uri = request.RequestUri!;
             if (uri.AbsolutePath.EndsWith("/handoff")) Handoff = request.Content!.ReadAsStringAsync(ct).GetAwaiter().GetResult();
             if (uri.Query.Contains("wma=", StringComparison.Ordinal))

@@ -1712,7 +1712,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var repository = _repository as CoreMusicRepository;
         var account = repository?.AccountGeneration;
         bool Current() => !ct.IsCancellationRequested && view == _view && account == repository?.AccountGeneration &&
-            (target.Kind != OutputTargetKind.AndroidTv || IsPlaying == wasPlaying) && generation == Volatile.Read(ref _playRequestGeneration) &&
+            IsPlaying == wasPlaying && generation == Volatile.Read(ref _playRequestGeneration) &&
             request == Volatile.Read(ref _queueRequest) && (fromLocal ? saved
                 ? _savedLocalTrack == selected && _savedLibraryIndex == current && _savedLocalQueueIndex == savedAt
                 : revision == QueueRevision : ActiveRemoteSnapshot is { } now &&
@@ -1733,25 +1733,25 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (sourceSnapshot is { Whole: false } && repository != null)
             ok = await repository.SendRelayAsync(target.Kind, target.Id, CoreMusicRepository.OutputSource(previous, sourceSnapshot),
                 TimeSpan.FromSeconds(from), mode, null, playlist, repository.AccountGeneration, ct, rollback => undo = rollback).ConfigureAwait(false);
-        else if (target.Kind == OutputTargetKind.AndroidTv && repository != null)
+        else if (repository != null)
             ok = await repository.SendQueueAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
                 mode, null, playlist, ct, rollback => undo = rollback).ConfigureAwait(false);
         else
             ok = await _repository.HandoffToRemoteAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
                 mode, null, playlist, ct).ConfigureAwait(false);
-        async Task UndoTvAsync()
+        async Task UndoTargetAsync()
         {
-            if (!ok || target.Kind != OutputTargetKind.AndroidTv) return;
+            if (!ok) return;
             var paused = undo != null && await undo().ConfigureAwait(false);
             if (!paused) await RunOnUiAsync(() =>
             {
                 if (view == _view && account == repository?.AccountGeneration)
-                    StatusBanner = _handoffNotice = "接力已取消，电视未确认暂停";
+                    StatusBanner = _handoffNotice = $"接力已取消，「{target.Name}」未确认暂停";
             }).ConfigureAwait(false);
         }
         if (!Current())
         {
-            await UndoTvAsync().ConfigureAwait(false);
+            await UndoTargetAsync().ConfigureAwait(false);
             return false;
         }
         if (!ok)
@@ -1783,7 +1783,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         finally
         {
             if (fromLocal) Interlocked.CompareExchange(ref _mvReleasing, -1, generation);
-            if (!applied) await UndoTvAsync().ConfigureAwait(false);
+            if (!applied) await UndoTargetAsync().ConfigureAwait(false);
         }
 
         void Apply()
@@ -2224,26 +2224,22 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var generation = Volatile.Read(ref _playRequestGeneration);
         try
         {
-            await RunOnUiAsync(AcceptTransition).ConfigureAwait(false);
-            var current = Volatile.Read(ref _playRequestGeneration);
-            if (_disposed || (current == _adoptedGeneration
-                ? _audioEngine.ReadClockSnapshot().IsPlaying != 0
-                : generation != current)) return;
-            if (PauseAtEnd)
+            // 曲终可能排在定时、MV 或普通暂停后面。和本机播放意图在同一线程核对并推进。
+            Task? advance = null;
+            await RunOnUiAsync(() =>
             {
-                CancelSleep();
-                await PauseLocalForSleepAsync(true).ConfigureAwait(false);
-                return;
-            }
-            if (ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
-            {
-                await NextAsync(CancellationToken.None, isManual: false).ConfigureAwait(false);
-            }
-            else
-            {
-                // S2：当前仅在查看远端设备视角，本机曲终只能静默推进本机队列，严禁向远端音箱/电视发 next 指令
-                await AdvanceBackgroundLocalTrackAsync(CancellationToken.None).ConfigureAwait(false);
-            }
+                AcceptTransition();
+                var current = Volatile.Read(ref _playRequestGeneration);
+                if (_disposed || !(ViewingLocal ? IsPlaying : _savedLocalPlaying) ||
+                    (current == _adoptedGeneration ? _audioEngine.ReadClockSnapshot().IsPlaying != 0 : generation != current)) return;
+                if (PauseAtEnd)
+                {
+                    CancelSleep();
+                    advance = PauseLocalForSleepAsync(true);
+                }
+                else advance = ViewingLocal ? NextAsync(isManual: false) : AdvanceBackgroundLocalTrackAsync(CancellationToken.None);
+            }).ConfigureAwait(false);
+            if (advance != null) await advance.ConfigureAwait(false);
         }
         catch
         {

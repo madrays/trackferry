@@ -1,0 +1,125 @@
+using System.Net;
+using System.Text.Json;
+using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.State;
+using Xunit;
+
+namespace TrackFerry.Desktop.Tests;
+
+public sealed partial class PlaybackPreloadTests
+{
+    [Theory]
+    [InlineData(OutputTargetKind.AndroidTv, "end")]
+    [InlineData(OutputTargetKind.DlnaRenderer, "end")]
+    [InlineData(OutputTargetKind.XiaoAiSpeaker, "end")]
+    [InlineData(OutputTargetKind.DlnaRenderer, "pause")]
+    [InlineData(OutputTargetKind.XiaoAiSpeaker, "pause")]
+    [InlineData(OutputTargetKind.DlnaRenderer, "relay")]
+    [InlineData(OutputTargetKind.XiaoAiSpeaker, "relay")]
+    public async Task LocalChangeDuringConfirmationWithdrawsOnlyTheConfirmedPlayback(OutputTargetKind kind, string action)
+    {
+        using var s = new Scene();
+        var relay = action == "relay";
+        var rows = relay ? Enumerable.Repeat(First, ListRules.MaxQueue + 1).ToArray() : [First, Next];
+        rows[1] = Next;
+        await s.Store.PlayQueueAsync(rows);
+        var confirmation = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pauses = new List<(string Path, JsonElement Body)>();
+        s.Http.Intercept = request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/ping")) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("""{"capabilities":{"play_sessions":true}}""") });
+            if (path.EndsWith("/play-sessions")) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                { Content = new StringContent(JsonSerializer.Serialize(new { id = "q", total = rows.Length, index = 0 })) });
+            if (path.EndsWith("/handoff") || path.EndsWith("/commands") && !sent.Task.IsCompleted)
+            {
+                sent.TrySetResult();
+                return confirmation.Task;
+            }
+            if (!path.EndsWith("/pause") && !path.EndsWith("/commands")) return null;
+            pauses.Add((path, JsonSerializer.Deserialize<JsonElement>(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult())));
+            return Task.FromResult(path.EndsWith("/pause") ? new HttpResponseMessage(HttpStatusCode.NoContent) :
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"confirmed":true}""") });
+        };
+        var handoff = s.Store.HandoffCurrentToTargetAsync(new("fixture", "设备", kind, "", true, false));
+        await sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (action == "pause") await s.Store.TogglePlayPauseAsync();
+        else
+        {
+            s.Audio.Resumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            s.Audio.Running = false;
+            s.Audio.End();
+            await s.Audio.Resumed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        confirmation.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+            kind == OutputTargetKind.XiaoAiSpeaker ? """{"confirmed":true,"run_id":77}""" :
+            """{"confirmed":true,"command":{"id":"old-load"}}""") });
+        Assert.False(await handoff);
+        Assert.Equal(action != "pause", s.Audio.Running);
+        Assert.Equal(action == "pause" ? First.Id : Next.Id, s.Store.CurrentTrack!.Id);
+        var pause = Assert.Single(pauses);
+        if (kind == OutputTargetKind.XiaoAiSpeaker)
+        {
+            Assert.Equal("/api/devices/fixture/handoff/pause", pause.Path);
+            Assert.Equal(77, pause.Body.GetProperty("run_id").GetInt64());
+        }
+        else
+        {
+            Assert.Equal("/api/client/v1/outputs/fixture/commands", pause.Path);
+            Assert.Equal("old-load", pause.Body.GetProperty("load_id").GetString());
+            Assert.Equal("pause", pause.Body.GetProperty("action").GetString());
+        }
+    }
+
+    private sealed class EndCompletion : SynchronizationContext
+    {
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override void OperationCompleted() => Done.TrySetResult();
+    }
+
+    [Theory]
+    [InlineData("sleep")]
+    [InlineData("mv")]
+    [InlineData("manual")]
+    [InlineData("background")]
+    public async Task EndAlreadyQueuedBeforePauseCannotStartAnotherSong(string pause)
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next]);
+        var local = s.Store.ActiveOutputTarget;
+        if (pause == "background")
+            await s.Store.SelectOutputTargetAsync(new("fixture", "电视", OutputTargetKind.AndroidTv, "", true, false));
+        Action? delayed = null;
+        s.Store.SetUiDispatcher(action => delayed = action);
+        var completion = new EndCompletion();
+        var before = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(completion);
+            s.Audio.Running = false;
+            s.Audio.End();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+            s.Store.SetUiDispatcher(null);
+        }
+        Assert.NotNull(delayed);
+        if (pause == "mv") s.Store.Mv.Pause();
+        else if (pause == "manual") await s.Store.TogglePlayPauseAsync();
+        else
+        {
+            s.Store.ScheduleSleep(local, s.Now.AddSeconds(1));
+            s.Now = s.Now.AddSeconds(1);
+            await s.Store.CheckSleepAsync();
+        }
+        Assert.False(s.Audio.Running);
+        delayed();
+        await completion.Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(s.Audio.Running);
+        Assert.Single(s.Audio.Opened);
+        Assert.Equal(First.Id, s.Store.CaptureSessionSnapshot()!.TrackId);
+    }
+}
