@@ -1,7 +1,7 @@
-using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using TrackFerry.Desktop.Controls;
 using Windows.Foundation;
 
@@ -44,9 +44,9 @@ public sealed partial class MainWindow
         var rect = target.TransformToVisual(ArtworkLayer).TransformBounds(new Rect(0, 0, target.ActualWidth, target.ActualHeight));
         if (stage != null)
         {
-            stage.Front.Translation = new Vector3((float)rect.X, (float)rect.Y, 0);
-            var scale = (float)(rect.Width / target.ActualWidth);
-            stage.Front.Scale = new Vector3(scale, scale, 1);
+            var scale = rect.Width / target.ActualWidth;
+            // Front 的淡入淡出走合成 Visual，这里用 RenderTransform，避开同一元素混用的“拒绝访问”。
+            stage.Front.RenderTransform = new CompositeTransform { TranslateX = rect.X, TranslateY = rect.Y, ScaleX = scale, ScaleY = scale };
         }
         _artwork.Place(rect, (float)target.ActualWidth, (float)BarCoverBox.CornerRadius.TopLeft,
             stage == null ? "dock" : _services.StageCoverStyle, stage != null || _stageFade != null);

@@ -1376,6 +1376,9 @@ public sealed partial class MainWindow : Window
         BarAddToPlaylistBtn.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
         VolumeSlider.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
         VolumeSlider.Width = compact ? 62 : 84;
+        // 窄窗先保住歌名：音质标签让位，再窄时时间和热评也让位，它们在播放页都有。
+        BarQualityBox.MaxWidth = compact ? 0 : 136;
+        BarTimeText.Visibility = BarCommentsBtn.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnToggleMuteClick(object sender, RoutedEventArgs e) => _services.PlaybackStore.ToggleMute();

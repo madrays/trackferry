@@ -312,7 +312,7 @@
                                 <Button Style="{StaticResource TfCompactIconStyle}" x:Name="BarLyricsBtn" Click="OnToggleDesktopLyricsClick" RightTapped="OnDesktopLyricsRightTapped" ToolTipService.ToolTip="桌面歌词，右键查看更多选项">
                                     <TextBlock x:Name="BarLyricsText" Text="词" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                                 </Button>
-                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnOpenImmersiveCommentsClick" ToolTipService.ToolTip="查看当前歌曲热评">
+                                <Button Style="{StaticResource TfCompactIconStyle}" x:Name="BarCommentsBtn" Click="OnOpenImmersiveCommentsClick" ToolTipService.ToolTip="查看当前歌曲热评">
                                     <controls:MorphIcon Kind="Comments" Size="13.5" />
                                 </Button>
                             </StackPanel>

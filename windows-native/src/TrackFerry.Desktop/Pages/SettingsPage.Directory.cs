@@ -142,8 +142,10 @@ public sealed partial class SettingsPage
             SettingsList.UpdateLayout();
             if (anchor.ActualHeight <= 0) return;
             var y = anchor.TransformToVisual(SettingsList).TransformPoint(default).Y;
-            control.Focus(FocusState.Keyboard);
+            // 先滚到位再给焦点。反过来，系统会为焦点再滚一次，把这一行停在播放条后面。
             SettingsScroll.ChangeView(null, Math.Max(0, y - 12), null, true);
+            SettingsScroll.UpdateLayout();
+            control.Focus(FocusState.Keyboard);
         });
     }
 
