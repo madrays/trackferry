@@ -181,8 +181,8 @@ func (e *Engine) stale(d *device, mark int, dev string) bool {
 func (e *Engine) SpeakerStatus(ctx context.Context, dev string) (xiaomi.PlayStatus, error) {
 	started := e.now()
 	p, err := e.sp.PlayStatus(ctx, dev)
-	if err == nil && p.Playing() && e.Playback != nil {
-		e.Playback.Playing(dev, started)
+	if err == nil && e.Playback != nil {
+		e.Playback.Report(dev, p, started)
 	}
 	return p, err
 }

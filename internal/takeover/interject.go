@@ -140,7 +140,7 @@ func (e *Engine) alone(ctx context.Context, dev, hardware string, d *device, x i
 	defer cancel(nil)
 	heard := make(chan Heard, 8)
 	d.gen++
-	d.music = false
+	d.kind = "clip"
 	gen := d.gen
 	d.cancel, d.runID, d.heard, d.watching, d.cut = cancel, 0, heard, false, false
 	e.mu.Unlock()
@@ -157,37 +157,40 @@ func (e *Engine) alone(ctx context.Context, dev, hardware string, d *device, x i
 		}
 		e.mu.Unlock()
 	}()
-	res, _, err := e.air(runCtx, dev, hardware, x, heard, func() bool {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return d.gen != gen
+	res, later, stopped, err := e.air(runCtx, dev, hardware, x, heard, func() bool {
+		return !e.current(dev, gen)
 	})
 	if runCtx.Err() != nil {
 		err = runEnded(runCtx)
-	} else {
-		e.settle(runCtx, dev, x.clip.AudioID)
+	} else if !handedOver(later) && e.settle(runCtx, dev, x.clip.AudioID, stopped) {
+		e.stopped(dev, gen, e.now())
 	}
 	return aired{res, err}
+}
+
+func handedOver(h Heard) bool {
+	return h.Audio || h.Control == "next" || h.Control == "previous"
 }
 
 // settle makes sure a speaker that played a clip on its own is stopped afterwards: not still
 // going and not merely paused. Some firmware takes the pause after the stop, or goes on with
 // the address, by then silence: its light stays on, and a resume later plays nothing again.
-func (e *Engine) settle(ctx context.Context, dev, audioID string) {
+func (e *Engine) settle(ctx context.Context, dev, audioID string, stopped bool) bool {
 	ours := xiaomi.EffectiveAudioID(audioID)
 	for range 2 {
 		if e.sleep(ctx, e.timing.LookClose) != nil {
-			return
+			return false
 		}
-		p, err := e.sp.PlayStatus(ctx, dev)
+		p, err := e.SpeakerStatus(ctx, dev)
 		if err != nil || p.AudioID != ours || !p.Playing() && p.Status != xiaomi.PlayPaused {
-			return
+			return stopped && (err != nil || !p.Playing())
 		}
 		if p.Playing() {
 			e.sp.PlayerOp(ctx, dev, "pause")
 		}
-		e.sp.PlayerOp(ctx, dev, "stop") // after the pause, so stopped is where it ends
+		stopped = e.sp.PlayerOp(ctx, dev, "stop") == nil // after the pause, so stopped is where it ends
 	}
+	return stopped
 }
 
 // EndStray stops a speaker that came back for a clip once it was over, unless a run of ours has
@@ -195,22 +198,32 @@ func (e *Engine) settle(ctx context.Context, dev, audioID string) {
 func (e *Engine) EndStray(ctx context.Context, dev, audioID string) bool {
 	d := e.device(dev)
 	e.mu.Lock()
-	busy := d.cancel != nil
+	busy, gen := d.cancel != nil, d.gen
 	e.mu.Unlock()
 	if busy {
 		return false
 	}
-	if p, err := e.sp.PlayStatus(ctx, dev); err == nil && p.AudioID != "" && p.AudioID != xiaomi.EffectiveAudioID(audioID) {
+	if p, err := e.SpeakerStatus(ctx, dev); err == nil && p.AudioID != "" && p.AudioID != xiaomi.EffectiveAudioID(audioID) {
+		return false
+	}
+	// The status read can outlive a whole new run. Order the stop with
+	// playback registration, and check ownership again after the read.
+	d.control.Lock()
+	defer d.control.Unlock()
+	if !e.current(dev, gen) {
 		return false
 	}
 	e.sp.PlayerOp(ctx, dev, "pause")
-	e.sp.PlayerOp(ctx, dev, "stop")
+	if e.sp.PlayerOp(ctx, dev, "stop") != nil {
+		return false
+	}
+	e.stopped(dev, gen, e.now())
 	return true
 }
 
 // air has the speaker play a clip and stops it afterwards. ctx is the run's; replaced tells that a
 // newer run owns the speaker. later is what was said meanwhile, for the song that was on.
-func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, heard <-chan Heard, replaced func() bool) (res ClipResult, later Heard, err error) {
+func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, heard <-chan Heard, replaced func() bool) (res ClipResult, later Heard, stopped bool, err error) {
 	c := x.clip
 	letGo := e.hold(dev)
 	defer letGo()
@@ -219,10 +232,10 @@ func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, 
 	}
 
 	// Quiet first: the song must not be heard at the announcement's volume.
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); e.halt(ctx, dev) }()
-	defer e.volumeFor(ctx, dev, c.Volume, c.MaxVolume, stopped, replaced)()
-	<-stopped
+	quieted := make(chan struct{})
+	go func() { defer close(quieted); e.halt(ctx, dev) }()
+	defer e.volumeFor(ctx, dev, c.Volume, c.MaxVolume, quieted, replaced)()
+	<-quieted
 	if c.Ready != nil {
 		c.Ready(x.ctx)
 	}
@@ -230,14 +243,13 @@ func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, 
 	if !e.offer(ctx, x, dev, hardware) {
 		switch {
 		case ctx.Err() != nil:
-			return res, later, errRunOver
+			return res, later, false, errRunOver
 		case x.ctx.Err() != nil:
 			err = ErrClipCancelled
 		default:
 			err = ErrClipNoFetch
 		}
-		e.halt(ctx, dev) // it may still come
-		return res, later, err
+		return res, later, e.halt(ctx, dev) == nil, err // it may still come
 	}
 	began := e.now()
 	if c.Started != nil {
@@ -251,7 +263,7 @@ func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, 
 	for over := false; !over; {
 		select {
 		case <-ctx.Done():
-			return res, later, errRunOver
+			return res, later, false, errRunOver
 		case <-x.ctx.Done():
 			err, over = ErrClipCancelled, true
 		case <-end.C:
@@ -282,15 +294,16 @@ func (e *Engine) air(ctx context.Context, dev, hardware string, x interjection, 
 		}
 	}
 	if replaced() {
-		return res, later, errRunOver
+		return res, later, false, errRunOver
 	}
-	if later.Audio || later.Control == "next" || later.Control == "previous" {
-		return res, later, err // what comes next is already on its way
+	if handedOver(later) {
+		return res, later, false, err // what comes next is already on its way
 	}
-	if herr := e.halt(ctx, dev); herr != nil && ctx.Err() == nil {
-		e.halt(ctx, dev)
+	herr := e.halt(ctx, dev)
+	if herr != nil && ctx.Err() == nil {
+		herr = e.halt(ctx, dev)
 	}
-	return res, later, err
+	return res, later, herr == nil, err
 }
 
 // offer pushes a clip and waits until the speaker comes for it, trying the model's other

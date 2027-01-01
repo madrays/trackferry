@@ -438,7 +438,7 @@ func (e *Engine) stopForSleep(ctx context.Context, d *device, p store.SpeakerSle
 		return sleepUnknown
 	}
 	e.mu.Lock()
-	running, music, watching := d.cancel != nil, d.music, d.watching
+	running, music, watching := d.cancel != nil, musicRun(d.kind), d.watching
 	hold, done, cancel := d.holdSleep, d.runDone, d.cancel
 	expected, runID := d.audioID, d.runID
 	if running && music && watching {
