@@ -1100,8 +1100,8 @@ mod tests {
         }
     }
 
-    // 和网络缓冲器一样，先返回短块，再暂时缺数据，然后继续交付完整曲尾。
-    struct DelayedTail(SymphoniaDecoder, bool);
+    // 和网络缓冲器一样，先返回短块，再报告暂时缺数据或永久读错。
+    struct DelayedTail(SymphoniaDecoder, Option<AudioError>);
     impl PcmSource for DelayedTail {
         fn format_info(&self) -> &crate::decoder::AudioFormatInfo {
             self.0.format_info()
@@ -1113,10 +1113,11 @@ mod tests {
             if self.remaining_frames() == Some(2400) {
                 return self.0.read_frames(out, max.min(71));
             }
-            if self.remaining_frames() == Some(2329) && !self.1 {
-                self.1 = true;
-                out.clear();
-                return Err(AudioError::Buffering);
+            if self.remaining_frames() == Some(2329) {
+                if let Some(error) = self.1.take() {
+                    out.clear();
+                    return Err(error);
+                }
             }
             self.0.read_frames(out, max)
         }
@@ -1132,6 +1133,7 @@ mod tests {
         File,
         Buffered,
         Delayed,
+        Broken,
     }
     fn render_pair(
         ext: &str,
@@ -1161,8 +1163,12 @@ mod tests {
                         .unwrap();
                 engine.load_prepared(Box::new(pcm), None, false).unwrap();
             }
-            Input::Delayed => {
-                let source = DelayedTail(SymphoniaDecoder::open_file(path).unwrap(), false);
+            Input::Delayed | Input::Broken => {
+                let error = match input {
+                    Input::Delayed => AudioError::Buffering,
+                    _ => AudioError::Decode("曲尾损坏".into()),
+                };
+                let source = DelayedTail(SymphoniaDecoder::open_file(path).unwrap(), Some(error));
                 engine.load_prepared(Box::new(source), None, false).unwrap();
             }
         }
@@ -1198,6 +1204,14 @@ mod tests {
                 .position(|(a, b)| a.to_bits() != b.to_bits()),
             None
         );
+    }
+
+    #[test]
+    fn broken_tail_does_not_stop_the_already_started_song() {
+        let direct = render_pair("flac", 50, false, ReplayGainMode::Off, Input::File);
+        let broken = render_pair("flac", 50, false, ReplayGainMode::Off, Input::Broken);
+        assert_eq!(broken.len(), direct.len());
+        assert_eq!(&broken[12137 * 2..], &direct[12137 * 2..]);
     }
 
     #[test]

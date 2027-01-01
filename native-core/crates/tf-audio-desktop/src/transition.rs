@@ -1,6 +1,6 @@
 use crate::decoder::PcmSource;
 use crate::dsp::{ReplayGainLimiter, ReplayGainMode};
-use crate::error::AudioResult;
+use crate::error::{AudioError, AudioResult};
 use crate::tags::ReplayGain;
 
 // 撤销和实际接管在同一把锁下判定。锁内不探测文件、不解码、不等声卡。
@@ -51,9 +51,14 @@ impl Overlap {
     ) -> AudioResult<usize> {
         if self.tail.is_empty() {
             let count = max.min((self.total - self.done) as usize);
-            if self.source.read_frames(&mut self.tail, count)? == 0 {
-                self.done = self.total;
-                return next.read_frames(out, max);
+            match self.source.read_frames(&mut self.tail, count) {
+                Err(AudioError::Buffering) => return Err(AudioError::Buffering),
+                // 只有旧曲已结束或确实损坏才停止叠加，已经接管的新曲继续播放。
+                Ok(0) | Err(_) => {
+                    self.done = self.total;
+                    return next.read_frames(out, max);
+                }
+                Ok(_) => {}
             }
         }
         let channels = self.source.format_info().channels.max(1) as usize;
