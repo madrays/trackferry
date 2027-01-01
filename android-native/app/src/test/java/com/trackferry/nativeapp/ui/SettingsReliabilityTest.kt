@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.trackferry.nativeapp.model.ClientMeInfo
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
 import com.trackferry.nativeapp.network.parseAdminApiException
@@ -270,17 +271,17 @@ class SettingsReliabilityTest {
     fun morePageRowsRespectPermissions() {
         val adminPages = visibleMoreRows(canSettings = true, canManageAnyAlarm = true).mapNotNull { it.page }
         assertEquals(
-            listOf(MoreSubPage.Speakers, MoreSubPage.TV, MoreSubPage.Say, MoreSubPage.Flow, MoreSubPage.Settings),
+            listOf(MoreSubPage.Settings, MoreSubPage.Speakers, MoreSubPage.Say, MoreSubPage.Flow, MoreSubPage.TV),
             adminPages,
         )
 
         val memberWithAlarm = visibleMoreRows(canSettings = false, canManageAnyAlarm = true).mapNotNull { it.page }
-        assertEquals(listOf(MoreSubPage.Speakers, MoreSubPage.Say, MoreSubPage.Settings), memberWithAlarm)
+        assertEquals(listOf(MoreSubPage.Settings, MoreSubPage.Speakers, MoreSubPage.Say), memberWithAlarm)
         assertFalse(canAccessMoreSubPage(MoreSubPage.TV, canSettings = false, canManageAnyAlarm = true))
         assertFalse(canAccessMoreSubPage(MoreSubPage.Flow, canSettings = false, canManageAnyAlarm = true))
 
         val memberNoAlarm = visibleMoreRows(canSettings = false, canManageAnyAlarm = false).mapNotNull { it.page }
-        assertEquals(listOf(MoreSubPage.Say, MoreSubPage.Settings), memberNoAlarm)
+        assertEquals(listOf(MoreSubPage.Settings, MoreSubPage.Say), memberNoAlarm)
         assertFalse(canAccessMoreSubPage(MoreSubPage.Speakers, canSettings = false, canManageAnyAlarm = false))
     }
 
@@ -559,10 +560,12 @@ class SettingsReliabilityTest {
 
     @Test
     fun openCardTargetsGroupTabAndExpandedCard() {
+        val directory = settingsDirectory(ClientMeInfo(), true, true, true, true)
+        fun settingsOpenTarget(key: String) = requireNotNull(directory.settingsOpenTarget(key))
         val quality = settingsOpenTarget("quality")
         assertEquals("play", quality.group)
         assertEquals(listOf("quality"), quality.expandIds)
-        assertEquals("quality_card", quality.listItemKey)
+        assertEquals("quality", quality.listItemKey)
 
         val storage = settingsOpenTarget("storage")
         assertEquals("device", storage.group)
@@ -578,7 +581,62 @@ class SettingsReliabilityTest {
 
         val folders = settingsOpenTarget("folders_view")
         assertEquals("library", folders.group)
-        assertEquals("library_folders", folders.listItemKey)
+        assertEquals("folders-view", folders.listItemKey)
+    }
+
+    @Test fun searchResolvesOldNamesAndFieldsInDirectoryOrder() {
+        val directory = settingsDirectory(ClientMeInfo(canChangeMode = true), true, true, true, true)
+        fun hits(query: String) = directory.searchSettings(query).map { it.id }
+        assertEquals(listOf("library", "play", "speaker", "find", "device", "about"), directory.map { it.group }.distinct())
+        assertEquals(listOf("experience", "quality", "eq", "preload", "offline", "playing", "timer", "lyrics"),
+            directory.filter { it.group == "play" && it.parent == null }.map { it.id })
+        assertEquals("playing", hits("单曲播完").first())
+        assertEquals("offline", hits("我的下载").first())
+        assertEquals("hours", hits("音箱自动续播时长").first())
+        assertEquals("sessions", hits("我的设备").first())
+        assertEquals("ai-music", hits("ＡＩ 点歌").first())
+        assertEquals("codec", hits("音质　ＡＡＣ").first())
+        assertEquals(listOf("playing", "listen", "voice-format", "non-music"), hits("speaker_voice"))
+        assertEquals(listOf("xiaomi", "address"), hits("speaker-link"))
+        assertEquals("quality", directory.settingsOpenTarget("codec")?.listItemKey)
+        for (key in listOf("speaker_link", "speaker_voice", "find_sources", "find_extra", "account_family", "automation_push", "ops_storage")) {
+            assertEquals(key, directory.settingsOpenTarget(key)?.deckTabKey)
+        }
+        for (item in directory) assertEquals(item, directory.settingsOpenTarget(item.id))
+    }
+
+    @Test fun searchAndDestinationDoNotFollowAnAccountOrServerChange() {
+        var me by mutableStateOf(ClientMeInfo())
+        var server by mutableStateOf(com.trackferry.nativeapp.model.ServerConfig(serverId = "first"))
+        lateinit var nav: SettingsNavigation
+        rule.setContent { nav = rememberSettingsNavigation(server, me) }
+        fun update(change: () -> Unit) {
+            rule.runOnIdle { nav.query = "转存"; nav.detail = "acquire"; change() }
+            rule.runOnIdle { assertEquals("", nav.query); assertNull(nav.detail) }
+        }
+        update { me = me.copy(userId = 2) }
+        update { server = server.copy(serverId = "second") }
+        update { me = me.copy(experienceMode = "local_player") }
+    }
+
+    @Test fun onlyPermittedAndSupportedSettingsAreSearchable() {
+        val member = ClientMeInfo(role = "member", canSettings = false, allAlarmDevices = false)
+        fun allowed(me: ClientMeInfo) = settingsDirectory(me, true, false, false, false)
+        assertEquals(MoreSubPage.Speakers, allowed(member.copy(alarmDevices = setOf("one"))).single { it.id == "alarms" }.page)
+        assertTrue(allowed(member).searchSettings("闹钟").isEmpty())
+        val personal = allowed(ClientMeInfo(experienceMode = "local_player", username = "neverIndexed", networkAwayUrl = "neverIndexed"))
+        for (dir in listOf(personal, allowed(member))) {
+            for (words in listOf("转存", "非音乐放行", "MiMo", "接管", "在线音质", "备份", "推送", "服务端更新", "neverIndexed")) {
+                assertTrue(words, dir.searchSettings(words).isEmpty())
+            }
+            assertEquals(listOf("members"), dir.searchSettings("VIP").map { it.id })
+            assertNull(dir.settingsOpenTarget("automation_push"))
+        }
+        assertTrue(personal.none { it.group == "speaker" || it.group == "library" })
+        assertEquals(SheetRoute.Sound, personal.searchSettings("音质与音效").first().sheet)
+        assertEquals(SheetRoute.Downloads, personal.searchSettings("我的下载").single().sheet)
+        for (key in listOf("order", "voice-format", "preload", "experience")) assertNull(allowed(ClientMeInfo()).settingsOpenTarget(key))
+        assertTrue(allowed(ClientMeInfo.Unconfirmed).isEmpty())
     }
 
     @Test

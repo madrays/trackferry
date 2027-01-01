@@ -93,7 +93,7 @@ internal fun PlaylistEditDialog(
                 val loaded = members
                 when {
                     loaded == null -> if (error == null) PlaybackSpinner()
-                    loaded.isEmpty() -> Text("还没有家庭成员，请先在「设置 → 家庭成员」添加。", color = palette.ink2, fontSize = T.caption)
+                    loaded.isEmpty() -> Text("还没有家庭成员，请先在「设置 → 设备与安全 → 家庭成员」添加。", color = palette.ink2, fontSize = T.caption)
                     else -> Column {
                         loaded.forEach { (id, label) ->
                             val checked = id in picked

@@ -17,6 +17,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sun.net.httpserver.HttpServer
@@ -258,6 +264,48 @@ class SharedSettingsTest {
         rule.waitForIdle()
         assertEquals(RouteKind.Lan, app.routeStatus.value.kind)
         assertEquals("done", app.mv.folderScanPayload.value)
+    }
+
+    @Test fun searchOpensLateTabAndReturnsToResults() {
+        login(true)
+        val nav = SettingsNavigation()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                SettingsSubPage(PerformanceTier.Low, app.serverConfig.value, RouteStatus(), emptyList(),
+                    SandboxSimulationState(), 0, {}, {}, {}, {}, {}, {}, {}, navigation = nav, onBack = {})
+            }
+        }
+        rule.onNode(hasSetTextAction()).performTextInput("配置备份与恢复")
+        rule.onNodeWithTag("settings.backup").performClick()
+        rule.onNodeWithTag("settings.backup.open").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("设置").performClick()
+        rule.onNodeWithTag("settings.backup").assertIsDisplayed()
+        rule.runOnIdle { assertEquals("配置备份与恢复", nav.query) }
+    }
+
+    @Test fun restrictedChoiceAndLyricsUseThePlaybackAndSearchPreferences() {
+        login(false)
+        val nav = SettingsNavigation().apply { group = "find" }
+        val panel = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                if (panel.value) PlayerPanel(app, SheetRoute.PlayerSettings, {}, {})
+                else SettingsSubPage(PerformanceTier.Low, app.serverConfig.value, RouteStatus(), emptyList(),
+                    SandboxSimulationState(), 0, {}, {}, {}, {}, {}, {}, {}, navigation = nav, onBack = {})
+            }
+        }
+        rule.onNodeWithTag("settings.members").performClick()
+        rule.runOnIdle {
+            assertEquals(true, app.preferences.loadSearchShowRestricted(searchPreferenceOwner("fake", "", 2, false)))
+            nav.group = "play"
+        }
+        rule.onNodeWithTag("settings.lyrics").performScrollTo().performClick()
+        rule.onNodeWithText("大").performClick()
+        rule.runOnIdle { assertEquals("Large", app.preferences.loadLyricFontSize()); panel.value = true }
+        rule.onNodeWithText("大").assertIsSelected()
+        rule.onNodeWithText("小").performClick()
+        rule.runOnIdle { assertEquals("Small", app.preferences.loadLyricFontSize()); panel.value = false }
+        rule.onNodeWithText("小").assertIsSelected()
     }
 
     @Test fun sharedQualityDisablesOnlyTheSavingSetting() {

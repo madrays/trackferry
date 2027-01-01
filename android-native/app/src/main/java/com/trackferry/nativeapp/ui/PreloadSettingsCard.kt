@@ -18,7 +18,7 @@ import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.spec
 
-private val PreloadNetwork.label get() = when (this) {
+internal val PreloadNetwork.label get() = when (this) {
     PreloadNetwork.Off -> "关闭"
     PreloadNetwork.Unmetered -> "仅非计费网络"
     PreloadNetwork.All -> "允许移动数据"
@@ -32,7 +32,7 @@ internal fun PreloadSettingsCard(app: TrackFerryApp, expanded: Boolean, toggle: 
     SettingAccordionCard(
         title = "预加载与缓存",
         says = "${settings.network.label} · ${if (settings.weakNetwork) "弱网" else "常规"} · ${settings.limitMb} MB",
-        icon = { SettingNotesIcon(LocalPalette.current.ink2) },
+        icon = { SettingIcon("preload") },
         expanded = expanded,
         onToggle = toggle,
     ) {

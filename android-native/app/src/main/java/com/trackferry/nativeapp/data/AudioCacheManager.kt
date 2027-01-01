@@ -634,7 +634,7 @@ class AudioCacheManager(
             }
 
             if (wifiOnlyLossless && LibraryAudio.tier(normalizedQuality).equals("original", ignoreCase = true) && !isUnmeteredNetwork()) {
-                throw IllegalStateException("已开启「仅 Wi-Fi 下载无损」，当前为计费网络，已暂停无损下载")
+                throw IllegalStateException("原文件只在非计费网络下载，当前已暂停")
             }
 
             if (!cacheDir.exists()) cacheDir.mkdirs()

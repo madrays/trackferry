@@ -340,34 +340,3 @@ internal data class PlayingPrefsValues(
     val pool: String,
     val hoursLabel: String,
 )
-
-/** 设置里“去改 / 去看看 / 去添加”要跳到的分组、页签、展开项和列表项。 */
-internal data class SettingOpenTarget(
-    val group: String?,
-    val deckTabKey: String? = null,
-    val deckTab: String? = null,
-    val expandIds: List<String>,
-    val listItemKey: String,
-)
-
-internal fun settingsOpenTarget(id: String): SettingOpenTarget = when (id) {
-    "address", "xiaomi" -> SettingOpenTarget("speaker", "speaker_link", id, listOf("deck_speaker_link", id), "deck_speaker_link")
-    "quality" -> SettingOpenTarget("play", expandIds = listOf("quality"), listItemKey = "quality_card")
-    "acquire" -> SettingOpenTarget("find", "find_extra", "acquire", listOf("deck_find_extra", "acquire"), "deck_find_extra")
-    "storage" -> SettingOpenTarget(
-        "device",
-        deckTabKey = "ops_storage",
-        deckTab = "storage",
-        expandIds = listOf("deck_ops_storage", "storage"),
-        listItemKey = "deck_ops_storage",
-    )
-    "servers" -> SettingOpenTarget(
-        "find",
-        deckTabKey = "find_sources",
-        deckTab = "servers",
-        expandIds = listOf("deck_find_sources", "servers"),
-        listItemKey = "deck_find_sources",
-    )
-    "folders_view" -> SettingOpenTarget("library", expandIds = listOf("folders_view"), listItemKey = "library_folders")
-    else -> SettingOpenTarget(null, expandIds = listOf(id), listItemKey = id)
-}

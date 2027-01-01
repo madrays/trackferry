@@ -6,14 +6,12 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -124,12 +122,11 @@ class SettingsFreshnessTest {
         }
         val carried = listOf("/api/playing", "/api/acquire", "/api/sources/subsonic", "/api/storage", "/api/devices", "/api/library").map { "GET $it" }
         until { carried.all { count(it) > 0 } }
-        rule.onNodeWithText("空间与维护").performClick()
+        rule.onNodeWithText("空间与维护").performScrollTo().performClick()
         until { shown("备份与恢复") }
         rule.onAllNodesWithText("备份与恢复")[0].performClick()
         until { rule.onAllNodesWithText("备份与恢复").fetchSemanticsNodes().size > 1 }
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("配置备份与恢复"))
-        rule.onAllNodesWithText("备份与恢复")[1].performScrollTo().performClick()
+        rule.onNodeWithTag("settings.backup.open").performScrollTo().performClick()
         until { shown("导入恢复") }
         rule.onNodeWithText("导入恢复").performClick()
         rule.onNodeWithText("选择备份文件预检").performClick()

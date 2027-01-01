@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 「更多 → 诊断日志」：闪退、报错、播放失败、网络失败、页面切换都在这里。
+ * 「更多 → 本机诊断」：闪退、报错、播放失败、网络失败、页面切换都在这里。
  * 导出成文件或直接分享文件（含音频链路快照和本应用系统日志）发给开发者。
  */
 @Composable
@@ -102,11 +102,11 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
             val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".diagfiles", file)
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "TrackFerry 诊断日志")
+                putExtra(Intent.EXTRA_SUBJECT, "TrackFerry 本机诊断")
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            ctx.startActivity(Intent.createChooser(send, "发送诊断日志文件").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            ctx.startActivity(Intent.createChooser(send, "发送本机诊断文件").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
             note = "已生成 ${file.name}"
         }
     }
@@ -132,7 +132,7 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
-                Text("诊断日志", color = palette.inkBright, fontSize = DesignTokens.TypeSize.displayLarge, lineHeight = DesignTokens.TypeSize.displayLargeLineHeight, fontWeight = FontWeight.SemiBold)
+                Text("本机诊断", color = palette.inkBright, fontSize = DesignTokens.TypeSize.displayLarge, lineHeight = DesignTokens.TypeSize.displayLargeLineHeight, fontWeight = FontWeight.SemiBold)
                 Text(
                     "本机日志包含播放、网络、调音参数、限幅前后峰值和系统报错，不记录音频。听到问题时先点「记录此刻」，再导出。分享前请检查曲名、设备信息和服务器地址。",
                     color = palette.ink2, fontSize = DesignTokens.TypeSize.dockLabelLineHeight, lineHeight = DesignTokens.TypeSize.versionNumber,
@@ -203,7 +203,7 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
             }
         }
         SubPageFloatingTopBar(
-            title = "诊断日志",
+            title = "本机诊断",
             scrolled = scrolled,
             onBack = onBack,
             onScrollTop = { scope.launch { listState.scrollToPageItem(0) } },
