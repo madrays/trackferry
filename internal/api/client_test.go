@@ -801,6 +801,10 @@ func TestClientMusicEndpointsAndOutputsHandoff(t *testing.T) {
 		t.Fatalf("outputs = %d: %s", outRec.Code, outRec.Body.String())
 	}
 
+	if !jsonTrue(outRec.Body.Bytes(), "tv_full_random") {
+		t.Fatal("设备列表未告知手机可以直接请求整轮随机")
+	}
+
 	// TV 接力：让一台模拟电视先上报心跳上线，再发起 handoff
 	s.Remote.Sync("tv-demo-1", tv.Heartbeat{Epoch: "e1", Sequence: 1, Playback: tv.Playback{Phase: "idle"}})
 	if rec := clientCall(h, http.MethodGet, clientAPI+"/outputs/tv-demo-1/snapshot", tok, "", nil, ""); rec.Code != http.StatusOK {

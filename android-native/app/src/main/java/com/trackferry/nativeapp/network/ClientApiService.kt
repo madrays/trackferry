@@ -2192,6 +2192,7 @@ class ClientApiService(
                         name = name,
                         subtitle = subtitle,
                         kind = if (isCast) OutputKind.Cast else OutputKind.Tv,
+                        tvFullRandom = !isCast && json.optBoolean("tv_full_random"),
                         isOnline = online,
                         volume = 0.60f,
                     )

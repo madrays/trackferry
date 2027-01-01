@@ -2175,6 +2175,15 @@ class NetworkRepository(
             body.put("track_id", id)
         }
         val owner = ListSession()
+        // 旧服会静默忽略 full_random，只返回 500 首。沿用原来的随机会话，
+        // 直接交会话编号，避免先发一份短列表到电视。更早的无会话服务仍走原随机来源。
+        if (source == "library_random" && !target.tvFullRandom) {
+            PlaySessions(owner).library(sort, null, com.trackferry.nativeapp.model.PlayMode.Shuffle, null)?.let { view ->
+                body.remove("source")
+                body.put("from", JSONObject().put("session", view.getString("id")))
+                    .put("list", view.optString("list")).put("drift", false)
+            }
+        }
         var undo: (suspend () -> Boolean)? = null
         try {
             // 阻塞的请求可能在取消后才确认。回到主线程之前先保留原连接上的撤回操作。

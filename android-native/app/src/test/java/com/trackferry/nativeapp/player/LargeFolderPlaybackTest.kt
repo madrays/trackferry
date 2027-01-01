@@ -55,6 +55,8 @@ class LargeFolderPlaybackTest {
     @Volatile private var handoff = JSONObject()
     @Volatile private var paused = false
     @Volatile private var tvConfirmed = false
+    private var fullRandom = false
+    private val randomRequests = java.util.concurrent.CopyOnWriteArrayList<String>()
     @Volatile private var commandReply: ((JSONObject, okhttp3.Request) -> String)? = null
     @Volatile private var phonePaused = false
     @Volatile private var failure = 0
@@ -74,6 +76,7 @@ class LargeFolderPlaybackTest {
     private val http = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         val url = request.url
+        randomRequests.add(url.pathSegments.last())
         var status = 200
         fun body() = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
         val result = when (url.pathSegments.last()) {
@@ -85,7 +88,8 @@ class LargeFolderPlaybackTest {
                 }
                 """{"version":1,"full_sync":true,"has_more":${end < count},"next_cursor":$end,"tracks":[$rows]}"""
             }
-            "outputs" -> """{"speakers":[{"id":"speaker","online":true}],"tvs":[{"id":"tv","online":true}]}"""
+            "outputs" -> JSONObject("""{"speakers":[{"id":"speaker","online":true}],"tvs":[{"id":"tv","online":true}]}""")
+                .apply { if (fullRandom) put("tv_full_random", true) }.toString()
             "commands" -> {
                 handoff = body()
                 commandReply?.invoke(handoff, request) ?: """{"confirmed":$tvConfirmed}"""
@@ -102,7 +106,9 @@ class LargeFolderPlaybackTest {
                         creation.optBoolean("from_start") || shuffle -> 0
                         else -> creation.optInt("track_id", 20000) - 1
                     }
-                    page(index, 1)
+                    if (creation.optJSONObject("source")?.optString("type") == "random")
+                        JSONObject(page(index, 1)).put("total", 650).toString()
+                    else page(index, 1)
                 }
             }
             "window" -> page(url.queryParameter("from")!!.toInt(), url.queryParameter("limit")!!.toInt())
@@ -215,6 +221,35 @@ class LargeFolderPlaybackTest {
                 }
             } finally { phone.shutdown() }
         }
+    }
+
+    @Test fun oldServerRandomKeepsAll650Tracks() = tvRandom(false)
+    @Test fun newServerRandomUsesTheSourceWithoutCreatingASession() = tvRandom(true)
+
+    private fun tvRandom(supported: Boolean) = runBlocking {
+        fullRandom = supported
+        repo.refreshOutputs().getOrThrow()
+        val phone = phone()
+        try {
+            phone.store.setOutputTarget("tv")
+            var received = 0
+            commandReply = { command, request ->
+                received = when {
+                    command.optJSONObject("from")?.optString("session") == "q" &&
+                        creation.getJSONObject("source").getString("type") == "random" -> 650
+                    supported && request.url.queryParameter("full_random") == "1" &&
+                        command.optString("source") == "library_random" -> 650
+                    else -> 500
+                }
+                """{"confirmed":true,"command":{"id":"random"}}"""
+            }
+            val random = async { phone.randomLibrary() }
+            waitFor { random.isCompleted }
+            random.await()
+            assertEquals(650, received)
+            assertEquals(if (supported) listOf("outputs", "commands") else listOf("outputs", "play-sessions", "commands"),
+                randomRequests.filter { it in setOf("outputs", "commands", "ping", "play-sessions", "window") })
+        } finally { phone.shutdown() }
     }
 
     @Test fun cancelledTvFolderUsesTheOriginalConnection() = cancelSource(true)

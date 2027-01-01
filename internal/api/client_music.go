@@ -343,9 +343,10 @@ func (s *Server) clientOutputs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"speakers": speakers,
-		"tvs":      tvs,
-		"now_ms":   time.Now().UnixMilli(),
+		"speakers":       speakers,
+		"tv_full_random": true, // 配对电视支持 full_random=1，手机可直接请求整轮
+		"tvs":            tvs,
+		"now_ms":         time.Now().UnixMilli(),
 	})
 }
 
