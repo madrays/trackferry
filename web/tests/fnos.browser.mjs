@@ -350,27 +350,34 @@ const checks = {
     const { page, close } = await open(iphone, '#/library/tracks');
     await page.locator('.tracks li').first().waitFor();
     const topBefore = await page.locator('.back').evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    // setViewportSize 返回时 resize 可能还没派发。只等新尺寸生效后的第一帧，不等类名变化。
+    async function resize(width, height) {
+      const size = { width, height };
+      await page.setViewportSize(size);
+      await page.waitForFunction(({ width, height }) => innerWidth === width && innerHeight === height, size, { timeout: 1000 });
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
     // 只改高度（模拟弹出键盘，甚至矮于宽度）：不重判，顶栏不跳
     for (const height of [460, 350]) {
-      await page.setViewportSize({ width: 402, height });
+      await resize(402, height);
       const state = await page.evaluate(() => ({ row: document.documentElement.classList.contains('fnos-row'), top: Math.round(document.querySelector('.back').getBoundingClientRect().top) }));
       assert.deepEqual(state, { row: true, top: topBefore }, `只改高度到 ${height} 不应触发`);
     }
-    // 宽度变宽（横屏/展开）：立刻去掉 fnos-row，无需等待
-    await page.setViewportSize({ width: 874, height: 402 });
+    // 宽度变宽（横屏/展开）：第一帧就应去掉 fnos-row
+    await resize(874, 402);
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('fnos-row')), false, '转横屏应立刻去掉 fnos-row');
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('in-fnos')), true);
     // 横屏时先滚到中间，再转回竖屏：马上就有模糊层（fnos-scrolled）
     await page.evaluate(() => scrollTo(0, 300));
-    await page.setViewportSize({ width: 402, height: 874 });
+    await resize(402, 874);
     const restored = await page.evaluate(() => ({ row: document.documentElement.classList.contains('fnos-row'), scrolled: document.documentElement.classList.contains('fnos-scrolled'), blur: getComputedStyle(document.querySelector('.shell'), '::after').backdropFilter }));
     assert.equal(restored.row, true, '转回竖屏应立刻加上 fnos-row');
     assert.equal(restored.scrolled, true, '已在中间时应马上有 fnos-scrolled');
     assert.match(restored.blur, /blur\(/);
     // 分屏变宽（平板宽度）与变窄
-    await page.setViewportSize({ width: 820, height: 1180 });
+    await resize(820, 1180);
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('fnos-row')), false, '平板宽度应去掉 fnos-row');
-    await page.setViewportSize({ width: 400, height: 1180 });
+    await resize(400, 1180);
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('fnos-row')), true, '分屏变窄应立刻加上 fnos-row');
     await close();
     // 普通浏览器不装滚动监听，滚动后不加 fnos-scrolled
