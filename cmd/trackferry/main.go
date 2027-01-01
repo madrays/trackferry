@@ -943,6 +943,19 @@ func serve() error {
 			Progress: func(ctx context.Context, p tv.Playback) {
 				_ = shelf.RecordPlaylistProgress(ctx, p.PlaylistID, store.PlaylistProgress{TrackID: p.Current.ID, Online: p.Current.Online, Position: p.Position, Finished: p.Phase == "ended", SessionMS: p.SessionMS, SampleMS: time.Now().UnixMilli()})
 			},
+			Check: func(ref tv.Ref) error {
+				if ref.ID > 0 {
+					if t, ok := lib.Track(ref.ID); ok {
+						return streams.PushError(t)
+					}
+				}
+				return nil
+			},
+			Warm: func(ref tv.Ref) {
+				if t, ok := lib.Track(ref.ID); ok && (stream.NeedsCopy(t) || t.Cue != nil && t.Cue.Local == nil) {
+					streams.WarmMP3(t.Path)
+				}
+			},
 			Prepare: func(ctx context.Context, ref tv.Ref) (cast.Media, error) {
 				if streams.Ready() != nil {
 					return cast.Media{}, errors.New("还没填取歌地址（设置 → 小爱音箱 → 取歌地址），设备取不到歌")
@@ -1339,9 +1352,18 @@ func castTrack(ctx context.Context, t store.TrackRow, st *store.Store, streams *
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
 	var h *stream.Handle
 	var err error
+	if err := streams.PushError(t); err != nil {
+		return cast.Media{}, err
+	}
+	if stream.NeedsCopy(t) {
+		h, err = takeover.RequiredMP3(ctx, streams, t, label)
+		if err != nil {
+			return cast.Media{}, err
+		}
+	}
 	// Lossless songs as MP3, for a TV that does not play them, when chosen (设置 → 音质).
 	// What cannot be converted (no ffmpeg, not 飞牛's, not lossless) goes as it is.
-	if v, _ := st.Setting(ctx, api.CastMP3Setting); v == "1" && t.Format != "wma" && (t.Cue == nil || t.Cue.Local != nil) {
+	if v, _ := st.Setting(ctx, api.CastMP3Setting); h == nil && v == "1" && t.Format != "wma" && (t.Cue == nil || t.Cue.Local != nil) {
 		mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		h, err = streams.SongMP3(mctx, t.Path, label, d)
 		cancel()

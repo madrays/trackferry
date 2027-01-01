@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/cast"
 	"trackferry/internal/lists"
 	"trackferry/internal/takeover"
 	"trackferry/internal/tv"
@@ -413,6 +414,11 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if targetType != "tv" || cast.Is(targetID) {
+		if !s.checkPushQueue(w, len(refs), req.Index, true, func(i int) int64 { return refs[i].ID }) {
+			return
+		}
+	}
 	if targetType == "tv" {
 		if s.Remote == nil {
 			writeError(w, http.StatusServiceUnavailable, "no_tv", "电视遥控服务未启用")
@@ -445,7 +451,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			s.confirmTVHandoff(w, r, targetID, st.ID)
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "tv", "target_id": targetID, "command": st})
+		writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "tv", "target_id": targetID, "command": st, "skipped": skippedCount(w)})
 		return
 	}
 
@@ -494,7 +500,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	if dev, ok := clientDeviceFromContext(r.Context()); ok && dev.Name != "" {
 		s.Dispatcher.Tag(d.DeviceID, dev.Name)
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "speaker", "target_id": d.DeviceID, "run_id": run.ID})
+	writeJSON(w, http.StatusAccepted, map[string]any{"target_type": "speaker", "target_id": d.DeviceID, "run_id": run.ID, "skipped": skippedCount(w)})
 }
 
 func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target, command string) {
@@ -509,7 +515,7 @@ func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target
 			if !s.requireHomeControl(w, r) {
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "target_id": target, "command": status})
+			writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "skipped": skippedCount(w), "target_id": target, "command": status})
 			return
 		}
 		if status.State != "pending" {

@@ -55,7 +55,11 @@ func setupAlarms(
 		_ = xm.PlayerOp(ctx, deviceID, "stop")
 	}
 	svc.Play = func(ctx context.Context, a store.Alarm, d store.Device, round int, maxDur time.Duration, onEnd func(takeover.End)) (string, error) {
-		rt, err := resolveAlarmRoute(ctx, a, round, router, lib, shelf)
+		output := router
+		if output != nil {
+			output = dispatcher.SpeakerRouter(ctx, d.DeviceID, output)
+		}
+		rt, err := resolveAlarmRoute(ctx, a, round, output, lib, shelf)
 		var track takeover.Track
 		var song *store.Song
 		var tr *live.Trace
@@ -82,7 +86,7 @@ func setupAlarms(
 		if err != nil && a.FallbackTone {
 			if lib != nil && router != nil && lib.Size() > 0 {
 				if m, n := lib.Random(); n > 0 && m.ID > 0 {
-					if fallbackRT, ok := router.Next(m.ID, "闹钟兜底"); ok {
+					if fallbackRT, ok := output.Next(m.ID, "闹钟兜底"); ok {
 						tr = hub.Begin(live.Flow{Kind: "alarm", DeviceID: d.DeviceID, Device: devLabel, Said: "闹钟兜底：" + a.Name})
 						if t, ok2, terr := dispatcher.TrackOf(d.DeviceID, fallbackRT, tr); terr == nil && ok2 {
 							track = t
@@ -148,10 +152,28 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 		}
 		return (round - 1) % n
 	}
+	pickPlayable := func(entries []lists.Entry) (*routing.Route, error) {
+		start := pickIndex(len(entries))
+		var blocked error
+		for i := range entries {
+			it := entries[(start+i)%len(entries)]
+			if it.Track != nil {
+				if err := router.PushError(it.Track.ID); err != nil {
+					blocked = err
+					continue
+				}
+			}
+			return routeFromListEntry(ctx, it, router)
+		}
+		return nil, blocked
+	}
 	switch a.SourceKind {
 	case "track":
 		if router == nil || ref.TrackID <= 0 {
 			return nil, errors.New("曲库未就绪或未选定曲目")
+		}
+		if err := router.PushError(ref.TrackID); err != nil {
+			return nil, err
 		}
 		rt, ok := router.Next(ref.TrackID, "闹钟")
 		if !ok {
@@ -182,8 +204,7 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 	case "favorites":
 		if shelf != nil {
 			if items, err := shelf.Favorites(ctx); err == nil && len(items) > 0 {
-				pick := items[pickIndex(len(items))]
-				return routeFromListEntry(ctx, pick, router)
+				return pickPlayable(items)
 			}
 		}
 		if lib != nil && router != nil && lib.Size() > 0 {
@@ -203,8 +224,7 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 		if err != nil || len(entries) == 0 {
 			return nil, errors.New("歌单为空或读取失败")
 		}
-		pick := entries[pickIndex(len(entries))]
-		return routeFromListEntry(ctx, pick, router)
+		return pickPlayable(entries)
 
 	case "chart":
 		if shelf == nil {
@@ -214,8 +234,7 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 		if err != nil || len(entries) == 0 {
 			return nil, errors.New("读取榜单失败或榜单为空")
 		}
-		pick := entries[pickIndex(len(entries))]
-		return routeFromListEntry(ctx, pick, router)
+		return pickPlayable(entries)
 	}
 	return nil, errors.New("不支持的闹钟音源类型")
 }

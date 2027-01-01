@@ -298,6 +298,28 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			c.Items = append(c.Items, tv.Ref{ID: x.ID, Online: x.Online, Title: x.Title, Artist: x.Artist})
 		}
 	}
+	if kept && (c.Action == "load" || c.Action == "insert") && len(c.Items) > 0 {
+		picked := req.Source == "" || req.TrackID > 0 || req.Ref != ""
+		if !s.checkPushQueue(w, len(c.Items), c.Index, picked, func(i int) int64 { return c.Items[i].ID }) {
+			return
+		}
+		if !picked && c.Index >= 0 && c.Index < len(c.Items) {
+			for i := range c.Items {
+				at := (c.Index + i) % len(c.Items)
+				t, ok := s.Library.Track(c.Items[at].ID)
+				if !ok || s.Stream.PushError(t) == nil {
+					if i > 0 {
+						c.Index, c.Position = at, 0
+					}
+					break
+				}
+				if c.Mode == "order" && at == len(c.Items)-1 {
+					writeError(w, 409, "cannot_push", "列表后面没有音箱能放的歌")
+					return
+				}
+			}
+		}
+	}
 	if req.Source == "" && req.From == nil && c.Action == "load" {
 		// 本机有整份队列时只上传电视能装下的一段。总数放在查询参数，旧服可忽略。
 		if total, ok := queryInt(r, "total", 0); !kept && ok && total > tv.MaxQueue && c.Index >= 0 && c.Index < len(c.Items) {
@@ -356,7 +378,10 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		s.confirmTVHandoff(w, r, id, result.ID)
 		return
 	}
-	writeJSON(w, 202, result)
+	writeJSON(w, 202, struct {
+		tv.Result
+		Skipped int `json:"skipped,omitempty"`
+	}{result, skippedCount(w)})
 }
 
 func (s *Server) tvCommandStatus(w http.ResponseWriter, r *http.Request) {

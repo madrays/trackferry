@@ -115,6 +115,9 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 		return true
 	}
 	if req.Source == "track" {
+		if !s.allowPushTrack(w, req.Track) {
+			return
+		}
 		rt, ok := s.Dispatcher.SpeakerRouter(r.Context(), d.DeviceID, s.Router).Next(req.Track, "")
 		if !ok {
 			writeError(w, http.StatusNotFound, "no_track", "这首歌暂时读不到")
@@ -227,7 +230,14 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 	if !s.requireHomeControl(w, r) {
 		return
 	}
-	run, err := s.Dispatcher.PlayCollection(r.Context(), d, list, itemsOf(songs), at, time.Duration(pos)*time.Millisecond, scope)
+	items := itemsOf(songs)
+	if !s.checkPushQueue(w, len(items), at, at >= 0 && !scope.Resumed && !req.FromStart, func(i int) int64 { return items[i].ID }) {
+		return
+	}
+	if req.FromStart && at >= 0 {
+		scope.Resumed = true
+	}
+	run, err := s.Dispatcher.PlayCollection(r.Context(), d, list, items, at, time.Duration(pos)*time.Millisecond, scope)
 	if errors.Is(err, online.ErrGone) {
 		writeError(w, http.StatusNotFound, "gone", err.Error())
 		return
@@ -279,6 +289,9 @@ func (s *Server) playSongs(w http.ResponseWriter, r *http.Request, d store.Devic
 		return
 	}
 	answer := s.answerRun(w, r, d) // who had the speaker, before it changes hands
+	if !s.checkPushQueue(w, len(items), at, true, func(i int) int64 { return items[i].ID }) {
+		return
+	}
 	run, err := s.Dispatcher.PlayItems(r.Context(), d, list, items, at)
 	if errors.Is(err, online.ErrGone) {
 		writeError(w, http.StatusNotFound, "gone", err.Error())
@@ -419,8 +432,9 @@ func (s *Server) answerRun(w http.ResponseWriter, r *http.Request, d store.Devic
 		run.DeviceName = firstNonEmpty(d.Alias, d.Name)
 		writeJSON(w, http.StatusAccepted, struct {
 			store.TakeoverRun
-			Took string `json:"took,omitempty"` // the browser whose song this one replaced
-		}{run, took(me, had)})
+			Skipped int    `json:"skipped,omitempty"`
+			Took    string `json:"took,omitempty"` // the browser whose song this one replaced
+		}{run, skippedCount(w), took(me, had)})
 	}
 }
 
@@ -650,4 +664,56 @@ func (s *Server) librarySearchOnline(w http.ResponseWriter, r *http.Request) {
 		more = more || o.Found >= searchPage
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"songs": songs, "sources": outs, "page": pn, "more": more && pn < 10})
+}
+
+func skippedCount(w http.ResponseWriter) int {
+	n, _ := strconv.Atoi(w.Header().Get("X-TrackFerry-Skipped"))
+	return n
+}
+
+// A skip changes traversal only. Keep occurrences and their indexes so a
+// handoff to a local player can recover the complete original list.
+func (s *Server) allowPushTrack(w http.ResponseWriter, id int64) bool {
+	if id <= 0 || s.Library == nil {
+		return true
+	}
+	if t, ok := s.Library.Track(id); ok {
+		if err := s.Stream.PushError(t); err != nil {
+			writeError(w, 409, "cannot_push", err.Error())
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) checkPushQueue(w http.ResponseWriter, n, at int, picked bool, id func(int) int64) bool {
+	if s.Library == nil {
+		return true
+	}
+	view := s.Library.Snapshot()
+	var why error
+	skipped := 0
+	for i := range n {
+		if id(i) <= 0 {
+			continue
+		}
+		if t, ok := view.Track(id(i)); ok {
+			if err := s.Stream.PushError(t); err != nil {
+				if i == at && picked {
+					writeError(w, 409, "cannot_push", err.Error())
+					return false
+				}
+				skipped++
+				why = err
+			}
+		}
+	}
+	if skipped > 0 {
+		if skipped == n {
+			writeError(w, 409, "cannot_push", why.Error())
+			return false
+		}
+		w.Header().Set("X-TrackFerry-Skipped", strconv.Itoa(skipped))
+	}
+	return true
 }

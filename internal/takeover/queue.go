@@ -18,6 +18,7 @@ import (
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 )
 
 // End is how a run ended.
@@ -106,6 +107,9 @@ func (d *Dispatcher) Want(dev string, w Wish) (bool, error) {
 
 // QueueTrack inserts a library song next or at the end. A song already there moves.
 func (d *Dispatcher) QueueTrack(dev string, id int64, next bool) bool {
+	if d.blocked(id) != nil {
+		return false
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
@@ -434,6 +438,8 @@ func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
 		if rt, err = w.Route(c); err != nil {
 			return errors.New("这首放不了：" + err.Error())
 		}
+	} else if err := d.blocked(p.ID); err != nil {
+		return err
 	} else if rt, ok = d.song(q, p.ID); !ok {
 		return errors.New("这首歌暂时读不到")
 	}
@@ -788,11 +794,20 @@ func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string
 			rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
 		}
 	}
-	tries := min(10, len(ids))
-	if start != 0 {
-		tries = 1
-	}
-	for i, id := range ids[at : at+tries] {
+	attempts := 0
+	var blocked error
+	for i, id := range ids[at:] {
+		if err := d.blocked(id); err != nil {
+			blocked = err
+			if start != 0 {
+				return store.TakeoverRun{}, err
+			}
+			continue
+		}
+		attempts++
+		if attempts > 10 || start != 0 && i > 0 {
+			break
+		}
 		rt, ok := d.nextTrack(ctx, dev.DeviceID, id, list)
 		if !ok {
 			continue
@@ -803,6 +818,9 @@ func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string
 			d.warm(q)
 		}
 		return run, err
+	}
+	if attempts == 0 && blocked != nil {
+		return store.TakeoverRun{}, blocked
 	}
 	return store.TakeoverRun{}, errors.New(list + "里的歌暂时读不到")
 }
@@ -935,7 +953,8 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 	d.mu.Lock()
 	was, n := q.ids[q.pos], len(q.ids)
 	d.mu.Unlock()
-	for i := range min(40, 2*n) {
+	attempts := 0
+	for i := range 2 * n {
 		d.mu.Lock()
 		q.pos += by
 		if q.pos < 0 {
@@ -965,6 +984,13 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 		d.mu.Unlock()
 		if id == was && !back && i < n-1 {
 			continue // not twice in a row, unless it is all there is
+		}
+		if d.blocked(id) != nil {
+			continue
+		}
+		attempts++
+		if attempts > 40 {
+			break
 		}
 		if rt, ok := d.song(q, id); ok {
 			return rt, true
@@ -1032,8 +1058,19 @@ func (d *Dispatcher) advance(q *queue, n int) {
 		end("后面的歌暂时读不到")
 		return
 	}
-	if err := d.play(ctx, q, rt, true); err != nil {
-		end(err.Error())
+	for failed := 0; ; failed++ {
+		err := d.play(ctx, q, rt, true)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, stream.ErrConversion) || failed+1 >= min(maxFails, count) || mode == ModeOne {
+			end(err.Error())
+			return
+		}
+		if rt, ok = d.step(q, 1, false); !ok {
+			end(err.Error())
+			return
+		}
 	}
 }
 
@@ -1059,7 +1096,7 @@ func (d *Dispatcher) playPick(ctx context.Context, q *queue, rt *routing.Route, 
 	auto := over && !asked
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: auto})
 	t, ok, err := func() (Track, bool, error) {
-		if m := rt.Match(); pick != nil && m != nil && PlainWMA(m.TrackRow) {
+		if m := rt.Match(); pick != nil && m != nil && (PlainWMA(m.TrackRow) || stream.NeedsCopy(m.TrackRow)) {
 			// A conversion can take longer than the song still playing.
 			q.move.Unlock()
 			defer q.move.Lock()
@@ -1437,17 +1474,26 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 	}
 	tries := 1
 	if !picked || scope.Resumed {
-		tries = min(10, len(q.ids))
+		tries = len(q.ids)
 	}
 	// 按顺序放一次的到尾就停，不绕回第一首：听到最后一集的人不该又从头听起。
 	if mode == ModeOrder {
 		tries = min(tries, len(q.ids)-at)
 	}
 	var last error
+	attempts := 0
 	for n := range tries {
 		k := (at + n) % len(q.ids)
 		if n > 0 {
 			offset = 0 // the saved position belongs to the song that could not be had
+		}
+		if err := d.blocked(q.ids[k]); err != nil {
+			last = err
+			continue
+		}
+		attempts++
+		if attempts > 10 {
+			break
 		}
 		rt, err := d.itemRoute(ctx, q, q.ids[k], list)
 		if err != nil {
@@ -1461,6 +1507,9 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 			d.warm(q)
 		}
 		return run, err
+	}
+	if attempts == 0 && last != nil {
+		return store.TakeoverRun{}, last
 	}
 	if last == nil || !picked || scope.Resumed {
 		last = errors.New(list + "里的歌暂时读不到")
@@ -1533,6 +1582,9 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 		}
 	}
 	var rt *routing.Route
+	if err := d.blocked(q.ids[index]); err != nil {
+		return store.TakeoverRun{}, err
+	}
 	if id := q.ids[index]; id > 0 {
 		var ok bool
 		if rt, ok = d.nextTrack(ctx, dev.DeviceID, id, list); !ok {

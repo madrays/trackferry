@@ -209,7 +209,15 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 		rt.Reason = name + "里接下来的歌暂时放不了"
 		return
 	}
-	for i, id := range ids[:min(5, len(ids))] {
+	attempts := 0
+	for i, id := range ids {
+		if r.PushError(id) != nil {
+			continue
+		}
+		attempts++
+		if attempts > 5 {
+			break
+		}
 		m, ok := r.Track(id)
 		if !ok {
 			continue

@@ -20,6 +20,13 @@ import (
 func (s *Server) speakerTestSong(ctx context.Context, d store.Device, t store.TrackRow) (*stream.Handle, bool, error) {
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
 	dur := time.Duration(t.DurationMS) * time.Millisecond
+	if err := s.Stream.PushError(t); err != nil {
+		return nil, false, err
+	}
+	if stream.NeedsCopy(t) {
+		h, err := takeover.RequiredMP3(ctx, s.Stream, t, label)
+		return h, err == nil, err
+	}
 	if takeover.PlainWMA(t) {
 		if d.WMAMP3 {
 			h, err := takeover.WMAAsMP3(ctx, s.Stream, t.Path, label, dur)

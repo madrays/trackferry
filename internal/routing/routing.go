@@ -115,6 +115,7 @@ type Router struct {
 	// Openable reports whether a local file can be read right now (nil: assume so).
 	Openable  func(rel string) bool
 	readyCopy func(store.TrackRow) bool
+	pushCheck func(store.TrackRow) error
 	// Missing hears of the songs of a list that cannot play, as the list is played; optional.
 	Missing func(title, artist, list string)
 }
@@ -596,6 +597,13 @@ func (r *Router) local(ctx context.Context, rt *Route, in intent.Intent, query s
 			return false, nil
 		}
 	}
+	if r.pushCheck != nil {
+		res.Matches = slices.DeleteFunc(res.Matches, func(m library.Match) bool { return r.pushCheck(m.TrackRow) != nil })
+		if len(res.Matches) == 0 {
+			l.Detail = "没有适合这台音箱的版本"
+			return false, nil
+		}
+	}
 	l.Candidates = show(res.Matches)
 	if res.Ambiguous {
 		l.State = online.StateAmbiguous
@@ -684,7 +692,25 @@ func (r Router) WithReadyCopy(ready func(store.TrackRow) bool) *Router {
 	return &r
 }
 
+// ForOutput scopes admission to one resolver. Local playback keeps the
+// original router, including tracks that cannot be sent to a speaker.
+func (r Router) ForOutput(check func(store.TrackRow) error) *Router {
+	r.pushCheck = check
+	return &r
+}
+func (r *Router) PushError(id int64) error {
+	if r != nil && r.Library != nil && r.pushCheck != nil && id > 0 {
+		if t, ok := r.Library.Track(id); ok {
+			return r.pushCheck(t)
+		}
+	}
+	return nil
+}
+
 func (r *Router) openable(m library.Match) bool {
+	if r.pushCheck != nil && r.pushCheck(m.TrackRow) != nil {
+		return false
+	}
 	return r.Openable == nil || r.readyCopy != nil && r.readyCopy(m.TrackRow) || r.Openable(m.Path)
 }
 

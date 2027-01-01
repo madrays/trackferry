@@ -39,6 +39,8 @@ type player struct {
 	r        Renderer
 	remote   *tv.Remote
 	prepare  Prepare
+	check    func(tv.Ref) error
+	warm     func(tv.Ref)
 	progress func(context.Context, tv.Playback)
 	log      *slog.Logger
 
@@ -287,7 +289,11 @@ func (p *player) ended(ctx context.Context) {
 		if last {
 			return
 		}
-		at = p.after(at, true)
+		var ok bool
+		at, ok = p.nextAllowed(at, 1, true)
+		if !ok {
+			break
+		}
 		if err := p.start(ctx, at, 0); err == nil {
 			return
 		} else if ctx.Err() != nil {
@@ -299,6 +305,34 @@ func (p *player) ended(ctx context.Context) {
 	p.mu.Lock()
 	p.held = true
 	p.mu.Unlock()
+}
+
+// Traverse the original queue. Unsupported entries do not consume a
+// network retry, and a later local handoff still receives every entry.
+func (p *player) nextAllowed(at, by int, auto bool) (int, bool) {
+	p.mu.Lock()
+	n, mode := len(p.queue), p.mode
+	p.mu.Unlock()
+	for range n {
+		if by < 0 {
+			at = (at + n - 1) % n
+		} else {
+			if auto && mode == "order" && at+1 >= n {
+				return 0, false
+			}
+			at = p.after(at, auto)
+		}
+		p.mu.Lock()
+		ref := p.queue[at]
+		p.mu.Unlock()
+		if p.check == nil || p.check(ref) == nil {
+			return at, true
+		}
+		if auto && mode == "one" {
+			break
+		}
+	}
+	return 0, false
 }
 
 // after is the song after i by the mode; auto: the last one ended by itself.
@@ -402,6 +436,21 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 		return errors.New("曲目不在队列里")
 	}
 	ref := p.queue[i]
+	p.mu.Unlock()
+	if p.check != nil {
+		if err := p.check(ref); err != nil {
+			return err
+		}
+	}
+	m, err := p.prepare(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return p.startPrepared(ctx, i, pos, m)
+}
+
+func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m Media) error {
+	p.mu.Lock()
 	p.index, p.loading, p.held, p.sawPlaying, p.away = i, true, false, false, false
 	p.finished = false
 	p.entries++
@@ -412,11 +461,6 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 		p.mu.Lock()
 		p.media, p.loading, p.loadedAt = m, false, time.Now()
 		p.mu.Unlock()
-	}
-	m, err := p.prepare(ctx, ref)
-	if err != nil {
-		done(Media{})
-		return err
 	}
 	if err := p.r.Load(ctx, m, pos); err != nil {
 		done(m)
@@ -430,7 +474,20 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 		if err == nil && st.State == Playing {
 			p.mu.Lock()
 			p.sawPlaying = true
+			queue := p.queue
 			p.mu.Unlock()
+			if p.warm != nil && len(queue) > 1 {
+				for j := 1; j < len(queue); j++ {
+					if p.mode == "order" && i+j >= len(queue) {
+						break
+					}
+					next := queue[(i+j)%len(queue)]
+					if p.check == nil || p.check(next) == nil {
+						p.warm(next)
+						break
+					}
+				}
+			}
 			return nil
 		}
 		if err == nil && st.State == Failed {
@@ -457,6 +514,16 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if c.Index < 0 || c.Index >= len(c.Items) {
 			return errors.New("选中的曲目不在队列里")
 		}
+		// Keep the source and its queue until the target file is ready.
+		if p.check != nil {
+			if err := p.check(c.Items[c.Index]); err != nil {
+				return err
+			}
+		}
+		prepared, err := p.prepare(ctx, c.Items[c.Index])
+		if err != nil {
+			return err
+		}
 		p.mu.Lock()
 		p.queue, p.revision = slices.Clip(c.Items), token()
 		p.ranks, p.shuffled, p.index = nil, false, c.Index
@@ -472,10 +539,15 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 			start = 0
 		}
 		p.mu.Unlock()
-		return p.start(ctx, start, time.Duration(c.Position)*time.Millisecond)
+		return p.startPrepared(ctx, start, time.Duration(c.Position)*time.Millisecond, prepared)
 	case "insert":
 		if len(c.Items) != 1 {
 			return errors.New("每次只加一首")
+		}
+		if p.check != nil {
+			if err := p.check(c.Items[0]); err != nil {
+				return err
+			}
 		}
 		if n == 0 {
 			p.mu.Lock()
@@ -530,7 +602,11 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if n == 0 {
 			return errors.New("没有下一首")
 		}
-		return p.start(ctx, p.after(index, false), 0)
+		at, ok := p.nextAllowed(index, 1, false)
+		if !ok {
+			return errors.New("没有音箱能放的歌")
+		}
+		return p.start(ctx, at, 0)
 	case "previous":
 		if n == 0 {
 			return errors.New("没有上一首")
@@ -541,7 +617,11 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if pos > 3*time.Second {
 			return p.start(ctx, index, 0)
 		}
-		return p.start(ctx, (index-1+n)%n, 0)
+		at, ok := p.nextAllowed(index, -1, false)
+		if !ok {
+			return errors.New("没有音箱能放的歌")
+		}
+		return p.start(ctx, at, 0)
 	case "jump":
 		return p.start(ctx, c.Index, 0)
 	case "remove":

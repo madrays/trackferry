@@ -87,8 +87,16 @@ func (r *Router) folder(ctx context.Context, rt *Route, in intent.Intent, song i
 	if rt.Ordered { // 按顺序放一次：到尾就停，不绕回第一首
 		tries -= from
 	}
-	for step := range min(tries, 50) { // a folder gone missing should not stall the answer
+	attempts := 0
+	for step := range tries { // a folder gone missing should not stall the answer
 		i := (from + step) % len(rows)
+		if r.PushError(rows[i]) != nil {
+			continue
+		}
+		attempts++
+		if attempts > 50 {
+			break
+		}
 		if got, ok := r.Track(rows[i]); ok {
 			first, m = i, got
 			break

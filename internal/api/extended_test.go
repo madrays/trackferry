@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"trackferry/internal/store"
 	"trackferry/internal/stream"
 )
 
@@ -130,5 +131,60 @@ func TestExtendedWithoutConverter(t *testing.T) {
 		if w := clientCall(h, "GET", path+"?originals=wrong,"+row.Format, token, "", nil, ""); w.Code != 200 || w.Body.String() != "sample.ape" {
 			t.Fatal(row.Path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestExtendedPushEntrypoints(t *testing.T) {
+	s, sp, h, admin, key := haServer(t)
+	ctx := t.Context()
+	if err := os.WriteFile(filepath.Join(s.Config.MusicDir, "song.ape"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.Stream.MP3 = stream.NewMP3("", t.TempDir(), 0)
+	tk, _ := s.Library.ByPath("song.ape")
+	if tk.ID == 0 {
+		t.Fatal("not listed")
+	}
+	id := strconv.FormatInt(tk.ID, 10)
+	for _, tc := range []struct{ path, auth, body string }{
+		{"/api/ha/speakers/d1/play", key, `{"id":"track?track=` + id + `"}`},
+		{"/api/devices/d1/play", admin, `{"source":"track","track_id":` + id + `}`},
+		{"/api/devices/d1/play", admin, `{"source":"track","next":true,"track_id":` + id + `}`},
+		{"/api/devices/d1/play", admin, `{"source":"songs","list":"测试","songs":[{"track_id":` + id + `}]}`},
+		{"/api/alarms/prepare", admin, `{"source_kind":"track","source_ref":"{\"track_id\":` + id + `}"}`},
+	} {
+		code, out := ask(t, h, "POST", tc.path, tc.auth, []byte(tc.body))
+		if code != 409 || out["message"] != stream.ErrUnsupported.Error() {
+			t.Error(tc.path, code, out)
+		}
+	}
+	for _, dev := range []string{"dlna-demo", "cast-demo"} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(`{"action":"load","items":[{"id":`+id+`}]}`))
+		req.SetPathValue("id", dev)
+		w := httptest.NewRecorder()
+		s.tvCommand(w, req)
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "ffmpeg") {
+			t.Error(dev, w.Code, w.Body)
+		}
+	}
+	w := httptest.NewRecorder()
+	if !s.checkPushQueue(w, 4, 0, false, func(i int) int64 {
+		if i == 3 {
+			return 0
+		}
+		return tk.ID
+	}) || skippedCount(w) != 3 {
+		t.Fatal(w.Header())
+	}
+	if _, _, err := s.speakerTestSong(ctx, store.Device{}, tk); err != stream.ErrUnsupported {
+		t.Fatal(err)
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if len(sp.got) != 0 {
+		t.Fatal("unexpected playback")
 	}
 }
