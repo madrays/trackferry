@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -694,6 +695,14 @@ func (r Router) ForOutput(check func(store.TrackRow) error) *Router {
 	r.pushCheck = check
 	return &r
 }
+func (r *Router) RandomTrack(list string) (*Route, bool) {
+	ids := r.Library.DrawIDs(1, false, r.pushCheck)
+	if len(ids) == 0 {
+		return nil, false
+	}
+	return r.Next(ids[0], list)
+}
+
 func (r *Router) PushError(id int64) error {
 	if r == nil || r.Library == nil || r.pushCheck == nil {
 		return nil
@@ -734,37 +743,37 @@ func (r *Router) pick(rt *Route, in intent.Intent) {
 			in.Artist = a
 		}
 	}
-	artist := ""
+	var order, ids []int64
 	if in.Kind == intent.KindArtist {
-		artist = in.Artist
+		order = r.Library.ArtistForOutput(in.Artist, r.pushCheck)
+		ids = slices.Clone(order)
+		rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+	} else {
+		ids = r.Library.DrawIDs(listrules.Follow, false, r.pushCheck)
+		order = ids
 	}
-	candidates, n := r.Library.DrawForOutput(artist, r.pushCheck, 5)
-	for _, m := range candidates {
-		if !r.openable(m) {
+	n := len(ids)
+	for i, id := range ids[:min(n, 5)] {
+		m, ok := r.Track(id)
+		if !ok {
 			l.State, l.Detail = online.StateError, "文件暂时读不到"
 			continue
 		}
+		ids[0], ids[i] = id, ids[0]
+		rt.take(m)
 		l.State, l.Detail = online.StateHit, fmt.Sprintf("从 %d 首里随机", n)
 		l.Candidates = show([]library.Match{m})
-		rt.Because("选它", "从 %d 首里随机抽到", n)
-		rt.take(m)
-		if in.Kind == intent.KindRandom {
-			// "Play some music" asks for music, not for one song: random songs follow it, whatever
-			// the setting for what follows a song picked alone says.
-			if ids := r.Library.RandomIDs(listrules.Follow); len(ids) > 1 {
-				q := shuffled(ids, m.ID)
-				rt.List, rt.queue, rt.order, rt.Shuffled = "随机播放", q, q, true
-				l.Detail = fmt.Sprintf("从 %d 首里随机，连着放", n)
-				rt.Basis[len(rt.Basis)-1].Text = l.Detail
+		if n > 1 || r.pushCheck != nil {
+			rt.queue, rt.order = ids, order
+			if in.Kind == intent.KindArtist {
+				rt.List = in.Artist + "的歌"
+				l.Detail = fmt.Sprintf("%s的 %d 首歌，连着放", in.Artist, n)
+			} else {
+				rt.List, rt.Shuffled = "随机播放", true
+				l.Detail += "，连着放"
 			}
 		}
-		if in.Kind == intent.KindArtist {
-			if ids := r.Library.ArtistIDs(in.Artist); len(ids) > 1 {
-				rt.List, rt.queue, rt.order = in.Artist+"的歌", shuffled(ids, m.ID), ids
-				l.Detail = fmt.Sprintf("%s的 %d 首歌，连着放", in.Artist, len(ids))
-				rt.Basis[len(rt.Basis)-1].Text = l.Detail
-			}
-		}
+		rt.Because("选它", "%s", l.Detail)
 		break
 	}
 	if l.State != online.StateHit {

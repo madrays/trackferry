@@ -84,7 +84,7 @@ function wait(ms: number, signal?: AbortSignal) {
 }
 
 /** Only a TV report completes a command. HTTP acceptance is just the request being queued. */
-export async function commandTV(id: string, command: TVCommand, signal?: AbortSignal, picked = false) {
+export async function commandTV(id: string, command: TVCommand, signal?: AbortSignal) {
   const deadline = new AbortController();
   const stop = () => deadline.abort(signal?.reason);
   signal?.throwIfAborted();
@@ -92,7 +92,7 @@ export async function commandTV(id: string, command: TVCommand, signal?: AbortSi
   const timeout = setTimeout(() => deadline.abort(new Error('电视没及时接上，原来的设备继续放')), 26_000);
   let pending: string | undefined;
   try {
-    const first = await api.tvCommand(id, command, deadline.signal, picked);
+    const first = await api.tvCommand(id, command, deadline.signal);
     pending = first.id;
     for (;;) {
       await wait(260, deadline.signal);

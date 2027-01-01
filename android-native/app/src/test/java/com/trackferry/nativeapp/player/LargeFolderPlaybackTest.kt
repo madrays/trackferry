@@ -53,7 +53,6 @@ class LargeFolderPlaybackTest {
     @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
     @Volatile private var creation = JSONObject()
     @Volatile private var handoff = JSONObject()
-    @Volatile private var picked = false
     @Volatile private var paused = false
     @Volatile private var tvConfirmed = false
     private var fullRandom = false
@@ -120,7 +119,6 @@ class LargeFolderPlaybackTest {
             "control" -> """{"queue":{"total":$count,"next":[]},"state":"playing"}"""
             "handoff" -> if (request.method == "POST") {
                 handoff = body()
-                picked = url.queryParameter("picked") == "1"
                 """{"confirmed":true}"""
             } else """{"whole":false,"run_id":8,"mode":"order","playlist_id":"$playlist","position_ms":7200,
                 "index":0,"items":[{"id":20000}],"tracks":[{"id":20000,"title":"歌曲20000","duration_ms":180000}]}"""
@@ -332,16 +330,20 @@ class LargeFolderPlaybackTest {
         } finally { phone.shutdown() }
     }
 
-    @Test fun onlyAnExplicitFolderTapPinsTheFirstSong() = runBlocking {
+    @Test fun onlyANewFolderRoundHasNoStart() = runBlocking {
         repo.refreshOutputs().getOrThrow()
         val phone = phone()
         try {
             phone.store.setOutputTarget("speaker")
             phone.startFolder(folder)
             assertEquals("q", handoff.getJSONObject("from").getString("session"))
-            assertFalse(picked)
+            assertEquals(7200L, handoff.getLong("position_ms"))
+            assertEquals(0, handoff.optInt("index"))
+            phone.startFolder(folder.copy(restart = true))
+            assertEquals(-1, handoff.optInt("index"))
+            assertEquals(0L, handoff.getLong("position_ms"))
             phone.startFolder(folder.copy(trackId = "20000"))
-            assertTrue(picked)
+            assertEquals(0, handoff.optInt("index"))
         } finally { phone.shutdown() }
     }
 

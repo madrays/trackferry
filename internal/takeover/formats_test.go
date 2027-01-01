@@ -1,6 +1,7 @@
 package takeover
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -18,7 +19,7 @@ type extendedStreams struct {
 
 func (s extendedStreams) PushError(t store.TrackRow) error { return s.checker.PushError(t) }
 
-func TestMixedPushKeepsLocalQueueAndPosition(t *testing.T) {
+func TestOutputQueueRetainsOnlyPlayableOccurrences(t *testing.T) {
 	d, sp, f, dev, _ := wmaSetup(t)
 	ctx := t.Context()
 	lib := d.Router.(*routing.Router).Library
@@ -51,11 +52,24 @@ func TestMixedPushKeepsLocalQueueAndPosition(t *testing.T) {
 		t.Fatal(sp.last().Song)
 	}
 	back, index := d.Snapshot(dev.DeviceID, Item{ID: b.ID})
-	if index != len(items)-1 || len(back) != len(items) || back[1].ID != a.ID {
-		t.Fatal(index, back)
+	if index != 1 || len(back) != 2 || back[0].ID != 2 || back[1].ID != b.ID || items[1].ID != a.ID {
+		t.Errorf("index %d, length %d", index, len(back))
 	}
-	if _, err := d.PlayCollection(ctx, dev, "顺序", items, 1, 3000, Continuation{Resumed: true, Mode: ModeOrder}); err != nil || sp.last().Song.TrackID != b.ID {
+	if _, err := d.PlayCollection(ctx, dev, "顺序", items, 1, 3000, Continuation{Resumed: true, Mode: ModeOrder}); !errors.Is(err, stream.ErrUnsupported) || sp.last().Song.TrackID != b.ID {
 		t.Fatal(err)
+	}
+	var progress store.PlaylistProgress
+	d.RecordProgress = func(_ context.Context, _ string, p store.PlaylistProgress) error { progress = p; return nil }
+	if _, err := d.PlayCollection(ctx, dev, "顺序", []Item{{ID: a.ID}, {ID: b.ID}, {ID: a.ID}}, -1, 0, Continuation{Mode: ModeOrder, PlaylistID: "album", SessionMS: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if got, at := d.Snapshot(dev.DeviceID, Item{ID: b.ID}); len(got) != 1 || at != 0 {
+		t.Error(got, at)
+	}
+	sp.last().Progress(0, true)
+	sp.last().Ended(EndPlayed)
+	if !progress.Finished || progress.TrackID != b.ID || d.Queue(dev.DeviceID) != nil {
+		t.Error(progress, d.Queue(dev.DeviceID))
 	}
 	if _, err := d.PlayList(ctx, dev, "列表", []int64{a.ID, a.ID}, 0); !errors.Is(err, stream.ErrUnsupported) {
 		t.Fatal(err)

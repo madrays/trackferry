@@ -490,67 +490,48 @@ func (l *Library) ArtistTracks(name string, limit int) []store.TrackRow {
 }
 
 // RandomIDs draws music from the first source with eligible songs.
-func (l *Library) RandomIDs(n int) []int64 {
-	x := l.index()
-	out := []int64{}
-	for _, i := range x.ordinary(l.randomMusic(x, nil)) {
-		out = append(out, x.rows[i].ID)
-	}
-	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
-	return out[:min(n, len(out))]
-}
+func (l *Library) RandomIDs(n int) []int64 { return l.DrawIDs(n, false, nil) }
 
-// DrawForOutput applies device eligibility before source and ordinary-song
-// preferences. Probe at most the requested number, without replacement.
-func (l *Library) DrawForOutput(artist string, check func(store.TrackRow) error, limit int) ([]Match, int) {
+func (l *Library) RandomFavoriteIDs(n int) []int64 { return l.DrawIDs(n, true, nil) }
+
+// DrawIDs applies output constraints before choosing a source or preferring
+// ordinary tracks. A local player passes nil and sees the full library.
+func (l *Library) DrawIDs(n int, favorites bool, check func(store.TrackRow) error) []int64 {
 	view := l.Snapshot()
 	x := view.x
-	accept := func(i int) bool { _, err := view.OutputCopy(x.rows[i], check); return err == nil }
-	var ids []int
-	if artist == "" {
-		ids = l.randomMusic(x, accept)
-	} else {
-		for _, i := range x.artist(artist) {
-			if accept(i) {
-				ids = append(ids, i)
+	var accept func(int) bool
+	if check != nil {
+		accept = func(i int) bool { return view.PushError(x.rows[i].ID, check) == nil }
+	}
+	var out []int64
+	if favorites {
+		blocked := l.randomBlocked(x)
+		for i, t := range x.rows {
+			if t.Favorite && !blocked[i] && (accept == nil || accept(i)) {
+				out = append(out, t.ID)
 			}
 		}
 	}
-	good := x.ordinary(ids)
-	out := make([]Match, 0, min(limit, len(good)))
-	for i := range cap(out) {
-		j := i + rand.IntN(len(good)-i)
-		good[i], good[j] = good[j], good[i]
-		if t, err := view.OutputCopy(x.rows[good[i]], check); err == nil {
-			out = append(out, Match{TrackRow: t})
-		}
-	}
-	return out, len(ids)
-}
-
-// RandomFavoriteIDs draws songs of the favourites to come after one that ended, or of the whole
-// library when nothing is a favourite.
-func (l *Library) RandomFavoriteIDs(n int) []int64 {
-	x := l.index()
-	blocked := l.randomBlocked(x)
-	var out []int64
-	for i, t := range x.rows {
-		if t.Favorite && !blocked[i] {
-			out = append(out, t.ID)
-		}
-	}
 	if len(out) == 0 {
-		return l.RandomIDs(n)
+		for _, i := range x.ordinary(l.randomMusic(x, accept)) {
+			out = append(out, x.rows[i].ID)
+		}
 	}
 	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out[:min(n, len(out))]
 }
 
-// ArtistIDs are the songs of an artist that are worth playing one after another.
-func (l *Library) ArtistIDs(name string) []int64 {
-	x := l.index()
-	out := []int64{}
-	for _, i := range x.ordinary(x.artist(name)) {
+func (l *Library) ArtistIDs(name string) []int64 { return l.ArtistForOutput(name, nil) }
+
+func (l *Library) ArtistForOutput(name string, check func(store.TrackRow) error) []int64 {
+	view := l.Snapshot()
+	x := view.x
+	rows := x.artist(name)
+	if check != nil {
+		rows = slices.DeleteFunc(slices.Clone(rows), func(i int) bool { return view.PushError(x.rows[i].ID, check) != nil })
+	}
+	out := make([]int64, 0, len(rows))
+	for _, i := range x.ordinary(rows) {
 		out = append(out, x.rows[i].ID)
 	}
 	return out

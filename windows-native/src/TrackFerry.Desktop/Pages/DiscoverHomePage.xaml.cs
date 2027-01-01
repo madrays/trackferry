@@ -815,7 +815,7 @@ public sealed partial class DiscoverHomePage : Page
             row.Tapped += async (_, args) =>
             {
                 if (MvMark.FromButton(args.OriginalSource, row)) return;
-                await _services.PlaybackStore.PlayQueueAsync(_quickPicks, idx, picked: true);
+                await _services.PlaybackStore.PlayQueueAsync(_quickPicks, idx);
             };
             MvMark.AttachContextMenu(row, t, _services);
 
@@ -922,7 +922,7 @@ public sealed partial class DiscoverHomePage : Page
         if (_quickPicks.Count == 0) RenderQuickPicks(reshuffle: true);
         if (_quickPicks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(_quickPicks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(_quickPicks);
             _services.MainWindow?.ShowToast($"正在播放随手翻到的 {_quickPicks.Count} 首");
         }
     }
@@ -947,7 +947,7 @@ public sealed partial class DiscoverHomePage : Page
         }
         if (_services.PlaybackStore.CurrentTrack is null && _allTracks.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(_allTracks, 0);
+            await _services.PlaybackStore.PlayQueueAsync(_allTracks);
             return;
         }
         await _services.PlaybackStore.TogglePlayPauseAsync();

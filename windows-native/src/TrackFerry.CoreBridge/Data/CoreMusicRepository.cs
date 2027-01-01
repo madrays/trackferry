@@ -1732,12 +1732,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         string? mode = null,
         string? listName = null,
         string? playlistId = null,
-        CancellationToken ct = default, Action<string>? notice = null, bool picked = false)
-        => SendQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice: notice, picked: picked);
+        CancellationToken ct = default, Action<string>? notice = null)
+        => SendQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice: notice);
 
     internal async Task<bool> SendQueueAsync(OutputTargetKind targetKind, string targetId, IReadOnlyList<TrackItem> queue,
         int index, TimeSpan position, string? mode, string? listName, string? playlistId, CancellationToken ct,
-        Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, bool picked = false)
+        Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null)
     {
         if (!HomeControlAllowed || queue.Count == 0) return false;
         if (IsSandboxMode)
@@ -1746,16 +1746,17 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             return true;
         }
 
+        if (index < -1 || index >= queue.Count) return false;
+        if (index == -1 && targetKind == OutputTargetKind.AndroidTv) index = 0;
         int total = queue.Count;
         bool tvWindow = targetKind == OutputTargetKind.AndroidTv && total > State.ListRules.MaxQueue;
         if (tvWindow)
         {
-            if (index < 0 || index >= total) return false;
             (queue, index) = TvWindow(queue, index, mode == "shuffle");
         }
         else if (queue.Count > State.ListRules.MaxQueue)
         {
-            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, registerUndo, notice, picked).ConfigureAwait(false); }
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, registerUndo, notice).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
         }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
@@ -1771,7 +1772,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             ["wait_for_confirmation"] = true,
             ["drift"] = queue.Count == 1 && string.IsNullOrEmpty(playlistId),
             ["items"] = items,
-            ["index"] = Math.Clamp(index, 0, queue.Count - 1),
+            ["index"] = index,
             ["position_ms"] = Math.Max(0, (long)position.TotalMilliseconds)
         };
         if (!string.IsNullOrWhiteSpace(mode)) body["mode"] = mode;
@@ -1788,7 +1789,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             body.Remove("target_id");
             body["action"] = "load";
         }
-        return await SendConfirmedLoadAsync(targetKind, targetId, body, total, ct, registerUndo, notice, picked).ConfigureAwait(false);
+        return await SendConfirmedLoadAsync(targetKind, targetId, body, total, ct, registerUndo, notice).ConfigureAwait(false);
     }
 
     // ==================== P12: 带 Bearer Token 拉取封面字节 ====================

@@ -96,7 +96,7 @@ public sealed partial class AlbumDetailPage : Page
     private async void OnPlayFromStartClick(object sender, RoutedEventArgs e)
     {
         if (_tracks.Count > 0)
-            await _services.PlaybackStore.PlayQueueAsync(_tracks, 0, _rememberProgress ? _albumPlaylistId : null, ordered: _ordered);
+            await _services.PlaybackStore.PlayQueueAsync(_tracks, -1, _rememberProgress ? _albumPlaylistId : null, ordered: _ordered);
     }
 
     private async void OnPushAlbumClick(object sender, RoutedEventArgs e)
@@ -112,7 +112,7 @@ public sealed partial class AlbumDetailPage : Page
                 if (_tracks.Count > 0)
                 {
                     var hasResume = HasResume;
-                    var startIndex = hasResume ? _resumeIndex : 0;
+                    var startIndex = hasResume ? _resumeIndex : -1;
                     TimeSpan? startPos = hasResume ? _resumePosition : null;
                     var ok = await _services.PlaybackStore.PushQueueToTargetAsync(
                         t, _tracks, startIndex, _album?.Title, _rememberProgress ? _albumPlaylistId : null, startPos, ordered: _ordered);

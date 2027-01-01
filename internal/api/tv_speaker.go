@@ -289,12 +289,16 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "bad_queue", "每次只发送一个队列")
 			return
 		}
+		whole := req.Index == -1 && req.From.Session != "" && req.From.Swap == nil
 		if items, req.Index, ok = s.relay(w, r, *req.From); !ok {
 			return
 		}
 		check = items[req.Index : req.Index+1] // the rest was taken from here
+		if whole {
+			req.Index = -1
+		}
 	}
-	if req.Index < 0 || req.Index >= len(items) || req.From == nil && len(items) > tv.MaxQueue || req.Position < 0 || req.Position > (7*24*time.Hour).Milliseconds() || len(req.List) > 300 || len(req.PlaylistID) > 512 ||
+	if len(items) == 0 || req.Index < -1 || req.Index == -1 && req.Position != 0 || req.Index >= len(items) || req.From == nil && len(items) > tv.MaxQueue || req.Position < 0 || req.Position > (7*24*time.Hour).Milliseconds() || len(req.List) > 300 || len(req.PlaylistID) > 512 ||
 		req.Mode != "" && req.Mode != takeover.ModeLoop && req.Mode != takeover.ModeShuffle && req.Mode != takeover.ModeOne && req.Mode != takeover.ModeOrder {
 		writeError(w, 400, "bad_queue", "队列或进度无效")
 		return
@@ -316,16 +320,16 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 	if !s.requireHomeControl(w, r) {
 		return
 	}
-	if !s.checkPushQueue(w, len(items), &req.Index, &req.Position, req.Mode, r.URL.Query().Get("picked") == "1" || req.From != nil && req.From.Swap != nil, func(i int) int64 { return items[i].ID }) {
-		return
-	}
 	me, had := s.who(r), s.Dispatcher.By(d.DeviceID)
 	drift := len(items) == 1
 	if req.Drift != nil {
 		drift = *req.Drift
 	}
 	run, err := s.Dispatcher.ReceiveContinuation(r.Context(), d, items, req.Index, time.Duration(req.Position)*time.Millisecond,
-		takeover.Continuation{Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
+		takeover.Continuation{OnSkipped: reportSkipped(w), Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
+	if outputError(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, 409, "cannot_handoff", err.Error())
 		return

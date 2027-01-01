@@ -71,7 +71,7 @@ class FolderBrowseTest {
             TrackFerryTheme(ThemePreset.Mist) {
                 CompositionLocalProvider(LocalMv provides MvEntry(setOf(7L), mv::open)) {
                     FolderBrowseScreen(repo, null, null, OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                        { queue, index, _, _, _, _ -> played = queue to index }, {}, mv::openFolder)
+                        { queue, index, _, _, _ -> played = queue to index }, {}, mv::openFolder)
                 }
             }
         }
@@ -162,7 +162,7 @@ class FolderBrowseTest {
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
                 FolderBrowseScreen(repo, null, "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                    { queue, index, _, _, _, _ -> played = queue to index }, {}, mv::openFolder)
+                    { queue, index, _, _, _ -> played = queue to index }, {}, mv::openFolder)
             }
         }
         fun waitFor(text: String) = rule.waitUntil(5000) {
@@ -210,7 +210,7 @@ class FolderBrowseTest {
         rule.setContent {
             TrackFerryTheme(ThemePreset.Mist) {
                 FolderBrowseScreen(repo, "child", "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                    { _, _, _, _, _, _ -> }, {}, mv::openFolder)
+                    { _, _, _, _, _ -> }, {}, mv::openFolder)
             }
         }
         rule.waitUntil(5000) { rule.onAllNodesWithText("重试").fetchSemanticsNodes().isNotEmpty() }
@@ -275,7 +275,7 @@ class FolderBrowseTest {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalWindowInfo provides window) {
                 TrackFerryTheme(ThemePreset.Mist) {
                     FolderBrowseScreen(repo, targetFolder.value, "1", OutputTarget("local", "本机", "", OutputKind.Local), {}, {},
-                        { queue, index, _, _, _, _ -> played = queue to index }, {}, mv::openFolder)
+                        { queue, index, _, _, _ -> played = queue to index }, {}, mv::openFolder)
                 }
             }
         }

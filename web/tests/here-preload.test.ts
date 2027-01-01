@@ -699,13 +699,20 @@ test('Opus 原件按解码能力请求，预加载同档，解码失败按原进
   assert.equal(hereSong(hereNow())?.track_id, 1);
 });
 
-test('明确点击搜索结果第一首投屏，零下标也要标记点选', async (t) => {
+test('投屏首行点选带零下标，整夹从头放不指定首曲', async (t) => {
   let sent = '';
-  t.mock.method(globalThis, 'fetch', async (path: string) => {
+  let body: Record<string, unknown> = {};
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
     sent = path;
+    body = JSON.parse(String(init.body));
     return Response.json({ error: 'cannot_push', message: '当前不能推送' }, { status: 409 });
   });
   const songs = [1, 2].map((id) => ({ id, title: String(id), artist: '甲', duration_ms: 90000 }));
   await assert.rejects(playOn('tv:dlna-demo', { rows: { list: '搜索', songs }, start: 0 }));
-  assert.equal(new URL(sent, 'http://localhost').searchParams.get('picked'), '1');
+  assert.equal(body.index, 0);
+  assert.equal(new URL(sent, 'http://localhost').search, '');
+  await assert.rejects(playOn('tv:dlna-demo', { collection: { source: 'folder', id: 'songs', from_start: true } }));
+  assert.equal(body.from_start, true);
+  assert.equal(body.track_id, undefined);
+  assert.equal(body.ref, undefined);
 });

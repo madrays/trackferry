@@ -7,7 +7,7 @@ import (
 	"trackferry/internal/store"
 )
 
-// A song several sources hold is shown once: the copy of the source first in the order. The
+// Multiple sources share one displayed row, preferring a ready source over a pending cut. The
 // others are its twins: they keep their IDs (a queue or a list may point at one, and finds the
 // shown copy), and playing falls back to them when the shown one cannot be reached.
 
@@ -53,7 +53,15 @@ func (l *Library) twin(rows []store.TrackRow, rank map[string]int) ([]store.Trac
 		if len(g) < 2 {
 			continue
 		}
-		slices.SortStableFunc(g, func(a, b int) int { return rank[src[a]] - rank[src[b]] })
+		// Prefer an independent file over a cut that depends on Feiniu
+		// producing the right audio. Ordinary copies keep their source order.
+		priority := func(i int) int {
+			if c := rows[i].Cue; c != nil && c.Local == nil && c.Version == "" {
+				return len(rank)
+			}
+			return rank[src[i]]
+		}
+		slices.SortStableFunc(g, func(a, b int) int { return priority(a) - priority(b) })
 		type shown struct {
 			i    int
 			from map[string]bool
@@ -159,6 +167,37 @@ func (v SyncSnapshot) PushError(id int64, check func(store.TrackRow) error) erro
 		}
 	}
 	return nil
+}
+
+// OutputQueue retains occurrences, including repeats and online items. Only
+// -1 means a whole list. A named occurrence must survive or nothing changes.
+func OutputQueue[T any](items []T, index int, check func(T) error) ([]T, int, error) {
+	at := index
+	var why error
+	var out []T
+	for i, item := range items {
+		if err := check(item); err != nil {
+			if i == index {
+				return nil, 0, err
+			}
+			if why == nil {
+				out = append(make([]T, 0, len(items)-1), items[:i]...)
+			}
+			why = err
+			if i < index {
+				at--
+			}
+		} else if why != nil {
+			out = append(out, item)
+		}
+	}
+	if why == nil {
+		return items, index, nil
+	}
+	if len(out) == 0 {
+		return nil, 0, why
+	}
+	return out, at, nil
 }
 
 // Copies are the copies of a song to play it from: the one shown first, then its twins in

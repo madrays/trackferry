@@ -72,6 +72,19 @@ func TestLists(t *testing.T) {
 	}
 	r := &Router{Library: lib, Lists: shelf, Log: log}
 	ask := func(q string) *Route { return r.Decide(ctx, intent.Parse(q), q) }
+	shown := ask("播放测试歌单").Order()
+	if len(shown) != 2 {
+		t.Fatal(shown)
+	}
+	filtered := r.ForOutput(func(row store.TrackRow) error {
+		if row.ID == shown[0] {
+			return store.ErrNotFound
+		}
+		return nil
+	})
+	if got := filtered.Decide(ctx, intent.Parse("播放测试歌单"), "播放测试歌单"); len(got.Queue()) != 1 || len(got.Order()) != 1 || got.TrackID != shown[1] || got.Order()[0] != shown[1] {
+		t.Error("unplayable list entry", got.TrackID, got.Queue(), got.Order())
+	}
 	seen := map[string]bool{}
 	for range 60 {
 		rt := ask("播放测试歌单")

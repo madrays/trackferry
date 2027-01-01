@@ -28,8 +28,8 @@ var (
 )
 
 type job struct {
-	cmd  *tv.Command // nil: the song is over, go on by the mode
-	auto bool
+	cmd   *tv.Command // nil: the song is over, go on by the mode
+	entry string
 }
 
 // player drives one device and reports it to the TV remote as if it were a TrackFerry TV.
@@ -39,7 +39,6 @@ type player struct {
 	r        Renderer
 	remote   *tv.Remote
 	prepare  Prepare
-	check    func(tv.Ref) error
 	warm     func(tv.Ref)
 	progress func(context.Context, tv.Playback)
 	log      *slog.Logger
@@ -92,6 +91,9 @@ func (p *player) run(ctx context.Context) {
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
 	for {
+		p.mu.Lock()
+		observed := p.entry
+		p.mu.Unlock()
 		sctx, cancel := context.WithTimeout(ctx, statusFor)
 		st, err := p.r.Status(sctx)
 		cancel()
@@ -112,7 +114,9 @@ func (p *player) run(ctx context.Context) {
 				p.log.Info("投放　设备回来了", "设备", p.name)
 			}
 			p.lost = 0
-			p.observe(st)
+			if observed == p.entry {
+				p.observe(st)
+			}
 		}
 		// A device that does not answer stops reporting, so every screen shows it offline.
 		report := p.lost < lostAfter
@@ -182,7 +186,7 @@ func (p *player) observe(st Status) {
 	if over {
 		p.advancing = true
 		select {
-		case p.jobs <- job{auto: true}:
+		case p.jobs <- job{entry: p.entry}:
 		default:
 			p.advancing = false
 		}
@@ -243,7 +247,17 @@ func (p *player) work(ctx context.Context) {
 		case j := <-p.jobs:
 			jctx, cancel := context.WithTimeout(ctx, commandFor)
 			if j.cmd == nil {
-				p.ended(jctx)
+				// Preparation keeps the previous song playing. Its queued
+				// end may arrive after a replacement has taken ownership.
+				p.mu.Lock()
+				current := j.entry == p.entry
+				if !current {
+					p.advancing = false
+				}
+				p.mu.Unlock()
+				if current {
+					p.ended(jctx)
+				}
 			} else {
 				err := p.do(jctx, *j.cmd)
 				r := tv.Result{ID: j.cmd.ID, State: "done"}
@@ -289,11 +303,7 @@ func (p *player) ended(ctx context.Context) {
 		if last {
 			return
 		}
-		var ok bool
-		at, ok = p.nextAllowed(at, 1, true)
-		if !ok {
-			break
-		}
+		at = p.after(at, true)
 		if err := p.start(ctx, at, 0); err == nil {
 			return
 		} else if ctx.Err() != nil {
@@ -305,38 +315,6 @@ func (p *player) ended(ctx context.Context) {
 	p.mu.Lock()
 	p.held = true
 	p.mu.Unlock()
-}
-
-// Traverse the original queue. Unsupported entries do not consume a
-// network retry, and a later local handoff still receives every entry.
-func (p *player) nextAllowed(at, by int, auto bool) (int, bool) {
-	p.mu.Lock()
-	n, mode := len(p.queue), p.mode
-	p.mu.Unlock()
-	steps := n
-	if mode == "shuffle" && by > 0 {
-		steps += n - at - 1
-	} // the next round may begin with blocked entries too
-	for range steps {
-		if by < 0 {
-			at = (at + n - 1) % n
-		} else {
-			if auto && mode == "order" && at+1 >= n {
-				return 0, false
-			}
-			at = p.after(at, auto)
-		}
-		p.mu.Lock()
-		ref := p.queue[at]
-		p.mu.Unlock()
-		if p.check == nil || p.check(ref) == nil {
-			return at, true
-		}
-		if auto && mode == "one" {
-			break
-		}
-	}
-	return 0, false
 }
 
 // after is the song after i by the mode; auto: the last one ended by itself.
@@ -351,7 +329,7 @@ func (p *player) after(i int, auto bool) int {
 		return i
 	case p.mode == "shuffle" && i+1 >= n && n > 2:
 		// shuffled for real, as on every output: at the end, shuffle again with this song first, go on to the second
-		p.arrange(p.index, true) // i may be an unplayable tail skipped by nextAllowed
+		p.arrange(i, true)
 		return 1
 	}
 	return (i + 1) % n
@@ -441,11 +419,6 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 	}
 	ref := p.queue[i]
 	p.mu.Unlock()
-	if p.check != nil {
-		if err := p.check(ref); err != nil {
-			return err
-		}
-	}
 	m, err := p.prepare(ctx, ref)
 	if err != nil {
 		return err
@@ -478,19 +451,10 @@ func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m 
 		if err == nil && st.State == Playing {
 			p.mu.Lock()
 			p.sawPlaying = true
-			queue := p.queue
+			queue, mode := p.queue, p.mode
 			p.mu.Unlock()
-			if p.warm != nil && len(queue) > 1 {
-				for j := 1; j < len(queue); j++ {
-					if p.mode == "order" && i+j >= len(queue) {
-						break
-					}
-					next := queue[(i+j)%len(queue)]
-					if p.check == nil || p.check(next) == nil {
-						p.warm(next)
-						break
-					}
-				}
+			if p.warm != nil && len(queue) > 1 && (mode != "order" || i+1 < len(queue)) {
+				p.warm(queue[(i+1)%len(queue)])
 			}
 			return nil
 		}
@@ -519,11 +483,6 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 			return errors.New("选中的曲目不在队列里")
 		}
 		// Keep the source and its queue until the target file is ready.
-		if p.check != nil {
-			if err := p.check(c.Items[c.Index]); err != nil {
-				return err
-			}
-		}
 		prepared, err := p.prepare(ctx, c.Items[c.Index])
 		if err != nil {
 			return err
@@ -547,11 +506,6 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 	case "insert":
 		if len(c.Items) != 1 {
 			return errors.New("每次只加一首")
-		}
-		if p.check != nil {
-			if err := p.check(c.Items[0]); err != nil {
-				return err
-			}
 		}
 		if n == 0 {
 			p.mu.Lock()
@@ -606,11 +560,7 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if n == 0 {
 			return errors.New("没有下一首")
 		}
-		at, ok := p.nextAllowed(index, 1, false)
-		if !ok {
-			return errors.New("没有音箱能放的歌")
-		}
-		return p.start(ctx, at, 0)
+		return p.start(ctx, p.after(index, false), 0)
 	case "previous":
 		if n == 0 {
 			return errors.New("没有上一首")
@@ -621,11 +571,7 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if pos > 3*time.Second {
 			return p.start(ctx, index, 0)
 		}
-		at, ok := p.nextAllowed(index, -1, false)
-		if !ok {
-			return errors.New("没有音箱能放的歌")
-		}
-		return p.start(ctx, at, 0)
+		return p.start(ctx, (index-1+n)%n, 0)
 	case "jump":
 		return p.start(ctx, c.Index, 0)
 	case "remove":

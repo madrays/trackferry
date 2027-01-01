@@ -639,9 +639,12 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	var changes store.FeiniuCueChanges
 	if uncertain {
-		// An incomplete listing cannot establish file identity or retire
-		// reservations. Leave all protected GUIDs untouched until stable.
-		cueRows = nil
+		// Standalone DTS needs no neighbours. Conflicting GUIDs were removed
+		// above. Preserve existing rows until the listing stabilises.
+		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool {
+			t := r.Track
+			return t.Cue == nil || !t.Cue.Source.DTS || known[t.Path].ID != 0
+		})
 		hearts = nil
 	} else if scope != "" {
 		changes, err = l.resolveCueFiles(ctx, srv, cueRows, files, known, seen, fresh, hearts)
@@ -668,12 +671,12 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	for p := range changes.Drop {
 		discard(p)
 	}
-	if !uncertain && len(rejected) > 0 {
+	if len(rejected) > 0 {
 		// Legacy entries without scope can only be claimed by matching the
 		// fingerprint, which itself contains the account.
 		changes.Retire = make(map[string]store.CueRejection)
 		for key, r := range rejected {
-			if r.Scope == scope {
+			if !uncertain && r.Scope == scope {
 				changes.Retire[key] = r
 			}
 		}

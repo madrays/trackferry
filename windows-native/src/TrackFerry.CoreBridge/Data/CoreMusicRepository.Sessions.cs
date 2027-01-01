@@ -300,7 +300,7 @@ public sealed partial class CoreMusicRepository
     }
 
     private async Task<bool> SendConfirmedLoadAsync(OutputTargetKind kind, string target, Dictionary<string, object?> body, int total,
-        CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, bool picked = false)
+        CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null)
     {
         if (!HomeControlAllowed || ct.IsCancellationRequested) return false;
         var account = AccountGeneration;
@@ -311,7 +311,6 @@ public sealed partial class CoreMusicRepository
         var endpoint = speaker ? $"{origin}/api/devices/{id}/handoff" : $"{origin}/api/client/v1/outputs/{id}/commands";
         var url = body.ContainsKey("target_type") ? origin + "/api/client/v1/handoff" :
             endpoint + (total > ListRules.MaxQueue ? $"?total={total}" : "");
-        if (picked && kind != OutputTargetKind.AndroidTv) url += "?picked=1";
         // 发出后仍要收回执。撤回沿用当时的地址和凭据，只暂停这一次确认的条目。
         var (request, token) = CreateAuthorizedRequest(HttpMethod.Post, url);
         using (request)
@@ -356,7 +355,7 @@ public sealed partial class CoreMusicRepository
 
     private async Task<bool> SendLongQueueAsync(OutputTargetKind kind, string target, IReadOnlyList<TrackItem> queue,
         int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct,
-        Action<Func<Task<bool>>>? registerUndo, Action<string>? notice, bool picked)
+        Action<Func<Task<bool>>>? registerUndo, Action<string>? notice)
     {
         var account = AccountGeneration;
         if (!HomeControlAllowed || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
@@ -366,15 +365,15 @@ public sealed partial class CoreMusicRepository
         var state = await SessionRequestAsync(account, HttpMethod.Post, Sessions, new
         {
             key = Guid.NewGuid().ToString("N"), source = new { type = "songs", songs, dealt = true },
-            start = index, mode = mode ?? "order", position_ms = (long)position.TotalMilliseconds, list
+            start = Math.Max(0, index), mode = mode ?? "order", position_ms = (long)position.TotalMilliseconds, list
         }, ct).ConfigureAwait(false);
         if (GetInt(state, "skipped") != 0 || GetInt(state, "total") != queue.Count ||
-            GetInt(state, "index", -1) != index || GetStr(state, "id") is not { Length: > 0 } session) return false;
-        return await SendRelayAsync(kind, target, new { session }, position, mode, list, playlist, account, ct, registerUndo, notice, picked).ConfigureAwait(false);
+            GetInt(state, "index", -1) != Math.Max(0, index) || GetStr(state, "id") is not { Length: > 0 } session) return false;
+        return await SendRelayAsync(kind, target, new { session }, position, mode, list, playlist, account, ct, registerUndo, notice, index).ConfigureAwait(false);
     }
 
     internal async Task<bool> SendRelayAsync(OutputTargetKind kind, string target, object from, TimeSpan position,
-        string? mode, string? list, string? playlist, long account, CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, bool picked = false)
+        string? mode, string? list, string? playlist, long account, CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, int index = 0)
     {
         if (!HomeControlAllowed || account != AccountGeneration || ct.IsCancellationRequested ||
             kind is not (OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)) return false;
@@ -383,12 +382,13 @@ public sealed partial class CoreMusicRepository
             ["from"] = from, ["mode"] = mode, ["list"] = list, ["playlist_id"] = playlist,
             ["position_ms"] = Math.Max(0, (long)position.TotalMilliseconds), ["drift"] = false
         };
+        if (index == -1) body["index"] = -1;
         if (!string.IsNullOrEmpty(playlist)) body["session_ms"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (kind is OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)
         {
             body["action"] = "load";
             body["wait_for_confirmation"] = true;
         }
-        return await SendConfirmedLoadAsync(kind, target, body, 0, ct, registerUndo, notice, picked).ConfigureAwait(false);
+        return await SendConfirmedLoadAsync(kind, target, body, 0, ct, registerUndo, notice).ConfigureAwait(false);
     }
 }

@@ -84,15 +84,11 @@ func setupAlarms(
 
 		// 若配置音源失败且开启了兜底，依次尝试曲库随机一首或内置触屏兼容提示音
 		if err != nil && a.FallbackTone {
-			if lib != nil && router != nil && lib.Size() > 0 {
-				if m, n := lib.Random(); n > 0 && m.ID > 0 {
-					if fallbackRT, ok := output.Next(m.ID, "闹钟兜底"); ok {
-						tr = hub.Begin(live.Flow{Kind: "alarm", DeviceID: d.DeviceID, Device: devLabel, Said: "闹钟兜底：" + a.Name})
-						if t, ok2, terr := dispatcher.TrackOf(d.DeviceID, fallbackRT, tr); terr == nil && ok2 {
-							track = t
-							song = songFromRoute(fallbackRT)
-							err = nil
-						}
+			if lib != nil && output != nil {
+				if fallbackRT, ok := output.RandomTrack("闹钟兜底"); ok {
+					tr = hub.Begin(live.Flow{Kind: "alarm", DeviceID: d.DeviceID, Device: devLabel, Said: "闹钟兜底：" + a.Name})
+					if t, ok, e := dispatcher.TrackOf(d.DeviceID, fallbackRT, tr); e == nil && ok {
+						track, song, err = t, songFromRoute(fallbackRT), nil
 					}
 				}
 			}
@@ -141,25 +137,15 @@ func setupAlarms(
 func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *routing.Router, lib *library.Library, shelf *lists.Service) (*routing.Route, error) {
 	ref := alarm.ParseSourceRef(a.SourceRef)
 	pickPlayable := func(entries []lists.Entry) (*routing.Route, error) {
-		pool := make([]int, 0, len(entries))
-		var blocked error
-		for i, it := range entries {
-			if it.Track != nil {
-				if err := router.PushError(it.Track.ID); err != nil {
-					blocked = err
-					continue
-				}
-			}
-			pool = append(pool, i)
+		entries, err := router.OutputEntries(entries)
+		if err != nil {
+			return nil, err
 		}
-		if len(pool) == 0 {
-			return nil, blocked
-		}
-		at := max(0, round-1) % len(pool)
+		at := max(0, round-1) % len(entries)
 		if a.Shuffle {
-			at = rand.IntN(len(pool))
+			at = rand.IntN(len(entries))
 		}
-		return routeFromListEntry(ctx, entries[pool[at]], router)
+		return routeFromListEntry(ctx, entries[at], router)
 	}
 	switch a.SourceKind {
 	case "track":
@@ -201,11 +187,9 @@ func resolveAlarmRoute(ctx context.Context, a store.Alarm, round int, router *ro
 				return pickPlayable(items)
 			}
 		}
-		if lib != nil && router != nil && lib.Size() > 0 {
-			if m, n := lib.Random(); n > 0 && m.ID > 0 {
-				if rt, ok := router.Next(m.ID, "闹钟"); ok {
-					return rt, nil
-				}
+		if lib != nil && router != nil {
+			if rt, ok := router.RandomTrack("闹钟"); ok {
+				return rt, nil
 			}
 		}
 		return nil, errors.New("收藏为空且曲库无可用曲目")

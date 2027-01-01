@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"trackferry/internal/cast"
+	"trackferry/internal/library"
 	"trackferry/internal/listrules"
 	"trackferry/internal/store"
 	"trackferry/internal/tv"
@@ -193,6 +194,7 @@ func (s *Server) tvMetadata(refs []tv.Ref) []tvTrack {
 
 type tvCommandRequest struct {
 	tv.Command
+	Start     *int     `json:"index"` // distinguish a source without a selection from its first row
 	LoadID    string   `json:"load_id"`
 	Wait      bool     `json:"wait_for_confirmation"`
 	Source    string   `json:"source"`
@@ -207,12 +209,38 @@ type tvCommandRequest struct {
 	From      *relayed `json:"from"` // load what another output plays, instead of items
 }
 
+// TV apps keep the full queue. A cast renderer only receives playable entries.
+func (s *Server) filterCast(w http.ResponseWriter, c *tv.Command) bool {
+	total := len(c.Items)
+	if c.Index < -1 || c.Index == -1 && c.Position != 0 || c.Action == "load" && c.Index >= total {
+		writeError(w, 409, "bad_queue", "队列或进度无效")
+		return false
+	}
+	var view library.SyncSnapshot
+	if s.Library != nil {
+		view = s.Library.Snapshot()
+	}
+	rows, at, err := library.OutputQueue(c.Items, c.Index, func(ref tv.Ref) error { return view.PushError(ref.ID, s.Stream.PushError) })
+	if err != nil {
+		writeError(w, 409, "cannot_push", err.Error())
+		return false
+	}
+	if n := total - len(rows); n > 0 {
+		reportSkipped(w)(n)
+	}
+	c.Items, c.Index = rows, max(at, 0)
+	return true
+}
+
 func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 	var req tvCommandRequest
 	if !tvJSON(w, r, &req, &req.Items) {
 		return
 	}
 	c := req.Command
+	if req.Start != nil {
+		c.Index = *req.Start
+	}
 	c.Total = 0
 	c.UndoLoad = req.LoadID
 	if req.LoadID != "" && (c.Action != "pause" || len(req.LoadID) > 30) {
@@ -250,6 +278,9 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			c.Total = len(items)
 			items, index = tvWindow(items, index, c.Mode == "shuffle")
 		}
+		if kept && c.Index == -1 && req.From.Session != "" && req.From.Swap == nil {
+			index = -1
+		}
 		c.Items, c.Index = refsOf(items), index
 	}
 	if req.Source != "" {
@@ -275,9 +306,12 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		at, found := startOf(songs, req.Ref, req.TrackID)
 		switch {
 		case !found:
-			c.Index = -1
+			writeError(w, 409, "bad_queue", "没有可播放的队列，或选中的曲目已移走")
+			return
 		case at >= 0:
 			c.Index = at
+		case kept && req.Start != nil:
+			// An explicit index, including zero, takes precedence over saved progress.
 		case req.FromStart && req.Source == "folder":
 			c.Index, c.Position = 0, 0
 		case c.Position == 0 && c.Index == 0:
@@ -285,6 +319,9 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 				c.Index, c.Position = idx, savedPos
 				at = idx
 			}
+		}
+		if kept && req.Start == nil && at < 0 && c.Position == 0 {
+			c.Index = -1
 		}
 		if !kept && total > tv.MaxQueue && c.Index >= 0 && c.Index < len(songs) {
 			c.Total = total
@@ -298,12 +335,6 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			c.Items = append(c.Items, tv.Ref{ID: x.ID, Online: x.Online, Title: x.Title, Artist: x.Artist})
 		}
 	}
-	if kept && (c.Action == "load" || c.Action == "insert") && len(c.Items) > 0 {
-		picked := r.URL.Query().Get("picked") == "1" || req.TrackID > 0 || req.Ref != "" || req.From != nil && req.From.Swap != nil
-		if !s.checkPushQueue(w, len(c.Items), &c.Index, &c.Position, c.Mode, picked, func(i int) int64 { return c.Items[i].ID }) {
-			return
-		}
-	}
 	if req.Source == "" && req.From == nil && c.Action == "load" {
 		// 本机有整份队列时只上传电视能装下的一段。总数放在查询参数，旧服可忽略。
 		if total, ok := queryInt(r, "total", 0); !kept && ok && total > tv.MaxQueue && c.Index >= 0 && c.Index < len(c.Items) {
@@ -315,10 +346,13 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			c.Drift = &legacy
 		}
 		if *c.Drift && len(c.Items) == 1 && c.Index == 0 {
-			for _, id := range s.withRandom(c.Items[0].ID)[1:] {
+			for _, id := range s.withRandom(c.Items[0].ID, kept)[1:] {
 				c.Items = append(c.Items, tv.Ref{ID: id})
 			}
 		}
+	}
+	if kept && (c.Action == "load" || c.Action == "insert") && len(c.Items) > 0 && !s.filterCast(w, &c) {
+		return
 	}
 	// 电视会把同一批引用再发给 resolve。曲库歌只需编号，避免长标题撑破请求上限。
 	if c.Total > 0 {

@@ -724,20 +724,17 @@ func SavePrefs(ctx context.Context, st *store.Store, p Prefs) error {
 
 // Following draws what follows a song that was not picked as a whole, as the settings say: nothing
 // when that is off. Every output asks this, so they all go on alike.
-func Following(ctx context.Context, st *store.Store, lib *library.Library, n int) []int64 {
+func Following(ctx context.Context, st *store.Store, lib *library.Library, n int, check func(store.TrackRow) error) []int64 {
 	if !LoadPrefs(ctx, st).Single {
 		return nil
 	}
-	return Draw(ctx, st, lib, n)
+	return Draw(ctx, st, lib, n, check)
 }
 
 // Draw draws random songs from where the settings say, whether or not they follow on their own:
 // what "next" brings after a song that was put on alone.
-func Draw(ctx context.Context, st *store.Store, lib *library.Library, n int) []int64 {
-	if LoadPrefs(ctx, st).Pool == "favorites" {
-		return lib.RandomFavoriteIDs(n)
-	}
-	return lib.RandomIDs(n)
+func Draw(ctx context.Context, st *store.Store, lib *library.Library, n int, check func(store.TrackRow) error) []int64 {
+	return lib.DrawIDs(n, LoadPrefs(ctx, st).Pool == "favorites", check)
 }
 
 // follow has ids play one after another on a speaker, the first of which is about to be
@@ -916,8 +913,7 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 	d.mu.Lock()
 	was, n := q.ids[q.pos], len(q.ids)
 	d.mu.Unlock()
-	attempts := 0
-	for i := range 2 * n {
+	for i := range min(40, 2*n) {
 		d.mu.Lock()
 		q.pos += by
 		if q.pos < 0 {
@@ -947,13 +943,6 @@ func (d *Dispatcher) step(q *queue, by int, asked bool) (*routing.Route, bool) {
 		d.mu.Unlock()
 		if id == was && !back && i < n-1 {
 			continue // not twice in a row, unless it is all there is
-		}
-		if d.blocked(id) != nil {
-			continue
-		}
-		attempts++
-		if attempts > 40 {
-			break
 		}
 		if rt, ok := d.song(q, id); ok {
 			return rt, true
@@ -1021,19 +1010,8 @@ func (d *Dispatcher) advance(q *queue, n int) {
 		end("后面的歌暂时读不到")
 		return
 	}
-	for failed := 0; ; failed++ {
-		err := d.play(ctx, q, rt, true)
-		if err == nil {
-			return
-		}
-		if !errors.Is(err, stream.ErrConversion) || failed+1 >= min(maxFails, count) || mode == ModeOne {
-			end(err.Error())
-			return
-		}
-		if rt, ok = d.step(q, 1, false); !ok {
-			end(err.Error())
-			return
-		}
+	if err := d.play(ctx, q, rt, true); err != nil {
+		end(err.Error())
 	}
 }
 
@@ -1243,7 +1221,8 @@ type Continuation struct {
 	PlaylistID string `json:"playlist_id,omitempty"`
 	SessionMS  int64  `json:"session_ms,omitempty"`
 	// Resumed says the first song came from saved progress, not from a hand: if it cannot be had, the songs after it are tried.
-	Resumed bool `json:"-"`
+	Resumed   bool      `json:"-"`
+	OnSkipped func(int) `json:"-"`
 }
 
 func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int, Continuation) {
@@ -1401,7 +1380,19 @@ func (d *Dispatcher) PlayItems(ctx context.Context, dev store.Device, list strin
 	return d.PlayCollection(ctx, dev, list, items, index, 0, Continuation{})
 }
 
-func itemQueue(dev store.Device, list string, items []Item, scope Continuation) *queue {
+func (d *Dispatcher) itemQueue(dev store.Device, list string, items []Item, index int, scope Continuation) (*queue, error) {
+	if index < -1 || index >= len(items) || len(items) == 0 {
+		return nil, ErrMoved
+	}
+	total := len(items)
+	items, at, err := library.OutputQueue(items, index, func(it Item) error { return d.blocked(it.ID) })
+	if err != nil {
+		return nil, err
+	}
+	if scope.OnSkipped != nil && total > len(items) {
+		scope.OnSkipped(total - len(items))
+	}
+
 	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), web: true, solo: len(items) == 1, drift: scope.Drift, mode: scope.Mode, playlistID: scope.PlaylistID, sessionMS: scope.SessionMS}
 	for i, it := range items {
 		if it.ID > 0 {
@@ -1414,19 +1405,20 @@ func itemQueue(dev store.Device, list string, items []Item, scope Continuation) 
 		q.ids[i] = -int64(i + 1)
 		q.outside[q.ids[i]] = it
 	}
-	return q
+	q.pos = max(at, 0)
+	return q, nil
 }
 
 func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
 	ctx = PlaybackRequest(ctx)
-	if index < -1 || index >= len(items) || len(items) == 0 {
-		return store.TakeoverRun{}, ErrMoved
-	}
 	scope.Drift = list == "随手翻到的"
-	q := itemQueue(dev, list, items, scope)
+	q, err := d.itemQueue(dev, list, items, index, scope)
+	if err != nil {
+		return store.TakeoverRun{}, err
+	}
 	q.order = slices.Clone(q.ids)
 	picked := index >= 0
-	at := max(index, 0)
+	at := q.pos
 	mode := scope.Mode
 	if mode == "" {
 		mode = d.savedMode(ctx, dev.DeviceID)
@@ -1443,28 +1435,19 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 	}
 	tries := 1
 	if !picked || scope.Resumed {
-		tries = len(q.ids)
+		tries = min(10, len(q.ids))
 	}
 	// 按顺序放一次的到尾就停，不绕回第一首：听到最后一集的人不该又从头听起。
 	if mode == ModeOrder {
 		tries = min(tries, len(q.ids)-at)
 	}
 	var last error
-	attempts := 0
 	for n := range tries {
 		k := (at + n) % len(q.ids)
 		if n > 0 {
 			offset = 0 // the saved position belongs to the song that could not be had
 		}
-		if err := d.blocked(q.ids[k]); err != nil {
-			last = err
-			continue
-		}
-		attempts++
-		if attempts > 10 {
-			break
-		}
-		rt, err := d.itemRoute(ctx, q, q.ids[k], list)
+		rt, err := d.itemRoute(ctx, q, q.ids[k], list, true)
 		if err != nil {
 			last = err
 			continue
@@ -1477,9 +1460,6 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 		}
 		return run, err
 	}
-	if attempts == 0 && last != nil {
-		return store.TakeoverRun{}, last
-	}
 	if last == nil || !picked || scope.Resumed {
 		last = errors.New(list + "里的歌暂时读不到")
 	}
@@ -1487,7 +1467,7 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 }
 
 // itemRoute finds one song of a queue to start with.
-func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list string) (*routing.Route, error) {
+func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list string, byNameFallback bool) (*routing.Route, error) {
 	if id > 0 {
 		rt, ok := d.nextTrack(ctx, q.dev, id, list)
 		if !ok {
@@ -1500,7 +1480,7 @@ func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list str
 		return nil, ErrNoSong
 	}
 	rt, err := d.Online(ctx, it.Online)
-	if err != nil && it.Title != "" && ctx.Err() == nil {
+	if err != nil && byNameFallback && it.Title != "" && ctx.Err() == nil {
 		if _, _, byName := online.ByName(it.Online); !byName {
 			if again, e := d.Online(ctx, online.NameKey(it.Title, it.Artist)); e == nil {
 				rt, err = again, nil
@@ -1525,11 +1505,10 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 	if list == "" {
 		list = "接力播放"
 	}
-	if index < 0 || index >= len(items) {
-		return store.TakeoverRun{}, ErrMoved
+	q, err := d.itemQueue(dev, list, items, index, next)
+	if err != nil {
+		return store.TakeoverRun{}, err
 	}
-	q := itemQueue(dev, list, items, next)
-	q.pos = index
 	if next.Drift && len(items) == 1 && d.Random != nil {
 		for _, id := range d.Random(listrules.Follow) {
 			if id != q.ids[0] {
@@ -1540,23 +1519,9 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 			q.list, q.solo = "接着随机放", false
 		}
 	}
-	var rt *routing.Route
-	if err := d.blocked(q.ids[index]); err != nil {
+	rt, err := d.itemRoute(ctx, q, q.ids[q.pos], list, false)
+	if err != nil {
 		return store.TakeoverRun{}, err
-	}
-	if id := q.ids[index]; id > 0 {
-		var ok bool
-		if rt, ok = d.nextTrack(ctx, dev.DeviceID, id, list); !ok {
-			return store.TakeoverRun{}, ErrNoSong
-		}
-	} else {
-		if d.Online == nil {
-			return store.TakeoverRun{}, ErrNoSong
-		}
-		var err error
-		if rt, err = d.Online(ctx, items[index].Online); err != nil {
-			return store.TakeoverRun{}, err
-		}
 	}
 	run, err := d.pushAt(ctx, dev, rt, func() func(End) { return d.follow(q) }, at, true, d.progressOf(q, rt))
 	if err == nil {

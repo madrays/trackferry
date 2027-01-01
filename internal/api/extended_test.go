@@ -184,16 +184,6 @@ func TestExtendedPushEntrypoints(t *testing.T) {
 			t.Error(dev, w.Code, w.Body)
 		}
 	}
-	w := httptest.NewRecorder()
-	index, pos := 0, int64(3456)
-	if !s.checkPushQueue(w, 4, &index, &pos, "order", false, func(i int) int64 {
-		if i == 3 {
-			return 0
-		}
-		return tk.ID
-	}) || skippedCount(w) != 3 || index != 3 || pos != 0 {
-		t.Fatal(w.Header())
-	}
 	if _, _, err := s.speakerTestSong(ctx, store.Device{}, tk); err != stream.ErrUnsupported {
 		t.Fatal(err)
 	}

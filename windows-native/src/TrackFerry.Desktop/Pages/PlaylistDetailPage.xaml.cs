@@ -144,7 +144,7 @@ public sealed partial class PlaylistDetailPage : Page
 
     private async void OnPlayFromStartClick(object sender, RoutedEventArgs e)
     {
-        if (_tracks.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_tracks, 0, _playlist?.Id, ordered: _ordered);
+        if (_tracks.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_tracks, -1, _playlist?.Id, ordered: _ordered);
     }
 
     private async void OnPushPlaylistClick(object sender, RoutedEventArgs e)
@@ -162,7 +162,7 @@ public sealed partial class PlaylistDetailPage : Page
                     // 位置只属于上次那首：序号对不上时从头放，不带旧位置
                     var hasResume = _playlist is not null && !string.IsNullOrEmpty(_playlist.LastPlayedTrackId)
                         && _playlist.LastPlayedIndex >= 0 && _playlist.LastPlayedIndex < _tracks.Count;
-                    var startIndex = hasResume ? _playlist!.LastPlayedIndex : 0;
+                    var startIndex = hasResume ? _playlist!.LastPlayedIndex : -1;
                     TimeSpan? startPos = hasResume ? _playlist!.LastPlayedPosition : null;
                     var ok = await _services.PlaybackStore.PushQueueToTargetAsync(t, _tracks, startIndex, _playlist?.Name, _playlist?.Id, startPos, ordered: _ordered);
                     _services.MainWindow?.ShowToast(ok ? $"已将整张歌单「{_playlist?.Name}」（{_tracks.Count} 首）推送至 {t.Name}" : $"推送至 {t.Name} 失败");
@@ -180,7 +180,7 @@ public sealed partial class PlaylistDetailPage : Page
         if (idx < 0 || idx >= _tracks.Count)
             idx = _tracks.ToList().FindIndex(track => track.Id == _playlist.LastPlayedTrackId);
         // 上次那首已经不在歌单里：从头放，不把它的位置套到第一首上
-        await _services.PlaybackStore.PlayQueueAsync(_tracks, Math.Max(0, idx), _playlist.Id, idx < 0 ? null : _playlist.LastPlayedPosition, ordered: _ordered);
+        await _services.PlaybackStore.PlayQueueAsync(_tracks, idx, _playlist.Id, idx < 0 ? null : _playlist.LastPlayedPosition, ordered: _ordered);
     }
 
     private async void OnDownloadAllClick(object sender, RoutedEventArgs e)

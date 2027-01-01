@@ -81,7 +81,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
       if ('online' in what) {
         await commandTV(tv, { action: 'load', drift: false, list: what.online.list, items: what.online.songs.map((x) => ({ online: x.key, title: x.title, artist: x.artist })), index: what.start }, controller.signal);
       } else if ('rows' in what) {
-        await commandTV(tv, { action: 'load', drift: false, list: what.rows.list, items: what.rows.songs.map((x) => (x.id ? { id: x.id } : { online: x.online, title: x.title, artist: x.artist })), index: what.start }, controller.signal, true);
+        await commandTV(tv, { action: 'load', drift: false, list: what.rows.list, items: what.rows.songs.map((x) => (x.id ? { id: x.id } : { online: x.online, title: x.title, artist: x.artist })), index: what.start }, controller.signal);
       } else if ('single' in what) {
         const item = what.single.source === 'track' ? { id: what.single.track_id } : { online: what.single.id, title: what.song.title, artist: what.song.artist };
         await commandTV(tv, { action: how === 'now' ? 'load' : 'insert', items: [item], drift: how === 'now' ? true : undefined, queue_mode: how === 'now' ? undefined : how }, controller.signal);

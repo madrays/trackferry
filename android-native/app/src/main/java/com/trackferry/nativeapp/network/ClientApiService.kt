@@ -192,7 +192,6 @@ data class HandoffPayload(
     val playlistId: String? = null,
     val sessionMs: Long = 0L,
     val drift: Boolean? = null,
-    val picked: Boolean = false,
 )
 
 /** 携带 HTTP 状态码的接口异常，供上层区分 404 等客户端错误与 5xx/断网重试场景。 */
@@ -1488,7 +1487,7 @@ class ClientApiService(
                 .readTimeout(if (directSpeaker) 25L else 30L, TimeUnit.SECONDS)
                 .callTimeout(if (directSpeaker) 28L else 35L, TimeUnit.SECONDS)
                 .build()
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}$path" + if (payload.picked) "?picked=1" else "", token)
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}$path", token)
                 .apply { if (directSpeaker) header("X-Requested-With", "trackferry") }
                 .post(json.toRequestBody(jsonMediaType)).build()
             client.newCall(req).execute().use { resp ->
@@ -1523,7 +1522,7 @@ class ClientApiService(
             } else if (payload.trackIds.isNotEmpty()) {
                 put("track_ids", JSONArray(payload.trackIds))
             }
-            put("index", payload.index.coerceAtLeast(0))
+            put("index", payload.index)
             put("position_ms", payload.positionMs.coerceAtLeast(0L))
             put("mode", payload.mode)
             if (!payload.listName.isNullOrBlank()) {

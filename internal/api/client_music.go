@@ -401,7 +401,7 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			refs = append(refs, tv.Ref{ID: id})
 		}
 	}
-	if len(refs) == 0 || req.Index < 0 || req.Index >= len(refs) || len(refs) > tv.MaxQueue || req.PositionMS < 0 ||
+	if len(refs) == 0 || req.Index < -1 || req.Index == -1 && (req.PositionMS != 0 || targetType == "tv" && !cast.Is(targetID)) || req.Index >= len(refs) || len(refs) > tv.MaxQueue || req.PositionMS < 0 ||
 		req.PositionMS > (7*24*time.Hour).Milliseconds() || len(req.List) > 300 || len(req.PlaylistID) > 512 ||
 		req.Mode != "" && req.Mode != takeover.ModeLoop && req.Mode != takeover.ModeShuffle && req.Mode != takeover.ModeOne && req.Mode != takeover.ModeOrder {
 		writeError(w, http.StatusBadRequest, "bad_queue", "接力队列或进度无效")
@@ -414,11 +414,6 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if targetType != "tv" || cast.Is(targetID) {
-		if !s.checkPushQueue(w, len(refs), &req.Index, &req.PositionMS, req.Mode, r.URL.Query().Get("picked") == "1", func(i int) int64 { return refs[i].ID }) {
-			return
-		}
-	}
 	if targetType == "tv" {
 		if s.Remote == nil {
 			writeError(w, http.StatusServiceUnavailable, "no_tv", "电视遥控服务未启用")
@@ -440,6 +435,9 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 			SessionMS:  req.SessionMS,
 		}
 		if !s.requireHomeControl(w, r) {
+			return
+		}
+		if cast.Is(targetID) && !s.filterCast(w, &cmd) {
 			return
 		}
 		st, err := s.Remote.Submit(targetID, cmd)
@@ -488,7 +486,10 @@ func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 	had := s.Dispatcher.By(d.DeviceID)
 	run, err := s.Dispatcher.ReceiveContinuation(r.Context(), d, items, req.Index, time.Duration(req.PositionMS)*time.Millisecond,
-		takeover.Continuation{Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
+		takeover.Continuation{OnSkipped: reportSkipped(w), Drift: drift, Mode: req.Mode, List: req.List, PlaylistID: req.PlaylistID, SessionMS: req.SessionMS})
+	if outputError(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusConflict, "cannot_handoff", err.Error())
 		return

@@ -315,7 +315,11 @@ func (m *MusicTools) submit(ctx context.Context, a musicAction) error {
 		}
 		command.Action, command.QueueMode, command.Revision, command.Entry = "insert", "next", p.Revision, p.Entry
 	} else {
-		for _, id := range takeover.Following(ctx, m.Store, m.Router.Library, listrules.Follow) {
+		var check func(store.TrackRow) error
+		if output.kind != "tv" {
+			check = m.Streams.PushError
+		}
+		for _, id := range takeover.Following(ctx, m.Store, m.Router.Library, listrules.Follow, check) {
 			if id != track.id {
 				command.Items = append(command.Items, tv.Ref{ID: id})
 			}

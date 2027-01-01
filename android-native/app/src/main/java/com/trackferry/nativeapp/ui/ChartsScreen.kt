@@ -549,7 +549,7 @@ fun ChartsScreen(
                         small = true,
                         onClick = {
                             if (playableTracks.isNotEmpty()) {
-                                app?.playbackController?.playQueue(playableTracks, 0) ?: onPlayTrack(playableTracks.first())
+                                app?.playbackController?.playQueue(playableTracks) ?: onPlayTrack(playableTracks.first())
                             }
                         },
                     )
@@ -831,7 +831,7 @@ fun ChartsScreen(
                                     else {
                                         val at = playableVisible.indexOfFirst { it === item }
                                         if (at >= 0) rowPlayback.play(rowKey, item.track.id) {
-                                            app?.playbackController?.playQueue(playableTracks, at, picked = true) ?: onPlayTrack(item.track)
+                                            app?.playbackController?.playQueue(playableTracks, at) ?: onPlayTrack(item.track)
                                         }
                                     }
                                 }

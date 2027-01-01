@@ -27,7 +27,8 @@ func TestDTSReservationOnRepeatedPage(t *testing.T) {
 	s := song(3, "河畔", "松风", "a.dts")
 	s.Duration = 200000
 	c := &fakeCueCache{}
-	f := &fakeRemote{linked: true, songs: []feiniu.Song{s, s}, total: 2}
+	other := song(4, "月色", "松风", "b.dts")
+	f := &fakeRemote{linked: true, songs: []feiniu.Song{s, s, other}, total: 3}
 	l := legacyCueLibrary(t, map[string]store.CueRejection{listedCueKey(s, c.Scope()): {Reason: "时长不符", Scope: c.Scope(), TrackID: 203}})
 	l.Servers, l.CueCache = []Server{Feiniu{f}}, c
 	old, _ := remoteRow(s)
@@ -37,10 +38,13 @@ func TestDTSReservationOnRepeatedPage(t *testing.T) {
 	if err := l.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if row, ok := l.ByPath(old.Path); ok && row.ID != 203 {
+	if row, ok := l.ByPath(old.Path); !ok || row.ID != 203 {
 		t.Errorf("duplicate listing assigned %d", row.ID)
 	}
-	f.songs, f.total = f.songs[:1], 1
+	if row, ok := l.ByPath("fn:g4"); !ok || row.Cue == nil || !row.Cue.Source.DTS {
+		t.Error("unrelated new DTS missing after duplicate page")
+	}
+	f.songs, f.total = []feiniu.Song{s, other}, 2
 	if err := l.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}

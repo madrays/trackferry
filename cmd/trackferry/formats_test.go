@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,6 +146,9 @@ func TestAlarmAndVoicePlayablePool(t *testing.T) {
 	}
 	for _, kind := range []string{intent.KindRandom, intent.KindArtist} {
 		rt := r.Decide(ctx, intent.Intent{Kind: kind, Artist: "测试"}, "来首歌")
+		if len(rt.Queue()) != 3 || len(rt.Order()) != 3 || rt.Queue()[0] != rt.TrackID || slices.Contains(rt.Queue(), int64(2)) || slices.Contains(rt.Order(), int64(2)) {
+			t.Errorf("different first/follow pools: %s, first=%d queue=%v order=%v", kind, rt.TrackID, rt.Queue(), rt.Order())
+		}
 		if rt.TrackID == 0 || rt.TrackID == 2 {
 			t.Errorf("%s did not choose playable track: %d", kind, rt.TrackID)
 		}

@@ -1062,7 +1062,7 @@ public sealed partial class LibraryPage
         try
         {
             await _services.PlaybackStore.PlayQueueAsync(detail.Tracks, index,
-                sourcePlaylistId: detail.ListId, ordered: detail.Listening.Ordered, picked: true);
+                sourcePlaylistId: detail.ListId, ordered: detail.Listening.Ordered);
         }
         catch (Exception)
         {
@@ -1118,7 +1118,7 @@ public sealed partial class LibraryPage
                 _services.MainWindow?.ShowToast("曲目已移走，请刷新文件夹");
                 return;
             }
-            await _services.PlaybackStore.PlayQueueAsync(queue.Tracks, index,
+            await _services.PlaybackStore.PlayQueueAsync(queue.Tracks, resume == null ? -1 : index,
                 sourcePlaylistId: string.IsNullOrEmpty(queue.PlaybackId) ? queue.ListId : queue.PlaybackId,
                 startPosition: resume == null ? null : TimeSpan.FromMilliseconds(resume.PositionMs),
                 ordered: restart || queue.Listening.Ordered);

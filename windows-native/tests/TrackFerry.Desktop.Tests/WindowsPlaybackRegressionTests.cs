@@ -18,7 +18,7 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _bodies = new();
     private readonly NetworkRouteManager _route = new((_, _, _) => Task.FromResult(new PingProbeResult(true, "mock", null, 1)));
     private CoreMusicRepository _repository = null!;
-    private bool _picked;
+    private int _handoffStart;
     private Task _server = null!;
     private Func<string, (int Status, string Body)> _reply = _ => (503, "{}");
 
@@ -44,12 +44,16 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
             try { context = await _listener.GetContextAsync(); }
             catch (Exception) when (!_listener.IsListening) { return; }
             var path = context.Request.Url!.AbsolutePath;
-            if (path.EndsWith("/handoff")) _picked = context.Request.QueryString["picked"] == "1";
             _calls.Enqueue(context.Request.HttpMethod + " " + path);
             var requestBody = "";
             if (context.Request.HasEntityBody)
                 using (var reader = new StreamReader(context.Request.InputStream, context.Request.ContentEncoding))
                     requestBody = await reader.ReadToEndAsync();
+            if (path.EndsWith("/handoff") && context.Request.HttpMethod=="POST")
+            {
+                using var msg=System.Text.Json.JsonDocument.Parse(requestBody);
+                _handoffStart=msg.RootElement.TryGetProperty("index",out var index) ? index.GetInt32() : 0;
+            }
             _bodies.Enqueue(requestBody);
             var (status, body) = _reply(path);
             context.Response.StatusCode = status;
@@ -108,7 +112,7 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task OnlyExplicitFolderPickRequiresThatSong()
+    public async Task FolderAndRowSendDifferentStartingPositions()
     {
         _reply = path => path.EndsWith("/ping") ? (200, """{"capabilities":{"play_sessions":true}}""") :
             path.EndsWith("/handoff") ? (200, """{"confirmed":true}""") :
@@ -118,9 +122,16 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
         await store.SelectOutputTargetAsync(new OutputTarget("desk", "测试音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false));
         await store.PlayLargeFolderAsync(_repository, "demo", true, "", null, null, false);
         Assert.Contains("POST /api/client/v1/handoff", _calls);
-        Assert.False(_picked);
+        Assert.Equal(-1, _handoffStart);
         await store.PlayLargeFolderAsync(_repository, "demo", true, "", "11", null, false);
-        Assert.True(_picked);
+        Assert.Equal(0, _handoffStart);
+        var tracks = (await new SandboxMusicRepository().GetLibraryTracksAsync()).Take(3).ToArray();
+        await store.PlayQueueAsync(tracks);
+        Assert.Equal(-1, _handoffStart);
+        await store.PlayQueueAsync(tracks, 0);
+        Assert.Equal(0, _handoffStart);
+        await store.PlayQueueAsync(tracks, 1, startPosition: TimeSpan.FromSeconds(3));
+        Assert.Equal(1, _handoffStart);
     }
 
     [Fact]

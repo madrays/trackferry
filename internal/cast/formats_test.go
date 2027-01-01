@@ -6,77 +6,68 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"trackferry/internal/tv"
 )
 
-func TestMixedReceiverQueue(t *testing.T) {
+func TestFailedPreparationKeepsPlaying(t *testing.T) {
 	fast(t)
-	for _, id := range []string{"dlna-demo", "cast-demo"} {
-		r := &fakeRenderer{}
-		p := newPlayer(id, "测试", r, tv.NewRemote(), func(ctx context.Context, ref tv.Ref) (Media, error) {
-			if ref.ID == 9 {
-				return Media{}, errors.New("failed conversion")
-			}
-			if ref.ID == 2 {
-				t.Fatal("blocked song reached renderer")
-			}
-			return Media{Title: ref.Title, URL: "test"}, nil
-		}, slog.Default())
-		p.check = func(ref tv.Ref) error {
-			if ref.ID == 2 {
-				return errors.New("blocked")
-			}
-			return nil
+	r := &fakeRenderer{}
+	p := newPlayer("dlna-test", "test", r, tv.NewRemote(), func(_ context.Context, ref tv.Ref) (Media, error) {
+		if ref.ID == 2 {
+			return Media{}, errors.New("conversion failed")
 		}
-		q := []tv.Ref{{ID: 1, Title: "一"}, {ID: 2}, {ID: 2}, {ID: 2}, {ID: 2}, {ID: 3, Title: "三"}}
-		ctx := t.Context()
-		load := func(queue []tv.Ref, mode string) error {
-			return p.do(ctx, tv.Command{Action: "load", Items: queue, Mode: mode, Position: 5000})
-		}
-		if err := load(q, "order"); err != nil {
-			t.Fatal(err)
-		}
-		p.ended(ctx)
-		if p.index != 5 || !slices.Equal(p.queue, q) {
-			t.Fatal(p.index, p.queue)
-		}
-		if err := p.do(ctx, tv.Command{Action: "previous"}); err != nil || p.index != 0 {
-			t.Fatal(p.index, err)
-		}
-		for _, n := range []int64{2, 9} {
-			if err := load([]tv.Ref{{ID: n}}, "order"); err == nil || !slices.Equal(p.queue, q) || p.index != 0 {
-				t.Fatal(p.index, err)
-			}
-		}
-		if err := load(q, "shuffle"); err != nil {
-			t.Fatal(err)
-		}
-		p.ended(ctx)
-		if p.queue[p.index].ID != 3 {
-			t.Fatal(p.queue, p.index)
-		}
-		if err := p.do(ctx, tv.Command{Action: "mode", Mode: "loop"}); err != nil || !slices.Equal(p.queue, q) {
-			t.Fatal(err, p.queue)
-		}
-		p.ended(ctx)
-		if p.index != 0 {
-			t.Fatal(p.index)
-		}
+		return Media{Title: ref.Title, URL: ref.Title}, nil
+	}, slog.Default())
+	load := func(id int64) error {
+		return p.do(t.Context(), tv.Command{Action: "load", Items: []tv.Ref{{ID: id, Title: "old"}}})
+	}
+	if load(1) != nil || load(2) == nil || p.queue[0].ID != 1 || len(r.titles()) != 1 {
+		t.Fatal(p.queue, r.titles())
 	}
 }
 
-func TestShufflePinsPlayingSongAcrossBlockedTail(t *testing.T) {
-	for range 32 {
-		p := &player{mode: "shuffle", index: 1, queue: []tv.Ref{{ID: 1}, {ID: 2}, {ID: 3}}, check: func(ref tv.Ref) error {
-			if ref.ID == 3 {
-				return errors.New("pending")
-			}
-			return nil
-		}}
-		at, ok := p.nextAllowed(1, 1, true)
-		if !ok || p.queue[at].ID != 1 || p.queue[0].ID != 2 {
-			t.Fatal("played 2, blocked 3", p.queue, at)
+func TestEndDuringPreparationCannotAdvanceTheReplacement(t *testing.T) {
+	fast(t)
+	r := &fakeRenderer{}
+	var p *player
+	p = newPlayer("cast-test", "test", r, tv.NewRemote(), func(_ context.Context, ref tv.Ref) (Media, error) {
+		if ref.ID == 2 {
+			p.mu.Lock()
+			p.observe(Status{State: Finished})
+			p.mu.Unlock()
 		}
+		return Media{Title: ref.Title, URL: ref.Title}, nil
+	}, slog.Default())
+	ctx := t.Context()
+	if err := p.do(ctx, tv.Command{Action: "load", Items: []tv.Ref{{ID: 1, Title: "old"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.do(ctx, tv.Command{Action: "load", Mode: "order", Items: []tv.Ref{{ID: 2, Title: "new"}, {ID: 3, Title: "later"}}}); err != nil {
+		t.Fatal(err)
+	}
+	p.jobs <- job{cmd: &tv.Command{ID: "barrier", Action: "mode", Mode: "order"}}
+	go p.work(ctx)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		p.mu.Lock()
+		done := p.result != nil && p.result.ID == "barrier"
+		p.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("command timed out")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := r.titles(); !slices.Equal(got, []string{"old", "new"}) {
+		t.Fatal(got)
+	}
+	p.ended(ctx)
+	p.ended(ctx)
+	if !p.finished || !slices.Equal(r.titles(), []string{"old", "new", "later"}) {
+		t.Fatal(p.finished, r.titles())
 	}
 }

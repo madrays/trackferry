@@ -784,8 +784,8 @@ func serve() error {
 			pushes.Emit(hooks.SongMissing, map[string]any{"title": in.Title, "artist": in.Artist, "said": f.Said, "device": f.Device, "reason": rt.Reason})
 		}
 	}
-	dispatcher.Random = func(n int) []int64 { return takeover.Following(ctx, st, lib, n) }
-	dispatcher.Draw = func(n int) []int64 { return takeover.Draw(ctx, st, lib, n) }
+	dispatcher.Random = func(n int) []int64 { return takeover.Following(ctx, st, lib, n, streams.PushError) }
+	dispatcher.Draw = func(n int) []int64 { return takeover.Draw(ctx, st, lib, n, streams.PushError) }
 	played := func(dev, title, artist string, track int64) {
 		dispatcher.Drop(dev) // a song sent by hand ends a list
 		dispatcher.Remember(dev, title, artist, track, "")
@@ -943,7 +943,6 @@ func serve() error {
 			Progress: func(ctx context.Context, p tv.Playback) {
 				_ = shelf.RecordPlaylistProgress(ctx, p.PlaylistID, store.PlaylistProgress{TrackID: p.Current.ID, Online: p.Current.Online, Position: p.Position, Finished: p.Phase == "ended", SessionMS: p.SessionMS, SampleMS: time.Now().UnixMilli()})
 			},
-			Check: func(ref tv.Ref) error { return lib.Snapshot().PushError(ref.ID, streams.PushError) },
 			Warm: func(ref tv.Ref) {
 				if t, ok := lib.Track(ref.ID); ok {
 					if copy, err := lib.Snapshot().OutputCopy(t, streams.PushError); err == nil && (stream.NeedsCopy(copy) || copy.Cue != nil && copy.Cue.Local == nil) {

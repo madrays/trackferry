@@ -746,7 +746,9 @@ components:
             $ref: '#/components/schemas/HandoffRef'
         index:
           type: integer
-          minimum: 0
+          minimum: -1
+          default: 0
+          description: 歌曲在请求队列中的下标。音箱和投屏用 -1 表示整单从头播放，此时 position_ms 必须为零。省略时指定第一首。
         position_ms:
           type: integer
           format: int64
@@ -2931,12 +2933,7 @@ paths:
   /api/client/v1/handoff:
     post:
       summary: 将当前播放队列与进度接力至小爱音箱或电视
-      description: 整单接力按 index 起找可推送条目。换歌时位置归零，列表保留全部条目。明确点选的曲目不能推送时返回 409 cannot_push。
-      parameters:
-        - name: picked
-          in: query
-          description: 明确点选单曲时传 1，随机、整单和续播省略。
-          schema: {type: integer, enum: [1]}
+      description: 音箱和投屏先剔除不能推送的条目。指定曲目不能推送时返回 409 cannot_push，原设备继续播放。电视应用接收完整队列。
       tags: [Outputs]
       security:
         - DeviceBearer: []
@@ -2957,7 +2954,7 @@ paths:
                 properties:
                   skipped:
                     type: integer
-                    description: 音箱或投屏遍历时跳过的首数
+                    description: 音箱或投屏入队前跳过的首数
                   confirmed:
                     type: boolean
                     enum: [true]

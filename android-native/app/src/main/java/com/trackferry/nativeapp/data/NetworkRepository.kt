@@ -2162,7 +2162,7 @@ class NetworkRepository(
 
     private suspend fun loadOutput(owner: ListSession, target: OutputTarget, body: JSONObject, total: Int = 0,
                                    onUndo: ((suspend () -> Boolean) -> Unit)? = null,
-                                   onSkipped: (Int) -> Unit = {}, picked: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+                                   onSkipped: (Int) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
         check(homeAllowed) { "当前使用纯听模式" }
         val (base, token) = resolveConnection() ?: error("未连接服务器")
         owner.checkCurrent()
@@ -2175,7 +2175,7 @@ class NetworkRepository(
                 else -> ""
             }
         }
-        val reply = postAdminJson(base, token, "POST", if (picked) "$path?picked=1" else path, body).getOrThrow()
+        val reply = postAdminJson(base, token, "POST", path, body).getOrThrow()
         check(reply.optBoolean("confirmed")) { "目标未确认接力，原设备继续播放" }
         confirmedLoad(base, token, target, reply, onUndo, onSkipped)
         if (onUndo == null) owner.checkCurrent()
@@ -2230,12 +2230,13 @@ class NetworkRepository(
         from: JSONObject? = null,
         onUndo: ((suspend () -> Boolean) -> Unit)? = null,
         onSkipped: (Int) -> Unit = {},
-        picked: Boolean = false,
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
-        if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
+        if (queue.isEmpty() || index !in -1..queue.lastIndex || explicitItems != null && explicitItems.size != queue.size) {
             return Result.failure(IllegalArgumentException("队列已变化，请重新选择"))
         }
+        // -1 只用于整单。电视和播放会话仍接收真实位置。
+        val at = index.coerceAtLeast(0)
         if (from != null || queue.size > ListRules.MAX_QUEUE) {
             val owner = ListSession()
             return runCatching {
@@ -2246,11 +2247,11 @@ class NetworkRepository(
                     if (from != null) body.put("from", from)
                     else withContext(Dispatchers.Default) {
                         val size = ListRules.MAX_QUEUE
-                        val offset = (index - size / 2).coerceIn(0, queue.size - size)
+                        val offset = (at - size / 2).coerceIn(0, queue.size - size)
                         val positions = if (mode == "shuffle") {
                             val order = IntArray(queue.size) { it }
-                            order[0] = index
-                            order[index] = 0
+                            order[0] = at
+                            order[at] = 0
                             for (i in 1 until size) {
                                 val j = kotlin.random.Random.nextInt(i, order.size)
                                 val next = order[j]
@@ -2261,15 +2262,16 @@ class NetworkRepository(
                         } else null
                         val refs = JSONArray()
                         repeat(size) { refs.put(queue[positions?.get(it) ?: (offset + it)].songRef()) }
-                        body.put("items", refs).put("index", if (positions == null) index - offset else 0)
+                        body.put("items", refs).put("index", if (positions == null) at - offset else 0)
                     }
                     owner.checkCurrent()
                     return@runCatching loadOutput(owner, target, body, if (from == null) queue.size else 0, onUndo)
                 }
                 body.put("from", from ?: JSONObject().put("session", PlaySessions(owner).save(
-                    queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
+                    queue, at, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
                 )))
-                loadOutput(owner, target, body, onUndo = onUndo, onSkipped = onSkipped, picked = picked)
+                if (index == -1) body.put("index", -1)
+                loadOutput(owner, target, body, onUndo = onUndo, onSkipped = onSkipped)
             }
         }
         val (baseUrl, token) = resolveConnection()
@@ -2291,18 +2293,17 @@ class NetworkRepository(
         if (refItems.isEmpty()) {
             return Result.failure(IllegalStateException("当前没有可接力的曲目"))
         }
-        val safeIdx = index.coerceIn(0, (refItems.size - 1).coerceAtLeast(0))
         val payload = HandoffPayload(
             targetType = targetType,
             targetId = target.id,
             items = refItems,
-            index = safeIdx,
+            index = if (target.kind == OutputKind.Tv) at else index,
             positionMs = positionMs.coerceAtLeast(0L),
             mode = mode,
             listName = listName,
             playlistId = playlistId,
             sessionMs = sessionMs,
-            drift = drift, picked = picked,
+            drift = drift,
         )
         return apiService.handoff(baseUrl, token, payload, directSpeaker = target.kind == OutputKind.XiaoAi) { reply ->
             confirmedLoad(baseUrl, token, target, reply, onUndo, onSkipped)

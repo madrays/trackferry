@@ -137,6 +137,9 @@ func (s *Server) queueChange(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_action", "action 只能是 play 或 remove")
 		return
 	}
+	if outputError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, store.ErrSleepConflict), errors.Is(err, takeover.ErrNoQueue), errors.Is(err, takeover.ErrMoved), errors.Is(err, takeover.ErrNoSong):
 		writeError(w, http.StatusConflict, "moved", err.Error())

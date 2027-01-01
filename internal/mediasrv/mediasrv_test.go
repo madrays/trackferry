@@ -380,3 +380,22 @@ func TestServersTellWhereTheSongEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryWMAInAllServers(t *testing.T) {
+	n, err := NewNavidrome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := n.row(subsonic.Song{ID: "1", Title: "雨", Suffix: "WMA"}); r.Skip != "" || r.Track.Format != "wma" {
+		t.Error("navidrome", r.Skip, r.Track.Format)
+	}
+	for _, makeServer := range []func(string, string) (*Jellyfin, error){NewJellyfin, NewEmby} {
+		j, err := makeServer(t.TempDir(), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := j.row(item{ID: "1", Name: "雨", Container: "asf", Path: "/music/rain.WMA"}); r.Skip != "" || r.Track.Format != "wma" {
+			t.Error(j.Kind(), r.Skip, r.Track.Format)
+		}
+	}
+}

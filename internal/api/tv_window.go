@@ -66,7 +66,7 @@ func (s *Server) tvList(w http.ResponseWriter, r *http.Request, source, id, name
 		}
 		return "曲库随机播放", songs, nil, len(ids), true
 	}
-	title, songs, from, ok := s.collectList(w, r, source, id, name, picks, only, order, window || kept)
+	title, songs, from, ok := s.collectList(w, r, source, id, name, picks, only, order, kept || window && (source == "library" || source == "folder"))
 	return title, songs, from, len(songs), ok
 }
 

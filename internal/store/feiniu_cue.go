@@ -87,7 +87,7 @@ func (s *Store) TracksAt(ctx context.Context, paths []string) ([]TrackRow, error
 // FeiniuCueChanges is applied in one transaction: Drop removes numbers that must
 // not pass to the song now at their path, Moves renames, then Refs are repaired.
 type FeiniuCueChanges struct {
-	Retire map[string]CueRejection // legacy failures for this stable listing
+	Retire map[string]CueRejection // matched reservations, plus obsolete failures on a stable listing
 	Files  map[string]FeiniuCueFile
 	Drop   map[string]bool
 	Moves  map[string]string

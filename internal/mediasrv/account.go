@@ -298,12 +298,16 @@ func (b *base) AudioScope() string {
 }
 
 // Traditional direct-play suffixes and containers.
-var formats = map[string]string{"mp3": "mp3", "flac": "flac", "m4a": "m4a", "mp4": "m4a", "aac": "aac", "ogg": "ogg", "oga": "ogg", "wav": "wav"}
+var formats = map[string]string{"mp3": "mp3", "flac": "flac", "m4a": "m4a", "mp4": "m4a", "aac": "aac", "ogg": "ogg", "oga": "ogg", "wav": "wav", "wma": "wma", "ms-wma": "wma"}
 
 // Format names the original. Some formats need conversion on playback.
 func format(suffix, codec string) string {
 	if strings.Contains(strings.ToLower(codec), "dts") {
 		return "dts"
+	}
+	switch strings.ToLower(codec) {
+	case "wma", "wmav1", "wmav2", "wmapro", "wmalossless", "wmavoice":
+		return "wma"
 	}
 	f := formats[strings.ToLower(strings.TrimPrefix(suffix, "."))]
 	if f == "" {
