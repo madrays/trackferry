@@ -233,11 +233,7 @@ public sealed partial class PlaybackPreloadTests
         Assert.Equal(0, s.Store.PositionSeconds);
         Assert.Equal(!writeFailed, s.Store.IsPlaying);
         Assert.Equal([First.Id], s.History);
-        if (writeFailed)
-        {
-            if (s.Store.IsPlaying) await s.Store.TogglePlayPauseAsync();
-            await s.Store.TogglePlayPauseAsync();
-        }
+        if (writeFailed) await s.Store.TogglePlayPauseAsync();
         s.Store.SyncFromClock();
         Assert.Equal([First.Id], s.History);
         s.Tick(0.05);
@@ -247,18 +243,42 @@ public sealed partial class PlaybackPreloadTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutputFailureBeforeProgressAlsoPausesSystemControls(bool beforeFirstTick)
+    {
+        using var s = new Scene(seamless: true);
+        await s.Ready();
+        var player = (SeamPlayer)s.Audio;
+        var controlsPlaying = true;
+        s.Store.PlaybackStateChanged += (_, playing) => controlsPlaying = playing;
+        player.Cross();
+        player.At = 0;
+        if (!beforeFirstTick) s.Store.SyncFromClock();
+        player.Running = false;
+        s.Store.SyncFromClock();
+        Assert.False(controlsPlaying);
+        Assert.False(s.Store.IsPlaying);
+        Assert.Equal([First.Id], s.History);
+    }
+
+    [Theory]
     [InlineData("sleep")]
     [InlineData("return")]
     [InlineData("return-sleep")]
+    [InlineData("hide")]
     public async Task RemoteViewAtEndUsesLocalIntentAfterPageRead(string action)
     {
         using var s = new Scene();
-        await StartPair(s, library: true);
+        const int last = ListRules.Page - 1;
+        var tracks = Enumerable.Range(0, ListRules.Page + 1).Select(i => First with { Id = $"{101+i}" }).ToArray();
+        await s.Store.RestoreAfterUpdateAsync(new PlaybackUpdateState(tracks, last, "album", false, tracks[last].Id, true, 0,
+            PlaybackMode.Sequential, 0));
         var local = s.Store.ActiveOutputTarget;
         var remote = new OutputTarget("speaker", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
-        await s.Store.SelectOutputTargetAsync(remote);
-        // 用带读屏障的同内容队列替换存档里的队列，精确停在曲终选择下一页期间。
-        var field = typeof(PlaybackStore).GetField("_savedLibraryQueue",
+        if (action != "hide") await s.Store.SelectOutputTargetAsync(remote);
+        // 用带读屏障的同内容队列，精确停在曲终选择下一页期间。
+        var field = typeof(PlaybackStore).GetField(action == "hide" ? "_libraryQueue" : "_savedLibraryQueue",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var library = (LibraryPlaybackQueue)field.GetValue(s.Store)!;
         var rows = library.Complete(default);
@@ -275,6 +295,7 @@ public sealed partial class PlaybackPreloadTests
         {
             await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (action.StartsWith("return")) await s.Store.SelectOutputTargetAsync(local);
+            if (action == "hide") await s.Store.SelectOutputTargetAsync(remote);
             if (action.EndsWith("sleep"))
             {
                 s.Store.ScheduleSleep(local, s.Now);
@@ -283,10 +304,12 @@ public sealed partial class PlaybackPreloadTests
         }
         finally { release.Set(); }
         await done.WaitAsync(TimeSpan.FromSeconds(5));
-        var advance = action == "return";
+        var advance = action is "return" or "hide";
         Assert.Equal(advance, s.Audio.Running);
         Assert.Equal(advance ? 2 : 1, s.Audio.Opened.Count);
-        Assert.Equal(advance ? 1 : 0, s.Store.CaptureSessionSnapshot()!.Index);
-        Assert.Equal(action == "sleep" ? remote : local, s.Store.ActiveOutputTarget);
+        var saved = s.Store.CaptureSessionSnapshot()!;
+        Assert.Equal(advance ? last + 1 : last, saved.Index);
+        Assert.Equal(tracks[saved.Index].Id, saved.TrackId);
+        Assert.Equal(action.StartsWith("return") ? local : remote, s.Store.ActiveOutputTarget);
     }
 }

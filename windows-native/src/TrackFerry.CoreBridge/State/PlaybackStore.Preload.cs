@@ -113,7 +113,6 @@ public sealed partial class PlaybackStore
         OnPropertyChanged(nameof(DisplayedPositionSeconds));
         ReloadLyricsFor(track);
         CurrentTrackChanged?.Invoke(this, track);
-        PlaybackStateChanged?.Invoke(this, IsPlaying);
         ObserveLocalStart(track, clock);
         _ = ReportProgressAsync(force: true);
         return true;
@@ -128,7 +127,11 @@ public sealed partial class PlaybackStore
         {
             if (clock.IsPlaying == 0 && LocalPlaying && generation == _adoptedGeneration)
             {
-                if (ViewingLocal) IsPlaying = false;
+                if (ViewingLocal)
+                {
+                    IsPlaying = false;
+                    PlaybackStateChanged?.Invoke(this, false);
+                }
                 else _savedLocalPlaying = false;
             }
             return;
