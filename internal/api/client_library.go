@@ -603,10 +603,12 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 		if local && kbps > 0 {
 			etag = fmt.Sprintf("%q", fmt.Sprintf("%s-%d-%t", t.Cue.Version, kbps, aac && s.Stream.AAC()))
 		}
-		w.Header().Set("ETag", etag)
+		if t.Cue == nil || local {
+			w.Header().Set("ETag", etag)
+		}
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("Cache-Control", "private, max-age=3600")
-		if !local && ifNoneMatchHit(r.Header.Get("If-None-Match"), etag) {
+		if t.Cue == nil && ifNoneMatchHit(r.Header.Get("If-None-Match"), etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}

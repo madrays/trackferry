@@ -1341,5 +1341,5 @@ func castTrack(ctx context.Context, t store.TrackRow, st *store.Store, streams *
 	}
 	// DLNA 与 Chromecast 固定优先使用在家地址，没填时再回退到在外地址。
 	u := h.URLWithBase(streams.PreferredHomeBase())
-	return cast.Media{URL: u, Type: stream.TypeOf(u), Title: t.Title, Artist: t.Artist, Album: t.Album, Duration: d}, nil
+	return cast.Media{URL: u, Type: stream.TypeOf(u), Title: t.Title, Artist: t.Artist, Album: t.Album, Duration: h.Duration}, nil
 }

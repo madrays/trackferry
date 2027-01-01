@@ -244,6 +244,25 @@ func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, f
 		if g.kind == cueHeld {
 			tracks = g.old.Tracks
 		} else {
+			if g.kind == cueWhole && len(g.rows) > 1 {
+				// A complete album cannot stand in for one of its cuts. Prefer
+				// the measured header, otherwise require every listed length.
+				ms := g.file.Meta.Duration.Milliseconds()
+				if ms == 0 {
+					for _, r := range g.rows {
+						if r.Track.Cue == nil || r.Track.DurationMS <= 0 {
+							ms = 0
+							break
+						}
+						ms += r.Track.DurationMS
+					}
+				}
+				for _, r := range g.rows {
+					if c := r.Track.Cue; c != nil && !c.Source.DTS {
+						c.Source.AlbumMS = ms
+					}
+				}
+			}
 			g.references(&change, dirs[path.Dir(g.path)], known, seen)
 		}
 		for _, cut := range tracks {

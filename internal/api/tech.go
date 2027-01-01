@@ -173,7 +173,7 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 	tt := online.Tech{Format: t.Format, SampleRate: t.SampleRate, Bits: t.Bits}
 	if t.Cue != nil && t.Cue.Local == nil {
 		tt.Kbps = 320
-		v := viewOf(tt, true)
+		v := viewOf(tt, t.Cue.Version != "")
 		src := t.Cue.Source
 		v.Cue, v.DTS, v.MissingTailMS = !src.DTS, src.DTS, t.Cue.MissingMS
 		if src.DTS {

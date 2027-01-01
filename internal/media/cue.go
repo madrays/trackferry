@@ -8,11 +8,12 @@ type CueSource struct {
 	Size       int64
 	Rate, Bits int
 	DeclaredMS int64
-	DTS        bool `json:",omitempty"` // standalone DTS uses the same verified MP3 path
+	AlbumMS    int64 `json:",omitempty"` // whole file length, only when several tracks share it
+	DTS        bool  `json:",omitempty"` // standalone DTS uses the same verified MP3 path
 }
 
-// Cue is kept only for verified songs. A new scan generation gets its own
-// cache key. Version identifies the actual audio, even across evictions.
+// A listed Feiniu cut has a CacheID but no Version or Size until the first
+// request measures it. Version always identifies finished audio, never a promise.
 type Cue struct {
 	Source    CueSource
 	CacheID   string

@@ -417,7 +417,18 @@ func TestCuePieceAndTotalLengths(t *testing.T) {
 		"audio off by 251": {[]int{81, 81, 81}, 5581, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			checkCueRejection(t, listedConversion(list, tc.pieces...), 48000, tc.ms, tc.length)
+			f := listedConversion(list, tc.pieces...)
+			if !tc.length {
+				checkCueRejection(t, f, 48000, tc.ms, false)
+				return
+			}
+			// Only the catalogue was off. The complete playlist and its
+			// frames agree, so the measured audio must be playable.
+			c, src := testCueCache(t, f, tc.ms)
+			_, _, got, err := c.Verify(t.Context(), "g1", src)
+			if err != nil || got.Duration != time.Duration(3*tc.pieces[0])*24*time.Millisecond {
+				t.Fatal(got, err)
+			}
 		})
 	}
 }

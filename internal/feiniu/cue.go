@@ -21,7 +21,7 @@ import (
 )
 
 // CueCache uses the same single flight, atomic publish and space budget as
-// other conversions. Only the scanner creates a generation. Players can
+// other conversions. The first request creates a generation. Players can
 // rebuild it, but must never substitute different audio under the same ETag.
 type CueCache struct {
 	Manager *Manager
@@ -38,12 +38,13 @@ func (c *CueCache) Scope() string {
 }
 
 func (c *CueCache) Verify(ctx context.Context, guid string, src media.CueSource) (*media.Cue, int64, CueResult, error) {
+	background := media.Preloading(ctx)
 	cue := &media.Cue{Source: src, CacheID: rand.Text()}
 	var result CueResult
 	var size int64
 	_, err := c.MP3.MakeQueued(ctx, cueKey(guid, cue), func(job context.Context, start func() bool, tmp string) error {
 		var err error
-		result, size, cue.Version, err = c.write(job, start, tmp, guid, src, true)
+		result, size, cue.Version, err = c.write(job, start, tmp, guid, src, background)
 		cue.MissingMS = result.MissingTail.Round(time.Millisecond).Milliseconds()
 		return err
 	})
@@ -99,8 +100,9 @@ func (c *CueCache) Open(ctx context.Context, guid string, cue *media.Cue, size i
 		return nil, ErrCueChanged
 	}
 	key := cueKey(guid, cue)
+	background := media.Preloading(ctx)
 	path, err := c.MP3.MakeQueued(ctx, key, func(job context.Context, start func() bool, tmp string) error {
-		_, n, version, err := c.write(job, start, tmp, guid, cue.Source, false)
+		_, n, version, err := c.write(job, start, tmp, guid, cue.Source, background)
 		if err == nil && (n != size || version != cue.Version) {
 			err = ErrCueChanged
 		}
@@ -136,9 +138,6 @@ func (c *CueCache) Open(ctx context.Context, guid string, cue *media.Cue, size i
 func (cache *CueCache) convert(ctx context.Context, guid string, src media.CueSource, w io.Writer) (CueResult, error) {
 	m := cache.Manager
 	declared := time.Duration(src.DeclaredMS) * time.Millisecond
-	if declared <= 0 {
-		return CueResult{}, ErrCueLength
-	}
 	// The account may have changed while this conversion was waiting.
 	c, err := m.client()
 	if err != nil || src.Scope != cache.Scope() || !m.Ready() {
@@ -149,12 +148,17 @@ func (cache *CueCache) convert(ctx context.Context, guid string, src media.CueSo
 	if err != nil {
 		return CueResult{}, err
 	}
+	// A complete, per-GUID playlist is stronger evidence than the catalogue's
+	// estimate. A known whole album, however, is never a valid single cut.
+	if !src.DTS && src.AlbumMS > 0 && (result.Duration+short).Milliseconds() >= src.AlbumMS-min(250, src.AlbumMS/100) {
+		return CueResult{}, ErrCueLength
+	}
 	result.MissingTail = short
 	return result, nil
 }
 
-// One conversion at a time, including quit. A scanner may finish the current
-// song, but must yield to waiting cache rebuilds before starting another.
+// One conversion at a time, including quit. A preload may finish the current
+// song, but must yield to waiting playback before starting another.
 type cueSlot struct {
 	mu         sync.Mutex
 	busy       bool

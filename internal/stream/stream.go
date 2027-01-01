@@ -742,6 +742,9 @@ func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item, key str
 // Openable reports whether a song can be opened right now.
 func (s *Server) Openable(rel string) bool {
 	if m := s.representation(rel); m != nil {
+		if m.Prepare != nil {
+			return true
+		}
 		if m.Size <= 0 || m.Duration <= 0 {
 			return false
 		}

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"trackferry/internal/media"
 )
 
 // Lossless is whether a file of this extension is converted for speakers that ask for MP3.
@@ -541,7 +543,11 @@ func (s *Server) WarmMP3(rel string) {
 		ctx, cancel := context.WithTimeout(context.Background(), s.MP3.Limit)
 		defer cancel()
 		if m := s.representation(rel); m != nil && !m.Local {
-			if f, err := m.Open(ctx); err == nil {
+			m, err := m.Ready(media.Preload(ctx))
+			if err != nil {
+				return
+			}
+			if f, err := m.Open(media.Preload(ctx)); err == nil {
 				f.Close()
 			}
 			return

@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -257,7 +258,7 @@ func skippedKey(s Row) string {
 
 // sync mirrors a server's index. Nothing is removed unless every page was read. Songs of the
 // other servers stay in the database, hidden, so switching back needs no full read.
-func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, pending missingByServer, work *cueBatch, failures *scanFailures) error {
+func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, pending missingByServer, generation uint64, failures *scanFailures) error {
 	l.mu.Lock()
 	rep.Source = srv.Kind()
 	l.mu.Unlock()
@@ -642,8 +643,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool {
 			return r.Track.Cue == nil || scope != "" && !r.Track.Cue.Source.DTS
 		})
-		// DTS songs still observe their cooldown. This listing can
-		// neither schedule rechecks nor retire missing rejection records.
+		// A partial listing cannot retire old reservations.
 		hearts = nil
 	} else if scope != "" {
 		changes, err = l.resolveCueFiles(ctx, srv, cueRows, files, known, seen, fresh, hearts)
@@ -656,7 +656,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	// Restart also invalidates a manual scan, whose context can still be live
 	// when the source was switched off while a page was in flight.
-	if prefix == RemotePrefix && work.generation != l.cueGeneration.Load() {
+	if prefix == RemotePrefix && generation != l.cueGeneration.Load() {
 		return abort(context.Canceled)
 	}
 	var changed []store.TrackRow
@@ -670,9 +670,16 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	for p := range changes.Drop {
 		discard(p)
 	}
-	now := time.Now().UnixMilli()
-	var due []cueRetry
-	var claimed map[string]store.CueRejection
+	if !uncertain && len(rejected) > 0 {
+		// Legacy entries without scope can only be claimed by matching the
+		// fingerprint, which itself contains the account.
+		changes.Retire = make(map[string]store.CueRejection)
+		for key, r := range rejected {
+			if r.Scope == scope {
+				changes.Retire[key] = r
+			}
+		}
+	}
 	var provisional int64
 	l.mu.Lock()
 	for _, t := range conflicts {
@@ -692,7 +699,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			provisional++ // never published, so do not count it as removed
 		}
 	}
-	for i, row := range cueRows {
+	for _, row := range cueRows {
 		t := row.Track
 		if raw := RemotePrefix + row.GUID; raw != t.Path {
 			discard(raw)
@@ -706,13 +713,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		delete(hearts, t.Path)
 		old := known[t.Path]
 		t.ID = old.ID
-		if t.Cue != nil && t.DurationMS <= 0 {
-			if t.Cue.Source.DTS {
-				rep.skip(dtsNoDuration, t.Title)
-			} else {
-				rep.skip(cueNoDuration, t.Title)
-			}
-			discard(t.Path)
+		if t.Cue != nil && scope == "" {
+			rep.skip("飞牛音乐暂时未连接", t.Title)
 			continue
 		}
 		if t.Cue != nil && old.ID != 0 && (old.Cue == nil || scope != "" && old.Cue.Source.Scope != scope) {
@@ -721,38 +723,16 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			t.ID = 0
 		}
 		if t.Cue != nil {
-			if old.Cue != nil && old.Cue.Source == t.Cue.Source && old.FilePath == t.FilePath && old.AddedMS == t.AddedMS && l.CueCache != nil && !l.CueCache.NeedsCheck(old.Cue) {
+			if changes.Retire != nil {
+				key := t.CueFingerprint()
+				if prior, ok := rejected[key]; ok {
+					changes.Retire[key] = prior
+				}
+			}
+			if old.Cue != nil && old.Cue.Source == t.Cue.Source && old.FilePath == t.FilePath && old.AddedMS == t.AddedMS && !l.CueCache.NeedsCheck(old.Cue) {
 				t.Cue, t.Size, t.SampleRate, t.DurationMS = old.Cue, old.Size, old.SampleRate, old.DurationMS
 			} else {
-				if l.CueCache == nil {
-					rep.skip(unavailableReason(t), t.Title)
-					continue
-				}
-				if len(rejected) > 0 && t.ID == 0 {
-					key := t.CueFingerprint()
-					if r := rejected[key]; r.Reason != "" {
-						delete(rejected, key) // still listed, keep the stored rejection until success
-						if !uncertain && r.Scope == "" {
-							if claimed == nil {
-								claimed = make(map[string]store.CueRejection)
-							}
-							r.Scope = scope
-							claimed[key] = r
-						}
-						reason := currentCueReason(r.Reason)
-						if !uncertain && cueLengthMismatch(reason) && r.RetryAfterMS <= now {
-							cueRows[i].Track = t
-							due = append(due, cueRetry{track: &cueRows[i].Track, prior: r})
-						} else {
-							rep.skip(reason, t.Title)
-						}
-						continue
-					}
-				}
-				work.part = rep
-				work.tracks = append(work.tracks, t)
-				rep.CuePending++
-				continue
+				t.Cue.CacheID = rand.Text()
 			}
 		}
 		rep.Roots[roots[t.Root]].Tracks++
@@ -760,9 +740,6 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			changed = append(changed, t)
 			rep.Added++
 		}
-	}
-	if scope != "" {
-		l.queueCues(work, rep, due)
 	}
 	l.mu.Unlock()
 	lit, err := l.st.TracksAt(ctx, slices.Collect(maps.Keys(hearts)))
@@ -810,15 +787,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		n += int64(len(part))
 	}
 	gone = nil
-	if !uncertain && (len(rejected) > 0 || len(claimed) > 0) {
-		// Unmatched legacy fingerprints may still belong to another account.
-		maps.DeleteFunc(rejected, func(_ string, r store.CueRejection) bool { return r.Scope != scope })
-		if err := l.st.SaveCueChecks(ctx, id, store.CueChecks{Reject: claimed, Forget: rejected}); err != nil {
-			return err
-		}
-	}
 	pending[prefix] = missing
-	if !uncertain && ctx.Err() == nil && work.generation == l.cueGeneration.Load() {
+	if !uncertain && ctx.Err() == nil && generation == l.cueGeneration.Load() {
 		if f, ok := srv.(interface {
 			confirmOriginals(seen, protected map[string]bool)
 		}); ok {

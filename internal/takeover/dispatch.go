@@ -494,6 +494,10 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 				h, err = d.Streams.Song(rt.Path, rt.Label(), length)
 			}
 		}
+		if m.Cue != nil && m.Cue.Local == nil && h != nil && err == nil {
+			length = h.Duration
+			rt.DurationMS = length.Milliseconds()
+		}
 		if !wma && h != nil && h.Lossless() && d.Store != nil {
 			if dv, e := d.Store.Device(context.Background(), dev); e == nil && xiaomi.NoFLAC(dv.Hardware) {
 				if dv.MP3Off {

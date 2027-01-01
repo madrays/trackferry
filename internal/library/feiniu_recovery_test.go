@@ -174,15 +174,11 @@ func TestFeiniuCueDurationBounds(t *testing.T) {
 				}
 				return
 			}
-			pending := len(songs)
-			if tc.lengths[len(tc.lengths)-1] == 0 {
-				pending--
-			}
 			resp, err := f.manager.Open(t.Context(), "g1", "")
 			if resp != nil {
 				resp.Body.Close()
 			}
-			if f.Status().Last.CuePending != pending || f.OriginalOnly("fn:g1") || !errors.Is(err, feiniu.ErrCue) {
+			if f.Size() != len(songs) || f.Status().Last.CuePending != 0 || f.OriginalOnly("fn:g1") || !errors.Is(err, feiniu.ErrCue) {
 				t.Fatal(f.Status().Last, err)
 			}
 		})

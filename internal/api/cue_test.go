@@ -129,6 +129,15 @@ func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	song, ok := lib.ByPath("fn:cue")
+	if !ok || song.Cue == nil || song.Size != 0 || song.Cue.Version != "" || starts.Load() != 0 || !s.Stream.Openable(song.Path) {
+		t.Fatal("not listed before first play", song)
+	}
+	first := httptest.NewRecorder()
+	s.hereAudio(first, httptest.NewRequest("GET", "/?track="+strconv.FormatInt(song.ID, 10), nil))
+	if first.Code != 200 || !bytes.Equal(first.Body.Bytes(), audio) || starts.Load() != 1 {
+		t.Fatal(first.Code, first.Body.Len(), starts.Load())
+	}
+	song, ok = lib.Track(song.ID)
 	if !ok || song.Size != int64(len(audio)) || song.DurationMS != 1920 || song.Format != "mp3" || song.Bits != 0 {
 		t.Fatalf("track %+v report %+v", song, lib.Status().Last)
 	}
@@ -253,24 +262,17 @@ func testFeiniuVerifiedPlayback(t *testing.T, kind string) {
 	changed.Store(true)
 	s.Stream.MP3.SetDir(t.TempDir())
 	path := clientAPI + "/download/" + id
-	if r := clientCall(h, "GET", path, token, "", nil, ""); r.Code != 502 || s.Stream.Openable(song.Path) {
-		t.Fatal("old version still available", r.Code)
+	if r := clientCall(h, "GET", path, token, "", nil, ""); r.Code != 502 || !s.Stream.Openable(song.Path) {
+		t.Fatal("old version reused or retry blocked", r.Code)
 	}
 	if err := lib.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(5 * time.Second)
-	for lib.Status().Last.CuePending != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("reverification did not finish")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	next, ok := lib.Track(song.ID)
-	if !ok || !s.Stream.Openable(song.Path) || next.Cue.Version == song.Cue.Version {
-		t.Fatal("next scan did not publish a new version")
+	if next, ok := lib.Track(song.ID); !ok || !s.Stream.Openable(song.Path) || next.Cue.Version != "" {
+		t.Fatal("stale copy remained")
 	}
 	w = clientCall(h, "GET", path, token, "", map[string]string{"Range": "bytes=123-456", "If-Range": etag}, "")
+	next, _ := lib.Track(song.ID)
 	want := bytes.Clone(audio)
 	want[len(want)-1]++
 	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), want) || w.Header().Get("ETag") != strconv.Quote(next.Cue.Version) {

@@ -42,7 +42,7 @@ type TrackRow struct {
 	DiscNo  int `json:"disc_no,omitempty"`
 	// FilePath 保存远程曲库服务器上报的原始磁盘/逻辑路径，仅供后端构树与脱敏计算，禁止直接序列化输出。
 	FilePath string `json:"-"`
-	// Cue is immutable and only present on verified independent songs.
+	// Cue also protects listed cuts before their first conversion.
 	Cue *media.Cue `json:"-"`
 	// ListRoot is populated only on the published index. Physical paths never include it.
 	ListRoot string `json:"-"`
@@ -209,7 +209,8 @@ func saveTracks(ctx context.Context, tx *sql.Tx, scanID int64, changed []TrackRo
 			var id int64
 			var cue string
 			if t.Cue != nil {
-				if t.Cue.Version == "" || t.Cue.CacheID == "" {
+				pending := t.Cue.Local == nil && t.Cue.Source.Scope != "" && t.GUID != "" && t.Path == "fn:"+t.GUID && t.Format == "mp3" && t.Size == 0
+				if t.Cue.CacheID == "" || t.Cue.Version == "" && !pending {
 					return errors.New("未验证的分轨")
 				}
 				b, err := json.Marshal(t.Cue)
@@ -647,7 +648,9 @@ func (t TrackRow) CueFingerprint() string {
 	if t.Cue == nil {
 		return ""
 	}
-	raw, _ := json.Marshal([]any{t.GUID, t.Cue.Source, t.FilePath, t.AddedMS})
+	src := t.Cue.Source
+	src.AlbumMS = 0 // group evidence was not part of the old reservation
+	raw, _ := json.Marshal([]any{t.GUID, src, t.FilePath, t.AddedMS})
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
@@ -698,29 +701,9 @@ func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) er
 		return err
 	}
 	defer tx.Rollback()
-	var ids map[string]int64
-	if len(c.Forget) > 0 && len(c.Verified) > 0 {
-		ids = make(map[string]int64)
-		for _, t := range c.Verified {
-			if t.ID != 0 || t.Cue == nil || t.Cue.Source.Scope == "" {
-				continue
-			}
-			key := t.CueFingerprint()
-			r := c.Forget[key]
-			if r.TrackID <= 0 || r.Scope != t.Cue.Source.Scope {
-				continue
-			}
-			// Only a unique, still-current reservation is usable. saveTracks
-			// separately checks whether a live row has taken the number.
-			var owned bool
-			if err := tx.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE fingerprint=? AND scope=?)=1
-				FROM cue_rejections WHERE track_id=?`, key, r.Scope, r.TrackID).Scan(&owned); err != nil {
-				return err
-			}
-			if owned {
-				ids[t.Path] = r.TrackID
-			}
-		}
+	ids, err := reservedCueIDs(ctx, tx, c.Verified, c.Forget)
+	if err != nil {
+		return err
 	}
 	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, ids); err != nil {
 		return err
@@ -742,6 +725,60 @@ func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) er
 		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=? AND scope=?", key, r.Scope); err != nil {
 			return err
 		}
+	}
+	return tx.Commit()
+}
+
+// Restore only IDs reserved for this exact source by pre-upgrade scans.
+func reservedCueIDs(ctx context.Context, tx *sql.Tx, tracks []TrackRow, forget map[string]CueRejection) (map[string]int64, error) {
+	var ids map[string]int64
+	if len(forget) > 0 && len(tracks) > 0 {
+		ids = make(map[string]int64)
+		for _, t := range tracks {
+			if t.ID != 0 || t.Cue == nil || t.Cue.Source.Scope == "" {
+				continue
+			}
+			key := t.CueFingerprint()
+			r := forget[key]
+			if r.TrackID <= 0 || r.Scope != t.Cue.Source.Scope {
+				continue
+			}
+			// Only a unique, still-current reservation is usable. saveTracks
+			// separately checks whether a live row has taken the number.
+			var owned bool
+			if err := tx.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE fingerprint=? AND scope=?)=1
+				FROM cue_rejections WHERE track_id=?`, key, r.Scope, r.TrackID).Scan(&owned); err != nil {
+				return nil, err
+			}
+			if owned {
+				ids[t.Path] = r.TrackID
+			}
+		}
+	}
+	return ids, nil
+}
+
+// MeasureCue updates only output metadata. A concurrently edited favourite,
+// title or list reference must not be overwritten by an older snapshot.
+func (s *Store) MeasureCue(ctx context.Context, t TrackRow, prior string) error {
+	data, err := json.Marshal(t.Cue)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE tracks SET cue=?,size=?,duration_ms=?,sample_rate=? WHERE id=? AND path=? AND guid=? AND json_extract(NULLIF(cue,''),'$.CacheID')=?`, string(data), t.Size, t.DurationMS, t.SampleRate, t.ID, t.Path, t.GUID, prior)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrSnapshotChanged
+	}
+	if _, err := recordLibraryChangeTx(ctx, tx, EntityTrack, strconv.FormatInt(t.ID, 10), ChangeUpsert); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

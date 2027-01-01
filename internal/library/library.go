@@ -128,10 +128,8 @@ type Library struct {
 	// and the music directory is then not scanned.
 	Servers       []Server
 	CueCache      CueCache
-	cueJobs       chan *cueBatch
 	cueGeneration atomic.Uint64
-	cueAttempts   map[string]cueAttempt // mu, transient failures still in the verification queue
-	cueAttemptSeq uint64
+	cueLoads      sync.Map // pending generation -> *cueLoad, shared by play, download and preload
 	// FolderBlock says why the music folder cannot serve ("" when it can); nil: it always can.
 	FolderBlock func() string
 
@@ -183,7 +181,7 @@ type Library struct {
 // New returns a Library over dir. Call Run to load the index and keep it fresh.
 func New(dir string, st *store.Store, log *slog.Logger) *Library {
 	return &Library{dir: dir, st: st, log: log, idx: newIndex(nil), trigger: make(chan struct{}, 1), retimed: make(chan struct{}, 1),
-		cueJobs: make(chan *cueBatch, 1), missing: make(missingByServer), mvs: mvState{wake: make(chan struct{}, 1)}}
+		missing: make(missingByServer), mvs: mvState{wake: make(chan struct{}, 1)}}
 }
 
 // Dir 返回当前生效的音乐文件夹路径。
@@ -603,9 +601,6 @@ func (l *Library) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	workers.Go(func() { l.runVideoHeads(ctx) })
-	if l.CueCache != nil {
-		workers.Go(func() { l.runCues(ctx) })
-	}
 	failed := 0
 	startup := true
 	for {
@@ -813,7 +808,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 	}
 	rep := &Report{StartedMS: started.UnixMilli(), Source: "files", Roots: []RootReport{}}
 	l.mu.Lock()
-	work := &cueBatch{scanID: id, generation: l.cueGeneration.Add(1), report: rep}
+	generation := l.cueGeneration.Add(1)
 	l.running, l.seen, l.cur = true, 0, rep
 	l.mu.Unlock()
 	defer func() {
@@ -825,20 +820,12 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			state, rep.Error = "failed", err.Error()
 			l.loaded = false
 		}
-		added, removed := rep.Added, rep.Removed // 后台分轨核对也会更新这两个数
+		added, removed := rep.Added, rep.Removed
 		raw, _ := json.Marshal(rep)
 		l.running, l.cur, l.last = false, nil, rep
 		l.mu.Unlock()
 		if e := l.st.FinishScan(bg, id, state, string(raw), time.Now()); e != nil {
 			l.log.Warn("曲库　同步结果没有存上", "原因", e)
-		}
-		if len(work.tracks) > 0 && ctx.Err() == nil {
-			// Only the latest scan may publish. The worker also checks generation before writing.
-			select {
-			case <-l.cueJobs:
-			default:
-			}
-			l.cueJobs <- work
 		}
 		message := "曲库　同步结束"
 		if err == nil && failures.first != nil {
@@ -886,12 +873,11 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			rep.Parts = append(rep.Parts, part)
 			l.mu.Unlock()
 		}
-		err := l.sync(ctx, id, part, srv, missing, work, failures)
+		err := l.sync(ctx, id, part, srv, missing, generation, failures)
 		l.mu.Lock()
 		part.FinishedMS = time.Now().UnixMilli()
 		if part != rep {
 			rep.Total += part.Total
-			rep.CuePending += part.CuePending
 			rep.Added += part.Added
 			rep.Removed += part.Removed
 			rep.Skipped += part.Skipped

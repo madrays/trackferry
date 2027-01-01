@@ -197,8 +197,11 @@ func TestFeiniuWMAAfterRejectedCut(t *testing.T) {
 	f := &fakeRemote{linked: true, songs: []feiniu.Song{s}, total: 1}
 	cache := &fakeCueCache{failures: map[string]error{s.GUID: feiniu.ErrCueLength}}
 	l.Servers, l.CueCache = []Server{Feiniu{f}}, cache
-	if r := finishCueScan(t, l, 1); r.SkippedBy[cueBadLength] != 1 || l.Size() != 0 {
+	if r := finishCueScan(t, l, 0); r.Skipped != 0 || l.Size() != 1 {
 		t.Fatal(r)
+	}
+	if _, err := l.Media("fn:g1").Ready(ctx); !errors.Is(err, feiniu.ErrCueLength) {
+		t.Fatal(err)
 	}
 	f.songs[0].Cue = false
 	if r := finishCueScan(t, l, 0); r.Skipped != 0 || cache.verified != 1 {
@@ -268,7 +271,7 @@ func TestFeiniuWMAKeepsSongIdentityAndCuePriority(t *testing.T) {
 	}
 	songs[3].Audio.Codec = "DTS"
 	f.sync(t, songs)
-	if r := f.Status().Last; f.Size() != 3 || r.CuePending != 3 || r.Skipped != 0 || f.probes.Load() != 0 {
+	if r := f.Status().Last; f.Size() != 6 || r.CuePending != 0 || r.Skipped != 0 || f.probes.Load() != 0 {
 		t.Fatal(r, f.Size(), f.probes.Load())
 	}
 	for p, format := range map[string]string{"fn:g1": "wma", "fn:g5": "wav", "fn:g6": "flac"} {
@@ -283,9 +286,7 @@ func TestFeiniuWMAKeepsSongIdentityAndCuePriority(t *testing.T) {
 		resp.Body.Close()
 	}
 	wma, _ := f.ByPath("fn:g1")
-	if err := f.verifyCues(t.Context(), <-f.cueJobs); err != nil {
-		t.Fatal(err)
-	}
+	measureCuts(t, f.Library, 3)
 	for _, s := range songs[1:4] {
 		row, ok := f.ByPath("fn:" + s.GUID)
 		if !ok || row.Cue == nil || row.Cue.Source.DTS != s.DTS() || row.Format != "mp3" || row.Size != 120000 ||
