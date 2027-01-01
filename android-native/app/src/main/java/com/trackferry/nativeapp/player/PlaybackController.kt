@@ -1075,6 +1075,29 @@ class PlaybackController(
         else -> null
     }
 
+    private var reportedOnline = -1L
+    private var nextOnlineReport = 0L
+    private var onlineReport: Job? = null
+
+    // 单独点歌也有播放编号。只转达出声时的播放器位置，留不留、何时留由服务端判断。
+    private fun reportOnlineProgress(track: Track, positionMs: Long) {
+        if (!networkStream || installedOccurrence != occurrence || ':' !in track.id) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (reportedOnline == occurrence && (now < nextOnlineReport || onlineReport?.isActive == true)) return
+        val network = activeNetworkRepository()?.takeUnless { it.isOffline } ?: return
+        val owner = network.ListSession()
+        val play = occurrence
+        reportedOnline = play
+        nextOnlineReport = now + 5_000L
+        onlineReport = scope.launch {
+            try {
+                if (owner.reportOnlineProgress(track.id.removePrefix("online:"), play, positionMs) &&
+                    reportedOnline == play) nextOnlineReport = Long.MAX_VALUE
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* 下次只发最新位置。 */ }
+        }
+    }
+
     private fun reportPlaylistProgressIfActive(finished: Boolean, force: Boolean = false) {
         if (store.state.value.outputTargetId != "local") return
         val plId = activePlaylistId ?: return
@@ -2437,6 +2460,7 @@ class PlaybackController(
                         actualDur = exo.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: track.durationMs
                         nextPos = exo.currentPosition.coerceAtLeast(0L)
                         store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
+                        reportOnlineProgress(track, nextPos)
                         val end = listening.sleepPlan.value?.matchesEnd("local", occurrence) == true
                         if (!preferDownloads && !end)
                             nextAudio?.tick(nextPos, actualDur - nextPos, exo.totalBufferedDuration, exo.isLoading)
@@ -2560,6 +2584,7 @@ class PlaybackController(
         nextAudio?.withdraw()
         listening.clearPhoneTimer()
         catalogJob?.cancel()
+        onlineReport?.cancel()
         reportJob?.cancel()
         handoffEpoch++
         loadJob?.cancel()

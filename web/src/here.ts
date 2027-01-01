@@ -808,6 +808,8 @@ function element() {
     }
     mark({ on: true, waiting: false, reconnecting: false, unseekable: !canSeek, ...(missedSeek ? { at: nativePosition(a) } : {}), ...(missedSeek || !canSeek ? { seeking: null } : {}) });
     if (!document.hidden) revived = 0;
+    // 换歌时的 at 可能早于取流，预取文件也只有现在才算真正开始播放。
+    if (current?.online && current.key === loaded) report();
   });
   a.addEventListener('seeking', () => {
     if (!loaded || !a.seeking) return;
@@ -868,7 +870,7 @@ function element() {
     ahead(a);
     if (Date.now() - lastSaved > 5000 && s.seeking === null && wanted === null) {
       lastSaved = Date.now();
-      if (lastSaved - lastReport >= 15_000) report(); else keep();
+      if (lastSaved - lastReport >= (hereSong(s)?.online ? 10_000 : 15_000)) report(); else keep();
       savePlaylistPosition();
     }
   });

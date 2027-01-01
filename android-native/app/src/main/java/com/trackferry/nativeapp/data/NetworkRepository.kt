@@ -895,6 +895,11 @@ class NetworkRepository(
             response.getOrThrow()
         }
 
+        suspend fun reportOnlineProgress(key: String, play: Long, positionMs: Long): Boolean {
+            val (base, token) = connection()
+            return apiService.reportOnlineProgress(base, token, key, play, positionMs) && current()
+        }
+
         fun catalogBase(): String = connection().first
 
         /** 会话里的曲库歌缺少文件格式。按批补齐对应镜像的字段，后续播放仍取当前线路。 */

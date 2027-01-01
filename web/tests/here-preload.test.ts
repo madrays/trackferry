@@ -675,6 +675,29 @@ test('账号变化先撤销待播，确认仍是本人可恢复，换人连正�
   assert.equal(hereSong(hereNow()), null);
 });
 
+test('在线预取交给播放器后，从出声起定期报真实位置', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  await play('demo:2');
+  await progress();
+  here.next();
+  await settle();
+  const start = nas.sent.length;
+  audio.ready();
+  await settle();
+  for (let i = 1; i <= 4; i++) {
+    now += 5100;
+    audio.tick(i * 5.1);
+    await settle();
+  }
+  const positions = nas.sent.slice(start).flatMap(({ body }) => body?.ops ?? [])
+    .filter((op) => op.op === 'at' && !op.paused && op.slot === 1)
+    .map((op) => op.position_ms);
+  assert.equal(positions[0], 0);
+  assert.equal(positions.at(-1), 20400);
+  assert.ok(positions.some((ms) => ms > 0 && ms < 20000));
+});
+
 test('预取不记播放，命中在线原版本时不沿用旧代放音源，解码回退后恢复普通取流', async () => {
   const key = 'demo:2';
   const previous = { source: 'other', upstream: 'other', kbps: 128 };

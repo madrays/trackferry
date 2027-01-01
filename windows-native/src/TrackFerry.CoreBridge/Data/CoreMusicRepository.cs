@@ -1148,6 +1148,22 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
     // ==================== P8: 歌单进度（int64 track_id / online + session_ms + sampled_ms） ====================
 
+    internal async Task<bool> ReportOnlineProgressAsync(string id, long play, double seconds)
+    {
+        if (IsSandboxMode || !double.IsFinite(seconds) || seconds < 0) return false;
+        var key = id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? id[7..] : id;
+        var payload = new { online = key, play, position_ms = (long)(seconds * 1000) };
+        var (ok, body) = await SendClientV1Async(HttpMethod.Put, "/api/client/v1/online/progress", payload, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (!ok) return body.Length > 0; // 旧服务不接受这个请求。断线时则留给下一次报告。
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && GetBool(doc.RootElement, "done");
+        }
+        catch (JsonException) { return true; }
+    }
+
     public Task SavePlaylistProgressAsync(string playlistId, string trackId, TimeSpan position, CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

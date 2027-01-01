@@ -225,6 +225,20 @@ impl TrackFerryClient {
         Ok(())
     }
 
+    /// 本机出声后报告当前在线版本的位置。返回 true 时本次播放无需再报。
+    pub fn report_online_progress(
+        &self,
+        track_id: &str,
+        play: u64,
+        position_ms: u64,
+    ) -> TfResult<bool> {
+        let key = track_id.strip_prefix("online:").unwrap_or(track_id);
+        let body = serde_json::json!({"online": key, "play": play, "position_ms": position_ms});
+        let reply: serde_json::Value =
+            self.put_json("/api/client/v1/online/progress", &body, true)?;
+        Ok(reply["done"].as_bool().unwrap_or(false))
+    }
+
     /// 拉取音频流或离线下载分片（支持标准 HTTP `Range` 与 `ETag`）。
     pub fn fetch_audio_range(
         &self,
@@ -1016,7 +1030,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
-            for stream in listener.incoming().take(5) {
+            for stream in listener.incoming().take(6) {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut req_line = String::new();
@@ -1034,10 +1048,8 @@ mod tests {
                         }
                     }
                 }
-                if content_len > 0 {
-                    let mut body = vec![0u8; content_len];
-                    let _ = reader.read_exact(&mut body);
-                }
+                let mut payload = vec![0u8; content_len];
+                reader.read_exact(&mut payload).unwrap();
 
                 let (status, extra_headers, body) = if req_line
                     .starts_with("GET /api/client/v1/ping")
@@ -1068,6 +1080,16 @@ mod tests {
                         "206 Partial Content",
                         "Content-Type: application/octet-stream\r\nETag: \"v1-audio\"\r\nContent-Range: bytes 0-3/8\r\n",
                         b"FLAC".to_vec(),
+                    )
+                } else if req_line.starts_with("PUT /api/client/v1/online/progress ") {
+                    assert_eq!(
+                        serde_json::from_slice::<serde_json::Value>(&payload).unwrap(),
+                        serde_json::json!({"online":"demo:1", "play":3, "position_ms":5123})
+                    );
+                    (
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        br#"{"done":true}"#.to_vec(),
                     )
                 } else if req_line.starts_with("POST /api/client/v1/logout") {
                     (
@@ -1120,6 +1142,9 @@ mod tests {
         assert_eq!(chunk.total_bytes, Some(8));
         assert_eq!(chunk.etag.as_deref(), Some("\"v1-audio\""));
 
+        assert!(client
+            .report_online_progress("online:demo:1", 3, 5123)
+            .unwrap());
         client.logout().unwrap();
         assert!(client.profile_snapshot().unwrap().token.is_none());
 
