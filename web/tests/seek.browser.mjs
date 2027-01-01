@@ -145,6 +145,21 @@ await check('两个网页：另一页换了列表，这页拖动后新开的页�
   assert.deepEqual(await a.evaluate(async () => { await pause(); here.toggle(); return disk(); }), { at: 24000, same: true, on: 1 });
 });
 
+await check('两个网页：拖动后另一页的旧存档才写完，新页接着拖到的位置', async ({ tab }) => {
+  const current = await tab(), other = await tab();
+  await current.evaluate(async () => { begin(); await built(); await pause(); });
+  await other.evaluate(() => playSongsHere('另一份', songs.slice(1).map(listedHere)));
+  await other.waitForFunction(() => hereSong(hereNow())?.slot !== undefined);
+  await current.waitForFunction(() => disk()?.same && disk().on === 2);
+  await current.evaluate(() => here.seek(44000));
+  await other.waitForFunction(() => disk()?.at === 44000);
+  // 模拟另一页已通过归属检查，列表和进度却晚于这次拖动才写进共享存储。
+  await other.evaluate(() => {
+    for (const key of ['trackferry.play.list', 'trackferry.play']) localStorage.setItem(key, sessionStorage.getItem(key));
+  });
+  assert.deepEqual(await (await tab()).evaluate(() => [hereNow().count, view().on, view().at]), [3, 1, 44000]);
+});
+
 await check('单放一首，加载中连拖：后面随机的歌照样接上', async ({ tab }) => {
   for (const known of [false, true]) {
     const p = await tab();

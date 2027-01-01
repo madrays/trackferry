@@ -625,6 +625,12 @@ addEventListener('online', networkChanged);
 addEventListener('storage', (e) => {
   if (!e.key || e.key === preloadKey) applyPrefs(savedPrefs());
   if (!e.key || (e.key === TAB_KEY && e.newValue !== tab)) cancelPendingPlay();
+  // 另一页刚检查过归属，这页就接手了。若它晚写的列表或进度还在，才整份重存。
+  if ((e.key === KEY || e.key === LIST_KEY) && mine && activeTab() === tab &&
+      e.storageArea === localStorage && localStorage.getItem(e.key) === e.newValue) {
+    written = undefined;
+    keep();
+  }
 });
 function changedAudio(change?: AudioChange) {
   if (!status.ready && !status.pending) return;
