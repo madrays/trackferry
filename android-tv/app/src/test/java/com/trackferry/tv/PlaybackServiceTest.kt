@@ -34,17 +34,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [32], manifest = Config.NONE, qualifiers = "finger")
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackServiceTest {
-    private fun start(touch: Boolean, on: Boolean, check: PlaybackService.(MediaSession) -> Unit = {}) {
+    private fun start(
+        touch: Boolean, on: Boolean, beforeRestore: ((Player) -> Unit)? = null,
+        check: PlaybackService.(MediaSession) -> Unit = {},
+    ) {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, touch)
         // 同一个进程里入口一旦显示就不会再隐藏。每次模拟冷启动。
         (CarMode.offered as MutableStateFlow).value = false
         app.getSharedPreferences("car", 0).edit().putBoolean("on", on).putString("keep", CarKeep.Off.key).apply()
-        val service = Robolectric.buildService(PlaybackService::class.java).create()
+        val service = Robolectric.buildService(PlaybackService::class.java)
         try {
             val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
                 app.packageName, 1, 1, 1, 1, true, Bundle.EMPTY, false)
-            val session = requireNotNull(service.get().onGetSession(controller))
+            fun create() = requireNotNull(service.create().get().onGetSession(controller))
+            // resolveInCar 的第一步在 IO 线程打开 CarStore。只在要验证恢复中操作时挡住它，
+            // 保证播放意愿已装入、列表还没回填，不依赖后台线程比测试慢。
+            val session = if (beforeRestore == null) create() else synchronized(CarStore) {
+                create().also { beforeRestore(it.player) }
+            }
             assertTrue(session.player is ExoPlayer)
             assertEquals(touch, CarMode.offered.value)
             assertEquals(on, CarMode.on.value)
@@ -305,9 +313,11 @@ class PlaybackServiceTest {
             """{"revision":"saved","car_playing":true,"queue":[{"id":42}]}""").apply()
         CarNet.lost()
         try {
-            start(true, true) { session ->
-                assertEquals(0, session.player.mediaItemCount)
-                session.player.pause()
+            start(true, true, beforeRestore = { player ->
+                assertTrue(player.playWhenReady)
+                assertEquals(0, player.mediaItemCount)
+                player.pause()
+            }) { session ->
                 waitForQueue(session.player)
                 assertFalse(session.player.playWhenReady)
             }
