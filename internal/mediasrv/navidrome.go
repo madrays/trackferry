@@ -186,6 +186,9 @@ func (n *Navidrome) Open(ctx context.Context, guid, rng string) (*http.Response,
 		return nil, err
 	}
 	resp, err := c.Get(ctx, c.Original(guid), rng)
+	if err != nil && ctx.Err() == context.Canceled {
+		return nil, ctx.Err()
+	}
 	if err = n.done(err); err != nil {
 		return nil, err
 	}

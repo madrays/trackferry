@@ -484,6 +484,9 @@ func (j *Jellyfin) stream(ctx context.Context, path string, q url.Values, rng st
 		return nil, err
 	}
 	resp, err := j.request(ctx, a, http.MethodGet, path, q, nil, rng)
+	if err != nil && ctx.Err() == context.Canceled {
+		return nil, ctx.Err() // a stopped song says nothing about the server
+	}
 	j.note(err)
 	if err != nil {
 		return nil, err

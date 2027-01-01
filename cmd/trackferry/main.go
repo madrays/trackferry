@@ -1215,7 +1215,7 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 		srv library.Server
 		t   store.TrackRow
 	}
-	copies := func(rel string) []copyAt {
+	copiesFrom := func(rel string, accept func(library.Server) bool) []copyAt {
 		var out []copyAt
 		all := lib.CopiesAt(rel)
 		for _, t := range all {
@@ -1228,11 +1228,27 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 			if t.Path != rel && (t.Format == "wma" || all[0].Format == "wma" || stream.NeedsCopy(t) || stream.NeedsCopy(all[0])) {
 				continue
 			}
-			if srv := lib.ServerOf(t.Path); srv != nil && t.Remote() && srv.Ready() {
+			if srv := lib.ServerOf(t.Path); srv != nil && t.Remote() && accept(srv) {
 				out = append(out, copyAt{srv, t})
 			}
 		}
 		return out
+	}
+	copies := func(rel string) []copyAt { return copiesFrom(rel, library.Server.Ready) }
+	// A short request (even for favourites) can put a linked media server
+	// in a 30s cooldown. A successful audio probe restores normal selection.
+	streams.RetryRemote = func(rel string) stream.Opener {
+		all := copiesFrom(rel, func(srv library.Server) bool {
+			s, ok := srv.(interface{ CoolingDown() bool })
+			return ok && srv.Linked() && s.CoolingDown()
+		})
+		if len(all) == 0 {
+			return nil
+		}
+		c := all[0]
+		return func(ctx context.Context, rng string) (*http.Response, error) {
+			return c.srv.Open(ctx, c.t.AudioGUID(), rng)
+		}
 	}
 	originalFile := func(t store.TrackRow) stream.OriginalFile {
 		srv := lib.ServerOf(t.Path)

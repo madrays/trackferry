@@ -15,7 +15,7 @@
 | `TRACKFERRY_TV_LISTEN` | `tv_listen` | `:18562` | Android TV 独立 TLS 监听地址，IPv4/IPv6 规则同上。设为 `off` 停用 TV 连接和局域网广播 |
 | `TRACKFERRY_CAST` | `cast` | `on` | 投放到局域网里的 DLNA 和 Chromecast 设备。设为 `off` 不再搜索、也不驱动已打开的设备 |
 | `TRACKFERRY_FFMPEG` | `ffmpeg` | 空 | 转码音乐文件夹里的歌和从飞牛旧 CUE 找回的单曲用的 ffmpeg。空着时用 PATH 里的；默认镜像里没有，见下面“无损转 MP3” |
-| `TRACKFERRY_HOLIDAY_URL` | `holiday_url` | 空 | 音乐闹钟“法定工作日 / 休息日”用的放假安排，平时依次从 jsDelivr 两个节点和 GitHub 拉开源项目 holiday-cn 的数据，缓存在 `data/holidays`，每 12 小时查一次，没拉成 1 小时后重试。这些都连不上时填一个 GitHub 加速地址或自己放的静态文件，`{year}` 换成年份，排在最前面试。一直拿不到某年数据时，那年先按普通周一到周五 / 周末响 |
+| `TRACKFERRY_HOLIDAY_URL` | `holiday_url` | 空 | 音乐闹钟“法定工作日 / 休息日”用的放假安排，平时依次从 jsDelivr 两个节点和 GitHub 拉开源项目 holiday-cn 的数据，缓存在 `data/holidays`，每 12 小时查一次，没拉成 1 小时后重试。明年的来源都返回 404 或年份正确的空列表时，视为还没公布，照常每 12 小时检查。今年的空列表仍算更新失败。这些都连不上时填一个 GitHub 加速地址或自己放的静态文件，`{year}` 换成年份，排在最前面试。一直拿不到某年数据时，那年先按普通周一到周五 / 周末响 |
 | `TRACKFERRY_MP3_CACHE_MB` | `mp3_cache_mb` | — | 已不再使用：转码的 MP3 和线上歌、封面共用一个缓存上限，在「设置 → 设备与安全 → 缓存与空间」里改。旧配置里留着也没关系 |
 | `TRACKFERRY_UPDATE_CHECK` | `update_check` | 开 | `off` 关闭定时检查新版本；页面上的手动检查仍可用 |
 | 无，在管理页设置 | 无 | 直接连接 | 更新代理，“设置 → 关于 → 更新代理”，只用于检查和下载更新 |

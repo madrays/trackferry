@@ -137,11 +137,13 @@ func (b *base) Linked() bool {
 
 // Ready: linked, and the last call did not fail to reach it (or that was a while ago).
 func (b *base) Ready() bool {
-	if !b.Linked() {
-		return false
-	}
+	return b.Linked() && !b.CoolingDown()
+}
+
+// CoolingDown distinguishes a temporary failure from a missing or expired account.
+func (b *base) CoolingDown() bool {
 	f := b.failed.Load()
-	return f == nil || time.Since(f.at) > 30*time.Second
+	return f != nil && time.Since(f.at) <= 30*time.Second
 }
 
 func (b *base) account() (Account, error) {
