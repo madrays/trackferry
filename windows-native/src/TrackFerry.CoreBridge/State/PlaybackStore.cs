@@ -528,6 +528,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public void EnqueueNext(TrackItem track)
     {
+        YieldPreload();
         if (!track.CanPlay) return;
         if (_libraryQueue is not null)
         {
@@ -545,6 +546,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public void EnqueueEnd(TrackItem track)
     {
+        YieldPreload();
         if (!track.CanPlay) return;
         if (_libraryQueue is not null)
         {
@@ -574,6 +576,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// </summary>
     public void MoveQueueItem(int oldIndex, int newIndex)
     {
+        YieldPreload();
         if (oldIndex < 0 || oldIndex >= _queue.Count || newIndex < 0 || newIndex >= _queue.Count || oldIndex == newIndex)
         {
             return;
@@ -594,6 +597,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public void RemoveQueueItem(int index)
     {
+        YieldPreload();
         if (index < 0 || index >= _queue.Count) return;
         if (_libraryQueue is not null)
         {
@@ -956,6 +960,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task NextAsync(CancellationToken ct = default, bool isManual = true)
     {
+        YieldPreload();
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _apiClient is not null)
         {
             BeginRemoteSkip();
@@ -996,6 +1001,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     public async Task PreviousAsync(CancellationToken ct = default)
     {
+        YieldPreload();
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _apiClient is not null)
         {
             BeginRemoteSkip();
@@ -1263,6 +1269,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     private void SaveLocalView()
     {
+        YieldPreload();
         _savedVolumeBeforeMute = _volumeBeforeMute;
         _savedLocalLyrics = CurrentLyrics;
         _savedPlaylistSessionMs = _playlistSessionMs;
@@ -2114,6 +2121,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         if (PendingBackgroundLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
+        if (LocalCache?.TakeTransition() is { } commit)
+        {
+            commit();
+            return;
+        }
         if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
             Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
             Heard(heard);
@@ -2176,8 +2188,14 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     private async void OnAudioEngineTrackEnded(object? sender, EventArgs e)
     {
+        var generation = Volatile.Read(ref _playRequestGeneration);
         try
         {
+            await RunOnUiAsync(AcceptTransition).ConfigureAwait(false);
+            var current = Volatile.Read(ref _playRequestGeneration);
+            if (_disposed || (current == _adoptedGeneration
+                ? _audioEngine.ReadClockSnapshot().IsPlaying != 0
+                : generation != current)) return;
             if (PauseAtEnd)
             {
                 CancelSleep();

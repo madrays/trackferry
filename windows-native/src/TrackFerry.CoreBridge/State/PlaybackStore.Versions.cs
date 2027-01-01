@@ -11,6 +11,7 @@ public sealed partial class PlaybackStore
     public async Task<ApiActionResult> ChangeVersionAsync(TrackItem original, TrackItem replacement, int revision,
         CancellationToken ct = default)
     {
+        if (ViewingLocal) YieldPreload();
         if (!replacement.CanPlay || replacement.IsByName || replacement.Id.Length == 0 || CurrentTrack?.Id != original.Id ||
             revision != QueueRevision || IsSwitchingTrack || _disposed) return new(false, "歌曲已变化或当前版本不可用");
         var position = TimeSpan.FromSeconds(Math.Clamp(DisplayedPositionSeconds, 0,

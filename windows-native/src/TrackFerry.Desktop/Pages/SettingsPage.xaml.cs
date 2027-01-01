@@ -2081,12 +2081,13 @@ public sealed partial class SettingsPage : Page
         if (_isInitializing) return;
         if (sender == ReplayGainCombo)
         {
-            _services.AudioEngine.ReplayGainMode = _vm.ReplayGainMode = GetSelectedTag(ReplayGainCombo) switch
+            _vm.ReplayGainMode = GetSelectedTag(ReplayGainCombo) switch
             {
                 "Track" => ReplayGainMode.Track,
                 "Album" => ReplayGainMode.Album,
                 _ => ReplayGainMode.Off
             };
+            _services.SetPlaybackEffects(_vm.ReplayGainMode, _vm.CrossfadeMs);
             return;
         }
         var change = ++_outputChange;
@@ -2104,7 +2105,8 @@ public sealed partial class SettingsPage : Page
         if (_isInitializing) return;
         var ms = (int)e.NewValue;
         CrossfadeLabel.Text = ms <= 0 ? "切歌淡化：关闭" : $"切歌淡化：{ms} ms";
-        _services.AudioEngine.CrossfadeMs = _vm.CrossfadeMs = ms;
+        _vm.CrossfadeMs = ms;
+        _services.SetPlaybackEffects(_vm.ReplayGainMode, ms);
     }
 
     private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) =>

@@ -37,6 +37,8 @@ public sealed partial class AppServices : IDisposable
         public float EqStereoWidth { get; set; } = 1.0f;
         /// <summary>10 段起的整套音效设置；为空说明是旧版 5 段配置，读取时按预设名迁移。</summary>
         public EqSettings? Eq { get; set; }
+        public ReplayGainMode GainMode { get; set; }
+        public int CrossfadeMs { get; set; }
         public string LyricsColorPresetId { get; set; } = "tidal";
         public float LyricsFontSize { get; set; } = 30f;
         public bool LyricsSingleLine { get; set; } = false;
@@ -230,6 +232,15 @@ public sealed partial class AppServices : IDisposable
     private bool _hotCommentsEnabled = true;
     private OnlineSearchPreferences _onlineSearch = new();
     private PreloadOptions _preload = new();
+    private ReplayGainMode _gainMode;
+    private int _crossfadeMs;
+
+    internal void SetPlaybackEffects(ReplayGainMode mode, int fadeMs)
+    {
+        AudioEngine.ReplayGainMode = _gainMode = mode;
+        AudioEngine.CrossfadeMs = _crossfadeMs = Math.Clamp(fadeMs, 0, 8000);
+        SaveLocalPrefs();
+    }
 
     internal void SetPreload(PreloadOptions options)
     {
@@ -365,6 +376,8 @@ public sealed partial class AppServices : IDisposable
                 return (cache.CachedPath, cache.CachePath, CoreRepository.GetStreamBearer(uri));
             });
         AudioEngine.ApplyDsp(Eq);
+        AudioEngine.ReplayGainMode = _gainMode;
+        AudioEngine.CrossfadeMs = _crossfadeMs;
         SpectrumReader = new AudioSpectrumReader(AudioEngine);
         PlaybackStore = new PlaybackStore(AudioEngine, ActiveRepository, RouteManager, ApiClient);
         PlaybackStore.CurrentTrackChanged += (_, _) => SchedulePlaybackSessionSave();
@@ -1139,6 +1152,8 @@ public sealed partial class AppServices : IDisposable
             _libraryKinds = dto.LibraryKinds;
             _libraryServer = dto.LibraryServer;
             _preload = dto.Preload?.Sanitized() ?? new();
+            _gainMode = Enum.IsDefined(dto.GainMode) ? dto.GainMode : ReplayGainMode.Off;
+            _crossfadeMs = Math.Clamp(dto.CrossfadeMs, 0, 8000);
             _onlineSearch = dto.OnlineSearch is { ShowRestrictedFor: not null } search ? search : new();
             _waterStageEnabled = dto.WaterStageEnabled;
             Eq = dto.Eq is { } saved
@@ -1176,6 +1191,8 @@ public sealed partial class AppServices : IDisposable
                 LibraryServer = _libraryServer,
                 OnlineSearch = _onlineSearch,
                 Preload = _preload,
+                GainMode = _gainMode,
+                CrossfadeMs = _crossfadeMs,
                 WaterStageEnabled = _waterStageEnabled,
                 Eq = Eq with { Bypassed = false },
                 LyricsColorPresetId = LyricsColorPresetId,

@@ -82,6 +82,7 @@ public sealed partial class PlaybackStore
         // 原生单项删除会依次挪动后面的每一行。多选只在后台扫一次，完成之前保留原队列。
         var candidate = await Task.Run(() => new SelectionPlaybackQueue(library.Entries(ct)
             .Where(item => !remove.Contains(item.Index)).Select(item => item.Track ?? UnavailableTrack)), ct);
+        YieldPreload();
         if (ct.IsCancellationRequested || !ViewingLocal || revision != QueueRevision || !ReferenceEquals(_libraryQueue, library) ||
             request != Volatile.Read(ref _queueRequest))
         {
@@ -101,6 +102,7 @@ public sealed partial class PlaybackStore
 
     private ApiActionResult RemoveSelected(IReadOnlyList<QueueHit> hits)
     {
+        YieldPreload();
         if (!ViewingLocal) return new(false, "设备只支持逐首移出，请使用行尾按钮");
         var current = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
         if (hits.Count == 0 || hits.Any(r => r.Revision != QueueRevision || r.Index < 0 || r.Index >= QueueTotalCount))

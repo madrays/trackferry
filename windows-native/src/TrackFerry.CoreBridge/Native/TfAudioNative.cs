@@ -25,8 +25,10 @@ public static class TfAudioNative
 
         if (NativeLibrary.TryLoad(LibraryName, typeof(TfAudioNative).Assembly, null, out var handle))
         {
+            var compatible = NativeLibrary.TryGetExport(handle, "tf_audio_desktop_queue_next", out _) &&
+                NativeLibrary.TryGetExport(handle, "tf_audio_desktop_set_replay_gain", out _);
             NativeLibrary.Free(handle);
-            return true;
+            return compatible;
         }
         return false;
     }
@@ -57,6 +59,19 @@ public static class TfAudioNative
         SafeTfAudioSourceHandle source,
         double replayGainDb,
         byte gaplessPreload);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern IntPtr tf_audio_desktop_prepare_next(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern byte tf_audio_desktop_queue_next(SafeTfAudioHandle handle, SafeTfAudioSourceHandle source, ulong token);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern byte tf_audio_desktop_transitioned(SafeTfAudioHandle handle, ulong token, byte cancel);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern TfNativeStatus tf_audio_desktop_set_replay_gain(SafeTfAudioHandle handle, byte mode);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void tf_audio_desktop_destroy_prepared(IntPtr source);

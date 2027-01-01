@@ -96,6 +96,7 @@ public sealed partial class PlaybackStore
 
         public MvSong? Song()
         {
+            store.AcceptTransition();
             var local = store.ViewingLocal;
             var track = local ? store.CurrentTrack : store._savedLocalTrack;
             if (track is null) return null;

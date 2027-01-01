@@ -516,6 +516,7 @@
                                 <Slider x:Name="CrossfadeSlider" Minimum="0" Maximum="8000" StepFrequency="500" Foreground="{ThemeResource TfStoneBrush}" ValueChanged="OnCrossfadeChanged" />
                             </StackPanel>
                         </Grid>
+                        <TextBlock Text="响度均衡读取歌曲的 ReplayGain 标签，没有标签时保持原音量。淡化仅用于已备好的自动连播，设为 0 时直接衔接。两项都会改变采样，即使使用独占输出。需要位完美播放时请关闭这两项和音效。" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
 

@@ -41,6 +41,7 @@ public sealed partial class PlaybackPreloadTests
     {
         public List<(string Query, string Owner, long? Last)> Requests { get; } = [];
         public int Streams;
+        public string? Handoff;
         public Func<HttpResponseMessage> StreamReply = Audio;
         public int Downloads;
         public int Lyrics;
@@ -52,6 +53,7 @@ public sealed partial class PlaybackPreloadTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/handoff")) Handoff = request.Content!.ReadAsStringAsync(ct).GetAwaiter().GetResult();
             if (uri.Query.Contains("wma=", StringComparison.Ordinal))
             {
                 WmaRequests.Add(uri);
@@ -76,7 +78,7 @@ public sealed partial class PlaybackPreloadTests
         }
     }
 
-    private sealed class Player(CoreMusicRepository repo) : IAudioEngine, IWmaAudioEngine
+    private class Player(CoreMusicRepository repo) : IAudioEngine, IWmaAudioEngine
     {
         public bool WmaSupported;
         public Action<string>? OpenWma;
@@ -166,14 +168,14 @@ public sealed partial class PlaybackPreloadTests
         public PreloadConnection Network = PreloadConnection.Unmetered;
         public readonly List<string> History = [];
 
-        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null)
+        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null, bool seamless = false)
         {
             beforeStart?.Invoke(_dir.CreateSubdirectory("stream-cache").FullName);
             Repo = new(_dir.FullName, "demo", Routes, null, Http, time);
             Repo.ConfigureServer(Config, new(NetworkRouteKind.LanDirect, Root, 0, 1, ""));
             Cache.Bind("demo:7");
             Configure(new());
-            Audio = new(Repo);
+            Audio = seamless ? new SeamPlayer(Repo) : new Player(Repo);
             Store = new(Audio, Repo, Routes, () => Now);
             Store.LocalPlaybackStarted += item => History.Add(item.Id);
         }

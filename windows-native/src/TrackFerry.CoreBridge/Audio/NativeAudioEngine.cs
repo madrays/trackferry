@@ -7,7 +7,7 @@ namespace TrackFerry.CoreBridge.Audio;
 /// 原生 Rust `tf-audio-desktop` 音频引擎封装。
 /// 当原生 DLL 不可用时自动无缝委托至 <see cref="SynthFallbackAudioEngine"/>，确保零崩溃运行。
 /// </summary>
-public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
+public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
 {
     private readonly SafeTfAudioHandle? _nativeHandle;
     private readonly IAudioEngine _fallback;
@@ -36,7 +36,18 @@ public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
     public WasapiOutputMode OutputMode { get; private set; } = WasapiOutputMode.Shared;
     public bool AutoSampleRateSwitch { get; private set; } = true;
     public string? SelectedDeviceId { get; private set; }
-    public ReplayGainMode ReplayGainMode { get; set; } = ReplayGainMode.Track;
+    private ReplayGainMode _replayGainMode = ReplayGainMode.Track;
+    public ReplayGainMode ReplayGainMode
+    {
+        get => _replayGainMode;
+        set
+        {
+            _replayGainMode = value;
+            if (IsNativeBackend)
+                TfAudioNative.tf_audio_desktop_set_replay_gain(_nativeHandle!, (byte)value);
+            _fallback.ReplayGainMode = value;
+        }
+    }
 
     private int _crossfadeMs;
     public int CrossfadeMs
@@ -181,7 +192,7 @@ public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
             }
             else
             {
-                var replayGain = ReplayGainMode == ReplayGainMode.Off ? 0.0 : track.ReplayGainDb;
+                var replayGain = track.ReplayGainDb ?? double.NaN;
                 var nativePreload = (byte)(gaplessPreload ? 1 : 0);
                 if (Uri.TryCreate(streamUri, UriKind.Absolute, out var httpUri) &&
                     (httpUri.Scheme == Uri.UriSchemeHttp || httpUri.Scheme == Uri.UriSchemeHttps))
@@ -391,6 +402,7 @@ public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
         CancellationToken ct = default)
     {
         // 切换设备和 MV 临时借还输出不能交错，只有实际切换成功才更新设置。
+        Interlocked.Increment(ref _outputRevision);
         await _outputGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -484,7 +496,12 @@ public sealed class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
         {
             if (ReachedEnd(snap))
             {
-                ThreadPool.QueueUserWorkItem(_ => TrackEnded?.Invoke(this, EventArgs.Empty));
+                var generation = Volatile.Read(ref _loadGeneration);
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    if (generation == Volatile.Read(ref _loadGeneration) && IsNativeActiveForCurrentTrack)
+                        TrackEnded?.Invoke(this, EventArgs.Empty);
+                });
             }
             return snap;
         }

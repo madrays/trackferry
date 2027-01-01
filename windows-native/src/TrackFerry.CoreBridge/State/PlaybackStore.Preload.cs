@@ -14,6 +14,7 @@ public sealed partial class PlaybackStore
     private DateTimeOffset? _sleepUntil;
     private bool _barScrubbing;
     private int _handingOff;
+    private long _adoptedGeneration = -1;
 
     // 主窗口的进度预览由底栏自己显示，不能改动歌词跟随的时钟。
     public void SetBarScrubbing(bool active)
@@ -32,19 +33,23 @@ public sealed partial class PlaybackStore
         }
     }
 
+    public void OutputChanging() => DiscardPrediction();
+
     private void YieldPreload()
     {
         _stableFrom = double.NaN;
         LocalCache?.Interrupt();
+        AcceptTransition();
     }
 
     private void DiscardPrediction()
     {
         _stableFrom = double.NaN;
         LocalCache?.Reset();
+        AcceptTransition();
     }
 
-    partial void OnPlaybackModeChanged(PlaybackMode value) => DiscardPrediction();
+    partial void OnPlaybackModeChanging(PlaybackMode value) => DiscardPrediction();
     partial void OnActiveOutputTargetChanged(OutputTarget value)
     {
         ForgetSpeakerSleepView();
@@ -75,6 +80,44 @@ public sealed partial class PlaybackStore
     private Task StopLocalAudioAsync(CancellationToken ct) =>
         LocalCache is { } cache ? cache.StopAsync(_audioEngine, ct) : _audioEngine.StopAsync(ct);
 
+    private void AcceptTransition() => LocalCache?.TakeTransition()?.Invoke();
+
+    // 引擎已经接手，只发布新位置。重开文件会丢掉已播放的部分，Navigate 还可能重洗随机列表。
+    private void AdoptNext(long generation, int index, LibraryPlaybackQueue.Selection? selection)
+    {
+        if (_disposed || !ViewingLocal || generation != Volatile.Read(ref _playRequestGeneration)) return;
+        TrackItem track;
+        if (selection != null)
+        {
+            _libraryIndex = selection.Index;
+            ApplyLibraryPage(selection.Page, keepPrediction: true);
+            track = selection.Track;
+        }
+        else
+        {
+            CurrentQueueIndex = _clientQueue?.Select(index) ?? index;
+            track = _queue[CurrentQueueIndex];
+            NotifyQueueChanged(keepPrediction: true);
+        }
+        _stableFrom = double.NaN;
+        _adoptedGeneration = Interlocked.Increment(ref _playRequestGeneration);
+        Interlocked.Exchange(ref _pendingHistory, -1);
+        _searchChoice = null;
+        CancelSeek();
+        var clock = _audioEngine.ReadClockSnapshot();
+        CurrentTrack = track;
+        PositionSeconds = clock.PositionSeconds;
+        DurationSeconds = clock.DurationSeconds > 0 ? clock.DurationSeconds : track.Duration.TotalSeconds;
+        BufferedSeconds = clock.BufferedSeconds;
+        IsBuffering = IsSwitchingTrack = false;
+        OnPropertyChanged(nameof(DisplayedPositionSeconds));
+        ReloadLyricsFor(track);
+        CurrentTrackChanged?.Invoke(this, track);
+        PlaybackStateChanged?.Invoke(this, IsPlaying);
+        Heard(track);
+        _ = ReportProgressAsync(force: true);
+    }
+
     private void ConsiderPreload(in TfAudioClockSnapshot snap)
     {
         if (LocalCache is not { } cache) return;
@@ -87,8 +130,8 @@ public sealed partial class PlaybackStore
             _barScrubbing || Volatile.Read(ref _handingOff) > 0 ||
             Volatile.Read(ref _choosingLibrary) == Volatile.Read(ref _queueRequest) ||
             !IsPlaying || snap.IsPlaying == 0 || IsBuffering || IsSwitchingTrack || _hasPendingSeek || _isUserScrubbing ||
-            CurrentTrack is not { CanPlay: true } current || PlaybackMode == PlaybackMode.RepeatOne ||
-            _routeManager.CurrentRoute is not (NetworkRouteKind.LanDirect or NetworkRouteKind.WanHttps) ||
+            CurrentTrack is not { CanPlay: true } current ||
+            _routeManager.CurrentRoute is not (NetworkRouteKind.LanDirect or NetworkRouteKind.WanHttps or NetworkRouteKind.Disconnected) ||
             !double.IsFinite(left) || left <= 0 || at < 0 || PauseAtEnd || SleepOnLocal && _sleepUntil is { } end && (end - now).TotalSeconds <= left)
         {
             if (!double.IsNaN(_stableFrom)) YieldPreload();
@@ -114,17 +157,22 @@ public sealed partial class PlaybackStore
         var index = library is null ? CurrentQueueIndex : _libraryIndex;
         var count = QueueTotalCount;
         // 随机队列已排好。到尾重新洗牌前没有确定的下一项，不能用普通队列的 Navigate 试走。
-        if (count < 2 || index < 0 || PlaybackMode == PlaybackMode.Shuffle && index == count - 1 && count > 2) return;
+        if (count < 1 || index < 0 || PlaybackMode == PlaybackMode.Shuffle && index == count - 1 && count > 2) return;
         var next = QueueRules.Next(count, index, PlaybackMode, false, _shuffleSeed);
-        if (next < 0 || next >= count || next == index) return;
+        if (next < 0 || next >= count) return;
         var row = library is null ? _queue[next] : null;
         var wrap = PlaybackMode is PlaybackMode.RepeatAll or PlaybackMode.Shuffle;
+        var generation = Volatile.Read(ref _playRequestGeneration);
+        LibraryPlaybackQueue.Selection? selection = null;
         TrackItem? Predict()
         {
-            // 整库 Select 只读快照。和正式切歌一样跨页跳过已移出的歌，只带回一行。
-            var candidate = library is null ? row : library.Select(next, 1, 1, wrap, null)?.Track;
-            return candidate?.Id == current.Id ? null : candidate;
+            // 与正常切歌一样跳过已移出的歌。后台取回目标页，接管时不用再做一次磁盘读取。
+            if (library is null) return row;
+            selection = library.Select(next, QueuePageSize, 1, wrap, null);
+            return selection?.Track;
         }
-        cache.Start(Predict, _routeManager.ResolveEffectiveQuality(), () => _audioEngine.HasCompleteSource, _utcNowProvider);
+        var localOnly = next == index || row?.Id == current.Id || _routeManager.CurrentRoute == NetworkRouteKind.Disconnected;
+        cache.Start(Predict, _routeManager.ResolveEffectiveQuality(), () => _audioEngine.HasCompleteSource, _utcNowProvider,
+            _audioEngine as IGaplessEngine, () => AdoptNext(generation, next, selection), localOnly);
     }
 }

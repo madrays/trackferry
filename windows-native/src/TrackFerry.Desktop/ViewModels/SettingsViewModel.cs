@@ -53,6 +53,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var mode = IsExclusiveMode ? WasapiOutputMode.ExclusiveBitPerfect : WasapiOutputMode.Shared;
         var device = SelectedDevice;
+        _services.PlaybackStore.OutputChanging();
         var engine = _services.AudioEngine;
         var ok = false;
         try { ok = await engine.ConfigureOutputAsync(device?.DeviceId, mode, AutoSampleRateSwitch); }
