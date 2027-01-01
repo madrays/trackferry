@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
@@ -490,9 +491,9 @@ private fun NotesBox(source: String, expanded: Boolean, onToggle: (() -> Unit)? 
 
 @Composable
 private fun UpdateButtons(primary: Pair<String, () -> Unit>?, secondary: Pair<String, () -> Unit>? = null) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
-        if (secondary != null) UpdateSecondaryButton(secondary.first, Modifier.weight(1f), secondary.second)
-        if (primary != null) UpdatePrimaryButton(primary.first, Modifier.weight(1f), primary.second)
+    FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
+        if (secondary != null) UpdateSecondaryButton(secondary.first, Modifier.weight(1f).widthIn(min = DesignTokens.Layout.listenActionWidthDp), secondary.second)
+        if (primary != null) UpdatePrimaryButton(primary.first, Modifier.weight(1f).widthIn(min = DesignTokens.Layout.listenActionWidthDp), primary.second)
     }
 }
 
@@ -504,7 +505,7 @@ private fun UpdatePrimaryButton(label: String, modifier: Modifier, onClick: () -
         modifier = modifier.heightIn(min = DesignTokens.Layout.chipHeightDp).clip(CircleShape)
             .clickable(onClick = onClick).glass(palette, GlassLayer.Primary).padding(horizontal = DesignTokens.Layout.gutterDp),
     ) {
-        Text(label, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = palette.inkOnStone, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -516,7 +517,7 @@ private fun UpdateSecondaryButton(label: String, modifier: Modifier, onClick: ()
         modifier = modifier.heightIn(min = DesignTokens.Layout.chipHeightDp).clip(CircleShape)
             .clickable(onClick = onClick).glass(palette, GlassLayer.Control).padding(horizontal = DesignTokens.Layout.gutterDp),
     ) {
-        Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, maxLines = 1)
+        Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, textAlign = TextAlign.Center)
     }
 }
 

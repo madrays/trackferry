@@ -59,7 +59,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -159,7 +158,6 @@ internal fun PwaButton(
     small: Boolean = false,
     enabled: Boolean = true,
     icon: TfIcon? = null,
-    minHeight: Dp? = null,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.chipRadiusDp)
@@ -175,14 +173,11 @@ internal fun PwaButton(
         PwaBtnKind.Quiet -> palette.ink2
         PwaBtnKind.Default -> palette.inkBright
     }
-    val minH = minHeight ?: DesignTokens.Layout.chipHeightDp
     val hPad = if (small || kind == PwaBtnKind.Quiet) DesignTokens.Layout.spaceLgDp else DesignTokens.Layout.space2xlDp
     Row(
         modifier = Modifier
-            .heightIn(min = minH)
             .alpha(if (enabled) 1f else 0.42f)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = DesignTokens.Layout.spaceXsDp)
+            .compactAction(enabled, onClick)
             .clip(shape)
             .glass(palette, layer)
             .then(if (kind == PwaBtnKind.Primary || kind == PwaBtnKind.Default)
@@ -660,7 +655,6 @@ private fun FollowNeteasePanel(
     var following by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val cardShape = RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp)
-    val inputShape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)
 
     Column(
         modifier = Modifier
@@ -676,36 +670,7 @@ private fun FollowNeteasePanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = DesignTokens.Layout.nowBarCoverSizeDp)
-                    .clip(inputShape)
-                    .glass(palette, GlassLayer.Field)
-                    .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (link.isEmpty()) {
-                    Text(
-                        text = "网易云歌单的分享链接或 ID",
-                        color = palette.ink3,
-                        fontSize = DesignTokens.TypeSize.caption,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = link,
-                    onValueChange = {
-                        link = it
-                        errorMsg = null
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(color = palette.inkBright, fontSize = DesignTokens.TypeSize.body),
-                    cursorBrush = SolidColor(palette.stone),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            TokenTextField(link, { link = it; errorMsg = null }, "网易云歌单链接或 ID", Modifier.weight(1f))
             PwaButton(
                 text = "同步",
                 kind = PwaBtnKind.Default,
@@ -1206,7 +1171,7 @@ internal fun NeteasePlaylistDetailScreen(
                     )
                     ListAboutBlock(about)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2),
+                        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1582,7 +1547,7 @@ internal fun CatalogHeading(kind: CatalogKind, count: Int?, narrow: Boolean, dra
         )
         if (random != null) PwaButton(
             text = if (drawing) "取歌中" else "随机播放", icon = TfIcon.Play, enabled = !drawing,
-            small = narrow, minHeight = DesignTokens.Layout.chipHeightDp, onClick = random,
+            small = narrow, onClick = random,
         )
     }
 }
@@ -1781,7 +1746,7 @@ internal fun LibraryCatalogScreen(
                                 val selected = tab == kind
                                 Box(
                                     modifier = Modifier
-                                        .size(DesignTokens.Layout.trackCoverSizeDp)
+                                        .widthIn(min = touchSize).heightIn(min = touchSize)
                                         .clickable { if (!selected) onSwitchKind(tab) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -1808,7 +1773,7 @@ internal fun LibraryCatalogScreen(
                             Row(
                                 modifier = Modifier
                                     .heightIn(min = DesignTokens.Layout.chipHeightDp)
-                                    .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                                    .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
                                     .clickable { sortSheetOpen = true }
                                     .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2948,7 +2913,7 @@ internal fun AlbumDetailScreen(
                         Row(
                             modifier = Modifier
                                 .heightIn(min = DesignTokens.Layout.chipHeightDp)
-                                .clip(RoundedCornerShape(DesignTokens.Layout.sheetHandleHeightDp + DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                                .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
                                 .clickable(enabled = !rules.busy) { changeRule(rules.value.copy(byTitle = !sortByTitle)) }
                                 .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp),
                             verticalAlignment = Alignment.CenterVertically,

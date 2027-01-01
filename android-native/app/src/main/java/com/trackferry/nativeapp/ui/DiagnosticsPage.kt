@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -140,11 +141,11 @@ fun DiagnosticsSubPage(onBack: () -> Unit) {
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
                     DiagButton("导出文件", primary = true) { saveLauncher.launch(DiagLog.exportFileName()) }
                     DiagButton("分享文件") { shareFile() }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
                     DiagButton("记录此刻") {
                         // 听到炸音、失真的当下点一下，把那一刻的音频链路完整记进日志
                         val snap = extra()

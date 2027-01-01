@@ -503,8 +503,14 @@ internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, mod
                 singleLine = true, textStyle = textStyle, cursorBrush = SolidColor(Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ime),
                 keyboardActions = KeyboardActions { rest(); submit() },
-                decorationBox = { inner -> Box { if (draft.text.isEmpty()) Text(hint, fontSize = 20.sp, color = Muted); inner() } })
-            else Text(value.ifEmpty { hint }, style = textStyle, color = if (value.isEmpty()) Muted else Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (draft.text.isEmpty()) FitText(hint, fontSize = textStyle.fontSize, color = Muted)
+                        inner()
+                    }
+                })
+            else if (value.isEmpty()) FitText(hint, fontSize = textStyle.fontSize, color = Muted)
+            else Text(value, style = textStyle, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (lit && !editing) Text(if (value.isEmpty()) "按确认输入" else "按确认修改", color = Muted, fontSize = 13.sp, maxLines = 1)
     }

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1307,7 +1308,7 @@ internal fun AiModeConfigSheet(
                                 enabled = editEnabled,
                                 onSelect = { name -> previewDeviceId = speakers.firstOrNull { it.name == name }?.id.orEmpty() },
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                                 PwaButton(
                                     text = if (busyLabel == "本机试听") "合成中…" else "本机试听",
                                     kind = PwaBtnKind.Default,

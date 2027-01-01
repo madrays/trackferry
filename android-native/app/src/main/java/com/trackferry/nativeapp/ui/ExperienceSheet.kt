@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -110,7 +111,7 @@ internal fun ExperienceSheetContent(app: TrackFerryApp, me: ClientMeInfo, onSave
         if (me.isAdmin && me.canSettings && me.canUseHomeControl)
             ListenOption("成员播放权限", "选择每个成员能使用的模式", enabled = !busy, action = onOpenMembers)
         if (error.isNotBlank()) Text(error, color = LocalPalette.current.bad, fontSize = DesignTokens.TypeSize.caption)
-        Row(Modifier.fillMaxWidth().padding(DesignTokens.Layout.spaceXlDp),
+        FlowRow(Modifier.fillMaxWidth().padding(DesignTokens.Layout.spaceXlDp),
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp, Alignment.End)) {
             SubActionPill("取消", enabled = !busy, onClick = onDismiss)
             SubActionPill(if (busy) "正在保存…" else "保存", accent = true,
@@ -218,7 +219,7 @@ internal fun PlaybackMembersSheetContent(app: TrackFerryApp, locked: (Boolean) -
             }
             if (confirm) Text("该成员所有已登录设备将切换到纯听模式，家里正在播放的音乐会继续。",
                 color = LocalPalette.current.ink2, fontSize = DesignTokens.TypeSize.body)
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
                 SubActionPill("取消", enabled = !busy) { if (confirm) confirm = false else edit(null) }
                 SubActionPill(if (busy) "正在保存…" else if (confirm) "确认" else "保存", accent = true,
                     enabled = !busy && policy != user.optString("experience_policy")) {

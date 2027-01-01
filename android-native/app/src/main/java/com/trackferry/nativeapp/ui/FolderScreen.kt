@@ -646,6 +646,7 @@ fun FolderBrowseScreen(
             ) {
                 LibraryBackLink(
                     label = backLabel,
+                    modifier = Modifier.fillMaxWidth(0.32f),
                     onClick = {
                         val parent = detail?.folder?.parentId.orEmpty()
                         if (parent.isNotBlank()) navigateFolder(parent) else onBack()
@@ -684,7 +685,7 @@ fun FolderBrowseScreen(
                         }
                     }
                     if ((detail?.folder?.totalTracks ?: 0) > 0) {
-                        OutputPillBadge(activeOutput = activeOutput, onClick = onOpenOutputSheet)
+                        OutputPillBadge(activeOutput, onOpenOutputSheet, height = DesignTokens.Layout.folderToolbarHeightDp)
                     }
                 }
             }
@@ -934,6 +935,7 @@ fun FolderBrowseScreen(
                                             }
 
                                             if (folder.totalTracks > 0) FlowRow(
+                                                itemVerticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                                                 verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -1524,11 +1526,11 @@ private fun FolderFilter(value: String, hint: String, onChange: (String) -> Unit
         shape = RoundedCornerShape(DesignTokens.Layout.spaceXlDp),
         layer = GlassLayer.Field,
         elevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().height(DesignTokens.Layout.folderSearchHeightDp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = DesignTokens.Layout.folderSearchHeightDp)
             .spec("folder.filter", radius = DesignTokens.Layout.spaceXlDp),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = DesignTokens.Layout.spaceXlDp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = DesignTokens.Layout.folderSearchHeightDp).padding(horizontal = DesignTokens.Layout.spaceXlDp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
         ) {
@@ -1541,7 +1543,7 @@ private fun FolderFilter(value: String, hint: String, onChange: (String) -> Unit
                 cursorBrush = SolidColor(palette.stone),
                 modifier = Modifier.weight(1f).semantics { contentDescription = hint },
                 decorationBox = { inner ->
-                    if (value.isEmpty()) Text(hint, color = palette.ink3, fontSize = DesignTokens.TypeSize.folderBody)
+                    if (value.isEmpty()) ControlHint(hint)
                     inner()
                 },
             )
@@ -1598,7 +1600,7 @@ internal fun ChildFolderHeading(
         // 画廊 / 列表视图切换
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(DesignTokens.Layout.folderIndentDp))
+                .clip(RoundedCornerShape(DesignTokens.Layout.spaceXlDp))
                 .background(LocalPalette.current.ink.copy(alpha = 0.08f))
                 .padding(DesignTokens.Layout.folderBarDp),
         ) {
@@ -1625,7 +1627,8 @@ private fun FolderSortPick(choices: List<Pair<String, String>>, value: String, c
         modifier = if (compact) Modifier
             .widthIn(min = DesignTokens.Layout.folderSortWidthDp - DesignTokens.Layout.space3xlDp * 2)
             .width(IntrinsicSize.Max)
-        else Modifier.width(DesignTokens.Layout.folderSortWidthDp),
+        else Modifier.widthIn(min = DesignTokens.Layout.folderSortWidthDp).width(IntrinsicSize.Max),
+        fieldHeight = if (compact) DesignTokens.Layout.chipHeightDp else controlHeight,
         horizontalPadding = if (compact) DesignTokens.Layout.spaceXlDp else DesignTokens.Layout.gutterDp,
     )
 }
@@ -1652,7 +1655,7 @@ private fun LayoutToggleIcon(
     val palette = LocalPalette.current
     Box(
         modifier = Modifier
-            .size(width = DesignTokens.Layout.folderTouchDp, height = DesignTokens.Layout.folderToolbarHeightDp)
+            .size(width = touchSize, height = DesignTokens.Layout.folderToolbarHeightDp)
             .semantics { contentDescription = if (isGrid) "画廊视图" else "列表视图" }
             .clip(RoundedCornerShape(DesignTokens.Layout.spaceSmDp))
             .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Quiet)
@@ -1689,9 +1692,8 @@ private fun FolderActionButton(
     val palette = LocalPalette.current
     Row(
         modifier = Modifier
-            .height(DesignTokens.Layout.folderToolbarHeightDp)
-            .clip(RoundedCornerShape(DesignTokens.Layout.folderToolbarRadiusDp))
-            .clickable(enabled = !busy, onClick = onClick)
+            .compactAction(!busy, onClick)
+            .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
             .glass(palette, if (primary) GlassLayer.Primary else GlassLayer.Control)
             .padding(horizontal = if (primary) DesignTokens.Layout.gutterDp else DesignTokens.Layout.folderGlyphDp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1709,7 +1711,6 @@ private fun FolderActionButton(
             color = if (primary) palette.inkOnStone else palette.inkBright,
             fontSize = DesignTokens.TypeSize.folderBody,
             fontWeight = if (primary) FontWeight.SemiBold else FontWeight(520),
-            maxLines = 1,
         )
     }
 }
@@ -1849,7 +1850,7 @@ private fun FolderTreeList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(DesignTokens.Layout.folderGlyphLargeDp)
+                    .heightIn(min = controlHeight)
                     .clip(RoundedCornerShape(DesignTokens.Layout.spaceLgDp))
                     .glass(palette, GlassLayer.Field)
                     .padding(horizontal = DesignTokens.Layout.spaceLgDp),

@@ -2272,7 +2272,7 @@ private fun DeckFootCommentButton(
     }
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
             .glass(palette, if (active) GlassLayer.Selected else GlassLayer.Quiet)
             .alpha(if (ready || failed) 1f else 0.45f)
@@ -2311,7 +2311,7 @@ private fun DeckFootHistoryButton(
     val palette = LocalPalette.current
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
             .semantics { contentDescription = label }
             .clickable(role = Role.Button, onClick = onClick),

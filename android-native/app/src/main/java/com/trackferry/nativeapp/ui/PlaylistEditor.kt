@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
@@ -110,7 +111,7 @@ internal fun PlaylistEditDialog(
             }
         }
         error?.let { Text(it, color = palette.bad, fontSize = T.caption) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(L.spaceMdDp, Alignment.End)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(L.spaceMdDp, Alignment.End)) {
             PwaButton("取消", kind = PwaBtnKind.Quiet, small = true, enabled = !saving, onClick = onClose)
             PwaButton(if (saving) "正在处理" else mode.confirm, enabled = valid && !saving, small = true,
                 kind = if (mode == PlaylistEdit.Delete) PwaBtnKind.Danger else PwaBtnKind.Primary,

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.heightIn
 import android.animation.ValueAnimator
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -94,12 +95,12 @@ internal fun BatchSelectButton(selection: TrackSelection, tracks: List<Track>, p
     val palette = LocalPalette.current
     val fill by animateColorAsState(if (active) palette.stone.copy(alpha = 0.1f) else Color.Transparent,
         if (ValueAnimator.areAnimatorsEnabled()) tween(200) else snap(), label = "BatchToggle")
-    Box(Modifier.height(L.chipHeightDp).semantics { selected = active }
+    Box(Modifier.heightIn(min = touchSize).semantics { selected = active }
         .clickable(enabled = enabled, role = Role.Button) {
             if (active) selection.exit()
             else if (!selection.enter(tracks, paged)) Toast.makeText(context, "没有可加入的曲库歌曲", Toast.LENGTH_LONG).show()
         }, contentAlignment = Alignment.Center) {
-        Box(Modifier.height(L.folderResumeHeightDp).background(fill, RoundedCornerShape(radius))
+        Box(Modifier.heightIn(min = controlHeight).background(fill, RoundedCornerShape(radius))
             .padding(horizontal = L.spaceXlDp), contentAlignment = Alignment.Center) {
             Text(if (active) "完成" else "多选", color = if (active) palette.stoneHi else if (enabled) palette.ink2 else palette.ink3,
                 fontSize = DesignTokens.TypeSize.folderNote, maxLines = 1, softWrap = false)
@@ -308,7 +309,7 @@ internal fun FolderAddAll(folderId: String, count: Int, enabled: Boolean) {
 }
 
 @Composable
-internal fun AcquireAll(tracks: List<Track>, minHeight: Dp? = null) {
+internal fun AcquireAll(tracks: List<Track>) {
     val context = LocalContext.current
     val app = context.applicationContext as? TrackFerryApp ?: return
     if (tracks.isEmpty() || !AdminApiHelper.rememberIsLive(app) || LocalListening.current) return
@@ -319,7 +320,7 @@ internal fun AcquireAll(tracks: List<Track>, minHeight: Dp? = null) {
         ready = AdminApiHelper.requestJson(app, "GET", "/api/acquire").getOrNull()?.optJSONObject("status")?.optBoolean("ready") == true
     }
     if (!ready) return
-    PwaButton(if (busy) "正在提交…" else "全部转存（${tracks.size} 首）", kind = PwaBtnKind.Quiet, small = true, minHeight = minHeight, enabled = !busy, onClick = {
+    PwaButton(if (busy) "正在提交…" else "全部转存（${tracks.size} 首）", kind = PwaBtnKind.Quiet, small = true, enabled = !busy, onClick = {
         busy = true
         scope.launch {
             try {

@@ -715,7 +715,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
                 data == null -> "正在读取…"
                 else -> "%,d 首 · 第 %d / %d 页".format(data.total, data.page, data.pages)
             }, heading, if (LocalCarFrame.current?.slim == true && failed.isBlank()) Modifier else Modifier.weight(1f))
-            Row(Modifier.weight(2.5f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(2.5f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (failed.isNotBlank()) TvButton("重试", onClick = retry)
                 TvButton("最近收录", selected = state.allSort != "name", glyph = TvGlyph.Sort) { if (state.allSort == "name") { state.allSort = "added"; state.allPage = 1 } }
                 TvButton("按歌名", selected = state.allSort == "name", glyph = TvGlyph.Sort) { if (state.allSort != "name") { state.allSort = "name"; state.allPage = 1 } }
@@ -1614,14 +1614,14 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, dock: Doc
 // ——— A list's songs ———
 
 @Composable
-internal fun TvPageButtons(offset: Int, total: Int, change: (Int) -> Unit) {
+internal fun androidx.compose.foundation.layout.RowScope.TvPageButtons(offset: Int, total: Int, change: (Int) -> Unit) {
     if (total <= TV_BROWSE_PAGE) return
     val page = offset / TV_BROWSE_PAGE
     val pages = (total - 1) / TV_BROWSE_PAGE + 1
     fun go(delta: Int) = change((page + delta).coerceIn(0, pages - 1) * TV_BROWSE_PAGE)
     if (pages > 10) TvButton("前翻 10 页", enabled = page > 0) { go(-10) }
     TvButton("上一页", enabled = page > 0, glyph = TvGlyph.ChevronLeft) { go(-1) }
-    Text("第 ${page + 1} / $pages 页", color = Muted, fontSize = 14.sp)
+    Text("第 ${page + 1} / $pages 页", Modifier.align(Alignment.CenterVertically), color = Muted, fontSize = 14.sp)
     TvButton("下一页", enabled = page + 1 < pages, glyph = TvGlyph.ChevronRight) { go(1) }
     if (pages > 10) TvButton("后翻 10 页", enabled = page + 1 < pages) { go(10) }
 }
@@ -1754,7 +1754,7 @@ private fun TrackBrowser(
                     .filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 15.sp)
                 about?.let { Text(it.summary, color = Muted, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
-            Row(Modifier.weight(1.6f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1.6f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TvButton(when {
                     state.discover != null -> "返回"
                     state.section == TvSection.Mine -> "返回设置"

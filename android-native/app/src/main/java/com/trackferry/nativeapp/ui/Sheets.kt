@@ -713,13 +713,13 @@ internal fun QueueSongRow(
         }
         trailing()
         if (busy) {
-            Box(Modifier.size(DesignTokens.Layout.folderChildArtDp, DesignTokens.Layout.searchBoxHeightDp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(touchSize), contentAlignment = Alignment.Center) {
                 PlaybackSpinner()
             }
         } else if (onRemove != null) {
             Box(
                 modifier = Modifier
-                    .size(DesignTokens.Layout.folderChildArtDp, DesignTokens.Layout.searchBoxHeightDp)
+                    .size(touchSize)
                     .clip(CircleShape)
                     .semantics { contentDescription = if (current) "移出$title，放下一首" else "移出$title" }
                     .clickable(enabled = enabled, role = Role.Button, onClick = onRemove),
@@ -743,15 +743,12 @@ internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean 
     }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .sizeIn(minWidth = layout.folderTouchDp, minHeight = layout.folderTouchDp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = layout.spaceXsDp),
+        modifier = Modifier.compactAction(enabled, onClick)
+            .clip(CircleShape).glass(palette, layer).glassEdge(CircleShape, palette, layer)
+            .padding(horizontal = layout.spaceLgDp, vertical = layout.spaceXsDp),
     ) {
         Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
-            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-            modifier = Modifier.clip(CircleShape).glass(palette, layer).glassEdge(CircleShape, palette, layer)
-                .padding(horizontal = layout.spaceLgDp, vertical = layout.spaceSmDp))
+            lineHeight = DesignTokens.TypeSize.captionLineHeight, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
     }
 }
 
@@ -760,7 +757,7 @@ private fun QueueMoveButton(mark: String, label: String, enabled: Boolean, onCli
     val palette = LocalPalette.current
     Box(
         modifier = Modifier
-            .size(DesignTokens.Layout.folderTouchDp)
+            .size(touchSize)
             .clip(CircleShape)
             .semantics { contentDescription = label }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),

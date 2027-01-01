@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -162,7 +163,7 @@ internal fun MusicServerRows(app: TrackFerryApp?, rows: MutableList<SubsonicServ
                 }
                 Text("投屏", color = p.ink)
                 SegmentedRow(listOf("原文件", "MP3"), if (srv.castMp3) "MP3" else "原文件", !busy) { prefs("cast_mp3", it == "MP3") }
-                Row {
+                FlowRow {
                     PwaButton("编辑地址和账号", small = true, enabled = !busy, onClick = { edit = srv })
                     PwaButton("移除", small = true, enabled = !busy, onClick = { dropping = true })
                 }
@@ -227,7 +228,7 @@ internal fun MusicServerSheet(app: TrackFerryApp?, server: SubsonicServerItem?, 
                     else ServerSteps(report, busy)
                     error?.let { Text(it, color = p.bad) }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(L.spaceMdDp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(L.spaceMdDp)) {
                     PwaButton(if (busy) "正在试" else if (report == null) "试一下" else "再试一次", enabled = ready && !saving && !busy, onClick = { round++ })
                     PwaButton(if (saving) "正在保存" else if (server == null) "加入音源" else "保存", kind = PwaBtnKind.Primary,
                         enabled = ready && !busy && !saving && (same || report?.optBoolean("ok") == true), onClick = {

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -162,7 +163,7 @@ internal fun MyAccountCard(
                 if (state.editing) {
                     SubPasswordField(label = "当前密码", value = state.current, onValueChange = { state.current = it })
                     SubPasswordField(label = "新密码（至少 8 位）", value = state.next, onValueChange = { state.next = it })
-                    Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
                         SubActionPill(if (state.busy) "正在保存…" else "保存新密码", accent = true, enabled = !state.busy) { changePassword() }
                         SubActionPill("取消", enabled = !state.busy) {
                             state.closeForm()
