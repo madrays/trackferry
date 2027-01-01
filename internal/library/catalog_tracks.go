@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"iter"
 	"slices"
-	"sync"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -23,21 +22,28 @@ func TrackPageSize(int) int {
 // trackOrder holds positions in index.rows, not copies: a library of tens of thousands of
 // songs keeps one int32 per song and order, and a page copies only its fifty rows.
 type trackOrder struct {
-	byAdded, byName []int32
+	byAdded, byName func(*index) []int32
 }
 
-// trackOrderFor sorts once, the first time someone asks for all songs, not on every sync.
-// Names sort by collation keys made once per song: comparing them is a byte compare.
-func trackOrderFor(rows []store.TrackRow) func() trackOrder {
-	return sync.OnceValue(func() trackOrder {
-		all := make([]int32, len(rows))
+// Each order is built on its own first request. The default page needs no collation keys.
+func newTrackOrder() trackOrder {
+	positions := func(n int) []int32 {
+		all := make([]int32, n)
 		for i := range all {
 			all[i] = int32(i)
 		}
-		byAdded := slices.Clone(all)
-		slices.SortStableFunc(byAdded, func(a, b int32) int {
-			return cmp.Or(cmp.Compare(rows[b].AddedMS, rows[a].AddedMS), cmp.Compare(rows[b].ID, rows[a].ID))
+		return all
+	}
+	byAdded := oncePerIndex(func(x *index) []int32 {
+		rows := x.rows
+		all := positions(len(rows))
+		slices.SortFunc(all, func(a, b int32) int {
+			return cmp.Or(cmp.Compare(rows[b].AddedMS, rows[a].AddedMS), cmp.Compare(rows[b].ID, rows[a].ID), cmp.Compare(a, b))
 		})
+		return all
+	})
+	byName := oncePerIndex(func(x *index) []int32 {
+		rows := x.rows
 		order := collate.New(language.Chinese, collate.IgnoreCase, collate.Numeric)
 		var buf collate.Buffer
 		keys := make([][]byte, len(rows))
@@ -45,19 +51,23 @@ func trackOrderFor(rows []store.TrackRow) func() trackOrder {
 			keys[i] = append([]byte(nil), order.KeyFromString(&buf, t.Title)...)
 			buf.Reset()
 		}
-		byName := all
-		slices.SortStableFunc(byName, func(a, b int32) int {
-			return cmp.Or(bytes.Compare(keys[a], keys[b]), cmp.Compare(rows[a].ID, rows[b].ID))
+		all := positions(len(rows))
+		slices.SortStableFunc(all, func(a, b int32) int {
+			if n := bytes.Compare(keys[a], keys[b]); n != 0 {
+				return n
+			}
+			return cmp.Compare(rows[a].ID, rows[b].ID)
 		})
-		return trackOrder{byAdded: byAdded, byName: byName}
+		return all
 	})
+	return trackOrder{byAdded: byAdded, byName: byName}
 }
 
 func (x *index) trackPositions(sort string) []int32 {
 	if sort == "name" {
-		return x.tracks().byName
+		return x.tracks.byName(x)
 	}
-	return x.tracks().byAdded
+	return x.tracks.byAdded(x)
 }
 
 // CatalogRows goes through every song in the order CatalogTracks pages through them.

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 独立运行契约测试使用的内部 P/Invoke 绑定，无需向应用添加公开接口。 -->
+    <AssemblyName>TrackFerry.Contract</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../windows-native/src/TrackFerry.CoreBridge/TrackFerry.CoreBridge.csproj" />
+  </ItemGroup>
+</Project>

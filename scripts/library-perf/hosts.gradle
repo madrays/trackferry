@@ -1,0 +1,19 @@
+// 只在计时命令里加入探针，复用两个客户端各自的单测环境。
+gradle.beforeProject { p ->
+    if (p.path == ':app') {
+        p.pluginManager.withPlugin('com.android.application') {
+            def client = p.rootDir.name == 'android-tv' ? 'tv' : 'phone'
+            p.android.sourceSets.test.kotlin.srcDir(new File(p.rootDir.parentFile, "scripts/library-perf/$client"))
+            p.afterEvaluate {
+                p.tasks.withType(Test).configureEach { test ->
+                    // 不覆盖常规单测或 JNI 契约的报告，每次都重读当前临时样本。
+                    def results = p.layout.buildDirectory.dir("library-perf/$test.name")
+                    test.reports.junitXml.outputLocation.set(results.map { it.dir('xml') })
+                    test.reports.html.outputLocation.set(results.map { it.dir('html') })
+                    test.binaryResultsDirectory.set(results.map { it.dir('binary') })
+                    test.outputs.upToDateWhen { false }
+                }
+            }
+        }
+    }
+}
