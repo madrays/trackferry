@@ -591,6 +591,7 @@ private fun AiVendorGrid(
 internal fun AiModeConfigSheet(
     speakers: List<SpeakerDeviceState>,
     initialSpeakerId: String = "",
+    initialTab: String = "model",
     onDismiss: () -> Unit,
     onSaved: (enabled: Boolean, enabledCount: Int, phrase: String) -> Unit,
 ) {
@@ -600,7 +601,7 @@ internal fun AiModeConfigSheet(
     val scope = rememberCoroutineScope()
     val isLive = com.trackferry.nativeapp.network.AdminApiHelper.rememberIsLive(app)
 
-    var tab by remember(initialSpeakerId) { mutableStateOf(if (initialSpeakerId.isNotBlank()) "devices" else "model") }
+    var tab by remember(initialSpeakerId) { mutableStateOf(if (initialSpeakerId.isNotBlank()) "devices" else initialTab) }
     var configLoaded by remember(isLive) { mutableStateOf(!isLive) }
     var loadError by remember(isLive) { mutableStateOf<String?>(null) }
     var reloadTick by remember(isLive) { mutableStateOf(0) }

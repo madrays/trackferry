@@ -32,7 +32,7 @@ internal fun TrackFerryApp.saveOffline(tracks: List<Track>, owner: NetworkReposi
             val added = networkRepository.queueDownloads(tracks, owner)
             val skipped = withContext(Dispatchers.Default) { tracks.count { !it.downloadable } }
             owner.checkCurrent()
-            val note = if (added == 0) "可下载的歌曲已保存或在排队" else "已加入 $added 首，可在「我的下载」查看"
+            val note = if (added == 0) "可下载的歌曲已保存或在排队" else "已加入 $added 首，可在「本机下载与缓存」查看"
             playbackStore.showSuccess(note + if (skipped > 0) "，跳过 $skipped 首不可下载的歌曲" else "")
         }.onFailure { if (owner.current()) playbackStore.setErrorMessage(it.message ?: "下载失败") }
     }

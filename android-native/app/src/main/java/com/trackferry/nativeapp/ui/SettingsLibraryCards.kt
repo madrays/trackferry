@@ -428,7 +428,7 @@ internal fun VoiceFormatTab(app: TrackFerryApp?, prefs: JSONObject?, readError: 
     SettingAccordionCard(
         title = "点歌格式",
         says = "对音箱说话点歌和 AI 点歌时，同一首歌有几种格式先放哪种",
-        icon = { SettingNotesIcon(tint = palette.ink2) },
+        icon = { SettingIcon("voice-format") },
         expanded = true,
         onToggle = {},
         stateLabel = voiceFormatState(prefs),

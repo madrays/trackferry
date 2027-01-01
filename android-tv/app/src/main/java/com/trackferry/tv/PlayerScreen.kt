@@ -612,7 +612,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                             TopTool(if (acquiring) "加入中" else task?.shortActionLabel ?: "转存",
                                 TvGlyph.Download, accent = task?.status == "failed", onClick = ::download)
                         tech?.let { t -> if (t.label.isNotBlank()) TopTool("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
-                        TopTool(if (preset == "off") "音效" else eqPreset(preset).label, TvGlyph.Volume, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
+                        TopTool(if (preset == "off") "均衡器" else eqPreset(preset).label, TvGlyph.Equalizer, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
                         if (talk.items.isNotEmpty()) TopTool("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
                         TopTool("舞台", TvGlyph.Screen, Modifier.focusRequester(stageFocus)) { stageOpen = true }
                         TopTool("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
@@ -648,7 +648,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 }
                 PlayerPanel.Comments -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
                     if (nas != null) CommentsPanel(nas, playback.title, playback.artist, talkOnline, talk, Modifier.widthIn(max = 980.dp).onFocusChanged { inside[0] = it.hasFocus }, top = insideFocus) {
-                        TvButton("飘在画面上", selected = afloat, glyph = TvGlyph.Talk) { CommentSettings.choose(context, !afloat) }
+                        TvButton("热评气泡", selected = afloat, glyph = TvGlyph.Talk) { CommentSettings.choose(context, !afloat) }
                     }
                 }
                 PlayerPanel.Lyrics -> FullLyrics(lyrics, position, offset, playback, bitmap, seed, loadingLyrics, short, Modifier.weight(1f).fillMaxWidth(), style, motion, visible)

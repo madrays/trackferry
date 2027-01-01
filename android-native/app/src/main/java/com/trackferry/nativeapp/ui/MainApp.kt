@@ -336,6 +336,7 @@ fun TrackFerryRoot(
     // 每次从点歌记录或此刻页进流转都换一个号，同一条再点也会重新定位
     var flowPickKey by remember { mutableIntStateOf(0) }
     var linkXiaomi by remember { mutableStateOf(false) }
+    var pendingSetting by remember { mutableStateOf<String?>(null) }
     var hideVoiceHint by remember { mutableStateOf(app.preferences.loadHideVoiceHint()) }
     var moreVisits by remember { mutableIntStateOf(0) }
     // 和 ListSession 认的身份一致：地址变化、重新确认身份都不换会话
@@ -390,7 +391,7 @@ fun TrackFerryRoot(
     LaunchedEffect(openExperience) {
         if (openExperience && currentMe.userId > 0) {
             if (currentMe.canChangeMode || currentMe.experienceMode == "legacy") {
-                if (sheetStack.lastOrNull() != SheetRoute.Account) sheetStack.clear()
+                if (sheetStack.lastOrNull() !in listOf(SheetRoute.Account, SheetRoute.Sessions)) sheetStack.clear()
                 sheetStack.add(SheetRoute.Experience)
             } else {
                 sheetStack.clear()
@@ -596,7 +597,7 @@ fun TrackFerryRoot(
             allowed = currentMe.canUseHomeControl && currentMe.userId > 0 && !serverConfig.isSandboxMode &&
                 activeOutput.kind == OutputKind.XiaoAi && activeOutput.id == playback.outputTargetId)
         val timerVisible = when (currentSheetRoute) {
-            SheetRoute.Sleep, SheetRoute.PlayerSettings -> isForeground && !mvOpen
+            SheetRoute.Sleep, SheetRoute.PlayerSettings, SheetRoute.Preload -> isForeground && !mvOpen
             null -> playerPageVisible && !sheetPresent
             else -> false
         }
@@ -648,7 +649,8 @@ fun TrackFerryRoot(
                     if (destination == "search") activeTab = RootTab.Search
                     else {
                         linkXiaomi = destination == "xiaomi"
-                        pendingMoreSubPage = MoreSubPage.Settings
+                        pendingSetting = destination
+                        pendingMoreSubPage = if (destination == "speakers") MoreSubPage.Speakers else MoreSubPage.Settings
                         activeTab = RootTab.More
                     }
                 }) { DiagnosisSheet(report) { problem = null } }
@@ -767,6 +769,7 @@ fun TrackFerryRoot(
                                             onGo = { go ->
                                                 app.haptics.lightTick()
                                                 linkXiaomi = go == NoticeGo.LinkAccount
+                                                pendingSetting = "listen".takeIf { go == NoticeGo.Settings }
                                                 pendingMoreSubPage = if (go == NoticeGo.Speakers) MoreSubPage.Speakers else MoreSubPage.Settings
                                                 activeTab = RootTab.More
                                             },
@@ -922,7 +925,7 @@ fun TrackFerryRoot(
                                     },
                                     onToggleFavorite = { app.repository.getTrack(it)?.let(favorite) },
                                     onPageChange = { libraryPage = it },
-                                    onLibrarySettings = { pendingMoreSubPage = MoreSubPage.Settings; activeTab = RootTab.More },
+                                    onLibrarySettings = { pendingSetting = "library-sources"; pendingMoreSubPage = MoreSubPage.Settings; activeTab = RootTab.More },
                                     onToggleDownload = { app.repository.toggleDownload(it) },
                                     pendingRoute = pendingLibraryRoute,
                                     pendingOrigin = previousTab[0].takeUnless { it == RootTab.Library },
@@ -1027,7 +1030,8 @@ fun TrackFerryRoot(
                                     onUpdateSimulation = { app.repository.updateSimulation(it) },
                                     localPlayerMode = currentMe.isLocalPlayer,
                                     pendingSubPage = pendingMoreSubPage,
-                                    onConsumePendingSubPage = { pendingMoreSubPage = null },
+                                    pendingSetting = pendingSetting,
+                                    onConsumePendingSubPage = { pendingMoreSubPage = null; pendingSetting = null },
                                     needsAttention = voice.needsAttention,
                                     linkXiaomi = linkXiaomi,
                                     flowPick = flowPick,
@@ -1160,11 +1164,11 @@ fun TrackFerryRoot(
                 val sheetTitle = when (displayRoute) {
                     is SheetRoute.Experience -> "使用模式"
                     is SheetRoute.PlaybackMembers -> "成员播放权限"
-                    is SheetRoute.PlayerSettings -> "播放设置"
-                    is SheetRoute.Sound -> "音质与音效"
+                    SheetRoute.PlayerSettings, SheetRoute.Preload -> "播放设置"
+                    is SheetRoute.Sound -> "音质"
                     is SheetRoute.Sleep -> "睡眠定时"
-                    is SheetRoute.Account -> "我的账号"
-                    is SheetRoute.Downloads -> "我的下载"
+                    SheetRoute.Account, SheetRoute.Sessions -> "我的账号"
+                    is SheetRoute.Downloads -> "本机下载与缓存"
                     is SheetRoute.Queue -> "播放列表"
                     is SheetRoute.Eq -> "均衡器"
                     is SheetRoute.Quality -> "换个版本"
@@ -1243,6 +1247,7 @@ fun TrackFerryRoot(
                                     locked = { editingMembers = it },
                                 )
                                 SheetRoute.PlayerSettings, SheetRoute.Sound, SheetRoute.Sleep, SheetRoute.Account,
+                                SheetRoute.Preload, SheetRoute.Sessions,
                                 SheetRoute.Downloads -> PlayerPanel(app, route, ::pushSheet, ::popSheet)
                                 is SheetRoute.Queue -> QueueSheetContent(
                                     resetKey = route,

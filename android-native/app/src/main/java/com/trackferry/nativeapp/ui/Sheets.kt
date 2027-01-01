@@ -155,9 +155,11 @@ sealed interface SheetRoute {
     data object Experience : SheetRoute
     data object PlaybackMembers : SheetRoute
     data object PlayerSettings : SheetRoute
+    data object Preload : SheetRoute
     data object Sound : SheetRoute
     data object Sleep : SheetRoute
     data object Account : SheetRoute
+    data object Sessions : SheetRoute
     data object Downloads : SheetRoute
     data object Queue : SheetRoute
     data object Eq : SheetRoute

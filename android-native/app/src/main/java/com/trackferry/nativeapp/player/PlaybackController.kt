@@ -2266,7 +2266,7 @@ class PlaybackController(
                 exo.pause()
                 store.setBuffering(false)
                 store.setOptimisticPlaying(false)
-                store.setErrorMessage("本机文件不可用，请到「我的下载」重新下载")
+                store.setErrorMessage("本机文件不可用，请到「本机下载与缓存」重新下载")
                 return@launch
             }
             val qualityKey = audio.playbackQuality(requested, cachedLocal)

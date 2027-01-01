@@ -858,7 +858,7 @@ private fun LibraryHomeContent(
                             library.syncError != null -> "曲库没同步下来：${library.syncError}"
                             listen -> "曲库里还没有歌，可以去搜索已接入的音乐。"
                             canConfigure -> "连接飞牛音乐、Navidrome、Jellyfin 或 Emby，或者把音乐文件夹只读挂载到容器的 /music。"
-                            else -> "请管理员在设置里连接曲库。"
+                            else -> "请管理员在「设置 → 曲库 → 曲库来源」连接曲库。"
                         }, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
                         if (canConfigure) PwaButton(if (expired) "重新登录" else "去设置", small = true, onClick = onLibrarySettings)
                     }

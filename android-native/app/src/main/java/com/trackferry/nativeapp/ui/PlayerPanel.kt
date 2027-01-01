@@ -331,27 +331,14 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
                     ListenOption("$minutes 分钟后暂停", name, tag = "player.sleep.$minutes") { setTimer(minutes) }
                 }
             }
-            SheetRoute.PlayerSettings -> {
+            SheetRoute.PlayerSettings, SheetRoute.Preload -> {
                 val me by app.currentMe.collectAsState()
                 if (me.canChangeMode) ModeRow(listening = me.isLocalPlayer) { push(SheetRoute.Experience) }
+                var showPreload by remember(route) { mutableStateOf(route == SheetRoute.Preload) }
+                PreloadSettingsCard(app, showPreload) { showPreload = !showPreload }
                 ListenOption("睡眠定时", sleep?.description().orEmpty(), tag = "player.sleep.open", forward = true) { push(SheetRoute.Sleep) }
                 if (speaker != null && sleep == null) SpeakerSleepSummary(app.playbackController.sleepOutput()?.name.orEmpty(), speaker.reading)
-                var showPreload by remember { mutableStateOf(false) }
-                PreloadSettingsCard(app, showPreload) { showPreload = !showPreload }
-                var size by remember { mutableStateOf(app.preferences.loadLyricFontSize()) }
-                val sizes = remember { mapOf("小" to "Small", "中" to "Medium", "大" to "Large") }
-                Column(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Layout.space2xlDp),
-                    verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
-                    Text("歌词大小", color = LocalPalette.current.ink, fontSize = DesignTokens.TypeSize.body)
-                    val selected = sizes.entries.firstOrNull { it.value == size }?.key ?: "中"
-                    SegmentedRow(sizes.keys.toList(), selected, minTouchHeight = DesignTokens.Layout.chipHeightDp) {
-                        size = sizes.getValue(it)
-                        app.preferences.saveLyricFontSize(size)
-                    }
-                }
-                PlayerLightSetting(app)
-                ListenSwitch("热评气泡", playback.showCommentBubbles) { app.playbackStore.toggleCommentBubbles() }
-                ListenSwitch("显示译文", playback.showTranslation) { app.playbackStore.toggleTranslation() }
+                LyricDisplayOptions(app)
             }
             SheetRoute.Sound -> {
                 QualityTier.entries.forEach { tier ->
@@ -360,21 +347,21 @@ internal fun PlayerPanel(app: TrackFerryApp, route: SheetRoute, push: (SheetRout
                 }
                 ListenOption("均衡器", forward = true) { push(SheetRoute.Eq) }
             }
-            SheetRoute.Account -> ListeningAccount(app)
+            SheetRoute.Account, SheetRoute.Sessions -> ListeningAccount(app, route == SheetRoute.Sessions)
             else -> Unit
         }
     }
 }
 
 @Composable
-private fun ListeningAccount(app: TrackFerryApp) {
+private fun ListeningAccount(app: TrackFerryApp, sessions: Boolean) {
     val me by app.currentMe.collectAsState()
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
     var devices by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var name by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf<String?>(null) }
-    var showDevices by remember { mutableStateOf(false) }
+    var showDevices by remember(sessions) { mutableStateOf(sessions) }
     var removing by remember { mutableStateOf<JSONObject?>(null) }
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
@@ -450,4 +437,23 @@ private fun ListeningAccount(app: TrackFerryApp) {
     }
     SettingThinDivider()
     SubActionPill("退出登录", enabled = !busy, modifier = Modifier.fillMaxWidth()) { app.signOut() }
+}
+
+@Composable
+internal fun LyricDisplayOptions(app: TrackFerryApp) {
+    val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
+    var size by remember(LocalTabActive.current) { mutableStateOf(app.preferences.loadLyricFontSize()) }
+    val sizes = remember { mapOf("小" to "Small", "中" to "Medium", "大" to "Large") }
+    Column(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Layout.space2xlDp),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+        Text("歌词大小", color = LocalPalette.current.ink, fontSize = DesignTokens.TypeSize.body)
+        val selected = sizes.entries.firstOrNull { it.value == size }?.key ?: "中"
+        SegmentedRow(sizes.keys.toList(), selected, minTouchHeight = DesignTokens.Layout.chipHeightDp) {
+            size = sizes.getValue(it)
+            app.preferences.saveLyricFontSize(size)
+        }
+    }
+    ListenSwitch("显示译文", playback.showTranslation) { app.playbackStore.toggleTranslation() }
+    ListenSwitch("热评气泡", playback.showCommentBubbles) { app.playbackStore.toggleCommentBubbles() }
+    PlayerLightSetting(app)
 }

@@ -26,7 +26,7 @@ internal fun SoundPanel(short: Boolean, first: FocusRequester, modifier: Modifie
     val chosen by SoundSettings.preset.collectAsState()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("音效", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+            Text("均衡器", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
             Text("和网页里的预设一样，只作用于这台电视", color = Muted, fontSize = 14.sp)
         }
         EqPresets(chosen, focus = first) { SoundSettings.choose(context, it) }

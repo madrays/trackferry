@@ -66,6 +66,8 @@ import com.trackferry.nativeapp.ui.FamilyDialog
 import com.trackferry.nativeapp.ui.HomeScreen
 import com.trackferry.nativeapp.ui.LibraryScreen
 import com.trackferry.nativeapp.ui.MoreHomeContent
+import com.trackferry.nativeapp.ui.SettingsRows
+import com.trackferry.nativeapp.ui.settingsDirectory
 import com.trackferry.nativeapp.ui.LocalListening
 import com.trackferry.nativeapp.ui.LocalFoldersEntry
 import com.trackferry.nativeapp.ui.SheetRoute
@@ -834,6 +836,21 @@ class SpecParityTest {
         rule.onNodeWithText("音箱").assertDoesNotExist()
         rule.onNodeWithText("播放设置").performClick()
         rule.runOnIdle { assertTrue(chosen == SheetRoute.PlayerSettings) }
+    }
+
+    @Test fun settingRowsAlignAcrossSwitchesAndLinks() {
+        val items = settingsDirectory(com.trackferry.nativeapp.model.ClientMeInfo(), true, true, true, true)
+            .filter { it.group == "find" && it.parent == null }
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                SettingsRows(items, null, com.trackferry.nativeapp.model.ServerConfig(), { null }, {})
+            }
+        }
+        val left = items.map { row ->
+            rule.onNodeWithTag("settings.${row.id}").assertHeightIsEqualTo(DesignTokens.Layout.nowBarHeightDp).assertHasClickAction()
+            rule.onNodeWithText(row.title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        }
+        assertTrue(left.distinct().size == 1)
     }
 
     @Test

@@ -117,9 +117,9 @@ class AmbientDrawingTest {
             state.closeCollection()
             state.section = TvSection.Mine
             host.advance()
-            CarPageKit.tap(host, "应用更新")
+            CarPageKit.tap(host, "版本与更新")
             assertTrue(CarPageKit.texts(host).any { it.contains(TvUpdate.abi) })
-            val settings = check("设置里的应用更新")
+            val settings = check("设置里的版本与更新")
             // 同一张白封面，只在设置页多压暗一层。取右侧留白，避开文字和焦点。
             fun Bitmap.light() = Color(getPixel(width - 1, height / 3)).luminance()
             assertTrue("亮封面的设置页应比曲库暗", settings.light() < library.light())
@@ -209,8 +209,10 @@ class AmbientDrawingTest {
             confirm(GlowMode.Full)
             repeat(2) { press(KeyEvent.KEYCODE_DPAD_LEFT) }
             confirm(GlowMode.Auto)
-            // 第一项再向左回到屏保，向下可以继续看应用更新。
+            // 从右栏回到屏保，下一项是连接，再往下是版本与更新。
             press(KeyEvent.KEYCODE_DPAD_LEFT)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            assertTrue(CarPageKit.texts(host).contains("打开连接设置"))
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             assertTrue(CarPageKit.texts(host).any { it.contains(TvUpdate.abi) })
         } finally {

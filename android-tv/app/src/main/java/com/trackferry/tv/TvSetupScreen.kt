@@ -259,7 +259,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                         RouteRow(if (r.web) "在外" else "在家", shown(r.address), false, state, "",
                             enabled = !busy && state !is Reach.Asking) { choose(r.address, saved.server.pin, r.web) }
                     }
-                    if (routes.none { it.web }) Text("还没存在外地址。出门也想听，连上以后在「设置 › 连接」里加。", color = Muted, fontSize = 15.sp)
+                    if (routes.none { it.web }) Text("还没存在外地址。出门也想听，连上以后在网页「设置 → 设备与安全 → 连接」里加。", color = Muted, fontSize = 15.sp)
                 }
                 if (error.isNotBlank()) Text(error, color = Accent, fontSize = 17.sp)
                 Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -372,7 +372,7 @@ internal fun PairCode(attempt: PairAttempt, trouble: String, about: String, focu
                     Text(digit.toString(), Modifier.width(46.dp), color = Ink, fontSize = 60.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Text(if (attempt.server.web) "打开 TrackFerry 网页的「电视」页，输入这 6 位数字，再输入管理密码批准。" else "打开 TrackFerry 网页的「电视」页，输入这 6 位数字并批准。", color = Muted, fontSize = 16.sp)
+            Text(if (attempt.server.web) "打开 TrackFerry 网页的「设置 → 设备与安全 → 电视和投放」，输入这 6 位数字，再输入管理密码批准。" else "打开 TrackFerry 网页的「设置 → 设备与安全 → 电视和投放」，输入这 6 位数字并批准。", color = Muted, fontSize = 16.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(attempt.server.name, color = Teal, fontSize = 15.sp)
                 Text(if (trouble.isNotBlank()) trouble else "等待批准…", color = if (trouble.isNotBlank()) Accent else Muted, fontSize = 14.sp)

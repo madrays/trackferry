@@ -83,7 +83,7 @@ internal fun ConfigTransfer(app: TrackFerryApp?, close: () -> Unit, changed: (St
             TfSwitch(checked, change, enabled = !busy)
         }
     }
-    UpdateDialog("配置备份与恢复", { if (!busy) close() }) {
+    UpdateDialog("备份与恢复", { if (!busy) close() }) {
         SegmentedRow(listOf("导出备份", "导入恢复"), if (export) "导出备份" else "导入恢复", !busy) {
             export = it == "导出备份"; error = null
         }
