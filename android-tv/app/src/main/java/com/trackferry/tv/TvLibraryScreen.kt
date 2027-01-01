@@ -123,6 +123,7 @@ internal class TvBrowseState {
     var focus = CatalogFocus()
     var discoverFocus = 0
     var trackFocus = 0
+    var trackOffset by mutableIntStateOf(0)
     /** Where the home page was scrolled to, kept while another page is open. */
     var homeIndex = 0
     var homeOffset = 0
@@ -211,20 +212,36 @@ internal fun TvLibraryScreen(
     }
     fun open(item: Collection) {
         state.trackFocus = 0
+        state.trackOffset = 0
         state.tracks = null
         state.listening = null
         state.collection = item
     }
-    fun playList(item: Collection, tag: String) {
+    val context = LocalContext.current
+    fun playList(item: Collection, tag: String, track: NasTrack? = null, restart: Boolean = false,
+                 order: String = "", fallback: (() -> Unit)? = null) {
         if (starting != null) return
         starting = tag
         error = ""
         scope.launch {
             try {
-                val queue = withContext(Dispatchers.IO) { nas.listeningQueue(item) }
-                if (queue.tracks.isEmpty()) error = "「${item.title}」里没有能放的歌" else play(queue.tracks, queue.resumeIndex.coerceAtLeast(0), listening = queue, position = queue.resumePosition.takeIf { queue.resumeIndex >= 0 } ?: 0)
+                val selection = TvSelection(track?.id ?: 0, track?.online.orEmpty(), order, player.shuffleModeEnabled, restart)
+                val queue = nas.listeningQueue(item, selection = selection)
+                if (state.collection != selected || state.section != section) return@launch
+                val index = queue.startIndex
+                when {
+                    queue.tracks.isEmpty() -> error = "「${item.title}」里没有能放的歌"
+                    index !in queue.tracks.indices -> error = "歌曲已移走，请刷新列表"
+                    else -> play(queue.tracks, index, listening = queue, position =
+                        queue.resumePosition.takeIf { track == null && !restart && index == queue.resumeIndex } ?: 0)
+                }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (!e.handedOver(revoked)) error = e.tvMessage("暂时放不了「${item.title}」") }
+            catch (e: Exception) {
+                if (fallback != null && state.section == section && state.collection == selected && e is TvHttpError && e.code in setOf("large_queue", "bad_source")) {
+                    android.widget.Toast.makeText(context, "服务端版本较旧，仅播放本页", android.widget.Toast.LENGTH_LONG).show()
+                    fallback()
+                } else if (!e.handedOver(revoked)) error = e.tvMessage("暂时放不了「${item.title}」")
+            }
             finally { starting = null }
         }
     }
@@ -253,7 +270,7 @@ internal fun TvLibraryScreen(
     }
     val batch = state.batch
     val revision = state.listRevision
-    LaunchedEffect(nas, selected, section, refresh, batch, revision) {
+    LaunchedEffect(nas, selected, section, refresh, batch, revision, state.trackOffset) {
         error = ""
         busy = false
         if (if (selected != null) state.tracks != null else state.shelf != null && state.shelfBatch == batch && state.loadedListRevision == revision) return@LaunchedEffect
@@ -261,7 +278,7 @@ internal fun TvLibraryScreen(
         busy = true
         try {
             if (selected != null) {
-                val queue = withContext(Dispatchers.IO) { nas.listeningQueue(selected) }
+                val queue = nas.listeningQueue(selected, selection = TvSelection(browse = state.trackOffset))
                 state.listening = queue
                 state.tracks = queue.tracks
             }
@@ -293,7 +310,6 @@ internal fun TvLibraryScreen(
         val art = rememberArtwork(nas, selected?.cover.orEmpty(), large = true)
         val settings = selected == null && discover == null && carPage == null && section == TvSection.Mine
         LibraryAmbientBackdrop(nas, player, state, selected, section, art, settings)
-        val context = LocalContext.current
         if (car != null) LaunchedEffect(Unit) { KeepAlerts.watch(context.applicationContext) }
         val fresh by KeepAlerts.hint.collectAsState()
         val hint = fresh.takeIf { car != null && !offline && atHome }
@@ -341,13 +357,22 @@ internal fun TvLibraryScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
             CompositionLocalProvider(LocalDock provides dock) { BoxWithConstraints(Modifier.fillMaxSize().then(if (settings) Modifier else Modifier.dockClear(dock))) {
                 when {
-                    selected != null -> TrackBrowser(nas, player, selected, state, busy, art, gutter) { tracks, index, at -> play(tracks, index, listening = state.listening, position = at) }
+                    selected != null -> TrackBrowser(nas, player, selected, state, busy, art, gutter) { index, resume ->
+                        val queue = state.listening ?: return@TrackBrowser
+                        if (queue.total > MAX_QUEUE) {
+                            playList(selected, selected.source, index?.let { queue.tracks[it] }, restart = !resume && index == null)
+                        } else {
+                            play(queue.tracks, if (resume) queue.resumeIndex else index ?: 0, listening = queue,
+                                position = if (resume) queue.resumePosition else 0)
+                        }
+                    }
                     discover != null -> DiscoverPage(nas, state, discover, busy, starting, gutter, short, player,
                         play = { tracks, index -> play(tracks, index, drift = discover == Discover.Picks) }, playEntry = { playEntry(discover) }, open = ::open,
                         shuffle = { if (!busy) state.batch = Random.nextLong(1, Long.MAX_VALUE) }, back = { state.discover = null })
                     section == TvSection.Folders -> TvFoldersScreen(
                         nas = nas,
                         state = state.folders,
+                        shuffle = { player.shuffleModeEnabled },
                         gutter = gutter,
                         short = short,
                         revoked = revoked,
@@ -357,7 +382,7 @@ internal fun TvLibraryScreen(
                     )
                     section == TvSection.Search -> TvSearchScreen(nas, state.search, gutter, short, revoked, ::open,
                         playOne = { play(listOf(it), 0, drift = true) }, playInOrder = { list, i -> play(list, i) },
-                        changed = state::listsChanged)
+                        changed = state::listsChanged, shuffle = { player.shuffleModeEnabled })
                     section == TvSection.Charts -> TvChartsScreen(nas, player, state.charts, gutter, short, revoked,
                         play = { list, i -> play(list, i) },
                         look = { text -> state.search.lookOnline(text); land(TvSection.Search) },
@@ -369,7 +394,10 @@ internal fun TvLibraryScreen(
                     else -> Catalog(nas, state, gutter, short, maxHeight, busy, starting, player, now, navFocus,
                         playEntry = ::playEntry, more = { state.discoverFocus = 0; state.discover = it }, open = ::open,
                         startPicks = { playEntry(Discover.Picks) }, playPick = { i -> state.shelf?.picks?.let { play(it, i, drift = true) } },
-                        search = { land(TvSection.Search) }, playSongs = { list, i -> play(list, i) },
+                        search = { land(TvSection.Search) }, playSongs = { list, i, pageOnly ->
+                            if (pageOnly || (state.allSongs?.total ?: 0) <= MAX_QUEUE) play(list, i)
+                            else playList(Collection("全部歌曲", "library"), "library", list[i], order = state.allSortLoaded) { play(list, i) }
+                        },
                         playRandom = { playList(Collection("曲库随机播放", "library_random"), "library_random") })
                 }
             } }
@@ -445,7 +473,7 @@ private fun Catalog(
     nas: NasConnection, state: TvBrowseState, gutter: Dp, short: Boolean, height: Dp, busy: Boolean, starting: String?,
     player: Player, now: () -> Unit, navFocus: FocusRequester,
     playEntry: (Discover) -> Unit, more: (Discover) -> Unit, open: (Collection) -> Unit, startPicks: () -> Unit,
-    playPick: (Int) -> Unit, search: () -> Unit, playSongs: (List<NasTrack>, Int) -> Unit,
+    playPick: (Int) -> Unit, search: () -> Unit, playSongs: (List<NasTrack>, Int, Boolean) -> Unit,
     playRandom: () -> Unit,
 ) {
     val shelf = state.shelf
@@ -674,7 +702,7 @@ private fun Catalog(
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
     nas: NasConnection, state: TvBrowseState, gutter: Dp, heading: androidx.compose.ui.unit.TextUnit,
-    playSongs: (List<NasTrack>, Int) -> Unit,
+    playSongs: (List<NasTrack>, Int, Boolean) -> Unit,
     playRandom: () -> Unit, busy: Boolean, firstSong: FocusRequester, songFocus: FocusRequester, restore: Int, loading: Boolean, failed: String,
     request: () -> Unit, retry: () -> Unit, scrollToTop: () -> Unit, onMore: (NasTrack) -> Unit,
 ) {
@@ -692,7 +720,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
                 TvButton("最近收录", selected = state.allSort != "name", glyph = TvGlyph.Sort) { if (state.allSort == "name") { state.allSort = "added"; state.allPage = 1 } }
                 TvButton("按歌名", selected = state.allSort == "name", glyph = TvGlyph.Sort) { if (state.allSort != "name") { state.allSort = "name"; state.allPage = 1 } }
                 TvButton("随机播放", enabled = !busy && !data?.items.isNullOrEmpty(), glyph = TvGlyph.Shuffle, onClick = playRandom)
-                TvButton("播放本页", enabled = !busy && !data?.items.isNullOrEmpty(), glyph = TvGlyph.Play) { data?.items?.let { playSongs(it, 0) } }
+                if (data != null && data.total > MAX_QUEUE && data.page == 1)
+                    TvButton("播放全部", enabled = !busy && data.items.isNotEmpty(), glyph = TvGlyph.Play) { playSongs(data.items, 0, false) }
+                TvButton("播放本页", enabled = !busy && !data?.items.isNullOrEmpty(), glyph = TvGlyph.Play) { data?.items?.let { playSongs(it, 0, true) } }
                 if (data != null) TvBatchAction(nas, data.items, paged = true) { state.listsChanged() }
             }
         }
@@ -708,7 +738,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
             TvTrackRow(nas, track, Modifier
                 .then(if (i == 0) Modifier.focusRequester(firstSong) else Modifier)
                 .then(if (i == restore) Modifier.focusRequester(songFocus) else Modifier)
-                .onFocusChanged { if (it.isFocused) state.focus = CatalogFocus("song", i) }, index = first + i + 1, onMore = { onMore(track) }) { playSongs(data.items, i) }
+                .onFocusChanged { if (it.isFocused) state.focus = CatalogFocus("song", i) }, index = first + i + 1, onMore = { onMore(track) }) { playSongs(data.items, i, false) }
         }
     }
     if (data.pages > 1 || data.items.size > 8) item("all-pager") {
@@ -1584,11 +1614,26 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, dock: Doc
 // ——— A list's songs ———
 
 @Composable
+internal fun TvPageButtons(offset: Int, total: Int, change: (Int) -> Unit) {
+    if (total <= TV_BROWSE_PAGE) return
+    val page = offset / TV_BROWSE_PAGE
+    val pages = (total - 1) / TV_BROWSE_PAGE + 1
+    fun go(delta: Int) = change((page + delta).coerceIn(0, pages - 1) * TV_BROWSE_PAGE)
+    if (pages > 10) TvButton("前翻 10 页", enabled = page > 0) { go(-10) }
+    TvButton("上一页", enabled = page > 0, glyph = TvGlyph.ChevronLeft) { go(-1) }
+    Text("第 ${page + 1} / $pages 页", color = Muted, fontSize = 14.sp)
+    TvButton("下一页", enabled = page + 1 < pages, glyph = TvGlyph.ChevronRight) { go(1) }
+    if (pages > 10) TvButton("后翻 10 页", enabled = page + 1 < pages) { go(10) }
+}
+
+@Composable
 private fun TrackBrowser(
     nas: NasConnection, player: Player, selected: Collection, state: TvBrowseState, busy: Boolean, art: android.graphics.Bitmap?,
-    gutter: Dp, start: (List<NasTrack>, Int, Long) -> Unit,
+    gutter: Dp, start: (Int?, Boolean) -> Unit,
 ) {
     val tracks = state.tracks
+    val offset = state.listening?.offset ?: 0
+    val total = state.listening?.total ?: 0
     val about = state.listening?.about
     var aboutOpen by remember(selected) { mutableStateOf(false) }
     var currentTrack by remember(player) { mutableStateOf(player.currentMediaItem?.identity) }
@@ -1705,7 +1750,7 @@ private fun TrackBrowser(
             FerryCover(selected.title, art, Modifier.size(86.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FitText(selected.title, color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                FitText(listOf(selected.artist, tracks?.let { "${it.size} 首" }.orEmpty(), if (!tracks.isNullOrEmpty()) handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存") else "")
+                FitText(listOf(selected.artist, tracks?.let { "$total 首" }.orEmpty(), if (!tracks.isNullOrEmpty()) handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存") else "")
                     .filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 15.sp)
                 about?.let { Text(it.summary, color = Muted, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
@@ -1717,11 +1762,17 @@ private fun TrackBrowser(
                     else -> "返回首页"
                 }, Modifier.focusRequester(back), glyph = TvGlyph.Back, onClick = state::closeCollection)
                 val saved = state.listening?.takeIf { it.resumeIndex >= 0 }
-                if (saved != null) TvButton("从第 ${saved.resumeIndex + 1} 首继续", glyph = TvGlyph.Play) { start(tracks.orEmpty(), saved.resumeIndex, saved.resumePosition) }
-                TvButton(if (saved == null) "全部播放" else "从头播放", enabled = !tracks.isNullOrEmpty(), glyph = TvGlyph.Play) { start(tracks.orEmpty(), 0, 0) }
-                if (selected.source == "album" || selected.source == "artist") TvBatchAction(nas, tracks.orEmpty()) { state.listsChanged() }
+                if (saved != null) TvButton("从第 ${saved.resumeIndex + 1} 首继续", glyph = TvGlyph.Play) { start(null, true) }
+                TvButton(if (saved == null) "全部播放" else "从头播放", enabled = !tracks.isNullOrEmpty(), glyph = TvGlyph.Play) { start(null, false) }
+                if (total > MAX_QUEUE) TvPageButtons(offset, total) {
+                    state.trackFocus = 0
+                    state.tracks = null
+                    state.listening = null
+                    state.trackOffset = it
+                }
+                if (selected.source == "album" || selected.source == "artist") TvBatchAction(nas, tracks.orEmpty(), paged = total > MAX_QUEUE) { state.listsChanged() }
                 if (LocalCarFrame.current != null) CarKeepButton(selected, tracks)
-                if (canAcquireAll) TvButton(if (batchAcquiring) "加入中…" else "全部转存", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
+                if (canAcquireAll) TvButton(if (batchAcquiring) "加入中…" else if (total > MAX_QUEUE) "转存本页" else "全部转存", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
                 if (!about?.points.isNullOrEmpty()) TvButton(if (aboutOpen) "收起" else "怎么来的") { aboutOpen = !aboutOpen }
             }
         }
@@ -1744,10 +1795,10 @@ private fun TrackBrowser(
                     }
                     TvTrackRow(nas, track, Modifier.then(if (i == restore) Modifier.focusRequester(prior) else Modifier).onFocusChanged {
                         if (it.isFocused) state.trackFocus = i
-                    }, index = i + 1, current = i == currentIndex, playing = i == currentIndex && playing,
+                    }, index = offset + i + 1, current = i == currentIndex, playing = i == currentIndex && playing,
                         mixed = mixed, besides = when (selected.source) { "artist" -> selected.name.ifBlank { selected.title }; "album" -> selected.artist; else -> "" },
                         download = dl, onDownload = { download(track) },
-                        onMore = { acting = track }) { state.trackFocus = i; start(listTracks, i, 0) }
+                        onMore = { acting = track }) { state.trackFocus = i; start(i, false) }
                 }
             }
         }

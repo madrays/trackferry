@@ -2,6 +2,7 @@ package com.trackferry.tv
 
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
@@ -25,6 +26,10 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal const val MAX_QUEUE = ListRules.MAX_QUEUE
+internal fun Context.showQueueSize(total: Int, loaded: Int) {
+    if (total > loaded) Toast.makeText(this, "共 %,d 首，本次播放 %,d 首".format(total, loaded), Toast.LENGTH_LONG).show()
+}
+
 private fun String.refKey() = toLongOrNull()?.let { JSONObject().put("id", it) } ?: JSONObject().put("online", this)
 internal val MediaItem.identity: String? get() = mediaRef(mediaId)
 /** 媒体编号「nas/曲目或在线 key/随机串」里的那首歌；按歌名记下的 key 里可能带斜杠，所以从两头切。 */
@@ -556,7 +561,8 @@ internal class TvRemote(
                 "load", "insert" -> {
                     val before = revision
                     val tracks = withContext(Dispatchers.IO) {
-                        val found = nas.resolve(cmd.getJSONArray("items"))
+                        val refs = cmd.getJSONArray("items")
+                        val found = if (cmd.optInt("total") > MAX_QUEUE) nas.resolveWindow(refs) else nas.resolve(refs)
                         if (!nas.pending(id)) return@withContext emptyList()
                         found
                     }
@@ -575,6 +581,7 @@ internal class TvRemote(
                     player.startMode(cmd.optString("mode"))
                     setContinuation(cmd.optBoolean("drift", false), cmd.optString("list"), cmd.optString("playlist_id"), cmd.optLong("session_ms"))
                     player.prepare(); player.play()
+                    context.showQueueSize(cmd.optInt("total"), media.size)
                     NasPlayback.remoteSelection.value = media[start].mediaId
                     pending = Waiting(id,media[start].mediaId,"load",SystemClock.elapsedRealtime()+17_000,pos)
                 }
