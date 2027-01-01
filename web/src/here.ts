@@ -982,7 +982,7 @@ async function broken(a: HTMLAudioElement, code?: number) {
     return;
   }
   missed++;
-  if (missed === 1) say(`《${x.title}》${why}`);
+  if (x.online || missed === 1) say(`《${x.title}》${why}`);
   const last = missed >= Math.min(5, s.count);
   if (!last && s.on && (!listen || autoAdvance)) {
     const was = x.key;
