@@ -2707,6 +2707,8 @@ paths:
         接本设备自己的播放会话时改给 session（会话编号）。配对电视从 source 或 from 接收超长列表时，
         服务端保留当前歌曲和进度，按原顺序取附近 20000 首，随机时从整个范围抽取。直接上传 items 仍限 20000 首。
         wait_for_confirmation 为 true 时，收到 confirmed 为 true 后再暂停来源。
+        若此时用户已取消，向原目标发送 action=pause 和 load_id（回执中的 command.id），只暂停本次加载的条目。
+        设备已换歌或有新指令时拒绝撤回。旧服务端可能不支持 load_id。
       security:
         - DeviceBearer: []
       parameters:
@@ -2715,6 +2717,18 @@ paths:
           required: true
           schema:
             type: string
+        - name: total
+          in: query
+          description: 本机长队列已按位置取段时的原始首数。items 仍最多 20000 条，index 指向段内位置。
+          schema:
+            type: integer
+            minimum: 0
+        - name: full_random
+          in: query
+          description: 配对电视按 library_random 来源播放时传 1，小曲库也从整轮抽取。
+          schema:
+            type: integer
+            enum: [1]
       requestBody:
         required: true
         content:

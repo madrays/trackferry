@@ -475,6 +475,12 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 
 榜单和网页同一份：`GET /api/tv/v1/charts` 列出平台和榜单，`GET /api/tv/v1/charts/{platform}` 给每张榜的 `summary`（曲库有几首），`GET /api/tv/v1/charts/{platform}/{key}` 给整张榜。每首带 `state`（`library`、`online`、`missing`）：曲库的歌带 `track`（和 `/queue` 里的歌同样的字段，不带文件路径），在线能放的带 `key` 和 `source`，按歌名去找的带 `by_name`。`POST /api/tv/v1/charts/{platform}/{key}/save` 用 `{"name":""}` 把榜单存成歌单。
 
+配对电视的 `load` 支持手机和 Windows 直接上传已选好的一段 `items`。查询参数 `total` 表示原队列总数，超过 20,000 首时保留重复位置，跳过已离库的非当前歌曲。当前歌曲失效时拒绝播放。使用 `source=library_random` 时，手机传 `full_random=1` 保留小曲库随机整轮的行为。电视首页不传。
+
+电视接力确认后，若来源已换歌、用户已取消或已换账号，可向原设备指令接口发送 `{"action":"pause","load_id":"本次回执中的 command.id","wait_for_confirmation":true}`。只撤回仍对应这次加载的条目，已换歌、已换队列或有新播放指令时返回 409。旧服可能不识别 `load_id`，此时不能确认撤回。
+
+电视队列相关的 `commands`、`handoff`、`sync` 和 `resolve` 请求上限为 2 MiB 加每条引用 1,536 字节，最多 20,000 条，整个请求硬上限 32 MiB。曲库歌只需编号，在线歌保留平台键、歌名和歌手。音箱单独的接力接口仍限 2 MiB。
+
 `GET /api/tv/v1/queue` 带 `window=1` 请求播放范围，返回可播总数 `total`。超过 20,000 首时，按 `track_id` 或 `online` 定位，未指定时按断点或从头开始。`from_start=1` 忽略断点，`shuffle=1` 从整份抽取并保留点选歌曲，强制顺序的列表仍按原序。返回的 `index` 从 0 起，指向本次 `tracks` 中的起点。`resume.index` 仍是原列表位置。浏览超长列表可另传 `browse=N`，按原序从下标 N 起取最多 500 首，返回 `from`。不传 `window` 时仍沿用旧接口。
 
 `GET /api/tv/v1/folders/{id}?track_from=N` 在本层超过 20,000 首时只返回从下标 N 开始的 500 首，`track_q` 按歌名查找，`track_from` 和 `track_total` 对应筛选后的起点和总数。子目录、视频和断点仍按整层返回。
