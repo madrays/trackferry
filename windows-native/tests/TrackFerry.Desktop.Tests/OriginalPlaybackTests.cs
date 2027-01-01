@@ -212,4 +212,20 @@ public sealed partial class PlaybackPreloadTests
         Assert.False(s.Audio.Running);
         Assert.Single(s.Audio.Opened);
     }
+
+    [Fact]
+    public async Task ChangingCodecOnTheSameEntryOverridesTheOriginalLibraryFormat()
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First]);
+        s.Audio.SelectedCodec = 1;
+        s.Tick(3);
+        Assert.Equal("MP3", s.Store.QualityFor(First));
+        s.Audio.SelectedCodec = 2;
+        s.Tick(4);
+        Assert.Equal("AAC", s.Store.QualityFor(First));
+        s.Audio.SelectedCodec = 0;
+        s.Tick(5);
+        Assert.Equal(First.QualityBadge, s.Store.QualityFor(First));
+    }
 }

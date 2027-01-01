@@ -85,6 +85,7 @@ public sealed partial class PlaybackPreloadTests
         public bool WmaSupported;
         public bool HasLocalDecoder { get; set; }
         public bool DecodeFailed;
+        public byte SelectedCodec;
         public bool AutoStartLoads;
         public int AutomaticWrites;
         public TaskCompletionSource? Applied;
@@ -162,7 +163,7 @@ public sealed partial class PlaybackPreloadTests
         public IReadOnlyList<AudioDeviceInfo> EnumerateDevices() => [];
         public TfAudioClockSnapshot ReadClockSnapshot() => new()
         {
-            OriginalDecodeFailed = (byte)(DecodeFailed ? 1 : 0), PositionSeconds = At, DurationSeconds = Length, BufferedSeconds = Length, IsPlaying = (byte)(Running ? 1 : 0)
+            PlayedCodec = SelectedCodec, OriginalDecodeFailed = (byte)(DecodeFailed ? 1 : 0), PositionSeconds = At, DurationSeconds = Length, BufferedSeconds = Length, IsPlaying = (byte)(Running ? 1 : 0)
         };
         public bool TryCopySpectrum(Span<float> dest, out float left, out float right)
         {
