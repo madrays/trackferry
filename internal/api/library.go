@@ -158,23 +158,30 @@ func (s *Server) routeTry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"intent": in, "route": rt})
 }
 
-// SettingNonMusicWords 保存用户自定义的非音乐放行关键词（JSON 字符串数组）。
-const SettingNonMusicWords = "intent.non_music_words"
+const (
+	SettingNonMusicWords = "intent.non_music_words"
+	SettingNonMusicOff   = "intent.non_music_off"
+)
 
-// LoadNonMusicWords 从持久化设置加载自定义非音乐放行词并立即应用到语音解析器。
-func LoadNonMusicWords(ctx context.Context, st *store.Store) []string {
-	if st == nil {
-		return intent.SetCustomNonMusic(nil)
+func readNonMusicWords(ctx context.Context, st *store.Store) (intent.NonMusicWords, error) {
+	var custom, off []string
+	for key, dest := range map[string]*[]string{SettingNonMusicWords: &custom, SettingNonMusicOff: &off} {
+		raw, err := st.Setting(ctx, key)
+		if err != nil {
+			return intent.NonMusicWords{}, err
+		}
+		if strings.TrimSpace(raw) != "" && json.Unmarshal([]byte(raw), dest) != nil {
+			*dest = nil
+		}
 	}
-	raw, err := st.Setting(ctx, SettingNonMusicWords)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return intent.SetCustomNonMusic(nil)
+	return intent.NewNonMusicWords(custom, off), nil
+}
+
+// LoadNonMusicWords 在启动和恢复备份时加载放行词。
+func LoadNonMusicWords(ctx context.Context, st *store.Store) {
+	if words, err := readNonMusicWords(ctx, st); err == nil {
+		words.Apply()
 	}
-	var words []string
-	if err := json.Unmarshal([]byte(raw), &words); err != nil {
-		return intent.SetCustomNonMusic(nil)
-	}
-	return intent.SetCustomNonMusic(words)
 }
 
 func validNonMusicWordsSetting(v string) bool {
@@ -189,29 +196,43 @@ func validNonMusicWordsSetting(v string) bool {
 }
 
 func (s *Server) nonMusicWordsGet(w http.ResponseWriter, r *http.Request) {
-	custom := intent.CustomNonMusic()
-	if s.Store != nil {
-		if raw, err := s.Store.Setting(r.Context(), SettingNonMusicWords); err == nil {
-			if strings.TrimSpace(raw) == "" {
-				custom = []string{}
-			} else {
-				var saved []string
-				if json.Unmarshal([]byte(raw), &saved) == nil {
-					custom = intent.SetCustomNonMusic(saved)
-				}
-			}
-		}
+	s.nonMusicMu.Lock()
+	words, err := readNonMusicWords(r.Context(), s.Store)
+	s.nonMusicMu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"builtin": intent.BuiltinNonMusic(),
-		"custom":  custom,
-		"max":     intent.MaxCustomNonMusicWords,
-	})
+	writeJSON(w, http.StatusOK, words)
+}
+
+func (s *Server) saveNonMusicWords(ctx context.Context, words, off []string) (intent.NonMusicWords, error) {
+	s.nonMusicMu.Lock()
+	defer s.nonMusicMu.Unlock()
+	if off == nil { // 旧客户端只编辑自定义词，显式 [] 才是恢复全部预设。
+		current, err := readNonMusicWords(ctx, s.Store)
+		if err != nil {
+			return intent.NonMusicWords{}, err
+		}
+		off = current.Off
+	}
+	next := intent.NewNonMusicWords(words, off)
+	customJSON, _ := json.Marshal(next.Custom)
+	offJSON, _ := json.Marshal(next.Off)
+	if err := s.Store.SetSettings(ctx, map[string]string{
+		SettingNonMusicWords: string(customJSON),
+		SettingNonMusicOff:   string(offJSON),
+	}); err != nil {
+		return intent.NonMusicWords{}, err
+	}
+	next.Apply()
+	return next, nil
 }
 
 func (s *Server) nonMusicWordsPut(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Words []string `json:"words"`
+		Off   []string `json:"off"`
 	}
 	// 200 条 × 32 汉字 × UTF-8/JSON 转义可能超过 16 KiB，单独放宽到 64 KiB
 	if !readJSONLimit(w, r, &req, 64<<10) {
@@ -221,24 +242,12 @@ func (s *Server) nonMusicWordsPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "too_many_words", "自定义放行词最多保留 200 条")
 		return
 	}
-	clean := intent.NormalizeNonMusicWords(req.Words)
-	raw, err := json.Marshal(clean)
+	next, err := s.saveNonMusicWords(r.Context(), req.Words, req.Off)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if s.Store != nil {
-		if err := s.Store.SetSetting(r.Context(), SettingNonMusicWords, string(raw)); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
-			return
-		}
-	}
-	intent.SetCustomNonMusic(clean)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"builtin": intent.BuiltinNonMusic(),
-		"custom":  clean,
-		"max":     intent.MaxCustomNonMusicWords,
-	})
+	writeJSON(w, http.StatusOK, next)
 }
 
 // intentGuide lists what is understood; intentExplain says how one sentence is.

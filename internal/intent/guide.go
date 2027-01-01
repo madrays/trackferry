@@ -1,6 +1,9 @@
 package intent
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Reading explains how an utterance is understood.
 type Reading struct {
@@ -12,7 +15,11 @@ type Reading struct {
 
 // Explain parses an utterance and says why it came out that way.
 func Explain(query string) Reading {
-	r := Reading{Intent: Spoken(query)}
+	return currentWords().explain(query)
+}
+
+func (w *NonMusicWords) explain(query string) Reading {
+	r := Reading{Intent: w.spoken(query)}
 	q := normalize(query)
 	body, ok := "", false
 	for _, v := range verbs {
@@ -30,7 +37,7 @@ func Explain(query string) Reading {
 		r.Why = r.Kind
 	case ok:
 		r.Why = "not_music"
-		r.Word = matchNonMusic(body)
+		r.Word = w.match(body)
 	default:
 		r.Why = "no_verb"
 	}
@@ -98,18 +105,34 @@ var no = []Example{
 	{"周杰伦的晴天", "没有点歌的开头", KindNone},
 	{"晴天怎么唱", "这是在问问题", KindNone},
 	{"这首歌叫什么", "这是在问问题", KindNone},
-	{"播放新闻", "新闻归小爱", KindNone},
-	{"播放郭德纲的相声", "相声归小爱", KindNone},
-	{"我想听故事", "故事归小爱", KindNone},
-	{"放一下雨声", "白噪音归小爱", KindNone},
+	{"播放新闻", "", KindNone},
+	{"播放郭德纲的相声", "", KindNone},
+	{"我想听故事", "", KindNone},
+	{"放一下雨声", "", KindNone},
 	{"今天天气怎么样", "闲聊归小爱", KindNone},
 	{"打开客厅的灯", "家电归小爱", KindNone},
 }
 
 // TheGuide lists what is understood.
 func TheGuide() Guide {
+	w := currentWords()
 	g := Guide{Verbs: verbs, Polite: []string{"小爱同学", "请", "帮我", "麻烦"}, Tails: []string{"吧", "呗", "好吗", "好不好", "可以吗", "啊", "呀"},
-		NotMusic: BuiltinNonMusic(), CustomNotMusic: CustomNonMusic(), Controls: map[string][]string{}, Yes: yes, No: no}
+		NotMusic: slices.Clone(w.active), CustomNotMusic: slices.Clone(w.Custom), Controls: map[string][]string{}}
+	for _, e := range yes {
+		if w.spoken(e.Say).Kind == e.Kind {
+			g.Yes = append(g.Yes, e)
+		}
+	}
+	for _, e := range no {
+		r := w.explain(e.Say)
+		if r.Music() {
+			continue
+		}
+		if r.Word != "" {
+			e.Then = "含有「" + r.Word + "」，交给小爱"
+		}
+		g.No = append(g.No, e)
+	}
 	for _, p := range []string{"暂停", "暂停播放", "继续", "继续播放", "下一首", "换一首", "切歌", "上一首", "停止", "停止播放", "别放了"} {
 		g.Controls[controls[p]] = append(g.Controls[controls[p]], p)
 	}

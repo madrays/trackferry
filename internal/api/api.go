@@ -130,6 +130,7 @@ type Server struct {
 	xmLimiter *auth.Limiter
 	fnLimiter *auth.Limiter // same for 飞牛音乐
 
+	nonMusicMu    sync.Mutex // 串行化旧客户端读改写、配置恢复和解析器更新
 	setupMu       sync.Mutex
 	setupShown    time.Time
 	clientTouchMu sync.Mutex

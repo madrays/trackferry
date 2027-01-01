@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -519,6 +520,7 @@ var portableSettings = map[string]func(string) bool{
 	"acquire.prefer_quality":   func(v string) bool { return v == acquire.QualityLossless || v == acquire.QualityHigh },
 	"acquire.duplicate_policy": func(v string) bool { return v == acquire.DuplicateSkip || v == acquire.DuplicateUpgrade },
 	SettingNonMusicWords:       validNonMusicWordsSetting,
+	SettingNonMusicOff:         validNonMusicWordsSetting,
 }
 
 var onlineSourceName = regexp.MustCompile(`^source\.[a-z0-9_-]{1,32}$`)
@@ -874,14 +876,19 @@ func (s *Server) configImport(w http.ResponseWriter, r *http.Request) {
 	restoredCreds := []string{}
 
 	if !dryRun {
-		if err := s.Store.SetSettings(ctx, safeSettings); err != nil {
+		s.nonMusicMu.Lock()
+		err := s.Store.SetSettings(ctx, safeSettings)
+		if err == nil {
+			LoadNonMusicWords(context.WithoutCancel(ctx), s.Store)
+		}
+		s.nonMusicMu.Unlock()
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "写入设置失败："+err.Error())
 			return
 		}
 		if s.Library != nil {
 			s.Library.SetFormatPrefs(library.LoadFormatPrefs(ctx, s.Store))
 		}
-		LoadNonMusicWords(ctx, s.Store)
 		for _, dp := range devPatches {
 			if dp.mode != "" {
 				_, _ = s.Store.SetDeviceMode(ctx, dp.id, dp.mode)

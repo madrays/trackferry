@@ -1,6 +1,9 @@
 package intent
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestGuideTellsTheTruth(t *testing.T) {
 	t.Parallel()
@@ -44,8 +47,10 @@ func TestAnotherVersion(t *testing.T) {
 
 func TestCustomNonMusicWords(t *testing.T) {
 	t.Parallel()
-	t.Cleanup(func() { SetCustomNonMusic(nil) })
-	got := SetCustomNonMusic([]string{" 米小圈 ", "小猪佩奇", "故事", "米小圈", "Peppa Pig", ""})
+	t.Cleanup(defaultWords.Apply)
+	words := NewNonMusicWords([]string{" 米小圈 ", "小猪佩奇", "故事", "米小圈", "Peppa Pig", ""}, nil)
+	words.Apply()
+	got := words.Custom
 	if len(got) != 3 || got[0] != "米小圈" || got[1] != "小猪佩奇" || got[2] != "Peppa Pig" {
 		t.Fatalf("unexpected normalized words: %v", got)
 	}
@@ -86,5 +91,36 @@ func TestEnoughStopsOnlyWhenSpoken(t *testing.T) {
 	}
 	if in := Parse("安静"); in.Kind != KindNone { // typed, it is a song's name
 		t.Errorf("%+v", in)
+	}
+}
+
+func TestNonMusicPresetSwitches(t *testing.T) {
+	t.Cleanup(defaultWords.Apply)
+	if got := Explain("我想听故事"); got.Word != "故事" || got.Music() {
+		t.Fatal(got)
+	}
+	words := NewNonMusicWords([]string{"晚间", "相声"}, []string{" 相声", "故事", "故事", "未知"})
+	words.Apply()
+	if !slices.Equal(words.Off, []string{"故事"}) || !slices.Equal(words.Custom, []string{"晚间"}) {
+		t.Fatal(words)
+	}
+	for q, want := range map[string]string{"我想听故事": "", "播放光阴的故事": "", "播放睡前故事": "睡前", "播放相声": "相声", "播放晚间故事": "晚间"} {
+		r := Explain(q)
+		if r.Word != want || (want == "" && r.Kind != KindSong) || (want != "" && r.Why != "not_music") || Spoken(q) != r.Intent {
+			t.Errorf("%s: %+v", q, r)
+		}
+	}
+	g := TheGuide()
+	if slices.Contains(g.NotMusic, "故事") || !slices.Contains(g.NotMusic, "睡前") || len(g.NotMusic) != len(nonMusic)-1 {
+		t.Fatal(g.NotMusic)
+	}
+	for _, example := range append(g.Yes, g.No...) {
+		if Spoken(example.Say).Kind != example.Kind {
+			t.Error(example)
+		}
+	}
+	NewNonMusicWords(nil, nonMusic).Apply()
+	if g := TheGuide(); g.NotMusic == nil || len(g.NotMusic) != 0 || !Spoken("播放新闻").Music() {
+		t.Fatalf("all disabled: %+v", g.NotMusic)
 	}
 }

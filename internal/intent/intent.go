@@ -62,13 +62,17 @@ func Enough(query string) bool { return enough[normalize(query)] }
 
 // Spoken 解析对音箱说的话，比 Parse 多认睡眠定时和「不想再听」的说法。打字点歌用 Parse：「安静」「晚安」也是歌名。
 func Spoken(query string) Intent {
+	return currentWords().spoken(query)
+}
+
+func (w *NonMusicWords) spoken(query string) Intent {
 	if _, ok := VoiceSleepMinutes(query); ok {
 		return Intent{Kind: KindControl, Control: ControlSleepTimer}
 	}
 	if Enough(query) {
 		return Intent{Kind: KindControl, Control: "stop"}
 	}
-	return Parse(query)
+	return w.parse(query)
 }
 
 // alarmDismissPhrases 仅在闹钟响铃窗口期内用于兜底识别“关闭闹钟”类习惯口令。
@@ -106,78 +110,83 @@ var nonMusic = []string{
 	"笑话", "播客", "节目", "电影", "电视", "视频", "动画片", "闹钟", "雨声", "海浪声", "睡前", "古诗", "课文",
 }
 
-// customNonMusic 保存用户自定义的非音乐放行关键词白名单（原子读写，修改后立即对语音识别生效）。
-var customNonMusic atomic.Pointer[[]string]
-
-// MaxCustomNonMusicWords 限制自定义放行词数量，避免极端配置拖慢语音解析。
 const MaxCustomNonMusicWords = 200
 
-// BuiltinNonMusic 返回内置非音乐放行关键词副本。
-func BuiltinNonMusic() []string {
-	return slices.Clone(nonMusic)
+// NonMusicWords 把两类词一起切换，保证识别、试说和说明看到同一份设置。
+type NonMusicWords struct {
+	Builtin []string `json:"builtin"`
+	Custom  []string `json:"custom"`
+	Off     []string `json:"off"`
+	Max     int      `json:"max"`
+	active  []string
 }
 
-// NormalizeNonMusicWords 清洗、去重（大小写不敏感、排除内置已含词）并限制长度。
-func NormalizeNonMusicWords(words []string) []string {
-	builtin := make(map[string]struct{}, len(nonMusic))
-	for _, w := range nonMusic {
-		builtin[strings.ToLower(w)] = struct{}{}
+var defaultWords = NewNonMusicWords(nil, nil)
+var savedWords atomic.Pointer[NonMusicWords]
+
+func currentWords() *NonMusicWords {
+	if w := savedWords.Load(); w != nil {
+		return w
 	}
-	seen := make(map[string]struct{}, len(words))
-	out := make([]string, 0, len(words))
+	return &defaultWords
+}
+
+// NewNonMusicWords 保留预设顺序。输入预设词等同加回，不占自定义名额。
+func NewNonMusicWords(words, off []string) NonMusicWords {
+	out := NonMusicWords{Builtin: slices.Clone(nonMusic), Custom: []string{}, Off: []string{}, active: []string{}, Max: MaxCustomNonMusicWords}
+	disabled := map[string]bool{}
+	for _, word := range off {
+		disabled[strings.TrimSpace(word)] = true
+	}
+	seen := map[string]bool{}
 	for _, raw := range words {
-		w := strings.TrimSpace(raw)
-		if w == "" || utf8.RuneCountInString(w) > 32 {
+		word := strings.TrimSpace(raw)
+		if slices.Contains(nonMusic, word) {
+			delete(disabled, word)
 			continue
 		}
-		key := strings.ToLower(w)
-		if _, isBuiltin := builtin[key]; isBuiltin {
-			continue
+		key := strings.ToLower(word)
+		if word != "" && !seen[key] && utf8.RuneCountInString(word) <= 32 && len(out.Custom) < out.Max {
+			seen[key] = true
+			out.Custom = append(out.Custom, word)
 		}
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, w)
-		if len(out) >= MaxCustomNonMusicWords {
-			break
+	}
+	for _, word := range nonMusic {
+		if disabled[word] {
+			out.Off = append(out.Off, word)
+		} else {
+			out.active = append(out.active, word)
 		}
 	}
 	return out
 }
 
-// SetCustomNonMusic 设置自定义非音乐放行词并返回规范化后的副本。
-func SetCustomNonMusic(words []string) []string {
-	clean := NormalizeNonMusicWords(words)
-	stored := slices.Clone(clean)
-	customNonMusic.Store(&stored)
-	return clean
+// Apply 在持久化成功后发布，调用者保留自己的副本。
+func (w NonMusicWords) Apply() {
+	w.Custom, w.Off = slices.Clone(w.Custom), slices.Clone(w.Off)
+	savedWords.Store(&w)
 }
 
-// CustomNonMusic 返回当前生效的自定义非音乐放行词副本。
-func CustomNonMusic() []string {
-	if p := customNonMusic.Load(); p != nil {
-		return slices.Clone(*p)
-	}
-	return []string{}
-}
-
-// matchNonMusic 检查去动词后的口令内容是否命中内置或自定义非音乐放行词。
-func matchNonMusic(body string) string {
+func (w *NonMusicWords) match(body string) string {
 	lower := strings.ToLower(body)
-	for _, w := range nonMusic {
-		if strings.Contains(lower, strings.ToLower(w)) {
-			return w
-		}
-	}
-	if p := customNonMusic.Load(); p != nil {
-		for _, w := range *p {
-			if w != "" && strings.Contains(lower, strings.ToLower(w)) {
-				return w
+	for _, words := range [][]string{w.active, w.Custom} {
+		for _, word := range words {
+			if strings.Contains(lower, strings.ToLower(word)) {
+				return word
 			}
 		}
 	}
 	return ""
+}
+
+// ContainsDisabledPreset 只给原先会放行的点歌补查同名列表。
+func ContainsDisabledPreset(title string) bool {
+	for _, word := range currentWords().Off {
+		if strings.Contains(title, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // Generic "some music" bodies.
@@ -200,6 +209,10 @@ func isGenericRandom(body string) bool {
 
 // Parse classifies one recognised utterance.
 func Parse(query string) Intent {
+	return currentWords().parse(query)
+}
+
+func (w *NonMusicWords) parse(query string) Intent {
 	q := normalize(query)
 	if q == "" {
 		return Intent{}
@@ -220,7 +233,7 @@ func Parse(query string) Intent {
 	if !ok {
 		return Intent{}
 	}
-	if matchNonMusic(body) != "" {
+	if w.match(body) != "" {
 		return Intent{}
 	}
 	body = trimAffixes(body)
