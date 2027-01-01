@@ -264,6 +264,28 @@ async function folderControls(ctx, base) {
   await page.close();
 }
 
+async function acquireFilters(ctx, base) {
+  const tasks = [{ id: 'demo', title: '示例', status: 'done', updated_ms: Date.now() }];
+  await ctx.route('**/api/acquire', route => route.fulfill({ json: { status: { ready: true }, tasks } }));
+  const page = await open(ctx, base, { hash: '#/library/missing', ready: '.acq-all', settleMs: 0 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.acq-all').click();
+  // 分开量标签和数量的文字，整排按钮一样高也可能一起贴顶。
+  const { left, offsets } = await page.locator('.acq-filters').evaluate(bar => {
+    const tabs = [...bar.querySelectorAll('[role=tab]')];
+    const left = tabs[0].getBoundingClientRect().left - bar.closest('dialog').querySelector('h2').getBoundingClientRect().left;
+    const offsets = tabs.flatMap(tab => {
+      const box = tab.getBoundingClientRect(), range = document.createRange();
+      range.selectNodeContents(tab);
+      return [...range.getClientRects()].map(r => r.top + r.height / 2 - box.top - box.height / 2);
+    });
+    return { left, offsets };
+  });
+  if (Math.abs(left) > 1 || !offsets.length || offsets.some(dy => Math.abs(dy) > 1.5))
+    throw new Error(`转存筛选与标题左边差 ${left}px，文字偏离按钮中线 ${offsets.join('、')}px`);
+  await page.close();
+}
+
 async function spec(browser, base) {
   const target = await readJSON(path.join(HERE, 'targets.json'));
   const preset = (await presets()).find((p) => p.id === target.specPreset);
@@ -285,6 +307,7 @@ async function spec(browser, base) {
     await page.close();
   }
   await folderControls(ctx, base);
+  await acquireFilters(ctx, base);
   await ctx.close();
   if (write) {
     if (problems.length) { console.error('✗ ' + problems.join('\n  ')); return false; }
