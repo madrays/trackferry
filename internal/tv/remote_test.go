@@ -93,3 +93,61 @@ func TestRemoteExpiryReconnectAndCancellation(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLoadReceiptRetryDoesNotBindTheCurrentEntry(t *testing.T) {
+	for _, which := range []string{"retry", "lost-reply", "same-entry", "new-load", "reconnected"} {
+		t.Run(which, func(t *testing.T) {
+			m := NewRemote()
+			h := Heartbeat{Epoch: "tv", Sequence: 1}
+			m.Sync("tv", h)
+			load, err := m.Submit("tv", Command{Action: "load", Items: []Ref{{ID: 1}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Sequence++
+			h.Playback = Playback{Revision: "r", Entry: "nas/1/old", Current: Ref{ID: 1}, Phase: "playing", Count: 1}
+			h.Result = &Result{ID: load.ID, State: "done"}
+			lost := h
+			if which == "lost-reply" {
+				m.Sync("tv", h)
+			}
+			// 首次上报未到或仅回包丢失。同一首歌也可以重新点，不能按曲目编号推断。
+			h.Sequence++
+			if which != "same-entry" {
+				h.Playback.Entry = "nas/1/new"
+			}
+			if !m.Sync("tv", h).ResultAccepted || m.Status("tv", load.ID).State != "done" {
+				t.Fatal("已确认的播放结果丢失")
+			}
+			m.Sync("tv", lost)
+			if which == "new-load" {
+				if _, err := m.Submit("tv", Command{Action: "load", Items: []Ref{{ID: 2}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if which == "reconnected" {
+				h.Epoch = "new"
+				h.Sequence = 1
+				h.Result = nil
+				m.Sync("tv", h)
+				m.Sync("tv", lost)
+			}
+			_, err = m.Submit("tv", Command{Action: "pause", UndoLoad: load.ID})
+			if which == "new-load" {
+				if !errors.Is(err, ErrMoved) {
+					t.Fatal("撤回覆盖了后来下发的加载")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Sequence++
+			undo := m.Sync("tv", h).Command
+			// 只传原加载编号。旧电视按 entry 原样匹配，既不能停 A 也不能停 B。
+			if undo == nil || undo.Entry != "load:"+load.ID || undo.Entry == h.Playback.Entry || undo.Revision != "" {
+				t.Fatalf("撤回错误绑定到当前条目：%+v", undo)
+			}
+		})
+	}
+}

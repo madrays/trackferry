@@ -67,14 +67,22 @@ func TestListLongerThanADeviceTakes(t *testing.T) {
 		return ids, at
 	}
 
-	step("整份发给设备的照旧拒绝", func(t *testing.T) {
+	step("旧整表接口仍拒绝，配对电视按来源取一段", func(t *testing.T) {
 		for _, src := range []string{"source=folder&id=" + big, "source=folder&id=" + all, "source=library&order=name"} {
 			refused("GET", "/api/here?"+src, "")
 		}
-		online := tv.Heartbeat{Epoch: "e", Sequence: 1}
-		s.Remote.Sync("paired", online)
-		refused("POST", "/api/tv/outputs/paired/commands", `{"action":"load","source":"library"}`)
-		refused("POST", "/api/tv/outputs/paired/commands", `{"action":"load","source":"folder","source_id":"`+big+`"}`)
+		for device, body := range map[string]string{
+			"paired-library": `{"action":"load","source":"library"}`,
+			"paired-folder":  `{"action":"load","source":"folder","source_id":"` + big + `"}`,
+		} {
+			s.Remote.Sync(device, tv.Heartbeat{Epoch: "e", Sequence: 1})
+			ask("POST", "/api/tv/outputs/"+device+"/commands", body, 202)
+			c := s.Remote.Sync(device, tv.Heartbeat{Epoch: "e", Sequence: 2}).Command
+			if c == nil || len(c.Items) != tv.MaxQueue || c.Total <= tv.MaxQueue || c.Index != 0 {
+				t.Fatal(device)
+			}
+		}
+		s.Remote.Sync("paired", tv.Heartbeat{Epoch: "e", Sequence: 1})
 	})
 
 	step("音箱放整个曲库", func(t *testing.T) {
@@ -199,10 +207,20 @@ func TestListLongerThanADeviceTakes(t *testing.T) {
 		ask("POST", "/api/devices/d2/handoff", `{"items":[{"id":1}],"from":{"output":"d1","run_id":41}}`, 400)
 		ask("POST", "/api/tv/outputs/dlna-b/commands", `{"action":"load","source":"library","from":{"output":"d1","run_id":41}}`, 400)
 		ask("POST", "/api/tv/outputs/dlna-b/commands", `{"action":"load","from":{"output":"d1","run_id":41,"swap":{"online":"bad"}}}`, 400)
-		// A paired television is handed its list, so not this one.
-		s.Remote.Sync("paired", tv.Heartbeat{Epoch: "e", Sequence: 2})
-		if got := ask("POST", "/api/tv/outputs/paired/commands", `{"action":"load","from":{"output":"d1","run_id":41}}`, 400); got["error"] != "large_queue" {
-			t.Fatal(got)
+		// 两种设备都按正在放的那首定位，进度随命令交给电视。
+		for device, relay := range map[string]struct {
+			from string
+			at   int
+		}{
+			"paired-s": {`{"output":"d1","run_id":41}`, 12000},
+			"paired-c": {`{"output":"tv:dlna-a","revision":"r1","entry":"e1"}`, 700},
+		} {
+			s.Remote.Sync(device, tv.Heartbeat{Epoch: "e", Sequence: 1})
+			ask("POST", "/api/tv/outputs/"+device+"/commands", `{"action":"load","position_ms":5000,"from":`+relay.from+`}`, 202)
+			c := s.Remote.Sync(device, tv.Heartbeat{Epoch: "e", Sequence: 2}).Command
+			if c == nil || len(c.Items) != tv.MaxQueue || c.Total != n || c.Items[c.Index].ID != want[relay.at] || c.Position != 5000 {
+				t.Fatal(device)
+			}
 		}
 		// Nor does anybody send one in: the body holds a list a device can take at most.
 		many := strings.TrimSuffix(strings.Repeat(`{"id":1},`, listrules.MaxQueue+1), ",")

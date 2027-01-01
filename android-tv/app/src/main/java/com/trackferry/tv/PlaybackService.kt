@@ -10,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.trackferry.audio.MusicExtractors
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +100,7 @@ class PlaybackService : MediaSessionService() {
                 val media = tracks.map { it.mediaItem(true) }
                 player.setMediaItems(media, index, position)
                 player.startMode(if (listening?.ordered == true) "order" else if (listening?.shuffled == true) "shuffle" else player.modeName())
+                listening?.let { showQueueSize(it.total, tracks.size) }
                 remote?.setContinuation(goesOn, listening?.title.orEmpty(), listening?.playlist.orEmpty(), System.currentTimeMillis())
                 player.prepare()
                 player.play()
@@ -111,7 +113,7 @@ class PlaybackService : MediaSessionService() {
         carReady = CarMode.offered.value
         val built = ExoPlayer.Builder(this, SoundRenderers(this))
             .apply {
-                val media = DefaultMediaSourceFactory(this@PlaybackService)
+                val media = DefaultMediaSourceFactory(this@PlaybackService, MusicExtractors())
                 media.setDataSourceFactory { ahead.source() }
                 if (carReady) media.setLoadErrorHandlingPolicy(CarRetry())
                 setMediaSourceFactory(media)

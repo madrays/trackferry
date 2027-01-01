@@ -6783,6 +6783,7 @@ FolderSettingCard(
                                 val next = it.lowercase()
                                 webCodec = next
                                 app?.preferences?.saveWebCodec(next)
+                                app?.playbackController?.nextAudio?.withdraw()
                             },
                         )
                     }

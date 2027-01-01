@@ -682,6 +682,45 @@ class CarPagesTest {
         assertTrue(focused(), focused().contains("演出第75场"))
     }
 
+    @Test fun pagingAMusicOnlyFolderKeepsPendingPlayAndCanSearchTheWholeLayer() {
+        CarMode.choose(app, false)
+        RuntimeEnvironment.setQualifiers("w2560dp-h1440dp-land-mdpi")
+        val folders = TvFoldersState()
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        var heard = 0L
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            val body = if (url.encodedPath.endsWith("/queue")) {
+                waiting.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                """{"tracks":[{"id":1,"title":"清晨"}]}"""
+            } else {
+                val from = url.queryParameter("track_from")!!.toInt()
+                val rows = (from + 1..from + 500).joinToString(",") { """{"id":$it,"title":"星河$it"}""" }
+                """{"folder":{"id":"r","name":"歌曲","direct_tracks":20001,"total_tracks":20001},
+                    "track_from":$from,"track_total":20001,"tracks":[$rows]}"""
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(CarPageKit.link(), http)
+        try {
+            open(false) { TvFoldersScreen(nas, folders, 24.dp, false, {}, { q, i, _ -> heard = q.tracks[i].id }, {}, {}) }
+            land()
+            tap(host, "星河1")
+            settle()
+            assertEquals(0L, waiting.count)
+            tap(host, "下一页")
+            land()
+            shows("星河501")
+        } finally { release.countDown() }
+        settle()
+        assertEquals(1L, heard)
+        tap(host, "查找本层")
+        settle()
+        shows("查找")
+    }
+
     @Test fun rootFolderReturnsToSongBeyondPreview() {
         CarMode.choose(app, false)
         val folders = TvFoldersState().apply { track["r"] = 500L }

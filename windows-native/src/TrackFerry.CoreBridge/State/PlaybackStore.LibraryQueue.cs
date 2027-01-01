@@ -85,15 +85,22 @@ public sealed partial class PlaybackStore
         string? trackId, FolderResumeInfo? resume, bool restart, CancellationToken ct = default)
     {
         var target = ActiveOutputTarget;
-        if (target.Kind == OutputTargetKind.AndroidTv) throw new InvalidDataException(TvQueueLimit);
         var view = _view;
         var account = repository.AccountGeneration;
         var mode = PlaybackMode;
         var request = Interlocked.Increment(ref _queueRequest);
-        var state = await Task.Run(() => repository.ReadLargeFolderQueueAsync(folderId, recursive, sort, trackId, resume,
-            restart, MapModeToApi(mode), ct), ct).ConfigureAwait(false);
         bool Current() => !_disposed && !ct.IsCancellationRequested && view == _view && account == repository.AccountGeneration &&
             ReferenceEquals(repository, _repository);
+        if (target.Kind == OutputTargetKind.AndroidTv)
+        {
+            var resumeMs = !restart && trackId == null && resume?.Recursive == recursive ? resume.PositionMs : 0;
+            await PushRemoteAsync(target, "", 0, TimeSpan.FromMilliseconds(resumeMs), token =>
+                repository.SendTvSourceAsync(target.Id, "folder", sort, MapModeToApi(mode), trackId,
+                    folderId, recursive, restart, resume, token), ct).ConfigureAwait(false);
+            return;
+        }
+        var state = await Task.Run(() => repository.ReadLargeFolderQueueAsync(folderId, recursive, sort, trackId, resume,
+            restart, MapModeToApi(mode), ct), ct).ConfigureAwait(false);
         if (!Current() || request != Volatile.Read(ref _queueRequest) || mode != PlaybackMode) return;
         if (!state.Tracks[state.Index].CanPlay) throw new InvalidDataException("这首歌暂时无法播放");
         var position = TimeSpan.FromSeconds(state.Position);
@@ -155,6 +162,10 @@ public sealed partial class PlaybackStore
         LibraryPlaybackQueue? queue = null;
         try
         {
+            if (target.Kind == OutputTargetKind.AndroidTv && onlineCatalog && start != null && filter.Length == 0 && sort == null)
+                return await PushRemoteAsync(target, start.Title, 0, TimeSpan.Zero, token =>
+                    repository.SendTvSourceAsync(target.Id, "library", catalogByName ? "name" : "added",
+                        MapModeToApi(PlaybackMode), start.Id, null, false, false, null, token), ct).ConfigureAwait(false);
             if (catalogByName && start != null)
                 queue = await Task.Run(() => repository.OpenByNameAsync(scope, start, onlineCatalog, ct), ct).ConfigureAwait(false);
             else if (filter.Length == 0 && sort is null)
@@ -175,8 +186,6 @@ public sealed partial class PlaybackStore
                 throw new InvalidDataException("这首歌已不可用，请刷新曲库");
             if (!local)
             {
-                if (target.Kind == OutputTargetKind.AndroidTv && selection.Page.Count > ListRules.MaxQueue)
-                    throw new InvalidDataException(TvQueueLimit);
                 var rows = await Task.Run(() => candidate.Complete(ct), ct).ConfigureAwait(false);
                 return Current() && await PushQueueToTargetAsync(target, rows, selection.Index, "全部歌曲", ct: ct).ConfigureAwait(false);
             }
@@ -269,35 +278,49 @@ public sealed partial class PlaybackStore
     }
 
     private async Task PlayLibraryIndexAsync(
-        int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null)
+        int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null,
+        long? endedGeneration = null)
     {
         YieldPreload();
-        var request = Interlocked.Increment(ref _queueRequest);
-        var library = _libraryQueue;
+        var view = _view;
+        var request = ViewingLocal ? Interlocked.Increment(ref _queueRequest) : Volatile.Read(ref _queueRequest);
+        var library = LocalLibrary;
         if (library is null) return;
+        bool Current() => ReferenceEquals(library, LocalLibrary) && QueueRequestCurrent(view, request, endedGeneration);
         Volatile.Write(ref _choosingLibrary, request);
         try
         {
             var selection = await Task.Run(() => library.Select(index, QueuePageSize, step, wrap, shuffleSeed), ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested || request != Volatile.Read(ref _queueRequest)) return;
+            if (ct.IsCancellationRequested) return;
             if (selection is null)
             {
-                if (step == 0 && shuffleSeed is null)
-                    await RunOnUiAsync(() => StatusBanner = "这首歌已移出曲库。").ConfigureAwait(false);
-                else
-                    await StopAsync(ct).ConfigureAwait(false);
+                Task? stop = null;
+                await RunOnUiAsync(() =>
+                {
+                    if (!Current() || !CanPublish(view, endedGeneration)) return;
+                    if (step == 0 && shuffleSeed is null) StatusBanner = "这首歌已移出曲库。";
+                    else stop = FinishLocalQueueAsync(ct, isManual: endedGeneration == null);
+                }).ConfigureAwait(false);
+                if (stop != null) await stop.ConfigureAwait(false);
                 return;
             }
-            var accepted = false;
-            await RunOnUiAsync(() =>
+            await PlaySelectionAsync(() =>
             {
-                if (request != Volatile.Read(ref _queueRequest) || !ReferenceEquals(library, _libraryQueue)) return;
-                _libraryIndex = selection.Index;
-                ApplyLibraryPage(selection.Page, keepPrediction: true);
-                accepted = true;
-            }).ConfigureAwait(false);
-            if (accepted)
-                await PlayLibrarySelectionAsync(library, selection, request, position, ct).ConfigureAwait(false);
+                if (!Current()) return null;
+                if (ViewingLocal)
+                {
+                    _libraryIndex = selection.Index;
+                    ApplyLibraryPage(selection.Page, keepPrediction: true);
+                }
+                else
+                {
+                    _savedLocalQueue = selection.Page.Rows.Select(row => row ?? UnavailableTrack).ToList();
+                    _savedLibraryOffset = selection.Page.Offset;
+                    _savedLibraryIndex = selection.Index;
+                    _savedLocalQueueIndex = selection.Index - selection.Page.Offset;
+                }
+                return selection.Track;
+            }, null, position, ct, endedGeneration: endedGeneration).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
         catch (Exception e) when (e is IOException or InvalidDataException)
@@ -312,7 +335,7 @@ public sealed partial class PlaybackStore
         LibraryPlaybackQueue library, LibraryPlaybackQueue.Selection selection, long request, TimeSpan? position, CancellationToken ct)
     {
         if (ViewingLocal && ReferenceEquals(library, _libraryQueue) && request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(selection.Track, null, 0, position, ct).ConfigureAwait(false);
+            await PlayResolvedTrackAsync(selection.Track, position, ct).ConfigureAwait(false);
     }
 
     private void EditLibraryQueue(Func<LibraryPlaybackQueue, int> edit, int current)
@@ -331,6 +354,7 @@ public sealed partial class PlaybackStore
 
     public void RetainCurrentQueueTrack()
     {
+        YieldPreload();
         if (CurrentTrack is not { } track) return;
         Interlocked.Increment(ref _queueRequest);
         CloseLibraryQueue();

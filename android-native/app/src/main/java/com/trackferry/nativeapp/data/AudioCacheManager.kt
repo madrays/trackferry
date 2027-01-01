@@ -376,11 +376,15 @@ class AudioCacheManager(
         } else {
             indexStore.get(trackId, quality)
         } ?: return null
-        return complete(entry)?.let { File(it.filePath) }
+        return complete(entry)?.also(::markPlayed)?.let { File(it.filePath) }
     }
 
-    /** 只在开始播放时选一次。离线缺少这档时，按原文件到省流的顺序找同一首的完整下载。 */
     internal suspend fun playbackEntry(
+        trackId: String, quality: String, offline: Boolean, offlineWma: () -> OfflineWma? = { null },
+    ): AudioCacheEntry? = findPlaybackEntry(trackId, quality, offline, offlineWma)?.also(::markPlayed)
+
+    /** 正式打开和预选用同一套音质及版本规则。仅选择候选文件不会更新最近播放时间。 */
+    internal suspend fun findPlaybackEntry(
         trackId: String, quality: String, offline: Boolean, offlineWma: () -> OfflineWma? = { null },
     ): AudioCacheEntry? {
         complete(indexStore.get(trackId, quality))?.let { return it }
@@ -468,8 +472,11 @@ class AudioCacheManager(
             refreshStats()
             return null
         }
-        indexStore.touch(entry.trackId, entry.quality, clockMs())
         return entry
+    }
+
+    internal fun markPlayed(entry: AudioCacheEntry) {
+        indexStore.touch(entry.trackId, entry.quality, clockMs())
     }
 
     /**

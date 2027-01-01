@@ -243,7 +243,7 @@ func TestFolderMountIdentity(t *testing.T) {
 	if err := l.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	l.idx.folders = func() *folderTree { t.Fatal("availability built the tree"); return nil }
+	l.idx.folders = func(*index) *folderTree { t.Fatal("availability built the tree"); return nil }
 	if _, _, ok := l.TrackFolderInfo(first.Tracks[0].ID); !ok {
 		t.Fatal("missing path without tree")
 	}
@@ -1127,5 +1127,19 @@ func TestFolderVideoWithinRootAndOffline(t *testing.T) {
 	scan(t, l, 0)
 	if again := onlyFolderVideo(t, l, KindMV, ""); again.ID != v.ID || again.Name() != "别名" {
 		t.Fatal(again)
+	}
+}
+
+func TestLargeFolderTitlesMatchFolderOrder(t *testing.T) {
+	x := &index{}
+	var entries []folderEntry
+	for i, title := range []string{"歌10", "歌2", "a", "A", "星光", "歌2", "歌2", "歌02", "A", "歌2", "É", "É", ""} {
+		x.rows = append(x.rows, store.TrackRow{ID: int64(i + 1), Title: title})
+		entries = append(entries, folderEntry{rowIdx: i, fileName: fmt.Sprintf("单曲%d", i%5)})
+	}
+	got := largeFolderTitles(x, entries)
+	sortFolderEntries(x, entries, "title", nil)
+	if !slices.Equal(got, entries) {
+		t.Fatal(got, entries)
 	}
 }

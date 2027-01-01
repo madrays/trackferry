@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"math/rand/v2"
 	"slices"
-	"strings"
 
 	"trackferry/internal/names"
 )
@@ -30,15 +29,14 @@ func (l *Library) Round(seed uint64) []int64 {
 		stage  int8
 		turn   int32 // 这位歌手在这一段里的第几首
 	}
-	deal := func(all bool) []card {
-		var out []card
+	cards := make([]card, 0, len(x.rows)-len(blocked))
+	deal := func(all bool) {
 		for i := range x.rows {
 			t := &x.rows[i]
 			if blocked[i] || !all && !lasting(*t) {
 				continue
 			}
-			_, rest, _ := strings.Cut(x.hay[i], "\x00")
-			artist, _, _ := strings.Cut(rest, "\x00")
+			_, artist, _ := x.searchFields(i)
 			c := card{key: rand.NewPCG(seed, uint64(t.ID)).Uint64(), id: t.ID, artist: artist}
 			switch {
 			case names.VersionPenalty(t.Title, "") > 0:
@@ -46,25 +44,38 @@ func (l *Library) Round(seed uint64) []int64 {
 			case t.Cover == "" || artist == "":
 				c.stage = 1
 			}
-			out = append(out, c)
+			cards = append(cards, c)
 		}
-		return out
 	}
-	cards := deal(false)
+	deal(false)
 	if len(cards) == 0 { // 一首合适的都没有时不挑，和随机播放一样
-		cards = deal(true)
+		deal(true)
 	}
 	slices.SortFunc(cards, func(a, b card) int { return cmp.Or(cmp.Compare(a.key, b.key), cmp.Compare(a.id, b.id)) })
+	// 先数每一段里各轮有多少首，再按已经洗好的顺序填入对应区间。
+	// 同一轮内保持原序，等价于按段、轮次再做一次稳定排序。
 	turns := [3]map[string]int32{{}, {}, {}}
+	var offsets [3][]int
 	for i := range cards {
 		c := &cards[i]
 		c.turn = turns[c.stage][c.artist]
 		turns[c.stage][c.artist]++
+		if int(c.turn) == len(offsets[c.stage]) {
+			offsets[c.stage] = append(offsets[c.stage], 0)
+		}
+		offsets[c.stage][c.turn]++
 	}
-	slices.SortStableFunc(cards, func(a, b card) int { return cmp.Or(cmp.Compare(a.stage, b.stage), cmp.Compare(a.turn, b.turn)) })
+	next := 0
+	for _, stage := range offsets {
+		for i, count := range stage {
+			stage[i] = next
+			next += count
+		}
+	}
 	out := make([]int64, len(cards))
-	for i, c := range cards {
-		out[i] = c.id
+	for _, c := range cards {
+		out[offsets[c.stage][c.turn]] = c.id
+		offsets[c.stage][c.turn]++
 	}
 	r.born, r.revision, r.seed, r.ids = x.born, rev, seed, out
 	return slices.Clone(out)

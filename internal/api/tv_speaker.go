@@ -271,7 +271,7 @@ func (s *Server) speakerReceive(w http.ResponseWriter, r *http.Request) {
 		SessionMS  int64    `json:"session_ms"`
 		From       *relayed `json:"from"` // what another output plays, instead of items
 	}
-	if !tvJSON(w, r, &req) {
+	if !tvJSON(w, r, &req, nil) {
 		return
 	}
 	items := make([]takeover.Item, 0, len(req.Items)+len(req.TrackIDs))

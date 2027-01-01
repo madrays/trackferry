@@ -33,7 +33,8 @@ public sealed partial class MainWindow
             if (ContentFrame.Content is ConsoleHubPage hub) hub.RefreshModeChoice();
             return;
         }
-        _sleepTimerEndUtc = null;
+        _services.PlaybackStore.CancelSleep();
+        CloseSleepMenu();
         BarTimerLabel.Visibility = DeviceSwitchDrawer.Visibility = RightDrawerBorder.Visibility = Visibility.Collapsed;
         DeviceCardsPanel.Children.Clear();
         GlobalPlaylistSheet.Close();

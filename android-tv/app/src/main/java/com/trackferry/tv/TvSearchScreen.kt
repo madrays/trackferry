@@ -166,7 +166,7 @@ internal class OnlineShelves(val kind: String) {
 @Composable
 internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp, short: Boolean,
                             revoked: () -> Unit, open: (Collection) -> Unit, playOne: (NasTrack) -> Unit,
-                            playInOrder: (List<NasTrack>, Int) -> Unit, changed: () -> Unit = {}) {
+                            playInOrder: (List<NasTrack>, Int) -> Unit, changed: () -> Unit = {}, shuffle: () -> Boolean = { false }) {
     val context = LocalContext.current
     val serverScope = nas.link.server.pin
     var showMembers by remember(serverScope) { mutableStateOf(SearchSettings.showMembers(context, serverScope)) }
@@ -486,7 +486,14 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                 shelf = shelf,
                 canAcquire = acquire?.let { it.on && it.ready } == true,
                 onOpen = { actingShelf = null; open(shelf.collection) },
-                onPlay = { tracks -> actingShelf = null; if (isCurrent()) playInOrder(tracks, 0) },
+                shuffle = shuffle,
+                onPlay = { queue ->
+                    actingShelf = null
+                    if (isCurrent()) {
+                        playInOrder(queue.tracks, queue.startIndex)
+                        context.showQueueSize(queue.total, queue.tracks.size)
+                    }
+                },
                 onAcquired = { a -> acquire = a; acquirePoll++ },
                 onDismiss = { actingShelf = null },
             )
@@ -785,7 +792,8 @@ private fun TvOnlineShelfActions(
     shelf: OnlineShelf,
     canAcquire: Boolean,
     onOpen: () -> Unit,
-    onPlay: (List<NasTrack>) -> Unit,
+    shuffle: () -> Boolean,
+    onPlay: (ListeningQueue) -> Unit,
     onAcquired: (TvAcquire) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -831,8 +839,8 @@ private fun TvOnlineShelfActions(
                     busy = true; said = ""
                     scope.launch {
                         try {
-                            val tracks = withContext(Dispatchers.IO) { nas.listeningQueue(shelf.collection).tracks }
-                            if (tracks.isEmpty()) said = "里面没有可播放的歌曲" else onPlay(tracks)
+                            val queue = nas.listeningQueue(shelf.collection, selection = TvSelection(shuffle = shuffle(), restart = true))
+                            if (queue.tracks.isEmpty()) said = "里面没有可播放的歌曲" else onPlay(queue)
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { said = e.tvMessage("暂时取不到歌曲") }
                         finally { busy = false }
