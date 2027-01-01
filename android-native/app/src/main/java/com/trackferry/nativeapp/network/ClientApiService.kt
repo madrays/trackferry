@@ -1501,7 +1501,7 @@ class ClientApiService(
         }
     }
 
-    suspend fun handoff(baseUrl: String, token: String, payload: HandoffPayload): Result<Boolean> =
+    suspend fun handoff(baseUrl: String, token: String, payload: HandoffPayload, confirmed: (String) -> Unit = {}): Result<Boolean> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val json = buildHandoffBodyJson(payload, includeTarget = true)
@@ -1515,9 +1515,11 @@ class ClientApiService(
                 handoffClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) error(extractErrorMessage(body, "接力失败：HTTP ${resp.code}"))
-                    if (resp.code != 200 || JSONObject(body).optBoolean("confirmed") != true) {
+                    val reply = JSONObject(body)
+                    if (resp.code != 200 || !reply.optBoolean("confirmed")) {
                         error("目标未确认接力，原设备继续播放")
                     }
+                    confirmed(reply.optJSONObject("command")?.optString("id").orEmpty())
                     true
                 }
             }
@@ -2190,6 +2192,7 @@ class ClientApiService(
                         name = name,
                         subtitle = subtitle,
                         kind = if (isCast) OutputKind.Cast else OutputKind.Tv,
+                        tvFullRandom = !isCast && json.optBoolean("tv_full_random"),
                         isOnline = online,
                         volume = 0.60f,
                     )

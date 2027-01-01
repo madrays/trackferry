@@ -1129,3 +1129,17 @@ func TestFolderVideoWithinRootAndOffline(t *testing.T) {
 		t.Fatal(again)
 	}
 }
+
+func TestLargeFolderTitlesMatchFolderOrder(t *testing.T) {
+	x := &index{}
+	var entries []folderEntry
+	for i, title := range []string{"歌10", "歌2", "a", "A", "星光", "歌2", "歌2", "歌02", "A", "歌2", "É", "É", ""} {
+		x.rows = append(x.rows, store.TrackRow{ID: int64(i + 1), Title: title})
+		entries = append(entries, folderEntry{rowIdx: i, fileName: fmt.Sprintf("单曲%d", i%5)})
+	}
+	got := largeFolderTitles(x, entries)
+	sortFolderEntries(x, entries, "title", nil)
+	if !slices.Equal(got, entries) {
+		t.Fatal(got, entries)
+	}
+}

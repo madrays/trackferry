@@ -50,11 +50,79 @@ class LargeFolderTest {
         assertEquals(detail.videos, first?.videos)
         assertEquals(MvItem(Long.MAX_VALUE - 1, "列车", "", "", "", 1920, 1080, 5000000000L,
             9007199254740993L, 50000L, "a"), detail.videos.single())
-        assertEquals(50000, detail.tracks.size)
-        assertEquals(50000L, detail.tracks.last().id)
-        assertEquals(title, detail.tracks.last().title)
+        // 旧服务端仍发整层，电视只留当前页；最后一页也要读到完整的长标题和尾部断点。
+        assertEquals(TV_BROWSE_PAGE, detail.tracks.size)
+        assertEquals(50000, detail.trackTotal)
+        val last = runBlocking { nas.folderDetail("f", page = FolderPage(50000 - TV_BROWSE_PAGE)) }
+        assertEquals(TV_BROWSE_PAGE, last.tracks.size)
+        assertEquals(50000L, last.tracks.last().id)
+        assertEquals(title, last.tracks.last().title)
         assertEquals(50000L, detail.resumeTrackId)
         assertEquals(1234L, detail.resumePositionMs)
+    }
+
+    @Test fun longPlaybackUsesServerSelectionWithoutChangingTheBrowsePageOrResume() = runBlocking {
+        val rows = (150001..170000).joinToString(",") { """{"id":$it,"title":"歌曲$it"}""" }
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            val body = when {
+                url.queryParameter("track_from") != null -> {
+                    assertEquals("500", url.queryParameter("track_from"))
+                    assertEquals("歌曲", url.queryParameter("track_q"))
+                    """{"folder":{"id":"f","direct_tracks":170000},"track_from":500,"track_total":501,
+                        "tracks":[{"id":170000,"title":"歌曲170000"}]}"""
+                }
+                url.queryParameter("browse") != null -> {
+                    assertEquals("1", url.queryParameter("window"))
+                    """{"from":0,"total":170000,"tracks":[{"id":1,"title":"歌曲1"}],"resume":{"index":169999,"track_id":170000,"position_ms":321}}"""
+                }
+                else -> {
+                    assertEquals("170000", url.queryParameter("track_id"))
+                    assertEquals("recursive", url.queryParameter("only"))
+                    assertEquals("1", url.queryParameter("window"))
+                    """{"index":19999,"total":170000,"tracks":[$rows],"playlist_id":"libfolder:f:recursive",
+                        "listening":{"remember":true},"resume":{"index":169999,"track_id":170000,"position_ms":321}}"""
+                }
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(TvLink(Server("http://127.0.0.1".toHttpUrl(), "", ""), ""), http)
+        val page = nas.folderDetail("f", page = FolderPage(500, "歌曲"))
+        assertEquals(501, page.trackTotal)
+        assertEquals(500, page.trackOffset)
+        val song = page.tracks.single()
+        val browse = nas.listeningQueue(Collection("旅途", "playlist", "p"), selection = TvSelection(browse = 0))
+        assertEquals(169999, browse.resumeIndex)
+        val queue = nas.listeningQueue(Collection("旅途", "folder", "f"), "recursive", TvSelection(trackId = song.id))
+        assertEquals(170000, queue.total)
+        assertEquals(MAX_QUEUE, queue.tracks.size)
+        assertEquals(song.id, queue.tracks[queue.startIndex].id)
+        assertEquals(queue.startIndex, queue.resumeIndex)
+        assertEquals(321L, queue.resumePosition)
+        assertEquals("libfolder:f:recursive", queue.playlist)
+    }
+
+    @Test fun shortQueuesAndOldServerRefusalsKeepTheirMeaning() = runBlocking {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            val short = url.queryParameter("source") == "folder"
+            val body = if (short) """{"tracks":[{"id":1,"title":"甲"},{"id":2,"title":"乙"}],
+                "resume":{"track_id":1,"position_ms":321}}"""
+                else """{"error":"large_queue","message":"请缩小范围"}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (short) 200 else 400).message("local")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(TvLink(Server("http://127.0.0.1".toHttpUrl(), "", ""), ""), http)
+        val item = Collection("旅途", "folder", "f")
+        val queue = nas.listeningQueue(item, "direct", TvSelection(trackId = 2))
+        assertEquals(listOf(1L, 2L), queue.tracks.map { it.id })
+        assertEquals(1, queue.startIndex)
+        assertEquals(0, queue.resumeIndex)
+        val error = runCatching {
+            nas.listeningQueue(Collection("全部歌曲", "library"), selection = TvSelection(trackId = 2, order = "name"))
+        }.exceptionOrNull()
+        assertEquals("large_queue", (error as? TvHttpError)?.code)
     }
 
     @Test fun reorderedFieldsRulesAndOnlineQueueEntriesSurviveStreaming() {

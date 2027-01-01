@@ -460,7 +460,7 @@
 | --- | --- |
 | `GET /api/tv/devices` · `POST` · `PUT·DELETE /api/tv/devices/{id}` | 已配对和等待配对的电视；确认配对 `{"code":"电视上的六位码"}`；改名、撤销 |
 | `GET /api/tv/outputs` · `/api/tv/outputs/{id}/snapshot` | 在线的电视和它们在放什么；一台电视现在的列表和进度。投屏的列表超过 20,000 首时返回 400 `large_queue`；加 `from=N` 取从第 N 首（0 起，按列表原位置）开始的 60 首，加 `relay=1` 只返回正在放的那首和 `whole: false` |
-| `POST /api/tv/outputs/{id}/commands` · `GET·DELETE /api/tv/outputs/{id}/commands/{command}` | 给电视发一条播放或控制指令，返回 202 和指令编号；`load` 可带 `source`（同音箱的 `play`，含 `library`）或 `from`（同音箱接力）。投屏设备不限首数，配对的电视最多 20,000 首，从播放会话接过来的超长列表从当前这首起带这么多；查它的结果、取消 |
+| `POST /api/tv/outputs/{id}/commands` · `GET·DELETE /api/tv/outputs/{id}/commands/{command}` | 给电视发一条播放或控制指令，返回 202 和指令编号；`load` 可带 `source`（同音箱的 `play`，含 `library`）或 `from`（同音箱接力）。投屏设备不限首数，配对电视最多 20,000 首。超长的 `source` 和 `from` 按当前曲目取前后歌曲，随机时从整份抽取。下发的命令用 `total` 表示裁剪前的首数，`index` 是当前首在本次列表中的下标。直接上传 `items` 仍受原上限约束；查它的结果、取消 |
 | `GET /api/cast` · `POST /api/cast/scan` · `PUT /api/cast/{id}` `{"on":true}` | 局域网里找到的 DLNA、Chromecast 设备；重新搜索；打开或关掉一台 |
 
 ## Android TV
@@ -474,6 +474,18 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 已配对设备可通过 `GET /api/tv/v1/tracks/{id}/favorite` 查收藏状态，通过同一路径的 `PUT` 设置 `{"on":true}` 或 `{"on":false}`，并用 `POST /api/tv/v1/playlists/{guid}/tracks` 把 `{"track_id":123}` 加入现有歌单。加入成功后返回 `changed`，歌曲已在歌单中时返回 `false`。
 
 榜单和网页同一份：`GET /api/tv/v1/charts` 列出平台和榜单，`GET /api/tv/v1/charts/{platform}` 给每张榜的 `summary`（曲库有几首），`GET /api/tv/v1/charts/{platform}/{key}` 给整张榜。每首带 `state`（`library`、`online`、`missing`）：曲库的歌带 `track`（和 `/queue` 里的歌同样的字段，不带文件路径），在线能放的带 `key` 和 `source`，按歌名去找的带 `by_name`。`POST /api/tv/v1/charts/{platform}/{key}/save` 用 `{"name":""}` 把榜单存成歌单。
+
+配对电视的 `load` 支持手机和 Windows 直接上传已选好的一段 `items`。查询参数 `total` 表示原队列总数，超过 20,000 首时保留重复位置，跳过已离库的非当前歌曲。当前歌曲失效时拒绝播放。使用 `source=library_random` 时，手机传 `full_random=1` 保留小曲库随机整轮的行为。电视首页不传。
+
+电视接力确认后，若来源已换歌、用户已取消或已换账号，可向原设备指令接口发送 `{"action":"pause","load_id":"本次回执中的 command.id","wait_for_confirmation":true}`。只撤回仍对应这次加载的条目，已换歌、已换队列或有新播放指令时返回 409。旧服可能不识别 `load_id`，此时不能确认撤回。
+
+电视队列相关的 `commands`、`handoff`、`sync` 和 `resolve` 请求上限为 2 MiB 加每条引用 1,536 字节，最多 20,000 条，整个请求硬上限 32 MiB。曲库歌只需编号，在线歌保留平台键、歌名和歌手。音箱单独的接力接口仍限 2 MiB。
+
+`GET /api/tv/v1/queue` 带 `window=1` 请求播放范围，返回可播总数 `total`。超过 20,000 首时，按 `track_id` 或 `online` 定位，未指定时按断点或从头开始。`from_start=1` 忽略断点，`shuffle=1` 从整份抽取并保留点选歌曲，强制顺序的列表仍按原序。返回的 `index` 从 0 起，指向本次 `tracks` 中的起点。`resume.index` 仍是原列表位置。浏览超长列表可另传 `browse=N`，按原序从下标 N 起取最多 500 首，返回 `from`。不传 `window` 时仍沿用旧接口。
+
+`GET /api/tv/v1/folders/{id}?track_from=N` 在本层超过 20,000 首时只返回从下标 N 开始的 500 首，`track_q` 按歌名查找，`track_from` 和 `track_total` 对应筛选后的起点和总数。子目录、视频和断点仍按整层返回。
+
+`source=library_random&window=1` 在曲库超过 20,000 首时从完整随机池抽取最多 20,000 首，沿用音源优先级和随机排除。小曲库仍最多 500 首。
 
 `GET /api/tv/v1/queue?source=random` 按[共享列表规则](../design/list-rules.json)返回最多 500 首随机歌曲，供电视在单曲后续播。关闭单曲续播时返回空列表。
 

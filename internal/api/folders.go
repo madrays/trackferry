@@ -11,6 +11,7 @@ import (
 	"trackferry/internal/library"
 	"trackferry/internal/lists"
 	"trackferry/internal/store"
+	"trackferry/internal/tv"
 )
 
 func writeFolderJSON(w http.ResponseWriter, r *http.Request, value any) {
@@ -194,6 +195,28 @@ func (s *Server) writeFolderDetail(w http.ResponseWriter, r *http.Request, mapTr
 			items = append(items, item)
 		}
 		fields["videos"] = items
+	}
+	// 先按完整范围找断点，再分页。目录和 MV 仍随每页返回，旧端不带 track_from。
+	if _, paired := ctx.Value(tvDeviceKey{}).(string); paired && only == "" && q.Has("track_from") && len(detail.Tracks) > tv.MaxQueue {
+		from, ok := queryInt(r, "track_from", 0)
+		if !ok {
+			writeError(w, 400, "bad_page", "页码无效")
+			return
+		}
+		if term := strings.ToLower(strings.TrimSpace(q.Get("track_q"))); term != "" {
+			matches := detail.Tracks[:0]
+			for _, row := range detail.Tracks {
+				if strings.Contains(strings.ToLower(row.Title), term) {
+					matches = append(matches, row)
+				}
+			}
+			detail.Tracks = matches
+		}
+		if from >= len(detail.Tracks) {
+			from = 0
+		}
+		fields["track_from"], fields["track_total"] = from, len(detail.Tracks)
+		detail.Tracks = detail.Tracks[from:min(from+windowMax, len(detail.Tracks))]
 	}
 	if len(detail.Tracks) <= folderBatchSize {
 		fields["tracks"] = mapTracks(view, detail.Tracks)

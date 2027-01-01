@@ -306,6 +306,7 @@ internal class TvFoldersState {
     val track = mutableMapOf<String, Long>()
     val video = mutableMapOf<String, Long>()
     val queries = mutableStateMapOf<String, String>()
+    val pages = mutableStateMapOf<String, FolderPage>()
 
     fun clearMedia(id: String) {
         track -= id
@@ -323,8 +324,9 @@ internal class TvFoldersState {
 internal fun TvFolderDetail.matching(text: String): TvFolderDetail {
     val query = text.trim()
     if (query.isEmpty()) return this
+    val matches = tracks.filter { it.title.contains(query, ignoreCase = true) }
     return copy(children = emptyList(), videos = videos.filter { it.name.contains(query, ignoreCase = true) },
-        tracks = tracks.filter { it.title.contains(query, ignoreCase = true) })
+        tracks = matches, trackTotal = if (folder.directTracks > MAX_QUEUE) trackTotal else matches.size)
 }
 
 @Composable
@@ -360,22 +362,29 @@ internal fun TvFoldersScreen(
     onPlayFolderQueue: (ListeningQueue, Int, Long) -> Unit,
     onExitToHome: () -> Unit,
     changed: () -> Unit,
+    shuffle: () -> Boolean = { false },
 ) {
     var reload by remember { mutableIntStateOf(0) }
     // 每次进入独立持有状态。即使立即返回同一目录，旧任务的 finally 也不会结束新任务的预览。
     val target = state.activeId
+    val page = state.pages[target] ?: FolderPage()
+    // 翻页或查找只重读可见内容，正在取的播放队列属于目录。离开目录或重试才取消。
     val scope = key(nas, target, reload) { rememberCoroutineScope() }
-    var detail by remember(nas, target, reload) { mutableStateOf<TvFolderDetail?>(null) }
-    var loading by remember(nas, target, reload) { mutableStateOf(true) }
-    var error by remember(nas, target, reload) { mutableStateOf("") }
+    var detail by remember(nas, target, reload, page) { mutableStateOf<TvFolderDetail?>(null) }
+    var loading by remember(nas, target, reload, page) { mutableStateOf(true) }
+    var error by remember(nas, target, reload, page) { mutableStateOf("") }
     val query = detail?.folder?.id?.let { state.queries[it] }.orEmpty()
+    fun filter(id: String, text: String) {
+        state.filter(id, text)
+        if ((detail?.folder?.directTracks ?: 0) > MAX_QUEUE) state.pages[target] = FolderPage(query = text.trim())
+    }
     val visible = rememberFolderMatches(detail, query)
     val mv = LocalMvHost.current
     val offline = LocalCarFrame.current != null && carOffline()
     val crumbListState = rememberLazyListState()
-    val listState = key(nas, target, reload) { rememberLazyListState() }
+    val listState = key(nas, target, reload, page) { rememberLazyListState() }
 
-    var playbackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var playbackJob by remember(nas, target, reload) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // 放不了和读不出目录分开说：放不了的「重试」要按原样再放一次，不是重读目录。
     var playError by remember(nas, target, reload) { mutableStateOf("") }
     var lastPlay by remember(nas, target, reload) { mutableStateOf<(() -> Unit)?>(null) }
@@ -409,7 +418,7 @@ internal fun TvFoldersScreen(
     }
     fun goBackTo(id: String) {
         if (id.isBlank()) { onExitToHome(); return }
-        detail?.folder?.id?.let { state.clearMedia(it); state.queries.remove(it) }
+        detail?.folder?.id?.let { state.clearMedia(it); state.queries.remove(it); state.pages.remove(target) }
         state.activeId = id
     }
     BackHandler {
@@ -420,20 +429,18 @@ internal fun TvFoldersScreen(
                 focusTop()
             }
         } else if (query.isNotEmpty()) {
-            detail?.folder?.id?.let { state.filter(it, "") }
+            detail?.folder?.id?.let { filter(it, "") }
         } else {
             goBackTo(parentId)
         }
     }
 
-    LaunchedEffect(nas, target, reload) {
-        playbackJob?.cancel()
-        playError = ""
+    LaunchedEffect(nas, target, reload, page) {
         try {
-            detail = nas.folderDetail(target, onPreview = { first ->
+            detail = nas.folderDetail(target, page = page, onPreview = { first ->
                 launch {
                     // 根目录请求用空串，返回定位按响应的实际目录编号记录。
-                    if (loading && state.track[first.folder.id] == null) detail = first
+                    if (loading && first.folder.directTracks <= MAX_QUEUE && state.track[first.folder.id] == null) detail = first
                 }
             })
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -450,7 +457,7 @@ internal fun TvFoldersScreen(
     }
 
     val touching = carTouching()
-    LaunchedEffect(nas, target, reload, visible?.folder?.id, query, error) {
+    LaunchedEffect(nas, target, reload, page, visible?.folder?.id, query, error) {
         val d = visible
         withFrameNanos {}
         if (d == null) {
@@ -494,16 +501,15 @@ internal fun TvFoldersScreen(
         lastPlay = { launchFolderPlayback(folderId, folderName, only, trackId, positionMs, restart) }
         playbackJob = scope.launch {
             try {
-                val q = withContext(Dispatchers.IO) {
-                    nas.listeningQueue(Collection(folderName, "folder", id = folderId), only = only)
-                }
+                val q = nas.listeningQueue(Collection(folderName, "folder", id = folderId), only,
+                    TvSelection(trackId = trackId, restart = restart, shuffle = shuffle() && !restart))
                 if (state.activeId != target || mv?.show != null) return@launch
                 if (q.tracks.isNotEmpty()) {
                     if (restart) {
                         onPlayFolderQueue(q.copy(ordered = true, shuffled = false), 0, 0L)
                         return@launch
                     }
-                    val startIdx = if (trackId > 0) q.tracks.indexOfFirst { it.id == trackId } else q.resumeIndex.coerceAtLeast(0)
+                    val startIdx = q.startIndex
                     if (startIdx !in q.tracks.indices) {
                         playError = "这首歌已经不在这个文件夹里了"
                         lastPlay = { reload++ }
@@ -597,7 +603,7 @@ internal fun TvFoldersScreen(
         var finding by remember(folder.id) { mutableStateOf(false) }
         if (finding) TvFolderFilter(query, { finding = false }) {
             finding = false
-            state.filter(folder.id, it)
+            filter(folder.id, it)
         }
 
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -663,7 +669,7 @@ internal fun TvFoldersScreen(
                             val meta = buildList {
                                 if (filtering) {
                                     add("本层查找「$query」")
-                                    if (!empty) add(folderCounts(d.tracks.size, d.videos.size))
+                                    if (!empty) add(folderCounts(d.trackTotal, d.videos.size))
                                 } else {
                                     if (folder.childCount > 0) add("${folder.childCount} 个子目录")
                                     val local = folderCounts(folder.directTracks, folder.directMvs)
@@ -738,10 +744,14 @@ internal fun TvFoldersScreen(
                                     }
                                 }
                                 if (songActions) TvBatchAction(nas, d.tracks, folder = folder, changed = changed)
-                                if (d.videos.isNotEmpty() || filtering) {
+                                if (folder.directTracks > MAX_QUEUE) TvPageButtons(d.trackOffset, d.trackTotal) {
+                                    state.clearMedia(folder.id)
+                                    state.pages[target] = page.copy(offset = it)
+                                }
+                                if (d.videos.isNotEmpty() || filtering || folder.directTracks > MAX_QUEUE) {
                                     val search = Modifier.focusProperties { down = downTarget }
                                     TvButton("查找本层", search.focusRequester(filterFocus), glyph = TvGlyph.Search) { finding = true }
-                                    if (filtering) TvButton("清除筛选", search, glyph = TvGlyph.Close) { state.filter(folder.id, "") }
+                                    if (filtering) TvButton("清除筛选", search, glyph = TvGlyph.Close) { filter(folder.id, "") }
                                     // 目录里的视频可能有几千行，遥控器可以直接跳到歌曲分区。
                                     if (d.videos.isNotEmpty() && d.tracks.isNotEmpty()) {
                                         TvButton("跳到歌曲", search) {
@@ -868,7 +878,7 @@ internal fun TvFoldersScreen(
                 if (d.tracks.isNotEmpty()) {
                     item(key = "tv_tracks_head", contentType = "head") {
                         Text(
-                            "本层歌曲（${if (filtering) d.tracks.size else maxOf(folder.directTracks, d.tracks.size)}）",
+                            "本层歌曲（${if (filtering) d.trackTotal else maxOf(folder.directTracks, d.tracks.size)}）",
                             color = Ink,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -908,10 +918,10 @@ internal fun TvFoldersScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Text(
-                                        text = (idx + 1).toString().padStart(2, '0'),
+                                        text = (d.trackOffset + idx + 1).toString().padStart(2, '0'),
                                         color = Muted,
                                         fontSize = 14.sp,
-                                        modifier = Modifier.width(26.dp),
+                                        modifier = Modifier.width(if (folder.directTracks > MAX_QUEUE) 58.dp else 26.dp),
                                     )
                                     FerryCover(track.title, bitmap, Modifier.size(38.dp), radius = 7)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

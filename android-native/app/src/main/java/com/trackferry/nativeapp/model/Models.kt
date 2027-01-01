@@ -374,6 +374,7 @@ data class OutputTarget(
     val volume: Float = 0.72f,
     // 未放行时 outputs 省略 takeover_allowed，观察和未确认的音箱都不能设定时。
     val speakerTimerAllowed: Boolean = false,
+    val tvFullRandom: Boolean = false,
 )
 
 @Immutable

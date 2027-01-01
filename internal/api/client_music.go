@@ -343,9 +343,10 @@ func (s *Server) clientOutputs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"speakers": speakers,
-		"tvs":      tvs,
-		"now_ms":   time.Now().UnixMilli(),
+		"speakers":       speakers,
+		"tv_full_random": true, // 配对电视支持 full_random=1，手机可直接请求整轮
+		"tvs":            tvs,
+		"now_ms":         time.Now().UnixMilli(),
 	})
 }
 
@@ -369,20 +370,20 @@ func (s *Server) clientTVCommand(w http.ResponseWriter, r *http.Request) {
 func (s *Server) clientHandoff(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	var req struct {
-		TargetType string   `json:"target_type"` // speaker | tv
-		TargetID   string   `json:"target_id"`
-		Wait       bool     `json:"wait_for_confirmation"`
-		TrackIDs   []int64  `json:"track_ids"`
-		Items      []tv.Ref `json:"items"`
-		Index      int      `json:"index"`
-		PositionMS int64    `json:"position_ms"`
-		Drift      *bool    `json:"drift"`
-		Mode       string   `json:"mode"`
-		List       string   `json:"list"`
-		PlaylistID string   `json:"playlist_id"`
-		SessionMS  int64    `json:"session_ms"`
+		TargetType string  `json:"target_type"` // speaker | tv
+		TargetID   string  `json:"target_id"`
+		Wait       bool    `json:"wait_for_confirmation"`
+		TrackIDs   []int64 `json:"track_ids"`
+		Items      tv.Refs `json:"items"`
+		Index      int     `json:"index"`
+		PositionMS int64   `json:"position_ms"`
+		Drift      *bool   `json:"drift"`
+		Mode       string  `json:"mode"`
+		List       string  `json:"list"`
+		PlaylistID string  `json:"playlist_id"`
+		SessionMS  int64   `json:"session_ms"`
 	}
-	if !tvJSON(w, r, &req) {
+	if !tvJSON(w, r, &req, &req.Items) {
 		return
 	}
 	targetType := strings.ToLower(strings.TrimSpace(req.TargetType))

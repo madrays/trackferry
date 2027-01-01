@@ -38,12 +38,85 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.IOException
+import org.json.JSONObject
+import okio.Buffer
 import javax.net.ssl.SSLHandshakeException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], manifest = Config.NONE)
 @androidx.annotation.OptIn(UnstableApi::class)
 class CarServiceTest {
+    @Test fun retriedLoadReceiptCannotPauseTheSongSelectedAfterReportFailure() = retryLoad(true)
+    @Test fun retriedLoadReceiptCanStillWithdrawTheOriginalSong() = retryLoad(false)
+
+    private fun retryLoad(change: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val reports = CopyOnWriteArrayList<JSONObject>()
+        val load = """{"command":{"action":"load","id":"a1","items":[{"id":1}]}}"""
+        val undo = """{"command":{"action":"pause","id":"undo","entry":"load:a1"}}"""
+        var heartbeats = 0
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.pathSegments.last()) {
+                "pending" -> """{"pending":true}"""
+                "resolve" -> """{"tracks":[{"id":1,"title":"甲"}]}"""
+                "sync" -> {
+                    val beat = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                    when (beat.optJSONObject("result")?.optString("id")) {
+                        "a1" -> {
+                            reports.add(beat)
+                            if (reports.size == 1) throw IOException("首次回执未送达")
+                            """{"result_accepted":true}"""
+                        }
+                        "undo" -> { reports.add(beat); "{}" }
+                        else -> when {
+                            reports.isEmpty() -> load
+                            heartbeats++ == 0 -> """{"result_accepted":false}"""
+                            else -> undo
+                        }
+                    }
+                }
+                else -> error("意外请求")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(200).body(body.toResponseBody()).build()
+        }.build()
+        val base = ExoPlayer.Builder(app).build()
+        var playing = false
+        var at = 0L
+        val player = object : ExoPlayer by base {
+            override fun play() { playing = true }
+            override fun prepare() = Unit
+            override fun pause() { playing = false }
+            override fun isPlaying() = playing
+            override fun getCurrentPosition() = at++
+        }
+        val scope = CoroutineScope(Dispatchers.Main.immediate)
+        val remote = TvRemote(app, player, scope) {}
+        val visible = NasPlayback.visible
+        try {
+            NasPlayback.visible = true
+            NasPlayback.connection = NasConnection(TvLink(Server("http://127.0.0.1/".toHttpUrl(), "", "receipt"), "test"), http)
+            remote.begin()
+            pumpUntil(8000) { reports.size == 1 }
+            // 再点同一首也必须拥有不同的条目身份。
+            if (change) player.setMediaItem(NasTrack(1,"乙","","","",0,"").mediaItem(true))
+            pumpUntil(8000) { reports.size >= 3 }
+            val first = reports.first().getJSONObject("playback")
+            val retry = reports[1]
+            assertEquals("done", retry.getJSONObject("result").getString("state"))
+            assertEquals(change, first.getString("entry") != retry.getJSONObject("playback").getString("entry"))
+            assertEquals(if (change) "failed" else "done", reports.last().getJSONObject("result").getString("state"))
+            assertEquals(change, playing)
+        } finally {
+            remote.close()
+            scope.cancel()
+            base.release()
+            NasPlayback.connection = null
+            NasPlayback.visible = visible
+            NasPlayback.remoteSelection.value = null
+        }
+    }
+
     @Test fun identityFailureBlocksDerivedClientsUntilVerified() {
         assertFalse(needsVerification(java.net.ConnectException()))
         for (code in listOf(302, 403, 404, 503)) assertTrue(needsVerification(TvHttpError(code, "")))
