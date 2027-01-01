@@ -757,11 +757,23 @@ fn run_audio_worker(
                 }
                 EngineCommand::Seek(target_ms) => {
                     if let Some(src) = current_source.as_mut() {
-                        if let Ok(actual) = src.seek_ms(target_ms) {
-                            shared.position_ms.store(actual, Ordering::Relaxed);
-                            let _ = backend.flush();
-                            let sr = src.format_info().sample_rate;
-                            fade.start_ramp(0.0, 1.0, 15, sr);
+                        match src.seek_ms(target_ms) {
+                            Ok(actual) => {
+                                shared.position_ms.store(actual, Ordering::Relaxed);
+                                let _ = backend.flush();
+                                let sr = src.format_info().sample_rate;
+                                fade.start_ramp(0.0, 1.0, 15, sr);
+                            }
+                            Err(AudioError::OriginalDecode) => {
+                                // Local files seek synchronously. Recover at the target, not the
+                                // previous output clock, just as for a failed buffered seek.
+                                is_playing = false;
+                                shared.position_ms.store(target_ms, Ordering::Relaxed);
+                                shared.original_failed.store(true, Ordering::Release);
+                                shared.is_playing.store(false, Ordering::Relaxed);
+                                let _ = backend.flush();
+                            }
+                            Err(_) => {}
                         }
                     }
                 }
@@ -1290,6 +1302,49 @@ mod tests {
             // 换源后不能撤回身份。失败的第一块不计进度。
             assert!(engine.transitioned(6, false), "fade={fade}");
             assert_eq!(engine.read_clock(), (0, 201, false));
+        }
+    }
+
+    #[test]
+    fn adjacent_extended_files_reproduce_continuous_source_on_one_output() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        let mut original = SymphoniaDecoder::open_file(dir.join("tone.wav")).unwrap();
+        let mut reference = Vec::new();
+        assert_eq!(original.read_frames(&mut reference, 21804).unwrap(), 21804);
+        for (left, right) in [("ape", "wv"), ("wv", "ape")] {
+            let output = Arc::new(Mutex::new(vec![]));
+            let (tx, rx) = mpsc::channel();
+            let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+                output: output.clone(),
+                config: None,
+                start: Some(rx),
+                fail_at: None,
+            }));
+            engine.set_volume(1.0).unwrap();
+            engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
+            engine
+                .play_file_sync(dir.join(format!("0.{left}")), None, None, None)
+                .unwrap();
+            let next = crate::extended::file(&dir.join(format!("1.{right}")), true).unwrap();
+            assert!(engine.queue_next(1, next));
+            tx.send(()).unwrap();
+            for _ in 0..500 {
+                if !engine.read_clock().2 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert!(engine.transitioned(1, true));
+            drop(engine);
+            let output = output.lock().unwrap();
+            assert_eq!(output.len(), reference.len());
+            assert!(output[2048..]
+                .iter()
+                .zip(&reference[2048..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
         }
     }
 

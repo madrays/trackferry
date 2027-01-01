@@ -59,6 +59,10 @@ def generate(folder):
     run('mac', 'tone.wav', 'tone.ape', '-c2000')
     run(*ff, '-f', 'lavfi', '-i', 'anoisesrc=seed=123:r=44100:d=45', '-ac', '2', 'long.wav')
     run('mac', 'long.wav', 'long.ape', '-c2000')
+    for i, (start, end) in enumerate([(0, 12137), (12137, 21804)]):
+        run(*ff, '-i', 'tone.wav', '-af', f'atrim=start_sample={start}:end_sample={end}', f'{i}.wav')
+        run('mac', f'{i}.wav', f'{i}.ape', '-c2000')
+        run(*ff, '-i', f'{i}.wav', '-c:a', 'wavpack', f'{i}.wv')
 
 
 if __name__ == '__main__':

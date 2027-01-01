@@ -11,6 +11,9 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Tracks
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -226,6 +229,12 @@ class PlaybackController(
         reportSession(force = true)
     }
 
+    private fun Track.extendedOriginal(): Boolean {
+        if (libraryNumber() == null) return false
+        val format = qualityLabel.substringBefore(' ').lowercase()
+        return format == "wma" || format in LocalFormats.ORIGINALS.split(',')
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val exo = player ?: return
@@ -250,7 +259,7 @@ class PlaybackController(
             occurrence = ++nextOccurrence
             installedOccurrence = occurrence
             activeTrackId = next.track.id
-            activeQualityKey = next.quality
+            activeQualityKey = next.quality.takeUnless { it == LibraryAudio.WMA_MP3_CACHE } ?: state.qualityTier.key
             localCopy.value = next.track.id.takeIf {
                 next.key.audio.wmaMp3 || next.quality == LibraryAudio.WMA_MP3_CACHE
             }
@@ -270,6 +279,17 @@ class PlaybackController(
                 reportPlaylistProgressIfActive(finished = false, force = true)
             }
             pushWidgetState(force = true)
+        }
+
+        // 旧服务端和升级前的下载有时已经是兼容版本，按实际选中的音轨显示。
+        override fun onTracksChanged(tracks: Tracks) {
+            val state = store.state.value
+            val song = state.currentTrack ?: return
+            if (state.outputTargetId != "local" || activeTrackId != song.id || installedOccurrence != occurrence ||
+                activeQualityKey != QualityTier.Original.key || !song.extendedOriginal()) return
+            val mime = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                ?.getTrackFormat(0)?.sampleMimeType ?: return
+            localCopy.value = song.id.takeIf { mime == MimeTypes.AUDIO_MPEG }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -341,7 +361,11 @@ class PlaybackController(
             val exo = player
             val item = exo?.currentMediaItem
             val config = item?.localConfiguration
-            if (exo != null && item != null && config != null && LocalFormats.failed(error) &&
+            val unsupported = current?.extendedOriginal() == true && activeQualityKey == QualityTier.Original.key &&
+                localCopy.value != current.id && error.errorCode in setOf(
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODING_FAILED)
+            if (exo != null && item != null && config != null && (LocalFormats.failed(error) || unsupported) &&
                 config.customCacheKey?.endsWith("@@compatible") != true &&
                 (s.outputTargetId != "local" || current?.id == item.mediaId && installedOccurrence == occurrence)) {
                 val fallback = activeNetworkRepository()?.compatibilityStream(item.mediaId)
@@ -349,7 +373,7 @@ class PlaybackController(
                     // 保留同一播放条目和播放意愿。改用单独的键，避免缓存再次送回坏原件。
                     val at = exo.currentPosition.coerceAtLeast(0L)
                     val copy = item.buildUpon().setUri(fallback).setCustomCacheKey("${item.mediaId}@@compatible")
-                        .setMimeType(androidx.media3.common.MimeTypes.AUDIO_MPEG).build()
+                        .setMimeType(MimeTypes.AUDIO_MPEG).build()
                     preloadedUri = null
                     networkStream = true
                     localCopy.value = item.mediaId

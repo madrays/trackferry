@@ -2,6 +2,7 @@
 import ctypes as c
 import sys
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
 lib = c.CDLL(sys.argv[1])
 root = Path(sys.argv[2])
@@ -57,8 +58,7 @@ def check(path, short):
         for pos in [rate * 2 + 11, rate // 2, 0]:
             assert lib.tf_seek(handle, pos) == 0, (path, pos)
             assert lib.tf_read(handle, buf, 4096) == 4096
-            if path.suffix not in ('.opus',):
-                assert bytes(buf)[:4096 * stride] == samples[pos * stride:(pos + 4096) * stride], (path, pos)
+            assert bytes(buf)[:4096 * stride] == samples[pos * stride:(pos + 4096) * stride], (path, pos)
     lib.tf_close(handle)
     cut = len(data) // 3
     handle = lib.tf_open(read, None, len(data), short, info)
@@ -70,11 +70,15 @@ def check(path, short):
     else:
         assert info[0] == -2, path
     cut = len(data)
-    data = bytes(len(data))
+    data = data[:16] + bytes(len(data) - 16)
     assert not lib.tf_open(read, None, len(data), short, info) and info[0] == -1
 
 
-for short in [0, 1]:
+# One current and one preloaded decoder must not share stream position, buffers or error state.
+with ThreadPoolExecutor(max_workers=2) as workers:
     for ext in 'ape wv aiff opus dsf dff tta tak mpc wma dts'.split():
-        check(root / ('tone.' + ext), short)
+        jobs = [workers.submit(check, root / ('tone.' + ext), short) for short in (0, 1)]
+        for job in jobs:
+            job.result()
+for short in (0, 1):
     check(root / 'long.ape', short)

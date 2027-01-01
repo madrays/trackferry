@@ -22,14 +22,15 @@ internal class MusicExtractors(
 ) : ExtractorsFactory by defaults {
     override fun createExtractors(): Array<Extractor> = createExtractors(Uri.EMPTY, emptyMap())
 
-    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        (if (LocalFormats.available) listOf<Extractor>(PcmExtractor()) else emptyList())
-            .plus(defaults.createExtractors(uri, responseHeaders)).map { extractor ->
+    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> {
+        val standard = defaults.createExtractors(uri, responseHeaders).map { extractor ->
             val mp4 = extractor.underlyingImplementation as? Mp4Extractor
             if (mp4 == null) extractor else object : ForwardingExtractor(extractor) {
                 override fun init(output: ExtractorOutput) = super.init(MusicOutput(output, mp4))
             }
         }.toTypedArray()
+        return if (LocalFormats.available) arrayOf<Extractor>(PcmExtractor(), *standard) else standard
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)

@@ -49,7 +49,7 @@ internal data class LibraryAudio(
 
 // 断线后的重开仍用音质档位，不能把缓存键当作服务端的 quality。
 internal fun LibraryAudio?.playbackQuality(requested: String, entry: AudioCacheEntry?): String =
-    if (entry == null || this?.wmaMp3 == true) requested else LibraryAudio.tier(entry.quality)
+    if (entry == null || this?.wmaMp3 == true || entry.quality == LibraryAudio.WMA_MP3_CACHE) requested else LibraryAudio.tier(entry.quality)
 
 internal fun MediaType?.acceptsPlaybackCopy(wmaMp3: Boolean, original: Boolean = false): Boolean {
     if (wmaMp3) return this != null && type == "audio" && (subtype == "mpeg" || subtype == "mp3")

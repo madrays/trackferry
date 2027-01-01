@@ -103,6 +103,44 @@ class OriginalAudioTest {
         }
     }
 
+    @Test fun seekRequestsOnlyTheApePacketAndKeepsTheOriginalCacheKey() {
+        val dir = System.getProperty("trackferry.test.samples")?.let(::File)
+        if (dir == null) {
+            assertFalse(LocalFormats.available)
+            return
+        }
+        val data = dir.resolve("long.ape").readBytes()
+        val raw = ByteArrayDataSource(data)
+        val ranges = mutableListOf<DataSpec>()
+        var received = 0L
+        val source = LocalFormats.wrap(object : DataSource by raw {
+            override fun open(dataSpec: DataSpec): Long {
+                ranges.add(dataSpec)
+                return raw.open(dataSpec)
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int) =
+                raw.read(buffer, offset, length).also { if (it > 0) received += it }
+            override fun getResponseHeaders() = mapOf("ETag" to listOf("version"))
+        })
+        val spec = DataSpec.Builder().setUri("https://music.example.com/track").setKey("song@@original").build()
+        val extractor = PcmExtractor()
+        try {
+            val output = Audio()
+            extractor.init(output)
+            val start = DefaultExtractorInput(source, 0, source.open(spec))
+            extractor.read(start, PositionHolder())
+            source.close()
+            val point = output.map.getSeekPoints(40_000_000L).first
+            val next = DefaultExtractorInput(source, point.position, source.open(spec.subrange(point.position)))
+            extractor.seek(point.position, point.timeUs)
+            extractor.read(next, PositionHolder())
+            assertEquals(40_000_000L, output.position)
+            assertTrue(ranges.all { it.key == spec.key && it.uri == spec.uri })
+            assertTrue(ranges.any { it.position > data.size * 0.8 && it.httpRequestHeaders["If-Range"] == "version" })
+            assertTrue(received < data.size / 3)
+        } finally { source.close() }
+    }
+
     @Test fun dataSourceErrorsKeepTheirType() {
         val dir = System.getProperty("trackferry.test.samples")?.let(::File)
         val spec = DataSpec(Uri.parse("https://music.example.com/track"))

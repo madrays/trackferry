@@ -36,6 +36,8 @@ static int read_packet(void *opaque, uint8_t *buf, int size) {
     }
     if (a->offset < sizeof(a->header) && n > 0)
         memcpy(a->header + a->offset, buf, FFMIN(n, sizeof(a->header) - a->offset));
+    // APE stores its seek table up front. Do not fetch a tail tag just to open a stream.
+    if (a->offset == 0 && n >= 4 && !memcmp(buf, "MAC ", 4)) a->io->seekable = 0;
     a->offset += n;
     return n ? n : AVERROR_EOF;
 }
@@ -143,6 +145,7 @@ static int start(Audio *a) {
     a->format->format_probesize = 64 * 1024;
     a->format->max_analyze_duration = 300000;
     if (avformat_open_input(&a->format, NULL, NULL, NULL) < 0) return -1;
+    a->io->seekable = AVIO_SEEKABLE_NORMAL;
     // APE already has the complete seek table and sample count in its header.
     if (strcmp(a->format->iformat->name, "ape") && avformat_find_stream_info(a->format, NULL) < 0) return -1;
     int index = av_find_best_stream(a->format, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
@@ -216,13 +219,20 @@ int tf_seek(Audio *a, int64_t frame) {
     if (!a || frame < 0 || !a->codec) return -1;
     if (frame == a->position && !a->io_error) return 0;
     // A pending HTTP read can be interrupted by a newer seek.
-    if (a->io_error) { a->position = -1; a->io_error = 0; }
+    if (a->io_error) {
+        a->position = -1;
+        a->io_error = 0;
+        a->io->error = a->io->eof_reached = 0;
+    }
     enum AVCodecID id = a->codec->codec_id;
     // APE/TTA have frame indexes. Read just the containing packet and discard its prefix.
     // For other muxers avoid guessing timestamps where the codec has no accurate seek.
-    if (frame == 0) a->position = -1;
-    else if ((id == AV_CODEC_ID_DSD_LSBF_PLANAR || id == AV_CODEC_ID_DSD_MSBF_PLANAR ||
-         id == AV_CODEC_ID_DSD_MSBF) && a->data_start > 0) {
+    int dsd = id == AV_CODEC_ID_DSD_LSBF_PLANAR || id == AV_CODEC_ID_DSD_MSBF_PLANAR ||
+              id == AV_CODEC_ID_DSD_MSBF;
+    if (frame == 0 || (dsd && frame < a->rate / 10) ||
+        (id == AV_CODEC_ID_OPUS && frame < a->rate / 4))
+        a->position = -1;
+    else if (dsd && a->data_start > 0) {
         // DSF stores one block per channel, DFF interleaves bytes. Include filter preroll.
         int block = id == AV_CODEC_ID_DSD_MSBF ? 4096 :
             a->stream->codecpar->block_align / a->input_channels;
@@ -240,7 +250,9 @@ int tf_seek(Audio *a, int64_t frame) {
     } else if (id == AV_CODEC_ID_APE || id == AV_CODEC_ID_TTA || id == AV_CODEC_ID_WAVPACK ||
         id == AV_CODEC_ID_PCM_S16BE || id == AV_CODEC_ID_PCM_S24BE || id == AV_CODEC_ID_OPUS) {
         AVStream *s = a->stream;
-        int64_t ts = av_rescale_q(frame, (AVRational){1, a->rate}, s->time_base);
+        // Opus needs packets from before the requested time for its predictor to converge.
+        int64_t from = id == AV_CODEC_ID_OPUS ? FFMAX(0, frame - a->rate / 4) : frame;
+        int64_t ts = av_rescale_q(from, (AVRational){1, a->rate}, s->time_base);
         if (av_seek_frame(a->format, s->index, ts, AVSEEK_FLAG_BACKWARD) >= 0) {
             a->draining = a->pending = a->used = 0;
             avcodec_flush_buffers(a->codec);
@@ -254,6 +266,8 @@ int tf_seek(Audio *a, int64_t frame) {
         } else a->position = -1;
     }
     if (a->io_error) return TF_IO;
+    // Never turn a broken APE index into a sequential download of the whole track.
+    if (id == AV_CODEC_ID_APE && frame && a->position < 0) return TF_BAD_AUDIO;
     if (a->position < 0 || frame < a->position) {
         int rate = a->rate, channels = a->channels;
         clear(a);

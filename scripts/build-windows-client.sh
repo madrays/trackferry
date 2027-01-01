@@ -45,7 +45,9 @@ exit \$bad" || { echo "Windows 构建机还不能构建，见上" >&2; exit 1; }
 [ "$mode" != --check ] || { echo "  ✓ Windows 构建机可用"; exit; }
 local_stage="$(mktemp -d "${TMPDIR:-/tmp}/trackferry-setup.XXXXXX")"
 trap 'rm -f "$local_stage/source.tar.gz" "$local_stage/setup.exe"; rmdir "$local_stage"' EXIT
+command -v "${ZIG:-zig}" >/dev/null || { echo "构建扩展解码库需要 Zig 0.14.1，请把 zig 加入 PATH 或设置 ZIG。" >&2; exit 1; }
 scripts/build-decode.sh windows
+decoder="${TF_DECODE_BUILD:-$PWD/build/run/decode}/out/tfdecode.dll"
 remote_stage="$root/$(basename "$local_stage")"
 asset="trackferry-windows-$version-x64-setup.exe"
 
@@ -55,7 +57,7 @@ git ls-files -z --cached --others --exclude-standard -- VERSION internal/names/t
   COPYFILE_DISABLE=1 tar --no-xattrs --null -czf "$local_stage/source.tar.gz" -T -
 remote "New-Item -ItemType Directory -Path '$remote_stage' | Out-Null"
 echo "构建目录 $host:${remote_stage}（成功后删除，失败时留着排查）"
-scp -q "${ssh_opts[@]}" build/run/decode/out/tfdecode.dll "$local_stage/source.tar.gz" "$host:$remote_stage/"
+scp -q "${ssh_opts[@]}" "$decoder" "$local_stage/source.tar.gz" "$host:$remote_stage/"
 remote "tar -xzf '$remote_stage/source.tar.gz' -C '$remote_stage'; exit \$LASTEXITCODE"
 remote "$path& '$remote_stage/windows-native/installer/build.ps1' -ToolchainRoot '$root'; exit \$LASTEXITCODE"
 scp -q "${ssh_opts[@]}" "$host:$remote_stage/$asset" "$local_stage/setup.exe"

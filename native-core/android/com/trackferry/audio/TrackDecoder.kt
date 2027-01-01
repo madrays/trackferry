@@ -30,6 +30,10 @@ internal object LocalFormats {
         } catch (_: UnsatisfiedLinkError) { false }
     }
     val originals get() = if (available) ORIGINALS else "opus"
+    private val types = setOf("audio/x-ape", "audio/x-wavpack", "audio/aiff", "audio/x-dsf", "audio/x-dff",
+        "audio/x-tta", "audio/x-tak", "audio/x-musepack", "audio/vnd.dts", "audio/x-ms-wma")
+
+    fun isOriginalType(value: String?) = value?.substringBefore(';')?.trim()?.lowercase() in types
 
     // Opus already goes through Media3. Never intercept RIFF, MP4, MP3, AAC, FLAC or Ogg.
     fun accepts(bytes: ByteArray): Boolean {
@@ -75,6 +79,9 @@ private const val MAGIC = 0x544650434d303031L // TFPCM001
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 private class DecodedSource(private val source: DataSource) : DataSource by source {
+    private fun header(name: String) = source.responseHeaders.entries
+        .firstOrNull { it.key.equals(name, true) }?.value?.firstOrNull()
+
     private lateinit var spec: DataSpec
     private var extended = false
     private val prefix = ByteArray(16)
@@ -91,7 +98,8 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
 
     override fun open(dataSpec: DataSpec): Long {
         if (dataSpec.position != 0L && !extended) return source.open(dataSpec)
-        spec = dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
+        spec = if (dataSpec.position == 0L) dataSpec
+            else dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
         val length = source.open(spec)
         cursor = 0L
         position = 0L
@@ -102,11 +110,14 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
             prefixSize += n
         }
         if (prefixSize < prefix.size || !LocalFormats.accepts(prefix)) {
-            if (extended) broken()
+            // A damaged signature still belongs to the declared original. Never treat a
+            // shortened network response as a codec failure.
+            if (length > prefixSize && prefixSize < prefix.size) throw IOException("音频读取中断")
+            if (extended || LocalFormats.isOriginalType(header("Content-Type"))) broken()
             return length
         }
         extended = true
-        val etag = source.responseHeaders.entries.firstOrNull { it.key.equals("ETag", true) }?.value?.firstOrNull()
+        val etag = header("ETag")
         if (tag != null && etag != tag) throw IOException("歌曲已更新")
         tag = etag
         val info = LongArray(4)
@@ -119,7 +130,7 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
         output.limit(0)
         if (position > HEADER) {
             val bytes = position - HEADER
-            if (decoder.seek(handle, bytes / stride) < 0) broken()
+            checkResult(decoder.seek(handle, bytes / stride))
             if (bytes % stride != 0L) {
                 if (!fill()) broken()
                 output.position((bytes % stride).toInt())
@@ -140,8 +151,7 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
             val builder = spec.buildUpon().setPosition(offset)
             tag?.let { builder.setHttpRequestHeaders(spec.httpRequestHeaders + ("If-Range" to it)) }
             source.open(builder.build())
-            if (tag != null && source.responseHeaders.entries.firstOrNull { it.key.equals("ETag", true) }
-                    ?.value?.firstOrNull() != tag) throw IOException("歌曲已更新")
+            if (tag != null && header("ETag") != tag) throw IOException("歌曲已更新")
             cursor = offset - prefixSize
         }
         val n = source.read(input, 0, minOf(input.size, dst.remaining()))
@@ -151,10 +161,15 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
         return n
     }
 
+    private fun checkResult(result: Int) {
+        if (result == -2) throw IOException("音频读取中断")
+        if (result < 0) broken()
+    }
+
     private fun fill(): Boolean {
         output.clear()
         val n = decoder.decode(handle, output)
-        if (n < 0) broken()
+        checkResult(n)
         output.limit(n * stride)
         return n > 0
     }

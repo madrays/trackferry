@@ -33,6 +33,8 @@ JNIEXPORT jlong JNICALL METHOD(open)(JNIEnv *env, jobject owner, jlong size, jlo
     int64_t info[4] = {0};
     if (l->read) l->audio = tf_open(read_source, l, size, 1, info);
     if (!l->audio || (*env)->ExceptionCheck(env)) {
+        if (info[0] == TF_IO && !(*env)->ExceptionCheck(env))
+            (*env)->ThrowNew(env, (*env)->FindClass(env, "java/io/IOException"), "Incomplete audio");
         tf_close(l->audio);
         free(l);
         return 0;

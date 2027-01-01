@@ -996,6 +996,71 @@ mod tests {
         worker.join().unwrap();
     }
 
+    #[test]
+    fn ape_jumps_to_a_late_packet_over_http_before_the_whole_body_arrives() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let bytes = std::fs::read(Path::new(&dir).join("long.ape")).unwrap();
+        let total = bytes.len();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let shutdown = stop.clone();
+        let worker = thread::spawn(move || {
+            let mut offsets = Vec::new();
+            for next in listener.incoming() {
+                if shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut socket = next.unwrap();
+                let headers = request_headers(&socket);
+                let offset: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range: bytes="))
+                    .and_then(|range| range.strip_suffix('-'))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                offsets.push(offset);
+                // Limit each reply and keep the sequential downloader slower than the local decoder.
+                let end = (offset + 32768).min(total);
+                let size = end - offset;
+                let _ = write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {offset}-{}/{total}\r\nContent-Length: {size}\r\nETag: \"ape\"\r\nConnection: close\r\n\r\n", end - 1);
+                let _ = socket.write_all(&bytes[offset..end]);
+                thread::sleep(Duration::from_millis(3));
+            }
+            offsets
+        });
+        let (mut source, _, seekable) = crate::decoder::SymphoniaDecoder::open_http(
+            audio_http_agent(),
+            format!("http://{address}/stream/1?originals=ape"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(seekable);
+        assert_eq!(source.seek_ms(40_000).unwrap(), 40_000);
+        let mut block = Vec::new();
+        assert_eq!(source.read_frames(&mut block, 4096).unwrap(), 4096);
+        drop(source);
+        stop.store(true, Ordering::Relaxed);
+        let _ = TcpStream::connect(address);
+        let offsets = worker.join().unwrap();
+        assert!(
+            offsets
+                .iter()
+                .any(|&o| (total * 8 / 10..total * 9 / 10).contains(&o)),
+            "{offsets:?}"
+        );
+        assert!(offsets.len() * 32768 < total / 2, "{offsets:?}");
+        let mut file = crate::extended::file(&Path::new(&dir).join("long.ape"), false).unwrap();
+        let mut reference = Vec::new();
+        file.seek_ms(40_000).unwrap();
+        file.read_frames(&mut reference, 4096).unwrap();
+        assert_eq!(block, reference);
+    }
+
     fn request_headers(socket: &TcpStream) -> String {
         socket
             .set_read_timeout(Some(Duration::from_secs(2)))
