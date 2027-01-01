@@ -45,6 +45,13 @@ public sealed partial class AlbumDetailPage : Page
         using (_services.MainWindow?.BeginLoading("正在读取专辑…"))
         {
             _album = e.Parameter as AlbumItem ?? await _services.ActiveRepository.GetAlbumAsync(albumId);
+            if (_album is not null)
+            {
+                AlbumTitleText.Text = _album.Title;
+                AlbumArtistText.Text = _album.ArtistName;
+                AlbumDescText.Text = _album.Description;
+                AlbumCoverImage.Source = BrandAssets.CoverFor(_album.CoverUri, _album.Title);
+            }
             if (_services.ActiveRepository is CoreMusicRepository repository)
             {
                 var detail = await repository.GetAlbumDetailAsync(albumId);
@@ -64,11 +71,7 @@ public sealed partial class AlbumDetailPage : Page
         if (_album is not null)
         {
             AlbumMetaTag.Text = $"{_album.Genre} · {_album.Year} · {_tracks.Count} 首";
-            AlbumTitleText.Text = _album.Title;
-            AlbumArtistText.Text = _album.ArtistName;
-            AlbumDescText.Text = _album.Description;
             AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
-            AlbumCoverImage.Source = BrandAssets.CoverFor(_album.CoverUri, _album.Title);
         }
 
         if (HasResume)

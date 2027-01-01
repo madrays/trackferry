@@ -21,7 +21,7 @@
             </Grid.ColumnDefinitions>
 
             <Border Width="160" Height="160" CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                <Image x:Name="PlaylistCoverImage" Stretch="UniformToFill" />
+                <controls:CoverImageView x:Name="PlaylistCoverImage" />
             </Border>
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">

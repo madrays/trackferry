@@ -77,7 +77,7 @@
                             CornerRadius="10"
                             Tapped="OnOpenStageTapped"
                             ToolTipService.ToolTip="进入沉浸舞台">
-                            <Image x:Name="HeroCoverImage" Stretch="UniformToFill" />
+                            <controls:CoverImageView x:Name="HeroCoverImage" />
                         </Border>
 
                         <Grid Grid.Column="1" VerticalAlignment="Stretch" RowSpacing="0">

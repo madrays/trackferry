@@ -29,7 +29,7 @@
                     <Ellipse Width="11" Height="11" Fill="#16191D" />
                 </Grid>
                 <Border Width="168" Height="168" HorizontalAlignment="Left" CornerRadius="16" Background="{ThemeResource TfFillBrush}">
-                    <Image x:Name="AlbumCoverImage" Stretch="UniformToFill" />
+                    <controls:CoverImageView x:Name="AlbumCoverImage" />
                 </Border>
             </Grid>
 

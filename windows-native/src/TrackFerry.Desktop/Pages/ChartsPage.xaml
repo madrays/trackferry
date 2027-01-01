@@ -39,7 +39,7 @@
                             BorderBrush="{ThemeResource TfLineBrush}"
                             BorderThickness="1">
                             <Grid CornerRadius="19">
-                                <Image x:Name="FocusCoverImage" Stretch="UniformToFill" />
+                                <controls:CoverImageView x:Name="FocusCoverImage" />
                             </Grid>
                         </Border>
                         <Border

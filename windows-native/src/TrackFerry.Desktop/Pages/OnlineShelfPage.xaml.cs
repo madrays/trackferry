@@ -92,7 +92,7 @@ public sealed partial class OnlineShelfPage : Page
         if (d is null || _shelf is null) return;
         if (!string.IsNullOrWhiteSpace(d.Name)) NameText.Text = d.Name;
         KindText.Text = KindLabel(string.IsNullOrWhiteSpace(d.From) ? _shelf.Artist : d.From);
-        if (!string.IsNullOrWhiteSpace(d.CoverUri)) CoverImage.Source = BrandAssets.CoverFor(d.CoverUri, d.Name);
+        if (!string.IsNullOrWhiteSpace(d.CoverUri) && d.CoverUri != _shelf.CoverUri) CoverImage.Source = BrandAssets.CoverFor(d.CoverUri, d.Name);
 
         var parts = new List<string> { $"共 {d.Total:N0} 首", $"曲库有 {d.Library:N0}" };
         if (d.Online - d.ByName > 0) parts.Add($"平台有 {d.Online - d.ByName:N0}");

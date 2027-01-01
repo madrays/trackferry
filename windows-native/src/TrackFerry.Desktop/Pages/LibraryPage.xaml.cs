@@ -35,6 +35,7 @@ public sealed partial class LibraryPage : Page
     {
         InitializeComponent();
         LibraryFish.Source = BrandAssets.FishMark();
+        Motion.FadeVisibility(FolderPickAllBtn, FolderAddBtn);
         FeaturedAlbumWall.AlbumClicked += (_, album) => Frame.Navigate(typeof(AlbumDetailPage), album);
         Loaded += (_, _) =>
         {

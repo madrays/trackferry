@@ -250,9 +250,7 @@
                                     Click="OnOpenImmersiveClick"
                                     Padding="0"
                                     ToolTipService.ToolTip="展开沉浸播放页">
-                                    <Border x:Name="BarCoverBox" Width="42" Height="42" CornerRadius="8" Background="{ThemeResource TfFillBrush}">
-                                        <Image x:Name="BarCoverImage" Stretch="UniformToFill" />
-                                    </Border>
+                                    <Border x:Name="BarCoverBox" Width="42" Height="42" CornerRadius="8" Background="{ThemeResource TfFillBrush}" />
                                 </Button>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -409,6 +407,8 @@
 
         <!-- 覆盖式全屏渡口沉浸播放页（按需懒加载，收起即释放） -->
         <Grid x:Name="ImmersiveOverlayHost" Visibility="Collapsed" />
+        <Canvas x:Name="ArtworkLayer" IsHitTestVisible="False" />
+        <Grid x:Name="StageOverlays" />
 
         <!-- 右侧 1:1 对齐 Web Queue.tsx 的高质感播放列表抽屉（置于沉浸页之上，主页与沉浸页通用） -->
         <Border Background="Transparent" Visibility="{Binding Visibility, ElementName=RightDrawerBorder}" Tapped="OnDismissDrawers" />

@@ -7,7 +7,7 @@
     xmlns:models="using:TrackFerry.CoreBridge.Models"
     Background="{ThemeResource TfBgBrush}">
 
-    <Grid>
+    <Grid x:Name="StageRoot">
         <Image x:Name="Landscape" Stretch="UniformToFill" IsHitTestVisible="False" />
         <controls:WaterStageCanvas x:Name="StageWaterCanvas" IsHitTestVisible="False" />
 
@@ -73,27 +73,11 @@
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <Viewbox Stretch="Uniform" MaxHeight="560" MaxWidth="560">
+                    <Viewbox x:Name="CoverViewport" Stretch="Uniform" MaxHeight="560" MaxWidth="560">
                     <Grid Width="380" Height="380">
                         <!-- 封面后面：封面取色的柔光与轻微律动 -->
                         <controls:StageVisualizer x:Name="CoverBackView" Width="380" Height="380" IsHitTestVisible="False" />
 
-                        <!-- 纯净高清浮水大封面（立体投影 + 镜面微边） -->
-                        <Border
-                            x:Name="AlbumArtBorder"
-                            Width="308"
-                            Height="308"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            CornerRadius="22"
-                            BorderBrush="{ThemeResource TfLineBrush}"
-                            BorderThickness="1"
-                            Background="{ThemeResource TfElevatedBrush}">
-                            <Image x:Name="AlbumArtImage" Stretch="UniformToFill" ImageOpened="OnAlbumArtOpened" />
-                        </Border>
-
-                        <!-- 封面前面：克制的柔光边缘 -->
-                        <controls:StageVisualizer x:Name="CoverFrontView" Width="380" Height="380" IsHitTestVisible="False" />
                     </Grid>
 
                     </Viewbox>
@@ -269,55 +253,57 @@
             </StackPanel>
         </Grid>
 
-        <!-- 全局水面热评气泡层（置于封面之上，对齐 Web z-index: 3；空白处透明穿透，仅气泡本身响应悬停与点击） -->
-        <Canvas
-            x:Name="BubblesCanvas"
-            Width="400"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Stretch"
-            Margin="28,88,0,296"
-            Background="{x:Null}"
-            PointerEntered="OnBubblesPointerEntered"
-            PointerExited="OnBubblesPointerExited"
-            Tapped="OnBubblesBackgroundTapped" />
-        <Grid x:Name="StageOptions" Visibility="Collapsed" UseLayoutRounding="True" XYFocusKeyboardNavigation="Enabled">
-            <Border Background="Transparent" Tapped="OnStageDismiss" />
-            <Border x:Name="StageSurface" HorizontalAlignment="Right" VerticalAlignment="Top"
-                    Margin="16,84,28,16" MaxWidth="384" Style="{StaticResource TfSheetSurface}">
-                <Grid RowSpacing="6" Padding="18,14,18,16">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="舞台" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <Ellipse x:Name="PrimarySwatch" Width="10" Height="10" />
-                            <Ellipse x:Name="AccentSwatch" Width="10" Height="10" />
-                        </StackPanel>
-                        <Button x:Name="CloseStageOptions" Grid.Column="2" Style="{StaticResource TfIconButtonStyle}" Width="32" Height="32"
-                                CornerRadius="16" Click="OnCloseStagePanelClick" AutomationProperties.Name="关闭舞台面板">
-                            <controls:MorphIcon Kind="Close" Size="13" />
-                        </Button>
+        <Grid x:Name="StageForeground">
+            <!-- 全局水面热评气泡层（置于封面之上，对齐 Web z-index: 3；空白处透明穿透，仅气泡本身响应悬停与点击） -->
+            <Canvas
+                x:Name="BubblesCanvas"
+                Width="400"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Stretch"
+                Margin="28,88,0,296"
+                Background="{x:Null}"
+                PointerEntered="OnBubblesPointerEntered"
+                PointerExited="OnBubblesPointerExited"
+                Tapped="OnBubblesBackgroundTapped" />
+            <Grid x:Name="StageOptions" Visibility="Collapsed" UseLayoutRounding="True" XYFocusKeyboardNavigation="Enabled">
+                <Border Background="Transparent" Tapped="OnStageDismiss" />
+                <Border x:Name="StageSurface" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="16,84,28,16" MaxWidth="384" Style="{StaticResource TfSheetSurface}">
+                    <Grid RowSpacing="6" Padding="18,14,18,16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="舞台" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Ellipse x:Name="PrimarySwatch" Width="10" Height="10" />
+                                <Ellipse x:Name="AccentSwatch" Width="10" Height="10" />
+                            </StackPanel>
+                            <Button x:Name="CloseStageOptions" Grid.Column="2" Style="{StaticResource TfIconButtonStyle}" Width="32" Height="32"
+                                    CornerRadius="16" Click="OnCloseStagePanelClick" AutomationProperties.Name="关闭舞台面板">
+                                <controls:MorphIcon Kind="Close" Size="13" />
+                            </Button>
+                        </Grid>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                                      HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="16" Padding="0,2,6,0">
+                                <StackPanel x:Name="StageChoices" Spacing="16" />
+                                <Grid>
+                                    <TextBlock Text="动态效果" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                                    <ToggleSwitch x:Name="MotionSwitch" HorizontalAlignment="Right" OnContent="" OffContent=""
+                                                  MinWidth="0" Toggled="OnMotionSwitchToggled" AutomationProperties.Name="动态效果" />
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Grid>
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
-                                  HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-                        <StackPanel Spacing="16" Padding="0,2,6,0">
-                            <StackPanel x:Name="StageChoices" Spacing="16" />
-                            <Grid>
-                                <TextBlock Text="动态效果" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
-                                <ToggleSwitch x:Name="MotionSwitch" HorizontalAlignment="Right" OnContent="" OffContent=""
-                                              MinWidth="0" Toggled="OnMotionSwitchToggled" AutomationProperties.Name="动态效果" />
-                            </Grid>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
-            </Border>
+                </Border>
+            </Grid>
         </Grid>
         <!-- 看 MV 时盖在最上面，其余几层都收起 -->
         <controls:MvView x:Name="MvLayer" Visibility="Collapsed" />

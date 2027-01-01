@@ -40,7 +40,7 @@
                 Tapped="OnCoverTapped"
                 ToolTipService.ToolTip="点击展开主窗口沉浸舞台">
                 <Grid>
-                    <Image x:Name="CoverImage" Stretch="UniformToFill" />
+                    <controls:CoverImageView x:Name="CoverImage" />
 
                     <!-- 封面底部极淡暗角，托起右下角实时微频谱 -->
                     <Border VerticalAlignment="Bottom" Height="22" IsHitTestVisible="False">

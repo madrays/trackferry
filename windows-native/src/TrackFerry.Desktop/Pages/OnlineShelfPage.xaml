@@ -22,7 +22,7 @@
             </Grid.ColumnDefinitions>
 
             <Border x:Name="CoverFrame" Width="168" Height="168" CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" VerticalAlignment="Top">
-                <Image x:Name="CoverImage" Stretch="UniformToFill" />
+                <controls:CoverImageView x:Name="CoverImage" />
             </Border>
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">

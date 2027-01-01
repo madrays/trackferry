@@ -57,7 +57,6 @@ public sealed partial class PlaylistDetailPage : Page
         PlaylistActions.Visibility = ResumeBanner.Visibility = RetryPlaylistBtn.Visibility = Visibility.Collapsed;
         PlaylistTitleText.Text = _playlist?.Name ?? "";
         PlaylistMetaTag.Text = PlaylistDescText.Text = "";
-        PlaylistCoverImage.Source = null;
         PlayPlaylistText.Text = "播放全部";
         AboutView.Show(null, _services.ThemeManager.CurrentPalette);
         _tracks = [];
@@ -70,6 +69,8 @@ public sealed partial class PlaylistDetailPage : Page
                 var playlist = _playlist ?? await repository.GetPlaylistAsync(_playlistId);
                 if (!IsCurrent()) return;
                 _playlist = playlist ?? throw new InvalidOperationException("找不到这张歌单，或暂时无法读取歌单信息");
+                PlaylistTitleText.Text = _playlist.Name;
+                PlaylistCoverImage.Source = BrandAssets.PlaylistCover(_playlist.CoverUri);
                 if (repository is CoreMusicRepository core)
                 {
                     var detail = await core.GetPlaylistDetailAsync(_playlistId);
@@ -109,7 +110,6 @@ public sealed partial class PlaylistDetailPage : Page
             PlaylistTitleText.Text = _playlist.Name;
             PlaylistDescText.Text = _playlist.Description;
             AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
-            PlaylistCoverImage.Source = BrandAssets.PlaylistCover(_playlist.CoverUri);
             var playable = _tracks.Any(track => track.CanPlay);
             PlayPlaylistBtn.Visibility = playable ? Visibility.Visible : Visibility.Collapsed;
             PushPlaylistBtn.Visibility = playable && _services.CanUseHomeControl ? Visibility.Visible : Visibility.Collapsed;

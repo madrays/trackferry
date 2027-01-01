@@ -46,7 +46,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Border Width="44" Height="44" CornerRadius="9" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1">
-                    <Image x:Name="NowCoverImage" Stretch="UniformToFill" />
+                    <controls:CoverImageView x:Name="NowCoverImage" />
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                     <TextBlock x:Name="NowTitleText" Text="未在播放" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
