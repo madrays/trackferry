@@ -44,7 +44,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="FocusOutcomeText" Text="已接管并出声" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock x:Name="FocusOutcomeText" Text="已接管并出声" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" VerticalAlignment="Center" /><ContentPresenter x:Name="FlowDiagnosis" /></StackPanel>
                                 <TextBlock x:Name="FocusTrackText" Grid.Column="1" Text="夜渡潮声 — 林渡舟" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
                                 <Border Grid.Column="2" Padding="8,2" CornerRadius="8" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">

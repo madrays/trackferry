@@ -248,6 +248,19 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
+    public event Action<Diagnosis>? Failure;
+
+    public async Task<Diagnosis> RecheckAsync(Diagnosis d, CancellationToken ct = default)
+    {
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(d.DeviceId)}/takeover-test",
+            new { source = "check", run_id = d.RunId, action = d.Action }, ct, TimeSpan.FromMinutes(2));
+        using (doc)
+        {
+            if (!ok || doc == null) throw new InvalidOperationException(error);
+            return Diagnosis.Read(doc.RootElement) with { DeviceId = d.DeviceId, RunId = d.RunId };
+        }
+    }
+
     private async Task<(bool Ok, JsonDocument? Doc, string Error)> SendJsonWithBodyAsync(
         HttpMethod method,
         string path,
@@ -305,6 +318,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                             PlaybackSourcesChanged?.Invoke(this, EventArgs.Empty);
                         return (true, doc, string.Empty);
                     }
+                    if (Diagnosis.From(doc?.RootElement) is { } failure) Failure?.Invoke(failure);
                     onError?.Invoke(resp.StatusCode, doc is null ? null : GetString(doc.RootElement, "error"));
                     var serverMsg = doc is not null ? (GetString(doc.RootElement, "message") ?? GetString(doc.RootElement, "error")) : null;
                     doc?.Dispose();
@@ -573,8 +587,11 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public Task<ApiActionResult> UpdateSpeakerCoverAudioIdAsync(string deviceId, string coverAudioId, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Patch, $"/api/devices/{Uri.EscapeDataString(deviceId)}", new { cover_audio_id = coverAudioId.Trim() }, "带屏默认封面已保存。", ct);
 
-    public Task<ApiActionResult> TestSpeakerTakeoverAsync(string deviceId, CancellationToken ct = default)
-        => SendJsonAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/takeover-test", new { source = "tone" }, "已发起接管测试。", ct);
+    public async Task<ApiActionResult> TestSpeakerTakeoverAsync(string deviceId, CancellationToken ct = default)
+    {
+        var (ok, doc, err) = await SendJsonWithBodyAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/takeover-test", new { source = "tone" }, ct);
+        using (doc) return new ApiActionResult(ok, ok ? "已发起接管测试。" : err) { RunId = doc == null ? 0 : GetLong(doc.RootElement, "id") };
+    }
 
     public async Task<StereoPairsOverview> GetStereoPairsAsync(CancellationToken ct = default)
     {
@@ -742,7 +759,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             DeviceName: GetString(item, "device_name") ?? "",
             Outcome: GetString(item, "outcome") ?? "running",
             Detail: GetString(item, "detail") ?? "",
-            Steps: steps);
+            Steps: steps, Diagnosis: Diagnosis.From(item), Kind: GetString(item, "kind") ?? "");
     }
 
     public Task<ApiActionResult> SendSpeakerControlAsync(string deviceId, string action, int? volume = null, CancellationToken ct = default, long? positionMs = null)
@@ -1710,7 +1727,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     private CommandFlowRecord RunFlow(JsonElement run)
     {
         var flow = PushedFlow(run);
-        if (GetString(run, "kind") == "push") return flow;
+        if (GetString(run, "kind") == "push" || GetString(run, "kind") == "test" && flow.Diagnosis != null) return flow;
         // 和网页一样用口令的编号，口令读没读到都是同一条
         return flow with { Id = GetLong(run, "command_id") is > 0 and var command ? command.ToString() : flow.Id, Auto = false, Cut = true };
     }
@@ -1820,7 +1837,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             stages,
             MatchedOrigin: origin,
             Progress: ProgressOf(ts, seen, hasRoute ? rt : null, run, pushed: false, open: run is { } going && Running(going)),
-            AtMs: run is { } written ? WrittenAt(written) : settled ? long.MaxValue : 0);
+            AtMs: run is { } written ? WrittenAt(written) : settled ? long.MaxValue : 0) { Diagnosis = Diagnosis.From(run) };
     }
 
     private CommandFlowRecord PushedFlow(JsonElement run)
@@ -1857,7 +1874,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             Progress: ProgressOf(0, started, null, run, pushed: true, open: Running(run)),
             Auto: auto,
             ListName: song is { } from ? GetString(from, "list") ?? "" : "",
-            AtMs: WrittenAt(run));
+            AtMs: WrittenAt(run)) { Diagnosis = Diagnosis.From(run) };
     }
 
     /// <summary>决定停在哪里。没写来源的在线歌不猜成曲库。</summary>
@@ -2101,7 +2118,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         var liveId = GetLong(root, "id");
         if (commandId <= 0 && liveId <= 0) return;
         // 手动点播拿到接管编号后，和历史里的那条是同一条
-        var runId = GetString(root, "kind") == "push" && root.TryGetProperty("run", out var pushed) && pushed.ValueKind == JsonValueKind.Object ? GetLong(pushed, "id") : 0;
+        var runId = GetString(root, "kind") is "push" or "test" && root.TryGetProperty("run", out var pushed) && pushed.ValueKind == JsonValueKind.Object ? GetLong(pushed, "id") : 0;
         var idVal = commandId > 0 ? commandId.ToString() : runId > 0 ? $"run-{runId}" : $"live-{liveId}";
         var seen = GetLong(root, "seen_ms");
         var totalMs = 0;
@@ -2200,7 +2217,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             Auto: GetBool(root, "auto"),
             ListName: list,
             Trial: trial);
-        rec = rec with { AtMs = GetLong(root, "updated_ms") };
+        rec = rec with { AtMs = GetLong(root, "updated_ms"), Diagnosis = Diagnosis.From(runEl) };
         if (trial && done)
             lock (_tries)
             {
@@ -2838,7 +2855,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     devCount,
                     syncErr,
                     GetString(acc, "linked_at"),
-                    GetString(acc, "token_obtained_at"));
+                    GetString(acc, "token_obtained_at"), Diagnosis.From(acc));
             }
         }
 
@@ -2890,6 +2907,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
 
         // 3. 曲库 & 线上源健康状态 & 音质 & 补全元数据
+        var scanDiagnoses = new List<Diagnosis>();
         var libSources = new List<LibrarySourceItem>();
         var libraryReported = false;
         var onlineSources = new List<OnlineSourceItem>();
@@ -2941,6 +2959,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     }
                     if (lstat.TryGetProperty("last", out var lastObj) && lastObj.ValueKind == JsonValueKind.Object)
                     {
+                        if (Diagnosis.From(lastObj) is { } scan) scanDiagnoses.Add(scan);
+                        if (lastObj.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                            foreach (var part in parts.EnumerateArray())
+                                if (Diagnosis.From(part) is { } problem) scanDiagnoses.Add(problem);
                         librarySkippedCount = GetInt(lastObj, "skipped") + GetInt(lastObj, "damaged") + GetInt(lastObj, "unreadable");
                         if (lastObj.TryGetProperty("skipped_by", out var skipped) && skipped.ValueKind == JsonValueKind.Object)
                         {
@@ -3036,7 +3058,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                             : !string.IsNullOrWhiteSpace(lastErr)
                                 ? $"异常：{lastErr}"
                                 : okCnt > 0 ? $"正常 · 成功 {okCnt} 次 · {lastMs}ms" : "已开启";
-                        onlineSources.Add(new OnlineSourceItem(id, name, enabled, idx++, false, status, okCnt, failCnt, lastMs, lastErr));
+                        onlineSources.Add(new OnlineSourceItem(id, name, enabled, idx++, false, status, okCnt, failCnt, lastMs, lastErr, Diagnosis.From(s)));
                     }
                 }
             }
@@ -3594,7 +3616,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             UpdateInstallError: updateInstallError,
             FolderEmpty: folderEmpty,
             FolderEmptySince: folderEmptySince,
-            LibrarySkippedCount: librarySkippedCount,
+            LibrarySkippedCount: librarySkippedCount, ScanDiagnoses: scanDiagnoses,
             LibrarySkipDetails: string.Join("\n", libraryReasons),
             WebhookAllResults: webhookAllResults,
             WebhookAvailableEvents: webhookAvailableEvents,
@@ -3872,7 +3894,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 GetString(r, "why"),
                 st,
                 GetString(r, "detail"),
-                GetInt(r, "ms"));
+                GetInt(r, "ms"), Diagnosis.From(r));
         }
     }
 

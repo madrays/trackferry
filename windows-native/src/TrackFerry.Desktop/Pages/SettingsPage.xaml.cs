@@ -55,6 +55,13 @@ public sealed partial class SettingsPage : Page
     private bool _isInitializing = true;
     private bool _moreLibrariesOpen;
 
+    internal void OpenCard(string key)
+    {
+        var card = key == "address" ? AddressCard : LoginCard;
+        card.IsExpanded = true;
+        card.Loaded += (_, _) => card.StartBringIntoView();
+    }
+
     public SettingsPage()
     {
         InitializeComponent();
@@ -740,6 +747,8 @@ public sealed partial class SettingsPage : Page
             {
                 folderNotes.Add($"警告：自 {snap.FolderEmptySince} 起目录读不到歌曲，连续 24 小时为空将自动清理，确认不再需要可点下方「清空文件夹记录」。");
             }
+            ScanDiagnoses.Children.Clear();
+            foreach (var d in snap.ScanDiagnoses ?? []) ScanDiagnoses.Children.Add(DiagnosisPanel.Link(d, d.Reason));
             LibrarySkipDetails.Visibility = snap.LibrarySkippedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
             LibrarySkipDetails.Header = $"未收录的歌曲 · {snap.LibrarySkippedCount} 首";
             LibrarySkipReasons.Text = string.IsNullOrEmpty(snap.LibrarySkipDetails) ? "来源暂时读不到这些歌曲" : snap.LibrarySkipDetails;
@@ -792,6 +801,7 @@ public sealed partial class SettingsPage : Page
             UpdateQualitySummaryText();
 
             // 7. 小米账号
+            LoginDiagnosis.Content = snap.Xiaomi.Diagnosis is { } login ? DiagnosisPanel.Link(login) : null;
             XiaomiSummaryText.Text = snap.Xiaomi.Linked ? (snap.Xiaomi.RelinkRequired ? "需重新登录" : "已关联") : "未连接";
             XiaomiDetailText.Text = snap.Xiaomi.Linked
                 ? $"小米 ID {snap.Xiaomi.UserId} · {snap.Xiaomi.DeviceCount} 台音箱 · 同步 {snap.Xiaomi.LastSyncTime}"
@@ -834,6 +844,7 @@ public sealed partial class SettingsPage : Page
                         NotifyFeedback(res.Message);
                     },
                     palette));
+                if (src.Enabled && src.Diagnosis != null) OnlineSourcesStack.Children.Add(DiagnosisPanel.Link(src.Diagnosis));
             }
             NeteaseAccountText.Text = snap.NeteaseLinked
                 ? $"网易云已登录：{snap.NeteaseName ?? "账号"}{(snap.NeteaseVip ? "（黑胶 VIP）" : "")}"
@@ -2333,6 +2344,7 @@ public sealed partial class SettingsPage : Page
         var chk = await api.CheckPublicUrlAsync(url);
         if (api != _services.ApiClient || !IsLoaded || PublicBaseUrlBox.Text.Trim() != url) return;
         PublicUrlCheckText.Visibility = Visibility.Visible;
+        AddressDiagnosis.Content = chk.Diagnosis == null ? null : DiagnosisPanel.Link(chk.Diagnosis);
         PublicUrlCheckText.Text = chk.Ok
             ? $"回连检测通过（{chk.Ms} ms）"
             : $"回连检测未通过（{chk.Why ?? "unreachable"}）：{chk.Detail ?? "请检查端口与防火墙"}";

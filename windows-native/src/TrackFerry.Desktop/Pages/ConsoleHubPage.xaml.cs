@@ -35,6 +35,8 @@ public sealed partial class ConsoleHubPage : Page
         else
         {
             SelectTab(tab);
+            if (HubFrame.Content is SettingsPage settings && routeParts.Length == 2 && routeParts[1] is "address" or "xiaomi")
+                settings.OpenCard(routeParts[1]);
         }
     }
 

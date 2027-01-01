@@ -24,7 +24,7 @@ public sealed record XiaomiAccountStatus(
     int DeviceCount,
     string? ErrorMessage = null,
     string? LinkedAt = null,
-    string? TokenObtainedAt = null);
+    string? TokenObtainedAt = null, Diagnosis? Diagnosis = null);
 
 /// <summary>
 /// 扫码登录会话（对应小米 /api/xiaomi/qr 或网易云 /api/sources/netease/qr）。
@@ -126,7 +126,7 @@ public sealed record StereoTestRunModel(
     string DeviceName,
     string Outcome,
     string Detail,
-    IReadOnlyList<string> Steps);
+    IReadOnlyList<string> Steps, Diagnosis? Diagnosis = null, string Kind = "");
 
 /// <summary>
 /// 音乐闹钟模型（对应 GET /api/alarms）。
@@ -275,6 +275,7 @@ public sealed record CommandFlowRecord(
     bool Trial = false, // 试一句，不出声
     long AtMs = 0) // 说的是到这时为止的情况，用服务端的钟；0 是说不准，MaxValue 是不会再变
 {
+    public Diagnosis? Diagnosis { get; init; }
     /// <summary>列表里写在来源前面的那一句，和网页一致。</summary>
     public string From => Progress is not { Pushed: true } || Auto ? DeviceName
         : ListName.Length > 0 ? $"连播{ListName} {DeviceName}" : $"推送到{DeviceName}";
@@ -431,7 +432,7 @@ public sealed class FlowHistory
         var before = said.Progress ?? new FlowProgress();
         var done = said with
         {
-            Outcome = run.Outcome, TotalMs = ends, AtMs = run.AtMs,
+            Diagnosis = run.Diagnosis, Outcome = run.Outcome, TotalMs = ends, AtMs = run.AtMs,
             Progress = (run.Progress ?? new FlowProgress()) with { Pushed = false, HeardMs = before.HeardMs, LookupMs = before.LookupMs, CoverUrl = run.Progress?.CoverUrl ?? before.CoverUrl },
         };
         return run.MatchedTitle.Length == 0 ? done : done with { MatchedSource = run.MatchedSource, MatchedTitle = run.MatchedTitle, MatchedArtist = run.MatchedArtist, MatchedOrigin = run.MatchedOrigin };
@@ -532,7 +533,7 @@ public sealed record OnlineSourceItem(
     int OkCount = 0,
     int FailedCount = 0,
     int LastMs = 0,
-    string? LastError = null);
+    string? LastError = null, Diagnosis? Diagnosis = null);
 
 /// <summary>
 /// 事件推送目标（Webhook / 钉钉 / 飞书 / 企业微信 / Slack / Discord / Telegram）。
@@ -808,7 +809,7 @@ public sealed record PublicUrlCheckResult(
     string? Why,
     int? Status,
     string? Detail,
-    int Ms);
+    int Ms, Diagnosis? Diagnosis = null);
 
 /// <summary>
 /// 配置备份导入预览/结果（对应 POST /api/config/import）。
@@ -898,7 +899,7 @@ public sealed record ServerSettingsSnapshot(
     string PublicUrlConfig = "",
     bool LibraryReported = false,
     MusicFolderState? MusicFolders = null,
-    string LibrarySkipDetails = "");
+    string LibrarySkipDetails = "", IReadOnlyList<Diagnosis>? ScanDiagnoses = null);
 
 /// <summary>曲库读的一个文件夹。Error：missing 找不到、denied 没权限、empty 是空的。</summary>
 public sealed record MusicFolder(string Name, string Path, string Error = "")
@@ -1014,7 +1015,7 @@ public static class FundingGoals
 /// <summary>
 /// 统一操作结果反馈。
 /// </summary>
-public sealed record ApiActionResult(bool Ok, string Message);
+public sealed record ApiActionResult(bool Ok, string Message) { public long RunId { get; init; } }
 
 public sealed record TvPairResult(bool Ok, string Message, bool PasswordRequired = false, bool RenameFailed = false);
 

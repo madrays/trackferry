@@ -126,6 +126,7 @@ public sealed partial class SpeakersPage : Page
             RenderSpeakers();
         });
 
+    private IReadOnlyList<StereoTestRunModel> _runs = [];
     private async Task RefreshAllAsync()
     {
         _speakers = await _wmaOptions.ReadAsync(_services);
@@ -140,6 +141,7 @@ public sealed partial class SpeakersPage : Page
         TabSpeakersBtn.Content = _speakers.Any(s => s.InAccount) ? $"设备 {_speakers.Count(s => s.InAccount)}" : "设备";
         if (_services.CanSettings)
         {
+            _runs = (await _services.ApiClient.GetTakeoverRunsAsync()).Runs;
             var stereoOverview = await _services.ApiClient.GetStereoPairsAsync();
             _stereoPairs = stereoOverview.Pairs;
             _stereoStreamReady = stereoOverview.StreamReady;
@@ -469,7 +471,26 @@ public sealed partial class SpeakersPage : Page
         aiBtn.Click += (_, _) => { SwitchMainTab("ai"); SwitchAiSection("devices"); };
         var testBtn = Segmented.Secondary("接管测试", palette);
         testBtn.IsEnabled = spk.TakeoverAllowed;
-        testBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.TestSpeakerTakeoverAsync(spk.DeviceId)).Message;
+        testBtn.Click += async (_, _) =>
+        {
+            var api = _services.ApiClient;
+            testBtn.IsEnabled = false;
+            var result = await api.TestSpeakerTakeoverAsync(spk.DeviceId);
+            SpeakerFeedbackText.Text = result.Message;
+            while (result.RunId > 0 && IsLoaded && api == _services.ApiClient)
+            {
+                await Task.Delay(900);
+                var (runs, _) = await api.GetTakeoverRunsAsync();
+                if (!IsLoaded || api != _services.ApiClient) return;
+                var run = runs.FirstOrDefault(r => r.Id == result.RunId);
+                if (run?.Outcome == "running") continue;
+                _runs = runs;
+                if (run != null) SpeakerFeedbackText.Text = SourceNames.Outcome(run.Outcome, true);
+                RenderSpeakers();
+                break;
+            }
+            testBtn.IsEnabled = true;
+        };
         headerActions.Children.Add(aiBtn);
         headerActions.Children.Add(testBtn);
         if (spk.Deletable) headerActions.Children.Add(BuildDeleteSpeakerButton(spk, string.IsNullOrWhiteSpace(spk.Alias) ? spk.Name : $"{spk.Alias} ({spk.Name})", palette));
@@ -479,6 +500,9 @@ public sealed partial class SpeakersPage : Page
         header.Children.Add(titleStack);
         header.Children.Add(headerActions);
         stack.Children.Add(header);
+        foreach (var run in _runs.Where(r => r.DeviceId == spk.DeviceId && r.Kind == "test").Take(3))
+            if (run.Diagnosis is { } d)
+                stack.Children.Add(DiagnosisPanel.Link(d, $"接管测试 #{run.Id} · {SourceNames.Outcome(run.Outcome, true)}", () => _ = RefreshAllAsync()));
         if (spk.Deletable)
             stack.Children.Add(new TextBlock { Text = "小米说这个账号里没有音箱。已经解绑的可以删除；登录错了账号就先换回来，设置都还在。", FontSize = 12, Foreground = new SolidColorBrush(palette.Ink3), TextWrapping = TextWrapping.Wrap });
 
