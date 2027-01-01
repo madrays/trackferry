@@ -56,7 +56,11 @@ export TF_DECODE_SAMPLES="$PWD/build/run/samples"
 export TF_DECODE_LIBRARY="$PWD/build/run/decode/out/libtfdecode.dylib"  # Linux 用 .so
 (cd native-core && cargo test --workspace --locked)
 for app in android-native android-tv; do
-    (cd "$app" && ./gradlew :app:testDebugUnitTest --tests '*.OriginalAudioTest' \
+    case "$app" in
+        android-native) cache='*.NextAudioTest.aLocalDownloadDisappearing*' ;;
+        android-tv) cache='*.CarApeTest' ;;
+    esac
+    (cd "$app" && ./gradlew :app:testDebugUnitTest --tests '*.OriginalAudioTest' --tests "$cache" \
         "-PtrackferryDecoder=$TF_DECODE_LIBRARY" "-PtrackferrySamples=$TF_DECODE_SAMPLES")
 done
 ```

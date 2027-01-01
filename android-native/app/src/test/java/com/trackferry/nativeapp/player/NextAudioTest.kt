@@ -241,6 +241,30 @@ class NextAudioTest {
         })
     }
 
+    @Test fun aLocalDownloadDisappearingDuringAnApeSeekChangesTheActualUri() {
+        val folder = System.getProperty("trackferry.test.samples")?.let(::File) ?: return
+        val peer = com.trackferry.audio.ApeRanges(folder)
+        val song = queue.first().copy(qualityLabel = "APE")
+        val audio = checkNotNull(repo.libraryAudio(song, "original", "mp3"))
+        val spec = DataSpec.Builder().setUri(audio.url(song.streamUrl!!).toString())
+            .setKey("${song.id}@@${audio.cacheQuality}").build()
+        val raw = CacheAwareDataSourceFactory(context, peer.http, audioCacheManager = cache).createDataSource()
+        var remove: File? = null
+        val source = peer.decoded(raw) {
+            remove?.let { assertTrue(it.delete()); remove = null }
+        }
+        peer.play(source, spec, 0)
+        val file = cache.putLocalFile(song.id, peer.audio, audio.cacheQuality, isPinned = true)
+        peer.play(source, spec, 20)
+        peer.opens.clear()
+        remove = file
+        val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) { peer.play(source, spec, 30) }
+        assertFalse(error is androidx.media3.common.ParserException)
+        assertEquals(android.net.Uri.fromFile(file) to null, peer.opens.first())
+        assertEquals(spec.uri to "\"v1\"", peer.opens.last())
+        peer.play(source, spec, 30)
+    }
+
     @Test fun extendedPreloadAndDirectStreamUseTheSameVariantAndPlayer() = withPair { phone, player ->
         val song = queue[1].copy(qualityLabel = "APE 16/44.1")
         store.setQualityTier(QualityTier.Original, applyImmediately = false)

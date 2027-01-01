@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class OriginalAudioTest {
-    private class Audio(val capture: java.io.ByteArrayOutputStream? = null) : ForwardingTrackOutput(DiscardingTrackOutput()), ExtractorOutput {
+    internal class Audio(val capture: java.io.ByteArrayOutputStream? = null) : ForwardingTrackOutput(DiscardingTrackOutput()), ExtractorOutput {
         lateinit var format: Format
         lateinit var map: SeekMap
         var position = -1L
@@ -220,6 +220,8 @@ class OriginalAudioTest {
             } finally { source.close() }
             version = null
             assertEquals(40_000_000L, seek())
+            // A cached range may have no headers. Conflicting server tags are a version change.
+            version = "online"
             changeInRange = true
             val interrupted = assertThrows(IOException::class.java) { seek() }
             assertFalse(interrupted is ParserException)

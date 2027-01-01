@@ -157,9 +157,11 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
             val builder = spec.buildUpon().setPosition(offset)
             opened.tag?.let { builder.setHttpRequestHeaders(spec.httpRequestHeaders + ("If-Range" to it)) }
             source.open(builder.build())
-            // A range continues the old decoder. Reject even a transition from a
-            // tagless file to a tagged network response before reading its bytes.
-            if (origin() != opened) throw IOException("歌曲来源已切换，请重新读取")
+            // CacheDataSource hides headers on disk spans of the same guarded URI.
+            // A phone download has its own file URI, even without a validator.
+            val next = origin()
+            if (next.uri != opened.uri || next.tag != null && opened.tag != null && next.tag != opened.tag)
+                throw IOException("歌曲来源已切换，请重新读取")
             cursor = offset - prefixSize
         }
         val n = source.read(input, 0, minOf(input.size, dst.remaining()))
