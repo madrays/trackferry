@@ -172,6 +172,7 @@ func (s *Server) stereoDelete(w http.ResponseWriter, r *http.Request) {
 // stereoTest 使用精确指定的推流接口向候选主推音箱推送立体声测试音（左→右→双声道）或曲库歌曲，
 // 不自动切换路线，也不覆盖单机学习记录，让用户亲耳确认哪条路径能稳定触发双边立体声。
 func (s *Server) stereoTest(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(takeover.PlaybackRequest(r.Context()))
 	if s.Engine == nil || s.Stream == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "这个版本没有接管功能")
 		return
