@@ -105,6 +105,7 @@ public sealed partial class AppServices : IDisposable
     public bool CanSettings => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.Settings;
     public bool CanManageAnyAlarm => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.CanManageAnyAlarm;
     public bool CanManageSpeakerAlarm(string deviceId) => IsSandboxMode || CanUseHomeControl && CurrentMe.Can.CanManageSpeakerAlarm(deviceId);
+    internal SettingsAccess SettingsAccess => new(CurrentMe, CanUseHomeControl, CanSettings, CanManageAnyAlarm, IsSandboxMode);
     public bool IsLocalPlayer => !IsSandboxMode && CurrentMe.IsLocalPlayer;
     private readonly SemaphoreSlim _modeChange = new(1, 1);
     private int _rechecking;
@@ -807,7 +808,7 @@ public sealed partial class AppServices : IDisposable
                 HandleTokenRevoked("账号已变化，请重新登录");
                 return;
             }
-            if (next.ExperienceMode != CurrentMe.ExperienceMode || next.CanChangeMode != CurrentMe.CanChangeMode ||
+            if (!SettingsAccess.SamePermissions(CurrentMe, next) ||
                 client.HomeControlAllowed != next.CanUseHomeControl)
                 await ApplyIdentityAsync(client, next, CurrentMe);
         }

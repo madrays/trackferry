@@ -30,7 +30,7 @@ public sealed partial class MainWindow
         FloatingPlayerCapsule.Visibility = Visibility.Visible;
         if (!changed && ContentFrame.Content != null)
         {
-            if (ContentFrame.Content is ConsoleHubPage hub) hub.RefreshModeChoice();
+            if (ContentFrame.Content is ConsoleHubPage hub) hub.RefreshAccess();
             return;
         }
         _services.PlaybackStore.CancelSleep();

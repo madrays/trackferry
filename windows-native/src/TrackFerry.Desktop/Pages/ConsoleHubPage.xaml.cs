@@ -9,6 +9,8 @@ namespace TrackFerry.Desktop.Pages;
 public sealed partial class ConsoleHubPage : Page
 {
     private readonly AppServices _services = AppServices.Instance;
+    private readonly SettingsAccess _access = AppServices.Instance.SettingsAccess;
+    private readonly TrackFerry.CoreBridge.Data.ITrackFerryApiClient _owner = AppServices.Instance.ApiClient;
     private string _parentLabel = "更多";
     private string _parentRoute = "more";
 
@@ -130,8 +132,10 @@ public sealed partial class ConsoleHubPage : Page
         ShowMoreIndex();
     }
 
-    internal void RefreshModeChoice()
+    internal void RefreshAccess()
     {
-        if (HubFrame.Content is SettingsPage settings) settings.RefreshModeChoice();
+        // 即使模式没变，换连接或闹钟授权变化也不能保留旧子页和未保存的管理表单。
+        if (_owner != _services.ApiClient || !SettingsAccess.SamePermissions(_access.User, _services.CurrentMe))
+            _services.MainWindow?.NavigateToSection("settings");
     }
 }

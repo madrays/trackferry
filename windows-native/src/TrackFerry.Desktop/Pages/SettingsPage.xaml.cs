@@ -30,7 +30,10 @@ public sealed partial class SettingsPage : Page
     private ServerSettingsSnapshot? _lastSnap;
     private int _settingsVersion;
     private readonly Dictionary<TextBox, string> _serverText = new();
-    private TrackFerry.CoreBridge.Data.ITrackFerryApiClient? _draftOwner;
+    private readonly TrackFerry.CoreBridge.Data.ITrackFerryApiClient _owner = AppServices.Instance.ApiClient;
+    private readonly SettingsAccess _access = AppServices.Instance.SettingsAccess;
+    private bool Current => IsLoaded && _owner == _services.ApiClient && _access.User == _services.CurrentMe;
+    private bool CanAdmin => Current && _access.Manage && _services.CanSettings;
 
     // 同一连接的后台刷新只替换没被编辑过的值。换账号不带走原草稿。
     private void RefreshText(TextBox box, string value)
@@ -57,6 +60,7 @@ public sealed partial class SettingsPage : Page
 
     internal void OpenCard(string key)
     {
+        if (!_access.Allows(key)) return;
         var card = key == "address" ? AddressCard : LoginCard;
         card.IsExpanded = true;
         card.Loaded += (_, _) => card.StartBringIntoView();
@@ -69,25 +73,25 @@ public sealed partial class SettingsPage : Page
         ArrangeLibraries(_services.LastLibraryKinds);
         LoadBrandIcons();
         BindInitialState();
-        if (!_services.CanSettings)
-        {
-            CastFormatCombo.Visibility = OnlineQualityCombo.Visibility = FfmpegWarnText.Visibility = Visibility.Collapsed;
-            QualitySummarySays.Text = "播放音质和本机声卡";
-        }
+        SecLibrary.Visibility = NavLibraryBtn.Visibility = Visible("library-sources");
+        SecXiaomi.Visibility = NavXiaomiBtn.Visibility = Visible("xiaomi");
+        SecFind.Visibility = NavFindBtn.Visibility = Visible("sources");
+        CastFormatCombo.Visibility = OnlineQualityCombo.Visibility = Visible("cast-format");
+        BrandSection.Visibility = Visible("brand");
+        LocalDiagSection.Visibility = Visible("diagnostics");
+        HomeAssistantExpander.Visibility = PushAudioExpander.Visibility = HooksExpander.Visibility = Visible("automation-push");
+        StorageExpander.Visibility = RuntimeLogsExpander.Visibility = BackupExpander.Visibility = Visible("ops-storage");
+        PasswordSection.Visibility = Visible("password");
+        UpdateProxyPanel.Visibility = Visible("update-proxy");
+        if (!_access.Manage) QualitySummarySays.Text = "播放音质和本机声卡";
         if (_services.IsLocalPlayer)
         {
-            NavDeviceBtn.Text = "我的账号";
             PasswordTitle.Text = "修改密码";
             VersionSummaryText.Text = "渡歌入耳";
-            if (SecDevice.Children.FirstOrDefault() is TextBlock label) label.Text = "我的账号";
-            var keep = false;
-            foreach (var child in SecDevice.Children.Skip(1))
-            {
-                if (child == DeviceNameSection) keep = true;
-                if (!keep && child != PasswordSection) child.Visibility = Visibility.Collapsed;
-                if (child == LocalCacheSection) keep = false;
-            }
         }
+        HighlightSection(_access.Manage ? NavLibraryBtn : NavPlayBtn);
+        RefreshModeChoice();
+        Visibility Visible(string key) => _access.Allows(key) ? Visibility.Visible : Visibility.Collapsed;
         Loaded += async (_, _) =>
         {
             _services.CoreRepository.PlaybackCache.Changed -= OnPreloadUsageChanged;
@@ -112,6 +116,8 @@ public sealed partial class SettingsPage : Page
         };
         Unloaded += (_, _) =>
         {
+            ++_settingsVersion;
+            ++_nonMusicVersion;
             _services.CoreRepository.PlaybackCache.Changed -= OnPreloadUsageChanged;
             _services.ThemeManager.ThemeChanged -= OnExternalThemeChanged;
             _services.ThemeManager.BackdropChanged -= OnExternalBackdropChanged;
@@ -316,9 +322,9 @@ public sealed partial class SettingsPage : Page
 
     private Border? _multiUserAccountCard;
 
-    internal void RefreshModeChoice()
+    private void RefreshModeChoice()
     {
-        ModeSection.Visibility = _services.CurrentMe.CanChangeMode ? Visibility.Visible : Visibility.Collapsed;
+        ModeSection.Visibility = _access.Allows("experience") ? Visibility.Visible : Visibility.Collapsed;
         if (ModeSection.Visibility != Visibility.Visible) return;
         var mode = AccountAction("使用模式", _services.IsLocalPlayer ? "纯听模式" : "全功能模式", _services.ThemeManager.CurrentPalette);
         mode.MinHeight = 42;
@@ -329,15 +335,16 @@ public sealed partial class SettingsPage : Page
 
     private async Task RefreshMultiUserCardAsync()
     {
+        if (!Current || !_access.Allows("password")) return;
         var palette = _services.ThemeManager.CurrentPalette;
         var user = _services.CurrentMe.User;
         var client = _services.ApiClient;
-        var canManageFamily = _services.CanSettings && user.IsAdmin && !_services.IsSandboxMode;
+        var canManageFamily = _access.Family && CanAdmin;
         var devicesTask = _services.ApiClient.GetMyDevicesAsync();
         var usersTask = canManageFamily ? _services.ApiClient.GetUsersAsync() : null;
         var devices = await devicesTask;
         var users = usersTask is null ? Array.Empty<UserAccountSummary>() : await usersTask;
-        if (!ReferenceEquals(client, _services.ApiClient) || !IsLoaded) return;
+        if (!Current || canManageFamily && !CanAdmin) return;
 
         var root = new StackPanel();
 
@@ -412,8 +419,12 @@ public sealed partial class SettingsPage : Page
         if (canManageFamily)
         {
             var manageFamily = AccountAction(Controls.IconKind.House, "家庭成员", "添加成员，分配能管的歌单和闹钟音箱", $"{users.Count} 人", palette);
-            manageFamily.Click += async (_, _) => await ShowFamilyMembersAsync(
-                await _services.ApiClient.GetUsersAsync());
+            manageFamily.Click += async (_, _) =>
+            {
+                if (!CanAdmin) return;
+                var latest = await _owner.GetUsersAsync();
+                if (CanAdmin) await ShowFamilyMembersAsync(latest);
+            };
             rows.Children.Add(AccountDivider(palette));
             rows.Children.Add(manageFamily);
             if (_services.CurrentMe.CanChangeMode)
@@ -629,36 +640,21 @@ public sealed partial class SettingsPage : Page
 
     private async Task RefreshServerAdminAsync()
     {
+        if (!Current) return;
         var version = ++_settingsVersion;
-        var client = _services.ApiClient;
-        if (!ReferenceEquals(_draftOwner, client))
-        {
-            _draftOwner = client;
-            _serverText.Clear();
-            PublicBaseUrlBox.Text = AwayBaseUrlBox.Text = UpdateProxyBox.Text = "";
-        }
-        var canAdmin = _services.CanSettings;
+        var client = _owner;
         ListeningExpander.IsEnabled = PlayingExpander.IsEnabled = SaveAcquireBtn.IsEnabled = CommentsExpander.IsEnabled = false;
         RetryListeningBtn.Visibility = RetryPlayingBtn.Visibility = RetryAcquireBtn.Visibility = RetryCommentsBtn.Visibility = Visibility.Collapsed;
-        SecLibrary.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
-        SecXiaomi.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
-        SecFind.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
-        BrandSection.Visibility = canAdmin ? Visibility.Visible : Visibility.Collapsed;
-        StorageExpander.Visibility = HomeAssistantExpander.Visibility = PushAudioExpander.Visibility =
-            HooksExpander.Visibility = RuntimeLogsExpander.Visibility = BackupExpander.Visibility = SecLibrary.Visibility;
-        NavLibraryBtn.Visibility = NavXiaomiBtn.Visibility = NavFindBtn.Visibility = SecLibrary.Visibility;
-        HighlightSection(canAdmin ? NavLibraryBtn : NavPlayBtn);
-        RefreshModeChoice();
         await RefreshMultiUserCardAsync();
-        if (!canAdmin) StopMvFoldersWatch();
-        if (!canAdmin || version != _settingsVersion) return;
+        if (!CanAdmin || version != _settingsVersion) return;
         _ = PushAudioSettings.LoadAsync();
         _ = RefreshNonMusicWordsAsync();
         await RefreshBrandSectionAsync();
+        if (!CanAdmin || version != _settingsVersion) return;
         var snap = await client.GetServerSettingsAsync();
-        if (version != _settingsVersion || client != _services.ApiClient) return;
+        if (!CanAdmin || version != _settingsVersion) return;
         var session = _services.IsSandboxMode ? null : await client.GetSessionAsync();
-        if (version != _settingsVersion || client != _services.ApiClient || !_services.CanSettings) return;
+        if (!CanAdmin || version != _settingsVersion) return;
         _lastSnap = snap;
         var palette = _services.ThemeManager.CurrentPalette;
 
@@ -1018,6 +1014,7 @@ public sealed partial class SettingsPage : Page
         }
 
         await RefreshMvFoldersAsync();
+        if (!CanAdmin || version != _settingsVersion) return;
         UpdateAcquirePathPreview();
         await RenderSpeakerMp3SummaryAsync(palette);
         await RefreshAcquireTasksAsync();
@@ -1169,7 +1166,9 @@ public sealed partial class SettingsPage : Page
 
     private async Task RenderSpeakerMp3SummaryAsync(TrackFerryPalette palette)
     {
+        var version = _settingsVersion;
         var speakers = await _wmaOptions.ReadAsync(_services);
+        if (!CanAdmin || version != _settingsVersion) return;
         SpeakerMp3SummaryStack.Children.Clear();
         // 5.6：过滤 mode != "off" 的已接入音箱，并对不支持无损型号给提示
         var inAcc = speakers.Where(s => s.InAccount && !string.Equals(s.Mode, "off", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1208,7 +1207,8 @@ public sealed partial class SettingsPage : Page
             };
             sw.Toggled += async (_, _) =>
             {
-                var res = await _services.ApiClient.UpdateSpeakerMp3Async(spk.DeviceId, sw.IsOn);
+                if (!CanAdmin) return;
+                var res = await _owner.UpdateSpeakerMp3Async(spk.DeviceId, sw.IsOn);
                 NotifyFeedback(res.Message);
             };
             Grid.SetColumn(sw, 1);
@@ -2088,7 +2088,7 @@ public sealed partial class SettingsPage : Page
     private async void OnAudioOutputChanged(object sender, RoutedEventArgs e)
     {
         if (_isInitializing) return;
-        if (sender == ReplayGainCombo)
+        if (ReferenceEquals(sender, ReplayGainCombo))
         {
             _vm.ReplayGainMode = GetSelectedTag(ReplayGainCombo) switch
             {
@@ -2175,8 +2175,8 @@ public sealed partial class SettingsPage : Page
             while (!cts.Token.IsCancellationRequested)
             {
                 await Task.Delay(2000, cts.Token).ContinueWith(_ => { });
-                if (cts.Token.IsCancellationRequested) break;
-                var poll = await _services.ApiClient.PollXiaomiQrAsync(cts.Token);
+                if (cts.Token.IsCancellationRequested || _owner != _services.ApiClient || !_services.CanSettings) break;
+                var poll = await _owner.PollXiaomiQrAsync(cts.Token);
                 if (poll is null) continue;
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -2204,7 +2204,7 @@ public sealed partial class SettingsPage : Page
         }
         else
         {
-            await _services.ApiClient.CancelXiaomiQrAsync();
+            if (CanAdmin) await _owner.CancelXiaomiQrAsync();
         }
     }
 
@@ -2375,7 +2375,7 @@ public sealed partial class SettingsPage : Page
 
     private async void OnSaveAwayUrlClick(object sender, RoutedEventArgs e)
     {
-        var raw = AwayBaseUrlBox?.Text?.Trim() ?? "";
+        var raw = AwayBaseUrlBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(raw))
         {
             NotifyFeedback("请填一个在外面能打开 TrackFerry 的网址，例如 https://music.example.com");
@@ -2383,7 +2383,7 @@ public sealed partial class SettingsPage : Page
         }
         var api = _services.ApiClient;
         var chk = await api.CheckNetworkAsync(raw);
-        if (api != _services.ApiClient || !IsLoaded || AwayBaseUrlBox.Text.Trim() != raw) return;
+        if (!CanAdmin || AwayBaseUrlBox.Text.Trim() != raw) return;
         if (AwayUrlCheckText is not null)
         {
             AwayUrlCheckText.Visibility = Visibility.Visible;
@@ -2408,7 +2408,7 @@ public sealed partial class SettingsPage : Page
             if (!proceed) return;
             forceUnverified = verifyId is null;
         }
-        if (api != _services.ApiClient || !IsLoaded || AwayBaseUrlBox.Text.Trim() != raw) return;
+        if (!CanAdmin || AwayBaseUrlBox.Text.Trim() != raw) return;
         var res = await api.SaveAwayUrlAsync(chk.Url, chk.ClientOk, chk.StreamOk, chk.CanSave, allowHttp, forceUnverified, verifyId);
         if (api != _services.ApiClient || !IsLoaded) return;
         if (Saved(res))
@@ -2451,7 +2451,8 @@ public sealed partial class SettingsPage : Page
                 while (true)
                 {
                     await Task.Delay(2000, cts.Token);
-                    var (done, expired) = await _services.ApiClient.PollNetworkVerifyAsync(session.Id, cts.Token);
+                    if (!CanAdmin) return;
+                    var (done, expired) = await _owner.PollNetworkVerifyAsync(session.Id, cts.Token);
                     if (done) { verified = true; dlg.Hide(); return; }
                     if (expired) { status.Text = "二维码已过期，请关闭后重新检测。"; return; }
                 }
@@ -2610,8 +2611,8 @@ public sealed partial class SettingsPage : Page
             while (!cts.Token.IsCancellationRequested)
             {
                 await Task.Delay(2000, cts.Token).ContinueWith(_ => { });
-                if (cts.Token.IsCancellationRequested) break;
-                var poll = await _services.ApiClient.PollNeteaseQrAsync(cts.Token);
+                if (cts.Token.IsCancellationRequested || _owner != _services.ApiClient || !_services.CanSettings) break;
+                var poll = await _owner.PollNeteaseQrAsync(cts.Token);
                 if (poll is null) continue;
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -3205,11 +3206,12 @@ public sealed partial class SettingsPage : Page
         NotifyFeedback("已开启运行日志实时 SSE 跟随…");
         _ = Task.Run(async () =>
         {
-            await _services.ApiClient.StreamLogsAsync(
+            await _owner.StreamLogsAsync(
                 entry =>
                 {
                     DispatcherQueue.TryEnqueue(() =>
                     {
+                        if (token.IsCancellationRequested || !CanAdmin) return;
                         if (!string.IsNullOrWhiteSpace(entry.Topic) && _knownLogTopics.Add(entry.Topic))
                         {
                             LogTopicCombo.Items.Add(new ComboBoxItem { Content = entry.Topic, Tag = entry.Topic });
@@ -3287,6 +3289,7 @@ public sealed partial class SettingsPage : Page
 
     private async Task LoadRuntimeLogsAsync()
     {
+        if (!CanAdmin) return;
         var level = GetSelectedTag(LogLevelCombo);
         var topic = GetSelectedTag(LogTopicCombo);
         var q = LogQueryBox.Text.Trim();
@@ -3294,6 +3297,7 @@ public sealed partial class SettingsPage : Page
             string.IsNullOrEmpty(level) ? null : level,
             string.IsNullOrEmpty(topic) ? null : topic,
             string.IsNullOrEmpty(q) ? null : q);
+        if (!CanAdmin) return;
 
         // 动态补充服务端返回的 topics 下拉选项
         foreach (var tp in detailed.Topics)
@@ -3511,7 +3515,8 @@ public sealed partial class SettingsPage : Page
         {
             urlMap = urlBoxes.ToDictionary(kv => kv.Key, kv => kv.Value.Text.Trim());
         }
-        var apply = await _services.ApiClient.ImportConfigBackupAsync(json, dryRun: false, credChk.IsChecked == true, urlMap);
+        if (!CanAdmin) return;
+        var apply = await _owner.ImportConfigBackupAsync(json, dryRun: false, credChk.IsChecked == true, urlMap);
         var finalMsg = apply.Message;
         if (apply.Ok && apply.Report is { } appliedRep)
         {
@@ -3558,6 +3563,7 @@ public sealed partial class SettingsPage : Page
     private async Task SaveProxyAsync(bool clear)
     {
         var api = _services.ApiClient;
+        if (!CanAdmin) return;
         var draft = UpdateProxyBox.Text;
         var value = clear ? "" : draft;
         var res = await api.SaveUpdateProxyAsync(value);
@@ -3793,7 +3799,9 @@ public sealed partial class SettingsPage : Page
     private async Task RefreshAcquireTasksAsync()
     {
         if (AcquireTasksStack is null || AcquireQueueTitleText is null) return;
-        var tasks = await _services.ApiClient.GetAcquireTasksAsync();
+        if (!CanAdmin) return;
+        var tasks = await _owner.GetAcquireTasksAsync();
+        if (!CanAdmin) return;
         var failedCount = tasks.Count(t => t.CanRetry);
         AcquireQueueTitleText.Text = failedCount > 0
             ? $"转存任务队列（{tasks.Count} 条 · {failedCount} 条待处理）"
@@ -3986,7 +3994,7 @@ public sealed partial class SettingsPage : Page
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = root
             };
-            return await dlg.ShowAsync() == ContentDialogResult.Primary;
+            return await dlg.ShowAsync() == ContentDialogResult.Primary && CanAdmin;
         }
         catch (Exception ex)
         {

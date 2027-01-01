@@ -12,12 +12,12 @@ public sealed partial class SettingsPage
 
     private void RenderNativeUpdateVersion()
     {
+        if (!Current) return;
         var updater = _services.NativeUpdates;
         var status = updater.Status;
         NativeAppVersionText.Text = $"v{NativeAppUpdater.InstalledVersion}";
         var serverVersion = status?.Server.Current ?? _lastSnap?.CurrentVersion;
         NativeServerVersionText.Text = string.IsNullOrWhiteSpace(serverVersion) ? "尚未连接" : $"v{serverVersion.TrimStart('v')}";
-        UpdateProxyPanel.Visibility = _services.CanSettings ? Visibility.Visible : Visibility.Collapsed;
         if (status is null) return;
 
         var appText = NativeAppUpdater.TransferText(updater.Transfer);

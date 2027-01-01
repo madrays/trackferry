@@ -22,7 +22,7 @@ public sealed partial class SettingsPage
 
     private async Task RefreshNonMusicWordsAsync()
     {
-        if (_nonMusicSaving) return;
+        if (_nonMusicSaving || !CanAdmin) return;
         var version = ++_nonMusicVersion;
         _nonMusicState = null;
         NonMusicExpander.IsEnabled = false;
@@ -36,7 +36,7 @@ public sealed partial class SettingsPage
         NonMusicWordsState? state;
         try { state = await _services.ActiveRepository.GetNonMusicWordsAsync(); }
         catch (Exception) { state = null; }
-        if (version != _nonMusicVersion) return;
+        if (version != _nonMusicVersion || !CanAdmin) return;
         _nonMusicState = state;
         RenderNonMusicWords();
     }
@@ -180,7 +180,7 @@ public sealed partial class SettingsPage
 
     private async Task<bool> SaveNonMusicWordsListAsync(List<string> next, Func<IReadOnlyList<string>, string> okToastFactory)
     {
-        if (_nonMusicSaving || _nonMusicState is null || !_services.CanSettings) return false;
+        if (_nonMusicSaving || _nonMusicState is null || !CanAdmin) return false;
         _nonMusicSaving = true;
         NonMusicExpander.IsEnabled = false;
         try

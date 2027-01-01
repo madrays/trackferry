@@ -44,7 +44,7 @@ public sealed partial class SettingsPage
             status.Text = "正在处理…";
             try
             {
-                if (!_services.CanSettings || !ReferenceEquals(api, _services.ApiClient))
+                if (!CanAdmin || !_access.Family)
                     throw new InvalidOperationException("账号已变化，请重新打开");
                 await action();
                 if (status.Text == "正在处理…") status.Text = "";

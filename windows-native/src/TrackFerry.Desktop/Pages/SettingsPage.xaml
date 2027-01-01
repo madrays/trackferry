@@ -1669,7 +1669,7 @@
                 </Expander>
 
                 <!-- 这台电脑自己的诊断日志：闪退、播放、网络报错，出问题时导出文件 -->
-                <Border CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="16,12">
+                <Border x:Name="LocalDiagSection" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="16,12">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
