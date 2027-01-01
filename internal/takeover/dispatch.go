@@ -440,7 +440,8 @@ func (d *Dispatcher) SpeakerRouter(ctx context.Context, dev string, r *routing.R
 	}
 	return r.WithReadyCopy(func(t store.TrackRow) bool {
 		if stream.NeedsCopy(t) {
-			return cache.HasAt(t.Path, stream.Rates[0], false)
+			// A server can allow conversion without granting a raw download.
+			return t.Remote() || cache.HasAt(t.Path, stream.Rates[0], false)
 		}
 		if !PlainWMA(t) || t.StreamGUID != "" {
 			return false
@@ -542,7 +543,7 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 				h, err = d.Streams.Song(rt.Path, rt.Label(), length)
 			}
 		}
-		if m.Cue != nil && m.Cue.Local == nil && h != nil && err == nil {
+		if (m.Cue != nil && m.Cue.Local == nil || stream.NeedsCopy(m.TrackRow)) && h != nil && err == nil {
 			length = h.Duration
 			rt.DurationMS = length.Milliseconds()
 		}

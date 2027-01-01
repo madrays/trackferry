@@ -573,6 +573,22 @@ func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration
 	if err != nil {
 		return nil, err
 	}
+	// Pointers and some server rows have no catalogue length. Use the
+	// completed copy for speaker positioning, including after a restart.
+	if it.compat != nil && audio.ExtendedFormat(it.compat.source.Format) != "" {
+		f, err := os.Open(it.path)
+		if err != nil {
+			return nil, err
+		}
+		_, err = it.compat.etag(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		it.compat.mu.Lock()
+		it.h.Duration = it.compat.duration
+		it.compat.mu.Unlock()
+	}
 	return s.register(it, ".mp3")
 }
 
@@ -654,7 +670,7 @@ func (s *Server) HasAt(rel string, kbps int, aac bool) bool {
 		return ok
 	}
 	if s.remote(rel) {
-		if open, ext := s.Remote(rel); strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != "" {
+		if open, ext := s.Remote(rel); s.remoteCopy(rel, ext) {
 			return open != nil && s.hasCopy(rel, kbps, aac)
 		}
 		_, ok := s.MP3.Cached(variantAs(rel, kbps, aac))
@@ -813,6 +829,14 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 	return s.convertSong(ctx, rel, kbps, use, aac, nil)
 }
 
+func (s *Server) remoteCopy(rel, ext string) bool {
+	// Recovered ALAC under an old sheet only has an original opener.
+	if ext == ".alac" && s.OriginalOnly != nil && s.OriginalOnly(rel) {
+		return false
+	}
+	return strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != ""
+}
+
 func (s *Server) extendedPointer(rel string) bool {
 	_, ext, err := s.file(rel, "")
 	return err == nil && audio.ExtendedFormat(ext) != ""
@@ -837,7 +861,7 @@ func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conv
 		if open == nil {
 			return "", errors.New("song is no longer in the library")
 		}
-		if (strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != "" && !(ext == ".alac" && s.OriginalOnly != nil && s.OriginalOnly(rel))) && use != losslessOnly {
+		if s.remoteCopy(rel, ext) && use != losslessOnly {
 			return s.compatAt(ctx, rel, open, kbps, aac, dst)
 		}
 		if use != browserCopy && !Lossless(ext) && ext != ".alac" {

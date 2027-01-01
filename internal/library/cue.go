@@ -47,7 +47,7 @@ func (l *Library) prepareCue(ctx context.Context, t store.TrackRow) (*media.Repr
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-job.done:
-			if job.err == nil && !media.Preloading(ctx) {
+			if job.err == nil && ctx.Value(batchKey{}) == nil {
 				// A foreground listener need not wait for the batch to fill.
 				if row, ok := l.cueAt(t.Path); ok && row.Cue.CacheID == key {
 					if err := l.Load(ctx); err != nil {

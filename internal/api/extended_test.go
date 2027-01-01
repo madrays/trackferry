@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +12,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"trackferry/internal/feiniu"
+	"trackferry/internal/library"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
 )
@@ -33,6 +38,12 @@ func TestExtendedLocalPlayback(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatal(ext, err, string(out))
 		}
+	}
+	for ext, data := range dsdFixtures() {
+		if err := os.WriteFile(filepath.Join(dir, "tone."+ext), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cases[ext] = nil
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "tone.wv"))
 	if err != nil {
@@ -62,6 +73,9 @@ func TestExtendedLocalPlayback(t *testing.T) {
 			}
 			row, ok := s.Library.ByPath(name)
 			if !ok || row.Format != ext || !stream.NeedsCopy(row) {
+				t.Fatal(row)
+			}
+			if (ext == "dsf" || ext == "dff") && (row.Bits != 1 || row.SampleRate != 2822400) {
 				t.Fatal(row)
 			}
 			if ext == "wv" && name == "tone.wv" {
@@ -94,8 +108,8 @@ func TestExtendedLocalPlayback(t *testing.T) {
 			if err != nil || len(pcm) < 600000 || bytes.Count(pcm, []byte{0}) == len(pcm) {
 				t.Fatal("silent", len(pcm), err)
 			}
-			handle, err := s.Stream.SongMP3(t.Context(), name, name, 4e9)
-			if err != nil || !handle.Seekable() {
+			handle, err := s.Stream.SongMP3(t.Context(), name, name, 0)
+			if err != nil || !handle.Seekable() || handle.Duration < 3900e6 {
 				t.Fatal(handle, err)
 			}
 			if _, _, err = handle.Resume(t.Context(), 2e9); err != nil {
@@ -186,5 +200,135 @@ func TestExtendedPushEntrypoints(t *testing.T) {
 	defer sp.mu.Unlock()
 	if len(sp.got) != 0 {
 		t.Fatal("unexpected playback")
+	}
+}
+
+// ffmpeg can decode DSD but has no encoder. Alternate two pulse densities
+// for about four seconds and pack the two channels as DSF blocks and DSDIFF.
+func dsdFixtures() map[string][]byte {
+	const rate, n = 2822400, 344 * 4096
+	channel := bytes.Repeat(append(bytes.Repeat([]byte{0x5b}, 400), bytes.Repeat([]byte{0x54}, 400)...), n/800+1)[:n]
+	var dsf bytes.Buffer
+	dsf.WriteString("DSD ")
+	for _, field := range []any{uint64(28), uint64(92 + 2*n), uint64(0), []byte("fmt "), uint64(52),
+		[]uint32{1, 0, 2, 2, rate, 1}, uint64(n * 8), []uint32{4096, 0}, []byte("data"), uint64(12 + 2*n)} {
+		if err := binary.Write(&dsf, binary.LittleEndian, field); err != nil {
+			panic(err)
+		}
+	}
+	interleaved := make([]byte, n*2)
+	for i, b := range channel {
+		interleaved[2*i], interleaved[2*i+1] = b, b
+		if i%4096 == 0 {
+			dsf.Write(channel[i : i+4096])
+			dsf.Write(channel[i : i+4096])
+		}
+	}
+	chunk := func(id string, payload ...[]byte) []byte {
+		b := bytes.Join(payload, nil)
+		return append(binary.BigEndian.AppendUint64([]byte(id), uint64(len(b))), b...)
+	}
+	prop := chunk("PROP", []byte("SND "), chunk("FS  ", binary.BigEndian.AppendUint32(nil, rate)), chunk("CHNL", []byte("\x00\x02SLFTSRGT")), chunk("CMPR", []byte("DSD \x03DSD")))
+	dff := chunk("FRM8", []byte("DSD "), chunk("FVER", []byte{1, 5, 0, 0}), prop, chunk("DSD ", interleaved))
+	return map[string][]byte{"dsf": dsf.Bytes(), "dff": dff}
+}
+
+func TestFirstRequestForEachFeiniuCut(t *testing.T) {
+	s, _, _ := setupClientTestServer(t)
+	var songs []feiniu.Song
+	for i, name := range []string{"first", "middle", "last"} {
+		sg := feiniu.Song{GUID: name, Title: name, Cue: true, TrackNo: i + 1, Duration: 4000}
+		sg.Audio.Path = "all.ape"
+		sg.Audio.Size = 100000000
+		sg.Audio.SampleRate = 48000
+		if i == 2 {
+			sg.Duration = 0
+		}
+		songs = append(songs, sg)
+	}
+	var calls atomic.Int32
+	var wrong atomic.Bool
+	nas := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := func(data any) { json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data}) }
+		p := strings.TrimPrefix(r.URL.Path, "/music/api/v1")
+		switch p {
+		case "/track/list":
+			reply(map[string]any{"total": len(songs), "list": songs})
+		case "/track/transcode":
+			calls.Add(1)
+			var q struct {
+				GUID string `json:"guid"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+				t.Error(err)
+			}
+			if wrong.Load() {
+				reply(map[string]any{"status": "error", "errno": 8192})
+				return
+			}
+			reply(map[string]any{"status": "success", "url": "/music/api/v1/cuts/" + q.GUID + "/index.m3u8"})
+		case "/track/transcode/quit", "/track/transcode/heartbeat":
+			reply(nil)
+		default:
+			for i, sg := range songs {
+				base := "/cuts/" + sg.GUID + "/"
+				switch p {
+				case base + "index.m3u8":
+					fmt.Fprint(w, "#EXTM3U\n#EXTINF:1.92,\npart.m4s\n#EXT-X-ENDLIST\n")
+					return
+				case base + "part.m4s":
+					frame := make([]byte, 960)
+					copy(frame, []byte{0xff, 0xfb, 0xe4, 0x64, byte(i + 1)})
+					b := binary.BigEndian.AppendUint32(nil, 76808)
+					w.Write(append(append(b, "mdat"...), bytes.Repeat(frame, 80)...))
+					return
+				}
+			}
+			t.Error("unexpected request", p)
+			http.NotFound(w, r)
+		}
+	}))
+	defer nas.Close()
+	file := filepath.Join(t.TempDir(), "session.json")
+	raw, _ := json.Marshal(feiniu.Session{Base: nas.URL, Token: "fake"})
+	if err := os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fn, err := feiniu.NewManager(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Library.Servers = []library.Server{library.Feiniu{FeiniuAPI: fn}}
+	s.Stream.MP3 = stream.NewMP3("", t.TempDir(), 1<<20)
+	s.Library.CueCache = &feiniu.CueCache{Manager: fn, MP3: s.Stream.MP3}
+	fn.IndexedCue = s.Library.IsCue
+	s.Stream.Media = s.Library.Media
+	if err := s.Library.Scan(t.Context()); err != nil || calls.Load() != 0 {
+		t.Fatal(err, calls.Load())
+	}
+	h := s.Handler()
+	token := issueTestClientToken(t, h)
+	for i, sg := range songs {
+		row, ok := s.Library.ByPath("fn:" + sg.GUID)
+		if !ok || s.Stream.PushError(row) != stream.ErrPending {
+			t.Fatal(row)
+		}
+		path := fmt.Sprintf("%s/download/%d?originals=ape", clientAPI, row.ID)
+		if i == 1 {
+			wrong.Store(true)
+			w := clientCall(h, "GET", path, token, "", nil, "")
+			if w.Code != 502 || w.Header().Get("Content-Disposition") != "" {
+				t.Fatal(w.Code, w.Header())
+			}
+			wrong.Store(false)
+		}
+		w := clientCall(h, "GET", path, token, "", map[string]string{"Range": "bytes=4-7"}, "")
+		next, _ := s.Library.Track(row.ID)
+		if w.Code != 206 || w.Body.Len() != 4 || w.Body.Bytes()[0] != byte(i+1) || next.DurationMS != 1920 || next.Size != 76800 || s.Stream.PushError(next) != nil || w.Header().Get("ETag") != strconv.Quote(next.Cue.Version) {
+			t.Fatal(i, w.Code, w.Header(), next)
+		}
+	}
+	if calls.Load() != 4 {
+		t.Fatal(calls.Load())
 	}
 }

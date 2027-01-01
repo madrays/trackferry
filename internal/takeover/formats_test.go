@@ -1,11 +1,10 @@
 package takeover
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
-	"time"
+
 	"trackferry/internal/intent"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
@@ -14,22 +13,10 @@ import (
 
 type extendedStreams struct {
 	*wmaStreams
-	*stream.Server
+	checker *stream.Server
 }
 
-func (s extendedStreams) SongMP3(ctx context.Context, p, l string, d time.Duration) (*stream.Handle, error) {
-	return s.wmaStreams.SongMP3(ctx, p, l, d)
-}
-func (s extendedStreams) Song(p, l string, d time.Duration) (*stream.Handle, error) {
-	return s.wmaStreams.Song(p, l, d)
-}
-func (s extendedStreams) Proxy(o stream.Opener, l string, d time.Duration) (*stream.Handle, error) {
-	return s.Server.Proxy(o, l, d)
-}
-func (s extendedStreams) WarmMP3(p string) { s.wmaStreams.WarmMP3(p) }
-func (s extendedStreams) SongContext(ctx context.Context, p, l string, d time.Duration) (*stream.Handle, error) {
-	return s.wmaStreams.SongContext(ctx, p, l, d)
-}
+func (s extendedStreams) PushError(t store.TrackRow) error { return s.checker.PushError(t) }
 
 func TestMixedPushKeepsLocalQueueAndPosition(t *testing.T) {
 	d, sp, f, dev, _ := wmaSetup(t)

@@ -271,7 +271,15 @@ func (r *Router) list(ctx context.Context, rt *Route, in intent.Intent) {
 // chartFromTop starts a chart at its first place: the first of the top few songs that can be
 // had, the library's copy or the online one, and the chart in its order after it.
 func (r *Router) chartFromTop(ctx context.Context, rt *Route, name string, ids, more []int64, l *Layer, detail func(int), first int) bool {
-	for i, id := range rt.order[first:min(first+5, len(rt.order))] {
+	attempts := 0
+	for i, id := range rt.order[first:] {
+		if r.PushError(id) != nil {
+			continue
+		}
+		attempts++
+		if attempts > 5 {
+			break
+		}
 		if id > 0 {
 			m, ok := r.Track(id)
 			if !ok {

@@ -106,7 +106,7 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 			}
 			if kbps > 0 && s.Stream != nil && s.Stream.HasAt(t.Path, kbps, false) {
 				converted := viewOf(online.Tech{Format: "mp3", Kbps: kbps}, true)
-				converted.From = v.Label
+				converted.From, converted.STRM = v.Label, v.STRM
 				v = converted
 			}
 		} else if kbps > 0 && s.smaller(t, kbps) && s.Stream.HasAt(t.Path, kbps, aac) {

@@ -44,15 +44,21 @@ func (s *Server) PushError(t store.TrackRow) error {
 			return ErrPending
 		}
 		if s != nil && s.Media != nil {
-			if m := s.Media(t.Path); m == nil || m.Prepare != nil || m.Version != t.Cue.Version {
+			if m := s.Media(t.Path); m == nil || m.Size <= 0 || m.Prepare != nil || m.Version != t.Cue.Version {
 				return ErrPending
 			}
 		}
 	}
-	if NeedsCopy(t) && (s == nil || s.MP3 == nil || !s.FFmpeg() && (!t.Remote() || s.Transcode == nil || s.OriginalOnly != nil && s.OriginalOnly(t.Path))) {
+	if !NeedsCopy(t) {
+		return nil
+	}
+	if s == nil || s.MP3 == nil {
 		return ErrUnsupported
 	}
-	return nil
+	if s.FFmpeg() || t.Remote() && s.Transcode != nil && (s.OriginalOnly == nil || !s.OriginalOnly(t.Path)) {
+		return nil
+	}
+	return ErrUnsupported
 }
 
 // OriginalFile is the identity and original specification of a library file.
@@ -128,9 +134,10 @@ type compatCopy struct {
 	source OriginalFile
 	used   time.Time // guarded by MP3.mu
 
-	mu   sync.Mutex
-	info os.FileInfo
-	tag  string
+	mu       sync.Mutex
+	info     os.FileInfo
+	tag      string
+	duration time.Duration
 }
 
 func (m *MP3) compatCopy(key string, kbps int, source OriginalFile) *compatCopy {
@@ -225,9 +232,11 @@ func (c *compatCopy) inspect(f *os.File, fi os.FileInfo, duration time.Duration,
 	h := sha256.New()
 	io.WriteString(h, c.key+"\x00")
 	r := io.TeeReader(io.NewSectionReader(f, 0, fi.Size()), h)
-	if err := checkConversion(r, c.kbps, duration, allowMissingTail, c.source); err != nil {
+	measured, err := checkConversion(r, c.kbps, duration, allowMissingTail, c.source)
+	if err != nil {
 		return err
 	}
+	c.duration = measured
 	c.info, c.tag = fi, fmt.Sprintf(`"%x"`, h.Sum(nil))
 	return nil
 }
@@ -343,16 +352,16 @@ func (f OriginalFile) encode(ctx context.Context, m *MP3, open Opener, tmp strin
 
 // Feiniu and local encoders produce untagged constant-rate frames. Other
 // media servers may prepend ID3. Every frame still has to be complete.
-func checkConversion(src io.Reader, kbps int, duration time.Duration, allowMissingTail bool, source OriginalFile) error {
+func checkConversion(src io.Reader, kbps int, duration time.Duration, allowMissingTail bool, source OriginalFile) (time.Duration, error) {
 	r := bufio.NewReader(src)
 	if source.ServerTags {
 		if h, err := r.Peek(10); err == nil {
 			if n := audio.ID3Size(h); n > 0 {
 				if n > 8<<20 {
-					return io.ErrUnexpectedEOF
+					return 0, io.ErrUnexpectedEOF
 				}
 				if _, err := r.Discard(int(n)); err != nil {
-					return err
+					return 0, err
 				}
 			}
 		}
@@ -365,30 +374,28 @@ func checkConversion(src io.Reader, kbps int, duration time.Duration, allowMissi
 		}
 		n := mp3Frame(head)
 		if n == 0 || head[1]>>3&3 != 3 {
-			return errors.New("歌曲转码没有完整的 MP3 帧")
+			return 0, errors.New("歌曲转码没有完整的 MP3 帧")
 		}
 		hz := [...]int{44100, 48000, 32000}[head[2]>>2&3]
 		if rate != 0 && hz != rate || !source.ServerTags && n != 144000*kbps/hz+int(head[2]>>1&1) {
-			return errors.New("歌曲转码的 MP3 规格不符")
+			return 0, errors.New("歌曲转码的 MP3 规格不符")
 		}
 		if _, err := r.Discard(n); err != nil {
-			return io.ErrUnexpectedEOF
+			return 0, io.ErrUnexpectedEOF
 		}
 		rate, frames = hz, frames+1
 	}
-	if duration > 0 {
-		gap := duration - time.Duration(frames*1152)*time.Second/time.Duration(rate)
+	measured := time.Duration(frames*1152) * time.Second / time.Duration(rate)
+	if duration > 0 && source.Format != "dts" {
+		gap := duration - measured
 		// The library server also checks its reported missing final piece.
 		limit := 250 * time.Millisecond
 		if source.ServerTags {
-			limit = 1250 * time.Millisecond
-		} // Subsonic durations are whole seconds.
-		if source.Format == "dts" {
-			return nil
-		} // only the source estimates its duration
+			limit = 1250 * time.Millisecond // Subsonic durations are whole seconds.
+		}
 		if gap.Abs() > limit && !(allowMissingTail && rate == 48000 && gap > 0 && gap <= 2350*time.Millisecond) {
-			return errors.New("歌曲转码时长与原件不符")
+			return 0, errors.New("歌曲转码时长与原件不符")
 		}
 	}
-	return nil
+	return measured, nil
 }
