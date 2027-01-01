@@ -533,6 +533,7 @@ public sealed partial class MainWindow : Window
             case "say":
             case "downloads":
             case "connection":
+            case "diagnostics":
             case "settings":
                 ContentFrame.Navigate(typeof(ConsoleHubPage), tag);
                 break;
@@ -986,7 +987,7 @@ public sealed partial class MainWindow : Window
             body.Children.Add(remember);
             body.Children.Add(new TextBlock
             {
-                Text = "之后可在 设置 › 这台设备 里修改",
+                Text = "之后可在「设置 → 设备与安全 → 外观 → 关闭主窗口时」修改",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(p.Ink3)
             });
@@ -1442,6 +1443,10 @@ public sealed partial class MainWindow : Window
     private async Task RenderDeviceSwitchDrawerAsync()
     {
         if (!_services.CanUseHomeControl) return;
+        DrawerSpeakers.Content = _services.CanSettings ? "音箱" : "音乐闹钟";
+        DrawerSpeakers.Visibility = _services.CanSettings || _services.CanManageAnyAlarm ? Visibility.Visible : Visibility.Collapsed;
+        DrawerFlow.Visibility = _services.CanSettings ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumnSpan(DrawerSpeakers, _services.CanSettings ? 1 : 2);
         var palette = _services.ThemeManager.CurrentPalette;
         var store = _services.PlaybackStore;
         var targets = await _services.ActiveRepository.GetOutputTargetsAsync();
@@ -1921,6 +1926,11 @@ public sealed partial class MainWindow : Window
     private void OnFocusSearchAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (NativeUpdateGate.Visibility == Visibility.Visible || LoginGateHost.Visibility == Visibility.Visible || _services.Mv.Show is not null) return;
+        if (!_stageOpen && ContentFrame.Content is ConsoleHubPage hub && hub.FocusSettingsSearch())
+        {
+            args.Handled = true;
+            return;
+        }
         if (_isSidebarCollapsed) OnToggleSidebarClick(sender, new RoutedEventArgs());
         DispatcherQueue.TryEnqueue(() =>
         {

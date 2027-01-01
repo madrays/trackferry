@@ -114,7 +114,9 @@ public sealed partial class MainWindow
         menu?.Hide();
     }
 
-    private void OnOpenSleepTimerMenuClick(object sender, RoutedEventArgs e)
+    private void OnOpenSleepTimerMenuClick(object sender, RoutedEventArgs e) => OpenSleepTimerMenu(BarTimerBtn);
+
+    internal void OpenSleepTimerMenu(FrameworkElement anchor)
     {
         CloseSleepMenu();
         var store = _services.PlaybackStore;
@@ -221,7 +223,7 @@ public sealed partial class MainWindow
             if (status.Text != title) status.Text = title;
         };
         _renderSleepMenu();
-        flyout.ShowAt(BarTimerBtn);
+        flyout.ShowAt(anchor);
         if (speaker) RefreshSleepTimer();
     }
 

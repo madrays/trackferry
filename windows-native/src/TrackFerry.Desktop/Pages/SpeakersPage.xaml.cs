@@ -79,6 +79,22 @@ public sealed partial class SpeakersPage : Page
     private string _selectedVoicePresetId = "xiaoai";
     private string _selectedSpeechKind = "xiaoai";
 
+    private bool _showStereo;
+
+    internal void OpenSection(string key)
+    {
+        _showStereo = key == "stereo";
+        if (key == "alarms" && _services.CanManageAnyAlarm) _activeTab = "alarms";
+        if (key.StartsWith("ai", StringComparison.Ordinal) && _services.CanSettings)
+        {
+            _activeTab = "ai";
+            _activeAiSection = key == "ai" ? "model" : key[3..];
+        }
+        if (!IsLoaded) return;
+        SwitchMainTab(_activeTab);
+        SwitchAiSection(_activeAiSection);
+    }
+
     public SpeakersPage()
     {
         InitializeComponent();
@@ -99,8 +115,12 @@ public sealed partial class SpeakersPage : Page
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.ThemeManager.ThemeChanged += OnThemeChanged;
             BuildAiPresetButtons();
+            TabAlarmsBtn.Visibility = _services.CanManageAnyAlarm ? Visibility.Visible : Visibility.Collapsed;
+            AlarmCalendarButton.Visibility = SyncXiaomiBtn.Visibility = _services.CanSettings ? Visibility.Visible : Visibility.Collapsed;
             if (!_services.CanSettings)
             {
+                SpeakerPageTitle.Text = "音乐闹钟";
+                SpeakerFeedbackText.Text = "为获授权的音箱设置闹钟";
                 TabSpeakersBtn.Visibility = Visibility.Collapsed;
                 TabAiBtn.Visibility = Visibility.Collapsed;
                 _activeTab = "alarms";
@@ -123,13 +143,17 @@ public sealed partial class SpeakersPage : Page
             SwitchMainTab(_activeTab);
             SwitchAiSection(_activeAiSection);
             BuildAiPresetButtons();
-            RenderSpeakers();
+            if (_services.CanSettings) RenderSpeakers();
         });
 
     private IReadOnlyList<StereoTestRunModel> _runs = [];
     private async Task RefreshAllAsync()
     {
-        _speakers = await _wmaOptions.ReadAsync(_services);
+        var api = _services.ApiClient;
+        if (!_services.CanSettings && !_services.CanManageAnyAlarm) return;
+        var speakers = await _wmaOptions.ReadAsync(_services);
+        if (!IsLoaded || api != _services.ApiClient || !_services.CanUseHomeControl) return;
+        _speakers = speakers;
         var previousDevice = _alarmSpeakers.ElementAtOrDefault(AlarmDeviceCombo.SelectedIndex)?.DeviceId;
         _alarmSpeakers = _speakers.Where(s => s.InAccount && _services.CanManageSpeakerAlarm(s.DeviceId)).ToList();
         AlarmDeviceCombo.ItemsSource = _alarmSpeakers.Select(s => s.Name).ToList();
@@ -141,8 +165,10 @@ public sealed partial class SpeakersPage : Page
         TabSpeakersBtn.Content = _speakers.Any(s => s.InAccount) ? $"设备 {_speakers.Count(s => s.InAccount)}" : "设备";
         if (_services.CanSettings)
         {
-            _runs = (await _services.ApiClient.GetTakeoverRunsAsync()).Runs;
-            var stereoOverview = await _services.ApiClient.GetStereoPairsAsync();
+            _runs = (await api.GetTakeoverRunsAsync()).Runs;
+            if (!IsLoaded || api != _services.ApiClient || !_services.CanSettings) return;
+            var stereoOverview = await api.GetStereoPairsAsync();
+            if (!IsLoaded || api != _services.ApiClient || !_services.CanSettings) return;
             _stereoPairs = stereoOverview.Pairs;
             _stereoStreamReady = stereoOverview.StreamReady;
             RenderSpeakers();
@@ -358,6 +384,18 @@ public sealed partial class SpeakersPage : Page
         }
 
         RenderStereoPairsSection(palette);
+        if (_showStereo && _activeTab == "speakers")
+        {
+            _showStereo = false;
+            if (StereoPairsSectionStack.Children.Count == 0)
+                StereoPairsSectionStack.Children.Add(VoiceParts.Text("立体声组合需要两台音箱。请先从小米同步。"));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || _activeTab != "speakers") return;
+                SpeakersPanel.UpdateLayout();
+                StereoPairsSectionStack.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
+            });
+        }
     }
 
     /// <summary>已不在账号中的音箱：只剩保留的设置和删除，不显示在线、接管和播放控制。</summary>
@@ -513,11 +551,11 @@ public sealed partial class SpeakersPage : Page
         modeRow.Children.Add(BuildModeButton(spk, "takeover", "接管", palette, spk.TakeoverAllowed));
         controlsRow.Children.Add(new Border { Background = Segmented.WellBrush(palette), CornerRadius = new CornerRadius(8), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center, Child = modeRow });
 
-        var hushCombo = new ComboBox { Width = 136 };
-        hushCombo.Items.Add(new ComboBoxItem { Content = "压制：普通", Tag = "normal" });
+        var hushCombo = new ComboBox { Width = 174 };
+        hushCombo.Items.Add(new ComboBoxItem { Content = "压住小爱的回答 · 普通", Tag = "normal" });
         if (spk.CanHush)
         {
-            hushCombo.Items.Add(new ComboBoxItem { Content = "压制：加强", Tag = "strong" });
+            hushCombo.Items.Add(new ComboBoxItem { Content = "压住小爱的回答 · 加强", Tag = "strong" });
         }
         hushCombo.Items.Add(new ComboBoxItem { Content = "等小爱说完", Tag = "wait" });
         SelectComboByTag(hushCombo, spk.HushMode);
@@ -681,14 +719,14 @@ public sealed partial class SpeakersPage : Page
 
     private async Task RenderAlarmsAsync()
     {
-        if (!IsLoaded || !_services.CanUseHomeControl) return;
+        if (!IsLoaded || !_services.CanManageAnyAlarm) return;
         var api = _services.ApiClient;
         int request = ++_alarmRead;
         var ct = _alarmLife?.Token ?? CancellationToken.None;
         var alarms = api is TrackFerry.CoreBridge.Data.HttpTrackFerryApiClient client
             ? await client.ReadAlarmsAsync(ct) : await api.GetAlarmsAsync(ct);
         if (!IsLoaded || ct.IsCancellationRequested || request != _alarmRead || api != _services.ApiClient ||
-            !_services.CanUseHomeControl) return;
+            !_services.CanManageAnyAlarm) return;
         AlarmRefreshHint.Visibility = alarms == null ? Visibility.Visible : Visibility.Collapsed;
         if (alarms == null)
         {
@@ -697,6 +735,7 @@ public sealed partial class SpeakersPage : Page
             _displayedAlarms = null;
             return;
         }
+        alarms = alarms.Where(a => _services.CanManageSpeakerAlarm(a.DeviceId)).ToArray();
         if (_displayedAlarms != null && _displayedAlarms.SequenceEqual(alarms) && _alarmOwner == api) return;
         _displayedAlarms = alarms;
         _alarmOwner = api;
@@ -1264,6 +1303,7 @@ public sealed partial class SpeakersPage : Page
             return;
         }
         var deviceId = _alarmSpeakers[idx].DeviceId;
+        if (!_services.CanManageSpeakerAlarm(deviceId)) return;
         if (!ReadSchedule(out var hour, out var min, out var serverRepeat, out var mask))
         {
             AlarmPreviewText.Text = "请填写有效的时间并选择重复日";

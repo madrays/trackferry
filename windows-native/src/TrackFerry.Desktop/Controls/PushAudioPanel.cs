@@ -20,8 +20,8 @@ public sealed class PushAudioPanel : UserControl
 {
     private readonly AppServices _services = AppServices.Instance;
     private readonly TrackFerry.CoreBridge.Data.ITrackFerryApiClient _owner = AppServices.Instance.ApiClient;
-    private readonly TrackFerry.CoreBridge.Models.ClientMeInfo _identity = AppServices.Instance.CurrentMe;
-    private bool CanManage => _owner == _services.ApiClient && _identity == _services.CurrentMe && _services.CanSettings;
+    private readonly SettingsAccess _access = AppServices.Instance.SettingsAccess;
+    private bool CanManage => _owner == _services.ApiClient && _access.Manage && _access.Matches(_services.CurrentMe) && _services.CanSettings;
     private readonly ToggleSwitch _switch = new() { OnContent = "已开启", OffContent = "已关闭", IsEnabled = false };
     private readonly TextBlock _error = VoiceParts.Text("", 13, "TfBadBrush");
     private readonly StackPanel _body = new() { Spacing = 24 };

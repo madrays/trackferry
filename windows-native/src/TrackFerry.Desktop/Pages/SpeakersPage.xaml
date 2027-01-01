@@ -14,18 +14,19 @@
 
         <!-- 1. 页头 -->
         <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <StackPanel Spacing="3">
-                <TextBlock Text="音箱" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                <TextBlock x:Name="SpeakerFeedbackText" Text="小爱音箱、音乐闹钟和 AI 问答" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                <TextBlock x:Name="SpeakerPageTitle" Text="音箱" FontSize="26" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
+                <TextBlock x:Name="SpeakerFeedbackText" TextTrimming="CharacterEllipsis" Text="小爱音箱、音乐闹钟和 AI 问答" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
 
-            <StackPanel x:Name="DeviceHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="8">
+            <StackPanel Grid.Column="1" x:Name="DeviceHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="8">
                 <Button x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" Padding="14,3" FontSize="12.5" />
                 <Button Content="刷新" Click="OnRefreshClick" Padding="14,3" FontSize="12.5" />
             </StackPanel>
 
             <!-- AI 问答分区时：总开关和保存放在页头右侧 -->
-            <StackPanel x:Name="AiHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="12" Visibility="Collapsed">
+            <StackPanel Grid.Column="1" x:Name="AiHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="12" Visibility="Collapsed">
                 <TextBlock Text="AI 问答" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
                 <Border CornerRadius="999" BorderThickness="1" BorderBrush="{ThemeResource TfLineBrush}" Padding="8,1" VerticalAlignment="Center">
                     <TextBlock Text="仅供娱乐" FontSize="11" Foreground="{ThemeResource TfStoneBrush}" />
@@ -50,7 +51,7 @@
                 <StackPanel x:Name="SpeakerCardsStack" Spacing="12" />
                 <StackPanel x:Name="StereoPairsSectionStack" Spacing="12" Margin="0,6,0,0" />
                 <TextBlock
-                    Text="多久读一次音箱、没人说话时放慢、夜里睡眠时段，可在「设置 → 小爱音箱 → 听歌识别」中调整。常被小米限流时调长间隔。"
+                    Text="多久读一次音箱、没人说话时放慢、夜里睡眠时段，可在「设置 → 小爱音箱 → 语音与点歌 → 听歌识别」中调整。常被小米限流时调长间隔。"
                     FontSize="12"
                     Foreground="{ThemeResource TfInk3Brush}"
                     TextWrapping="Wrap"
@@ -66,7 +67,7 @@
                         <Grid>
                             <TextBlock x:Name="AlarmFormTitleText" Text="新建音乐闹钟" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                                <Button Content="刷新节假日日历" Click="OnRefreshCalendarClick" Padding="12,3" FontSize="12.5" />
+                                <Button x:Name="AlarmCalendarButton" Content="刷新节假日日历" Click="OnRefreshCalendarClick" Padding="12,3" FontSize="12.5" />
                                 <Button x:Name="CancelEditAlarmBtn" Content="取消编辑" Click="OnCancelEditAlarmClick" Padding="12,3" FontSize="12.5" Visibility="Collapsed" />
                                 <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SaveAlarmBtn" IsEnabled="False" Content="创建闹钟" Click="OnCreateAlarmClick" FontSize="13" />
                             </StackPanel>

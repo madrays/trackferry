@@ -147,6 +147,16 @@ public sealed partial class AppServices : IDisposable
         SaveLocalPrefs();
     }
 
+    // 播放页的这两项只在本次运行生效，和桌面悬窗各自独立。
+    internal double StageLyricSize { get; private set; } = 23;
+    internal bool ShowStageTranslation { get; private set; } = true;
+    internal void ChangeStageLyrics(int step = 0, bool? translation = null)
+    {
+        StageLyricSize = Math.Clamp(StageLyricSize + step, 18, 32);
+        ShowStageTranslation = translation ?? ShowStageTranslation;
+        StageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private string _stageCoverStyle = "cover";
     private string _stageWaveStyle = "flow";
     private string _lyricsStyle = "classic";

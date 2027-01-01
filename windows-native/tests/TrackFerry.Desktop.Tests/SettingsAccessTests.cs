@@ -22,6 +22,18 @@ public class SettingsAccessTests
     }
 
     [Fact]
+    public void ReplyBelongsToTheSameAccountServerAndPermissions()
+    {
+        var me = ClientMeInfo.DefaultAdmin with { ServerId = "demo" };
+        var access = new SettingsAccess(me, true, true, true, false);
+        Assert.False(access.Matches(me with { User = me.User with { Id = 2 } }));
+        Assert.False(access.Matches(me with { ServerId = "new" }));
+        Assert.False(access.Matches(me with { ExperienceMode = "local_player" }));
+        Assert.False(access.Matches(me with { Can = me.Can with { Settings = false } }));
+        Assert.True(access.Matches(me with { Can = me.Can with { AlarmDevices = new List<string>() } }));
+    }
+
+    [Fact]
     public void AlarmOnlyGrantIsPerDeviceAndChangesInvalidateThePage()
     {
         var member = ClientMeInfo.DefaultAdmin with

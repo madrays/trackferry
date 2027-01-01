@@ -29,10 +29,10 @@ public sealed partial class SettingsPage
         RetryNonMusicBtn.Visibility = Visibility.Collapsed;
         if (_services.IsSandboxMode)
         {
-            NonMusicSummaryText.Text = "演示模式";
+            Status("non-music", "演示模式");
             return;
         }
-        NonMusicSummaryText.Text = "正在读取…";
+        Status("non-music", "正在读取…");
         NonMusicWordsState? state;
         try { state = await _services.ActiveRepository.GetNonMusicWordsAsync(); }
         catch (Exception) { state = null; }
@@ -46,7 +46,7 @@ public sealed partial class SettingsPage
         NonMusicExpander.IsEnabled = _nonMusicState is not null && !_nonMusicSaving;
         if (_nonMusicState is null)
         {
-            NonMusicSummaryText.Text = "读取失败";
+            Status("non-music", "读取失败");
             RetryNonMusicBtn.Visibility = Visibility.Visible;
             return;
         }
@@ -55,7 +55,7 @@ public sealed partial class SettingsPage
         var builtin = _nonMusicState.Builtin;
         var max = _nonMusicState.Max;
 
-        NonMusicSummaryText.Text = custom.Count > 0 ? $"已加 {custom.Count} 条" : $"内置 {builtin.Count} 条";
+        Status("non-music", custom.Count > 0 ? $"已加 {custom.Count} 条" : $"内置 {builtin.Count} 条");
         NonMusicCustomHeaderText.Text = $"已添加（{custom.Count} / {max}）";
         NonMusicClearBtn.Visibility = custom.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 

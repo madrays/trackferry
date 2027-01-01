@@ -24,6 +24,9 @@ internal readonly record struct SettingsAccess(ClientMeInfo User, bool Home, boo
         _ => false
     };
 
+    public bool Matches(ClientMeInfo current) =>
+        User.User.Id == current.User.Id && User.ServerId == current.ServerId && SamePermissions(User, current);
+
     public static bool SamePermissions(ClientMeInfo before, ClientMeInfo after) =>
         before.ExperienceMode == after.ExperienceMode && before.CanChangeMode == after.CanChangeMode &&
         before.User.IsAdmin == after.User.IsAdmin && before.Can.Settings == after.Can.Settings &&

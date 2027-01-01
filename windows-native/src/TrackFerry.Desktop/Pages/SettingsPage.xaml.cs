@@ -32,7 +32,7 @@ public sealed partial class SettingsPage : Page
     private readonly Dictionary<TextBox, string> _serverText = new();
     private readonly TrackFerry.CoreBridge.Data.ITrackFerryApiClient _owner = AppServices.Instance.ApiClient;
     private readonly SettingsAccess _access = AppServices.Instance.SettingsAccess;
-    private bool Current => IsLoaded && _owner == _services.ApiClient && _access.User == _services.CurrentMe;
+    private bool Current => IsLoaded && _owner == _services.ApiClient && _access.Matches(_services.CurrentMe);
     private bool CanAdmin => Current && _access.Manage && _services.CanSettings;
 
     // 同一连接的后台刷新只替换没被编辑过的值。换账号不带走原草稿。
@@ -56,47 +56,29 @@ public sealed partial class SettingsPage : Page
     private CancellationTokenSource? _logStreamCts;
     private CancellationTokenSource? _updatePollCts;
     private bool _isInitializing = true;
-    private bool _moreLibrariesOpen;
-
-    internal void OpenCard(string key)
-    {
-        if (!_access.Allows(key)) return;
-        var card = key == "address" ? AddressCard : LoginCard;
-        card.IsExpanded = true;
-        card.Loaded += (_, _) => card.StartBringIntoView();
-    }
 
     public SettingsPage()
     {
         InitializeComponent();
         SetupMvFolders();
-        ArrangeLibraries(_services.LastLibraryKinds);
+        BuildDirectory();
         LoadBrandIcons();
         BindInitialState();
-        SecLibrary.Visibility = NavLibraryBtn.Visibility = Visible("library-sources");
-        SecXiaomi.Visibility = NavXiaomiBtn.Visibility = Visible("xiaomi");
-        SecFind.Visibility = NavFindBtn.Visibility = Visible("sources");
-        CastFormatCombo.Visibility = OnlineQualityCombo.Visibility = Visible("cast-format");
-        BrandSection.Visibility = Visible("brand");
-        LocalDiagSection.Visibility = Visible("diagnostics");
-        HomeAssistantExpander.Visibility = PushAudioExpander.Visibility = HooksExpander.Visibility = Visible("automation-push");
-        StorageExpander.Visibility = RuntimeLogsExpander.Visibility = BackupExpander.Visibility = Visible("ops-storage");
-        PasswordSection.Visibility = Visible("password");
-        UpdateProxyPanel.Visibility = Visible("update-proxy");
-        if (!_access.Manage) QualitySummarySays.Text = "播放音质和本机声卡";
-        if (_services.IsLocalPlayer)
-        {
-            PasswordTitle.Text = "修改密码";
-            VersionSummaryText.Text = "渡歌入耳";
-        }
-        HighlightSection(_access.Manage ? NavLibraryBtn : NavPlayBtn);
-        RefreshModeChoice();
-        Visibility Visible(string key) => _access.Allows(key) ? Visibility.Visible : Visibility.Collapsed;
+        if (_services.IsLocalPlayer) VersionSummaryText.Text = "渡歌入耳";
         Loaded += async (_, _) =>
         {
             _services.CoreRepository.PlaybackCache.Changed -= OnPreloadUsageChanged;
             _services.CoreRepository.PlaybackCache.Changed += OnPreloadUsageChanged;
             BindPreload();
+            if (_services.DesktopLyricsWindow is { } desktop) desktop.SettingsChanged += SyncDesktop;
+            SyncDesktop();
+            ShowRestricted.IsOn = _services.ShowRestrictedSearchSongs;
+            Status("members", ShowRestricted.IsOn ? "已开启" : "已关闭");
+            _services.StageChanged += SyncStage;
+            _services.WaterStageEnabledChanged += OnMotionChanged;
+            _services.HotComments.EnabledChanged += OnCommentsChanged;
+            SyncStage();
+            RestoreLocation();
             _services.ThemeManager.ThemeChanged -= OnExternalThemeChanged;
             _services.ThemeManager.ThemeChanged += OnExternalThemeChanged;
             _services.ThemeManager.BackdropChanged -= OnExternalBackdropChanged;
@@ -116,6 +98,11 @@ public sealed partial class SettingsPage : Page
         };
         Unloaded += (_, _) =>
         {
+            _offset = SettingsScroll.VerticalOffset;
+            if (_services.DesktopLyricsWindow is { } desktop) desktop.SettingsChanged -= SyncDesktop;
+            _services.StageChanged -= SyncStage;
+            _services.WaterStageEnabledChanged -= OnMotionChanged;
+            _services.HotComments.EnabledChanged -= OnCommentsChanged;
             ++_settingsVersion;
             ++_nonMusicVersion;
             _services.CoreRepository.PlaybackCache.Changed -= OnPreloadUsageChanged;
@@ -169,7 +156,7 @@ public sealed partial class SettingsPage : Page
             PreloadNetwork.All => "允许移动数据",
             _ => "仅非计费网络"
         };
-        PreloadSummary.Text = $"{network} · {(options.Weak ? "弱网" : "常规")} · {options.LimitMb} MB";
+        Status("preload", $"{network} · {(options.Weak ? "弱网" : "常规")} · {options.LimitMb} MB");
         var (pending, playing) = cache.Usage;
         static string Size(long bytes) => bytes switch
         {
@@ -192,7 +179,7 @@ public sealed partial class SettingsPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!IsLoaded) return;
+            if (!Current) return;
             SyncAudioDevices(_services.AudioEngine.IsNativeBackend ? null : _services.MediaAudioEngine.CachedDevices);
         });
     }
@@ -206,6 +193,7 @@ public sealed partial class SettingsPage : Page
             _vm.RefreshAudioDevices(devices);
             AudioDeviceCombo.SelectedItem = _vm.SelectedDevice;
             WasapiExclusiveSwitch.IsOn = _vm.IsExclusiveMode = _services.AudioEngine.OutputMode == WasapiOutputMode.ExclusiveBitPerfect;
+            UpdateOutput();
             AutoSampleRateSwitch.IsOn = _vm.AutoSampleRateSwitch = _services.AudioEngine.AutoSampleRateSwitch;
         }
         finally { _isInitializing = previous; }
@@ -217,14 +205,15 @@ public sealed partial class SettingsPage : Page
     private void SyncEqControlsFromShared()
     {
         var eq = _services.Eq;
-        EqSummaryText.Text = !eq.Enabled ? "已关闭"
-            : EqPresets.FindById(eq.PresetId)?.Name ?? "自定义";
+        Status("eq", !eq.Enabled ? "已关闭"
+            : EqPresets.FindById(eq.PresetId)?.Name ?? "自定义");
     }
 
     private void OnExternalThemeChanged(object? sender, ThemePreset preset)
         => DispatcherQueue.TryEnqueue(() =>
         {
             SyncThemeControlsFromManager();
+            foreach (var row in _rows.Values) row.RefreshTheme();
             PushAudioSettings.RefreshTheme();
             if (IsLoaded) RenderMvFolders();
         });
@@ -234,16 +223,7 @@ public sealed partial class SettingsPage : Page
 
     private void LoadBrandIcons()
     {
-        FeiniuGroupIcon.Source = BrandAssets.SourceIcon("feiniu");
-        NavidromeIcon.Source = BrandAssets.SourceIcon("navidrome");
-        JellyfinIcon.Source = BrandAssets.SourceIcon("jellyfin");
-        EmbyIcon.Source = BrandAssets.SourceIcon("emby");
-        XiaoaiGroupIcon.Source = BrandAssets.SourceIcon("xiaoai");
-        NeteaseGroupIcon.Source = BrandAssets.SourceIcon("netease");
-        SubsonicGroupIcon.Source = BrandAssets.SourceIcon("subsonic");
-        FeishuGroupIcon.Source = BrandAssets.SourceIcon("feishu");
         AboutFishImage.Source = BrandAssets.AppTile();
-        BrandHeaderIcon.Source = BrandAssets.FishMark();
         BrandPreviewImage.Source = BrandAssets.FishFull();
         CrewArtImage.Source = BrandAssets.Laozu() ?? BrandAssets.CrewArt();
         QrQqImage.Source = BrandAssets.QrQQ();
@@ -256,13 +236,23 @@ public sealed partial class SettingsPage : Page
         try
         {
             SyncThemeControlsFromManager();
-            WaterStageSwitch.IsOn = _services.WaterStageEnabled;
+            BindStage();
+            BindClientQuality();
+            Status("about", $"Windows · v{NativeAppUpdater.InstalledVersion}");
+            Status("experience", _services.IsLocalPlayer ? "纯听模式" : "全功能模式");
+            Status("connection", _services.RouteManager.CurrentRoute switch
+            {
+                NetworkRouteKind.LanDirect => "在家 · 局域网",
+                NetworkRouteKind.WanHttps => "在外 · HTTPS",
+                _ => _services.IsSandboxMode ? "演示模式" : "未连接"
+            });
             CloseActionCombo.SelectedIndex = _services.CloseAction switch { "tray" => 1, "exit" => 2, _ => 0 };
             GlobalHotkeysCombo.SelectedIndex = _services.GlobalHotkeysEnabled ? 0 : 1;
             RenderShortcutTable();
 
             AudioDeviceCombo.ItemsSource = _vm.AudioDevices;
             AudioDeviceCombo.SelectedItem = _vm.SelectedDevice;
+            UpdateOutput();
 
             WasapiExclusiveSwitch.IsOn = _vm.IsExclusiveMode;
             AutoSampleRateSwitch.IsOn = _vm.AutoSampleRateSwitch;
@@ -277,12 +267,8 @@ public sealed partial class SettingsPage : Page
 
             SyncEqControlsFromShared();
 
-            if (_services.DesktopLyricsWindow is { } lyr)
-            {
-                DesktopLyricsFontSlider.Value = lyr.FontSize;
-                DesktopLyricsFontSlider.Header = $"字号：{lyr.FontSize:0} pt";
-                LyricsSummaryText.Text = lyr.IsVisible ? "已开启" : "未开启";
-            }
+            foreach (var color in Windows.DesktopLyricsWindow.ColorPresets)
+                DesktopColor.Items.Add(new ComboBoxItem { Content = color.Name, Tag = color.Id });
         }
         finally
         {
@@ -312,7 +298,7 @@ public sealed partial class SettingsPage : Page
                 _ => "acrylic"
             });
             var modeLabel = tm.Mode switch { ThemeModePreference.Light => "浅色", ThemeModePreference.Dark => "深色", _ => "跟随系统" };
-            ThemeSummaryText.Text = $"{modeLabel} · {DesignTokens.ForPreset(tm.CurrentPreset).Label}";
+            Status("appearance", $"{modeLabel} · {DesignTokens.ForPreset(tm.CurrentPreset).Label}");
         }
         finally
         {
@@ -320,144 +306,42 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private Border? _multiUserAccountCard;
-
-    private void RefreshModeChoice()
-    {
-        ModeSection.Visibility = _access.Allows("experience") ? Visibility.Visible : Visibility.Collapsed;
-        if (ModeSection.Visibility != Visibility.Visible) return;
-        var mode = AccountAction("使用模式", _services.IsLocalPlayer ? "纯听模式" : "全功能模式", _services.ThemeManager.CurrentPalette);
-        mode.MinHeight = 42;
-        mode.Padding = new Thickness(12, 6, 12, 6);
-        mode.Click += async (_, _) => { if (_services.MainWindow is { } window) await window.OpenExperienceDialogAsync(); };
-        ModeSection.Child = mode;
-    }
-
-    private async Task RefreshMultiUserCardAsync()
+    private async Task RefreshAccountAsync()
     {
         if (!Current || !_access.Allows("password")) return;
-        var palette = _services.ThemeManager.CurrentPalette;
-        var user = _services.CurrentMe.User;
-        var client = _services.ApiClient;
-        var canManageFamily = _access.Family && CanAdmin;
-        var devicesTask = _services.ApiClient.GetMyDevicesAsync();
-        var usersTask = canManageFamily ? _services.ApiClient.GetUsersAsync() : null;
-        var devices = await devicesTask;
-        var users = usersTask is null ? Array.Empty<UserAccountSummary>() : await usersTask;
-        if (!Current || canManageFamily && !CanAdmin) return;
-
-        var root = new StackPanel();
-
-        // 头部：首字母头像 + 名字 + 身份
+        var user = _access.User.User;
         var role = user.IsAdmin ? "管理员" : user.Role == "member" ? "家庭成员" : "身份待确认";
-        var display = string.IsNullOrWhiteSpace(user.Name) || user.Name == role ? user.Username : user.Name;
-        if (string.IsNullOrWhiteSpace(display)) display = role;
-        var heading = new Grid { ColumnSpacing = 14, Padding = new Thickness(18, 16, 18, 14) };
-        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        heading.Children.Add(new Border
-        {
-            Width = 42,
-            Height = 42,
-            CornerRadius = new CornerRadius(21),
-            Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(palette.IsDark ? (byte)46 : (byte)30, palette.Stone.R, palette.Stone.G, palette.Stone.B)),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = display[..1].ToUpperInvariant(),
-                FontSize = 17,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(palette.StoneHi),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
-        });
-        var identity = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        identity.Children.Add(new TextBlock
-        {
-            Text = display,
-            FontSize = 15,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(palette.Ink),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        identity.Children.Add(new TextBlock
-        {
-            Text = display == user.Username || string.IsNullOrWhiteSpace(user.Username) ? "当前登录的账号" : $"账号 {user.Username}",
-            FontSize = 11.5,
-            Foreground = new SolidColorBrush(palette.Ink3),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        Grid.SetColumn(identity, 1);
-        heading.Children.Add(identity);
-        var badge = new Border
-        {
-            Padding = new Thickness(9, 3, 9, 4),
-            CornerRadius = new CornerRadius(6),
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = Segmented.WellBrush(palette),
-            Child = new TextBlock
-            {
-                Text = role,
-                FontSize = 11.5,
-                Foreground = new SolidColorBrush(user.IsAdmin ? palette.StoneHi : palette.Ink2)
-            }
-        };
-        Grid.SetColumn(badge, 2);
-        heading.Children.Add(badge);
-        root.Children.Add(heading);
+        var name = string.IsNullOrWhiteSpace(user.Name) ? user.Username : user.Name;
+        AccountIdentity.Text = string.Join(" · ", new[] { name, user.Username, role }.Where(t => t.Length > 0).Distinct());
+        Status("password", role);
+        var devicesTask = _owner.GetMyDevicesAsync();
+        var usersTask = _access.Family && CanAdmin ? _owner.GetUsersAsync() : null;
+        var devices = await devicesTask;
+        if (!Current) return;
+        MyDevicesButton.Content = $"登录设备 · {devices.Count} 台";
+        if (!CanAdmin) DeviceNameBox.Text = devices.FirstOrDefault(entry => entry.Current)?.Name ?? "";
+        if (usersTask == null) return;
+        var users = await usersTask;
+        if (!CanAdmin) return;
+        FamilyButton.Content = $"管理家庭成员 · {users.Count} 人";
+        Status("account-family", $"{role} · {users.Count} 人");
+        PermissionsButton.Visibility = _access.Allows("experience") ? Visibility.Visible : Visibility.Collapsed;
+    }
 
-        var rows = new StackPanel { Padding = new Thickness(6, 0, 6, 6) };
-        var manageDevices = AccountAction(Controls.IconKind.Monitor, "登录设备", "看看账号在哪些设备上登录，不用的可以移除", $"{devices.Count} 台", palette);
-        manageDevices.Click += async (_, _) => await ShowAccountDevicesAsync();
-        rows.Children.Add(AccountDivider(palette));
-        rows.Children.Add(manageDevices);
-        if (_services.IsLocalPlayer)
-            DeviceNameBox.Text = devices.FirstOrDefault(entry => entry.Current)?.Name ?? "";
+    private async void OnMyDevices(object sender, RoutedEventArgs args) => await ShowAccountDevicesAsync();
 
-        if (canManageFamily)
-        {
-            var manageFamily = AccountAction(Controls.IconKind.House, "家庭成员", "添加成员，分配能管的歌单和闹钟音箱", $"{users.Count} 人", palette);
-            manageFamily.Click += async (_, _) =>
-            {
-                if (!CanAdmin) return;
-                var latest = await _owner.GetUsersAsync();
-                if (CanAdmin) await ShowFamilyMembersAsync(latest);
-            };
-            rows.Children.Add(AccountDivider(palette));
-            rows.Children.Add(manageFamily);
-            if (_services.CurrentMe.CanChangeMode)
-            {
-                var permissions = AccountAction(Controls.IconKind.Settings, "成员播放权限", "为每位成员选择可用的播放模式", "", palette);
-                permissions.Click += async (_, _) =>
-                {
-                    if (_services.MainWindow is not { } window) return;
-                    await window.OpenExperienceDialogAsync(members: true);
-                    if (IsLoaded) await RefreshMultiUserCardAsync();
-                };
-                rows.Children.Add(AccountDivider(palette));
-                rows.Children.Add(permissions);
-            }
-        }
-        root.Children.Add(rows);
+    private async void OnFamilyClick(object sender, RoutedEventArgs args)
+    {
+        if (!CanAdmin || !_access.Family) return;
+        var users = await _owner.GetUsersAsync();
+        if (CanAdmin) await ShowFamilyMembersAsync(users);
+    }
 
-        if (_multiUserAccountCard is null)
-        {
-            _multiUserAccountCard = new Border
-            {
-                CornerRadius = new CornerRadius(14),
-                BorderThickness = new Thickness(1),
-                Child = root
-            };
-            SecDevice.Children.Insert(Math.Min(1, SecDevice.Children.Count), _multiUserAccountCard);
-        }
-        else
-        {
-            _multiUserAccountCard.Child = root;
-        }
-        _multiUserAccountCard.Background = (Brush)Application.Current.Resources["TfElevatedBrush"];
-        _multiUserAccountCard.BorderBrush = new SolidColorBrush(palette.Line);
+    private async void OnPermissionsClick(object sender, RoutedEventArgs args)
+    {
+        if (!CanAdmin || !_access.Family || !_access.User.CanChangeMode || _services.MainWindow is not { } window) return;
+        await window.OpenExperienceDialogAsync(members: true);
+        await RefreshAccountAsync();
     }
 
     private static Border AccountDivider(UIElement child, TrackFerryPalette palette) => new()
@@ -497,53 +381,6 @@ public sealed partial class SettingsPage : Page
     }
 
     /// <summary>行间分隔线：从文字起点开始，和图标列错开。</summary>
-    private static Border AccountDivider(TrackFerryPalette palette) => new()
-    {
-        Height = 1,
-        Margin = new Thickness(50, 0, 12, 0),
-        Background = new SolidColorBrush(palette.Line)
-    };
-
-    private static Button AccountAction(Controls.IconKind icon, string title, string hint, string count, TrackFerryPalette palette)
-    {
-        var content = new Grid { ColumnSpacing = 14 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.Children.Add(new Controls.MorphIcon
-        {
-            Kind = icon,
-            Size = 15,
-            Foreground = new SolidColorBrush(palette.StoneHi),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
-        text.Children.Add(new TextBlock { Text = hint, FontSize = 11.5, Foreground = new SolidColorBrush(palette.Ink3), TextTrimming = TextTrimming.CharacterEllipsis });
-        Grid.SetColumn(text, 1);
-        content.Children.Add(text);
-        var countText = new TextBlock { Text = count, FontSize = 12.5, Foreground = new SolidColorBrush(palette.Ink2), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(countText, 2);
-        content.Children.Add(countText);
-        var chevron = new Controls.MorphIcon { Kind = Controls.IconKind.Right, Size = 10, Foreground = new SolidColorBrush(palette.Ink3), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(chevron, 3);
-        content.Children.Add(chevron);
-        var button = new Button
-        {
-            Content = content,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = new SolidColorBrush(Colors.Transparent),
-            Foreground = new SolidColorBrush(palette.Ink),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 11, 12, 11)
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{title}，{count}");
-        return button;
-    }
-
     private async Task ShowAccountDevicesAsync()
     {
         var palette = _services.ThemeManager.CurrentPalette;
@@ -590,7 +427,9 @@ public sealed partial class SettingsPage : Page
                 remove.Click += async (_, _) =>
                 {
                     remove.IsEnabled = false;
-                    var result = await _services.ApiClient.KickMyDeviceAsync(device.Kind, device.Id);
+                    if (!Current) return;
+                    var result = await _owner.KickMyDeviceAsync(device.Kind, device.Id);
+                    if (!Current) return;
                     if (!result.Ok)
                     {
                         status.Text = result.Message;
@@ -605,7 +444,7 @@ public sealed partial class SettingsPage : Page
                         _services.HandleTokenRevoked("已退出这台设备。");
                         return;
                     }
-                    Display(await _services.ApiClient.GetMyDevicesAsync());
+                    Display(await _owner.GetMyDevicesAsync());
                 };
                 Grid.SetColumn(remove, 1);
                 row.Children.Add(remove);
@@ -613,9 +452,11 @@ public sealed partial class SettingsPage : Page
             }
         }
 
-        Display(await _services.ApiClient.GetMyDevicesAsync());
+        var devices = await _owner.GetMyDevicesAsync();
+        if (!Current) return;
+        Display(devices);
         await dialog.ShowAsync();
-        if (changed && IsLoaded) await RefreshMultiUserCardAsync();
+        if (changed && IsLoaded) await RefreshAccountAsync();
     }
 
     private ContentDialog AccountDialog(string title, FrameworkElement content, TrackFerryPalette palette)
@@ -645,7 +486,7 @@ public sealed partial class SettingsPage : Page
         var client = _owner;
         ListeningExpander.IsEnabled = PlayingExpander.IsEnabled = SaveAcquireBtn.IsEnabled = CommentsExpander.IsEnabled = false;
         RetryListeningBtn.Visibility = RetryPlayingBtn.Visibility = RetryAcquireBtn.Visibility = RetryCommentsBtn.Visibility = Visibility.Collapsed;
-        await RefreshMultiUserCardAsync();
+        await RefreshAccountAsync();
         if (!CanAdmin || version != _settingsVersion) return;
         _ = PushAudioSettings.LoadAsync();
         _ = RefreshNonMusicWordsAsync();
@@ -667,14 +508,14 @@ public sealed partial class SettingsPage : Page
             {
                 FeiniuUrlBox.Text = fn.BaseUrl;
                 FeiniuUserBox.Text = fn.User;
-                FeiniuStateText.Text = fn.Linked ? (fn.Expired ? "登录已过期" : (snap.FeiniuEnabled ? "已连接" : "已暂停")) : "未连接";
+                Status("feiniu", fn.Linked ? (fn.Expired ? "登录已过期" : (snap.FeiniuEnabled ? "已连接" : "已暂停")) : "未连接");
                 FeiniuSaysText.Text = fn.Linked
                     ? $"{fn.ServerName} {fn.Version} · 用户 {fn.User}".Trim()
                     : "连接飞牛 NAS 音乐库，自动扫描曲目、收藏和歌单";
                 FeiniuUnlinkBtn.Visibility = fn.Linked ? Visibility.Visible : Visibility.Collapsed;
             }
-            SelectComboByTag(FeiniuScanEveryCombo, snap.EveryMinutes.ToString());
-            SelectComboByTag(FolderScanCombo, snap.EveryMinutes.ToString());
+            SelectComboByTag(SyncInterval, snap.EveryMinutes.ToString());
+            ShowSyncPeriod();
 
             // 2. Navidrome / Jellyfin / Emby
             if (snap.MediaServers is not null)
@@ -685,14 +526,14 @@ public sealed partial class SettingsPage : Page
                     switch (ms.Kind.ToLowerInvariant())
                     {
                         case "navidrome":
-                            NavidromeStateText.Text = state;
+                            Status("navidrome", state);
                             NavidromeEnableSwitch.IsOn = ms.Enabled;
                             NavidromeUrlBox.Text = ms.Url;
                             NavidromeUserBox.Text = ms.User;
                             NavidromeUnlinkBtn.Visibility = ms.Linked ? Visibility.Visible : Visibility.Collapsed;
                             break;
                         case "jellyfin":
-                            JellyfinStateText.Text = state;
+                            Status("jellyfin", state);
                             JellyfinEnableSwitch.IsOn = ms.Enabled;
                             JellyfinUrlBox.Text = ms.Url;
                             JellyfinUserBox.Text = ms.User;
@@ -701,7 +542,7 @@ public sealed partial class SettingsPage : Page
                             JellyfinUnlinkBtn.Visibility = ms.Linked ? Visibility.Visible : Visibility.Collapsed;
                             break;
                         case "emby":
-                            EmbyStateText.Text = state;
+                            Status("emby", state);
                             EmbyEnableSwitch.IsOn = ms.Enabled;
                             EmbyUrlBox.Text = ms.Url;
                             EmbyUserBox.Text = ms.User;
@@ -719,7 +560,7 @@ public sealed partial class SettingsPage : Page
             // 3. 音乐文件夹（修复 5.7 反向逻辑 Bug + 跳过明细 + 仅 folder_empty && empty_since 时显示「清空文件夹记录」）
             FolderEnableSwitch.IsOn = snap.FolderEnabled;
             FolderEnableSwitch.IsEnabled = snap.FolderAllowed;
-            FolderStateText.Text = !snap.FolderAllowed ? "不可用" : (snap.FolderEnabled ? (snap.FolderEmpty ? "目录是空的" : "已开启") : "已关闭");
+            Status("folder", !snap.FolderAllowed ? "不可用" : (snap.FolderEnabled ? (snap.FolderEmpty ? "目录是空的" : "已开启") : "已关闭"));
             ForgetFolderBtn.Visibility = (snap.FolderEnabled && snap.FolderEmpty && !string.IsNullOrWhiteSpace(snap.FolderEmptySince))
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -758,16 +599,17 @@ public sealed partial class SettingsPage : Page
             {
                 var enabled = _orderedLibSources.Where(source => source.Enabled).Select(source => source.Id).ToArray();
                 _services.RememberLibraryKinds(enabled);
-                ArrangeLibraries(enabled);
             }
-            else if (_services.LastLibraryKinds is null) ArrangeLibraries([]);
+            var count = _services.LastLibraryKinds?.Count(id => id is not ("files" or "folder")) ?? 0;
+            Status("library-sources", count == 0 ? "未启用" : $"已启用 {count} 个");
+            UpdateDirectory();
             RenderLibraryOrderList();
 
             // 5. 收藏和歌单（按 ListsHasServer 显隐/禁用曲库服务器选项）
             FavServerItem.IsEnabled = snap.ListsHasServer;
             CopyListsFromServerBtn.Visibility = snap.ListsHasServer ? Visibility.Visible : Visibility.Collapsed;
             SelectComboByTag(FavTargetCombo, snap.ListsHome == "server" && snap.ListsHasServer ? "server" : "local");
-            ListsSummaryText.Text = snap.ListsHome == "server" && snap.ListsHasServer ? "曲库服务器" : "TrackFerry";
+            Status("lists", snap.ListsHome == "server" && snap.ListsHasServer ? "曲库服务器" : "TrackFerry");
 
             // 6. 音质 & ffmpeg（修复 5.6：canCast = ffmpeg || hasLibraryServer）
             var hasLibraryServer = snap.FeiniuEnabled || (snap.MediaServers?.Any(m => m.Linked && m.Ready) ?? false);
@@ -776,31 +618,14 @@ public sealed partial class SettingsPage : Page
             SelectComboByTag(OnlineQualityCombo, snap.OnlineQuality == "standard" ? "standard" : "high");
             CastFormatCombo.IsEnabled = canCastMp3;
             FfmpegWarnText.Visibility = canCastMp3 ? Visibility.Collapsed : Visibility.Visible;
-            var savedConn = _services.LoadSavedServerConfig();
-            var hasBothRoutes = savedConn is not null && !string.IsNullOrWhiteSpace(savedConn.LanUrl) && !string.IsNullOrWhiteSpace(savedConn.WanUrl);
-            var onlyAwayRoute = savedConn is not null && string.IsNullOrWhiteSpace(savedConn.LanUrl) && !string.IsNullOrWhiteSpace(savedConn.WanUrl);
-            static string QualityToTag(AudioQuality? q, string fallback) => q switch
-            {
-                AudioQuality.Original => "original",
-                AudioQuality.High320 => "320",
-                AudioQuality.Standard192 => "192",
-                AudioQuality.Low128 => "128",
-                _ => fallback
-            };
-            ClientLanQualityCombo.Header = hasBothRoutes ? "在家" : "音质";
-            ClientLanQualityCombo.Visibility = onlyAwayRoute ? Visibility.Collapsed : Visibility.Visible;
-            ClientWanQualityCombo.Header = hasBothRoutes ? "在外" : "音质";
-            ClientWanQualityCombo.Visibility = hasBothRoutes || onlyAwayRoute ? Visibility.Visible : Visibility.Collapsed;
-            SelectComboByTag(ClientLanQualityCombo, QualityToTag(savedConn?.LanQuality, "original"));
-            SelectComboByTag(ClientWanQualityCombo, QualityToTag(savedConn?.WanQuality, "320"));
-            UpdateQualitySummaryText();
+            BindClientQuality();
 
             // 7. 小米账号
             LoginDiagnosis.Content = snap.Xiaomi.Diagnosis is { } login ? DiagnosisPanel.Link(login) : null;
-            XiaomiSummaryText.Text = snap.Xiaomi.Linked ? (snap.Xiaomi.RelinkRequired ? "需重新登录" : "已关联") : "未连接";
+            Status("xiaomi", snap.Xiaomi.Linked ? (snap.Xiaomi.RelinkRequired ? "需重新登录" : "已关联") : "未连接");
             XiaomiDetailText.Text = snap.Xiaomi.Linked
                 ? $"小米 ID {snap.Xiaomi.UserId} · {snap.Xiaomi.DeviceCount} 台音箱 · 同步 {snap.Xiaomi.LastSyncTime}"
-                : "点击展开扫码或账号密码登录小米账号";
+                : "扫码或使用账号密码登录小米账号";
             XiaomiMetaText.Text = snap.Xiaomi.Linked
                 ? $"小米 ID：{snap.Xiaomi.UserId} · 关联时间：{snap.Xiaomi.LinkedAt ?? "-"} · 令牌更新：{snap.Xiaomi.TokenObtainedAt ?? "-"}"
                 : "尚未关联小米账号";
@@ -808,13 +633,9 @@ public sealed partial class SettingsPage : Page
 
             // 8. 音箱取歌地址与在外地址
             RefreshText(PublicBaseUrlBox, snap.PublicBaseUrl);
-            AddressSummaryText.Text = string.IsNullOrWhiteSpace(snap.PublicBaseUrl)
-                ? "还没有设置"
-                : snap.PublicUrlFrom == "config" ? $"{snap.PublicBaseUrl}（安装时的地址）" : snap.PublicBaseUrl;
-            if (AwayBaseUrlBox is not null)
-            {
-                _ = RefreshAwayStateAsync(savedConn?.WanUrl ?? "");
-            }
+            Status("address", string.IsNullOrWhiteSpace(snap.PublicBaseUrl) ? "未设置" :
+                snap.PublicUrlFrom == "config" ? "安装时的地址" : "已设置");
+            _ = RefreshAwayStateAsync(_services.LoadSavedServerConfig()?.WanUrl ?? "");
 
             // 9. 听歌识别
             ApplyListeningSettings(snap.Listening);
@@ -824,7 +645,7 @@ public sealed partial class SettingsPage : Page
 
             // 11. 在线音源 & 网易云 & 补全元数据 & 留一份
             var enabledOnline = snap.OnlineSources.Count(s => s.Enabled);
-            OnlineSummaryText.Text = $"已开启 {enabledOnline} 家";
+            Status("sources", $"已开启 {enabledOnline} 家");
             OnlineSourcesStack.Children.Clear();
             foreach (var src in snap.OnlineSources)
             {
@@ -863,7 +684,7 @@ public sealed partial class SettingsPage : Page
             // 15. 缓存与空间
             SelectComboByTag(CacheLimitCombo, snap.CacheLimitMb.ToString());
             var limitText = snap.CacheLimitMb < 0 ? "不限" : (snap.CacheLimitMb >= 1024 ? $"{snap.CacheLimitMb / 1024} GB" : $"{snap.CacheLimitMb} MB");
-            CacheSummaryText.Text = $"{snap.CacheUsedGb:0.00} GB / {limitText}";
+            Status("storage", $"{snap.CacheUsedGb:0.00} GB / {limitText}");
             if (snap.Storage is { } st)
             {
                 var dataFree = st.DataFreeBytes.HasValue ? $"数据目录 {st.DataDir}（剩余 {FormatBytes(st.DataFreeBytes.Value)}）" : $"数据目录 {st.DataDir}";
@@ -947,9 +768,9 @@ public sealed partial class SettingsPage : Page
             HaTokenPanel.Visibility = snap.HomeAssistantEnabled ? Visibility.Visible : Visibility.Collapsed;
             if (!snap.HomeAssistantEnabled) HaTokenOutputText.Text = string.Empty;
             GenerateHaTokenBtn.Content = snap.HomeAssistantHasToken ? "换新令牌" : "生成令牌";
-            HaSummaryText.Text = !snap.HomeAssistantEnabled
+            Status("home", !snap.HomeAssistantEnabled
                 ? "已关闭"
-                : snap.HomeAssistantConnected > 0 ? $"已连接 {snap.HomeAssistantConnected} 台" : (snap.HomeAssistantHasToken ? "等待连接" : "未生成令牌");
+                : snap.HomeAssistantConnected > 0 ? $"已连接 {snap.HomeAssistantConnected} 台" : (snap.HomeAssistantHasToken ? "等待连接" : "未生成令牌"));
 
             // 18. Webhook 列表与独立历史
             RenderWebhooks(snap.Webhooks, snap.WebhookAllResults, palette);
@@ -1066,7 +887,7 @@ public sealed partial class SettingsPage : Page
         RetryListeningBtn.Visibility = ls is null ? Visibility.Visible : Visibility.Collapsed;
         if (ls is null)
         {
-            ListeningSummaryText.Text = "读取失败";
+            Status("listen", "读取失败");
             return;
         }
         ListeningMasterSwitch.IsOn = ls.Listen;
@@ -1091,7 +912,7 @@ public sealed partial class SettingsPage : Page
         {
             NasClockText.Visibility = Visibility.Collapsed;
         }
-        ListeningSummaryText.Text = ls.Listen ? $"开 · {ls.IntervalMs / 1000.0:0.###}s" : "关";
+        Status("listen", ls.Listen ? $"开 · {ls.IntervalMs / 1000.0:0.###}s" : "关");
         ApplyListeningVisibility();
     }
 
@@ -1101,13 +922,13 @@ public sealed partial class SettingsPage : Page
         RetryPlayingBtn.Visibility = pl is null ? Visibility.Visible : Visibility.Collapsed;
         if (pl is null)
         {
-            ContinuousPlaySummaryText.Text = "读取失败";
+            Status("playing", "读取失败");
             return;
         }
         SelectComboByTag(AfterSingleTrackCombo, pl.Single ? "single" : "continue");
         SelectComboByTag(RandomPoolCombo, pl.Pool == "favorites" ? "favorites" : "library");
         ComboPresets.SelectCurrent(AutoContinueDurationCombo, pl.Hours.ToString(), $"{pl.Hours} 小时");
-        ContinuousPlaySummaryText.Text = pl.Single ? "播完停止" : "继续随机放音乐";
+        Status("playing", pl.Single ? "播完停止" : "继续随机放音乐");
         RandomPoolRow.Visibility = pl.Single ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -1117,10 +938,10 @@ public sealed partial class SettingsPage : Page
         RetryAcquireBtn.Visibility = acq is null ? Visibility.Visible : Visibility.Collapsed;
         if (acq is null)
         {
-            AcquireSummaryText.Text = "读取失败";
+            Status("acquire", "读取失败");
             return;
         }
-        AcquireSummaryText.Text = acq.Ready ? "可用" : "未就绪";
+        Status("acquire", acq.Ready ? "可用" : "未就绪");
         AcquireDirStatusText.Text = !string.IsNullOrWhiteSpace(acq.Error)
             ? $"提示：{acq.Error}"
             : $"当前目录：{acq.EffectiveDir} · 已转存 {acq.DownloadedFiles} 首（{FormatBytes(acq.DownloadedBytes)}）";
@@ -1155,13 +976,13 @@ public sealed partial class SettingsPage : Page
         RetryCommentsBtn.Visibility = cm is null ? Visibility.Visible : Visibility.Collapsed;
         if (cm is null)
         {
-            CommentsSettingSummaryText.Text = "读取失败";
+            Status("comments", "读取失败");
             return;
         }
         CommentsEnableSwitch.IsOn = cm.On;
         CommentsCoverFallbackSwitch.IsOn = cm.Covers;
         CommentsCoverRow.Visibility = cm.On ? Visibility.Visible : Visibility.Collapsed;
-        CommentsSettingSummaryText.Text = !cm.On ? "关" : (cm.Covers ? "开 · 含翻唱" : "开 · 仅原版");
+        Status("comments", !cm.On ? "关" : (cm.Covers ? "开 · 含翻唱" : "开 · 仅原版"));
     }
 
     private async Task RenderSpeakerMp3SummaryAsync(TrackFerryPalette palette)
@@ -1300,7 +1121,7 @@ public sealed partial class SettingsPage : Page
 
     private void RenderSubsonicList(IReadOnlyList<SubsonicServerItem> items, TrackFerryPalette palette)
     {
-        SubsonicSummaryText.Text = items.Count > 0 ? $"已添加 {items.Count} 台" : "未添加";
+        Status("servers", items.Count > 0 ? $"已添加 {items.Count} 台" : "未添加");
         SubsonicListStack.Children.Clear();
         var mediaServers = _lastSnap?.MediaServers ?? Array.Empty<MediaServerStatus>();
         foreach (var item in items)
@@ -1579,7 +1400,7 @@ public sealed partial class SettingsPage : Page
 
     private void RenderWebhooks(IReadOnlyList<WebhookTargetItem> hooks, IReadOnlyList<string>? allResults, TrackFerryPalette palette)
     {
-        HooksSummaryText.Text = $"{hooks.Count} 个目标";
+        Status("hooks", $"{hooks.Count} 个目标");
         HookSubmitBtn.IsEnabled = _editingWebhookId is not null || hooks.Count < 10;
         WebhooksStack.Children.Clear();
         foreach (var hk in hooks)
@@ -1761,7 +1582,7 @@ public sealed partial class SettingsPage : Page
     private void RenderLibraryOrderList()
     {
         var palette = _services.ThemeManager.CurrentPalette;
-        LibrarySummaryText.Text = $"{_orderedLibSources.Count} 个来源";
+        Status("order", $"{_orderedLibSources.Count} 个来源");
         LibrarySourcesStack.Children.Clear();
         for (var i = 0; i < _orderedLibSources.Count; i++)
         {
@@ -2002,21 +1823,22 @@ public sealed partial class SettingsPage : Page
 
     private async void OnScanEveryChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isInitializing || sender is not ComboBox cb) return;
+        if (_isInitializing || !CanAdmin || sender is not ComboBox cb) return;
         if (!int.TryParse(GetSelectedTag(cb), out var mins)) return;
         var res = await _services.ApiClient.SaveLibraryEveryMinutesAsync(mins);
         NotifyFeedback(res.Message);
-        _isInitializing = true;
-        SelectComboByTag(FeiniuScanEveryCombo, mins.ToString());
-        SelectComboByTag(FolderScanCombo, mins.ToString());
-        _isInitializing = false;
+        if (CanAdmin) ShowSyncPeriod();
     }
+
+    private void ShowSyncPeriod() => Status("sync", (SyncInterval.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "自动同步");
+
+    private void OnSyncClick(object sender, RoutedEventArgs e) => OpenCard("sync");
 
     private async void OnFolderToggled(object sender, RoutedEventArgs e)
     {
         if (_isInitializing) return;
         var res = await _services.ApiClient.ToggleLibrarySourceAsync("folder", FolderEnableSwitch.IsOn);
-        FolderStateText.Text = FolderEnableSwitch.IsOn ? "已开启" : "已关闭";
+        Status("folder", FolderEnableSwitch.IsOn ? "已开启" : "已关闭");
         NotifyFeedback(res.Message);
     }
 
@@ -2044,7 +1866,7 @@ public sealed partial class SettingsPage : Page
             return;
         }
         var res = await _services.ApiClient.SetListsHomeAsync(target);
-        ListsSummaryText.Text = label;
+        Status("lists", label);
         NotifyFeedback(res.Message);
     }
 
@@ -2071,13 +1893,41 @@ public sealed partial class SettingsPage : Page
         NotifyFeedback(res.Message);
     }
 
+    private void BindClientQuality()
+    {
+        var savedConn = _services.LoadSavedServerConfig();
+        var hasBothRoutes = savedConn is not null && !string.IsNullOrWhiteSpace(savedConn.LanUrl) && !string.IsNullOrWhiteSpace(savedConn.WanUrl);
+        var onlyAwayRoute = savedConn is not null && string.IsNullOrWhiteSpace(savedConn.LanUrl) && !string.IsNullOrWhiteSpace(savedConn.WanUrl);
+        static string QualityToTag(AudioQuality? q, string fallback) => q switch
+        {
+            AudioQuality.Original => "original",
+            AudioQuality.High320 => "320",
+            AudioQuality.Standard192 => "192",
+            AudioQuality.Low128 => "128",
+            _ => fallback
+        };
+        ClientLanQualityCombo.Header = hasBothRoutes ? "在家音质" : "本机音质";
+        ClientLanQualityCombo.Visibility = onlyAwayRoute ? Visibility.Collapsed : Visibility.Visible;
+        ClientWanQualityCombo.Header = hasBothRoutes ? "在外音质" : "本机音质";
+        ClientWanQualityCombo.Visibility = hasBothRoutes || onlyAwayRoute ? Visibility.Visible : Visibility.Collapsed;
+        SelectComboByTag(ClientLanQualityCombo, QualityToTag(savedConn?.LanQuality, "original"));
+        SelectComboByTag(ClientWanQualityCombo, QualityToTag(savedConn?.WanQuality, "320"));
+        Grid.SetColumnSpan(ClientLanQualityCombo, hasBothRoutes ? 1 : 2);
+        Grid.SetColumn(ClientWanQualityCombo, hasBothRoutes ? 1 : 0);
+        Grid.SetColumnSpan(ClientWanQualityCombo, hasBothRoutes ? 1 : 2);
+        UpdateQualitySummaryText();
+    }
+
     private void UpdateQualitySummaryText()
     {
-        var mp3 = GetSelectedTag(CastFormatCombo) == "mp3";
-        var std = GetSelectedTag(OnlineQualityCombo) == "standard";
-        QualitySummarySays.Text = $"网页原文件 · {(mp3 ? "投屏 MP3" : "投屏原文件")} · {(std ? "线上省流量" : "线上要最高")}";
-        AudioSummaryText.Text = mp3 ? "投屏 MP3" : "原文件";
+        var labels = new[] { ClientLanQualityCombo, ClientWanQualityCombo }
+            .Where(box => box.Visibility == Visibility.Visible)
+            .Select(box => $"{(box.Header as string)?.Replace("音质", "")} {(box.SelectedItem as ComboBoxItem)?.Content}");
+        Status("quality", string.Join(" · ", labels));
     }
+
+    private void UpdateOutput() => Status("output", (_vm.IsExclusiveMode ? "独占" : "共享") +
+        " · " + (_vm.SelectedDevice?.FriendlyName ?? "默认设备"));
 
     private void OnRefreshDevicesClick(object sender, RoutedEventArgs e)
     {
@@ -2106,6 +1956,7 @@ public sealed partial class SettingsPage : Page
         var ok = await _vm.ApplyAudioOutputAsync();
         if (!IsLoaded || change != _outputChange) return;
         if (!ok) SyncAudioDevices();
+        UpdateOutput();
         NotifyFeedback(_vm.StatusFeedback, !ok);
     }
 
@@ -2118,13 +1969,9 @@ public sealed partial class SettingsPage : Page
         _services.SetPlaybackEffects(_vm.ReplayGainMode, ms);
     }
 
-    private void OnOpenEqualizerClick(object sender, RoutedEventArgs e) =>
-        _services.MainWindow?.OpenEqualizerPanel();
-
     private void OnToggleDesktopLyricsClick(object sender, RoutedEventArgs e)
     {
         _services.ToggleDesktopLyrics();
-        LyricsSummaryText.Text = _services.DesktopLyricsWindow?.IsVisible == true ? "已开启" : "未开启";
     }
 
     private void OnToggleDesktopLyricsLockClick(object sender, RoutedEventArgs e)
@@ -2359,7 +2206,7 @@ public sealed partial class SettingsPage : Page
         var res = await api.SavePublicUrlAsync(url);
         if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
         _serverText[PublicBaseUrlBox] = url;
-        AddressSummaryText.Text = url;
+        Status("address", "已设置");
     }
 
     private async void OnClearPublicUrlClick(object sender, RoutedEventArgs e)
@@ -2553,7 +2400,7 @@ public sealed partial class SettingsPage : Page
         var api = _services.ApiClient;
         var res = await api.SaveListeningSettingsAsync(model);
         if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
-        ListeningSummaryText.Text = model.Listen ? $"开 · {model.IntervalMs / 1000.0:0.###}s" : "关";
+        Status("listen", model.Listen ? $"开 · {model.IntervalMs / 1000.0:0.###}s" : "关");
     }
 
     private async void OnSaveContinuousPlayClick(object sender, SelectionChangedEventArgs e)
@@ -2566,7 +2413,7 @@ public sealed partial class SettingsPage : Page
         var api = _services.ApiClient;
         var res = await api.SavePlayingSettingsAsync(new PlayingSettings(single, pool, hours));
         if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
-        ContinuousPlaySummaryText.Text = single ? "播完停止" : "继续随机放音乐";
+        Status("playing", single ? "播完停止" : "继续随机放音乐");
     }
 
     // ==================== 找歌：网易云 / 补全 / Subsonic / 转存 / 热评 ====================
@@ -2730,7 +2577,7 @@ public sealed partial class SettingsPage : Page
         var res = await api.SaveCommentsSettingsAsync(new CommentsSettingsModel(enabled, cover));
         if (api != _services.ApiClient || !IsLoaded || !Saved(res)) return;
         _services.HotComments.ClearCache();
-        CommentsSettingSummaryText.Text = !enabled ? "关" : (cover ? "开 · 含翻唱" : "开 · 仅原版");
+        Status("comments", !enabled ? "关" : (cover ? "开 · 含翻唱" : "开 · 仅原版"));
     }
 
     // ==================== 设备与安全：缓存 / 这台设备 / 界面形象 / HA / Webhook / 日志诊断 / 备份 / 密码 ====================
@@ -2759,8 +2606,7 @@ public sealed partial class SettingsPage : Page
                 BrandPresetCombo.Items.Add(new ComboBoxItem { Content = "自定义图片", Tag = "custom" });
             }
             SelectComboByTag(BrandPresetCombo, BrandAssets.ActiveBrandPreset);
-            BrandSummaryText.Text = BrandAssets.ActiveBrandLabel;
-            BrandHeaderIcon.Source = BrandAssets.FishMark();
+            Status("brand", BrandAssets.ActiveBrandLabel);
             BrandPreviewImage.Source = BrandAssets.FishFull();
             AboutFishImage.Source = BrandAssets.AppTile();
             BrandPresetNoteText.Text = BrandAssets.ActiveBrandPreset == "custom"
@@ -3004,7 +2850,7 @@ public sealed partial class SettingsPage : Page
             HotkeyConflictText.Text = $"{string.Join("、", conflicts)} 已被其他程序占用，点击对应按键可重新设置。";
     }
 
-    private void OnPushAudioSummary(string text) => PushAudioSummaryText.Text = text;
+    private void OnPushAudioSummary(string text) => Status("push", text);
 
     private async void OnHaEnabledToggled(object sender, RoutedEventArgs e)
     {
@@ -3381,7 +3227,7 @@ public sealed partial class SettingsPage : Page
     }
 
     private void OnOpenLocalDiagClick(object sender, RoutedEventArgs e)
-        => _services.MainWindow?.NavigateToSection("console", "diagnostics");
+        => Navigate("diagnostics");
 
     private async void OnExportLocalDiagClick(object sender, RoutedEventArgs e)
     {
@@ -3417,7 +3263,7 @@ public sealed partial class SettingsPage : Page
         var (ok, json, msg) = await _services.ApiClient.ExportConfigBackupAsync(opts);
         if (!ok) { NotifyFeedback(msg); return; }
         var saved = await SaveTextFileAsync($"trackferry-backup-{DateTime.Now:yyyyMMdd-HHmm}.json", ".json", json);
-        if (saved is not null) BackupSummaryText.Text = $"已导出 ({DateTime.Now:HH:mm})";
+        if (saved is not null) Status("backup", $"已导出 ({DateTime.Now:HH:mm})");
         NotifyFeedback(saved is not null ? $"配置备份已保存：{saved}" : msg);
     }
 
@@ -3745,6 +3591,7 @@ public sealed partial class SettingsPage : Page
             _services.RouteManager.Configure(updated);
             _services.CoreRepository.ConfigureServer(updated);
         }
+        UpdateQualitySummaryText();
         NotifyFeedback($"在家音质已设为：{(tag == "original" ? "原文件" : tag + "k")}");
     }
 
@@ -3767,6 +3614,7 @@ public sealed partial class SettingsPage : Page
             _services.RouteManager.Configure(updated);
             _services.CoreRepository.ConfigureServer(updated);
         }
+        UpdateQualitySummaryText();
         NotifyFeedback($"在外音质已设为：{(tag == "original" ? "原文件" : tag + "k")}");
     }
 
@@ -3878,98 +3726,13 @@ public sealed partial class SettingsPage : Page
         return int.TryParse(text[..2], out var h) && int.TryParse(text[3..], out var m) && h is >= 0 and <= 23 && m is >= 0 and <= 59;
     }
 
-    private void OnOpenPartnersClick(object sender, RoutedEventArgs e)
-        => _services.MainWindow?.NavigateToSection("console", "partners:settings");
-
-    private void ArrangeLibraries(string[]? enabled)
-    {
-        (string Kind, string Name, Expander Card)[] cards = [
-            ("feiniu", "飞牛音乐", FeiniuLibrary), ("navidrome", "Navidrome", NavidromeLibrary), ("jellyfin", "Jellyfin", JellyfinLibrary),
-            ("emby", "Emby", EmbyLibrary), ("files", "音乐文件夹", FilesLibrary)
-        ];
-        var other = new List<string>();
-        var insertAt = 1;
-        foreach (var (kind, name, card) in cards)
-        {
-            var hidden = enabled is { Length: > 0 } && !enabled.Contains(kind);
-            if (hidden) other.Add(name);
-            var parent = hidden ? OtherLibraries : SecLibrary;
-            var position = hidden ? other.Count - 1 : insertAt++;
-            if (parent.Children.IndexOf(card) == position) continue;
-            if (SecLibrary.Children.Contains(card)) SecLibrary.Children.Remove(card);
-            else OtherLibraries.Children.Remove(card);
-            parent.Children.Insert(position, card);
-        }
-        LibraryOrderExpander.Visibility = enabled is { Length: >= 2 } ? Visibility.Visible : Visibility.Collapsed;
-        MoreLibraries.Visibility = other.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        OtherLibrariesNames.Text = string.Join("、", other);
-        OtherLibrariesCount.Text = $"{other.Count} 个未启用";
-        if (other.Count == 0) _moreLibrariesOpen = false;
-        UpdateLibraryToggle();
-    }
-
-    private void UpdateLibraryToggle()
-    {
-        OtherLibraries.Visibility = _moreLibrariesOpen ? Visibility.Visible : Visibility.Collapsed;
-        OtherLibrariesTitle.Text = _moreLibrariesOpen ? "收起其他曲库" : "更多曲库";
-        OtherLibrariesArrow.Glyph = _moreLibrariesOpen ? "\uE70E" : "\uE70D";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MoreLibraries, $"{OtherLibrariesTitle.Text}，{OtherLibrariesCount.Text}");
-    }
-
-    private void OnMoreLibrariesClick(object sender, RoutedEventArgs e)
-    {
-        _moreLibrariesOpen = !_moreLibrariesOpen;
-        UpdateLibraryToggle();
-    }
-
-    private void OnLocalCacheClick(object sender, RoutedEventArgs e) => _services.MainWindow?.NavigateToSection("downloads");
-
-    private void HighlightSection(MenuFlyoutItem item)
-    {
-        if (SectionPicker.Content as string != item.Text) SectionPicker.Content = item.Text;
-    }
-
-    private void OnSettingsViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
-    {
-        if (!IsLoaded || SettingsScroll.Content is not UIElement content) return;
-        (MenuFlyoutItem Tab, FrameworkElement Section)[] sections = [
-            (NavLibraryBtn, SecLibrary), (NavPlayBtn, SecPlay), (NavXiaomiBtn, SecXiaomi),
-            (NavFindBtn, SecFind), (NavDeviceBtn, SecDevice), (NavAboutBtn, SecAbout)
-        ];
-        var active = sections.LastOrDefault(item => item.Section.Visibility == Visibility.Visible &&
-            item.Section.TransformToVisual(content).TransformPoint(default).Y <= SettingsScroll.VerticalOffset + 24);
-        if (SettingsScroll.ScrollableHeight > 0 && SettingsScroll.VerticalOffset >= SettingsScroll.ScrollableHeight - 1)
-            HighlightSection(NavAboutBtn);
-        else if (active.Tab != null) HighlightSection(active.Tab);
-    }
-
-    private void OnJumpSectionClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not MenuFlyoutItem btn || btn.Tag is not string key) return;
-        HighlightSection(btn);
-        FrameworkElement? target = key switch
-        {
-            "library" => SecLibrary,
-            "play" => SecPlay,
-            "xiaomi" => SecXiaomi,
-            "find" => SecFind,
-            "device" => SecDevice,
-            "about" => SecAbout,
-            _ => null
-        };
-        if (target is null) return;
-        var transform = target.TransformToVisual((UIElement)SettingsScroll.Content);
-        var pt = transform.TransformPoint(new global::Windows.Foundation.Point(0, 0));
-        SettingsScroll.ChangeView(null, Math.Max(0, pt.Y - 12), null);
-    }
-
-    // ==================== 辅助工具 ====================
+    private void OnOpenPartnersClick(object sender, RoutedEventArgs e) => Navigate("partners");
 
     private void NotifyFeedback(string msg) => NotifyFeedback(msg, false);
 
     private void NotifyFeedback(string msg, bool failed)
     {
-        StatusFeedbackText.Text = msg;
+        if (!Current) return;
         if (failed) _services.MainWindow?.ShowToast(msg, MainWindow.ToastKind.Error);
         else _services.MainWindow?.ShowToast(msg);
     }

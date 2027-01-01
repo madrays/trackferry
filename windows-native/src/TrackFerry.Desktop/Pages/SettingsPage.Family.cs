@@ -217,6 +217,6 @@ public sealed partial class SettingsPage
 
         await Render();
         await dialog.ShowAsync();
-        if (changed && IsLoaded) await RefreshMultiUserCardAsync();
+        if (changed && IsLoaded) await RefreshAccountAsync();
     }
 }
