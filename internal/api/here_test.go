@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"trackferry/internal/stream"
+	"trackferry/internal/routing"
 )
 
 func TestHereTakesAnOnlineSongOnce(t *testing.T) {
 	t.Parallel()
 	var h here
 	n := 0
-	find := func() (stream.Opener, string, error) { n++; return nil, "歌", nil }
+	find := func() (*routing.Route, error) { n++; return routing.ForTest("歌", ""), nil }
 	a, b := h.take("kuwo:1", find), h.take("kuwo:1", find)
-	if n != 1 || a != b || a.label != "歌" {
+	if n != 1 || a != b || a.rt.Label() != "歌" {
 		t.Fatal(n)
 	}
 	h.drop("kuwo:1", a)
@@ -24,7 +24,7 @@ func TestHereTakesAnOnlineSongOnce(t *testing.T) {
 	}
 	bad := errors.New("x")
 	for range 2 { // what failed is asked for again
-		if x := h.take("kuwo:2", func() (stream.Opener, string, error) { n++; return nil, "", bad }); x.err != bad {
+		if x := h.take("kuwo:2", func() (*routing.Route, error) { n++; return nil, bad }); x.err != bad {
 			t.Fatal(x.err)
 		}
 	}

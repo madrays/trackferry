@@ -679,10 +679,13 @@ func (d *Dispatcher) warm(q *queue) {
 	}
 }
 
-// How long a song must be wanted before it is kept. Tests shorten it.
+// KeepAfter is the minimum playback time for speakers and local players.
+const KeepAfter = 20 * time.Second
+
+// Tests shorten the speaker timers.
 var (
 	keepFetch = time.Minute
-	keepAfter = 20 * time.Second
+	keepAfter = KeepAfter
 )
 
 // keep stores an online song once the speaker has been at it for a while: it fetched it, and

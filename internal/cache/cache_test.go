@@ -437,3 +437,33 @@ func TestAskedFormFallsBackOnTheKeptFile(t *testing.T) {
 		t.Fatal("gave FLAC to a player that said MP3 only")
 	}
 }
+
+func TestKeepExplainsFailure(t *testing.T) {
+	t.Parallel()
+	c, err := Open(t.TempDir(), "", true, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.free = func(string) (int64, error) { return 1 << 40, nil }
+	b := bytes.Repeat([]byte{0xff}, 200<<10)
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Minute))
+	defer cancel()
+	for _, test := range []struct {
+		ctx  context.Context
+		open Opener
+		want error
+	}{
+		{t.Context(), from(b, int64(len(b))), ErrNotForm},
+		{expired, dead, ErrTimeout},
+	} {
+		if err := c.Keep(test.ctx, song("1"), "", test.open, "flac"); !errors.Is(err, test.want) {
+			t.Fatal(err)
+		}
+		if last := c.Status().Last; last == nil || last.OK || last.Reason != test.want.Error() {
+			t.Fatalf("没有说明原因：%+v", last)
+		}
+	}
+	if Reason(errors.Join(ErrWrite, errors.New("private path"))) != ErrWrite.Error() {
+		t.Fatal("存储错误带出了底层细节")
+	}
+}

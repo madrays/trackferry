@@ -956,6 +956,39 @@ class NextAudioTest {
         assertTrue(pinned.readBytes().contentEquals(responseBytes))
     }
 
+    @Test fun onlineProgressUsesThePlayingItemAndStopsAfterConfirmation() = withPair { phone, player ->
+        responseType = "application/json"
+        responseBytes = """{"done":true}""".toByteArray()
+        val online = queue[1].copy(id = "online:site:12", sourceKey = "site",
+            streamUrl = api.streamUrl(base, "online:site:12", "original"))
+        fun reports() = requests.filter { it.url.encodedPath.endsWith("/online/progress") }
+        val looper = shadowOf(Looper.getMainLooper())
+        phone.playQueue(listOf(online))
+        player.running = false
+        player.at = 37_000L
+        looper.idleFor(Duration.ofSeconds(6))
+        assertTrue(reports().isEmpty())
+        player.running = true
+        withTimeout(5_000L) {
+            while (reports().isEmpty()) {
+                looper.idleFor(Duration.ofMillis(100))
+                delay(5)
+            }
+        }
+        val req = reports().single()
+        assertEquals("PUT", req.method)
+        assertEquals("Bearer " + config.deviceToken, req.header("Authorization"))
+        val buffer = okio.Buffer()
+        req.body!!.writeTo(buffer)
+        val sample = JSONObject(buffer.readUtf8())
+        assertEquals("site:12", sample.getString("online"))
+        assertEquals(37_000L, sample.getLong("position_ms"))
+        assertEquals(phone.occurrence, sample.getLong("play"))
+        player.at += 7_000L
+        looper.idleFor(Duration.ofSeconds(7))
+        assertEquals(1, reports().size)
+    }
+
     @Test fun libraryCodecPreferenceDoesNotRewriteOnlineHintsOrCustomStreams() = withPlayer { phone, player ->
         AppPreferences(context).saveWebCodec("aac")
         val online = queue[1].copy(id = "online:site:12", sourceKey = "site", qualityLabel = "WMA",

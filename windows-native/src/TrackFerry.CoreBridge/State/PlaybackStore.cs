@@ -71,7 +71,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private CancellationTokenSource? _seekOperation;
     private long _playRequestGeneration; // 只标识本机播放，远端操作跟随当前视角的 _queueRequest。
     // A reload gets a new request generation but keeps the same listening event.
-    private sealed record LocalHistory(long Generation, bool Recorded = false);
+    private sealed record LocalHistory(long Generation, bool Recorded = false)
+    {
+        public DateTimeOffset NextReport;
+        public Task<bool>? OnlineReport;
+    }
     private LocalHistory? _history;
     private bool _engineStopped;
 

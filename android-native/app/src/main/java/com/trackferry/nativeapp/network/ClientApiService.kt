@@ -948,6 +948,19 @@ class ClientApiService(
             }
         }
 
+    /** 返回 true 表示本次播放不用再报。旧服务没有这个接口，播放照常。 */
+    internal suspend fun reportOnlineProgress(
+        baseUrl: String, token: String, key: String, play: Long, positionMs: Long,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("online", key).put("play", play).put("position_ms", positionMs)
+        val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/online/progress", token)
+            .put(payload.toString().toRequestBody(jsonMediaType)).build()
+        baseClient.newCall(req).execute().use { resp ->
+            resp.code == 404 || resp.code == 405 ||
+                resp.isSuccessful && JSONObject(resp.body?.string().orEmpty()).optBoolean("done")
+        }
+    }
+
     suspend fun reportPlaylistProgress(
         baseUrl: String,
         token: String,

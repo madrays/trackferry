@@ -642,8 +642,6 @@ func serve() error {
 		}
 		return d.Name
 	}
-	// athome: a song from a music server people added that they did not ask to keep here.
-	athome := func(source string) bool { return sources.Shapes(source) && !servers.Keeps(source) }
 	dispatcher := &takeover.Dispatcher{Live: hub, Name: speakerName, Engine: engine, Store: st, Router: router, Streams: streams, Log: log,
 		// Lossless songs reach it as MP3 when it is set so, or is a model known to stay silent on
 		// them. What cannot be converted (no ffmpeg, not 飞牛's) is played as it is.
@@ -691,33 +689,8 @@ func serve() error {
 			}
 			return kept.Opener(f, p, remote)
 		},
-		Keep: func(rt *routing.Route) {
-			if kept == nil || athome(rt.Found().Candidate.Source) {
-				return
-			}
-			defer logx.Recover(log, "缓存")
-			kctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
-			f := rt.Found()
-			form := ""
-			open := sources.Opener(f)
-			original := false
-			if sources.Shapes(f.Candidate.Source) {
-				form = "mp3"
-				if servers.KeepsOriginal(f.Candidate.Source) && cache.Keeps(f.Candidate.Format) {
-					form = f.Candidate.Format
-					original = true
-				}
-				open = sources.OpenerFor(f, online.Player{Format: form, Original: original})
-			}
-			err := kept.Keep(kctx, f, rt.Asked(), open, form)
-			if original && (errors.Is(err, cache.ErrFetch) || errors.Is(err, cache.ErrNotForm) || errors.Is(err, cache.ErrTooBig)) {
-				err = kept.Keep(kctx, f, rt.Asked(), sources.OpenerFor(f, online.Player{Format: "mp3"}), "")
-			}
-			if err != nil && ctx.Err() == nil {
-				log.Warn("缓存　没有存下", "音频", rt.Label(), "原因", cache.Reason(err))
-			}
-		}}
+	}
+	configureSongKeeper(ctx, dispatcher, kept, sources, servers)
 	obs := observe.New(xm, st, log, observe.DefaultIntervalMS*time.Millisecond)
 	obs.Apply(observe.LoadPrefs(ctx, st))
 	obs.Live = hub
@@ -726,13 +699,6 @@ func serve() error {
 	dispatcher.FavoriteReport, dispatcher.PutReport = shelf.WriteFavorites, shelf.WriteNamed
 	dispatcher.CreatePlaylist, dispatcher.PutPlaylist = shelf.CreateLocal, shelf.Put
 	dispatcher.RecordProgress = shelf.RecordPlaylistProgress
-	if kept != nil {
-		dispatcher.Skipped = func(rt *routing.Route, why string) {
-			if !athome(rt.Found().Candidate.Source) {
-				kept.Skipped(rt.Found().Candidate.Title, why)
-			}
-		}
-	}
 	dispatcher.Create = func(ctx context.Context, name string) (string, error) {
 		l, err := shelf.Create(ctx, name)
 		return l.Name, err

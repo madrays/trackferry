@@ -19,7 +19,6 @@ import (
 	"trackferry/internal/library"
 	"trackferry/internal/names"
 	"trackferry/internal/online"
-	"trackferry/internal/routing"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
 )
@@ -543,33 +542,14 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			if download {
 				w.Header().Set("Content-Disposition", `attachment; filename="online-track.mp3"`)
 			}
-			x := s.here.take(onlineKey, func() (stream.Opener, string, error) {
-				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
-				defer cancel()
-				title, artist := r.URL.Query().Get("title"), r.URL.Query().Get("artist")
-				if len(title)+len(artist) > 600 {
-					title, artist = "", ""
-				}
-				f, err := s.Router.TakeOnline(ctx, onlineKey, title, artist)
-				if err != nil {
-					return nil, "", err
-				}
-				rt := routing.FromOnline(f)
-				return s.Dispatcher.Open(rt, online.Player{Browser: true}), rt.Label(), nil
-			})
+			x := s.takeOnline(r, onlineKey)
 			switch {
 			case errors.Is(x.err, online.ErrGone):
 				writeError(w, http.StatusNotFound, "gone", x.err.Error())
 			case x.err != nil:
 				writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+x.err.Error())
 			default:
-				s.Stream.ProxyHere(w, r, func(ctx context.Context, rng string) (*http.Response, error) {
-					resp, err := x.open(ctx, rng)
-					if err != nil && ctx.Err() == nil {
-						s.here.drop(onlineKey, x)
-					}
-					return resp, err
-				}, onlineKey, x.label)
+				s.proxyOnline(w, r, onlineKey, x, download, false)
 			}
 			return
 		}

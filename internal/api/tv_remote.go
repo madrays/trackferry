@@ -53,6 +53,9 @@ func (s *Server) tvSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	update := s.Remote.Sync(id, h)
+	if update.PlaybackNew {
+		s.localProgress(playbackOwner(r), p.Current.Online, h.Epoch+":"+p.Entry, p.Position, p.Phase == "playing")
+	}
 	if update.PlaybackNew && s.Lists != nil && p.PlaylistID != "" && p.SessionMS > 0 && (p.Phase == "playing" || p.Phase == "paused" || p.Phase == "ended") {
 		s.recordTVProgress(r.Context(), p)
 	}

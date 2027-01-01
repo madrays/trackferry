@@ -130,7 +130,20 @@ public sealed partial class PlaybackStore
     private void ObserveLocalStart(TrackItem song, in TfAudioClockSnapshot clock)
     {
         var generation = Volatile.Read(ref _playRequestGeneration);
-        if (Volatile.Read(ref _history) is not { Recorded: false } history || history.Generation != generation) return;
+        if (Volatile.Read(ref _history) is not { } history || history.Generation != generation) return;
+        // 切去看音箱时本机可能仍在出声。只取引擎时钟，不用界面上预览的拖动位置。
+        if (history.Recorded)
+        {
+            if (clock.IsPlaying != 0 && !clock.SourceFlags.HasFlag(AudioSourceFlags.AwaitingOutput) &&
+                !(_hasPendingSeek || _isUserScrubbing || _barScrubbing) && song.Id.Contains(':') &&
+                _repository is CoreMusicRepository repo && history.NextReport <= _utcNowProvider() &&
+                history.OnlineReport is not ({ IsCompleted: false } or { IsCompletedSuccessfully: true, Result: true }))
+            {
+                history.NextReport = _utcNowProvider().AddSeconds(5);
+                history.OnlineReport = repo.ReportOnlineProgressAsync(song.Id, generation, clock.PositionSeconds);
+            }
+            return;
+        }
         if (clock.SourceFlags.HasFlag(AudioSourceFlags.AwaitingOutput) || clock.PositionSeconds <= 0)
         {
             if (clock.IsPlaying == 0 && LocalPlaying && generation == _adoptedGeneration)

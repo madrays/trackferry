@@ -4062,7 +4062,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         => SendJsonAsync(HttpMethod.Put, "/api/cache", new { limit_mb = limitMb }, limitMb < 0 ? "缓存上限已设为不限。" : $"缓存上限已设为 {(limitMb >= 1024 ? $"{limitMb / 1024} GB" : $"{limitMb} MB")}。", ct);
 
     public Task<ApiActionResult> SaveCacheSongsAsync(bool on, CancellationToken ct = default)
-        => SendJsonAsync(HttpMethod.Put, "/api/cache", new { on }, on ? "已开启：音箱放满 20 秒的线上歌留一份。" : "已关闭：每次都从线上取。", ct);
+        => SendJsonAsync(HttpMethod.Put, "/api/cache", new { on }, on ? "已开启。线上歌听满约 20 秒后，服务器会存下整首。" : "已关闭：每次都从线上取。", ct);
 
     public Task<ApiActionResult> ClearStoragePartAsync(string kind, CancellationToken ct = default)
         => SendJsonAsync(HttpMethod.Delete, $"/api/storage/{Uri.EscapeDataString(kind)}", null, $"已清空「{kind}」缓存。", ct);
