@@ -12,7 +12,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
             <!-- 1:1 Web bd-head：第一行平台切换（带真实原厂图标） + 第二行榜单切换（带曲库命中数） -->
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="10" Margin="-6,0,0,0">
                 <ScrollViewer Style="{StaticResource TfActionScroll}">
                     <StackPanel x:Name="PlatformsBar" Orientation="Horizontal" Spacing="8" />
                 </ScrollViewer>

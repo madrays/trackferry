@@ -784,9 +784,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.allSongsRows(
 
 @Composable
 private fun ShelfHeading(title: String, note: String, size: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = Ink, fontSize = size, fontWeight = FontWeight.SemiBold, letterSpacing = .5.sp)
-        Text(note, Modifier.padding(bottom = 2.dp), color = Muted.copy(alpha = .8f), fontSize = 12.sp, maxLines = 1)
+        Text(note, color = Muted.copy(alpha = .8f), fontSize = 12.sp, maxLines = 1)
     }
 }
 

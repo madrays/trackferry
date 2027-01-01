@@ -81,9 +81,9 @@
             <InfoBar x:Name="ErrorBar" Severity="Error" IsClosable="False" IsOpen="False" />
             <StackPanel x:Name="AlbumsSection" Spacing="10" Visibility="Collapsed">
                 <Grid>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="专辑" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                        <TextBlock x:Name="AlbumsCountText" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock Text="专辑" VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock x:Name="AlbumsCountText" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Style="{StaticResource TfIconButtonStyle}" Tag="-1" Click="OnAlbumsRailStep" Width="30" Height="30" Padding="0" ToolTipService.ToolTip="往前"><controls:MorphIcon Kind="Left" Size="12" /></Button>

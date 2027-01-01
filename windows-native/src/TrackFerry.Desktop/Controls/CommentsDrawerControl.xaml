@@ -58,7 +58,7 @@
                 <StackPanel Grid.Row="1" Spacing="4">
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <TextBlock
-                            x:Name="SongTitleText"
+                            x:Name="SongTitleText" VerticalAlignment="Center"
                             Text=""
                             FontSize="16"
                             FontWeight="SemiBold"
@@ -69,7 +69,7 @@
                             x:Name="SongArtistText"
                             Text=""
                             FontSize="13.5"
-                            VerticalAlignment="Bottom"
+                            VerticalAlignment="Center"
                             TextTrimming="CharacterEllipsis"
                             Foreground="{ThemeResource TfInk2Brush}" />
                     </StackPanel>

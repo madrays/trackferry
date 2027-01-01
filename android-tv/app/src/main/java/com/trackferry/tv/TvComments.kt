@@ -230,9 +230,10 @@ internal fun CommentsPanel(nas: NasConnection, title: String, artist: String, on
         }
     }
     Column(modifier) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("热评", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-            FitText(if (first.items.isEmpty()) "这首歌的热评还没取到" else "共 ${likes(first.total)} 条 · ${first.source}", Modifier.weight(1f).padding(bottom = 5.dp), color = Muted, fontSize = 14.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            // 大字和旁边的小字行框居中后，热评两个字的字面还低约 1dp。
+            Text("热评", Modifier.offset(y = (-1).dp), color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+            FitText(if (first.items.isEmpty()) "这首歌的热评还没取到" else "共 ${likes(first.total)} 条 · ${first.source}", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
             tools()
         }
         LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {

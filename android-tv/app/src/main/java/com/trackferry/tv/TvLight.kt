@@ -212,7 +212,8 @@ internal fun TvButton(
             // 车机上只加大能点的地方，光条还贴着字
             Modifier.align(Alignment.Center).then(if (car == null) Modifier.fillMaxHeight() else Modifier.height(height)).lightMark(focused, selected, enabled = enabled, inset = look.pad).padding(horizontal = look.pad),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            // 垂直留白为奇数像素时，把余下的一像素留在下方。
+            verticalAlignment = Alignment.Vertical { size, space -> (space - size) / 2 },
         ) {
             if (icon != null) icon() else glyph?.let { StageIcon(it, Modifier.size(look.icon), ink) }
             FitText(label, color = ink, fontSize = text, fontWeight = if (primary || selected) FontWeight.SemiBold else FontWeight.Medium)

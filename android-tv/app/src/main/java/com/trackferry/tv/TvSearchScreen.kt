@@ -632,7 +632,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
 
 @Composable
 private fun SearchHeading(title: String, note: String = "") {
-    Row(Modifier.padding(top = 6.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.padding(top = 6.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         if (note.isNotEmpty()) Text(note, color = Muted, fontSize = 12.sp)
     }

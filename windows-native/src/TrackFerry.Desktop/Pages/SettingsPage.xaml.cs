@@ -3668,7 +3668,7 @@ public sealed partial class SettingsPage : Page
             var row = new Grid { ColumnSpacing = 10 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var info = new StackPanel { Spacing = 1 };
+            var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             var (label, tone) = item.Status;
             var color = tone switch
             {

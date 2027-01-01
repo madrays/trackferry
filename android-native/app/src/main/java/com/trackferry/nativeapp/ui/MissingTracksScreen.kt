@@ -478,6 +478,7 @@ fun MissingTracksScreen(
                     )
                     if (sortedSongs.isNotEmpty()) {
                         FlowRow(
+                            itemVerticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                             modifier = Modifier.padding(top = DesignTokens.Layout.gutterDp),

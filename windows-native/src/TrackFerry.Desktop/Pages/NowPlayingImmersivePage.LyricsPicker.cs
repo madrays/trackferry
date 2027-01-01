@@ -229,6 +229,7 @@ public sealed partial class NowPlayingImmersivePage
                     titleRow.Children.Add(new TextBlock
                     {
                         Text = sourceName,
+                        VerticalAlignment = VerticalAlignment.Center,
                         FontSize = 13.5,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = new SolidColorBrush(palette.Ink)
@@ -236,6 +237,7 @@ public sealed partial class NowPlayingImmersivePage
 
                     var formatBadge = new Border
                     {
+                        VerticalAlignment = VerticalAlignment.Center,
                         CornerRadius = new CornerRadius(6),
                         Padding = new Thickness(6, 1, 6, 1),
                         Background = new SolidColorBrush(palette.Bg),

@@ -352,7 +352,7 @@ internal fun PlaylistsCatalogScreenV2(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp),
                 ) {
                     Text(
@@ -366,7 +366,6 @@ internal fun PlaylistsCatalogScreenV2(
                         text = "${sourceFiltered.size} 个",
                         color = palette.ink2,
                         fontSize = DesignTokens.TypeSize.body,
-                        modifier = Modifier.padding(bottom = DesignTokens.Layout.dockCapsulePaddingDp / 2),
                     )
                 }
                 Row(
@@ -831,7 +830,7 @@ private fun OnlineArtistAlbumsRail(app: TrackFerryApp?, artist: OnlineShelf, onO
     if (items.isEmpty()) return
     val tile = DesignTokens.Layout.playerCoverDp
     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(text = "专辑", color = palette.inkBright, fontSize = DesignTokens.TypeSize.sheetTitle, fontWeight = FontWeight.SemiBold)
             if (info.first > 0) {
                 Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))

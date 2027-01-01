@@ -734,12 +734,12 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "搜索",
-                    color = palette.inkBright,
+                val titleStyle = TextStyle(
                     fontSize = DesignTokens.TypeSize.displayLarge,
+                    lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
                     fontWeight = FontWeight.Bold,
                 )
+                Text("搜索", color = palette.inkBright, style = titleStyle, modifier = Modifier.wholeLine(titleStyle))
                 Box(
                     modifier = Modifier
                         .height(DesignTokens.Layout.chipHeightDp)

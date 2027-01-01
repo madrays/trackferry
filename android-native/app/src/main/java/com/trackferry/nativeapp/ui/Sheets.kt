@@ -297,7 +297,7 @@ fun QueueBottomSheet(
     GlassBottomSheet(
         visible = visible,
         title = "播放列表",
-        bodyPadding = DesignTokens.Layout.spaceLgDp,
+        insetRows = true,
         onDismiss = onDismiss,
         showBack = showBack,
         onBack = onBack,
@@ -1618,9 +1618,7 @@ internal fun CommentsSheetContent(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .alignByBaseline()
-                    .weight(1f, fill = false),
+                modifier = Modifier.weight(1f, fill = false),
             )
             if (trackArtist.isNotBlank()) {
                 Text(
@@ -1629,7 +1627,6 @@ internal fun CommentsSheetContent(
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.alignByBaseline(),
                 )
             }
         }
@@ -4133,6 +4130,7 @@ fun OutputBottomSheet(
     GlassBottomSheet(
         visible = visible,
         title = "切换输出",
+        insetRows = true,
         onDismiss = onDismiss,
         showBack = showBack,
         onBack = onBack,

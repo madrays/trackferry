@@ -40,16 +40,23 @@
     <x:Double x:Key="TfCompactHeight">26</x:Double>
     <CornerRadius x:Key="TfControlRadius">10</CornerRadius>
     <CornerRadius x:Key="TfCompactRadius">8</CornerRadius>
+    <!-- 系统输入模板用 Padding 排输入内容和占位符，二者平分原有的上下留白。 -->
+    <Thickness x:Key="TfInputPadding">10,5.5,6,5.5</Thickness>
     <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+        <Setter Property="Padding" Value="{StaticResource TfInputPadding}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="CornerRadius" Value="{StaticResource TfControlRadius}" />
     </Style>
     <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
+        <Setter Property="Padding" Value="{StaticResource TfInputPadding}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="CornerRadius" Value="{StaticResource TfControlRadius}" />
     </Style>
     <!-- DefaultDropDownButtonStyle 只在 WinUI 内部，这里引用会在打开页面时报错。不写 BasedOn，默认模板照样生效。 -->
     <Style TargetType="DropDownButton">
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Padding" Value="11,5.5,11,5.5" />
         <Setter Property="MinHeight" Value="{StaticResource TfControlHeight}" />
         <Setter Property="CornerRadius" Value="{StaticResource TfControlRadius}" />
     </Style>

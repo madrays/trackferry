@@ -1565,6 +1565,7 @@ private fun FolderSectionHead(title: String, count: Int, tools: @Composable () -
     ) {
         Row(
             modifier = Modifier.align(Alignment.CenterVertically),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.folderTagRadiusDp),
         ) {
             Text(
@@ -1572,13 +1573,11 @@ private fun FolderSectionHead(title: String, count: Int, tools: @Composable () -
                 color = palette.inkBright,
                 fontSize = DesignTokens.TypeSize.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.alignByBaseline(),
             )
             Text(
                 text = grouped(count),
                 color = palette.ink3,
                 fontSize = DesignTokens.TypeSize.caption,
-                modifier = Modifier.alignByBaseline(),
             )
         }
         Row(

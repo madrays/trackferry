@@ -191,6 +191,7 @@ public sealed partial class SpeakersPage
             Child = new TextBlock
             {
                 Text = pair.Verified ? $"已启用 · {shortRoute}" : "待实测确认",
+                VerticalAlignment = VerticalAlignment.Center,
                 FontSize = 11.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = new SolidColorBrush(statusColor)
@@ -720,7 +721,7 @@ public sealed partial class SpeakersPage
 
                 var meta = new StackPanel { Spacing = 4 };
                 var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                titleLine.Children.Add(new TextBlock { Text = spec.Title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
+                titleLine.Children.Add(new TextBlock { Text = spec.Title, VerticalAlignment = VerticalAlignment.Center, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(palette.Ink) });
                 if (!string.IsNullOrWhiteSpace(spec.Badge))
                 {
                     titleLine.Children.Add(new Border

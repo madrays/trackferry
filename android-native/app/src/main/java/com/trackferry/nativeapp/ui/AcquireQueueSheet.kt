@@ -575,6 +575,7 @@ internal fun AcquireQueueDialog(
                             fontSize = DesignTokens.TypeSize.micro,
                         )
                         Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                         ) {
@@ -598,6 +599,7 @@ internal fun AcquireQueueDialog(
                     }
                 }
                 Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                 ) {

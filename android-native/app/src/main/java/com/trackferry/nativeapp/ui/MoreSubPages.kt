@@ -7834,6 +7834,7 @@ FolderSettingCard(
                 if (subsonicServers.isEmpty() && !showAddSubsonic) {
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
+                        itemVerticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                     ) {
@@ -7952,7 +7953,7 @@ FolderSettingCard(
                     return@SettingAccordionCard
                 }
                 @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                     if (acquireReady) {
                         if (extraUi.acquireScanning) PlaybackSpinner()
                         SubActionPill(if (extraUi.acquireScanning) "通知中" else "扫描曲库", enabled = !extraUi.acquireScanning) {
@@ -8717,7 +8718,7 @@ FolderSettingCard(
                     val templates = if (pKey == "generic") extraUi.jsonDrafts else extraUi.textDrafts
                     HookMessages(app, extraUi.hookData, hookDraftEvents.toList(), eventWords, templates, hookDraftKeyword, pKey == "generic", extraUi.savingHookId == null)
                     Spacer(Modifier.height(DesignTokens.Layout.dockBottomMarginDp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                         SubActionPill(if (editingHookId != null) "保存修改" else "保存目标", enabled = extraUi.savingHookId == null, accent = true, modifier = Modifier.weight(1f)) {
                             val saveId = editingHookId
                             val isEdit = saveId != null

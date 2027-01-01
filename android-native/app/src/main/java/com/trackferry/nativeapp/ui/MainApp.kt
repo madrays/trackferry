@@ -1219,10 +1219,8 @@ fun TrackFerryRoot(
                     onDismiss = { if (listen || displayRoute == SheetRoute.PlaybackMembers) popSheet() else clearSheets() },
                     headerAction = sheetHeaderAction,
                     showBack = sheetStack.size > 1,
-                    bodyPadding = when (displayRoute) {
-                        SheetRoute.Queue, SheetRoute.Output, SheetRoute.SwitchOutput -> DesignTokens.Layout.spaceLgDp
-                        else -> DesignTokens.Layout.gutterDp
-                    },
+                    insetRows = displayRoute == SheetRoute.Queue || displayRoute == SheetRoute.Output ||
+                        displayRoute == SheetRoute.SwitchOutput,
                     onBack = {
                         app.haptics.lightTick()
                         popSheet()
