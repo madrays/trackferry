@@ -1346,7 +1346,7 @@ internal fun NeteasePlaylistDetailScreen(
                         val trackIdx = playableTracks.indexOfFirst { it === entry.track }
                         if (trackIdx >= 0) {
                             rowPlayback.play(entry.ref, playableTracks[trackIdx].id) {
-                                app?.playbackController?.playQueue(playableTracks, trackIdx, playlistId = playlist.id, ordered = orderedOnce)
+                                app?.playbackController?.playQueue(playableTracks, trackIdx, playlistId = playlist.id, ordered = orderedOnce, picked = true)
                                     ?: onPlayTracks(playableTracks, trackIdx)
                             }
                         } else {
@@ -2466,7 +2466,7 @@ internal fun PlaylistDetailScreen(
                     val start: () -> Unit = {
                         val at = view?.positions?.getOrNull(rowIndex)
                         if (at == null) actions?.searchFor("${track.title} ${track.artist}".trim())
-                        else app?.playbackController?.playQueue(playableSorted, at, playlistId = listGuid, ordered = orderedOnce)
+                        else app?.playbackController?.playQueue(playableSorted, at, playlistId = listGuid, ordered = orderedOnce, picked = true)
                             ?: onPlayFromIndex(playableSorted, at)
                     }
                     FavoriteEntryRow(
@@ -3074,7 +3074,7 @@ internal fun AlbumDetailScreen(
                 showDivider = idx < orderedTracks.lastIndex,
                 onClick = {
                     app?.haptics?.mediumClick()
-                    app?.playbackController?.playQueue(orderedTracks, idx, playlistId = activeAlbumListId, ordered = orderedOnce)
+                    app?.playbackController?.playQueue(orderedTracks, idx, playlistId = activeAlbumListId, ordered = orderedOnce, picked = true)
                         ?: onPlayFromIndex(orderedTracks, idx)
                 },
                 onToggleFavorite = { onToggleFavorite(track.id) },

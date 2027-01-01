@@ -1062,7 +1062,7 @@ public sealed partial class LibraryPage
         try
         {
             await _services.PlaybackStore.PlayQueueAsync(detail.Tracks, index,
-                sourcePlaylistId: detail.ListId, ordered: detail.Listening.Ordered);
+                sourcePlaylistId: detail.ListId, ordered: detail.Listening.Ordered, picked: true);
         }
         catch (Exception)
         {

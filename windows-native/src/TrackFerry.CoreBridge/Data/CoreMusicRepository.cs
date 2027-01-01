@@ -1734,12 +1734,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         string? mode = null,
         string? listName = null,
         string? playlistId = null,
-        CancellationToken ct = default, Action<string>? notice = null)
-        => SendQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice: notice);
+        CancellationToken ct = default, Action<string>? notice = null, bool picked = false)
+        => SendQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice: notice, picked: picked);
 
     internal async Task<bool> SendQueueAsync(OutputTargetKind targetKind, string targetId, IReadOnlyList<TrackItem> queue,
         int index, TimeSpan position, string? mode, string? listName, string? playlistId, CancellationToken ct,
-        Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null)
+        Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, bool picked = false)
     {
         if (!HomeControlAllowed || queue.Count == 0) return false;
         if (IsSandboxMode)
@@ -1757,7 +1757,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
         else if (queue.Count > State.ListRules.MaxQueue)
         {
-            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice).ConfigureAwait(false); }
+            try { return await SendLongQueueAsync(targetKind, targetId, queue, index, position, mode, listName, playlistId, ct, notice, picked).ConfigureAwait(false); }
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or InvalidOperationException or OperationCanceledException) { return false; }
         }
         var targetType = targetKind is OutputTargetKind.AndroidTv or OutputTargetKind.DlnaRenderer ? "tv" : "speaker";
@@ -1792,7 +1792,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         }
         if (tvWindow || targetKind == OutputTargetKind.AndroidTv && registerUndo != null)
             return await SendTvLoadAsync(targetId, body, total, ct, registerUndo).ConfigureAwait(false);
-        var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff", body, ct, waitForConfirmation: true).ConfigureAwait(false);
+        var (ok, text) = await SendClientV1Async(HttpMethod.Post, "/api/client/v1/handoff" + (picked ? "?picked=1" : ""), body, ct, waitForConfirmation: true).ConfigureAwait(false);
         return HomeControlAllowed && !ct.IsCancellationRequested && HandoffReply(ok, text, notice);
     }
 

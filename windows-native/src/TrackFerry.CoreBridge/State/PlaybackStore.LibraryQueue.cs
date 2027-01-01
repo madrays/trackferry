@@ -107,7 +107,7 @@ public sealed partial class PlaybackStore
         if (target.Kind != OutputTargetKind.LocalDesktop)
         {
             await PushQueueToTargetAsync(target, state.Tracks, state.Index, playlistId: state.PlaylistId,
-                startPosition: position, ct: ct, ordered: state.Mode == PlaybackMode.Sequential).ConfigureAwait(false);
+                startPosition: position, ct: ct, ordered: state.Mode == PlaybackMode.Sequential, picked: trackId != null).ConfigureAwait(false);
             return;
         }
         var queue = new SelectionPlaybackQueue(state.Tracks, () => account == repository.AccountGeneration, state.OriginalRanks);
@@ -187,7 +187,7 @@ public sealed partial class PlaybackStore
             if (!local)
             {
                 var rows = await Task.Run(() => candidate.Complete(ct), ct).ConfigureAwait(false);
-                return Current() && await PushQueueToTargetAsync(target, rows, selection.Index, "全部歌曲", ct: ct).ConfigureAwait(false);
+                return Current() && await PushQueueToTargetAsync(target, rows, selection.Index, "全部歌曲", ct: ct, picked: start != null).ConfigureAwait(false);
             }
             await RunOnUiAsync(() =>
             {

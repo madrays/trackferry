@@ -831,7 +831,7 @@ fun ChartsScreen(
                                     else {
                                         val at = playableVisible.indexOfFirst { it === item }
                                         if (at >= 0) rowPlayback.play(rowKey, item.track.id) {
-                                            app?.playbackController?.playQueue(playableTracks, at) ?: onPlayTrack(item.track)
+                                            app?.playbackController?.playQueue(playableTracks, at, picked = true) ?: onPlayTrack(item.track)
                                         }
                                     }
                                 }

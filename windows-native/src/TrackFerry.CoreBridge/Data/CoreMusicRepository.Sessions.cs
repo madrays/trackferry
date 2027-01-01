@@ -332,7 +332,7 @@ public sealed partial class CoreMusicRepository
     }
 
     private async Task<bool> SendLongQueueAsync(OutputTargetKind kind, string target, IReadOnlyList<TrackItem> queue,
-        int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct, Action<string>? notice)
+        int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct, Action<string>? notice, bool picked)
     {
         var account = AccountGeneration;
         if (!HomeControlAllowed || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
@@ -346,11 +346,11 @@ public sealed partial class CoreMusicRepository
         }, ct).ConfigureAwait(false);
         if (GetInt(state, "skipped") != 0 || GetInt(state, "total") != queue.Count ||
             GetInt(state, "index", -1) != index || GetStr(state, "id") is not { Length: > 0 } session) return false;
-        return await SendRelayAsync(kind, target, new { session }, position, mode, list, playlist, account, ct, notice: notice).ConfigureAwait(false);
+        return await SendRelayAsync(kind, target, new { session }, position, mode, list, playlist, account, ct, notice: notice, picked: picked).ConfigureAwait(false);
     }
 
     internal async Task<bool> SendRelayAsync(OutputTargetKind kind, string target, object from, TimeSpan position,
-        string? mode, string? list, string? playlist, long account, CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null)
+        string? mode, string? list, string? playlist, long account, CancellationToken ct, Action<Func<Task<bool>>>? registerUndo = null, Action<string>? notice = null, bool picked = false)
     {
         if (!HomeControlAllowed || account != AccountGeneration || ct.IsCancellationRequested ||
             kind is not (OutputTargetKind.XiaoAiSpeaker or OutputTargetKind.DlnaRenderer or OutputTargetKind.AndroidTv)) return false;
@@ -369,7 +369,7 @@ public sealed partial class CoreMusicRepository
             body["wait_for_confirmation"] = true;
         }
         if (kind == OutputTargetKind.AndroidTv) return await SendTvLoadAsync(target, body, 0, ct, registerUndo).ConfigureAwait(false);
-        var (ok, raw) = await SendClientV1Async(HttpMethod.Post, path, body, ct, waitForConfirmation: true).ConfigureAwait(false);
+        var (ok, raw) = await SendClientV1Async(HttpMethod.Post, path + (picked ? "?picked=1" : ""), body, ct, waitForConfirmation: true).ConfigureAwait(false);
         return account == AccountGeneration && HomeControlAllowed && !ct.IsCancellationRequested &&
             HandoffReply(ok, raw, notice);
     }

@@ -2931,7 +2931,12 @@ paths:
   /api/client/v1/handoff:
     post:
       summary: 将当前播放队列与进度接力至小爱音箱或电视
-      description: 音箱和投屏不能接收当前曲目时返回 409 cannot_push，原播放继续。列表保留全部条目。
+      description: 整单接力按 index 起找可推送条目。换歌时位置归零，列表保留全部条目。明确点选的曲目不能推送时返回 409 cannot_push。
+      parameters:
+        - name: picked
+          in: query
+          description: 明确点选单曲时传 1，随机、整单和续播省略。
+          schema: {type: integer, enum: [1]}
       tags: [Outputs]
       security:
         - DeviceBearer: []

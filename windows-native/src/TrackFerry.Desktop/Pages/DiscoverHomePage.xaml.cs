@@ -815,7 +815,7 @@ public sealed partial class DiscoverHomePage : Page
             row.Tapped += async (_, args) =>
             {
                 if (MvMark.FromButton(args.OriginalSource, row)) return;
-                await _services.PlaybackStore.PlayQueueAsync(_quickPicks, idx);
+                await _services.PlaybackStore.PlayQueueAsync(_quickPicks, idx, picked: true);
             };
             MvMark.AttachContextMenu(row, t, _services);
 

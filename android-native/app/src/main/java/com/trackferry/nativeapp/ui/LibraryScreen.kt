@@ -580,7 +580,7 @@ fun LibraryScreen(
                 activeOutput = activeOutput,
                 onOpenOutputSheet = onOpenOutputSheet,
                 onBack = { if (active) back() },
-                onPlayFolderQueue = { tracks, startIndex, startFromMs, listId, ordered ->
+                onPlayFolderQueue = { tracks, startIndex, startFromMs, listId, ordered, picked ->
                     val ctrl = application?.playbackController
                     if (ctrl != null) {
                         ctrl.playQueue(
@@ -588,7 +588,7 @@ fun LibraryScreen(
                             startIndex = startIndex,
                             startFromMs = startFromMs,
                             playlistId = listId,
-                            ordered = ordered,
+                            ordered = ordered, picked = picked,
                         )
                     } else {
                         onPlayQueue(tracks, startIndex)

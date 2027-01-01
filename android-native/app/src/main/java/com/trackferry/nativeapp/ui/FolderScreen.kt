@@ -425,7 +425,7 @@ fun FolderBrowseScreen(
     activeOutput: OutputTarget,
     onOpenOutputSheet: () -> Unit,
     onBack: () -> Unit,
-    onPlayFolderQueue: (tracks: List<Track>, startIndex: Int, startFromMs: Long, listId: String?, ordered: Boolean) -> Unit,
+    onPlayFolderQueue: (tracks: List<Track>, startIndex: Int, startFromMs: Long, listId: String?, ordered: Boolean, picked: Boolean) -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
     onOpenVideo: (String, List<MvItem>, MvItem) -> Unit,
 ) {
@@ -611,7 +611,7 @@ fun FolderBrowseScreen(
                     return@launch
                 }
                 onPlayFolderQueue(queue.tracks, index, saved?.positionMs ?: 0L,
-                    if (read != null) queue.listId else queue.playbackId.ifBlank { queue.listId }, restart || queue.listening.ordered)
+                    if (read != null) queue.listId else queue.playbackId.ifBlank { queue.listId }, restart || queue.listening.ordered, false)
             } finally { playing = "" }
         }
     }
@@ -1360,11 +1360,11 @@ fun FolderBrowseScreen(
                                                             else full.tracks.indexOfFirst { it.id == track.id }
                                                         if (index < 0) failed("曲目已移走，请刷新文件夹")
                                                         else if (full.tracks.size > ListRules.MAX_QUEUE) app?.playbackController?.playLargeFolder(FolderPlayback(folder.id, false, trackSort, track.id))
-                                                        else onPlayFolderQueue(full.tracks, index, 0L, full.listId, full.listening.ordered)
+                                                        else onPlayFolderQueue(full.tracks, index, 0L, full.listId, full.listening.ordered, true)
                                                     }
                                                 } else {
                                                     playJob?.cancel()
-                                                    onPlayFolderQueue(d.tracks, start, 0L, d.listId, d.listening.ordered)
+                                                    onPlayFolderQueue(d.tracks, start, 0L, d.listId, d.listening.ordered, true)
                                                 }
                                             }, onToggleFavorite = { favoriteAction?.invoke(song) }, onOpenMenu = { onOpenTrackMenu(song) })
                                     }

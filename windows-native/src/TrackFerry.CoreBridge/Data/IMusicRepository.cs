@@ -77,7 +77,7 @@ public interface IMusicRepository
 
     Task<IReadOnlyList<OutputTarget>> GetOutputTargetsAsync(CancellationToken ct = default);
     Task PushTrackToRemoteTargetAsync(string targetId, TrackItem track, TimeSpan position, CancellationToken ct = default);
-    Task<bool> HandoffToRemoteAsync(OutputTargetKind targetKind, string targetId, IReadOnlyList<TrackItem> queue, int index, TimeSpan position, string? mode = null, string? listName = null, string? playlistId = null, CancellationToken ct = default, Action<string>? notice = null)
+    Task<bool> HandoffToRemoteAsync(OutputTargetKind targetKind, string targetId, IReadOnlyList<TrackItem> queue, int index, TimeSpan position, string? mode = null, string? listName = null, string? playlistId = null, CancellationToken ct = default, Action<string>? notice = null, bool picked = false)
         => PushTrackToRemoteTargetAsync(targetId, queue[Math.Clamp(index, 0, Math.Max(0, queue.Count - 1))], position, ct).ContinueWith(_ => true, ct);
 
     Task<byte[]?> FetchAuthenticatedBytesAsync(string url, CancellationToken ct = default)

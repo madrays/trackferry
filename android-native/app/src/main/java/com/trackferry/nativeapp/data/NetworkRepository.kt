@@ -1338,7 +1338,7 @@ class NetworkRepository(
             val client = apiService.okHttpClient()
             val timeout = when {
                 path == "/api/lists/playlist-writes/batch" -> 105L
-                body?.optBoolean("wait_for_confirmation") == true || path.endsWith("/handoff") -> 30L
+                body?.optBoolean("wait_for_confirmation") == true || path.substringBefore('?').endsWith("/handoff") -> 30L
                 path.endsWith("/sync") || path == "/api/lists/netease" -> 65L
                 else -> 0L
             }
@@ -2209,6 +2209,7 @@ class NetworkRepository(
         from: JSONObject? = null,
         onUndo: ((suspend () -> Boolean) -> Unit)? = null,
         onSkipped: (Int) -> Unit = {},
+        picked: Boolean = false,
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
@@ -2254,7 +2255,7 @@ class NetworkRepository(
                     body.put("action", "load").put("wait_for_confirmation", true)
                     "/api/client/v1/outputs/$id/commands"
                 }
-                val reply = owner.request("POST", path, body)
+                val reply = owner.request("POST", if (picked) "$path?picked=1" else path, body)
                 check(reply.optBoolean("confirmed")) { "设备未确认完整接力，原设备继续播放" }
                 reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
                 true
@@ -2290,7 +2291,7 @@ class NetworkRepository(
             listName = listName,
             playlistId = playlistId,
             sessionMs = sessionMs,
-            drift = drift,
+            drift = drift, picked = picked,
         )
         // 小爱音箱优先走 /api/devices/{id}/handoff，等待音箱真正确认响起来才返回成功（1:1 对齐网页 SwitchOutput）
         return if (target.kind == OutputKind.XiaoAi) {

@@ -774,55 +774,18 @@ func (d *Dispatcher) After(dev, hardware string, track int64, rt *routing.Route,
 
 // PlayList plays a list on a speaker until something else is asked for.
 func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string, ids []int64, start int64) (store.TakeoverRun, error) {
-	ctx = PlaybackRequest(ctx)
-	order := slices.Clone(ids)
-	ids = slices.Clone(ids)
-	at := 0
+	at := -1
 	if start != 0 {
 		at = slices.Index(ids, start)
 		if at < 0 {
 			return store.TakeoverRun{}, ErrMoved
 		}
 	}
-	if d.savedMode(ctx, dev.DeviceID) == ModeShuffle {
-		if start != 0 {
-			ids[0], ids[at] = ids[at], ids[0]
-			rest := ids[1:]
-			rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
-			at = 0
-		} else {
-			rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-		}
+	items := make([]Item, len(ids))
+	for i, id := range ids {
+		items[i].ID = id
 	}
-	attempts := 0
-	var blocked error
-	for i, id := range ids[at:] {
-		if err := d.blocked(id); err != nil {
-			blocked = err
-			if start != 0 {
-				return store.TakeoverRun{}, err
-			}
-			continue
-		}
-		attempts++
-		if attempts > 10 || start != 0 && i > 0 {
-			break
-		}
-		rt, ok := d.nextTrack(ctx, dev.DeviceID, id, list)
-		if !ok {
-			continue
-		}
-		q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: ids, pos: at + i, order: order, web: true}
-		run, err := d.push(ctx, dev, rt, func() func(End) { return d.follow(q) })
-		if err == nil {
-			d.warm(q)
-		}
-		return run, err
-	}
-	if attempts == 0 && blocked != nil {
-		return store.TakeoverRun{}, blocked
-	}
-	return store.TakeoverRun{}, errors.New(list + "里的歌暂时读不到")
+	return d.PlayItems(ctx, dev, list, items, at)
 }
 
 // Push plays one song that was picked by hand.
@@ -1438,23 +1401,29 @@ func (d *Dispatcher) PlayItems(ctx context.Context, dev store.Device, list strin
 	return d.PlayCollection(ctx, dev, list, items, index, 0, Continuation{})
 }
 
-func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
-	ctx = PlaybackRequest(ctx)
-	if index < -1 || index >= len(items) || len(items) == 0 {
-		return store.TakeoverRun{}, ErrMoved
-	}
-	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), web: true, solo: len(items) == 1, drift: list == "随手翻到的", mode: scope.Mode, playlistID: scope.PlaylistID, sessionMS: scope.SessionMS}
+func itemQueue(dev store.Device, list string, items []Item, scope Continuation) *queue {
+	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), web: true, solo: len(items) == 1, drift: scope.Drift, mode: scope.Mode, playlistID: scope.PlaylistID, sessionMS: scope.SessionMS}
 	for i, it := range items {
 		if it.ID > 0 {
 			q.ids[i] = it.ID
 			continue
 		}
 		if q.outside == nil {
-			q.outside = make(map[int64]Item, len(items))
+			q.outside = make(map[int64]Item)
 		}
 		q.ids[i] = -int64(i + 1)
 		q.outside[q.ids[i]] = it
 	}
+	return q
+}
+
+func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
+	if index < -1 || index >= len(items) || len(items) == 0 {
+		return store.TakeoverRun{}, ErrMoved
+	}
+	scope.Drift = list == "随手翻到的"
+	q := itemQueue(dev, list, items, scope)
 	q.order = slices.Clone(q.ids)
 	picked := index >= 0
 	at := max(index, 0)
@@ -1559,18 +1528,8 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 	if index < 0 || index >= len(items) {
 		return store.TakeoverRun{}, ErrMoved
 	}
-	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), pos: index, web: true, solo: len(items) == 1, drift: next.Drift, mode: next.Mode, playlistID: next.PlaylistID, sessionMS: next.SessionMS}
-	for i, it := range items {
-		if it.ID > 0 {
-			q.ids[i] = it.ID
-			continue
-		}
-		if q.outside == nil {
-			q.outside = map[int64]Item{}
-		}
-		q.ids[i] = -int64(i + 1)
-		q.outside[q.ids[i]] = it
-	}
+	q := itemQueue(dev, list, items, next)
+	q.pos = index
 	if next.Drift && len(items) == 1 && d.Random != nil {
 		for _, id := range d.Random(listrules.Follow) {
 			if id != q.ids[0] {

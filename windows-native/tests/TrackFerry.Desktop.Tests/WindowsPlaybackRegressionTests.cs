@@ -18,6 +18,7 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _bodies = new();
     private readonly NetworkRouteManager _route = new((_, _, _) => Task.FromResult(new PingProbeResult(true, "mock", null, 1)));
     private CoreMusicRepository _repository = null!;
+    private bool _picked;
     private Task _server = null!;
     private Func<string, (int Status, string Body)> _reply = _ => (503, "{}");
 
@@ -43,6 +44,7 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
             try { context = await _listener.GetContextAsync(); }
             catch (Exception) when (!_listener.IsListening) { return; }
             var path = context.Request.Url!.AbsolutePath;
+            if (path.EndsWith("/handoff")) _picked = context.Request.QueryString["picked"] == "1";
             _calls.Enqueue(context.Request.HttpMethod + " " + path);
             var requestBody = "";
             if (context.Request.HasEntityBody)
@@ -103,6 +105,22 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
         var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "12" };
         var choices = await _repository.VersionsAsync(song, default);
         Assert.Equal(new[] { "11", "demo:2" }, choices.Select(x => x.Track.Id));
+    }
+
+    [Fact]
+    public async Task OnlyExplicitFolderPickRequiresThatSong()
+    {
+        _reply = path => path.EndsWith("/ping") ? (200, """{"capabilities":{"play_sessions":true}}""") :
+            path.EndsWith("/handoff") ? (200, """{"confirmed":true}""") :
+            (200, """{"id":"q","index":0,"total":2,"mode":"order","window":[{"index":0,"slot":0,"id":11,"playable":true},{"index":1,"slot":1,"id":12,"playable":true}]}""");
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        await store.SelectOutputTargetAsync(new OutputTarget("desk", "测试音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false));
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "", null, null, false);
+        Assert.Contains("POST /api/client/v1/handoff", _calls);
+        Assert.False(_picked);
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "", "11", null, false);
+        Assert.True(_picked);
     }
 
     [Fact]

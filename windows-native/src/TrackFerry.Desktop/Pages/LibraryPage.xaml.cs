@@ -441,12 +441,12 @@ public sealed partial class LibraryPage : Page
         card.Tapped += async (_, args) =>
         {
             if (MvMark.FromButton(args.OriginalSource, card)) return;
-            if (!favorites) await _services.PlaybackStore.PlayQueueAsync(list, idx);
+            if (!favorites) await _services.PlaybackStore.PlayQueueAsync(list, idx, picked: true);
             else
             {
                 var tracks = await ReadFavoritesAsync();
                 var selected = tracks.ToList().FindIndex(track => track.Id == t.Id && track.EntryRef == t.EntryRef);
-                if (selected >= 0) await _services.PlaybackStore.PlayQueueAsync(tracks, selected);
+                if (selected >= 0) await _services.PlaybackStore.PlayQueueAsync(tracks, selected, picked: true);
                 else _services.MainWindow?.ShowToast("收藏已变化，请刷新");
             }
         };

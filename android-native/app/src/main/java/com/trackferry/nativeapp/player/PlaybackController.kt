@@ -1181,7 +1181,7 @@ class PlaybackController(
             speaker?.positionMs ?: checkNotNull(tv).position,
             mode = speaker?.mode ?: checkNotNull(tv).mode, playlistId = playlist,
             listName = speaker?.listName ?: tv?.list, drift = speaker?.drift ?: tv?.drift,
-            sessionMs = if (playlist == null) 0L else System.currentTimeMillis(), explicitItems = items, from = from,
+            sessionMs = if (playlist == null) 0L else System.currentTimeMillis(), explicitItems = items, from = from, picked = true,
         ).getOrThrow()) { "播放设备没有确认" }
         before.notice?.let(store::dismissNotice) // 只清换之前留下的，途中新出的照样显示
     }
@@ -1454,7 +1454,7 @@ class PlaybackController(
                         if (folder == null) 0L else view.getLong("position_ms"), view.getString("mode"),
                         playlistId = folder?.let { view.optString("playlist_id").ifBlank { it.playbackId } },
                         sessionMs = if (folder == null) 0L else System.currentTimeMillis(),
-                        listName = view.optString("list"), drift = false, from = from, onSkipped = { skipped = it }).getOrThrow()
+                        listName = view.optString("list"), drift = false, from = from, onSkipped = { skipped = it }, picked = track != null || folder?.trackId != null).getOrThrow()
                     if (current()) store.showSuccess("已送往 ${target.name}" + skippedNotice(skipped))
                     return@launch
                 }
@@ -1487,7 +1487,7 @@ class PlaybackController(
                     if (onPhone && before.outputTargetId != "local") selectOutputForControl("local")
                     boundSession = session
                     val position = if (folder == null) 0L else session?.position ?: folder.saved?.positionMs ?: 0L
-                    startQueue(tracks, index, position, folder?.let { session?.playlist ?: it.playbackId }, session?.mode ?: mode, ready)
+                    startQueue(tracks, index, position, folder?.let { session?.playlist ?: it.playbackId }, session?.mode ?: mode, ready, picked = track != null || folder?.trackId != null)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -1564,18 +1564,18 @@ class PlaybackController(
         }
     }
 
-    fun playQueue(tracks: List<Track>, startIndex: Int = 0, startFromMs: Long = 0L, playlistId: String? = null, ordered: Boolean = false, shuffled: Boolean = false) {
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0, startFromMs: Long = 0L, playlistId: String? = null, ordered: Boolean = false, shuffled: Boolean = false, picked: Boolean = false) {
         val mode = when {
             ordered -> PlayMode.Sequential
             shuffled -> PlayMode.Shuffle
             else -> null
         }
-        startQueue(tracks, startIndex, startFromMs, playlistId, mode)
+        startQueue(tracks, startIndex, startFromMs, playlistId, mode, picked = picked)
     }
 
     private fun startQueue(
         tracks: List<Track>, startIndex: Int, startFromMs: Long, playlistId: String?, mode: PlayMode?,
-        prepared: PlaybackStore? = null, offline: Boolean = false,
+        prepared: PlaybackStore? = null, offline: Boolean = false, picked: Boolean = false,
     ) {
         if (tracks.isEmpty()) return
         val selected = startIndex.coerceIn(0, tracks.lastIndex)
@@ -1595,7 +1595,7 @@ class PlaybackController(
                     if (request != playRequest || origin !== store.playOrigin || partition != listening.partition ||
                         store.state.value.playMode != initial.playMode) return@prepareQueue
                     boundSession = null
-                    startQueue(tracks, selected, startFromMs, playlistId, mode ?: initial.playMode, ready, offline)
+                    startQueue(tracks, selected, startFromMs, playlistId, mode ?: initial.playMode, ready, offline, picked)
                 }
             }
             return
@@ -1626,7 +1626,7 @@ class PlaybackController(
         }
         val targetId = store.state.value.outputTargetId
         if (targetId != "local" && !isSandboxMode()) {
-            handoffToOutput(targetId)
+            handoffToOutput(targetId, picked)
             pushWidgetState(force = true)
             return
         }
@@ -1811,6 +1811,7 @@ class PlaybackController(
     suspend fun switchOutputTo(
         targetId: String,
         onStage: (String) -> Unit = {},
+        picked: Boolean = false,
     ): Result<String> {
         val epoch = handoffEpoch
         val revision = ++handoffRevision
@@ -2026,7 +2027,7 @@ class PlaybackController(
                 var undo: (suspend () -> Boolean)? = null
                 var skipped = 0
                 val res = netRepo.handoffToRemote(
-                    onSkipped = { skipped = it },
+                    onSkipped = { skipped = it }, picked = picked,
                     target = target, queue = sourceTracks, index = sourceIndex, positionMs = sourcePosition,
                     mode = sourceMode, playlistId = sourcePlaylist,
                     listName = sourceSnap?.listName ?: sourceTv?.list,
@@ -2080,6 +2081,7 @@ class PlaybackController(
                     store.setErrorMessage(null)
                 }
                 pushWidgetState(force = true)
+                if (prevTargetId == targetId && skipped > 0) store.showSuccess("已送往 ${target.name}" + skippedNotice(skipped))
                 Result.success(target.name + skippedNotice(skipped))
             } finally {
                 if (request == playRequest && revision == handoffRevision) store.setBuffering(false)
@@ -2087,7 +2089,7 @@ class PlaybackController(
         }.await()
     }
 
-    fun handoffToOutput(targetId: String) {
+    fun handoffToOutput(targetId: String, picked: Boolean = true) {
         if (!homeAllowed()) return
         val epoch = handoffEpoch
         val request = playRequest
@@ -2098,7 +2100,7 @@ class PlaybackController(
         remoteSwitchUntilMs = System.currentTimeMillis() + REMOTE_PUSH_WAIT_MS
         store.setBuffering(true)
         scope.launch {
-            switchOutputTo(targetId).onSuccess {
+            switchOutputTo(targetId, picked = picked).onSuccess {
                 if (epoch != handoffEpoch || request != playRequest || !homeAllowed()) return@onSuccess
                 // 服务端已确认响了：再给几秒让实时流赶上，歌名写法不同也不一直挡着
                 if (remoteSwitchPending()) remoteSwitchUntilMs = System.currentTimeMillis() + 6_000L

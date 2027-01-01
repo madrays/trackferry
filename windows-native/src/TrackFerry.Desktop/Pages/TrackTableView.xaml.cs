@@ -320,7 +320,7 @@ public sealed partial class TrackTableView : UserControl
         if (target == null || target.Kind == OutputTargetKind.LocalDesktop)
         {
             if (target != null) await store.SelectOutputTargetAsync(target);
-            await store.PlayQueueAsync(tracks, Math.Max(0, at), SourcePlaylistId, ordered: _sourceOrdered, onConfirmed: record);
+            await store.PlayQueueAsync(tracks, Math.Max(0, at), SourcePlaylistId, ordered: _sourceOrdered, onConfirmed: record, picked: true);
         }
         else
         {

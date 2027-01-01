@@ -327,7 +327,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (index < 0 || index >= chart.Count) return Task.CompletedTask;
         var track = chart[index];
         if (track.IsMissing) search($"{track.Title} {track.ArtistName}".Trim());
-        return track.CanPlay ? PlayQueueAsync(chart, index) : Task.CompletedTask;
+        return track.CanPlay ? PlayQueueAsync(chart, index, picked: true) : Task.CompletedTask;
     }
 
     /// <summary>
@@ -341,7 +341,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         CancellationToken ct = default,
         bool ordered = false,
         bool shuffled = false,
-        Action<TrackItem>? onConfirmed = null)
+        Action<TrackItem>? onConfirmed = null, bool picked = false)
     {
         if (tracks.Count == 0) return;
 
@@ -359,7 +359,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             var target = ActiveOutputTarget;
             if (await PushQueueToTargetAsync(target, copy, safeIndex, playlistId: sourcePlaylistId,
-                startPosition: startPosition, ct: ct, ordered: ordered).ConfigureAwait(false))
+                startPosition: startPosition, ct: ct, ordered: ordered, picked: picked).ConfigureAwait(false))
                 RunOnUi(() => onConfirmed?.Invoke(copy[safeIndex]));
             return;
         }
@@ -386,7 +386,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }).ConfigureAwait(false);
 
         if (_disposed || view != _view || request != Volatile.Read(ref _queueRequest)) return;
-        await PlayQueueIndexAsync(CurrentQueueIndex >= 0 ? CurrentQueueIndex : safeIndex, startPosition, ct, onConfirmed).ConfigureAwait(false);
+        await PlayQueueIndexAsync(CurrentQueueIndex >= 0 ? CurrentQueueIndex : safeIndex, startPosition, ct, onConfirmed, picked).ConfigureAwait(false);
         if (view == _view && request == Volatile.Read(ref _queueRequest) && copy.Count == 1 &&
             sourcePlaylistId is null && ViewingLocal && _apiClient is { } api)
             _ = FollowSingleAsync(api, copy[0].Id, request);
@@ -606,7 +606,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         NotifyQueueChanged();
     }
 
-    public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default, Action<TrackItem>? onConfirmed = null)
+    public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default, Action<TrackItem>? onConfirmed = null, bool picked = true)
     {
         YieldPreload();
         if (_libraryQueue is not null)
@@ -665,12 +665,12 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             NotifyQueueChanged(keepPrediction: true);
         }).ConfigureAwait(false);
         if (track is not null && view == _view && request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(track, queueSnapshot, index, startPosition, ct, onConfirmed).ConfigureAwait(false);
+            await PlayResolvedTrackAsync(track, queueSnapshot, index, startPosition, ct, onConfirmed, picked).ConfigureAwait(false);
     }
 
     private async Task PlayResolvedTrackAsync(
         TrackItem track, IReadOnlyList<TrackItem>? queueSnapshot, int index,
-        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null)
+        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null, bool picked = true)
     {
         var myGen = Interlocked.Increment(ref _playRequestGeneration);
         _searchChoice = onConfirmed == null ? null : (myGen, onConfirmed);
@@ -750,7 +750,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     MapModeToApi(PlaybackMode),
                     null,
                     ActivePlaylistId,
-                    ct, message => note = message).ConfigureAwait(false);
+                    ct, message => note = message, picked).ConfigureAwait(false);
                 if (view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
                 if (pushed) RunOnUi(() => ConfirmSearch(track, myGen));
                 AfterRemotePush(target, pushed, track.Title, startPosition?.TotalSeconds ?? 0);
@@ -1795,7 +1795,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     /// <summary>
     /// 显式推送单曲或整张歌单/专辑队列到任意远端设备（音箱 / 电视 / DLNA）。
     /// </summary>
-    public async Task<bool> PushQueueToTargetAsync(OutputTarget target, IReadOnlyList<TrackItem> tracks, int startIndex = 0, string? listName = null, string? playlistId = null, TimeSpan? startPosition = null, CancellationToken ct = default, bool ordered = false)
+    public async Task<bool> PushQueueToTargetAsync(OutputTarget target, IReadOnlyList<TrackItem> tracks, int startIndex = 0, string? listName = null, string? playlistId = null, TimeSpan? startPosition = null, CancellationToken ct = default, bool ordered = false, bool picked = false)
     {
         if (tracks.Any(track => !track.CanPlay))
         {
@@ -1817,7 +1817,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var index = Math.Clamp(startIndex, 0, tracks.Count - 1);
         return await PushRemoteAsync(target, tracks[index].Title, tracks.Count, pos, (token, notice) =>
             _repository.HandoffToRemoteAsync(target.Kind, target.Id, tracks, index, pos,
-                MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, token, notice), ct).ConfigureAwait(false);
+                MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, token, notice, picked), ct).ConfigureAwait(false);
     }
 
     private async Task<bool> PushRemoteAsync(OutputTarget target, string title, int count, TimeSpan pos,

@@ -12,11 +12,11 @@ export function checkedSpeaker(flows: Flow[], id: string) {
 
 type Sent = { items: TVRef[]; index: number } | { from: RelayFrom };
 
-async function sendTo(target: string, queue: Sent, at: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal) {
+async function sendTo(target: string, queue: Sent, at: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal, picked = false) {
   const tv = tvID(target);
-  if (tv) { await commandTV(tv, { action: 'load', ...queue, position_ms: Math.round(at), ...scope }, signal); return; }
+  if (tv) { await commandTV(tv, { action: 'load', ...queue, position_ms: Math.round(at), ...scope }, signal, picked); return; }
   if ('items' in queue && queue.items.some((item) => !item.id && !item.online)) throw new Error('队列里有一首歌说不清是哪首');
-  const sent = await api.speakerReceive(target, queue, Math.round(at), scope, signal);
+  const sent = await api.speakerReceive(target, queue, Math.round(at), scope, signal, picked);
   setTook(sent.took, sent.skipped);
 }
 
@@ -99,5 +99,5 @@ export async function swapOn(target: string, ref: TVRef, signal?: AbortSignal) {
   const at = Math.round(Math.max(0, t.at + (t.playing ? Date.now() - t.read : 0)));
   const refs = t.refs.map((r, i) => (i === t.index ? ref : r));
   const scope = { mode: t.mode, drift: t.drift, list: t.list, playlist_id:t.playlist_id, session_ms:t.playlist_id ? Date.now() : undefined };
-  await sendTo(target, t.relay ? { from: { ...t.relay, swap: ref } } : { items: refs, index: t.index }, at, scope, signal);
+  await sendTo(target, t.relay ? { from: { ...t.relay, swap: ref } } : { items: refs, index: t.index }, at, scope, signal, true);
 }
