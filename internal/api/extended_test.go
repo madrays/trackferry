@@ -75,12 +75,14 @@ func TestExtendedLocalPlayback(t *testing.T) {
 			if !ok || row.Format != ext || !stream.NeedsCopy(row) {
 				t.Fatal(row)
 			}
-			if (ext == "dsf" || ext == "dff") && (row.Bits != 1 || row.SampleRate != 2822400) {
+			if (ext == "dsf" || ext == "dff") && (row.Bits != 1 || row.SampleRate != 2822400 ||
+				row.DurationMS < 3980 || row.DurationMS > 4000) {
 				t.Fatal(row)
 			}
 			if ext == "wv" && name == "tone.wv" {
 				lyrics, err := s.Library.Lyrics(row.Path)
-				if err != nil || !strings.Contains(lyrics, "山谷") || row.Title != "点播wv" || row.DurationMS < 3900 {
+				if err != nil || !strings.Contains(lyrics, "山谷") || row.Title != "点播wv" || row.Artist != "测试" ||
+					row.SampleRate != 44100 || row.Bits != 16 || row.DurationMS != 4000 {
 					t.Fatal(row, lyrics, err)
 				}
 			}
