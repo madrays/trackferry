@@ -378,7 +378,7 @@ func (l *Library) ChangeMusicDir(ctx context.Context, override, dir string, move
 	if changed {
 		next.version = published
 		if l.marks != nil {
-			next.mark(l.marks, l.combinedMarks)
+			next = l.applyMarks(next)
 		}
 		l.randomCache.index = nil
 		l.idx, l.empty, l.forget, l.last, l.seen = next, time.Time{}, false, nil, 0
@@ -437,7 +437,7 @@ func (l *Library) loadSnapshot(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	if l.marks != nil {
-		idx = idx.mark(l.marks, l.combinedMarks)
+		idx = l.applyMarks(idx)
 	}
 	l.randomCache.index = nil
 	if l.idx.version > idx.version {

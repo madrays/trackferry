@@ -106,6 +106,40 @@ func (s *Store) Tracks(ctx context.Context) ([]TrackRow, error) {
 	return rows, err
 }
 
+// SQLite 每次读文本都会分配新字符串。只在本次读库期间共用常见字段，
+// 对几乎每首都不同的标签也限制临时表大小。
+type trackStrings map[string]string
+
+func (pool trackStrings) share(s string) string {
+	if s == "" {
+		return ""
+	}
+	if old, ok := pool[s]; ok {
+		return old
+	}
+	if len(pool) >= 64<<10 {
+		clear(pool)
+	}
+	pool[s] = s
+	return s
+}
+
+func (pool trackStrings) compact(t *TrackRow) {
+	t.Root = pool.share(t.Root)
+	t.Artist = pool.share(t.Artist)
+	t.Album = pool.share(t.Album)
+	t.AlbumID = pool.share(t.AlbumID)
+	t.Format = pool.share(t.Format)
+	if t.Cover == t.Path {
+		t.Cover = t.Path
+	} else {
+		t.Cover = pool.share(t.Cover)
+	}
+	if t.GUID != "" && strings.HasSuffix(t.Path, t.GUID) {
+		t.GUID = t.Path[len(t.Path)-len(t.GUID):]
+	}
+}
+
 // TrackSnapshot reads rows and their change-log watermark in the same WAL snapshot.
 func (s *Store) TrackSnapshot(ctx context.Context) ([]TrackRow, int64, error) {
 	tx, err := s.rd.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -126,13 +160,15 @@ func (s *Store) TrackSnapshot(ctx context.Context) ([]TrackRow, int64, error) {
 		return nil, 0, err
 	}
 	out := make([]TrackRow, 0, count)
+	pool := trackStrings{}
 	defer rows.Close()
 	for rows.Next() {
-		var t TrackRow
-		if err := scanTrack(rows, &t); err != nil {
+		out = append(out, TrackRow{})
+		t := &out[len(out)-1]
+		if err := scanTrack(rows, t); err != nil {
 			return nil, 0, err
 		}
-		out = append(out, t)
+		pool.compact(t)
 	}
 	return out, version, rows.Err()
 }

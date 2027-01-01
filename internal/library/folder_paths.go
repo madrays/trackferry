@@ -131,6 +131,10 @@ func (l *Library) logicalPaths(ctx context.Context, rows []store.TrackRow, sourc
 		if src == KindFeiniu {
 			feiniu.note(n, t, rel)
 		}
+		// 只复用已经脱敏、清洗并分配挂载别名后的相同字节。
+		if strings.HasSuffix(t.FilePath, rel) {
+			rel = t.FilePath[len(t.FilePath)-len(rel):]
+		}
 		sourcePaths[src] = true
 		paths[t.Path] = rel
 	}

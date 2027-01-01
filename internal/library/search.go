@@ -122,7 +122,7 @@ func newIndex(rows []store.TrackRow) *index {
 		title := names.Norm(t.Title)
 		x.hay[i] = title + "\x00" + c.norm + "\x00" + names.Norm(t.Album)
 		clear(keys)
-		keys[title] = true
+		keys[x.hay[i][:len(title)]] = true // 完整歌名已在检索串开头
 		if plain, _ := names.SplitTitle(t.Title); plain != t.Title {
 			keys[names.Norm(plain)] = true
 		}
