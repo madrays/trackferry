@@ -295,19 +295,21 @@ public sealed partial class ChartsPage : Page
 
     private void UpdateFocusCard(int index)
     {
-        FocusActionButton.IsEnabled = index >= 0 && index < _currentEntries.Count;
-        var search = FocusActionButton.IsEnabled && _currentEntries[index].Track.IsMissing;
+        var entry = _currentEntries.ElementAtOrDefault(index);
+        var search = entry?.Track.IsMissing == true;
+        FocusActionButton.IsEnabled = search || entry?.Track.CanPlay == true;
         FocusPlayIcon.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
         FocusSearchIcon.Visibility = search ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(FocusActionButton, search ? "去搜一下" : "从这首歌开始放");
-        if (!FocusActionButton.IsEnabled)
+        var action = search ? "去搜一下" : FocusActionButton.IsEnabled ? "从这首歌开始放" : "暂不可播";
+        ToolTipService.SetToolTip(FocusActionButton, action);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(FocusActionButton, action);
+        if (entry is null)
         {
             FocusCoverImage.Source = null;
             FocusRankText.Text = FocusTitleText.Text = FocusArtistText.Text = "";
             return;
         }
         _focusedIndex = index;
-        var entry = _currentEntries[index];
         FocusCoverImage.Source = BrandAssets.CoverFor(entry.Track.CoverUri, entry.Track.AlbumTitle ?? entry.Track.Title, index);
         FocusRankText.Text = entry.Rank.ToString("00");
         FocusTitleText.Text = entry.Track.Title;
