@@ -341,13 +341,12 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
               {!running && <span>{many ? '合并曲库共 ' : ''}{n(lib.artists)} 位歌手</span>}
               {!running && report?.finished_ms ? <span>最近扫描 {day(report.finished_ms)} {clock(report.finished_ms).slice(0, 5)}</span> : null}
               {!running && report && report.added > 0 ? <span>新读到 {n(report.added)} 首</span> : null}
-              {!running && report && (report.skipped ?? 0) > 0 ? <span>跳过 {n(report.skipped!)} 个不支持文件</span> : null}
             </div>
           </div>
           {report?.error && <p className="field-error">{report.error}</p>}
           {skippedEntries.length > 0 && (
             <details className="st-more">
-              <summary><span>跳过的文件</span><small>{n(report?.skipped ?? 0)} 个</small></summary>
+              <summary><span>未收录的文件</span><small>{n(report?.skipped ?? 0)} 个</small></summary>
               <dl className="kv">
                 {skippedEntries.map(([why, count]) => (
                   <div key={why}>
@@ -368,7 +367,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
               <dl className="kv">
                 <div><dt>{packaged ? '当前读取路径' : '容器里的路径'}</dt><dd className="mono">{folder.path}</dd></div>
                 <div><dt>读取内容</dt><dd>曲目标签、曲目号/碟号、内嵌封面、同目录封面图片和 .lrc 歌词</dd></div>
-                <div><dt>支持格式</dt><dd>MP3、FLAC、M4A、AAC、OGG、WAV、STRM 网盘直链、M3U8（自动识别 HLS 音频流与文件夹歌单）</dd></div>
+                <div><dt>支持格式</dt><dd>常见音频、STRM 网盘直链和 M3U8。设备不能直接播放时，部分格式需要服务器安装 ffmpeg。</dd></div>
                 <div><dt>专辑分组</dt><dd>按专辑名分。同名专辑看专辑艺术家，没写就看是否在同一文件夹。</dd></div>
                 <div><dt>自动扫描</dt><dd>只读新增或改过的文件。目录读不了时，会保留该目录已收录的歌曲。</dd></div>
               </dl>

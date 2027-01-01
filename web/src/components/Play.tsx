@@ -70,7 +70,7 @@ export function usePlayOn(devices: Device[]) {
         await inOrder(target);
       }
       const res = await playOn(target, what);
-      if (res && ferry) ferry.done(tv ? `${output} 已确认播放` : `已送往 ${output}${tookNote()}`);
+      if (res && ferry) ferry.done(tv ? `${output} 已确认播放${tookNote()}` : `已送往 ${output}${tookNote()}`);
       else ferry?.fail();
       return true;
     } catch (error) {

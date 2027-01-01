@@ -473,7 +473,15 @@ let cancelReceive: (() => void) | undefined;
 // WebKit goes by bytes to a point of a FLAC and ends up half a minute off; it gets an index.
 const webkit = 'GestureEvent' in window;
 const wmaType = 'audio/x-ms-wma';
-type AudioRequest = { path: string; track?: number; wma?: 'original' | 'mp3' };
+type AudioRequest = { path: string; track?: number; wma?: 'original' | 'mp3'; originals?: string[] };
+const nativeTypes: Record<string, string> = {
+  opus: 'audio/ogg; codecs="opus"', aiff: 'audio/aiff', aif: 'audio/aiff', alac: 'audio/mp4; codecs="alac"',
+  ape: 'audio/x-ape', wv: 'audio/x-wavpack', dsf: 'audio/x-dsf', dff: 'audio/x-dff', mpc: 'audio/x-musepack',
+  tta: 'audio/x-tta', tak: 'audio/x-tak',
+};
+export function playsOriginal(track?: number, format?: string) {
+  return track === playingRequest.track && !!format && playingRequest.originals?.includes(format);
+}
 let playingRequest: AudioRequest = { path: '' };
 function canPlayWMA(a: HTMLAudioElement) {
   try {
@@ -481,12 +489,16 @@ function canPlayWMA(a: HTMLAudioElement) {
     return answer === 'probably' || answer === 'maybe';
   } catch { return false; }
 }
-/** 会话窗口和接力条目没有格式。点击当下就带上浏览器的选择，服务端只对普通 WMA 采用它。 */
+/** 接力条目可能只有编号。预取和播放都声明同一组本机能解码的格式。 */
 function audioRequest(x: HereSong, a: HTMLAudioElement, compatible = false): AudioRequest {
   if (x.online) return { path: `/api/here/audio?${new URLSearchParams({ online: x.online, title: x.title, artist: x.artist })}` };
   const rate = s.kbps ? `&kbps=${s.kbps}${s.codec === 'aac' ? '&codec=aac' : ''}` : webkit ? '&index=1' : '';
   const wma = !compatible && !s.kbps && canPlayWMA(a) ? 'original' : 'mp3';
-  return { path: `/api/here/audio?track=${x.track_id}${rate}&wma=${wma}`, track: x.track_id, wma };
+  const originals = compatible || s.kbps ? [] : Object.keys(nativeTypes).filter((format) => {
+    try { return a.canPlayType(nativeTypes[format]) === 'probably'; } catch { return false; }
+  });
+  const caps = originals.length ? `&originals=${originals.join(',')}` : '';
+  return { path: `/api/here/audio?track=${x.track_id}${rate}&wma=${wma}${caps}`, track: x.track_id, wma, originals };
 }
 export const plainWMA = (t: SongTech) => (t.origin === 'feiniu' || t.origin === 'folder') &&
   t.format?.toLowerCase() === 'wma' && !t.strm && !t.cue && !t.dts;
@@ -884,7 +896,10 @@ async function broken(a: HTMLAudioElement, code?: number) {
   const blob = cache.playing;
   if (blob && !code) return;
   const decode = code === 3 || code === 4; // MEDIA_ERR_DECODE / MEDIA_ERR_SRC_NOT_SUPPORTED
-  const original = request.wma === 'original' && !!x.track_id && request.track === x.track_id && (!blob || cache.playingType === wmaType);
+  const acceptsType = (type?: string) => request.originals?.some((f) => nativeTypes[f].split(';')[0] === type);
+  const original = !!x.track_id && request.track === x.track_id && (
+    request.wma === 'original' && (!blob || cache.playingType === wmaType) ||
+    !!request.originals?.length && (!blob || acceptsType(cache.playingType ?? '')));
   if (blob && !original) {
     resumeFromServer(a);
     return;
@@ -896,7 +911,9 @@ async function broken(a: HTMLAudioElement, code?: number) {
   const load = loadID;
   const action = intent;
   const probe = check ? new AbortController() : undefined;
-  if (probe) checkingWMA = probe;
+  // 普通歌曲也会带浏览器的格式声明。确认响应是可回退的原件之前，
+  // 拖动进度仍然不能取消正在进行的 HTTP 错误诊断。
+  if (probe && (request.wma === 'original' || blob)) checkingWMA = probe;
   failingLoad = load;
   const at = check ? intendedPosition() : s.seeking === null ? lastMediaTime : s.at;
   loaded = '';
@@ -927,9 +944,13 @@ async function broken(a: HTMLAudioElement, code?: number) {
       if (!decode || (!blob && !r)) {
         why = '网络中断，点一下继续';
         stop = true;
-      } else if (probe && !probe.signal.aborted && canRetryHere(a) && (blob || (r && wmaResponse(r)))) {
+      } else if (probe && !probe.signal.aborted && canRetryHere(a) && (blob || (r && (wmaResponse(r) || acceptsType(r.headers.get('Content-Type')?.split(';')[0]))))) {
         // wma=original 也会传给别的曲库歌，不能仅凭请求参数或格式错误断定是普通 WMA。
-        compatible = plainWMA(await api.tech({ track: x.track_id }, probe.signal));
+        checkingWMA = probe;
+        const tech = await api.tech({ track: x.track_id }, probe.signal);
+        const type = blob ? cache.playingType : r?.headers.get('Content-Type')?.split(';')[0];
+        compatible = type === wmaType && request.wma === 'original' && plainWMA(tech) ||
+          !!tech.compatibility && !!request.originals?.includes(tech.format) && nativeTypes[tech.format]?.split(';')[0] === type;
       }
     }
   } catch { why = '连不上 TrackFerry'; stop = true; } finally {
@@ -961,7 +982,7 @@ async function broken(a: HTMLAudioElement, code?: number) {
     return;
   }
   missed++;
-  say(`《${x.title}》${why}`);
+  if (missed === 1) say(`《${x.title}》${why}`);
   const last = missed >= Math.min(5, s.count);
   if (!last && s.on && (!listen || autoAdvance)) {
     const was = x.key;
@@ -1009,7 +1030,7 @@ function sing(a: HTMLAudioElement) {
   a.play().catch((e: DOMException) => {
     if (load !== loadID || action !== intent || request !== playingRequest || blob !== cache.playing || e.name === 'AbortError') return;
     if (e.name === 'NotAllowedError') { mark({ on: false, waiting: false }); say('浏览器拦下了声音，再点一次播放'); }
-    else if (!a.error && request.wma === 'original' && e.name === 'NotSupportedError') void broken(a, 4);
+    else if (!a.error && (request.wma === 'original' || request.originals?.length) && e.name === 'NotSupportedError') void broken(a, 4);
     else if (blob && !a.error) resumeFromServer(a);
     else if (!a.error) { mark({ on: false, waiting: false }); say('没能开始播放，点一下重试'); }
   });

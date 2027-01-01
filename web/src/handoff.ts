@@ -16,7 +16,8 @@ async function sendTo(target: string, queue: Sent, at: number, scope: QueueScope
   const tv = tvID(target);
   if (tv) { await commandTV(tv, { action: 'load', ...queue, position_ms: Math.round(at), ...scope }, signal); return; }
   if ('items' in queue && queue.items.some((item) => !item.id && !item.online)) throw new Error('队列里有一首歌说不清是哪首');
-  setTook((await api.speakerReceive(target, queue, Math.round(at), scope, signal)).took);
+  const sent = await api.speakerReceive(target, queue, Math.round(at), scope, signal);
+  setTook(sent.took, sent.skipped);
 }
 
 /** What one output plays, ready to be moved; release pauses it once the target plays. */

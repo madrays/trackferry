@@ -782,7 +782,7 @@ await check('WMA 原件开始播放后解码失败，换兼容音频不再记一
   w.setAudioHandler((route) => route.fulfill({ status: 206, contentType: 'audio/x-ms-wma', body: Buffer.from([1, 2]) }));
   await t.route('**/api/tech?*', (route) => route.fulfill({ json: { format: 'wma', origin: 'feiniu', label: 'WMA' } }));
   await t.evaluate(() => {
-    a.canPlayType = () => 'probably';
+    a.canPlayType = (type) => type === 'audio/x-ms-wma' || type === 'audio/mpeg' ? 'probably' : '';
     here.next();
     ready();
     tick(17);

@@ -1,3 +1,4 @@
+import { setTook } from './took';
 import { useSyncExternalStore } from 'react';
 import { api, ApiError, type TVCommand, type TVOutput, type TVPlayback } from './api';
 
@@ -99,6 +100,7 @@ export async function commandTV(id: string, command: TVCommand, signal?: AbortSi
       if (r.state === 'pending') continue;
       pending = undefined;
       if (r.state !== 'done') throw new Error(r.message || (r.state === 'superseded' ? '被新操作取代了' : '电视没做成'));
+      if (command.action === 'load') setTook(undefined, first.skipped);
       const started = Date.now();
       void api.tvOutputs(signal).then((result) => apply(result, started), () => {});
       return;

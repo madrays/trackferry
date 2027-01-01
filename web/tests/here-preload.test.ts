@@ -682,3 +682,19 @@ test('未知网络和刚定位时不预热，允许后只按正式播放的索�
     assert.equal(headers.get('X-TrackFerry-Preload'), 'demo:1');
   }
 });
+
+test('Opus 原件按解码能力请求，预加载同档，解码失败按原进度改取兼容副本', async (t) => {
+  t.mock.method(audio, 'canPlayType', (type: string) => type.includes('opus') || type === 'audio/mpeg' ? 'probably' : '');
+  t.mock.method(api, 'tech', async () => ({ ...wmaTech, format: 'opus', compatibility: true }));
+  await play();
+  assert.match(audio.src, /originals=opus/);
+  await progress();
+  assert.match(requests[0].path, /originals=opus/);
+  respond = () => complete('audio/ogg');
+  audio.tick(48);
+  audio.fail(3);
+  await settle();
+  assert.doesNotMatch(audio.src, /originals=/);
+  assert.equal(hereNow().at, 48000);
+  assert.equal(hereSong(hereNow())?.track_id, 1);
+});

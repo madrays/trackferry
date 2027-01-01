@@ -190,7 +190,7 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           ? { single: { source: 'track', track_id: s.track.id }, song: trackHere(s.track) }
           : { single: { source: 'online', id: s.key, title: s.title, artist: s.artist }, song: onlineHere(s.online!) }, how);
       if (result === 'queued') say({ tone: 'ok', text: `《${s.title}》已排到${how === 'next' ? '下一首' : '队尾'}` });
-      else if (result === 'started' && output) say({ tone: 'ok', text: tv ? `${output} 已确认播放` : `已送往${output}${tookNote()}` });
+      else if (result === 'started' && output) say({ tone: 'ok', text: tv ? `${output} 已确认播放${tookNote()}` : `已送往${output}${tookNote()}` });
       if (result) remember(s);
       if (listen && result === 'started') playbackSource({ place: { page: 'search' }, name: '搜索结果', query: key, kind, side, scroll: scrollY });
     } catch (e) {
