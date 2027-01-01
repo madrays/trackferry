@@ -383,7 +383,7 @@ func TestWMASettingDoesNotOverrideVerifiedAudio(t *testing.T) {
 	}
 	var unavailable error
 	s.Media = func(string) *media.Representation {
-		return &media.Representation{Format: "mp3", Duration: time.Minute, Size: 3, Open: func(context.Context) (media.Reader, error) {
+		return &media.Representation{Format: "mp3", Version: "audio", Duration: time.Minute, Size: 3, Open: func(context.Context) (media.Reader, error) {
 			if unavailable != nil {
 				return nil, unavailable
 			}
@@ -396,7 +396,8 @@ func TestWMASettingDoesNotOverrideVerifiedAudio(t *testing.T) {
 	}
 	for _, source := range []media.CueSource{{Format: "flac"}, {Format: "wma"}, {DTS: true}} {
 		rt, _ := d.Next(1, "")
-		rt.Match().Cue = &media.Cue{Source: source}
+		rt.Match().Cue = &media.Cue{Source: source, CacheID: "verified", Version: "audio"}
+		rt.Match().Size = 3
 		unavailable = nil
 		got, ok, err := d.TrackOf(a.DeviceID, rt, nil)
 		if err != nil || !ok || got.WMA || got.MP3 || !strings.HasSuffix(got.URL, ".mp3") {

@@ -23,6 +23,7 @@ import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.CacheIndexStore
 import com.trackferry.nativeapp.data.InMemoryCacheIndexStore
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.playbackQuality
 import com.trackferry.nativeapp.data.PreloadNetwork
 import com.trackferry.nativeapp.data.PreloadSettings
 import com.trackferry.nativeapp.data.PreloadUsage
@@ -219,6 +220,48 @@ class NextAudioTest {
             }
         }
         return getMediaItemAt(1)
+    }
+
+    @Test fun opusSeamAndStreamSelectTheSameOriginalInsteadOfAnOlderCompatibilityCopy() = withPair { phone, player ->
+        val song = queue[1].copy(qualityLabel = "OPUS")
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val old = cache.putLocalFile(song.id, "mp3".toByteArray(), "original")
+        phone.playQueue(listOf(song))
+        val live = checkNotNull(player.currentMediaItem?.localConfiguration)
+        assertEquals("opus", live.uri.getQueryParameter("originals"))
+        val key = checkNotNull(repo.preloadKey(song, "original", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        val request = checkNotNull(repo.preloadRequest(key))
+        assertEquals("opus", request.url.queryParameter("originals"))
+        assertNull(cache.getCompleteFileByUri(request.url.toString()))
+        assertEquals(old, cache.getCompleteFile(song.id, "original"))
+        phone.playQueue(listOf(queue.first(), song))
+        responseType = "audio/ogg"
+        cache.preload(key, request, 8) { true }
+        val staged = checkNotNull(player.waitForNext().localConfiguration)
+        assertEquals(live.customCacheKey, staged.customCacheKey)
+        assertEquals("abcdef", File(checkNotNull(staged.uri.path)).readText())
+        player.cross()
+        player.listener.onMediaItemTransition(player.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        assertEquals(song.id, store.state.value.currentTrack?.id)
+        assertEquals(6L, cache.preloads.usage.value.playingBytes)
+    }
+
+    @Test fun opusDownloadAndPreloadLookUpTheSameVariantAcrossQualityChanges() = runBlocking {
+        val song = queue[1].copy(qualityLabel = "Opus")
+        val key = checkNotNull(repo.preloadKey(song, "original", "demo:1", "mp3"))
+        val url = checkNotNull(repo.preloadRequest(key)).url
+        responseType = "audio/ogg"
+        val saved = cache.downloadTrack(song.id, url.toString()).getOrThrow()
+        assertEquals(saved, cache.getCompleteFileByUri(url.toString()))
+        assertEquals(saved, cache.getCompleteFile(song.id, key.audio.cacheQuality))
+        assertNull(cache.getCompleteFile(song.id, "original"))
+        val lower = checkNotNull(repo.preloadKey(song.copy(streamUrl = api.streamUrl(base, song.id, "original") + "&originals=opus"),
+            "192", "demo:1", "aac"))
+        assertNull(checkNotNull(repo.preloadRequest(lower)).url.queryParameter("originals"))
+        assertNull(cache.findPlaybackEntry(song.id, lower.audio.cacheQuality, offline = false))
+        val pinned = checkNotNull(cache.findPlaybackEntry(song.id, lower.audio.cacheQuality, offline = true))
+        assertEquals(saved.absolutePath, pinned.filePath)
+        assertEquals("original", lower.audio.playbackQuality("192", pinned))
     }
 
     @Test fun stagingDoesNotPromoteAnUnheardSongInTheEvictionOrder() = withPair { phone, player ->

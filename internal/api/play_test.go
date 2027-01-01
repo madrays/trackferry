@@ -46,8 +46,8 @@ func TestSpeakerWMAReadyCopyWithUnreadableOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := "one"
-	s.Stream.WMAFile = func(string) stream.WMAFile {
-		return stream.WMAFile{Version: version, Duration: time.Duration(song.DurationMS) * time.Millisecond}
+	s.Stream.OriginalFile = func(string) stream.OriginalFile {
+		return stream.OriginalFile{Version: version, Duration: time.Duration(song.DurationMS) * time.Millisecond}
 	}
 	if _, err := s.Stream.SongMP3(ctx, song.Path, song.Title, 0); err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func TestPicksAndSingleSongsGoOnAtRandom(t *testing.T) {
 	}
 	all := s.Library.RandomIDs(100)
 	picks := []int64{all[3], all[5]}
-	_, ids, ok := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "", picks, "")
+	_, ids, ok := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "", picks, "", false)
 	if !ok || len(ids) != len(all) || !slices.Equal(ids[:2], picks) {
 		t.Fatal("picks did not go on with the library", len(ids), ids[:2])
 	}
@@ -323,10 +323,10 @@ func TestPicksAndSingleSongsGoOnAtRandom(t *testing.T) {
 	}
 	// A page of "全部歌曲" has a name: longer than the draw, and nothing at random after it.
 	page := all[:30]
-	if list, ids, ok := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "全部歌曲", page, ""); !ok || list != "全部歌曲" || !slices.Equal(ids, page) {
+	if list, ids, ok := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "全部歌曲", page, "", false); !ok || list != "全部歌曲" || !slices.Equal(ids, page) {
 		t.Fatal("a page of all songs", ok, list, len(ids))
 	}
-	one := s.withRandom(all[7])
+	one := s.withRandom(all[7], false)
 	if len(one) != len(all) || one[0] != all[7] || slices.Contains(one[1:], all[7]) {
 		t.Fatal("a single song did not go on with the library", len(one))
 	}
@@ -334,16 +334,16 @@ func TestPicksAndSingleSongsGoOnAtRandom(t *testing.T) {
 	if err := takeover.SavePrefs(ctx, s.Store, takeover.Prefs{Pool: "library", Hours: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.withRandom(all[7]); len(got) != 1 {
+	if got := s.withRandom(all[7], false); len(got) != 1 {
 		t.Fatal("followed although turned off", len(got))
 	}
-	if _, ids, _ := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "", picks, ""); !slices.Equal(ids, picks) {
+	if _, ids, _ := s.collect(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), "picks", "", "", picks, "", false); !slices.Equal(ids, picks) {
 		t.Fatal("picks followed although turned off", ids)
 	}
 	if err := takeover.SavePrefs(ctx, s.Store, takeover.Prefs{Single: true, Pool: "favorites", Hours: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.withRandom(all[7]); len(got) != len(all) { // no favourites: the library still follows
+	if got := s.withRandom(all[7], false); len(got) != len(all) { // no favourites: the library still follows
 		t.Fatal("nothing followed without favourites", len(got))
 	}
 }

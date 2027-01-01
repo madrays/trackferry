@@ -10,6 +10,59 @@ namespace TrackFerry.Desktop.Tests;
 public sealed partial class PlaybackPreloadTests
 {
     [Theory]
+    [InlineData(OutputTargetKind.XiaoAiSpeaker)]
+    [InlineData(OutputTargetKind.DlnaRenderer)]
+    public async Task LegacyQueueStartRetriesItemsOnceAndKeepsTheOriginalSession(OutputTargetKind kind)
+    {
+        using var s = new Scene();
+        const string bad = """{"error":"bad_queue","message":"接力队列或进度无效"}""";
+        var loads = new List<JsonElement>();
+        int sessions = 0;
+        var fail = (Status: HttpStatusCode.BadRequest, Error: bad);
+        var rejectAll = false;
+        s.Http.Intercept = request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            static Task<HttpResponseMessage> Reply(HttpStatusCode status, string text) =>
+                Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(text) });
+            if (path.EndsWith("/ping")) return Reply(HttpStatusCode.OK, """{"capabilities":{"play_sessions":true}}""");
+            if (path.EndsWith("/play-sessions"))
+            {
+                sessions++;
+                return Reply(HttpStatusCode.Created, """{"id":"q","index":0,"total":20001}""");
+            }
+            if (!path.EndsWith("/handoff") && !path.EndsWith("/commands")) return null;
+            var msg = JsonSerializer.Deserialize<JsonElement>(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            loads.Add(msg);
+            if (rejectAll || !msg.TryGetProperty("from", out _) && msg.GetProperty("index").GetInt32() == -1)
+                return Reply(fail.Status, fail.Error);
+            return Reply(HttpStatusCode.OK, """{"confirmed":true,"run_id":7,"command":{"id":"sent"}}""");
+        };
+        Assert.True(await s.Repo.HandoffToRemoteAsync(kind, "desk", [First, Next], -1, TimeSpan.Zero));
+        Assert.Equal(new[] { -1, 0 }, loads.Select(x => x.GetProperty("index").GetInt32()));
+        Assert.Equal(loads[0].GetProperty("items").GetRawText(), loads[1].GetProperty("items").GetRawText());
+        loads.Clear();
+        var rows = Enumerable.Range(1, 20001).Select(i => First with { Id = i.ToString() }).ToArray();
+        Assert.True(await s.Repo.HandoffToRemoteAsync(kind, "desk", rows, -1, TimeSpan.Zero));
+        Assert.Equal(1, sessions);
+        Assert.Equal("q", Assert.Single(loads).GetProperty("from").GetProperty("session").GetString());
+        Assert.Equal(-1, loads[0].GetProperty("index").GetInt32());
+        rejectAll = true;
+        foreach (var (start, status, error, count) in new[] {
+            (-1, HttpStatusCode.BadRequest, bad, 2), (0, HttpStatusCode.BadRequest, bad, 1),
+            (-1, HttpStatusCode.BadRequest, """{"error":"other"}""", 1),
+            (-1, HttpStatusCode.Conflict, """{"error":"cannot_push","message":"不能转码"}""", 1) })
+        {
+            string? note = null;
+            loads.Clear();
+            fail = (status, error);
+            Assert.False(await s.Repo.HandoffToRemoteAsync(kind, "desk", [First, Next], start, TimeSpan.Zero, notice: text => note = text));
+            Assert.Equal(count, loads.Count);
+            if (status == HttpStatusCode.Conflict) Assert.Equal("不能转码", note);
+        }
+    }
+
+    [Theory]
     [InlineData(OutputTargetKind.AndroidTv, "end")]
     [InlineData(OutputTargetKind.DlnaRenderer, "end")]
     [InlineData(OutputTargetKind.XiaoAiSpeaker, "end")]

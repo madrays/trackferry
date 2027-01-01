@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"trackferry/internal/audio"
 	"trackferry/internal/names"
@@ -27,7 +29,7 @@ const NetCover = "net-"
 // stored rows are older, so albums and covers reach libraries scanned before they existed.
 const (
 	settingFilesFormat = "library.files_format"
-	filesFormat        = "3"
+	filesFormat        = "5"
 )
 
 // Image names, lower case without extension, a folder's cover may have, best first.
@@ -104,6 +106,11 @@ func (l *Library) Cover(id string) (mime string, data []byte, err error) {
 		return "", nil, err
 	}
 	ext := strings.ToLower(filepath.Ext(p))
+	if audio.ExtendedFormat(ext) != "" && l.Inspector != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return l.Inspector.Picture(ctx, p)
+	}
 	if formats[ext] != "" {
 		return audio.Picture(p, ext)
 	}

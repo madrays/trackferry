@@ -423,6 +423,57 @@ func TestHandoffPauseOnlyStopsTheLoadedEntry(t *testing.T) {
 	}
 }
 
+func TestHandoffUndoDuringPreparation(t *testing.T) {
+	for _, stage := range []string{"prepare-failed", "start-failed", "playing"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := t.Context()
+			f := &fakeRenderer{fail: map[string]bool{"new": stage == "start-failed"}}
+			var p *player
+			p = newPlayer("cast-test", "投屏", f, nil, func(_ context.Context, ref tv.Ref) (Media, error) {
+				if ref.ID == 2 {
+					if f.state != Playing || p.playback().Current.ID != 1 {
+						t.Fatal("准备期间应保留原播放和队列")
+					}
+					// 撤回在准备期间排队，和 work 一样等当前指令结束再执行。
+					p.jobs <- job{cmd: &tv.Command{Action: "pause", UndoLoad: "new"}}
+					if stage == "prepare-failed" {
+						return Media{}, io.ErrUnexpectedEOF
+					}
+				}
+				// 两次加载即使拿到相同的播放地址，也不能互相撤回。
+				return Media{Title: ref.Title, URL: "same"}, nil
+			}, slog.Default())
+			load := func(id int64, name string) error {
+				return p.do(ctx, tv.Command{ID: name, Action: "load", Items: []tv.Ref{{ID: id, Title: name}}})
+			}
+			if err := load(1, "old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := load(2, "new"); (err == nil) != (stage == "playing") {
+				t.Fatal("加载结果不符", err)
+			}
+			undo := (<-p.jobs).cmd
+			old := tv.Command{Action: "pause", UndoLoad: "old"}
+			if stage == "prepare-failed" {
+				if err := p.do(ctx, *undo); err != tv.ErrMoved || f.state != Playing {
+					t.Fatal("新指令误停原播放", err, f.state)
+				}
+				if err := p.do(ctx, old); err != nil || f.state != Paused {
+					t.Fatal("原播放编号丢失", err, f.state)
+				}
+				return
+			}
+			if err := p.do(ctx, old); err != tv.ErrMoved {
+				t.Fatal("条目已替换，旧编号仍可撤回", err)
+			}
+			err := p.do(ctx, *undo)
+			if stage == "playing" && (err != nil || f.state != Paused) || stage == "start-failed" && err != tv.ErrMoved {
+				t.Fatal("只能撤回已确认的新播放", err, f.state)
+			}
+		})
+	}
+}
+
 func TestManagerKeepsDevicesTurnedOn(t *testing.T) {
 	fast(t)
 	settings := map[string]string{}
@@ -547,8 +598,9 @@ func TestShuffleIsARealOrderAndComesBack(t *testing.T) {
 	if err := p.do(ctx, tv.Command{Action: "mode", Mode: "shuffle"}); err != nil {
 		t.Fatal(err)
 	}
-	last := p.queue[len(p.queue)-1].Title
-	if next := p.after(len(p.queue)-1, true); next != 1 || p.queue[0].Title != last {
+	p.index = len(p.queue) - 1 // simulate playback reaching the last entry
+	last := p.queue[p.index].Title
+	if next := p.after(p.index, true); next != 1 || p.queue[0].Title != last {
 		t.Fatalf("at the end: next %d, first %s, want 1 and %s", next, p.queue[0].Title, last)
 	}
 }

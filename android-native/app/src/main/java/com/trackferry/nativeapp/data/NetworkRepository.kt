@@ -1338,7 +1338,7 @@ class NetworkRepository(
             val client = apiService.okHttpClient()
             val timeout = when {
                 path == "/api/lists/playlist-writes/batch" -> 105L
-                body?.optBoolean("wait_for_confirmation") == true || path.endsWith("/handoff") -> 30L
+                body?.optBoolean("wait_for_confirmation") == true || path.substringBefore('?').endsWith("/handoff") -> 30L
                 path.endsWith("/sync") || path == "/api/lists/netease" -> 65L
                 else -> 0L
             }
@@ -2048,12 +2048,20 @@ class NetworkRepository(
     internal fun libraryAudio(track: Track, quality: String, codecPreference: String): LibraryAudio? {
         val id = track.libraryNumber()?.toString() ?: return null
         // 接力和播放记录有时只给编号，优先沿用本地曲库里的格式。
-        val wma = track.isLibraryWma || track.qualityLabel.isBlank() && getTrack(id)?.isLibraryWma == true
+        val song = if (track.qualityLabel.isBlank()) getTrack(id) ?: track else track
+        val wma = song.isLibraryWma
+        // Media3 可以解 Ogg Opus。只有确定格式时才切到单独的原件缓存，旧歌单仍可用原来的下载。
+        val format = song.qualityLabel.trim().substringBefore(' ')
+        val audio = when {
+            wma -> LibraryAudio.WmaMp3
+            quality == "original" && format.equals("opus", true) -> LibraryAudio.OpusOriginal
+            else -> LibraryAudio(quality)
+        }
         val raw = track.streamUrl
         if (!raw.isNullOrBlank()) {
             val cfg = serverConfigProvider()
             val url = raw.toHttpUrlOrNull() ?: return null
-            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" && !(wma && it == "wma") } ||
+            if (url.fragment != null || url.queryParameterNames.any { it != "quality" && it != "codec" && it != "originals" && !(wma && it == "wma") } ||
                 url.queryParameterValues("quality").size > 1 || url.queryParameterValues("codec").size > 1) return null
             val path = url.newBuilder().query(null).build()
             if (listOf(cfg.lanUrl, cfg.wanUrl).none { base ->
@@ -2061,13 +2069,11 @@ class NetworkRepository(
                 }) return null
             if (!wma && "codec" in url.queryParameterNames) {
                 val codec = url.queryParameter("codec").orEmpty().takeIf { it in listOf("", "aac", "mp3") } ?: return null
-                return LibraryAudio(quality, codec)
+                return audio.copy(codec = codec)
             }
         }
-        if (wma) return LibraryAudio.WmaMp3
-        // 只在转小的档位请求 AAC。无法转 AAC 时由服务端按原有规则回退。
-        val codec = if (quality != "original" && quality.isNotBlank() && codecPreference == "aac") "aac" else ""
-        return LibraryAudio(quality, codec)
+        return if (!wma && quality != "original" && quality.isNotBlank() && codecPreference == "aac")
+            audio.copy(codec = "aac") else audio
     }
 
     /** 在线取流会换源和记录不可播，只预取确定的曲库版本。自定义流、额外参数均走原播放路径。 */
@@ -2135,8 +2141,9 @@ class NetworkRepository(
     }
 
     // 短队列、整库和会话都只撤回原连接上已确认的那一次播放。旧服没有编号时不注册暂停。
-    private fun registerUndo(base: String, token: String, target: OutputTarget, reply: JSONObject,
-                             onUndo: ((suspend () -> Boolean) -> Unit)?) {
+    private fun confirmedLoad(base: String, token: String, target: OutputTarget, reply: JSONObject,
+                              onUndo: ((suspend () -> Boolean) -> Unit)?, onSkipped: (Int) -> Unit) {
+        reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
         if (onUndo == null) return
         if (target.kind == OutputKind.XiaoAi) {
             val run = reply.optLong("run_id").takeIf { it > 0 } ?: return
@@ -2154,7 +2161,8 @@ class NetworkRepository(
     }
 
     private suspend fun loadOutput(owner: ListSession, target: OutputTarget, body: JSONObject, total: Int = 0,
-                                   onUndo: ((suspend () -> Boolean) -> Unit)? = null): Boolean = withContext(Dispatchers.IO) {
+                                   onUndo: ((suspend () -> Boolean) -> Unit)? = null,
+                                   onSkipped: (Int) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
         check(homeAllowed) { "当前使用纯听模式" }
         val (base, token) = resolveConnection() ?: error("未连接服务器")
         owner.checkCurrent()
@@ -2169,7 +2177,7 @@ class NetworkRepository(
         }
         val reply = postAdminJson(base, token, "POST", path, body).getOrThrow()
         check(reply.optBoolean("confirmed")) { "目标未确认接力，原设备继续播放" }
-        registerUndo(base, token, target, reply, onUndo)
+        confirmedLoad(base, token, target, reply, onUndo, onSkipped)
         if (onUndo == null) owner.checkCurrent()
         true
     }
@@ -2221,11 +2229,14 @@ class NetworkRepository(
         explicitItems: List<HandoffRefItem>? = null,
         from: JSONObject? = null,
         onUndo: ((suspend () -> Boolean) -> Unit)? = null,
+        onSkipped: (Int) -> Unit = {},
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
-        if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
+        if (queue.isEmpty() || index !in -1..queue.lastIndex || explicitItems != null && explicitItems.size != queue.size) {
             return Result.failure(IllegalArgumentException("队列已变化，请重新选择"))
         }
+        // -1 只用于整单。电视和播放会话仍接收真实位置。
+        val at = index.coerceAtLeast(0)
         if (from != null || queue.size > ListRules.MAX_QUEUE) {
             val owner = ListSession()
             return runCatching {
@@ -2236,11 +2247,11 @@ class NetworkRepository(
                     if (from != null) body.put("from", from)
                     else withContext(Dispatchers.Default) {
                         val size = ListRules.MAX_QUEUE
-                        val offset = (index - size / 2).coerceIn(0, queue.size - size)
+                        val offset = (at - size / 2).coerceIn(0, queue.size - size)
                         val positions = if (mode == "shuffle") {
                             val order = IntArray(queue.size) { it }
-                            order[0] = index
-                            order[index] = 0
+                            order[0] = at
+                            order[at] = 0
                             for (i in 1 until size) {
                                 val j = kotlin.random.Random.nextInt(i, order.size)
                                 val next = order[j]
@@ -2251,15 +2262,16 @@ class NetworkRepository(
                         } else null
                         val refs = JSONArray()
                         repeat(size) { refs.put(queue[positions?.get(it) ?: (offset + it)].songRef()) }
-                        body.put("items", refs).put("index", if (positions == null) index - offset else 0)
+                        body.put("items", refs).put("index", if (positions == null) at - offset else 0)
                     }
                     owner.checkCurrent()
                     return@runCatching loadOutput(owner, target, body, if (from == null) queue.size else 0, onUndo)
                 }
                 body.put("from", from ?: JSONObject().put("session", PlaySessions(owner).save(
-                    queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
+                    queue, at, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
                 )))
-                loadOutput(owner, target, body, onUndo = onUndo)
+                if (index == -1) body.put("index", -1)
+                loadOutput(owner, target, body, onUndo = onUndo, onSkipped = onSkipped)
             }
         }
         val (baseUrl, token) = resolveConnection()
@@ -2281,12 +2293,11 @@ class NetworkRepository(
         if (refItems.isEmpty()) {
             return Result.failure(IllegalStateException("当前没有可接力的曲目"))
         }
-        val safeIdx = index.coerceIn(0, (refItems.size - 1).coerceAtLeast(0))
         val payload = HandoffPayload(
             targetType = targetType,
             targetId = target.id,
             items = refItems,
-            index = safeIdx,
+            index = if (target.kind == OutputKind.Tv) at else index,
             positionMs = positionMs.coerceAtLeast(0L),
             mode = mode,
             listName = listName,
@@ -2295,7 +2306,7 @@ class NetworkRepository(
             drift = drift,
         )
         return apiService.handoff(baseUrl, token, payload, directSpeaker = target.kind == OutputKind.XiaoAi) { reply ->
-            registerUndo(baseUrl, token, target, reply, onUndo)
+            confirmedLoad(baseUrl, token, target, reply, onUndo, onSkipped)
         }
     }
 

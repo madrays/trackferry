@@ -112,7 +112,7 @@ public sealed partial class CoreMusicRepository
         if (string.IsNullOrWhiteSpace(root) || scope != PlaybackCache.WmaScope) return null;
         var reference = long.TryParse(track.Id, out _) || track.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase)
             ? track.Id : "online:" + track.Id;
-        var url = $"{root}/api/client/v1/download/{Uri.EscapeDataString(reference)}?quality={QualityParameter(quality)}" +
+        var url = $"{root}/api/client/v1/download/{Uri.EscapeDataString(reference)}?quality={QualityParameter(quality)}{Originals(track, quality)}" +
             $"&title={Uri.EscapeDataString(track.Title)}&artist={Uri.EscapeDataString(track.ArtistName)}";
         var key = PlaybackCache.WmaDownloadKey(track, quality, true);
         var path = await SaveAudioAsync(url, GetOfflineFilePrefix(key), null, null, ct,

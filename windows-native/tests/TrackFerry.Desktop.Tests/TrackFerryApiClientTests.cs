@@ -10,6 +10,20 @@ namespace TrackFerry.Desktop.Tests;
 public sealed class TrackFerryApiClientTests
 {
     [Fact]
+    public void PushConfirmationDistinguishesSkippedTracksAndUnavailableFormats()
+    {
+        string? hint = null;
+        var speaker = CoreMusicRepository.HandoffReply(true, """{"confirmed":true,"skipped":3,"run_id":42}""", x => hint = x);
+        Assert.True(speaker.Ok);
+        Assert.Equal(42, speaker.Run);
+        Assert.Contains("3", hint);
+        Assert.False(CoreMusicRepository.HandoffReply(false, """{"error":"cannot_push","message":"需要转码"}""", x => hint = x).Ok);
+        Assert.Equal("需要转码", hint);
+        Assert.False(CoreMusicRepository.HandoffReply(true, """{"skipped":2}""", x => hint = x).Ok);
+        Assert.Equal("需要转码", hint);
+    }
+
+    [Fact]
     public async Task BatchPlaylist_PreservesOrderAndShowsPartialFailureInListeningMode()
     {
         using var probe = new TcpListener(IPAddress.Loopback, 0);
@@ -749,7 +763,7 @@ public sealed class TrackFerryApiClientTests
 
                 using (client)
                 using (var stream = client.GetStream())
-                using (var reader = new StreamReader(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+                using (var reader = new StreamReader(stream, Encoding.Latin1, detectEncodingFromByteOrderMarks: false, leaveOpen: true))
                 {
                     var reqLine = await reader.ReadLineAsync();
                     if (string.IsNullOrWhiteSpace(reqLine)) continue;
@@ -765,9 +779,10 @@ public sealed class TrackFerryApiClientTests
                             int.TryParse(line["Content-Length:".Length..].Trim(), out contentLen);
                         }
                     }
+                    // Content-Length 按字节计。先逐字节读满，再解码含中文歌名的 UTF-8 正文。
                     var bodyChars = new char[contentLen];
                     if (contentLen > 0) await reader.ReadBlockAsync(bodyChars, 0, contentLen);
-                    var body = new string(bodyChars);
+                    var body = Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(bodyChars));
                     lock (recorded) recorded.Add((method, path, body));
 
                     var respBody = (method, path) switch

@@ -153,13 +153,21 @@
 
 音乐文件夹的 CUE 单曲使用普通曲目的接口和鉴权。原音质、时长、长度、Range 和 media_version 对应独立单曲。配置转码时只将这首的音频送入已有转码器。扫描报告在 skipped_by 和 skipped_some 说明未分轨的原因和示例。
 
+扩展音频格式按原件同步，`format` 为小写格式名。客户端同步曲目和 `/api/tech?track=` 可返回布尔值 `can_push`，表示目前可否推送至音箱、立体声或投屏。旧服务端缺少标记时仍可尝试，由服务端执行时复核。电视 App 播放和本机播放不受此标记限制。
+
+- 网页、电视的 audio 及客户端 stream、download 可用 `originals=opus,ape,wv` 声明能直接解码的格式，以逗号分隔。只在请求原音质且命中时给扩展格式原件。未声明时用 320k MP3，指定 128、192、320 时用对应码率的 MP3。预取、离线和播放须带同一声明。返回的 MIME、文件名和 ETag 对应实际字节，断点使用响应中的 ETag。转码失败返回 `502 no_audio` 和可显示的 `message`。
+- `/api/tech` 的 `compatibility` 表示这首歌有原件与兼容档的选择。省略档位和声明查询原规格，带上同样的声明或档位且已有副本时可查到副本规格和 `from`。
+- 音箱和投屏在入队前按可推送的副本过滤，返回的 `skipped` 是跳过的首数。重复曲目各占一位。接回本机时只会取得过滤后的队列。配对电视应用仍收完整列表。
+- 直接传队列时，`index` 是原列表下标，省略按 0 处理。整单从头放用 `index=-1`，进度为零，传播放会话 `from.session` 时也适用。音箱的 `source=songs` 用 `start=-1`。按来源播放整单时不传曲目编号和引用。指定的歌曲、断点或接力中的当前歌不能推送时返回 `409 cannot_push`，不换歌。目标确认播放后才停来源。
+- 安卓手机和 Windows 向旧服务端直接发送整单时，只有下标为 -1 且收到 HTTP 400 和 `bad_queue` 才改用 0 重试一次。1.34.0 会用 `from.session` 的当前位置覆盖请求下标，长列表无需重建会话。
+
 音乐文件夹的实体 WMA 和飞牛普通 WMA 按原件同步。`format` 为 `wma`，`media_version` 对应原件 ETag 去掉引号后的值。播放、预取和下载共用可选查询参数 `wma=original|mp3`，不影响其他格式、STRM 和分轨。
 
 - **播放**用 `/api/here/audio?track=`、`/api/tv/v1/audio?track=` 或 `/api/client/v1/stream/{ref}`。只有显式传 `wma=original` 且没选压缩码率才返回原件（`audio/x-ms-wma`）。省略参数的旧客户端、`wma=mp3` 或选了压缩码率的请求都取 MP3 320k，即使选了 AAC。
 - **下载**用 `/api/client/v1/download/{ref}`。默认返回原件，原音质加 `wma=mp3` 返回 MP3 320k。指定 `quality=128|192|320` 时按该码率返回 MP3。原件和各码率副本的 ETag 分开，续传时 `If-Range` 不匹配就从头取。兼容转码失败返回 `502 no_audio`，不回退原件。
 - **音质**用 `/api/tech?track=`。不选档时按 `origin`（`folder` 或 `feiniu`）和 `format` 判断普通 WMA，排除 `strm`、`cue`、`dts`。请求兼容播放规格且已有副本时返回 MP3 320k，`from` 说明原件。
 
-飞牛 CUE 分轨（含 WMA 整轨）和独立 DTS 仍需核验。同步报告的可选字段 `cue_pending` 表示待核验首数，多来源时飞牛的明细在 `parts`。核验失败的原因和例子在 `skipped_by`、`skipped_some`。
+飞牛 CUE 分轨和独立 DTS 同步完成即有曲目编号。第一次点播、预取或后台准备完成前，`size` 为零，`media_version` 缺省，`can_push` 为假。不要把零大小当成空文件。旧报告可有 `cue_pending`，不再用它判断入库状态。
 
 `/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 表示独立 DTS，两者互斥。`from` 描述原文件，`missing_tail_ms` 只在缺尾时给出。这两类歌曲播放与下载都返回核验过的 MP3 320k，忽略其他有效音质档位。大小、时长和 Range 以实际单曲为准，`media_version` 对应单曲 ETag。取不到完整单曲时返回 502。
 

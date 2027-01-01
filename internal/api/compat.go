@@ -2,7 +2,9 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"trackferry/internal/store"
@@ -21,7 +23,25 @@ func wmaMP3Rate(mode string, kbps int, defaultOriginal bool) int {
 	return 320
 }
 
-func (s *Server) serveWMA(w http.ResponseWriter, r *http.Request, t store.TrackRow, kbps int, download bool) {
+// Local playback and offline copies share the same minimal declaration.
+// Only a positively named format can select an extended original.
+func localRate(t store.TrackRow, q url.Values, kbps int, download bool) int {
+	if plainWMA(t) {
+		if download && stream.Rate(kbps) {
+			return kbps
+		}
+		return wmaMP3Rate(q.Get("wma"), kbps, download)
+	}
+	if stream.Rate(kbps) {
+		return kbps
+	}
+	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), t.Format) {
+		return 0
+	}
+	return 320
+}
+
+func (s *Server) serveCompatible(w http.ResponseWriter, r *http.Request, t store.TrackRow, kbps int, download bool) {
 	if !t.Remote() {
 		// 换文件后到下次扫描前，不能用旧的 ETag 续传或返回 304。
 		fi, err := os.Stat(s.Library.File(t.Path))
@@ -31,15 +51,12 @@ func (s *Server) serveWMA(w http.ResponseWriter, r *http.Request, t store.TrackR
 		}
 		t.Size, t.MTimeMS = fi.Size(), fi.ModTime().UnixMilli()
 	}
-	// 指定码率下载仍按所选码率制作，与播放兼容档分开。
-	if !download || !stream.Rate(kbps) {
-		kbps = wmaMP3Rate(r.URL.Query().Get("wma"), kbps, download)
-	}
+	kbps = localRate(t, r.URL.Query(), kbps, download)
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-store")
 	// 原流代理只向上游传 Range。兼容副本要等打开成品后再判断条件请求。
 	if kbps == 0 {
-		etag := trackETag(t, "original", "wma")
+		etag := trackETag(t, "original", t.Format)
 		w.Header().Set("ETag", etag)
 		if ifNoneMatchHit(r.Header.Get("If-None-Match"), etag) {
 			w.WriteHeader(http.StatusNotModified)
@@ -55,27 +72,33 @@ func (s *Server) serveWMA(w http.ResponseWriter, r *http.Request, t store.TrackR
 		setTrackDownload(w, t, kbps, false)
 	}
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
-	out := wmaResponse{ResponseWriter: w}
+	out := copyResponse{ResponseWriter: w}
 	if kbps == 0 {
 		if err := s.Stream.SongHere(out, r, t.Path, label, false); err != nil {
 			writeError(out, http.StatusNotFound, "no_audio", "这首歌暂时读不到")
 		}
 		return
 	}
-	// 即便原件码率更低也需要兼容转码。失败时不能让播放器收到 WMA 字节。
+	// 即便原件码率更低也需要兼容转码。失败时不能给播放器不兼容的原件。
 	if err := s.Stream.SongHereAt(out, r, t.Path, label, kbps, false); err != nil {
-		writeError(out, http.StatusBadGateway, "no_audio", "这首 WMA 暂时无法转成 MP3")
+		why := stream.ErrConversion.Error()
+		if plainWMA(t) {
+			why = "这首 WMA 暂时无法转成 MP3"
+		} else if s.Stream.PushError(t) != nil {
+			why = stream.ErrUnsupported.Error()
+		}
+		writeError(out, http.StatusBadGateway, "no_audio", why)
 	}
 }
 
 // 代理和文件服务可能直接写出错误状态，失败响应不能被当成可续传的附件。
-type wmaResponse struct {
+type copyResponse struct {
 	http.ResponseWriter
 }
 
-func (w wmaResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w copyResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-func (w wmaResponse) WriteHeader(code int) {
+func (w copyResponse) WriteHeader(code int) {
 	h := w.Header()
 	switch code {
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified:

@@ -18,16 +18,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"trackferry/internal/audio"
+	"trackferry/internal/media"
 )
 
 // Lossless is whether a file of this extension is converted for speakers that ask for MP3.
 // Not .m4a: it is AAC as often as ALAC, and AAC to MP3 only loses.
 func Lossless(ext string) bool {
 	switch strings.ToLower(ext) {
-	case ".flac", ".wav", ".ape", ".aiff", ".aif", ".wv", ".dsf", ".dff":
+	case ".flac", ".wav":
 		return true
 	}
-	return false
+	return audio.Lossless(audio.ExtendedFormat(ext))
 }
 
 // Lossless reports whether the handle serves a lossless original.
@@ -64,7 +67,7 @@ type MP3 struct {
 	moved   atomic.Pointer[string]
 	tmpSeq  atomic.Uint64
 	running map[string]*conversion
-	wma     map[string]*wmaCopy
+	copies  map[string]*compatCopy
 	slot    chan struct{} // one ffmpeg at a time: a small NAS is not to be swamped
 }
 
@@ -131,9 +134,9 @@ func (m *MP3) SetDir(dir string) {
 // Cached returns the converted file of key when there is one.
 func (m *MP3) Cached(key string) (string, bool) {
 	p := m.pathOf(key)
-	if strings.HasPrefix(key, wmaKeyPrefix) {
+	if strings.HasPrefix(key, copyKeyPrefix) {
 		m.mu.Lock()
-		c := m.wma[key]
+		c := m.copies[key]
 		m.mu.Unlock()
 		if c != nil {
 			return c.cached(p)
@@ -405,6 +408,45 @@ func (m *MP3) ffmpegWithCloser(ctx context.Context, in string, stdin io.Reader, 
 	case <-ctx.Done():
 		return errors.New("转码排队超时")
 	}
+	return m.runEncoder(ctx, in, stdin, closer, tmp, kbps, aac, false)
+}
+
+// APE, TTA and files with trailing tables need seekable input. Stage at most
+// one such request in the cache directory. Never pass a remote URL to ffmpeg.
+func (m *MP3) encodeMusic(ctx context.Context, in string, body io.Reader, size int64, tmp string, kbps int, aac bool) error {
+	select {
+	case m.slot <- struct{}{}:
+		defer func() { <-m.slot }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if body != nil {
+		in = tmp + ".source.part"
+		f, err := os.OpenFile(in, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(in)
+		const ceiling int64 = 4 << 30
+		limit := ceiling
+		if size > 0 {
+			limit = min(size, ceiling)
+		}
+		n, err := io.Copy(f, io.LimitReader(body, limit+1))
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+		if n > limit || n == 0 || size > 0 && n != size {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return m.runEncoder(ctx, in, nil, nil, tmp, kbps, aac, true)
+}
+
+func (m *MP3) runEncoder(ctx context.Context, in string, stdin io.Reader, closer io.Closer, tmp string, kbps int, aac, strict bool) error {
 	// 44.1 kHz stereo at a constant rate: every speaker plays it and a start in the middle
 	// is exact. No tags and no cover: some firmware chokes on a large ID3 block.
 	out := []string{"-c:a", "libmp3lame", "-b:a", fmt.Sprintf("%dk", kbps), "-id3v2_version", "0", "-write_id3v1", "0", "-f", "mp3"}
@@ -412,6 +454,9 @@ func (m *MP3) ffmpegWithCloser(ctx context.Context, in string, stdin io.Reader, 
 		out = []string{"-c:a", "aac", "-b:a", fmt.Sprintf("%dk", kbps), "-movflags", "+faststart", "-f", "ipod"}
 	}
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"}
+	if strict {
+		args = append(args, "-xerror", "-protocol_whitelist", "file", "-format_whitelist", musicDemuxers)
+	}
 	if NeedsTranscode(filepath.Ext(in)) {
 		// HLS .m3u8 可能引用本地分片或远程 HTTP(S) 分片及密钥，需要放开协议白名单与扩展名校验。
 		args = append(args, "-allowed_extensions", "ALL", "-protocol_whitelist", "file,http,https,tcp,tls,crypto,pipe,data")
@@ -528,6 +573,22 @@ func (s *Server) SongMP3(ctx context.Context, rel, label string, d time.Duration
 	if err != nil {
 		return nil, err
 	}
+	// Pointers and some server rows have no catalogue length. Use the
+	// completed copy for speaker positioning, including after a restart.
+	if it.compat != nil && audio.ExtendedFormat(it.compat.source.Format) != "" {
+		f, err := os.Open(it.path)
+		if err != nil {
+			return nil, err
+		}
+		_, err = it.compat.etag(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		it.compat.mu.Lock()
+		it.h.Duration = it.compat.duration
+		it.compat.mu.Unlock()
+	}
 	return s.register(it, ".mp3")
 }
 
@@ -541,12 +602,16 @@ func (s *Server) WarmMP3(rel string) {
 		ctx, cancel := context.WithTimeout(context.Background(), s.MP3.Limit)
 		defer cancel()
 		if m := s.representation(rel); m != nil && !m.Local {
-			if f, err := m.Open(ctx); err == nil {
+			m, err := m.Ready(media.Preload(ctx))
+			if err != nil {
+				return
+			}
+			if f, err := m.Open(media.Preload(ctx)); err == nil {
 				f.Close()
 			}
 			return
 		}
-		if _, err := s.convertSong(ctx, rel, Rates[0], speakerMP3, false, nil); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
+		if _, err := s.convertSong(media.Preload(ctx), rel, Rates[0], speakerMP3, false, nil); err != nil && !errors.Is(err, ErrNotLossless) && !errors.Is(err, ErrNoConverter) && s.Log != nil {
 			s.Log.Warn("转码　提前转下一首失败", "原因", err)
 		}
 	}()
@@ -605,14 +670,14 @@ func (s *Server) HasAt(rel string, kbps int, aac bool) bool {
 		return ok
 	}
 	if s.remote(rel) {
-		if open, ext := s.Remote(rel); strings.EqualFold(ext, ".wma") {
-			return open != nil && s.hasWMA(rel, kbps, aac)
+		if open, ext := s.Remote(rel); s.remoteCopy(rel, ext) {
+			return open != nil && s.hasCopy(rel, kbps, aac)
 		}
 		_, ok := s.MP3.Cached(variantAs(rel, kbps, aac))
 		return ok
 	}
-	if strings.EqualFold(filepath.Ext(rel), ".wma") {
-		return s.hasWMA(rel, kbps, aac)
+	if ext := filepath.Ext(rel); strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != "" || strings.EqualFold(ext, ".strm") && s.extendedPointer(rel) {
+		return s.hasCopy(rel, kbps, aac)
 	}
 	key, err := s.localKey(rel)
 	if err != nil {
@@ -764,7 +829,20 @@ func (s *Server) mp3At(ctx context.Context, rel string, kbps int, any, aac bool)
 	return s.convertSong(ctx, rel, kbps, use, aac, nil)
 }
 
-// When dst is supplied, attach the validator of the selected WMA copy.
+func (s *Server) remoteCopy(rel, ext string) bool {
+	// Recovered ALAC under an old sheet only has an original opener.
+	if ext == ".alac" && s.OriginalOnly != nil && s.OriginalOnly(rel) {
+		return false
+	}
+	return strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != ""
+}
+
+func (s *Server) extendedPointer(rel string) bool {
+	_, ext, err := s.file(rel, "")
+	return err == nil && audio.ExtendedFormat(ext) != ""
+}
+
+// When dst is supplied, attach the validator of the selected compatibility copy.
 func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conversionUse, aac bool, dst *item) (string, error) {
 	if s.MP3 == nil {
 		return "", errors.New("没有 ffmpeg")
@@ -783,8 +861,8 @@ func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conv
 		if open == nil {
 			return "", errors.New("song is no longer in the library")
 		}
-		if strings.EqualFold(ext, ".wma") && use != losslessOnly {
-			return s.wmaAt(ctx, rel, open, kbps, aac, dst)
+		if s.remoteCopy(rel, ext) && use != losslessOnly {
+			return s.compatAt(ctx, rel, open, kbps, aac, dst)
 		}
 		if use != browserCopy && !Lossless(ext) && ext != ".alac" {
 			return "", ErrNotLossless
@@ -822,11 +900,14 @@ func (s *Server) convertSong(ctx context.Context, rel string, kbps int, use conv
 	}
 	// Check the library path before resolving a .strm pointing at WMA.
 	if strings.EqualFold(filepath.Ext(rel), ".wma") && use != losslessOnly {
-		return s.wmaAt(ctx, rel, nil, kbps, aac, dst)
+		return s.compatAt(ctx, rel, nil, kbps, aac, dst)
 	}
 	it, ext, err := s.file(rel, "")
 	if err != nil {
 		return "", err
+	}
+	if audio.ExtendedFormat(ext) != "" && use != losslessOnly {
+		return s.compatAt(ctx, rel, it.open, kbps, aac, dst)
 	}
 	if use != browserCopy && !Lossless(ext) && !NeedsTranscode(ext) {
 		return "", ErrNotLossless

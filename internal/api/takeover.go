@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/library"
 	"trackferry/internal/live"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -20,6 +21,18 @@ import (
 func (s *Server) speakerTestSong(ctx context.Context, d store.Device, t store.TrackRow) (*stream.Handle, bool, error) {
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
 	dur := time.Duration(t.DurationMS) * time.Millisecond
+	var view library.SyncSnapshot
+	if s.Library != nil {
+		view = s.Library.Snapshot()
+	}
+	t, err := view.OutputCopy(t, s.Stream.PushError)
+	if err != nil {
+		return nil, false, err
+	}
+	if stream.NeedsCopy(t) {
+		h, err := takeover.RequiredMP3(ctx, s.Stream, t, label)
+		return h, err == nil, err
+	}
 	if takeover.PlainWMA(t) {
 		if d.WMAMP3 {
 			h, err := takeover.WMAAsMP3(ctx, s.Stream, t.Path, label, dur)

@@ -48,7 +48,7 @@ internal class NextMedia(
     class Token(val entry: AudioCacheEntry?)
     private val token = Token(entry)
     val temporary = entry == null
-    val item = track.musicItem(Uri.fromFile(file), if (key.audio.wmaMp3) key.audio.cacheQuality else quality,
+    val item = track.musicItem(Uri.fromFile(file), entry?.quality ?: key.audio.cacheQuality,
         key.audio.wmaMp3, token)
 
     val entered get() = owns(player.currentMediaItem)

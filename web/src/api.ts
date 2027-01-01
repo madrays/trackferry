@@ -27,7 +27,7 @@ export interface TVSnapshot { playback: TVPlayback; items: TVTrack[]; whole?: fa
 /** What another output plays, for a list too long to go through this page: the server hands it on itself. */
 export interface RelayFrom { output?: string; /** this device's own list, instead of output */ session?: string; run_id?: number; revision?: string; entry?: string; swap?: TVRef }
 export interface TVCommand extends QueueScope { action: 'load' | 'insert' | 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'seek' | 'jump' | 'mode' | 'remove' | 'volume'; items?: TVRef[]; index?: number; position_ms?: number; mode?: PlayMode; volume?: number; revision?: string; entry?: string; queue_mode?: 'next' | 'last'; source?: string; source_id?: string; name?: string; track_id?: number; ref?: string; from_start?: boolean; only?: string; order?: string; track_ids?: number[]; from?: RelayFrom }
-export interface TVResult { id: string; state: 'pending' | 'done' | 'failed' | 'superseded'; message?: string }
+export interface TVResult { skipped?: number; id: string; state: 'pending' | 'done' | 'failed' | 'superseded'; message?: string }
 
 export interface AnnounceSpeaker { id: string; name: string; hardware: string; playing: boolean; stereo: boolean }
 export interface AnnounceTargets { speakers: AnnounceSpeaker[]; max_seconds: number; /** why it cannot be used now; empty when it can */ unavailable: string }
@@ -417,7 +417,7 @@ export interface Layer {
 
 /** What a song really plays as, read from the file or the stream. */
 /** from: the original's label when this is a smaller copy made of it for the web player. */
-export interface SongTech { original_only?: boolean; cue?: boolean; dts?: boolean; strm?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
+export interface SongTech { can_push?: boolean; compatibility?: boolean; original_only?: boolean; cue?: boolean; dts?: boolean; strm?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
 /** One copy of the song: a file of the library or one platform's. */
 export interface SongVersion { track_id?: number; online?: string; source: NonNullable<Route['source']>; origin?: string; title: string; artist: string; album?: string; cover?: string; duration_ms: number; tech: SongTech; error?: string }
 
@@ -1290,8 +1290,8 @@ export const api = {
   tech: (ref: { track?: number; online?: string; kbps?: number; codec?: string }, signal?: AbortSignal) => request<SongTech>('GET', `/api/tech?${ref.track ? `track=${ref.track}${ref.kbps ? `&kbps=${ref.kbps}${ref.codec === 'aac' ? '&codec=aac' : ''}` : ''}` : `online=${encodeURIComponent(ref.online ?? '')}`}`, undefined, signal),
   versions: (title: string, artist: string, fresh = false, signal?: AbortSignal) => request<{ versions: SongVersion[] }>('GET', `/api/versions?${new URLSearchParams({ title, artist, ...(fresh ? { fresh: '1' } : {}) })}`, undefined, signal),
   speakerHandoff: (id: string, signal?: AbortSignal) => request<QueueScope & { run_id: number; items: TVRef[]; tracks: TVTrack[]; index: number; position_ms: number; mode: PlayMode; whole?: false }>('GET', `/api/devices/${encodeURIComponent(id)}/handoff?relay=1`, undefined, signal),
-  speakerReceive: (id: string, queue: { items: TVRef[]; index: number } | { from: RelayFrom }, position_ms: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal) =>
-    request<{ confirmed?: boolean; run_id?: number; took?: string }>('POST', `/api/devices/${encodeURIComponent(id)}/handoff`,
+  speakerReceive: (id: string, queue: { items: TVRef[]; index: number } | { from: RelayFrom; index?: -1 }, position_ms: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal) =>
+    request<{ confirmed?: boolean; run_id?: number; took?: string; skipped?: number }>('POST', `/api/devices/${encodeURIComponent(id)}/handoff`,
       { ...queue, position_ms, ...scope }, signal, undefined, false, { expected: 200 }),
   speakerHandoffPause: (id: string, run_id: number, signal?: AbortSignal, keepalive = false) =>
     request<void>('POST', `/api/devices/${encodeURIComponent(id)}/handoff/pause`, { run_id }, signal, undefined, false, { expected: 204, keepalive }),
@@ -1301,7 +1301,7 @@ export const api = {
   tvSnapshotPage: (id: string, from: number, signal?: AbortSignal) => request<{ playback: TVPlayback; from: number; items: TVTrack[] }>('GET', `/api/tv/outputs/${encodeURIComponent(id)}/snapshot?from=${from}`, undefined, signal),
   tvCommand: (id: string, command: TVCommand, signal?: AbortSignal) => request<TVResult>('POST', `/api/tv/outputs/${encodeURIComponent(id)}/commands`, command, signal),
   tvHandoff: (id: string, command: (TVCommand & { action: 'load' }) | { action: 'pause'; load_id: string }) =>
-    request<{ confirmed: boolean; command?: TVResult }>('POST', `/api/tv/outputs/${encodeURIComponent(id)}/commands`,
+    request<{ confirmed: boolean; command?: TVResult; skipped?: number }>('POST', `/api/tv/outputs/${encodeURIComponent(id)}/commands`,
       { ...command, wait_for_confirmation: true }, undefined, undefined, false, { expected: 200, keepalive: command.action === 'pause' }),
   tvCommandStatus: (id: string, command: string, signal?: AbortSignal) => request<TVResult>('GET', `/api/tv/outputs/${encodeURIComponent(id)}/commands/${encodeURIComponent(command)}`, undefined, signal),
   tvCancel: (id: string, command: string) => request<void>('DELETE', `/api/tv/outputs/${encodeURIComponent(id)}/commands/${encodeURIComponent(command)}`),
@@ -1533,7 +1533,7 @@ export const api = {
   setMP3: (id: string, mp3: boolean) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { mp3 }),
   setWMAMP3: (id: string, wma_mp3: boolean) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { wma_mp3 }),
   setRoutePin: (id: string, route_pin: RoutePin) => request<Device>('PATCH', `/api/devices/${encodeURIComponent(id)}`, { route_pin }),
-  play: (id: string, what: Sendable, signal?: AbortSignal) => request<TakeoverRun & { took?: string }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, what, signal),
+  play: (id: string, what: Sendable, signal?: AbortSignal) => request<TakeoverRun & { took?: string; skipped?: number }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, what, signal),
   queueSong: (id: string, what: Single, where: 'next' | 'last', signal?: AbortSignal) => request<{ queued?: boolean }>('POST', `/api/devices/${encodeURIComponent(id)}/play`, { ...what, [where]: true }, signal),
   playing: () => request<Playing>('GET', '/api/playing'),
   setPlaying: (p: Partial<Playing>) => request<Playing>('PUT', '/api/playing', p),

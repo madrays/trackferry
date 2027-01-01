@@ -286,7 +286,7 @@ func (s *Server) clientFolderDetail(w http.ResponseWriter, r *http.Request) {
 	s.writeFolderDetail(w, r, func(view library.SyncSnapshot, ts []store.TrackRow) any {
 		out := make([]clientTrack, 0, len(ts))
 		for _, t := range ts {
-			out = append(out, snapshotTrack(view, t))
+			out = append(out, s.snapshotTrack(view, t))
 		}
 		return out
 	})

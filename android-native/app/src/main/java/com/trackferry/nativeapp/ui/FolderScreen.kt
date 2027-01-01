@@ -610,7 +610,7 @@ fun FolderBrowseScreen(
                     failed("曲目已移走，请刷新文件夹")
                     return@launch
                 }
-                onPlayFolderQueue(queue.tracks, index, saved?.positionMs ?: 0L,
+                onPlayFolderQueue(queue.tracks, if (saved == null) -1 else index, saved?.positionMs ?: 0L,
                     if (read != null) queue.listId else queue.playbackId.ifBlank { queue.listId }, restart || queue.listening.ordered)
             } finally { playing = "" }
         }

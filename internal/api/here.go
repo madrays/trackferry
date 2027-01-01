@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/listrules"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
@@ -167,8 +168,8 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kbps, _ := strconv.Atoi(r.URL.Query().Get("kbps"))
-	if plainWMA(t) {
-		s.serveWMA(w, r, t, kbps, false)
+	if plainWMA(t) || stream.NeedsCopy(t) {
+		s.serveCompatible(w, r, t, kbps, false)
 		return
 	}
 	label := strings.Trim(t.Artist+" - "+t.Title, " -")
@@ -207,7 +208,7 @@ func (s *Server) smaller(t store.TrackRow, kbps int) bool {
 	if s.Library != nil && s.Library.OriginalOnly(t.Path) && (s.Stream == nil || !s.Stream.FFmpeg()) {
 		return false
 	}
-	if lossless[t.Format] || stream.Lossless(filepath.Ext(t.Path)) {
+	if audio.Lossless(t.Format) || stream.Lossless(filepath.Ext(t.Path)) {
 		return true
 	}
 	v := s.trackTech(t)

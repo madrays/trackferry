@@ -34,6 +34,7 @@ type Finder func(ctx context.Context) ([]Device, error)
 type Manager struct {
 	Remote     *tv.Remote
 	Prepare    Prepare
+	Warm       func(tv.Ref)
 	Progress   func(context.Context, tv.Playback)
 	Setting    func(ctx context.Context, key string) (string, error)
 	SetSetting func(ctx context.Context, key, value string) error
@@ -293,7 +294,7 @@ func (m *Manager) startLocked(d Device) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.players[d.ID] = cancel
 	p := newPlayer(d.ID, d.Name, m.open(d), m.Remote, m.Prepare, m.Log)
-	p.progress = m.Progress
+	p.progress, p.warm = m.Progress, m.Warm
 	go func() {
 		// A player that fails for any reason starts again, so a device stays usable.
 		for ctx.Err() == nil {
@@ -305,7 +306,7 @@ func (m *Manager) startLocked(d Device) {
 			case <-ctx.Done():
 			case <-time.After(restartGap):
 				p = newPlayer(d.ID, d.Name, m.open(d), m.Remote, m.Prepare, m.Log)
-				p.progress = m.Progress
+				p.progress, p.warm = m.Progress, m.Warm
 			}
 		}
 	}()

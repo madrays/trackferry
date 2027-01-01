@@ -322,7 +322,7 @@ func (h *Handle) First() (Fetch, int) {
 
 type item struct {
 	media     *media.Representation
-	wma       *wmaCopy // converted MP3 only
+	compat    *compatCopy // converted MP3 only
 	h         *Handle
 	path      string // file on disk, or
 	open      Opener // remote audio, or
@@ -373,9 +373,9 @@ type Server struct {
 	// has no such song.
 	Remote         func(rel string) (Opener, string)
 	RemotePrefixes []string
-	// WMAFile identifies the exact original, including the library account.
+	// OriginalFile identifies the exact original, including the library account.
 	// An empty version from a configured resolver means it is no longer available.
-	WMAFile func(rel string) WMAFile
+	OriginalFile func(rel string) OriginalFile
 	// MP3 converts lossless songs for speakers that ask for it, and keeps what it converted.
 	// Without ffmpeg (MP3.FFmpeg ""), only the music servers' songs convert, by Transcode.
 	MP3 *MP3
@@ -385,11 +385,11 @@ type Server struct {
 	// written to w.
 	Transcode func(ctx context.Context, rel string, kbps int, w io.Writer) error
 
-	mu       sync.Mutex
-	items    map[string]*item
-	wmaScope string // instance-local when no library version resolver is installed
-	indexes  indexes
-	tails    tails
+	mu        sync.Mutex
+	items     map[string]*item
+	copyScope string // instance-local when no library version resolver is installed
+	indexes   indexes
+	tails     tails
 
 	toneOnce       sync.Once
 	tone           []byte
@@ -720,6 +720,9 @@ func (s *Server) song(rel, label string, d time.Duration) (*item, string, error)
 			// Content-Type must describe the same bytes, including on ranges.
 			return &item{h: &Handle{Label: label, Duration: d}, open: open, ctype: wmaType, fixedType: true}, ".wma", nil
 		}
+		if mime := audio.OriginalType(ext); mime != "" {
+			return &item{h: &Handle{Label: label, Duration: d}, open: open, ctype: mime, fixedType: true}, ext, nil
+		}
 		ctype := audioTypes[ext]
 		if ctype == "" {
 			ctype = "application/octet-stream"
@@ -769,6 +772,9 @@ func (s *Server) heard(w http.ResponseWriter, r *http.Request, it *item, key str
 // Openable reports whether a song can be opened right now.
 func (s *Server) Openable(rel string) bool {
 	if m := s.representation(rel); m != nil {
+		if m.Prepare != nil {
+			return true
+		}
 		if m.Size <= 0 || m.Duration <= 0 {
 			return false
 		}
@@ -853,6 +859,8 @@ func (s *Server) file(rel, label string) (*item, string, error) {
 	ctype := mime.TypeByExtension(ext)
 	if ext == ".wma" {
 		ctype = wmaType
+	} else if typ := audio.OriginalType(ext); typ != "" {
+		ctype = typ
 	} else if ctype == "" {
 		ctype = audioTypes[ext]
 	}
@@ -1084,8 +1092,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer f.Close()
-	if it.wma != nil {
-		etag, err := it.wma.etag(f)
+	if it.compat != nil {
+		etag, err := it.compat.etag(f)
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusBadGateway)
 			return

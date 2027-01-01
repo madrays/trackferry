@@ -913,9 +913,10 @@ func (s *Service) getTrackMatcher(ctx context.Context) (*trackMatcher, error) {
 }
 
 func formatQualityBonus(format string) int {
-	switch strings.ToLower(format) {
-	case "flac", "wav", "alac", "aiff", "dsf", "dff", "ape":
+	if audio.Lossless(strings.ToLower(format)) {
 		return 8
+	}
+	switch strings.ToLower(format) {
 	case "m4a", "aac", "ogg", "opus":
 		return 4
 	default:

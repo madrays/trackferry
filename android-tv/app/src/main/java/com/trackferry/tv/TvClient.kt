@@ -1140,6 +1140,8 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         val kbps = lockedParam ?: link.activeKbps
         if (kbps > 0 && request.url.queryParameter("track") != null && request.url.queryParameter("online") == null) {
             url.addQueryParameter("kbps", kbps.toString())
+        } else if (kbps == 0 && request.url.queryParameter("track") != null && request.url.queryParameter("online") == null) {
+            url.addQueryParameter("originals", "opus")
         }
         val client = when {
             preload != null -> clients.audioHttp.newBuilder().apply { interceptors().add(0, preload) }.build()

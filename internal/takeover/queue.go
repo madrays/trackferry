@@ -18,6 +18,7 @@ import (
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
 	"trackferry/internal/store"
+	"trackferry/internal/stream"
 )
 
 // End is how a run ended.
@@ -106,6 +107,9 @@ func (d *Dispatcher) Want(dev string, w Wish) (bool, error) {
 
 // QueueTrack inserts a library song next or at the end. A song already there moves.
 func (d *Dispatcher) QueueTrack(dev string, id int64, next bool) bool {
+	if d.blocked(id) != nil {
+		return false
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queues[dev]
@@ -434,6 +438,8 @@ func (d *Dispatcher) Jump(ctx context.Context, dev string, p Pick) error {
 		if rt, err = w.Route(c); err != nil {
 			return errors.New("这首放不了：" + err.Error())
 		}
+	} else if err := d.blocked(p.ID); err != nil {
+		return err
 	} else if rt, ok = d.song(q, p.ID); !ok {
 		return errors.New("这首歌暂时读不到")
 	}
@@ -718,20 +724,17 @@ func SavePrefs(ctx context.Context, st *store.Store, p Prefs) error {
 
 // Following draws what follows a song that was not picked as a whole, as the settings say: nothing
 // when that is off. Every output asks this, so they all go on alike.
-func Following(ctx context.Context, st *store.Store, lib *library.Library, n int) []int64 {
+func Following(ctx context.Context, st *store.Store, lib *library.Library, n int, check func(store.TrackRow) error) []int64 {
 	if !LoadPrefs(ctx, st).Single {
 		return nil
 	}
-	return Draw(ctx, st, lib, n)
+	return Draw(ctx, st, lib, n, check)
 }
 
 // Draw draws random songs from where the settings say, whether or not they follow on their own:
 // what "next" brings after a song that was put on alone.
-func Draw(ctx context.Context, st *store.Store, lib *library.Library, n int) []int64 {
-	if LoadPrefs(ctx, st).Pool == "favorites" {
-		return lib.RandomFavoriteIDs(n)
-	}
-	return lib.RandomIDs(n)
+func Draw(ctx context.Context, st *store.Store, lib *library.Library, n int, check func(store.TrackRow) error) []int64 {
+	return lib.DrawIDs(n, LoadPrefs(ctx, st).Pool == "favorites", check)
 }
 
 // follow has ids play one after another on a speaker, the first of which is about to be
@@ -768,43 +771,18 @@ func (d *Dispatcher) After(dev, hardware string, track int64, rt *routing.Route,
 
 // PlayList plays a list on a speaker until something else is asked for.
 func (d *Dispatcher) PlayList(ctx context.Context, dev store.Device, list string, ids []int64, start int64) (store.TakeoverRun, error) {
-	ctx = PlaybackRequest(ctx)
-	order := slices.Clone(ids)
-	ids = slices.Clone(ids)
-	at := 0
+	at := -1
 	if start != 0 {
 		at = slices.Index(ids, start)
 		if at < 0 {
 			return store.TakeoverRun{}, ErrMoved
 		}
 	}
-	if d.savedMode(ctx, dev.DeviceID) == ModeShuffle {
-		if start != 0 {
-			ids[0], ids[at] = ids[at], ids[0]
-			rest := ids[1:]
-			rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
-			at = 0
-		} else {
-			rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-		}
+	items := make([]Item, len(ids))
+	for i, id := range ids {
+		items[i].ID = id
 	}
-	tries := min(10, len(ids))
-	if start != 0 {
-		tries = 1
-	}
-	for i, id := range ids[at : at+tries] {
-		rt, ok := d.nextTrack(ctx, dev.DeviceID, id, list)
-		if !ok {
-			continue
-		}
-		q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: ids, pos: at + i, order: order, web: true}
-		run, err := d.push(ctx, dev, rt, func() func(End) { return d.follow(q) })
-		if err == nil {
-			d.warm(q)
-		}
-		return run, err
-	}
-	return store.TakeoverRun{}, errors.New(list + "里的歌暂时读不到")
+	return d.PlayItems(ctx, dev, list, items, at)
 }
 
 // Push plays one song that was picked by hand.
@@ -1059,7 +1037,7 @@ func (d *Dispatcher) playPick(ctx context.Context, q *queue, rt *routing.Route, 
 	auto := over && !asked
 	tr := d.Live.Begin(live.Flow{Kind: "push", DeviceID: q.dev, Device: d.name(q.dev), Said: rt.Label(), By: by, Auto: auto})
 	t, ok, err := func() (Track, bool, error) {
-		if m := rt.Match(); pick != nil && m != nil && PlainWMA(m.TrackRow) {
+		if m := rt.Match(); pick != nil && m != nil && (PlainWMA(m.TrackRow) || stream.NeedsCopy(m.TrackRow)) {
 			// A conversion can take longer than the song still playing.
 			q.move.Unlock()
 			defer q.move.Lock()
@@ -1243,7 +1221,8 @@ type Continuation struct {
 	PlaylistID string `json:"playlist_id,omitempty"`
 	SessionMS  int64  `json:"session_ms,omitempty"`
 	// Resumed says the first song came from saved progress, not from a hand: if it cannot be had, the songs after it are tried.
-	Resumed bool `json:"-"`
+	Resumed   bool      `json:"-"`
+	OnSkipped func(int) `json:"-"`
 }
 
 func (d *Dispatcher) SnapshotContinuation(dev string, current Item) ([]Item, int, Continuation) {
@@ -1401,26 +1380,45 @@ func (d *Dispatcher) PlayItems(ctx context.Context, dev store.Device, list strin
 	return d.PlayCollection(ctx, dev, list, items, index, 0, Continuation{})
 }
 
-func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
-	ctx = PlaybackRequest(ctx)
+func (d *Dispatcher) itemQueue(dev store.Device, list string, items []Item, index int, scope Continuation) (*queue, error) {
 	if index < -1 || index >= len(items) || len(items) == 0 {
-		return store.TakeoverRun{}, ErrMoved
+		return nil, ErrMoved
 	}
-	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), web: true, solo: len(items) == 1, drift: list == "随手翻到的", mode: scope.Mode, playlistID: scope.PlaylistID, sessionMS: scope.SessionMS}
+	total := len(items)
+	items, at, err := library.OutputQueue(items, index, func(it Item) error { return d.blocked(it.ID) })
+	if err != nil {
+		return nil, err
+	}
+	if scope.OnSkipped != nil && total > len(items) {
+		scope.OnSkipped(total - len(items))
+	}
+
+	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), web: true, solo: len(items) == 1, drift: scope.Drift, mode: scope.Mode, playlistID: scope.PlaylistID, sessionMS: scope.SessionMS}
 	for i, it := range items {
 		if it.ID > 0 {
 			q.ids[i] = it.ID
 			continue
 		}
 		if q.outside == nil {
-			q.outside = make(map[int64]Item, len(items))
+			q.outside = make(map[int64]Item)
 		}
 		q.ids[i] = -int64(i + 1)
 		q.outside[q.ids[i]] = it
 	}
+	q.pos = max(at, 0)
+	return q, nil
+}
+
+func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list string, items []Item, index int, offset time.Duration, scope Continuation) (store.TakeoverRun, error) {
+	ctx = PlaybackRequest(ctx)
+	scope.Drift = list == "随手翻到的"
+	q, err := d.itemQueue(dev, list, items, index, scope)
+	if err != nil {
+		return store.TakeoverRun{}, err
+	}
 	q.order = slices.Clone(q.ids)
 	picked := index >= 0
-	at := max(index, 0)
+	at := q.pos
 	mode := scope.Mode
 	if mode == "" {
 		mode = d.savedMode(ctx, dev.DeviceID)
@@ -1449,7 +1447,7 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 		if n > 0 {
 			offset = 0 // the saved position belongs to the song that could not be had
 		}
-		rt, err := d.itemRoute(ctx, q, q.ids[k], list)
+		rt, err := d.itemRoute(ctx, q, q.ids[k], list, true)
 		if err != nil {
 			last = err
 			continue
@@ -1469,7 +1467,7 @@ func (d *Dispatcher) PlayCollection(ctx context.Context, dev store.Device, list 
 }
 
 // itemRoute finds one song of a queue to start with.
-func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list string) (*routing.Route, error) {
+func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list string, byNameFallback bool) (*routing.Route, error) {
 	if id > 0 {
 		rt, ok := d.nextTrack(ctx, q.dev, id, list)
 		if !ok {
@@ -1482,7 +1480,7 @@ func (d *Dispatcher) itemRoute(ctx context.Context, q *queue, id int64, list str
 		return nil, ErrNoSong
 	}
 	rt, err := d.Online(ctx, it.Online)
-	if err != nil && it.Title != "" && ctx.Err() == nil {
+	if err != nil && byNameFallback && it.Title != "" && ctx.Err() == nil {
 		if _, _, byName := online.ByName(it.Online); !byName {
 			if again, e := d.Online(ctx, online.NameKey(it.Title, it.Artist)); e == nil {
 				rt, err = again, nil
@@ -1507,20 +1505,9 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 	if list == "" {
 		list = "接力播放"
 	}
-	if index < 0 || index >= len(items) {
-		return store.TakeoverRun{}, ErrMoved
-	}
-	q := &queue{dev: dev.DeviceID, hardware: dev.Hardware, list: list, ids: make([]int64, len(items)), pos: index, web: true, solo: len(items) == 1, drift: next.Drift, mode: next.Mode, playlistID: next.PlaylistID, sessionMS: next.SessionMS}
-	for i, it := range items {
-		if it.ID > 0 {
-			q.ids[i] = it.ID
-			continue
-		}
-		if q.outside == nil {
-			q.outside = map[int64]Item{}
-		}
-		q.ids[i] = -int64(i + 1)
-		q.outside[q.ids[i]] = it
+	q, err := d.itemQueue(dev, list, items, index, next)
+	if err != nil {
+		return store.TakeoverRun{}, err
 	}
 	if next.Drift && len(items) == 1 && d.Random != nil {
 		for _, id := range d.Random(listrules.Follow) {
@@ -1532,20 +1519,9 @@ func (d *Dispatcher) ReceiveContinuation(ctx context.Context, dev store.Device, 
 			q.list, q.solo = "接着随机放", false
 		}
 	}
-	var rt *routing.Route
-	if id := q.ids[index]; id > 0 {
-		var ok bool
-		if rt, ok = d.nextTrack(ctx, dev.DeviceID, id, list); !ok {
-			return store.TakeoverRun{}, ErrNoSong
-		}
-	} else {
-		if d.Online == nil {
-			return store.TakeoverRun{}, ErrNoSong
-		}
-		var err error
-		if rt, err = d.Online(ctx, items[index].Online); err != nil {
-			return store.TakeoverRun{}, err
-		}
+	rt, err := d.itemRoute(ctx, q, q.ids[q.pos], list, false)
+	if err != nil {
+		return store.TakeoverRun{}, err
 	}
 	run, err := d.pushAt(ctx, dev, rt, func() func(End) { return d.follow(q) }, at, true, d.progressOf(q, rt))
 	if err == nil {

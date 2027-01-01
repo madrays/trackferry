@@ -196,7 +196,6 @@ export function LibraryServerCard({ kind, onLight }: { kind: MediaKind; onLight:
             <div><dd className="num">{n(count)}</dd><dt>{running ? '首已读' : '首歌'}</dt></div>
             {!running && <div><dd className="num">{n(lib.artists)}</dd><dt>位歌手</dt></div>}
             {!running && report?.finished_ms ? <div><dd className="num">{clock(report.finished_ms).slice(0, 5)}</dd><dt>{day(report.finished_ms)}同步</dt></div> : null}
-            {!running && report?.skipped ? <div><dd className="num">{n(report.skipped)}</dd><dt>首音箱放不了</dt></div> : null}
           </dl>
           <div className="kept"><div><b>自动同步</b><small>{p.name} 里新加的歌、收藏和歌单隔多久读一次</small></div>
             <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>

@@ -75,7 +75,8 @@ const { changed } = await import('../src/experience.ts');
 page.addEventListener(changed, () => { void api.session().then(bindPlayer).catch(() => {}); });
 const { currentPick, HERE, lookAt, syncTarget } = await import('../src/ear.ts');
 const { cancelRemotePlay, playOn } = await import('../src/playback.ts');
-const { give, take } = await import('../src/handoff.ts');
+const { give, take, HandoffWarning } = await import('../src/handoff.ts');
+const { setTook, tookNote } = await import('../src/took.ts');
 resolver.deregister();
 
 const session = { authenticated: true, server_id: 'demo', user: { id: 1 } } as Session;
@@ -598,6 +599,40 @@ test('音箱确认接力只暂停原来的本机播放，切换成功后关面�
   assert.equal(pause.mock.callCount(), 0);
 });
 
+test('音箱现转超过 26 秒，本机继续放，迟到的开播只按原编号撤回且不覆盖新提示', async (t) => {
+  await play();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const converted = Promise.withResolvers<Response>();
+  const sent: { path: string; body: unknown; signal?: AbortSignal | null }[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    sent.push({ path, body: JSON.parse(String(init.body)), signal: init.signal });
+    if (path === '/api/devices/demo/handoff') return converted.promise;
+    return new Response(null, { status: 204 });
+  });
+  let timedOut = false;
+  const moving = assert.rejects(give(await take(HERE), 'demo', new AbortController().signal),
+    HandoffWarning).then(() => { timedOut = true; });
+  t.mock.timers.tick(25_999);
+  await settle();
+  assert.equal(timedOut, false);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(timedOut, true);
+  assert.equal(sent.length, 1);
+  assert.ok(!sent[0].signal?.aborted && !audio.paused);
+  setTook('乙', 1);
+  const newer = tookNote();
+  audio.tick(31);
+  converted.resolve(Response.json({ confirmed: true, run_id: 92, took: '甲', skipped: 2 }));
+  await moving;
+  await settle();
+  assert.deepEqual(sent.slice(1).map(({ path, body }) => [path, body]), [['/api/devices/demo/handoff/pause', { run_id: 92 }]]);
+  assert.equal(tookNote(), newer);
+  assert.ok(hereNow().on && !audio.paused);
+  assert.equal(hereSong(hereNow())?.track_id, 1);
+  setTook();
+});
+
 test('两次主动取消发送不耗尽预取机会，迟到的回执不能暂停本机', async (t) => {
   await play();
   const sent = Promise.withResolvers<{ took: string }>();
@@ -727,6 +762,40 @@ test('未知网络和刚定位时不预热，允许后只按正式播放的索�
     assert.equal(headers.get('Range'), 'bytes=0-' + (64 * MB - 1));
     assert.equal(headers.get('X-TrackFerry-Preload'), 'demo:1');
   }
+});
+
+test('Opus 原件按解码能力请求，预加载同档，解码失败按原进度改取兼容副本', async (t) => {
+  t.mock.method(FakeAudio.prototype, 'canPlayType', (type: string) => type.includes('opus') || type === 'audio/mpeg' ? 'probably' : '');
+  t.mock.method(api, 'tech', async () => ({ ...wmaTech, format: 'opus', compatibility: true }));
+  await play();
+  assert.match(audio.src, /originals=opus/);
+  await progress();
+  assert.match(requests[0].path, /originals=opus/);
+  respond = () => complete('audio/ogg');
+  audio.tick(48);
+  audio.fail(3);
+  await settle();
+  assert.doesNotMatch(audio.src, /originals=/);
+  assert.equal(hereNow().at, 48000);
+  assert.equal(hereSong(hereNow())?.track_id, 1);
+});
+
+test('投屏首行点选带零下标，整夹从头放不指定首曲', async (t) => {
+  let sent = '';
+  let body: Record<string, unknown> = {};
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    sent = path;
+    body = JSON.parse(String(init.body));
+    return Response.json({ error: 'cannot_push', message: '当前不能推送' }, { status: 409 });
+  });
+  const songs = [1, 2].map((id) => ({ id, title: String(id), artist: '甲', duration_ms: 90000 }));
+  await assert.rejects(playOn('tv:dlna-demo', { rows: { list: '搜索', songs }, start: 0 }));
+  assert.equal(body.index, 0);
+  assert.equal(new URL(sent, 'http://localhost').search, '');
+  await assert.rejects(playOn('tv:dlna-demo', { collection: { source: 'folder', id: 'songs', from_start: true } }));
+  assert.equal(body.from_start, true);
+  assert.equal(body.track_id, undefined);
+  assert.equal(body.ref, undefined);
 });
 
 function interrupt(event = 'error') {
@@ -1141,4 +1210,101 @@ test('等待时合盖，醒来先收到网络错误也不能把一分钟重新�
   await reconnect();
   playable();
   assert.deepEqual([audio.plays, hereNow().on, hereNow().at], [1, false, 27000]);
+});
+
+for (const origin of ['兼容回退', '断点续播']) {
+  test(`${origin}在等转码首包时，六秒计时不能反复换流`, async (t) => {
+    t.mock.method(FakeAudio.prototype, 'canPlayType', (type: string) => type.includes('opus') || type === 'audio/mpeg' ? 'probably' : '');
+    t.mock.method(api, 'tech', async () => ({ ...wmaTech, format: 'opus', compatibility: true }));
+    const login = t.mock.method(api, 'session', async () => session);
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+    await play();
+    audio.tick(24);
+    const ranges = audio.buffered;
+    try {
+      audio.readyState = 0;
+      audio.buffered = audio.seekable = { ...ranges, length: 0 };
+      if (origin === '兼容回退') {
+        respond = () => complete('audio/ogg');
+        audio.fail(3);
+        await settle();
+        assert.doesNotMatch(audio.src, /originals=/);
+        audio.emit('waiting');
+      } else {
+        audio.fail(2);
+        await reconnect();
+      }
+      const path = audio.src;
+      assert.match(path, /track=1/);
+      const reload = t.mock.setter(audio, 'src');
+      for (let n = 0; n < 4; n++) {
+        t.mock.timers.tick(6000);
+        await settle();
+        assert.equal(audio.src, path);
+      }
+      assert.equal(reload.mock.callCount(), 0);
+      assert.equal(login.mock.callCount(), 0);
+      audio.readyState = 4;
+      audio.buffered = audio.seekable = ranges;
+      playable();
+      audio.emit('playing');
+      assert.deepEqual([audio.currentTime, hereNow().on, !!hereNow().reconnecting], [24, true, false]);
+    } finally {
+      audio.readyState = 4;
+      audio.buffered = audio.seekable = ranges;
+    }
+  });
+}
+
+test('断流重连的 Opus 原件解码失败仍可在断点换一次兼容版', async (t) => {
+  t.mock.method(FakeAudio.prototype, 'canPlayType', (type: string) => type.includes('opus') || type === 'audio/mpeg' ? 'probably' : '');
+  t.mock.method(api, 'tech', async () => ({ ...wmaTech, format: 'opus', compatibility: true }));
+  await play();
+  interrupt();
+  await reconnect();
+  assert.match(audio.src, /originals=opus/);
+  respond = () => complete('audio/ogg');
+  audio.fail(3);
+  await settle();
+  assert.match(audio.src, /track=1/);
+  assert.doesNotMatch(audio.src, /originals=/);
+  playable();
+  audio.emit('playing');
+  assert.deepEqual([audio.plays, audio.currentTime, hereSong(hereNow())?.track_id], [2, 23, 1]);
+});
+
+test('重连核对原件期间的登录回包和暂停不会启动第二条流', async (t) => {
+  t.mock.method(FakeAudio.prototype, 'canPlayType', (type: string) => type.includes('opus') ? 'probably' : '');
+  const pending = Promise.withResolvers<Response>();
+  respond = () => pending.promise;
+  await play();
+  interrupt();
+  await reconnect();
+  const reload = t.mock.setter(audio, 'src');
+  audio.fail(3);
+  await reconnect();
+  here.toggle();
+  pending.resolve(complete('audio/ogg'));
+  await settle();
+  await reconnect();
+  assert.deepEqual([reload.mock.callCount(), audio.plays, hereNow().on, hereNow().at], [0, 1, false, 23000]);
+});
+
+test('重连未收到音频时，浏览器把 HTTP 失败报成不支持格式也不额外取流', async (t) => {
+  t.mock.method(FakeAudio.prototype, 'canPlayType', (type: string) => type.includes('opus') ? 'probably' : '');
+  respond = () => Response.json({ message: '暂时不能播放' }, { status: 502 });
+  await play();
+  interrupt();
+  const reload = t.mock.setter(audio, 'src');
+  try {
+    audio.readyState = 0;
+    for (let i = 0; i < 3; i++) {
+      await reconnect();
+      audio.fail(4);
+      await settle();
+    }
+    assert.equal(requests.length, 0);
+    assert.equal(reload.mock.callCount(), 3);
+    assert.deepEqual([hereNow().on, hereNow().at], [false, 23000]);
+  } finally { audio.readyState = 4; }
 });

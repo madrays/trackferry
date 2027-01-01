@@ -16,6 +16,7 @@ import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PreloadKey
 import com.trackferry.nativeapp.data.offlineWma
+import com.trackferry.nativeapp.data.playbackQuality
 import com.trackferry.nativeapp.data.PreloadNetwork
 import com.trackferry.nativeapp.data.PreloadSettings
 import com.trackferry.nativeapp.model.PlaybackSnapshot
@@ -217,7 +218,7 @@ internal class NextAudio(
                         repo.offlineWma(track, key.owner)
                     }
                     val file = if (entry != null) File(entry.filePath) else if (!downloads) cache.preloads.prepared(key) else null
-                    val actual = if (key.audio.wmaMp3) quality else entry?.quality ?: quality
+                    val actual = key.audio.playbackQuality(quality, entry)
                     file?.let { NextMedia(player, occurrence, state, index, key, entry, actual, it) }
                 }
             } catch (cancelled: CancellationException) {

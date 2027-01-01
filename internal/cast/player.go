@@ -28,8 +28,8 @@ var (
 )
 
 type job struct {
-	cmd  *tv.Command // nil: the song is over, go on by the mode
-	auto bool
+	cmd   *tv.Command // nil: the song is over, go on by the mode
+	entry string
 }
 
 // player drives one device and reports it to the TV remote as if it were a TrackFerry TV.
@@ -39,6 +39,7 @@ type player struct {
 	r        Renderer
 	remote   *tv.Remote
 	prepare  Prepare
+	warm     func(tv.Ref)
 	progress func(context.Context, tv.Playback)
 	log      *slog.Logger
 
@@ -91,6 +92,9 @@ func (p *player) run(ctx context.Context) {
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
 	for {
+		p.mu.Lock()
+		observed := p.entry
+		p.mu.Unlock()
 		sctx, cancel := context.WithTimeout(ctx, statusFor)
 		st, err := p.r.Status(sctx)
 		cancel()
@@ -111,7 +115,9 @@ func (p *player) run(ctx context.Context) {
 				p.log.Info("投放　设备回来了", "设备", p.name)
 			}
 			p.lost = 0
-			p.observe(st)
+			if observed == p.entry {
+				p.observe(st)
+			}
 		}
 		// A device that does not answer stops reporting, so every screen shows it offline.
 		report := p.lost < lostAfter
@@ -181,7 +187,7 @@ func (p *player) observe(st Status) {
 	if over {
 		p.advancing = true
 		select {
-		case p.jobs <- job{auto: true}:
+		case p.jobs <- job{entry: p.entry}:
 		default:
 			p.advancing = false
 		}
@@ -242,7 +248,17 @@ func (p *player) work(ctx context.Context) {
 		case j := <-p.jobs:
 			jctx, cancel := context.WithTimeout(ctx, commandFor)
 			if j.cmd == nil {
-				p.ended(jctx)
+				// Preparation keeps the previous song playing. Its queued
+				// end may arrive after a replacement has taken ownership.
+				p.mu.Lock()
+				current := j.entry == p.entry
+				if !current {
+					p.advancing = false
+				}
+				p.mu.Unlock()
+				if current {
+					p.ended(jctx)
+				}
 			} else {
 				err := p.do(jctx, *j.cmd)
 				r := tv.Result{ID: j.cmd.ID, State: "done"}
@@ -403,6 +419,16 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 		return errors.New("曲目不在队列里")
 	}
 	ref := p.queue[i]
+	p.mu.Unlock()
+	m, err := p.prepare(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return p.startPrepared(ctx, i, pos, m)
+}
+
+func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m Media) error {
+	p.mu.Lock()
 	p.index, p.loading, p.held, p.sawPlaying, p.away = i, true, false, false, false
 	p.finished = false
 	p.entries++
@@ -414,11 +440,6 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 		p.mu.Lock()
 		p.media, p.loading, p.loadedAt = m, false, time.Now()
 		p.mu.Unlock()
-	}
-	m, err := p.prepare(ctx, ref)
-	if err != nil {
-		done(Media{})
-		return err
 	}
 	if err := p.r.Load(ctx, m, pos); err != nil {
 		done(m)
@@ -432,7 +453,11 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 		if err == nil && st.State == Playing {
 			p.mu.Lock()
 			p.sawPlaying = true
+			queue, mode := p.queue, p.mode
 			p.mu.Unlock()
+			if p.warm != nil && len(queue) > 1 && (mode != "order" || i+1 < len(queue)) {
+				p.warm(queue[(i+1)%len(queue)])
+			}
 			return nil
 		}
 		if err == nil && st.State == Failed {
@@ -460,6 +485,11 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		if c.Index < 0 || c.Index >= len(c.Items) {
 			return errors.New("选中的曲目不在队列里")
 		}
+		// Keep the source and its queue until the target file is ready.
+		prepared, err := p.prepare(ctx, c.Items[c.Index])
+		if err != nil {
+			return err
+		}
 		p.mu.Lock()
 		p.queue, p.revision = slices.Clip(c.Items), token()
 		p.ranks, p.shuffled, p.index = nil, false, c.Index
@@ -475,7 +505,7 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 			start = 0
 		}
 		p.mu.Unlock()
-		if err := p.start(ctx, start, time.Duration(c.Position)*time.Millisecond); err != nil {
+		if err := p.startPrepared(ctx, start, time.Duration(c.Position)*time.Millisecond, prepared); err != nil {
 			return err
 		}
 		p.loadID = c.ID

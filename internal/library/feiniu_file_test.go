@@ -130,11 +130,7 @@ func TestFeiniuSinglesAndAlbums(t *testing.T) {
 		if err := l.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if l.Status().Last.CuePending > 0 {
-			if err := l.verifyCues(ctx, <-l.cueJobs); err != nil {
-				t.Fatal(err)
-			}
-		}
+
 	}
 	// An unreadable header leaves the old per-track behaviour in place.
 	scanAll()
@@ -143,7 +139,7 @@ func TestFeiniuSinglesAndAlbums(t *testing.T) {
 		t.Fatal(wrong, probes.Load())
 	}
 	old, _ := l.st.CueRejections(ctx)
-	if len(old) != 4 {
+	if len(old) != 0 || cache.verified != 0 {
 		t.Fatal(old)
 	}
 	fail.Store(false)
@@ -156,11 +152,11 @@ func TestFeiniuSinglesAndAlbums(t *testing.T) {
 	if t2, ok := l.ByPath(feiniuFilePath("test", b[0].Audio.Path)); !ok || t2.Title != "夜渡" || t2.Artist != "溪谷" || t2.DurationMS != 263000 || t2.Tagged {
 		t.Fatal(t2)
 	}
-	if stale, err := l.st.CueRejections(ctx); err != nil || len(stale) != 2 {
+	if stale, err := l.st.CueRejections(ctx); err != nil || len(stale) != 0 {
 		t.Fatal(err, stale)
 	}
 	rep := l.Status().Last
-	if rep.Skipped != 3 || rep.SkippedBy[cueNoDuration] != 1 || rep.SkippedBy[cueBadLength] != 1 || rep.SkippedBy[cueBadStart] != 1 || l.Size() != 11 {
+	if rep.Skipped != 0 || l.Size() != 14 {
 		t.Fatal(rep, l.Size())
 	}
 	for _, id := range []string{"g21", "g22", "g31", "g32"} {
@@ -219,7 +215,7 @@ func TestFeiniuSinglesAndAlbums(t *testing.T) {
 		}
 	}
 	scanAll()
-	if row, ok := l.Track(got.ID); !ok || row.StreamGUID != "replacement" || row.GUID != "" || l.Size() != 11 {
+	if row, ok := l.Track(got.ID); !ok || row.StreamGUID != "replacement" || row.GUID != "" || l.Size() != 14 {
 		t.Fatal(row, l.Size())
 	}
 	// A normal rescan and a replacement album must both displace the exception.
@@ -248,7 +244,7 @@ func TestFeiniuSinglesAndAlbums(t *testing.T) {
 	if _, ok := l.ByPath(got.Path); ok {
 		t.Fatal("unverified original still indexed")
 	}
-	if err := l.verifyCues(ctx, <-l.cueJobs); err != nil || !l.IsCue("g1") || l.Size() != 7 {
-		t.Fatal(err, l.Size())
+	if !l.IsCue("g1") || l.Size() != len(a) {
+		t.Fatal(l.Size())
 	}
 }

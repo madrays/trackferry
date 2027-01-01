@@ -206,7 +206,7 @@ func TestWMARejectsFailedOrIncompleteMP3(t *testing.T) {
 				t.Error("fell back to original")
 				return nil, io.EOF
 			})
-			s.WMAFile = func(string) WMAFile { return WMAFile{Version: "one", Size: 8, Duration: time.Second} }
+			s.OriginalFile = func(string) OriginalFile { return OriginalFile{Version: "one", Size: 8, Duration: time.Second} }
 			s.Transcode = func(_ context.Context, _ string, _ int, w io.Writer) error {
 				_, _ = w.Write(tc.data)
 				return tc.err
@@ -264,7 +264,7 @@ cat "$(dirname "$0")/frames" > "$out"
 				return resp, nil
 			})
 			s.MP3.FFmpeg = encoder
-			s.WMAFile = func(string) WMAFile { return WMAFile{Version: "one", Size: 8, Duration: time.Second} }
+			s.OriginalFile = func(string) OriginalFile { return OriginalFile{Version: "one", Size: 8, Duration: time.Second} }
 			s.Transcode = func(_ context.Context, _ string, _ int, w io.Writer) error {
 				calls++
 				_, _ = io.WriteString(w, "partial")
@@ -296,7 +296,7 @@ func TestWMAChangeDuringConversionCannotPopulateEitherCache(t *testing.T) {
 	})
 	s.MP3.FFmpeg = "unused"
 	version := "old"
-	s.WMAFile = func(string) WMAFile { return WMAFile{Version: version, Size: 8, Duration: time.Second} }
+	s.OriginalFile = func(string) OriginalFile { return OriginalFile{Version: version, Size: 8, Duration: time.Second} }
 	s.Transcode = func(_ context.Context, _ string, _ int, w io.Writer) error {
 		version = "new"
 		_, err := w.Write(wmaFrames(320))
@@ -355,9 +355,9 @@ cat "$(dirname "$0")/frames" > "$out"
 	}
 	s := New("http://music.example.com", music)
 	s.MP3 = NewMP3(encoder, t.TempDir(), 1<<20)
-	s.WMAFile = func(string) WMAFile {
+	s.OriginalFile = func(string) OriginalFile {
 		t.Error("looked up a local file on the server")
-		return WMAFile{}
+		return OriginalFile{}
 	}
 	s.Transcode = func(context.Context, string, int, io.Writer) error {
 		t.Error("requested a remote conversion")

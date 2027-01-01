@@ -41,6 +41,26 @@ public sealed partial class PlaybackPreloadTests
         }
     }
 
+    [Theory]
+    [InlineData("ALAC", true)]
+    [InlineData("APE", false)]
+    public async Task SeamAndDirectPlaybackUseTheSameRepresentation(string format, bool original)
+    {
+        using var s = new Scene(seamless: true);
+        var next = Next with { Format = format };
+        var uri = await s.Repo.ResolveStreamUriAsync(next, AudioQuality.Original);
+        Assert.Equal(original, uri.Contains("originals=alac", StringComparison.Ordinal));
+        var variant = uri.Replace("&originals=alac", "") + (original ? "" : "&originals=alac");
+        Assert.NotEqual(s.Cache.StreamKey(next, variant), s.Cache.StreamKey(next, uri));
+        await s.Ready(next);
+        Assert.Equal(original, Assert.Single(s.Http.Requests).Query.Contains("originals=alac", StringComparison.Ordinal));
+        var player = (SeamPlayer)s.Audio;
+        player.Cross();
+        s.Store.SyncFromClock();
+        Assert.Equal(next, s.Store.CurrentTrack);
+        Assert.Equal(1, player.Starts);
+    }
+
     [Fact]
     public async Task SeamPublishesClockHistoryQueueLyricsAndFileOnce()
     {

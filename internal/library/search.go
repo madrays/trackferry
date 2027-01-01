@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/names"
 	"trackferry/internal/store"
 )
@@ -240,6 +241,12 @@ func formatRank(t store.TrackRow) int {
 		r = 4
 	case "alac":
 		r = 8
+	}
+	if audio.Compatibility(t.Format) {
+		r = 4
+		if audio.Lossless(t.Format) {
+			r = 2
+		}
 	}
 	if t.SampleRate > 48000 || t.Bits > 16 {
 		r += 4 // hi-res: some models refuse it
@@ -587,7 +594,7 @@ func (x *index) oneSinger(ids []int, n string) bool {
 // Random returns any song.
 func (l *Library) Random() (Match, int) {
 	x := l.index()
-	return x.pick(l.randomMusic(x))
+	return x.pick(l.randomMusic(x, nil))
 }
 
 // pick prefers ordinary songs: 1–12 minutes, no karaoke versions, easily decoded.

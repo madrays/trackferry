@@ -140,9 +140,6 @@ func TestFeiniuThirdTrackRecovery(t *testing.T) {
 					// 1.32 indexed the first virtual track under its own name, alongside all nine files.
 					f.offline.Store(true)
 					f.sync(t, songs)
-					if err := f.verifyCues(ctx, <-f.cueJobs); err != nil {
-						t.Fatal(err)
-					}
 					old, ok := f.ByPath("fn:g1")
 					if !ok || old.Cue == nil {
 						t.Fatal(old)

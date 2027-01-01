@@ -2,11 +2,13 @@ package library
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -27,10 +29,15 @@ func (l *Library) Lyrics(trackPath string) (string, error) {
 	}
 	rel := filepath.FromSlash(trackPath)
 	ext := strings.ToLower(filepath.Ext(rel))
-	if !filepath.IsLocal(rel) || formats[ext] == "" {
+	if !filepath.IsLocal(rel) || localFormat(ext) == "" {
 		return sidecar, nil
 	}
 	text, err := audio.Lyrics(l.File(trackPath), ext)
+	if text == "" && audio.ExtendedFormat(ext) != "" && l.Inspector != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, text, err = l.Inspector.Inspect(ctx, l.File(trackPath))
+	}
 	if err != nil || len(text) > maxLyricBytes || strings.TrimSpace(sidecar) != "" && !audio.HasTimedLyrics(text) {
 		return sidecar, nil
 	}

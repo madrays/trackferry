@@ -771,8 +771,8 @@ func TestOpenMVStaysInside(t *testing.T) {
 func TestNoVideosChangeNothing(t *testing.T) {
 	t.Parallel()
 	files := map[string][]byte{"歌手甲/a.flac": flac("远山", "歌手甲", 200), "歌手甲/b.mp3": id3("夜路", "歌手乙"), "歌手甲/c.ape": []byte("x"), "歌手甲/readme.txt": []byte("x")}
-	// 加这个功能之前的程序，对同样的文件给出的报告。
-	const wantReport = `{"started_ms":0,"added":2,"removed":0,"source":"files","skipped":1,"skipped_by":{"format":1},"skipped_some":{"format":["c.ape"]},"roots":[{"name":"歌手甲","tracks":2,"by_name":0,"unreadable":0,"damaged":0,"samples":[]}]}`
+	// APE 现在按文件名入库，视频仍不应改变报告。
+	const wantReport = `{"started_ms":0,"added":3,"removed":0,"source":"files","roots":[{"name":"歌手甲","tracks":3,"by_name":1,"unreadable":0,"damaged":0,"samples":[]}]}`
 	run := func(extra map[string][]byte) (Report, []store.TrackRow, int64) {
 		all := map[string][]byte{}
 		for _, m := range []map[string][]byte{files, extra} {
@@ -785,7 +785,7 @@ func TestNoVideosChangeNothing(t *testing.T) {
 		for name := range all {
 			os.Chtimes(filepath.Join(dir, name), when, when)
 		}
-		scan(t, l, 2)
+		scan(t, l, 3)
 		rep := *l.Status().Last
 		rep.StartedMS, rep.FinishedMS = 0, 0
 		return rep, l.index().rows, l.IndexVersion()

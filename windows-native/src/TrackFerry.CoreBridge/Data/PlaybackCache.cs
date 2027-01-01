@@ -226,6 +226,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         string.Join('&', new Uri(streamUri).Query.TrimStart('?').Split('&')
             .Where(option => option.StartsWith("quality=", StringComparison.OrdinalIgnoreCase) ||
                              option.StartsWith("wma=", StringComparison.OrdinalIgnoreCase) ||
+                             option.StartsWith("originals=", StringComparison.OrdinalIgnoreCase) ||
                              option.StartsWith("codec=", StringComparison.OrdinalIgnoreCase))
             .Select(option => option.ToLowerInvariant())
             .OrderBy(option => option, StringComparer.Ordinal));
@@ -257,7 +258,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         var scope = WmaScope;
         // 保留已有原件及按码率下载的键。原文件档位下另存的 MP3 不能占用原件的位置。
         var options = quality == AudioQuality.Original && !original
-            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString();
+            ? CoreMusicRepository.WmaOptions(quality, false) : quality.ToString() + CoreMusicRepository.Originals(track, quality);
         return scope + "/" + Key(scope, "", track, options);
     }
 

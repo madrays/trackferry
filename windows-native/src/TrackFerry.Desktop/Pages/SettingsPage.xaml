@@ -281,6 +281,9 @@
                     </Expander.Header>
                     <StackPanel Spacing="12" Padding="4,4">
                         <StackPanel x:Name="MusicFolderRows" Spacing="8" Visibility="Collapsed" />
+                        <Expander x:Name="LibrarySkipDetails" Visibility="Collapsed" HorizontalAlignment="Stretch">
+                            <TextBlock x:Name="LibrarySkipReasons" TextWrapping="Wrap" />
+                        </Expander>
                         <TextBlock x:Name="FolderStatusNoteText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>

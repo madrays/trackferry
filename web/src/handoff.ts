@@ -11,10 +11,10 @@ export function checkedSpeaker(flows: Flow[], id: string) {
   return (f?.run?.song?.track_id || f?.run?.song?.online) && (f.player?.phase === 'paused' || f.player?.phase === 'playing' && f.player.ours) ? f : null;
 }
 
-type Sent = { items: TVRef[]; index: number } | { from: RelayFrom };
+type Sent = { items: TVRef[]; index: number } | { from: RelayFrom; index?: -1 };
 
 type Scope = QueueScope & { mode: PlayMode };
-type Receipt = { took?: string; undo?: () => Promise<boolean> };
+type Receipt = { took?: string; skipped?: number; undo?: () => Promise<boolean> };
 const validRun = (id?: number): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
 const validID = (id?: string): id is string => typeof id === 'string' && !!id.trim();
 
@@ -30,19 +30,21 @@ async function startTarget(target: string, queue: Sent, at: number, scope: Scope
     const reply = await api.tvHandoff(tv, { action: 'load', ...queue, position_ms: Math.round(at), ...scope });
     if (reply?.confirmed !== true) throw new Error('目标设备未确认接力，原设备继续播放');
     const load = reply.command?.id;
-    if (!validID(load)) return {};
-    return { undo: async () => (await api.tvHandoff(tv, { action: 'pause', load_id: load }))?.confirmed === true };
+    const receipt: Receipt = { skipped: reply.skipped };
+    if (validID(load)) receipt.undo = async () => (await api.tvHandoff(tv, { action: 'pause', load_id: load }))?.confirmed === true;
+    return receipt;
   }
   const reply = await sendSpeaker(target, queue, at, scope);
   const run = reply?.run_id;
   // 旧版音箱接口也在确认后才返回 200，当时只有 run_id 和 took。
   if (!reply || (reply.confirmed === undefined ? !validRun(run) : reply.confirmed !== true))
     throw new Error('音箱未确认接力，原设备继续播放');
-  if (!validRun(run)) return { took: reply.took };
-  return { took: reply.took, undo: async () => {
+  const receipt: Receipt = { took: reply.took, skipped: reply.skipped };
+  if (validRun(run)) receipt.undo = async () => {
     await api.speakerHandoffPause(target, run, undefined, true);
     return true;
-  } };
+  };
+  return receipt;
 }
 
 // 从点选目标（包括读取来源的时间）一直到界面切过去，只允许最后一次接力生效。
@@ -94,7 +96,7 @@ async function completeMove(taken: Taken, receipt: Receipt, signal: AbortSignal,
     try {
       await taken.release(signal);
       if (wanted()) {
-        setTook(receipt.took);
+        setTook(receipt.took, receipt.skipped);
         return;
       }
     } catch (error) {
@@ -192,7 +194,10 @@ export async function give(taken: Taken, target: string, signal: AbortSignal, mo
       reject(new HandoffWarning('原设备继续播放', '接力超时'));
     }, waitMs);
   });
-  const work = startTarget(target, taken.relay ? { from: taken.relay } : { items: refs, index }, at, scope)
+  // 整单从过滤后的队首开始。正常接力保留当前条目，含明确点选的第 0 首。
+  const queue: Sent = taken.relay ? { from: taken.relay } : { items: refs, index };
+  if (index === -1 && taken.relay?.session) queue.index = -1;
+  const work = startTarget(target, queue, index === -1 ? 0 : at, scope)
     .then(async (receipt) => {
       clearTimeout(timer);
       await completeMove(taken, receipt, signal, move, expired || Date.now() >= until);
@@ -217,5 +222,8 @@ export async function swapOn(target: string, ref: TVRef, signal?: AbortSignal) {
   const queue = t.relay ? { from: { ...t.relay, swap: ref } } : { items: refs, index: t.index };
   const tv = tvID(target);
   if (tv) await commandTV(tv, { action: 'load', ...queue, position_ms: at, ...scope }, signal);
-  else setTook((await sendSpeaker(target, queue, at, scope, signal)).took);
+  else {
+    const sent = await sendSpeaker(target, queue, at, scope, signal);
+    setTook(sent.took, sent.skipped);
+  }
 }

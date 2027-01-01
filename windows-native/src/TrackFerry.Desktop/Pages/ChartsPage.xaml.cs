@@ -549,7 +549,7 @@ public sealed partial class ChartsPage : Page
             .ToList();
         if (pool.Count > 0)
         {
-            await _services.PlaybackStore.PlayQueueAsync(pool, 0);
+            await _services.PlaybackStore.PlayQueueAsync(pool);
         }
     }
 

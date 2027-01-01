@@ -1492,6 +1492,10 @@ class ClientApiService(
                 .post(json.toRequestBody(jsonMediaType)).build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
+                // 1.34 在播放前拒绝整单的 -1。只有这种响应能安全地再发一次。
+                if (payload.index == -1 && resp.code == 400 && parseAdminApiException(resp.code, body).errorCode == "bad_queue") {
+                    return@runCatching handoff(baseUrl, token, payload.copy(index = 0), directSpeaker, confirmed).getOrThrow()
+                }
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "接力失败：HTTP ${resp.code}"))
                 val reply = JSONObject(body)
                 check(resp.code == 200 && reply.optBoolean("confirmed")) { "目标未确认接力，原设备继续播放" }
@@ -1522,7 +1526,7 @@ class ClientApiService(
             } else if (payload.trackIds.isNotEmpty()) {
                 put("track_ids", JSONArray(payload.trackIds))
             }
-            put("index", payload.index.coerceAtLeast(0))
+            put("index", payload.index)
             put("position_ms", payload.positionMs.coerceAtLeast(0L))
             put("mode", payload.mode)
             if (!payload.listName.isNullOrBlank()) {

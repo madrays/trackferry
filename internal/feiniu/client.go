@@ -371,7 +371,7 @@ type Song struct {
 
 // A WAV container can hold DTS instead of PCM.
 func (s Song) DTS() bool {
-	return strings.Contains(strings.ToLower(s.Audio.Codec), "dts") ||
+	return strings.EqualFold(path.Ext(strings.TrimSpace(s.Audio.Path)), ".dts") || strings.Contains(strings.ToLower(s.Audio.Codec), "dts") ||
 		strings.EqualFold(strings.TrimSpace(s.Audio.Format), "dts") ||
 		strings.EqualFold(strings.TrimSpace(s.Audio.Container), "dts")
 }

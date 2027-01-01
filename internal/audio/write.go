@@ -43,6 +43,9 @@ func SniffExt(head []byte, contentType, fallback string) string {
 		return ".wav"
 	}
 	if len(head) >= 4 && string(head[:4]) == "OggS" {
+		if bytes.Contains(head[:min(len(head), 256)], []byte("OpusHead")) {
+			return ".opus"
+		}
 		return ".ogg"
 	}
 	if len(head) >= 8 && string(head[4:8]) == "ftyp" {
@@ -77,6 +80,9 @@ func SniffExt(head []byte, contentType, fallback string) string {
 	fb := strings.ToLower(strings.TrimSpace(fallback))
 	if fb != "" && !strings.HasPrefix(fb, ".") {
 		fb = "." + fb
+	}
+	if f := ExtendedFormat(fb); f != "" {
+		return "." + f
 	}
 	switch fb {
 	case ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".wav":

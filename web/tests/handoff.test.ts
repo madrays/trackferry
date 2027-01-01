@@ -84,6 +84,29 @@ test('发出前取消不启动目标', async (t) => {
   assert.equal(f.calls.length, 0);
 });
 
+test('整单从零进度接到音箱或投屏，来源暂停成功后才显示跳过的首数', async (t) => {
+  const f = fixture(t);
+  f.source.index = -1;
+  f.source.refs = [{ id: 7 }, { id: 8 }, { id: 9 }];
+  f.source.playing = true;
+  f.replies.push(Response.json({ confirmed: true, run_id: 56, took: '甲', skipped: 2 }),
+    Response.json({ confirmed: true, command: { id: 'second', state: 'done' }, skipped: 1 }));
+  const pending = Promise.withResolvers<void>();
+  f.source.release = () => pending.promise;
+  const moving = f.send();
+  await setImmediate();
+  assert.equal(tookNote(), '');
+  pending.resolve();
+  await moving;
+  assert.ok(tookNote().includes('甲') && tookNote().includes('2'));
+  f.source.relay = { session: 'whole' };
+  await f.send('tv:dlna-1');
+  assert.ok(tookNote().includes('1') && !tookNote().includes('甲'));
+  assert.deepEqual(f.calls.map(({ body }) => [body.index, body.position_ms]), [[-1, 0], [-1, 0]]);
+  assert.deepEqual(f.calls[1].body.from, { session: 'whole' });
+  assert.equal(f.calls[1].body.wait_for_confirmation, true);
+});
+
 test('读取来源时已改选其他目标，旧快照不能启动播放', async (t) => {
   const f = fixture(t);
   const first = beginHandoff();
