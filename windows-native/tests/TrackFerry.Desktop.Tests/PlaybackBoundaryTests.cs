@@ -122,4 +122,28 @@ public sealed partial class PlaybackPreloadTests
         Assert.Single(s.Audio.Opened);
         Assert.Equal(First.Id, s.Store.CaptureSessionSnapshot()!.TrackId);
     }
+
+    [Fact]
+    public async Task SnapshotBeforeFirstUiTickContainsTheNewSongAndItsClock()
+    {
+        using var s = new Scene(seamless: true);
+        await s.Ready();
+        ((SeamPlayer)s.Audio).Cross();
+        var saved = s.Store.CaptureSessionSnapshot()!;
+        Assert.Equal(Next.Id, saved.TrackId);
+        Assert.Equal(1, saved.Index);
+        Assert.Equal(1.25, saved.Position);
+        s.Store.SyncFromClock();
+        Assert.Equal([First.Id, Next.Id], s.History);
+    }
+
+    [Fact]
+    public async Task ClosingBetweenWriteAndUiTickReportsTheHeardSongOnce()
+    {
+        using var s = new Scene(seamless: true);
+        await s.Ready();
+        ((SeamPlayer)s.Audio).Cross();
+        s.Store.Dispose();
+        Assert.Equal([First.Id, Next.Id], s.History);
+    }
 }

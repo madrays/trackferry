@@ -80,12 +80,12 @@ public sealed partial class PlaybackStore
     private Task StopLocalAudioAsync(CancellationToken ct) =>
         LocalCache is { } cache ? cache.StopAsync(_audioEngine, ct) : _audioEngine.StopAsync(ct);
 
-    private void AcceptTransition() => LocalCache?.TakeTransition()?.Invoke();
-
     // 引擎已经接手，只发布新位置。重开文件会丢掉已播放的部分，Navigate 还可能重洗随机列表。
-    private void AdoptNext(long generation, int index, LibraryPlaybackQueue.Selection? selection)
+    private bool AcceptTransition()
     {
-        if (_disposed || !ViewingLocal || generation != Volatile.Read(ref _playRequestGeneration)) return;
+        if (LocalCache?.ReadTransition(consume: true) is not { } next || _disposed ||
+            !ViewingLocal || next.Generation != Volatile.Read(ref _playRequestGeneration)) return false;
+        var (_, index, _, selection) = next;
         TrackItem track;
         if (selection != null)
         {
@@ -116,6 +116,7 @@ public sealed partial class PlaybackStore
         PlaybackStateChanged?.Invoke(this, IsPlaying);
         Heard(track);
         _ = ReportProgressAsync(force: true);
+        return true;
     }
 
     private void ConsiderPreload(in TfAudioClockSnapshot snap)
@@ -163,16 +164,15 @@ public sealed partial class PlaybackStore
         var row = library is null ? _queue[next] : null;
         var wrap = PlaybackMode is PlaybackMode.RepeatAll or PlaybackMode.Shuffle;
         var generation = Volatile.Read(ref _playRequestGeneration);
-        LibraryPlaybackQueue.Selection? selection = null;
-        TrackItem? Predict()
+        PlaybackCache.Transition? Predict()
         {
             // 与正常切歌一样跳过已移出的歌。后台取回目标页，接管时不用再做一次磁盘读取。
-            if (library is null) return row;
-            selection = library.Select(next, QueuePageSize, 1, wrap, null);
-            return selection?.Track;
+            if (row != null) return new(generation, next, row, null);
+            var selection = library?.Select(next, QueuePageSize, 1, wrap, null);
+            return selection == null ? null : new(generation, selection.Index, selection.Track, selection);
         }
         var localOnly = next == index || row?.Id == current.Id || _routeManager.CurrentRoute == NetworkRouteKind.Disconnected;
         cache.Start(Predict, _routeManager.ResolveEffectiveQuality(), () => _audioEngine.HasCompleteSource, _utcNowProvider,
-            _audioEngine as IGaplessEngine, () => AdoptNext(generation, next, selection), localOnly);
+            _audioEngine as IGaplessEngine, localOnly);
     }
 }

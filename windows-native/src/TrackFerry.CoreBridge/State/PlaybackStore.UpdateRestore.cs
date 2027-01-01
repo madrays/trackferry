@@ -38,6 +38,13 @@ public sealed partial class PlaybackStore
             ? library == null ? _savedLocalQueueIndex : _savedLibraryIndex
             : library == null ? CurrentQueueIndex : _libraryIndex;
         var position = remote ? SavedLocalPosition : DisplayedPositionSeconds;
+        if (!remote && LocalCache?.ReadTransition(consume: false) is { } next &&
+            next.Generation == Volatile.Read(ref _playRequestGeneration))
+        {
+            current = next.Track;
+            index = next.Index;
+            position = _audioEngine.ReadClockSnapshot().PositionSeconds;
+        }
         var mirror = library as MirrorPlaybackQueue;
         bool saveOrder = mirror != null && orderPath != null;
         var state = new PlaybackUpdateState([], index, remote ? _savedPlaylistId : ActivePlaylistId,

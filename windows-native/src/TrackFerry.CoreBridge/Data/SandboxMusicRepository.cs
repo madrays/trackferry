@@ -147,7 +147,7 @@ public sealed class SandboxMusicRepository : IMusicRepository
                 LastPlayedPosition: TimeSpan.FromSeconds(74),
                 LastPlayedAt: DateTimeOffset.UtcNow.AddMinutes(-28)),
             new PlaylistItem(
-                "tf-pl-02", "DAC 试音 · 192kHz 位完美参考", "检验 WASAPI 独占模式采样率切换与空间纵深感的发烧曲单。",
+                "tf-pl-02", "DAC 试音 · 192kHz 采样率参考", "检验 WASAPI 独占模式采样率切换与空间纵深感的发烧曲单。",
                 "sandbox://cover/pine-mist", 0x266B5E,
                 ["tf-trk-04", "tf-trk-07", "tf-trk-01", "tf-trk-02"],
                 LastPlayedTrackId: "tf-trk-04",

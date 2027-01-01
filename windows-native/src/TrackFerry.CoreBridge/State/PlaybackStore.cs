@@ -1708,11 +1708,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var savedAt = _savedLocalQueueIndex;
         var revision = QueueRevision;
         var request = Volatile.Read(ref _queueRequest);
-        var wasPlaying = IsPlaying;
+        // 文件夹视频借用声卡会暂停音乐，但仍保留这次接力。按来源检查播放意图。
+        bool SourcePlaying() => fromLocal ? LocalPlaying || _mvHolds : IsPlaying;
+        var wasPlaying = SourcePlaying();
         var repository = _repository as CoreMusicRepository;
         var account = repository?.AccountGeneration;
         bool Current() => !ct.IsCancellationRequested && view == _view && account == repository?.AccountGeneration &&
-            IsPlaying == wasPlaying && generation == Volatile.Read(ref _playRequestGeneration) &&
+            SourcePlaying() == wasPlaying && generation == Volatile.Read(ref _playRequestGeneration) &&
             request == Volatile.Read(ref _queueRequest) && (fromLocal ? saved
                 ? _savedLocalTrack == selected && _savedLibraryIndex == current && _savedLocalQueueIndex == savedAt
                 : revision == QueueRevision : ActiveRemoteSnapshot is { } now &&
@@ -2154,11 +2156,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         if (PendingBackgroundLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
-        if (LocalCache?.TakeTransition() is { } commit)
-        {
-            commit();
-            return;
-        }
+        if (AcceptTransition()) return;
         if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
             Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
             Heard(heard);
@@ -2219,6 +2217,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
     }
 
+    private bool LocalPlaying => ViewingLocal ? IsPlaying : _savedLocalPlaying;
+
     private async void OnAudioEngineTrackEnded(object? sender, EventArgs e)
     {
         var generation = Volatile.Read(ref _playRequestGeneration);
@@ -2230,7 +2230,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             {
                 AcceptTransition();
                 var current = Volatile.Read(ref _playRequestGeneration);
-                if (_disposed || !(ViewingLocal ? IsPlaying : _savedLocalPlaying) ||
+                if (_disposed || !LocalPlaying ||
                     (current == _adoptedGeneration ? _audioEngine.ReadClockSnapshot().IsPlaying != 0 : generation != current)) return;
                 if (PauseAtEnd)
                 {
@@ -2348,10 +2348,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        // 先与最后一次输出对齐，避免关闭后丢掉已实际开始、尚未刷新的记录。
+        DiscardPrediction();
         if (!_engineStopped) _ = ReportProgressAsync(force: true);
         _disposed = true;
         ForgetSpeakerSleepView();
-        DiscardPrediction();
         CancelSeek();
         Interlocked.Increment(ref _playRequestGeneration);
         Interlocked.Increment(ref _lyricsLoadGeneration);

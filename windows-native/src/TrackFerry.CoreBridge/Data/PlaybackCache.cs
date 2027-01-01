@@ -29,9 +29,10 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private readonly Dictionary<long, string> _openingKeys = [];
     private long _load;
     private Entry? _ready;
-    private sealed record Queued(IPreparedNext Audio, Entry? Temporary, string? StreamKey, Action Commit);
+    internal sealed record Transition(long Generation, int Index, TrackItem Track, LibraryPlaybackQueue.Selection? Selection);
+    private sealed record Queued(IPreparedNext Audio, Entry? Temporary, string? StreamKey, Transition Commit);
     private Queued? _queued;
-    private Action? _committed;
+    private Transition? _committed;
     private string? _preparingKey;
     private Entry? _playing;
     // 连点同一首可能有几次打开尚未返回，每次都要等引擎用完文件。
@@ -126,13 +127,14 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         Changed?.Invoke();
     }
 
-    internal Action? TakeTransition()
+    // 写盘线程只读取已确认的位置，不能替界面消费换歌事件。
+    internal Transition? ReadTransition(bool consume)
     {
         lock (_gate)
         {
             CheckTransition(cancel: false);
             var commit = _committed;
-            _committed = null;
+            if (consume) _committed = null;
             return commit;
         }
     }
@@ -523,8 +525,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         }
     }
 
-    internal void Start(Func<TrackItem?> predict, AudioQuality quality, Func<bool> currentComplete, Func<DateTimeOffset> now,
-        IGaplessEngine? engine, Action commit, bool localOnly)
+    internal void Start(Func<Transition?> predict, AudioQuality quality, Func<bool> currentComplete, Func<DateTimeOffset> now,
+        IGaplessEngine? engine, bool localOnly)
     {
         lock (_gate)
         {
@@ -549,8 +551,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                     if (ct.IsCancellationRequested || !currentComplete()) return;
                     var network = connection();
                     if (engine is null && !options.Allows(network, false)) return;
-                    var track = predict();
-                    if (track is null || !track.CanPlay || track.IsByName || track.IsCachedOffline && engine is null)
+                    var commit = predict();
+                    if (commit?.Track is not { } track || !track.CanPlay || track.IsByName || track.IsCachedOffline && engine is null)
                     {
                         FinishPrediction();
                         return;

@@ -4,7 +4,7 @@ namespace TrackFerry.CoreBridge.Native;
 
 /// <summary>
 /// Rust `tf-audio-desktop` 桌面发烧级音频引擎 P/Invoke C-ABI 绑定。
-/// 支持 WASAPI 共享/独占位完美输出、自动采样率切换、10 段参量 EQ、ReplayGain、交叉淡化以及无锁时钟/频谱快照。
+/// 支持 WASAPI 共享/独占输出、自动采样率切换、10 段参量 EQ、ReplayGain、交叉淡化以及无锁时钟/频谱快照。
 /// </summary>
 public static class TfAudioNative
 {
