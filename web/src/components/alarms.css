@@ -63,7 +63,7 @@
 .alarm-active-acts { display: flex; gap: 8px; }
 
 /* 闹钟编辑抽屉：与原厂 .spk-sheet 严格统一 24px 水平边距 */
-dialog.sheet.alarm-sheet .sheet-body { padding: 8px 24px 24px; }
+dialog.sheet.alarm-sheet .sheet-body { padding: 8px var(--sheet-inset) 24px; }
 @media (min-width: 761px) {
   dialog.sheet.alarm-sheet { width: min(620px, 92vw); max-width: 620px; }
 }
@@ -162,7 +162,8 @@ dialog.sheet.alarm-sheet .sheet-body { padding: 8px 24px 24px; }
 .alarm-form-foot-r { display: flex; gap: 8px; margin-left: auto; }
 
 @media (max-width: 720px) {
-  dialog.sheet.alarm-sheet .sheet-body { padding: 6px 20px calc(20px + env(safe-area-inset-bottom)); }
+  dialog.sheet.alarm-sheet { --sheet-inset: 20px; }
+  dialog.sheet.alarm-sheet .sheet-body { padding-block: 6px calc(20px + env(safe-area-inset-bottom)); }
   .alarm-card { grid-template-columns: minmax(0, 1fr) auto; padding: 16px 18px; }
   .alarm-clock { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; }
   .alarm-side { grid-column: 1 / -1; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--line); }

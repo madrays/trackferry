@@ -55,7 +55,7 @@
 /* 抽屉：宽屏靠右，手机从底部上来 */
 .talk-sheet .sheet-in { height: 100%; }
 .talk-sheet .sheet-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 0; }
-.talk-sheet-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 24px; }
+.talk-sheet-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 var(--sheet-inset); }
 .talk-song, .talk-src { flex: none; }
 .talk-song { display: flex; align-items: baseline; gap: 10px; min-width: 0; } .talk-song b { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; } .talk-song span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--ink2); }
 .talk-src { margin-top: 3px; font-size: 12px; color: var(--ink3); }
@@ -80,4 +80,4 @@ li.said { padding: 17px 0 16px; border-bottom: 1px solid rgb(var(--ink-rgb) / .0
   .sheet.talk-sheet::backdrop { background: rgb(var(--shadow-rgb) / .18); }
 }
 @keyframes talk-drawer { from { opacity: 0; transform: translateX(48px); } }
-@media (max-width: 760px) { .sheet.talk-sheet { height: 80svh; } .talk-sheet-in { padding: 0 20px; } .said p { font-size: 15px; } }
+@media (max-width: 760px) { .sheet.talk-sheet { --sheet-inset: 20px; height: 80svh; } .said p { font-size: 15px; } }

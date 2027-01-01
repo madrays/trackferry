@@ -1,5 +1,5 @@
 /* 运行日志、脱敏诊断与配置备份弹窗样式（严格统一原厂 24px 水平边距） */
-dialog.sheet.ops-sheet .sheet-body { padding: 8px 24px 24px; }
+dialog.sheet.ops-sheet .sheet-body { padding: 8px var(--sheet-inset) 24px; }
 @media (min-width: 761px) {
   dialog.sheet.ops-sheet-logs { width: min(920px, 92vw); max-width: 920px; }
   dialog.sheet.ops-sheet-backup { width: min(640px, 92vw); max-width: 640px; }
@@ -161,7 +161,8 @@ dialog.sheet.ops-sheet .sheet-body { padding: 8px 24px 24px; }
 .ops-sub-remap-row span { font-size: 13px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 760px) {
-  dialog.sheet.ops-sheet .sheet-body { padding: 6px 20px calc(20px + env(safe-area-inset-bottom)); }
+  dialog.sheet.ops-sheet { --sheet-inset: 20px; }
+  dialog.sheet.ops-sheet .sheet-body { padding-block: 6px calc(20px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 640px) {
   .ops-sheet-body { gap: 12px; }

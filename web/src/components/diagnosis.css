@@ -7,7 +7,7 @@
 .diag-link { font-size: 13px; margin-inline: 6px; }
 .sheet.glass.diag { max-height: 94svh; background: var(--sheet-solid); }
 .sheet.diag::backdrop { background: var(--bg); }
-.diag-report { padding: 4px 12px 14px; line-height: 1.5; font-size: 14px; overflow-wrap: anywhere; color: var(--ink); font-variant-numeric: tabular-nums; }
+.diag-report { padding: 4px var(--sheet-row-pad) 14px; line-height: 1.5; font-size: 14px; overflow-wrap: anywhere; color: var(--ink); font-variant-numeric: tabular-nums; }
 .diag-report h3 { font-size: 17px; margin-bottom: 6px; }
 .diag-report p, .diag-report dt, .diag-step time, .diag-step > span { color: var(--ink2); }
 .diag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
