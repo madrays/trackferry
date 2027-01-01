@@ -52,3 +52,28 @@ test('从歌曲按 Esc 或用键盘取消多选后，焦点回到多选按钮', 
   await page.getByRole('button', { name: '取消', exact: true }).press('Enter');
   await page.locator('.batch-toggle:focus[aria-pressed=false]').waitFor();
 });
+
+test('同名歌单按编号显示结果，只重试失败的一张，再直接打开它', async (t) => {
+  const page = await selectTrack(t);
+  const lists = [
+    { guid: 'local:1', name: '通勤', local: true, trackCount: 0 },
+    { guid: 'demo~2', name: '通勤', from: '示例曲库', trackCount: 0 },
+  ];
+  const writes = [];
+  await page.route('**/api/library/playlists?*', (r) => r.fulfill({ json: { playlists: lists } }));
+  await page.route('**/api/lists/playlist-writes/batch', (r) => {
+    writes.push(r.request().postDataJSON().ids);
+    return r.fulfill({ json: { targets: writes.length === 1
+      ? [{ id: 'demo~2', status: 'failed', message: '歌单已满' }, { id: 'local:1', status: 'changed', added: 1 }]
+      : [{ id: 'demo~2', status: 'unchanged', unchanged: 1 }] } });
+  });
+  await page.locator('.batch-bar .btn-primary').click();
+  await page.locator('.pick-all').click();
+  const result = page.locator('.playlist-result');
+  await result.getByText(/示例曲库.*歌单已满/).waitFor();
+  await result.getByRole('button', { name: '重试' }).click();
+  await result.locator('.playlist-line.ok').nth(1).waitFor();
+  assert.deepEqual(writes, [['local:1', 'demo~2'], ['demo~2']]);
+  await result.locator('.playlist-line').filter({ hasText: '示例曲库' }).getByRole('button', { name: '看歌单' }).click();
+  await page.waitForURL('**/#/library/playlist/demo~2');
+});

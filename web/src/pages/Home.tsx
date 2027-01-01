@@ -520,7 +520,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
           {r && native && <p className="by">{r.reason || '由小爱处理'}</p>}
           {r && !native && (r.track_id || r.online) ? <div className="acts">
             <Heart key={`h${r.track_id || r.online}/${kept?.key}`} trackID={r.track_id} online={r.online} title={t} />
-            <AddTo song={r.track_id ? { track_id: r.track_id } : { key: r.online! }} title={t} />
+            <AddTo cover={r.cover} song={r.track_id ? { track_id: r.track_id } : { key: r.online! }} title={t} />
             {r.track_id ? <MVTag className="mv-tag-big" song={{ id: r.track_id, title: t, artist: r.artist ?? '', album: r.album, cover: r.cover }} /> : null}
             {!words && <FindLyricsButton trackID={r.track_id} onlineKey={r.online} title={t} />}
             {!listen && !r.track_id && r.online && <AcquireButton song={{ key: r.online, title: t, artist: singer(r.artist), album: singer(r.album) }} />}

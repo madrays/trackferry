@@ -1,4 +1,4 @@
-import type { AcquireTask, WriteTarget } from '../api';
+import type { AcquireTask } from '../api';
 
 type TaskResult = Pick<AcquireTask, 'status' | 'track_id' | 'saved_path' | 'message' | 'want_favorites' | 'want_playlists'>;
 
@@ -59,15 +59,4 @@ export function acquireResult(t: TaskResult, retryHere = false) {
     }
   }
   return { ...meta, outcome, message, summary };
-}
-
-/** 自动扫描关闭时，已写入的歌与排队转存的歌分开说。多处写入不能把同一首歌重复计数。 */
-export function manualPlaylistMessage(name: string, targets: WriteTarget[]) {
-  const one = targets.length === 1 ? targets[0] : undefined;
-  const results = [
-    one?.added ? `新增 ${one.added} 首` : targets.some((t) => t.status === 'changed') ? '部分已加入' : '',
-    one?.unchanged ? `${one.unchanged} 首已在歌单中` : '',
-    one?.queued ? `${one.queued} 首已排队转存` : '已排队转存',
-  ];
-  return results.filter(Boolean).join('，') + `。自动扫描已关闭，转存的歌请在曲库扫到后手动加入「${name}」`;
 }

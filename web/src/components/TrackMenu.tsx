@@ -59,7 +59,7 @@ export function TrackMenu({ track, from, devices, navigate }: { track: Track; fr
           </div>
         </Sheet>
       )}
-      {adding && <AddToSheet song={{ track_id: track.id }} title={track.title} onClose={() => setAdding(false)} say={say} />}
+      {adding && <AddToSheet song={{ track_id: track.id }} title={track.title} onClose={() => setAdding(false)} cover={track.cover} />}
       {toast}
     </>
   );

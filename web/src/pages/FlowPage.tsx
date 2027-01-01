@@ -314,7 +314,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
                   <Play key={story.route.track_id || story.route.online || story.key} what={playTarget} title={story.route.title ?? ''} devices={devices} />
                   <PlaybackTarget devices={devices} />
                   <Heart trackID={story.route.track_id || undefined} online={!story.route.track_id ? story.route.online : undefined} title={story.route.title ?? ''} />
-                  <AddTo song={story.route.track_id ? { track_id: story.route.track_id } : { key: story.route.online! }} title={story.route.title ?? ''} />
+                  <AddTo cover={story.route.cover} song={story.route.track_id ? { track_id: story.route.track_id } : { key: story.route.online! }} title={story.route.title ?? ''} />
                   {!story.route.track_id && story.route.online && (
                     <AcquireButton song={{ key: story.route.online, title: story.route.title, artist: story.route.artist, album: story.route.album }} />
                   )}
