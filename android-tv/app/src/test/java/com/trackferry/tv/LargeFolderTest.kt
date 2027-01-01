@@ -74,7 +74,7 @@ class LargeFolderTest {
                 }
                 url.queryParameter("browse") != null -> {
                     assertEquals("1", url.queryParameter("window"))
-                    """{"from":0,"total":170000,"tracks":[{"id":1}],"resume":{"index":169999,"track_id":170000,"position_ms":321}}"""
+                    """{"from":0,"total":170000,"tracks":[{"id":1,"title":"歌曲1"}],"resume":{"index":169999,"track_id":170000,"position_ms":321}}"""
                 }
                 else -> {
                     assertEquals("170000", url.queryParameter("track_id"))
@@ -101,6 +101,28 @@ class LargeFolderTest {
         assertEquals(queue.startIndex, queue.resumeIndex)
         assertEquals(321L, queue.resumePosition)
         assertEquals("libfolder:f:recursive", queue.playlist)
+    }
+
+    @Test fun shortQueuesAndOldServerRefusalsKeepTheirMeaning() = runBlocking {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            val short = url.queryParameter("source") == "folder"
+            val body = if (short) """{"tracks":[{"id":1,"title":"甲"},{"id":2,"title":"乙"}],
+                "resume":{"track_id":1,"position_ms":321}}"""
+                else """{"error":"large_queue","message":"请缩小范围"}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (short) 200 else 400).message("local")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(TvLink(Server("http://127.0.0.1".toHttpUrl(), "", ""), ""), http)
+        val item = Collection("旅途", "folder", "f")
+        val queue = nas.listeningQueue(item, "direct", TvSelection(trackId = 2))
+        assertEquals(listOf(1L, 2L), queue.tracks.map { it.id })
+        assertEquals(1, queue.startIndex)
+        assertEquals(0, queue.resumeIndex)
+        val error = runCatching {
+            nas.listeningQueue(Collection("全部歌曲", "library"), selection = TvSelection(trackId = 2, order = "name"))
+        }.exceptionOrNull()
+        assertEquals("large_queue", (error as? TvHttpError)?.code)
     }
 
     @Test fun reorderedFieldsRulesAndOnlineQueueEntriesSurviveStreaming() {
