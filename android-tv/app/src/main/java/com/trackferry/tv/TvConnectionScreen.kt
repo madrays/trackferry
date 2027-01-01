@@ -201,7 +201,7 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
                     Text("在这个网址上配对一次", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     Text("${shown(unlisted!!.address)} 能连上「${link.server.name}」，但还不是服务器登记的在外地址。为了不把电视的登录凭据交给没核实过的网站，要从这个网址配对一次：电视显示配对码，在网页上输入并验证管理密码。在家地址照旧保留。",
                         color = Muted, fontSize = 16.sp)
-                    Text("也可以先在网页「设置 › 连接」里把它填为在外地址，电视会自己同步，不用配对。", color = Muted, fontSize = 15.sp)
+                    Text("也可以先在网页「设置 → 设备与安全 → 连接」里把它填为在外地址，电视会自己同步，不用配对。", color = Muted, fontSize = 15.sp)
                     Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton("用这个网址配对", Modifier.focusRequester(field), primary = true) { unlisted?.let(repairAt) }
                         TvButton("取消") { unlisted = null; editing = false }

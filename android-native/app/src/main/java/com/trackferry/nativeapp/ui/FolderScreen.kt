@@ -737,7 +737,7 @@ fun FolderBrowseScreen(
                 FolderNotice(
                     "当前曲库还没有可用于构建目录树的路径信息",
                     if (currentTree.missingSources.isNotEmpty()) {
-                        "当前来源（${currentTree.missingSources.joinToString("、")}）尚未返回文件路径。如果刚升级服务端，请到设置里手动同步一次曲库；" +
+                        "当前来源（${currentTree.missingSources.joinToString("、")}）尚未返回文件路径。如果刚升级服务端，请到「设置 → 曲库 → 同步与扫描」手动同步一次；" +
                             "若使用 Jellyfin / Emby 普通账号，部分版本会隐藏文件路径，可改用管理员账号或 API Key 连接。"
                     } else "添加音乐文件夹、MV 文件夹或音乐服务器并完成同步后，即可按目录树浏览。",
                 ) { FolderActionButton(label = "重新检查", primary = false, onClick = { revision++ }) }

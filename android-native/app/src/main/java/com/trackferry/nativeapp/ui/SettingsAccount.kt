@@ -75,6 +75,7 @@ internal fun MyAccountCard(
     me: ClientMeInfo,
     state: MyAccountState,
     actionScope: CoroutineScope = rememberCoroutineScope(),
+    showDevices: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val known = me.role != "unknown"
@@ -174,7 +175,7 @@ internal fun MyAccountCard(
                 val devices = state.devices
                 if (devices != null || state.devicesError.isNotEmpty()) {
                     SettingThinDivider()
-                    Text("我的设备", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
+                    Text("登录设备", modifier = Modifier.settingLanding(showDevices), color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
                     Text("点击踢下线会立即作废该设备的登录状态", color = palette.ink3, fontSize = DesignTokens.TypeSize.micro)
                     if (state.devicesError.isNotEmpty()) Text(state.devicesError, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
                     else if (devices.isNullOrEmpty()) Text("暂无在线设备", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)

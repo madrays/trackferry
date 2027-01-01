@@ -195,7 +195,7 @@ internal fun BrandSettingContent(app: TrackFerryApp?) {
 
         SettingThinDivider()
         Text(
-            text = "管理员统一设置，网页、手机、Windows 与电视自动同步。上传或裁切自定义透明图片请在网页端「设置 → 界面形象」中操作。",
+            text = "管理员统一设置，网页、手机、Windows 与电视自动同步。上传或裁切自定义透明图片请在网页端「设置 → 设备与安全 → 界面形象」中操作。",
             color = palette.ink3,
             fontSize = DesignTokens.TypeSize.micro,
             lineHeight = DesignTokens.TypeSize.bodyLarge,

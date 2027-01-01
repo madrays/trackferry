@@ -45,7 +45,7 @@ import androidx.tv.material3.Text
 internal enum class TvGlyph {
     Back, Play, Pause, Previous, Next, Shuffle, Repeat, RepeatOne, Order, Volume,
     Queue, Favorite, Home, Discover, Search, Profile, Add, Lyrics, Lock, Settings,
-    About, Close, Talk, Speaker, Screen, Download,
+    About, Close, Talk, Speaker, Screen, Download, Equalizer, Car, Link,
     Folder, FolderTree, Chart, Library, Globe, Filter, Sort, SaveList, ChevronLeft, ChevronRight, ChevronUp, More, Film, Back10, Ahead10, Swap,
 }
 
@@ -288,6 +288,25 @@ internal fun StageIcon(glyph: TvGlyph, modifier: Modifier = Modifier, color: Col
                 }, color.copy(alpha = color.alpha * 0.72f), style = thinStroke)
             }
 
+            TvGlyph.Equalizer -> {
+                for ((x, y) in listOf(5f to 15f, 12f to 8f, 19f to 13f)) {
+                    line(x, 3f, x, y - 2f)
+                    line(x, y + 2f, x, 21f)
+                    circle(x, y, 2f, s = stroke)
+                }
+            }
+            TvGlyph.Car -> {
+                roundRect(3f, 10f, 18f, 8f, 2f)
+                path(5f, 10f, 7f, 5f, 17f, 5f, 19f, 10f)
+                for (x in listOf(6f, 18f)) {
+                    line(x, 18f, x, 20f)
+                    circle(x, 14f, 1f, fill = true)
+                }
+            }
+            TvGlyph.Link -> {
+                line(8f, 12f, 16f, 12f)
+                for (x in listOf(3f, 13f)) roundRect(x, 8f, 8f, 8f, 4f)
+            }
             TvGlyph.Chart -> {
                 roundRect(4f, 12.2f, 3.6f, 7.6f, 1.3f, fill = false)
                 roundRect(10.2f, 5.2f, 3.6f, 14.6f, 1.3f, fill = false)

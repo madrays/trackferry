@@ -1245,7 +1245,7 @@ internal enum class AcquireHint(val text: String, val warning: Boolean = false) 
 }
 
 // 电视重新转存只提交歌曲。补同步要按原任务编号重试，才能带上原来的目标。
-internal const val RETRY_ACQUIRE_ON_WEB = "请管理员在网页「设置 → 转存与热评 → 下载转存」打开原任务，点「重试这首」"
+internal const val RETRY_ACQUIRE_ON_WEB = "请管理员在网页「设置 → 找歌 → 转存」打开原任务，点「重试这首」"
 private val legacySyncFailure = Regex("(?:但)?收藏和歌单(?:有的)?没同步上?$")
 
 /** 电视不接收保存路径。重试会沿用任务编号，先看本次结果，再用曲目编号补足旧消息。 */

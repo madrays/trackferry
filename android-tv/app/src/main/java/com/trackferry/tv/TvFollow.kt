@@ -129,7 +129,7 @@ internal fun TvFollowPicker(nas: NasConnection, onPick: (FollowTarget) -> Unit, 
                     color = if (error.isBlank()) Muted else Accent, fontSize = 17.sp)
                 loaded.isEmpty() -> Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("还没有可以跟随的设备", color = Ink, fontSize = 19.sp)
-                    Text("在网页「音箱」页加上小爱音箱，或让另一台电视连上，就会出现在这里", color = Muted, fontSize = 15.sp)
+                    Text("在网页「设置 → 小爱音箱 → 音箱」加上小爱音箱，或让另一台电视连上，就会出现在这里", color = Muted, fontSize = 15.sp)
                 }
                 else -> {
                     if (error.isNotBlank()) Text("$error，显示的是刚才的状态", color = Accent, fontSize = 14.sp)

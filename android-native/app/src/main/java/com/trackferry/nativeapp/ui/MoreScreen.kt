@@ -121,24 +121,24 @@ internal fun visibleMoreRows(
 private val listeningRows = listOf(
     MoreRowSpec(label = "最近播放", note = "在这台设备上听过的歌", iconPath = "M12 7v5l4 2M4 9a8 8 0 1 1 0 6M4 4v5h5", listen = SheetRoute.History),
     MoreRowSpec(label = "播放设置", note = "睡眠定时、歌词大小", iconPath = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM10 8.5l5.5 3.5-5.5 3.5z", listen = SheetRoute.PlayerSettings),
-    MoreRowSpec(label = "音质与音效", note = "播放音质、均衡器", iconPath = "M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4", listen = SheetRoute.Sound),
-    MoreRowSpec(label = "我的下载", note = "已下载的歌曲", iconPath = "M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4", listen = SheetRoute.Downloads),
+    MoreRowSpec(label = "音质", note = "播放音质、均衡器", iconPath = "M4 9v6M8 5v14M12 2v20M16 6v12M20 10v4", listen = SheetRoute.Sound),
+    MoreRowSpec(label = "本机下载与缓存", note = "已下载的歌曲", iconPath = "M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4", listen = SheetRoute.Downloads),
     MoreRowSpec(label = "我的账号", note = "个人资料、登录设备", iconPath = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0", listen = SheetRoute.Account),
     MoreRowSpec(label = "关于", note = "TrackFerry", iconPath = "M12 11v6M12 7v.5M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0", page = MoreSubPage.About),
 )
 
 private val moreRows = listOf(
     MoreRowSpec(
+        page = MoreSubPage.Settings,
+        label = "设置",
+        note = "账号、曲库、音源、更新",
+        iconPath = "M4 7h9M18 7h2M4 17h2M11 17h9M15.5 4.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8zM8.5 14.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8z",
+    ),
+    MoreRowSpec(
         page = MoreSubPage.Speakers,
         label = "音箱",
         note = "接管、音量、压住小爱的方式",
         iconPath = "M7 3.5h10a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM12 10.5a3.4 3.4 0 1 1 0 6.8 3.4 3.4 0 0 1 0-6.8zM12 7h.01",
-    ),
-    MoreRowSpec(
-        page = MoreSubPage.TV,
-        label = "电视和投放",
-        note = "配对电视，投放到 DLNA、Chromecast",
-        iconPath = "M3 4h18v13H3zM12 17v4m-4 0h8",
     ),
     MoreRowSpec(
         page = MoreSubPage.Say,
@@ -153,10 +153,10 @@ private val moreRows = listOf(
         iconPath = "M4 7h7c3 0 3 10 6 10h3M4 17h5M16 7h4M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5",
     ),
     MoreRowSpec(
-        page = MoreSubPage.Settings,
-        label = "设置",
-        note = "账号、曲库、音源、更新",
-        iconPath = "M4 7h9M18 7h2M4 17h2M11 17h9M15.5 4.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8zM8.5 14.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8z",
+        page = MoreSubPage.TV,
+        label = "电视和投放",
+        note = "配对电视，投放到 DLNA、Chromecast",
+        iconPath = "M3 4h18v13H3zM12 17v4m-4 0h8",
     ),
 )
 
@@ -187,6 +187,7 @@ fun MoreScreen(
     onUpdateSimulation: ((SandboxSimulationState) -> SandboxSimulationState) -> Unit,
     localPlayerMode: Boolean = false,
     pendingSubPage: MoreSubPage? = null,
+    pendingSetting: String? = null,
     onConsumePendingSubPage: () -> Unit = {},
     modifier: Modifier = Modifier,
     /** 小米账号没关联或登录失效，“设置”上点一个点。 */
@@ -206,10 +207,30 @@ fun MoreScreen(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val currentMe by (app?.currentMe ?: remember { MutableStateFlow(ClientMeInfo()) }).collectAsState()
-    val canSettings = currentMe.canSettings
-    val canManageAnyAlarm = currentMe.canManageAnyAlarm
+    val canSettings = !localPlayerMode && currentMe.canUseHomeControl && currentMe.canSettings
+    val canManageAnyAlarm = !localPlayerMode && currentMe.canUseHomeControl && currentMe.canManageAnyAlarm
+    val nav = rememberSettingsNavigation(serverConfig, currentMe)
+    var fromSettings by remember(nav) { mutableStateOf<String?>(null) }
     var activeSubPage by rememberSaveable { mutableStateOf<MoreSubPage?>(null) }
     var settingsGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    fun closePage() {
+        activeSubPage = if (fromSettings == null) null else MoreSubPage.Settings
+        fromSettings = null
+        if (activeSubPage == null) {
+            if (!localPlayerMode) nav.query = ""
+            nav.group = "all"
+            nav.expanded.clear()
+            nav.detail = null
+            nav.index.requestScrollToItem(0)
+        }
+    }
+    fun allowed(page: MoreSubPage) = if (localPlayerMode) page == MoreSubPage.About
+        else canAccessMoreSubPage(page, canSettings, canManageAnyAlarm)
+    fun goSettings(id: String) {
+        fromSettings = null
+        settingsGroup = id
+        activeSubPage = MoreSubPage.Settings
+    }
     LaunchedEffect(activeSubPage == null) {
         if (activeSubPage == null) settingsGroup = null
         if (activeSubPage == null && pendingSubPage == null) {
@@ -218,30 +239,30 @@ fun MoreScreen(
         }
     }
     LaunchedEffect(activeSubPage) { activeSubPage?.let { com.trackferry.nativeapp.core.DiagLog.i("页面", "更多 · ${it.name}") } }
-    LaunchedEffect(canSettings, canManageAnyAlarm) {
+    LaunchedEffect(canSettings, canManageAnyAlarm, localPlayerMode) {
         val cur = activeSubPage
-        if (cur != null && !canAccessMoreSubPage(cur, canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm)) {
+        if (cur != null && !allowed(cur)) {
             activeSubPage = null
         }
     }
     androidx.compose.runtime.LaunchedEffect(pendingSubPage, canSettings, canManageAnyAlarm) {
         if (pendingSubPage != null) {
-            if (canAccessMoreSubPage(pendingSubPage, canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm)) {
+            if (allowed(pendingSubPage)) {
+                fromSettings = null
+                settingsGroup = pendingSetting
                 activeSubPage = pendingSubPage
             }
             onConsumePendingSubPage()
         }
     }
     val actions = LocalTrackFerryActions.current
-    BackHandler(enabled = LocalTabActive.current && activeSubPage != null) {
-        activeSubPage = null
-    }
+    BackHandler(enabled = LocalTabActive.current && activeSubPage != null, onBack = ::closePage)
 
     androidx.compose.runtime.CompositionLocalProvider(LocalDiagnosisGo provides { destination ->
         when (destination) {
             "search" -> onGoTab(RootTab.Search)
-            "speakers" -> activeSubPage = MoreSubPage.Speakers
-            "address", "xiaomi" -> { settingsGroup = destination; activeSubPage = MoreSubPage.Settings }
+            "speakers" -> if (canSettings) activeSubPage = MoreSubPage.Speakers
+            "address", "xiaomi" -> if (canSettings) goSettings(destination)
         }
     }) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -290,40 +311,42 @@ fun MoreScreen(
                         needsAttention = needsAttention,
                         onListen = if (localPlayerMode) actions?.openPlayerPanel else null,
                         onPlayerPanel = actions?.openPlayerPanel,
+                        listeningNav = nav.takeIf { localPlayerMode },
                     )
 
                 MoreSubPage.Speakers -> SpeakersAlarmsPage(
-                    onBack = { activeSubPage = null },
+                    onBack = ::closePage,
                     onLinkAccount = {
                         onLinkXiaomi(true)
-                        activeSubPage = MoreSubPage.Settings
+                        goSettings("xiaomi")
                     },
-                    onOpenSettings = { activeSubPage = MoreSubPage.Settings },
+                    onOpenSettings = { goSettings("listen") },
+                    initial = fromSettings.orEmpty(),
                 )
 
                 MoreSubPage.TV -> TVSubPage(
-                    onBack = { activeSubPage = null },
+                    onBack = ::closePage,
                 )
 
                 MoreSubPage.Say -> SaySubPage(
-                    onBack = { activeSubPage = null },
+                    onBack = ::closePage,
                     onGoTab = onGoTab,
-                    onGoSub = { activeSubPage = it },
-                    canGoSub = { canAccessMoreSubPage(it, canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) },
+                    onGoSub = { if (it == MoreSubPage.Settings) goSettings("playing") else activeSubPage = it },
+                    canGoSub = { canSettings && allowed(it) },
                 )
 
                 MoreSubPage.Flow -> FlowSubPage(
-                    onBack = { activeSubPage = null },
+                    onBack = ::closePage,
                     pick = flowPick,
                     pickKey = flowPickKey,
                 )
 
                 MoreSubPage.Diagnostics -> DiagnosticsSubPage(
-                    onBack = { activeSubPage = null },
+                    onBack = ::closePage,
                 )
 
-                MoreSubPage.About -> ListeningAbout { activeSubPage = null }
-                MoreSubPage.Settings -> SettingsSubPage(
+                MoreSubPage.About -> ListeningAbout(nav.detail) { nav.detail = null; activeSubPage = null }
+                MoreSubPage.Settings -> if (!localPlayerMode) androidx.compose.runtime.key(nav) { SettingsSubPage(
                     performanceTier = performanceTier,
                     serverConfig = serverConfig,
                     routeStatus = routeStatus,
@@ -339,8 +362,16 @@ fun MoreScreen(
                     onUpdateSimulation = onUpdateSimulation,
                     linkXiaomi = linkXiaomi,
                     startGroup = settingsGroup,
-                    onBack = { activeSubPage = null },
-                )
+                    navigation = nav,
+                    onConsumeTarget = { settingsGroup = null; onLinkXiaomi(false) },
+                    onOpenPage = { destination, id ->
+                        if (allowed(destination)) {
+                            fromSettings = id
+                            activeSubPage = destination
+                        }
+                    },
+                    onBack = ::closePage,
+                ) }
             }
         }
     }
@@ -359,10 +390,13 @@ internal fun MoreHomeContent(
     needsAttention: Boolean = false,
     onListen: ((SheetRoute) -> Unit)? = null,
     onPlayerPanel: ((SheetRoute) -> Unit)? = null,
+    listeningNav: SettingsNavigation? = null,
 ) {
+    BackHandler(enabled = LocalTabActive.current && !listeningNav?.query.isNullOrEmpty()) { listeningNav?.query = "" }
     val rows = if (onListen != null) listeningRows else
-        visibleMoreRows(canSettings = canSettings, canManageAnyAlarm = canManageAnyAlarm) +
-            listeningRows.filter { onPlayerPanel != null && it.listen in listOf(SheetRoute.Downloads, SheetRoute.PlayerSettings) }
+        visibleMoreRows(canSettings, canManageAnyAlarm).toMutableList().apply {
+            if (onPlayerPanel != null) addAll(1, listeningRows.filter { it.listen == SheetRoute.PlayerSettings || it.listen == SheetRoute.Downloads })
+        }
     val palette = LocalPalette.current
     val fling = rememberIosFlingBehavior()
     val bottomClearance = contentBottomClearance(hasNowBar = true)
@@ -415,6 +449,27 @@ internal fun MoreHomeContent(
             }
         }
 
+        if (onListen != null && listeningNav != null) {
+            item { SettingsSearch(listeningNav) }
+            if (listeningNav.query.isNotBlank()) {
+                item {
+                    val app = LocalContext.current.applicationContext as TrackFerryApp
+                    val me by app.currentMe.collectAsState()
+                    val config by app.serverConfig.collectAsState()
+                    val hits = if (me.isLocalPlayer) settingsDirectory(me, false, false, false, app.playbackController.nextAudio != null)
+                        .searchSettings(listeningNav.query) else emptyList()
+                    if (hits.isEmpty()) Text("没有找到相关设置", color = palette.ink2)
+                    else SettingsRows(hits, app, config, { if (it == "experience") "纯听模式" else null }, { id ->
+                        when (id) {
+                            "appearance" -> onOpenThemeSheet()
+                            "about", "downloads", "partners" -> { listeningNav.detail = id; onOpenSubPage(MoreSubPage.About) }
+                            else -> hits.first { it.id == id }.sheet?.let(onListen)
+                        }
+                    }, searching = true)
+                }
+                return@LazyColumn
+            }
+        }
         item {
             val groupRadius = DesignTokens.Layout.chipRadiusDp
             Box(
@@ -488,13 +543,13 @@ internal fun MoreHomeContent(
 
         // 紧跟列表：传声（对齐 More.tsx 的 AnnounceButton）
         if (onListen == null) item { AnnounceButton() }
-        // 最下面一行小字入口：诊断日志和关于（网页没有，放在传声之后，不把光球挤到迷你播放器底下）
+        // 最下面一行小字入口：本机诊断和关于（网页没有，放在传声之后，不把光球挤到迷你播放器底下）
         if (onListen == null) item {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
             ) {
-                listOf("诊断日志 · 闪退和报错记录" to MoreSubPage.Diagnostics, "关于" to MoreSubPage.About).forEach { (label, page) ->
+                listOf("本机诊断 · 闪退和报错记录" to MoreSubPage.Diagnostics, "关于" to MoreSubPage.About).forEach { (label, page) ->
                     Text(
                         text = label,
                         color = palette.ink3,

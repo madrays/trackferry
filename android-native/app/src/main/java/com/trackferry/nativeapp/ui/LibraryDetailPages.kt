@@ -763,7 +763,7 @@ private fun FollowNeteasePanel(
             }
         } else {
             Text(
-                text = "在设置里连上网易云账号，就能直接从账号里挑，也能同步“我喜欢的音乐”。",
+                text = "在「设置 → 找歌 → 在线音源」连上网易云账号，就能直接从账号里挑，也能同步“我喜欢的音乐”。",
                 color = palette.ink3,
                 fontSize = DesignTokens.TypeSize.caption,
             )

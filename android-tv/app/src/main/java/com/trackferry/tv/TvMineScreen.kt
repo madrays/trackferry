@@ -88,14 +88,14 @@ internal enum class SettingItem { Server, Sound, HomeQuality, AwayQuality, Prelo
 
 /** 左栏列哪些。电视上没有「车机模式」。 */
 internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buildList {
-    add(SettingItem.Server)
-    add(SettingItem.Sound)
     add(SettingItem.HomeQuality)
     if (both) add(SettingItem.AwayQuality)
+    add(SettingItem.Sound)
     // 短屏上也要能直接点到「车机模式」里的存歌入口。
     if (car) add(SettingItem.Car)
     add(SettingItem.Preload)
     add(SettingItem.Screen)
+    add(SettingItem.Server)
     add(SettingItem.Update)
     add(SettingItem.About)
 }
@@ -131,6 +131,7 @@ internal fun TvMineScreen(
     val link = nas.link
     val version = remember(context) { TvUpdate.installed(context) }
     val sound by SoundSettings.preset.collectAsState()
+    val preload by PreloadSettings.options.collectAsState()
     val awake by ScreenSettings.awake.collectAsState()
     val step by TvUpdate.step.collectAsState()
     val offered by CarMode.offered.collectAsState()
@@ -139,7 +140,7 @@ internal fun TvMineScreen(
     val car = LocalCarFrame.current
     val touching = carTouching()
     var aboutPresses by remember { mutableIntStateOf(0) }
-    var shown by remember { mutableStateOf(if (CarMode.takeReturn() || spot != null) SettingItem.Car else SettingItem.Server) }
+    var shown by remember { mutableStateOf(if (CarMode.takeReturn() || spot != null) SettingItem.Car else SettingItem.HomeQuality) }
     var inRightPane by remember { mutableStateOf(false) }
     val railRequesters = remember { SettingItem.entries.associateWith { FocusRequester() } }
     val rightTarget = remember { FocusRequester() }
@@ -171,14 +172,14 @@ internal fun TvMineScreen(
     val items = remember(both, offered) { settingItems(both, offered) }
 
     fun titleOf(item: SettingItem): String = when (item) {
-        SettingItem.Server -> "曲库连接"
-        SettingItem.Sound -> "音效"
+        SettingItem.Server -> "连接"
+        SettingItem.Sound -> "均衡器"
         SettingItem.HomeQuality -> if (both) "在家音质" else "音质"
         SettingItem.AwayQuality -> "在外音质"
         SettingItem.Preload -> "预加载与缓存"
         SettingItem.Screen -> "屏保"
         SettingItem.Car -> "车机模式"
-        SettingItem.Update -> "应用更新"
+        SettingItem.Update -> "版本与更新"
         SettingItem.About -> "关于"
     }
 
@@ -187,7 +188,7 @@ internal fun TvMineScreen(
         SettingItem.Sound -> eqPreset(sound).label
         SettingItem.HomeQuality -> qualityName(if (both) link.homeKbps else link.activeKbps)
         SettingItem.AwayQuality -> qualityName(link.awayKbps)
-        SettingItem.Preload -> ""
+        SettingItem.Preload -> preload.network.label
         SettingItem.Screen -> if (awake) "播放常亮" else "跟随系统"
         SettingItem.Car -> if (carOn) "已打开" else "已关闭"
         SettingItem.Update -> when (val s = step) {
@@ -201,11 +202,13 @@ internal fun TvMineScreen(
     }
 
     fun glyphOf(item: SettingItem): TvGlyph = when (item) {
-        SettingItem.Server -> TvGlyph.Home
-        SettingItem.Sound -> TvGlyph.Volume
-        SettingItem.HomeQuality, SettingItem.AwayQuality -> TvGlyph.Discover
-        SettingItem.Preload -> TvGlyph.Download
-        SettingItem.Screen, SettingItem.Car -> TvGlyph.Screen
+        SettingItem.HomeQuality -> if (both) TvGlyph.Home else TvGlyph.Volume
+        SettingItem.AwayQuality -> TvGlyph.Globe
+        SettingItem.Sound -> TvGlyph.Equalizer
+        SettingItem.Car -> TvGlyph.Car
+        SettingItem.Preload -> TvGlyph.Next
+        SettingItem.Screen -> TvGlyph.Screen
+        SettingItem.Server -> TvGlyph.Link
         SettingItem.Update -> TvGlyph.Download
         SettingItem.About -> TvGlyph.About
     }
@@ -218,7 +221,7 @@ internal fun TvMineScreen(
             .fillMaxSize()
             .padding(horizontal = gutter, vertical = if (short) 4.dp else 10.dp),
             ) {
-        // 左栏：无品牌头、无分组文字，仅以留白分隔三组
+        // 左栏保持等高，按设置项本身恢复焦点。
         Column(
             Modifier
                 .weight(0.33f)
@@ -229,9 +232,6 @@ internal fun TvMineScreen(
             verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 4.dp),
         ) {
             for (item in items) key(item) {
-                if (item == SettingItem.Sound || item == SettingItem.Update) {
-                    Spacer(Modifier.height(if (short) 8.dp else 12.dp))
-                }
                 val enterRight = {
                     if (item != SettingItem.About) {
                         runCatching { rightTarget.requestFocus() }
@@ -239,8 +239,7 @@ internal fun TvMineScreen(
                 }
                 SettingNavRow(
                     title = titleOf(item),
-                    // 右边正开着的这一项，值就写在右边的标题下面，左边不再重复
-                    value = if (shown == item || car?.slim == true) "" else valueOf(item),
+                    value = if (car?.slim == true) "" else valueOf(item),
                     glyph = glyphOf(item),
                     selected = shown == item,
                     alertDot = item == SettingItem.Update && hasUpdate,
@@ -463,7 +462,7 @@ private fun OptionRow(
     }
 }
 
-/* ==================== 1. 曲库连接 ==================== */
+/* ==================== 1. 连接 ==================== */
 
 @Composable
 private fun ServerPane(link: TvLink, both: Boolean, short: Boolean, focus: FocusRequester, openConnection: () -> Unit) {
@@ -487,7 +486,7 @@ private fun ServerPane(link: TvLink, both: Boolean, short: Boolean, focus: Focus
     TvButton("打开连接设置", Modifier.hang().focusRequester(focus), primary = true, onClick = openConnection)
 }
 
-/* ==================== 2. 音效 ==================== */
+/* ==================== 2. 均衡器 ==================== */
 
 private val EQ_FREQ_LABELS = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
 
@@ -501,7 +500,7 @@ private fun SoundPane(sound: String, short: Boolean, focus: FocusRequester, onCh
         if (activePreset.width > 1f) append(" · 宽声场 ×${activePreset.width}")
         if (preamp != 0f) append(" · ${"%.1f".format(preamp)} dB")
     }
-    PaneTitle("音效", short, note)
+    PaneTitle("均衡器", short, note)
 
     // 无框单线 EQ 曲线，移动焦点即时预览
     val animated = List(5) { idx ->
@@ -651,7 +650,7 @@ internal fun PreloadPane(nas: NasConnection, scroll: ScrollState, short: Boolean
     val car = LocalCarFrame.current != null
     val size = rememberSize()
     fun choice(on: Boolean) = Modifier.semantics { role = Role.RadioButton; selected = on }
-    PaneTitle("预加载与缓存", short, if (car) "最多提前存三首 · 每次一首" else "提前准备下一首 · 只在本机生效")
+    PaneTitle("提前准备下一首", short, if (car) "最多提前存三首 · 每次一首" else "允许预加载的网络 · 只在本机生效")
     Column {
         for (mode in PreloadNetwork.entries) {
             val on = mode == options.network
@@ -678,7 +677,7 @@ internal fun PreloadPane(nas: NasConnection, scroll: ScrollState, short: Boolean
         }
     } else {
         val used by PreloadSettings.used.collectAsState()
-        PaneTitle("临时缓存", short, "已用 ${size(used)} · 当前播放的文件换歌后释放")
+        PaneTitle("临时预缓存上限", short, "已用 ${size(used)} · 当前播放的文件换歌后释放")
         Column {
             for (mb in preloadSizes) {
                 val on = mb == options.sizeMb
@@ -689,7 +688,7 @@ internal fun PreloadPane(nas: NasConnection, scroll: ScrollState, short: Boolean
                 }, on, short, choice(on)) { PreloadSettings.choose(context, options.copy(sizeMb = mb)) }
             }
         }
-        TvButton("清理临时缓存", Modifier.hang()) {
+        TvButton("清理临时预缓存", Modifier.hang()) {
             PlaybackService.clearPreload?.invoke()
             Toast.makeText(context, "已停止提前准备，正在播放的文件换歌后释放", Toast.LENGTH_SHORT).show()
         }
@@ -721,7 +720,7 @@ private fun CarPane(nas: NasConnection, scroll: ScrollState, on: Boolean, size: 
     if (keeps) CarKeepSettings(nas, scroll, short, spot, landed) { label, desc, chosen, choose -> OptionRow(label, desc, chosen, short, onClick = choose) }
 }
 
-/* ==================== 5. 应用更新 ==================== */
+/* ==================== 5. 版本与更新 ==================== */
 
 private const val TV_SYSTEM = "Android 6.0 起"
 
@@ -763,7 +762,7 @@ private fun UpdatePane(nas: NasConnection, version: String, short: Boolean, focu
         else -> false
     }
 
-    PaneTitle("应用更新", short, statusLine, failed = step is TvUpdate.Step.Failed)
+    PaneTitle("版本与更新", short, statusLine, failed = step is TvUpdate.Step.Failed)
     Column(Modifier.fillMaxWidth()) {
         InfoRow("当前版本", "v$version · $TV_SYSTEM", short)
         InfoRow(

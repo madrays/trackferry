@@ -777,7 +777,7 @@ internal fun StereoLabDialog(
                             .padding(DesignTokens.Layout.spaceXlDp),
                     ) {
                         Text(
-                            text = "尚未配置取歌地址：请先在「设置 → 取歌地址」确认局域网地址后再试听。",
+                            text = "尚未配置取歌地址：请先在「设置 → 小爱音箱 → 音箱取歌地址」确认局域网地址后再试听。",
                             color = palette.bad,
                             fontSize = DesignTokens.TypeSize.caption,
                         )

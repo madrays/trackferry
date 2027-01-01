@@ -291,7 +291,7 @@ internal fun PlayerDetails(
             when (talk.status) {
                 TalkLoadStatus.Loading -> QueueNote("热评加载中")
                 TalkLoadStatus.Failed -> ListenOption("热评没取到，点一下再试", forward = true, action = retry)
-                TalkLoadStatus.Empty -> QueueNote(if (talk.off) "热评已在设置中关闭" else "这首歌暂无热评")
+                TalkLoadStatus.Empty -> QueueNote(if (talk.off) "热评已在「设置 → 找歌 → 歌曲热评」关闭" else "这首歌暂无热评")
                 TalkLoadStatus.Ready -> {
                     ListenOption("查看全部热评", tag = "player.comments", forward = true) { openComments(null) }
                     ListenSwitch("热评气泡", bubbles) { toggleBubbles() }
