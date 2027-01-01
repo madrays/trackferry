@@ -66,7 +66,7 @@ struct DownloadState {
     /// 声明的长度偏大时，实际读到的结尾。数据比声明的短，只用于播放，不存成缓存。
     short_end: Option<u64>,
     target: u64,
-    fault: Option<String>,
+    fault: Option<io::Error>,
     closed: bool,
 }
 
@@ -143,6 +143,10 @@ struct Download {
     state: Mutex<DownloadState>,
     ready: Condvar,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct NoAudio(pub String);
 
 struct RemoteAudio {
     agent: ureq::Agent,
@@ -252,6 +256,26 @@ impl RemoteAudio {
                     if response.header("Content-Range") == Some(&format!("bytes */{offset}")) =>
                 {
                     io::Error::new(io::ErrorKind::UnexpectedEof, "音频到此为止")
+                }
+                ureq::Error::Status(502, response) if may_send_bearer => {
+                    let body = response.into_reader().take(8192);
+                    if let Ok(value) = serde_json::from_reader::<_, serde_json::Value>(body) {
+                        if value["error"] == "no_audio" {
+                            if let Some(reason) =
+                                value["message"].as_str().map(str::trim).filter(|s| {
+                                    !s.is_empty()
+                                        && s.chars().count() <= 300
+                                        && !s.contains(char::is_control)
+                                })
+                            {
+                                return io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    NoAudio(reason.to_owned()),
+                                );
+                            }
+                        }
+                    }
+                    io::Error::other("音频请求返回 502")
                 }
                 ureq::Error::Status(status, _) => {
                     io::Error::other(format!("音频请求返回 {status}"))
@@ -480,7 +504,7 @@ impl HttpRangeSource {
             .name("tf-audio-download".to_owned())
             .spawn(move || {
                 if let Err(error) = download(remote, &worker, temporary, destination) {
-                    worker.state.lock().unwrap().fault = Some(error.to_string());
+                    worker.state.lock().unwrap().fault = Some(error);
                     worker.ready.notify_all();
                 }
             })?;
@@ -495,8 +519,8 @@ impl HttpRangeSource {
             while state.representation.is_none() && state.fault.is_none() {
                 state = source.shared.ready.wait(state).unwrap();
             }
-            if let Some(error) = &state.fault {
-                return Err(io::Error::other(error.clone()));
+            if let Some(error) = state.fault.take() {
+                return Err(error);
             }
             source.seekable = state
                 .representation
@@ -534,7 +558,7 @@ impl Read for HttpRangeSource {
                 return Ok(0);
             }
             if let Some(error) = &state.fault {
-                return Err(io::Error::other(error.clone()));
+                return Err(io::Error::new(error.kind(), error.to_string()));
             }
             (state, _) = self
                 .shared
@@ -1059,6 +1083,29 @@ mod tests {
         file.seek_ms(40_000).unwrap();
         file.read_frames(&mut reference, 4096).unwrap();
         assert_eq!(block, reference);
+    }
+
+    #[test]
+    fn no_audio_reports_the_server_reason_without_retries() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = request_headers(&socket);
+            let body = r#"{"error":"no_audio","message":"此来源无法转换"}"#;
+            write!(socket, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let err = HttpRangeSource::open(
+            audio_http_agent(),
+            format!("http://{address}/track"),
+            None,
+            None,
+            Arc::default(),
+        )
+        .err()
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(err.to_string(), "此来源无法转换");
     }
 
     fn request_headers(socket: &TcpStream) -> String {

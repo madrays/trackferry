@@ -88,22 +88,24 @@ public sealed partial class CoreMusicRepository
         };
     }
 
-    private string? PinnedFile(TrackItem track, AudioQuality quality)
+    private string? PinnedFile(TrackItem track, AudioQuality quality, bool compatibleOnly = false)
     {
         EnsureDownloadsLoaded();
+        bool Usable(string path) => !compatibleOnly || !track.IsOriginal(path);
         foreach (var rate in new[] { quality, AudioQuality.Original, AudioQuality.High320, AudioQuality.Standard192, AudioQuality.Low128 }.Distinct())
         {
             var key = PlaybackCache.WmaDownloadKey(track, rate, true);
             lock (_localDownloads)
             {
-                if (!_offlinePaths.TryGetValue(key, out var file) || !File.Exists(file)) continue;
+                if (!_offlinePaths.TryGetValue(key, out var file) || !File.Exists(file) || !Usable(file)) continue;
                 var size = new FileInfo(file).Length;
                 if (size > 1024 && _localDownloads.Any(x => x.DownloadKey == key && x.Status == "Completed" &&
                     x.TotalBytes == size && x.DownloadedBytes == size)) return file;
             }
         }
         // 旧清单按歌曲编号存放，保留升级前已下载的文件。
-        return TryGetCompletedOfflineFile(track.Id);
+        var previous = TryGetCompletedOfflineFile(track.Id);
+        return previous != null && Usable(previous) ? previous : null;
     }
 
     private async Task<DownloadTaskItem?> DownloadFileAsync(TrackItem track, AudioQuality quality, string scope, CancellationToken ct)

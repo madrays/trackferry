@@ -171,7 +171,11 @@ impl SymphoniaDecoder {
             (Some(frames), Some(sr)) if sr > 0 => frames.saturating_mul(1000) / sr as u64,
             _ => 0,
         };
-        let codec_name = format!("{:?}", params.codec);
+        let codec_name = match params.codec {
+            symphonia::core::codecs::CODEC_TYPE_MP3 => "MP3".into(),
+            symphonia::core::codecs::CODEC_TYPE_AAC => "AAC".into(),
+            other => format!("{other:?}"),
+        };
 
         let decoder = symphonia::default::get_codecs()
             .make(&params, &DecoderOptions::default())

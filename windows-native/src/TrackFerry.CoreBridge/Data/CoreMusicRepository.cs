@@ -1848,6 +1848,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             CheckTokenRejection(resp, sentToken);
+            if (preload is null && downloadScope is null && resp.StatusCode == System.Net.HttpStatusCode.BadGateway)
+                await AudioUnavailableException.CheckAsync(resp, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode || preload is not null && !preload.Accepts(resp)) return null;
             if (wmaExtension is not null && !AcceptsWmaResponse(resp, wmaExtension)) return null;
             if (permanent && !AcceptDownload(resp)) return null;
@@ -1901,6 +1903,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             if (stream && IsStreamCacheFile(Path.GetFileName(finalPath))) RequestStreamTrim();
             return finalPath;
         }
+        catch (AudioUnavailableException) { throw; }
         catch { return null; }
         finally
         {
@@ -1948,9 +1951,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     internal string CompatibilityStream(TrackItem track)
     {
         if (track.IsLibraryWma()) return WmaCompatibilityStream(track);
-        var root = ActiveBaseUrl;
-        if (track.ExtendedFormat() == null || string.IsNullOrWhiteSpace(root)) return "";
-        return $"{root}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality=original";
+        return LocalStream(track, AudioQuality.Original, compatibleOnly: true);
     }
 
     public async Task<string> ResolveStreamUriAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default)
@@ -1959,16 +1960,22 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (track.IsLibraryWma())
             return (await ResolveWmaAsync(track, effectiveQuality, ct).ConfigureAwait(false)).Uri;
         if (!track.CanPlay) throw new InvalidOperationException("这首歌不可播放");
-        var localOffline = PinnedFile(track, effectiveQuality);
+        return LocalStream(track, effectiveQuality, track.ExtendedFormat() != null && !HasLocalDecoder);
+    }
+
+    private string LocalStream(TrackItem track, AudioQuality effectiveQuality, bool compatibleOnly)
+    {
+        var localOffline = PinnedFile(track, effectiveQuality, compatibleOnly);
         if (localOffline != null) return localOffline;
         var baseUrl = ActiveBaseUrl;
         var q = QualityParameter(effectiveQuality);
+        var declaration = compatibleOnly ? "" : Originals(track, effectiveQuality);
         if (string.IsNullOrWhiteSpace(baseUrl))
-            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, Originals(track, effectiveQuality) is { Length: > 0 } options ? $"{options[1..]}&quality={q}" : $"quality={q}")) ?? "";
+            return PlaybackCache.FindStreamFile(PlaybackCache.StreamKeyForOptions(track, declaration is { Length: > 0 } options ? $"{options[1..]}&quality={q}" : $"quality={q}")) ?? "";
 
         if (long.TryParse(track.Id, out _))
         {
-            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}{Originals(track, effectiveQuality)}";
+            return $"{baseUrl}/api/client/v1/stream/{Uri.EscapeDataString(track.Id)}?quality={q}{declaration}";
         }
 
         // Go 后端 /api/client/v1/stream/{ref} 要求在线曲目 ref 以 online: 为前缀，并可附 title/artist

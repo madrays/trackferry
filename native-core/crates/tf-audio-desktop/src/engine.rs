@@ -65,6 +65,7 @@ impl DecoderInput {
 enum EngineCommand {
     PlaySource {
         source: DecoderInput,
+        start_paused: bool,
         track_gain_db: Option<f32>,
         album_gain_db: Option<f32>,
         peak: Option<f32>,
@@ -126,6 +127,7 @@ struct SharedAtomics {
     eq_preset: Mutex<EqPreset>,
     eq_gains: Mutex<[f32; EQ_BAND_COUNT]>,
     stereo_width_bits: AtomicU32,
+    played_codec: AtomicU32,
     original_failed: AtomicBool,
     last_error: Mutex<Option<String>>,
     backend_name: &'static str,
@@ -183,6 +185,7 @@ impl DesktopAudioEngine {
             eq_preset: Mutex::new(EqPreset::Flat),
             eq_gains: Mutex::new([0.0; EQ_BAND_COUNT]),
             stereo_width_bits: AtomicU32::new(1.0f32.to_bits()),
+            played_codec: AtomicU32::new(0),
             original_failed: AtomicBool::new(false),
             last_error: Mutex::new(None),
             backend_name,
@@ -223,6 +226,7 @@ impl DesktopAudioEngine {
     ) -> AudioResult<()> {
         self.send(EngineCommand::PlaySource {
             source: DecoderInput::File(path.into()),
+            start_paused: false,
             track_gain_db,
             album_gain_db,
             peak,
@@ -240,6 +244,7 @@ impl DesktopAudioEngine {
     ) -> AudioResult<()> {
         self.play_source_sync(
             DecoderInput::File(path.into()),
+            false,
             track_gain_db,
             album_gain_db,
             peak,
@@ -256,13 +261,18 @@ impl DesktopAudioEngine {
         if preload {
             self.send(EngineCommand::PreloadNextSource { source })
         } else {
-            self.play_source_sync(source, track_gain_db, None, None)
+            self.play_source_sync(source, false, track_gain_db, None, None)
         }
+    }
+
+    pub(crate) fn stage(&self, decoder: Box<dyn PcmSource>, gain: Option<f32>) -> AudioResult<()> {
+        self.play_source_sync(DecoderInput::Prepared(decoder), true, gain, None, None)
     }
 
     fn play_source_sync(
         &self,
         source: DecoderInput,
+        start_paused: bool,
         track_gain_db: Option<f32>,
         album_gain_db: Option<f32>,
         peak: Option<f32>,
@@ -270,6 +280,7 @@ impl DesktopAudioEngine {
         let (rtx, rrx) = mpsc::sync_channel(1);
         self.send(EngineCommand::PlaySource {
             source,
+            start_paused,
             track_gain_db,
             album_gain_db,
             peak,
@@ -471,6 +482,10 @@ impl DesktopAudioEngine {
     }
 
     /// 导出引擎完整状态快照。
+    pub(crate) fn played_codec(&self) -> u8 {
+        self.shared.played_codec.load(Ordering::Acquire) as u8
+    }
+
     pub(crate) fn original_failed(&self) -> bool {
         self.shared.original_failed.load(Ordering::Acquire)
     }
@@ -511,6 +526,19 @@ impl Drop for DesktopAudioEngine {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+    }
+}
+
+impl SharedAtomics {
+    fn record_codec(&self, info: &crate::decoder::AudioFormatInfo) {
+        self.played_codec.store(
+            match info.codec_name.as_str() {
+                "MP3" => 1,
+                "AAC" => 2,
+                _ => 0,
+            },
+            Ordering::Release,
+        );
     }
 }
 
@@ -564,6 +592,7 @@ fn run_audio_worker(
         shared
             .duration_ms
             .store(info.duration_ms, Ordering::Relaxed);
+        shared.record_codec(info);
         shared.seekable.store(src.is_seekable(), Ordering::Relaxed);
         shared
             .output_latency_ms
@@ -612,6 +641,7 @@ fn run_audio_worker(
                 }
                 EngineCommand::PlaySource {
                     source,
+                    start_paused,
                     track_gain_db,
                     album_gain_db,
                     peak,
@@ -638,9 +668,9 @@ fn run_audio_worker(
                                     *shared.last_error.lock().unwrap() = None;
                                     fade.start_ramp(0.0, 1.0, 20, dec.format_info().sample_rate);
                                     current_source = Some(dec);
-                                    is_playing = true;
+                                    is_playing = !start_paused;
                                     shared.position_ms.store(0, Ordering::Relaxed);
-                                    shared.is_playing.store(true, Ordering::Relaxed);
+                                    shared.is_playing.store(is_playing, Ordering::Relaxed);
                                     Ok(())
                                 }
                                 Err(e) => {
@@ -919,6 +949,7 @@ fn run_audio_worker(
                     shared
                         .duration_ms
                         .store(src.format_info().duration_ms, Ordering::Relaxed);
+                    shared.record_codec(src.format_info());
                     shared.seekable.store(src.is_seekable(), Ordering::Relaxed);
                     drop(slot);
                     if !pcm_buf.is_empty() && fade_frames > 0 {

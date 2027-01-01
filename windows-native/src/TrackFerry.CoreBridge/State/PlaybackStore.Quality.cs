@@ -15,8 +15,18 @@ public sealed partial class PlaybackStore
     private string? _sourceQuality;
 
     /// <summary>当前这首的音质简写（如 FLAC 24/96、MP3 320k）；没读到时为 null，界面用曲目自带的。</summary>
-    public string? CurrentQuality => ViewingLocal && (UsingCompatibility || LocalCache?.WmaMp3TrackId is { } id &&
-        CurrentTrack is { } track && track.Id == id && track.IsLibraryWma()) ? "MP3" : _sourceQuality;
+    private (long Generation, string? Label) _played;
+    public string? CurrentQuality => !ViewingLocal ? _sourceQuality :
+        _played.Generation == Volatile.Read(ref _playRequestGeneration) && _played.Label != null ? _played.Label :
+        UsingCompatibility || LocalCache?.Mp3TrackId is { } id && CurrentTrack?.Id == id ? "MP3" : _sourceQuality;
+
+    private void ObserveCodec(byte codec)
+    {
+        if (CurrentTrack?.ExtendedFormat() == null) return;
+        var before = CurrentQuality;
+        _played = (Volatile.Read(ref _playRequestGeneration), codec switch { 1 => "MP3", 2 => "AAC", _ => null });
+        if (before != CurrentQuality) CurrentQualityChanged?.Invoke(this, CurrentQuality);
+    }
 
     /// <summary>当前这首的完整 /api/tech 信息（含曲库真实存放来源 origin/origin_name/brand 与在线 upstream/source）。</summary>
     public SongTech? CurrentTech { get; private set; }

@@ -210,7 +210,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _engineStopped = true;
         PlaybackStateChanged?.Invoke(this, false);
         if (error is OperationCanceledException) return;
-        StatusBanner = error is OfflinePlaybackException ? error.Message : "播放失败，请重试";
+        StatusBanner = error is OfflinePlaybackException or AudioUnavailableException ? error.Message : "播放失败，请重试";
         if (error is OfflinePlaybackException) OfflinePlaybackUnavailable?.Invoke(StatusBanner);
     }
 
@@ -723,6 +723,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (local)
             {
                 myGen = Interlocked.Increment(ref _playRequestGeneration);
+                if (_reloadingSameTrack && CurrentTrack?.Id == track.Id)
+                    Interlocked.CompareExchange(ref _compatibleGeneration, myGen, myGen - 1);
                 _searchChoice = onConfirmed == null ? null : (myGen, onConfirmed);
                 load = _localLoad = new LocalLoad(myGen) { Seek = startPosition is { TotalSeconds: > 0.1 } ? startPosition : null };
                 if (!ViewingLocal)
@@ -805,7 +807,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            bool Relevant() => Current() && (view == _view || local && ex is OfflinePlaybackException);
+            bool Relevant() => Current() && (view == _view || local && ex is OfflinePlaybackException or AudioUnavailableException);
             if (!Relevant()) return;
             if (ex is not OperationCanceledException) Diagnostics.DiagLog.E("播放", $"「{track.Title}」加载失败", ex);
             await RunOnUiAsync(() =>
@@ -2215,7 +2217,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (_disposed || (ViewingLocal ? _engineStopped : !_homeAllowed)) return;
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
         {
-            if (_savedLocalPlaying && _savedLocalTrack is { } background)
+            if (_savedLocalPlaying && PendingLocalLoad is null && _savedLocalTrack is { } background)
             {
                 var backgroundClock = _audioEngine.ReadClockSnapshot();
                 if (!RecoverOriginal(backgroundClock)) ObserveLocalStart(background, backgroundClock);
@@ -2241,6 +2243,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (PendingLocalLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
         if (AcceptTransition() || RecoverOriginal(snap)) return;
+        if (!IsSwitchingTrack) ObserveCodec(snap.PlayedCodec);
         if (CurrentTrack is { } local) ObserveLocalStart(local, snap);
         ConsiderPreload(snap);
         BufferedSeconds = snap.BufferedSeconds;
@@ -2339,32 +2342,38 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private LocalLoad? PendingLocalLoad => Volatile.Read(ref _localLoad) is { } load &&
         load.Generation == Volatile.Read(ref _playRequestGeneration) ? load : null;
 
+    private async Task FinishLocalLoadAsync(LocalLoad load, Func<bool> current, bool record, CancellationToken ct)
+    {
+        // 和切回本机、暂停、拖动在同一线程交接。定位期间又拖过就先用新位置。
+        while (PendingLocalLoad == load && current())
+        {
+            Task? command = null;
+            await RunOnUiAsync(() =>
+            {
+                if (PendingLocalLoad != load || !current()) return;
+                if (load.Seek is { } position)
+                {
+                    load.Seek = null;
+                    command = _audioEngine.SeekAsync(position, ct);
+                    return;
+                }
+                _localLoad = null;
+                if (record) Interlocked.Exchange(ref _pendingHistory, load.Generation);
+                command = !_mvHolds && (ViewingLocal ? IsPlaying : _savedLocalPlaying)
+                    ? _audioEngine.PlayAsync(ct) : _audioEngine.PauseAsync(ct);
+            }).ConfigureAwait(false);
+            if (command is null) return;
+            await command.ConfigureAwait(false);
+        }
+    }
+
     private async Task OpenLocalSelectionAsync(TrackItem track, AudioQuality quality, LocalLoad load, CancellationToken ct)
     {
         bool Current() => !_disposed && PendingLocalLoad == load;
         try
         {
             await LoadLocalAudioAsync(track, quality, Current, ct).ConfigureAwait(false);
-            // 切换查看对象不改变本机意图。装入期间的定位仅取最后一次，暂停优先。
-            while (Current())
-            {
-                Task? command = null;
-                await RunOnUiAsync(() =>
-                {
-                    if (!Current()) return;
-                    if (load.Seek is { } position)
-                    {
-                        load.Seek = null;
-                        command = _audioEngine.SeekAsync(position, ct);
-                        return;
-                    }
-                    _localLoad = null;
-                    Interlocked.Exchange(ref _pendingHistory, load.Generation);
-                    command = !_mvHolds && LocalPlaying ? _audioEngine.PlayAsync(ct) : _audioEngine.PauseAsync(ct);
-                }).ConfigureAwait(false);
-                if (command is null) return;
-                await command.ConfigureAwait(false);
-            }
+            await FinishLocalLoadAsync(load, Current, true, ct).ConfigureAwait(false);
         }
         finally { Interlocked.CompareExchange(ref _localLoad, null, load); }
     }

@@ -36,6 +36,11 @@ TfAudioPreparedSource* tf_audio_desktop_prepare_stream(
 TfAudioPreparedSource* tf_audio_desktop_prepare_http(
     TfAudioHandle* handle, const char* url, const char* bearer, const char* cache_path
 );
+/** reason 非空时用 tf_audio_free_string 释放。 */
+TfAudioPreparedSource* tf_audio_desktop_prepare_stream_ex(
+    TfAudioHandle* handle, const char* url, const char* bearer, const char* cache_path, uint8_t* decode_error, char** reason
+);
+/** 加载模式 0 立即播放，1 预加载，2 装入后暂停，定位完成后再决定是否播放。 */
 int32_t tf_audio_desktop_load_prepared(
     TfAudioHandle* handle, TfAudioPreparedSource* source, double replay_gain_db, uint8_t gapless_preload
 );

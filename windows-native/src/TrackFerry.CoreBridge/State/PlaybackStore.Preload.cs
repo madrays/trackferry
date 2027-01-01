@@ -68,15 +68,24 @@ public sealed partial class PlaybackStore
             if (current()) await _audioEngine.LoadTrackAsync(track, uri, gaplessPreload: false, ct).ConfigureAwait(false);
             return;
         }
-        var source = await core.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
-        if (!current()) return;
-        if (core.HasLocalDecoder && source.Track.ExtendedFormat() != null)
-            await LoadOriginalAsync(core, source.Track, source.Uri, current, ct).ConfigureAwait(false);
-        else if (source.Track.IsLibraryWma())
-            await LoadLocalWmaAsync(source.Track, source.Uri, current, ct).ConfigureAwait(false);
-        else
-            await core.PlaybackCache.LoadAsync(_audioEngine, track, source.Uri,
-                _routeManager.CurrentRoute == NetworkRouteKind.Disconnected, _utcNowProvider(), current, ct).ConfigureAwait(false);
+        try
+        {
+            var source = await core.ResolvePlaybackSourceAsync(track, quality, ct).ConfigureAwait(false);
+            if (!current()) return;
+            if (source.Track.IsLibraryWma() && !core.HasLocalDecoder)
+                await LoadLocalWmaAsync(source.Track, source.Uri, current, ct).ConfigureAwait(false);
+            else if (source.Track.ExtendedFormat() != null)
+                await LoadOriginalAsync(core, source.Track, source.Uri, current, ct).ConfigureAwait(false);
+            else
+                await core.PlaybackCache.LoadAsync(_audioEngine, track, source.Uri,
+                    _routeManager.CurrentRoute == NetworkRouteKind.Disconnected, _utcNowProvider(), current, ct).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OperationCanceledException && current() &&
+            (track.ExtendedFormat() != null || error is AudioUnavailableException))
+        {
+            await StopLocalAudioAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private Task StopLocalAudioAsync(CancellationToken ct) =>
@@ -108,6 +117,7 @@ public sealed partial class PlaybackStore
         CancelSeek();
         var clock = _audioEngine.ReadClockSnapshot();
         CurrentTrack = track;
+        ObserveCodec(clock.PlayedCodec);
         PositionSeconds = clock.PositionSeconds;
         DurationSeconds = clock.DurationSeconds > 0 ? clock.DurationSeconds : track.Duration.TotalSeconds;
         BufferedSeconds = clock.BufferedSeconds;
@@ -115,7 +125,7 @@ public sealed partial class PlaybackStore
         OnPropertyChanged(nameof(DisplayedPositionSeconds));
         ReloadLyricsFor(track);
         CurrentTrackChanged?.Invoke(this, track);
-        ObserveLocalStart(track, clock);
+        if (!RecoverOriginal(clock)) ObserveLocalStart(track, clock);
         _ = ReportProgressAsync(force: true);
         return true;
     }

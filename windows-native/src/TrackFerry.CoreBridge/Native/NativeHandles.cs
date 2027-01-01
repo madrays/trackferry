@@ -34,7 +34,7 @@ public struct TfAudioClockSnapshot
     public byte IsPlaying;
     public byte IsExclusiveActive;
     public byte OriginalDecodeFailed;
-    public byte Reserved1;
+    public byte PlayedCodec; // 1 MP3, 2 AAC
     public ulong SeekGeneration;
 }
 

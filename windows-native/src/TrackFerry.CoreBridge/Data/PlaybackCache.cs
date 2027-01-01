@@ -24,7 +24,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private long _routeVersion;
     private long _playingRouteVersion;
     private string? _playingKey;
-    internal string? WmaMp3TrackId { get; private set; }
+    internal string? Mp3TrackId { get; private set; }
     // 后来的播放请求会替换 _load，但较早的引擎调用可能还没有退出。
     private readonly Dictionary<long, string> _openingKeys = [];
     private long _load;
@@ -121,7 +121,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         if (_playing == _ready) _ready = null;
         _playingKey = queued.StreamKey;
         _playingRouteVersion = _routeVersion;
-        WmaMp3TrackId = null;
+        Mp3TrackId = queued.Commit.Track.ExtendedFormat() != null && queued.Temporary?.Path.EndsWith(".mp3") == true ? queued.Commit.Track.Id : null;
         if (previous is not null) DeleteIfUnused(previous);
         repository.RequestStreamTrim();
         Changed?.Invoke();
@@ -206,7 +206,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                 _playingKey = null;
                 repository.RequestStreamTrim();
             }
-            WmaMp3TrackId = null;
+            Mp3TrackId = null;
             if (_playing is null) return;
             var previous = _playing;
             _playing = null;
@@ -318,7 +318,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     // 手动切歌、系统播放器和未能衔接的自然曲终都从这里打开文件。
     internal async Task LoadAsync(IAudioEngine engine, TrackItem track, string uri,
         bool disconnected, DateTimeOffset now, Func<bool> current, CancellationToken ct,
-        Action<WmaFailure>? wmaFailure = null)
+        Action<WmaFailure>? wmaFailure = null, bool compatibleOnly = false)
     {
         Entry? opening;
         long load;
@@ -346,7 +346,8 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                     (!wma || repository.MatchesOfflineWmaOptions(entry.MediaOptions, WmaAudio.Original(entry.Path))) &&
                     (entry == _ready || _playingRouteVersion == routeVersion))
                     key = Key(OwnerFor(track), _sourceVersion, track, entry.MediaOptions);
-                return track.CanPlay && entry.Key == key && Intact(entry);
+                return track.CanPlay && entry.Key == key && Intact(entry) &&
+                    (wma || !track.IsOriginal(entry.Path) || repository.HasLocalDecoder && !compatibleOnly);
             }
 
             // 过期时间只限制待播预测。连续同曲可能早已播过这段时间。
@@ -379,7 +380,9 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             }
             if (!wma)
             {
-                await engine.LoadTrackAsync(track, address, false, ct).ConfigureAwait(false);
+                if (track.ExtendedFormat() != null)
+                    await engine.LoadPausedAsync(track, address, ct).ConfigureAwait(false);
+                else await engine.LoadTrackAsync(track, address, false, ct).ConfigureAwait(false);
                 return;
             }
             if (engine is not IWmaAudioEngine decoder || wmaFailure is null)
@@ -424,8 +427,11 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             {
                 if (_load != load || !current() || ct.IsCancellationRequested) return;
                 _playingKey = hit is null ? _openingKeys.GetValueOrDefault(load) : null;
-                WmaMp3TrackId = track.IsLibraryWma() && !WmaAudio.Original(hit?.Path ?? uri) &&
-                    !Path.GetExtension(hit?.Path ?? uri).Equals(".audio", StringComparison.OrdinalIgnoreCase) ? track.Id : null;
+                var played = hit?.Path ?? uri;
+                Mp3TrackId = track.ExtendedFormat() != null &&
+                    (played.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
+                     track.IsLibraryWma() && !WmaAudio.Original(played) && !played.EndsWith(".audio"))
+                    ? track.Id : null;
                 _playingRouteVersion = routeVersion;
                 var previous = _playing;
                 _playing = hit;

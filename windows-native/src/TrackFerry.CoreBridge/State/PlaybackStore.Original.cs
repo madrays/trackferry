@@ -19,13 +19,15 @@ public sealed partial class PlaybackStore
         var scope = core.PlaybackCache.WmaScope;
         bool Valid() => current() && !ct.IsCancellationRequested && generation == Volatile.Read(ref _playRequestGeneration)
             && ReferenceEquals(core, _repository) && core.PlaybackCache.WmaScope == scope;
+        if (UsingCompatibility) uri = core.CompatibilityStream(track);
+        var original = track.IsOriginal(uri) && core.HasLocalDecoder;
         Volatile.Write(ref _openingOriginal, generation);
         try
         {
             await core.PlaybackCache.LoadAsync(_audioEngine, track, uri,
-                _routeManager.CurrentRoute == NetworkRouteKind.Disconnected, _utcNowProvider(), Valid, ct).ConfigureAwait(false);
+                _routeManager.CurrentRoute == NetworkRouteKind.Disconnected, _utcNowProvider(), Valid, ct, compatibleOnly: UsingCompatibility).ConfigureAwait(false);
         }
-        catch (OriginalDecodeException) when (Valid() && !UsingCompatibility)
+        catch (OriginalDecodeException) when (original && Valid() && !UsingCompatibility)
         {
             await OpenCompatibilityAsync(core, track, generation, Valid, ct).ConfigureAwait(false);
         }
@@ -37,8 +39,8 @@ public sealed partial class PlaybackStore
     {
         if (!valid() || Interlocked.Exchange(ref _compatibleGeneration, generation) == generation) return;
         var uri = core.CompatibilityStream(track);
-        if (string.IsNullOrEmpty(uri)) throw new OfflinePlaybackException();
-        await core.PlaybackCache.LoadAsync(_audioEngine, track, uri, false, _utcNowProvider(), valid, ct).ConfigureAwait(false);
+        await core.PlaybackCache.LoadAsync(_audioEngine, track, uri, _routeManager.CurrentRoute == NetworkRouteKind.Disconnected,
+            _utcNowProvider(), valid, ct, compatibleOnly: true).ConfigureAwait(false);
         if (valid()) RunOnUi(() => { if (valid()) CurrentQualityChanged?.Invoke(this, CurrentQuality); });
     }
 
@@ -59,15 +61,13 @@ public sealed partial class PlaybackStore
 
         async Task ResumeAsync()
         {
+            var load = new LocalLoad(generation) { Seek = at > 0 ? TimeSpan.FromSeconds(at) : null };
+            Volatile.Write(ref _localLoad, load);
             try
             {
                 DiscardPrediction();
                 await OpenCompatibilityAsync(core, track, generation, Valid, CancellationToken.None);
-                if (!Valid()) return;
-                if (at > 0) await _audioEngine.SeekAsync(TimeSpan.FromSeconds(at));
-                if (!Valid()) return;
-                if (LocalPlaying && !_mvHolds) await _audioEngine.PlayAsync();
-                else await _audioEngine.PauseAsync();
+                await FinishLocalLoadAsync(load, Valid, false, CancellationToken.None);
             }
             catch (Exception error)
             {
@@ -75,6 +75,7 @@ public sealed partial class PlaybackStore
                 await StopLocalAudioAsync(CancellationToken.None);
                 if (Valid()) ReportPlaybackFailure(error);
             }
+            finally { Interlocked.CompareExchange(ref _localLoad, null, load); }
         }
     }
 }

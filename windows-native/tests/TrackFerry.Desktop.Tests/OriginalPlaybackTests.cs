@@ -121,4 +121,95 @@ public sealed partial class PlaybackPreloadTests
         Assert.DoesNotContain("originals", player.Opened.Last());
         Assert.Equal([First.Id, song.Id], s.History);
     }
+    [Fact]
+    public async Task UncachedOriginal404StopsPreviousOutput()
+    {
+        using var s = new Scene();
+        s.Audio.HasLocalDecoder = true;
+        await s.Store.PlayQueueAsync([First, Next with { Format = "ape" }]);
+        Assert.True(s.Audio.Running);
+        s.Http.StreamReply = () => new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+        s.Audio.OpeningStream = () => throw new HttpRequestException("404", null, System.Net.HttpStatusCode.NotFound);
+        await s.Store.NextAsync();
+        Assert.False(s.Store.IsPlaying);
+        Assert.False(s.Audio.Running);
+        Assert.Equal(2, s.Audio.Opened.Count);
+    }
+
+    [Fact]
+    public async Task MissingLibrarySkipsPinnedOriginalButReusesItWhenRestored()
+    {
+        using var s = new Scene();
+        var song = First with { Format = "ape" };
+        s.Audio.HasLocalDecoder = true;
+        s.Http.Intercept = request =>
+        {
+            if (!request.RequestUri!.AbsolutePath.Contains("/download/")) return null;
+            var bytes = Bytes();
+            "MAC "u8.CopyTo(bytes);
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            response.Content.Headers.ContentType = new("audio/x-ape");
+            return Task.FromResult(response);
+        };
+        Assert.Equal("Completed", (await s.Repo.EnqueueDownloadAsync(song, AudioQuality.Original)).Status);
+        s.Audio.HasLocalDecoder = false;
+        await s.Store.PlayQueueAsync([song]);
+        Assert.StartsWith(Root, Assert.Single(s.Audio.Opened));
+        Assert.DoesNotContain("originals", s.Audio.Opened[0]);
+        s.Audio.HasLocalDecoder = true;
+        Assert.EndsWith(".ape", await s.Repo.ResolveStreamUriAsync(song, AudioQuality.Original));
+    }
+
+    [Fact]
+    public async Task PausingWhileTheReplacementLoadsPreventsTheFirstWrite()
+    {
+        using var s = new Scene();
+        s.Audio.HasLocalDecoder = true;
+        await s.Store.PlayQueueAsync([First with { Format = "ape" }]);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Audio.OpeningStream = () => { entered.SetResult(); return pending.Task; };
+        s.Audio.DecodeFailed = true;
+        s.Audio.Running = false;
+        s.Audio.AutoStartLoads = true;
+        s.Tick(22);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await s.Store.TogglePlayPauseAsync();
+        Assert.False(s.Store.IsPlaying);
+        s.Audio.Applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending.SetResult();
+        await s.Audio.Applied.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(22, s.Audio.At);
+        Assert.Equal(0, s.Audio.AutomaticWrites);
+        Assert.False(s.Audio.Running);
+    }
+
+    [Fact]
+    public async Task CompatibilitySavedByOldClientReportsActualMp3()
+    {
+        using var s = new Scene();
+        var song = First with { Format = "ape" };
+        s.Http.Intercept = request => !request.RequestUri!.AbsolutePath.Contains("/download/") ? null :
+            Task.FromResult(WmaResponse(request.RequestUri));
+        Assert.Equal("Completed", (await s.Repo.EnqueueDownloadAsync(song, AudioQuality.Original)).Status);
+        s.Audio.HasLocalDecoder = true;
+        await s.Store.PlayQueueAsync([song]);
+        Assert.EndsWith(".mp3", Assert.Single(s.Audio.Opened));
+        Assert.Equal("MP3", s.Store.CurrentQuality);
+    }
+    [Fact]
+    public async Task NoAudioOnCompatibilityShowsServerReasonAndStops()
+    {
+        using var s = new Scene();
+        var reason = "来源没有提供可转换的文件";
+        s.Http.StreamReply = () => new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway)
+        {
+            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { error = "no_audio", message = reason }),
+                System.Text.Encoding.UTF8, "application/json")
+        };
+        await s.Store.PlayQueueAsync([First with { Format = "ape" }]);
+        Assert.Equal(reason, s.Store.StatusBanner);
+        Assert.False(s.Audio.Running);
+        Assert.Single(s.Audio.Opened);
+    }
 }

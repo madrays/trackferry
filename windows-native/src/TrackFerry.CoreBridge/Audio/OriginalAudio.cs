@@ -4,6 +4,22 @@ namespace TrackFerry.CoreBridge.Audio;
 
 internal sealed class OriginalDecodeException() : IOException("无法解码这首歌的原件。");
 
+internal sealed class AudioUnavailableException(string message) : IOException(message)
+{
+    internal static async Task CheckAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var data = new byte[8193];
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var size = await stream.ReadAtLeastAsync(data, data.Length, false, ct).ConfigureAwait(false);
+        if (size == data.Length) return;
+        using var body = System.Text.Json.JsonDocument.Parse(data.AsMemory(0, size));
+        var root = body.RootElement;
+        if (root.TryGetProperty("error", out var error) && error.GetString() == "no_audio" &&
+            root.TryGetProperty("message", out var message) && message.GetString()?.Trim() is { Length: > 0 and <= 300 } text &&
+            !text.Any(char.IsControl)) throw new AudioUnavailableException(text);
+    }
+}
+
 public static class OriginalAudio
 {
     internal static string? ExtendedFormat(this TrackItem track)

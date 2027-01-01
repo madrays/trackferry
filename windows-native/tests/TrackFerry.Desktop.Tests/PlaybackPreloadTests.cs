@@ -85,6 +85,9 @@ public sealed partial class PlaybackPreloadTests
         public bool WmaSupported;
         public bool HasLocalDecoder { get; set; }
         public bool DecodeFailed;
+        public bool AutoStartLoads;
+        public int AutomaticWrites;
+        public TaskCompletionSource? Applied;
         public Action<string>? OpenWma;
         public readonly List<Action<WmaFailure>> WmaFailures = [];
         public TaskCompletionSource? Resumed;
@@ -118,6 +121,15 @@ public sealed partial class PlaybackPreloadTests
         public void End() => TrackEnded?.Invoke(this, EventArgs.Empty);
         public async Task LoadTrackAsync(TrackItem track, string streamUri, bool gaplessPreload = false, CancellationToken ct = default)
         {
+            await OpenAsync(track, streamUri, gaplessPreload, ct);
+            if (AutoStartLoads) { Running = true; AutomaticWrites++; }
+        }
+
+        public Task LoadPausedAsync(TrackItem track, string streamUri, CancellationToken ct)
+            => OpenAsync(track, streamUri, false, ct);
+
+        private async Task OpenAsync(TrackItem track, string streamUri, bool gaplessPreload, CancellationToken ct)
+        {
             Opened.Add(streamUri);
             if (gaplessPreload) throw new InvalidOperationException();
             if (PlaybackCache.IsTemporary(streamUri))
@@ -135,7 +147,7 @@ public sealed partial class PlaybackPreloadTests
         }
 
         public Task PlayAsync(CancellationToken ct = default) { Running = true; Starts++; Resumed?.TrySetResult(); return Task.CompletedTask; }
-        public Task PauseAsync(CancellationToken ct = default) { Running = false; return Task.CompletedTask; }
+        public Task PauseAsync(CancellationToken ct = default) { Running = false; Applied?.TrySetResult(); return Task.CompletedTask; }
         public Task StopAsync(CancellationToken ct = default) { Running = false; return Stopping ?? Task.CompletedTask; }
         public Task<ulong> SeekAsync(TimeSpan position, CancellationToken ct = default)
         {
