@@ -698,6 +698,7 @@ class NextAudioTest {
         player.listener.onPlayerError(PlaybackException("decode", com.trackferry.audio.DecodeError(),
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED))
         val fallbackKey = player.item.localConfiguration!!.customCacheKey
+        store.holdClock(player.currentPosition) // 换源等待期间，进度跟随测试播放器固定在原位置。
         store.setQualityTier(QualityTier.Saver128)
         shadowOf(Looper.getMainLooper()).idle()
         val selected = player.item.localConfiguration!!
