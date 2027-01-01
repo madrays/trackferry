@@ -54,6 +54,11 @@ class LargeFolderPlaybackTest {
     @Volatile private var creation = JSONObject()
     @Volatile private var handoff = JSONObject()
     @Volatile private var paused = false
+    @Volatile private var tvConfirmed = false
+    private var fullRandom = false
+    private val randomRequests = java.util.concurrent.CopyOnWriteArrayList<String>()
+    @Volatile private var commandReply: ((JSONObject, okhttp3.Request) -> String)? = null
+    @Volatile private var phonePaused = false
     @Volatile private var failure = 0
     private var index = 0
     private var shuffle = false
@@ -71,6 +76,7 @@ class LargeFolderPlaybackTest {
     private val http = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         val url = request.url
+        randomRequests.add(url.pathSegments.last())
         var status = 200
         fun body() = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
         val result = when (url.pathSegments.last()) {
@@ -82,7 +88,12 @@ class LargeFolderPlaybackTest {
                 }
                 """{"version":1,"full_sync":true,"has_more":${end < count},"next_cursor":$end,"tracks":[$rows]}"""
             }
-            "outputs" -> """{"speakers":[{"id":"speaker","online":true}]}"""
+            "outputs" -> JSONObject("""{"speakers":[{"id":"speaker","online":true}],"tvs":[{"id":"tv","online":true}]}""")
+                .apply { if (fullRandom) put("tv_full_random", true) }.toString()
+            "commands" -> {
+                handoff = body()
+                commandReply?.invoke(handoff, request) ?: """{"confirmed":$tvConfirmed}"""
+            }
             "play-sessions" -> {
                 creation = body()
                 if (failure != 0) {
@@ -95,7 +106,9 @@ class LargeFolderPlaybackTest {
                         creation.optBoolean("from_start") || shuffle -> 0
                         else -> creation.optInt("track_id", 20000) - 1
                     }
-                    page(index, 1)
+                    if (creation.optJSONObject("source")?.optString("type") == "random")
+                        JSONObject(page(index, 1)).put("total", 650).toString()
+                    else page(index, 1)
                 }
             }
             "window" -> page(url.queryParameter("from")!!.toInt(), url.queryParameter("limit")!!.toInt())
@@ -128,6 +141,7 @@ class LargeFolderPlaybackTest {
             override fun getCurrentMediaItem() = media
             override fun prepare() = Unit
             override fun play() = Unit
+            override fun pause() { phonePaused = true }
             override fun getPlayWhenReady() = true
             override fun isPlaying() = true
         })
@@ -207,6 +221,113 @@ class LargeFolderPlaybackTest {
                 }
             } finally { phone.shutdown() }
         }
+    }
+
+    @Test fun oldServerRandomKeepsAll650Tracks() = tvRandom(false)
+    @Test fun newServerRandomUsesTheSourceWithoutCreatingASession() = tvRandom(true)
+
+    private fun tvRandom(supported: Boolean) = runBlocking {
+        fullRandom = supported
+        repo.refreshOutputs().getOrThrow()
+        val phone = phone()
+        try {
+            phone.store.setOutputTarget("tv")
+            var received = 0
+            commandReply = { command, request ->
+                received = when {
+                    command.optJSONObject("from")?.optString("session") == "q" &&
+                        creation.getJSONObject("source").getString("type") == "random" -> 650
+                    supported && request.url.queryParameter("full_random") == "1" &&
+                        command.optString("source") == "library_random" -> 650
+                    else -> 500
+                }
+                """{"confirmed":true,"command":{"id":"random"}}"""
+            }
+            val random = async { phone.randomLibrary() }
+            waitFor { random.isCompleted }
+            random.await()
+            assertEquals(650, received)
+            assertEquals(if (supported) listOf("outputs", "commands") else listOf("outputs", "play-sessions", "commands"),
+                randomRequests.filter { it in setOf("outputs", "commands", "ping", "play-sessions", "window") })
+        } finally { phone.shutdown() }
+    }
+
+    @Test fun cancelledTvFolderUsesTheOriginalConnection() = cancelSource(true)
+    @Test fun cancelledTvLibraryCannotWithdrawTheNewLoad() = cancelSource(false)
+
+    private fun cancelSource(isFolder: Boolean) = runBlocking {
+        repo.refreshOutputs().getOrThrow()
+        val phone = phone()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String, JSONObject>>()
+        commandReply = { command, request ->
+            val first = sent.isEmpty()
+            sent.add(request.url.host + ":" + request.url.port to command)
+            if (first) check(gate.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            val id = if (first) "first" else "second"
+            """{"confirmed":true,"command":{"id":"$id"}}"""
+        }
+        try {
+            phone.store.setOutputTarget("tv")
+            val song = FakeMvHost.track("7").copy(sourceKey = "library")
+            val task = if (isFolder) async { phone.playLargeFolder(folder) } else null
+            if (!isFolder) phone.playLibrary(song, "added", true, count)
+            val cancel = if (isFolder) null else checkNotNull(phone.store.state.value.notice?.action)
+            waitFor { sent.isNotEmpty() }
+            assertEquals(if (isFolder) "folder" else "library", sent.first().second.getString("source"))
+            (cancel ?: checkNotNull(phone.store.state.value.notice?.action)).run()
+            if (isFolder) route = RouteStatus(RouteKind.Lan, "http://127.0.0.1:2", serverId = "demo")
+            else {
+                phone.playLibrary(song.copy(id = "8"), "added", true, count)
+                waitFor { sent.size == 2 && !phone.loadingLibrary }
+            }
+            gate.countDown()
+            withTimeout(5000) { waitFor { sent.any { it.second.optString("action") == "pause" } } }
+            val (address, undo) = sent.single { it.second.optString("action") == "pause" }
+            assertEquals("127.0.0.1:1", address)
+            assertEquals("first", undo.getString("load_id"))
+            if (task != null) {
+                waitFor { task.isCompleted }
+                task.await()
+            }
+        } finally {
+            gate.countDown()
+            phone.shutdown()
+        }
+    }
+
+    @Test fun longTvRelayKeepsThePhonePlayingUntilConfirmed() = runBlocking {
+        repo.refreshOutputs().getOrThrow()
+        val phone = phone()
+        try {
+            phone.store.setPlayMode(PlayMode.Sequential)
+            phone.startFolder(folder)
+            phonePaused = false
+            creation = JSONObject()
+            for (confirmed in listOf(false, true)) {
+                tvConfirmed = confirmed
+                val moving = async { phone.switchOutputTo("tv") }
+                waitFor { moving.isCompleted }
+                assertEquals(confirmed, moving.await().isSuccess)
+                assertEquals(confirmed, phonePaused)
+                assertEquals(if (confirmed) "tv" else "local", phone.store.state.value.outputTargetId)
+                assertEquals(0, creation.length())
+                val items = handoff.getJSONArray("items")
+                assertEquals(20000, items.length())
+                assertEquals(20000, items.getJSONObject(handoff.getInt("index")).getInt("id"))
+                assertEquals(playlist, handoff.getString("playlist_id"))
+                assertEquals(7200L, handoff.getLong("position_ms"))
+                assertTrue(handoff.getBoolean("wait_for_confirmation"))
+                assertFalse(handoff.has("from"))
+            }
+            handoff = JSONObject()
+            phone.startFolder(folder.copy(trackId = "170000"))
+            assertEquals(0, creation.length())
+            assertEquals("folder", handoff.getString("source"))
+            assertEquals(170000, handoff.getInt("track_id"))
+            assertEquals("recursive", handoff.getString("only"))
+            assertEquals("title", handoff.getString("order"))
+        } finally { phone.shutdown() }
     }
 
     @Test fun resumeRelayRestartAndOfflineAdvanceKeepTheFullRound() = runBlocking {

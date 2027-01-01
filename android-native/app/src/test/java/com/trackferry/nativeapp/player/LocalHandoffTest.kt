@@ -104,7 +104,7 @@ class LocalHandoffTest {
                     handoffs.add(JSONObject(buffer.readUtf8()))
                     handoffSent.countDown()
                     handoffGate.await()
-                    """{"confirmed":true}"""
+                    """{"confirmed":true,"command":{"id":"load1"}}"""
                 }
             }
             else -> """{"confirmed":true}"""
@@ -482,6 +482,58 @@ class LocalHandoffTest {
         } finally {
             gate.countDown()
             phone.release()
+        }
+    }
+
+    @Test fun failedSourcePauseRollsBackTheConfirmedTvTransfer() = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        sourcePauseStatus = { 409 }
+        try {
+            phone.selectOutputForControl("speaker")
+            val move = async { phone.switchOutputTo("tv") }
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isFailure)
+            assertEquals("speaker", phone.store.state.value.outputTargetId)
+            assertEquals("load1", writes.single { it.optString("action") == "pause" }.getString("load_id"))
+        } finally { phone.release() }
+    }
+
+    @Test fun cancelledTvTransferOnlyUndoesTheLoadItConfirmed() = staleTvTransfer("account")
+    @Test fun pausedDuringTvTransfer() = staleTvTransfer("pause")
+    @Test fun nextDuringTvTransfer() = staleTvTransfer("next")
+    @Test fun cancelledCallerDuringTvTransfer() = staleTvTransfer("cancel")
+
+    private fun staleTvTransfer(action: String) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        handoffSent = CountDownLatch(1)
+        handoffGate = CountDownLatch(1)
+        try {
+            phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song"),
+                FakeMvHost.track("12").copy(streamUrl = "$base/other")))
+            waitForPlayer { exo.isPlaying }
+            val move = async { phone.switchOutputTo("tv") }
+            waitForPlayer { handoffSent.count == 0L }
+            when (action) {
+                "account" -> phone.forceLocalExperience()
+                "pause" -> phone.pauseFromSession()
+                "next" -> phone.nextTrack()
+                "cancel" -> move.cancel()
+            }
+            handoffGate.countDown()
+            waitForPlayer { move.isCompleted && writes.any { it.optString("action") == "pause" } }
+            if (action != "cancel") assertTrue(move.await().isFailure)
+            assertEquals("local", phone.store.state.value.outputTargetId)
+            assertEquals(if (action == "next") "12" else "11", phone.store.state.value.currentTrack?.id)
+            assertEquals(action != "pause", exo.playWhenReady)
+            assertEquals("load1", writes.single { it.optString("action") == "pause" }.getString("load_id"))
+        } finally {
+            handoffGate.countDown()
+            phone.release()
+            exo.release()
         }
     }
 

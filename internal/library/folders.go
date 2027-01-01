@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha1"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 
+	"trackferry/internal/listrules"
 	"trackferry/internal/store"
 )
 
@@ -109,6 +111,7 @@ type folderVideoPath struct {
 type folderNodeData struct {
 	node     FolderNode
 	children []string // 已按中文自然序排好的子目录 ID
+	byTitle  func() []folderEntry
 	direct   []folderEntry
 	videos   []folderVideoPath // 只存本层视频，不进歌曲区间
 	rowSet   map[int]bool
@@ -506,6 +509,9 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 			})
 		}
 		sortFolderEntries(x, n.direct, "source", order)
+		if len(n.direct) > listrules.MaxQueue {
+			n.byTitle = sync.OnceValue(func() []folderEntry { return largeFolderTitles(x, n.direct) })
+		}
 		slices.SortFunc(n.videos, func(a, b folderVideoPath) int {
 			return cmp.Or(byName(path.Base(a.rel), path.Base(b.rel)), cmp.Compare(a.id, b.id))
 		})
@@ -609,6 +615,33 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		n.node.TotalTracks = total
 	}
 	return tree
+}
+
+// 大目录翻页与播放都用同一份顺序。跟整库一样每首只生成一次排序键，
+// 仅保留排好的条目，目录快照换掉时一起释放。同名时仍比较文件名和编号。
+func largeFolderTitles(x *index, entries []folderEntry) []folderEntry {
+	order := collate.New(language.Chinese, collate.IgnoreCase, collate.Numeric)
+	var buf collate.Buffer
+	keys := make([][]byte, len(entries))
+	positions := make([]int, len(entries))
+	for i, e := range entries {
+		positions[i] = i
+		keys[i] = append([]byte(nil), order.KeyFromString(&buf, x.rows[e.rowIdx].Title)...)
+		buf.Reset()
+	}
+	slices.SortFunc(positions, func(i, j int) int {
+		if c := bytes.Compare(keys[i], keys[j]); c != 0 {
+			return c
+		}
+		a, b := entries[i], entries[j]
+		ta, tb := x.rows[a.rowIdx], x.rows[b.rowIdx]
+		return cmp.Or(strings.Compare(ta.Title, tb.Title), order.CompareString(a.fileName, b.fileName), strings.Compare(a.fileName, b.fileName), cmp.Compare(ta.ID, tb.ID))
+	})
+	sorted := make([]folderEntry, len(entries))
+	for i, pos := range positions {
+		sorted[i] = entries[pos]
+	}
+	return sorted
 }
 
 func sortFolderEntries(x *index, entries []folderEntry, mode string, order *collate.Collator) {
@@ -868,7 +901,9 @@ func (v SyncSnapshot) FolderRows(id string, recursive bool, trackSort string) it
 		walk = func(nid string) bool {
 			n := ft.nodes[nid]
 			entries := n.direct
-			if order != nil && len(entries) > 1 {
+			if trackSort == "title" && n.byTitle != nil {
+				entries = n.byTitle()
+			} else if order != nil && len(entries) > 1 {
 				entries = slices.Clone(entries)
 				sortFolderEntries(x, entries, trackSort, order)
 			}
