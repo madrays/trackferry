@@ -1,12 +1,9 @@
 /* 批量选歌。按钮、玻璃、颜色都用公用的，这里只写布局和选中状态。 */
 
 /* 「多选」：样子随 .catalog-sort，开着时用强调色 */
-button.batch-toggle { flex: none; border-radius: 22px; transition: background .2s, color .2s; }
+button.batch-toggle { flex: none; transition: background .2s, color .2s; }
 button.batch-toggle[aria-pressed='true'] { background-color: rgb(var(--stone-rgb) / .1); color: var(--stone-hi); }
 button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--stone-rgb) / .15); }
-.album-by .batch-toggle { margin-inline: -8px; }
-.album-by .album-order + .batch-toggle { margin-left: 0; }
-.album-by .album-order:has(+ .batch-toggle) { margin-right: 0; }
 
 /* 勾选时每一格都留在原位：封面和序号不动，勾选圈占「更多」那一格 */
 .tracks.is-selecting li { position: relative; isolation: isolate; cursor: pointer; -webkit-user-select: none; user-select: none; }
@@ -48,7 +45,7 @@ button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--sto
   gap: 4px;
   padding: 0 10px 0 22px;
   border-radius: 32px;
-  animation: rise .5s var(--out);
+  animation: fade .2s;
 }
 /* 条上全是字，玻璃下垫一层底色，列表里的歌名不会透上来搅在一起 */
 .batch-bar::after { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: rgb(var(--bg-rgb) / .72); pointer-events: none; }
@@ -58,7 +55,7 @@ button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--sto
 .batch-bar .btn-primary { padding: 0 18px; }
 .batch-bar-all { margin-right: auto; }
 .batch-bar-all .num { margin-left: -4px; }
-.shell:has(.batch-bar) .nowbar { visibility: hidden; }
+.shell:has(.batch-bar) .nowbar { opacity: 0; visibility: hidden; pointer-events: none; }
 .shell:has(.batch-bar) .back-top { bottom: 96px; }
 body:has(.batch-bar) .play-state { bottom: 98px; }
 
@@ -73,8 +70,7 @@ body:has(.batch-bar) .play-state { bottom: 98px; }
 @media (max-width: 760px) {
   /* 本机播放没有主外壳的页脚，给操作条上方留出 12px。 */
   .shell.listen:has(.is-selecting) .content { padding-bottom: calc(var(--dock) + 76px); }
-  /* 触控仍是 44 高，底色只画中间 32 */
-  button.batch-toggle.catalog-sort { padding-inline: 12px; border-block: 6px solid transparent; background-clip: padding-box; }
+  button.batch-toggle.catalog-sort { padding-inline: 12px; }
   .catalog-tools > button.batch-toggle.catalog-sort { padding-inline: 6px; }
   .catalog-tools:has(.batch-toggle) { gap: 0; }
   .batch-toggle svg { display: none; }

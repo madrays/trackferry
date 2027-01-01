@@ -431,7 +431,7 @@
     justify-content: center;
     white-space: nowrap;
   }
-  .settings .btn { border-radius: 20px; }
+  .settings { --control-radius: var(--pill); }
   .st-actions-row .btn-quiet,
   .st-pane-actions .btn-quiet,
   .settings .card-actions .btn-quiet { background: rgb(var(--ink-rgb) / .06); }
@@ -800,9 +800,9 @@
 
 /* 这台设备：名字与外观主题 */
 .device-row { flex: 1 1 300px; display: flex; align-items: center; gap: 10px; max-width: 420px; }
-.device-row input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 14px; border: 0; border-radius: var(--st-r); background: var(--st-in); box-shadow: inset 0 0 0 1px var(--st-hair); color: var(--ink); font-size: 16px; }
+.device-row input, .nm-add input, .nm-try input { flex: 1 1 auto; min-width: 0; min-height: var(--control); padding: 0 14px; border: 0; border-radius: var(--control-radius); background: var(--st-in); box-shadow: inset 0 0 0 1px var(--st-hair); color: var(--ink); font-size: 16px; }
 :root[data-theme="light"] .settings { --st-in: rgb(var(--surface-rgb) / .92); --st-hair: rgb(var(--ink-rgb) / .16); }
-.device-row input:focus { outline: 0; box-shadow: inset 0 0 0 1.5px var(--stone); }
+.device-row input:focus, .nm-add input:focus, .nm-try input:focus { outline: 0; box-shadow: inset 0 0 0 1.5px var(--stone); }
 .device-row .btn { flex: none; }
 .theme-row { align-items: flex-start; }
 .theme-presets { flex: 1 1 320px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; max-width: 460px; }
@@ -836,8 +836,7 @@
   .pw-form { grid-template-columns: minmax(0, 1fr); }
   .st-row { min-height: 0; padding: 8px 0; gap: 8px 12px; }
   .device-row { flex-basis: 100%; max-width: none; gap: 8px; }
-  .device-row input { min-height: 42px; font-size: 15.5px; }
-  .device-row .btn { min-height: 42px; padding: 0 16px; white-space: nowrap; }
+  .device-row .btn { padding: 0 16px; white-space: nowrap; }
   .theme-row .segmented { display: flex; width: 100%; border-radius: 12px; }
   .theme-row .segmented .seg { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 8px; justify-content: center; border-radius: 9px; font-size: 13.5px; white-space: nowrap; }
   .theme-presets { flex-basis: 100%; max-width: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
@@ -925,7 +924,6 @@
 
 /* 非音乐放行关键词白名单（#84） */
 .nm-add, .nm-try { display: flex; gap: 8px; align-items: center; }
-.nm-add input, .nm-try input { flex: 1; min-width: 0; }
 .nm-add .btn, .nm-try .btn { white-space: nowrap; flex-shrink: 0; }
 .nm-suggest { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
 .nm-label { font-size: 12px; color: var(--mute); white-space: nowrap; }

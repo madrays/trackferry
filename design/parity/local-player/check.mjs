@@ -180,6 +180,16 @@ async function interactions() {
   await page.waitForSelector('[data-spec="listen.history.empty"]');
   await button('关闭').click();
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('audio')].some((audio) => !audio.paused)), false);
+  // 从播放器收到底栏，再用浏览器返回。保留同一个前景，防止两张封面各自淡入淡出。
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const cover = await page.waitForSelector('.raft .playing-art img');
+  await page.locator('.dock a[href="#/library"]').click();
+  await page.waitForSelector('.nowbar .playing-art img');
+  assert.ok(await cover.evaluate(img => img.closest('.nowbar') !== null));
+  await page.goBack();
+  await page.waitForSelector('.raft .playing-art img');
+  assert.equal(await page.locator('.playing-art').count(), 1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   let returned = false;
   for (const name of ['library','search','charts','more','charts','home']) {
     await page.locator(`.dock a[href="#/${name}"]`).click();

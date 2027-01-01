@@ -6,6 +6,7 @@ import { homeReady } from '../permissions';
 import { experienceVersion, localPlayer } from '../experience';
 import { DesktopList, HistoryButton, RandomButton, SourceChip, TimerButton } from '../local-player/PlayerTools';
 import { Cover } from '../components/Cover';
+import { ArtSlot } from '../components/PlayingArt';
 import { AcquireButton } from '../components/Acquire';
 import { AddTo } from '../components/AddTo';
 import { SpeakerChip } from '../components/SpeakerChip';
@@ -283,7 +284,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const brand = useBrand();
   const native = !scene?.route || scene.route.decision === 'native';
   const pic = native ? brandPicture(brand.imageUrl) : playingPicture(scene.route!, 1024);
-  const ready = homeReady({ listen, tv: !!tv, canSettings, observer: !!obs, commands: !!cmds });
+  const ready = homeReady({ listen, tv: !!tv, playingHere: isHere, canSettings, observer: !!obs, commands: !!cmds });
   useEffect(() => { if (ready) water?.show(pic); }, [water, pic.src, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onlineKey = native ? undefined : isHere ? hereSong(h)?.online : tv ? tvTrack?.online || playback?.current.online : scene?.run?.song?.online;
@@ -326,7 +327,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
       : { key: `t${v.track_id}`, track_id: v.track_id, title: v.title, artist: singer(v.artist), album: v.album, cover: v.cover, duration_ms: v.duration_ms })
     : tv || (rs && heardOn) ? (v: SongVersion) => swapOn(tv ? tvTarget(tv.id) : heardOn!, v.online ? { online: v.online, title: v.title, artist: v.artist } : { id: v.track_id }) : undefined;
 
-  // The raft is laid out by CSS; the water draws what stands on it.
+  // 舞台与倒影共用同一个落点。
   useLayoutEffect(() => {
     if (!water || !ready) return;
     const set = (hard: boolean) => {
@@ -334,7 +335,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
       if (!b) return;
       const r = native ? null : { x: b.left, y: b.top, w: b.width, h: b.height };
       if (hard) water.nudge(r, b.bottom - 2);
-      else water.place(r, b.bottom - 2);
+      else water.place(r, b.bottom - 2, true);
     };
     set(false);
     const onScroll = () => set(true);
@@ -506,7 +507,8 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
     <div className="home">
       <section className={`scene ${words ? 'player' : ''} ${wide ? 'player-wide' : ''} ${many ? 'with-spks' : ''} ${scene ? '' : 'idle'}`} onPointerDown={touch} onPointerMove={trail}>
         {phone && alerts.length > 0 && <div className="scene-alerts">{alerts.map((a) => <div key={a.text} className={`scene-alert ${a.tone}`} role={a.tone === 'error' ? 'alert' : 'status'}><span>{a.text}</span><div className="scene-alert-acts">{a.act && <button type="button" onClick={a.go}>{a.act}</button>}{a.dismissible && <button type="button" className="scene-alert-x" aria-label="关闭提示" onClick={() => setDismissModal(true)}><svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 2.5l9 9M11.5 2.5l-9 9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>}</div></div>)}</div>}
-        <div className="raft" ref={raft}>{native && <Fish water mood={trying ? 'searching' : 'idle'} />}</div>
+        <div className="raft" ref={raft}>{native ? <Fish water mood={trying ? 'searching' : 'idle'} />
+          : <ArtSlot picture={pic} layout={wide ? 'wide' : words ? 'lyrics' : 'large'} />}</div>
         <div className="words">
           <div className="title" key={`t${scene?.key}`}>
           <p className="said">{listen ? isHere ? h.waiting ? '正在缓冲…' : h.on ? '正在播放' : `上次听到 ${length(h.at) || '0:00'}` : '从曲库或搜索里选一首' : isHere ? [`在${hereName}放`, h.list].filter(Boolean).join('　') : onTV ? `在${tv!.name}放` : scene ? <>{scene.said ? `“${scene.said}”` : sentBy(scene.route, byOf(flows, scene.run?.id))}<span>{where}</span></> : ownDevice ? '从曲库或搜索里选一首' : '对音箱说“小爱同学，播放晴天”'}</p>

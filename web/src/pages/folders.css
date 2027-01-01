@@ -11,15 +11,21 @@
   }
 }
 
+.shell:has(.folders-page) { --page-width: 1440px; }
 .folders-page {
   width: 100%;
-  max-width: 1440px;
+  max-width: var(--page-width);
   margin-inline: auto;
   padding-inline: max(var(--gut), env(safe-area-inset-left)) max(var(--gut), env(safe-area-inset-right));
   padding-bottom: 64px;
 }
 
 /* ---- 顶栏与面包屑 ---- */
+
+.folders-topbar, .folder-section-head {
+  --control: var(--compact);
+  --control-radius: var(--pill);
+}
 
 .folders-topbar {
   display: flex;
@@ -49,9 +55,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
+  min-height: var(--control);
   padding: 0 10px 0 2px;
-  border-radius: 19px;
+  border-radius: var(--pill);
   color: var(--ink2);
   font-size: 14.5px;
   font-weight: 520;
@@ -103,7 +109,7 @@
 .folders-crumb {
   display: inline-flex;
   align-items: center;
-  min-height: 30px;
+  min-height: var(--control);
   padding: 0 6px;
   border: 0;
   border-radius: 8px;
@@ -143,10 +149,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 38px;
+  height: var(--control);
   padding: 0 13px;
   border: 1px solid var(--line-soft);
-  border-radius: 19px;
+  border-radius: var(--pill);
   background: rgb(var(--glass-rgb) / .52);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
@@ -890,10 +896,10 @@
   gap: 8px;
 }
 
+.folder-hero-actions, .folder-resume { --control-radius: var(--pill); }
+
 .folder-play-primary .play > .btn {
-  min-height: 38px;
   padding: 0 18px;
-  border-radius: 19px;
   background: var(--stone);
   color: var(--ink-on-stone);
   font-weight: 580;
@@ -910,9 +916,7 @@
 
 .folder-play-secondary .play > .btn,
 .folder-hero-actions > .btn {
-  min-height: 38px;
   padding: 0 15px;
-  border-radius: 19px;
   background: rgb(var(--ink-rgb) / .09);
   border: 1px solid var(--line-soft);
   color: var(--ink);
@@ -1140,14 +1144,20 @@
 .folder-section-tools {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: var(--control-gap);
   flex-wrap: wrap;
+  max-width: 100%;
+  margin-inline-start: auto;
 }
+
+/* 提示语、图标与搜索框的清空键都占宽度。窄屏时搜索独占一行。 */
+.folder-section-tools .filter { flex: 1 1 19em; width: 19em; }
 
 .folder-layout-seg {
   display: inline-flex;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--pill);
   background: var(--seg-track);
   box-shadow: var(--seg-track-shadow);
 }
@@ -1156,9 +1166,9 @@
   display: grid;
   place-items: center;
   width: 28px;
-  height: 26px;
+  height: calc(var(--control) - 6px);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--pill);
   background: none;
   color: var(--ink3);
   cursor: pointer;
@@ -1388,16 +1398,7 @@
   align-self: center;
 }
 
-.folder-video-section .filter {
-  margin: 0;
-  flex: 0 1 248px;
-  min-width: 0;
-  min-height: 38px;
-}
-
-.folder-video-section .filter input {
-  height: 38px;
-}
+.folder-video-section .filter { flex: 0 1 248px; }
 
 .folder-videos {
   display: grid;
@@ -1774,7 +1775,7 @@
 @media (max-width: 430px) {
   .folders-mobile-tree-btn {
     flex: none;
-    width: 38px;
+    width: var(--control);
     padding: 0;
   }
 
@@ -1804,15 +1805,18 @@
   /* 视图切换中间没有缝，给每个按钮单独留足宽度。整组与排序框等高。 */
   .folder-section-tools:has(.folder-layout-seg) .choose { min-width: 124px; }
   .folder-section-tools:has(.folder-layout-seg) .pick-btn { padding-inline: 12px; }
-  .folder-layout-seg button { width: 44px; height: 38px; }
+  .folder-layout-seg button { width: var(--control-normal); }
+  .folders-crumb { min-height: var(--control-normal); }
   .folder-layout-seg button,
   .folders-toggle-btn,
+  .folders-topbar-right > .chip,
   .folder-card-play .play-hit {
     position: relative;
   }
 
   .folder-layout-seg button::before,
   .folders-toggle-btn::before,
+  .folders-topbar-right > .chip::after,
   .folder-card-play .play-hit::before {
     content: '';
     position: absolute;

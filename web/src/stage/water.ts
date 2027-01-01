@@ -2,7 +2,7 @@ import { frag, vert } from './shader';
 import { getThemeState, subscribeTheme } from '../theme';
 
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface Picture { src: string; fallback: string; cutout: boolean }
+export interface Picture { src: string; fallback: string; cutout: boolean; cover?: string }
 
 const SIZE = 512;
 /** What one frame of water may take on the graphics card. Fast cards stay far below it; a weak one at a high resolution does not. */
@@ -55,6 +55,7 @@ export class Water {
   private line = 0;
   private lineTo = 0;
   private placed = false;
+  private reflectionOnly = false;
   private rip = new Float32Array(18).fill(-99);
   private ripAt = 0;
   private stone = { x: 0, on: 0 };
@@ -201,7 +202,7 @@ export class Water {
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     this.query = null;
-    for (const n of ['uRes', 'uDpr', 'uT', 'uA', 'uB', 'uFA', 'uFB', 'uMix', 'uObj', 'uRect', 'uH', 'uCut', 'uCutA', 'uStone', 'uStoneOn', 'uRip', 'uGlassN', 'uGlass', 'uGlassR', 'uLight', 'uBase', 'uSkyMix']) this.u[n] = gl.getUniformLocation(pr, n);
+    for (const n of ['uRes', 'uDpr', 'uT', 'uA', 'uB', 'uFA', 'uFB', 'uMix', 'uObj', 'uReflectionOnly', 'uRect', 'uH', 'uCut', 'uCutA', 'uStone', 'uStoneOn', 'uRip', 'uGlassN', 'uGlass', 'uGlassR', 'uLight', 'uBase', 'uSkyMix']) this.u[n] = gl.getUniformLocation(pr, n);
     for (let i = 0; i < 2; i++) {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -231,9 +232,9 @@ export class Water {
     const done = (img: HTMLImageElement | null) => {
       this.loading = '';
       if (!this.program) return;
+      if (this.want !== p) return this.next();
       if (img) this.upload(img, p.cutout);
       this.shown = p.src;
-      if (this.want !== p) this.next();
     };
     const img = new Image();
     img.onload = () => { img.decode().then(() => done(img), () => done(img)); }; // off the main thread
@@ -283,7 +284,8 @@ export class Water {
   }
 
   /** Where the picture floats (null: only its colours stay) and where the water begins. */
-  place(rect: Rect | null, line: number) {
+  place(rect: Rect | null, line: number, reflectionOnly = false) {
+    if (rect) this.reflectionOnly = reflectionOnly;
     const first = !this.placed;
     const sharp = !!rect !== !!this.objTo;
     this.placed = true;
@@ -467,6 +469,7 @@ export class Water {
     gl.uniform1f(u.uT, this.t);
     gl.uniform1f(u.uMix, this.mix);
     gl.uniform1f(u.uObj, this.obj);
+    gl.uniform1i(u.uReflectionOnly, +this.reflectionOnly);
     gl.uniform4f(u.uRect, this.rect.x, this.rect.y, this.rect.w, this.rect.h);
     gl.uniform1f(u.uH, this.line);
     gl.uniform1f(u.uCutA, this.cut[0]);

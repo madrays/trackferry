@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Water, type Picture } from './water';
+import { ArtContext, PlayingArt } from '../components/PlayingArt';
 import { art, coverURL, findCoverURL } from './art';
 import { bendGlass } from './bend';
 import fish from '../assets/brand/fish.webp';
@@ -19,9 +20,9 @@ export function songPicture(s: { title?: string; artist?: string; cover?: string
 }
 
 /** The picture of the song playing: its cover, else the one the server finds for it, else drawn. */
-export function playingPicture(s: { title?: string; artist?: string; album?: string; cover?: string; duration_ms?: number }, size: 600 | 1024 = 600): Picture {
+export function playingPicture(s: { title?: string; artist?: string; album?: string; cover?: string; duration_ms?: number }, size: 160 | 600 | 1024 = 600): Picture {
   const fallback = art(s.title ?? '', s.artist);
-  return { src: coverURL(s.cover, size) || findCoverURL(s, size) || fallback, fallback, cutout: false };
+  return { cover: s.cover, src: coverURL(s.cover, size) || findCoverURL(s, size, size === 160) || fallback, fallback, cutout: false };
 }
 
 const Ctx = createContext<Water | null>(null);
@@ -29,6 +30,7 @@ export const useWater = () => useContext(Ctx);
 
 export function Stage({ children }: { children: ReactNode }) {
   const cv = useRef<HTMLCanvasElement>(null);
+  const [artwork] = useState(() => new PlayingArt());
   const [water, setWater] = useState<Water | null>(null);
   useEffect(() => {
     const w = new Water(cv.current!);
@@ -42,7 +44,7 @@ export function Stage({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       <canvas ref={cv} className="water" aria-hidden="true" />
-      {children}
+      <ArtContext.Provider value={artwork}>{children}</ArtContext.Provider>
     </Ctx.Provider>
   );
 }

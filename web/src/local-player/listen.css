@@ -9,6 +9,9 @@
 .listen-library-title { display: flex; align-items: center; gap: 12px; container-type: inline-size; }
 .listen-library-title .chip { flex: none; }
 .listen-library-title h1 { text-wrap: balance; }
+@media (min-width: 761px) {
+  .listen .lib-search { grid-row: 1; min-height: var(--control); }
+}
 @media (max-width: 760px) {
   .listen-library-title { justify-content: space-between; }
   .listen .lib-head .lib-sub { margin-top: 0; }
