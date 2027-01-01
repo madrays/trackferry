@@ -232,8 +232,8 @@ class PlaybackController(
     }
 
     // The installed item owns the decision. Repeating the same song creates a new occurrence.
-    private fun MediaItem?.usesCompatibility() =
-        this?.localConfiguration?.customCacheKey?.substringAfterLast("@@") == LibraryAudio.COMPATIBLE
+    private object RejectedOriginal
+    private fun MediaItem?.usesCompatibility() = this?.localConfiguration?.tag === RejectedOriginal
 
     private fun Track.extendedOriginal(): Boolean {
         if (libraryNumber() == null) return false
@@ -372,11 +372,13 @@ class PlaybackController(
             if (exo != null && item != null && config != null && (LocalFormats.failed(error) || unsupported) &&
                 !item.usesCompatibility() &&
                 (s.outputTargetId != "local" || current?.id == item.mediaId && installedOccurrence == occurrence)) {
-                val fallback = activeNetworkRepository()?.compatibilityStream(item.mediaId)
+                val audio = LibraryAudio.Compatible
+                val fallback = activeNetworkRepository()?.libraryStream(item.mediaId, audio.quality)
                 if (fallback != null) {
                     // 保留同一播放条目和播放意愿。改用单独的键，避免缓存再次送回坏原件。
                     val at = exo.currentPosition.coerceAtLeast(0L)
-                    val copy = item.buildUpon().setUri(fallback).setCustomCacheKey("${item.mediaId}@@${LibraryAudio.COMPATIBLE}")
+                    val copy = item.buildUpon().setUri(audio.url(fallback).toString()).setTag(RejectedOriginal)
+                        .setCustomCacheKey("${item.mediaId}@@${audio.cacheQuality}")
                         .setMimeType(MimeTypes.AUDIO_MPEG).build()
                     preloadedUri = null
                     networkStream = true
@@ -2250,11 +2252,14 @@ class PlaybackController(
             val exo = ensurePlayer()
             val requested = keepQualityKey ?: store.state.value.qualityTier.key
             val network = activeNetworkRepository()
-            val audio = if (compatible) null else network?.libraryAudio(track, requested, preferences.loadWebCodec())
-            val cacheQuality = if (compatible) LibraryAudio.COMPATIBLE else audio?.cacheQuality ?: requested
-            val cachedLocal = if (compatible) null else audioCacheManager?.playbackEntry(track.id, cacheQuality,
-                offline = preferDownloads && takingOverFrom == null ||
-                    (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true) {
+            // Only the original is off limits for this occurrence. A user-selected rate
+            // uses the usual stream, codec preference and cache key.
+            val audio = if (compatible && requested == QualityTier.Original.key) LibraryAudio.Compatible
+                else network?.libraryAudio(track, requested, preferences.loadWebCodec())
+            val cacheQuality = audio?.cacheQuality ?: requested
+            val cachedLocal = audioCacheManager?.playbackEntry(track.id, cacheQuality,
+                offline = !compatible && (preferDownloads && takingOverFrom == null ||
+                    (keepQualityKey == null || retryAfterPreloadError) && network?.isOffline == true)) {
                 network?.offlineWma(track, listening.partition)
             }
             if (!compatible && preferDownloads && takingOverFrom == null && cachedLocal == null) {
@@ -2271,7 +2276,7 @@ class PlaybackController(
             val localFile = cachedLocal?.let { java.io.File(it.filePath) } ?: preloaded
             val resolvedStreamUrl = when {
                 localFile != null -> null
-                compatible -> network?.compatibilityStream(track.id)
+                compatible -> network?.libraryStream(track.id, qualityKey)
                 else -> track.streamUrl?.takeIf { it.isNotBlank() } ?: network?.resolveStreamUrlForTrack(track, qualityKey)
             }
             val mediaUri: Uri
@@ -2282,11 +2287,8 @@ class PlaybackController(
                     synthMode = false
                 }
                 !resolvedStreamUrl.isNullOrBlank() -> {
-                    mediaUri = when {
-                        compatible -> Uri.parse(resolvedStreamUrl)
-                        audio != null -> Uri.parse(audio.url(resolvedStreamUrl).toString())
-                        else -> resolveStreamUri(resolvedStreamUrl, qualityKey)
-                    }
+                    mediaUri = if (audio != null) Uri.parse(audio.url(resolvedStreamUrl).toString())
+                        else resolveStreamUri(resolvedStreamUrl, qualityKey)
                     synthMode = false
                 }
                 isSandboxMode() -> {
@@ -2308,8 +2310,9 @@ class PlaybackController(
             if (unavailableSongs == 0) store.setErrorMessage(null)
             isUsingSandboxSynth = synthMode
 
-            val mp3 = compatible || audio?.wmaMp3 == true || cachedLocal?.quality == LibraryAudio.WMA_MP3_CACHE
-            val mediaItem = track.musicItem(mediaUri, cachedLocal?.quality ?: cacheQuality, mp3)
+            val mp3 = audio?.wmaMp3 == true || cachedLocal?.quality == LibraryAudio.WMA_MP3_CACHE
+            val mediaItem = track.musicItem(mediaUri, cachedLocal?.quality ?: cacheQuality, mp3,
+                if (compatible) RejectedOriginal else null)
 
             if (takingOverFrom != null && store.state.value.outputTargetId != takingOverFrom) return@launch
             activeTrackId = if (takingOverFrom == null) track.id else null

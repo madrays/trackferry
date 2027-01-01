@@ -187,6 +187,71 @@ class OriginalAudioTest {
         } finally { source.close() }
     }
 
+    @Test fun aFullReopenCanSwitchBetweenServerAndDiskWithoutLosingTheSeek() {
+        val folder = System.getProperty("trackferry.test.samples")?.let(::File) ?: return
+        val original = folder.resolve("long.ape").readBytes()
+        val raw = ByteArrayDataSource(original)
+        var version: String? = "online"
+        var changeInRange = false
+        val input = object : DataSource by raw {
+            override fun open(spec: DataSpec): Long {
+                if (changeInRange && spec.position > 0L) version = "changed"
+                return raw.open(spec)
+            }
+            override fun getResponseHeaders() = version?.let { mapOf("ETag" to listOf(it)) } ?: emptyMap()
+        }
+        val source = LocalFormats.wrap(input)
+        val spec = DataSpec(Uri.parse("https://music.example.com/track"))
+        val extractor = PcmExtractor()
+        val sink = Audio()
+        fun seek(): Long {
+            val point = sink.map.getSeekPoints(40_000_000L).first
+            try {
+                val data = DefaultExtractorInput(source, point.position, source.open(spec.subrange(point.position)))
+                extractor.seek(point.position, point.timeUs)
+                extractor.read(data, PositionHolder())
+                return sink.position
+            } finally { source.close() }
+        }
+        try {
+            extractor.init(sink)
+            try {
+                extractor.read(DefaultExtractorInput(source, 0, source.open(spec)), PositionHolder())
+            } finally { source.close() }
+            version = null
+            assertEquals(40_000_000L, seek())
+            changeInRange = true
+            val interrupted = assertThrows(IOException::class.java) { seek() }
+            assertFalse(interrupted is ParserException)
+            changeInRange = false
+            assertEquals(40_000_000L, seek())
+            version = "new-etag"
+            assertEquals(40_000_000L, seek())
+        } finally { extractor.release() }
+    }
+
+    @Test fun aReopenRejectsChangedPcmLayoutEvenWhenTheUrlAndEtagAreUnchanged() {
+        val folder = System.getProperty("trackferry.test.samples")?.let(::File) ?: return
+        var audio = ByteArrayDataSource(folder.resolve("0.ape").readBytes())
+        val input = object : DataSource by audio {
+            override fun open(spec: DataSpec) = audio.open(spec)
+            override fun close() = audio.close()
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = audio.read(buffer, offset, length)
+        }
+        val source = LocalFormats.wrap(input)
+        val spec = DataSpec(Uri.parse("https://music.example.com/track"))
+        try { source.open(spec) } finally { source.close() }
+        for (replacement in listOf("1.ape", "tone.tak", "tone.dsf")) {
+            audio = ByteArrayDataSource(folder.resolve(replacement).readBytes())
+            try {
+                val changed = assertThrows(IOException::class.java) { source.open(spec) }
+                assertFalse(changed is ParserException)
+            } finally { source.close() }
+        }
+        audio = ByteArrayDataSource(folder.resolve("0.ape").readBytes())
+        try { source.open(spec) } finally { source.close() }
+    }
+
     @Test fun dataSourceErrorsKeepTheirType() {
         val dir = System.getProperty("trackferry.test.samples")?.let(::File)
         val spec = DataSpec(Uri.parse("https://music.example.com/track"))

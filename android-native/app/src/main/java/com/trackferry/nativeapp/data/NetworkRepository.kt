@@ -2044,12 +2044,12 @@ class NetworkRepository(
         return apiService.coverUrl(baseUrl, rawCover)
     }
 
-    internal fun compatibilityStream(id: String): String? {
+    internal fun libraryStream(id: String, quality: String): String? {
         if ((id.toLongOrNull() ?: 0L) <= 0L || isOffline) return null
         val cfg = serverConfigProvider()
         val base = routeStatusProvider().baseUrlFor(cfg) ?: return null
         if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) return null
-        return apiService.streamUrl(base, id, "original") + "&wma=mp3"
+        return apiService.streamUrl(base, id, quality)
     }
 
     /** 正式播放与预取共用。非标准曲库地址返回 null，空编码沿用服务端默认值。 */

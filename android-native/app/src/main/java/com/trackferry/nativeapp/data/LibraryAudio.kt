@@ -16,6 +16,7 @@ internal data class LibraryAudio(
     val wmaOriginal: Boolean = false,
 ) {
     val cacheQuality get() = when {
+        this == Compatible -> COMPATIBLE
         wmaMp3 -> WMA_MP3_CACHE
         originals.isNotEmpty() -> "$quality-$originals"
         else -> quality
@@ -46,6 +47,7 @@ internal data class LibraryAudio(
         }
 
         // 无扩展库的设备以及指定低码率时仍沿用兼容副本。
+        val Compatible = LibraryAudio("original", wmaMp3 = true)
         val WmaMp3 = LibraryAudio("320", "mp3", wmaMp3 = true)
         const val WMA_MP3_CACHE = "wma-mp3"
         const val COMPATIBLE = "compatible"

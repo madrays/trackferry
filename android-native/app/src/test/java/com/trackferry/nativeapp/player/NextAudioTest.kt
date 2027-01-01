@@ -652,6 +652,29 @@ class NextAudioTest {
         assertTrue(copy === player.item)
     }
 
+    @Test fun changingTierAfterAnOriginalFailedHonorsTheSelectedRateWithoutRetryingTheOriginal() = withPlayer { phone, player ->
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val song = queue.first().copy(qualityLabel = "APE")
+        phone.playQueue(listOf(song))
+        player.position = 31000L
+        store.reconcileClock(31000L)
+        player.listener.onPlayerError(PlaybackException("decode", com.trackferry.audio.DecodeError(),
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED))
+        val fallbackKey = player.item.localConfiguration!!.customCacheKey
+        store.setQualityTier(QualityTier.Saver128)
+        shadowOf(Looper.getMainLooper()).idle()
+        val selected = player.item.localConfiguration!!
+        assertEquals("128", selected.uri.getQueryParameter("quality"))
+        assertNull(selected.uri.getQueryParameter("originals"))
+        assertEquals("${song.id}@@128", selected.customCacheKey)
+        assertEquals(31000L, player.currentPosition)
+        store.setQualityTier(QualityTier.Original)
+        shadowOf(Looper.getMainLooper()).idle()
+        val copy = player.item.localConfiguration!!
+        assertEquals(fallbackKey, copy.customCacheKey)
+        assertNull(copy.uri.getQueryParameter("originals"))
+    }
+
     @Test fun originalDownloadAndPlaybackDeclareTheSameDecoder() {
         val raw = checkNotNull(repo.libraryAudio(wmaTrack(), "original", "aac"))
         val request = checkNotNull(repo.preloadRequest(checkNotNull(repo.preloadKey(wmaTrack(), "original", "demo:1", "aac"))))

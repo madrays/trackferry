@@ -84,7 +84,8 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
         .firstOrNull { it.key.equals(name, true) }?.value?.firstOrNull()
 
     private lateinit var spec: DataSpec
-    private var extended = false
+    private data class Layout(val rate: Long, val channels: Long, val frames: Long)
+    private var layout: Layout? = null
     private val prefix = ByteArray(16)
     private var prefixSize = 0
     private var position = 0L
@@ -95,10 +96,12 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
     private val output by lazy { ByteBuffer.allocateDirect(16 * 1024) }
     private val decoder = TrackDecoder(::readAt)
     private val header = ByteArray(HEADER)
-    private var tag: String? = null
+    private data class Origin(val tag: String?, val uri: android.net.Uri?)
+    private fun origin() = Origin(header("ETag"), source.uri)
+    private lateinit var opened: Origin
 
     override fun open(dataSpec: DataSpec): Long {
-        if (dataSpec.position != 0L && !extended) return source.open(dataSpec)
+        if (dataSpec.position != 0L && layout == null) return source.open(dataSpec)
         spec = if (dataSpec.position == 0L) dataSpec
             else dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
         val length = source.open(spec)
@@ -114,17 +117,19 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
             // A damaged signature still belongs to the declared original. Never treat a
             // shortened network response as a codec failure.
             if (length > prefixSize && prefixSize < prefix.size) throw IOException("音频读取中断")
-            if (extended || LocalFormats.isOriginalType(header("Content-Type"))) broken()
+            if (layout != null || LocalFormats.isOriginalType(header("Content-Type"))) broken()
             return length
         }
-        extended = true
-        val etag = header("ETag")
-        if (tag != null && etag != tag) throw IOException("歌曲已更新")
-        tag = etag
+        // A complete reopen starts a new decoder. The cache may now own the bytes.
+        // The extractor keeps its seek map, so the PCM timeline must still match.
+        opened = origin()
         val info = LongArray(4)
         handle = decoder.open(length, info)
         if (handle == 0L) broken()
         val (rate, channels, frames) = info
+        val current = Layout(rate, channels, frames)
+        if (layout != null && layout != current) throw IOException("歌曲已更新")
+        layout = current
         stride = channels.toInt() * 2
         ByteBuffer.wrap(header).putLong(MAGIC).putInt(rate.toInt()).putInt(channels.toInt()).putLong(frames)
         position = dataSpec.position
@@ -150,9 +155,11 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
         if (offset != cursor + prefixSize) {
             source.close()
             val builder = spec.buildUpon().setPosition(offset)
-            tag?.let { builder.setHttpRequestHeaders(spec.httpRequestHeaders + ("If-Range" to it)) }
+            opened.tag?.let { builder.setHttpRequestHeaders(spec.httpRequestHeaders + ("If-Range" to it)) }
             source.open(builder.build())
-            if (tag != null && header("ETag") != tag) throw IOException("歌曲已更新")
+            // A range continues the old decoder. Reject even a transition from a
+            // tagless file to a tagged network response before reading its bytes.
+            if (origin() != opened) throw IOException("歌曲来源已切换，请重新读取")
             cursor = offset - prefixSize
         }
         val n = source.read(input, 0, minOf(input.size, dst.remaining()))
@@ -177,15 +184,15 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        val start = if (extended) header else prefix
-        val left = (if (extended) HEADER else prefixSize) - position
+        val start = if (layout != null) header else prefix
+        val left = (if (layout != null) HEADER else prefixSize) - position
         if (left > 0) {
             val n = minOf(length, left.toInt())
             start.copyInto(buffer, offset, position.toInt(), position.toInt() + n)
             position += n
             return n
         }
-        if (!extended) return source.read(buffer, offset, length)
+        if (layout == null) return source.read(buffer, offset, length)
         if (!output.hasRemaining() && !fill()) return C.RESULT_END_OF_INPUT
         val n = minOf(length, output.remaining())
         output.get(buffer, offset, n)
