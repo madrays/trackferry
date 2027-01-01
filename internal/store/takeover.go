@@ -218,8 +218,10 @@ func scanRun(r scanner) (TakeoverRun, error) {
 	if report != "" {
 		json.Unmarshal([]byte(report), &t.Diagnosis)
 		if check != "" && t.Diagnosis != nil {
-			json.Unmarshal([]byte(check), &t.Diagnosis.Check)
-			t.Diagnosis.Complete()
+			var follow diagnosis.Report
+			if json.Unmarshal([]byte(check), &follow) == nil {
+				t.Diagnosis.WithCheck(&follow)
+			}
 		}
 	}
 	if song != "" {

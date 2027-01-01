@@ -857,7 +857,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	recordAttempt := func(api, route string, prof URLProfile, err error) {
 		markTried(api, curURL)
 		obs.Attempts = append(obs.Attempts, PushAttempt{api, route, prof, err})
-		obs.add(e.now().UnixMilli()-run.StartedMS, "下发 "+routeLabel(route)+" "+xiaomi.PlayAPIMethod(api)+" "+prof.Summary()+" · "+reply(err))
+		obs.add(e.now().UnixMilli()-run.StartedMS, "下发 "+routeLabel(route)+" "+xiaomi.PlayAPIMethod(api)+" "+prof.Summary()+" "+prof.Ext+" · "+reply(err))
 
 	}
 	push := func(name string) error {
@@ -1039,8 +1039,11 @@ guard:
 		}
 		p, err := statusOrUnmute()
 		obs.PollCount++
+		if err == nil && obs.firstRead == 0 {
+			obs.firstRead = e.now().UnixMilli()
+		}
 		obs.LastStatusErr = err
-		obs.add(e.now().UnixMilli()-run.StartedMS, reading(p, err))
+		obs.poll(e.now().UnixMilli()-run.StartedMS, reading(p, err))
 		if err == nil {
 			expectedAudioID := xiaomi.EffectiveAudioID(req.AudioID)
 			foreign := p.Playing() && r.usesMusicAPI() && p.AudioID != "" && p.AudioID != expectedAudioID

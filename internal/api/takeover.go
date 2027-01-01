@@ -96,8 +96,7 @@ func (s *Server) takeoverTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "internal", "复测结果未写入原记录")
 			return
 		}
-		original.Check = c
-		writeJSON(w, 200, original.Complete())
+		writeJSON(w, 200, original.WithCheck(c))
 	}
 	if req.Source == "check" {
 		prev, err := s.Store.Run(r.Context(), req.RunID)

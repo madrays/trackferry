@@ -2,9 +2,7 @@
 // measurements and fixed labels only, never upstream messages or user input.
 package diagnosis
 
-import (
-	"strings"
-)
+import "strings"
 
 var Version = "dev" // set at startup, like the build shown in settings
 
@@ -35,9 +33,15 @@ func (d *Report) Complete() *Report {
 		lines = append(lines, p[0]+" "+p[1])
 	}
 	d.Copy = strings.Join(append(lines, d.Timeline...), "\n")
+	return d
+}
+
+func (d *Report) WithCheck(c *Report) *Report {
 	if d.Check != nil {
-		d.Copy += "\n复测 · " + d.Check.Copy
+		d.Copy = strings.TrimSuffix(d.Copy, "\n复测 · "+d.Check.Copy)
 	}
+	d.Check = c
+	d.Copy += "\n复测 · " + c.Copy
 	return d
 }
 

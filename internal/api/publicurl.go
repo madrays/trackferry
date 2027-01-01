@@ -265,7 +265,6 @@ func probeAddress(ctx context.Context, clean string) (map[string]any, *diagnosis
 	}
 	out["ms"] = time.Since(start).Milliseconds()
 	p := takeover.InspectStreamURL(clean)
-	p.Ext = ""
 	at := fmt.Sprintf("%s · /stream/ · %d ms", p.Summary(), out["ms"])
 	reason := "服务器没有收到取歌地址的 HTTP 回包。"
 	switch out["why"] {

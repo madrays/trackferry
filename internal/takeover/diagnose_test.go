@@ -60,10 +60,15 @@ func TestDiagnosisUsesResponseEvidence(t *testing.T) {
 			r := &runner{run: &run, req: Request{Hardware: "L05B", Track: tr}, e: &Engine{}}
 			o := observation{firmware: "SECRET"}
 			o.Attempts = []PushAttempt{{API: xiaomi.PlayAPIURL, Profile: InspectStreamURL(h.URL), Err: tt.err}}
-			o.add(100, reading(xiaomi.PlayStatus{Volume: 42, AudioID: "SECRET", Position: 111}, nil))
+			for _, at := range []int64{100, 120, 140} {
+				o.poll(at, reading(xiaomi.PlayStatus{Volume: 42, AudioID: "SECRET", Position: 111}, nil))
+			}
 			o.add(200, reading(xiaomi.PlayStatus{}, errors.New("SECRET")))
 			d := o.report(r, nil, h.URL)
 			b, _ := json.Marshal(d)
+			if len(d.Timeline) < 2 || !strings.Contains(d.Timeline[0], "–") || strings.Count(d.Copy, "111/") != 3 {
+				t.Fatal(d.Timeline, d.Copy)
+			}
 			if d.Code != tt.code || d.Action != tt.action || strings.Contains(string(b), "SECRET") || !strings.Contains(d.Copy, "111/") || !strings.Contains(d.Copy, "+100ms") {
 				t.Fatal(string(b))
 			}
