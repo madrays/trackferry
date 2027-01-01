@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.audio.LocalFormats
 import android.app.ActivityManager
 import android.content.Intent
 import android.media.session.MediaSessionManager
@@ -114,7 +115,7 @@ class PlaybackService : MediaSessionService() {
         val built = ExoPlayer.Builder(this, SoundRenderers(this))
             .apply {
                 val media = DefaultMediaSourceFactory(this@PlaybackService, MusicExtractors())
-                media.setDataSourceFactory { ahead.source() }
+                media.setDataSourceFactory { LocalFormats.wrap(ahead.source()) }
                 if (carReady) media.setLoadErrorHandlingPolicy(CarRetry())
                 setMediaSourceFactory(media)
                 val memory = getSystemService(ACTIVITY_SERVICE) as ActivityManager
@@ -128,6 +129,9 @@ class PlaybackService : MediaSessionService() {
         TvOrder.keepListOrder(built)
         built.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = built.refreshRates()
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (LocalFormats.failed(error)) built.retryCompatible(error)
+            }
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     val last = old.mediaItemIndex
@@ -271,4 +275,30 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
     }
+}
+
+/** 失败的可能是待播窗口。只换失败的那一项，保留当前曲进度和播放意愿。 */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun Player.retryCompatible(error: androidx.media3.common.PlaybackException): Boolean {
+    val uid = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.mediaPeriodId?.periodUid
+    val timeline = currentTimeline
+    val index = if (uid == null) currentMediaItemIndex else {
+        val period = timeline.getIndexOfPeriod(uid)
+        if (period < 0) return false
+        timeline.getPeriod(period, androidx.media3.common.Timeline.Period()).windowIndex
+    }
+    if (index !in 0 until mediaItemCount) return false
+    val item = getMediaItemAt(index)
+    val uri = item.localConfiguration?.uri ?: return false
+    if (item.identity?.toLongOrNull() == null || uri.getQueryParameter("compat") != null) return false
+    val current = currentMediaItemIndex
+    val position = currentPosition.coerceAtLeast(0L)
+    val extras = android.os.Bundle(item.mediaMetadata.extras ?: android.os.Bundle.EMPTY)
+    extras.putBoolean("compatible", true)
+    val copy = item.buildUpon().setUri(uri.buildUpon().appendQueryParameter("compat", "1").build())
+        .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+    replaceMediaItem(index, copy)
+    seekTo(current, position)
+    prepare()
+    return true
 }

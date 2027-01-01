@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.data
 
+import com.trackferry.audio.LocalFormats
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
@@ -2044,6 +2045,14 @@ class NetworkRepository(
         return apiService.coverUrl(baseUrl, rawCover)
     }
 
+    internal fun compatibilityStream(id: String): String? {
+        if ((id.toLongOrNull() ?: 0L) <= 0L || isOffline) return null
+        val cfg = serverConfigProvider()
+        val base = routeStatusProvider().baseUrlFor(cfg) ?: return null
+        if (cfg.isSandboxMode || cfg.deviceToken.isBlank()) return null
+        return apiService.streamUrl(base, id, "original") + "&wma=mp3"
+    }
+
     /** 正式播放与预取共用。非标准曲库地址返回 null，空编码沿用服务端默认值。 */
     internal fun libraryAudio(track: Track, quality: String, codecPreference: String): LibraryAudio? {
         val id = track.libraryNumber()?.toString() ?: return null
@@ -2053,6 +2062,7 @@ class NetworkRepository(
         // Media3 可以解 Ogg Opus。只有确定格式时才切到单独的原件缓存，旧歌单仍可用原来的下载。
         val format = song.qualityLabel.trim().substringBefore(' ')
         val audio = when {
+            wma && quality == "original" && LocalFormats.available -> LibraryAudio(quality, wmaOriginal = true)
             wma -> LibraryAudio.WmaMp3
             quality == "original" && format.equals("opus", true) -> LibraryAudio.OpusOriginal
             else -> LibraryAudio(quality)

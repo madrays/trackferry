@@ -1,0 +1,133 @@
+package com.trackferry.audio
+
+import android.app.Application
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.DiscardingTrackOutput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ForwardingTrackOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import java.io.File
+import java.io.IOException
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class OriginalAudioTest {
+    private class Audio : ForwardingTrackOutput(DiscardingTrackOutput()), ExtractorOutput {
+        lateinit var format: Format
+        lateinit var map: SeekMap
+        var position = -1L
+        var bytes = 0L
+        override fun track(id: Int, type: Int): TrackOutput = this
+        override fun endTracks() = Unit
+        override fun seekMap(seekMap: SeekMap) { map = seekMap }
+        override fun format(format: Format) { this.format = format }
+        override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+            position = timeUs
+            bytes += size
+        }
+    }
+
+    @Test fun sniffOnlyNewContainers() {
+        for (prefix in listOf("fLaC", "ID3", "RIFF", "OggS", "MP4 ", "    ftyp", "FORM    ILBM"))
+            assertFalse(LocalFormats.accepts(prefix.padEnd(16).toByteArray()))
+        for (prefix in listOf("MAC ", "wvpk", "DSD ", "FRM8        DSD ", "FORM    AIFF", "MPCK", "tBaK", "TTA1"))
+            assertTrue(LocalFormats.accepts(prefix.padEnd(16).toByteArray()))
+        if (System.getProperty("trackferry.test.decoder") == null) assertEquals("opus", LocalFormats.originals)
+    }
+
+    @Test fun playbackThroughMedia3() {
+        val dir = System.getProperty("trackferry.test.samples")?.let(::File)
+        if (dir == null) {
+            assertFalse(LocalFormats.available)
+            return
+        }
+        assertTrue(LocalFormats.available)
+        val spec = DataSpec(Uri.parse("https://music.example.com/track"))
+        for (ext in listOf("ape", "wv", "aiff", "dsf", "dff", "tta", "tak", "mpc", "wma", "dts", "opus", "wav")) {
+            val data = dir.resolve("tone.$ext").readBytes()
+            val source = LocalFormats.wrap(ByteArrayDataSource(data))
+            val output = Audio()
+            val extractor = MusicExtractors().createExtractors().first()
+            fun input(at: Long): DefaultExtractorInput {
+                val size = source.open(spec.subrange(at))
+                return DefaultExtractorInput(source, at, size)
+            }
+            try {
+                val start = input(0)
+                if (ext == "opus" || ext == "wav") {
+                    assertFalse(extractor.sniff(start))
+                    start.resetPeekPosition()
+                    val copy = ByteArray(data.size)
+                    start.readFully(copy, 0, copy.size)
+                    assertArrayEquals(data, copy)
+                    continue
+                }
+                assertTrue(ext, extractor.sniff(start))
+                start.resetPeekPosition()
+                extractor.init(output)
+                extractor.seek(0, 0)
+                while (extractor.read(start, PositionHolder()) != Extractor.RESULT_END_OF_INPUT) Unit
+                assertEquals(MimeTypes.AUDIO_RAW, output.format.sampleMimeType)
+                assertEquals(C.ENCODING_PCM_16BIT, output.format.pcmEncoding)
+                val frames = output.bytes / (2 * output.format.channelCount)
+                assertTrue(ext, frames.toDouble() / output.format.sampleRate in 3.8..4.2)
+                assertTrue(ext, output.map.isSeekable)
+                val point = output.map.getSeekPoints(2_000_000L).first
+                source.close()
+                val next = input(point.position)
+                extractor.seek(point.position, point.timeUs)
+                assertEquals(Extractor.RESULT_CONTINUE, extractor.read(next, PositionHolder()))
+                assertEquals(ext, 2_000_000L, output.position)
+            } finally {
+                source.close()
+                extractor.release()
+            }
+        }
+    }
+
+    @Test fun dataSourceErrorsKeepTheirType() {
+        val dir = System.getProperty("trackferry.test.samples")?.let(::File)
+        val spec = DataSpec(Uri.parse("https://music.example.com/track"))
+        val broken = LocalFormats.wrap(ByteArrayDataSource("MAC ".padEnd(128).toByteArray()))
+        try {
+            if (dir == null) assertEquals(128L, broken.open(spec))
+            else assertThrows(ParserException::class.java) { broken.open(spec) }
+        } finally { broken.close() }
+        if (dir == null) return
+        val raw = ByteArrayDataSource(dir.resolve("long.ape").readBytes())
+        var bytes = 0
+        val network = IOException("offline")
+        val reader = object : DataSource by raw {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (bytes > 32768) throw network
+                return raw.read(buffer, offset, length).also { bytes += it }
+            }
+        }
+        val stream = LocalFormats.wrap(reader)
+        try {
+            assertSame(network, assertThrows(IOException::class.java) {
+                stream.open(spec)
+                val buf = ByteArray(4096)
+                while (stream.read(buf, 0, buf.size) >= 0) Unit
+            })
+        } finally { stream.close() }
+    }
+}

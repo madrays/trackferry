@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.data
 
+import com.trackferry.audio.LocalFormats
 import com.trackferry.nativeapp.model.Track
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -12,6 +13,7 @@ internal val Track.isLibraryWma: Boolean
 /** 本机播放、下一首和离线副本共用的请求。原件导出不经过这里。 */
 internal data class LibraryAudio(
     val quality: String, val codec: String = "", val wmaMp3: Boolean = false, val originals: String = "",
+    val wmaOriginal: Boolean = false,
 ) {
     val cacheQuality get() = when {
         wmaMp3 -> WMA_MP3_CACHE
@@ -23,6 +25,7 @@ internal data class LibraryAudio(
         setQueryParameter("quality", quality)
         if (codec.isNotEmpty()) setQueryParameter("codec", codec)
         if (wmaMp3) setQueryParameter("wma", "mp3")
+        if (wmaOriginal) setQueryParameter("wma", "original")
         removeAllQueryParameters("originals")
         if (originals.isNotEmpty()) addQueryParameter("originals", originals)
     }.build()
@@ -30,7 +33,7 @@ internal data class LibraryAudio(
     companion object {
         val OpusOriginal = LibraryAudio("original", originals = "opus")
 
-        // Media3 默认提取器不解封装 ASF，系统能解 WMA 也不代表这条播放链能读原件。
+        // 无扩展库的设备以及指定低码率时仍沿用兼容副本。
         val WmaMp3 = LibraryAudio("320", "mp3", wmaMp3 = true)
         const val WMA_MP3_CACHE = "wma-mp3"
 
@@ -48,8 +51,8 @@ internal data class LibraryAudio(
 internal fun LibraryAudio?.playbackQuality(requested: String, entry: AudioCacheEntry?): String =
     if (entry == null || this?.wmaMp3 == true) requested else LibraryAudio.tier(entry.quality)
 
-internal fun MediaType?.acceptsPlaybackCopy(wmaMp3: Boolean): Boolean {
+internal fun MediaType?.acceptsPlaybackCopy(wmaMp3: Boolean, original: Boolean = false): Boolean {
     if (wmaMp3) return this != null && type == "audio" && (subtype == "mpeg" || subtype == "mp3")
-    // 旧歌单可能没有规格。即使没认出 WMA，也不能把原件登记成可播下载。
+    if (original && LocalFormats.available && this?.type == "audio" && subtype == "x-ms-wma") return true
     return this == null || subtype != "x-ms-wma" && subtype != "wma" && subtype != "x-ms-asf"
 }

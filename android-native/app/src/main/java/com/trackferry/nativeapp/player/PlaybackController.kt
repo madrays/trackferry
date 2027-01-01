@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.player
 
+import com.trackferry.audio.LocalFormats
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.LibraryAudio
 import com.trackferry.nativeapp.data.FolderPlayback
 import com.trackferry.nativeapp.data.PlaySessions
 import com.trackferry.nativeapp.data.SessionQueue
@@ -122,6 +124,7 @@ class PlaybackController(
     private fun skippedNotice(n: Int) = if (n > 0) "，已跳过 ${n} 首音箱放不了的歌" else ""
     private var unavailableSongs = 0
     private var activeTrackId: String? = null
+    internal val localCopy = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     private var activeQualityKey: String = QualityTier.Original.key
     /** 放到一半线路断了：记下请求序号、位置和音质，选好新线路后从这里接着放。 */
     internal data class Interrupted(
@@ -248,6 +251,9 @@ class PlaybackController(
             installedOccurrence = occurrence
             activeTrackId = next.track.id
             activeQualityKey = next.quality
+            localCopy.value = next.track.id.takeIf {
+                next.key.audio.wmaMp3 || next.quality == LibraryAudio.WMA_MP3_CACHE
+            }
             preloadedUri = mediaItem.localConfiguration?.uri.takeIf { next.temporary }
             networkStream = false
             interrupted = null
@@ -332,6 +338,26 @@ class PlaybackController(
             nextAudio?.interrupt()
             val s = store.state.value
             val current = s.currentTrack
+            val exo = player
+            val item = exo?.currentMediaItem
+            val config = item?.localConfiguration
+            if (exo != null && item != null && config != null && LocalFormats.failed(error) &&
+                config.customCacheKey?.endsWith("@@compatible") != true &&
+                (s.outputTargetId != "local" || current?.id == item.mediaId && installedOccurrence == occurrence)) {
+                val fallback = activeNetworkRepository()?.compatibilityStream(item.mediaId)
+                if (fallback != null) {
+                    // 保留同一播放条目和播放意愿。改用单独的键，避免缓存再次送回坏原件。
+                    val at = exo.currentPosition.coerceAtLeast(0L)
+                    val copy = item.buildUpon().setUri(fallback).setCustomCacheKey("${item.mediaId}@@compatible")
+                        .setMimeType(androidx.media3.common.MimeTypes.AUDIO_MPEG).build()
+                    preloadedUri = null
+                    networkStream = true
+                    localCopy.value = item.mediaId
+                    exo.setMediaItem(copy, at)
+                    exo.prepare()
+                    return
+                }
+            }
             // 临时文件被回收或无法解码时只重试一次，离线时也可用同曲其他音质的完整下载。
             if (preloadedUri != null && preloadedUri == player?.currentMediaItem?.localConfiguration?.uri &&
                 s.outputTargetId == "local" && current != null && current.id == activeTrackId) {
@@ -936,8 +962,13 @@ class PlaybackController(
                 audioCacheManager = audioCacheManager,
                 tokenProvider = tokenProvider,
             )
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory, MusicExtractors()))
-        } else builder.setMediaSourceFactory(DefaultMediaSourceFactory(context, MusicExtractors()))
+            builder.setMediaSourceFactory(DefaultMediaSourceFactory(
+                androidx.media3.datasource.DataSource.Factory { LocalFormats.wrap(dsFactory.createDataSource()) }, MusicExtractors()))
+        } else {
+            val plain = androidx.media3.datasource.DefaultDataSource.Factory(context)
+            builder.setMediaSourceFactory(DefaultMediaSourceFactory(
+                androidx.media3.datasource.DataSource.Factory { LocalFormats.wrap(plain.createDataSource()) }, MusicExtractors()))
+        }
 
         val exo = builder.build()
         exo.addListener(playerListener)
@@ -2253,6 +2284,9 @@ class PlaybackController(
                 seek == null -> startFromMs
                 track.durationMs > 0L -> withinTrack(seek, track.durationMs)
                 else -> seek
+            }
+            localCopy.value = track.id.takeIf {
+                audio?.wmaMp3 == true || cachedLocal?.quality == LibraryAudio.WMA_MP3_CACHE
             }
             preloadedUri = mediaUri.takeIf { preloaded != null }
             networkStream = mediaUri.scheme == "http" || mediaUri.scheme == "https"

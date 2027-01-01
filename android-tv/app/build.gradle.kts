@@ -24,6 +24,7 @@ android {
     sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/decode").get().asFile)
     sourceSets.getByName("main").assets.srcDir(rootProject.file("../native-core/decode/licenses"))
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("../native-core/android"))
+    sourceSets.getByName("test").kotlin.srcDir(rootProject.file("../native-core/android-test"))
     namespace = "com.trackferry.tv"
     compileSdk = 36
     // 整页测试要用到图标和歌单默认图

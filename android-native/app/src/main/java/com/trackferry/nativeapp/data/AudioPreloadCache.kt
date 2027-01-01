@@ -121,7 +121,7 @@ internal class AudioPreloadCache(
         // 分段、清单、压缩、长度未知和错误页都留给正常播放处理，不尝试拼接。
         if (response.code != 200 || response.header("Content-Range") != null ||
             !response.header("Content-Encoding", "identity").equals("identity", ignoreCase = true) ||
-            type.type != "audio" || type.subtype !in AUDIO_TYPES || !type.acceptsPlaybackCopy(key.audio.wmaMp3) ||
+            type.type != "audio" || type.subtype !in AUDIO_TYPES || !type.acceptsPlaybackCopy(key.audio.wmaMp3, key.audio.wmaOriginal) ||
             length <= 0L || length > limit - usage.value.playingBytes || !current(lossless)) return
         dir.mkdirs()
         val file = File.createTempFile("next-", ".part", dir)
@@ -202,7 +202,8 @@ internal class AudioPreloadCache(
 
     private companion object {
         const val MAX_AGE_MS = 30 * 60_000L
-        val AUDIO_TYPES = setOf("mpeg", "mp3", "mp4", "aac", "flac", "x-flac", "wav", "x-wav", "ogg", "opus", "x-m4a")
-        val LOSSLESS_TYPES = setOf("flac", "x-flac", "wav", "x-wav", "alac", "pcm")
+        val NEW_LOSSLESS = setOf("x-ape", "x-wavpack", "aiff", "x-aiff", "x-dsf", "x-dff", "x-tta", "x-tak")
+        val AUDIO_TYPES = NEW_LOSSLESS + setOf("x-ms-wma", "vnd.dts", "x-musepack", "mpeg", "mp3", "mp4", "aac", "flac", "x-flac", "wav", "x-wav", "ogg", "opus", "x-m4a")
+        val LOSSLESS_TYPES = NEW_LOSSLESS + setOf("flac", "x-flac", "wav", "x-wav", "alac", "pcm")
     }
 }

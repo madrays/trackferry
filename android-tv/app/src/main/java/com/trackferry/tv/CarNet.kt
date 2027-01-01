@@ -1,5 +1,6 @@
 package com.trackferry.tv
 
+import com.trackferry.audio.LocalFormats
 import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
@@ -304,6 +305,7 @@ internal class CarDriver(private val player: ExoPlayer, private val scope: Corou
         if (before && player.playWhenReady && player.currentPosition > 1_000 && now() - soughtAt > 3_000) CarNet.stalled()
     }
     override fun onPlayerError(error: PlaybackException) {
+        if (LocalFormats.failed(error)) return
         val address = player.currentMediaItem?.takeIf { it.libraryTrack != null }?.address ?: return
         val changed = generateSequence(error.cause) { it.cause }.any { it is SongChanged }
         val broken = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED || error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED

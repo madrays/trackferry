@@ -126,6 +126,7 @@ private class CacheAwareDataSource(
     }
 
     override fun getUri(): Uri? = active?.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders ?: emptyMap()
 
     override fun close() {
         runCatching { active?.close() }

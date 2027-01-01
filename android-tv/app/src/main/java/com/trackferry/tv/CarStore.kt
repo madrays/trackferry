@@ -843,6 +843,10 @@ internal object CarStore {
         }
 
         override fun open(spec: DataSpec): Long {
+            if (spec.uri.host == "trackferry.invalid" && spec.uri.getQueryParameter("compat") == "1") {
+                on = plain
+                return plain.open(spec)
+            }
             asked = spec.uri.toString()
             val track = if (spec.uri.host == "trackferry.invalid") spec.uri.getQueryParameter("track")?.toLongOrNull() else null
             // 冷启动立即点歌时，取流线程可能早于后台调度器。先等到本机索引可用。

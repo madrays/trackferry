@@ -118,6 +118,11 @@ class NextAudioTest {
         override fun isPlaying() = playing
         override fun addListener(listener: Player.Listener) { this.listener = listener }
         override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem; position = 0L; playing = false }
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+            item = mediaItem
+            position = startPositionMs
+            playing = false
+        }
         override fun getCurrentMediaItem() = item
         override fun getCurrentPosition() = position
         override fun seekTo(positionMs: Long) { position = positionMs }
@@ -571,6 +576,38 @@ class NextAudioTest {
         checkCodec(track.copy(streamUrl = track.streamUrl + "&codec=aac"), "mp3", "aac")
         checkCodec(track.copy(qualityLabel = "MP3 320k · CUE 分轨"), "aac", null, QualityTier.Original)
         checkCodec(track.copy(qualityLabel = "MP3 320k · WMA 转码"), "aac", null, QualityTier.Original)
+    }
+
+    @Test fun originalDecodeFailureReplacesOnlyThisItemOnceAtItsClock() = withPlayer { phone, player ->
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val song = queue.first().copy(qualityLabel = "APE")
+        phone.playQueue(listOf(song, queue.last()))
+        player.position = 31000L
+        val error = PlaybackException("decode", com.trackferry.audio.DecodeError(),
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+        player.listener.onPlayerError(error)
+        val copy = player.item
+        val config = checkNotNull(copy.localConfiguration)
+        assertEquals(song.id, copy.mediaId)
+        assertEquals(31000L, player.currentPosition)
+        assertNull(config.uri.getQueryParameter("originals"))
+        assertEquals("mp3", config.uri.getQueryParameter("wma"))
+        assertEquals(song.id, phone.localCopy.value)
+        assertEquals(song, store.state.value.currentTrack)
+        player.listener.onPlayerError(error)
+        assertTrue(copy === player.item)
+    }
+
+    @Test fun originalDownloadAndPlaybackDeclareTheSameDecoder() {
+        val raw = checkNotNull(repo.libraryAudio(wmaTrack(), "original", "aac"))
+        val request = checkNotNull(repo.preloadRequest(checkNotNull(repo.preloadKey(wmaTrack(), "original", "demo:1", "aac"))))
+        val stream = raw.url(api.streamUrl(base, "12", "original"))
+        val enabled = com.trackferry.audio.LocalFormats.available
+        assertEquals(if (enabled) "original" else "mp3", stream.queryParameter("wma"))
+        assertEquals(stream.queryParameter("wma"), request.url.queryParameter("wma"))
+        assertEquals(stream.queryParameter("originals"), request.url.queryParameter("originals"))
+        if (enabled) assertTrue("ape" in stream.queryParameter("originals").orEmpty().split(','))
+        assertEquals("mp3", repo.libraryAudio(wmaTrack(), "192", "aac")!!.url(base).queryParameter("wma"))
     }
 
     private fun wmaTrack() = ClientApiService.parseTrackObject(

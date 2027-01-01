@@ -895,11 +895,13 @@ fun HomeScreen(
                     onDismiss = { showLyricPicker = false },
                 )
             }
+            val localCopy = activeOutput.kind == OutputKind.Local &&
+                app?.playbackController?.localCopy?.collectAsState()?.value == track.id
             @Composable
             fun currentQuality(compact: Boolean): String {
                 val remote = if (activeOutput.kind == OutputKind.XiaoAi)
                     app?.networkRepository?.liveState?.collectAsState()?.value?.onDeck(activeOutput.id) else null
-                return track.playbackQuality(songTech, activeOutput.kind, remote, simulation, compact)
+                return track.playbackQuality(songTech, activeOutput.kind, remote, simulation, compact, localCopy)
             }
 
             // 公共曲目音质/来源胶囊与收藏/加歌单/转存操作行（竖屏与平板右栏共用）
@@ -935,7 +937,7 @@ fun HomeScreen(
                         SourceCatalog.sourceDisplayName(playedFrom, resolvedUpstream, sourceCatalog)
                     }
                     val qualityText = currentQuality(compact = true)
-                    val isLosslessTier = !track.isWmaSource(tech) && (tech?.tier == "hires" || tech?.tier == "lossless")
+                    val isLosslessTier = !localCopy && !track.isWmaSource(tech) && (tech?.tier == "hires" || tech?.tier == "lossless")
                     Box(
                         modifier = if (tight) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart,

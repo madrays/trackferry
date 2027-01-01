@@ -16,3 +16,15 @@ val buildDecoder = tasks.register<Exec>("buildDecoder") {
 
 tasks.matching { it.name.endsWith("JniLibFolders") && it.name.startsWith("merge") }
     .configureEach { dependsOn(buildDecoder) }
+
+// Only the explicit host run loads a JNI library into the JVM.
+val decoder = providers.gradleProperty("trackferryDecoder")
+val samples = providers.gradleProperty("trackferrySamples")
+tasks.withType<Test>().configureEach {
+    if (decoder.isPresent) {
+        inputs.file(decoder.get())
+        inputs.dir(samples.get())
+        systemProperty("trackferry.test.decoder", decoder.get())
+        systemProperty("trackferry.test.samples", samples.get())
+    }
+}

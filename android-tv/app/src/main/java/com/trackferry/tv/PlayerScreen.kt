@@ -699,9 +699,10 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 }
                                 // 音质贴在歌手后面，歌手再长也只截歌手，音质整段留着
                                 quality?.let { q ->
-                                    Text(q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
+                                    val copy = playback.items.getOrNull(playback.itemIndex)?.mediaMetadata?.extras?.getBoolean("compatible") == true
+                                    Text(if (copy) "MP3 320k" else q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
                                         .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        color = when (q.tier) { "hires", "lossless" -> Accent; else -> Ink.copy(alpha = .72f) },
+                                        color = if (!copy && (q.tier == "hires" || q.tier == "lossless")) Accent else Ink.copy(alpha = .72f),
                                         fontSize = if (short) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                             }

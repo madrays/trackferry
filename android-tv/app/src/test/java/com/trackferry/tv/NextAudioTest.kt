@@ -126,6 +126,32 @@ class NextAudioTest {
         ahead.attach(queue)
     }
 
+    @Test fun compatibleRetryKeepsTheQueueAndPositionAndCannotRepeat() {
+        val before = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+        player.seekTo(1, 23000L)
+        val error = androidx.media3.common.PlaybackException("bad", com.trackferry.audio.DecodeError(),
+            androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+        val target = object : ForwardingPlayer(player) { override fun prepare() = Unit }
+        assertTrue(target.retryCompatible(error))
+        assertEquals(before, (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(23000L, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        assertEquals("1", player.currentMediaItem!!.localConfiguration!!.uri.getQueryParameter("compat"))
+        assertFalse(target.retryCompatible(error))
+    }
+
+    @Test fun audioAndCarKeepUseTheSameDecoderAndCompatibilityBypassesIt() {
+        val nas = NasConnection(link.copy(homeKbps = 0), fake)
+        fun url(keep: Boolean, suffix: String) = nas.audio(okhttp3.Request.Builder()
+            .url("$MEDIA_ORIGIN?track=1&kbps=0$suffix").build(), keeping = keep).request().url
+        val direct = url(false, "")
+        assertEquals(direct, url(true, ""))
+        assertEquals(com.trackferry.audio.LocalFormats.originals, direct.queryParameter("originals"))
+        assertNull(url(false, "&compat=1").queryParameter("originals"))
+        assertEquals("mp3", url(false, "&compat=1").queryParameter("wma"))
+    }
+
     @After fun stop() {
         ahead.close()
         finish()
