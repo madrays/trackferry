@@ -48,6 +48,17 @@ internal fun rootCount(root: JSONObject?, name: String): Int? {
     }
 }
 
+internal fun scanRootDetails(r: JSONObject): List<String> {
+    val encrypted = r.optInt("encrypted_wma")
+    return listOfNotNull(
+        r.optInt("tracks").takeIf { r.has("tracks") }?.let { "$it 首" },
+        r.optInt("unreadable").takeIf { it > 0 }?.let { "$it 个读不到" },
+        encrypted.takeIf { it > 0 }?.let { "$it 个 WMA 文件已加密，无法播放" },
+        (r.optInt("damaged") - encrypted).takeIf { it > 0 }?.let { "$it 个损坏" },
+        r.optString("error").takeIf { it.isNotBlank() },
+    )
+}
+
 @Composable
 internal fun LibraryScanInfo(root: JSONObject?, kind: String) {
     val p = LocalPalette.current
@@ -66,10 +77,7 @@ internal fun LibraryScanInfo(root: JSONObject?, kind: String) {
     ).joinToString(" · "), color = p.ink2, fontSize = T.caption)
     if (roots != null && kind in listOf("feiniu", "files")) for (i in 0 until roots.length()) {
         val r = roots.optJSONObject(i) ?: continue
-        val details = listOfNotNull(r.optInt("tracks").takeIf { r.has("tracks") }?.let { "$it 首" },
-            r.optInt("unreadable").takeIf { it > 0 }?.let { "$it 个读不到" }, r.optInt("damaged").takeIf { it > 0 }?.let { "$it 个损坏" },
-            r.optString("error").takeIf { it.isNotBlank() })
-        SettingKeyValueRow(r.optString("name").ifBlank { "根目录" }, details.joinToString(" · "))
+        SettingKeyValueRow(r.optString("name").ifBlank { "根目录" }, scanRootDetails(r).joinToString(" · "))
     }
     row?.optString("error")?.takeIf(String::isNotBlank)?.let { Text(it, color = p.bad) }
     if (running) return

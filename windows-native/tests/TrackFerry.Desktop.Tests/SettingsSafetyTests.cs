@@ -129,6 +129,26 @@ public sealed partial class SettingsSafetyTests
     }
 
     [Fact]
+    public async Task EncryptedWmaGetsItsOwnReasonWithoutIncreasingTheSkippedCount()
+    {
+        using var api = new LocalApi(path => (200, path == "/api/library" ? """
+            {"library":{"last":{"roots":[
+              {"name":"A","damaged":7,"encrypted_wma":5},
+              {"name":"B","damaged":3,"encrypted_wma":3},
+              {"name":"C","damaged":4}
+            ]}}}
+            """ : "{}"));
+        var snapshot = await api.Client.GetServerSettingsAsync();
+        Assert.Equal(14, snapshot.LibrarySkippedCount);
+        var reasons = snapshot.LibrarySkipDetails.Split('\n');
+        Assert.Equal(4, reasons.Length);
+        Assert.Contains("5", reasons[0]);
+        Assert.Contains("2", reasons[1]);
+        Assert.Contains("3", reasons[2]);
+        Assert.Contains("4", reasons[3]);
+    }
+
+    [Fact]
     public async Task OlderSettingsUseServerDefaultsWithoutOverridingFalse()
     {
         using var api = new LocalApi(path => (200, path switch

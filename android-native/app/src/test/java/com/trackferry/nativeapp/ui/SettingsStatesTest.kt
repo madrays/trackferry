@@ -11,6 +11,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class SettingsStatesTest {
     @Test
+    fun encryptedWmaIsNotAlsoCountedAsDamaged() {
+        val root = JSONObject("""{"damaged":5}""")
+        fun counts() = scanRootDetails(root).map { it.substringBefore(' ').toInt() }
+        assertEquals(listOf(5), counts())
+        root.put("encrypted_wma", 3)
+        assertEquals(listOf(3, 2), counts())
+        root.put("encrypted_wma", 5)
+        assertEquals(listOf(5), counts())
+    }
+
+    @Test
     fun deckTakesFirstTwoStatesAndTheWorstLight() {
         val tabs = listOf(
             SettingReport("开", SettingLight.Ok),

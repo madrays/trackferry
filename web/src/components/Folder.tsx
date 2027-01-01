@@ -1,6 +1,6 @@
 import { DiagnosisLink } from '../components/Diagnosis';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, reportOf, songsIn, sourceScan, type ExtraFolder, type FolderChange, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
+import { api, ApiError, folderProblems, reportOf, songsIn, sourceScan, type ExtraFolder, type FolderChange, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
 import { FolderList } from './FolderPick';
 import { Notice } from './Notice';
 import { SyncLink, SOURCES_CHANGED, sourcesChanged } from './LibrarySync';
@@ -381,15 +381,17 @@ function ScanDetails({ roots, affected, mvCounts }: { roots: RootReport[]; affec
       {filtered.length > 0 ? (
         <div className="folder-roots" role="region" aria-label="已扫描目录" tabIndex={0} key={term}>
           <ul role="list">
-            {filtered.map((root) => (
-              <li key={root.name}>
+            {filtered.map((root) => {
+              const { encrypted, damaged } = folderProblems(root);
+              return <li key={root.name}>
                 <div className="folder-root">
                   <b>{root.name || '根目录'}</b>
                   <span className="num">{folderCounts(root.tracks, mvCounts[root.name])}</span>
                 </div>
                 {root.by_name > 0 && <small>{n(root.by_name)} 首没有标签，按文件名认</small>}
                 {root.unreadable > 0 && <small className="folder-warning">{n(root.unreadable)} 个没有读取权限</small>}
-                {root.damaged > 0 && <small className="folder-warning">{n(root.damaged)} 个内容认不出</small>}
+                {encrypted > 0 && <small className="folder-warning">{n(encrypted)} 个 WMA 文件已加密，无法播放</small>}
+                {damaged > 0 && <small className="folder-warning">{n(damaged)} 个内容认不出</small>}
                 {root.error && <small className="folder-warning">{root.error}</small>}
                 {!!root.samples?.length && (
                   <details className="folder-samples">
@@ -397,8 +399,8 @@ function ScanDetails({ roots, affected, mvCounts }: { roots: RootReport[]; affec
                     <ul>{root.samples.map((path) => <li key={path} className="mono">{path}</li>)}</ul>
                   </details>
                 )}
-              </li>
-            ))}
+              </li>;
+            })}
           </ul>
         </div>
       ) : <p role="status">没有匹配的目录</p>}
