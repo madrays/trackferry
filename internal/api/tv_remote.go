@@ -159,7 +159,7 @@ func (s *Server) outputSnapshot(w http.ResponseWriter, r *http.Request, app bool
 		from, _ := strconv.Atoi(q.Get("from"))
 		from = min(max(from, 0), len(queue))
 		p.Queue = nil
-		writeJSON(w, 200, map[string]any{"playback": p, "from": from, "items": s.tvMetadata(queue[from:min(from+listrules.Page, len(queue))])})
+		writeJSON(w, 200, map[string]any{"playback": p, "from": from, "items": s.tvQueueItems(queue[from:min(from+listrules.Page, len(queue))], true)})
 		return
 	}
 	if len(p.Queue) > tv.MaxQueue {
@@ -169,22 +169,31 @@ func (s *Server) outputSnapshot(w http.ResponseWriter, r *http.Request, app bool
 				return
 			}
 			p = stretch(p)
-			writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvMetadata(p.Queue), "whole": false})
+			writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvQueueItems(p.Queue, true), "whole": false})
 			return
 		}
 		p.Queue = nil
-		writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvMetadata([]tv.Ref{p.Current}), "whole": false})
+		writeJSON(w, 200, map[string]any{"playback": p, "items": s.tvQueueItems([]tv.Ref{p.Current}, true), "whole": false})
 		return
 	}
-	rows := s.tvMetadata(p.Queue)
+	rows := s.tvQueueItems(p.Queue, true)
 	writeListJSON(w, r, len(rows), map[string]any{"playback": p, "items": rows})
 }
 
 func (s *Server) tvMetadata(refs []tv.Ref) []tvTrack {
+	return s.tvQueueItems(refs, false)
+}
+
+// 仅输出快照带曲库格式。命令和心跳仍用原有的 tv.Ref，音箱接力回包保持不变。
+func (s *Server) tvQueueItems(refs []tv.Ref, snapshot bool) []tvTrack {
 	rows := make([]tvTrack, 0, len(refs))
 	for _, ref := range refs {
 		if t, ok := s.Library.Track(ref.ID); ok && ref.ID > 0 {
-			rows = append(rows, tvTrackFrom(t))
+			item := tvTrackFrom(t)
+			if snapshot {
+				item.Format = t.Format
+			}
+			rows = append(rows, item)
 			continue
 		}
 		rows = append(rows, tvTrack{ID: ref.ID, Online: ref.Online, Title: ref.Title, Artist: ref.Artist})

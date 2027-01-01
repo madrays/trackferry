@@ -228,6 +228,19 @@ class NextAudioTest {
         return getMediaItemAt(1)
     }
 
+    @Test fun tvHandoffUsesPublishedFormatOrLooksUpMissingFormatLocally() = runBlocking {
+        responseType = "application/json"
+        responseBytes = """{"playback":{"phase":"playing","count":3,"index":1},"items":[
+            {"id":11,"title":"新快照","format":"ape"},{"id":12,"title":"旧快照"},{"id":13,"title":"无本机记录"}]}""".toByteArray()
+        repo.cachePlaylistTracks("test", listOf(queue[0].copy(qualityLabel = "FLAC"), queue[1].copy(qualityLabel = "APE")))
+        val rows = repo.takeTvSnapshot("tv").getOrThrow().tracks
+        assertEquals(listOf("11", "12", "13"), rows.map { it.id })
+        val expected = if (com.trackferry.audio.LocalFormats.available) "ape" else null
+        assertEquals(listOf(expected, expected, null), rows.map { song ->
+            checkNotNull(repo.libraryAudio(song, "original", "mp3")).url(base).queryParameter("originals")
+        })
+    }
+
     @Test fun extendedPreloadAndDirectStreamUseTheSameVariantAndPlayer() = withPair { phone, player ->
         val song = queue[1].copy(qualityLabel = "APE 16/44.1")
         store.setQualityTier(QualityTier.Original, applyImmediately = false)

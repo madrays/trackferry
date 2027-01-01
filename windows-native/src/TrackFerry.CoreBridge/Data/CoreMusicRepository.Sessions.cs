@@ -87,9 +87,7 @@ public sealed partial class CoreMusicRepository
                 throw new InvalidDataException("列表已更新或读取不完整，请重试");
             var ids = window.EnumerateArray().Select(row => GetLong(row, "id")).Where(number => number > 0)
                 .Select(number => number.ToString()).Distinct().ToArray();
-            var mirror = ids.Length == 0 ? null : await ReadMirrorAsync(new { op = "tracks_by_ids", ids }, ct).ConfigureAwait(false);
-            var known = mirror is { ValueKind: JsonValueKind.Array } batch
-                ? ParseMirrorTracks(batch).ToDictionary(t => t.Id) : null;
+            var known = await MirrorTracksByIdAsync(ids, ct).ConfigureAwait(false);
             if (account != AccountGeneration) throw new OperationCanceledException();
             foreach (var row in window.EnumerateArray())
             {
@@ -193,6 +191,32 @@ public sealed partial class CoreMusicRepository
             snapshot.Revision is { Length: > 0 } revision && snapshot.Entry is { Length: > 0 } entry)
             return new() { ["output"] = "tv:" + output.Id, ["revision"] = snapshot.Whole ? revision : revision.Split('@')[0], ["entry"] = entry };
         throw new InvalidDataException("设备没有提供完整的播放标识，已保留原播放");
+    }
+
+    private async Task<Dictionary<string, TrackItem>?> MirrorTracksByIdAsync(string[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0) return null;
+        var mirror = await ReadMirrorAsync(new { op = "tracks_by_ids", ids }, ct).ConfigureAwait(false);
+        return mirror is { ValueKind: JsonValueKind.Array } batch
+            ? ParseMirrorTracks(batch).ToDictionary(t => t.Id) : null;
+    }
+
+    // 旧设备快照可能只有编号。接回前批量补齐，保留远端的顺序、重复位置和已发布的格式。
+    internal async Task<IReadOnlyList<TrackItem>> FillHandoffFormatsAsync(IReadOnlyList<TrackItem> rows, CancellationToken ct)
+    {
+        static bool Missing(TrackItem row) => string.IsNullOrWhiteSpace(row.Format) &&
+            row.EffectiveSourceKey is "library" or "feiniu" && long.TryParse(row.Id, out var id) && id > 0;
+        var ids = rows.Where(Missing).Select(row => row.Id).ToHashSet();
+        if (ids.Count == 0) return rows;
+        var account = AccountGeneration;
+        await _snapshotTask.ConfigureAwait(false);
+        Dictionary<string, TrackItem>? known;
+        try { known = await MirrorTracksByIdAsync(ids.ToArray(), ct).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or InvalidDataException or JsonException) { known = null; }
+        known ??= _cachedTracks.Where(t => ids.Contains(t.Id)).ToDictionary(t => t.Id);
+        if (account != AccountGeneration) throw new OperationCanceledException();
+        return rows.Select(row => Missing(row) && known.TryGetValue(row.Id, out var song) && song.CanPlay
+            ? row with { Format = song.Format } : row).ToArray();
     }
 
     internal async Task<PlaybackUpdateState> ReceiveQueueAsync(OutputTarget output, RemotePlaybackSnapshotModel snapshot, CancellationToken ct)

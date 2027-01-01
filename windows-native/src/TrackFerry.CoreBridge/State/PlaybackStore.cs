@@ -1977,7 +1977,12 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             var session = await core.ReceiveQueueAsync(previous, snapshot, ct).ConfigureAwait(false);
             (rows, index) = (session.Tracks, session.Index);
         }
-        else (rows, index) = FullRemote(snapshot);
+        else
+        {
+            (rows, index) = FullRemote(snapshot);
+            if (_repository is CoreMusicRepository repository)
+                rows = await repository.FillHandoffFormatsAsync(rows, ct).ConfigureAwait(false);
+        }
         if (index < 0 || index >= rows.Count || rows[index].Id != track.Id) return false;
         track = rows[index];
         var paged = rows.Count > QueuePageSize ? await Task.Run(() => new SelectionPlaybackQueue(rows), ct).ConfigureAwait(false) : null;

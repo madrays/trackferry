@@ -191,7 +191,7 @@ public sealed partial class PlaybackPreloadTests
         public PreloadConnection Network = PreloadConnection.Unmetered;
         public readonly List<string> History = [];
 
-        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null, bool seamless = false)
+        public Scene(TimeProvider? time = null, Action<string>? beforeStart = null, bool seamless = false, ITrackFerryApiClient? api = null)
         {
             beforeStart?.Invoke(_dir.CreateSubdirectory("stream-cache").FullName);
             Repo = new(_dir.FullName, "demo", Routes, null, Http, time);
@@ -199,7 +199,7 @@ public sealed partial class PlaybackPreloadTests
             Cache.Bind("demo:7");
             Configure(new());
             Audio = seamless ? new SeamPlayer(Repo) : new Player(Repo);
-            Store = new(Audio, Repo, Routes, () => Now);
+            Store = new(Audio, Repo, Routes, api, () => Now);
             Store.LocalPlaybackStarted += item => History.Add(item.Id);
         }
 

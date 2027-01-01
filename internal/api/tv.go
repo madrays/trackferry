@@ -265,6 +265,7 @@ type tvTrack struct {
 	Album      string `json:"album,omitempty"`
 	AlbumID    string `json:"album_id,omitempty"`
 	DurationMS int64  `json:"duration_ms"`
+	Format     string `json:"format,omitempty"`
 	Cover      string `json:"cover,omitempty"`
 	// 在线歌：出自哪个音源、背后的原始平台（Subsonic 服务器上的歌），以及是不是只知道歌名
 	Source string `json:"source,omitempty"`

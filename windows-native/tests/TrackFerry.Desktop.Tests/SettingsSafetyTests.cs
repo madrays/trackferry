@@ -52,7 +52,7 @@ public sealed partial class SettingsSafetyTests
         Assert.Equal("原计划调整", goals[1].Why);
     }
 
-    private sealed class LocalApi : IDisposable
+    internal sealed class LocalApi : IDisposable
     {
         private readonly HttpListener _listener = new();
         public HttpTrackFerryApiClient Client { get; }
