@@ -251,6 +251,25 @@ class RemoteControlContractTest {
         assertTrue(runCatching { repository.tvWindow(owner, state, 22000) }.isFailure)
     }
 
+    @Test fun longTvPushPreservesRepeatedOnlineSongsAndTheirPositions() = runBlocking {
+        val repository = localRepository()
+        val song = ClientApiService.parseTrackObject(JSONObject("""{"id":71,"title":"曲库"}"""), "", "", "original")
+        val online = song.copy(id = "online:demo:7", title = "远山", artist = "歌手", sourceKey = "demo")
+        val rows = List(20001) { if (it == 10 || it == 20000) online else song }
+        val tv = OutputTarget("tv-1", "测试电视", "", OutputKind.Tv)
+        repository.handoffToRemote(tv, rows, 20000, 9123).getOrThrow()
+        val sent = JSONObject(lastBody.get())
+        assertEquals(19999, sent.getInt("index"))
+        assertEquals(9123, sent.getInt("position_ms"))
+        val items = sent.getJSONArray("items")
+        assertEquals(20000, items.length())
+        for (i in listOf(9, 19999)) {
+            assertEquals("demo:7", items.getJSONObject(i).getString("online"))
+            assertEquals("远山", items.getJSONObject(i).getString("title"))
+        }
+        assertFalse(items.getJSONObject(0).has("title"))
+    }
+
     @Test fun relayUsesTheDeviceCommandAndNeverSendsOneSongAsTheWholeList() = runBlocking {
         val repository = localRepository()
         server.createContext("/api/client/v1/outputs/source/snapshot") { exchange ->

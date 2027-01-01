@@ -106,3 +106,44 @@ func TestTVQueueBodyBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestTVPhoneRandomKeepsFullSmallPool(t *testing.T) {
+	s, _, token := listServer(t, 650)
+	s.Remote = tv.NewRemote()
+	h := s.Handler()
+	for i, path := range []string{"", "?full_random=1"} {
+		id := fmt.Sprintf("tv%d", i)
+		s.Remote.Sync(id, tv.Heartbeat{Epoch: "e", Sequence: 1})
+		w := call(h, "POST", "/api/tv/outputs/"+id+"/commands"+path, token, `{"action":"load","source":"library_random"}`)
+		cmd := s.Remote.Sync(id, tv.Heartbeat{Epoch: "e", Sequence: 2}).Command
+		if w.Code != 202 || cmd == nil || len(cmd.Items) != []int{500, 650}[i] {
+			t.Fatal(path, w.Code, cmd == nil)
+		}
+	}
+}
+
+func TestTVRelaySkipsMissingAroundRepeatedCurrent(t *testing.T) {
+	s, _, token := listServer(t, 5)
+	s.Remote = tv.NewRemote()
+	h := s.Handler()
+	tracks := make([]tv.Ref, tv.MaxQueue+3)
+	for i := range tracks {
+		tracks[i].ID = 1
+	}
+	tracks[2].ID = 9999
+	tracks[10001].ID = 3
+	tracks[10003].ID = 4
+	tracks[19000].ID = 9999
+	s.Remote.Sync("dlna-source", tv.Heartbeat{Epoch: "a", Sequence: 1, Playback: tv.Playback{Revision: "r", Entry: "e", Count: len(tracks), Index: 10002, Queue: tracks, Current: tracks[10002]}})
+	s.Remote.Sync("tv", tv.Heartbeat{Epoch: "b", Sequence: 1})
+	w := call(h, "POST", "/api/tv/outputs/tv/commands", token, `{"action":"load","from":{"output":"tv:dlna-source","revision":"r","entry":"e"},"position_ms":1234}`)
+	c := s.Remote.Sync("tv", tv.Heartbeat{Epoch: "b", Sequence: 2}).Command
+	if w.Code != 202 || c == nil || len(c.Items) != tv.MaxQueue || c.Total != tv.MaxQueue+1 || c.Position != 1234 || c.Items[c.Index-1].ID != 3 || c.Items[c.Index].ID != 1 || c.Items[c.Index+1].ID != 4 {
+		t.Fatal(w.Code, c == nil)
+	}
+	for _, ref := range c.Items {
+		if ref.ID == 9999 {
+			t.Fatal("失效歌曲仍在接力列表")
+		}
+	}
+}

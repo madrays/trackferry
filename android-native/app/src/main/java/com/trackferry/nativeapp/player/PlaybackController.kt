@@ -1417,22 +1417,25 @@ class PlaybackController(
                 val useServer = online && !network.isOffline && (track == null || total != null)
                 val target = if (!onPhone) activeRemoteTarget() else null
                 check(onPhone || before.outputTargetId == "local" || target != null) { "找不到目标播放设备" }
+                if (useServer && target?.kind == OutputKind.Tv) {
+                    network.playTvSource(target, folder, sort, track, mode.wire)
+                    if (current()) store.showSuccess("已送往 ${target.name}")
+                    return@launch
+                }
                 val view = when {
                     !useServer -> null
                     folder == null -> api.library(sort, track, mode, total)
                     else -> try { api.folder(folder, mode) } catch (_: java.io.IOException) { null }
                 }
                 if (!current()) return@launch
-                val longTv = target?.kind == OutputKind.Tv && (view?.optInt("total") ?: 0) > ListRules.MAX_QUEUE
-                if (view != null && target != null && (longTv || target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast))) {
+                if (view != null && target != null && target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast)) {
                     val from = JSONObject().put("session", view.getString("id"))
                     network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), 0,
                         if (folder == null) 0L else view.getLong("position_ms"), view.getString("mode"),
                         playlistId = folder?.let { view.optString("playlist_id").ifBlank { it.playbackId } },
                         sessionMs = if (folder == null) 0L else System.currentTimeMillis(),
                         listName = view.optString("list"), drift = false, from = from).getOrThrow()
-                    if (current()) store.showSuccess(if (longTv) "共 ${view.getInt("total")} 首，电视本次播放 ${ListRules.MAX_QUEUE} 首"
-                        else "已送往 ${target.name}")
+                    if (current()) store.showSuccess("已送往 ${target.name}")
                     return@launch
                 }
                 val session = try { view?.let { api.read(it) } } catch (e: java.io.IOException) {
@@ -1874,7 +1877,7 @@ class PlaybackController(
         } else null
         val sourceTracks = incoming?.tracks ?: sourceSnap?.tracks ?: sourceTv?.tracks ?: s.queue
         val sourceIndex = incoming?.index ?: sourceSnap?.index ?: sourceTv?.index ?: s.currentIndex
-        if (!moving && targetId != "local" && sourceTracks.size > ListRules.MAX_QUEUE) {
+        if (!moving && targetId != "local" && target.kind != OutputKind.Tv && sourceTracks.size > ListRules.MAX_QUEUE) {
             val bound = boundSession?.takeIf { it.tracks === sourceTracks && it.mode.wire == sourceMode }
             val id = try {
                 if (bound == null) sessions.save(sourceTracks, sourceIndex, s.playMode, sourcePosition)
@@ -1994,11 +1997,13 @@ class PlaybackController(
         // 场景 2：推往远程音箱或电视
         if (request != playRequest) return Result.failure(IllegalStateException("播放状态已变化，已取消接力"))
         onStage("正在等它接上…")
-        // 请求发出后，即使抽屉被销毁也要等到确认，完成输出切换和原设备暂停。
+        // 即使调用方已取消，也等确认，再按本次 load 编号撤回迟到的电视播放。
+        val caller = kotlinx.coroutines.currentCoroutineContext()[Job]
         return scope.async {
             if (remoteSkipRequest != null) endRemoteSwitch()
             store.setBuffering(true)
             try {
+                var undo: (suspend () -> Boolean)? = null
                 val res = netRepo.handoffToRemote(
                     target = target, queue = sourceTracks, index = sourceIndex, positionMs = sourcePosition,
                     mode = sourceMode, playlistId = sourcePlaylist,
@@ -2006,19 +2011,27 @@ class PlaybackController(
                     drift = sourceSnap?.drift ?: sourceTv?.drift ?: (sourceTracks.size == 1 && sourcePlaylist == null),
                     sessionMs = if (sourcePlaylist == null) 0L else System.currentTimeMillis(),
                     explicitItems = sourceSnap?.items?.takeIf { it.isNotEmpty() }, from = from,
+                    onUndo = { undo = it },
                 )
-                if (stale() || !session.current() || account != listening.partition) return@async expired()
+                val expiredOwner = stale() || !session.current() || account != listening.partition
+                val replaced = revision != handoffRevision
+                val changed = request != playRequest || prevTargetId == "local" &&
+                    (s.queue !== store.state.value.queue || s.playMode != store.state.value.playMode)
+                val switched = store.state.value.outputTargetId != prevTargetId
+                if (target.kind == OutputKind.Tv && res.isSuccess &&
+                    (expiredOwner || replaced || changed || switched || caller?.isActive == false)) {
+                    val paused = undo?.invoke() == true
+                    return@async Result.failure<String>(IllegalStateException(
+                        if (paused) "已取消接力" else "已取消接力，电视未确认暂停"))
+                }
+                if (expiredOwner) return@async expired()
                 res.exceptionOrNull()?.let { return@async Result.failure<String>(it) }
-                if (revision != handoffRevision) return@async Result.failure<String>(IllegalStateException("接力已被新操作取代"))
-                if (request != playRequest || prevTargetId == "local" && (s.queue !== store.state.value.queue || s.playMode != store.state.value.playMode)) {
+                if (replaced) return@async Result.failure<String>(IllegalStateException("接力已被新操作取代"))
+                if (changed || switched) {
                     val paused = netRepo.sendRemoteControl(target, "pause").isSuccess
                     return@async Result.failure<String>(IllegalStateException(
                         if (paused) "播放状态已变化，已取消接力" else "播放状态已变化，已取消接力，但${target.name}未确认暂停",
                     ))
-                }
-                if (store.state.value.outputTargetId != prevTargetId) {
-                    netRepo.sendRemoteControl(target, "pause")
-                    return@async Result.failure<String>(IllegalStateException("播放设备已切换"))
                 }
                 if (targetId == prevTargetId) confirmedSearch(sourceTracks[sourceIndex])
                 if (prevTargetId == "local") {
@@ -2034,6 +2047,12 @@ class PlaybackController(
                 }
                 if (moving) store.setBuffering(false)
                 val paused = pauseSource()
+                if (!paused && target.kind == OutputKind.Tv && sameHandoff() && request == playRequest) {
+                    val withdrawn = undo?.invoke() == true
+                    if (withdrawn && sameHandoff() && request == playRequest) selectOutputForControl(prevTargetId)
+                    return@async Result.failure<String>(IllegalStateException(
+                        if (withdrawn) "原设备未确认暂停，已撤回电视播放" else "请检查原设备和电视的播放状态"))
+                }
                 if (stale()) return@async expired()
                 if (paused && sameHandoff() && request == playRequest && store.state.value.notice === s.notice) {
                     store.setErrorMessage(null)

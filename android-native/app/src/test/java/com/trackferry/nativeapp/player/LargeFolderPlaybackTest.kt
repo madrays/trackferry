@@ -223,6 +223,7 @@ class LargeFolderPlaybackTest {
             phone.store.setPlayMode(PlayMode.Sequential)
             phone.startFolder(folder)
             phonePaused = false
+            creation = JSONObject()
             for (confirmed in listOf(false, true)) {
                 tvConfirmed = confirmed
                 val moving = async { phone.switchOutputTo("tv") }
@@ -230,17 +231,22 @@ class LargeFolderPlaybackTest {
                 assertEquals(confirmed, moving.await().isSuccess)
                 assertEquals(confirmed, phonePaused)
                 assertEquals(if (confirmed) "tv" else "local", phone.store.state.value.outputTargetId)
-                assertEquals("q", handoff.getJSONObject("from").getString("session"))
+                assertEquals(0, creation.length())
+                val items = handoff.getJSONArray("items")
+                assertEquals(20000, items.length())
+                assertEquals(20000, items.getJSONObject(handoff.getInt("index")).getInt("id"))
                 assertEquals(playlist, handoff.getString("playlist_id"))
                 assertEquals(7200L, handoff.getLong("position_ms"))
                 assertTrue(handoff.getBoolean("wait_for_confirmation"))
-                assertFalse(handoff.has("items"))
+                assertFalse(handoff.has("from"))
             }
             handoff = JSONObject()
             phone.startFolder(folder.copy(trackId = "170000"))
-            assertEquals(170000, creation.getInt("track_id"))
-            assertEquals("q", handoff.getJSONObject("from").getString("session"))
-            assertEquals(0L, handoff.getLong("position_ms"))
+            assertEquals(0, creation.length())
+            assertEquals("folder", handoff.getString("source"))
+            assertEquals(170000, handoff.getInt("track_id"))
+            assertEquals("recursive", handoff.getString("only"))
+            assertEquals("title", handoff.getString("order"))
         } finally { phone.shutdown() }
     }
 

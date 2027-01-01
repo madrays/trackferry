@@ -2131,6 +2131,49 @@ class NetworkRepository(
         return if (raw.contains(':')) raw else "${track.sourceKey.ifBlank { "online" }}:$raw"
     }
 
+    // 撤回只能发到原地址、用原凭据和那一次 load 的编号，不能切到新账号后再找设备。
+    private fun undoTvLoad(base: String, token: String, target: String, load: String): suspend () -> Boolean = {
+        withContext(Dispatchers.IO) {
+            load.isNotBlank() && postAdminJson(base, token, "POST", "/api/client/v1/outputs/${encodePathSegment(target)}/commands",
+                JSONObject().put("action", "pause").put("load_id", load).put("wait_for_confirmation", true))
+                .getOrNull()?.optBoolean("confirmed") == true
+        }
+    }
+
+    private suspend fun tvLoad(owner: ListSession, target: OutputTarget, body: JSONObject, total: Int = 0,
+                               onUndo: ((suspend () -> Boolean) -> Unit)? = null): Boolean = withContext(Dispatchers.IO) {
+        check(homeAllowed) { "当前使用纯听模式" }
+        val (base, token) = resolveConnection() ?: error("未连接服务器")
+        owner.checkCurrent()
+        val path = "/api/client/v1/outputs/${encodePathSegment(target.id)}/commands" +
+            when {
+                total > ListRules.MAX_QUEUE -> "?total=$total"
+                body.optString("source") == "library_random" -> "?full_random=1"
+                else -> ""
+            }
+        val reply = postAdminJson(base, token, "POST", path,
+            body.put("action", "load").put("wait_for_confirmation", true)).getOrThrow()
+        check(reply.optBoolean("confirmed")) { "电视未确认接力，原设备继续播放" }
+        onUndo?.invoke(undoTvLoad(base, token, target.id, reply.optJSONObject("command")?.optString("id").orEmpty()))
+        true
+    }
+
+    internal suspend fun playTvSource(target: OutputTarget, folder: FolderPlayback?, sort: String, track: Track?, mode: String) {
+        val source = if (folder != null) "folder" else if (track == null) "library_random" else "library"
+        val body = JSONObject().put("source", source).put("mode", mode).put("order", sort)
+        if (folder != null) {
+            body.put("source_id", folder.id).put("only", if (folder.recursive) "recursive" else "direct")
+                .put("from_start", folder.restart).put("playlist_id", folder.playbackId).put("session_ms", System.currentTimeMillis())
+            folder.saved?.let { body.put("position_ms", it.positionMs) }
+        }
+        (folder?.selected ?: track?.id)?.let {
+            val id = it.toLongOrNull()
+            check(id != null && id > 0) { "曲目已移走，请刷新" }
+            body.put("track_id", id)
+        }
+        tvLoad(ListSession(), target, body)
+    }
+
     suspend fun handoffToRemote(
         target: OutputTarget,
         queue: List<Track>,
@@ -2143,6 +2186,7 @@ class NetworkRepository(
         sessionMs: Long = 0L,
         explicitItems: List<HandoffRefItem>? = null,
         from: JSONObject? = null,
+        onUndo: ((suspend () -> Boolean) -> Unit)? = null,
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
@@ -2152,13 +2196,37 @@ class NetworkRepository(
             val owner = ListSession()
             return runCatching {
                 check(target.kind != OutputKind.Local) { "请选择远端设备" }
-                val source = from ?: JSONObject().put("session", PlaySessions(owner).save(
+                val body = JSONObject().put("mode", mode).put("position_ms", positionMs.coerceAtLeast(0))
+                    .put("playlist_id", playlistId).put("list", listName).put("drift", drift).put("session_ms", sessionMs)
+                if (target.kind == OutputKind.Tv) {
+                    if (from != null) body.put("from", from)
+                    else withContext(Dispatchers.Default) {
+                        val size = ListRules.MAX_QUEUE
+                        val offset = (index - size / 2).coerceIn(0, queue.size - size)
+                        val positions = if (mode == "shuffle") {
+                            val order = IntArray(queue.size) { it }
+                            order[0] = index
+                            order[index] = 0
+                            for (i in 1 until size) {
+                                val j = kotlin.random.Random.nextInt(i, order.size)
+                                val next = order[j]
+                                order[j] = order[i]
+                                order[i] = next
+                            }
+                            order
+                        } else null
+                        val refs = JSONArray()
+                        repeat(size) { refs.put(queue[positions?.get(it) ?: (offset + it)].songRef()) }
+                        body.put("items", refs).put("index", if (positions == null) index - offset else 0)
+                    }
+                    owner.checkCurrent()
+                    return@runCatching tvLoad(owner, target, body, if (from == null) queue.size else 0, onUndo)
+                }
+                body.put("from", from ?: JSONObject().put("session", PlaySessions(owner).save(
                     queue, index, com.trackferry.nativeapp.model.PlayMode.entries.first { it.wire == mode }, positionMs,
-                ))
+                )))
                 owner.checkCurrent()
                 check(homeAllowed) { "当前使用纯听模式" }
-                val body = JSONObject().put("from", source).put("mode", mode).put("position_ms", positionMs.coerceAtLeast(0))
-                    .put("playlist_id", playlistId).put("list", listName).put("drift", drift).put("session_ms", sessionMs)
                 val id = encodePathSegment(target.id)
                 val path = if (target.kind == OutputKind.XiaoAi) "/api/devices/$id/handoff" else {
                     body.put("action", "load").put("wait_for_confirmation", true)
@@ -2204,7 +2272,9 @@ class NetworkRepository(
         return if (target.kind == OutputKind.XiaoAi) {
             apiService.speakerHandoffReceive(baseUrl, token, target.id, payload)
         } else {
-            apiService.handoff(baseUrl, token, payload)
+            apiService.handoff(baseUrl, token, payload) { load ->
+                if (target.kind == OutputKind.Tv) onUndo?.invoke(undoTvLoad(baseUrl, token, target.id, load))
+            }
         }
     }
 

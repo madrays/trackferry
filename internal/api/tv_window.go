@@ -53,7 +53,8 @@ func tvWindow[T any](rows []T, index int, shuffle bool) ([]T, int) {
 
 // 旧电视、车机存歌、加入歌单仍要整份。只有明确请求播放窗口或配对电视的 load 才在这里放开上限。
 func (s *Server) tvList(w http.ResponseWriter, r *http.Request, source, id, name string, picks []int64, only, order string, window, kept bool) (string, []listSong, *listSource, int, bool) {
-	if window && source == "library_random" && s.Library.Snapshot().Len() > tv.MaxQueue {
+	// 手机的曲库随机原来通过播放会话取整轮，小曲库也不受电视首页 500 首限制。
+	if window && source == "library_random" && (s.Library.Snapshot().Len() > tv.MaxQueue || r.URL.Query().Get("full_random") == "1") {
 		ids := s.Library.RandomIDs(math.MaxInt)
 		if len(ids) == 0 {
 			writeError(w, 404, "empty", "曲库随机播放里没有可放的歌")
