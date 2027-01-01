@@ -63,15 +63,22 @@
                             <TextBlock x:Name="FocusTitleText" Text="" FontSize="17" FontWeight="Bold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" />
                             <TextBlock x:Name="FocusArtistText" Text="" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
-                        <Button x:Name="FocusActionButton" Style="{StaticResource TfPlayButtonStyle}"
-                            Grid.Column="1"
-                            Click="OnPlayFocusedTrackClick"
-                            Width="40"
-                            Height="40"
-                            ToolTipService.ToolTip="从这首歌开始放">
+                        <!-- 这里会切成搜索图标，圆底由按钮画。播放条等处的圆底由 PlayOrb 自绘。 -->
+                        <Button x:Name="FocusActionButton" Style="{StaticResource DefaultButtonStyle}"
+                            Grid.Column="1" Click="OnPlayFocusedTrackClick" IsEnabled="False"
+                            Width="40" Height="40" CornerRadius="20" Padding="0" BorderThickness="0"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Background="{ThemeResource TfStoneBrush}" Foreground="{ThemeResource TfOnStoneBrush}"
+                            UseSystemFocusVisuals="True" FocusVisualPrimaryBrush="{ThemeResource TfInkBrush}"
+                            FocusVisualSecondaryBrush="{ThemeResource TfBgBrush}">
+                            <Button.Resources>
+                                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="TfStoneHiBrush" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{ThemeResource TfInkColor}" />
+                                <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="{ThemeResource TfInk2Color}" />
+                            </Button.Resources>
                             <Grid>
                                 <controls:MorphIcon x:Name="FocusPlayIcon" Kind="Play" Size="14" />
-                                <FontIcon x:Name="FocusSearchIcon" Foreground="{ThemeResource TfInkBrush}" Glyph="&#xE721;" FontSize="14" Visibility="Collapsed" />
+                                <FontIcon x:Name="FocusSearchIcon" Foreground="{ThemeResource TfOnStoneBrush}" Glyph="&#xE721;" FontSize="14" Visibility="Collapsed" />
                             </Grid>
                         </Button>
                     </Grid>

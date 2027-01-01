@@ -122,7 +122,7 @@ public sealed partial class OnlineShelfPage : Page
         DeadBar.IsOpen = dead > 0;
         FilterBox.Visibility = d.Total > 30 ? Visibility.Visible : Visibility.Collapsed;
 
-        EntriesTable.BindTracks(PlayableTracks());
+        EntriesTable.BindTracks(PlayableTracks(), albumTrackNumbers: _shelf.Kind == "album");
         RenderMissing();
     }
 

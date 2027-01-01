@@ -15,6 +15,80 @@ public sealed class LargeListTests
         TimeSpan.FromMinutes(3), "flac", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
 
     [Fact]
+    public async Task PositionsFollowTheVisibleListIncludingRepeatedAndUnavailableSongs()
+    {
+        var view = new LibraryViewModel();
+        var first = Song(1) with { TrackNumber = 1 };
+        var second = Song(2) with { TrackNumber = 2, IsMissing = true };
+        var third = Song(3) with { TrackNumber = 3 };
+        var rows = view.DisplayedTracks;
+        void Check(params TrackItem[] expected)
+        {
+            Assert.Equal(expected.Length, rows.Count);
+            for (var i = 0; i < expected.Length; i++)
+            {
+                Assert.Same(expected[i], rows[i]);
+                Assert.Equal((i + 1).ToString(), view.RowNumber(i, rows[i]));
+            }
+        }
+
+        await view.LoadExplicitTracks([first, first, second]);
+        await view.AppendTracks([second, third]);
+        Check(first, first, second, second, third);
+        Assert.Null(view.PlayableSearchRow(2, second));
+        await view.ToggleSort(TrackSortColumn.Title);
+        await view.ToggleSort(TrackSortColumn.Title);
+        Check(third, second, second, first, first);
+        Assert.Empty(view.RowNumber(0, first));
+        Assert.Empty(view.RowNumber(0, third with { }));
+        view.SetFilter(second.Title);
+        Check(second, second);
+        Assert.Empty(view.RowNumber(2, second));
+        view.SetFilter("");
+        rows.RemoveAt(0);
+        Check(second, second, first, first);
+        rows.Move(3, 0);
+        Check(first, second, second, first);
+        rows.Insert(1, third);
+        Check(first, third, second, second, first);
+        Assert.Empty(view.RowNumber(-1, first));
+        Assert.Empty(view.RowNumber(0, null));
+        Assert.Equal(3, third.TrackNumber);
+    }
+
+    [Fact]
+    public async Task AlbumTrackNumbersStayWithTheDiscAndDoNotLeakIntoTheNextList()
+    {
+        var view = new LibraryViewModel();
+        var songs = new[] { Song(1), Song(2) with { TrackNumber = 2 }, Song(3), Song(4) with { TrackNumber = 2 } };
+        await view.LoadExplicitTracks(songs, albumTrackNumbers: true);
+        string[] Numbers() => view.DisplayedTracks.Select((track, i) => view.RowNumber(i, track)).ToArray();
+        Assert.Equal(new[] { "1", "2", "1", "2" }, Numbers());
+        await view.ToggleSort(TrackSortColumn.Title);
+        await view.ToggleSort(TrackSortColumn.Title);
+        Assert.Equal(new[] { "2", "1", "2", "1" }, Numbers());
+        view.SetFilter(songs[3].Title);
+        Assert.Equal("2", Assert.Single(Numbers()));
+        await view.LoadExplicitTracks(songs, filter: "");
+        Assert.Equal(new[] { "1", "2", "3", "4" }, Numbers());
+    }
+
+    [Fact]
+    public async Task AppendingPagesDoesNotRestartNumberingOrKeepOldPositionsAfterFiltering()
+    {
+        var view = new LibraryViewModel();
+        var page = Enumerable.Range(1, 80).Select(Song).ToArray();
+        await view.LoadExplicitTracks(page);
+        var next = Song(81);
+        await view.AppendTracks([next]);
+        Assert.Equal("81", view.RowNumber(80, next));
+        view.SetFilter(next.Title);
+        Assert.Equal("1", view.RowNumber(0, next));
+        view.Clear();
+        Assert.Empty(view.RowNumber(0, next));
+    }
+
+    [Fact]
     public async Task LateFavoritesCannotReplaceAllSongsAfterSwitchingTabs()
     {
         var requests = new LibraryPageRequests();

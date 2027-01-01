@@ -82,7 +82,7 @@ public sealed partial class AlbumDetailPage : Page
             PlayAlbumText.Text = "继续播放";
         }
 
-        AlbumTrackTable.BindTracks(_tracks, _rememberProgress ? _albumPlaylistId : null, _ordered);
+        AlbumTrackTable.BindTracks(_tracks, _rememberProgress ? _albumPlaylistId : null, _ordered, albumTrackNumbers: true);
     }
 
     private bool HasResume => _rememberProgress && _resumeIndex >= 0 && _resumeIndex < _tracks.Count && (_resumeIndex > 0 || _resumePosition > TimeSpan.Zero);

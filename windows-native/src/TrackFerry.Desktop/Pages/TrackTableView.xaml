@@ -90,12 +90,10 @@
                             <ColumnDefinition Width="116" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock
-                            Text="{x:Bind TrackNumber}"
-                            FontSize="12"
-                            Foreground="{ThemeResource TfInk3Brush}"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center" />
+                        <!-- 大曲库的长序号也要完整显示，短序号保持原字号。 -->
+                        <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock x:Name="RowNumber" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
+                        </Viewbox>
 
                         <!-- 真实封面缩略图 + 曲名/来源 -->
                         <Grid Grid.Column="1" ColumnSpacing="11" VerticalAlignment="Center">
