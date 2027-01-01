@@ -110,7 +110,7 @@ type folderVideoPath struct {
 type folderNodeData struct {
 	node     FolderNode
 	children []string // 已按中文自然序排好的子目录 ID
-	byTitle  func() []folderEntry
+	byTitle  func(*index) []folderEntry
 	direct   []folderEntry
 	videos   []folderVideoPath // 只存本层视频，不进歌曲区间
 	lo, hi   int               // 整棵子树的曲目在 folderTree.flat 里的区间，用于子树随机排除
@@ -495,7 +495,7 @@ func buildFolderTree(x *index) *folderTree {
 		}
 		sortFolderEntries(x, n.direct, "source", order)
 		if len(n.direct) > listrules.MaxQueue {
-			n.byTitle = sync.OnceValue(func() []folderEntry { return largeFolderTitles(x, n.direct) })
+			n.byTitle = oncePerIndex(func(snapshot *index) []folderEntry { return largeFolderTitles(snapshot, n.direct) })
 		}
 		slices.SortFunc(n.videos, func(a, b folderVideoPath) int {
 			return cmp.Or(byName(path.Base(a.rel), path.Base(b.rel)), cmp.Compare(a.id, b.id))
@@ -892,7 +892,7 @@ func (v SyncSnapshot) FolderRows(id string, recursive bool, trackSort string) it
 			n := ft.nodes[nid]
 			entries := n.direct
 			if trackSort == "title" && n.byTitle != nil {
-				entries = n.byTitle()
+				entries = n.byTitle(x)
 			} else if order != nil && len(entries) > 1 {
 				entries = slices.Clone(entries)
 				sortFolderEntries(x, entries, trackSort, order)

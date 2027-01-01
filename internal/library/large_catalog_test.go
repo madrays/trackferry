@@ -7,6 +7,7 @@ import (
 	"testing"
 	"weak"
 
+	"trackferry/internal/listrules"
 	"trackferry/internal/store"
 )
 
@@ -189,4 +190,27 @@ func TestMarksReleaseRowsAndReuseOrder(t *testing.T) {
 	if first := lib.CatalogTracks(1, 0, "name").Items[0]; first.ID != 2 || first.Favorite {
 		t.Fatal(first)
 	}
+}
+
+func TestLargeFolderReleasesRowsBeforeFirstTitleSort(t *testing.T) {
+	rows := make([]store.TrackRow, listrules.MaxQueue+1)
+	for i := range rows {
+		rows[i] = store.TrackRow{ID: int64(i + 1), Path: fmt.Sprintf("%d.wav", i), Title: "B", Tagged: true}
+	}
+	rows[0].Title = "A"
+	lib := &Library{idx: newIndex(rows)}
+	root := lib.FolderTree().RootID
+	old := weak.Make(&lib.idx.rows[0])
+	lib.SetMarks(map[string]bool{"0.wav": true})
+	runtime.GC()
+	if old.Value() != nil {
+		t.Fatal("未按歌名排过的大目录仍持有旧歌曲数组")
+	}
+	for row := range lib.Snapshot().FolderRows(root, false, "title") {
+		if row.ID != 1 || !row.Favorite {
+			t.Fatal(row)
+		}
+		return
+	}
+	t.Fatal("大目录没有返回歌曲")
 }
