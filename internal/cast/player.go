@@ -56,6 +56,7 @@ type player struct {
 	sessionMS  int64
 	revision   string
 	entry      string
+	loadID     string // 本条目确认开播的加载指令。只在串行执行指令和曲终的 work 中读写。
 	entries    int
 	media      Media
 	last       Status
@@ -406,6 +407,7 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 	p.finished = false
 	p.entries++
 	p.entry = p.revision + "-" + strconv.Itoa(p.entries)
+	p.loadID = "" // 自动切歌、单曲重播也换了条目，不能再撤回上一次加载。
 	p.last = Status{State: Buffering, Position: pos, Volume: p.last.Volume}
 	p.mu.Unlock()
 	done := func(m Media) {
@@ -448,6 +450,7 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 func (p *player) do(ctx context.Context, c tv.Command) error {
 	p.mu.Lock()
 	n, index, state, revision := len(p.queue), p.index, p.last.State, p.revision
+	entry, url := p.entry, p.media.URL
 	p.mu.Unlock()
 	if (c.Action == "jump" || c.Action == "remove") && c.Revision != "" && c.Revision != revision {
 		return tv.ErrMoved // the list changed since the command was taken: that place is another song's now
@@ -472,7 +475,11 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 			start = 0
 		}
 		p.mu.Unlock()
-		return p.start(ctx, start, time.Duration(c.Position)*time.Millisecond)
+		if err := p.start(ctx, start, time.Duration(c.Position)*time.Millisecond); err != nil {
+			return err
+		}
+		p.loadID = c.ID
+		return nil
 	case "insert":
 		if len(c.Items) != 1 {
 			return errors.New("每次只加一首")
@@ -515,7 +522,31 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		}
 		return p.r.Play(ctx)
 	case "pause", "stop":
+		// 遥控器提交时只知道上次心跳。指令排队期间可能已经换歌，
+		// 也可能被别的应用接管，撤回前再核对设备实际加载的地址。
+		if c.Action == "pause" && c.UndoLoad == "" && (c.Entry != "" && c.Entry != entry || c.Revision != "" && c.Revision != revision) {
+			return tv.ErrMoved
+		}
+		if c.UndoLoad != "" {
+			if c.UndoLoad != p.loadID {
+				return tv.ErrMoved
+			}
+			st, err := p.r.Status(ctx)
+			if err != nil {
+				return err
+			}
+			if st.URL == "" || st.URL != url {
+				return tv.ErrMoved
+			}
+		}
 		p.mu.Lock()
+		if c.UndoLoad != "" {
+			if p.away || p.advancing || p.finished {
+				p.mu.Unlock()
+				return tv.ErrMoved
+			}
+			p.loadID = ""
+		}
 		p.held = true
 		away := p.away
 		p.mu.Unlock()
