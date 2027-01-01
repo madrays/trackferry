@@ -1040,7 +1040,13 @@ mod tests {
         }
     }
 
-    fn render_pair(ext: &str, ms: u32, cancel: bool, mode: ReplayGainMode) -> Vec<f32> {
+    fn render_pair(
+        ext: &str,
+        ms: u32,
+        cancel: bool,
+        mode: ReplayGainMode,
+        buffered: bool,
+    ) -> Vec<f32> {
         let output = Arc::new(Mutex::new(vec![]));
         let (tx, rx) = mpsc::channel();
         let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
@@ -1051,9 +1057,15 @@ mod tests {
         engine.set_volume(1.0).unwrap();
         engine.set_crossfade_ms(ms).unwrap();
         engine.set_replay_gain_mode(mode).unwrap();
-        engine
-            .play_file_sync(format!("../../testdata/seam/0.{ext}"), None, None, None)
-            .unwrap();
+        let path = format!("../../testdata/seam/0.{ext}");
+        if buffered {
+            let source = SymphoniaDecoder::open_file(path).unwrap();
+            let pcm = crate::pcm_buffer::BufferedPcm::start(Box::new(source), true, Arc::default())
+                .unwrap();
+            engine.load_prepared(Box::new(pcm), None, false).unwrap();
+        } else {
+            engine.play_file_sync(path, None, None, None).unwrap();
+        }
         let mut next = SymphoniaDecoder::open_file(format!("../../testdata/seam/1.{ext}")).unwrap();
         next.prime().unwrap();
         assert!(!engine.queue_next(1, Box::new(SynthAudioSource::new("test", 44100, 900))));
@@ -1077,7 +1089,7 @@ mod tests {
     #[test]
     fn gapless_output_matches_decoded_samples_after_startup_ramp() {
         for ext in ["flac", "mp3", "m4a"] {
-            let output = render_pair(ext, 0, false, ReplayGainMode::Off);
+            let output = render_pair(ext, 0, false, ReplayGainMode::Off, false);
             let mut expected = Vec::new();
             for i in 0..2 {
                 let mut src =
@@ -1098,9 +1110,20 @@ mod tests {
     }
 
     #[test]
+    fn range_decoder_keeps_sub_millisecond_frames_across_split_chunks() {
+        let direct = render_pair("flac", 50, false, ReplayGainMode::Album, false);
+        let streamed = render_pair("flac", 50, false, ReplayGainMode::Album, true);
+        assert_eq!(streamed.len(), direct.len());
+        assert!(streamed
+            .iter()
+            .zip(direct)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    #[test]
     fn overlap_uses_both_tracks_and_never_leaks_gain_or_cancelled_audio() {
-        let off = render_pair("flac", 0, false, ReplayGainMode::Off);
-        let faded = render_pair("flac", 50, false, ReplayGainMode::Track);
+        let off = render_pair("flac", 0, false, ReplayGainMode::Off, false);
+        let faded = render_pair("flac", 50, false, ReplayGainMode::Track, false);
         let start = 12137 - 2400;
         assert_eq!(faded.len(), off.len() - 2400);
         for i in 0..2400 {
@@ -1109,7 +1132,7 @@ mod tests {
             assert!((faded[start + i] - expected).abs() < 0.000001);
         }
         assert_eq!(&faded[12137..], &off[12137 + 2400..]);
-        let cancelled = render_pair("flac", 50, true, ReplayGainMode::Off);
+        let cancelled = render_pair("flac", 50, true, ReplayGainMode::Off, false);
         assert_eq!(&cancelled, &off[..12137]);
     }
 

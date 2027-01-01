@@ -18,6 +18,7 @@ struct Chunk {
     generation: u64,
     data: AudioResult<Vec<f32>>,
     end_ms: u64,
+    frames_left: Option<u64>,
 }
 
 pub(crate) struct BufferedPcm {
@@ -29,6 +30,7 @@ pub(crate) struct BufferedPcm {
     read_generation: Arc<ReadGeneration>,
     pending: Vec<f32>,
     pending_end_ms: u64,
+    frames_after_pending: Option<u64>,
     position_ms: u64,
     seekable: bool,
     ended: bool,
@@ -42,6 +44,7 @@ impl BufferedPcm {
     ) -> AudioResult<Self> {
         let format = source.format_info().clone();
         let gain = source.replay_gain();
+        let frames_after_pending = source.remaining_frames();
         let capacity = (format.sample_rate as usize * 3)
             .div_ceil(FRAMES_PER_CHUNK)
             .max(1);
@@ -60,6 +63,7 @@ impl BufferedPcm {
             read_generation,
             pending: Vec::new(),
             pending_end_ms: 0,
+            frames_after_pending,
             position_ms: 0,
             seekable,
             ended: false,
@@ -99,6 +103,7 @@ fn decode(
                 generation,
                 data: Err(error),
                 end_ms: source.position_ms(),
+                frames_left: source.remaining_frames(),
             });
             ended = pending.is_some();
         }
@@ -111,6 +116,7 @@ fn decode(
                 generation,
                 data: result,
                 end_ms: source.position_ms(),
+                frames_left: source.remaining_frames(),
             }
         });
         match chunks.try_send(chunk) {
@@ -125,6 +131,12 @@ fn decode(
 }
 
 impl PcmSource for BufferedPcm {
+    fn remaining_frames(&self) -> Option<u64> {
+        let pending = self.pending.len() / self.format.channels.max(1) as usize;
+        self.frames_after_pending
+            .map(|n| n.saturating_add(pending as u64))
+    }
+
     fn replay_gain(&self) -> crate::tags::ReplayGain {
         self.gain
     }
@@ -146,6 +158,7 @@ impl PcmSource for BufferedPcm {
                 Ok(chunk) if chunk.generation == self.generation => {
                     self.pending = chunk.data?;
                     self.pending_end_ms = chunk.end_ms;
+                    self.frames_after_pending = chunk.frames_left;
                     if self.pending.is_empty() {
                         self.ended = true;
                         return Ok(0);
@@ -184,6 +197,7 @@ impl PcmSource for BufferedPcm {
             })
             .map_err(|_| AudioError::Internal("音频解码线程已退出".to_owned()))?;
         self.pending.clear();
+        self.frames_after_pending = None;
         self.ended = false;
         Ok(self.position_ms)
     }

@@ -48,25 +48,33 @@ impl Overlap {
     ) -> bool {
         let channels = self.source.format_info().channels.max(1) as usize;
         let count = (samples.len() / channels).min((self.total - self.done) as usize);
-        let read = self.source.read_frames(&mut self.tail, count).unwrap_or(0);
         let old = self.tags.limiter(mode).linear_gain();
         let new = gain.linear_gain();
-        for (i, frame) in samples.chunks_exact_mut(channels).enumerate() {
-            let t = if i >= read {
-                1.0
-            } else {
-                (self.done + i as u64 + 1) as f32 / self.total as f32
-            };
-            for (j, s) in frame.iter_mut().enumerate() {
-                let prev = if i < read {
-                    self.tail[i * channels + j]
-                } else {
-                    0.0
-                };
-                *s = prev * old * (1.0 - t) + *s * new * t;
+        // 淡化起点可能落在一个网络解码块中间。先读完这个块，再取后续块，短读不等于曲终。
+        let mut mixed = 0;
+        while mixed < count {
+            let read = self
+                .source
+                .read_frames(&mut self.tail, count - mixed)
+                .unwrap_or(0);
+            if read == 0 {
+                break;
             }
+            for (i, frame) in samples[mixed * channels..(mixed + read) * channels]
+                .chunks_exact_mut(channels)
+                .enumerate()
+            {
+                let t = (self.done + i as u64 + 1) as f32 / self.total as f32;
+                for (j, s) in frame.iter_mut().enumerate() {
+                    *s = self.tail[i * channels + j] * old * (1.0 - t) + *s * new * t;
+                }
+            }
+            mixed += read;
+            self.done += read as u64;
         }
-        self.done += read as u64;
-        self.done == self.total || read < count
+        for sample in &mut samples[mixed * channels..] {
+            *sample *= new;
+        }
+        self.done == self.total || mixed < count
     }
 }
