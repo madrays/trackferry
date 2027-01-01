@@ -121,8 +121,7 @@ func (l *Library) publishCues(ctx context.Context, batch map[string]store.TrackR
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	x := *l.idx
-	x.rows = slices.Clone(x.rows)
+	x := l.copyForMarks()
 	x.twins = maps.Clone(x.twins)
 	for _, t := range batch {
 		i := x.byID[t.ID]
@@ -134,7 +133,7 @@ func (l *Library) publishCues(ctx context.Context, batch map[string]store.TrackR
 		}
 		copyMeasurement(dst, t)
 	}
-	l.idx = &x
+	l.idx = x
 	l.publishVersions(v, len(batch))
 	return nil
 }

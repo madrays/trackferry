@@ -84,6 +84,7 @@ func TestCuePublicationDoesNotReload(t *testing.T) {
 	l.CueCache = &fakeCueCache{}
 	finishCueScan(t, l, 0)
 	before := l.Snapshot()
+	l.randomBlocked(l.index())
 	loads := 0
 	l.SetLoadHook(func(context.Context) { loads++ })
 	start := time.Now()
@@ -93,6 +94,9 @@ func TestCuePublicationDoesNotReload(t *testing.T) {
 		}
 	}
 	t.Logf("%d songs, six foreground measurements: %v, reloads=%d", n, time.Since(start), loads)
+	if l.randomCache.index != nil && l.randomCache.index != l.index() {
+		t.Error("random exclusions retain songs from before publication")
+	}
 	if loads != 0 {
 		t.Errorf("rebuilt whole library %d times", loads)
 	}
