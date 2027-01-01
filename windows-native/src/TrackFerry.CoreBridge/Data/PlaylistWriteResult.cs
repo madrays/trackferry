@@ -37,7 +37,7 @@ public sealed record PlaylistWriteResult(IReadOnlyList<PlaylistWriteTarget> Targ
         t.Message.Length > 0 && !t.Ok ? t.Message : t.Status == "unchanged" && t.Unchanged == 1 ? "歌单中已有这首歌" :
         string.Join("，", t.Rows(null).Select(r => r.Title))));
 
-    internal static PlaylistWriteResult Unconfirmed(IEnumerable<string> ids, string reason) =>
+    public static PlaylistWriteResult Unconfirmed(IEnumerable<string> ids, string reason) =>
         new(ids.Distinct().Select(id => new PlaylistWriteTarget(id, "unconfirmed", Message: reason)).ToArray());
 
     internal static PlaylistWriteResult Read(JsonElement root, IReadOnlyList<string> ids, bool single)
