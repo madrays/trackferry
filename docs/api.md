@@ -572,3 +572,5 @@ Android TV 使用独立的 HTTPS 端口（默认 `18562`）。`/api/tv/v1/info` 
 | `POST /api/update/install` | 安装最新版本并重启 |
 | `PUT /api/update/early` `{"on":true}` | 飞牛应用包的「抢先更新」开关，其他部署方式返回 `409 no_early` |
 | `PUT /api/update/proxy` | 设置更新用的代理 `{"proxy": "http://192.168.1.2:7890"}`，空字符串为直接连接 |
+
+诊断包的 `runtime` 在导出时记录内存，单位均为字节，无法读取的项省略。Linux 的 `rss_bytes` 是进程当时的常驻内存。`heap_live_bytes` 是 Go 上次垃圾回收标记的存活对象大小，`heap_alloc_bytes` 包括尚未回收的对象，`heap_inuse_bytes` 还包括使用中的堆内存块里的空隙。`sys_bytes` 是 Go 向系统申请的总量，其中堆占 `heap_sys_bytes`，已归还系统的空闲堆占 `heap_released_bytes`。申请量不能直接当成常驻内存。导出不会主动触发垃圾回收。

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,6 +106,54 @@ func shortHash(v string) string {
 	}
 	h := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(h[:6])
+}
+
+// Linux 的 statm 第二列是当前常驻页数。读不到时不拿峰值或 Go 堆大小代替。
+func residentBytes(statm string) uint64 {
+	fields := strings.Fields(statm)
+	if len(fields) < 2 {
+		return 0
+	}
+	pages, err := strconv.ParseUint(fields[1], 10, 64)
+	size := uint64(os.Getpagesize())
+	if err != nil || pages > ^uint64(0)/size {
+		return 0
+	}
+	return pages * size
+}
+
+func (s *Server) diagnosticRuntime() map[string]any {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	info := map[string]any{
+		"version":             s.Build.Version,
+		"commit":              s.Build.Commit,
+		"go_version":          runtime.Version(),
+		"os":                  runtime.GOOS,
+		"arch":                runtime.GOARCH,
+		"packaged":            s.Packaged,
+		"ffmpeg":              s.Stream != nil && s.Stream.FFmpeg(),
+		"started_at":          s.Boot.StartedAt.UTC().Format(time.RFC3339),
+		"heap_alloc_bytes":    m.HeapAlloc,
+		"heap_inuse_bytes":    m.HeapInuse,
+		"heap_sys_bytes":      m.HeapSys,
+		"heap_released_bytes": m.HeapReleased,
+		"sys_bytes":           m.Sys,
+	}
+	// 读取上次回收标记的存活量，导出时不主动回收。
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(live)
+	if v := live[0].Value; v.Kind() == metrics.KindUint64 && v.Uint64() > 0 {
+		info["heap_live_bytes"] = v.Uint64()
+	}
+	if runtime.GOOS == "linux" {
+		if raw, err := os.ReadFile("/proc/self/statm"); err == nil {
+			if rss := residentBytes(string(raw)); rss > 0 {
+				info["rss_bytes"] = rss
+			}
+		}
+	}
+	return info
 }
 
 // diagnosticsExport 导出不含任何凭据、家庭地址或对话原文的脱敏诊断报告 JSON。
@@ -310,18 +359,9 @@ func (s *Server) diagnosticsExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	report := map[string]any{
-		"generated_at": now.UTC().Format(time.RFC3339),
-		"notice":       "已自动脱敏：不包含账号密码、令牌、Cookie、Subsonic 地址与用户名、取流令牌、家庭地址及语音对话原文。",
-		"runtime": map[string]any{
-			"version":    s.Build.Version,
-			"commit":     s.Build.Commit,
-			"go_version": runtime.Version(),
-			"os":         runtime.GOOS,
-			"arch":       runtime.GOARCH,
-			"packaged":   s.Packaged,
-			"ffmpeg":     s.Stream != nil && s.Stream.FFmpeg(),
-			"started_at": s.Boot.StartedAt.UTC().Format(time.RFC3339),
-		},
+		"generated_at":           now.UTC().Format(time.RFC3339),
+		"notice":                 "已自动脱敏：不包含账号密码、令牌、Cookie、Subsonic 地址与用户名、取流令牌、家庭地址及语音对话原文。",
+		"runtime":                s.diagnosticRuntime(),
 		"stream_endpoints":       streamEndpoints,
 		"devices":                dlist,
 		"stereo_pairs":           stereoList,
