@@ -2,8 +2,10 @@ package library
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"testing"
+	"weak"
 
 	"trackferry/internal/store"
 )
@@ -149,5 +151,42 @@ func TestRoundKeepsDrawOrderWithinArtistTurns(t *testing.T) {
 	}
 	if got := (&Library{idx: newIndex(grouped)}).Round(42); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// 未打开过的目录和排序不能把旧数组挂在新快照上。已排好的顺序只含下标，
+// 改收藏后应继续复用，并从当前快照读取红心。
+func TestMarksReleaseRowsAndReuseOrder(t *testing.T) {
+	lib := &Library{idx: newIndex([]store.TrackRow{
+		{ID: 1, Path: "a", Title: "歌2", Artist: "甲", AddedMS: 2},
+		{ID: 2, Path: "b", Title: "歌1", Artist: "乙", AddedMS: 1},
+	})}
+	added := lib.idx.trackPositions("added")
+	old := weak.Make(&lib.idx.rows[0])
+	lib.SetMarks(map[string]bool{"b": true})
+	runtime.GC()
+	if old.Value() != nil {
+		t.Fatal("首次改收藏后仍持有旧歌曲数组")
+	}
+	if &lib.idx.trackPositions("added")[0] != &added[0] {
+		t.Fatal("重复按加入时间排序")
+	}
+	if first := lib.CatalogTracks(1, 0, "name").Items[0]; first.ID != 2 || !first.Favorite {
+		t.Fatal(first)
+	}
+
+	byName := lib.idx.trackPositions("name")
+	lib.RandomExcluded(1)
+	old = weak.Make(&lib.idx.rows[0])
+	lib.Mark("b", false)
+	runtime.GC()
+	if old.Value() != nil {
+		t.Fatal("单曲取消收藏后仍持有旧歌曲数组")
+	}
+	if &lib.idx.trackPositions("name")[0] != &byName[0] {
+		t.Fatal("重复按歌名排序")
+	}
+	if first := lib.CatalogTracks(1, 0, "name").Items[0]; first.ID != 2 || first.Favorite {
+		t.Fatal(first)
 	}
 }

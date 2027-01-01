@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"iter"
 	"slices"
-	"sync"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -23,26 +22,28 @@ func TrackPageSize(int) int {
 // trackOrder holds positions in index.rows, not copies: a library of tens of thousands of
 // songs keeps one int32 per song and order, and a page copies only its fifty rows.
 type trackOrder struct {
-	byAdded, byName func() []int32
+	byAdded, byName func(*index) []int32
 }
 
 // Each order is built on its own first request. The default page needs no collation keys.
-func trackOrderFor(rows []store.TrackRow) trackOrder {
-	positions := func() []int32 {
-		all := make([]int32, len(rows))
+func newTrackOrder() trackOrder {
+	positions := func(n int) []int32 {
+		all := make([]int32, n)
 		for i := range all {
 			all[i] = int32(i)
 		}
 		return all
 	}
-	byAdded := sync.OnceValue(func() []int32 {
-		all := positions()
+	byAdded := oncePerIndex(func(x *index) []int32 {
+		rows := x.rows
+		all := positions(len(rows))
 		slices.SortFunc(all, func(a, b int32) int {
 			return cmp.Or(cmp.Compare(rows[b].AddedMS, rows[a].AddedMS), cmp.Compare(rows[b].ID, rows[a].ID), cmp.Compare(a, b))
 		})
 		return all
 	})
-	byName := sync.OnceValue(func() []int32 {
+	byName := oncePerIndex(func(x *index) []int32 {
+		rows := x.rows
 		order := collate.New(language.Chinese, collate.IgnoreCase, collate.Numeric)
 		var buf collate.Buffer
 		keys := make([][]byte, len(rows))
@@ -50,7 +51,7 @@ func trackOrderFor(rows []store.TrackRow) trackOrder {
 			keys[i] = append([]byte(nil), order.KeyFromString(&buf, t.Title)...)
 			buf.Reset()
 		}
-		all := positions()
+		all := positions(len(rows))
 		slices.SortStableFunc(all, func(a, b int32) int {
 			if n := bytes.Compare(keys[a], keys[b]); n != 0 {
 				return n
@@ -64,9 +65,9 @@ func trackOrderFor(rows []store.TrackRow) trackOrder {
 
 func (x *index) trackPositions(sort string) []int32 {
 	if sort == "name" {
-		return x.tracks.byName()
+		return x.tracks.byName(x)
 	}
-	return x.tracks.byAdded()
+	return x.tracks.byAdded(x)
 }
 
 // CatalogRows goes through every song in the order CatalogTracks pages through them.

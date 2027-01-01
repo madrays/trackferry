@@ -312,9 +312,8 @@ func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.Tra
 	}
 	t.Favorite = on
 	l.mu.Lock()
-	x := *l.idx
-	if i, ok := x.byID[id]; ok {
-		x.rows = slices.Clone(x.rows)
+	if i, ok := l.idx.byID[id]; ok {
+		x := l.copyForMarks()
 		x.rows[i].Favorite = on
 		if o, read := x.stored[i]; read {
 			x.stored = maps.Clone(x.stored)
@@ -331,7 +330,7 @@ func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.Tra
 			}
 			x.twins[x.rows[i].ID] = ts
 		}
-		l.idx = &x
+		l.idx = x
 	}
 	l.mu.Unlock()
 	for _, w := range written {

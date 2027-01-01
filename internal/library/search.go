@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"trackferry/internal/names"
@@ -35,7 +36,7 @@ type index struct {
 	artists              []Artist // most songs first
 	catalog              catalog
 	tracks               trackOrder
-	folders              func() *folderTree
+	folders              func(*index) *folderTree
 	folderSources        []FolderSourceInfo
 	folderVideos         folderVideos
 	foldersAvailable     bool
@@ -47,6 +48,17 @@ type index struct {
 	twins                map[int64][]store.TrackRow // by the ID of a song shown, its copies in other sources (see twin)
 	filePlaylists        []FilePlaylist             // 从音乐文件夹 .m3u8/.m3u 扫描生成的只读歌单
 	filePlaylistByID     map[string]int
+}
+
+// 收藏变化会复制索引和歌曲数组。排序和目录仍可共享，但要在首次使用时
+// 取调用者的快照，不能让尚未执行的闭包留住旧快照。
+func oncePerIndex[T any](build func(*index) T) func(*index) T {
+	var once sync.Once
+	var value T
+	return func(x *index) T {
+		once.Do(func() { value = build(x) })
+		return value
+	}
 }
 
 var indexes atomic.Int64
@@ -156,8 +168,8 @@ func newIndex(rows []store.TrackRow) *index {
 		}
 	}
 	x.group()
-	x.catalog = catalogFor(x.albums, x.artists, rows, x.byArtist)
-	x.tracks = trackOrderFor(x.rows)
+	x.catalog = catalogFor(x.albums)
+	x.tracks = newTrackOrder()
 	x.withFolders(nil, defaultSourceOf)
 	return x
 }
@@ -175,7 +187,7 @@ func (x *index) withFolders(sources []FolderSourceInfo, sourceOf func(store.Trac
 			}
 		}
 	}
-	x.folders = folderTreeFor(x, sources, sourceOf)
+	x.folders = oncePerIndex(buildFolderTree)
 	return x
 }
 

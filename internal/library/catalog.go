@@ -24,7 +24,7 @@ type CatalogPage[T any] struct {
 }
 
 type catalog struct {
-	artists func() artistCatalog
+	artists func(*index) artistCatalog
 	albums  func() albumCatalog
 }
 
@@ -42,8 +42,9 @@ func catalogNameOrder() func(string, string) int {
 }
 
 // 首次打开歌手或专辑时只整理这一类。两边可并发，各自使用独立的排序器。
-func catalogFor(albums []Album, artists []Artist, rows []store.TrackRow, byArtist map[string][]int) catalog {
-	listArtists := sync.OnceValue(func() artistCatalog {
+func catalogFor(albums []Album) catalog {
+	listArtists := oncePerIndex(func(x *index) artistCatalog {
+		artists, rows, byArtist := x.artists, x.rows, x.byArtist
 		credited := make(map[string]Artist, len(byArtist))
 		for _, artist := range artists {
 			credited[names.Norm(artist.Name)] = artist
@@ -107,7 +108,8 @@ func paginateCatalog[T any](items []T, page int) CatalogPage[T] {
 }
 
 func (l *Library) CatalogArtists(page int, sort string) CatalogPage[Artist] {
-	catalog := l.index().catalog.artists()
+	x := l.index()
+	catalog := x.catalog.artists(x)
 	if sort == "name" {
 		return paginateCatalog(catalog.byName, page)
 	}

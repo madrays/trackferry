@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -283,7 +282,7 @@ func (l *Library) refreshFolderVideos() {
 	}
 	x := *l.idx
 	x.folderVideos = videos
-	x.folders = folderTreeFor(&x, x.folderSources, x.folderSource)
+	x.folders = oncePerIndex(buildFolderTree)
 	l.idx = &x
 }
 
@@ -305,16 +304,11 @@ func defaultSourceOf(t store.TrackRow) string {
 	}
 }
 
-func folderTreeFor(x *index, sources []FolderSourceInfo, sourceOf func(store.TrackRow) string) func() *folderTree {
+func buildFolderTree(x *index) *folderTree {
+	configured, sourceOf := x.folderSources, x.folderSource
 	if sourceOf == nil {
 		sourceOf = defaultSourceOf
 	}
-	return sync.OnceValue(func() *folderTree {
-		return buildFolderTree(x, sources, sourceOf)
-	})
-}
-
-func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(store.TrackRow) string) *folderTree {
 	tree := &folderTree{
 		nodes:       map[string]*folderNodeData{},
 		feiniuRoots: x.feiniuRoots,
@@ -717,7 +711,7 @@ func (x *index) folderTree() *folderTree {
 	if x.folders == nil {
 		return &folderTree{nodes: map[string]*folderNodeData{}}
 	}
-	return x.folders()
+	return x.folders(x)
 }
 
 // FoldersAvailable 报告当前曲库是否存在可用于构建目录树的路径数据。
