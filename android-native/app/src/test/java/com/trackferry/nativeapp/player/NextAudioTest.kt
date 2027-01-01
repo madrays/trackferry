@@ -142,6 +142,211 @@ class NextAudioTest {
         return File(checkNotNull(uri.path)).also { assertEquals("abcdef", it.readText()) }
     }
 
+    // 让尾部、暂停和旧回调按测试指定的顺序到来，不启动声卡。
+    private class PairPlayer(context: Application) : ExoPlayer by ExoPlayer.Builder(context).build() {
+        lateinit var listener: Player.Listener
+        private val items = mutableListOf<MediaItem>()
+        var at = 0L
+        var index = 0
+        var running = false
+        var opens = 0
+        var ended = false
+        override fun addListener(listener: Player.Listener) { this.listener = listener }
+        override fun setMediaItem(mediaItem: MediaItem) {
+            opens++
+            items.clear()
+            items.add(mediaItem)
+            index = 0
+            at = 0L
+            ended = false
+        }
+        override fun addMediaItem(mediaItem: MediaItem) { items.add(mediaItem) }
+        override fun removeMediaItem(position: Int) {
+            items.removeAt(position)
+            if (index > position) index--
+        }
+        override fun getMediaItemCount() = items.size
+        override fun getMediaItemAt(index: Int) = items[index]
+        override fun getCurrentMediaItem() = items.getOrNull(index)
+        override fun getCurrentMediaItemIndex() = index
+        override fun getDuration() = 180_000L
+        override fun getCurrentPosition() = at
+        override fun getTotalBufferedDuration() = 60_000L
+        override fun getPlaybackState() = if (ended) Player.STATE_ENDED else Player.STATE_READY
+        override fun getPlayWhenReady() = running
+        override fun isPlaying() = running && !ended
+        override fun seekTo(positionMs: Long) { at = positionMs }
+        override fun prepare() = Unit
+        override fun play() { running = true }
+        override fun pause() { running = false }
+        fun cross() {
+            at = 350L
+            index = 1
+            listener.onMediaItemTransition(items[1], Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        }
+    }
+
+    private fun withPair(test: suspend (PlaybackController, PairPlayer) -> Unit) = runBlocking {
+        val phone = PlaybackController(context, store, AudioDspController(), repo, SandboxAudioGenerator(context.cacheDir), cache, http)
+        val player = PairPlayer(context)
+        phone.attachExternalPlayer(player)
+        try {
+            phone.listening.bind(ClientMeInfo(serverId = "demo"), base) { true }
+            test(phone, player)
+        } finally { phone.release() }
+    }
+
+    private suspend fun PairPlayer.waitForNext(): MediaItem {
+        store.setBuffering(false)
+        at = 145_000L
+        withTimeout(5_000L) {
+            while (mediaItemCount != 2) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+                delay(5L)
+            }
+        }
+        return getMediaItemAt(1)
+    }
+
+    @Test fun preloadedFileIsAdoptedOnceEvenIfOfflineAndNoPlayingEventArrives() = withPair { phone, player ->
+        phone.playQueue(queue)
+        val key = checkNotNull(repo.preloadKey(queue[1], "320", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 8) { true }
+        val prepared = player.waitForNext()
+        val file = File(prepared.localConfiguration!!.uri.path!!)
+        assertEquals(6L, cache.preloads.usage.value.waitingBytes)
+        assertEquals(listOf("11"), repo.playHistory.value.map { it.trackId })
+        route = RouteStatus(RouteKind.Offline, serverId = "demo")
+        val previous = phone.occurrence
+        player.cross()
+        player.listener.onMediaItemTransition(prepared, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        player.listener.onPlaybackStateChanged(Player.STATE_ENDED)
+        player.listener.onIsPlayingChanged(true)
+        assertEquals(previous + 1L, phone.occurrence)
+        assertEquals(1, store.state.value.currentIndex)
+        assertEquals(350L, store.state.value.positionMs)
+        assertEquals(1, player.opens)
+        assertEquals(1, player.mediaItemCount)
+        assertEquals("12@@320", player.currentMediaItem?.localConfiguration?.customCacheKey)
+        assertEquals(listOf("12", "11"), repo.playHistory.value.map { it.trackId })
+        phone.nextAudio!!.clear()
+        assertTrue(file.exists())
+        assertEquals(PreloadUsage(playingBytes = 6), cache.preloads.usage.value)
+        phone.stopAndClear()
+        assertFalse(file.exists())
+    }
+
+    @Test fun queuedMediaCannotSurviveAnEditOutputTimerOrQualityChange() = withPair { phone, player ->
+        queue.forEach { cache.putLocalFile(it.id, byteArrayOf(1,2,3), "320", isPinned = true) }
+        phone.playQueue(queue)
+        val first = player.waitForNext()
+        store.moveQueueItem(2, 1)
+        assertEquals(1, player.mediaItemCount)
+        assertEquals("13", player.waitForNext().mediaId)
+        store.removeFromQueue(1)
+        assertEquals(1, player.mediaItemCount)
+        assertEquals("12", player.waitForNext().mediaId)
+        store.enqueueNext(queue[2])
+        assertEquals(1, player.mediaItemCount)
+        assertEquals("13", player.waitForNext().mediaId)
+        store.setPlayMode(PlayMode.Shuffle)
+        assertEquals(1, player.mediaItemCount)
+        player.waitForNext()
+        store.setQualityTier(QualityTier.Standard192, applyImmediately = false)
+        assertEquals(1, player.mediaItemCount)
+        store.setQualityTier(QualityTier.High320, applyImmediately = false)
+        player.waitForNext()
+        phone.onAudioOutputRemoved()
+        assertEquals(1, player.mediaItemCount)
+        player.waitForNext()
+        phone.pauseFromSession()
+        assertEquals(1, player.mediaItemCount)
+        phone.playFromSession()
+        player.waitForNext()
+        assertTrue(phone.listening.sleep(-1))
+        assertEquals(1, player.mediaItemCount)
+        player.listener.onMediaItemTransition(first, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        player.ended = true
+        player.listener.onPlaybackStateChanged(Player.STATE_ENDED)
+        assertFalse(store.state.value.isPlaying)
+        assertEquals("11", store.state.value.currentTrack?.id)
+        assertEquals(listOf("11"), repo.playHistory.value.map { it.trackId })
+    }
+
+    @Test fun minuteDeadlineSurvivesTheSeamAndStopsTheNewOccurrence() = withPair { phone, player ->
+        queue.forEach { cache.putLocalFile(it.id, byteArrayOf(1,2,3), "320", isPinned = true) }
+        phone.playQueue(queue)
+        player.waitForNext()
+        assertTrue(phone.listening.sleep(15))
+        val deadline = phone.listening.until.value
+        player.waitForNext()
+        player.cross()
+        assertEquals(1, store.state.value.currentIndex)
+        assertEquals(deadline, phone.listening.until.value)
+        player.waitForNext()
+        assertFalse(phone.listening.checkDeadline(deadline - 1))
+        assertTrue(phone.listening.checkDeadline(deadline))
+        assertFalse(player.running)
+        assertEquals(1, player.mediaItemCount)
+        assertEquals(1, store.state.value.currentIndex)
+        assertEquals(null, phone.listening.sleepPlan.value)
+    }
+
+    @Test fun failedAutomaticFileReopensAtTheSamePositionAndNeverCountsTwice() = withPair { phone, player ->
+        phone.playQueue(queue)
+        val key = checkNotNull(repo.preloadKey(queue[1], "320", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 8) { true }
+        val file = File(player.waitForNext().localConfiguration!!.uri.path!!)
+        player.cross()
+        player.at = 4_000
+        player.listener.onPlayerError(PlaybackException("read", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        player.listener.onIsPlayingChanged(true)
+        assertEquals(4_000L, player.currentPosition)
+        assertEquals("http", player.currentMediaItem?.localConfiguration?.uri?.scheme)
+        assertFalse(file.exists())
+        assertEquals(listOf("12", "11"), repo.playHistory.value.map { it.trackId })
+    }
+
+    @Test fun clearingAReadyFileWithdrawsItAndLateSelectionCannotConsumeIt() = withPair { phone, player ->
+        phone.playQueue(queue)
+        val key = checkNotNull(repo.preloadKey(queue[1], "320", phone.listening.partition, AppPreferences(context).loadWebCodec()))
+        cache.preload(key, checkNotNull(repo.preloadRequest(key)), 8) { true }
+        val old = player.waitForNext()
+        val file = File(old.localConfiguration!!.uri.path!!)
+        phone.nextAudio!!.clear()
+        assertEquals(1, player.mediaItemCount)
+        assertFalse(file.exists())
+        phone.selectQueueIndex(2)
+        player.listener.onMediaItemTransition(old, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        assertEquals("13", store.state.value.currentTrack?.id)
+        assertEquals("13", player.currentMediaItem?.mediaId)
+        assertFalse(repo.playHistory.value.any { it.trackId == "12" })
+    }
+
+    @Test fun repeatedFilesUseQueuePositionsAndUnknownShuffleWrapIsNotGuessed() = withPair { phone, player ->
+        cache.putLocalFile("11", byteArrayOf(1,2,3), "320", isPinned = true)
+        phone.playQueue(listOf(queue[0], queue[0], queue[1]))
+        val first = phone.occurrence
+        player.waitForNext()
+        player.cross()
+        assertEquals(1, store.state.value.currentIndex)
+        store.setPlayMode(PlayMode.RepeatOne)
+        player.waitForNext()
+        player.cross()
+        assertEquals(1, store.state.value.currentIndex)
+        assertEquals(first + 2, phone.occurrence)
+        assertEquals(1, player.opens)
+        phone.playQueue(queue, startIndex = 2, shuffled = true)
+        store.setBuffering(false)
+        player.at = 145_000L
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(1, player.mediaItemCount)
+        store.setPlayMode(PlayMode.Loop)
+        player.waitForNext()
+        player.cross()
+        assertEquals(0, store.state.value.currentIndex)
+    }
+
     @Test fun reselectingTheCurrentSongFromRecentPlaysOfflineReopensItsPreload() = withPlayer { phone, player ->
         val playing = playPreloadedNext(phone, player)
         route = RouteStatus(RouteKind.Offline, serverId = "demo")

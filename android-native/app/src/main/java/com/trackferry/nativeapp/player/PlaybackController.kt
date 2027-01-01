@@ -10,11 +10,10 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -142,6 +141,7 @@ class PlaybackController(
     /** 取流中或等待断线续播时，ExoPlayer 可能还没开始监听拔出事件。 */
     internal fun onAudioOutputRemoved() {
         scope.launch {
+            nextAudio?.withdraw()
             audioOutputRevision++
             val s = store.state.value
             if (s.outputTargetId != "local") return@launch
@@ -219,6 +219,47 @@ class PlaybackController(
     }
 
     private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val exo = player ?: return
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || exo.currentMediaItemIndex != 1 ||
+                mediaItem?.localConfiguration?.tag == null || mediaItem.localConfiguration?.tag !== exo.currentMediaItem?.localConfiguration?.tag) return
+            val next = nextAudio?.take(exo, mediaItem, playRequest)
+            val state = store.state.value
+            if (next == null || listening.sleepPlan.value?.matchesEnd("local", occurrence) == true ||
+                listening.until.value.let { it > 0L && it <= System.currentTimeMillis() }) {
+                // 撤销和播放线程越过接缝同时发生。切回原项，再按最新队列和定时走原来的曲终路径。
+                exo.seekTo(0, 0L)
+                exo.removeMediaItem(1)
+                if (state.outputTargetId == "local" && state.isPlaying && installedOccurrence == occurrence)
+                    handleTrackEnded()
+                return
+            }
+            // 自动切换通常没有 isPlaying 的边沿。先接管文件和条目，再发布进度、历史和系统媒体信息。
+            exo.removeMediaItem(0)
+            val file = nextAudio.startPlayback(next.track.takeIf { next.temporary }, next.quality)
+            playRequest++
+            listening.songChanged()
+            occurrence = ++nextOccurrence
+            installedOccurrence = occurrence
+            activeTrackId = next.track.id
+            activeQualityKey = next.quality
+            preloadedUri = mediaItem.localConfiguration?.uri.takeIf { next.temporary }
+            networkStream = false
+            interrupted = null
+            store.selectTrackAt(next.index, autoPlay = exo.playWhenReady, autoAdvance = true)
+            if (next.temporary && file != next.file) {
+                prepareAndPlay(next.track, 0L, autoPlay = exo.playWhenReady, retryAfterPreloadError = true)
+                return
+            }
+            store.setBuffering(exo.playbackState == Player.STATE_BUFFERING)
+            val position = exo.currentPosition.coerceAtLeast(0L)
+            store.reconcileClock(position, exo.duration.takeIf { it > 0L }, isPlaying = exo.playWhenReady)
+            if (exo.isPlaying) confirmedHere() else store.holdClock(position)
+            reportPlaylistProgressIfActive(finished = false, force = true)
+            listening.save()
+            pushWidgetState(force = true)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying) nextAudio?.interrupt()
             if (store.state.value.outputTargetId != "local") return
@@ -258,6 +299,7 @@ class PlaybackController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED && player?.playbackState != Player.STATE_ENDED) return
             if (playbackState != Player.STATE_READY) nextAudio?.interrupt()
             if (store.state.value.outputTargetId != "local") return
             when (playbackState) {
@@ -276,6 +318,12 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            if (error is ExoPlaybackException && nextAudio?.rejectFailedItem(error) == true) {
+                // 保持原来的 playWhenReady，焦点中断或来电时不能自行恢复播放。
+                player?.prepare()
+                return
+            }
+            nextAudio?.withdraw()
             nextAudio?.interrupt()
             val s = store.state.value
             val current = s.currentTrack
@@ -819,6 +867,7 @@ class PlaybackController(
 
     fun attachExternalPlayer(exoPlayer: ExoPlayer) {
         if (player === exoPlayer) return
+        nextAudio?.withdraw()
         val oldPlayer = player
         oldPlayer?.let {
             it.removeListener(playerListener)
@@ -1031,6 +1080,7 @@ class PlaybackController(
 
     fun selectOutputForControl(targetId: String) {
         if (targetId != "local" && !homeAllowed()) return
+        nextAudio?.withdraw()
         handoffRevision++
         val prevTargetId = store.state.value.outputTargetId
         cancelPendingRecovery()
@@ -1741,6 +1791,7 @@ class PlaybackController(
     private fun withinTrack(ms: Long, durationMs: Long) = ms.coerceIn(0L, durationMs.coerceAtLeast(100L) - 50L)
 
     fun seekTo(targetMs: Long) {
+        nextAudio?.withdraw()
         nextAudio?.interrupt()
         store.commitScrub(targetMs)
         if (store.state.value.outputTargetId != "local" && !isSandboxMode()) {
@@ -1793,6 +1844,7 @@ class PlaybackController(
         targetId: String,
         onStage: (String) -> Unit = {},
     ): Result<String> {
+        nextAudio?.withdraw()
         val epoch = handoffEpoch
         val revision = ++handoffRevision
         val request = playRequest
@@ -2087,6 +2139,7 @@ class PlaybackController(
         track: Track, startFromMs: Long, autoPlay: Boolean = true, keepQualityKey: String? = null,
         takingOverFrom: String? = null, retryAfterPreloadError: Boolean = false,
     ) {
+        nextAudio?.withdraw()
         nextAudio?.interrupt()
         interrupted = null
         loadJob?.cancel()
@@ -2156,22 +2209,7 @@ class PlaybackController(
             store.setErrorMessage(null)
             isUsingSandboxSynth = synthMode
 
-            val mediaItem = MediaItem.Builder()
-                .setMediaId(track.id)
-                .setCustomCacheKey("${track.id}@@${cachedLocal?.quality ?: cacheQuality}")
-                .apply { if (audio?.wmaMp3 == true) setMimeType(MimeTypes.AUDIO_MPEG) }
-                .setUri(mediaUri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setDisplayTitle(track.title)
-                        .setArtist(track.artist)
-                        .setSubtitle(track.artist)
-                        .setAlbumTitle(track.album)
-                        .setArtworkUri(track.sessionArtworkUri())
-                        .build()
-                )
-                .build()
+            val mediaItem = track.musicItem(mediaUri, cachedLocal?.quality ?: cacheQuality, audio?.wmaMp3 == true)
 
             if (takingOverFrom != null && store.state.value.outputTargetId != takingOverFrom) return@launch
             activeTrackId = if (takingOverFrom == null) track.id else null
@@ -2185,7 +2223,7 @@ class PlaybackController(
             preloadedUri = mediaUri.takeIf { preloaded != null }
             networkStream = mediaUri.scheme == "http" || mediaUri.scheme == "https"
             exo.setMediaItem(mediaItem)
-            // 仅沙盒 12s 合成演示音频使用单曲循环填充整首歌时长；正式真实音频严格不循环，自然播完由 STATE_ENDED 驱动切歌
+            // 仅沙盒合成音用播放器循环。真实音频由自动衔接或列表曲终驱动。
             exo.repeatMode = if (synthMode) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             exo.prepare()
             if (start > 0L) {
@@ -2294,9 +2332,18 @@ class PlaybackController(
                         actualDur = exo.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: track.durationMs
                         nextPos = exo.currentPosition.coerceAtLeast(0L)
                         store.advanceClock(actualPositionMs = nextPos, actualDurationMs = actualDur)
-                        if (!preferDownloads && listening.sleepPlan.value?.matchesEnd("local", occurrence) != true)
+                        val end = listening.sleepPlan.value?.matchesEnd("local", occurrence) == true
+                        if (!preferDownloads && !end)
                             nextAudio?.tick(nextPos, actualDur - nextPos, exo.totalBufferedDuration, exo.isLoading)
                         else nextAudio?.interrupt()
+                        if (end) nextAudio?.withdraw()
+                        else if (installedOccurrence == occurrence) {
+                            val request = playRequest
+                            nextAudio?.stage(exo, request, actualDur - nextPos, preferDownloads) {
+                                player === exo && request == playRequest && installedOccurrence == occurrence &&
+                                    listening.sleepPlan.value?.matchesEnd("local", occurrence) != true
+                            }
+                        }
                     } else {
                         actualDur = track.durationMs
                         nextPos = (store.currentPositionMs() + dt)
@@ -2405,6 +2452,7 @@ class PlaybackController(
     }
 
     fun release() {
+        nextAudio?.withdraw()
         listening.clearPhoneTimer()
         catalogJob?.cancel()
         reportJob?.cancel()

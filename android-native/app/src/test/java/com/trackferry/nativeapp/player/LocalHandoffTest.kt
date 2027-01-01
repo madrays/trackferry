@@ -164,6 +164,54 @@ class LocalHandoffTest {
         }
     }
 
+    @Test fun actualMedia3AutoTransitionHandsOffToSpeaker() = handoffAfterTransition("speaker")
+    @Test fun actualMedia3AutoTransitionHandsOffToTv() = handoffAfterTransition("tv")
+
+    private fun handoffAfterTransition(target: String) = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val cache = AudioCacheManager(context.cacheDir, InMemoryCacheIndexStore(), OkHttpClient())
+        val phone = PlaybackController(context, PlaybackStore(), AudioDspController(), repository,
+            SandboxAudioGenerator(context.cacheDir), cache)
+        val exo = player()
+        val transitions = mutableListOf<Int>()
+        phone.attachExternalPlayer(exo)
+        exo.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { transitions.add(reason) }
+        })
+        try {
+            phone.listening.bind(me, base) { true }
+            val queue = listOf("11", "12", "13").map { id ->
+                cache.putLocalFile(id, byteArrayOf(1,2,3), isPinned = true)
+                FakeMvHost.track(id).copy(streamUrl = api.streamUrl(base, id, "original"))
+            }
+            phone.playQueue(queue, startFromMs = 160_000L, playlistId = "album")
+            waitForPlayer { exo.isPlaying && exo.mediaItemCount == 2 }
+            val first = phone.occurrence
+            val ahead = exo.getMediaItemAt(1)
+            assertEquals("12", ahead.mediaId)
+            assertEquals(queue[1].title, ahead.mediaMetadata.title)
+            assertEquals(listOf("11"), repository.playHistory.value.map { it.trackId })
+            exo.seekTo(199_850)
+            waitForPlayer { phone.occurrence != first && exo.isPlaying }
+            assertEquals(1, transitions.count { it == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO })
+            assertEquals(ahead.mediaId, exo.currentMediaItem?.mediaId)
+            assertEquals(0, exo.currentMediaItemIndex)
+            assertEquals(1, exo.mediaItemCount)
+            assertEquals(1, phone.store.state.value.currentIndex)
+            assertEquals("album", phone.playlist)
+            assertEquals(listOf("12", "11"), repository.playHistory.value.map { it.trackId })
+            phone.seekTo(8_000)
+            waitForPlayer { exo.isPlaying && exo.currentPosition >= 8_000 }
+            val move = async { phone.switchOutputTo(target) }
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isSuccess)
+            val sent = handoffs.single()
+            assertEquals(1, sent.getInt("index"))
+            assertEquals(12, sent.getJSONArray("items").getJSONObject(1).getInt("id"))
+            assertTrue(sent.getLong("position_ms") in 8_000L..10_000L)
+        } finally { phone.release() }
+    }
+
     @Test @Config(application = TrackFerryApp::class)
     fun sessionStopWhileBufferingWaitsForPlayToRestart() = withSession { phone, session ->
         phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song")))
