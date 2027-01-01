@@ -77,7 +77,7 @@ class TvAcquireBatchTest {
     }
 
     private fun assertWebRetry(message: String) {
-        assertTrue(message.contains("网页") && message.contains("设置 → 转存"))
+        assertTrue(message.contains("网页") && message.contains("设置 → 找歌 → 转存"))
         assertTrue(message.indexOf("原任务") in 1 until message.indexOf("重试这首"))
         assertEquals(message.indexOf("重试"), message.lastIndexOf("重试"))
     }

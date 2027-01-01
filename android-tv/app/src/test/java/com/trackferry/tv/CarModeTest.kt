@@ -17,11 +17,13 @@ class CarModeTest {
             assertFalse(carByDefault(tv, touch = true))
             assertFalse(carOffered(tv, touch = true, on = false))
         }
-        val common = listOf(SettingItem.Server, SettingItem.Sound, SettingItem.HomeQuality, SettingItem.AwayQuality,
-            SettingItem.Preload, SettingItem.Screen, SettingItem.Update, SettingItem.About)
+        val common = listOf(SettingItem.HomeQuality, SettingItem.AwayQuality, SettingItem.Sound,
+            SettingItem.Preload, SettingItem.Screen, SettingItem.Server, SettingItem.Update, SettingItem.About)
         assertEquals(common, settingItems(both = true, car = false))
         assertEquals(common - SettingItem.AwayQuality, settingItems(both = false, car = false))
-        assertEquals(common, settingItems(both = true, car = true) - SettingItem.Car)
+        val car = common.toMutableList().apply { add(indexOf(SettingItem.Preload), SettingItem.Car) }
+        assertEquals(car, settingItems(both = true, car = true))
+        assertEquals(car - SettingItem.AwayQuality, settingItems(both = false, car = true))
         for (size in listOf(32.dp, 38.dp, 58.dp)) assertEquals(size, size.forTouch(null))
         assertEquals(960.dp * .075f, gutterOf(960.dp, .075f, null))
     }
